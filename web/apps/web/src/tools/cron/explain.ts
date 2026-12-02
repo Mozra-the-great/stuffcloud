@@ -90,13 +90,14 @@ const UNIT_EN: Readonly<Record<Unit, readonly [string, string]>> = {
   hour: ['hour', 'hours'],
 };
 
-const UNIT_DE: Readonly<Record<Unit, readonly [string, string, string]>> = {
-  second: ['Sekunde', 'Sekunden', 'Sekunde'],
-  minute: ['Minute', 'Minuten', 'Minute'],
-  hour: ['Stunde', 'Stunden', 'Stunde'],
+const UNIT_DE: Readonly<Record<Unit, readonly [string, string]>> = {
+  second: ['Sekunde', 'Sekunden'],
+  minute: ['Minute', 'Minuten'],
+  hour: ['Stunde', 'Stunden'],
 };
 
 function listFormat(locale: string, items: readonly string[]): string {
+  // Stryker disable next-line ObjectLiteral: `conjunction` and `long` are the defaults of `Intl.ListFormat` (ECMA-402), spelled out so that the sentence does not depend on them
   return new Intl.ListFormat(locale, { type: 'conjunction', style: 'long' }).format(items);
 }
 
@@ -167,7 +168,7 @@ const DE: Words = {
     `alle ${step} ${UNIT_DE[unit][1]}, ab ${UNIT_DE[unit][0]} ${from}`,
   stepRange: (unit, step, from, to) =>
     `alle ${step} ${UNIT_DE[unit][1]} von ${UNIT_DE[unit][0]} ${from} bis ${to}`,
-  ofEvery: (clause, parent) => `${clause} jeder ${UNIT_DE[parent][2]}`,
+  ofEvery: (clause, parent) => `${clause} jeder ${UNIT_DE[parent][0]}`,
   exactTimes: (times) =>
     `um ${listFormat(
       'de',
@@ -228,6 +229,7 @@ function selectionOf(field: CronField): Sel {
     if (!isPlain(item)) {
       continue;
     }
+    // Stryker disable next-line ConditionalExpression: only a step item has `step`, so for any other kind `item.from + item.step` is `NaN` and the comparison is false: the check of the kind changes nothing
     if (item.kind === 'step' && item.from + item.step > item.to) {
       pieces.push({ kind: 'value', value: item.from });
     } else {
@@ -325,6 +327,7 @@ function hourWindow(selection: Sel): [number, number] | undefined {
   }
   if (selection.kind === 'pieces' && selection.pieces.length === 1) {
     const [piece] = selection.pieces;
+    // Stryker disable next-line OptionalChaining: `pieces.length === 1` was checked, so `piece` exists; the `?.` is for the compiler
     if (piece?.kind === 'range') {
       return [piece.from, piece.to];
     }
@@ -374,6 +377,7 @@ function timeText(words: Words, schedule: CronSchedule): string {
   } else if (seconds !== undefined && minutes.kind !== 'any' && !hasStep(minutes)) {
     // "At second 10, at minute 5" happens in every hour: say so.
     const last = parts.length - 1;
+    // Stryker disable next-line StringLiteral: `parts` holds the finest clause at least, so `last` is an index of it
     parts[last] = words.ofEvery(parts[last] ?? '', 'hour');
   }
   return parts.join(', ');
@@ -496,10 +500,12 @@ function dayText(words: Words, schedule: CronSchedule, locale: Locale): string {
   const dom = dayOfMonthText(words, schedule.dayOfMonth);
   const dow = dayOfWeekText(words, schedule.dayOfWeek, locale);
   switch (schedule.dayRule) {
+    // Stryker disable next-line ConditionalExpression: without its own return the case falls into `dom`, which is `''` as well: both day fields of the rule `all` are free, and the text of a free day-of-month field is empty
     case 'all':
       return '';
     case 'dom':
       return dom;
+    // Stryker disable next-line ConditionalExpression: without its own return the case falls into `and`; the day-of-month field of the rule `dow` is free, so `dom` is empty and `and` returns `dom + dow`, which is `dow`
     case 'dow':
       return dow;
     case 'and':
@@ -555,12 +561,14 @@ export function explainCron(schedule: CronSchedule, locale: Locale): string {
   const onlyTimes = days === '' && months === '' && years === '';
   const parts = [
     time,
+    // Stryker disable next-line Regex: the only texts of `timeText` with `at` or `um` followed by a digit are the exact times ("at 09:00", "um 09:00 Uhr"), and they start with it; every other phrase puts a unit word between the preposition and the number ("at minute 5", "in Minute 5", "starting at minute 5")
     onlyTimes && /^(?:at|um) \d/.test(time) ? words.everyDay : '',
     days,
     months,
     years,
   ].filter((part) => part !== '');
   // "At 09:00 every day": the day word belongs to the time, so it is joined without a comma.
+  // Stryker disable next-line ConditionalExpression,EqualityOperator: `join` ignores its separator for a single part, so `parts.length > 1` (or `>= 1`, or true) never changes the text
   const sentence = parts.length > 1 && onlyTimes ? parts.join(' ') : parts.join(', ');
   return upperFirst(sentence);
 }

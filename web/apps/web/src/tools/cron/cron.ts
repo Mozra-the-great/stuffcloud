@@ -194,6 +194,7 @@ function parseValue(token: string, spec: FieldSpec): number | undefined {
   if (/^\d{1,4}$/.test(token)) {
     return Number(token);
   }
+  // Stryker disable next-line Regex: the anchors only narrow what reaches `indexOf`, whose entries are exactly three letters (the `MONTH_NAMES` and `WEEKDAY_NAMES` above); text with a letter more or less, or with a character that upper-cases into one (`ſ`, `ı`), is not in the list whatever the pattern lets through, and a pattern without an anchor needs three ASCII letters at that end, so no token of another length upper-cases to a name
   if (spec.names !== undefined && /^[A-Za-z]{3}$/.test(token)) {
     const index = spec.names.indexOf(token.toUpperCase());
     return index < 0 ? undefined : index + spec.nameBase;
@@ -246,6 +247,7 @@ class ItemParser {
     if (token === '') {
       return this.#fail('empty-item', token);
     }
+    // Stryker disable next-line ConditionalExpression,StringLiteral,BlockStatement: a shortcut for the general path below: `*` has no `/`, so its base is `*`, which takes the `any` branch (from `min` to `starMax`) and, with no step, ends in the same `#plain({ kind: 'range', from, to }, 1)`; an empty token never gets here (`empty-item` above)
     if (token === '*') {
       return this.#plain({ kind: 'range', from: spec.min, to: spec.starMax }, 1);
     }
@@ -254,7 +256,9 @@ class ItemParser {
       return specialResult;
     }
     const slash = token.indexOf('/');
+    // Stryker disable next-line EqualityOperator: for a token that starts with `/` the base is empty (`slash === 0`) or the whole token, and both are a `syntax` error of that very token below (neither is a number, a name, `*` or a range of two non-empty parts without a `/` in front)
     const base = slash < 0 ? token : token.slice(0, slash);
+    // Stryker disable next-line EqualityOperator: with a step text of `undefined` instead of the text after the leading `/`, the empty base is a `syntax` error of the same token before the step is looked at
     const stepText = slash < 0 ? undefined : token.slice(slash + 1);
     let from: number;
     let to: number;
@@ -264,6 +268,7 @@ class ItemParser {
       to = spec.starMax;
       shape = 'any';
     } else if (/^[^-]+-[^-]+$/.test(base)) {
+      // Stryker disable next-line StringLiteral: the pattern above gives exactly two non-empty parts, so the defaults are never used
       const [left = '', right = ''] = base.split('-');
       const a = this.#value(left, token);
       if (typeof a !== 'number') {
@@ -285,6 +290,7 @@ class ItemParser {
         return a;
       }
       from = a;
+      // Stryker disable next-line ConditionalExpression: without a step the item is a plain value, which does not read `to`
       to = stepText === undefined ? a : spec.max;
       shape = 'single';
     }
@@ -365,6 +371,7 @@ class ItemParser {
         ? this.#outOfRange(token)
         : { ok: true, item: { kind: 'last-dow', weekday: weekday % 7 }, values: none };
     }
+    // Stryker disable next-line StringLiteral: the pattern of `parseSpecial` has exactly one `#` with characters on both sides, so the defaults are never used
     const [left = '', right = ''] = token.split('#');
     const weekday = parseValue(left, spec);
     if (weekday === undefined) {
@@ -442,6 +449,7 @@ function tokenize(
   input: string,
 ): { ok: true; tokens: string[]; macro: string | undefined } | { ok: false; error: CronError } {
   const tokens = input.trim().split(/\s+/);
+  // Stryker disable next-line StringLiteral: the text is not empty after `trim()` (checked by `parseCron`), so `split` gives at least one token
   const first = tokens[0] ?? '';
   if (!first.startsWith('@')) {
     return { ok: true, tokens, macro: undefined };
@@ -478,6 +486,7 @@ export function parseCron(input: string): CronParseResult {
   const fields = new Map<CronFieldName, CronField>();
   const errors: CronError[] = [];
   names.forEach((name, index) => {
+    // Stryker disable next-line StringLiteral: the number of tokens is the number of names of the dialect, so every index has a token
     const result = parseField(name, split.tokens[index] ?? '', special);
     if (result.ok) {
       fields.set(name, result.field);
@@ -490,6 +499,7 @@ export function parseCron(input: string): CronParseResult {
   const dayOfMonth = fields.get('dayOfMonth');
   const month = fields.get('month');
   const dayOfWeek = fields.get('dayOfWeek');
+  // Stryker disable ConditionalExpression: the five checks after `errors.length` only narrow the types: every dialect lists these five fields, and `parseField` either stores a field or adds at least one error, so without an error all five exist
   if (
     errors.length > 0 ||
     minute === undefined ||
@@ -498,6 +508,7 @@ export function parseCron(input: string): CronParseResult {
     month === undefined ||
     dayOfWeek === undefined
   ) {
+    // Stryker restore ConditionalExpression
     return { ok: false, errors };
   }
   return {
@@ -535,6 +546,7 @@ function isWeekday(weekday: number): boolean {
 /** The days of the month that the day-of-month field selects, sorted. */
 function domDays(field: CronField, year: number, month: number): Set<number> {
   const size = daysInMonth(year, month);
+  // Stryker disable next-line MethodExpression,ConditionalExpression: `matchingDays` asks only for days from 1 to `size`, so values above `size` in the set are never read
   const days = new Set(field.values.filter((day) => day <= size));
   for (const item of field.items) {
     if (item.kind === 'last') {
@@ -546,7 +558,11 @@ function domDays(field: CronField, year: number, month: number): Set<number> {
     } else if (item.kind === 'last-weekday') {
       const weekday = weekdayOf(year, month, size);
       days.add(weekday === 6 ? size - 1 : weekday === 0 ? size - 2 : size);
-    } else if (item.kind === 'nearest-weekday' && item.day <= size) {
+    } else if (
+      // Stryker disable next-line ConditionalExpression: an item of another kind has no `day`: `undefined <= size` is false, and a `true` for the kind alone or for the whole condition only adds `NaN` to the set (`weekdayOf` of `NaN` is `NaN`, which takes the last arm), and no day number ever finds `NaN`
+      item.kind === 'nearest-weekday' &&
+      item.day <= size
+    ) {
       const weekday = weekdayOf(year, month, item.day);
       if (isWeekday(weekday)) {
         days.add(item.day);
@@ -578,9 +594,13 @@ function dowDays(field: CronField, year: number, month: number): Set<number> {
           break;
         }
       }
-    } else if (item.kind === 'nth-dow') {
+    } else if (
+      // Stryker disable next-line ConditionalExpression: any other kind of item has no `weekday` and `nth`, so `day` below is `NaN`, `NaN <= size` is false and nothing is added
+      item.kind === 'nth-dow'
+    ) {
       const first = 1 + ((item.weekday - weekdayOf(year, month, 1) + 7) % 7);
       const day = first + 7 * (item.nth - 1);
+      // Stryker disable next-line ConditionalExpression: `matchingDays` asks only for days from 1 to `size`, so a day above `size` in the set is never read
       if (day <= size) {
         days.add(day);
       }
@@ -594,6 +614,7 @@ export function matchingDays(schedule: CronSchedule, year: number, month: number
   const size = daysInMonth(year, month);
   const all = range(1, size, 1);
   const rule = schedule.dayRule;
+  // Stryker disable next-line ConditionalExpression,StringLiteral,BlockStatement: a shortcut: with the rule `all` both fields are free (a star and every value of the domain), so the general path below selects every day too, by `dom.has(day) || dow.has(day)`
   if (rule === 'all') {
     return all;
   }

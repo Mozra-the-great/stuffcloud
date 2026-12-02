@@ -35,19 +35,28 @@ export function nextRuns(schedule: CronSchedule, options: NextRunsOptions): Next
   const minutes = schedule.minute.values;
   const hours = schedule.hour.values;
   const months = schedule.month.values;
+  // Stryker disable next-line ArrayDeclaration: the fallback is for a missing year field, which the test before it has ruled out
   const years = schedule.year?.wildcard === false ? numbers(schedule.year, []) : undefined;
   const repeatsEveryHour = schedule.hour.wildcard;
   const runs: number[] = [];
 
-  for (let year = start.year; year <= YEAR_MAX && runs.length < count; year += 1) {
+  for (
+    let year = start.year;
+    year <= YEAR_MAX &&
+    // Stryker disable next-line ConditionalExpression,EqualityOperator: the loops below return as soon as `runs.length === count`, so at this test the length is always below `count`
+    runs.length < count;
+    year += 1
+  ) {
     if (years !== undefined && !years.includes(year)) {
       continue;
     }
     for (const month of months) {
+      // Stryker disable next-line ConditionalExpression,BlockStatement: a shortcut: every instant of an earlier month of the first year is not after `from`, and the test of `instant <= options.from` below drops it
       if (year === start.year && month < start.month) {
         continue;
       }
       for (const day of matchingDays(schedule, year, month)) {
+        // Stryker disable next-line ConditionalExpression,BlockStatement: a shortcut: every instant of an earlier day of the first month is not after `from`, and the test of `instant <= options.from` below drops it (the other mutants of this line, which skip days of later years, are killed)
         if (year === start.year && month === start.month && day < start.day) {
           continue;
         }
@@ -55,6 +64,7 @@ export function nextRuns(schedule: CronSchedule, options: NextRunsOptions): Next
         const offsets = offsetsAround(dayStart, options.timeZone);
         // On a day with a clock change the instants are collected and sorted: a repeated hour
         // puts later wall-clock times before earlier ones.
+        // Stryker disable next-line ConditionalExpression: with `true` every day takes the path of a day with a clock change; on a day without one the instants come in ascending order already (the values of the fields are sorted ascending and one wall-clock time is one instant), so the sort changes nothing
         const changes = offsets.before !== offsets.after;
         const instants: number[] = [];
         for (const hour of hours) {
@@ -68,6 +78,7 @@ export function nextRuns(schedule: CronSchedule, options: NextRunsOptions): Next
                 if (instant <= options.from) {
                   continue;
                 }
+                // Stryker disable next-line ConditionalExpression: see `changes`: collecting and sorting gives the order in which the instants arrive on a day without a clock change
                 if (!changes) {
                   runs.push(instant);
                   if (runs.length === count) {

@@ -50,8 +50,20 @@ function expression(): HTMLInputElement {
   return screen.getByRole<HTMLInputElement>('textbox', { name: 'CRON expression' });
 }
 
-function zone(): HTMLSelectElement {
-  return screen.getByRole<HTMLSelectElement>('combobox', { name: 'Time zone' });
+function zone(name = 'Time zone'): HTMLInputElement {
+  return screen.getByRole<HTMLInputElement>('combobox', { name });
+}
+
+/** Types the name of a zone into the field and commits it with Enter (the name is an exact match). */
+async function chooseZone(user: User, name: string, field = zone()): Promise<void> {
+  await user.clear(field);
+  await user.type(field, name);
+  await user.keyboard('{Enter}');
+}
+
+/** The names in the open list of zones. */
+function listedZones(): string[] {
+  return screen.getAllByRole('option').map((option) => option.textContent.trim());
 }
 
 function count(): HTMLInputElement {
@@ -107,7 +119,7 @@ describe('reading an expression', () => {
   beforeEach(async () => {
     user = userEvent.setup();
     await openTool(manifest);
-    await user.selectOptions(zone(), 'UTC');
+    await chooseZone(user, 'UTC');
   });
 
   it('starts with a working example and its next runs', () => {
@@ -245,29 +257,92 @@ describe('time zone and number of runs', () => {
     await type(user, expression(), '0 9 * * *');
   });
 
-  it('offers UTC first and the zones of the browser', () => {
-    const options = within(zone())
-      .getAllByRole('option')
-      .map((option) => (option as HTMLOptionElement).value);
+  it('offers UTC first and the zones of the browser', async () => {
+    await user.click(screen.getByRole('button', { name: 'Show time zones' }));
+    const options = listedZones();
     expect(options[0]).toBe('UTC');
     expect(options).toContain('Europe/Berlin');
     expect(options.length).toBeGreaterThan(20);
   });
 
+  it('narrows the list while typing and says so when nothing matches', async () => {
+    await user.clear(zone());
+    await user.type(zone(), 'kolk');
+    expect(listedZones()).toEqual(['Asia/Kolkata']);
+    await user.clear(zone());
+    await user.type(zone(), 'nowhere/zone');
+    expect(screen.queryAllByRole('option')).toEqual([]);
+    expect(statusText()).toContain('No time zone matches');
+  });
+
+  it('chooses a zone from the list with the keyboard alone', async () => {
+    await user.clear(zone());
+    await user.type(zone(), 'tokyo');
+    await user.keyboard('{ArrowDown}{Enter}');
+    expect(zone().value).toBe('Asia/Tokyo');
+    expect(runTable()[0]?.[2]).toBe('2026-06-02 00:00:00');
+    expect(screen.getByRole('columnheader', { name: 'Time in Asia/Tokyo' })).toBeTruthy();
+  });
+
+  it('chooses a zone from the list with the mouse', async () => {
+    await user.clear(zone());
+    await user.type(zone(), 'kolk');
+    await user.click(screen.getByRole('option', { name: 'Asia/Kolkata' }));
+    expect(zone().value).toBe('Asia/Kolkata');
+    expect(runTable()[0]?.[2]).toBe('2026-06-02 03:30:00');
+  });
+
+  it('puts back the zone in use when the text is no zone name', async () => {
+    await chooseZone(user, 'Asia/Tokyo');
+    await user.clear(zone());
+    await user.type(zone(), 'Mars/Olympus');
+    await user.tab();
+    expect(zone().value).toBe('Asia/Tokyo');
+    expect(problemShown()).toBeNull();
+    expect(runTable()).toHaveLength(10);
+    expect(runTable()[0]?.[2]).toBe('2026-06-02 00:00:00');
+  });
+
+  it('asks for a zone while the field is empty, says it once and shows no runs', async () => {
+    await user.clear(zone());
+    await user.keyboard('{Enter}');
+    expect(zone().value).toBe('');
+    expect(problemShown()).toBe('Choose a time zone from the list.');
+    expect(zone().getAttribute('aria-invalid')).toBe('true');
+    expect(runTable()).toEqual([]);
+    expect(statusText()).toContain('Choose a time zone from the list.');
+    const sayings = [...document.querySelectorAll('[role="alert"], [role="status"]')].filter(
+      (region) => region.textContent.includes('Choose a time zone from the list.'),
+    );
+    expect(sayings.map((region) => region.getAttribute('role'))).toEqual(['status']);
+    expect(explanation()).toBe('At 09:00 every day');
+
+    await chooseZone(user, 'Europe/Berlin');
+    expect(problemShown()).toBeNull();
+    expect(runTable()[0]?.[2]).toBe('2026-06-02 07:00:00');
+  });
+
+  it('empties the field with Escape and asks again for a zone', async () => {
+    zone().focus();
+    await user.keyboard('{Escape}');
+    expect(zone().value).toBe('');
+    expect(problemShown()).toBe('Choose a time zone from the list.');
+  });
+
   it('reads the clock of the chosen zone', async () => {
-    await user.selectOptions(zone(), 'Europe/Berlin');
+    await chooseZone(user, 'Europe/Berlin');
     expect(runTable()[0]?.[2]).toBe('2026-06-02 07:00:00');
     expect(runTable()[0]?.[1]).toContain('09:00');
     expect(runTable()[0]?.[1]).toContain('2026');
     expect(screen.getByRole('columnheader', { name: 'Time in Europe/Berlin' })).toBeTruthy();
-    await user.selectOptions(zone(), 'Asia/Kolkata');
+    await chooseZone(user, 'Asia/Kolkata');
     expect(runTable()[0]?.[2]).toBe('2026-06-02 03:30:00');
-    await user.selectOptions(zone(), 'UTC');
+    await chooseZone(user, 'UTC');
     expect(runTable()[0]?.[2]).toBe('2026-06-02 09:00:00');
   });
 
   it('announces a change of zone', async () => {
-    await user.selectOptions(zone(), 'Europe/Berlin');
+    await chooseZone(user, 'Europe/Berlin');
     expect(statusText()).toContain('At 09:00 every day. Next run:');
   });
 
@@ -289,7 +364,7 @@ describe('time zone and number of runs', () => {
 
   it('shows seconds when the expression has them', async () => {
     await type(user, expression(), '*/20 * * * * *');
-    await user.selectOptions(zone(), 'UTC');
+    await chooseZone(user, 'UTC');
     expect(runTable()[0]?.[1]).toMatch(/10:00:20/);
     await type(user, expression(), '0 9 * * *');
     expect(runTable()[0]?.[1]).not.toMatch(/09:00:00/);
@@ -326,6 +401,21 @@ describe('time zone and number of runs', () => {
   });
 });
 
+describe('the zone of the browser', () => {
+  it('starts in it and offers it even when the list of zones spells it another way', async () => {
+    const user = userEvent.setup();
+    vi.spyOn(Intl.DateTimeFormat.prototype, 'resolvedOptions').mockReturnValue({
+      timeZone: 'US/Pacific',
+    } as Intl.ResolvedDateTimeFormatOptions);
+    await openTool(manifest);
+    expect(zone().value).toBe('US/Pacific');
+    expect(screen.getByRole('columnheader', { name: 'Time in US/Pacific' })).toBeTruthy();
+    await user.click(screen.getByRole('button', { name: 'Show time zones' }));
+    expect(listedZones()[0]).toBe('US/Pacific');
+    expect(listedZones()).toContain('UTC');
+  });
+});
+
 describe('in German', () => {
   it('explains in German, with German messages and dates', async () => {
     const user = userEvent.setup();
@@ -335,12 +425,27 @@ describe('in German', () => {
       expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('CRON-Ausdruck');
     });
     const input = screen.getByRole<HTMLInputElement>('textbox', { name: 'CRON-Ausdruck' });
-    await user.selectOptions(screen.getByRole('combobox', { name: 'Zeitzone' }), 'UTC');
+    await chooseZone(user, 'UTC', zone('Zeitzone'));
     await type(user, input, '0 9 * * 1-5');
     expect(explanation()).toBe('Um 09:00 Uhr, von Montag bis Freitag');
     expect(runTable()[0]?.[1]).toContain('Di.');
     await type(user, input, '61 * * * *');
     expect(problemShown()).toBe('Minute: „61“ liegt außerhalb von 0 bis 59.');
     expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('CRON-Ausdruck');
+  });
+
+  it('has German texts for the zone list: its button, no match, and an empty field', async () => {
+    const user = userEvent.setup();
+    await openTool(manifest);
+    i18n.setLocale('de');
+    const field = await screen.findByRole<HTMLInputElement>('combobox', { name: 'Zeitzone' });
+    expect(screen.getByRole('button', { name: 'Zeitzonen anzeigen' })).toBeTruthy();
+    await user.clear(field);
+    await user.type(field, 'nirgendwo/zone');
+    expect(statusText()).toContain('Keine Zeitzone gefunden');
+    await user.clear(field);
+    await user.keyboard('{Enter}');
+    expect(problemShown()).toBe('Wähle eine Zeitzone aus der Liste.');
+    expect(statusText()).toContain('Wähle eine Zeitzone aus der Liste.');
   });
 });

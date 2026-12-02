@@ -32,7 +32,9 @@ export function parsePixelArt(svg: string): PixelArt {
   }
   const cells: ArtCell[] = [];
   for (const path of svg.matchAll(PATH)) {
+    // Stryker disable next-line StringLiteral: both groups of PATH always take part in the match, so the fallbacks are never used
     const color = (path[1] ?? '').toLowerCase();
+    // Stryker disable next-line StringLiteral: see above, the second group of PATH always takes part
     for (const run of (path[2] ?? '').matchAll(RUN)) {
       cells.push({
         x: Number(run[1]),

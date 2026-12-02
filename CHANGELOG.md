@@ -16,7 +16,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   emits it with the precache list and the build id. The end-to-end privacy check records the service worker's own
   requests (Chromium; Firefox does not report them) with three narrow, tested exemptions (`/sw.js`, the worker's fetch of
   `/`, the navigations it passes on), and a test-only leaking worker proves the check fails. Caddy serves `/sw.js`
-  `no-cache` without the index fallback. Cache sizes in `docs/PERFORMANCE.md` (#PR).
+  `no-cache` without the index fallback. Cache sizes in `docs/PERFORMANCE.md` (#214).
 - Optional SMTP mailer (A-10, #40, [ADR 0015](docs/adr/0015-optional-mailer.md)): the settings group `smtp`
   (`GET`/`PUT`/`DELETE /api/v1/settings/smtp`, `admin:settings:read` to read; host, port, security `starttls`, `tls` or `none`,
   username, the password as a reference `{"ref": "STUFFCLOUD_SECRET_..."}` to deployment configuration, sender; part of the

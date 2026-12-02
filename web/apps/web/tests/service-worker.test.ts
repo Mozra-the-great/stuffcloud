@@ -127,7 +127,17 @@ describe('policy', () => {
     expect(strategyFor(facts({ url: `${ORIGIN}/sw.js`, mode: 'navigate' }), ORIGIN)).toBe('pass');
     expect(strategyFor(facts({ range: true }), ORIGIN)).toBe('pass');
     expect(strategyFor(facts({ range: true, mode: 'navigate' }), ORIGIN)).toBe('pass');
-    for (const path of ['/assets/', '/assets/a-1.js?v=2', '/asset/a.js', '/a.js']) {
+    for (const path of [
+      '/assets/',
+      '/assets/a-1.js?v=2',
+      '/asset/a.js',
+      '/a.js',
+      '/assets/..%2fapi/x',
+      '/assets/sub/a.js',
+      '/assets/a%20b.js',
+      '/assets/a b.js',
+      '/assets/a.js/',
+    ]) {
       expect(strategyFor(facts({ url: `${ORIGIN}${path}` }), ORIGIN), path).toBe('pass');
     }
     expect(strategyFor(facts({ url: `${ORIGIN}/assets/a` }), ORIGIN)).toBe('asset');
@@ -146,12 +156,31 @@ describe('policy', () => {
   });
 
   it('stores only complete, successful same-origin answers', () => {
-    expect(cacheable({ status: 200, type: 'basic' })).toBe(true);
-    expect(cacheable({ status: 206, type: 'basic' })).toBe(false);
-    expect(cacheable({ status: 201, type: 'basic' })).toBe(false);
-    expect(cacheable({ status: 404, type: 'basic' })).toBe(false);
-    expect(cacheable({ status: 200, type: 'opaque' })).toBe(false);
-    expect(cacheable({ status: 200, type: 'cors' })).toBe(false);
+    const plain = new Headers();
+    expect(cacheable({ status: 200, type: 'basic', headers: plain })).toBe(true);
+    expect(cacheable({ status: 206, type: 'basic', headers: plain })).toBe(false);
+    expect(cacheable({ status: 201, type: 'basic', headers: plain })).toBe(false);
+    expect(cacheable({ status: 404, type: 'basic', headers: plain })).toBe(false);
+    expect(cacheable({ status: 200, type: 'opaque', headers: plain })).toBe(false);
+    expect(cacheable({ status: 200, type: 'cors', headers: plain })).toBe(false);
+    const control = (value: string): Headers => new Headers({ 'cache-control': value });
+    for (const value of [
+      'no-store',
+      'private',
+      'Private, max-age=60',
+      'max-age=0,no-store',
+      'no-cache, private="set-cookie"',
+    ]) {
+      expect(cacheable({ status: 200, type: 'basic', headers: control(value) }), value).toBe(false);
+    }
+    for (const value of [
+      'public, max-age=31536000, immutable',
+      'no-cache',
+      'x-no-store',
+      'max-age=0',
+    ]) {
+      expect(cacheable({ status: 200, type: 'basic', headers: control(value) }), value).toBe(true);
+    }
   });
 });
 
@@ -603,12 +632,10 @@ describe('the build plugin', () => {
 
   it('finds the chunks of the pages directory, whatever the slashes', () => {
     const dir = 'C:\\app\\src\\app\\pages';
-    const made = (fileName: string, facadeModuleId: string | null | undefined): BundleFile => ({
-      type: 'chunk',
-      fileName,
-      code: '',
-      facadeModuleId,
-    });
+    const made = (fileName: string, facadeModuleId: string | null | undefined): BundleFile =>
+      facadeModuleId === undefined
+        ? { type: 'chunk', fileName, code: '' }
+        : { type: 'chunk', fileName, code: '', facadeModuleId };
     const bundle = bundleOf(
       made('assets/Tools-2.js', 'C:/app/src/app/pages/Tools.svelte'),
       made('assets/Home-1.js', 'C:\\app\\src\\app\\pages\\Home.svelte'),

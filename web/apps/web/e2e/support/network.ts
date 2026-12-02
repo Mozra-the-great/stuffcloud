@@ -157,7 +157,10 @@ export function inspect(
   if (request.body !== null && request.body.length > 0) {
     add('body', `${String(request.body.length)} bytes of body`);
   }
-  if (request.resourceType !== 'document' && !exempt(request, url, navigations)) {
+  // A document request of the service worker is no navigation of the page: it is exempt only as one
+  // the page made (`exempt`), never for its resource type alone.
+  const document = request.resourceType === 'document' && !request.serviceWorker;
+  if (!document && !exempt(request, url, navigations)) {
     if (!url.pathname.startsWith(ASSET_PREFIX)) {
       const sender = request.serviceWorker ? ', sent by the service worker' : '';
       add(

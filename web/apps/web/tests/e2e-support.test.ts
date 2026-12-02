@@ -419,7 +419,7 @@ describe('NetworkRecorder', () => {
     expect(rules(recorder.violations())).toEqual(['path']);
     // A document request of the worker itself does not count as a navigation of the page.
     context.emit('request', fakeRequest(request({ ...forwarded, resourceType: 'document' })));
-    expect(rules(recorder.violations())).toEqual(['path']);
+    expect(rules(recorder.violations())).toEqual(['path', 'path']);
     context.emit(
       'request',
       fakeRequest(request({ url: `${ORIGIN}/tools/base64`, resourceType: 'document' })),

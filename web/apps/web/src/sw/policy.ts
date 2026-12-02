@@ -36,6 +36,12 @@ export interface RequestFacts {
 
 const BUILD_ID = /^[0-9a-f]{16,64}$/;
 
+/**
+ * A file of the build: one path segment under `/assets/` of the characters Vite uses in a name
+ * (letters, digits, `.`, `_`, `-`). No escapes, so `/assets/..%2fapi/x` is never taken for an asset.
+ */
+const ASSET_FILE = /^\/assets\/[A-Za-z0-9._-]+$/;
+
 /** The cache name of a build; throws on an id that is not a lowercase hex digest of 16 to 64 digits. */
 export function cacheName(buildId: string): string {
   if (!BUILD_ID.test(buildId)) {
@@ -72,11 +78,7 @@ export function strategyFor(request: RequestFacts, origin: string): Strategy {
   if (request.mode === 'navigate') {
     return 'navigation';
   }
-  if (
-    url.pathname.startsWith(ASSET_PREFIX) &&
-    url.pathname.length > ASSET_PREFIX.length &&
-    url.search === ''
-  ) {
+  if (ASSET_FILE.test(url.pathname) && url.search === '') {
     return 'asset';
   }
   return 'pass';
@@ -87,7 +89,15 @@ export function staleCaches(names: readonly string[], current: string): string[]
   return names.filter((name) => name.startsWith(CACHE_PREFIX) && name !== current);
 }
 
-/** Whether a response may be stored: a complete, successful answer of the own origin. */
-export function cacheable(response: Pick<Response, 'status' | 'type'>): boolean {
-  return response.status === 200 && response.type === 'basic';
+/**
+ * Whether a response may be stored: a complete, successful answer of the own origin that the server
+ * did not mark `no-store` or `private`.
+ */
+export function cacheable(response: Pick<Response, 'status' | 'type' | 'headers'>): boolean {
+  const control = (response.headers.get('cache-control') ?? '').toLowerCase();
+  return (
+    response.status === 200 &&
+    response.type === 'basic' &&
+    !/(?:^|[\s,])(?:no-store|private)(?:$|[\s,=])/.test(control)
+  );
 }

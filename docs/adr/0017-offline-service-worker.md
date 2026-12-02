@@ -41,10 +41,12 @@ model in two ways:
    - Fetch: only same-origin `GET`s without a `Range` header. Navigations are network first, with the precached
      shell page as the fallback when the network fails (an answer of the server, an error included, is passed
      on as it is; the precached page is never replaced at runtime, so the cache stays one consistent build).
-     `/assets/<file>` without a query is cache first; a miss is fetched and stored when it is a complete `200`.
+     `/assets/<file>` (one path segment of letters, digits, `.`, `_`, `-`, no query) is cache first; a miss is
+     fetched and stored when it is a complete `200` of the own origin not marked `no-store` or `private`.
      `/api` and everything below it, `/sw.js` itself and every other request are never touched. Lookups ignore
      `Vary` (a module script sends an `Origin` header, and a server may vary on it; hashed files are the same
-     bytes for everyone).
+     bytes for everyone). This holds only while `/` is the static `index.html`: the shell page must never be
+     personalised (no session data in it), or it must leave the precache.
    - Cache name: `stuffcloud-<build id>`, the build id being the first 16 hex digits of a SHA-256 over the name
      and content of every output file except the worker and the source maps. Every new build gets a new cache.
    - Tools are cached when they are used (their chunks, workers and assets), so the tool budgets bound the
@@ -57,7 +59,9 @@ model in two ways:
    `no-cache` for every file). The hashed assets stay `immutable`.
 5. **CSP.** The worker needs `worker-src 'self'` (or `script-src 'self'`) and nothing else: an own file, no
    `blob:`, no `eval`, no `importScripts`. An end-to-end test registers it under a strict policy and fails on any
-   violation. The app's own header set is decided in H-01 ([#45](https://github.com/Mozra-the-great/stuffcloud/issues/45)).
+   violation. The app's own header set is decided in H-01 ([#45](https://github.com/Mozra-the-great/stuffcloud/issues/45)),
+   including a CSP on the `/sw.js` response itself (the worker runs under that one, not the page's) and the
+   `/sw.js` server rule of decision 4 for the production Caddy configuration.
 6. **Privacy check.** The `path` rule gets three exemptions, each as narrow as the worker needs, and every
    other rule (origin, method, body, content of watched files, WebSocket) applies to these requests as to any:
    - `/sw.js` without a query, as a `script` (registration) or `other` (update check) request; a page `fetch`
@@ -94,6 +98,15 @@ model in two ways:
 ## Open points
 
 None.
+
+## Removing the worker (runbook)
+
+If a deployment ever has to take the worker back (a broken build reached the cache, or offline use is switched
+off), deploy a `/sw.js` that installs at once, deletes every cache whose name starts with `stuffcloud-`, calls
+`self.registration.unregister()` and has no `fetch` listener; every browser picks it up on its next update check
+(at the latest on the next navigation, `no-cache` and `updateViaCache: 'none'`). Alternatively the app origin can send
+`Clear-Site-Data: "storage"` once, which removes the worker and its caches together with the rest of the origin's
+storage. Clearing the browser's HTTP cache alone does not remove Cache Storage.
 
 ## Alternatives considered
 

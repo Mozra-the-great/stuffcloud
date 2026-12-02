@@ -339,6 +339,16 @@ budgets went up for the kern chunks (`docs/PERFORMANCE.md`), each by the SF20 ru
 for kern: kern#208 (its `Sticker` pulls a catalogue chunk of about 2.2 KiB gzip, so the app keeps `Mascot` with code art) and
 kern#209 (the hidden header text of a scrolling table escapes its box; one local rule in `theme.css` until it ships).
 
+## Addendum: kern 0.16.1 (2026-12-02, kern#208, kern#209, PR #215)
+
+kern 0.16.1 is a patch release (no **BREAKING** item). The tarball's sha256 and sha512 were checked against the release
+notes ("Integrity") and the attached `.sha256`/`.sha512` files, the diff is one URL in `package.json` and one URL plus
+`integrity` in the lockfile, the license gate passes and `docs/THIRD-PARTY.md` follows. What it changes:
+
+- `Sticker` imports only `sticker-art.ts`, not the category tables (kern#208).
+- A visually hidden column header or caption no longer widens a table that scrolls sideways: `.k-table` is
+  `position: relative` itself (kern#209), so the app's local copy of that rule can go (follow-up PR).
+
 ## Links
 
 - Issue [#121](https://github.com/Mozra-the-great/stuffcloud/issues/121), kern

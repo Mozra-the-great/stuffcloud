@@ -169,7 +169,7 @@ describe('policy', () => {
       'private',
       'Private, max-age=60',
       'max-age=0,no-store',
-      'no-cache, private="set-cookie"',
+      'no-cache, private="x-trace"',
     ]) {
       expect(cacheable({ status: 200, type: 'basic', headers: control(value) }), value).toBe(false);
     }

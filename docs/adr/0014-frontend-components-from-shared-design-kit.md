@@ -305,6 +305,18 @@ relative }` keeps the hidden header text inside the scroll box (kern#209, delete
 tools went up by 5 to 7 KiB (`docs/PERFORMANCE.md`): kern's `Table` is its own chunk of 2.4 to 2.9 KiB gzip that each of them
 loads.
 
+## Addendum: colour picker from kern's ColorPicker (2026-12-02, #202, PR #211)
+
+The colour tool's `<input type="color">` is kern's `ColorPicker` with `field={false}` (kern 0.16.0, kern#201): only the
+swatch button and the panel, because the text field next to it is the tool's own and reads every notation the picker does
+not (named colours, `hsl()`, `oklch()`). `ColorField.svelte` passes the colour as `#rrggbb` and takes the committed value
+back through the tool's parser (`rgbFromPicker`); the panel's labels come from the catalogues (`color.picker.area`,
+`.areaText`, `.hue`), and `areaText` leaves out kern's `{color}` placeholder, whose names are English only. Accepted
+differences (decision 5): kern's panel replaces the browser's own dialog (the same in every browser and testable in jsdom,
+with the keyboard), the colour is committed when the visitor settles on it instead of on every `input` event, and the button
+is named "Pick a colour, #3a7bd5" (label plus value). The `color` budget went up to 34 KiB for the picker
+(`docs/PERFORMANCE.md`).
+
 ## Links
 
 - Issue [#121](https://github.com/Mozra-the-great/stuffcloud/issues/121), kern

@@ -97,6 +97,12 @@ copy-button column, a cell that spans the rest of the row (the MAC list) and car
 `<table>` has without its own copy of that code. The chunk is shared between the tools, so a visitor who uses two of them
 downloads it once.
 
+Raised once more with kern's `ColorPicker` for the colour tool (#202): `color` from 27 to 34 KiB. The picker (swatch button,
+panel with the saturation and brightness area, the hue slider, the colour maths and the popup anchoring) adds 3.2 KiB gzip
+in the unit-test build (29.26 KiB in total there, 25.96 KiB in `pnpm perf:build`); the rule applied to the larger number
+plus 140 B gives 33.8 KiB, rounded up to 34. The native `<input type="color">` it replaces costs nothing in the page but is
+a different dialog in every browser, cannot be named in the catalogue language and cannot be tested the same way twice.
+
 ## Changing a budget
 
 A budget goes up only in a reviewed change: the `budget` of the tool manifest, or `perf-budgets.json` for the

@@ -436,6 +436,9 @@ export const en = {
   'cron.expressionHint':
     'Five fields (minute hour day month weekday), six with seconds first, seven with a year last, or a name such as @daily.',
   'cron.timeZone': 'Time zone',
+  'cron.timeZoneError': 'Choose a time zone from the list.',
+  'cron.timeZoneNone': 'No time zone matches',
+  'cron.timeZoneToggle': 'Show time zones',
   'cron.count': 'Number of runs',
   'cron.countHint': 'From 1 to 50',
   'cron.countError': 'Enter a whole number from 1 to 50.',

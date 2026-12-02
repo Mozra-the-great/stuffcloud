@@ -8,13 +8,28 @@ import { expectKeyboardOnly } from '../support/keyboard.ts';
 
 const NOW = new Date('2026-06-01T10:00:00Z');
 
-async function open(page: Page): Promise<void> {
+/** Opens the tool; the zone is UTC unless `inUtc` is false (a field the test has typed in keeps the focus). */
+async function open(page: Page, inUtc = true): Promise<void> {
   await page.clock.setFixedTime(NOW);
   await page.goto('/tools/cron');
   await expect(
     page.getByRole('heading', { level: 1, name: /^(CRON expression|CRON-Ausdruck)$/ }),
   ).toBeVisible();
-  await page.getByRole('combobox', { name: /^(Time zone|Zeitzone)$/ }).selectOption('UTC');
+  if (inUtc) {
+    await chooseZone(page, 'UTC');
+  }
+}
+
+function zoneField(page: Page): ReturnType<Page['getByRole']> {
+  return page.getByRole('combobox', { name: /^(Time zone|Zeitzone)$/ });
+}
+
+/** Types the exact name of a zone into the time zone field and commits it with Enter. */
+async function chooseZone(page: Page, name: string): Promise<void> {
+  const field = zoneField(page);
+  await field.fill(name);
+  await field.press('Enter');
+  await expect(field).toHaveValue(name);
 }
 
 function expression(page: Page): ReturnType<Page['getByRole']> {
@@ -48,7 +63,7 @@ test.describe('cron', () => {
   });
 
   test('can be used with the keyboard alone', async ({ page }) => {
-    await open(page);
+    await open(page, false);
     await expectKeyboardOnly(page, 'cron');
   });
 
@@ -88,7 +103,7 @@ test.describe('cron', () => {
   test('chooses the time zone and the number of runs with the keyboard', async ({ page, a11y }) => {
     await open(page);
     await expression(page).fill('0 9 * * *');
-    const zone = page.getByRole('combobox', { name: 'Time zone' });
+    const zone = zoneField(page);
     await zone.focus();
     await page.keyboard.press('Tab');
     const count = page.getByRole('spinbutton', { name: 'Number of runs' });
@@ -96,7 +111,7 @@ test.describe('cron', () => {
     await count.fill('3');
     await expect(utcColumn(page)).toHaveCount(3);
 
-    await zone.selectOption('Asia/Kolkata');
+    await chooseZone(page, 'Asia/Kolkata');
     await expect(utcColumn(page).first()).toHaveText('2026-06-02 03:30:00');
     await expect(page.getByRole('columnheader', { name: 'Time in Asia/Kolkata' })).toBeVisible();
     await expect(status(page)).toContainText('At 09:00 every day. Next run:');
@@ -108,11 +123,47 @@ test.describe('cron', () => {
     await a11y.check(page, 'cron: bad count');
   });
 
+  test('searches the zone list by typing and chooses with the arrow keys', async ({
+    page,
+    a11y,
+  }) => {
+    await open(page);
+    await expression(page).fill('0 9 * * *');
+    const zone = zoneField(page);
+    await zone.fill('kolk');
+    await expect(page.getByRole('option')).toHaveText(['Asia/Kolkata']);
+    await a11y.check(page, 'cron: zone list open');
+    await page.keyboard.press('ArrowDown');
+    await page.keyboard.press('Enter');
+    await expect(zone).toHaveValue('Asia/Kolkata');
+    await expect(page.getByRole('option')).toHaveCount(0);
+    await expect(utcColumn(page).first()).toHaveText('2026-06-02 03:30:00');
+
+    await zone.fill('nowhere/zone');
+    await expect(page.getByText('No time zone matches').first()).toBeAttached();
+    await a11y.check(page, 'cron: no zone matches');
+
+    await zone.fill('');
+    await zone.press('Enter');
+    await expect(page.getByText('Choose a time zone from the list.').first()).toBeVisible();
+    await expect(page.getByRole('table')).toHaveCount(0);
+    await a11y.check(page, 'cron: no zone');
+  });
+
+  test('opens the zone list with its button and chooses with the mouse', async ({ page }) => {
+    await open(page);
+    await page.getByRole('button', { name: 'Show time zones' }).click();
+    await expect(page.getByRole('option').first()).toHaveText('UTC');
+    await page.getByRole('option', { name: 'Asia/Tokyo' }).click();
+    await expect(zoneField(page)).toHaveValue('Asia/Tokyo');
+    await expect(page.getByRole('columnheader', { name: 'Time in Asia/Tokyo' })).toBeVisible();
+  });
+
   test('skips the hour that does not exist when the clock goes forward', async ({ page }) => {
     await open(page);
     await page.clock.setFixedTime(new Date('2026-03-27T12:00:00Z'));
     await page.reload();
-    await page.getByRole('combobox', { name: 'Time zone' }).selectOption('Europe/Berlin');
+    await chooseZone(page, 'Europe/Berlin');
     await expression(page).fill('30 2 * * *');
     await page.getByRole('spinbutton', { name: 'Number of runs' }).fill('3');
     await expect(utcColumn(page)).toHaveText([

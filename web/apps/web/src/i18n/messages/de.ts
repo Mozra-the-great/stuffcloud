@@ -441,6 +441,9 @@ export const de: Readonly<Record<MessageKey, Message>> = {
   'cron.expressionHint':
     'Fünf Felder (Minute Stunde Tag Monat Wochentag), sechs mit Sekunden vorn, sieben mit Jahr hinten oder ein Name wie @daily.',
   'cron.timeZone': 'Zeitzone',
+  'cron.timeZoneError': 'Wähle eine Zeitzone aus der Liste.',
+  'cron.timeZoneNone': 'Keine Zeitzone gefunden',
+  'cron.timeZoneToggle': 'Zeitzonen anzeigen',
   'cron.count': 'Anzahl der Ausführungen',
   'cron.countHint': 'Von 1 bis 50',
   'cron.countError': 'Gib eine ganze Zahl von 1 bis 50 ein.',

@@ -36,5 +36,12 @@ Object.defineProperty(window, 'scrollTo', {
   value: (): void => undefined,
 });
 
+/** Nor does it scroll an element into view (kern's Combobox keeps the active option visible). */
+Object.defineProperty(Element.prototype, 'scrollIntoView', {
+  configurable: true,
+  writable: true,
+  value: (): void => undefined,
+});
+
 /** Routes load through dynamic imports, which are slow the first time on a busy machine. */
 configure({ asyncUtilTimeout: 5000 });

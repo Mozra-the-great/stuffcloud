@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Input, Select, StatusMessage } from '@mozra-the-great/kern';
+  import { Combobox, Input, StatusMessage } from '@mozra-the-great/kern';
   import { i18n, t } from '../../i18n/index.ts';
   import CopyButton from '../../app/CopyButton.svelte';
   import ToolFrame from '../../app/ToolFrame.svelte';
@@ -10,11 +10,19 @@
   import { browserTimeZone, listTimeZones } from './time-zone.ts';
 
   let expression = $state('*/15 9-17 * * 1-5');
-  let timeZone = $state(browserTimeZone());
+  const startZone = browserTimeZone();
+  // What the time zone field holds: the empty string while it is cleared.
+  let zoneField = $state(startZone);
+  // The zone in use: the last one the field named (Intl throws on an empty one).
+  let timeZone = $state(startZone);
   let countText = $state(String(DEFAULT_RUNS));
   let status = $state('');
 
-  const zoneOptions = listTimeZones().map((name) => ({ value: name, label: name }));
+  // The browser's own zone is offered even when its list spells the name another way.
+  const knownZones = listTimeZones();
+  const zoneOptions = (
+    knownZones.includes(startZone) ? knownZones : [startZone, ...knownZones]
+  ).map((name) => ({ value: name, label: name }));
 
   const parsed = $derived(parseCron(expression));
   const schedule = $derived(parsed.ok ? parsed.schedule : undefined);
@@ -40,11 +48,12 @@
   }
 
   const problem = $derived(parsed.ok ? '' : parsed.errors.map(errorText).join(' '));
+  const zoneProblem = $derived(zoneField === '' ? t('cron.timeZoneError') : '');
   const explanation = $derived(schedule === undefined ? '' : explainCron(schedule, i18n.locale));
 
   // The runs are computed from the moment the expression, zone or count last changed.
   const runs = $derived.by(() => {
-    if (schedule === undefined || count === undefined) {
+    if (schedule === undefined || count === undefined || zoneField === '') {
       return undefined;
     }
     return nextRuns(schedule, { from: Date.now(), count, timeZone });
@@ -75,11 +84,22 @@
       status = problem;
       return;
     }
+    if (zoneField === '') {
+      status = zoneProblem;
+      return;
+    }
     const first = runs?.runs[0];
     status =
       first === undefined
         ? explanation
         : t('cron.announce.runs', { explanation, next: localFormat.format(first) });
+  }
+
+  function onZone(zone: string): void {
+    if (zone !== '') {
+      timeZone = zone;
+    }
+    announce();
   }
 
   // Not `bind:value`: on a number field Svelte binds a number (or null when it is empty).
@@ -89,8 +109,8 @@
 </script>
 
 <!--
-  kern has a DataTable for the table of runs and a Combobox for the time zone list (about 420 names); they stay a
-  plain <table> and the base Select for now (follow-up #202, ADR 0014 final addendum).
+  kern has a DataTable for the table of runs; it stays a plain <table> until kern has row headers
+  (kern#198, follow-up #202, ADR 0014 final addendum).
 -->
 <ToolFrame id="cron">
   <div class="tool">
@@ -108,11 +128,15 @@
         onchange={announce}
       />
       <div class="grid">
-        <Select
+        <Combobox
           label={t('cron.timeZone')}
           options={zoneOptions}
-          bind:value={timeZone}
-          onchange={announce}
+          bind:value={zoneField}
+          error={zoneProblem}
+          announce={false}
+          noResults={t('cron.timeZoneNone')}
+          toggleLabel={t('cron.timeZoneToggle')}
+          onchange={onZone}
         />
         <Input
           keepHint

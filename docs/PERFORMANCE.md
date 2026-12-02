@@ -40,7 +40,7 @@ rounded up to a whole KiB (a budget of 0 stays 0: a tool without a worker that g
 | -------------- | ------------ | ------ | ------------ | ------ |
 | base64         | 28.41        | 33     | 2.20         | 3      |
 | color          | 17.30        | 20     | 0.00         | 0      |
-| cron           | 15.93        | 19     | 0.00         | 0      |
+| cron           | 15.93        | 24     | 0.00         | 0      |
 | diff           | 15.12        | 18     | 4.61         | 6      |
 | hash           | 16.97        | 20     | 2.83         | 4      |
 | json-formatter | 20.31        | 24     | 0.00         | 0      |
@@ -80,6 +80,12 @@ bumps add about 260 B to the tool, which had 370 B of room, and CI measured 2460
 the rule applied to that measurement gives 27.65 KiB, rounded up to 28. No cheap size reduction exists: the tool's own page
 chunk is 4.5 KiB gzip and the rest is the shared parts every PDF tool is charged for (the session, `FileDrop`, `Select`,
 `Sticker`, `ToolFrame`, the worker pool), which are needed by the page.
+
+Raised again with kern's `Combobox` for the cron tool's time zone list (#202): `cron` to 24 KiB. The combobox (its own
+chunk, the list popup and the anchoring code) adds 2.5 KiB to the tool: 16.00 to 18.50 KiB in `pnpm perf:build`, 20.35 KiB
+in the unit-test build; the rule applied to the larger number (plus the 140 B a Linux CI build adds) gives 23.6 KiB,
+rounded up to 24. The list of about 420 names is searchable by typing now, which the native `Select` is not
+(it only jumps to the first letter), and the field keeps the zone in use when the text is no zone name.
 
 ## Changing a budget
 

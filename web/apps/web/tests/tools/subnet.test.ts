@@ -394,7 +394,9 @@ describe('summarise', () => {
   const LIST = 'Networks, addresses and ranges';
 
   function networks(): string[] {
-    return screen.getAllByRole('listitem').map((item) => item.textContent);
+    return within(screen.getByRole('main'))
+      .getAllByRole('listitem')
+      .map((item) => item.textContent);
   }
 
   it('joins the neighbours of the example into one network and keeps the other', async () => {

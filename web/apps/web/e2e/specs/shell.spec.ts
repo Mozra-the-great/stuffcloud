@@ -189,27 +189,51 @@ test.describe('phone menu', () => {
   }) => {
     await page.goto('/');
     const header = page.locator('header');
-    const toggle = header.getByRole('button', { name: 'Open menu' });
+    const toggle = header.getByRole('button', { name: 'Menu' });
     await expect(toggle).toHaveAttribute('aria-expanded', 'false');
     await expect(header.getByRole('link', { name: 'Tools' })).toBeHidden();
 
     await toggle.click();
-    await expect(header.getByRole('button', { name: 'Close menu' })).toHaveAttribute(
-      'aria-expanded',
-      'true',
-    );
+    await expect(toggle).toHaveAttribute('aria-expanded', 'true');
     await expect(header.getByRole('link', { name: 'Tools' })).toBeVisible();
     await a11y.check(page, 'phone menu open');
 
     await page.keyboard.press('Escape');
-    await expect(header.getByRole('button', { name: 'Open menu' })).toBeFocused();
+    await expect(toggle).toBeFocused();
     await expect(header.getByRole('link', { name: 'Tools' })).toBeHidden();
 
-    await header.getByRole('button', { name: 'Open menu' }).click();
+    await toggle.click();
     await header.getByRole('link', { name: 'Tools' }).click();
     await expect(page.getByRole('heading', { level: 1, name: 'Tools' })).toBeFocused();
     // The menu belongs to one page: after the navigation it is closed again.
-    await expect(header.getByRole('button', { name: 'Open menu' })).toHaveAttribute(
+    await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+  });
+
+  test('stays one row at 320 pixels, with search and language inside the menu', async ({
+    page,
+    a11y,
+  }) => {
+    await page.setViewportSize({ width: 320, height: 640 });
+    await page.goto('/');
+    const header = page.locator('header.k-navbar');
+    // Brand and menu button on one row: the actions do not wrap into extra rows (kern 0.16.0 `actionsInMenu`).
+    const height = await header.evaluate((el) => el.getBoundingClientRect().height);
+    expect(height).toBeLessThanOrEqual(96);
+    await expect(header.getByRole('button', { name: /Search tools/ })).toBeHidden();
+    await expect(header.getByRole('button', { name: 'Deutsch' })).toBeHidden();
+
+    await header.getByRole('button', { name: 'Menu' }).click();
+    await expect(header.getByRole('button', { name: /Search tools/ })).toBeVisible();
+    await expect(header.getByRole('button', { name: 'Deutsch' })).toBeVisible();
+    const overflow = await page.evaluate(
+      () => document.documentElement.scrollWidth > document.documentElement.clientWidth,
+    );
+    expect(overflow).toBe(false);
+    await a11y.check(page, 'phone 320, menu open');
+
+    await header.getByRole('button', { name: /Search tools/ }).click();
+    await expect(page.getByRole('dialog')).toBeVisible();
+    await expect(header.getByRole('button', { name: 'Menu' })).toHaveAttribute(
       'aria-expanded',
       'false',
     );
@@ -217,7 +241,7 @@ test.describe('phone menu', () => {
 
   test('the language switch works from the menu', async ({ page }) => {
     await page.goto('/');
-    await page.getByRole('button', { name: 'Open menu' }).click();
+    await page.getByRole('button', { name: 'Menu' }).click();
     await page.getByRole('button', { name: 'Deutsch' }).click();
     await expect(page.getByRole('heading', { level: 1 })).toHaveText(
       'Deine Sachen in deiner Cloud.',

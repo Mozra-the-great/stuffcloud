@@ -1,11 +1,8 @@
 <script lang="ts">
+  import { Input, Button, Checkbox, StatusMessage } from '@mozra-the-great/kern';
   import { i18n, t, type MessageKey } from '../../i18n/index.ts';
   import CopyButton from '../../app/CopyButton.svelte';
   import ToolFrame from '../../app/ToolFrame.svelte';
-  import ToolStatus from '../../app/ToolStatus.svelte';
-  import Button from '../../ui/Button.svelte';
-  import Checkbox from '../../ui/Checkbox.svelte';
-  import Input from '../../ui/Input.svelte';
   import {
     DEFAULT_LENGTH,
     MAX_LENGTH,
@@ -77,6 +74,7 @@
   <div class="tool">
     <section class="block">
       <Input
+        keepHint
         type="number"
         inputmode="numeric"
         min={minimum}
@@ -102,7 +100,7 @@
       <div>
         <Button onclick={again} disabled={!result.ok}>{t('password.generate')}</Button>
       </div>
-      <ToolStatus message={status} />
+      <StatusMessage data-tool-status tone="ok" message={status} />
     </section>
 
     {#if result.ok}
@@ -129,13 +127,13 @@
   .tool {
     display: flex;
     flex-direction: column;
-    gap: var(--space-40);
+    gap: var(--k-space-8);
   }
 
   .block {
     display: flex;
     flex-direction: column;
-    gap: var(--space-16);
+    gap: var(--k-space-4);
     max-width: 760px;
   }
 
@@ -149,47 +147,47 @@
   .kinds {
     display: flex;
     flex-direction: column;
-    gap: var(--space-8);
+    gap: var(--k-space-2);
     margin: 0;
     padding: 0;
     border: 0;
   }
 
   .legend {
-    padding: 0 0 var(--space-8);
-    font: 12px var(--mono);
+    padding: 0 0 var(--k-space-2);
+    font: 12px var(--k-font-mono);
     letter-spacing: 1px;
-    color: var(--mut);
+    color: var(--k-fg-muted);
     text-transform: uppercase;
   }
 
   .problem {
     margin: 0;
-    font: 13px var(--mono);
-    color: var(--pink2);
+    font: 13px var(--k-font-mono);
+    color: var(--k-danger);
   }
 
   .result {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: var(--space-16);
+    gap: var(--k-space-4);
   }
 
   .password {
-    font: 500 22px/1.4 var(--mono);
+    font: 500 22px/1.4 var(--k-font-mono);
     overflow-wrap: anywhere;
     word-break: break-all;
   }
 
   .meter {
     margin: 0;
-    font: 500 16px/1.4 var(--mono);
+    font: 500 16px/1.4 var(--k-font-mono);
   }
 
   .note {
     margin: 0;
-    font: 13px var(--mono);
-    color: var(--mut);
+    font: 13px var(--k-font-mono);
+    color: var(--k-fg-muted);
   }
 </style>

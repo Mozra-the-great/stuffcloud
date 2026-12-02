@@ -4,6 +4,13 @@ import { join, relative, resolve } from 'node:path';
 import { STICKER_NAMES } from '@stuffcloud/tools';
 import { build } from 'vite';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import {
+  check,
+  formatFailures,
+  readBudgets,
+  readBuild,
+  readToolLimits,
+} from '../scripts/perf-budget.ts';
 import { appRoot } from './helpers.ts';
 
 let outDir = '';
@@ -22,7 +29,8 @@ beforeAll(async () => {
     root: appRoot,
     configFile: resolve(appRoot, 'vite.config.ts'),
     logLevel: 'silent',
-    build: { outDir, emptyOutDir: true },
+    // The manifest maps the chunks to the tools for the performance budgets (below).
+    build: { outDir, emptyOutDir: true, manifest: true },
   });
   for (const path of walk(outDir)) {
     files.set(relative(outDir, path).replaceAll('\\', '/'), path);
@@ -43,6 +51,25 @@ describe('production build output', () => {
   it('emits the app page and the component gallery', () => {
     expect(files.has('index.html')).toBe(true);
     expect(files.has('gallery.html')).toBe(true);
+  });
+
+  it('ships kern’s Code theme only, and both pages select it (ADR 0014)', () => {
+    for (const page of ['index.html', 'gallery.html']) {
+      const html = readFileSync(files.get(page) ?? '', 'utf8');
+      expect(html).toMatch(/<html[^>]*data-theme="code"/);
+      expect(html).not.toMatch(/<body[^>]*data-theme/);
+    }
+    const css = text(/\.css$/).join('\n');
+    expect(css).toMatch(/\[data-theme\^=['"]?code['"]?\]/);
+    expect(css).toContain('--k-bg:#101012');
+    // The design has no body line height: kern's Code theme sets `normal` itself (kern#145), so the app
+    // carries no override.
+    expect(css).not.toContain('body[data-theme]{line-height');
+    // On the root the theme follows the reader's default font size (kern#144), not a px size.
+    expect(css).toMatch(/font-size:calc\(var\(--k-root-scale\)\s*\*\s*1rem\)/);
+    for (const other of ['flower', 'pop', 'line']) {
+      expect(css).not.toMatch(new RegExp(`\\[data-theme\\^=['"]?${other}['"]?\\]`));
+    }
   });
 
   it('emits all six font files as separate assets (never inlined)', () => {
@@ -109,13 +136,18 @@ describe('production build output', () => {
   it('ships the mascot motion as a transform-only, reduced-motion-aware stylesheet', () => {
     const css = text(/\.css$/).join('\n');
     const has = (pattern: RegExp): boolean => pattern.test(css);
-    // The minifier writes `steps(1)` as `step-end` and `100%` as `to`; same meaning.
-    expect(has(/animation:1\.2s step-end infinite [\w-]*bob\}/), 'two-step idle animation').toBe(
-      true,
-    );
+    // kern's Mascot reads the period and the offset from theme tokens with the design's values as
+    // fallbacks; no theme sets them, so 1.2 s and 4 px are what ships. The minifier writes `100%` as `to`.
+    expect(has(/--k-mascot-bob-(?:period|offset)\s*:/), 'no theme overrides the bob').toBe(false);
     expect(
       has(
-        /@keyframes [\w-]*bob\{0%,49%\{transform:translateY\(0\)\}50%,to\{transform:translateY\(-4px\)\}\}/,
+        /animation:[\w-]*bob var\(--k-mascot-bob-period,1\.2s\) (?:steps\(1\)|step-end) infinite\}/,
+      ),
+      'two-step idle animation',
+    ).toBe(true);
+    expect(
+      has(
+        /@keyframes [\w-]*bob\{0%,49%\{transform:translateY\(0\)\}50%,to\{transform:translateY\(calc\(var\(--k-mascot-bob-offset,4px\) \* -1\)\)\}\}/,
       ),
       'transform-only keyframes',
     ).toBe(true);
@@ -126,6 +158,23 @@ describe('production build output', () => {
       'reduced motion shows the still pose',
     ).toBe(true);
     expect(has(/image-rendering:pixelated/), 'pixelated scaling').toBe(true);
+  });
+
+  // The same check as `pnpm check-budgets` in CI (job `perf`), so a local `pnpm test` shows an
+  // exceeded budget too. docs/PERFORMANCE.md has the numbers and the rules.
+  it('stays within every performance budget: the shell and each tool, as gzip', async () => {
+    const findings = check(readBuild(outDir), readBudgets(), await readToolLimits());
+    expect(formatFailures(findings), 'a budget is exceeded').toContain(
+      '0 performance budgets exceeded',
+    );
+    expect(findings.length).toBeGreaterThan(50);
+    // Nothing is vacuous: the shell's script is real code, and the PDF tools reach the pdf.js engine.
+    const size = (scope: string, metric: string): number =>
+      findings.find((finding) => finding.scope === scope && finding.metric === metric)?.gzipBytes ??
+      0;
+    expect(size('shell', 'script')).toBeGreaterThan(20_000);
+    expect(size('tool pdf-split', 'assets')).toBeGreaterThan(200_000);
+    expect(size('tool uuid', 'assets')).toBe(0);
   });
 
   it('keeps the benchmark out of the build', () => {
@@ -150,9 +199,9 @@ describe('production build output', () => {
     }
   });
 
-  it('keeps the design tokens in the shipped stylesheet', () => {
+  it("keeps kern's Code theme tokens in the shipped stylesheet", () => {
     const css = text(/\.css$/).join('\n');
-    expect(css).toContain('--bg:#101012');
-    expect(css).toContain('--pix:"Silkscreen"');
+    expect(css).toContain('--k-bg:#101012');
+    expect(css).toContain('--k-font-display:"Silkscreen"');
   });
 });

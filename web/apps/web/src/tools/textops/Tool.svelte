@@ -1,15 +1,10 @@
 <script lang="ts">
+  import { Input, Select, Button, Checkbox, Textarea, StatusMessage } from '@mozra-the-great/kern';
   import type { WorkerPool } from '@stuffcloud/tools';
   import { i18n, t, type MessageKey } from '../../i18n/index.ts';
   import CopyButton from '../../app/CopyButton.svelte';
-  import { saveText } from '../../app/download.ts';
-  import TextArea from '../../app/TextArea.svelte';
+  import DownloadButton from '../../app/DownloadButton.svelte';
   import ToolFrame from '../../app/ToolFrame.svelte';
-  import ToolStatus from '../../app/ToolStatus.svelte';
-  import Button from '../../ui/Button.svelte';
-  import Checkbox from '../../ui/Checkbox.svelte';
-  import Input from '../../ui/Input.svelte';
-  import Select from '../../ui/Select.svelte';
   import { CASE_STYLES, type CaseStyle } from './case.ts';
   import type { Counts } from './count.ts';
   import type { TrimMode } from './lines.ts';
@@ -263,17 +258,13 @@
     text = resultText;
     status = t('textops.moved');
   }
-
-  function download(): void {
-    saveText('text.txt', resultText);
-  }
 </script>
 
 <ToolFrame id="textops">
   <div class="tool">
     <section class="block">
       <h2 class="heading">{t('textops.text')}</h2>
-      <TextArea
+      <Textarea
         label={t('textops.input')}
         bind:value={text}
         error={textError}
@@ -331,6 +322,7 @@
         <Checkbox label={t('textops.number.pad')} bind:checked={pad} />
       {:else if operation === 'replace'}
         <Input
+          keepHint
           label={t('textops.replace.find')}
           hint={regex ? t('textops.replace.findHintRegex') : t('textops.replace.findHint')}
           error={findError}
@@ -361,7 +353,7 @@
 
     <section class="block" aria-busy={working}>
       <h2 class="heading">{t('textops.result')}</h2>
-      <TextArea
+      <Textarea
         label={t('textops.output')}
         value={resultText}
         readonly
@@ -370,15 +362,18 @@
       />
       <div class="actions">
         <CopyButton text={resultText} label={t('textops.copy')} value={t('textops.copiedValue')} />
-        <Button variant="ghost" size="compact" disabled={resultText === ''} onclick={download}>
-          {t('textops.download')}
-        </Button>
-        <Button variant="ghost" size="compact" disabled={resultText === ''} onclick={useResult}>
+        <DownloadButton
+          label={t('textops.download')}
+          name="text.txt"
+          text={resultText}
+          disabled={resultText === ''}
+        />
+        <Button variant="secondary" size="sm" disabled={resultText === ''} onclick={useResult}>
           {t('textops.use')}
         </Button>
       </div>
-      <ToolStatus message={status} />
-      <ToolStatus kind="alert" message={failure} />
+      <StatusMessage data-tool-status tone="ok" message={status} />
+      <StatusMessage data-tool-status kind="alert" message={failure} />
     </section>
   </div>
 </ToolFrame>
@@ -387,13 +382,13 @@
   .tool {
     display: flex;
     flex-direction: column;
-    gap: var(--space-40);
+    gap: var(--k-space-8);
   }
 
   .block {
     display: flex;
     flex-direction: column;
-    gap: var(--space-16);
+    gap: var(--k-space-4);
     max-width: 760px;
   }
 
@@ -406,9 +401,9 @@
 
   .subheading {
     margin: 0;
-    font: 12px var(--mono);
+    font: 12px var(--k-font-mono);
     letter-spacing: 1px;
-    color: var(--mut);
+    color: var(--k-fg-muted);
     text-transform: uppercase;
     font-weight: 400;
   }
@@ -416,28 +411,28 @@
   .actions {
     display: flex;
     flex-wrap: wrap;
-    gap: var(--space-12);
+    gap: var(--k-space-3);
   }
 
   .counts {
     display: grid;
     grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
-    gap: var(--space-12);
+    gap: var(--k-space-3);
     margin: 0;
   }
 
   .count {
-    padding: var(--space-8) var(--space-12);
-    border: 1px solid var(--line);
+    padding: var(--k-space-2) var(--k-space-3);
+    border: 1px solid var(--k-line);
   }
 
   .count dt {
-    font: 12px var(--mono);
-    color: var(--mut);
+    font: 12px var(--k-font-mono);
+    color: var(--k-fg-muted);
   }
 
   .count dd {
     margin: 0;
-    font: 500 18px/1.4 var(--mono);
+    font: 500 18px/1.4 var(--k-font-mono);
   }
 </style>

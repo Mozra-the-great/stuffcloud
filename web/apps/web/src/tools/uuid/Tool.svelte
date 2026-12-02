@@ -1,14 +1,9 @@
 <script lang="ts">
+  import { Input, Select, Button, Checkbox, Textarea, StatusMessage } from '@mozra-the-great/kern';
   import { t } from '../../i18n/index.ts';
   import CopyButton from '../../app/CopyButton.svelte';
-  import { saveText } from '../../app/download.ts';
-  import TextArea from '../../app/TextArea.svelte';
+  import DownloadButton from '../../app/DownloadButton.svelte';
   import ToolFrame from '../../app/ToolFrame.svelte';
-  import ToolStatus from '../../app/ToolStatus.svelte';
-  import Button from '../../ui/Button.svelte';
-  import Checkbox from '../../ui/Checkbox.svelte';
-  import Input from '../../ui/Input.svelte';
-  import Select from '../../ui/Select.svelte';
   import {
     DEFAULT_COUNT,
     MAX_COUNT,
@@ -68,10 +63,6 @@
   function onCount(event: Event & { currentTarget: HTMLInputElement }): void {
     countText = event.currentTarget.value;
   }
-
-  function download(): void {
-    saveText(`uuid-${version}.txt`, `${text}\n`);
-  }
 </script>
 
 <ToolFrame id="uuid">
@@ -79,6 +70,7 @@
     <section class="block">
       <Select label={t('uuid.version')} options={versionOptions} bind:value={version} />
       <Input
+        keepHint
         type="number"
         inputmode="numeric"
         min={MIN_COUNT}
@@ -97,15 +89,17 @@
           onclick={() => {
             make(true);
           }}
-          disabled={countProblem !== ''}>{t('uuid.generate')}</Button
+          disabled={countProblem !== ''}
         >
+          {t('uuid.generate')}
+        </Button>
       </div>
-      <ToolStatus message={status} />
+      <StatusMessage data-tool-status tone="ok" message={status} />
     </section>
 
     <section class="block">
       <h2 class="heading">{t('uuid.result')}</h2>
-      <TextArea
+      <Textarea
         label={t('uuid.list')}
         value={text}
         readonly
@@ -114,9 +108,12 @@
       />
       <div class="actions">
         <CopyButton {text} label={t('uuid.copy')} value={t('uuid.copiedValue')} />
-        <Button variant="ghost" size="compact" disabled={text === ''} onclick={download}>
-          {t('uuid.download')}
-        </Button>
+        <DownloadButton
+          label={t('uuid.download')}
+          name={`uuid-${version}.txt`}
+          text={`${text}\n`}
+          disabled={text === ''}
+        />
       </div>
       <p class="note">{t(version === 'v7' ? 'uuid.noteV7' : 'uuid.noteV4')}</p>
     </section>
@@ -127,13 +124,13 @@
   .tool {
     display: flex;
     flex-direction: column;
-    gap: var(--space-40);
+    gap: var(--k-space-8);
   }
 
   .block {
     display: flex;
     flex-direction: column;
-    gap: var(--space-16);
+    gap: var(--k-space-4);
     max-width: 760px;
   }
 
@@ -147,12 +144,12 @@
   .actions {
     display: flex;
     flex-wrap: wrap;
-    gap: var(--space-12);
+    gap: var(--k-space-3);
   }
 
   .note {
     margin: 0;
-    font: 13px var(--mono);
-    color: var(--mut);
+    font: 13px var(--k-font-mono);
+    color: var(--k-fg-muted);
   }
 </style>

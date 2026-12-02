@@ -1,13 +1,16 @@
 <script lang="ts">
+  import {
+    Input,
+    Select,
+    Button,
+    Checkbox,
+    Textarea,
+    saveBlob,
+    saveText,
+    StatusMessage,
+  } from '@mozra-the-great/kern';
   import { t, type MessageKey } from '../../i18n/index.ts';
-  import { saveBlob, saveText } from '../../app/download.ts';
-  import TextArea from '../../app/TextArea.svelte';
   import ToolFrame from '../../app/ToolFrame.svelte';
-  import ToolStatus from '../../app/ToolStatus.svelte';
-  import Button from '../../ui/Button.svelte';
-  import Checkbox from '../../ui/Checkbox.svelte';
-  import Input from '../../ui/Input.svelte';
-  import Select from '../../ui/Select.svelte';
   import { ECC_LEVELS, buildQr, type QrResult } from './check.ts';
   import type { Ecc } from './matrix.ts';
   import {
@@ -160,16 +163,16 @@
     const bytes = await encodePng(
       rasterise(code.scene, scale, Math.max(side, code.scene.side * scale)),
     );
-    saveBlob('qr-code.png', new Blob([bytes], { type: 'image/png' }));
-    status = t('qr.savedPng', { size: side });
+    const saved = saveBlob('qr-code.png', new Blob([bytes], { type: 'image/png' }));
+    status = saved.ok ? t('qr.savedPng', { size: side }) : t('tool.downloadFailed');
   }
 
   function downloadSvg(): void {
     if (code === undefined) {
       return;
     }
-    saveText('qr-code.svg', code.svg, 'image/svg+xml');
-    status = t('qr.savedSvg');
+    const saved = saveText('qr-code.svg', code.svg, 'image/svg+xml');
+    status = saved.ok ? t('qr.savedSvg') : t('tool.downloadFailed');
   }
 </script>
 
@@ -179,7 +182,7 @@
       <h2 class="heading">{t('qr.content')}</h2>
       <Select label={t('qr.kind')} options={kindOptions} bind:value={kind} />
       {#if kind === 'text'}
-        <TextArea
+        <Textarea
           label={t('qr.text')}
           hint={t('qr.textHint')}
           bind:value={text}
@@ -246,9 +249,11 @@
           <Button
             onclick={() => {
               void downloadPng();
-            }}>{t('qr.downloadPng')}</Button
+            }}
           >
-          <Button variant="ghost" onclick={downloadSvg}>{t('qr.downloadSvg')}</Button>
+            {t('qr.downloadPng')}
+          </Button>
+          <Button variant="secondary" onclick={downloadSvg}>{t('qr.downloadSvg')}</Button>
         </div>
         <div class="encoded" role="group" aria-labelledby="qr-content-label">
           <p class="label" id="qr-content-label">{t('qr.encoded')}</p>
@@ -257,8 +262,8 @@
       {:else if problem !== ''}
         <p class="note">{problem}</p>
       {/if}
-      <ToolStatus message={status} />
-      <ToolStatus kind="alert" message={failure} />
+      <StatusMessage data-tool-status tone="ok" message={status} />
+      <StatusMessage data-tool-status kind="alert" message={failure} />
     </section>
   </div>
 </ToolFrame>
@@ -267,13 +272,13 @@
   .tool {
     display: flex;
     flex-direction: column;
-    gap: var(--space-40);
+    gap: var(--k-space-8);
   }
 
   .block {
     display: flex;
     flex-direction: column;
-    gap: var(--space-16);
+    gap: var(--k-space-4);
     max-width: 760px;
   }
 
@@ -288,42 +293,42 @@
     width: min(100%, 280px);
     height: auto;
     aspect-ratio: 1;
-    border: 1px solid var(--line);
+    border: 1px solid var(--k-line);
     image-rendering: pixelated;
     background: #ffffff;
   }
 
   .scan {
     margin: 0;
-    font: 14px/1.5 var(--mono);
-    color: var(--green);
+    font: 14px/1.5 var(--k-font-mono);
+    color: var(--k-ok);
   }
 
   .note {
     margin: 0;
-    font: 13px var(--mono);
-    color: var(--mut);
+    font: 13px var(--k-font-mono);
+    color: var(--k-fg-muted);
   }
 
   .actions {
     display: flex;
     flex-wrap: wrap;
-    gap: var(--space-12);
+    gap: var(--k-space-3);
   }
 
   .label {
-    margin: 0 0 var(--space-8);
-    font: 12px var(--mono);
+    margin: 0 0 var(--k-space-2);
+    font: 12px var(--k-font-mono);
     letter-spacing: 1px;
-    color: var(--mut);
+    color: var(--k-fg-muted);
     text-transform: uppercase;
   }
 
   .payload {
     margin: 0;
-    padding: var(--space-12) var(--space-14);
-    border: 1px solid var(--line);
-    font: 14px/1.5 var(--mono);
+    padding: var(--k-space-3) var(--k-space-3-5);
+    border: 1px solid var(--k-line);
+    font: 14px/1.5 var(--k-font-mono);
     white-space: pre-wrap;
     overflow-wrap: anywhere;
   }

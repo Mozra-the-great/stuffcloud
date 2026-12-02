@@ -4,19 +4,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { i18n } from '../../src/i18n/index.ts';
 import manifest from '../../src/tools/uuid/manifest.ts';
 import { v7Milliseconds } from '../../src/tools/uuid/uuid.ts';
-import { toaster } from '../../src/ui/toast.svelte.ts';
+import { toast } from '@mozra-the-great/kern';
 import { openTool } from '../tool-helpers.ts';
+import { captureDownloads, type DownloadCapture } from '../download-capture.ts';
+import { fieldErrorText } from '../helpers.ts';
 
-const downloads = vi.hoisted(() => ({
-  saved: [] as { name: string; text: string }[],
-}));
-
-vi.mock('../../src/app/download.ts', () => ({
-  saveText: (name: string, text: string) => {
-    downloads.saved.push({ name, text });
-  },
-  saveBlob: () => undefined,
-}));
+let downloads: DownloadCapture;
 
 type User = ReturnType<typeof userEvent.setup>;
 
@@ -24,11 +17,11 @@ const V4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}
 const V7 = /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 
 beforeEach(() => {
-  downloads.saved = [];
+  downloads = captureDownloads();
 });
 
 afterEach(() => {
-  toaster.clear();
+  toast.clear();
   vi.restoreAllMocks();
   i18n.setLocale('en');
 });
@@ -46,7 +39,7 @@ function count(): HTMLInputElement {
 }
 
 function statusText(): string {
-  return [...document.querySelectorAll('main .tool-status')]
+  return [...document.querySelectorAll('main [data-tool-status]')]
     .map((region) => region.textContent.trim())
     .join('');
 }
@@ -147,9 +140,7 @@ describe('uuid', () => {
     for (const bad of ['0', '1001', '-1', '']) {
       await setCount(user, bad);
       expect(uuids()).toEqual([]);
-      expect(document.querySelector('.sc-fld__error')?.textContent).toBe(
-        'Enter a whole number from 1 to 1,000.',
-      );
+      expect(fieldErrorText()).toBe('Enter a whole number from 1 to 1,000.');
       expect(count().getAttribute('aria-invalid')).toBe('true');
       expect(
         screen.getByRole<HTMLButtonElement>('button', { name: 'Generate new UUIDs' }).disabled,
@@ -160,7 +151,7 @@ describe('uuid', () => {
     }
     await setCount(user, '1000');
     expect(uuids()).toHaveLength(1000);
-    expect(document.querySelector('.sc-fld__error')).toBeNull();
+    expect(fieldErrorText()).toBeNull();
   });
 
   it('copies all UUIDs and downloads them one per line', async () => {
@@ -175,10 +166,10 @@ describe('uuid', () => {
       expect(writeText).toHaveBeenCalledWith(text);
     });
     await user.click(screen.getByRole('button', { name: 'Download as .txt' }));
-    expect(downloads.saved).toEqual([{ name: 'uuid-v4.txt', text: `${text}\n` }]);
+    expect(await downloads.texts()).toEqual([{ name: 'uuid-v4.txt', text: `${text}\n` }]);
     await user.selectOptions(screen.getByRole('combobox', { name: 'Version' }), 'v7');
     await user.click(screen.getByRole('button', { name: 'Download as .txt' }));
-    expect(downloads.saved[1]?.name).toBe('uuid-v7.txt');
+    expect(downloads.files[1]?.name).toBe('uuid-v7.txt');
   });
 
   it('uses only the secure random number generator, never Math.random', async () => {

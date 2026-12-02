@@ -26,11 +26,11 @@ function result(page: Page): ReturnType<Page['getByRole']> {
 
 /** The tool's own polite status line and its alert (the first live region on the page is the search count). */
 function status(page: Page): ReturnType<Page['locator']> {
-  return page.locator('main .tool-status:not(.alert)');
+  return page.locator('main [data-tool-status][role="status"]');
 }
 
 function alert(page: Page): ReturnType<Page['locator']> {
-  return page.locator('main .tool-status.alert');
+  return page.locator('main [data-tool-status][role="alert"]');
 }
 
 test.describe('textops', () => {
@@ -119,7 +119,7 @@ test.describe('textops', () => {
     await expect(status(page)).toHaveText('2 matches replaced.');
     await a11y.check(page, 'textops: replace');
     await page.getByRole('textbox', { name: 'Find' }).fill('(');
-    await expect(page.locator('.sc-fld__error')).toContainText('This pattern does not work');
+    await expect(page.locator('.k-field .error')).toContainText('This pattern does not work');
     await a11y.check(page, 'textops: bad pattern');
   });
 

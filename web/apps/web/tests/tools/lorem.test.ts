@@ -3,28 +3,21 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { i18n } from '../../src/i18n/index.ts';
 import manifest from '../../src/tools/lorem/manifest.ts';
-import { toaster } from '../../src/ui/toast.svelte.ts';
+import { toast } from '@mozra-the-great/kern';
 import { openTool } from '../tool-helpers.ts';
+import { captureDownloads, type DownloadCapture } from '../download-capture.ts';
+import { fieldErrorText } from '../helpers.ts';
 
-const downloads = vi.hoisted(() => ({
-  saved: [] as { name: string; text: string }[],
-}));
-
-vi.mock('../../src/app/download.ts', () => ({
-  saveText: (name: string, text: string) => {
-    downloads.saved.push({ name, text });
-  },
-  saveBlob: () => undefined,
-}));
+let downloads: DownloadCapture;
 
 type User = ReturnType<typeof userEvent.setup>;
 
 beforeEach(() => {
-  downloads.saved = [];
+  downloads = captureDownloads();
 });
 
 afterEach(() => {
-  toaster.clear();
+  toast.clear();
   vi.restoreAllMocks();
   i18n.setLocale('en');
 });
@@ -38,7 +31,7 @@ function amount(): HTMLInputElement {
 }
 
 function statusText(): string {
-  return [...document.querySelectorAll('main .tool-status')]
+  return [...document.querySelectorAll('main [data-tool-status]')]
     .map((region) => region.textContent.trim())
     .join('');
 }
@@ -106,9 +99,7 @@ describe('lorem', () => {
     for (const bad of ['0', '5001', '-3', '']) {
       await setAmount(user, bad);
       expect(output().value).toBe('');
-      expect(document.querySelector('.sc-fld__error')?.textContent).toBe(
-        'Enter a whole number from 1 to 5,000.',
-      );
+      expect(fieldErrorText()).toBe('Enter a whole number from 1 to 5,000.');
       expect(amount().getAttribute('aria-invalid')).toBe('true');
       expect(
         screen.getByRole<HTMLButtonElement>('button', { name: 'Generate new text' }).disabled,
@@ -116,7 +107,7 @@ describe('lorem', () => {
     }
     await setAmount(user, '12');
     expect(output().value.split(' ')).toHaveLength(12);
-    expect(document.querySelector('.sc-fld__error')).toBeNull();
+    expect(fieldErrorText()).toBeNull();
   });
 
   it('makes new text on request and announces it without reading it out', async () => {
@@ -142,7 +133,7 @@ describe('lorem', () => {
       expect(writeText).toHaveBeenCalledWith(shown);
     });
     await user.click(screen.getByRole('button', { name: 'Download as .txt' }));
-    expect(downloads.saved).toEqual([{ name: 'lorem-ipsum.txt', text: shown }]);
+    expect(await downloads.texts()).toEqual([{ name: 'lorem-ipsum.txt', text: shown }]);
   });
 
   it('cannot download when there is no text', async () => {

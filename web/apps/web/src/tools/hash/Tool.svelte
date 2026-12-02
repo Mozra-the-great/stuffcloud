@@ -1,15 +1,17 @@
 <script lang="ts">
+  import {
+    Input,
+    Progress,
+    Select,
+    Button,
+    FileDrop,
+    Textarea,
+    StatusMessage,
+  } from '@mozra-the-great/kern';
   import type { WorkerPool } from '@stuffcloud/tools';
   import { i18n, t } from '../../i18n/index.ts';
   import CopyButton from '../../app/CopyButton.svelte';
-  import TextArea from '../../app/TextArea.svelte';
   import ToolFrame from '../../app/ToolFrame.svelte';
-  import ToolStatus from '../../app/ToolStatus.svelte';
-  import Button from '../../ui/Button.svelte';
-  import FileDropzone from '../../ui/FileDropzone.svelte';
-  import Input from '../../ui/Input.svelte';
-  import Progress from '../../ui/Progress.svelte';
-  import Select from '../../ui/Select.svelte';
   import {
     ALGORITHMS,
     digestText,
@@ -184,7 +186,8 @@
     <section class="block">
       <Select label={t('hash.mode')} options={modeOptions} bind:value={mode} onchange={onmode} />
       {#if mode === 'text'}
-        <TextArea
+        <Textarea
+          rows={5}
           label={t('hash.text')}
           hint={t('hash.textHint')}
           bind:value={text}
@@ -194,8 +197,11 @@
           onchange={announceText}
         />
       {:else}
-        <FileDropzone
-          hint={t('hash.dropHint')}
+        <FileDrop
+          mode="dispatch"
+          rejectMessages={false}
+          statusLabel=""
+          dropLabel={t('hash.dropHint')}
           buttonLabel={t('hash.choose')}
           multiple={false}
           disabled={working}
@@ -213,6 +219,7 @@
         {/if}
         {#if working}
           <Progress
+            hideLabel
             label={t('hash.progress', { name: fileName })}
             value={done}
             max={total}
@@ -222,12 +229,12 @@
             })}
           />
           <div>
-            <Button variant="ghost" size="compact" onclick={cancel}>{t('hash.cancel')}</Button>
+            <Button variant="secondary" size="sm" onclick={cancel}>{t('hash.cancel')}</Button>
           </div>
         {/if}
       {/if}
-      <ToolStatus message={status} />
-      <ToolStatus kind="alert" message={failure} />
+      <StatusMessage data-tool-status tone="ok" message={status} />
+      <StatusMessage data-tool-status kind="alert" message={failure} />
     </section>
 
     {#if digests !== undefined}
@@ -253,10 +260,12 @@
       <section class="block">
         <h2 class="heading">{t('hash.compare')}</h2>
         <Input
+          keepHint
           label={t('hash.compare.label')}
           hint={t('hash.compare.hint')}
           bind:value={expected}
           error={expectedError}
+          announce={false}
           autocomplete="off"
           autocapitalize="off"
           spellcheck={false}
@@ -274,13 +283,13 @@
   .tool {
     display: flex;
     flex-direction: column;
-    gap: var(--space-40);
+    gap: var(--k-space-8);
   }
 
   .block {
     display: flex;
     flex-direction: column;
-    gap: var(--space-16);
+    gap: var(--k-space-4);
     max-width: 760px;
   }
 
@@ -294,7 +303,7 @@
   .digests {
     display: flex;
     flex-direction: column;
-    gap: var(--space-16);
+    gap: var(--k-space-4);
     margin: 0;
     padding: 0;
     list-style: none;
@@ -304,31 +313,31 @@
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: var(--space-8) var(--space-16);
+    gap: var(--k-space-2) var(--k-space-4);
   }
 
   .algorithm {
     flex: 0 0 5.5rem;
-    font: 12px var(--mono);
+    font: 12px var(--k-font-mono);
     letter-spacing: 1px;
-    color: var(--mut);
+    color: var(--k-fg-muted);
     text-transform: uppercase;
   }
 
   .value {
     flex: 1 1 18rem;
-    font: 14px/1.5 var(--mono);
+    font: 14px/1.5 var(--k-font-mono);
     overflow-wrap: anywhere;
   }
 
   .note {
     margin: 0;
-    font: 13px var(--mono);
-    color: var(--mut);
+    font: 13px var(--k-font-mono);
+    color: var(--k-fg-muted);
   }
 
   .verdict {
     margin: 0;
-    font: 500 16px/1.4 var(--mono);
+    font: 500 16px/1.4 var(--k-font-mono);
   }
 </style>

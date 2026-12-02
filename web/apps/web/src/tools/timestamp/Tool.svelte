@@ -1,11 +1,8 @@
 <script lang="ts">
+  import { Input, Select, Button, VisuallyHidden, StatusMessage } from '@mozra-the-great/kern';
   import { i18n, t, type MessageKey } from '../../i18n/index.ts';
   import CopyButton from '../../app/CopyButton.svelte';
   import ToolFrame from '../../app/ToolFrame.svelte';
-  import ToolStatus from '../../app/ToolStatus.svelte';
-  import Button from '../../ui/Button.svelte';
-  import Input from '../../ui/Input.svelte';
-  import Select from '../../ui/Select.svelte';
   import { listTimeZones } from '../cron/time-zone.ts';
   import { relativeTime } from './relative.ts';
   import {
@@ -115,10 +112,12 @@
   <div class="tool">
     <section class="block">
       <Input
+        keepHint
         label={t('timestamp.input')}
         hint={t('timestamp.inputHint')}
         bind:value={input}
         error={problem}
+        announce={false}
         autocomplete="off"
         autocapitalize="off"
         spellcheck={false}
@@ -139,9 +138,9 @@
         />
       </div>
       <div>
-        <Button variant="ghost" onclick={useNow}>{t('timestamp.now')}</Button>
+        <Button variant="secondary" onclick={useNow}>{t('timestamp.now')}</Button>
       </div>
-      <ToolStatus message={status} />
+      <StatusMessage data-tool-status tone="ok" message={status} />
     </section>
 
     {#if formats !== undefined}
@@ -156,7 +155,7 @@
             <tr>
               <th scope="col">{t('timestamp.col.format')}</th>
               <th scope="col">{t('timestamp.col.value')}</th>
-              <th scope="col"><span class="visually-hidden">{t('timestamp.col.copy')}</span></th>
+              <th scope="col"><VisuallyHidden>{t('timestamp.col.copy')}</VisuallyHidden></th>
             </tr>
           </thead>
           <tbody>
@@ -178,13 +177,13 @@
   .tool {
     display: flex;
     flex-direction: column;
-    gap: var(--space-40);
+    gap: var(--k-space-8);
   }
 
   .block {
     display: flex;
     flex-direction: column;
-    gap: var(--space-16);
+    gap: var(--k-space-4);
     max-width: 760px;
   }
 
@@ -198,30 +197,30 @@
   .grid {
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
-    gap: var(--space-20);
+    gap: var(--k-space-5);
   }
 
   .relative {
     margin: 0;
-    font: 500 22px/1.4 var(--mono);
+    font: 500 22px/1.4 var(--k-font-mono);
   }
 
   .note {
     margin: 0;
-    font: 13px var(--mono);
-    color: var(--mut);
+    font: 13px var(--k-font-mono);
+    color: var(--k-fg-muted);
   }
 
   table {
     border-collapse: collapse;
     width: 100%;
-    font: 14px var(--mono);
+    font: 14px var(--k-font-mono);
   }
 
   th,
   td {
-    padding: var(--space-8) var(--space-12);
-    border-bottom: 1px solid var(--line);
+    padding: var(--k-space-2) var(--k-space-3);
+    border-bottom: 1px solid var(--k-line);
     text-align: left;
     font-weight: 400;
     vertical-align: middle;
@@ -230,15 +229,6 @@
 
   thead th,
   tbody th {
-    color: var(--mut);
-  }
-
-  .visually-hidden {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
-    clip-path: inset(50%);
-    white-space: nowrap;
+    color: var(--k-fg-muted);
   }
 </style>

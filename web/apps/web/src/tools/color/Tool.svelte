@@ -1,11 +1,8 @@
 <script lang="ts">
+  import { Input, Button, FileDrop, StatusMessage } from '@mozra-the-great/kern';
   import { t } from '../../i18n/index.ts';
   import CopyButton from '../../app/CopyButton.svelte';
   import ToolFrame from '../../app/ToolFrame.svelte';
-  import ToolStatus from '../../app/ToolStatus.svelte';
-  import Button from '../../ui/Button.svelte';
-  import FileDropzone from '../../ui/FileDropzone.svelte';
-  import Input from '../../ui/Input.svelte';
   import { ColorEntry } from './color-entry.svelte.ts';
   import ColorField from './ColorField.svelte';
   import {
@@ -174,8 +171,8 @@
       {#if !main.inGamut}
         <p class="note">{t('color.gamut')}</p>
       {/if}
-      <ToolStatus message={status} />
-      <ToolStatus message={problem} kind="alert" />
+      <StatusMessage data-tool-status tone="ok" message={status} />
+      <StatusMessage data-tool-status kind="alert" message={problem} />
     </section>
 
     <section class="block">
@@ -215,20 +212,24 @@
       </div>
       <div class="actions">
         <Button
-          variant="ghost"
-          size="compact"
+          variant="secondary"
+          size="sm"
           onclick={() => {
             useAs(text);
-          }}>{t('color.contrast.useText')}</Button
+          }}
         >
+          {t('color.contrast.useText')}
+        </Button>
         <Button
-          variant="ghost"
-          size="compact"
+          variant="secondary"
+          size="sm"
           onclick={() => {
             useAs(background);
-          }}>{t('color.contrast.useBackground')}</Button
+          }}
         >
-        <Button variant="ghost" size="compact" onclick={swap}>{t('color.contrast.swap')}</Button>
+          {t('color.contrast.useBackground')}
+        </Button>
+        <Button variant="secondary" size="sm" onclick={swap}>{t('color.contrast.swap')}</Button>
       </div>
       <!--
         A picture of the two colours, not text of the page: the sample is drawn as generated content
@@ -267,8 +268,11 @@
 
     <section class="block">
       <h2 class="heading">{t('color.palette.title')}</h2>
-      <FileDropzone
-        hint={t('color.palette.hint')}
+      <FileDrop
+        mode="dispatch"
+        rejectMessages={false}
+        statusLabel=""
+        dropLabel={t('color.palette.hint')}
         buttonLabel={t('color.palette.choose')}
         accept="image/*"
         multiple={false}
@@ -295,19 +299,21 @@
             <li>
               <span class="chip" style:background={formatHex(color.rgb)} aria-hidden="true"></span>
               <code class="format-value">{formatHex(color.rgb)}</code>
-              <span class="share"
-                >{t('color.palette.share', {
+              <span class="share">
+                {t('color.palette.share', {
                   percent: Math.max(1, Math.round(color.share * 100)),
-                })}</span
-              >
+                })}
+              </span>
               <Button
-                variant="ghost"
-                size="compact"
+                variant="secondary"
+                size="sm"
                 aria-label={t('color.palette.use', { hex: formatHex(color.rgb) })}
                 onclick={() => {
                   useFromPalette(color);
-                }}>{t('color.palette.useShort')}</Button
+                }}
               >
+                {t('color.palette.useShort')}
+              </Button>
               <CopyButton
                 text={formatHex(color.rgb)}
                 label={t('color.formats.copy', { format: formatHex(color.rgb) })}
@@ -324,13 +330,13 @@
   .tool {
     display: flex;
     flex-direction: column;
-    gap: var(--space-40);
+    gap: var(--k-space-8);
   }
 
   .block {
     display: flex;
     flex-direction: column;
-    gap: var(--space-16);
+    gap: var(--k-space-4);
     max-width: 760px;
   }
 
@@ -343,20 +349,20 @@
 
   .note {
     margin: 0;
-    font: 13px var(--mono);
-    color: var(--mut);
+    font: 13px var(--k-font-mono);
+    color: var(--k-fg-muted);
   }
 
   .formats-layout {
     display: flex;
-    gap: var(--space-20);
+    gap: var(--k-space-5);
     align-items: stretch;
   }
 
   .preview {
     flex: none;
     width: 96px;
-    border: 1px solid var(--line2);
+    border: 1px solid var(--k-line-strong);
   }
 
   .formats,
@@ -366,7 +372,7 @@
     margin: 0;
     padding: 0;
     list-style: none;
-    border: 1px solid var(--line);
+    border: 1px solid var(--k-line);
   }
 
   .formats li,
@@ -374,9 +380,9 @@
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: var(--space-12);
-    padding: var(--space-8) var(--space-12);
-    border-bottom: 1px solid var(--line);
+    gap: var(--k-space-3);
+    padding: var(--k-space-2) var(--k-space-3);
+    border-bottom: 1px solid var(--k-line);
   }
 
   .formats li:last-child,
@@ -386,34 +392,34 @@
 
   .format-name {
     width: 6ch;
-    font: 12px var(--mono);
+    font: 12px var(--k-font-mono);
     letter-spacing: 1px;
-    color: var(--mut);
+    color: var(--k-fg-muted);
   }
 
   .format-value {
     flex: 1;
     min-width: 12ch;
-    font: 15px var(--mono);
+    font: 15px var(--k-font-mono);
     overflow-wrap: anywhere;
   }
 
   .pair {
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
-    gap: var(--space-20);
+    gap: var(--k-space-5);
   }
 
   .actions {
     display: flex;
     flex-wrap: wrap;
-    gap: var(--space-12);
+    gap: var(--k-space-3);
   }
 
   .sample {
-    padding: var(--space-24);
-    border: 1px solid var(--line2);
-    font: 500 18px var(--sans);
+    padding: var(--k-space-6);
+    border: 1px solid var(--k-line-strong);
+    font: 500 18px var(--k-font-sans);
   }
 
   .sample::before {
@@ -422,42 +428,42 @@
 
   .ratio {
     margin: 0;
-    font: 500 28px var(--mono);
+    font: 500 28px var(--k-font-mono);
   }
 
   table {
     border-collapse: collapse;
     width: 100%;
-    font: 14px var(--mono);
+    font: 14px var(--k-font-mono);
   }
 
   caption {
-    padding-bottom: var(--space-8);
+    padding-bottom: var(--k-space-2);
     text-align: left;
-    font: 12px var(--mono);
+    font: 12px var(--k-font-mono);
     letter-spacing: 1px;
-    color: var(--mut);
+    color: var(--k-fg-muted);
     text-transform: uppercase;
   }
 
   th,
   td {
-    padding: var(--space-8) var(--space-12);
-    border-bottom: 1px solid var(--line);
+    padding: var(--k-space-2) var(--k-space-3);
+    border-bottom: 1px solid var(--k-line);
     text-align: left;
     font-weight: 400;
   }
 
   thead th {
-    color: var(--mut);
+    color: var(--k-fg-muted);
   }
 
   td.pass {
-    color: var(--green);
+    color: var(--k-ok);
   }
 
   td:not(.pass) {
-    color: var(--pink2);
+    color: var(--k-danger);
   }
 
   .count {
@@ -468,12 +474,12 @@
     flex: none;
     width: 28px;
     height: 28px;
-    border: 1px solid var(--line2);
+    border: 1px solid var(--k-line-strong);
   }
 
   .share {
-    font: 13px var(--mono);
-    color: var(--mut);
+    font: 13px var(--k-font-mono);
+    color: var(--k-fg-muted);
   }
 
   @media (max-width: 760px) {

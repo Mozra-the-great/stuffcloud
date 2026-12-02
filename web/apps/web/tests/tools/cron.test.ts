@@ -6,8 +6,9 @@ import { CATALOGS } from '../../src/i18n/i18n.svelte.ts';
 import type { CronErrorCode } from '../../src/tools/cron/cron.ts';
 import manifest from '../../src/tools/cron/manifest.ts';
 import { ERROR_KEYS, FIELD_KEYS } from '../../src/tools/cron/messages.ts';
-import { toaster } from '../../src/ui/toast.svelte.ts';
+import { toast } from '@mozra-the-great/kern';
 import { openTool } from '../tool-helpers.ts';
+import { fieldErrorText } from '../helpers.ts';
 
 type User = ReturnType<typeof userEvent.setup>;
 
@@ -19,7 +20,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  toaster.clear();
+  toast.clear();
   vi.restoreAllMocks();
   i18n.setLocale('en');
 });
@@ -93,7 +94,7 @@ function statusText(): string {
 }
 
 function problemShown(): string | null {
-  return document.querySelector('.sc-fld__error')?.textContent ?? null;
+  return fieldErrorText();
 }
 
 function notes(): string[] {

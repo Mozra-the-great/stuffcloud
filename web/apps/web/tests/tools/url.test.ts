@@ -3,13 +3,14 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { i18n } from '../../src/i18n/index.ts';
 import manifest from '../../src/tools/url/manifest.ts';
-import { toaster } from '../../src/ui/toast.svelte.ts';
+import { toast } from '@mozra-the-great/kern';
 import { openTool } from '../tool-helpers.ts';
+import { fieldErrorText } from '../helpers.ts';
 
 type User = ReturnType<typeof userEvent.setup>;
 
 afterEach(() => {
-  toaster.clear();
+  toast.clear();
   vi.restoreAllMocks();
   i18n.setLocale('en');
 });
@@ -27,7 +28,7 @@ function result(): string | undefined {
 }
 
 function statuses(): string {
-  return [...document.querySelectorAll('main .tool-status')]
+  return [...document.querySelectorAll('main [data-tool-status]')]
     .map((region) => region.textContent.trim())
     .filter((line) => line !== '')
     .join('|');
@@ -96,13 +97,13 @@ describe('encoding and decoding', () => {
     await openTool(manifest);
     await paste(user, text(), 'ok%2');
     await user.click(screen.getByRole('button', { name: 'Decode' }));
-    expect(document.querySelector('main .tool-status.alert')?.textContent).toContain(
+    expect(document.querySelector('main [data-tool-status][role="alert"]')?.textContent).toContain(
       'the percent sequence at character 3',
     );
     expect(result()).toBeUndefined();
     await paste(user, text(), 'fine');
     await user.click(screen.getByRole('button', { name: 'Decode' }));
-    expect(document.querySelector('main .tool-status.alert')?.textContent).toBe('');
+    expect(document.querySelector('main [data-tool-status][role="alert"]')?.textContent).toBe('');
     expect(result()).toBe('fine');
   });
 
@@ -111,7 +112,7 @@ describe('encoding and decoding', () => {
     await openTool(manifest);
     await paste(user, text(), 'x\ud800');
     await user.click(screen.getByRole('button', { name: 'Encode' }));
-    expect(document.querySelector('main .tool-status.alert')?.textContent).toContain(
+    expect(document.querySelector('main [data-tool-status][role="alert"]')?.textContent).toContain(
       'unpaired surrogate',
     );
     expect(result()).toBeUndefined();
@@ -122,9 +123,7 @@ describe('encoding and decoding', () => {
     await openTool(manifest);
     await user.click(text());
     await user.paste('a'.repeat(100_001));
-    expect(document.querySelector('.sc-fld__error')?.textContent).toBe(
-      'This text is too long (at most 100,000 characters).',
-    );
+    expect(fieldErrorText()).toBe('This text is too long (at most 100,000 characters).');
     await user.click(screen.getByRole('button', { name: 'Encode' }));
     expect(result()).toBeUndefined();
     expect(statuses()).toBe('');
@@ -198,7 +197,7 @@ describe('parsing', () => {
     await openTool(manifest);
     await paste(user, address(), 'example.com/path');
     expect(address().getAttribute('aria-invalid')).toBe('true');
-    expect(document.querySelector('.sc-fld__error')?.textContent).toBe(
+    expect(fieldErrorText()).toBe(
       'This is not a complete URL. It needs a scheme such as https:// at the start.',
     );
     expect(screen.queryByRole('table', { name: 'The parts of the URL' })).toBeNull();
@@ -210,13 +209,11 @@ describe('parsing', () => {
     const user = userEvent.setup();
     await openTool(manifest);
     await paste(user, address(), '');
-    expect(document.querySelector('.sc-fld__error')).toBeNull();
+    expect(fieldErrorText()).toBeNull();
     expect(screen.queryByRole('table', { name: 'The parts of the URL' })).toBeNull();
     await user.click(address());
     await user.paste(`https://example.com/${'a'.repeat(100_001)}`);
-    expect(document.querySelector('.sc-fld__error')?.textContent).toBe(
-      'This text is too long (at most 100,000 characters).',
-    );
+    expect(fieldErrorText()).toBe('This text is too long (at most 100,000 characters).');
   });
 
   it('shows German texts', async () => {

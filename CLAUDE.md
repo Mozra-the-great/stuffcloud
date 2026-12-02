@@ -11,7 +11,7 @@ Greenfield project (public, GPL-3.0).
 Rust backend (Cargo workspace: `axum`, `tokio`, SQLite) + Svelte/Vite frontend
 (TypeScript strict), Caddy, Docker Compose. See `docs/SPEC.md` sections 4 and 14.
 Exists so far: `crates/core` (validation, no I/O), `crates/db` (SQLite, migrations),
-`crates/app` (LAN API), `fuzz/` and the `web/` scaffold. `edge` and `cli` are added in the
+`crates/mail` (SMTP transport and message builder), `crates/app` (LAN API), `fuzz/` and the `web/` scaffold. `edge` and `cli` are added in the
 phase that needs them; each new crate inherits `[workspace.lints]` (`[lints] workspace = true`).
 
 ## Structure
@@ -24,31 +24,38 @@ crates/core/    domain types + validation (SafeRelPath, Subdomain), API building
                 check, session: timeouts, roles; authorisation: scope = permission names + token
                 scopes, policy = the permission matrix + `decide`, hosting = zone rules `may_host`), account
                 building blocks (account: login names, e-mail addresses, password policy, action bodies;
-                throttle: backoff rule; client_ip: trusted proxies + X-Forwarded-For + unlisted-proxy detection), no I/O
-  tests/        properties.rs, api_properties.rs, auth_properties.rs, policy_properties.rs, account_properties.rs (proptest), regression.rs (attack corpus)
+                throttle: backoff rule; client_ip: trusted proxies + X-Forwarded-For + unlisted-proxy detection),
+                mail building blocks (smtp: the `smtp` settings group + secret references, mail: DE/EN mail
+                texts, request document, retry schedule), no I/O
+  tests/        properties.rs, api_properties.rs, auth_properties.rs, policy_properties.rs, account_properties.rs, mail_properties.rs (proptest), regression.rs (attack corpus)
 crates/db/      SQLite (rusqlite, WAL): migrations/ + runner, resource store, audit log, bootstrap,
                 auth.rs (users, hashed sessions, timeouts, rotation, session cap, security audit events),
-                accounts.rs (passwords, registration, invitations, reset tokens)
+                accounts.rs (passwords, registration, invitations, reset tokens, reset tokens for mail)
+crates/mail/    optional mailer, delivery side (lettre): message.rs (the message, injection-proof), transport.rs
+                (`Transport` seam, errors without server text, `Recording` for tests), smtp.rs (STARTTLS/TLS with
+                rustls + ring, system roots); tests/transport (fake SMTP servers)
 crates/app/     LAN API (axum): config (env + _FILE), resource conventions (resource.rs), problem
                 details, access.rs (every route is registered with its requirement; guard, startup
                 check against OpenAPI, permissions document), auth.rs (session cookie + CSRF middleware, the only place that sets
                 cookies), sessions.rs (session endpoints), accounts.rs (login, register, reset, password
                 change, profile), invitations.rs (admin invitations + reset links), password.rs (Argon2id,
                 dummy hash, offline breached list), throttle.rs (login throttles), maintenance.rs (periodic
-                purge), sampler.rs (rate-limited log lines),
+                purge), mail.rs (the optional mailer: in-memory queue, worker, retries, secret references),
+                mail_api.rs (`GET /features`, `POST /auth/password-reset/request`), sampler.rs (rate-limited log lines),
                 health/metrics, telemetry, bootstrap,
                 OpenAPI (utoipa), CLI (`serve`, `healthcheck`, `openapi`, `permissions`, `reset-link`);
                 tests/integration (router, auth: cookies/CSRF of every route, authz: permission matrix of
-                every route x caller, accounts: enumeration, sign-up modes, throttles, reset, log
-                redaction, process)
-docker/app/     Dockerfile (distroless, non-root) + bootstrap.dev.json for the dev stack
+                every route x caller, accounts: enumeration, sign-up modes, throttles, reset, mail: the
+                reset mail end to end + the `smtp` group, log redaction, process)
+docker/app/     Dockerfile (distroless, non-root) + bootstrap.dev.json for the dev stack (reserved names, open sign-up, `smtp` group for Mailpit)
 web/            pnpm workspace (Node 24, own lockfile; the backend never depends on it)
-  apps/web/     Svelte + Vite SPA (static build): src/styles (generated tokens.css, fonts.css, theme.css),
-                src/ui (base components, `Mascot` + mascot catalogue), src/app (app shell, router, pages,
+  apps/web/     Svelte + Vite SPA (static build): src/styles (fonts.css, theme.css: base styles and the few app-local `--sc-*` tokens; every other token is kern's `--k-*`),
+                src/app (app shell, router, pages, mascot art URLs,
                 tool registry + `ToolFrame`), src/tools/<id>/ (one directory per tool: manifest.ts + Tool.svelte),
                 src/pdf (what the PDF tools share: engine on pdf-lib, workers + pools, pictures on pdf.js,
-                page grid, ZIP writer; ADR 0013; the network scan covers it like src/tools),
-                tools.config.json (disabled tools), scripts/ (tokens, check-tools, new-tool),
+                page grid on kern's SelectGrid, ZIP writer; ADR 0013; the network scan covers it like src/tools),
+                tools.config.json (disabled tools), perf-budgets.json (shell budgets + Lighthouse minimums), scripts/ (check-tools, new-tool, perf-budget + check-budgets, lighthouse),
+                stryker.config.mjs + vitest.stryker.config.ts (mutation testing; shared options and the scope helper in web/stryker.shared.mjs),
                 src/i18n (catalogues de/en, typed keys, CI check), src/gallery (component gallery),
                 src/assets/fonts (self-hosted), bench/ (animation benchmark: `node bench/run.ts bench|verify|size`),
                 perf/ (large-PDF measurement: `pnpm e2e:build && node perf/pdf-large.ts`),
@@ -67,13 +74,15 @@ scripts/ci/     label script (opt-in via LABELS_ENABLED), npm license gate (lice
                 (dev_stack_smoke.py), cookie scope gate (check_cookies.py: Rust, Cargo.toml, Caddyfiles, web/),
                 crypto misuse gate (check_crypto.py: reviewed call sites of salts, literal keys, SHA-2;
                 no MD5/SHA-1), operator-domain gate (check_operator_domains.py: domains and e-mail addresses
-                from the Actions secret/variable STUFFCLOUD_FORBIDDEN_DOMAINS, reduced check without it), tests
+                from the Actions secret/variable STUFFCLOUD_FORBIDDEN_DOMAINS, reduced check without it), mutation
+                gate (mutation_gate.py + requirements-mutmut.txt/.in: mutmut over these scripts, config in
+                the root pyproject.toml), tests
 compose.dev.yml local dev stack (Caddy, app, Mailpit; `edge` joins with H-19); docker/caddy/
                 Caddyfile.dev, placeholder site, Dockerfile (web build baked in); .env.example
 docs/           SPEC.md, ACCESSIBILITY.md (a11y gate, keyboard map), adr/ (architecture decision
                 records), api/ (openapi.json generated from `app`, problems.md: the problem types),
                 THIRD-PARTY.md (generated),
-                THIRD-PARTY-ASSETS.md, design/, TEMPLATE-SETUP.md
+                THIRD-PARTY-ASSETS.md, design/ (frozen reference), TEMPLATE-SETUP.md
 ```
 
 ## Commands
@@ -87,6 +96,9 @@ cargo deny check && cargo deny --manifest-path fuzz/Cargo.toml check
 cargo +nightly-2026-11-01 fuzz run safe_rel_path fuzz/corpus/safe_rel_path \
     fuzz/seeds/safe_rel_path -- -dict=fuzz/dicts/stuffcloud.dict -max_total_time=60
 python -m unittest discover -s scripts/ci -p "test_*.py"   # CI helper tests (Python 3.11+)
+python -m pip install --require-hashes --no-deps -r scripts/ci/requirements-mutmut.txt   # once (Linux/macOS/WSL; mutmut needs fork)
+python -m coverage run -m unittest discover -s scripts/ci -p "test_*.py" && python -m coverage report   # line + branch coverage of the helpers (pyproject.toml, floor 99 %)
+mutmut run && mutmut export-cicd-stats && python scripts/ci/mutation_gate.py   # every mutant of scripts/ci/*.py must be caught (mutmut: pyproject.toml); `mutmut results`, `mutmut show <name>`
 python scripts/ci/check_cookies.py            # no cookie with a Domain attribute, Set-Cookie only in app/src/auth.rs, no document.cookie
 python scripts/ci/check_crypto.py             # crypto in product code only at the reviewed call sites (ALLOWLIST with reasons)
 STUFFCLOUD_FORBIDDEN_DOMAINS=... python scripts/ci/check_operator_domains.py   # no operator domain or e-mail address in tracked files (list never in the repo; CONTRIBUTING.md)
@@ -107,9 +119,11 @@ Frontend, from `web/` (`corepack enable` once; Node per `.nvmrc`):
 ```sh
 pnpm install --frozen-lockfile
 pnpm lint && pnpm typecheck && pnpm test && pnpm build   # coverage floor 95 % per package
-pnpm tokens                                              # regenerate src/styles/tokens.css from docs/design (test fails when stale)
+pnpm test:mutation                                       # StrykerJS: every mutant of the TypeScript logic must be caught (apps/web: tools + pdf, packages/tools); `pnpm --filter @stuffcloud/tools test:mutation` for one package
 pnpm new-tool <id> [--category c] [--sticker s] [--name "N"] [--worker]   # scaffold a tool (ADR 0012)
 pnpm check-tools                                         # validate all tool manifests (`vite build` runs the same check)
+pnpm perf:build && pnpm check-budgets                    # production build with the Vite manifest, then the gzip budgets of the shell and every tool (docs/PERFORMANCE.md)
+CHROME_PATH=... pnpm lighthouse                          # Lighthouse median of 5 runs on that build (needs Chrome or Chromium)
 pnpm e2e                                                 # Playwright (Chromium + Firefox) against the built app; once: `pnpm --filter @stuffcloud/web exec playwright install chromium firefox`
 CHROME_PATH=... node apps/web/bench/run.ts bench         # animation runtime benchmark (needs Chrome; ADR 0008)
 ```
@@ -125,26 +139,31 @@ Tests are part of the security design; err on the side of too many (SPEC section
   target that asserts invariants, not just "no panic".
 - Every bug and fuzz finding becomes an entry in `tests/regression.rs` and a seed in
   `fuzz/seeds/<target>/`.
-- A surviving mutant is a missing test: add the test, do not skip the mutant.
+- A surviving mutant is a missing test: add the test, do not skip the mutant. This holds for the
+  Python CI helpers in `scripts/ci/` too (mutmut, ADR 0007 addendum): an equivalent mutant gets
+  `# pragma: no mutate` with the proof next to it, nothing else. And for the TypeScript logic of `web/`
+  (StrykerJS, ADR 0007 addendum): an equivalent mutant gets `// Stryker disable next-line <mutator>: <reason>`
+  with the proof as the reason; never exclude a file from the scope to get green.
 - Never weaken a check (`#[allow]`, `ignore`, lower thresholds, `continue-on-error`)
   to make CI pass; `#[expect(..., reason = "...")]` only where the reason is a proof.
 
 ## CI
 
 `ci.yml` job `build` is the required check: an aggregate over fmt, clippy, test,
-docs, coverage, mutants (6 shards), fuzz, web (lint, typecheck, test, build of `web/`), e2e (Playwright +
-axe a11y gate, no retries), openapi (committed OpenAPI document and generated TS client match the
+docs, coverage, mutants (6 shards), mutation-python (mutmut over `scripts/ci/*.py`, gate in `mutation_gate.py`), web-mutants (StrykerJS over the scoped `.ts` files the PR changes, 2 legs: `apps/web`, `packages/tools`), fuzz, web (lint, typecheck, test, build of `web/`), e2e (Playwright +
+axe a11y gate, no retries), perf-budgets (gzip size of the shell and every tool against `perf-budgets.json` and the manifests' `budget`, `docs/PERFORMANCE.md`), lighthouse (median of 5 runs on the shell: performance, accessibility, best practices >= 95), openapi (committed OpenAPI document and generated TS client match the
 handlers), licenses (npm
 license gate + THIRD-PARTY.md freshness), dev-stack (container hardening gate on every compose file
 and Dockerfile, Caddyfile check, smoke test of the dev stack), supply-chain, codeql and repo-checks (add new jobs to its `needs`; no job skips itself on changed
 paths, because the aggregate counts a skipped job as a failure). `deep-tests.yml` runs nightly: long fuzzing (grows the cached corpus),
-full mutants, Miri, 500k proptest cases, fresh advisories, beta toolchain.
+full mutants, full mutmut run (with report artifact), the full StrykerJS run (`web-mutants-full`, report artifacts; on demand until the survivors listed in #162 are closed), Miri, 500k proptest cases, fresh advisories, beta toolchain.
 Toolchain bump: `rust-toolchain.toml` + `rust-version` in `Cargo.toml` + the `rust:` image in
 `docker/app/Dockerfile` (a test enforces it); nightly
 bump: `NIGHTLY` in both workflows. Dependabot handles actions, cargo, npm (`/web`,
 minor/patch grouped; semver-major `@types/node` is ignored, it follows the Node major in
 `web/.nvmrc` and is bumped by hand together with it) and the Docker images (`docker`, `docker-compose`;
-every image reference is `name:tag@sha256:digest`). A new service in a compose file copies the `x-hardened`
+every image reference is `name:tag@sha256:digest`) and pip (`/scripts/ci`: mutmut, hash-locked in `requirements-mutmut.txt`
+from `requirements-mutmut.in` with `pip-compile --generate-hashes`). A new service in a compose file copies the `x-hardened`
 block, a new Dockerfile directory gets a Dependabot entry; the hardening gate fails otherwise.
 
 ## Dependencies and licenses
@@ -156,7 +175,9 @@ all platform variants; unknown or missing license fails). The allow list there e
 Dev-tooling-only licenses go into `[dev_only]`, odd license fields into `[[exception]]`,
 each with a reason. After a lockfile change regenerate `docs/THIRD-PARTY.md` with
 `python scripts/ci/third_party.py --write` (CI fails on a stale file). WASM, models, fonts
-and data files go into `docs/THIRD-PARTY-ASSETS.md`. Details: CONTRIBUTING.md.
+and data files go into `docs/THIRD-PARTY-ASSETS.md`. CI-only Python tooling (mutmut and what it pulls in,
+`scripts/ci/requirements-mutmut.txt`) is in no shipped tree and in neither gate: its licenses are checked by
+hand when a pin changes (CONTRIBUTING.md). Details: CONTRIBUTING.md.
 
 ## Architecture decisions
 
@@ -173,7 +194,7 @@ which owns the one `<h1>`) and its test. Name, description and keywords are cata
 (`tool.<id>.name|description|keywords`, German and English), never literals. A tool never sends file
 content anywhere: `fileContent: 'stays-in-browser'`, no network API in tool sources (a test scans
 them). Heavy work runs in a worker through `createWorkerPool`/`serveWorker`. New generic pieces
-go to kern (#121), not into `src/ui`. A tool gets an e2e spec in `web/apps/web/e2e/specs/` (import `test`
+go to kern; the base components come from `@mozra-the-great/kern` (ADR 0014; #121 is done, its final addendum lists what stays local and what is still plain markup, follow-up #202) and `src/ui` is gone. A tool gets an e2e spec in `web/apps/web/e2e/specs/` (import `test`
 from `../support/fixtures.ts`: it fails the test when the page sends anything but `GET`s of its own
 assets; call `net.watch(file)` so a piece of an uploaded file in any request fails it too, and
 `a11y.check(page, '<state>')` after each state: that runs axe).
@@ -219,19 +240,22 @@ Removed), written in English, with the PR number in parentheses. Add it in the
 same PR, not afterwards. Pure typo fixes and dependency bumps by Dependabot are
 exempt. A release moves `[Unreleased]` under the new version heading.
 
-## Design PDF
+## Design
 
-`docs/design/stuffcloud-design-system.pdf` is generated from `docs/design/`. Any PR
-that changes the design (mockups in `docs/design/prototypes/`, `stuff.css`, stickers,
-mascots, decorations, `THEME-TEXTS.md`, tokens or rules in `docs/design/README.md`)
-must regenerate and commit the PDF (and `docs/design/pdf-source.sha256`) in the same PR;
-the `build` check fails when they are stale. Without a local Chrome run the
-"Rebuild design PDF" workflow on the branch instead (`gh workflow run design-pdf.yml -f branch=<name>`).
-Locally:
-`pip install -r docs/design/tools/pdf/requirements.txt` once, then
-`python docs/design/tools/pdf/build.py`. A new mockup also goes into `PAGES` in
-`docs/design/tools/pdf/shots.py`; a new sticker group into `STICKER_GROUPS` in
-`docs/design/tools/pdf/build_book.py` (unlisted stickers land in "Other").
+kern is the design source (ADR 0016, #199). Follow its `code` theme: every colour, font, space and
+size in the app is a kern `--k-*` token (`<html data-theme="code">`), and a kern bump alone carries a
+theme change into the app. Rules:
+
+- No colour or size literal in a component and no local copy of a kern token. A generic token or
+  component the app lacks goes to kern as an issue first (search open and closed ones, never change kern
+  from here); until it ships, the app keeps a minimal local `--sc-*` token in `src/styles/theme.css`
+  with a "waiting for kern#N" comment, and the contrast and token tests cover it.
+- Reusable art (stickers, mascots, season sets, theme texts) belongs in kern (kern#181); until kern ships
+  it the copies in `docs/design/` keep working. Only what is truly stuffcloud-only stays here: the page
+  layouts, the tool-category to sticker mapping and the app's own copy.
+- `docs/design/` (mockups, `stuff.css`, README, `stuffcloud-design-system.pdf`) is a **frozen reference**
+  to orient on, not a specification. There is no PDF to rebuild and no CI check on it; do not update it
+  after a design change.
 
 ## Notes
 

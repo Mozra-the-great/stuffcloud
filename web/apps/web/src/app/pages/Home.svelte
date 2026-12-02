@@ -1,19 +1,19 @@
 <script lang="ts">
+  import { Button, Mascot } from '@mozra-the-great/kern';
   import { t } from '../../i18n/index.ts';
-  import LinkButton from '../../ui/LinkButton.svelte';
-  import Mascot from '../../ui/Mascot.svelte';
   import { TOOLS_PATH } from '../routes.ts';
+  import { MASCOT_URLS } from '../mascots.ts';
 </script>
 
 <section class="home">
   <div class="copy">
     <h1 class="title">{t('home.title')}</h1>
     <div>
-      <LinkButton href={TOOLS_PATH}>{t('home.openTools')}</LinkButton>
+      <Button href={TOOLS_PATH}>{t('home.openTools')}</Button>
     </div>
   </div>
   <div class="panel">
-    <Mascot name="stuffy" scale={10} compactScale={7} />
+    <Mascot name="stuffy" src={MASCOT_URLS.stuffy} scale={10} compactScale={7} />
   </div>
 </section>
 
@@ -28,9 +28,9 @@
     display: flex;
     flex-direction: column;
     justify-content: center;
-    gap: var(--space-28);
-    padding: 72px var(--space-40);
-    border-right: 1px solid var(--line);
+    gap: var(--k-space-6-5);
+    padding: 72px var(--k-space-8);
+    border-right: 1px solid var(--k-line);
   }
 
   .title {
@@ -52,14 +52,14 @@
     align-items: center;
     justify-content: center;
     min-height: 320px;
-    background: var(--violet);
+    background: var(--sc-stage);
   }
 
   @media (max-width: 760px) {
     .copy {
-      padding: var(--space-40) var(--space-16);
+      padding: var(--k-space-8) var(--k-space-4);
       border-right: 0;
-      border-bottom: 1px solid var(--line);
+      border-bottom: 1px solid var(--k-line);
     }
 
     .title {

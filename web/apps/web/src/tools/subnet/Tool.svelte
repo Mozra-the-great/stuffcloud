@@ -1,14 +1,10 @@
 <script lang="ts">
+  import { Input, Select, Textarea, VisuallyHidden, StatusMessage } from '@mozra-the-great/kern';
   import { tick } from 'svelte';
   import { i18n, t, type MessageKey } from '../../i18n/index.ts';
   import CopyButton from '../../app/CopyButton.svelte';
-  import { saveText } from '../../app/download.ts';
-  import TextArea from '../../app/TextArea.svelte';
+  import DownloadButton from '../../app/DownloadButton.svelte';
   import ToolFrame from '../../app/ToolFrame.svelte';
-  import ToolStatus from '../../app/ToolStatus.svelte';
-  import Button from '../../ui/Button.svelte';
-  import Input from '../../ui/Input.svelte';
-  import Select from '../../ui/Select.svelte';
   import { BITS, expandV6, formatAddress, type AddressErrorCode } from './ip.ts';
   import {
     MAX_ENTRIES,
@@ -352,10 +348,6 @@
     status = '';
     void announce();
   }
-
-  function download(name: string, text: string): void {
-    saveText(name, `${text}\n`);
-  }
 </script>
 
 <ToolFrame id="subnet">
@@ -363,11 +355,13 @@
     <section class="block">
       <Select label={t('subnet.mode')} options={modeOptions} bind:value={mode} onchange={onMode} />
       {#if mode === 'summary'}
-        <TextArea
+        <Textarea
+          keepHint
           label={t('subnet.list')}
           hint={t('subnet.listHint')}
           bind:value={listText}
           error={listError}
+          announce={false}
           rows={7}
           autocomplete="off"
           autocapitalize="off"
@@ -376,10 +370,12 @@
         />
       {:else}
         <Input
+          keepHint
           label={networkLabel}
           hint={t('subnet.networkHint')}
           bind:value={networkText}
           error={networkError}
+          announce={false}
           autocomplete="off"
           autocapitalize="off"
           spellcheck={false}
@@ -395,6 +391,7 @@
             onchange={onSplitBy}
           />
           <Input
+            keepHint
             label={splitBy === 'count'
               ? t('subnet.splitValue.count')
               : t('subnet.splitValue.prefix')}
@@ -403,6 +400,7 @@
             })}
             bind:value={splitText}
             error={splitError}
+            announce={false}
             inputmode="numeric"
             autocomplete="off"
             spellcheck={false}
@@ -411,17 +409,19 @@
         </div>
       {:else if mode === 'contains'}
         <Input
+          keepHint
           label={t('subnet.other')}
           hint={t('subnet.otherHint')}
           bind:value={otherText}
           error={otherError}
+          announce={false}
           autocomplete="off"
           autocapitalize="off"
           spellcheck={false}
           onchange={changed}
         />
       {/if}
-      <ToolStatus message={status} />
+      <StatusMessage data-tool-status tone="ok" message={status} />
     </section>
 
     {#if details !== undefined}
@@ -432,7 +432,7 @@
             <tr>
               <th scope="col">{t('subnet.col.property')}</th>
               <th scope="col">{t('subnet.col.value')}</th>
-              <th scope="col"><span class="visually-hidden">{t('subnet.col.copy')}</span></th>
+              <th scope="col"><VisuallyHidden>{t('subnet.col.copy')}</VisuallyHidden></th>
             </tr>
           </thead>
           <tbody>
@@ -487,13 +487,11 @@
             label={t('subnet.split.copy')}
             value={t('subnet.split.copiedValue')}
           />
-          <Button
-            variant="ghost"
-            size="compact"
-            onclick={() => {
-              download('subnets.txt', splitList);
-            }}>{t('subnet.split.download')}</Button
-          >
+          <DownloadButton
+            label={t('subnet.split.download')}
+            name="subnets.txt"
+            text={`${splitList}\n`}
+          />
         </div>
       </section>
     {:else if list?.ok === true}
@@ -506,7 +504,7 @@
               <tr>
                 <th scope="col">{t('subnet.col.property')}</th>
                 <th scope="col">{t('subnet.col.value')}</th>
-                <th scope="col"><span class="visually-hidden">{t('subnet.col.copy')}</span></th>
+                <th scope="col"><VisuallyHidden>{t('subnet.col.copy')}</VisuallyHidden></th>
               </tr>
             </thead>
             <tbody>
@@ -555,13 +553,11 @@
               label={t('subnet.sum.copy', { version: summary.name })}
               value={t('subnet.sum.copiedValue', { version: summary.name })}
             />
-            <Button
-              variant="ghost"
-              size="compact"
-              onclick={() => {
-                download(`networks-ipv${String(summary.version)}.txt`, summary.networks.join('\n'));
-              }}>{t('subnet.sum.download', { version: summary.name })}</Button
-            >
+            <DownloadButton
+              label={t('subnet.sum.download', { version: summary.name })}
+              name={`networks-ipv${String(summary.version)}.txt`}
+              text={`${summary.networks.join('\n')}\n`}
+            />
           </div>
         {/each}
       </section>
@@ -578,13 +574,13 @@
   .tool {
     display: flex;
     flex-direction: column;
-    gap: var(--space-40);
+    gap: var(--k-space-8);
   }
 
   .block {
     display: flex;
     flex-direction: column;
-    gap: var(--space-16);
+    gap: var(--k-space-4);
     max-width: 760px;
   }
 
@@ -596,7 +592,7 @@
   }
 
   .subheading {
-    margin: var(--space-8) 0 0;
+    margin: var(--k-space-2) 0 0;
     font-size: 16px;
     font-weight: 500;
   }
@@ -604,37 +600,37 @@
   .grid {
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
-    gap: var(--space-20);
+    gap: var(--k-space-5);
   }
 
   .lead {
     margin: 0;
-    font: 500 18px/1.5 var(--mono);
+    font: 500 18px/1.5 var(--k-font-mono);
     overflow-wrap: anywhere;
   }
 
   .note {
     margin: 0;
-    font: 13px var(--mono);
-    color: var(--mut);
+    font: 13px var(--k-font-mono);
+    color: var(--k-fg-muted);
   }
 
   .actions {
     display: flex;
     flex-wrap: wrap;
-    gap: var(--space-12);
+    gap: var(--k-space-3);
   }
 
   table {
     border-collapse: collapse;
     width: 100%;
-    font: 14px var(--mono);
+    font: 14px var(--k-font-mono);
   }
 
   th,
   td {
-    padding: var(--space-8) var(--space-12);
-    border-bottom: 1px solid var(--line);
+    padding: var(--k-space-2) var(--k-space-3);
+    border-bottom: 1px solid var(--k-line);
     text-align: left;
     font-weight: 400;
     vertical-align: middle;
@@ -643,25 +639,16 @@
 
   thead th,
   tbody th {
-    color: var(--mut);
+    color: var(--k-fg-muted);
   }
 
   .networks {
     display: flex;
     flex-direction: column;
-    gap: var(--space-8);
+    gap: var(--k-space-2);
     margin: 0;
     padding: 0;
     list-style: none;
-    font: 14px var(--mono);
-  }
-
-  .visually-hidden {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
-    clip-path: inset(50%);
-    white-space: nowrap;
+    font: 14px var(--k-font-mono);
   }
 </style>

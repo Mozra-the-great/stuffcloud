@@ -5,8 +5,9 @@ import { i18n } from '../../src/i18n/index.ts';
 import { CATALOGS } from '../../src/i18n/i18n.svelte.ts';
 import manifest from '../../src/tools/user-agent/manifest.ts';
 import { MAX_USER_AGENT_LENGTH } from '../../src/tools/user-agent/user-agent.ts';
-import { toaster } from '../../src/ui/toast.svelte.ts';
+import { toast } from '@mozra-the-great/kern';
 import { openTool } from '../tool-helpers.ts';
+import { fieldErrorText } from '../helpers.ts';
 
 type User = ReturnType<typeof userEvent.setup>;
 
@@ -16,7 +17,7 @@ const IPHONE =
   'Mozilla/5.0 (iPhone; CPU iPhone OS 17_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.1 Mobile/15E148 Safari/604.1';
 
 afterEach(() => {
-  toaster.clear();
+  toast.clear();
   vi.restoreAllMocks();
   i18n.setLocale('en');
 });
@@ -72,7 +73,7 @@ function rows(): Map<string, string> {
 
 /** The tool's own live region (the others on the page are the search count and the announcer). */
 function statusText(): string {
-  return document.querySelector('main .tool-status')?.textContent.trim() ?? 'NO REGION';
+  return document.querySelector('main [data-tool-status]')?.textContent.trim() ?? 'NO REGION';
 }
 
 function noteList(): string[] {
@@ -168,7 +169,7 @@ describe('reading a string', () => {
 
   it('refuses a text that is too long, and does not parse it', async () => {
     await paste(user, 'x'.repeat(MAX_USER_AGENT_LENGTH + 1));
-    expect(document.querySelector('.sc-fld__error')?.textContent).toBe(
+    expect(fieldErrorText()).toBe(
       'This text is too long for a user-agent string (at most 2,000 characters).',
     );
     expect(input().getAttribute('aria-invalid')).toBe('true');
@@ -176,7 +177,7 @@ describe('reading a string', () => {
     await user.tab();
     expect(statusText()).toContain('too long');
     await paste(user, 'x'.repeat(MAX_USER_AGENT_LENGTH));
-    expect(document.querySelector('.sc-fld__error')).toBeNull();
+    expect(fieldErrorText()).toBeNull();
     expect(rows().get('Browser')).toBe('Not recognised');
   });
 

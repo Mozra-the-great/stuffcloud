@@ -1,14 +1,9 @@
 <script lang="ts">
+  import { Input, Select, Button, Checkbox, Textarea, StatusMessage } from '@mozra-the-great/kern';
   import { t } from '../../i18n/index.ts';
   import CopyButton from '../../app/CopyButton.svelte';
-  import { saveText } from '../../app/download.ts';
-  import TextArea from '../../app/TextArea.svelte';
+  import DownloadButton from '../../app/DownloadButton.svelte';
   import ToolFrame from '../../app/ToolFrame.svelte';
-  import ToolStatus from '../../app/ToolStatus.svelte';
-  import Button from '../../ui/Button.svelte';
-  import Checkbox from '../../ui/Checkbox.svelte';
-  import Input from '../../ui/Input.svelte';
-  import Select from '../../ui/Select.svelte';
   import { DEFAULT_COUNT, LIMITS, generateLorem, type LoremUnit } from './generate.ts';
 
   let unit = $state<LoremUnit>('paragraphs');
@@ -46,10 +41,6 @@
     round += 1;
     status = result.ok ? t('lorem.announce') : '';
   }
-
-  function download(): void {
-    saveText('lorem-ipsum.txt', text);
-  }
 </script>
 
 <ToolFrame id="lorem">
@@ -57,6 +48,7 @@
     <section class="block">
       <Select label={t('lorem.unit')} options={unitOptions} bind:value={unit} onchange={onUnit} />
       <Input
+        keepHint
         type="number"
         inputmode="numeric"
         min={1}
@@ -72,17 +64,20 @@
       <div class="actions">
         <Button onclick={again} disabled={!result.ok}>{t('lorem.generate')}</Button>
       </div>
-      <ToolStatus message={status} />
+      <StatusMessage data-tool-status tone="ok" message={status} />
     </section>
 
     <section class="block">
       <h2 class="heading">{t('lorem.result')}</h2>
-      <TextArea label={t('lorem.text')} value={text} readonly rows={10} />
+      <Textarea label={t('lorem.text')} value={text} readonly rows={10} />
       <div class="actions">
         <CopyButton {text} label={t('lorem.copy')} value={t('lorem.copiedValue')} />
-        <Button variant="ghost" size="compact" disabled={text === ''} onclick={download}>
-          {t('lorem.download')}
-        </Button>
+        <DownloadButton
+          label={t('lorem.download')}
+          name="lorem-ipsum.txt"
+          {text}
+          disabled={text === ''}
+        />
       </div>
     </section>
   </div>
@@ -92,13 +87,13 @@
   .tool {
     display: flex;
     flex-direction: column;
-    gap: var(--space-40);
+    gap: var(--k-space-8);
   }
 
   .block {
     display: flex;
     flex-direction: column;
-    gap: var(--space-16);
+    gap: var(--k-space-4);
     max-width: 760px;
   }
 
@@ -112,6 +107,6 @@
   .actions {
     display: flex;
     flex-wrap: wrap;
-    gap: var(--space-12);
+    gap: var(--k-space-3);
   }
 </style>

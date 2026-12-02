@@ -14,8 +14,8 @@
     "format": "prettier --write .",
     "typecheck": "tsc --noEmit && pnpm -r typecheck",
     "test": "vitest run --config tests/vitest.config.ts && pnpm -r --workspace-concurrency=1 test",
+    "test:mutation": "pnpm -r --workspace-concurrency=1 test:mutation",
     "build": "pnpm -r build",
-    "tokens": "pnpm --filter @stuffcloud/web tokens",
     "check-tools": "pnpm --filter @stuffcloud/web check-tools",
     "new-tool": "pnpm --filter @stuffcloud/web new-tool",
     "e2e": "pnpm --filter @stuffcloud/web e2e:build && pnpm --filter @stuffcloud/web e2e"
@@ -27,9 +27,9 @@
     "eslint-plugin-svelte": "^3.24.1",
     "globals": "^17.14.0",
     "prettier": "^3.10.1",
-    "prettier-plugin-svelte": "^4.1.1",
+    "prettier-plugin-svelte": "^4.2.0",
     "typescript": "~6.0.3",
-    "typescript-eslint": "^8.72.2",
-    "vitest": "^5.1.0"
+    "typescript-eslint": "^8.73.0",
+    "vitest": "^5.1.1"
   }
 }

@@ -1,12 +1,9 @@
 <script lang="ts">
+  import { Select, Button, Textarea, StatusMessage } from '@mozra-the-great/kern';
   import { t, type MessageKey } from '../../i18n/index.ts';
-  import { saveText } from '../../app/download.ts';
+  import DownloadButton from '../../app/DownloadButton.svelte';
   import CopyButton from '../../app/CopyButton.svelte';
-  import TextArea from '../../app/TextArea.svelte';
   import ToolFrame from '../../app/ToolFrame.svelte';
-  import ToolStatus from '../../app/ToolStatus.svelte';
-  import Button from '../../ui/Button.svelte';
-  import Select from '../../ui/Select.svelte';
   import { formatSql } from './layout.ts';
   import { DIALECTS, isDialect, type Dialect, type KeywordCase } from './tokens.ts';
 
@@ -83,7 +80,7 @@
 <ToolFrame id="sql-formatter">
   <div class="tool">
     <section class="block">
-      <TextArea
+      <Textarea
         label={t('sql.input')}
         bind:value={text}
         rows={12}
@@ -116,30 +113,31 @@
         />
         <Select label={t('sql.indent')} options={layoutOptions} bind:value={layout} />
       </div>
-      <ToolStatus message={status} />
-      <ToolStatus kind="alert" message={failure} />
+      <StatusMessage data-tool-status tone="ok" message={status} />
+      <StatusMessage data-tool-status kind="alert" message={failure} />
     </section>
 
     {#if output !== undefined}
       <section class="block">
         <h2 class="heading">{t('sql.result')}</h2>
-        <TextArea label={t('sql.result')} value={output} readonly rows={14} spellcheck={false} />
+        <Textarea label={t('sql.result')} value={output} readonly rows={14} spellcheck={false} />
         <div class="row">
           <CopyButton text={output} label={t('sql.copy')} value={t('sql.copied')} />
+          <DownloadButton
+            label={t('sql.download')}
+            name="formatted.sql"
+            text={output}
+            type="application/sql"
+          />
           <Button
-            variant="ghost"
-            size="compact"
-            onclick={() => {
-              saveText('formatted.sql', output, 'application/sql');
-            }}>{t('sql.download')}</Button
-          >
-          <Button
-            variant="ghost"
-            size="compact"
+            variant="secondary"
+            size="sm"
             onclick={() => {
               text = output;
-            }}>{t('sql.useAsInput')}</Button
+            }}
           >
+            {t('sql.useAsInput')}
+          </Button>
         </div>
       </section>
     {/if}
@@ -151,13 +149,13 @@
   .tool {
     display: flex;
     flex-direction: column;
-    gap: var(--space-40);
+    gap: var(--k-space-8);
   }
 
   .block {
     display: flex;
     flex-direction: column;
-    gap: var(--space-16);
+    gap: var(--k-space-4);
     max-width: 760px;
   }
 
@@ -171,20 +169,20 @@
   .options {
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
-    gap: var(--space-16);
+    gap: var(--k-space-4);
     align-items: start;
   }
 
   .row {
     display: flex;
     flex-wrap: wrap;
-    gap: var(--space-12);
+    gap: var(--k-space-3);
   }
 
   .note {
     margin: 0;
     max-width: 760px;
-    font: 13px/1.5 var(--mono);
-    color: var(--mut);
+    font: 13px/1.5 var(--k-font-mono);
+    color: var(--k-fg-muted);
   }
 </style>

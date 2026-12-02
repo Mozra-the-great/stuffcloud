@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { Input, Progress, Select, Button, FileDrop } from '@mozra-the-great/kern';
   import ToolFrame from '../../app/ToolFrame.svelte';
   import { i18n, t } from '../../i18n/index.ts';
   import { buildFiles } from '../../pdf/client.ts';
@@ -12,12 +13,6 @@
   import { SingleDocument } from '../../pdf/session.svelte.ts';
   import { planSplit, type SplitMode } from '../../pdf/split-plan.ts';
   import { buildZip, ZipLimitError } from '../../pdf/zip.ts';
-  import Button from '../../ui/Button.svelte';
-  import FileDropzone from '../../ui/FileDropzone.svelte';
-  import Input from '../../ui/Input.svelte';
-  import LinkButton from '../../ui/LinkButton.svelte';
-  import Progress from '../../ui/Progress.svelte';
-  import Select from '../../ui/Select.svelte';
 
   const doc = new SingleDocument();
 
@@ -165,8 +160,11 @@
 </script>
 
 <ToolFrame id="pdf-split">
-  <FileDropzone
-    hint={t('pdf.drop.one')}
+  <FileDrop
+    mode="dispatch"
+    rejectMessages={false}
+    statusLabel=""
+    dropLabel={t('pdf.drop.one')}
     buttonLabel={t('pdf.drop.oneButton')}
     accept=".pdf,application/pdf"
     multiple={false}
@@ -178,18 +176,19 @@
   {#if doc.state === 'ready' && doc.file !== undefined}
     <p class="file">
       <strong>{doc.file.name}</strong>
-      <span class="meta"
-        >{t('pdf.file.meta', {
+      <span class="meta">
+        {t('pdf.file.meta', {
           count: doc.pageCount,
           size: formatBytes(doc.file.size, i18n.locale),
-        })}</span
-      >
+        })}
+      </span>
     </p>
 
     <div class="options">
       <Select label={t('pdf.split.mode')} options={modeOptions} bind:value={mode} />
       {#if mode === 'ranges'}
         <Input
+          keepHint
           label={t('pdf.split.rangesLabel')}
           hint={t('pdf.split.rangesHint')}
           error={rangesText.trim() === '' ? '' : message}
@@ -199,6 +198,7 @@
         />
       {:else if mode === 'every'}
         <Input
+          keepHint
           label={t('pdf.split.everyLabel')}
           hint={t('pdf.split.everyHint')}
           error={everyText.trim() === '' ? '' : message}
@@ -229,15 +229,18 @@
     {/if}
 
     <div class="actions">
-      <Button disabled={!plan.ok || working} onclick={() => void split()}
-        >{t('pdf.split.start')}</Button
-      >
-      <Button variant="ghost" disabled={!working} onclick={cancel}>{t('pdf.action.cancel')}</Button>
+      <Button disabled={!plan.ok || working} onclick={() => void split()}>
+        {t('pdf.split.start')}
+      </Button>
+      <Button variant="secondary" disabled={!working} onclick={cancel}>
+        {t('pdf.action.cancel')}
+      </Button>
     </div>
   {/if}
 
   {#if working}
     <Progress
+      hideLabel
       label={t('pdf.progress')}
       value={completed}
       max={total}
@@ -252,29 +255,30 @@
       <h2 id="split-results" class="sub">{t('pdf.split.results')}</h2>
       {#if zip !== undefined}
         <div>
-          <LinkButton href={zip.url} download={zip.name}
-            >{t('pdf.split.zip', { size: formatBytes(zip.size, i18n.locale) })}</LinkButton
-          >
+          <Button href={zip.url} download={zip.name}>
+            {t('pdf.split.zip', { size: formatBytes(zip.size, i18n.locale) })}
+          </Button>
         </div>
       {/if}
       <ul class="files" aria-labelledby="split-results">
         {#each results as file (file.url)}
           <li>
             <span class="file-name">{file.name}</span>
-            <span class="meta"
-              >{t('pdf.file.meta', {
+            <span class="meta">
+              {t('pdf.file.meta', {
                 count: file.pageCount,
                 size: formatBytes(file.size, i18n.locale),
-              })}</span
-            >
-            <LinkButton
-              variant="ghost"
-              size="compact"
+              })}
+            </span>
+            <Button
+              variant="secondary"
+              size="sm"
               href={file.url}
               download={file.name}
               aria-label={t('pdf.split.downloadFile', { name: file.name })}
-              >{t('pdf.action.download')}</LinkButton
             >
+              {t('pdf.action.download')}
+            </Button>
           </li>
         {/each}
       </ul>
@@ -286,39 +290,39 @@
   .file {
     display: flex;
     flex-wrap: wrap;
-    gap: var(--space-12);
+    gap: var(--k-space-3);
     align-items: baseline;
     margin: 0;
     overflow-wrap: anywhere;
   }
 
   .meta {
-    font: 13px var(--mono);
-    color: var(--mut);
+    font: 13px var(--k-font-mono);
+    color: var(--k-fg-muted);
   }
 
   .options {
     display: flex;
     flex-direction: column;
-    gap: var(--space-16);
+    gap: var(--k-space-4);
     max-width: 40rem;
   }
 
   .hint {
     margin: 0;
-    color: var(--mut);
+    color: var(--k-fg-muted);
   }
 
   .actions {
     display: flex;
     flex-wrap: wrap;
-    gap: var(--space-12);
+    gap: var(--k-space-3);
   }
 
   .results {
     display: flex;
     flex-direction: column;
-    gap: var(--space-12);
+    gap: var(--k-space-3);
   }
 
   .sub {
@@ -330,7 +334,7 @@
   .files {
     display: flex;
     flex-direction: column;
-    gap: var(--space-8);
+    gap: var(--k-space-2);
     margin: 0;
     padding: 0;
     list-style: none;
@@ -340,9 +344,9 @@
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: var(--space-12);
-    padding: var(--space-8) var(--space-12);
-    border: 1px solid var(--line2);
+    gap: var(--k-space-3);
+    padding: var(--k-space-2) var(--k-space-3);
+    border: 1px solid var(--k-line-strong);
   }
 
   .file-name {

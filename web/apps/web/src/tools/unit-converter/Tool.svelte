@@ -1,11 +1,8 @@
 <script lang="ts">
+  import { Input, Select, Button, StatusMessage } from '@mozra-the-great/kern';
   import { i18n, t, type MessageKey } from '../../i18n/index.ts';
   import CopyButton from '../../app/CopyButton.svelte';
   import ToolFrame from '../../app/ToolFrame.svelte';
-  import ToolStatus from '../../app/ToolStatus.svelte';
-  import Button from '../../ui/Button.svelte';
-  import Input from '../../ui/Input.svelte';
-  import Select from '../../ui/Select.svelte';
   import {
     categoryName,
     categoryOrFirst,
@@ -161,7 +158,7 @@
         spellcheck={false}
         autocomplete="off"
       />
-      <ToolStatus message={searchStatus} />
+      <StatusMessage data-tool-status tone="ok" message={searchStatus} />
       {#if hits.length > 0}
         <ul class="hits" aria-label={t('units.search.results')}>
           {#each hits as hit (`${hit.category.id}/${hit.unit.id}`)}
@@ -170,21 +167,25 @@
               <span class="hit-name">{name} ({hit.unit.symbol})</span>
               <span class="hit-category">{categoryName(hit.category, i18n.locale)}</span>
               <Button
-                variant="ghost"
-                size="compact"
+                variant="secondary"
+                size="sm"
                 aria-label={t('units.search.asFrom', { unit: name })}
                 onclick={() => {
                   useHit(hit, 'from');
-                }}>{t('units.search.from')}</Button
+                }}
               >
+                {t('units.search.from')}
+              </Button>
               <Button
-                variant="ghost"
-                size="compact"
+                variant="secondary"
+                size="sm"
                 aria-label={t('units.search.asTo', { unit: name })}
                 onclick={() => {
                   useHit(hit, 'to');
-                }}>{t('units.search.to')}</Button
+                }}
               >
+                {t('units.search.to')}
+              </Button>
             </li>
           {/each}
         </ul>
@@ -206,13 +207,14 @@
           spellcheck={false}
           bind:value={valueText}
           error={problem}
+          announce={false}
           onchange={announceResult}
         />
         <Select label={t('units.from')} options={unitOptions} value={from.id} onchange={onFrom} />
         <Select label={t('units.to')} options={unitOptions} value={to.id} onchange={onTo} />
       </div>
       <div class="actions">
-        <Button variant="ghost" size="compact" onclick={swap}>{t('units.swap')}</Button>
+        <Button variant="secondary" size="sm" onclick={swap}>{t('units.swap')}</Button>
         <div class="precision">
           <Input
             type="number"
@@ -228,7 +230,7 @@
           />
         </div>
       </div>
-      <ToolStatus message={status} />
+      <StatusMessage data-tool-status tone="ok" message={status} />
     </section>
 
     <section class="block">
@@ -283,13 +285,13 @@
   .tool {
     display: flex;
     flex-direction: column;
-    gap: var(--space-40);
+    gap: var(--k-space-8);
   }
 
   .block {
     display: flex;
     flex-direction: column;
-    gap: var(--space-16);
+    gap: var(--k-space-4);
     max-width: 760px;
   }
 
@@ -303,14 +305,14 @@
   .grid {
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
-    gap: var(--space-20);
+    gap: var(--k-space-5);
   }
 
   .actions {
     display: flex;
     flex-wrap: wrap;
     align-items: flex-end;
-    gap: var(--space-20);
+    gap: var(--k-space-5);
   }
 
   .precision {
@@ -321,43 +323,43 @@
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: var(--space-16);
+    gap: var(--k-space-4);
   }
 
   .equation {
     margin: 0;
-    font: 500 36px/1.2 var(--mono);
+    font: 500 36px/1.2 var(--k-font-mono);
     overflow-wrap: anywhere;
   }
 
   .equation.muted {
-    color: var(--mut);
+    color: var(--k-fg-muted);
   }
 
   .symbol {
-    color: var(--mut);
+    color: var(--k-fg-muted);
   }
 
   .note {
     margin: 0;
-    font: 13px var(--mono);
-    color: var(--mut);
+    font: 13px var(--k-font-mono);
+    color: var(--k-fg-muted);
   }
 
   .hits {
     margin: 0;
     padding: 0;
     list-style: none;
-    border: 1px solid var(--line);
+    border: 1px solid var(--k-line);
   }
 
   .hits li {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: var(--space-12);
-    padding: var(--space-8) var(--space-12);
-    border-bottom: 1px solid var(--line);
+    gap: var(--k-space-3);
+    padding: var(--k-space-2) var(--k-space-3);
+    border-bottom: 1px solid var(--k-line);
   }
 
   .hits li:last-child {
@@ -367,32 +369,32 @@
   .hit-name {
     flex: 1;
     min-width: 16ch;
-    font: 15px var(--mono);
+    font: 15px var(--k-font-mono);
   }
 
   .hit-category {
-    font: 12px var(--mono);
+    font: 12px var(--k-font-mono);
     letter-spacing: 1px;
-    color: var(--mut);
+    color: var(--k-fg-muted);
     text-transform: uppercase;
   }
 
   table {
     border-collapse: collapse;
     width: 100%;
-    font: 14px var(--mono);
+    font: 14px var(--k-font-mono);
   }
 
   th,
   td {
-    padding: var(--space-8) var(--space-12);
-    border-bottom: 1px solid var(--line);
+    padding: var(--k-space-2) var(--k-space-3);
+    border-bottom: 1px solid var(--k-line);
     text-align: left;
     font-weight: 400;
   }
 
   thead th {
-    color: var(--mut);
+    color: var(--k-fg-muted);
   }
 
   td.value {

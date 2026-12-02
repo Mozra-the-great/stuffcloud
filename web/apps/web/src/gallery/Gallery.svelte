@@ -1,25 +1,30 @@
 <script lang="ts">
+  import {
+    Button,
+    Card,
+    CodeBlock,
+    FileDrop,
+    Input,
+    Mascot,
+    MASCOT_NAMES,
+    Modal,
+    Progress,
+    Select,
+    TabLinks,
+    Tabs,
+    Tile,
+    TileGrid,
+    toast,
+    Toaster,
+    type SelectOption,
+    type TabItem,
+    type TabLinkItem,
+    type ToastTone,
+    Checkbox,
+  } from '@mozra-the-great/kern';
   import '../styles/index.css';
-  import Button from '../ui/Button.svelte';
-  import Card from '../ui/Card.svelte';
-  import Checkbox from '../ui/Checkbox.svelte';
-  import CodeBlock from '../ui/CodeBlock.svelte';
-  import Dialog from '../ui/Dialog.svelte';
-  import FileDropzone from '../ui/FileDropzone.svelte';
-  import Input from '../ui/Input.svelte';
-  import LinkButton from '../ui/LinkButton.svelte';
-  import Mascot from '../ui/Mascot.svelte';
-  import { MASCOT_NAMES } from '../ui/mascots.ts';
-  import Progress from '../ui/Progress.svelte';
-  import Select from '../ui/Select.svelte';
-  import TabLinks from '../ui/TabLinks.svelte';
-  import Tabs from '../ui/Tabs.svelte';
-  import Tile from '../ui/Tile.svelte';
-  import TileGrid from '../ui/TileGrid.svelte';
-  import ToastRegion from '../ui/ToastRegion.svelte';
-  import { toaster, type ToastKind } from '../ui/toast.svelte.ts';
-  import type { SelectOption, TabItem, TabLink } from '../ui/types.ts';
   import { GALLERY_COLOURS, GALLERY_FONTS } from './swatches.ts';
+  import { MASCOT_URLS } from '../app/mascots.ts';
 
   const selectOptions: readonly SelectOption[] = [
     { value: 'one', label: 'One day' },
@@ -31,12 +36,18 @@
     { id: 'yaml', label: 'YAML' },
     { id: 'xml', label: 'XML' },
   ];
-  const tabLinks: readonly TabLink[] = [
+  const tabLinks: readonly TabLinkItem[] = [
     { href: '#convert', label: 'Convert', current: true },
     { href: '#base64', label: 'Base64' },
     { href: '#colours', label: 'Colours' },
   ];
-  const toastKinds: readonly ToastKind[] = ['info', 'success', 'warn', 'error'];
+  // Named by what the app calls them; kern's tones behind them.
+  const toastKinds: readonly { readonly name: string; readonly tone: ToastTone }[] = [
+    { name: 'info', tone: 'info' },
+    { name: 'success', tone: 'ok' },
+    { name: 'warn', tone: 'warn' },
+    { name: 'error', tone: 'danger' },
+  ];
 
   let text = $state('stuffcloud');
   let duration = $state('seven');
@@ -69,17 +80,17 @@
   <section aria-labelledby="g-mascot">
     <h2 class="label" id="g-mascot">Mascot</h2>
     <div class="stage">
-      <Mascot name="stuffy" scale={16} compactScale={9} />
+      <Mascot name="stuffy" src={MASCOT_URLS.stuffy} scale={16} compactScale={9} />
     </div>
     <ul class="cast">
       {#each MASCOT_NAMES as name (name)}
         <li>
-          <Mascot {name} scale={6} />
+          <Mascot {name} src={MASCOT_URLS[name]} scale={6} />
           <code>{name}</code>
         </li>
       {/each}
       <li>
-        <Mascot name="stuffy" scale={6} animated={false} />
+        <Mascot name="stuffy" src={MASCOT_URLS.stuffy} scale={6} animated={false} />
         <code>still</code>
       </li>
     </ul>
@@ -89,11 +100,11 @@
     <h2 class="label" id="g-buttons">Button, link button</h2>
     <div class="row">
       <Button>Primary</Button>
-      <Button variant="ghost">Ghost</Button>
+      <Button variant="secondary">Ghost</Button>
       <Button variant="danger">Danger</Button>
       <Button disabled>Disabled</Button>
-      <Button size="compact">Compact</Button>
-      <Button size="icon" variant="ghost" aria-label="Menu">
+      <Button size="sm">Compact</Button>
+      <Button size="icon" variant="secondary" aria-label="Menu">
         <svg
           width="20"
           height="14"
@@ -108,8 +119,8 @@
       </Button>
     </div>
     <div class="row">
-      <LinkButton href="#buttons">Link button</LinkButton>
-      <LinkButton href="#buttons" variant="ghost">Ghost link</LinkButton>
+      <Button href="#buttons">Link button</Button>
+      <Button href="#buttons" variant="secondary">Ghost link</Button>
     </div>
     <div class="wide">
       <Button wide>
@@ -137,9 +148,9 @@
 
   <section aria-labelledby="g-tabs">
     <h2 class="label" id="g-tabs">Tabs</h2>
-    <Tabs {tabs} label="Formats" bind:selected={tab}>
-      {#snippet panel(item: TabItem)}
-        <p class="panel">{item.label}</p>
+    <Tabs {tabs} label="Formats" bind:value={tab}>
+      {#snippet panel(id: string)}
+        <p class="panel">{tabs.find((item) => item.id === id)?.label}</p>
       {/snippet}
     </Tabs>
     <TabLinks links={tabLinks} label="Convert tools" />
@@ -147,7 +158,7 @@
 
   <section aria-labelledby="g-cards">
     <h2 class="label" id="g-cards">Card, tile</h2>
-    <Card>
+    <Card as="div">
       <span class="label">Card</span>
       <span>Content</span>
     </Card>
@@ -161,7 +172,7 @@
     <h2 class="label" id="g-dialog">Dialog</h2>
     <div class="row">
       <Button
-        variant="ghost"
+        variant="secondary"
         onclick={() => {
           dialogOpen = true;
         }}
@@ -169,11 +180,11 @@
         Open dialog
       </Button>
     </div>
-    <Dialog bind:open={dialogOpen} title="Delete site" closeLabel="Close">
+    <Modal bind:open={dialogOpen} title="Delete site" closeLabel="Close">
       <p class="panel">my-site.example</p>
-      {#snippet actions()}
+      {#snippet footer()}
         <Button
-          variant="ghost"
+          variant="secondary"
           onclick={() => {
             dialogOpen = false;
           }}
@@ -182,21 +193,21 @@
         </Button>
         <Button variant="danger">Delete</Button>
       {/snippet}
-    </Dialog>
+    </Modal>
   </section>
 
   <section aria-labelledby="g-toast">
     <h2 class="label" id="g-toast">Toast</h2>
     <div class="row">
-      {#each toastKinds as kind (kind)}
+      {#each toastKinds as kind (kind.name)}
         <Button
-          variant="ghost"
-          size="compact"
+          variant="secondary"
+          size="sm"
           onclick={() => {
-            toaster.push(`A ${kind} message`, { kind });
+            toast({ message: `A ${kind.name} message`, tone: kind.tone });
           }}
         >
-          {kind}
+          {kind.name}
         </Button>
       {/each}
     </div>
@@ -205,9 +216,9 @@
   <section aria-labelledby="g-progress">
     <h2 class="label" id="g-progress">Progress</h2>
     <div class="stack">
-      <Progress label="Upload" value={40} />
-      <Progress label="Storage" value={100} tone="warn" />
-      <Progress label="Working" />
+      <Progress hideLabel label="Upload" value={40} />
+      <Progress hideLabel label="Storage" value={100} tone="warn" />
+      <Progress hideLabel label="Working" />
     </div>
   </section>
 
@@ -217,14 +228,19 @@
       label="Deploy command"
       code="stuffcloud deploy ./dist --expires 7d"
       copyLabel="Copy"
+      copyAccessibleLabel="Copy deploy command"
       copiedLabel="Copied"
     />
   </section>
 
   <section aria-labelledby="g-drop">
     <h2 class="label" id="g-drop">File dropzone</h2>
-    <FileDropzone
-      hint="drop PDFs here"
+    <FileDrop
+      mode="dispatch"
+      multiple
+      rejectMessages={false}
+      statusLabel=""
+      dropLabel="drop PDFs here"
       buttonLabel="Choose files"
       accept=".pdf,application/pdf"
       onfiles={(files: File[]) => {
@@ -235,34 +251,34 @@
   </section>
 </main>
 
-<ToastRegion label="Notifications" dismissLabel="Dismiss" />
+<Toaster position="bottom-left" label="Notifications" dismissLabel="Dismiss" />
 
 <style>
   .gallery {
     display: flex;
     flex-direction: column;
-    gap: var(--space-40);
+    gap: var(--k-space-8);
     max-width: 860px;
     margin: 0 auto;
-    padding: var(--space-40) var(--space-16);
+    padding: var(--k-space-8) var(--k-space-4);
   }
 
   .title {
     margin: 0;
-    font: 400 28px var(--pix);
+    font: 400 28px var(--k-font-display);
   }
 
   section {
     display: flex;
     flex-direction: column;
-    gap: var(--space-16);
+    gap: var(--k-space-4);
   }
 
   .label {
     margin: 0;
-    font: 12px var(--mono);
+    font: 12px var(--k-font-mono);
     letter-spacing: 1px;
-    color: var(--mut);
+    color: var(--k-fg-muted);
     text-transform: uppercase;
     font-weight: 400;
   }
@@ -270,14 +286,14 @@
   .row {
     display: flex;
     flex-wrap: wrap;
-    gap: var(--space-10);
+    gap: var(--k-space-2-5);
     align-items: center;
   }
 
   .stack {
     display: flex;
     flex-direction: column;
-    gap: var(--space-20);
+    gap: var(--k-space-5);
   }
 
   .wide {
@@ -286,14 +302,14 @@
 
   .panel {
     margin: 0;
-    padding: var(--space-16);
-    font: 14px var(--mono);
+    padding: var(--k-space-4);
+    font: 14px var(--k-font-mono);
   }
 
   .mono {
     margin: 0;
-    font: 13px var(--mono);
-    color: var(--mut);
+    font: 13px var(--k-font-mono);
+    color: var(--k-fg-muted);
     min-height: 1em;
   }
 
@@ -301,7 +317,7 @@
   .fonts {
     display: flex;
     flex-wrap: wrap;
-    gap: var(--space-12);
+    gap: var(--k-space-3);
     margin: 0;
     padding: 0;
     list-style: none;
@@ -310,16 +326,16 @@
   .swatches li {
     display: flex;
     flex-direction: column;
-    gap: var(--space-8);
-    font: 12px var(--mono);
-    color: var(--mut);
+    gap: var(--k-space-2);
+    font: 12px var(--k-font-mono);
+    color: var(--k-fg-muted);
   }
 
   .swatch {
     display: block;
     width: 96px;
     height: 48px;
-    border: 1px solid var(--line2);
+    border: 1px solid var(--k-line-strong);
   }
 
   .stage {
@@ -327,15 +343,15 @@
     justify-content: center;
     align-items: flex-end;
     min-height: 220px;
-    padding-top: var(--space-16);
+    padding-top: var(--k-space-4);
     overflow: hidden;
-    background: var(--violet);
+    background: var(--sc-stage);
   }
 
   .cast {
     display: flex;
     flex-wrap: wrap;
-    gap: var(--space-24);
+    gap: var(--k-space-6);
     margin: 0;
     padding: 0;
     list-style: none;
@@ -346,9 +362,9 @@
     flex-direction: column;
     align-items: center;
     justify-content: flex-end;
-    gap: var(--space-8);
-    font: 12px var(--mono);
-    color: var(--mut);
+    gap: var(--k-space-2);
+    font: 12px var(--k-font-mono);
+    color: var(--k-fg-muted);
   }
 
   .fonts {
@@ -358,12 +374,12 @@
   .fonts li {
     display: flex;
     align-items: baseline;
-    gap: var(--space-16);
+    gap: var(--k-space-4);
     font-size: 20px;
   }
 
   .fonts code {
-    font: 12px var(--mono);
-    color: var(--mut);
+    font: 12px var(--k-font-mono);
+    color: var(--k-fg-muted);
   }
 </style>

@@ -4,11 +4,16 @@ import { afterEach, describe, expect, it } from 'vitest';
 import Gallery from '../src/gallery/Gallery.svelte';
 import { GALLERY_COLOURS, GALLERY_FONTS } from '../src/gallery/swatches.ts';
 import { mountApp } from '../src/mount-app.ts';
-import { toaster } from '../src/ui/toast.svelte.ts';
-import { dataTransferInit, readAppFile, readCustomProperties } from './helpers.ts';
+import { toast } from '@mozra-the-great/kern';
+import {
+  dataTransferInit,
+  readAppFile,
+  readCustomProperties,
+  readKernCodeTokens,
+} from './helpers.ts';
 
 afterEach(() => {
-  toaster.clear();
+  toast.clear();
 });
 
 describe('component gallery', () => {
@@ -38,7 +43,7 @@ describe('component gallery', () => {
     render(Gallery);
     // button, link button
     expect(screen.getByRole('button', { name: 'Primary' })).toBeTruthy();
-    expect(screen.getByRole('link', { name: 'Link button' }).className).toContain('sc-btn');
+    expect(screen.getByRole('link', { name: 'Link button' }).className).toContain('k-button');
     // input, select, checkbox
     expect(screen.getByLabelText('Name')).toBeTruthy();
     expect(screen.getByLabelText('Expires').tagName).toBe('SELECT');
@@ -55,8 +60,13 @@ describe('component gallery', () => {
     expect(screen.getByRole('region', { name: 'Notifications' })).toBeTruthy();
     // progress
     expect(screen.getAllByRole('progressbar')).toHaveLength(3);
+    // the bars are bare, as designed: the label names them but is not painted (kern `hideLabel`)
+    expect(screen.getByRole('progressbar', { name: 'Upload' })).toBeTruthy();
+    expect(screen.queryByText('Upload')).toBeNull();
     // code block
-    expect(screen.getByRole('region', { name: 'Deploy command' })).toBeTruthy();
+    // (kern names the box as a focusable region only while it scrolls, which jsdom never does)
+    expect(screen.getByText('stuffcloud deploy ./dist --expires 7d')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Copy deploy command' })).toBeTruthy();
     // dropzone
     expect(screen.getByRole('group', { name: 'drop PDFs here' })).toBeTruthy();
   });
@@ -89,7 +99,11 @@ describe('component gallery', () => {
         expect(name, `${role} without a name: ${element.outerHTML}`).not.toBe('');
       }
     }
-    for (const field of document.querySelectorAll('input:not([hidden]), select')) {
+    // kern's FileDrop keeps its native file input out of the tab order and the accessibility tree
+    // (aria-hidden): its visible button is the control, named above.
+    for (const field of document.querySelectorAll(
+      'input:not([hidden]):not([aria-hidden="true"]), select',
+    )) {
       expect(
         (field as HTMLInputElement).labels?.length,
         `field without a label: ${field.outerHTML}`,
@@ -98,7 +112,10 @@ describe('component gallery', () => {
   });
 
   it('lists only tokens that exist, and shows the three fonts', () => {
-    const tokens = readCustomProperties('src/styles/tokens.css', 'src/styles/theme.css');
+    const tokens = new Map([
+      ...readKernCodeTokens(),
+      ...readCustomProperties('src/styles/theme.css'),
+    ]);
     for (const name of [...GALLERY_COLOURS, ...GALLERY_FONTS.map((font) => font.token)]) {
       expect(tokens.has(name), `${name} is not a token`).toBe(true);
     }
@@ -106,7 +123,11 @@ describe('component gallery', () => {
     for (const name of GALLERY_COLOURS) {
       expect(screen.getByText(name)).toBeTruthy();
     }
-    expect(GALLERY_FONTS.map((font) => font.token)).toEqual(['--pix', '--mono', '--sans']);
+    expect(GALLERY_FONTS.map((font) => font.token)).toEqual([
+      '--k-font-display',
+      '--k-font-mono',
+      '--k-font-sans',
+    ]);
   });
 
   it('shows a toast of each kind from the buttons, errors in the alert region', async () => {
@@ -147,7 +168,7 @@ describe('component gallery', () => {
       zone,
       dataTransferInit([new File(['x'], 'a.pdf'), new File(['y'], 'b.pdf')]),
     );
-    expect(zone.parentElement?.querySelector('p')?.textContent).toBe('a.pdf, b.pdf');
+    expect(document.querySelector('p[aria-live="polite"]')?.textContent).toBe('a.pdf, b.pdf');
   });
 
   it('loads no external resource', () => {

@@ -1,15 +1,10 @@
 <script lang="ts">
+  import { Input, Select, Button, Checkbox, Textarea, StatusMessage } from '@mozra-the-great/kern';
   import type { WorkerPool } from '@stuffcloud/tools';
   import { t } from '../../i18n/index.ts';
-  import { saveText } from '../../app/download.ts';
+  import DownloadButton from '../../app/DownloadButton.svelte';
   import CopyButton from '../../app/CopyButton.svelte';
-  import TextArea from '../../app/TextArea.svelte';
   import ToolFrame from '../../app/ToolFrame.svelte';
-  import ToolStatus from '../../app/ToolStatus.svelte';
-  import Button from '../../ui/Button.svelte';
-  import Checkbox from '../../ui/Checkbox.svelte';
-  import Input from '../../ui/Input.svelte';
-  import Select from '../../ui/Select.svelte';
   import {
     FORMATS,
     MAX_INPUT_CHARS,
@@ -168,13 +163,6 @@
       text = result;
     }
   }
-
-  function download(): void {
-    if (result !== undefined) {
-      const file = FILE_TYPES[to];
-      saveText(`converted.${file.extension}`, result, file.type);
-    }
-  }
 </script>
 
 <ToolFrame id="json-yaml-xml">
@@ -203,9 +191,9 @@
         />
       </div>
       <div>
-        <Button variant="ghost" size="compact" onclick={swap}>{t('convert.swap')}</Button>
+        <Button variant="secondary" size="sm" onclick={swap}>{t('convert.swap')}</Button>
       </div>
-      <TextArea
+      <Textarea
         label={t('convert.input')}
         bind:value={text}
         rows={12}
@@ -227,6 +215,7 @@
       </div>
       {#if to === 'xml'}
         <Input
+          keepHint
           label={t('convert.rootName')}
           hint={t('convert.rootNameHint')}
           bind:value={rootName}
@@ -236,8 +225,8 @@
           spellcheck={false}
         />
       {/if}
-      <ToolStatus message={status} />
-      <ToolStatus kind="alert" message={failure} />
+      <StatusMessage data-tool-status tone="ok" message={status} />
+      <StatusMessage data-tool-status kind="alert" message={failure} />
       {#if notes.length > 0}
         <ul class="notes">
           {#each notes as note (note.kind)}
@@ -250,7 +239,7 @@
     {#if result !== undefined}
       <section class="block">
         <h2 class="heading">{t('convert.result')}</h2>
-        <TextArea
+        <Textarea
           label={t('convert.result')}
           value={result}
           readonly
@@ -259,7 +248,12 @@
         />
         <div class="row">
           <CopyButton text={result} label={t('convert.copy')} value={t('convert.copied')} />
-          <Button variant="ghost" size="compact" onclick={download}>{t('convert.download')}</Button>
+          <DownloadButton
+            label={t('convert.download')}
+            name={`converted.${FILE_TYPES[to].extension}`}
+            text={result}
+            type={FILE_TYPES[to].type}
+          />
         </div>
       </section>
     {/if}
@@ -274,13 +268,13 @@
   .tool {
     display: flex;
     flex-direction: column;
-    gap: var(--space-40);
+    gap: var(--k-space-8);
   }
 
   .block {
     display: flex;
     flex-direction: column;
-    gap: var(--space-16);
+    gap: var(--k-space-4);
     max-width: 760px;
   }
 
@@ -295,7 +289,7 @@
   .options {
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
-    gap: var(--space-16);
+    gap: var(--k-space-4);
     align-items: start;
   }
 
@@ -307,20 +301,20 @@
   .row {
     display: flex;
     flex-wrap: wrap;
-    gap: var(--space-12);
+    gap: var(--k-space-3);
   }
 
   .notes {
     margin: 0;
-    padding-left: var(--space-20);
-    font: 14px/1.5 var(--mono);
-    color: var(--mut);
+    padding-left: var(--k-space-5);
+    font: 14px/1.5 var(--k-font-mono);
+    color: var(--k-fg-muted);
   }
 
   .note {
     margin: 0;
     max-width: 760px;
-    font: 13px/1.5 var(--mono);
-    color: var(--mut);
+    font: 13px/1.5 var(--k-font-mono);
+    color: var(--k-fg-muted);
   }
 </style>

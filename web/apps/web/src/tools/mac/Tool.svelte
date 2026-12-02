@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { Button, FileDrop, Textarea, VisuallyHidden, StatusMessage } from '@mozra-the-great/kern';
   import type { WorkerPool } from '@stuffcloud/tools';
   import { tick } from 'svelte';
   import { t, type MessageKey } from '../../i18n/index.ts';
@@ -7,11 +8,7 @@
     IEEE_REGISTRATION_AUTHORITY_URL,
   } from '../../app/external-links.ts';
   import CopyButton from '../../app/CopyButton.svelte';
-  import TextArea from '../../app/TextArea.svelte';
   import ToolFrame from '../../app/ToolFrame.svelte';
-  import ToolStatus from '../../app/ToolStatus.svelte';
-  import Button from '../../ui/Button.svelte';
-  import FileDropzone from '../../ui/FileDropzone.svelte';
   import {
     MAX_ADDRESSES,
     MAX_INPUT_LENGTH,
@@ -288,19 +285,21 @@
 <ToolFrame id="mac">
   <div class="tool">
     <section class="block">
-      <TextArea
+      <Textarea
+        keepHint
         label={t('mac.input')}
         hint={t('mac.inputHint')}
         bind:value={text}
         error={fieldError}
+        announce={false}
         rows={4}
         autocomplete="off"
         autocapitalize="off"
         spellcheck={false}
         onchange={changed}
       />
-      <ToolStatus message={status} />
-      <ToolStatus kind="alert" message={failure} />
+      <StatusMessage data-tool-status tone="ok" message={status} />
+      <StatusMessage data-tool-status kind="alert" message={failure} />
     </section>
 
     {#if singleMac !== undefined}
@@ -311,7 +310,7 @@
             <tr>
               <th scope="col">{t('mac.col.property')}</th>
               <th scope="col">{t('mac.col.value')}</th>
-              <th scope="col"><span class="visually-hidden">{t('mac.col.copy')}</span></th>
+              <th scope="col"><VisuallyHidden>{t('mac.col.copy')}</VisuallyHidden></th>
             </tr>
           </thead>
           <tbody>
@@ -379,13 +378,16 @@
       <p class="note">{t('mac.vendor.explain')}</p>
       <p class="note">
         {t('mac.vendor.source')}
-        <a href={IEEE_REGISTRATION_AUTHORITY_URL} rel="external noopener noreferrer"
-          >{IEEE_REGISTRATION_AUTHORITY_TEXT}</a
-        >
+        <a href={IEEE_REGISTRATION_AUTHORITY_URL} rel="external noopener noreferrer">
+          {IEEE_REGISTRATION_AUTHORITY_TEXT}
+        </a>
       </p>
       <p class="note">{t('mac.vendor.privacy')}</p>
-      <FileDropzone
-        hint={t('mac.vendor.drop')}
+      <FileDrop
+        mode="dispatch"
+        rejectMessages={false}
+        statusLabel=""
+        dropLabel={t('mac.vendor.drop')}
         buttonLabel={t('mac.vendor.choose')}
         accept=".csv,text/csv"
         multiple={true}
@@ -408,7 +410,7 @@
           {/each}
         </ul>
         <div>
-          <Button variant="ghost" size="compact" onclick={remove}>{t('mac.vendor.remove')}</Button>
+          <Button variant="secondary" size="sm" onclick={remove}>{t('mac.vendor.remove')}</Button>
         </div>
       {/if}
     </section>
@@ -419,13 +421,13 @@
   .tool {
     display: flex;
     flex-direction: column;
-    gap: var(--space-40);
+    gap: var(--k-space-8);
   }
 
   .block {
     display: flex;
     flex-direction: column;
-    gap: var(--space-16);
+    gap: var(--k-space-4);
     max-width: 760px;
   }
 
@@ -442,8 +444,8 @@
 
   .note {
     margin: 0;
-    font: 13px/1.5 var(--mono);
-    color: var(--mut);
+    font: 13px/1.5 var(--k-font-mono);
+    color: var(--k-fg-muted);
     overflow-wrap: anywhere;
   }
 
@@ -457,20 +459,20 @@
     margin: 0;
     padding: 0;
     list-style: none;
-    font: 13px var(--mono);
+    font: 13px var(--k-font-mono);
     overflow-wrap: anywhere;
   }
 
   table {
     border-collapse: collapse;
     width: 100%;
-    font: 14px var(--mono);
+    font: 14px var(--k-font-mono);
   }
 
   th,
   td {
-    padding: var(--space-8) var(--space-12);
-    border-bottom: 1px solid var(--line);
+    padding: var(--k-space-2) var(--k-space-3);
+    border-bottom: 1px solid var(--k-line);
     text-align: left;
     font-weight: 400;
     vertical-align: middle;
@@ -479,19 +481,10 @@
 
   thead th,
   tbody th {
-    color: var(--mut);
+    color: var(--k-fg-muted);
   }
 
   .problem {
-    color: var(--pink2);
-  }
-
-  .visually-hidden {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
-    clip-path: inset(50%);
-    white-space: nowrap;
+    color: var(--k-danger);
   }
 </style>

@@ -1,32 +1,39 @@
 <script lang="ts">
+  import { CopyButton, toast } from '@mozra-the-great/kern';
   import { t } from '../i18n/index.ts';
-  import Button from '../ui/Button.svelte';
-  import { toaster } from '../ui/toast.svelte.ts';
-  import { copyText } from './clipboard.ts';
 
   interface Props {
     /** What is put on the clipboard. */
     text: string;
-    /** Accessible name; it contains the visible word, for example "Copy HEX". */
+    /** Accessible name of the button; it contains the visible word, for example "Copy HEX". */
     label: string;
     /** The text of the confirmation; defaults to the copied text. */
     value?: string;
   }
 
   let { text, label, value }: Props = $props();
-
-  async function copy(): Promise<void> {
-    if (await copyText(text)) {
-      toaster.push(t('tool.copied', { value: value ?? text }), { kind: 'success' });
-    } else {
-      toaster.push(t('tool.copyFailed'), { kind: 'warn' });
-    }
-  }
 </script>
 
 <!--
-  Candidate for kern (#121): a copy button whose result is announced (kern issue #72; #46 covers the
-  one inside a code block). Here it reports through the app's toast region (role="status"), once
-  per click, for a failure as well as a success.
+  kern's CopyButton with the app's texts: the short word "Copy" on the button (the design), the tool's
+  longer label as its accessible name (kern#166; WCAG 2.5.3, the name contains the visible word, which
+  a test over both catalogues checks). The result is said by the toast region (once per click,
+  for a failure as well as a success; it is also the visible confirmation), so kern's own spoken
+  messages are switched off with '' instead of saying everything twice.
 -->
-<Button variant="ghost" size="compact" aria-label={label} onclick={copy}>{t('tool.copy')}</Button>
+<CopyButton
+  {text}
+  label={t('tool.copy')}
+  accessibleLabel={label}
+  showLabel
+  variant="secondary"
+  size="sm"
+  copiedLabel=""
+  errorLabel=""
+  oncopy={() => {
+    toast.ok(t('tool.copied', { value: value ?? text }));
+  }}
+  onerror={() => {
+    toast.warn(t('tool.copyFailed'));
+  }}
+/>

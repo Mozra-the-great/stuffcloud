@@ -1,11 +1,8 @@
 <script lang="ts">
+  import { Button, Checkbox, Textarea, StatusMessage } from '@mozra-the-great/kern';
   import { i18n, t, type MessageKey } from '../../i18n/index.ts';
   import CopyButton from '../../app/CopyButton.svelte';
-  import TextArea from '../../app/TextArea.svelte';
   import ToolFrame from '../../app/ToolFrame.svelte';
-  import ToolStatus from '../../app/ToolStatus.svelte';
-  import Button from '../../ui/Button.svelte';
-  import Checkbox from '../../ui/Checkbox.svelte';
   import { relativeTime } from '../timestamp/relative.ts';
   import {
     MAX_KEY_LENGTH,
@@ -129,7 +126,8 @@
 <ToolFrame id="jwt">
   <div class="tool">
     <section class="block">
-      <TextArea
+      <Textarea
+        keepHint
         label={t('jwt.token')}
         hint={t('jwt.tokenHint')}
         bind:value={tokenText}
@@ -225,7 +223,8 @@
       <section class="block">
         <h2 class="heading">{t('jwt.verify')}</h2>
         <p class="note">{t('jwt.verify.intro', { algorithms: SUPPORTED_ALGORITHMS.join(', ') })}</p>
-        <TextArea
+        <Textarea
+          keepHint
           label={t('jwt.key')}
           hint={keyHint}
           bind:value={keyText}
@@ -239,12 +238,12 @@
           <Checkbox label={t('jwt.key.base64')} bind:checked={secretIsBase64} />
         {/if}
         <div>
-          <Button onclick={() => void verify()} disabled={keyProblem !== ''}
-            >{t('jwt.verify.button')}</Button
-          >
+          <Button onclick={() => void verify()} disabled={keyProblem !== ''}>
+            {t('jwt.verify.button')}
+          </Button>
         </div>
-        <ToolStatus message={verifiedText} />
-        <ToolStatus kind="alert" message={failedText} />
+        <StatusMessage data-tool-status tone="ok" message={verifiedText} />
+        <StatusMessage data-tool-status kind="alert" message={failedText} />
         {#if verifiedText !== ''}
           <p class="note">{t('jwt.verify.validNote')}</p>
         {/if}
@@ -257,13 +256,13 @@
   .tool {
     display: flex;
     flex-direction: column;
-    gap: var(--space-40);
+    gap: var(--k-space-8);
   }
 
   .block {
     display: flex;
     flex-direction: column;
-    gap: var(--space-16);
+    gap: var(--k-space-4);
     max-width: 760px;
   }
 
@@ -276,46 +275,46 @@
 
   .warning {
     margin: 0;
-    padding: var(--space-12) var(--space-16);
-    border: 1px solid var(--pink2);
-    border-radius: var(--radius);
-    font: 15px/1.5 var(--mono);
+    padding: var(--k-space-3) var(--k-space-4);
+    border: 1px solid var(--k-danger);
+    border-radius: var(--k-radius-control);
+    font: 15px/1.5 var(--k-font-mono);
   }
 
   .json {
     margin: 0;
-    font: 14px/1.5 var(--mono);
+    font: 14px/1.5 var(--k-font-mono);
     white-space: pre-wrap;
     overflow-wrap: anywhere;
   }
 
   .note {
     margin: 0;
-    font: 13px/1.5 var(--mono);
-    color: var(--mut);
+    font: 13px/1.5 var(--k-font-mono);
+    color: var(--k-fg-muted);
   }
 
   .signature {
     margin: 0;
-    font: 14px/1.5 var(--mono);
+    font: 14px/1.5 var(--k-font-mono);
     overflow-wrap: anywhere;
   }
 
   .local {
     display: block;
-    color: var(--mut);
+    color: var(--k-fg-muted);
   }
 
   table {
     border-collapse: collapse;
     width: 100%;
-    font: 14px var(--mono);
+    font: 14px var(--k-font-mono);
   }
 
   th,
   td {
-    padding: var(--space-8) var(--space-12);
-    border-bottom: 1px solid var(--line);
+    padding: var(--k-space-2) var(--k-space-3);
+    border-bottom: 1px solid var(--k-line);
     text-align: left;
     font-weight: 400;
     vertical-align: top;
@@ -324,6 +323,6 @@
 
   thead th,
   tbody th {
-    color: var(--mut);
+    color: var(--k-fg-muted);
   }
 </style>

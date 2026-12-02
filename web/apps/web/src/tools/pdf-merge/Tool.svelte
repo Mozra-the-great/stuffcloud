@@ -1,6 +1,6 @@
 <script lang="ts">
+  import { Button, FileDrop, Progress, SortableList } from '@mozra-the-great/kern';
   import ToolFrame from '../../app/ToolFrame.svelte';
-  import ReorderList from '../../app/ReorderList.svelte';
   import { i18n, t } from '../../i18n/index.ts';
   import { buildFiles, inspectFile } from '../../pdf/client.ts';
   import { release, toResult, type ResultFile } from '../../pdf/download.ts';
@@ -10,10 +10,6 @@
   import LiveStatus from '../../pdf/LiveStatus.svelte';
   import { createOpsRunner } from '../../pdf/runners.ts';
   import type { PdfInput, PdfIssue, PdfOutput, PdfRunner } from '../../pdf/types.ts';
-  import Button from '../../ui/Button.svelte';
-  import FileDropzone from '../../ui/FileDropzone.svelte';
-  import LinkButton from '../../ui/LinkButton.svelte';
-  import Progress from '../../ui/Progress.svelte';
 
   interface Entry {
     /** Stays with the file while it moves in the list. */
@@ -216,8 +212,12 @@
 </script>
 
 <ToolFrame id="pdf-merge">
-  <FileDropzone
-    hint={t('pdf.drop.many')}
+  <FileDrop
+    mode="dispatch"
+    multiple
+    rejectMessages={false}
+    statusLabel=""
+    dropLabel={t('pdf.drop.many')}
     buttonLabel={t('pdf.drop.manyButton')}
     accept=".pdf,application/pdf"
     disabled={working}
@@ -226,22 +226,21 @@
   />
 
   {#if entries.length > 0}
-    <ReorderList
+    <SortableList
       items={entries}
-      keyOf={(entry: Entry) => entry.key}
+      key={(entry: Entry) => entry.key}
+      itemLabel={(entry: Entry) => entry.file.name}
       label={t('pdf.merge.list')}
-      texts={{
-        up: t('pdf.move.up'),
-        down: t('pdf.move.down'),
-        remove: t('pdf.remove'),
-        upLabel: (entry: Entry) => t('pdf.merge.upLabel', { name: entry.file.name }),
-        downLabel: (entry: Entry) => t('pdf.merge.downLabel', { name: entry.file.name }),
-        removeLabel: (entry: Entry) => t('pdf.merge.removeLabel', { name: entry.file.name }),
-      }}
+      upText={t('pdf.move.up')}
+      downText={t('pdf.move.down')}
+      removeText={t('pdf.remove')}
+      upLabel={t('pdf.merge.upLabel', { name: '{name}' })}
+      downLabel={t('pdf.merge.downLabel', { name: '{name}' })}
+      removeLabel={t('pdf.merge.removeLabel', { name: '{name}' })}
       onmove={move}
       onremove={remove}
     >
-      {#snippet row(entry: Entry)}
+      {#snippet item(entry: Entry)}
         <strong class="name">{entry.file.name}</strong>
         <span class="meta">
           {#if entry.state === 'reading'}
@@ -253,15 +252,17 @@
           {/if}
         </span>
       {/snippet}
-    </ReorderList>
+    </SortableList>
   {/if}
 
   <div class="actions">
     <Button disabled={!canMerge} onclick={() => void merge()}>{t('pdf.merge.start')}</Button>
-    <Button variant="ghost" disabled={!working} onclick={cancel}>{t('pdf.action.cancel')}</Button>
-    <Button variant="ghost" disabled={entries.length === 0 || working} onclick={clear}
-      >{t('pdf.merge.clear')}</Button
-    >
+    <Button variant="secondary" disabled={!working} onclick={cancel}>
+      {t('pdf.action.cancel')}
+    </Button>
+    <Button variant="secondary" disabled={entries.length === 0 || working} onclick={clear}>
+      {t('pdf.merge.clear')}
+    </Button>
   </div>
   {#if readyCount < 2 && !working && result === undefined}
     <p class="hint">{t('pdf.merge.needTwo')}</p>
@@ -269,6 +270,7 @@
 
   {#if working}
     <Progress
+      hideLabel
       label={t('pdf.progress')}
       value={completed}
       max={total}
@@ -280,9 +282,10 @@
 
   {#if result !== undefined}
     <div class="result">
-      <LinkButton href={result.url} download={result.name}
-        >{t('pdf.action.download')} {result.name}</LinkButton
-      >
+      <Button href={result.url} download={result.name}>
+        {t('pdf.action.download')}
+        {result.name}
+      </Button>
     </div>
   {/if}
 </ToolFrame>
@@ -294,19 +297,19 @@
 
   .meta {
     display: block;
-    font: 13px var(--mono);
-    color: var(--mut);
+    font: 13px var(--k-font-mono);
+    color: var(--k-fg-muted);
   }
 
   .actions,
   .result {
     display: flex;
     flex-wrap: wrap;
-    gap: var(--space-12);
+    gap: var(--k-space-3);
   }
 
   .hint {
     margin: 0;
-    color: var(--mut);
+    color: var(--k-fg-muted);
   }
 </style>

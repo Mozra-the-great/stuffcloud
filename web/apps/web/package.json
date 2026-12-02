@@ -11,15 +11,18 @@
     "lint": "eslint .",
     "typecheck": "svelte-check --tsconfig ./tsconfig.json --fail-on-warnings",
     "test": "vitest run --coverage",
+    "test:mutation": "stryker run",
     "build": "vite build",
-    "tokens": "node scripts/gen-tokens.ts --write",
-    "tokens:check": "node scripts/gen-tokens.ts --check",
     "check-tools": "node scripts/check-tools.ts",
+    "perf:build": "vite build --manifest --outDir dist-perf",
+    "check-budgets": "node scripts/check-budgets.ts",
+    "lighthouse": "node scripts/lighthouse.ts",
     "new-tool": "node scripts/new-tool.ts",
     "e2e:build": "vite build --config e2e/vite.config.ts",
     "e2e": "playwright test --config e2e/playwright.config.ts"
   },
   "dependencies": {
+    "@mozra-the-great/kern": "https://github.com/Mozra-the-great/kern/releases/download/v0.14.0/mozra-the-great-kern-0.14.0.tgz",
     "@stuffcloud/tools": "workspace:*",
     "diff": "^9.0.0",
     "dompurify": "^3.4.18",
@@ -27,22 +30,26 @@
     "marked": "^18.2.1",
     "pdf-lib": "1.17.1",
     "pdfjs-dist": "6.5.438",
-    "svelte": "^5.57.3",
+    "svelte": "^5.58.0",
     "uqr": "^0.1.3",
     "yaml": "^2.9.1"
   },
   "devDependencies": {
     "@axe-core/playwright": "4.14.0",
-    "@playwright/test": "^1.65.0",
+    "@playwright/test": "^1.65.1",
+    "@stryker-mutator/core": "^10.1.1",
+    "@stryker-mutator/vitest-runner": "^10.1.1",
     "@sveltejs/vite-plugin-svelte": "^7.3.1",
     "@testing-library/dom": "^10.4.2",
     "@testing-library/svelte": "^5.4.2",
-    "@testing-library/user-event": "^14.6.10",
-    "@vitest/coverage-v8": "^5.1.0",
-    "axe-core": "4.14.0",
+    "@testing-library/user-event": "^14.6.13",
+    "@vitest/coverage-v8": "^5.1.1",
+    "axe-core": "4.14.1",
+    "chrome-launcher": "1.2.3",
     "jsdom": "^31.0.1",
+    "lighthouse": "13.6.0",
     "svelte-check": "^4.7.8",
     "vite": "^8.3.8",
-    "vitest": "^5.1.0"
+    "vitest": "^5.1.1"
   }
 }

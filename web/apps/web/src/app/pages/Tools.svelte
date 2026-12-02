@@ -1,10 +1,6 @@
 <script lang="ts">
+  import { Mascot, TabLinks, Tile, TileGrid, type TabLinkItem } from '@mozra-the-great/kern';
   import { i18n, t } from '../../i18n/index.ts';
-  import Mascot from '../../ui/Mascot.svelte';
-  import TabLinks from '../../ui/TabLinks.svelte';
-  import Tile from '../../ui/Tile.svelte';
-  import TileGrid from '../../ui/TileGrid.svelte';
-  import type { TabLink } from '../../ui/types.ts';
   import { getTools } from '../context.ts';
   import type { RouteProps } from '../router/router.svelte.ts';
   import Sticker from '../Sticker.svelte';
@@ -17,6 +13,7 @@
     usedCategories,
   } from '../tools.ts';
   import './page.css';
+  import { MASCOT_URLS } from '../mascots.ts';
 
   let { query }: RouteProps = $props();
 
@@ -25,7 +22,7 @@
   const requested = $derived(query.get('category') ?? '');
   const category = $derived(isToolCategory(requested) ? requested : undefined);
   const visible = $derived(toolsInCategory(tools, category));
-  const links = $derived<readonly TabLink[]>([
+  const links = $derived<readonly TabLinkItem[]>([
     { href: TOOLS_PATH, label: t('tools.all'), current: category === undefined },
     ...usedCategories(tools).map((name) => ({
       href: `${TOOLS_PATH}?category=${name}`,
@@ -42,12 +39,12 @@
   {/if}
   {#if visible.length === 0}
     <div class="empty">
-      <Mascot name="stuffy" scale={8} compactScale={6} />
+      <Mascot name="stuffy" src={MASCOT_URLS.stuffy} scale={8} compactScale={6} />
       <p class="note">{t('tools.empty')}</p>
     </div>
   {:else}
     <p class="note">{t('tools.count', { count: visible.length })}</p>
-    <TileGrid>
+    <TileGrid class="tiles">
       {#each visible as tool (tool.id)}
         <Tile href={toolPath(tool.id)}>
           <Sticker name={tool.sticker} />
@@ -61,20 +58,26 @@
 
 <style>
   .tools {
-    gap: var(--space-20);
+    gap: var(--k-space-5);
   }
 
   .empty {
     display: flex;
     align-items: center;
-    gap: var(--space-20);
-    padding: var(--space-24) 0;
+    gap: var(--k-space-5);
+    padding: var(--k-space-6) 0;
   }
 
   .note {
     margin: 0;
-    font: 13px var(--mono);
-    color: var(--mut);
+    font: 13px var(--k-font-mono);
+    color: var(--k-fg-muted);
+  }
+
+  /* kern's grid has inline-size containment, so `.page > div { align-self: flex-start }` (page.css)
+     would shrink it to nothing: it fills the page. */
+  .tools :global(.tiles) {
+    align-self: stretch;
   }
 
   .name {

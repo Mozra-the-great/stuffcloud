@@ -79,6 +79,9 @@ Components
 - **Frontend**: Svelte + Vite single-page app, static build, tools lazy-loaded.
   TypeScript strict, no `any`. The API client is generated from the OpenAPI
   document of `app` (see section 10); CI fails when the generated client is stale.
+  Base components and the dark Code theme come from the shared design kit kern
+  (`@mozra-the-great/kern`, GPL-3.0-or-later), pinned as a release tarball with its
+  sha512 ([ADR 0014](adr/0014-frontend-components-from-shared-design-kit.md)).
 - **app** (LAN only): Rust, `axum` on `tokio`. Login, accounts, uploads, site
   management, moderation, admin, jobs. SQLite (WAL) for metadata. Storage behind a
   trait; default backend is the local filesystem, an S3-compatible backend can be
@@ -106,10 +109,10 @@ Components
 - **Deployment**: Docker Compose (app, edge, Caddy, cloudflared) in an LXC/VM on
   Proxmox; images published to GHCR; Ansible role in `homelab-infra` later.
 
-Repository layout (Cargo workspace): `crates/core`, `crates/db`, `crates/app`,
-`crates/edge`, `crates/cli`; `fuzz/` (cargo-fuzz targets, own workspace);
+Repository layout (Cargo workspace): `crates/core`, `crates/db`, `crates/mail` (the optional
+SMTP transport and message builder, ADR 0015), `crates/app`, `crates/edge`, `crates/cli`; `fuzz/` (cargo-fuzz targets, own workspace);
 `web/` (pnpm workspace: `apps/web` Svelte + Vite SPA, `packages/tools`,
-`packages/api-client`). `crates/core`, `crates/db`, `crates/app`, `fuzz/` and the
+`packages/api-client`). `crates/core`, `crates/db`, `crates/mail`, `crates/app`, `fuzz/` and the
 `web/` scaffold exist so far; `edge` and `cli` are added in the phase that needs them
 (section 15). The SQLite driver is `rusqlite` (ADR 0001, addendum).
 
@@ -308,8 +311,15 @@ Authentication
   every session of the account when redeemed. Without SMTP an admin issues the link
   (`POST /api/v1/admin/users/{login}/password-reset`) or the operator does on the host
   (`stuffcloud-app reset-link <login>`; for an admin account only the host command issues one);
-  with SMTP (A-10) the account asks for it itself. A password change needs the current password,
-  ends the account's other sessions and voids an open reset link.
+  with SMTP (A-10, ADR 0015) the account asks for it itself: `POST
+  /api/v1/auth/password-reset/request` (login name or address, language `de` or `en`) answers `202`
+  with no body for every name, known or not, an admin, an account without an address or a service
+  account, and mails the link, in plain text and only to the address stored for the account, after
+  the answer. Per client address 5 requests are free, then waits up to an hour; an account is sent
+  at most one link per 5 minutes and three an hour, and a valid link of an admin is not replaced;
+  admin accounts get no link by mail. Without SMTP the request is `409
+  mail-not-configured` and `GET /api/v1/features` says `{"mail": false}`. A password change needs the
+  current password, ends the account's other sessions and voids an open reset link.
 - Sessions: `__Host-` prefixed, HttpOnly, Secure, SameSite=Lax cookies, host-only on the
   app address (no `Domain=` attribute); `Origin` check and CSRF token on every
   state-changing request (section 5.5). Session tokens are random, stored only as hashes,
@@ -324,8 +334,15 @@ Authentication
   addenda A-02 and #134). API tokens for the CLI and automation (hashed at
   rest, scoped incl. admin scopes, revocable) and service accounts without interactive login
   (section 10.4).
-- E-mail is **optional** infrastructure (SMTP configurable). Without SMTP:
-  no reminders, no self-service reset; an admin resets instead.
+- E-mail is **optional** infrastructure (SMTP configurable, A-10, ADR 0015). Without SMTP:
+  no reminders, no self-service reset; an admin resets instead, and nothing else changes. The
+  settings group `smtp` (`/api/v1/settings/smtp`) holds the host, port, security (`starttls`, `tls`,
+  or `none` for a local mail catcher, never with a login), the username, the password as a
+  reference to deployment configuration (`{"ref": "STUFFCLOUD_SECRET_SMTP"}`; write-only values
+  come with [#152](https://github.com/Mozra-the-great/stuffcloud/issues/152)) and the sender. Mail
+  is plain text in German or English, with no remote image and no tracking, queued in memory (never
+  stored with a token in it), retried after 15 seconds, 1, 5 and 15 minutes, and logged without any
+  address, name or token. The dev stack's Mailpit catches it.
 
 ## 7. Toolbox
 
@@ -634,7 +651,10 @@ zones:
 
 ## 12. Design and UX
 
-- Visual reference and mockups: `docs/design/` (decisions, tokens, page list).
+- **kern is the design source** ([ADR 0016](adr/0016-kern-is-the-design-source.md)): the app follows
+  kern's `code` theme and takes its tokens from kern's `--k-*`. `docs/design/` (mockups, tokens,
+  page list, the design PDF) is a frozen reference from the November 2026 exploration to orient on,
+  not a specification; there is no rebuild duty and no CI check on it.
 - Reference: screenshots in `docs/reference-images/` (local only, git-ignored:
   third-party material). Observed traits: near-black background (about `#101012`),
   thin grid lines, large white type, flat saturated accent blocks (orange, red,
@@ -649,13 +669,14 @@ zones:
   speech bubbles), and pages carry no filler copy.
 - Palette: pink and violet for surfaces and accents; stickers keep their own bright
   colours so categories stay recognisable. Grid layout with thin cell lines.
-  Tokens, page list and component decisions are in `docs/design/README.md`.
+  Tokens come from kern; the page list and component decisions of the exploration are in
+  `docs/design/README.md` (reference).
 - Seasonal decorations (winter, autumn, Christmas with Advent, Easter, Halloween, harvest
   festival and special days such as New Year, Valentine's Day, carnival, Women's Day, Earth
   Day, Europe Day, Pride, Unity Day, Nicholas Day and Human Rights Day; none in spring and
   summer) are a purely visual layer chosen by date; the admin can set *auto*, a fixed set
   or *off*, visitors can switch it off, and it never blocks
-  content (details in `docs/design/README.md`).
+  content (details in the reference `docs/design/README.md`).
 - QR codes offer two styles, *raw* and *stuffcloud* (violet modules, magenta
   finder squares, mascot in the centre); the stuffcloud style needs error-correction
   level H and an automatic scan test, falling back to raw.
@@ -709,15 +730,19 @@ On every PR and push (`ci.yml`):
 | `docs` | rustdoc without warnings or broken links |
 | `coverage` | `cargo-llvm-cov`, fails below 95 % of lines and of regions |
 | `mutants` | `cargo-mutants` on the lines the PR changes (all mutants on `main`); a surviving mutant fails |
+| `mutation-python` | `mutmut` over every `scripts/ci/*.py` (when a PR touches them, and on `main`), with line and branch coverage of the helpers first; `scripts/ci/mutation_gate.py` fails on a surviving mutant (ADR 0007, addendum) |
+| `web-mutants` | StrykerJS over the scoped `.ts` files of `web/apps/web` (`src/tools`, `src/pdf`) and `web/packages/tools` that the PR changes, with `--incremental`; any surviving mutant fails; never skips itself (ADR 0007, addendum) |
 | `fuzz` | every cargo-fuzz target for 2 minutes with AddressSanitizer, starting from the committed seeds and the nightly corpus |
 | `e2e` | Playwright in Chromium and Firefox against the built app: app shell, tool registry, worker pool in a real browser, and the privacy test (no request carries file content, no request leaves the own origin or is anything but a `GET` of an own asset); no retries; axe joins with T-05 |
+| `perf-budgets` | gzip size of the shell (first-load JavaScript, CSS, fonts) and of every tool (its lazy code, and what its workers can download) against the budgets in `perf-budgets.json` and the tool manifests; exact numbers in the job summary, fails with the files and the overshoot ([`docs/PERFORMANCE.md`](PERFORMANCE.md), T-25) |
+| `lighthouse` | Lighthouse on the shell of the production build, median of 5 runs in a pinned Chromium: performance, accessibility and best practices at least 95; the minimum is never lowered (T-25) |
 | `codeql` | CodeQL `security-extended` for Rust, Python and the workflows (JavaScript/TypeScript with `web/`); fails on any result, also weekly on `main` |
 | `supply-chain` | `cargo-deny`: RustSec advisories (incl. unmaintained, unsound, yanked), licenses (section 3), crates.io only, no wildcard versions |
-| `repo-checks` | CI helper tests, design PDF is current, cookie scope gate (`check_cookies.py`: no `Domain` attribute, `Set-Cookie` only in the cookie module), crypto misuse gate (`check_crypto.py`), operator-domain gate (`check_operator_domains.py`) |
+| `repo-checks` | CI helper tests, cookie scope gate (`check_cookies.py`: no `Domain` attribute, `Set-Cookie` only in the cookie module), crypto misuse gate (`check_crypto.py`), operator-domain gate (`check_operator_domains.py`) |
 
 Nightly and on demand (`deep-tests.yml`, not required, failures handled like a red
 PR): fuzzing for 45 minutes per target that grows and minimises the shared
-corpus, the full mutation run, Miri over the whole test suite, property tests with
+corpus, the full mutation run (Rust and the Python CI helpers; StrykerJS over the whole `web/` scope on demand until its survivors are closed), Miri over the whole test suite, property tests with
 500 000 cases, a fresh advisory check, and tests plus lints on the beta toolchain.
 
 Test layers and what each must cover:
@@ -758,6 +783,17 @@ Test layers and what each must cover:
   session; the audit log holds no login name, address or token. Fuzz targets `account` (login
   names, addresses, the password policy) and `forwarded_for` (trusted proxies and
   `X-Forwarded-For`).
+- **Mail tests** (A-10): the `smtp` group is tested at every boundary (host names and addresses,
+  ports, the login pair, `none` without credentials, the sender and its name, secret references,
+  and that a secret value is refused without being echoed), with property tests and the regression
+  corpus of header and protocol injections and the fuzz target `smtp_settings`; the message builder
+  is fed the same hostile values and may not grow a header or a recipient; the SMTP transport runs
+  against fake servers in plain text, with TLS from the first byte and with `STARTTLS` (which is
+  required: a server without it gets nothing), including an untrusted certificate, a wrong name and a
+  wrong password; the queue, the retries, the end of the schedule, the full queue and the logs (no
+  address, name, token or server text) are tested with a recording transport; every login name or
+  address, known or not, gets the same answer to a request for a reset link; the dev-stack smoke test
+  registers an account, asks for a reset mail, reads it in Mailpit and redeems the link.
 - **Cookie check** (since A-02): `scripts/ci/check_cookies.py` fails on any cookie with a
   `Domain=` attribute in any Rust file of the repository (sources, tests, `build.rs`, fuzz
   targets), Caddy file or script of `web/`, on `Set-Cookie` outside the cookie module, on cookie
@@ -832,7 +868,7 @@ Hosting ships after auth and quotas on purpose: it is the security-critical part
 
 1. **Mascot art:** original pixel art (Stuffy plus a cast of extra animals), licensed
    GPL-3.0-or-later like the repo. Extra animals and easter eggs are tracked in
-   `docs/design/`.
+   `docs/design/` (a frozen reference since ADR 0016; the art moves to kern, #199).
 2. **Root domains per zone:** entered by the operator in the admin settings (Admin >
    Zones, issue H-02), any number of zones per instance, nothing hard-coded; the DNS
    provider is Cloudflare first. The first-run setup asks for the first zone.
@@ -880,5 +916,13 @@ Hosting ships after auth and quotas on purpose: it is the security-critical part
     and OpenTofu provider later, location decided when built (section 10,
     [ADR 0010](adr/0010-api-first-and-configuration-as-code.md)).
 
-Architecture decision records for decisions 9, 10, 11, 12 and 13 and for the choices in sections 4 to 8
+14. **Frontend components (2026-11-26, #121):** the base components come from the shared design
+    kit kern with its `code` theme, consumed as a pinned release tarball and bumped by hand; app
+    shell, pages, tools and fonts stay here ([ADR 0014](adr/0014-frontend-components-from-shared-design-kit.md)).
+15. **kern is the design source (2026-11-26, #199):** the app takes its tokens from kern's `code`
+    theme; `docs/design` and the design PDF are a frozen reference with no rebuild duty and no CI check;
+    stickers, mascots, season sets and theme texts move to kern in a second step
+    ([ADR 0016](adr/0016-kern-is-the-design-source.md)).
+
+Architecture decision records for decisions 9, 10, 11, 12, 13, 14 and 15 and for the choices in sections 4 to 8
 and 14 are in [`docs/adr/`](adr/README.md).

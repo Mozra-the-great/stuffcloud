@@ -29,6 +29,7 @@ export const en = {
 
   'offline.title': 'No connection',
   'offline.hint': 'Tools you already opened keep working.',
+  'offline.back': 'Connection is back',
 
   'status.loading': 'Loading page',
   'status.navigated': 'Navigated to {title}',
@@ -156,6 +157,7 @@ export const en = {
   'pdf.range.tooMany': 'That would make more than {max} files.',
   'pdf.pages.keys':
     'Arrow keys move between pages, Space selects, Shift extends the selection, Ctrl+A selects all. With Alt and an arrow key the page moves.',
+  'pdf.pages.reorderHint': 'Hold Alt and press an arrow key to move this page.',
   'pdf.pages.summary': {
     one: '{count} of {total} page kept',
     other: '{count} of {total} pages kept',
@@ -231,8 +233,11 @@ export const en = {
     'Convert length, mass, temperature, data, time, speed, area and volume. Search for a unit and set the precision.',
   'tool.unit-converter.keywords':
     'convert conversion unit length mass weight temperature data bytes time speed area volume metric imperial',
-  'tool.copy': 'Copy',
   'tool.copied': 'Copied {value}',
+  'tool.copy': 'Copy',
+  'tool.download': 'Download',
+  'tool.downloadStarted': 'Download started',
+  'tool.downloadFailed': 'Could not save the file.',
   'tool.copyFailed': 'Could not copy. Select the text and copy it by hand.',
 
   'color.field.main': 'Colour',

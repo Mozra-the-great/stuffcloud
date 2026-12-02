@@ -5,8 +5,10 @@ import { i18n } from '../../src/i18n/index.ts';
 import manifest from '../../src/tools/textops/manifest.ts';
 import type * as TextopsTask from '../../src/tools/textops/task.ts';
 import { runTask, type Input } from '../../src/tools/textops/task.ts';
-import { toaster } from '../../src/ui/toast.svelte.ts';
+import { toast } from '@mozra-the-great/kern';
 import { openTool } from '../tool-helpers.ts';
+import { captureDownloads, type DownloadCapture } from '../download-capture.ts';
+import { fieldErrorText } from '../helpers.ts';
 
 const pool = vi.hoisted(() => ({
   behaviour: 'real',
@@ -17,16 +19,7 @@ const pool = vi.hoisted(() => ({
   run: undefined as unknown as (input: unknown, options: unknown) => Promise<unknown>,
 }));
 
-const downloads = vi.hoisted(() => ({
-  saved: [] as { name: string; text: string }[],
-}));
-
-vi.mock('../../src/app/download.ts', () => ({
-  saveText: (name: string, text: string) => {
-    downloads.saved.push({ name, text });
-  },
-  saveBlob: () => undefined,
-}));
+let downloads: DownloadCapture;
 
 vi.mock('../../src/tools/textops/pool.ts', () => ({
   createPool: () => {
@@ -54,7 +47,7 @@ beforeEach(() => {
       readonly terminate = vi.fn();
     },
   );
-  downloads.saved = [];
+  downloads = captureDownloads();
   pool.behaviour = 'real';
   pool.release = undefined;
   pool.created = 0;
@@ -85,7 +78,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  toaster.clear();
+  toast.clear();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
   i18n.setLocale('en');
@@ -109,11 +102,11 @@ async function setField(name: string, value: string): Promise<void> {
 }
 
 function statusText(): string {
-  return document.querySelector('main .tool-status:not(.alert)')?.textContent.trim() ?? '';
+  return document.querySelector('main [data-tool-status][role="status"]')?.textContent.trim() ?? '';
 }
 
 function alertText(): string {
-  return document.querySelector('main .tool-status.alert')?.textContent.trim() ?? '';
+  return document.querySelector('main [data-tool-status][role="alert"]')?.textContent.trim() ?? '';
 }
 
 function counts(): Record<string, string> {
@@ -169,7 +162,7 @@ describe('textops', () => {
       screen.getAllByRole('heading', { level: 2 }).map((heading) => heading.textContent),
     ).toEqual(['Text', 'Operation', 'Result']);
     expect(output().readOnly).toBe(true);
-    expect(document.querySelectorAll('main .tool-status')).toHaveLength(2);
+    expect(document.querySelectorAll('main [data-tool-status]')).toHaveLength(2);
   });
 });
 
@@ -289,9 +282,7 @@ describe('number lines', () => {
     for (const bad of ['', 'abc', '1.5', '2000000000']) {
       await setField('First number', bad);
       await waitFor(() => {
-        expect(document.querySelector('.sc-fld__error')?.textContent).toBe(
-          'Enter a whole number, at most 1,000,000,000 in size.',
-        );
+        expect(fieldErrorText()).toBe('Enter a whole number, at most 1,000,000,000 in size.');
       });
       await waitForOutput('');
     }
@@ -301,7 +292,7 @@ describe('number lines', () => {
     });
     await setField('Text after the number', 'x'.repeat(11));
     await waitFor(() => {
-      expect(document.querySelector('.sc-fld__error')?.textContent).toBe('At most 10 characters.');
+      expect(fieldErrorText()).toBe('At most 10 characters.');
     });
     await waitForOutput('');
   }, 20_000);
@@ -337,9 +328,7 @@ describe('find and replace', () => {
     await waitForOutput('19.11.2026 and 02.01.2027');
     await setField('Find', '(');
     await waitFor(() => {
-      expect(document.querySelector('.sc-fld__error')?.textContent).toMatch(
-        /^This pattern does not work: /,
-      );
+      expect(fieldErrorText()).toMatch(/^This pattern does not work: /);
     });
     expect(output().value).toBe('');
     expect(screen.getByRole('textbox', { name: 'Find' }).getAttribute('aria-invalid')).toBe('true');
@@ -362,9 +351,7 @@ describe('find and replace', () => {
     await chooseOperation(user, 'replace');
     await setField('Find', 'x'.repeat(1001));
     await waitFor(() => {
-      expect(document.querySelector('.sc-fld__error')?.textContent).toBe(
-        'At most 1,000 characters.',
-      );
+      expect(fieldErrorText()).toBe('At most 1,000 characters.');
     });
     await waitForOutput('');
   });
@@ -396,7 +383,7 @@ describe('the result', () => {
       expect(writeText).toHaveBeenCalledWith('ABC');
     });
     await user.click(screen.getByRole('button', { name: 'Download as .txt' }));
-    expect(downloads.saved).toEqual([{ name: 'text.txt', text: 'ABC' }]);
+    expect(await downloads.texts()).toEqual([{ name: 'text.txt', text: 'ABC' }]);
     await user.click(screen.getByRole('button', { name: 'Use result as text' }));
     expect(input().value).toBe('ABC');
     expect(statusText()).toBe('The result is now the text.');
@@ -426,9 +413,7 @@ describe('limits and failures', () => {
     const jobs = pool.jobs.length;
     await setInput('x'.repeat(121));
     await waitFor(() => {
-      expect(document.querySelector('.sc-fld__error')?.textContent).toBe(
-        'This text is longer than 120 characters.',
-      );
+      expect(fieldErrorText()).toBe('This text is longer than 120 characters.');
     });
     expect(output().value).toBe('');
     expect(statusText()).toBe('');

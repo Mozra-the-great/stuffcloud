@@ -1,7 +1,6 @@
 <script lang="ts">
+  import { Input, Modal } from '@mozra-the-great/kern';
   import { i18n, t } from '../i18n/index.ts';
-  import Dialog from '../ui/Dialog.svelte';
-  import Input from '../ui/Input.svelte';
   import { CATEGORY_LABELS, searchTools, toolPath, type ToolEntry } from './tools.ts';
 
   interface Props {
@@ -25,17 +24,24 @@
         : t('search.count', { count: results.length }),
   );
 
+  // kern's Modal reports only the closes of the visitor (Escape, close button, backdrop); the
+  // closes of the app (a hit was opened) clear the query here, so the next search starts empty.
+  function close(): void {
+    open = false;
+    query = '';
+  }
+
   function submit(event: SubmitEvent): void {
     event.preventDefault();
     const first = results[0];
     if (first !== undefined) {
-      open = false;
+      close();
       onnavigate(toolPath(first.id));
     }
   }
 </script>
 
-<Dialog
+<Modal
   bind:open
   title={t('search.title')}
   closeLabel={t('search.close')}
@@ -43,40 +49,44 @@
     query = '';
   }}
 >
-  <form role="search" onsubmit={submit}>
-    <Input
-      label={t('search.label')}
-      type="search"
-      autocomplete="off"
-      autofocus
-      bind:value={query}
-    />
-  </form>
-  <p class="status" role="status">{status}</p>
-  {#if results.length > 0}
-    <ul class="results" aria-label={t('search.results')}>
-      {#each results as tool (tool.id)}
-        <li>
-          <a
-            href={toolPath(tool.id)}
-            onclick={() => {
-              open = false;
-            }}
-          >
-            <span>{tool.name[i18n.locale]}</span>
-            <span class="category">{t(CATEGORY_LABELS[tool.category])}</span>
-          </a>
-        </li>
-      {/each}
-    </ul>
-  {/if}
-</Dialog>
+  <div class="search">
+    <form role="search" onsubmit={submit}>
+      <Input
+        label={t('search.label')}
+        type="search"
+        autocomplete="off"
+        autofocus
+        bind:value={query}
+      />
+    </form>
+    <p class="status" role="status">{status}</p>
+    {#if results.length > 0}
+      <ul class="results" aria-label={t('search.results')}>
+        {#each results as tool (tool.id)}
+          <li>
+            <a href={toolPath(tool.id)} onclick={close}>
+              <span>{tool.name[i18n.locale]}</span>
+              <span class="category">{t(CATEGORY_LABELS[tool.category])}</span>
+            </a>
+          </li>
+        {/each}
+      </ul>
+    {/if}
+  </div>
+</Modal>
 
 <style>
+  /* kern's Modal puts the content in one block: the rows keep the old dialog's 20 px rhythm. */
+  .search {
+    display: flex;
+    flex-direction: column;
+    gap: var(--k-space-5);
+  }
+
   .status {
     margin: 0;
-    font: 13px var(--mono);
-    color: var(--mut);
+    font: 13px var(--k-font-mono);
+    color: var(--k-fg-muted);
     min-height: 1.5em;
   }
 
@@ -84,25 +94,25 @@
     margin: 0;
     padding: 0;
     list-style: none;
-    border-top: 1px solid var(--line);
+    border-top: 1px solid var(--k-line);
   }
 
   .results a {
     display: flex;
     justify-content: space-between;
     align-items: center;
-    gap: var(--space-16);
-    min-height: var(--target-min);
-    padding: var(--space-8) var(--space-8);
-    border-bottom: 1px solid var(--line);
+    gap: var(--k-space-4);
+    min-height: var(--k-tap-min);
+    padding: var(--k-space-2) var(--k-space-2);
+    border-bottom: 1px solid var(--k-line);
   }
 
   .results a:hover {
-    background: var(--bg-raised);
+    background: var(--k-bg-raised);
   }
 
   .category {
-    font: 13px var(--mono);
-    color: var(--mut);
+    font: 13px var(--k-font-mono);
+    color: var(--k-fg-muted);
   }
 </style>

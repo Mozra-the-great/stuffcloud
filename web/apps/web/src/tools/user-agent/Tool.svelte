@@ -1,10 +1,8 @@
 <script lang="ts">
+  import { Input, Button, StatusMessage } from '@mozra-the-great/kern';
   import { t, type MessageKey } from '../../i18n/index.ts';
   import CopyButton from '../../app/CopyButton.svelte';
   import ToolFrame from '../../app/ToolFrame.svelte';
-  import ToolStatus from '../../app/ToolStatus.svelte';
-  import Button from '../../ui/Button.svelte';
-  import Input from '../../ui/Input.svelte';
   import {
     MAX_USER_AGENT_LENGTH,
     parseUserAgent,
@@ -100,28 +98,30 @@
 </script>
 
 <!--
-  Candidate for kern (#121), already in kern, so no new issue: the result table is a DataTable. Until
-  the freeze lifts it is a plain <table> with row headers.
+  kern has a DataTable for this result table; it stays a plain <table> with row headers for now (follow-up
+  #202, ADR 0014 final addendum).
 -->
 <ToolFrame id="user-agent">
   <div class="tool">
     <section class="block">
       <Input
+        keepHint
         label={t('ua.input')}
         hint={t('ua.inputHint')}
         bind:value={text}
         error={problem}
+        announce={false}
         autocomplete="off"
         autocapitalize="off"
         spellcheck={false}
         onchange={announce}
       />
       <div class="actions">
-        <Button variant="ghost" size="compact" onclick={useMine}>{t('ua.use')}</Button>
-        <Button variant="ghost" size="compact" onclick={clear}>{t('ua.clear')}</Button>
+        <Button variant="secondary" size="sm" onclick={useMine}>{t('ua.use')}</Button>
+        <Button variant="secondary" size="sm" onclick={clear}>{t('ua.clear')}</Button>
       </div>
       <p class="note">{t('ua.useHint')}</p>
-      <ToolStatus message={status} />
+      <StatusMessage data-tool-status tone="ok" message={status} />
     </section>
 
     <section class="block">
@@ -158,13 +158,13 @@
   .tool {
     display: flex;
     flex-direction: column;
-    gap: var(--space-40);
+    gap: var(--k-space-8);
   }
 
   .block {
     display: flex;
     flex-direction: column;
-    gap: var(--space-16);
+    gap: var(--k-space-4);
     max-width: 760px;
   }
 
@@ -178,38 +178,38 @@
   .actions {
     display: flex;
     flex-wrap: wrap;
-    gap: var(--space-12);
+    gap: var(--k-space-3);
   }
 
   .note {
     margin: 0;
-    font: 13px var(--mono);
-    color: var(--mut);
+    font: 13px var(--k-font-mono);
+    color: var(--k-fg-muted);
   }
 
   .notes {
     margin: 0;
-    padding-left: var(--space-20);
-    font: 14px/1.5 var(--mono);
+    padding-left: var(--k-space-5);
+    font: 14px/1.5 var(--k-font-mono);
   }
 
   table {
     border-collapse: collapse;
     width: 100%;
-    font: 14px var(--mono);
+    font: 14px var(--k-font-mono);
   }
 
   th,
   td {
-    padding: var(--space-8) var(--space-12);
-    border-bottom: 1px solid var(--line);
+    padding: var(--k-space-2) var(--k-space-3);
+    border-bottom: 1px solid var(--k-line);
     text-align: left;
     font-weight: 400;
     overflow-wrap: anywhere;
   }
 
   th {
-    color: var(--mut);
+    color: var(--k-fg-muted);
     width: 40%;
   }
 </style>

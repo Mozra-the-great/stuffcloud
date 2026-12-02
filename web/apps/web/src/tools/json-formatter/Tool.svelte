@@ -1,14 +1,9 @@
 <script lang="ts">
+  import { Input, Select, Button, Checkbox, Textarea, StatusMessage } from '@mozra-the-great/kern';
   import { t } from '../../i18n/index.ts';
-  import { saveText } from '../../app/download.ts';
+  import DownloadButton from '../../app/DownloadButton.svelte';
   import CopyButton from '../../app/CopyButton.svelte';
-  import TextArea from '../../app/TextArea.svelte';
   import ToolFrame from '../../app/ToolFrame.svelte';
-  import ToolStatus from '../../app/ToolStatus.svelte';
-  import Button from '../../ui/Button.svelte';
-  import Checkbox from '../../ui/Checkbox.svelte';
-  import Input from '../../ui/Input.svelte';
-  import Select from '../../ui/Select.svelte';
   import {
     formatJson,
     formatPath,
@@ -128,7 +123,7 @@
   <div class="tool">
     <section class="block">
       <div class="field" bind:this={inputBox}>
-        <TextArea
+        <Textarea
           label={t('json.input')}
           bind:value={text}
           rows={12}
@@ -147,11 +142,11 @@
           <Checkbox label={t('json.strict')} bind:checked={strict} />
         </div>
       </div>
-      <ToolStatus message={status} />
-      <ToolStatus kind="alert" message={failure} />
+      <StatusMessage data-tool-status tone="ok" message={status} />
+      <StatusMessage data-tool-status kind="alert" message={failure} />
       {#if parsed?.ok === false}
         <div>
-          <Button variant="ghost" size="compact" onclick={goToError}>{t('json.goToError')}</Button>
+          <Button variant="secondary" size="sm" onclick={goToError}>{t('json.goToError')}</Button>
         </div>
       {/if}
       {#if stats !== undefined && (stats.duplicateKeys > 0 || stats.bigNumbers > 0)}
@@ -172,24 +167,23 @@
     {#if output !== undefined}
       <section class="block">
         <h2 class="heading">{t('json.result')}</h2>
-        <TextArea label={t('json.result')} value={output} readonly rows={12} spellcheck={false} />
+        <Textarea label={t('json.result')} value={output} readonly rows={12} spellcheck={false} />
         <div class="row">
           <CopyButton text={output} label={t('json.copy')} value={t('json.copied')} />
-          <Button
-            variant="ghost"
-            size="compact"
-            onclick={() => {
-              saveText('formatted.json', output, 'application/json');
-            }}>{t('json.download')}</Button
-          >
-          <Button variant="ghost" size="compact" onclick={useAsInput}>{t('json.useAsInput')}</Button
-          >
+          <DownloadButton
+            label={t('json.download')}
+            name="formatted.json"
+            text={output}
+            type="application/json"
+          />
+          <Button variant="secondary" size="sm" onclick={useAsInput}>{t('json.useAsInput')}</Button>
         </div>
       </section>
 
       <section class="block">
         <h2 class="heading">{t('json.pathFind')}</h2>
         <Input
+          keepHint
           label={t('json.pathFind')}
           hint={t('json.pathFindHint')}
           bind:value={pathQuery}
@@ -201,7 +195,7 @@
         {#if found !== undefined && 'none' in found}
           <p class="path">{t('json.pathNone')}</p>
         {:else if found !== undefined && 'text' in found}
-          <TextArea
+          <Textarea
             label={t('json.pathValue')}
             value={found.text}
             readonly
@@ -218,13 +212,13 @@
   .tool {
     display: flex;
     flex-direction: column;
-    gap: var(--space-40);
+    gap: var(--k-space-8);
   }
 
   .block {
     display: flex;
     flex-direction: column;
-    gap: var(--space-16);
+    gap: var(--k-space-4);
     max-width: 760px;
   }
 
@@ -238,7 +232,7 @@
   .options {
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
-    gap: var(--space-16);
+    gap: var(--k-space-4);
     align-items: start;
   }
 
@@ -250,20 +244,20 @@
   .row {
     display: flex;
     flex-wrap: wrap;
-    gap: var(--space-12);
+    gap: var(--k-space-3);
   }
 
   .notes {
     margin: 0;
-    padding-left: var(--space-20);
-    font: 14px/1.5 var(--mono);
-    color: var(--mut);
+    padding-left: var(--k-space-5);
+    font: 14px/1.5 var(--k-font-mono);
+    color: var(--k-fg-muted);
   }
 
   .path {
     margin: 0;
-    font: 14px/1.5 var(--mono);
-    color: var(--mut);
+    font: 14px/1.5 var(--k-font-mono);
+    color: var(--k-fg-muted);
     overflow-wrap: anywhere;
   }
 </style>

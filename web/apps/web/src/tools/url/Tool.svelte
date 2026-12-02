@@ -1,12 +1,8 @@
 <script lang="ts">
+  import { Input, Select, Button, Textarea, StatusMessage } from '@mozra-the-great/kern';
   import { t, type MessageKey } from '../../i18n/index.ts';
   import CopyButton from '../../app/CopyButton.svelte';
-  import TextArea from '../../app/TextArea.svelte';
   import ToolFrame from '../../app/ToolFrame.svelte';
-  import ToolStatus from '../../app/ToolStatus.svelte';
-  import Button from '../../ui/Button.svelte';
-  import Input from '../../ui/Input.svelte';
-  import Select from '../../ui/Select.svelte';
   import {
     MAX_LENGTH,
     decodeText,
@@ -117,7 +113,8 @@
   <div class="tool">
     <section class="block">
       <h2 class="heading">{t('url.convert')}</h2>
-      <TextArea
+      <Textarea
+        rows={5}
         label={t('url.text')}
         bind:value={text}
         error={textProblem}
@@ -135,19 +132,23 @@
         <Button
           onclick={() => {
             convert('encode');
-          }}>{t('url.encode')}</Button
+          }}
         >
+          {t('url.encode')}
+        </Button>
         <Button
-          variant="ghost"
+          variant="secondary"
           onclick={() => {
             convert('decode');
-          }}>{t('url.decode')}</Button
+          }}
         >
+          {t('url.decode')}
+        </Button>
       </div>
-      <ToolStatus message={status} />
-      <ToolStatus kind="alert" message={failure} />
+      <StatusMessage data-tool-status tone="ok" message={status} />
+      <StatusMessage data-tool-status kind="alert" message={failure} />
       {#if converted !== undefined}
-        <TextArea label={t('url.result')} value={converted} readonly rows={4} />
+        <Textarea label={t('url.result')} value={converted} readonly rows={4} />
         <div>
           <CopyButton text={converted} label={t('url.copy')} value={t('url.copiedValue')} />
         </div>
@@ -157,16 +158,18 @@
     <section class="block">
       <h2 class="heading">{t('url.parse')}</h2>
       <Input
+        keepHint
         label={t('url.address')}
         hint={t('url.addressHint')}
         bind:value={address}
         error={addressProblem}
+        announce={false}
         autocomplete="off"
         autocapitalize="off"
         spellcheck={false}
         onchange={announceParse}
       />
-      <ToolStatus message={parseStatus} />
+      <StatusMessage data-tool-status tone="ok" message={parseStatus} />
       {#if url !== undefined}
         <table aria-label={t('url.parts.caption')}>
           <thead>
@@ -213,13 +216,13 @@
   .tool {
     display: flex;
     flex-direction: column;
-    gap: var(--space-40);
+    gap: var(--k-space-8);
   }
 
   .block {
     display: flex;
     flex-direction: column;
-    gap: var(--space-16);
+    gap: var(--k-space-4);
     max-width: 760px;
   }
 
@@ -239,19 +242,19 @@
   .row {
     display: flex;
     flex-wrap: wrap;
-    gap: var(--space-12);
+    gap: var(--k-space-3);
   }
 
   table {
     border-collapse: collapse;
     width: 100%;
-    font: 14px var(--mono);
+    font: 14px var(--k-font-mono);
   }
 
   th,
   td {
-    padding: var(--space-8) var(--space-12);
-    border-bottom: 1px solid var(--line);
+    padding: var(--k-space-2) var(--k-space-3);
+    border-bottom: 1px solid var(--k-line);
     text-align: left;
     font-weight: 400;
     vertical-align: top;
@@ -260,7 +263,7 @@
 
   thead th,
   tbody th {
-    color: var(--mut);
+    color: var(--k-fg-muted);
   }
 
   .code {
@@ -269,7 +272,7 @@
 
   .note {
     margin: 0;
-    font: 13px var(--mono);
-    color: var(--mut);
+    font: 13px var(--k-font-mono);
+    color: var(--k-fg-muted);
   }
 </style>

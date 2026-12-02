@@ -25,6 +25,7 @@ export const de: Readonly<Record<MessageKey, Message>> = {
 
   'offline.title': 'Keine Verbindung',
   'offline.hint': 'Bereits geöffnete Tools funktionieren weiter.',
+  'offline.back': 'Verbindung ist wieder da',
 
   'status.loading': 'Seite wird geladen',
   'status.navigated': 'Gewechselt zu {title}',
@@ -152,6 +153,8 @@ export const de: Readonly<Record<MessageKey, Message>> = {
   'pdf.range.tooMany': 'Das ergäbe mehr als {max} Dateien.',
   'pdf.pages.keys':
     'Pfeiltasten wechseln zwischen den Seiten, die Leertaste wählt aus, Umschalt erweitert die Auswahl, Strg+A wählt alle. Mit Alt und einer Pfeiltaste wandert die Seite.',
+  'pdf.pages.reorderHint':
+    'Alt gedrückt halten und eine Pfeiltaste drücken, um diese Seite zu verschieben.',
   'pdf.pages.summary': {
     one: '{count} von {total} Seite behalten',
     other: '{count} von {total} Seiten behalten',
@@ -231,8 +234,11 @@ export const de: Readonly<Record<MessageKey, Message>> = {
     'Länge, Masse, Temperatur, Daten, Zeit, Geschwindigkeit, Fläche und Volumen umrechnen. Einheit suchen und Genauigkeit einstellen.',
   'tool.unit-converter.keywords':
     'umrechnen umrechnung einheit länge masse gewicht temperatur daten bytes zeit geschwindigkeit fläche volumen',
-  'tool.copy': 'Kopieren',
   'tool.copied': '{value} kopiert',
+  'tool.copy': 'Kopieren',
+  'tool.download': 'Herunterladen',
+  'tool.downloadStarted': 'Download gestartet',
+  'tool.downloadFailed': 'Datei konnte nicht gespeichert werden.',
   'tool.copyFailed': 'Kopieren nicht möglich. Text markieren und von Hand kopieren.',
 
   'color.field.main': 'Farbe',

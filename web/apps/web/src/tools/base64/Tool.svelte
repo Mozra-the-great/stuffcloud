@@ -1,17 +1,19 @@
 <script lang="ts">
+  import {
+    Input,
+    Progress,
+    Select,
+    Button,
+    FileDrop,
+    Checkbox,
+    Textarea,
+    StatusMessage,
+  } from '@mozra-the-great/kern';
   import type { WorkerPool } from '@stuffcloud/tools';
   import { t } from '../../i18n/index.ts';
-  import { saveBlob, saveText } from '../../app/download.ts';
+  import DownloadButton from '../../app/DownloadButton.svelte';
   import CopyButton from '../../app/CopyButton.svelte';
-  import TextArea from '../../app/TextArea.svelte';
   import ToolFrame from '../../app/ToolFrame.svelte';
-  import ToolStatus from '../../app/ToolStatus.svelte';
-  import Button from '../../ui/Button.svelte';
-  import Checkbox from '../../ui/Checkbox.svelte';
-  import FileDropzone from '../../ui/FileDropzone.svelte';
-  import Input from '../../ui/Input.svelte';
-  import Progress from '../../ui/Progress.svelte';
-  import Select from '../../ui/Select.svelte';
   import {
     MAX_DECODE_FILE_BYTES,
     MAX_FILE_BYTES,
@@ -285,12 +287,17 @@
   );
   const shownTotal = $derived((encoded ?? decodedAsText ?? '').length);
 
-  function downloadDecoded(): void {
-    if (decoded !== undefined) {
-      const name = decodedFileName(decoded.mediaType, decodedAsText !== undefined);
-      const type = downloadType(decoded.mediaType, decodedAsText !== undefined);
-      saveBlob(name, new Blob([decoded.bytes as Uint8Array<ArrayBuffer>], { type }));
-    }
+  const decodedName = $derived(
+    decoded === undefined ? '' : decodedFileName(decoded.mediaType, decodedAsText !== undefined),
+  );
+  const decodedType = $derived(
+    decoded === undefined ? '' : downloadType(decoded.mediaType, decodedAsText !== undefined),
+  );
+
+  function decodedFile(): Blob {
+    return new Blob([(decoded?.bytes ?? new Uint8Array()) as Uint8Array<ArrayBuffer>], {
+      type: decodedType,
+    });
   }
 </script>
 
@@ -313,7 +320,7 @@
       </div>
 
       {#if source === 'text'}
-        <TextArea
+        <Textarea
           label={direction === 'encode' ? t('base64.textEncode') : t('base64.textDecode')}
           hint={direction === 'encode' ? t('base64.textEncodeHint') : t('base64.textDecodeHint')}
           bind:value={text}
@@ -323,8 +330,11 @@
           spellcheck={false}
         />
       {:else}
-        <FileDropzone
-          hint={direction === 'encode' ? t('base64.dropEncode') : t('base64.dropDecode')}
+        <FileDrop
+          mode="dispatch"
+          rejectMessages={false}
+          statusLabel=""
+          dropLabel={direction === 'encode' ? t('base64.dropEncode') : t('base64.dropDecode')}
           buttonLabel={t('base64.choose')}
           multiple={false}
           disabled={working}
@@ -335,13 +345,14 @@
         {/if}
         {#if working}
           <Progress
+            hideLabel
             label={t('base64.working', { name: file?.name ?? '' })}
             value={done}
             max={total}
             valueText={`${formatSize(done)} / ${formatSize(total)}`}
           />
           <div>
-            <Button variant="ghost" size="compact" onclick={cancel}>{t('base64.cancel')}</Button>
+            <Button variant="secondary" size="sm" onclick={cancel}>{t('base64.cancel')}</Button>
           </div>
         {/if}
       {/if}
@@ -356,6 +367,7 @@
         </div>
         {#if asUri}
           <Input
+            keepHint
             label={t('base64.mediaType')}
             hint={t('base64.mediaTypeHint')}
             bind:value={
@@ -374,14 +386,14 @@
         {/if}
       {/if}
 
-      <ToolStatus message={status} />
-      <ToolStatus kind="alert" message={failure} />
+      <StatusMessage data-tool-status tone="ok" message={status} />
+      <StatusMessage data-tool-status kind="alert" message={failure} />
     </section>
 
     {#if shownEncoded !== undefined}
       <section class="block">
         <h2 class="heading">{t('base64.result')}</h2>
-        <TextArea
+        <Textarea
           label={t('base64.result')}
           value={shownEncoded}
           readonly
@@ -393,13 +405,11 @@
         {/if}
         <div class="row">
           <CopyButton text={encoded ?? ''} label={t('base64.copy')} value={t('base64.copied')} />
-          <Button
-            variant="ghost"
-            size="compact"
-            onclick={() => {
-              saveText('encoded.txt', encoded ?? '');
-            }}>{t('base64.downloadText')}</Button
-          >
+          <DownloadButton
+            label={t('base64.downloadText')}
+            name="encoded.txt"
+            text={encoded ?? ''}
+          />
         </div>
       </section>
     {/if}
@@ -408,7 +418,7 @@
       <section class="block">
         <h2 class="heading">{t('base64.result')}</h2>
         {#if shownDecoded !== undefined}
-          <TextArea
+          <Textarea
             label={t('base64.resultText')}
             value={shownDecoded}
             readonly
@@ -430,9 +440,11 @@
           {#if decodedAsText !== undefined}
             <CopyButton text={decodedAsText} label={t('base64.copy')} value={t('base64.copied')} />
           {/if}
-          <Button variant="ghost" size="compact" onclick={downloadDecoded}
-            >{t('base64.downloadFile')}</Button
-          >
+          <DownloadButton
+            label={t('base64.downloadFile')}
+            name={decodedName}
+            getContent={decodedFile}
+          />
         </div>
       </section>
     {/if}
@@ -443,13 +455,13 @@
   .tool {
     display: flex;
     flex-direction: column;
-    gap: var(--space-40);
+    gap: var(--k-space-8);
   }
 
   .block {
     display: flex;
     flex-direction: column;
-    gap: var(--space-16);
+    gap: var(--k-space-4);
     max-width: 760px;
   }
 
@@ -463,7 +475,7 @@
   .pair {
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
-    gap: var(--space-16);
+    gap: var(--k-space-4);
     align-items: start;
   }
 
@@ -475,13 +487,13 @@
   .row {
     display: flex;
     flex-wrap: wrap;
-    gap: var(--space-12);
+    gap: var(--k-space-3);
   }
 
   .note {
     margin: 0;
-    font: 13px/1.5 var(--mono);
-    color: var(--mut);
+    font: 13px/1.5 var(--k-font-mono);
+    color: var(--k-fg-muted);
     overflow-wrap: anywhere;
   }
 </style>

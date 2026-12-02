@@ -1,11 +1,8 @@
 <script lang="ts">
+  import { Select, Checkbox, Textarea, VisuallyHidden, StatusMessage } from '@mozra-the-great/kern';
   import type { WorkerPool } from '@stuffcloud/tools';
   import { t } from '../../i18n/index.ts';
-  import TextArea from '../../app/TextArea.svelte';
   import ToolFrame from '../../app/ToolFrame.svelte';
-  import ToolStatus from '../../app/ToolStatus.svelte';
-  import Checkbox from '../../ui/Checkbox.svelte';
-  import Select from '../../ui/Select.svelte';
   import { createPool } from './pool.ts';
   import {
     DEFAULT_CONTEXT,
@@ -154,14 +151,14 @@
     <section class="block">
       <h2 class="heading">{t('diff.texts')}</h2>
       <div class="pair">
-        <TextArea
+        <Textarea
           label={t('diff.before')}
           bind:value={before}
           error={beforeError}
           rows={10}
           spellcheck={false}
         />
-        <TextArea
+        <Textarea
           label={t('diff.after')}
           bind:value={after}
           error={afterError}
@@ -185,8 +182,8 @@
 
     <section class="block wide" aria-busy={working}>
       <h2 class="heading">{t('diff.result')}</h2>
-      <ToolStatus message={status} />
-      <ToolStatus kind="alert" message={failure} />
+      <StatusMessage data-tool-status tone="ok" message={status} />
+      <StatusMessage data-tool-status kind="alert" message={failure} />
       {#if working && output === undefined}
         <p class="note">{t('diff.working')}</p>
       {/if}
@@ -230,11 +227,11 @@
                 {:else if row.kind === 'removed'}
                   <tr>
                     <td class="num">{row.before}</td>
-                    <td class="mark removed"
-                      ><span aria-hidden="true">−</span><span class="visually-hidden"
-                        >{t('diff.removedLine')}</span
-                      ></td
-                    >
+                    <td class="mark removed">
+                      <span aria-hidden="true">−</span><VisuallyHidden>
+                        {t('diff.removedLine')}
+                      </VisuallyHidden>
+                    </td>
                     <td class="text removed">{@render marked(row.left)}</td>
                     <td class="num"></td>
                     <td class="mark"></td>
@@ -246,28 +243,28 @@
                     <td class="mark"></td>
                     <td class="text"></td>
                     <td class="num">{row.after}</td>
-                    <td class="mark added"
-                      ><span aria-hidden="true">+</span><span class="visually-hidden"
-                        >{t('diff.addedLine')}</span
-                      ></td
-                    >
+                    <td class="mark added">
+                      <span aria-hidden="true">+</span><VisuallyHidden>
+                        {t('diff.addedLine')}
+                      </VisuallyHidden>
+                    </td>
                     <td class="text added">{@render marked(row.right)}</td>
                   </tr>
                 {:else}
                   <tr>
                     <td class="num">{row.before}</td>
-                    <td class="mark removed"
-                      ><span aria-hidden="true">−</span><span class="visually-hidden"
-                        >{t('diff.removedLine')}</span
-                      ></td
-                    >
+                    <td class="mark removed">
+                      <span aria-hidden="true">−</span><VisuallyHidden>
+                        {t('diff.removedLine')}
+                      </VisuallyHidden>
+                    </td>
                     <td class="text removed">{@render marked(row.left)}</td>
                     <td class="num">{row.after}</td>
-                    <td class="mark added"
-                      ><span aria-hidden="true">+</span><span class="visually-hidden"
-                        >{t('diff.addedLine')}</span
-                      ></td
-                    >
+                    <td class="mark added">
+                      <span aria-hidden="true">+</span><VisuallyHidden>
+                        {t('diff.addedLine')}
+                      </VisuallyHidden>
+                    </td>
                     <td class="text added">{@render marked(row.right)}</td>
                   </tr>
                 {/if}
@@ -286,7 +283,7 @@
               <tr>
                 <th scope="col">{t('diff.before')}</th>
                 <th scope="col">{t('diff.after')}</th>
-                <th scope="col"><span class="visually-hidden">{t('diff.change')}</span></th>
+                <th scope="col"><VisuallyHidden>{t('diff.change')}</VisuallyHidden></th>
                 <th scope="col">{t('diff.line')}</th>
               </tr>
             </thead>
@@ -308,11 +305,11 @@
                     <tr>
                       <td class="num">{row.before}</td>
                       <td class="num"></td>
-                      <td class="mark removed"
-                        ><span aria-hidden="true">−</span><span class="visually-hidden"
-                          >{t('diff.removedLine')}</span
-                        ></td
-                      >
+                      <td class="mark removed">
+                        <span aria-hidden="true">−</span><VisuallyHidden>
+                          {t('diff.removedLine')}
+                        </VisuallyHidden>
+                      </td>
                       <td class="text removed">{@render marked(row.left)}</td>
                     </tr>
                   {/if}
@@ -320,11 +317,11 @@
                     <tr>
                       <td class="num"></td>
                       <td class="num">{row.after}</td>
-                      <td class="mark added"
-                        ><span aria-hidden="true">+</span><span class="visually-hidden"
-                          >{t('diff.addedLine')}</span
-                        ></td
-                      >
+                      <td class="mark added">
+                        <span aria-hidden="true">+</span><VisuallyHidden>
+                          {t('diff.addedLine')}
+                        </VisuallyHidden>
+                      </td>
                       <td class="text added">{@render marked(row.right)}</td>
                     </tr>
                   {/if}
@@ -365,13 +362,13 @@
   .tool {
     display: flex;
     flex-direction: column;
-    gap: var(--space-40);
+    gap: var(--k-space-8);
   }
 
   .block {
     display: flex;
     flex-direction: column;
-    gap: var(--space-16);
+    gap: var(--k-space-4);
     max-width: 1100px;
   }
 
@@ -383,10 +380,10 @@
   }
 
   .subheading {
-    margin: 0 0 var(--space-8);
-    font: 12px var(--mono);
+    margin: 0 0 var(--k-space-2);
+    font: 12px var(--k-font-mono);
     letter-spacing: 1px;
-    color: var(--mut);
+    color: var(--k-fg-muted);
     text-transform: uppercase;
     font-weight: 400;
   }
@@ -394,34 +391,34 @@
   .pair {
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr));
-    gap: var(--space-16);
+    gap: var(--k-space-4);
   }
 
   .note {
     margin: 0;
-    font: 13px var(--mono);
-    color: var(--mut);
+    font: 13px var(--k-font-mono);
+    color: var(--k-fg-muted);
   }
 
   .diff {
     width: 100%;
     table-layout: fixed;
     border-collapse: collapse;
-    font: 13px/1.5 var(--mono);
+    font: 13px/1.5 var(--k-font-mono);
   }
 
   .diff th {
-    padding: var(--space-8);
+    padding: var(--k-space-2);
     text-align: left;
     font-weight: 400;
-    color: var(--mut);
-    border-bottom: 1px solid var(--line2);
+    color: var(--k-fg-muted);
+    border-bottom: 1px solid var(--k-line-strong);
   }
 
   .diff td {
-    padding: 0 var(--space-8);
+    padding: 0 var(--k-space-2);
     vertical-align: top;
-    border-bottom: 1px solid var(--line);
+    border-bottom: 1px solid var(--k-line);
   }
 
   col.num {
@@ -433,7 +430,7 @@
   }
 
   .num {
-    color: var(--mut);
+    color: var(--k-fg-muted);
     text-align: right;
   }
 
@@ -455,10 +452,10 @@
   }
 
   .skipped td {
-    padding: var(--space-8);
-    color: var(--mut);
+    padding: var(--k-space-2);
+    color: var(--k-fg-muted);
     text-align: center;
-    background: var(--line);
+    background: var(--k-line);
   }
 
   ins,
@@ -479,24 +476,14 @@
 
   .flow {
     margin: 0;
-    padding: var(--space-12) var(--space-14);
-    border: 1px solid var(--line);
-    font: 14px/1.6 var(--mono);
+    padding: var(--k-space-3) var(--k-space-3-5);
+    border: 1px solid var(--k-line);
+    font: 14px/1.6 var(--k-font-mono);
     white-space: pre-wrap;
     overflow-wrap: anywhere;
   }
 
   .flow-box {
     min-width: 0;
-  }
-
-  /* Candidate for kern (#121, kern issue #100): text for assistive technology only. */
-  .visually-hidden {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
-    clip-path: inset(50%);
-    white-space: nowrap;
   }
 </style>

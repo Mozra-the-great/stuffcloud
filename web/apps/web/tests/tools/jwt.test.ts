@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest';
 import { i18n } from '../../src/i18n/index.ts';
 import manifest from '../../src/tools/jwt/manifest.ts';
-import { toaster } from '../../src/ui/toast.svelte.ts';
+import { toast } from '@mozra-the-great/kern';
 import { openTool } from '../tool-helpers.ts';
 import {
   b64url,
@@ -14,6 +14,7 @@ import {
   signingInput,
   tamperSignature,
 } from './jwt-helpers.ts';
+import { fieldErrorText } from '../helpers.ts';
 
 type User = ReturnType<typeof userEvent.setup>;
 
@@ -34,7 +35,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  toaster.clear();
+  toast.clear();
   vi.restoreAllMocks();
   i18n.setLocale('en');
 });
@@ -61,11 +62,11 @@ function pre(heading: string): string {
 }
 
 function alertText(): string {
-  return document.querySelector('main .tool-status.alert')?.textContent ?? '';
+  return document.querySelector('main [data-tool-status][role="alert"]')?.textContent ?? '';
 }
 
 function statusText(): string {
-  return [...document.querySelectorAll('main .tool-status:not(.alert)')]
+  return [...document.querySelectorAll('main [data-tool-status][role="status"]')]
     .map((region) => region.textContent.trim())
     .join('');
 }
@@ -95,7 +96,7 @@ describe('jwt', () => {
     await openTool(manifest);
     expect(tokenField().value).toBe('');
     expect(screen.queryByRole('heading', { level: 2 })).toBeNull();
-    expect(document.querySelector('.sc-fld__error')).toBeNull();
+    expect(fieldErrorText()).toBeNull();
   });
 });
 
@@ -170,16 +171,14 @@ describe('decoding', () => {
   it('marks something that is not a token, with the reason', async () => {
     await paste(user, tokenField(), 'not a token');
     expect(tokenField().getAttribute('aria-invalid')).toBe('true');
-    expect(document.querySelector('.sc-fld__error')?.textContent).toBe(
+    expect(fieldErrorText()).toBe(
       'A token has three parts joined by dots: header.payload.signature.',
     );
     expect(screen.queryByRole('heading', { level: 2 })).toBeNull();
     await paste(user, tokenField(), 'a.b.c.d.e');
-    expect(document.querySelector('.sc-fld__error')?.textContent).toContain('encrypted token');
+    expect(fieldErrorText()).toContain('encrypted token');
     await paste(user, tokenField(), 'a'.repeat(100_001));
-    expect(document.querySelector('.sc-fld__error')?.textContent).toBe(
-      'This token is too long (at most 100,000 characters).',
-    );
+    expect(fieldErrorText()).toBe('This token is too long (at most 100,000 characters).');
   });
 
   it('copies the header and the payload', async () => {
@@ -328,9 +327,7 @@ describe('checking the signature', () => {
     expect(
       screen.getByRole<HTMLButtonElement>('button', { name: 'Verify signature' }).disabled,
     ).toBe(true);
-    expect(document.querySelector('.sc-fld__error')?.textContent).toBe(
-      'This key is too long (at most 20,000 characters).',
-    );
+    expect(fieldErrorText()).toBe('This key is too long (at most 20,000 characters).');
   });
 
   it('never writes a token or a key to the console', async () => {

@@ -1,10 +1,8 @@
 <script lang="ts">
+  import { Input, Select, StatusMessage } from '@mozra-the-great/kern';
   import { i18n, t } from '../../i18n/index.ts';
   import CopyButton from '../../app/CopyButton.svelte';
   import ToolFrame from '../../app/ToolFrame.svelte';
-  import ToolStatus from '../../app/ToolStatus.svelte';
-  import Input from '../../ui/Input.svelte';
-  import Select from '../../ui/Select.svelte';
   import { parseCron, type CronError } from './cron.ts';
   import { explainCron } from './explain.ts';
   import { ERROR_KEYS, FIELD_KEYS } from './messages.ts';
@@ -91,18 +89,19 @@
 </script>
 
 <!--
-  Candidates for kern (#121), both already in kern, so no new issue: the table of runs is a DataTable,
-  and the time zone list (about 420 names) is a Combobox. Until the freeze lifts they are a plain
-  <table> and the base Select.
+  kern has a DataTable for the table of runs and a Combobox for the time zone list (about 420 names); they stay a
+  plain <table> and the base Select for now (follow-up #202, ADR 0014 final addendum).
 -->
 <ToolFrame id="cron">
   <div class="tool">
     <section class="block">
       <Input
+        keepHint
         label={t('cron.expression')}
         hint={t('cron.expressionHint')}
         bind:value={expression}
         error={problem}
+        announce={false}
         autocomplete="off"
         autocapitalize="off"
         spellcheck={false}
@@ -116,6 +115,7 @@
           onchange={announce}
         />
         <Input
+          keepHint
           type="number"
           inputmode="numeric"
           min={MIN_RUNS}
@@ -129,7 +129,7 @@
           onchange={announce}
         />
       </div>
-      <ToolStatus message={status} />
+      <StatusMessage data-tool-status tone="ok" message={status} />
     </section>
 
     {#if schedule !== undefined}
@@ -189,13 +189,13 @@
   .tool {
     display: flex;
     flex-direction: column;
-    gap: var(--space-40);
+    gap: var(--k-space-8);
   }
 
   .block {
     display: flex;
     flex-direction: column;
-    gap: var(--space-16);
+    gap: var(--k-space-4);
     max-width: 760px;
   }
 
@@ -209,44 +209,44 @@
   .grid {
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
-    gap: var(--space-20);
+    gap: var(--k-space-5);
   }
 
   .result {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: var(--space-16);
+    gap: var(--k-space-4);
   }
 
   .explanation {
     margin: 0;
-    font: 500 22px/1.4 var(--mono);
+    font: 500 22px/1.4 var(--k-font-mono);
     overflow-wrap: anywhere;
   }
 
   .note {
     margin: 0;
-    font: 13px var(--mono);
-    color: var(--mut);
+    font: 13px var(--k-font-mono);
+    color: var(--k-fg-muted);
   }
 
   table {
     border-collapse: collapse;
     width: 100%;
-    font: 14px var(--mono);
+    font: 14px var(--k-font-mono);
   }
 
   th,
   td {
-    padding: var(--space-8) var(--space-12);
-    border-bottom: 1px solid var(--line);
+    padding: var(--k-space-2) var(--k-space-3);
+    border-bottom: 1px solid var(--k-line);
     text-align: left;
     font-weight: 400;
     overflow-wrap: anywhere;
   }
 
   thead th {
-    color: var(--mut);
+    color: var(--k-fg-muted);
   }
 </style>

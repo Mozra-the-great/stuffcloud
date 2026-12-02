@@ -501,6 +501,8 @@ export const de: Readonly<Record<MessageKey, Message>> = {
   'ua.clear': 'Leeren',
   'ua.tooLong': 'Dieser Text ist zu lang für einen User-Agent-String (höchstens {max} Zeichen).',
   'ua.result': 'Ergebnis',
+  'ua.col.field': 'Feld',
+  'ua.col.value': 'Wert',
   'ua.empty': 'Füge einen User-Agent-String ein, um zu sehen, was er sagt.',
   'ua.unknown': 'Nicht erkannt',
   'ua.row.browser': 'Browser',

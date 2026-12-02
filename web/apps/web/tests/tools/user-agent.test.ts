@@ -64,6 +64,7 @@ function rows(): Map<string, string> {
   return new Map(
     within(table)
       .getAllByRole('row')
+      .filter((row) => within(row).queryByRole('rowheader') !== null)
       .map((row) => [
         within(row).getByRole('rowheader').textContent,
         within(row).getByRole('cell').textContent,

@@ -881,7 +881,9 @@ mod tests {
         alice(&state);
         recording.fail_next(SendError::answered(FailureKind::Rejected, 550));
         state.mailer().submit(job("alice", Language::En)).unwrap();
+        // The worker counts the failure before it logs it: wait for both.
         until(|| metrics_of(&state).contains(&counter("failed", 1))).await;
+        until(|| log.text().contains("mail given up")).await;
         assert_eq!(recording.attempts(), 1);
         assert!(recording.sent().is_empty());
         let text = log.text();

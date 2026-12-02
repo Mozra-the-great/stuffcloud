@@ -33,7 +33,7 @@ function labelKeys(): Use[] {
       const key = /\blabel=\{t\('([^']+)'/.exec(tag[0])?.[1];
       if (key !== undefined) {
         uses.push({ component, key });
-      } else if (!tag[0].includes('label={row.copy}')) {
+      } else if (!/label=\{(?:cell\.)?row\.copy\}/.test(tag[0])) {
         throw new Error(`${file}: a ${component} label that is neither t('key') nor row.copy`);
       }
     }

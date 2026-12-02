@@ -494,6 +494,8 @@ export const en = {
   'ua.clear': 'Clear',
   'ua.tooLong': 'This text is too long for a user-agent string (at most {max} characters).',
   'ua.result': 'Result',
+  'ua.col.field': 'Field',
+  'ua.col.value': 'Value',
   'ua.empty': 'Paste a user-agent string to see what it says.',
   'ua.unknown': 'Not recognised',
   'ua.row.browser': 'Browser',

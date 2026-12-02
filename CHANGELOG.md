@@ -8,6 +8,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- Offline use (T-25b, #190, [ADR 0017](docs/adr/0017-offline-service-worker.md)): a service worker at `/sw.js`, registered
+  after `load` in production builds, precaches the shell (index page, its files, the home, tools and not-found pages, fonts,
+  logo, mascots, stickers) into a cache named after the build, caches every tool a visitor opens (cache first for hashed
+  `/assets/*`), answers navigations network first with the cached shell as the fallback, never touches `/api/` or another
+  origin, deletes the caches of older builds on activate and takes over only after the new shell is complete. A Vite plugin
+  emits it with the precache list and the build id. The end-to-end privacy check records the service worker's own
+  requests (Chromium; Firefox does not report them) with three narrow, tested exemptions (`/sw.js`, the worker's fetch of
+  `/`, the navigations it passes on), and a test-only leaking worker proves the check fails. Caddy serves `/sw.js`
+  `no-cache` without the index fallback. Cache sizes in `docs/PERFORMANCE.md` (#214).
 - Optional SMTP mailer (A-10, #40, [ADR 0015](docs/adr/0015-optional-mailer.md)): the settings group `smtp`
   (`GET`/`PUT`/`DELETE /api/v1/settings/smtp`, `admin:settings:read` to read; host, port, security `starttls`, `tls` or `none`,
   username, the password as a reference `{"ref": "STUFFCLOUD_SECRET_..."}` to deployment configuration, sender; part of the

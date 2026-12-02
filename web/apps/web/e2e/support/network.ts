@@ -7,6 +7,8 @@ export interface RecordedRequest {
   readonly resourceType: string;
   readonly headers: Readonly<Record<string, string>>;
   readonly body: Buffer | null;
+  /** Sent by the service worker (its own fetches), not by a page or a page's worker. */
+  readonly serviceWorker: boolean;
 }
 
 export type Rule = 'origin' | 'method' | 'body' | 'path' | 'query' | 'content' | 'websocket';
@@ -83,6 +85,33 @@ export function fileNeedles(file: Buffer): Needle[] {
 /** Prefix of every file the build emits (`assets/<name>-<hash>.<ext>`). */
 export const ASSET_PREFIX = '/assets/';
 
+/** The offline service worker's script (ADR 0017): the one fixed path outside `/assets/`. */
+export const SERVICE_WORKER_SCRIPT = '/sw.js';
+
+/** The shell page the service worker precaches (every route of the app is this page). */
+export const SHELL_PAGE = '/';
+
+/**
+ * The exemptions of the `path` rule (ADR 0017), each as narrow as the worker needs it:
+ * - the browser fetches the worker script `/sw.js` (no query; as a `script` to register it, as
+ *   `other` to check for an update), never as a `fetch` or `xhr` of a page;
+ * - the service worker itself fetches the shell page `/` (no query) into its cache at install, and
+ *   passes a navigation of the page on to the network: the exact URL the page navigated to, which
+ *   the record holds as a document request (and checks as one).
+ * A query string, another path, a page `fetch` of `/sw.js` or a worker fetch of any other page stay
+ * violations; the method, body, origin and content rules apply to these requests as to any other.
+ */
+function exempt(request: RecordedRequest, url: URL, navigations: ReadonlySet<string>): boolean {
+  if (url.search !== '') {
+    return false;
+  }
+  if (url.pathname === SERVICE_WORKER_SCRIPT) {
+    // Chromium reports the registration fetch as `script` and an update check as `other`.
+    return request.resourceType === 'script' || request.resourceType === 'other';
+  }
+  return request.serviceWorker && (url.pathname === SHELL_PAGE || navigations.has(request.url));
+}
+
 function decoded(text: string): string {
   try {
     return decodeURIComponent(text);
@@ -98,15 +127,18 @@ function decoded(text: string): string {
  * - `method`: only `GET` and `HEAD`;
  * - `body`: no request body at all;
  * - `path` / `query`: apart from the page itself (a document), a request is one of the app's own
- *   assets, `/assets/<file>` without a query string, so loading an asset cannot carry data;
+ *   assets, `/assets/<file>` without a query string, so loading an asset cannot carry data; the
+ *   offline worker adds three narrow exemptions (`exempt` above, ADR 0017);
  * - `content`: no needle (a piece of a watched file, in any encoding) in the URL, the headers
  *   or the body.
  * Every request is checked against every rule, so a leak reports every way it was caught.
+ * `navigations` are the URLs the pages navigated to (their document requests).
  */
 export function inspect(
   request: RecordedRequest,
   appOrigin: string,
   needles: readonly Needle[] = [],
+  navigations: ReadonlySet<string> = new Set(),
 ): Violation[] {
   const url = new URL(request.url);
   if (url.protocol === 'data:' || url.protocol === 'blob:') {
@@ -125,9 +157,16 @@ export function inspect(
   if (request.body !== null && request.body.length > 0) {
     add('body', `${String(request.body.length)} bytes of body`);
   }
-  if (request.resourceType !== 'document') {
+  // A document request of the service worker is no navigation of the page: it is exempt only as one
+  // the page made (`exempt`), never for its resource type alone.
+  const document = request.resourceType === 'document' && !request.serviceWorker;
+  if (!document && !exempt(request, url, navigations)) {
     if (!url.pathname.startsWith(ASSET_PREFIX)) {
-      add('path', `${url.pathname} is not under ${ASSET_PREFIX}`);
+      const sender = request.serviceWorker ? ', sent by the service worker' : '';
+      add(
+        'path',
+        `${url.pathname} is not under ${ASSET_PREFIX} (${request.resourceType}${sender})`,
+      );
     } else if (url.search !== '') {
       add(
         'query',
@@ -173,8 +212,10 @@ export function describeViolations(violations: readonly Violation[]): string {
 }
 
 /**
- * Records every request of a browser context (pages and their workers: a leak from a worker is
- * still a leak) and every WebSocket, from creation until `dispose`.
+ * Records every request of a browser context (pages, their workers and the service worker: a leak
+ * from a worker is still a leak) and every WebSocket, from creation until `dispose`. Chromium
+ * reports the service worker's own fetches (Playwright does by default since 1.5x; the config
+ * refuses `PLAYWRIGHT_DISABLE_SERVICE_WORKER_NETWORK`); Firefox does not report them (ADR 0017).
  */
 export class NetworkRecorder {
   readonly requests: RecordedRequest[] = [];
@@ -193,6 +234,7 @@ export class NetworkRecorder {
       resourceType: request.resourceType(),
       headers: request.headers(),
       body: request.postDataBuffer(),
+      serviceWorker: request.serviceWorker() !== null,
     });
   };
   readonly #onWebSocket = (socket: WebSocket): void => {
@@ -220,8 +262,15 @@ export class NetworkRecorder {
   }
 
   violations(): Violation[] {
+    const navigations = new Set(
+      this.requests
+        .filter((request) => !request.serviceWorker && request.resourceType === 'document')
+        .map((request) => request.url),
+    );
     return [
-      ...this.requests.flatMap((request) => inspect(request, this.#appOrigin, this.#needles)),
+      ...this.requests.flatMap((request) =>
+        inspect(request, this.#appOrigin, this.#needles, navigations),
+      ),
       ...this.sockets.map((url): Violation => ({
         rule: 'websocket',
         url,

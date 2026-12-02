@@ -387,7 +387,8 @@ Rules
 - Heavy work runs in Web Workers through the shared worker pool (progress and cancel built in);
   cancelling stops the worker. New tools start from `pnpm new-tool <id>`.
 - Files never leave the browser for client-side tools. The UI says so.
-- Tools may work offline once loaded (service-worker caching is optional).
+- Tools may work offline once loaded: the service worker `/sw.js` precaches the shell and caches every tool
+  a visitor has used (cache per build, never the API, only same-origin `GET`s; ADR 0017).
 - PDF page tools (merge, split, edit pages) write a new document from the chosen pages: a deleted
   page is gone from the file, bookmarks, form fields and document metadata are not carried over, and
   one operation takes at most 400 MiB of files and 10 000 pages (memory guard, ADR 0013).
@@ -733,7 +734,7 @@ On every PR and push (`ci.yml`):
 | `mutation-python` | `mutmut` over every `scripts/ci/*.py` (when a PR touches them, and on `main`), with line and branch coverage of the helpers first; `scripts/ci/mutation_gate.py` fails on a surviving mutant (ADR 0007, addendum) |
 | `web-mutants` | StrykerJS over the scoped `.ts` files of `web/apps/web` (`src/tools`, `src/pdf`) and `web/packages/tools` that the PR changes, with `--incremental`; any surviving mutant fails; never skips itself (ADR 0007, addendum) |
 | `fuzz` | every cargo-fuzz target for 2 minutes with AddressSanitizer, starting from the committed seeds and the nightly corpus |
-| `e2e` | Playwright in Chromium and Firefox against the built app: app shell, tool registry, worker pool in a real browser, and the privacy test (no request carries file content, no request leaves the own origin or is anything but a `GET` of an own asset); no retries; axe joins with T-05 |
+| `e2e` | Playwright in Chromium and Firefox against the built app: app shell, tool registry, worker pool in a real browser, and the privacy test (no request carries file content, no request leaves the own origin or is anything but a `GET` of an own asset, apart from the three narrow exemptions of the offline service worker, ADR 0017); no retries; axe joins with T-05 |
 | `perf-budgets` | gzip size of the shell (first-load JavaScript, CSS, fonts) and of every tool (its lazy code, and what its workers can download) against the budgets in `perf-budgets.json` and the tool manifests; exact numbers in the job summary, fails with the files and the overshoot ([`docs/PERFORMANCE.md`](PERFORMANCE.md), T-25) |
 | `lighthouse` | Lighthouse on the shell of the production build, median of 5 runs in a pinned Chromium: performance, accessibility and best practices at least 95; the minimum is never lowered (T-25) |
 | `codeql` | CodeQL `security-extended` for Rust, Python and the workflows (JavaScript/TypeScript with `web/`); fails on any result, also weekly on `main` |

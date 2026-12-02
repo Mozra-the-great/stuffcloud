@@ -27,6 +27,7 @@ function request(overrides: Partial<RecordedRequest> = {}): RecordedRequest {
     resourceType: 'script',
     headers: { accept: '*/*' },
     body: null,
+    serviceWorker: false,
     ...overrides,
   };
 }
@@ -233,6 +234,89 @@ describe('inspect', () => {
   });
 });
 
+describe('the exemptions for the offline worker (ADR 0017)', () => {
+  const NAV = `${ORIGIN}/tools/base64`;
+  const navigations = new Set([NAV]);
+
+  it('lets the browser fetch the worker script, and only to register or update it, without a query', () => {
+    for (const serviceWorker of [false, true]) {
+      expect(inspect(request({ url: `${ORIGIN}/sw.js`, serviceWorker }), ORIGIN)).toEqual([]);
+      expect(
+        inspect(request({ url: `${ORIGIN}/sw.js`, resourceType: 'other', serviceWorker }), ORIGIN),
+      ).toEqual([]);
+      for (const resourceType of ['fetch', 'xhr', 'image', 'document-ish']) {
+        expect(
+          rules(inspect(request({ url: `${ORIGIN}/sw.js`, resourceType, serviceWorker }), ORIGIN)),
+        ).toEqual(['path']);
+      }
+    }
+    expect(
+      rules(inspect(request({ url: `${ORIGIN}/sw.js`, resourceType: 'fetch' }), ORIGIN)),
+    ).toEqual(['path']);
+    expect(rules(inspect(request({ url: `${ORIGIN}/sw.js?v=1` }), ORIGIN))).toEqual(['path']);
+    expect(rules(inspect(request({ url: `${ORIGIN}/sw.jsx` }), ORIGIN))).toEqual(['path']);
+    expect(rules(inspect(request({ url: `${ORIGIN}/x/sw.js` }), ORIGIN))).toEqual(['path']);
+  });
+
+  it('lets the service worker fetch the shell page, and nobody else', () => {
+    const shell = { url: `${ORIGIN}/`, resourceType: 'fetch' };
+    expect(inspect(request({ ...shell, serviceWorker: true }), ORIGIN)).toEqual([]);
+    expect(rules(inspect(request(shell), ORIGIN))).toEqual(['path']);
+    expect(
+      rules(inspect(request({ ...shell, url: `${ORIGIN}/?q=1`, serviceWorker: true }), ORIGIN)),
+    ).toEqual(['path']);
+  });
+
+  it('lets the service worker pass on exactly the navigations the page made', () => {
+    const forwarded = { url: NAV, resourceType: 'fetch', serviceWorker: true };
+    expect(inspect(request(forwarded), ORIGIN, [], navigations)).toEqual([]);
+    expect(rules(inspect(request(forwarded), ORIGIN))).toEqual(['path']);
+    expect(
+      rules(inspect(request({ ...forwarded, serviceWorker: false }), ORIGIN, [], navigations)),
+    ).toEqual(['path']);
+    expect(
+      rules(inspect(request({ ...forwarded, url: `${NAV}/x` }), ORIGIN, [], navigations)),
+    ).toEqual(['path']);
+    const withQuery = `${NAV}?d=1`;
+    expect(
+      rules(inspect(request({ ...forwarded, url: withQuery }), ORIGIN, [], new Set([withQuery]))),
+    ).toEqual(['path']);
+  });
+
+  it('keeps every other rule for exempt paths', () => {
+    const file = noise(300, 5);
+    const needles = fileNeedles(file);
+    const leak = request({
+      url: `${ORIGIN}/`,
+      method: 'POST',
+      body: file,
+      resourceType: 'fetch',
+      serviceWorker: true,
+    });
+    expect(rules(inspect(leak, ORIGIN, needles))).toEqual(['method', 'body', 'content']);
+    expect(rules(inspect(request({ url: 'https://other.example/sw.js' }), ORIGIN))).toEqual([
+      'origin',
+    ]);
+    expect(
+      rules(
+        inspect(
+          request({ url: NAV, resourceType: 'fetch', serviceWorker: true, method: 'POST' }),
+          ORIGIN,
+          [],
+          navigations,
+        ),
+      ),
+    ).toEqual(['method']);
+    // The service worker's assets follow the asset rules.
+    expect(
+      rules(inspect(request({ url: `${ORIGIN}/assets/a.js?x`, serviceWorker: true }), ORIGIN)),
+    ).toEqual(['query']);
+    expect(
+      rules(inspect(request({ url: `${ORIGIN}/collect`, serviceWorker: true }), ORIGIN)),
+    ).toEqual(['path']);
+  });
+});
+
 describe('ignored hosts', () => {
   it('reads a comma separated list, trimmed, lowercase, without empty entries', () => {
     expect(ignoredHosts(' A.example , ,b.example')).toEqual(['a.example', 'b.example']);
@@ -283,6 +367,7 @@ function fakeRequest(recorded: RecordedRequest): Request {
     resourceType: () => recorded.resourceType,
     headers: () => recorded.headers,
     postDataBuffer: () => recorded.body,
+    serviceWorker: () => (recorded.serviceWorker ? {} : null),
   } as unknown as Request;
 }
 
@@ -324,6 +409,23 @@ describe('NetworkRecorder', () => {
     expect(rules(recorder.violations())).toEqual(['query']);
     recorder.watch(file);
     expect(rules(recorder.violations())).toEqual(['query', 'content']);
+  });
+
+  it('records who sent a request, and lets the worker pass on only the navigations the pages made', () => {
+    const { context, recorder } = setup();
+    const forwarded = { url: `${ORIGIN}/tools/base64`, resourceType: 'fetch', serviceWorker: true };
+    context.emit('request', fakeRequest(request(forwarded)));
+    expect(recorder.requests[0]?.serviceWorker).toBe(true);
+    expect(rules(recorder.violations())).toEqual(['path']);
+    // A document request of the worker itself does not count as a navigation of the page.
+    context.emit('request', fakeRequest(request({ ...forwarded, resourceType: 'document' })));
+    expect(rules(recorder.violations())).toEqual(['path', 'path']);
+    context.emit(
+      'request',
+      fakeRequest(request({ url: `${ORIGIN}/tools/base64`, resourceType: 'document' })),
+    );
+    expect(recorder.requests[2]?.serviceWorker).toBe(false);
+    expect(recorder.violations()).toEqual([]);
   });
 
   it('counts a WebSocket of any page as a violation', () => {

@@ -25,6 +25,7 @@ stuffcloud is, an ADR says *why* a core choice was made and what it costs.
 | [0014](0014-frontend-components-from-shared-design-kit.md) | Frontend components from the shared design kit kern | Partly superseded by ADR 0016 (decision 4, the design source, and the generated `tokens.css` of decision 3) | 2026-11-26 |
 | [0015](0015-optional-mailer.md) | The optional mailer: the `smtp` settings group, TLS, an in-memory queue, reset by e-mail | Accepted | 2026-11-26 |
 | [0016](0016-kern-is-the-design-source.md) | kern is the design source; `docs/design` is a frozen reference | Accepted | 2026-11-26 |
+| [0017](0017-offline-service-worker.md) | Offline service worker at `/sw.js`, covered by the privacy check | Accepted | 2026-11-27 |
 
 ADRs 0001 to 0007 were written together (2026-11-16, issue
 [#8](https://github.com/Mozra-the-great/stuffcloud/issues/8)) from decisions that had already

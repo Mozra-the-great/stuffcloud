@@ -30,7 +30,9 @@ Their texts are in `e2e/app/messages.ts`.
 
 - Import `test` and `expect` from `../support/fixtures.ts`. Two things then happen on their own:
   - **Privacy** (SPEC 14): when the test ends it fails if the page sent anything except a `GET` of
-    its own `/assets/...` (no query string) or the page itself, if anything went to another origin,
+    its own `/assets/...` (no query string), the page itself or one of the three narrow exemptions of the
+    offline service worker (`/sw.js`, the worker's fetch of `/`, the navigations it passes on; see "The offline
+    service worker" below), if anything went to another origin,
     if a WebSocket was opened, or if a piece of a file registered with `net.watch(buffer)` is in a URL,
     header or body (raw, hex, base64, base64url, percent-escaped). Workers are recorded too. The rules
     are in `support/network.ts` and tested without a browser in `tests/e2e-support.test.ts`.
@@ -55,6 +57,27 @@ Their texts are in `e2e/app/messages.ts`.
   the PDF tools come from `support/pdf.ts` (built with pdf-lib: page `n` is `100 + n` points wide, so
   the order of a saved file can be read from its page widths; `drawnPages` checks that a picture was
   really drawn). The measurement with a 100 MB PDF is not a test but a script: `node perf/pdf-large.ts`.
+
+## The offline service worker
+
+The build registers `/sw.js` after `load` (ADR 0017), so every spec runs with a service worker that precaches the
+shell and then takes over the page. What follows from it:
+
+- **Privacy check.** The recorder also records the service worker's own requests (`serviceWorker: true`). The
+  `path` rule lets through exactly three more things: `/sw.js` without a query as a `script` or `other` request (the
+  browser registering and updating the worker), `/` without a query sent by the worker (the precache of the shell page),
+  and a worker request for exactly the URL a page navigated to (the worker passing the navigation on). Everything else
+  the worker sends is checked like any request; the rules are tested in `tests/e2e-support.test.ts`.
+- **Per browser.** Chromium reports the worker's requests (the config refuses
+  `PLAYWRIGHT_DISABLE_SERVICE_WORKER_NETWORK` and sets `PW_EXPERIMENTAL_SERVICE_WORKER_NETWORK_EVENTS=1` for older
+  Playwright releases). Firefox does not report them to Playwright at all, so there the check sees the page's requests
+  only; `specs/offline.spec.ts` proves in Chromium that a test-only worker that leaks a watched file fails the check.
+- **Offline and error states.** Playwright's routing (`page.route`) does not see a request the worker answers, and its
+  offline emulation does not reach the worker in Firefox. `specs/offline.spec.ts` therefore runs against its own copy of
+  the build on its own server (`serveBuildCopy` in `support/service-worker.ts`) and stops that server for a real loss of
+  the network. A spec that aborts a chunk with `page.route` to show an error state blocks the worker for that test
+  (`test.use({ serviceWorkers: 'block' })`) and says why next to it.
+- `waitForServiceWorker(page)` waits until the page is controlled by the active worker.
 
 ## A machine that injects traffic
 

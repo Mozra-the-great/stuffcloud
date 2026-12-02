@@ -2,6 +2,7 @@ import type { BrowserContext, Page } from '@playwright/test';
 import { expect, test } from '../support/fixtures.ts';
 import { sampleFile, type Sample } from '../support/files.ts';
 import type { NetworkRecorder, Rule } from '../support/network.ts';
+import { waitForServiceWorker } from '../support/service-worker.ts';
 
 // SPEC 14: "no tool sends file content". Every test of the suite already fails when the page
 // sends anything but `GET`s of its own assets (see `support/fixtures.ts`); the tests here run a
@@ -27,6 +28,9 @@ test.describe('a tool run sends no file content', () => {
     }
     await page.goto('/tools/worker-lab');
     await expect(page.getByRole('heading', { level: 1, name: 'Worker lab' })).toBeVisible();
+    // The offline worker precaches the shell (`/` among it) after load; let it finish first, so
+    // that what follows is the tool run alone (ADR 0017).
+    await waitForServiceWorker(page);
     const before = net.requests.length;
 
     await page.locator('input[type="file"]').setInputFiles([...files]);

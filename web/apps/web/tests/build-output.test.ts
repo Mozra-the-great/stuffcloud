@@ -177,6 +177,33 @@ describe('production build output', () => {
     expect(size('tool uuid', 'assets')).toBe(0);
   });
 
+  it('emits the offline worker as one classic script at the root, with the shell of this build (ADR 0017)', () => {
+    const worker = readFileSync(files.get('sw.js') ?? '', 'utf8');
+    expect(worker).not.toMatch(/^\s*(?:import|export)\b/m);
+    expect(worker).not.toMatch(/\bimport\s*\(|importScripts|\beval\(|new Function|blob:/);
+    expect(worker).not.toContain('__STUFFCLOUD_OFFLINE_MANIFEST__');
+    const start = worker.indexOf('{"buildId"');
+    const manifest = JSON.parse(worker.slice(start, worker.lastIndexOf(')'))) as {
+      buildId: string;
+      precache: string[];
+    };
+    expect(manifest.buildId).toMatch(/^[0-9a-f]{16}$/);
+    expect(manifest.precache[0]).toBe('/');
+    const index = readFileSync(files.get('index.html') ?? '', 'utf8');
+    for (const [, path] of index.matchAll(/(?:src|href)="(\/assets\/[^"]+)"/g)) {
+      expect(manifest.precache).toContain(path);
+    }
+    for (const path of manifest.precache.slice(1)) {
+      expect(files.has(path.slice(1)), path).toBe(true);
+      expect(path.startsWith('/assets/')).toBe(true);
+    }
+    // The pages of the shell are in it, no tool is.
+    for (const page of ['Home', 'Tools', 'NotFound']) {
+      expect(manifest.precache.some((path) => path.startsWith(`/assets/${page}-`))).toBe(true);
+    }
+    expect(manifest.precache.some((path) => path.startsWith('/assets/Tool-'))).toBe(false);
+  });
+
   it('keeps the benchmark out of the build', () => {
     expect([...files.keys()].some((name) => name.includes('bench'))).toBe(false);
   });

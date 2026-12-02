@@ -52,7 +52,7 @@
     align-items: center;
     justify-content: center;
     min-height: 320px;
-    background: var(--sc-stage);
+    background: var(--k-bg-stage);
   }
 
   @media (max-width: 760px) {

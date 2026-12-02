@@ -49,8 +49,8 @@ crates/app/     LAN API (axum): config (env + _FILE), resource conventions (reso
                 reset mail end to end + the `smtp` group, log redaction, process)
 docker/app/     Dockerfile (distroless, non-root) + bootstrap.dev.json for the dev stack (reserved names, open sign-up, `smtp` group for Mailpit)
 web/            pnpm workspace (Node 24, own lockfile; the backend never depends on it)
-  apps/web/     Svelte + Vite SPA (static build): src/styles (fonts.css, theme.css: base styles and the few app-local `--sc-*` tokens; every other token is kern's `--k-*`),
-                src/app (app shell, router, pages, mascot art URLs,
+  apps/web/     Svelte + Vite SPA (static build): src/styles (fonts.css, theme.css: base styles; every token is kern's `--k-*`, an app-local `--sc-*` token exists only while it waits for a kern issue),
+                src/app (app shell, router, pages, mascot and sticker art URLs read from kern's package,
                 tool registry + `ToolFrame`), src/tools/<id>/ (one directory per tool: manifest.ts + Tool.svelte),
                 src/pdf (what the PDF tools share: engine on pdf-lib, workers + pools, pictures on pdf.js,
                 page grid on kern's SelectGrid, ZIP writer; ADR 0013; the network scan covers it like src/tools),
@@ -250,9 +250,11 @@ theme change into the app. Rules:
   component the app lacks goes to kern as an issue first (search open and closed ones, never change kern
   from here); until it ships, the app keeps a minimal local `--sc-*` token in `src/styles/theme.css`
   with a "waiting for kern#N" comment, and the contrast and token tests cover it.
-- Reusable art (stickers, mascots, season sets, theme texts) belongs in kern (kern#181); until kern ships
-  it the copies in `docs/design/` keep working. Only what is truly stuffcloud-only stays here: the page
-  layouts, the tool-category to sticker mapping and the app's own copy.
+- Reusable art (stickers, mascots, season sets, theme texts) belongs in kern (kern#181) and is used from
+  there: the SVG files of the mascots, stickers and logo come from `@mozra-the-great/kern/assets/code`
+  (a Vite glob over the installed package, never a copy in this repo; `docs/design/` keeps the frozen
+  originals only), the panel behind a mascot is `--k-bg-stage`. Only what is truly stuffcloud-only
+  stays here: the page layouts, the tool-category to sticker mapping and the app's own copy.
 - `docs/design/` (mockups, `stuff.css`, README, `stuffcloud-design-system.pdf`) is a **frozen reference**
   to orient on, not a specification. There is no PDF to rebuild and no CI check on it; do not update it
   after a design change.

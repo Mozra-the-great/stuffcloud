@@ -122,6 +122,20 @@ describe('the mascot art', () => {
     );
     expect(() => parsePixelArt('<svg viewBox="0 0 4 2"></svg>')).toThrow('no pixels');
   });
+
+  it('reads coordinates and widths of more than one digit', () => {
+    const art = parsePixelArt(
+      '<svg viewBox="0 0 120 34"><path fill="#aabbcc" d="M10 12h13v1h-13zM105 33h14v1h-14z"/></svg>',
+    );
+    expect(art).toEqual({
+      width: 120,
+      height: 34,
+      cells: [
+        { x: 10, y: 12, width: 13, color: '#aabbcc' },
+        { x: 105, y: 33, width: 14, color: '#aabbcc' },
+      ],
+    });
+  });
 });
 
 describe('the scene', () => {

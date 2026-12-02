@@ -275,6 +275,18 @@ No size budget moved. What the two releases give the follow-up packages:
 - #202: `rowHeader`, `labelHidden` and `span` on the table columns (kern#198, #199, #200), `ColorPicker field={false}`
   (kern#201) and `Navbar actionsInMenu` (kern#202), all in 0.16.0.
 
+## Addendum: pixel art from kern (2026-12-02, #199 part 2a, PR #207)
+
+Decision 7 kept the mascot art in `docs/design` ("the design's art"); with kern 0.15.0 and 0.16.0 that exception is
+gone. The nine mascots, the 42 tool stickers, the logo and the QR code's mascot are read from
+`@mozra-the-great/kern/assets/code` (files byte-identical to `docs/design/prototypes`, which stays as the frozen reference
+of ADR 0016): `src/app/mascots.ts` and `src/app/stickers.ts` glob the installed package and Vite emits each file with a
+hashed name, as before (`assetsInlineLimit: 0`, same-origin images only). `Sticker.svelte` still draws kern's `Mascot` with
+code art: kern's `Sticker` comes with a catalogue module that every tool page would download through `ToolFrame` (about 2.7
+KiB gzip, 19 size budgets over; kern#208). The stage panel behind a mascot is `--k-bg-stage` (kern#188), so the last
+app-local token (`--sc-stage`) is gone. The web build and the dev-stack image no longer copy `docs/design/prototypes`.
+Not taken: the theme texts and the season sets (kern#184, #185). The app has no season layer, and SPEC 12 puts it behind an
+admin setting, which is its own package (SF23).
 ## Addendum: result tables from kern's Table (2026-12-02, #202, PR #209)
 
 kern 0.16.0 closes the three gaps the table migration was waiting for (kern#198 row headers, kern#199 a visually hidden

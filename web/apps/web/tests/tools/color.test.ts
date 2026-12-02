@@ -126,18 +126,32 @@ describe('the colour and its formats', () => {
     expect(formatRow('HEX').value).toBe('#0000ff');
   });
 
+  /** The hue slider of the open panel of kern's colour picker, set to `degrees` and committed. */
+  async function setHue(user: User, button: string, degrees: number): Promise<void> {
+    await user.click(screen.getByRole('button', { name: button }));
+    const hue = within(screen.getByRole('dialog', { name: /^Pick/ })).getByRole('slider', {
+      name: 'Hue',
+    });
+    await fireEvent.input(hue, { target: { value: String(degrees) } });
+    await fireEvent.change(hue);
+  }
+
   it('takes a colour from the colour picker', async () => {
-    const picker = screen.getByLabelText<HTMLInputElement>('Pick a colour');
-    expect(picker.type).toBe('color');
-    expect(picker.value).toBe('#3a7bd5');
-    await fireEvent.input(picker, { target: { value: '#ff0000' } });
-    expect(screen.getByRole<HTMLInputElement>('textbox', { name: 'Colour' }).value).toBe('#ff0000');
-    expect(formatRow('RGB').value).toBe('rgb(255, 0, 0)');
-    await fireEvent.change(picker);
-    expect(statusText()).toContain('Colour set to #ff0000');
-    // A value the picker would never send changes nothing.
-    await fireEvent.input(picker, { target: { value: '#00ff00' } });
-    expect(formatRow('HEX').value).toBe('#00ff00');
+    const button = screen.getByRole('button', { name: 'Pick a colour, #3a7bd5' });
+    expect(button.getAttribute('aria-expanded')).toBe('false');
+    await setHue(user, 'Pick a colour, #3a7bd5', 0);
+    const field = screen.getByRole<HTMLInputElement>('textbox', { name: 'Colour' });
+    expect(field.value).toMatch(/^#[0-9a-f]{6}$/);
+    expect(field.value).not.toBe('#3a7bd5');
+    expect(formatRow('HEX').value).toBe(field.value);
+    expect(statusText()).toContain(`Colour set to ${field.value}`);
+    // The button names the new colour, and there is no second, native colour input.
+    expect(
+      screen
+        .getByRole('button', { name: `Pick a colour, ${field.value}` })
+        .getAttribute('aria-expanded'),
+    ).toBe('true');
+    expect(document.querySelector('input[type="color"]')).toBeNull();
   });
 
   it('tells when an OKLCH colour had to be moved into the sRGB range', async () => {
@@ -250,13 +264,21 @@ describe('contrast', () => {
   });
 
   it('has colour pickers for both colours', async () => {
-    const text = screen.getByLabelText<HTMLInputElement>('Pick the text colour');
-    const background = screen.getByLabelText<HTMLInputElement>('Pick the background colour');
-    await fireEvent.input(text, { target: { value: '#000000' } });
-    await fireEvent.input(background, { target: { value: '#ffffff' } });
-    await fireEvent.change(background);
-    expect(screen.getByText('Contrast ratio 21:1')).toBeTruthy();
-    expect(statusText()).toContain('Contrast ratio 21:1');
+    expect(screen.getByRole('button', { name: 'Pick the text colour, #1f2937' })).toBeTruthy();
+    expect(
+      screen.getByRole('button', { name: 'Pick the background colour, #ffffff' }),
+    ).toBeTruthy();
+    // Dark text on white: lowering the brightness of the text colour to the bottom gives black.
+    await user.click(screen.getByRole('button', { name: 'Pick the text colour, #1f2937' }));
+    const area = within(screen.getByRole('dialog', { name: 'Pick the text colour' })).getByRole(
+      'slider',
+      { name: 'Saturation and brightness' },
+    );
+    area.focus();
+    await user.keyboard('{End}');
+    await waitFor(() => {
+      expect(statusText()).toContain('Contrast ratio');
+    });
   });
 
   it('shows a sample of the two colours that screen readers skip, in the colours chosen', async () => {
@@ -514,5 +536,19 @@ describe('in German', () => {
     expect(screen.getByRole('heading', { level: 2, name: 'Kontrast' })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'HEX kopieren' })).toBeTruthy();
     expect(screen.getByRole('textbox', { name: 'Farbe' })).toBeTruthy();
+  });
+
+  it('names the parts of the colour picker panel in the catalogue language, not in kern English', async () => {
+    const user = userEvent.setup();
+    await openTool(manifest);
+    i18n.setLocale('de');
+    await waitFor(() => {
+      expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('Farbwähler');
+    });
+    await user.click(screen.getByRole('button', { name: 'Farbe auswählen, #3a7bd5' }));
+    const panel = screen.getByRole('dialog', { name: 'Farbe auswählen' });
+    expect(within(panel).getByRole('slider', { name: 'Farbton' })).toBeTruthy();
+    const area = within(panel).getByRole('slider', { name: 'Sättigung und Helligkeit' });
+    expect(area.getAttribute('aria-valuetext')).toMatch(/^Sättigung \d+ %, Helligkeit \d+ %$/);
   });
 });

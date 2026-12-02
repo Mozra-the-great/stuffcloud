@@ -245,6 +245,9 @@ export const en = {
   'color.picker.main': 'Pick a colour',
   'color.picker.text': 'Pick the text colour',
   'color.picker.background': 'Pick the background colour',
+  'color.picker.area': 'Saturation and brightness',
+  'color.picker.areaText': 'Saturation {saturation}%, brightness {brightness}%',
+  'color.picker.hue': 'Hue',
   'color.error.empty': 'Enter a colour.',
   'color.error.unknown': 'This is not a colour I know. Use HEX, RGB, HSL, OKLCH or CMYK.',
   'color.error.syntax':

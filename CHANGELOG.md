@@ -516,6 +516,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - Design PDF enforcement (#199, #201): the "Design PDF is current" CI step, `source_hash.py` and `pdf-source.sha256`, the "Rebuild design PDF" workflow (`design-pdf.yml`; the Actions secret `DESIGN_PDF_DEPLOY_KEY` and its deploy key can be deleted), the PR template box and the CLAUDE.md and CONTRIBUTING rules, plus the PDF build tooling `docs/design/tools/pdf/` (a frozen PDF needs no builder; git history keeps it). `pnpm tokens`, `pnpm tokens:check`, `scripts/tokens.ts`, `scripts/gen-tokens.ts` and the generated `src/styles/tokens.css`.
 
 ### Fixed
+- Test `mail::tests::a_rejection_is_final_at_once` waits for the "mail given up" log line as well as the counter: the worker counts a failure before it logs it, so the test failed about every other CI run. (#208)
 - The tools page lays its tiles out in a grid again: `.page > div { align-self: flex-start }` shrank kern's tile grid (inline-size containment) to a few pixels, one letter per line; the grid now stretches. An e2e check covers it. (#196)
 - Hash tool tests: the length field of the SHA padding is a pure function tested on both sides of the 32-bit boundary instead of an end-to-end hash of 528 MiB that ran into its 120 s timeout on busy CI runners and failed `web (test)` on every pull request. (#170)
 - **Nightly deep tests green again (#163).** Miri reported 18 leaks from a test helper in

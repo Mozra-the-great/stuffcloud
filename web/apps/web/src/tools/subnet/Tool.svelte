@@ -1,5 +1,12 @@
 <script lang="ts">
-  import { Input, Select, Textarea, VisuallyHidden, StatusMessage } from '@mozra-the-great/kern';
+  import {
+    Input,
+    Select,
+    Textarea,
+    StatusMessage,
+    Table,
+    type Column,
+  } from '@mozra-the-great/kern';
   import { tick } from 'svelte';
   import { i18n, t, type MessageKey } from '../../i18n/index.ts';
   import CopyButton from '../../app/CopyButton.svelte';
@@ -30,7 +37,7 @@
   type Mode = 'info' | 'split' | 'summary' | 'contains';
   type SplitBy = 'count' | 'prefix';
 
-  interface Row {
+  interface Row extends Record<string, unknown> {
     readonly label: string;
     readonly value: string;
     /** What the copy button puts on the clipboard; none for a row that holds no value. */
@@ -116,6 +123,28 @@
   function show(network: Network): string {
     return formatCidr(network.version, network.address, network.prefix);
   }
+
+  /* ---- tables ---- */
+
+  /** Property, value and a copy button; the header of the button column is for assistive technology only. */
+  const propertyColumns: readonly Column<Row>[] = $derived([
+    { key: 'label', label: t('subnet.col.property'), rowHeader: true },
+    { key: 'value', label: t('subnet.col.value'), mono: true },
+    { key: 'copy', label: t('subnet.col.copy'), labelHidden: true },
+  ]);
+
+  interface SplitRow extends Record<string, unknown> {
+    index: number;
+    cidr: string;
+    first: string;
+    last: string;
+  }
+  const splitColumns: readonly Column<SplitRow>[] = $derived([
+    { key: 'index', label: t('subnet.col.index') },
+    { key: 'cidr', label: t('subnet.col.subnet'), mono: true },
+    { key: 'first', label: t('subnet.col.first'), mono: true },
+    { key: 'last', label: t('subnet.col.last'), mono: true },
+  ]);
 
   /* ---- details of one network ---- */
 
@@ -214,7 +243,7 @@
       max: split.error === 'range' ? BITS[network.network.version] : MAX_SUBNETS,
     });
   });
-  const splitRows = $derived.by(() => {
+  const splitRows = $derived.by((): SplitRow[] => {
     if (split?.ok !== true) {
       return [];
     }
@@ -246,6 +275,19 @@
         }))
       : [],
   );
+  function summaryRows(summary: (typeof summaries)[number]): Row[] {
+    const addresses = summary.addresses.toString();
+    return [
+      { label: t('subnet.sum.entries'), value: numberFormat(BigInt(summary.entries)), copy: null },
+      {
+        label: t('subnet.sum.networks'),
+        value: numberFormat(BigInt(summary.networks.length)),
+        copy: null,
+      },
+      { label: t('subnet.sum.addresses'), value: numberFormat(summary.addresses), copy: addresses },
+      { label: t('subnet.sum.supernet'), value: summary.supernet, copy: summary.supernet },
+    ];
+  }
   const networkCount = $derived(
     summaries.reduce((sum, summary) => sum + summary.networks.length, 0),
   );
@@ -350,6 +392,20 @@
   }
 </script>
 
+{#snippet propertyCell(cell: { row: Row; column: Column<Row>; value: unknown })}
+  {#if cell.column.key === 'copy'}
+    {#if cell.row.copy !== null}
+      <CopyButton
+        text={cell.row.copy}
+        label={t('subnet.copyRow', { name: cell.row.label })}
+        value={cell.row.copy}
+      />
+    {/if}
+  {:else}
+    {cell.value}
+  {/if}
+{/snippet}
+
 <ToolFrame id="subnet">
   <div class="tool">
     <section class="block">
@@ -427,32 +483,13 @@
     {#if details !== undefined}
       <section class="block">
         <h2 class="heading">{t('subnet.results')}</h2>
-        <table aria-label={t('subnet.info.caption')}>
-          <thead>
-            <tr>
-              <th scope="col">{t('subnet.col.property')}</th>
-              <th scope="col">{t('subnet.col.value')}</th>
-              <th scope="col"><VisuallyHidden>{t('subnet.col.copy')}</VisuallyHidden></th>
-            </tr>
-          </thead>
-          <tbody>
-            {#each infoRows as row (row.label)}
-              <tr>
-                <th scope="row">{row.label}</th>
-                <td class="code">{row.value}</td>
-                <td>
-                  {#if row.copy !== null}
-                    <CopyButton
-                      text={row.copy}
-                      label={t('subnet.copyRow', { name: row.label })}
-                      value={row.copy}
-                    />
-                  {/if}
-                </td>
-              </tr>
-            {/each}
-          </tbody>
-        </table>
+        <Table
+          columns={propertyColumns}
+          rows={infoRows}
+          caption={t('subnet.info.caption')}
+          captionHidden
+          cell={propertyCell}
+        />
         {#each infoNotes as note (note)}
           <p class="note">{note}</p>
         {/each}
@@ -461,26 +498,12 @@
       <section class="block">
         <h2 class="heading">{t('subnet.results')}</h2>
         <p class="lead">{t('subnet.split.count', { count: split.count, prefix: split.prefix })}</p>
-        <table aria-label={t('subnet.split.caption')}>
-          <thead>
-            <tr>
-              <th scope="col">{t('subnet.col.index')}</th>
-              <th scope="col">{t('subnet.col.subnet')}</th>
-              <th scope="col">{t('subnet.col.first')}</th>
-              <th scope="col">{t('subnet.col.last')}</th>
-            </tr>
-          </thead>
-          <tbody>
-            {#each splitRows as row (row.index)}
-              <tr>
-                <td>{row.index}</td>
-                <td class="code">{row.cidr}</td>
-                <td class="code">{row.first}</td>
-                <td class="code">{row.last}</td>
-              </tr>
-            {/each}
-          </tbody>
-        </table>
+        <Table
+          columns={splitColumns}
+          rows={splitRows}
+          caption={t('subnet.split.caption')}
+          captionHidden
+        />
         <div class="actions">
           <CopyButton
             text={splitList}
@@ -499,49 +522,13 @@
         <h2 class="heading">{t('subnet.results')}</h2>
         {#each summaries as summary (summary.version)}
           <h3 class="subheading">{summary.name}</h3>
-          <table aria-label={t('subnet.sum.caption', { version: summary.name })}>
-            <thead>
-              <tr>
-                <th scope="col">{t('subnet.col.property')}</th>
-                <th scope="col">{t('subnet.col.value')}</th>
-                <th scope="col"><VisuallyHidden>{t('subnet.col.copy')}</VisuallyHidden></th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr>
-                <th scope="row">{t('subnet.sum.entries')}</th>
-                <td class="code">{numberFormat(BigInt(summary.entries))}</td>
-                <td></td>
-              </tr>
-              <tr>
-                <th scope="row">{t('subnet.sum.networks')}</th>
-                <td class="code">{numberFormat(BigInt(summary.networks.length))}</td>
-                <td></td>
-              </tr>
-              <tr>
-                <th scope="row">{t('subnet.sum.addresses')}</th>
-                <td class="code">{numberFormat(summary.addresses)}</td>
-                <td>
-                  <CopyButton
-                    text={summary.addresses.toString()}
-                    label={t('subnet.copyRow', { name: t('subnet.sum.addresses') })}
-                    value={summary.addresses.toString()}
-                  />
-                </td>
-              </tr>
-              <tr>
-                <th scope="row">{t('subnet.sum.supernet')}</th>
-                <td class="code">{summary.supernet}</td>
-                <td>
-                  <CopyButton
-                    text={summary.supernet}
-                    label={t('subnet.copyRow', { name: t('subnet.sum.supernet') })}
-                    value={summary.supernet}
-                  />
-                </td>
-              </tr>
-            </tbody>
-          </table>
+          <Table
+            columns={propertyColumns}
+            rows={summaryRows(summary)}
+            caption={t('subnet.sum.caption', { version: summary.name })}
+            captionHidden
+            cell={propertyCell}
+          />
           <ul class="networks" aria-label={t('subnet.sum.list', { version: summary.name })}>
             {#each summary.networks as cidr, index (index)}
               <li class="code">{cidr}</li>
@@ -619,27 +606,6 @@
     display: flex;
     flex-wrap: wrap;
     gap: var(--k-space-3);
-  }
-
-  table {
-    border-collapse: collapse;
-    width: 100%;
-    font: 14px var(--k-font-mono);
-  }
-
-  th,
-  td {
-    padding: var(--k-space-2) var(--k-space-3);
-    border-bottom: 1px solid var(--k-line);
-    text-align: left;
-    font-weight: 400;
-    vertical-align: middle;
-    overflow-wrap: anywhere;
-  }
-
-  thead th,
-  tbody th {
-    color: var(--k-fg-muted);
   }
 
   .networks {

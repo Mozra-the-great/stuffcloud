@@ -1,5 +1,12 @@
 <script lang="ts">
-  import { Input, Button, FileDrop, StatusMessage } from '@mozra-the-great/kern';
+  import {
+    Input,
+    Button,
+    FileDrop,
+    StatusMessage,
+    Table,
+    type Column,
+  } from '@mozra-the-great/kern';
   import { t } from '../../i18n/index.ts';
   import CopyButton from '../../app/CopyButton.svelte';
   import ToolFrame from '../../app/ToolFrame.svelte';
@@ -36,6 +43,27 @@
   const background = new ColorEntry('#ffffff');
   const ratio = $derived(contrastRatio(text.rgb, background.rgb));
   const checks = $derived(checkContrast(ratio));
+  interface CheckRow extends Record<string, unknown> {
+    id: string;
+    level: string;
+    needed: string;
+    result: string;
+    pass: boolean;
+  }
+  const checkColumns: readonly Column<CheckRow>[] = $derived([
+    { key: 'level', label: t('color.contrast.level'), rowHeader: true },
+    { key: 'needed', label: t('color.contrast.needed'), mono: true },
+    { key: 'result', label: t('color.contrast.result'), mono: true },
+  ]);
+  const checkRows = $derived<CheckRow[]>(
+    checks.map((check) => ({
+      id: check.id,
+      level: t(CHECK_KEYS[check.id]),
+      needed: `${formatNumber(check.minimum, 1)}:1`,
+      result: result(check.pass),
+      pass: check.pass,
+    })),
+  );
 
   // Palette from an image.
   let pixels = $state<Pixels | undefined>();
@@ -158,6 +186,14 @@
   }
 </script>
 
+{#snippet verdict(cell: { row: CheckRow; column: Column<CheckRow>; value: unknown })}
+  {#if cell.column.key === 'result'}
+    <span class={cell.row.pass ? 'pass' : 'fail'}>{cell.row.result}</span>
+  {:else}
+    {cell.value}
+  {/if}
+{/snippet}
+
 <ToolFrame id="color">
   <div class="tool">
     <section class="block">
@@ -244,25 +280,13 @@
         style:color={formatHex(text.rgb)}
       ></div>
       <p class="ratio">{t('color.contrast.ratio', { ratio: formatRatio(ratio) })}</p>
-      <table>
-        <caption>{t('color.contrast.table')}</caption>
-        <thead>
-          <tr>
-            <th scope="col">{t('color.contrast.level')}</th>
-            <th scope="col">{t('color.contrast.needed')}</th>
-            <th scope="col">{t('color.contrast.result')}</th>
-          </tr>
-        </thead>
-        <tbody>
-          {#each checks as check (check.id)}
-            <tr>
-              <th scope="row">{t(CHECK_KEYS[check.id])}</th>
-              <td>{formatNumber(check.minimum, 1)}:1</td>
-              <td class:pass={check.pass}>{result(check.pass)}</td>
-            </tr>
-          {/each}
-        </tbody>
-      </table>
+      <Table
+        columns={checkColumns}
+        rows={checkRows}
+        caption={t('color.contrast.table')}
+        stack={false}
+        cell={verdict}
+      />
       <p class="note">{t('color.contrast.large')}</p>
     </section>
 
@@ -431,38 +455,11 @@
     font: 500 28px var(--k-font-mono);
   }
 
-  table {
-    border-collapse: collapse;
-    width: 100%;
-    font: 14px var(--k-font-mono);
-  }
-
-  caption {
-    padding-bottom: var(--k-space-2);
-    text-align: left;
-    font: 12px var(--k-font-mono);
-    letter-spacing: 1px;
-    color: var(--k-fg-muted);
-    text-transform: uppercase;
-  }
-
-  th,
-  td {
-    padding: var(--k-space-2) var(--k-space-3);
-    border-bottom: 1px solid var(--k-line);
-    text-align: left;
-    font-weight: 400;
-  }
-
-  thead th {
-    color: var(--k-fg-muted);
-  }
-
-  td.pass {
+  .pass {
     color: var(--k-ok);
   }
 
-  td:not(.pass) {
+  .fail {
     color: var(--k-danger);
   }
 

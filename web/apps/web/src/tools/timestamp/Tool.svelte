@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Input, Select, Button, VisuallyHidden, StatusMessage } from '@mozra-the-great/kern';
+  import { Input, Select, Button, StatusMessage, Table, type Column } from '@mozra-the-great/kern';
   import { i18n, t, type MessageKey } from '../../i18n/index.ts';
   import CopyButton from '../../app/CopyButton.svelte';
   import ToolFrame from '../../app/ToolFrame.svelte';
@@ -57,7 +57,18 @@
     return t(parsed.kind === 'seconds' ? 'timestamp.note.seconds' : 'timestamp.note.milliseconds');
   });
 
-  const rows = $derived.by((): { label: string; value: string; copy: string }[] => {
+  interface Row extends Record<string, unknown> {
+    label: string;
+    value: string;
+    copy: string;
+  }
+  const columns: readonly Column<Row>[] = $derived([
+    { key: 'label', label: t('timestamp.col.format'), rowHeader: true },
+    { key: 'value', label: t('timestamp.col.value'), mono: true },
+    { key: 'copy', label: t('timestamp.col.copy'), labelHidden: true },
+  ]);
+
+  const rows = $derived.by((): Row[] => {
     if (formats === undefined) {
       return [];
     }
@@ -108,6 +119,14 @@
   }
 </script>
 
+{#snippet copyCell(cell: { row: Row; column: Column<Row>; value: unknown })}
+  {#if cell.column.key === 'copy'}
+    <CopyButton text={cell.row.value} label={cell.row.copy} value={cell.row.value} />
+  {:else}
+    {cell.value}
+  {/if}
+{/snippet}
+
 <ToolFrame id="timestamp">
   <div class="tool">
     <section class="block">
@@ -150,24 +169,13 @@
         {#if note !== ''}
           <p class="note">{note}</p>
         {/if}
-        <table aria-label={t('timestamp.results.caption')}>
-          <thead>
-            <tr>
-              <th scope="col">{t('timestamp.col.format')}</th>
-              <th scope="col">{t('timestamp.col.value')}</th>
-              <th scope="col"><VisuallyHidden>{t('timestamp.col.copy')}</VisuallyHidden></th>
-            </tr>
-          </thead>
-          <tbody>
-            {#each rows as row (row.label)}
-              <tr>
-                <th scope="row">{row.label}</th>
-                <td class="code">{row.value}</td>
-                <td><CopyButton text={row.value} label={row.copy} value={row.value} /></td>
-              </tr>
-            {/each}
-          </tbody>
-        </table>
+        <Table
+          {columns}
+          {rows}
+          caption={t('timestamp.results.caption')}
+          captionHidden
+          cell={copyCell}
+        />
       </section>
     {/if}
   </div>
@@ -208,27 +216,6 @@
   .note {
     margin: 0;
     font: 13px var(--k-font-mono);
-    color: var(--k-fg-muted);
-  }
-
-  table {
-    border-collapse: collapse;
-    width: 100%;
-    font: 14px var(--k-font-mono);
-  }
-
-  th,
-  td {
-    padding: var(--k-space-2) var(--k-space-3);
-    border-bottom: 1px solid var(--k-line);
-    text-align: left;
-    font-weight: 400;
-    vertical-align: middle;
-    overflow-wrap: anywhere;
-  }
-
-  thead th,
-  tbody th {
     color: var(--k-fg-muted);
   }
 </style>

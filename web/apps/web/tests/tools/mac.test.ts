@@ -135,15 +135,15 @@ function properties(): Record<string, string> {
   );
 }
 
+/** The rows of the list; the input text of each line is its row header, the other cells are cells. */
 function listRows(): string[][] {
   return screen
     .getAllByRole('row')
     .slice(1)
-    .map((row) =>
-      within(row)
-        .getAllByRole('cell')
-        .map((cell) => cell.textContent),
-    );
+    .map((row) => {
+      expect(within(row).getAllByRole('rowheader')).toHaveLength(1);
+      return [...row.querySelectorAll('th, td')].map((cell) => cell.textContent.trim());
+    });
 }
 
 function filePicker(): HTMLInputElement {
@@ -277,6 +277,9 @@ describe('several addresses', () => {
     ]);
     expect(statusText()).toBe('3 of 4 addresses are valid.');
     expect(fieldError()).toBe('');
+    // The problem is one cell that covers the other four columns (kern's `span`, colspan).
+    const problem = screen.getByText(/^A MAC address has only the digits/).closest('td');
+    expect(problem?.getAttribute('colspan')).toBe('4');
   });
 
   it('announces how many were read', async () => {

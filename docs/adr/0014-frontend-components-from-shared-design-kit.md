@@ -262,6 +262,19 @@ source but a frozen reference, kern's `code` theme is binding, and the app takes
 `--k-*` directly (no generated `tokens.css`, no `pnpm tokens`). The text above stays as the record of
 the decision at the time.
 
+## Addendum: kern 0.16.0 (2026-12-02, #121, #199, #202, PR #206)
+
+kern 0.15.0 (2026-11-26) and 0.16.0 (2026-12-02) are additions only; neither marks a **BREAKING** item, and the
+bump needed no code change. The tarball's sha256 and sha512 were checked against the release notes ("Integrity") and
+the attached `.sha256`/`.sha512` files, the diff is one URL in `package.json` and one URL plus `integrity` in the
+lockfile, the license gate passes (GPL-3.0-or-later, no runtime dependencies) and `docs/THIRD-PARTY.md` follows.
+No size budget moved. What the two releases give the follow-up packages:
+
+- #199 part 2a: `--k-bg-stage` (0.15.0, kern#188), `stage` on `Mascot` and `Sticker` (0.16.0, kern#194), the theme texts
+  catalogue (0.15.0, kern#185), the season and special-day sets (0.16.0, kern#184).
+- #202: `rowHeader`, `labelHidden` and `span` on the table columns (kern#198, #199, #200), `ColorPicker field={false}`
+  (kern#201) and `Navbar actionsInMenu` (kern#202), all in 0.16.0.
+
 ## Links
 
 - Issue [#121](https://github.com/Mozra-the-great/stuffcloud/issues/121), kern

@@ -1,5 +1,12 @@
 <script lang="ts">
-  import { Input, Checkbox, Textarea, StatusMessage } from '@mozra-the-great/kern';
+  import {
+    Input,
+    Checkbox,
+    Textarea,
+    StatusMessage,
+    Table,
+    type Column,
+  } from '@mozra-the-great/kern';
   import type { WorkerPool } from '@stuffcloud/tools';
   import { t } from '../../i18n/index.ts';
   import ToolFrame from '../../app/ToolFrame.svelte';
@@ -149,6 +156,27 @@
     return parts;
   });
 
+  interface MatchRow extends Record<string, unknown> {
+    number: number;
+    position: number;
+    text: string;
+    match: Match;
+  }
+  const matchColumns: readonly Column<MatchRow>[] = $derived([
+    { key: 'number', label: t('regex.col.number'), rowHeader: true },
+    { key: 'position', label: t('regex.col.position'), mono: true },
+    { key: 'text', label: t('regex.col.match'), mono: true },
+    { key: 'match', label: t('regex.col.groups') },
+  ]);
+  const matchRows = $derived<MatchRow[]>(
+    (output?.matches ?? []).map((match, index) => ({
+      number: index + 1,
+      position: match.index,
+      text: match.text === '' ? t('regex.empty') : match.text,
+      match,
+    })),
+  );
+
   function groupRows(match: Match): { label: string; value: string | undefined }[] {
     return [
       ...match.groups.map((value, index) => ({ label: String(index + 1), value })),
@@ -161,6 +189,31 @@
     return item.lazy ? `${base}, ${t('regex.explain.lazy')}` : base;
   }
 </script>
+
+{#snippet matchCell(cell: { row: MatchRow; column: Column<MatchRow>; value: unknown })}
+  {#if cell.column.key === 'text'}
+    <span class="code">{cell.row.text}</span>
+  {:else if cell.column.key === 'match'}
+    {#if groupRows(cell.row.match).length > 0}
+      <ul class="groups">
+        {#each groupRows(cell.row.match) as row (row.label)}
+          <li>
+            <span class="group-name">{row.label}</span>
+            <span class="code">
+              {row.value === undefined
+                ? t('regex.notTaken')
+                : row.value === ''
+                  ? t('regex.empty')
+                  : row.value}
+            </span>
+          </li>
+        {/each}
+      </ul>
+    {/if}
+  {:else}
+    {cell.value}
+  {/if}
+{/snippet}
 
 <ToolFrame id="regex">
   <div class="tool">
@@ -207,43 +260,13 @@
       {#if output.matches.length > 0}
         <section class="block">
           <h2 class="heading">{t('regex.matches')}</h2>
-          <table aria-label={t('regex.matches.caption')}>
-            <thead>
-              <tr>
-                <th scope="col">{t('regex.col.number')}</th>
-                <th scope="col">{t('regex.col.position')}</th>
-                <th scope="col">{t('regex.col.match')}</th>
-                <th scope="col">{t('regex.col.groups')}</th>
-              </tr>
-            </thead>
-            <tbody>
-              {#each output.matches as match, index (index)}
-                <tr>
-                  <th scope="row">{index + 1}</th>
-                  <td>{match.index}</td>
-                  <td class="code">{match.text === '' ? t('regex.empty') : match.text}</td>
-                  <td>
-                    {#if groupRows(match).length > 0}
-                      <ul class="groups">
-                        {#each groupRows(match) as row (row.label)}
-                          <li>
-                            <span class="group-name">{row.label}</span>
-                            <span class="code">
-                              {row.value === undefined
-                                ? t('regex.notTaken')
-                                : row.value === ''
-                                  ? t('regex.empty')
-                                  : row.value}
-                            </span>
-                          </li>
-                        {/each}
-                      </ul>
-                    {/if}
-                  </td>
-                </tr>
-              {/each}
-            </tbody>
-          </table>
+          <Table
+            columns={matchColumns}
+            rows={matchRows}
+            caption={t('regex.matches.caption')}
+            captionHidden
+            cell={matchCell}
+          />
         </section>
       {/if}
     {/if}
@@ -315,26 +338,6 @@
     font-weight: 700;
     text-decoration: underline;
     text-underline-offset: 3px;
-  }
-
-  table {
-    border-collapse: collapse;
-    width: 100%;
-    font: 14px var(--k-font-mono);
-  }
-
-  th,
-  td {
-    padding: var(--k-space-2) var(--k-space-3);
-    border-bottom: 1px solid var(--k-line);
-    text-align: left;
-    font-weight: 400;
-    vertical-align: top;
-    overflow-wrap: anywhere;
-  }
-
-  thead th {
-    color: var(--k-fg-muted);
   }
 
   .code {

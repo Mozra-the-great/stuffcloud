@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Combobox, Input, StatusMessage } from '@mozra-the-great/kern';
+  import { Combobox, Input, StatusMessage, Table, type Column } from '@mozra-the-great/kern';
   import { i18n, t } from '../../i18n/index.ts';
   import CopyButton from '../../app/CopyButton.svelte';
   import ToolFrame from '../../app/ToolFrame.svelte';
@@ -59,6 +59,24 @@
     return nextRuns(schedule, { from: Date.now(), count, timeZone });
   });
 
+  interface RunRow extends Record<string, unknown> {
+    number: number;
+    local: string;
+    utc: string;
+  }
+  const runColumns: readonly Column<RunRow>[] = $derived([
+    { key: 'number', label: t('cron.runs.number'), rowHeader: true },
+    { key: 'local', label: t('cron.runs.local', { zone: timeZone }), mono: true },
+    { key: 'utc', label: t('cron.runs.utc'), mono: true },
+  ]);
+  const runRows = $derived<RunRow[]>(
+    (runs?.runs ?? []).map((instant, index) => ({
+      number: index + 1,
+      local: localFormat.format(instant),
+      utc: utc(instant),
+    })),
+  );
+
   const withSeconds = $derived(schedule?.second !== undefined);
   const localFormat = $derived(
     new Intl.DateTimeFormat(i18n.locale, {
@@ -108,10 +126,6 @@
   }
 </script>
 
-<!--
-  kern has a DataTable for the table of runs; it stays a plain <table> until kern has row headers
-  (kern#198, follow-up #202, ADR 0014 final addendum).
--->
 <ToolFrame id="cron">
   <div class="tool">
     <section class="block">
@@ -179,24 +193,12 @@
       <section class="block">
         <h2 class="heading">{t('cron.runs')}</h2>
         {#if runs !== undefined && runs.runs.length > 0}
-          <table aria-label={t('cron.runs.caption')}>
-            <thead>
-              <tr>
-                <th scope="col">{t('cron.runs.number')}</th>
-                <th scope="col">{t('cron.runs.local', { zone: timeZone })}</th>
-                <th scope="col">{t('cron.runs.utc')}</th>
-              </tr>
-            </thead>
-            <tbody>
-              {#each runs.runs as instant, index (instant)}
-                <tr>
-                  <th scope="row">{index + 1}</th>
-                  <td>{localFormat.format(instant)}</td>
-                  <td>{utc(instant)}</td>
-                </tr>
-              {/each}
-            </tbody>
-          </table>
+          <Table
+            columns={runColumns}
+            rows={runRows}
+            caption={t('cron.runs.caption')}
+            captionHidden
+          />
           {#if runs.exhausted}
             <p class="note">{t('cron.runs.fewer', { count: runs.runs.length })}</p>
           {/if}
@@ -252,25 +254,6 @@
   .note {
     margin: 0;
     font: 13px var(--k-font-mono);
-    color: var(--k-fg-muted);
-  }
-
-  table {
-    border-collapse: collapse;
-    width: 100%;
-    font: 14px var(--k-font-mono);
-  }
-
-  th,
-  td {
-    padding: var(--k-space-2) var(--k-space-3);
-    border-bottom: 1px solid var(--k-line);
-    text-align: left;
-    font-weight: 400;
-    overflow-wrap: anywhere;
-  }
-
-  thead th {
     color: var(--k-fg-muted);
   }
 </style>

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Input, Select, Button, StatusMessage } from '@mozra-the-great/kern';
+  import { Input, Select, Button, StatusMessage, Table, type Column } from '@mozra-the-great/kern';
   import { i18n, t, type MessageKey } from '../../i18n/index.ts';
   import CopyButton from '../../app/CopyButton.svelte';
   import ToolFrame from '../../app/ToolFrame.svelte';
@@ -44,6 +44,23 @@
   const parsed = $derived(parseNumber(valueText));
   const conversion = $derived(parsed.ok ? convert(category, from, to, parsed.value) : undefined);
   const all = $derived(parsed.ok ? convertAll(category, from, parsed.value) : []);
+  interface UnitRow extends Record<string, unknown> {
+    unit: string;
+    symbol: string;
+    value: string;
+  }
+  const allColumns: readonly Column<UnitRow>[] = $derived([
+    { key: 'unit', label: t('units.col.unit'), rowHeader: true },
+    { key: 'symbol', label: t('units.col.symbol'), mono: true },
+    { key: 'value', label: t('units.col.value'), mono: true },
+  ]);
+  const allRows = $derived<UnitRow[]>(
+    all.map((entry) => ({
+      unit: unitName(entry.unit, i18n.locale),
+      symbol: entry.unit.symbol,
+      value: entry.result.ok ? show(entry.result.value) : '—',
+    })),
+  );
   const hits = $derived(searchUnits(query));
   const note = $derived(NOTE_KEYS[category.id]);
 
@@ -146,6 +163,14 @@
     announceResult();
   }
 </script>
+
+{#snippet valueCell(cell: { row: UnitRow; column: Column<UnitRow>; value: unknown })}
+  {#if cell.column.key === 'value'}
+    <span class="value">{cell.row.value}</span>
+  {:else}
+    {cell.value}
+  {/if}
+{/snippet}
 
 <ToolFrame id="unit-converter">
   <div class="tool">
@@ -258,24 +283,13 @@
     {#if conversion?.ok === true}
       <section class="block">
         <h2 class="heading">{t('units.all')}</h2>
-        <table>
-          <thead>
-            <tr>
-              <th scope="col">{t('units.col.unit')}</th>
-              <th scope="col">{t('units.col.symbol')}</th>
-              <th scope="col">{t('units.col.value')}</th>
-            </tr>
-          </thead>
-          <tbody>
-            {#each all as entry (entry.unit.id)}
-              <tr>
-                <th scope="row">{unitName(entry.unit, i18n.locale)}</th>
-                <td>{entry.unit.symbol}</td>
-                <td class="value">{entry.result.ok ? show(entry.result.value) : '—'}</td>
-              </tr>
-            {/each}
-          </tbody>
-        </table>
+        <Table
+          columns={allColumns}
+          rows={allRows}
+          caption={t('units.all')}
+          captionHidden
+          cell={valueCell}
+        />
       </section>
     {/if}
   </div>
@@ -379,25 +393,7 @@
     text-transform: uppercase;
   }
 
-  table {
-    border-collapse: collapse;
-    width: 100%;
-    font: 14px var(--k-font-mono);
-  }
-
-  th,
-  td {
-    padding: var(--k-space-2) var(--k-space-3);
-    border-bottom: 1px solid var(--k-line);
-    text-align: left;
-    font-weight: 400;
-  }
-
-  thead th {
-    color: var(--k-fg-muted);
-  }
-
-  td.value {
+  .value {
     overflow-wrap: anywhere;
   }
 </style>

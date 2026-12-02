@@ -1,5 +1,13 @@
 <script lang="ts">
-  import { Input, Select, Button, Textarea, StatusMessage } from '@mozra-the-great/kern';
+  import {
+    Input,
+    Select,
+    Button,
+    Textarea,
+    StatusMessage,
+    Table,
+    type Column,
+  } from '@mozra-the-great/kern';
   import { t, type MessageKey } from '../../i18n/index.ts';
   import CopyButton from '../../app/CopyButton.svelte';
   import ToolFrame from '../../app/ToolFrame.svelte';
@@ -79,7 +87,26 @@
   });
   const url = $derived<ParsedUrl | undefined>(parsed.ok ? parsed.url : undefined);
 
-  const parts = $derived.by((): { label: string; value: string }[] => {
+  interface PartRow extends Record<string, unknown> {
+    label: string;
+    value: string;
+  }
+  const partColumns: readonly Column<PartRow>[] = $derived([
+    { key: 'label', label: t('url.col.part'), rowHeader: true },
+    { key: 'value', label: t('url.col.value'), mono: true },
+  ]);
+  const paramColumns: readonly Column<PartRow>[] = $derived([
+    { key: 'label', label: t('url.col.name'), rowHeader: true, mono: true },
+    { key: 'value', label: t('url.col.value'), mono: true },
+  ]);
+  const paramRows = $derived<PartRow[]>(
+    (url?.params ?? []).map((param) => ({
+      label: param.name,
+      value: param.value === '' ? t('url.empty') : param.value,
+    })),
+  );
+
+  const parts = $derived.by((): PartRow[] => {
     if (url === undefined) {
       return [];
     }
@@ -108,6 +135,14 @@
         : t('url.announce.parsed', { count: url.params.length, host: url.hostname });
   }
 </script>
+
+{#snippet codeCell(cell: { row: PartRow; column: Column<PartRow>; value: unknown })}
+  {#if cell.column.mono === true}
+    <span class="code">{cell.value}</span>
+  {:else}
+    {cell.value}
+  {/if}
+{/snippet}
 
 <ToolFrame id="url">
   <div class="tool">
@@ -171,40 +206,22 @@
       />
       <StatusMessage data-tool-status tone="ok" message={parseStatus} />
       {#if url !== undefined}
-        <table aria-label={t('url.parts.caption')}>
-          <thead>
-            <tr>
-              <th scope="col">{t('url.col.part')}</th>
-              <th scope="col">{t('url.col.value')}</th>
-            </tr>
-          </thead>
-          <tbody>
-            {#each parts as part (part.label)}
-              <tr>
-                <th scope="row">{part.label}</th>
-                <td class="code">{part.value}</td>
-              </tr>
-            {/each}
-          </tbody>
-        </table>
+        <Table
+          columns={partColumns}
+          rows={parts}
+          caption={t('url.parts.caption')}
+          captionHidden
+          cell={codeCell}
+        />
         {#if url.params.length > 0}
           <h3 class="subheading">{t('url.params')}</h3>
-          <table aria-label={t('url.params.caption')}>
-            <thead>
-              <tr>
-                <th scope="col">{t('url.col.name')}</th>
-                <th scope="col">{t('url.col.value')}</th>
-              </tr>
-            </thead>
-            <tbody>
-              {#each url.params as param, index (index)}
-                <tr>
-                  <td class="code">{param.name}</td>
-                  <td class="code">{param.value === '' ? t('url.empty') : param.value}</td>
-                </tr>
-              {/each}
-            </tbody>
-          </table>
+          <Table
+            columns={paramColumns}
+            rows={paramRows}
+            caption={t('url.params.caption')}
+            captionHidden
+            cell={codeCell}
+          />
         {/if}
         <p class="note">{t('url.parse.note')}</p>
       {/if}
@@ -243,27 +260,6 @@
     display: flex;
     flex-wrap: wrap;
     gap: var(--k-space-3);
-  }
-
-  table {
-    border-collapse: collapse;
-    width: 100%;
-    font: 14px var(--k-font-mono);
-  }
-
-  th,
-  td {
-    padding: var(--k-space-2) var(--k-space-3);
-    border-bottom: 1px solid var(--k-line);
-    text-align: left;
-    font-weight: 400;
-    vertical-align: top;
-    overflow-wrap: anywhere;
-  }
-
-  thead th,
-  tbody th {
-    color: var(--k-fg-muted);
   }
 
   .code {

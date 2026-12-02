@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Input, Button, StatusMessage } from '@mozra-the-great/kern';
+  import { Input, Button, StatusMessage, Table, type Column } from '@mozra-the-great/kern';
   import { t, type MessageKey } from '../../i18n/index.ts';
   import CopyButton from '../../app/CopyButton.svelte';
   import ToolFrame from '../../app/ToolFrame.svelte';
@@ -43,7 +43,19 @@
     return named.version === undefined ? named.name : `${named.name} ${named.version}`;
   }
 
-  const rows = $derived.by(() => {
+  interface Row extends Record<string, unknown> {
+    key: string;
+    label: string;
+    value: string;
+  }
+
+  /** Label and value; the header cells are for assistive technology only, the labels are the row headers. */
+  const columns: readonly Column<Row>[] = $derived([
+    { key: 'label', label: t('ua.col.field'), rowHeader: true, labelHidden: true },
+    { key: 'value', label: t('ua.col.value'), mono: true, labelHidden: true },
+  ]);
+
+  const rows = $derived.by((): Row[] => {
     if (info === undefined) {
       return [];
     }
@@ -97,10 +109,6 @@
   }
 </script>
 
-<!--
-  kern has a DataTable for this result table; it stays a plain <table> with row headers for now (follow-up
-  #202, ADR 0014 final addendum).
--->
 <ToolFrame id="user-agent">
   <div class="tool">
     <section class="block">
@@ -129,16 +137,7 @@
       {#if info === undefined}
         <p class="note">{t('ua.empty')}</p>
       {:else}
-        <table>
-          <tbody>
-            {#each rows as row (row.key)}
-              <tr>
-                <th scope="row">{row.label}</th>
-                <td>{row.value}</td>
-              </tr>
-            {/each}
-          </tbody>
-        </table>
+        <Table {columns} {rows} caption={t('ua.result')} captionHidden />
         <div>
           <CopyButton text={json} label={t('ua.copy')} value={t('ua.result')} />
         </div>
@@ -191,25 +190,5 @@
     margin: 0;
     padding-left: var(--k-space-5);
     font: 14px/1.5 var(--k-font-mono);
-  }
-
-  table {
-    border-collapse: collapse;
-    width: 100%;
-    font: 14px var(--k-font-mono);
-  }
-
-  th,
-  td {
-    padding: var(--k-space-2) var(--k-space-3);
-    border-bottom: 1px solid var(--k-line);
-    text-align: left;
-    font-weight: 400;
-    overflow-wrap: anywhere;
-  }
-
-  th {
-    color: var(--k-fg-muted);
-    width: 40%;
   }
 </style>

@@ -1,5 +1,12 @@
 <script lang="ts">
-  import { Button, Checkbox, Textarea, StatusMessage } from '@mozra-the-great/kern';
+  import {
+    Button,
+    Checkbox,
+    Textarea,
+    StatusMessage,
+    Table,
+    type Column,
+  } from '@mozra-the-great/kern';
   import { i18n, t, type MessageKey } from '../../i18n/index.ts';
   import CopyButton from '../../app/CopyButton.svelte';
   import ToolFrame from '../../app/ToolFrame.svelte';
@@ -80,6 +87,28 @@
     new Intl.DateTimeFormat(i18n.locale, { dateStyle: 'medium', timeStyle: 'medium' }),
   );
 
+  interface TimeRow extends Record<string, unknown> {
+    claim: string;
+    iso: string;
+    local: string;
+    state: string;
+  }
+  const timeColumns: readonly Column<TimeRow>[] = $derived([
+    { key: 'claim', label: t('jwt.col.claim'), rowHeader: true },
+    { key: 'iso', label: t('jwt.col.time'), mono: true },
+    { key: 'state', label: t('jwt.col.state') },
+  ]);
+  const timeRows = $derived<TimeRow[]>(
+    times.claims.map((claim) => ({
+      claim: t(CLAIM_KEYS[claim.name]),
+      iso: claim.iso,
+      local: localFormat.format(claim.seconds * 1000),
+      state: t(STATE_KEYS[claim.state], {
+        relative: relativeTime(claim.seconds * 1000 - Date.now(), i18n.locale),
+      }),
+    })),
+  );
+
   // A result belongs to the token and key it was made for; any edit hides it.
   const stamp = $derived(JSON.stringify([tokenText, keyText, secretIsBase64]));
   const shown = $derived(outcome?.stamp === stamp ? outcome.result : undefined);
@@ -122,6 +151,15 @@
         : t('jwt.key.hintPublic'),
   );
 </script>
+
+{#snippet timeCell(cell: { row: TimeRow; column: Column<TimeRow>; value: unknown })}
+  {#if cell.column.key === 'iso'}
+    <span>{cell.row.iso}</span>
+    <span class="local">{cell.row.local}</span>
+  {:else}
+    {cell.value}
+  {/if}
+{/snippet}
 
 <ToolFrame id="jwt">
   <div class="tool">
@@ -178,31 +216,13 @@
         <section class="block">
           <h2 class="heading">{t('jwt.times')}</h2>
           {#if times.claims.length > 0}
-            <table aria-label={t('jwt.times.caption')}>
-              <thead>
-                <tr>
-                  <th scope="col">{t('jwt.col.claim')}</th>
-                  <th scope="col">{t('jwt.col.time')}</th>
-                  <th scope="col">{t('jwt.col.state')}</th>
-                </tr>
-              </thead>
-              <tbody>
-                {#each times.claims as claim (claim.name)}
-                  <tr>
-                    <th scope="row">{t(CLAIM_KEYS[claim.name])}</th>
-                    <td class="code">
-                      <span>{claim.iso}</span>
-                      <span class="local">{localFormat.format(claim.seconds * 1000)}</span>
-                    </td>
-                    <td>
-                      {t(STATE_KEYS[claim.state], {
-                        relative: relativeTime(claim.seconds * 1000 - Date.now(), i18n.locale),
-                      })}
-                    </td>
-                  </tr>
-                {/each}
-              </tbody>
-            </table>
+            <Table
+              columns={timeColumns}
+              rows={timeRows}
+              caption={t('jwt.times.caption')}
+              captionHidden
+              cell={timeCell}
+            />
           {/if}
           {#each times.problems as problem (problem.name)}
             <p class="note">{t('jwt.times.problem', { claim: problem.name })}</p>
@@ -302,27 +322,6 @@
 
   .local {
     display: block;
-    color: var(--k-fg-muted);
-  }
-
-  table {
-    border-collapse: collapse;
-    width: 100%;
-    font: 14px var(--k-font-mono);
-  }
-
-  th,
-  td {
-    padding: var(--k-space-2) var(--k-space-3);
-    border-bottom: 1px solid var(--k-line);
-    text-align: left;
-    font-weight: 400;
-    vertical-align: top;
-    overflow-wrap: anywhere;
-  }
-
-  thead th,
-  tbody th {
     color: var(--k-fg-muted);
   }
 </style>

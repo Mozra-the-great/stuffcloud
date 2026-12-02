@@ -1,5 +1,12 @@
 <script lang="ts">
-  import { Button, FileDrop, Textarea, VisuallyHidden, StatusMessage } from '@mozra-the-great/kern';
+  import {
+    Button,
+    FileDrop,
+    Textarea,
+    StatusMessage,
+    Table,
+    type Column,
+  } from '@mozra-the-great/kern';
   import type { WorkerPool } from '@stuffcloud/tools';
   import { tick } from 'svelte';
   import { t, type MessageKey } from '../../i18n/index.ts';
@@ -31,10 +38,22 @@
 
   type Transmission = 'unicast' | 'multicast' | 'broadcast';
 
-  interface Row {
+  interface Row extends Record<string, unknown> {
     readonly label: string;
     readonly value: string;
     readonly copy: boolean;
+  }
+
+  /** One input line of the list: either the problem with it or the address in its forms. */
+  interface ListRow extends Record<string, unknown> {
+    readonly line: number;
+    readonly text: string;
+    readonly error: string | undefined;
+    readonly normal: string;
+    readonly type: string;
+    readonly admin: string;
+    readonly oui: string;
+    readonly vendor: string;
   }
 
   const ERROR_KEYS: Readonly<Record<MacErrorCode, MessageKey>> = {
@@ -163,10 +182,19 @@
     return notes;
   });
 
-  const tableRows = $derived(
+  const tableRows = $derived<ListRow[]>(
     lines.map((line) => {
       if (!('mac' in line)) {
-        return { line: line.line, text: line.text, error: t(ERROR_KEYS[line.error]) };
+        return {
+          line: line.line,
+          text: line.text,
+          error: t(ERROR_KEYS[line.error]),
+          normal: '',
+          type: '',
+          admin: '',
+          oui: '',
+          vendor: '',
+        };
       }
       const bits = describeMac(line.mac);
       return {
@@ -181,7 +209,26 @@
       };
     }),
   );
-  const columns = $derived(index === undefined ? 5 : 6);
+
+  /** The input text names its row; a line that could not be read has one cell for the problem (all the other columns). */
+  const listColumns: readonly Column<ListRow>[] = $derived([
+    { key: 'text', label: t('mac.col.input'), rowHeader: true, mono: true },
+    {
+      key: 'normal',
+      label: t('mac.col.normal'),
+      mono: true,
+      span: (row: ListRow) => (row.error === undefined ? 1 : Infinity),
+    },
+    { key: 'type', label: t('mac.col.type') },
+    { key: 'admin', label: t('mac.col.admin') },
+    { key: 'oui', label: t('mac.col.oui'), mono: true },
+    ...(index === undefined ? [] : [{ key: 'vendor', label: t('mac.col.vendor') } as const]),
+  ]);
+  const detailColumns: readonly Column<Row>[] = $derived([
+    { key: 'label', label: t('mac.col.property'), rowHeader: true },
+    { key: 'value', label: t('mac.col.value'), mono: true },
+    { key: 'copy', label: t('mac.col.copy'), labelHidden: true },
+  ]);
 
   const message = $derived.by((): string => {
     if (fieldError !== '') {
@@ -282,6 +329,28 @@
   }
 </script>
 
+{#snippet detailCell(cell: { row: Row; column: Column<Row>; value: unknown })}
+  {#if cell.column.key === 'copy'}
+    {#if cell.row.copy}
+      <CopyButton
+        text={cell.row.value}
+        label={t('mac.copy', { name: cell.row.label })}
+        value={cell.row.value}
+      />
+    {/if}
+  {:else}
+    {cell.value}
+  {/if}
+{/snippet}
+
+{#snippet listCell(cell: { row: ListRow; column: Column<ListRow>; value: unknown })}
+  {#if cell.row.error !== undefined && cell.column.key === 'normal'}
+    <span class="problem">{cell.row.error}</span>
+  {:else}
+    {cell.value}
+  {/if}
+{/snippet}
+
 <ToolFrame id="mac">
   <div class="tool">
     <section class="block">
@@ -305,32 +374,13 @@
     {#if singleMac !== undefined}
       <section class="block">
         <h2 class="heading">{t('mac.results')}</h2>
-        <table aria-label={t('mac.detail.caption')}>
-          <thead>
-            <tr>
-              <th scope="col">{t('mac.col.property')}</th>
-              <th scope="col">{t('mac.col.value')}</th>
-              <th scope="col"><VisuallyHidden>{t('mac.col.copy')}</VisuallyHidden></th>
-            </tr>
-          </thead>
-          <tbody>
-            {#each detailRows as row (row.label)}
-              <tr>
-                <th scope="row">{row.label}</th>
-                <td class="code">{row.value}</td>
-                <td>
-                  {#if row.copy}
-                    <CopyButton
-                      text={row.value}
-                      label={t('mac.copy', { name: row.label })}
-                      value={row.value}
-                    />
-                  {/if}
-                </td>
-              </tr>
-            {/each}
-          </tbody>
-        </table>
+        <Table
+          columns={detailColumns}
+          rows={detailRows}
+          caption={t('mac.detail.caption')}
+          captionHidden
+          cell={detailCell}
+        />
         {#each detailNotes as note (note)}
           <p class="note">{note}</p>
         {/each}
@@ -338,38 +388,13 @@
     {:else if lines.length > 1}
       <section class="block wide">
         <h2 class="heading">{t('mac.results')}</h2>
-        <table aria-label={t('mac.list.caption')}>
-          <thead>
-            <tr>
-              <th scope="col">{t('mac.col.input')}</th>
-              <th scope="col">{t('mac.col.normal')}</th>
-              <th scope="col">{t('mac.col.type')}</th>
-              <th scope="col">{t('mac.col.admin')}</th>
-              <th scope="col">{t('mac.col.oui')}</th>
-              {#if index !== undefined}
-                <th scope="col">{t('mac.col.vendor')}</th>
-              {/if}
-            </tr>
-          </thead>
-          <tbody>
-            {#each tableRows as row (row.line)}
-              <tr>
-                <td class="code">{row.text}</td>
-                {#if row.error !== undefined}
-                  <td colspan={columns - 1} class="problem">{row.error}</td>
-                {:else}
-                  <td class="code">{row.normal}</td>
-                  <td>{row.type}</td>
-                  <td>{row.admin}</td>
-                  <td class="code">{row.oui}</td>
-                  {#if index !== undefined}
-                    <td>{row.vendor}</td>
-                  {/if}
-                {/if}
-              </tr>
-            {/each}
-          </tbody>
-        </table>
+        <Table
+          columns={listColumns}
+          rows={tableRows}
+          caption={t('mac.list.caption')}
+          captionHidden
+          cell={listCell}
+        />
       </section>
     {/if}
 
@@ -461,27 +486,6 @@
     list-style: none;
     font: 13px var(--k-font-mono);
     overflow-wrap: anywhere;
-  }
-
-  table {
-    border-collapse: collapse;
-    width: 100%;
-    font: 14px var(--k-font-mono);
-  }
-
-  th,
-  td {
-    padding: var(--k-space-2) var(--k-space-3);
-    border-bottom: 1px solid var(--k-line);
-    text-align: left;
-    font-weight: 400;
-    vertical-align: middle;
-    overflow-wrap: anywhere;
-  }
-
-  thead th,
-  tbody th {
-    color: var(--k-fg-muted);
   }
 
   .problem {

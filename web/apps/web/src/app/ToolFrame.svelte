@@ -55,6 +55,12 @@
     gap: var(--k-space-5);
   }
 
+  /* The tool's own box is a flex item that does not stretch (`.page > div`): without this its width is that of its widest content (a minimum of 0 and a maximum of 100 % fix both), so a table wider than the screen widened the page instead of scrolling in its own box. */
+  .tool > :global(div) {
+    min-width: 0;
+    max-width: 100%;
+  }
+
   .head {
     display: flex;
     align-items: center;

@@ -87,6 +87,16 @@ in the unit-test build; the rule applied to the larger number (plus the 140 B a 
 rounded up to 24. The list of about 420 names is searchable by typing now, which the native `Select` is not
 (it only jumps to the first letter), and the field keeps the zone in use when the text is no zone name.
 
+Raised again with kern's `Table` for the result tables of nine tools (#202): `color` 20 to 27, `jwt` 16 to 22, `mac` 21 to
+28, `regex` 15 to 21, `subnet` 23 to 29, `timestamp` 14 to 20, `unit-converter` 15 to 21, `url` 14 to 19 and `user-agent` 13 to
+19 KiB (`cron` fits in the 24 KiB it got for the combobox). `Table` (its own chunk with the scroll-region watcher, the sort
+state and the stacked-card CSS) adds 2.4 to 2.9 KiB gzip to each of them in the unit-test build, which is the larger one
+(0.2 to 0.8 KiB over the old budget in `pnpm perf:build`); the rule applied to the unit-test size plus the 140 B a Linux CI
+build adds gives the new numbers. What the tables gain: row headers, a caption, a visually hidden header for the
+copy-button column, a cell that spans the rest of the row (the MAC list) and cards on a phone, none of which a hand-made
+`<table>` has without its own copy of that code. The chunk is shared between the tools, so a visitor who uses two of them
+downloads it once.
+
 ## Changing a budget
 
 A budget goes up only in a reviewed change: the `budget` of the tool manifest, or `perf-budgets.json` for the

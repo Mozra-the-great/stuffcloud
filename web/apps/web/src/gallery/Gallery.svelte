@@ -345,7 +345,7 @@
     min-height: 220px;
     padding-top: var(--k-space-4);
     overflow: hidden;
-    background: var(--sc-stage);
+    background: var(--k-bg-stage);
   }
 
   .cast {

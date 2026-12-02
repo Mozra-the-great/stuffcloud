@@ -23,7 +23,8 @@ recorded here by hand, with the license checked at adoption (`docs/SPEC.md`, sec
 - **One row per file or file set**, added in the same PR that adds the asset. A PR that
   adds an asset without a row here is not complete.
 - Original artwork (pixel-art stickers, mascots, easter eggs, `docs/design/`) is ours and
-  GPL-3.0-or-later like the code (SPEC, section 12); it is not listed.
+  GPL-3.0-or-later like the code (SPEC, section 12); it is not listed. The app now serves its copy
+  from the kern package (`assets/code`, same licence; ADR 0014), so it is not an asset of its own.
 
 ## Register
 

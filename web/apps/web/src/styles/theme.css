@@ -1,12 +1,16 @@
 /*
  * App-wide base styles. Every colour, font, space and size comes from kern's `--k-*` tokens
  * (Code theme, ADR 0016); there is no token table of our own. Never write a colour literal in a
- * component: use a kern token, and when kern lacks a generic one, file a kern issue first.
+ * component: use a kern token, and when kern lacks a generic one, file a kern issue first (a token that
+ * waits for it is a `--sc-*` custom property here, with a "waiting for kern#N" comment).
  */
-:root {
-  /* The panel behind the mascot (home hero, gallery stage). kern has no token for it yet. */
-  /* waiting for kern#188: replace by kern's stage token, then delete this line */
-  --sc-stage: #8b5cf6;
+/*
+ * waiting for kern#209: the visually hidden header text of a kern table is absolutely positioned and
+ * escapes the table's scroll box, so a table wider than the screen widened the page. Delete this rule
+ * when kern positions the box itself.
+ */
+.k-table {
+  position: relative;
 }
 
 *,

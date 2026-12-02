@@ -187,6 +187,13 @@ rule of decisions 2 and 5 holds for it: a surviving mutant is a missing test.
   needed so far; `pnpm typecheck` is its own gate, and it can be added if type-invalid survivors turn out
   to dominate).
 
+## Addendum: Stryker layout after the art moved to kern (2026-12-02, #199, PR #207)
+
+The "Layout" bullet above names `docs/design` among the files the tests read outside their package; since #199 part 2a
+the app reads the pixel art from the kern package and no test reads `docs/design`. The tests still read `packages/tools/src`
+and kern's files in `node_modules` from `apps/web`, so Stryker keeps instrumenting in place; nothing else about the layout
+changes.
+
 ## Links
 
 - [SPEC 4](../SPEC.md#4-architecture-overview), [14](../SPEC.md#14-quality-ci-and-testing), [15](../SPEC.md#15-phases)

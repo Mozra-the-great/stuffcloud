@@ -19,7 +19,7 @@ export default {
       /\.d\.ts$/,
     ],
   ),
-  // The tests read files outside this package (docs/design, packages/tools/src), so they cannot run in
+  // The tests read files outside this package (kern's package in node_modules, packages/tools/src), so they cannot run in
   // a sandbox copy of it: Stryker instruments the files in place and restores them at the end.
   inPlace: true,
 };

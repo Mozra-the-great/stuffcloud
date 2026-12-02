@@ -275,6 +275,36 @@ No size budget moved. What the two releases give the follow-up packages:
 - #202: `rowHeader`, `labelHidden` and `span` on the table columns (kern#198, #199, #200), `ColorPicker field={false}`
   (kern#201) and `Navbar actionsInMenu` (kern#202), all in 0.16.0.
 
+## Addendum: pixel art from kern (2026-12-02, #199 part 2a, PR #207)
+
+Decision 7 kept the mascot art in `docs/design` ("the design's art"); with kern 0.15.0 and 0.16.0 that exception is
+gone. The nine mascots, the 42 tool stickers, the logo and the QR code's mascot are read from
+`@mozra-the-great/kern/assets/code` (files byte-identical to `docs/design/prototypes`, which stays as the frozen reference
+of ADR 0016): `src/app/mascots.ts` and `src/app/stickers.ts` glob the installed package and Vite emits each file with a
+hashed name, as before (`assetsInlineLimit: 0`, same-origin images only). `Sticker.svelte` still draws kern's `Mascot` with
+code art: kern's `Sticker` comes with a catalogue module that every tool page would download through `ToolFrame` (about 2.7
+KiB gzip, 19 size budgets over; kern#208). The stage panel behind a mascot is `--k-bg-stage` (kern#188), so the last
+app-local token (`--sc-stage`) is gone. The web build and the dev-stack image no longer copy `docs/design/prototypes`.
+Not taken: the theme texts and the season sets (kern#184, #185). The app has no season layer, and SPEC 12 puts it behind an
+admin setting, which is its own package (SF23).
+## Addendum: result tables from kern's Table (2026-12-02, #202, PR #209)
+
+kern 0.16.0 closes the three gaps the table migration was waiting for (kern#198 row headers, kern#199 a visually hidden
+column header, kern#200 `colspan`). Thirteen tables in ten tools are kern's `Table` now: the colour contrast, cron runs, JWT
+times, MAC detail and list, regex matches, the three subnet tables, timestamp, units, URL parts and parameters and the
+user agent result. The row label is a real row header (`th scope="row"`, role `rowheader`), the copy-button columns have a
+header that only assistive technology reads, a MAC line that cannot be read is one cell over the rest of the row (`span`),
+and every table has a caption (hidden where the section heading says the same). The two diff tables stay plain markup:
+they are the lines of two texts with markers, not data with columns.
+
+Accepted differences (decision 5): the table sits in kern's raised box with its header band and hover row; a table with
+copy buttons turns into cards on a phone (`stack`, so the buttons stay reachable at 320 px), the others stay tables and
+scroll inside their box when they are wider than the screen. Two things were needed around it: the tool's own box no longer
+widens the page for a wide table (`ToolFrame`: `min-width: 0; max-width: 100%`), and a local rule `.k-table { position:
+relative }` keeps the hidden header text inside the scroll box (kern#209, delete when it ships). The size budgets of nine
+tools went up by 5 to 7 KiB (`docs/PERFORMANCE.md`): kern's `Table` is its own chunk of 2.4 to 2.9 KiB gzip that each of them
+loads.
+
 ## Links
 
 - Issue [#121](https://github.com/Mozra-the-great/stuffcloud/issues/121), kern

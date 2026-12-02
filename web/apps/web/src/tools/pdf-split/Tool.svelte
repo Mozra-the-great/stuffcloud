@@ -176,12 +176,12 @@
   {#if doc.state === 'ready' && doc.file !== undefined}
     <p class="file">
       <strong>{doc.file.name}</strong>
-      <span class="meta"
-        >{t('pdf.file.meta', {
+      <span class="meta">
+        {t('pdf.file.meta', {
           count: doc.pageCount,
           size: formatBytes(doc.file.size, i18n.locale),
-        })}</span
-      >
+        })}
+      </span>
     </p>
 
     <div class="options">
@@ -229,12 +229,12 @@
     {/if}
 
     <div class="actions">
-      <Button disabled={!plan.ok || working} onclick={() => void split()}
-        >{t('pdf.split.start')}</Button
-      >
-      <Button variant="secondary" disabled={!working} onclick={cancel}
-        >{t('pdf.action.cancel')}</Button
-      >
+      <Button disabled={!plan.ok || working} onclick={() => void split()}>
+        {t('pdf.split.start')}
+      </Button>
+      <Button variant="secondary" disabled={!working} onclick={cancel}>
+        {t('pdf.action.cancel')}
+      </Button>
     </div>
   {/if}
 
@@ -255,29 +255,30 @@
       <h2 id="split-results" class="sub">{t('pdf.split.results')}</h2>
       {#if zip !== undefined}
         <div>
-          <Button href={zip.url} download={zip.name}
-            >{t('pdf.split.zip', { size: formatBytes(zip.size, i18n.locale) })}</Button
-          >
+          <Button href={zip.url} download={zip.name}>
+            {t('pdf.split.zip', { size: formatBytes(zip.size, i18n.locale) })}
+          </Button>
         </div>
       {/if}
       <ul class="files" aria-labelledby="split-results">
         {#each results as file (file.url)}
           <li>
             <span class="file-name">{file.name}</span>
-            <span class="meta"
-              >{t('pdf.file.meta', {
+            <span class="meta">
+              {t('pdf.file.meta', {
                 count: file.pageCount,
                 size: formatBytes(file.size, i18n.locale),
-              })}</span
-            >
+              })}
+            </span>
             <Button
               variant="secondary"
               size="sm"
               href={file.url}
               download={file.name}
               aria-label={t('pdf.split.downloadFile', { name: file.name })}
-              >{t('pdf.action.download')}</Button
             >
+              {t('pdf.action.download')}
+            </Button>
           </li>
         {/each}
       </ul>

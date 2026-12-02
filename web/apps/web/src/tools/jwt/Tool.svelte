@@ -238,9 +238,9 @@
           <Checkbox label={t('jwt.key.base64')} bind:checked={secretIsBase64} />
         {/if}
         <div>
-          <Button onclick={() => void verify()} disabled={keyProblem !== ''}
-            >{t('jwt.verify.button')}</Button
-          >
+          <Button onclick={() => void verify()} disabled={keyProblem !== ''}>
+            {t('jwt.verify.button')}
+          </Button>
         </div>
         <StatusMessage data-tool-status tone="ok" message={verifiedText} />
         <StatusMessage data-tool-status kind="alert" message={failedText} />

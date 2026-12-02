@@ -257,12 +257,12 @@
 
   <div class="actions">
     <Button disabled={!canMerge} onclick={() => void merge()}>{t('pdf.merge.start')}</Button>
-    <Button variant="secondary" disabled={!working} onclick={cancel}
-      >{t('pdf.action.cancel')}</Button
-    >
-    <Button variant="secondary" disabled={entries.length === 0 || working} onclick={clear}
-      >{t('pdf.merge.clear')}</Button
-    >
+    <Button variant="secondary" disabled={!working} onclick={cancel}>
+      {t('pdf.action.cancel')}
+    </Button>
+    <Button variant="secondary" disabled={entries.length === 0 || working} onclick={clear}>
+      {t('pdf.merge.clear')}
+    </Button>
   </div>
   {#if readyCount < 2 && !working && result === undefined}
     <p class="hint">{t('pdf.merge.needTwo')}</p>
@@ -282,9 +282,10 @@
 
   {#if result !== undefined}
     <div class="result">
-      <Button href={result.url} download={result.name}
-        >{t('pdf.action.download')} {result.name}</Button
-      >
+      <Button href={result.url} download={result.name}>
+        {t('pdf.action.download')}
+        {result.name}
+      </Button>
     </div>
   {/if}
 </ToolFrame>

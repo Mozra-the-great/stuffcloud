@@ -119,15 +119,15 @@
     {onfiles}
   />
   <div class="row">
-    <Button variant="secondary" size="sm" onclick={() => void hold()}
-      >Start a job that never ends</Button
-    >
-    <Button variant="secondary" size="sm" disabled={status !== 'working'} onclick={cancel}
-      >Cancel</Button
-    >
-    <Button variant="secondary" size="sm" disabled={report === undefined} onclick={download}
-      >Download report</Button
-    >
+    <Button variant="secondary" size="sm" onclick={() => void hold()}>
+      Start a job that never ends
+    </Button>
+    <Button variant="secondary" size="sm" disabled={status !== 'working'} onclick={cancel}>
+      Cancel
+    </Button>
+    <Button variant="secondary" size="sm" disabled={report === undefined} onclick={download}>
+      Download report
+    </Button>
   </div>
   <Progress hideLabel label="Progress" value={completed} max={Math.max(total, 1)} />
   <p data-testid="lab-status" data-status={status}>

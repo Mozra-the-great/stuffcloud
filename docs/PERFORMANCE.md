@@ -52,7 +52,7 @@ rounded up to a whole KiB (a budget of 0 stays 0: a tool without a worker that g
 | password       | 10.01        | 12     | 0.00         | 0      |
 | pdf-merge      | 12.65        | 19     | 695.55       | 800    |
 | pdf-pages      | 16.87        | 22     | 695.55       | 800    |
-| pdf-split      | 19.03        | 24     | 695.55       | 800    |
+| pdf-split      | 19.03        | 28     | 695.55       | 800    |
 | qr             | 62.92        | 73     | 0.00         | 0      |
 | regex          | 12.50        | 15     | 0.94         | 2      |
 | sql-formatter  | 18.05        | 21     | 0.00         | 0      |
@@ -74,6 +74,12 @@ Raised since (reviewed; the rule was approved by the operator on 2026-11-26, stu
 measured in CI), so the rule was applied to that measurement. The unit test builds with `NODE_ENV=test` and is a few
 hundred bytes to 2 KiB larger than `pnpm perf:build`; the budget has to hold for both, so a new budget is decided from
 the larger of the two.
+
+Raised again with the npm minor/patch group of #168 (svelte 5.58.0 and the other seven bumps): `pdf-split` to 28 KiB. The
+bumps add about 260 B to the tool, which had 370 B of room, and CI measured 24608 B (24.03 KiB, 32 B over the 24 KiB budget);
+the rule applied to that measurement gives 27.65 KiB, rounded up to 28. No cheap size reduction exists: the tool's own page
+chunk is 4.5 KiB gzip and the rest is the shared parts every PDF tool is charged for (the session, `FileDrop`, `Select`,
+`Sticker`, `ToolFrame`, the worker pool), which are needed by the page.
 
 ## Changing a budget
 

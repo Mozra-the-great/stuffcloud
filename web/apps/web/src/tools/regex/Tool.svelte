@@ -198,8 +198,9 @@
       <section class="block">
         <h2 class="heading">{t('regex.marked')}</h2>
         <p class="marked">
-          {#each segments as segment, index (index)}{#if segment.marked}<mark>{segment.text}</mark
-              >{:else}{segment.text}{/if}{/each}
+          {#each segments as segment, index (index)}{#if segment.marked}<mark>
+                {segment.text}
+              </mark>{:else}{segment.text}{/if}{/each}
         </p>
       </section>
 
@@ -227,13 +228,13 @@
                         {#each groupRows(match) as row (row.label)}
                           <li>
                             <span class="group-name">{row.label}</span>
-                            <span class="code"
-                              >{row.value === undefined
+                            <span class="code">
+                              {row.value === undefined
                                 ? t('regex.notTaken')
                                 : row.value === ''
                                   ? t('regex.empty')
-                                  : row.value}</span
-                            >
+                                  : row.value}
+                            </span>
                           </li>
                         {/each}
                       </ul>

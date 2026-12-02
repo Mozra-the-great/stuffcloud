@@ -227,11 +227,11 @@
                 {:else if row.kind === 'removed'}
                   <tr>
                     <td class="num">{row.before}</td>
-                    <td class="mark removed"
-                      ><span aria-hidden="true">−</span><VisuallyHidden
-                        >{t('diff.removedLine')}</VisuallyHidden
-                      ></td
-                    >
+                    <td class="mark removed">
+                      <span aria-hidden="true">−</span><VisuallyHidden>
+                        {t('diff.removedLine')}
+                      </VisuallyHidden>
+                    </td>
                     <td class="text removed">{@render marked(row.left)}</td>
                     <td class="num"></td>
                     <td class="mark"></td>
@@ -243,28 +243,28 @@
                     <td class="mark"></td>
                     <td class="text"></td>
                     <td class="num">{row.after}</td>
-                    <td class="mark added"
-                      ><span aria-hidden="true">+</span><VisuallyHidden
-                        >{t('diff.addedLine')}</VisuallyHidden
-                      ></td
-                    >
+                    <td class="mark added">
+                      <span aria-hidden="true">+</span><VisuallyHidden>
+                        {t('diff.addedLine')}
+                      </VisuallyHidden>
+                    </td>
                     <td class="text added">{@render marked(row.right)}</td>
                   </tr>
                 {:else}
                   <tr>
                     <td class="num">{row.before}</td>
-                    <td class="mark removed"
-                      ><span aria-hidden="true">−</span><VisuallyHidden
-                        >{t('diff.removedLine')}</VisuallyHidden
-                      ></td
-                    >
+                    <td class="mark removed">
+                      <span aria-hidden="true">−</span><VisuallyHidden>
+                        {t('diff.removedLine')}
+                      </VisuallyHidden>
+                    </td>
                     <td class="text removed">{@render marked(row.left)}</td>
                     <td class="num">{row.after}</td>
-                    <td class="mark added"
-                      ><span aria-hidden="true">+</span><VisuallyHidden
-                        >{t('diff.addedLine')}</VisuallyHidden
-                      ></td
-                    >
+                    <td class="mark added">
+                      <span aria-hidden="true">+</span><VisuallyHidden>
+                        {t('diff.addedLine')}
+                      </VisuallyHidden>
+                    </td>
                     <td class="text added">{@render marked(row.right)}</td>
                   </tr>
                 {/if}
@@ -305,11 +305,11 @@
                     <tr>
                       <td class="num">{row.before}</td>
                       <td class="num"></td>
-                      <td class="mark removed"
-                        ><span aria-hidden="true">−</span><VisuallyHidden
-                          >{t('diff.removedLine')}</VisuallyHidden
-                        ></td
-                      >
+                      <td class="mark removed">
+                        <span aria-hidden="true">−</span><VisuallyHidden>
+                          {t('diff.removedLine')}
+                        </VisuallyHidden>
+                      </td>
                       <td class="text removed">{@render marked(row.left)}</td>
                     </tr>
                   {/if}
@@ -317,11 +317,11 @@
                     <tr>
                       <td class="num"></td>
                       <td class="num">{row.after}</td>
-                      <td class="mark added"
-                        ><span aria-hidden="true">+</span><VisuallyHidden
-                          >{t('diff.addedLine')}</VisuallyHidden
-                        ></td
-                      >
+                      <td class="mark added">
+                        <span aria-hidden="true">+</span><VisuallyHidden>
+                          {t('diff.addedLine')}
+                        </VisuallyHidden>
+                      </td>
                       <td class="text added">{@render marked(row.right)}</td>
                     </tr>
                   {/if}

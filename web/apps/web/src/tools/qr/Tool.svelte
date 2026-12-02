@@ -249,8 +249,10 @@
           <Button
             onclick={() => {
               void downloadPng();
-            }}>{t('qr.downloadPng')}</Button
+            }}
           >
+            {t('qr.downloadPng')}
+          </Button>
           <Button variant="secondary" onclick={downloadSvg}>{t('qr.downloadSvg')}</Button>
         </div>
         <div class="encoded" role="group" aria-labelledby="qr-content-label">

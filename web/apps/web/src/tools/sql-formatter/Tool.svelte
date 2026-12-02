@@ -134,8 +134,10 @@
             size="sm"
             onclick={() => {
               text = output;
-            }}>{t('sql.useAsInput')}</Button
+            }}
           >
+            {t('sql.useAsInput')}
+          </Button>
         </div>
       </section>
     {/if}

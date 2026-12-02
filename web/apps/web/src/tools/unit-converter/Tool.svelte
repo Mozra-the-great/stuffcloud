@@ -172,16 +172,20 @@
                 aria-label={t('units.search.asFrom', { unit: name })}
                 onclick={() => {
                   useHit(hit, 'from');
-                }}>{t('units.search.from')}</Button
+                }}
               >
+                {t('units.search.from')}
+              </Button>
               <Button
                 variant="secondary"
                 size="sm"
                 aria-label={t('units.search.asTo', { unit: name })}
                 onclick={() => {
                   useHit(hit, 'to');
-                }}>{t('units.search.to')}</Button
+                }}
               >
+                {t('units.search.to')}
+              </Button>
             </li>
           {/each}
         </ul>

@@ -378,9 +378,9 @@
       <p class="note">{t('mac.vendor.explain')}</p>
       <p class="note">
         {t('mac.vendor.source')}
-        <a href={IEEE_REGISTRATION_AUTHORITY_URL} rel="external noopener noreferrer"
-          >{IEEE_REGISTRATION_AUTHORITY_TEXT}</a
-        >
+        <a href={IEEE_REGISTRATION_AUTHORITY_URL} rel="external noopener noreferrer">
+          {IEEE_REGISTRATION_AUTHORITY_TEXT}
+        </a>
       </p>
       <p class="note">{t('mac.vendor.privacy')}</p>
       <FileDrop

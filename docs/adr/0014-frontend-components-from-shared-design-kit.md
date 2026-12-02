@@ -328,6 +328,17 @@ with the keyboard), the colour is committed when the visitor settles on it inste
 is named "Pick a colour, #3a7bd5" (label plus value). The `color` budget went up to 34 KiB for the picker
 (`docs/PERFORMANCE.md`).
 
+## Addendum: final state of the follow-up #202 (2026-12-02, PRs #205 to #211)
+
+The paragraph "Not migrated although kern has a counterpart" of the final addendum is closed. With kern 0.16.0 (the bump is
+PR #206; kern#198 to #202 shipped in it) every item of #202 is done: the time zone list of the cron tool is kern's `Combobox`
+(PR #205), thirteen result tables are kern's `Table` (PR #209), the colour tool's picker is kern's `ColorPicker` (PR #211) and
+the header is kern's `Navbar` (PR #210). Each addendum above names what was accepted as a difference. What is still plain
+markup on purpose: the two diff tables (the lines of two texts with change markers, not data with columns). Nine tool
+budgets went up for the kern chunks (`docs/PERFORMANCE.md`), each by the SF20 rule. Two kern issues came out of it and wait
+for kern: kern#208 (its `Sticker` pulls a catalogue chunk of about 2.2 KiB gzip, so the app keeps `Mascot` with code art) and
+kern#209 (the hidden header text of a scrolling table escapes its box; one local rule in `theme.css` until it ships).
+
 ## Links
 
 - Issue [#121](https://github.com/Mozra-the-great/stuffcloud/issues/121), kern

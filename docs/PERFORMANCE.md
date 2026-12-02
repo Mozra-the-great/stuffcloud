@@ -52,7 +52,7 @@ rounded up to a whole KiB (a budget of 0 stays 0: a tool without a worker that g
 | password       | 10.01        | 12     | 0.00         | 0      |
 | pdf-merge      | 12.65        | 19     | 695.55       | 800    |
 | pdf-pages      | 16.87        | 22     | 695.55       | 800    |
-| pdf-split      | 19.03        | 24     | 695.55       | 800    |
+| pdf-split      | 19.03        | 28     | 695.55       | 800    |
 | qr             | 62.92        | 73     | 0.00         | 0      |
 | regex          | 12.50        | 15     | 0.94         | 2      |
 | sql-formatter  | 18.05        | 21     | 0.00         | 0      |

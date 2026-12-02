@@ -153,7 +153,40 @@ runner is the reference.
 
 ## Offline use
 
-A service worker for the shell and the tools a visitor has used (SPEC 7, optional) is not part of T-25: it needs a
-decision about the script location and about how the privacy test sees the worker's requests first. It is tracked in
-[#190](https://github.com/Mozra-the-great/stuffcloud/issues/190). Until then the app works offline only as far as
-the browser's HTTP cache keeps the hashed files (they are served `immutable`).
+The service worker `/sw.js` (T-25b, [#190](https://github.com/Mozra-the-great/stuffcloud/issues/190),
+[ADR 0017](adr/0017-offline-service-worker.md)) keeps the shell and every tool a visitor has used working without a
+network. It is registered after `load`, so the first page load and the Lighthouse score do not wait for it; then it
+fetches the shell into a cache named after the build and takes over.
+
+**What the precache holds** (production build of 2026-12-02, 28 tools; the Cache API stores the decoded files, the
+transfer is gzip as the server sends it):
+
+| Part                                                              | Files | Stored (KiB) | Transfer (KiB) |
+| ----------------------------------------------------------------- | ----- | ------------ | -------------- |
+| Shell page `/`                                                    | 1     | 1.1          | 0.4            |
+| JavaScript (entry, preloads, home, tools list, not found)        | 11    | 305.3        | 102.3          |
+| CSS                                                               | 7     | 50.1         | 11.3           |
+| Pictures (logo, 9 mascots, 42 tool stickers)                      | 52    | 26.8         | 12.8           |
+| Fonts (all six subsets, the worst case of the shell budget)      | 6     | 200.1        | 200.1          |
+| **Total**                                                         | 77    | **583.4**    | **326.9**      |
+
+The worker script itself is 4.6 KiB (1.9 KiB gzip). Most of the precache is what the first page load fetched anyway
+(the browser's HTTP cache answers it, the hashed files are `immutable`); what it adds is the pages the first load did
+not open, the stickers and the font subsets the page did not need.
+
+**What the runtime cache adds:** a tool's files when the tool is opened (its chunks, workers and their assets), so
+each tool adds at most its two budgets above (`scriptKb` + `assetsKb`): 15 to 73 KiB of script for most tools, plus
+up to 800 KiB of assets for a PDF tool (the pdf.js engine, shared by the three PDF tools: a visitor who uses all three
+stores it once). A visitor who opened every tool stores the shell plus at most the sum of the tool budgets (about 1.5 MiB
+gzip, more decoded). A new
+build gets a new cache and the old one is deleted when the new worker takes over, so the storage never holds two builds
+for longer than the switch.
+
+**Budgets:** no new budget. The precache is the shell budget (the files `index.html` loads, plus the three page chunks,
+the stickers and the font subsets, all of which the shell budgets or the tool budgets already count), and the runtime
+cache is bounded by the tool budgets. The worker is small and loads after `load`; the Lighthouse gate measures the
+shell with the worker registered, and its minimums (95) stay as they are.
+
+**Servers:** `/sw.js` is served `Cache-Control: no-cache` (Caddy: its own block, never the index fallback;
+`scripts/static-server.ts`: every non-asset file; `vite preview`: every file), and the app registers it with
+`updateViaCache: 'none'`, so a new deployment reaches every visitor on the next page load.

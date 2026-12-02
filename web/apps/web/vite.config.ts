@@ -1,11 +1,12 @@
 import { resolve } from 'node:path';
 import { svelte } from '@sveltejs/vite-plugin-svelte';
 import { defineConfig } from 'vite';
+import { serviceWorker } from './scripts/service-worker.ts';
 import { toolManifestCheck } from './scripts/tool-check.ts';
 
 export default defineConfig({
   // A tool manifest that breaks the schema fails the build (and the dev server start).
-  plugins: [toolManifestCheck(), svelte()],
+  plugins: [toolManifestCheck(), svelte(), serviceWorker()],
   build: {
     target: 'es2023',
     sourcemap: true,

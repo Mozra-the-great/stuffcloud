@@ -149,6 +149,12 @@ test.describe('states of the shell', () => {
       await a11y.check(page, 'phone, menu open');
     });
   });
+});
+
+test.describe('the error page', () => {
+  // The worker (ADR 0017) answers chunk requests from its cache, and `page.route` does not see what
+  // the worker answers: without blocking it, the aborted chunk below could still load.
+  test.use({ serviceWorkers: 'block' });
 
   test('the error page that replaces a page which fails to load', async ({ page, a11y }) => {
     await page.goto('/');

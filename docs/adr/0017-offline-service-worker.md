@@ -1,0 +1,121 @@
+# ADR 0017: Offline service worker at `/sw.js`, covered by the privacy check
+
+- Status: Accepted
+- Date: 2026-11-27
+- Decided in: issue [#190](https://github.com/Mozra-the-great/stuffcloud/issues/190) (T-25b, split from
+  [#29](https://github.com/Mozra-the-great/stuffcloud/issues/29)), maintainer decision on the queue question SF19
+  (option a, 2026-11-27)
+
+## Context
+
+SPEC 7 says "Tools may work offline once loaded (service-worker caching is optional)". A service worker can
+only control the pages inside its scope, and the scope is at most the directory of the worker script's URL. The
+app's build puts every file under `/assets/` with a content hash in its name; a worker there would cover
+`/assets/` only. Two ways give it the whole origin: a fixed script at the root (`/sw.js`), or the script under
+`/assets/` plus the response header `Service-Worker-Allowed: /` from every server that serves the app (Caddy,
+`vite preview`, the static server of the Lighthouse gate).
+
+The end-to-end privacy check (`web/apps/web/e2e/support/network.ts`, SPEC 14) fails a test when the page sends
+anything but `GET`s of the page itself and of `/assets/<file>` without a query. A service worker breaks that
+model in two ways:
+
+1. The browser fetches the worker script, and the worker fetches the shell page into its cache and passes
+   navigations on to the network. None of these is an `/assets/` file.
+2. A worker's own requests are invisible to the check unless Playwright reports them. Chromium reports them
+   (Playwright's `PW_EXPERIMENTAL_SERVICE_WORKER_NETWORK_EVENTS` switch, on by default since the 1.5x releases;
+   `PLAYWRIGHT_DISABLE_SERVICE_WORKER_NETWORK` turns it off). Firefox does not report them at all. A check
+   that cannot see the worker defeats its purpose, because the worker sits between the page and the network.
+
+## Decision
+
+1. **The worker is `/sw.js`, registered for the scope `/`.** It is a fixed, unhashed name at the root, emitted
+   by a Vite plugin (`web/apps/web/scripts/service-worker.ts`) from `src/sw/sw.ts` as one classic script (the
+   build fails if it imports a chunk). No `Service-Worker-Allowed` header anywhere.
+2. **What it does.**
+   - Install: fetch the shell into a new cache and only then `skipWaiting()`; if one file fails, the install
+     fails and the old worker and its cache stay in charge. The shell is `/` (the index page, revalidated), every
+     file `index.html` loads, the chunks of the app's own pages (`src/app/pages`: home, tools list, not found)
+     and everything those import statically (CSS, fonts, logo, mascots, tool stickers).
+   - Activate: delete the caches of older builds (own prefix `stuffcloud-` only, other caches are left alone),
+     then `clients.claim()`.
+   - Fetch: only same-origin `GET`s without a `Range` header. Navigations are network first, with the precached
+     shell page as the fallback when the network fails (an answer of the server, an error included, is passed
+     on as it is; the precached page is never replaced at runtime, so the cache stays one consistent build).
+     `/assets/<file>` without a query is cache first; a miss is fetched and stored when it is a complete `200`.
+     `/api` and everything below it, `/sw.js` itself and every other request are never touched. Lookups ignore
+     `Vary` (a module script sends an `Origin` header, and a server may vary on it; hashed files are the same
+     bytes for everyone).
+   - Cache name: `stuffcloud-<build id>`, the build id being the first 16 hex digits of a SHA-256 over the name
+     and content of every output file except the worker and the source maps. Every new build gets a new cache.
+   - Tools are cached when they are used (their chunks, workers and assets), so the tool budgets bound the
+     cache; nothing is fetched ahead for a tool the visitor never opened.
+3. **Registration** happens after `load` (or at once if the page has loaded), in the production and end-to-end
+   builds only (`import.meta.env.PROD`), never on the dev server, with `updateViaCache: 'none'`. A browser
+   without service workers or one that refuses the registration keeps the app working online.
+4. **Servers.** `/sw.js` is served `Cache-Control: no-cache` and never falls back to the index page (Caddy; the
+   static server of the Lighthouse gate already serves every non-asset `no-cache`; `vite preview` sends
+   `no-cache` for every file). The hashed assets stay `immutable`.
+5. **CSP.** The worker needs `worker-src 'self'` (or `script-src 'self'`) and nothing else: an own file, no
+   `blob:`, no `eval`, no `importScripts`. An end-to-end test registers it under a strict policy and fails on any
+   violation. The app's own header set is decided in H-01 ([#45](https://github.com/Mozra-the-great/stuffcloud/issues/45)).
+6. **Privacy check.** The `path` rule gets three exemptions, each as narrow as the worker needs, and every
+   other rule (origin, method, body, content of watched files, WebSocket) applies to these requests as to any:
+   - `/sw.js` without a query, as a `script` (registration) or `other` (update check) request; a page `fetch`
+     of it stays a violation;
+   - `/` without a query, sent by the service worker (the precache of the shell page);
+   - a request of the service worker for exactly the URL of a navigation the page made (the worker passes the
+     navigation on; the page's own document request is recorded and checked as well).
+   Each recorded request says whether the service worker sent it. The Playwright config sets
+   `PW_EXPERIMENTAL_SERVICE_WORKER_NETWORK_EVENTS=1` (for releases that still need it) and refuses to run with
+   `PLAYWRIGHT_DISABLE_SERVICE_WORKER_NETWORK`.
+7. **Per-browser limit.** In Chromium the check sees every request of the worker, and a test proves it: a
+   test-only worker (the real `/sw.js` with a listener appended) sends a watched file three ways and the check
+   reports each of them, as sent by the worker. Firefox does not report a worker's own requests to Playwright;
+   there the check sees the page's requests only, and the leak test is skipped with that reason. The worker is
+   the same file in both browsers, so Chromium's run covers its behaviour.
+
+## Consequences
+
+- Positive: the shell, the pages and every tool a visitor has used work without a network; a new deployment
+  replaces the cache in one step; nothing the worker does is unchecked in Chromium.
+- Positive: no server needs a special header; the only server rule is "`/sw.js` is `no-cache`".
+- Negative: a fixed path at the root is the one place where a new deployment must not leave an old file behind
+  in an intermediate cache; `no-cache` and `updateViaCache: 'none'` handle that, and the browser checks the
+  worker at least once a day anyway.
+- Negative: the end-to-end tests now run with a worker in the page. A test that cuts the network or a chunk off
+  (offline and error states) has to take the worker into account: the offline tests run against their own copy
+  of the build on their own server and stop it (a real loss of the network in both browsers; Playwright's
+  offline emulation does not reach a service worker in Firefox), and a test that aborts a chunk with
+  `page.route` either runs before the worker is in charge or blocks the worker for that test, with the reason
+  next to it.
+- Negative: the precache costs a visitor about 0.6 MiB of storage and, after the first page load, about the
+  same transfer as the first load again for what that load did not fetch (numbers in `docs/PERFORMANCE.md`).
+
+## Open points
+
+None.
+
+## Alternatives considered
+
+- **`/assets/sw.js` with `Service-Worker-Allowed: /`** (SF19 option b): no exemption in the privacy check for
+  the script, but every server that serves the app (Caddy, `vite preview`, the Lighthouse server, any operator's
+  own proxy) needs the header, and the worker would still fetch the shell page and pass navigations on, so the
+  check needs the other two exemptions anyway.
+- **No service worker** (SF19 option c): the app stays online-only; SPEC 7 allows it, but offline use of the
+  tools is the cheapest way to show that they never need the server.
+- **A library (Workbox)**: a dependency and generated code larger than the worker itself for three strategies;
+  the plugin and the worker are about 200 lines with their own unit tests.
+- **Caching navigations per URL**: every route is the same `index.html`, so one entry is enough; caching per URL
+  would only grow the cache and mix pages of different builds.
+- **Updating the cached shell page at runtime**: a newer page could name assets the cache of the running build
+  does not have; the shell is replaced only together with its assets, by the next worker.
+
+## Links
+
+- SPEC 7 (offline use), SPEC 14 (privacy check)
+- Issue [#190](https://github.com/Mozra-the-great/stuffcloud/issues/190), [#29](https://github.com/Mozra-the-great/stuffcloud/issues/29)
+  (budgets, PR [#189](https://github.com/Mozra-the-great/stuffcloud/pull/189))
+- ADR 0004 (client-side tools), ADR 0007 (test strategy), ADR 0011 (routing, index fallback), ADR 0012 (tool
+  registry and worker pool)
+- `web/apps/web/src/sw/`, `web/apps/web/scripts/service-worker.ts`, `web/apps/web/e2e/specs/offline.spec.ts`,
+  `web/apps/web/e2e/support/network.ts`, `docs/PERFORMANCE.md`

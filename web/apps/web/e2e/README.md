@@ -56,6 +56,27 @@ Their texts are in `e2e/app/messages.ts`.
   the order of a saved file can be read from its page widths; `drawnPages` checks that a picture was
   really drawn). The measurement with a 100 MB PDF is not a test but a script: `node perf/pdf-large.ts`.
 
+## The offline service worker
+
+The build registers `/sw.js` after `load` (ADR 0017), so every spec runs with a service worker that precaches the
+shell and then takes over the page. What follows from it:
+
+- **Privacy check.** The recorder also records the service worker's own requests (`serviceWorker: true`). The
+  `path` rule lets through exactly three more things: `/sw.js` without a query as a `script` or `other` request (the
+  browser registering and updating the worker), `/` without a query sent by the worker (the precache of the shell page),
+  and a worker request for exactly the URL a page navigated to (the worker passing the navigation on). Everything else
+  the worker sends is checked like any request; the rules are tested in `tests/e2e-support.test.ts`.
+- **Per browser.** Chromium reports the worker's requests (the config refuses
+  `PLAYWRIGHT_DISABLE_SERVICE_WORKER_NETWORK` and sets `PW_EXPERIMENTAL_SERVICE_WORKER_NETWORK_EVENTS=1` for older
+  Playwright releases). Firefox does not report them to Playwright at all, so there the check sees the page's requests
+  only; `specs/offline.spec.ts` proves in Chromium that a test-only worker that leaks a watched file fails the check.
+- **Offline and error states.** Playwright's routing (`page.route`) does not see a request the worker answers, and its
+  offline emulation does not reach the worker in Firefox. `specs/offline.spec.ts` therefore runs against its own copy of
+  the build on its own server (`serveBuildCopy` in `support/service-worker.ts`) and stops that server for a real loss of
+  the network. A spec that aborts a chunk with `page.route` to show an error state blocks the worker for that test
+  (`test.use({ serviceWorkers: 'block' })`) and says why next to it.
+- `waitForServiceWorker(page)` waits until the page is controlled by the active worker.
+
 ## A machine that injects traffic
 
 Security software that injects scripts into the browser (seen with a local antivirus in Firefox) makes

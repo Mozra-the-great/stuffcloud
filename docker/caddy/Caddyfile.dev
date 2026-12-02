@@ -86,6 +86,16 @@ http://{$STUFFCLOUD_APP_HOST}:8080 {
 			file_server
 		}
 
+		# The offline service worker (ADR 0017): a fixed name at the root, so that its scope is the
+		# whole app. Never cached for long (the browser checks it for updates, and `no-cache` makes
+		# every cache in between ask the server too) and never the index fallback: a missing worker
+		# is a 404, which the app ignores.
+		@worker path /sw.js
+		handle @worker {
+			header Cache-Control no-cache
+			file_server
+		}
+
 		# Everything else is a route of the single-page app. (`try_files` takes no matcher of its
 		# own, hence the handle blocks.)
 		handle {

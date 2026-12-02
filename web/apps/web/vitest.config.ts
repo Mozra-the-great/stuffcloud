@@ -21,6 +21,7 @@ export default defineConfig({
         'scripts/perf-budget.ts',
         'scripts/lighthouse-scores.ts',
         'scripts/static-server.ts',
+        'scripts/service-worker.ts',
         'bench/**/*.ts',
       ],
       // Process wiring that only runs against a real Chrome (the page adapters and the driver);

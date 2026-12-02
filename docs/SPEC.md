@@ -387,7 +387,8 @@ Rules
 - Heavy work runs in Web Workers through the shared worker pool (progress and cancel built in);
   cancelling stops the worker. New tools start from `pnpm new-tool <id>`.
 - Files never leave the browser for client-side tools. The UI says so.
-- Tools may work offline once loaded (service-worker caching is optional).
+- Tools may work offline once loaded: the service worker `/sw.js` precaches the shell and caches every tool
+  a visitor has used (cache per build, never the API, only same-origin `GET`s; ADR 0017).
 - PDF page tools (merge, split, edit pages) write a new document from the chosen pages: a deleted
   page is gone from the file, bookmarks, form fields and document metadata are not carried over, and
   one operation takes at most 400 MiB of files and 10 000 pages (memory guard, ADR 0013).

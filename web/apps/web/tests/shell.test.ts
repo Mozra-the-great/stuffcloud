@@ -393,26 +393,35 @@ describe('search', () => {
   });
 });
 
-describe('phone menu', () => {
+describe('phone menu (kern Navbar, actions in the menu)', () => {
+  /** The menu button, and the panel it controls (its `data-open` says whether it is shown on a phone). */
+  function menu(): { button: HTMLElement; panel: HTMLElement } {
+    const button = screen.getByRole('button', { name: 'Menu' });
+    const panel = must(document.getElementById(must(button.getAttribute('aria-controls'))));
+    return { button, panel };
+  }
+
   it('toggles with aria-expanded, closes with Escape and returns focus to its button', async () => {
     const user = userEvent.setup();
     renderShell('/');
     await heading('Your stuff, in your cloud.');
-    const button = screen.getByRole('button', { name: 'Open menu' });
-    const menu = must(document.getElementById('phone-menu'));
+    const { button, panel } = menu();
     expect(button.getAttribute('aria-expanded')).toBe('false');
-    expect(button.getAttribute('aria-controls')).toBe('phone-menu');
-    expect(menu.hidden).toBe(true);
+    expect(panel.getAttribute('data-open')).toBe('false');
+    // The panel holds the links and the actions, once.
+    expect(within(panel).getByRole('link', { name: 'Tools' })).toBeTruthy();
+    expect(within(panel).getByRole('button', { name: /Search tools/ })).toBeTruthy();
+    expect(within(panel).getByRole('button', { name: 'Deutsch' })).toBeTruthy();
+    expect(screen.getAllByRole('button', { name: /Search tools/ })).toHaveLength(1);
 
     await user.click(button);
-    expect(screen.getByRole('button', { name: 'Close menu' }).getAttribute('aria-expanded')).toBe(
-      'true',
-    );
-    expect(menu.hidden).toBe(false);
+    expect(button.getAttribute('aria-expanded')).toBe('true');
+    expect(panel.getAttribute('data-open')).toBe('true');
 
     await user.keyboard('{Escape}');
-    expect(menu.hidden).toBe(true);
-    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Open menu' }));
+    expect(button.getAttribute('aria-expanded')).toBe('false');
+    expect(panel.getAttribute('data-open')).toBe('false');
+    expect(document.activeElement).toBe(button);
   });
 
   it('ignores Escape while closed', async () => {
@@ -424,29 +433,35 @@ describe('phone menu', () => {
     expect(document.activeElement).toBe(screen.getByRole('link', { name: 'Skip to content' }));
   });
 
-  it('closes after a navigation', async () => {
+  it('marks the page of the link and closes after a navigation', async () => {
     const user = userEvent.setup();
     renderShell('/');
     await heading('Your stuff, in your cloud.');
-    await user.click(screen.getByRole('button', { name: 'Open menu' }));
-    const menu = must(document.getElementById('phone-menu'));
+    const { button, panel } = menu();
+    expect(
+      within(panel).getByRole('link', { name: 'Tools' }).getAttribute('aria-current'),
+    ).toBeNull();
+    await user.click(button);
 
-    await user.click(within(menu).getByRole('link', { name: 'Tools' }));
+    await user.click(within(panel).getByRole('link', { name: 'Tools' }));
     await heading('Tools');
 
-    expect(menu.hidden).toBe(true);
+    expect(button.getAttribute('aria-expanded')).toBe('false');
+    expect(within(panel).getByRole('link', { name: 'Tools' }).getAttribute('aria-current')).toBe(
+      'page',
+    );
   });
 
   it('closes when the search opens from the menu', async () => {
     const user = userEvent.setup();
     renderShell('/');
     await heading('Your stuff, in your cloud.');
-    await user.click(screen.getByRole('button', { name: 'Open menu' }));
-    const menu = must(document.getElementById('phone-menu'));
+    const { button, panel } = menu();
+    await user.click(button);
 
-    await user.click(within(menu).getByRole('button', { name: /Search tools/ }));
+    await user.click(within(panel).getByRole('button', { name: /Search tools/ }));
 
-    expect(menu.hidden).toBe(true);
+    expect(button.getAttribute('aria-expanded')).toBe('false');
     expect(document.querySelector('dialog')?.hasAttribute('open')).toBe(true);
   });
 });

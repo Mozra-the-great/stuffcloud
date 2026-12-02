@@ -65,12 +65,12 @@ test.describe('walking a page with Tab alone', () => {
       const page = await context.newPage();
       await open(page, '/', 'Your stuff, in your cloud.');
       const closed = await expectKeyboardOnly(page, 'phone, menu closed');
-      expect(closed).toContain('Open menu');
+      expect(closed).toContain('Menu');
       expect(closed).not.toContain('Tools');
 
-      await page.getByRole('button', { name: 'Open menu' }).click();
+      await page.getByRole('button', { name: 'Menu' }).click();
       const opened = await focusableNames(page);
-      expect(opened).toEqual(expect.arrayContaining(['Close menu', 'Tools', 'English', 'Deutsch']));
+      expect(opened).toEqual(expect.arrayContaining(['Menu', 'Tools', 'English', 'Deutsch']));
     } finally {
       await context.close();
     }
@@ -203,14 +203,19 @@ test.describe('the header and the menu', () => {
     try {
       const page = await context.newPage();
       await open(page, '/', 'Your stuff, in your cloud.');
-      const toggle = page.getByRole('button', { name: 'Open menu' });
+      const toggle = page.getByRole('button', { name: 'Menu' });
       await toggle.focus();
       await page.keyboard.press('Enter');
-      await expect(page.getByRole('button', { name: 'Close menu' })).toBeFocused();
-      await page.keyboard.press('Tab');
+      await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+      // kern's Navbar moves the focus into the panel it opened by keyboard (the panel comes before the button).
       await expect(page.locator('header').getByRole('link', { name: 'Tools' })).toBeFocused();
+      await page.keyboard.press('Tab');
+      await expect(
+        page.locator('header').getByRole('button', { name: /Search tools/ }),
+      ).toBeFocused();
       await page.keyboard.press('Escape');
-      await expect(page.getByRole('button', { name: 'Open menu' })).toBeFocused();
+      await expect(toggle).toBeFocused();
+      await expect(toggle).toHaveAttribute('aria-expanded', 'false');
       await expect(page.locator('header').getByRole('link', { name: 'Tools' })).toBeHidden();
     } finally {
       await context.close();

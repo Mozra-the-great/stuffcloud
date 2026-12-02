@@ -141,8 +141,11 @@ test.describe('states of the shell', () => {
         await expect(page.getByRole('heading', { level: 1, name: heading })).toBeVisible();
         await a11y.check(page, `phone ${path}`);
       }
-      await page.getByRole('button', { name: 'Open menu' }).click();
-      await expect(page.getByRole('button', { name: 'Close menu' })).toBeVisible();
+      await page.getByRole('button', { name: 'Menu' }).click();
+      await expect(page.getByRole('button', { name: 'Menu' })).toHaveAttribute(
+        'aria-expanded',
+        'true',
+      );
       await a11y.check(page, 'phone, menu open');
     });
   });

@@ -337,10 +337,11 @@ describe('vendor names from a list the visitor loads', () => {
       expect(statusText()).toBe('Vendor list loaded: 4 entries. It stays in this tab.');
     });
     expect(properties()['Vendor']).toBe('Example Networks Ltd (MA-L 00A0B0)');
-    expect(screen.getAllByRole('listitem').map((item) => item.textContent)).toEqual([
-      'oui.csv: entries read: 3',
-      'mam.csv: entries read: 1',
-    ]);
+    expect(
+      within(screen.getByRole('main'))
+        .getAllByRole('listitem')
+        .map((item) => item.textContent),
+    ).toEqual(['oui.csv: entries read: 3', 'mam.csv: entries read: 1']);
     expect(pool.created).toBe(1);
     expect(pool.jobs).toHaveLength(1);
   });
@@ -431,9 +432,11 @@ describe('vendor names from a list the visitor loads', () => {
       );
     });
     expect(statusText()).toBe('');
-    expect(screen.getAllByRole('listitem').map((item) => item.textContent)).toEqual([
-      'oui.csv: entries read: 3',
-    ]);
+    expect(
+      within(screen.getByRole('main'))
+        .getAllByRole('listitem')
+        .map((item) => item.textContent),
+    ).toEqual(['oui.csv: entries read: 3']);
   });
 
   it('reports the other errors of a file', async () => {
@@ -455,9 +458,9 @@ describe('vendor names from a list the visitor loads', () => {
       csvFile('oui.csv', 'Assignment,Organization Name\n00A0B0,Example\nXYZ,Broken\n'),
     );
     await waitFor(() => {
-      expect(screen.queryAllByRole('listitem')).toHaveLength(1);
+      expect(within(screen.getByRole('main')).queryAllByRole('listitem')).toHaveLength(1);
     });
-    expect(screen.getByRole('listitem').textContent).toBe(
+    expect(within(screen.getByRole('main')).getByRole('listitem').textContent).toBe(
       'oui.csv: entries read: 1, rows left out: 1',
     );
     expect(statusText()).toBe('Vendor list loaded: 1 entry. It stays in this tab.');

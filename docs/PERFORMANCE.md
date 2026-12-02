@@ -75,6 +75,12 @@ measured in CI), so the rule was applied to that measurement. The unit test buil
 hundred bytes to 2 KiB larger than `pnpm perf:build`; the budget has to hold for both, so a new budget is decided from
 the larger of the two.
 
+Raised again with the npm minor/patch group of #168 (svelte 5.58.0 and the other seven bumps): `pdf-split` to 28 KiB. The
+bumps add about 260 B to the tool, which had 370 B of room, and CI measured 24608 B (24.03 KiB, 32 B over the 24 KiB budget);
+the rule applied to that measurement gives 27.65 KiB, rounded up to 28. No cheap size reduction exists: the tool's own page
+chunk is 4.5 KiB gzip and the rest is the shared parts every PDF tool is charged for (the session, `FileDrop`, `Select`,
+`Sticker`, `ToolFrame`, the worker pool), which are needed by the page.
+
 ## Changing a budget
 
 A budget goes up only in a reviewed change: the `budget` of the tool manifest, or `perf-budgets.json` for the

@@ -858,7 +858,9 @@ mod tests {
         recording.fail_next(SendError::new(FailureKind::Connection));
         recording.fail_next(SendError::answered(FailureKind::Deferred, 451));
         state.mailer().submit(job("alice", Language::En)).unwrap();
+        // The transport stores the mail before the worker counts it: wait for the counter as well.
         until(|| recording.sent().len() == 1).await;
+        until(|| metrics_of(&state).contains(&counter("sent", 1))).await;
         assert_eq!(recording.attempts(), 3);
         let metrics = metrics_of(&state);
         assert!(metrics.contains(&counter("retry", 2)), "{metrics}");

@@ -1,8 +1,15 @@
-import { CODE_ART, isCodeArt } from '@mozra-the-great/kern';
+import {
+  CODE_ART,
+  isCodeArt,
+  stickerGrid,
+  stickerPath,
+  STICKER_NAMES as KERN_STICKERS,
+} from '@mozra-the-great/kern';
 import { STICKER_NAMES } from '@stuffcloud/tools';
 import { render } from '@testing-library/svelte';
 import { describe, expect, it } from 'vitest';
 import Sticker from '../src/app/Sticker.svelte';
+import { KERN_ART_DIR } from '../src/app/kern-art.ts';
 import { stickerArt, stickerScale, stickerUrl } from '../src/app/stickers.ts';
 import { CAPABILITY_LABELS, searchTools } from '../src/app/tools.ts';
 import { CAPABILITIES } from '@stuffcloud/tools';
@@ -10,14 +17,20 @@ import { en } from '../src/i18n/messages/en.ts';
 import { de } from '../src/i18n/messages/de.ts';
 import { makeTool } from './app-helpers.ts';
 import { must } from './app-helpers.ts';
-import { readRepoFile } from './helpers.ts';
+import { readAppFile, readKernFile } from './helpers.ts';
 
 describe('stickerUrl', () => {
-  it('resolves every design sticker to its own file', () => {
+  it('resolves every sticker to its own kern file', () => {
     for (const name of STICKER_NAMES) {
       expect(stickerUrl(name), name).toMatch(new RegExp(`sticker-${name}[^/]*\\.svg`));
     }
     expect(new Set(STICKER_NAMES.map((name) => stickerUrl(name))).size).toBe(STICKER_NAMES.length);
+  });
+
+  it('reads the glob from the folder KERN_ART_DIR names', () => {
+    expect(readAppFile('src/app/stickers.ts')).toContain(
+      `'${KERN_ART_DIR}/tool-stickers/sticker-*.svg'`,
+    );
   });
 
   it('does not mix up a sticker with one whose name it is a prefix of', () => {
@@ -31,20 +44,25 @@ describe('stickerUrl', () => {
 
   it('uses the url map it is given', () => {
     const url = stickerUrl('qr', {
-      '../../../../../docs/design/prototypes/sticker-qr.svg': '/x.svg',
+      [`${KERN_ART_DIR}/tool-stickers/sticker-qr.svg`]: '/x.svg',
     });
     expect(url).toBe('/x.svg');
   });
 });
 
-describe('stickerArt', () => {
-  it("is kern's code art for every design sticker, with the grid of the design's SVG", () => {
+describe('kern sticker catalogue', () => {
+  it("is exactly the app's STICKER_NAMES (both directions)", () => {
+    expect([...KERN_STICKERS].toSorted()).toEqual([...STICKER_NAMES].toSorted());
+  });
+
+  it("has code art for every sticker, with the grid of its SVG's viewBox", () => {
     for (const name of STICKER_NAMES) {
-      const art = stickerArt(name);
+      const art = stickerPath(name);
       expect(art, name).toBe(`tool-stickers/sticker-${name}`);
       expect(isCodeArt(art), `kern has code art for ${name}`).toBe(true);
       const grid = CODE_ART[art];
-      expect(readRepoFile(`docs/design/prototypes/sticker-${name}.svg`), name).toContain(
+      expect(stickerGrid(name)).toEqual(grid);
+      expect(readKernFile(`assets/code/${art}.svg`), name).toContain(
         `viewBox="0 0 ${String(grid.cols)} ${String(grid.rows)}"`,
       );
     }

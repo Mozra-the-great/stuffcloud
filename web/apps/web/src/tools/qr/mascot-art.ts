@@ -1,9 +1,9 @@
 /**
- * The mascot in the middle of the stuffcloud style: Stuffy, read from the design's pixel art
- * (`docs/design/prototypes/axo.svg`, one copy of the art for the whole app) as coloured cells.
+ * The mascot in the middle of the stuffcloud style: Stuffy, read from kern's pixel art
+ * (`assets/code/mascots/axo.svg`, one copy of the art for the whole app) as coloured cells.
  */
 
-import axolotl from '../../../../../../docs/design/prototypes/axo.svg?raw';
+import axolotl from '@mozra-the-great/kern/assets/code/mascots/axo.svg?raw';
 
 export interface ArtCell {
   readonly x: number;

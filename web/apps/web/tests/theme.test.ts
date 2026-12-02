@@ -32,14 +32,21 @@ describe('kern is the token source (ADR 0016)', () => {
     expect(kern.size).toBeGreaterThan(100);
   });
 
-  it('keeps the app-local tokens to a minimum: only --sc-*, each waiting for a kern issue', () => {
+  it("has no app-local token left: the stage panel is kern's --k-bg-stage (kern#188)", () => {
+    expect([...local.keys()]).toEqual([]);
+    expect(kern.get('--k-bg-stage')).toBe('#8b5cf6');
+    expect(readAppFile('src/styles/theme.css')).not.toMatch(/--sc-stage/);
+  });
+
+  it('keeps an app-local token only as --sc-*, waiting for a kern issue', () => {
     const css = readAppFile('src/styles/theme.css');
-    expect([...local.keys()]).toEqual(['--sc-stage']);
     for (const name of local.keys()) {
       expect(name.startsWith('--sc-')).toBe(true);
       expect(kern.has(name)).toBe(false);
     }
-    expect(css).toMatch(/waiting for kern#\d+/);
+    if (local.size > 0) {
+      expect(css).toMatch(/waiting for kern#\d+/);
+    }
   });
 
   it('ships no generated token file and no token script', () => {

@@ -1,16 +1,15 @@
 /**
- * Where the mascot art is served from. The component and the cast (names, pixel grids, motion)
- * are kern's (`Mascot`, `MASCOT_SOURCES`, ADR 0014); the art stays the first-party pixel art in
- * `docs/design/prototypes` (SVG, one frame per animal, generated from ASCII sources by
- * `docs/design/tools/mascots.py`), referenced directly so there is one copy (ADR 0008).
+ * Where the mascot art is served from. The component, the cast (names, aliases, pixel grids,
+ * motion) and the art itself are kern's (`Mascot`, `MASCOT_SOURCES`, `assets/code/mascots`,
+ * ADR 0014, #199): the files are read from the installed package and emitted with the build,
+ * so there is one copy of the art and a kern bump carries a change into the app.
  */
 import { MASCOT_NAMES, MASCOT_SOURCES, type MascotName } from '@mozra-the-great/kern';
-
-const SOURCE_DIR = '../../../../../docs/design/prototypes';
+import { KERN_ART_DIR } from './kern-art.ts';
 
 /** Vite resolves the glob at build time; each match is the hashed URL of the emitted file. */
 const FILE_URLS: Readonly<Record<string, string>> = import.meta.glob<string>(
-  '../../../../../docs/design/prototypes/{axo,mascot-*}.svg',
+  '../../node_modules/@mozra-the-great/kern/assets/code/mascots/*.svg',
   { query: '?url', import: 'default', eager: true },
 );
 
@@ -22,10 +21,10 @@ export function resolveMascotUrls(
   urls: Readonly<Record<string, string>>,
 ): Readonly<Record<MascotName, string>> {
   const entries = MASCOT_NAMES.map((name): [MascotName, string] => {
-    const file = MASCOT_SOURCES[name].file;
-    const url = urls[`${SOURCE_DIR}/${file}.svg`];
+    const art = MASCOT_SOURCES[name].art;
+    const url = urls[`${KERN_ART_DIR}/${art}.svg`];
     if (url === undefined) {
-      throw new Error(`mascot art for ${name} is missing: ${file}.svg`);
+      throw new Error(`mascot art for ${name} is missing: ${art}.svg`);
     }
     return [name, url];
   });

@@ -1,7 +1,7 @@
 <script lang="ts">
   import { Button } from '@mozra-the-great/kern';
   import { t } from '../i18n/index.ts';
-  import logoUrl from '../../../../../docs/design/prototypes/logo.svg?url';
+  import logoUrl from '@mozra-the-great/kern/assets/code/logo/logo.svg?url';
   import { APP_NAME } from './brand.ts';
   import LanguageSwitch from './LanguageSwitch.svelte';
   import { TOOLS_PATH } from './routes.ts';

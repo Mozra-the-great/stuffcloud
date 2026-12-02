@@ -1,16 +1,12 @@
-import { readdirSync } from 'node:fs';
-import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { STICKER_NAMES } from '../src/index.ts';
 
-const prototypes = resolve(import.meta.dirname, '../../../../docs/design/prototypes');
-
 describe('STICKER_NAMES', () => {
-  it('is exactly the set of stickers in docs/design/prototypes (both directions)', () => {
-    const files = readdirSync(prototypes)
-      .filter((name) => /^sticker-.+\.svg$/.test(name))
-      .map((name) => name.slice('sticker-'.length, -'.svg'.length))
-      .toSorted();
-    expect([...STICKER_NAMES].toSorted()).toEqual(files);
+  // The files and the catalogue are kern's (ADR 0014, #199): `apps/web/tests/stickers.test.ts` keeps
+  // this list and kern's `STICKER_NAMES` equal in both directions and checks the file of every name.
+  it('has 42 unique names, sorted', () => {
+    expect(STICKER_NAMES).toHaveLength(42);
+    expect(new Set(STICKER_NAMES).size).toBe(STICKER_NAMES.length);
+    expect([...STICKER_NAMES]).toEqual([...STICKER_NAMES].toSorted());
   });
 });

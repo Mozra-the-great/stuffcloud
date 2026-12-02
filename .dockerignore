@@ -4,7 +4,6 @@
 *
 
 !web/
-!docs/design/prototypes/
 # The Cargo workspace, for the `app` image (docker/app/Dockerfile).
 !Cargo.toml
 !Cargo.lock

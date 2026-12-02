@@ -1,12 +1,9 @@
-import { resolve } from 'node:path';
 import { svelte } from '@sveltejs/vite-plugin-svelte';
 import { svelteTesting } from '@testing-library/svelte/vite';
 import { defineConfig } from 'vitest/config';
 
 export default defineConfig({
   plugins: [svelte(), svelteTesting()],
-  // The mascot art is imported from `docs/design`, outside the pnpm workspace root.
-  server: { fs: { allow: [resolve(import.meta.dirname, '../../..')] } },
   // Resolve Svelte's client runtime (not the server one) under jsdom.
   // As in the production build: assets are files, never data: URIs.
   build: { assetsInlineLimit: 0 },

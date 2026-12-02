@@ -1,4 +1,4 @@
-/** Colour tokens the gallery shows: kern's Code theme (`--k-*`) and the one app-local token. */
+/** Colour tokens the gallery shows: kern's Code theme (`--k-*`). */
 export const GALLERY_COLOURS: readonly string[] = [
   '--k-bg',
   '--k-fg',
@@ -9,7 +9,7 @@ export const GALLERY_COLOURS: readonly string[] = [
   '--k-accent',
   '--k-danger',
   '--k-link',
-  '--sc-stage',
+  '--k-bg-stage',
   '--k-ok',
   '--k-warn',
   '--k-bg-raised',

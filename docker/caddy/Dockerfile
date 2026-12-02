@@ -1,8 +1,7 @@
 # Caddy with the static web build baked in, for the local development stack (compose.dev.yml).
 #
-# Build context: the repository root (`docker compose` sets it). The web build needs `web/` and
-# the design assets it references from `docs/design/prototypes`; `.dockerignore` lets nothing
-# else in.
+# Build context: the repository root (`docker compose` sets it). The web build needs `web/` only
+# (the pixel art comes from the kern package); `.dockerignore` lets nothing else in.
 #
 # Every base image is pinned by tag and digest (CI: scripts/ci/check_container_hardening.py);
 # Dependabot proposes updates for both. The runtime stage runs as an unprivileged user; the
@@ -19,7 +18,6 @@ WORKDIR /repo/web
 RUN corepack enable
 
 COPY web/ /repo/web/
-COPY docs/design/prototypes/ /repo/docs/design/prototypes/
 
 # --ignore-scripts: no dependency runs code at install time; --frozen-lockfile: the lockfile
 # decides. The filter builds the app and the workspace packages it depends on.

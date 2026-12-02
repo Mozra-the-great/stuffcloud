@@ -84,6 +84,13 @@ be ported back into stuffcloud's mockups, README, tokens and the PDF before it c
 - **Rely on kern's contrast test alone**: it tests kern's own pair list per theme, not the pairs this app
   draws; rejected (see decision 3).
 
+## Addendum: art and stage token from kern (2026-12-02, #199 part 2a, PR #207)
+
+kern#188 is done (kern 0.15.0): the panel behind the mascot is `--k-bg-stage`, and no app-local token remains
+(`--sc-stage` is gone, the token test expects none). The mascots, the 42 tool stickers and the logo are read from
+kern's package as well (ADR 0014, addendum "pixel art from kern"). The text above stays as the record of the decision at
+the time.
+
 ## Links
 
 - Issue [#199](https://github.com/Mozra-the-great/stuffcloud/issues/199), kern

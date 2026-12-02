@@ -40,7 +40,7 @@ rounded up to a whole KiB (a budget of 0 stays 0: a tool without a worker that g
 | -------------- | ------------ | ------ | ------------ | ------ |
 | base64         | 28.41        | 33     | 2.20         | 3      |
 | color          | 17.30        | 20     | 0.00         | 0      |
-| cron           | 15.93        | 19     | 0.00         | 0      |
+| cron           | 15.93        | 24     | 0.00         | 0      |
 | diff           | 15.12        | 18     | 4.61         | 6      |
 | hash           | 16.97        | 20     | 2.83         | 4      |
 | json-formatter | 20.31        | 24     | 0.00         | 0      |

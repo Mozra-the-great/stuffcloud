@@ -60,6 +60,31 @@ test.describe('color', () => {
     await a11y.check(page, 'color: announced');
   });
 
+  test("takes a colour from kern's picker with the keyboard alone, and passes the gate open", async ({
+    page,
+    a11y,
+  }) => {
+    await open(page);
+    const button = page.getByRole('button', { name: /^Pick a colour, #/ });
+    await button.focus();
+    await page.keyboard.press('Enter');
+    await expect(button).toHaveAttribute('aria-expanded', 'true');
+    const panel = page.getByRole('dialog', { name: 'Pick a colour' });
+    await expect(panel.getByRole('slider', { name: 'Hue' })).toBeVisible();
+    await a11y.check(page, 'color: picker open');
+    // The hue slider is a native range input: arrows move it, and the colour is committed on release.
+    await panel.getByRole('slider', { name: 'Hue' }).focus();
+    await page.keyboard.press('Home');
+    await page.keyboard.press('Escape');
+    await expect(button).toBeFocused();
+    await expect(button).toHaveAttribute('aria-expanded', 'false');
+    const field = page.getByRole('textbox', { name: 'Colour', exact: true });
+    await expect(field).not.toHaveValue('#3a7bd5');
+    await expect(field).toHaveValue(/^#[0-9a-f]{6}$/);
+    await expect(format(page, 'HEX')).toHaveText(await field.inputValue());
+    await a11y.check(page, 'color: picker closed');
+  });
+
   test('says what is wrong with a text that is no colour, and keeps the last colour', async ({
     page,
     a11y,

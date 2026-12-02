@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Input } from '@mozra-the-great/kern';
+  import { ColorPicker, Input } from '@mozra-the-great/kern';
   import { t } from '../../i18n/index.ts';
   import type { ColorEntry } from './color-entry.svelte.ts';
   import { formatHex, rgbFromPicker } from './color.ts';
@@ -9,10 +9,10 @@
     entry: ColorEntry;
     /** Label of the text field. */
     label: string;
-    /** Accessible name of the colour picker next to it. */
+    /** Accessible name of the colour picker button and its panel. */
     pickerLabel: string;
     hint?: string;
-    /** Called when the visitor has finished a change (Enter, leaving the field, closing the picker). */
+    /** Called when the visitor has finished a change (Enter, leaving the field, a colour chosen in the picker). */
     oncommit?: () => void;
   }
 
@@ -21,8 +21,10 @@
   const result = $derived(entry.result);
   const error = $derived(result.ok ? undefined : t(ERROR_KEYS[result.error]));
 
-  function pick(event: Event & { currentTarget: HTMLInputElement }): void {
-    entry.setRgb(rgbFromPicker(event.currentTarget.value));
+  /** kern commits `#rrggbb` once the visitor has settled on a colour. */
+  function pick(value: string): void {
+    entry.setRgb(rgbFromPicker(value));
+    oncommit?.();
   }
 </script>
 
@@ -41,14 +43,18 @@
       onchange={() => oncommit?.()}
     />
   </div>
-  <input
-    class="picker"
-    type="color"
-    aria-label={pickerLabel}
-    value={formatHex(entry.rgb)}
-    oninput={pick}
-    onchange={() => oncommit?.()}
-  />
+  <div class="picker">
+    <!-- Only the swatch button and the panel: the text field next to it is ours (it reads every notation). -->
+    <ColorPicker
+      field={false}
+      value={formatHex(entry.rgb)}
+      {pickerLabel}
+      areaLabel={t('color.picker.area')}
+      areaText={t('color.picker.areaText')}
+      hueLabel={t('color.picker.hue')}
+      onchange={pick}
+    />
+  </div>
 </div>
 
 <style>
@@ -65,21 +71,7 @@
 
   /* Level with the text field: its label sits above it (about 28 px with the gap). */
   .picker {
-    box-sizing: border-box;
     flex: none;
-    width: var(--k-control-h);
-    height: var(--k-control-h);
     margin-top: 28px;
-    padding: 2px;
-    background: transparent;
-    border: 1px solid var(--k-border);
-    border-radius: var(--k-radius-control);
-    cursor: pointer;
-  }
-
-  @media (forced-colors: active) {
-    .picker {
-      border-color: FieldText;
-    }
   }
 </style>

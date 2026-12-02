@@ -316,6 +316,17 @@ differences (decision 5): the bar is kern's raised bar without the design's cell
 the focus on its first link, because kern's panel comes before the button in the DOM; the breakpoint is 720 px of the
 bar's width, not 760 px of the window. The shell test and the e2e specs follow, and a new spec checks one row (at most
 96 px) at 320 px with search and language inside the menu.
+## Addendum: colour picker from kern's ColorPicker (2026-12-02, #202, PR #211)
+
+The colour tool's `<input type="color">` is kern's `ColorPicker` with `field={false}` (kern 0.16.0, kern#201): only the
+swatch button and the panel, because the text field next to it is the tool's own and reads every notation the picker does
+not (named colours, `hsl()`, `oklch()`). `ColorField.svelte` passes the colour as `#rrggbb` and takes the committed value
+back through the tool's parser (`rgbFromPicker`); the panel's labels come from the catalogues (`color.picker.area`,
+`.areaText`, `.hue`), and `areaText` leaves out kern's `{color}` placeholder, whose names are English only. Accepted
+differences (decision 5): kern's panel replaces the browser's own dialog (the same in every browser and testable in jsdom,
+with the keyboard), the colour is committed when the visitor settles on it instead of on every `input` event, and the button
+is named "Pick a colour, #3a7bd5" (label plus value). The `color` budget went up to 34 KiB for the picker
+(`docs/PERFORMANCE.md`).
 
 ## Links
 

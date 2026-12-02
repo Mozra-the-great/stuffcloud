@@ -22,8 +22,9 @@ model in two ways:
 1. The browser fetches the worker script, and the worker fetches the shell page into its cache and passes
    navigations on to the network. None of these is an `/assets/` file.
 2. A worker's own requests are invisible to the check unless Playwright reports them. Chromium reports them
-   (Playwright's `PW_EXPERIMENTAL_SERVICE_WORKER_NETWORK_EVENTS` switch, on by default since the 1.5x releases;
-   `PLAYWRIGHT_DISABLE_SERVICE_WORKER_NETWORK` turns it off). Firefox does not report them at all. A check
+   (verified in the installed Playwright 1.65.1: on unless `PLAYWRIGHT_DISABLE_SERVICE_WORKER_NETWORK` is set; the
+   experimental `PW_EXPERIMENTAL_SERVICE_WORKER_NETWORK_EVENTS` switch is not read there, and what older releases need is
+   not verified). Firefox does not report them at all. A check
    that cannot see the worker defeats its purpose, because the worker sits between the page and the network.
 
 ## Decision

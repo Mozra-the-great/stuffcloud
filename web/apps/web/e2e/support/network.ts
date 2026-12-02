@@ -214,8 +214,9 @@ export function describeViolations(violations: readonly Violation[]): string {
 /**
  * Records every request of a browser context (pages, their workers and the service worker: a leak
  * from a worker is still a leak) and every WebSocket, from creation until `dispose`. Chromium
- * reports the service worker's own fetches (Playwright does by default since 1.5x; the config
- * refuses `PLAYWRIGHT_DISABLE_SERVICE_WORKER_NETWORK`); Firefox does not report them (ADR 0017).
+ * reports the service worker's own fetches (verified for Playwright 1.65.1, where it is on unless
+ * `PLAYWRIGHT_DISABLE_SERVICE_WORKER_NETWORK` is set, which the config refuses); Firefox does not
+ * report them (ADR 0017).
  */
 export class NetworkRecorder {
   readonly requests: RecordedRequest[] = [];

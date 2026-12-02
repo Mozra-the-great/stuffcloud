@@ -30,7 +30,9 @@ Their texts are in `e2e/app/messages.ts`.
 
 - Import `test` and `expect` from `../support/fixtures.ts`. Two things then happen on their own:
   - **Privacy** (SPEC 14): when the test ends it fails if the page sent anything except a `GET` of
-    its own `/assets/...` (no query string) or the page itself, if anything went to another origin,
+    its own `/assets/...` (no query string), the page itself or one of the three narrow exemptions of the
+    offline service worker (`/sw.js`, the worker's fetch of `/`, the navigations it passes on; see "The offline
+    service worker" below), if anything went to another origin,
     if a WebSocket was opened, or if a piece of a file registered with `net.watch(buffer)` is in a URL,
     header or body (raw, hex, base64, base64url, percent-escaped). Workers are recorded too. The rules
     are in `support/network.ts` and tested without a browser in `tests/e2e-support.test.ts`.

@@ -51,7 +51,7 @@ docker/app/     Dockerfile (distroless, non-root) + bootstrap.dev.json for the d
 web/            pnpm workspace (Node 24, own lockfile; the backend never depends on it)
   apps/web/     Svelte + Vite SPA (static build): src/styles (fonts.css, theme.css: base styles; every token is kern's `--k-*`, an app-local `--sc-*` token exists only while it waits for a kern issue),
                 src/app (app shell, router, pages, mascot and sticker art URLs read from kern's package,
-                tool registry + `ToolFrame`), src/tools/<id>/ (one directory per tool: manifest.ts + Tool.svelte),
+                tool registry + `ToolFrame`), src/sw (offline service worker `/sw.js`, ADR 0017; emitted by scripts/service-worker.ts), src/tools/<id>/ (one directory per tool: manifest.ts + Tool.svelte),
                 src/pdf (what the PDF tools share: engine on pdf-lib, workers + pools, pictures on pdf.js,
                 page grid on kern's SelectGrid, ZIP writer; ADR 0013; the network scan covers it like src/tools),
                 tools.config.json (disabled tools), perf-budgets.json (shell budgets + Lighthouse minimums), scripts/ (check-tools, new-tool, perf-budget + check-budgets, lighthouse),
@@ -196,7 +196,8 @@ content anywhere: `fileContent: 'stays-in-browser'`, no network API in tool sour
 them). Heavy work runs in a worker through `createWorkerPool`/`serveWorker`. New generic pieces
 go to kern; the base components come from `@mozra-the-great/kern` (ADR 0014; #121 and its follow-up #202 are done, the last addendum lists what stays local; only the two diff tables are still plain markup) and `src/ui` is gone. A tool gets an e2e spec in `web/apps/web/e2e/specs/` (import `test`
 from `../support/fixtures.ts`: it fails the test when the page sends anything but `GET`s of its own
-assets; call `net.watch(file)` so a piece of an uploaded file in any request fails it too, and
+assets (plus the three narrow exemptions of the offline service worker `/sw.js`, ADR 0017; its own requests are
+recorded in Chromium); call `net.watch(file)` so a piece of an uploaded file in any request fails it too, and
 `a11y.check(page, '<state>')` after each state: that runs axe).
 
 ## Accessibility (gate for every tool and page)

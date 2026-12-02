@@ -347,7 +347,23 @@ notes ("Integrity") and the attached `.sha256`/`.sha512` files, the diff is one 
 
 - `Sticker` imports only `sticker-art.ts`, not the category tables (kern#208).
 - A visually hidden column header or caption no longer widens a table that scrolls sideways: `.k-table` is
-  `position: relative` itself (kern#209), so the app's local copy of that rule can go (follow-up PR).
+  `position: relative` itself (kern#209), so the app's local copy of that rule can go (PR #217).
+
+## Addendum: kern's Sticker stays out, the table rule is gone (2026-12-02, kern#208, kern#209, PR #217)
+
+With kern 0.16.1 the local `.k-table { position: relative }` rule is removed from `theme.css` (kern#209): the 320 px
+reflow checks of the end-to-end suite (34 specs, all tools) and the whole Chromium suite (372 tests) pass without it.
+
+`Sticker.svelte` keeps kern's `Mascot`. kern's `Sticker` was tried again with 0.16.1 (still, no `stage`; Vite 8.3.8 with
+Rolldown 1.2.19): the category tables are gone from its chunk, but the sticker names and grids stay, a chunk of its own
+that every tool page loads through `ToolFrame` (the app's `Mascot` and `CODE_ART` are already in the shell). Per-tool script
+growth, gzip: 1180 to 1290 B in `pnpm perf:build` (all budgets hold there), 1309 to 1445 B in the production build that
+`tests/build-output.test.ts` makes. The test is the stricter gate: eleven tool budgets are exceeded there (base64, cron, diff,
+hash, json-formatter, lorem, password, pdf-pages, sql-formatter, textops, uuid; by 146 to 1030 B). The rule of the task was
+to adopt it only if the budgets hold, and not to raise budgets for it, so the app keeps `Mascot`; the numbers went to kern#208.
+The rendering was identical (screenshots of the tool list and two tool pages, 1280 and 320 px, both colour schemes,
+byte-identical), so the switch is a size question only, and `stage` (the panel and outline behind a sticker) is a separate
+design question (SF27).
 
 ## Links
 

@@ -89,8 +89,10 @@
           onclick={() => {
             make(true);
           }}
-          disabled={countProblem !== ''}>{t('uuid.generate')}</Button
+          disabled={countProblem !== ''}
         >
+          {t('uuid.generate')}
+        </Button>
       </div>
       <StatusMessage data-tool-status tone="ok" message={status} />
     </section>

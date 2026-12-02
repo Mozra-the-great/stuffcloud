@@ -284,9 +284,9 @@
     {#if doc.state === 'ready' && doc.file !== undefined}
       <p class="file">
         <strong>{doc.file.name}</strong>
-        <span class="meta"
-          >{t('pdf.pages.summary', { count: pages.length, total: doc.pageCount })}</span
-        >
+        <span class="meta">
+          {t('pdf.pages.summary', { count: pages.length, total: doc.pageCount })}
+        </span>
       </p>
 
       <p class="hint">{t('pdf.pages.keys')}</p>
@@ -299,16 +299,20 @@
             onclick={() => {
               selected = new Set(pages.map((page) => page.id));
               status = t('pdf.split.selected', { count: selected.size });
-            }}>{t('pdf.pages.selectAll')}</Button
+            }}
           >
+            {t('pdf.pages.selectAll')}
+          </Button>
           <Button
             variant="secondary"
             size="sm"
             onclick={() => {
               selected = new Set();
               status = t('pdf.split.selected', { count: 0 });
-            }}>{t('pdf.pages.selectNone')}</Button
+            }}
           >
+            {t('pdf.pages.selectNone')}
+          </Button>
         </div>
         <div class="cluster" role="group" aria-label={t('pdf.pages.group.turn')}>
           <Button
@@ -317,22 +321,28 @@
             aria-disabled={!hasSelection}
             onclick={() => {
               turn(-90);
-            }}>{t('pdf.pages.turnLeft')}</Button
+            }}
           >
+            {t('pdf.pages.turnLeft')}
+          </Button>
           <Button
             variant="secondary"
             size="sm"
             aria-disabled={!hasSelection}
             onclick={() => {
               turn(90);
-            }}>{t('pdf.pages.turnRight')}</Button
+            }}
           >
+            {t('pdf.pages.turnRight')}
+          </Button>
           <Button
             variant="secondary"
             size="sm"
             aria-disabled={!hasSelection}
-            onclick={removeSelected}>{t('pdf.pages.delete')}</Button
+            onclick={removeSelected}
           >
+            {t('pdf.pages.delete')}
+          </Button>
         </div>
         <div class="cluster" role="group" aria-label={t('pdf.pages.group.move')}>
           <Button
@@ -341,32 +351,40 @@
             aria-disabled={!hasSelection}
             onclick={() => {
               shiftSelected(-1);
-            }}>{t('pdf.pages.earlier')}</Button
+            }}
           >
+            {t('pdf.pages.earlier')}
+          </Button>
           <Button
             variant="secondary"
             size="sm"
             aria-disabled={!hasSelection}
             onclick={() => {
               shiftSelected(1);
-            }}>{t('pdf.pages.later')}</Button
+            }}
           >
+            {t('pdf.pages.later')}
+          </Button>
           <Button
             variant="secondary"
             size="sm"
             aria-disabled={!hasSelection}
             onclick={() => {
               moveSelectedTo(1, 'pdf.pages.did.toStart');
-            }}>{t('pdf.pages.toStart')}</Button
+            }}
           >
+            {t('pdf.pages.toStart')}
+          </Button>
           <Button
             variant="secondary"
             size="sm"
             aria-disabled={!hasSelection}
             onclick={() => {
               moveSelectedTo(pages.length, 'pdf.pages.did.toEnd');
-            }}>{t('pdf.pages.toEnd')}</Button
+            }}
           >
+            {t('pdf.pages.toEnd')}
+          </Button>
         </div>
         <form class="cluster position" onsubmit={submitPosition}>
           <Input
@@ -376,17 +394,27 @@
             inputmode="numeric"
             autocomplete="off"
           />
-          <Button variant="secondary" size="sm" type="submit" aria-disabled={!hasSelection}
-            >{t('pdf.pages.moveHere')}</Button
-          >
+          <Button variant="secondary" size="sm" type="submit" aria-disabled={!hasSelection}>
+            {t('pdf.pages.moveHere')}
+          </Button>
         </form>
         <div class="cluster" role="group" aria-label={t('pdf.pages.group.history')}>
-          <Button variant="secondary" size="sm" aria-disabled={!canUndo(history)} onclick={undoStep}
-            >{t('pdf.pages.undo')}</Button
+          <Button
+            variant="secondary"
+            size="sm"
+            aria-disabled={!canUndo(history)}
+            onclick={undoStep}
           >
-          <Button variant="secondary" size="sm" aria-disabled={!canRedo(history)} onclick={redoStep}
-            >{t('pdf.pages.redo')}</Button
+            {t('pdf.pages.undo')}
+          </Button>
+          <Button
+            variant="secondary"
+            size="sm"
+            aria-disabled={!canRedo(history)}
+            onclick={redoStep}
           >
+            {t('pdf.pages.redo')}
+          </Button>
         </div>
       </div>
 
@@ -411,12 +439,12 @@
       {/if}
 
       <div class="actions">
-        <Button disabled={working || pages.length === 0} onclick={() => void save()}
-          >{t('pdf.pages.save')}</Button
-        >
-        <Button variant="secondary" disabled={!working} onclick={cancel}
-          >{t('pdf.action.cancel')}</Button
-        >
+        <Button disabled={working || pages.length === 0} onclick={() => void save()}>
+          {t('pdf.pages.save')}
+        </Button>
+        <Button variant="secondary" disabled={!working} onclick={cancel}>
+          {t('pdf.action.cancel')}
+        </Button>
       </div>
       {#if !isChanged(pages, doc.pageCount) && result === undefined}
         <p class="hint">{t('pdf.pages.unchanged')}</p>
@@ -438,9 +466,10 @@
 
   {#if result !== undefined}
     <div class="actions">
-      <Button href={result.url} download={result.name}
-        >{t('pdf.action.download')} {result.name}</Button
-      >
+      <Button href={result.url} download={result.name}>
+        {t('pdf.action.download')}
+        {result.name}
+      </Button>
     </div>
   {/if}
 </ToolFrame>

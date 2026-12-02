@@ -132,14 +132,18 @@
         <Button
           onclick={() => {
             convert('encode');
-          }}>{t('url.encode')}</Button
+          }}
         >
+          {t('url.encode')}
+        </Button>
         <Button
           variant="secondary"
           onclick={() => {
             convert('decode');
-          }}>{t('url.decode')}</Button
+          }}
         >
+          {t('url.decode')}
+        </Button>
       </div>
       <StatusMessage data-tool-status tone="ok" message={status} />
       <StatusMessage data-tool-status kind="alert" message={failure} />

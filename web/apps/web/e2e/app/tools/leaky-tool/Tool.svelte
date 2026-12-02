@@ -74,18 +74,18 @@
     {onfiles}
   />
   <div class="row">
-    <Button variant="secondary" size="sm" onclick={() => void leak(viaPost, 'post')}
-      >Leak by POST</Button
-    >
-    <Button variant="secondary" size="sm" onclick={() => void leak(viaQuery, 'query')}
-      >Leak in a URL</Button
-    >
-    <Button variant="secondary" size="sm" onclick={() => void leak(viaBeacon, 'beacon')}
-      >Leak by beacon</Button
-    >
-    <Button variant="secondary" size="sm" onclick={() => void leak(viaWorker, 'worker')}
-      >Leak from a worker</Button
-    >
+    <Button variant="secondary" size="sm" onclick={() => void leak(viaPost, 'post')}>
+      Leak by POST
+    </Button>
+    <Button variant="secondary" size="sm" onclick={() => void leak(viaQuery, 'query')}>
+      Leak in a URL
+    </Button>
+    <Button variant="secondary" size="sm" onclick={() => void leak(viaBeacon, 'beacon')}>
+      Leak by beacon
+    </Button>
+    <Button variant="secondary" size="sm" onclick={() => void leak(viaWorker, 'worker')}>
+      Leak from a worker
+    </Button>
   </div>
   <p data-testid="leak-status">{status}</p>
 </ToolFrame>

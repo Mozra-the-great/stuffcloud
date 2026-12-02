@@ -216,15 +216,19 @@
           size="sm"
           onclick={() => {
             useAs(text);
-          }}>{t('color.contrast.useText')}</Button
+          }}
         >
+          {t('color.contrast.useText')}
+        </Button>
         <Button
           variant="secondary"
           size="sm"
           onclick={() => {
             useAs(background);
-          }}>{t('color.contrast.useBackground')}</Button
+          }}
         >
+          {t('color.contrast.useBackground')}
+        </Button>
         <Button variant="secondary" size="sm" onclick={swap}>{t('color.contrast.swap')}</Button>
       </div>
       <!--
@@ -295,19 +299,21 @@
             <li>
               <span class="chip" style:background={formatHex(color.rgb)} aria-hidden="true"></span>
               <code class="format-value">{formatHex(color.rgb)}</code>
-              <span class="share"
-                >{t('color.palette.share', {
+              <span class="share">
+                {t('color.palette.share', {
                   percent: Math.max(1, Math.round(color.share * 100)),
-                })}</span
-              >
+                })}
+              </span>
               <Button
                 variant="secondary"
                 size="sm"
                 aria-label={t('color.palette.use', { hex: formatHex(color.rgb) })}
                 onclick={() => {
                   useFromPalette(color);
-                }}>{t('color.palette.useShort')}</Button
+                }}
               >
+                {t('color.palette.useShort')}
+              </Button>
               <CopyButton
                 text={formatHex(color.rgb)}
                 label={t('color.formats.copy', { format: formatHex(color.rgb) })}

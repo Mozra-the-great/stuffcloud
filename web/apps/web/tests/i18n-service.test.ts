@@ -86,9 +86,9 @@ describe('I18n.setLocale', () => {
     expect(service.locale).toBe('de');
     expect(root.getAttribute('lang')).toBe('de');
     expect(storage.data[LOCALE_STORAGE_KEY]).toBe('de');
-    expect(service.t('nav.menuOpen')).toBe('Menü öffnen');
+    expect(service.t('nav.menu')).toBe('Menü');
     service.setLocale('en');
-    expect(service.t('nav.menuOpen')).toBe('Open menu');
+    expect(service.t('nav.menu')).toBe('Menu');
   });
 });
 
@@ -112,7 +112,7 @@ describe('I18n.t', () => {
     const service = new I18n(environment({ languages: ['de'] }), partial);
     expect(service.t('nav.tools')).toBe('Tools DE');
     expect(service.t('nav.main')).toBe('Main EN');
-    expect(service.t('nav.menuOpen')).toBe('nav.menuOpen');
+    expect(service.t('nav.menu')).toBe('nav.menu');
   });
 
   it('is available through the module-level helper', () => {

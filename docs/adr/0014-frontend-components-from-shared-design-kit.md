@@ -288,6 +288,18 @@ app-local token (`--sc-stage`) is gone. The web build and the dev-stack image no
 Not taken: the theme texts and the season sets (kern#184, #185). The app has no season layer, and SPEC 12 puts it behind an
 admin setting, which is its own package (SF23).
 
+## Addendum: header from kern's Navbar (2026-12-02, #202, PR #210)
+
+The header's phone menu was the last hand-made piece listed in the final addendum. kern 0.16.0's `Navbar` has the
+`actionsInMenu` prop this app asked for (kern#202), so `Header.svelte` is a `Navbar` with the brand as a snippet, one
+link (`items`) and the search button and the language switch as the `actions` snippet; below its 720 px breakpoint they
+move into the menu panel under the link. The snippet's `close` closes the panel before the search dialog opens. Accepted
+differences (decision 5): the bar is kern's raised bar without the design's cell borders; the menu button has one name
+(`nav.menu`: "Menu", the state is `aria-expanded`) instead of "Open menu" and "Close menu"; a menu opened by keyboard puts
+the focus on its first link, because kern's panel comes before the button in the DOM; the breakpoint is 720 px of the
+bar's width, not 760 px of the window. The shell test and the e2e specs follow, and a new spec checks one row (at most
+96 px) at 320 px with search and language inside the menu.
+
 ## Links
 
 - Issue [#121](https://github.com/Mozra-the-great/stuffcloud/issues/121), kern

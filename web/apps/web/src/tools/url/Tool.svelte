@@ -211,6 +211,7 @@
           rows={parts}
           caption={t('url.parts.caption')}
           captionHidden
+          stack={false}
           cell={codeCell}
         />
         {#if url.params.length > 0}
@@ -220,6 +221,7 @@
             rows={paramRows}
             caption={t('url.params.caption')}
             captionHidden
+            stack={false}
             cell={codeCell}
           />
         {/if}

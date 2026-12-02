@@ -284,6 +284,7 @@
         columns={checkColumns}
         rows={checkRows}
         caption={t('color.contrast.table')}
+        stack={false}
         cell={verdict}
       />
       <p class="note">{t('color.contrast.large')}</p>

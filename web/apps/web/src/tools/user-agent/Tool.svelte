@@ -137,7 +137,7 @@
       {#if info === undefined}
         <p class="note">{t('ua.empty')}</p>
       {:else}
-        <Table {columns} {rows} caption={t('ua.result')} captionHidden />
+        <Table {columns} {rows} caption={t('ua.result')} captionHidden stack={false} />
         <div>
           <CopyButton text={json} label={t('ua.copy')} value={t('ua.result')} />
         </div>

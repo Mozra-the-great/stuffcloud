@@ -288,6 +288,7 @@
           rows={allRows}
           caption={t('units.all')}
           captionHidden
+          stack={false}
           cell={valueCell}
         />
       </section>

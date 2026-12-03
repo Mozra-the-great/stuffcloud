@@ -103,6 +103,8 @@ in the unit-test build (29.26 KiB in total there, 25.96 KiB in `pnpm perf:build`
 plus 140 B gives 33.8 KiB, rounded up to 34. The native `<input type="color">` it replaces costs nothing in the page but is
 a different dialog in every browser, cannot be named in the catalogue language and cannot be tested the same way twice.
 
+Raised with the npm minor/patch group of #222 and #225 (svelte 5.59.2, marked 18.3.0, dompurify 3.5.0 and six more): the shell script from 107 to 112 KiB. Svelte's runtime, which sits in the shell's `kern-art` chunk, grows by about 4.5 KiB gzip (73.2 to 77.8 KiB; `pnpm perf:build` shell 97.4 to 101.5 KiB, the unit-test build 109.5 to 111.1 KiB, 111.2 KiB on the Linux CI build), and the old 107 KiB budget failed the unit test by 4.2 KiB. The new budget is the CI measurement rounded up to a whole KiB, tighter than the measured-plus-15-% rule would give (128 KiB), so the next runtime growth is seen again. Nothing in the app's own code changed; the other eight bumps do not move the shell. The growth comes with Svelte's minor release and cannot be reduced from here.
+
 ## Changing a budget
 
 A budget goes up only in a reviewed change: the `budget` of the tool manifest, or `perf-budgets.json` for the

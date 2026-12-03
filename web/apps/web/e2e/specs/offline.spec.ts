@@ -18,7 +18,7 @@ import {
 // worker in Firefox, and a stopped server needs no emulation in either browser. The privacy check
 // covers every test, against the origin of that server.
 //
-// Firefox does not report a service worker's own requests to Playwright (Chromium does): the one
+// Firefox did not report a service worker's own requests to Playwright 1.65.1 (Chromium does): the one
 // test that depends on it runs in Chromium only. The worker is the same file in both browsers.
 
 const BASE64_EXAMPLE = 'SGVsbG8sIHN0dWZmY2xvdWQh';
@@ -234,7 +234,7 @@ self.addEventListener('message', (event) => {
   }) => {
     test.skip(
       browserName === 'firefox',
-      'Firefox does not report the service worker’s own requests to Playwright',
+      'Firefox did not report the service worker’s own requests to Playwright 1.65.1',
     );
     await blockLeaks(context, new URL(baseURL ?? '').origin);
     server().replace('sw.js', (script) => `${script}\n${LEAK}`);

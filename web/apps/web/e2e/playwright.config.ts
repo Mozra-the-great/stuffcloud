@@ -3,10 +3,12 @@ import { resolve } from 'node:path';
 import { defineConfig, devices } from '@playwright/test';
 import { APP_ROOT, E2E_DIST } from './paths.ts';
 
-// The privacy check must see what the offline service worker sends (ADR 0017). Chromium reports a
-// service worker's own requests by default since Playwright 1.5x; older releases needed the
-// experimental switch below, which is kept so the suite never runs blind on one of them. The switch
-// that turns the reporting off is refused. Firefox does not report them at all (e2e/README.md).
+// The privacy check must see what the offline service worker sends (ADR 0017). Verified in the
+// installed Playwright 1.65.1 (its `playwright-core` source): Chromium reports a service worker's own
+// requests unless `PLAYWRIGHT_DISABLE_SERVICE_WORKER_NETWORK` is set, and 1.65.1 does not read the
+// experimental switch below at all. The switch is kept as a no-op there; whether an older release needs
+// it is not verified. The variable that turns the reporting off is refused. Firefox did not report a
+// worker's requests to Playwright 1.65.1 (e2e/README.md).
 if (process.env['PLAYWRIGHT_DISABLE_SERVICE_WORKER_NETWORK'] !== undefined) {
   throw new Error(
     'PLAYWRIGHT_DISABLE_SERVICE_WORKER_NETWORK hides the service worker from the privacy check; unset it',

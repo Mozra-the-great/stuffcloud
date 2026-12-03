@@ -22,8 +22,10 @@ model in two ways:
 1. The browser fetches the worker script, and the worker fetches the shell page into its cache and passes
    navigations on to the network. None of these is an `/assets/` file.
 2. A worker's own requests are invisible to the check unless Playwright reports them. Chromium reports them
-   (Playwright's `PW_EXPERIMENTAL_SERVICE_WORKER_NETWORK_EVENTS` switch, on by default since the 1.5x releases;
-   `PLAYWRIGHT_DISABLE_SERVICE_WORKER_NETWORK` turns it off). Firefox does not report them at all. A check
+   (verified in the installed Playwright 1.65.1: on unless `PLAYWRIGHT_DISABLE_SERVICE_WORKER_NETWORK` is set; the
+   experimental `PW_EXPERIMENTAL_SERVICE_WORKER_NETWORK_EVENTS` switch is not read there, and what older releases need is
+   not verified). Firefox did not report them in an experiment with Playwright 1.65.1 (the server saw the worker's
+   requests, `context.on('request')` did not; other releases are not verified). A check
    that cannot see the worker defeats its purpose, because the worker sits between the page and the network.
 
 ## Decision
@@ -74,7 +76,7 @@ model in two ways:
    `PLAYWRIGHT_DISABLE_SERVICE_WORKER_NETWORK`.
 7. **Per-browser limit.** In Chromium the check sees every request of the worker, and a test proves it: a
    test-only worker (the real `/sw.js` with a listener appended) sends a watched file three ways and the check
-   reports each of them, as sent by the worker. Firefox does not report a worker's own requests to Playwright;
+   reports each of them, as sent by the worker. Firefox did not report a worker's own requests to Playwright 1.65.1;
    there the check sees the page's requests only, and the leak test is skipped with that reason. The worker is
    the same file in both browsers, so Chromium's run covers its behaviour.
 

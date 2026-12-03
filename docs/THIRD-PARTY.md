@@ -96,7 +96,7 @@ come from neither package manager are in
 | password-hash | 0.6.1 | MIT OR Apache-2.0 | [crates.io](https://crates.io/crates/password-hash/0.6.1) |
 | percent-encoding | 2.3.2 | MIT OR Apache-2.0 | [crates.io](https://crates.io/crates/percent-encoding/2.3.2) |
 | phc | 0.6.1 | Apache-2.0 OR MIT | [crates.io](https://crates.io/crates/phc/0.6.1) |
-| pin-project-lite | 0.2.17 | Apache-2.0 OR MIT | [crates.io](https://crates.io/crates/pin-project-lite/0.2.17) |
+| pin-project-lite | 0.2.19 | Apache-2.0 OR MIT | [crates.io](https://crates.io/crates/pin-project-lite/0.2.19) |
 | pkg-config | 0.3.34 | MIT OR Apache-2.0 | [crates.io](https://crates.io/crates/pkg-config/0.3.34) |
 | potential_utf | 0.1.6 | Unicode-3.0 | [crates.io](https://crates.io/crates/potential_utf/0.1.6) |
 | powerfmt | 0.2.1 | MIT OR Apache-2.0 | [crates.io](https://crates.io/crates/powerfmt/0.2.1) |

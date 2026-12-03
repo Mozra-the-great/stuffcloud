@@ -22,6 +22,12 @@ updates:
       default-days: 7
     commit-message:
       prefix: "chore(actions)"
+    # init and analyze must run the same version, or analyze fails ("Loaded a configuration file
+    # for version X, but running version Y"): bump every github/codeql-action step in one PR.
+    groups:
+      codeql-action:
+        patterns:
+          - "github/codeql-action/*"
 
   # Rust: the main workspace and the separate fuzz workspace (own Cargo.lock).
   # cargo-deny runs on every Dependabot PR like on any other (job supply-chain).

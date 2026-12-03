@@ -71,7 +71,8 @@ shell and then takes over the page. What follows from it:
 - **Per browser.** Chromium reports the worker's requests (verified in Playwright 1.65.1: on unless
   `PLAYWRIGHT_DISABLE_SERVICE_WORKER_NETWORK` is set, which the config refuses; the config also sets
   `PW_EXPERIMENTAL_SERVICE_WORKER_NETWORK_EVENTS=1`, which 1.65.1 does not read, and whether an older release needs it is
-  not verified). Firefox does not report them to Playwright at all, so there the check sees the page's requests
+  not verified). Firefox did not report them to Playwright 1.65.1 in an experiment (the server saw them, the
+  `request` event did not; other releases are not verified), so there the check sees the page's requests
   only; `specs/offline.spec.ts` proves in Chromium that a test-only worker that leaks a watched file fails the check.
 - **Offline and error states.** Playwright's routing (`page.route`) does not see a request the worker answers, and its
   offline emulation does not reach the worker in Firefox. `specs/offline.spec.ts` therefore runs against its own copy of

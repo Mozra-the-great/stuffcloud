@@ -34,7 +34,7 @@ docs-only PRs too):
 | `claude-review` | Optional Claude Code review; needs the `CLAUDE_CODE_OAUTH_TOKEN` secret and is **skipped (green)** without it |
 
 `deep-tests.yml` runs nightly and on demand (not required): long fuzzing, the
-full mutation run (Rust and the Python CI helpers; the TypeScript logic of `web/` on demand until its survivors are closed), Miri, 500 000 property-test cases, fresh
+full mutation run (Rust, the Python CI helpers and the TypeScript logic of `web/`), Miri, 500 000 property-test cases, fresh
 advisories and the beta toolchain. Treat a red run like a red PR.
 
 ### Tests
@@ -127,8 +127,8 @@ reruns the Vitest tests that cover that line; a mutant that no test notices fail
   `thresholds.break: 100` fails the job on any survivor, on a mutant that no test covers and on a
   run that mutated nothing. The full run of every file is the job `web-mutants-full` in `deep-tests.yml`
   (8 shards of `apps/web` and one of `packages/tools`, sharded by file size, HTML and JSON reports as
-  artifacts). It runs on demand until the last survivor of the progress list in #162 is closed; the
-  commit that closes it removes its `if:` line and the job joins the nightly run.
+  artifacts). It runs nightly (and on demand): the last survivor of the progress list in #162 is closed, so a
+  red night means a mutant that a changed test or helper let live; treat it like a red PR.
 - **A survivor is fixed with a test**, never by excluding the file or lowering the threshold: assert both
   sides of the boundary, the exact message, the value that was lost. Only a mutant that provably cannot
   change behaviour gets `// Stryker disable next-line <mutator>: <reason>`, with the proof as the reason.

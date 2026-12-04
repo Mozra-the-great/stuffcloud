@@ -551,16 +551,22 @@ export interface FormatOptions {
 }
 
 /**
- * The members in the order of their keys (UTF-16 code units). Equal keys keep their order: the
- * position settles a tie, so the result is the same whatever the sort does with equal elements.
+ * The members in the order of their keys (UTF-16 code units, which is how `sort()` without a
+ * comparison orders text). Members with the same key stay together in their order: they are
+ * grouped first and only the distinct keys are sorted, so no comparison ever meets a tie.
  */
 function sortedByKey(members: readonly JsonMember[]): JsonMember[] {
-  return members
-    .map((member, at) => ({ member, at }))
-    .sort((a, b) =>
-      a.member.key < b.member.key ? -1 : a.member.key > b.member.key ? 1 : a.at - b.at,
-    )
-    .map(({ member }) => member);
+  const groups = new Map<string, JsonMember[]>();
+  for (const member of members) {
+    const group = groups.get(member.key);
+    if (group === undefined) {
+      groups.set(member.key, [member]);
+    } else {
+      group.push(member);
+    }
+  }
+  // Stryker disable next-line ArrayDeclaration: every key in the list was put into the map above, so the fallback is never used.
+  return [...groups.keys()].sort().flatMap((key) => groups.get(key) ?? []);
 }
 
 /** Writes a document as JSON text (strict, with the numbers exactly as read). */

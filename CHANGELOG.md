@@ -151,8 +151,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   source with a proof; checks that changed nothing are gone (the bounds tests in front of `charAt` and `peek`, whose empty
   answer fails the next test anyway, the first `skip` of the member loop, the anchors of the identifier and hexadecimal-digit
   patterns, the cut of a bad number in front of `slice`, the second check of an unquoted key, the early return of `pathAt`, the
-  empty-escape test of the path parser, the options of `Intl.ListFormat` that are its defaults); the key sort now breaks a tie by
-  position instead of leaning on the comparator. (#248)
+  empty-escape test of the path parser, the options of `Intl.ListFormat` that are its defaults); the key sort now groups equal keys
+  and sorts the distinct ones, so no comparison ever meets a tie. (#248)
 - No surviving mutant in the user-agent parser (#162): every row of the crawler, library, browser and Android vendor tables is read
   with a version of several parts and once behind text that would let a rule without its anchor or version match (a crawler-like
   word in front, a library name after other text, a vendor name inside a model), the Gecko, WebKit and Blink rules (Gecko needs Firefox

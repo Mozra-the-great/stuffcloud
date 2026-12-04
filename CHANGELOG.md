@@ -8,6 +8,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- Settings group `appearance` (#199, SPEC 12): `GET`/`PUT`/`DELETE /api/v1/settings/appearance` with `season` = `auto`
+  (the default), `off` or one of kern's 17 season set ids; the read is public (the web UI needs it before a login), writes
+  need `admin:settings:write`; part of the bootstrap file. A web test keeps the OpenAPI enum equal to kern's `SEASON_SETS`.
+  (#233)
 - Offline use (T-25b, #190, [ADR 0017](docs/adr/0017-offline-service-worker.md)): a service worker at `/sw.js`, registered
   after `load` in production builds, precaches the shell (index page, its files, the home, tools and not-found pages, fonts,
   logo, mascots, stickers) into a cache named after the build, caches every tool a visitor opens (cache first for hashed

@@ -59,6 +59,9 @@ use stuffcloud_core::mail::ResetMailRequest;
         settings::get_smtp,
         settings::put_smtp,
         settings::delete_smtp,
+        settings::get_appearance,
+        settings::put_appearance,
+        settings::delete_appearance,
     ),
     components(schemas(
         HealthStatus,

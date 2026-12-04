@@ -7,7 +7,7 @@ use stuffcloud_core::body::{MAX_FIELD_ERRORS, canonical, parse_writable};
 use stuffcloud_core::etag::{Condition, EntityTag, MAX_TAGS};
 use stuffcloud_core::field::JsonPointer;
 use stuffcloud_core::query::{QueryError, WriteQuery};
-use stuffcloud_core::settings::ReservedNames;
+use stuffcloud_core::settings::{Appearance, ReservedNames, SeasonChoice};
 
 /// Opaque entity tag values: the allowed characters, commas and slashes included.
 fn opaque() -> impl Strategy<Value = String> {
@@ -118,6 +118,25 @@ proptest! {
                 }
             }
             Err(other) => prop_assert!(false, "{other:?}"),
+        }
+    }
+
+    #[test]
+    fn appearance_accepts_exactly_the_season_choices(
+        name in prop_oneof![
+            "[a-zA-Z_-]{0,16}",
+            prop::sample::select(SeasonChoice::ALL.iter().map(|c| c.as_str().to_owned()).collect::<Vec<_>>()),
+        ],
+    ) {
+        let known = SeasonChoice::ALL.iter().find(|choice| choice.as_str() == name);
+        let parsed = parse_writable::<Appearance>(json!({ "season": name }).to_string().as_bytes());
+        match (known, parsed) {
+            (Some(choice), Ok(document)) => {
+                prop_assert_eq!(document.season, *choice);
+                prop_assert_eq!(canonical(&document), json!({ "season": name }).to_string());
+            }
+            (None, Err(_)) => {}
+            (known, parsed) => prop_assert!(false, "{name:?}: {known:?} vs {parsed:?}"),
         }
     }
 }

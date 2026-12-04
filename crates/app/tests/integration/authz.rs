@@ -289,6 +289,13 @@ fn the_requirements_of_the_routes_are_the_documented_ones() {
         ("/api/v1/auth/sessions", "DELETE", "session"),
         ("/api/v1/features", "GET", "public"),
         ("/api/v1/openapi.json", "GET", "public"),
+        (
+            "/api/v1/settings/appearance",
+            "DELETE",
+            "admin:settings:write",
+        ),
+        ("/api/v1/settings/appearance", "GET", "public"),
+        ("/api/v1/settings/appearance", "PUT", "admin:settings:write"),
         (SETTINGS, "DELETE", "admin:settings:write"),
         (SETTINGS, "GET", "public"),
         (SETTINGS, "PUT", "admin:settings:write"),

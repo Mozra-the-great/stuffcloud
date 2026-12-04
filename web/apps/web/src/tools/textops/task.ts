@@ -114,9 +114,8 @@ function isRequest(value: unknown): value is Request {
   }
   switch (value['operation']) {
     case 'case':
-      return (
-        typeof value['style'] === 'string' && CASE_STYLES.includes(value['style'] as CaseStyle)
-      );
+      // `includes` compares by identity, so a style is found only as the very string.
+      return CASE_STYLES.includes(value['style'] as CaseStyle);
     case 'sort':
       return (
         typeof value['descending'] === 'boolean' &&
@@ -130,14 +129,12 @@ function isRequest(value: unknown): value is Request {
       );
     case 'trim':
       return (
-        typeof value['mode'] === 'string' &&
-        TRIM_MODES.includes(value['mode']) &&
+        TRIM_MODES.includes(value['mode'] as string) &&
         typeof value['removeEmptyLines'] === 'boolean' &&
         typeof value['collapse'] === 'boolean'
       );
     case 'number':
       return (
-        typeof value['start'] === 'number' &&
         Number.isSafeInteger(value['start']) &&
         typeof value['separator'] === 'string' &&
         typeof value['pad'] === 'boolean'

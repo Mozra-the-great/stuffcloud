@@ -26,8 +26,9 @@ use crate::middleware::{
 use crate::problem::{Problem, ProblemKind};
 use crate::sessions::{SESSION_PATH, SESSIONS_PATH, delete_session, delete_sessions, get_session};
 use crate::settings::{
-    RESERVED_NAMES_PATH, SIGNUP_PATH, SMTP_PATH, delete_reserved_names, delete_signup, delete_smtp,
-    get_reserved_names, get_signup, get_smtp, put_reserved_names, put_signup, put_smtp,
+    APPEARANCE_PATH, RESERVED_NAMES_PATH, SIGNUP_PATH, SMTP_PATH, delete_appearance,
+    delete_reserved_names, delete_signup, delete_smtp, get_appearance, get_reserved_names,
+    get_signup, get_smtp, put_appearance, put_reserved_names, put_signup, put_smtp,
 };
 use crate::state::AppState;
 use crate::{auth, health, metrics, openapi};
@@ -110,6 +111,9 @@ fn table(endpoints: Endpoints) -> Endpoints {
         .get(&v1(SMTP_PATH), read_settings, get_smtp)
         .put(&v1(SMTP_PATH), write_settings, put_smtp)
         .delete(&v1(SMTP_PATH), write_settings, delete_smtp)
+        .get(&v1(APPEARANCE_PATH), Requirement::Public, get_appearance)
+        .put(&v1(APPEARANCE_PATH), write_settings, put_appearance)
+        .delete(&v1(APPEARANCE_PATH), write_settings, delete_appearance)
 }
 
 /// The routes with a guard in front of each (what [`router`] serves).

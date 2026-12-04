@@ -514,7 +514,8 @@ configuration can be managed as code.
 - Every configurable object is a resource with a stable natural key: zone by domain, site by
   zone and name, user by login name, role by name (the four roles are read-only), OIDC group
   mapping by group, token by owner and name, blocklist entry by hash or pattern, settings
-  groups by name (`signup`, `oidc`, `smtp`, `quotas`, `tools`, `reserved-names`, `legal`).
+  groups by name (`signup`, `oidc`, `smtp`, `quotas`, `tools`, `reserved-names`, `legal`,
+  `appearance`).
   Keys are immutable (a rename is an explicit action); internal IDs are returned but never
   needed.
 - `PUT /api/v1/<collection>/<key>` creates or replaces with the full writable shape and is
@@ -676,8 +677,9 @@ zones:
   festival and special days such as New Year, Valentine's Day, carnival, Women's Day, Earth
   Day, Europe Day, Pride, Unity Day, Nicholas Day and Human Rights Day; none in spring and
   summer) are a purely visual layer chosen by date; the admin can set *auto*, a fixed set
-  or *off*, visitors can switch it off, and it never blocks
-  content (details in the reference `docs/design/README.md`).
+  or *off* (settings group `appearance`, field `season`: `auto` (the default), `off` or one of
+  kern's set ids; public `GET`, `admin:settings:write` to change it), visitors can switch it off,
+  and it never blocks content (details in the reference `docs/design/README.md`).
 - QR codes offer two styles, *raw* and *stuffcloud* (violet modules, magenta
   finder squares, mascot in the centre); the stuffcloud style needs error-correction
   level H and an automatic scan test, falling back to raw.

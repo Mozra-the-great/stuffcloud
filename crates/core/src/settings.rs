@@ -132,6 +132,136 @@ impl Writable for Signup {
     // No rules: every value of the enum is valid, and serde refuses anything else.
 }
 
+/// What the season layer of the web UI shows (SPEC 12): the set of the day by the date rules
+/// (`auto`), nothing (`off`), or one of the seventeen season and special-day sets of the design
+/// kit kern, always. The set ids are kern's (`SEASON_SETS` of `@mozra-the-great/kern`, in its
+/// calendar order); the web tests compare this list, through the OpenAPI document, with the
+/// installed kern package, so a set kern adds or renames fails CI until it is added here.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "camelCase")]
+pub enum SeasonChoice {
+    /// The set of the day by the date rules, nothing on a day without one (the default).
+    #[default]
+    Auto,
+    /// No season decoration at all.
+    Off,
+    /// Winter (Jan 3 to Feb 28, Dec 27 to 30).
+    Winter,
+    /// New Year (Dec 31 to Jan 2).
+    NewYear,
+    /// Valentine's Day.
+    Valentine,
+    /// Carnival.
+    Carnival,
+    /// Women's Day.
+    WomensDay,
+    /// Earth Day.
+    EarthDay,
+    /// Easter.
+    Easter,
+    /// Europe Day.
+    EuropeDay,
+    /// Pride month.
+    Pride,
+    /// Autumn.
+    Autumn,
+    /// German Unity Day.
+    UnityDay,
+    /// Harvest festival.
+    Harvest,
+    /// Halloween.
+    Halloween,
+    /// Nicholas Day.
+    StNicholas,
+    /// Human Rights Day.
+    HumanRightsDay,
+    /// Advent (the wreath on top of Christmas).
+    Advent,
+    /// Christmas.
+    Christmas,
+}
+
+impl SeasonChoice {
+    /// Every choice, in the order of the OpenAPI enum: `auto`, `off`, then the sets in kern's
+    /// calendar order.
+    pub const ALL: [Self; 19] = [
+        Self::Auto,
+        Self::Off,
+        Self::Winter,
+        Self::NewYear,
+        Self::Valentine,
+        Self::Carnival,
+        Self::WomensDay,
+        Self::EarthDay,
+        Self::Easter,
+        Self::EuropeDay,
+        Self::Pride,
+        Self::Autumn,
+        Self::UnityDay,
+        Self::Harvest,
+        Self::Halloween,
+        Self::StNicholas,
+        Self::HumanRightsDay,
+        Self::Advent,
+        Self::Christmas,
+    ];
+
+    /// The name in documents and messages (kern's set id for a set).
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Auto => "auto",
+            Self::Off => "off",
+            Self::Winter => "winter",
+            Self::NewYear => "newYear",
+            Self::Valentine => "valentine",
+            Self::Carnival => "carnival",
+            Self::WomensDay => "womensDay",
+            Self::EarthDay => "earthDay",
+            Self::Easter => "easter",
+            Self::EuropeDay => "europeDay",
+            Self::Pride => "pride",
+            Self::Autumn => "autumn",
+            Self::UnityDay => "unityDay",
+            Self::Harvest => "harvest",
+            Self::Halloween => "halloween",
+            Self::StNicholas => "stNicholas",
+            Self::HumanRightsDay => "humanRightsDay",
+            Self::Advent => "advent",
+            Self::Christmas => "christmas",
+        }
+    }
+
+    /// Whether this choice names one fixed set (not `auto` or `off`).
+    #[must_use]
+    pub const fn is_set(self) -> bool {
+        !matches!(self, Self::Auto | Self::Off)
+    }
+}
+
+/// Settings group `appearance`: how the web UI looks for every visitor. A group that was never
+/// written means the defaults (`season`: `auto`). Its `GET` is public: the web UI reads it before
+/// anyone logs in, and it holds nothing private.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(deny_unknown_fields)]
+pub struct Appearance {
+    /// The season decoration: `auto`, `off` or one set. Visitors can still switch the
+    /// decoration off for themselves in their browser.
+    pub season: SeasonChoice,
+}
+
+impl Appearance {
+    /// Name of the settings group in URLs and configuration files.
+    pub const GROUP: &'static str = "appearance";
+}
+
+impl Writable for Appearance {
+    const FIELDS: &'static [&'static str] = &["season"];
+    // No rules: every value of the enum is valid, and serde refuses anything else.
+}
+
 #[cfg(test)]
 mod tests {
     use serde_json::json;
@@ -273,5 +403,88 @@ mod tests {
         let value = serde_json::to_value(names(&["zeta", "alpha"])).unwrap();
         assert_eq!(value, json!({"names": ["zeta", "alpha"]}));
         assert_eq!(ReservedNames::GROUP, "reserved-names");
+    }
+
+    #[test]
+    fn season_choices() {
+        assert_eq!(Appearance::default().season, SeasonChoice::Auto);
+        assert_eq!(Appearance::GROUP, "appearance");
+        let names: Vec<&str> = SeasonChoice::ALL.iter().map(|c| c.as_str()).collect();
+        assert_eq!(
+            names,
+            vec![
+                "auto",
+                "off",
+                "winter",
+                "newYear",
+                "valentine",
+                "carnival",
+                "womensDay",
+                "earthDay",
+                "easter",
+                "europeDay",
+                "pride",
+                "autumn",
+                "unityDay",
+                "harvest",
+                "halloween",
+                "stNicholas",
+                "humanRightsDay",
+                "advent",
+                "christmas",
+            ]
+        );
+        for choice in SeasonChoice::ALL {
+            let name = choice.as_str();
+            assert_eq!(choice.is_set(), name != "auto" && name != "off", "{name}");
+            let parsed: Appearance =
+                parse_writable(json!({ "season": name }).to_string().as_bytes()).unwrap();
+            assert_eq!(parsed.season, choice);
+            assert_eq!(parsed.validate(), Vec::new());
+            assert_eq!(
+                serde_json::to_value(parsed).unwrap(),
+                json!({ "season": name })
+            );
+        }
+    }
+
+    #[test]
+    fn unknown_season_sets_are_refused() {
+        for bad in [
+            json!("spring"),
+            json!("summer"),
+            json!("Christmas"),
+            json!("new-year"),
+            json!("new_year"),
+            json!(""),
+            json!(null),
+            json!(3),
+            json!(["auto"]),
+        ] {
+            match parse_writable::<Appearance>(json!({ "season": bad }).to_string().as_bytes()) {
+                Err(BodyError::Invalid(errors)) => {
+                    assert_eq!(errors.len(), 1, "{bad}");
+                    assert_eq!(errors[0].pointer.as_str(), "/season", "{bad}");
+                    assert_eq!(errors[0].code, FieldErrorCode::InvalidType, "{bad}");
+                }
+                other => panic!("{bad}: {other:?}"),
+            }
+        }
+        match parse_writable::<Appearance>(br#"{"season":"auto","theme":"light"}"#) {
+            Err(BodyError::Invalid(errors)) => {
+                assert_eq!(errors.len(), 1);
+                assert_eq!(errors[0].pointer.as_str(), "/theme");
+                assert_eq!(errors[0].code, FieldErrorCode::UnknownField);
+            }
+            other => panic!("{other:?}"),
+        }
+        match parse_writable::<Appearance>(b"{}") {
+            Err(BodyError::Invalid(errors)) => {
+                assert_eq!(errors.len(), 1);
+                assert_eq!(errors[0].pointer.as_str(), "/season");
+                assert_eq!(errors[0].code, FieldErrorCode::MissingField);
+            }
+            other => panic!("{other:?}"),
+        }
     }
 }

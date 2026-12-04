@@ -7,7 +7,7 @@ use axum::body::Body;
 use axum::extract::State;
 use axum::http::Request;
 use axum::response::{IntoResponse, Response};
-use stuffcloud_core::settings::{ReservedNames, Signup};
+use stuffcloud_core::settings::{Appearance, ReservedNames, Signup};
 use stuffcloud_core::smtp::Smtp;
 
 use crate::problem::ProblemBody;
@@ -25,6 +25,9 @@ pub const SIGNUP_PATH: &str = "/settings/signup";
 
 /// Route of the `smtp` group below `/api/v1`.
 pub const SMTP_PATH: &str = "/settings/smtp";
+
+/// Route of the `appearance` group below `/api/v1`.
+pub const APPEARANCE_PATH: &str = "/settings/appearance";
 
 /// `GET /api/v1/settings/reserved-names`.
 #[utoipa::path(
@@ -249,6 +252,80 @@ pub async fn put_smtp(State(state): State<AppState>, request: Request<Body>) -> 
 pub async fn delete_smtp(State(state): State<AppState>, request: Request<Body>) -> Response {
     let (parts, _body) = request.into_parts();
     resource::delete::<Smtp>(&state, &parts, KIND, Smtp::GROUP)
+        .await
+        .unwrap_or_else(IntoResponse::into_response)
+}
+
+/// `GET /api/v1/settings/appearance`.
+#[utoipa::path(
+    get,
+    path = "/api/v1/settings/appearance",
+    tag = "settings",
+    operation_id = "getAppearance",
+    responses(
+        (status = 200, description = "How the web UI looks for every visitor (the season decoration)", body = Envelope<Appearance>,
+            headers(("ETag" = String, description = "Strong entity tag, for If-Match"))),
+        (status = 404, description = "Never written; the defaults (season auto) apply", body = ProblemBody, content_type = "application/problem+json"),
+    ),
+)]
+pub async fn get_appearance(State(state): State<AppState>) -> Response {
+    resource::get::<Appearance>(&state, KIND, Appearance::GROUP)
+        .await
+        .unwrap_or_else(IntoResponse::into_response)
+}
+
+/// `PUT /api/v1/settings/appearance`.
+#[utoipa::path(
+    put,
+    path = "/api/v1/settings/appearance",
+    tag = "settings",
+    operation_id = "putAppearance",
+    params(
+        ("dry_run" = Option<bool>, Query, description = "Validate and report the diff, change nothing"),
+        ("If-Match" = Option<String>, Header, description = "Write only if the current ETag matches"),
+        ("If-None-Match" = Option<String>, Header, description = "`*`: create only"),
+    ),
+    request_body(content = Appearance, description = "The full writable shape; a `meta` member is ignored"),
+    responses(
+        (status = 200, description = "Updated or unchanged (or a dry run)", body = WriteResult<Appearance>),
+        (status = 201, description = "Created", body = WriteResult<Appearance>),
+        (status = 400, description = "Malformed body, header or query", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 401, description = "Not authenticated", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 403, description = "Authenticated, but the account or token lacks the permission admin:settings:write (docs/api/permissions.md)", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 412, description = "If-Match / If-None-Match failed", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 413, description = "Body too large", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 415, description = "Body is not JSON", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 422, description = "Invalid fields (an unknown season set among them), all of them listed", body = ProblemBody, content_type = "application/problem+json"),
+    ),
+)]
+pub async fn put_appearance(State(state): State<AppState>, request: Request<Body>) -> Response {
+    resource::put::<Appearance>(&state, request, KIND, Appearance::GROUP)
+        .await
+        .unwrap_or_else(IntoResponse::into_response)
+}
+
+/// `DELETE /api/v1/settings/appearance` (reset to the defaults).
+#[utoipa::path(
+    delete,
+    path = "/api/v1/settings/appearance",
+    tag = "settings",
+    operation_id = "deleteAppearance",
+    params(
+        ("dry_run" = Option<bool>, Query, description = "Report what would be deleted, change nothing"),
+        ("If-Match" = Option<String>, Header, description = "Delete only if the current ETag matches"),
+    ),
+    responses(
+        (status = 200, description = "Deleted (or a dry run)", body = WriteResult<Appearance>),
+        (status = 400, description = "Malformed header or query", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 401, description = "Not authenticated", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 403, description = "Authenticated, but the account or token lacks the permission admin:settings:write (docs/api/permissions.md)", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 404, description = "Never written", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 412, description = "If-Match failed", body = ProblemBody, content_type = "application/problem+json"),
+    ),
+)]
+pub async fn delete_appearance(State(state): State<AppState>, request: Request<Body>) -> Response {
+    let (parts, _body) = request.into_parts();
+    resource::delete::<Appearance>(&state, &parts, KIND, Appearance::GROUP)
         .await
         .unwrap_or_else(IntoResponse::into_response)
 }

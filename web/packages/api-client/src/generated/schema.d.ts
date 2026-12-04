@@ -223,6 +223,25 @@ export interface paths {
         readonly patch?: never;
         readonly trace?: never;
     };
+    readonly "/api/v1/settings/appearance": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        /** `GET /api/v1/settings/appearance`. */
+        readonly get: operations["getAppearance"];
+        /** `PUT /api/v1/settings/appearance`. */
+        readonly put: operations["putAppearance"];
+        readonly post?: never;
+        /** `DELETE /api/v1/settings/appearance` (reset to the defaults). */
+        readonly delete: operations["deleteAppearance"];
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
     readonly "/api/v1/settings/reserved-names": {
         readonly parameters: {
             readonly query?: never;
@@ -350,6 +369,18 @@ export interface components {
             /** @description Role. */
             readonly role: components["schemas"]["Role"];
         };
+        /**
+         * @description Settings group `appearance`: how the web UI looks for every visitor. A group that was never
+         *     written means the defaults (`season`: `auto`). Its `GET` is public: the web UI reads it before
+         *     anyone logs in, and it holds nothing private.
+         */
+        readonly Appearance: {
+            /**
+             * @description The season decoration: `auto`, `off` or one set. Visitors can still switch the
+             *     decoration off for themselves in their browser.
+             */
+            readonly season: components["schemas"]["SeasonChoice"];
+        };
         /** @description `DELETE /api/v1/auth/sessions`. */
         readonly EndedSessions: {
             /**
@@ -357,6 +388,17 @@ export interface components {
              * @description How many sessions were ended (the current one included).
              */
             readonly ended: number;
+        };
+        /** @description A resource as `GET` returns it: the writable shape plus `meta`. */
+        readonly Envelope_Appearance: {
+            /**
+             * @description The season decoration: `auto`, `off` or one set. Visitors can still switch the
+             *     decoration off for themselves in their browser.
+             */
+            readonly season: components["schemas"]["SeasonChoice"];
+        } & {
+            /** @description Read-only facts; ignored when the document is sent back with `PUT`. */
+            readonly meta: components["schemas"]["ResourceMeta"];
         };
         /** @description A resource as `GET` returns it: the writable shape plus `meta`. */
         readonly Envelope_ReservedNames: {
@@ -617,6 +659,15 @@ export interface components {
          * @enum {string}
          */
         readonly Role: "user" | "moderator" | "admin";
+        /**
+         * @description What the season layer of the web UI shows (SPEC 12): the set of the day by the date rules
+         *     (`auto`), nothing (`off`), or one of the seventeen season and special-day sets of the design
+         *     kit kern, always. The set ids are kern's (`SEASON_SETS` of `@mozra-the-great/kern`, in its
+         *     calendar order); the web tests compare this list, through the OpenAPI document, with the
+         *     installed kern package, so a set kern adds or renames fails CI until it is added here.
+         * @enum {string}
+         */
+        readonly SeasonChoice: "auto" | "off" | "winter" | "newYear" | "valentine" | "carnival" | "womensDay" | "earthDay" | "easter" | "europeDay" | "pride" | "autumn" | "unityDay" | "harvest" | "halloween" | "stNicholas" | "humanRightsDay" | "advent" | "christmas";
         /** @description A reference to a secret of the deployment configuration (the SMTP password). */
         readonly SecretRef: {
             /**
@@ -718,6 +769,16 @@ export interface components {
          * @enum {string}
          */
         readonly WriteChange: "created" | "updated" | "unchanged" | "deleted";
+        /** @description The answer to a write. */
+        readonly WriteResult_Appearance: {
+            /** @description Every field that changed (or would change). */
+            readonly diff: readonly components["schemas"]["FieldChange"][];
+            /** @description Whether this was a dry run (then nothing was changed). */
+            readonly dry_run: boolean;
+            readonly resource?: components["schemas"]["Envelope_Appearance"] | null;
+            /** @description What happened. */
+            readonly result: components["schemas"]["WriteChange"];
+        };
         /** @description The answer to a write. */
         readonly WriteResult_ReservedNames: {
             /** @description Every field that changed (or would change). */
@@ -1551,6 +1612,213 @@ export interface operations {
                 };
                 content: {
                     readonly "application/json": Record<string, never>;
+                };
+            };
+        };
+    };
+    readonly getAppearance: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description How the web UI looks for every visitor (the season decoration) */
+            readonly 200: {
+                headers: {
+                    /** @description Strong entity tag, for If-Match */
+                    readonly ETag?: string;
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["Envelope_Appearance"];
+                };
+            };
+            /** @description Never written; the defaults (season auto) apply */
+            readonly 404: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readonly putAppearance: {
+        readonly parameters: {
+            readonly query?: {
+                /** @description Validate and report the diff, change nothing */
+                readonly dry_run?: boolean;
+            };
+            readonly header?: {
+                /** @description Write only if the current ETag matches */
+                readonly "If-Match"?: string | null;
+                /** @description `*`: create only */
+                readonly "If-None-Match"?: string | null;
+            };
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        /** @description The full writable shape; a `meta` member is ignored */
+        readonly requestBody: {
+            readonly content: {
+                readonly "application/json": components["schemas"]["Appearance"];
+            };
+        };
+        readonly responses: {
+            /** @description Updated or unchanged (or a dry run) */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["WriteResult_Appearance"];
+                };
+            };
+            /** @description Created */
+            readonly 201: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["WriteResult_Appearance"];
+                };
+            };
+            /** @description Malformed body, header or query */
+            readonly 400: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not authenticated */
+            readonly 401: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Authenticated, but the account or token lacks the permission admin:settings:write (docs/api/permissions.md) */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description If-Match / If-None-Match failed */
+            readonly 412: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Body too large */
+            readonly 413: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Body is not JSON */
+            readonly 415: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Invalid fields (an unknown season set among them), all of them listed */
+            readonly 422: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readonly deleteAppearance: {
+        readonly parameters: {
+            readonly query?: {
+                /** @description Report what would be deleted, change nothing */
+                readonly dry_run?: boolean;
+            };
+            readonly header?: {
+                /** @description Delete only if the current ETag matches */
+                readonly "If-Match"?: string | null;
+            };
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description Deleted (or a dry run) */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["WriteResult_Appearance"];
+                };
+            };
+            /** @description Malformed header or query */
+            readonly 400: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not authenticated */
+            readonly 401: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Authenticated, but the account or token lacks the permission admin:settings:write (docs/api/permissions.md) */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Never written */
+            readonly 404: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description If-Match failed */
+            readonly 412: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
                 };
             };
         };

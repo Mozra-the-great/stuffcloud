@@ -53,6 +53,9 @@ permission from the matrix.
 | DELETE | `/api/v1/auth/sessions` | session |
 | GET | `/api/v1/features` | public |
 | GET | `/api/v1/openapi.json` | public |
+| DELETE | `/api/v1/settings/appearance` | `admin:settings:write` |
+| GET | `/api/v1/settings/appearance` | public |
+| PUT | `/api/v1/settings/appearance` | `admin:settings:write` |
 | DELETE | `/api/v1/settings/reserved-names` | `admin:settings:write` |
 | GET | `/api/v1/settings/reserved-names` | public |
 | PUT | `/api/v1/settings/reserved-names` | `admin:settings:write` |

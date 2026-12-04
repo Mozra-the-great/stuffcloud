@@ -11,6 +11,7 @@
 )]
 
 mod accounts;
+mod appearance;
 mod auth;
 mod authz;
 mod common;

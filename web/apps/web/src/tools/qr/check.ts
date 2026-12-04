@@ -82,9 +82,6 @@ export function buildQr(
     if (styled.ok) {
       return styled;
     }
-    if (styled.error === 'empty') {
-      return styled;
-    }
     const raw = attempt(text, 'raw', requested.ecc, scan);
     if (!raw.ok) {
       return raw;

@@ -30,14 +30,13 @@ export function toSvg(scene: Scene): string {
 export type Rgb = readonly [red: number, green: number, blue: number];
 
 export function parseHexColor(color: string): Rgb {
-  const match = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(color);
-  if (match === null) {
+  if (!/^#[0-9a-f]{6}$/i.test(color)) {
     throw new Error(`not a #rrggbb colour: ${color}`);
   }
   return [
-    Number.parseInt(match[1] ?? '', 16),
-    Number.parseInt(match[2] ?? '', 16),
-    Number.parseInt(match[3] ?? '', 16),
+    Number.parseInt(color.slice(1, 3), 16),
+    Number.parseInt(color.slice(3, 5), 16),
+    Number.parseInt(color.slice(5, 7), 16),
   ];
 }
 

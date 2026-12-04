@@ -95,6 +95,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   is shown when they run out, with the diff library wrapped so that a timeout needs no slow text; `worker.ts` is run as a worker.
   Checks that changed nothing are gone (the unused `DIFF_UNITS`, a boolean per row in `fold`, the empty-side branches of the replaced
   word view). (#232)
+- No surviving mutant in the regular expression tool (#162): the explanation of every escape (hex, Unicode, code point, control letter,
+  property, named back-reference, numbered back-reference) in the middle of a pattern and when it is cut off, the groups and
+  look-behinds at the end of a pattern, named groups and modifier groups that are never closed, the edges of the v-mode class scan
+  (`&&`, `--`, nesting, `\q`), the guard on the worker input, an empty match on U+FFFF, the message key of every explanation part and
+  flag, and `worker.ts` run as a worker. Equivalent mutants are marked in the source with a proof; the `> 0` tests of `indexOf`
+  results are now `!== -1`, and the branch for plain characters that only repeated the brace branch is gone. (#235)
 - Measured cost of the full StrykerJS run in ADR 0007 (#162): the tools in four local shards took 2.3 to over 3.5 hours each, the
   end of a run is slow where the tests use large inputs, so the shards of `web-mutants-full` get 330 minutes instead of 120. (#192)
 - Mutation testing of the Python CI helpers (#161, ADR 0007 addendum): job `mutation-python` in `ci.yml` (part of

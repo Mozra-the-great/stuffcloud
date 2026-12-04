@@ -365,6 +365,25 @@ The rendering was identical (screenshots of the tool list and two tool pages, 12
 byte-identical), so the switch is a size question only, and `stage` (the panel and outline behind a sticker) is a separate
 design question (SF27).
 
+## Addendum: kern's Sticker on the stage, kern 0.16.3 (2026-12-04, SF27, SF28, kern#208, PR #229)
+
+Operator decisions of 2026-12-02: SF27 option b (`stage` in the tool tiles and in the header of every tool page) and SF28
+option b (use kern's `Sticker` and raise the affected tool budgets). This supersedes the two earlier decisions to keep
+`Mascot` for stickers (PR #196, PR #217).
+
+- kern 0.16.3 (0.16.2 made `Sticker` cheaper for an app whose shell has `Mascot` and `CODE_ART`: kern#208; 0.16.3 only
+  moves kern's own dev dependency to Svelte 5.59.2). The tarball's sha256 and sha512 were checked against the release notes
+  and the attached `.sha256`/`.sha512` files; the diff is one URL in `package.json` and one URL plus `integrity` in the lockfile.
+- `src/app/Sticker.svelte` draws kern's `Sticker` with `stage`: the `--k-bg-stage` panel and the theme's outline (Code: 2 px)
+  around the silhouette. The file (`assets/code/tool-stickers`, same origin, hashed name), the whole-number scale and the
+  grids (`CODE_ART`, already in the shell) are as before. Tile and header both use the one component.
+- The look changes on purpose: each sticker stands on a violet square panel with a light outline. A sticker is 28 px
+  wider and higher (the panel's padding of 12 px plus the 2 px outline on each side), so a tool tile and the header of a tool
+  page are about 28 px higher; nothing overflows at 390 px (the end-to-end reflow checks cover 320 px). The app ships kern's
+  Code theme only, so light and dark colour schemes look the same.
+- Cost: about 1.2 to 1.3 KiB gzip per tool page (the component, about 0.7 KiB, and its stage CSS, about 0.5 KiB), shell
+  +36 B. Eleven tool budgets went up for it (`docs/PERFORMANCE.md`).
+
 ## Links
 
 - Issue [#121](https://github.com/Mozra-the-great/stuffcloud/issues/121), kern

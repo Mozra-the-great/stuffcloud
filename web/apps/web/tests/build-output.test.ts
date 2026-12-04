@@ -117,9 +117,9 @@ describe('production build output', () => {
     }
     // The app's own code: the PDF workers carry pdf.js and pdf-lib, libraries with strings of their
     // own (the workers are checked in the next test).
-    const scripts = text(/^(?!assets\/(?:ops-worker|thumbs-worker|pdf\.worker\.min)-).*\.js$/).join(
-      '\n',
-    );
+    const scripts = text(
+      /^(?!assets\/(?:ops-worker|thumbs-worker|render-worker|images-worker|pdf\.worker\.min)-).*\.js$/,
+    ).join('\n');
     expect(scripts).not.toContain('data:image/svg+xml');
     for (const name of svgs) {
       expect(scripts, `${name} is not referenced by the app`).toContain(
@@ -137,12 +137,18 @@ describe('production build output', () => {
     const [parser] = pick('pdf.worker.min');
     expect(pick('thumbs-worker')).toHaveLength(1);
     expect(pick('pdf.worker.min')).toHaveLength(1);
-    const source = readFileSync(files.get(thumbs ?? '') ?? '', 'utf8');
-    // The parser worker is a file of the build, found by a path under /assets (no CDN, no URL).
-    expect(source).toContain((parser ?? '').slice('assets/'.length));
-    expect(source).not.toMatch(
-      /https?:\/\/(?!www\.w3\.org|mozilla\.github\.io|github\.com|www\.mozilla\.org|developer\.mozilla\.org|bugzilla\.mozilla\.org)[\w.-]+\.\w+\/[^\s`'"]*\.(?:js|mjs|wasm|ttf|pfb|bcmap)/,
-    );
+    // The workers of the two converters: pdf-lib for images to PDF, pdf.js for PDF to images.
+    expect(pick('images-worker')).toHaveLength(1);
+    const [render] = pick('render-worker');
+    expect(pick('render-worker')).toHaveLength(1);
+    for (const worker of [thumbs, render]) {
+      const source = readFileSync(files.get(worker ?? '') ?? '', 'utf8');
+      // The parser worker is a file of the build, found by a path under /assets (no CDN, no URL).
+      expect(source).toContain((parser ?? '').slice('assets/'.length));
+      expect(source).not.toMatch(
+        /https?:\/\/(?!www\.w3\.org|mozilla\.github\.io|github\.com|www\.mozilla\.org|developer\.mozilla\.org|bugzilla\.mozilla\.org)[\w.-]+\.\w+\/[^\s`'"]*\.(?:js|mjs|wasm|ttf|pfb|bcmap)/,
+      );
+    }
   });
 
   it('ships the mascot motion as a transform-only, reduced-motion-aware stylesheet', () => {

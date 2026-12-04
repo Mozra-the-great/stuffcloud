@@ -75,6 +75,17 @@ export const de: Readonly<Record<MessageKey, Message>> = {
     'Seiten eines PDFs drehen, löschen und umordnen, mit Rückgängig. Lesezeichen und Formularfelder werden nicht übernommen.',
   'tool.pdf-pages.keywords': 'pdf drehen löschen entfernen sortieren umordnen verschieben seiten',
 
+  'tool.images-to-pdf.name': 'Bilder zu PDF',
+  'tool.images-to-pdf.description':
+    'JPEG-, PNG-, WebP-, GIF- und BMP-Bilder in ein PDF legen, ein Bild pro Seite, in der Reihenfolge deiner Wahl. Seitengröße (A4, Letter oder die Größe jedes Bildes), Rand und Ausrichtung einstellbar. Ein JPEG kommt ohne neue Kompression und ohne seine Metadaten (Ort, Kamera) in die Datei, und die im Foto gespeicherte Drehung wird beachtet.',
+  'tool.images-to-pdf.keywords':
+    'bilder zu pdf jpg jpeg png webp gif bmp foto scan umwandeln zusammenfügen album',
+  'tool.pdf-to-images.name': 'PDF zu Bildern',
+  'tool.pdf-to-images.description':
+    'Die Seiten eines PDFs in PNG-, JPG- oder WebP-Bilder umwandeln. Auflösung und Seiten sind wählbar; mehrere Bilder kommen als ein ZIP. Die Seiten werden auf weißem Grund gezeichnet.',
+  'tool.pdf-to-images.keywords':
+    'pdf zu bildern png jpg jpeg webp bild umwandeln exportieren seiten dpi zip',
+
   'pdf.drop.many': 'PDFs hier ablegen',
   'pdf.drop.manyButton': 'PDFs wählen',
   'pdf.drop.one': 'Ein PDF hier ablegen',
@@ -224,6 +235,108 @@ export const de: Readonly<Record<MessageKey, Message>> = {
   'pdf.thumbs.failed':
     'Einige Seitenbilder konnten nicht gezeichnet werden. Die Seiten selbst sind in Ordnung.',
 
+  'img2pdf.drop': 'Bilder hier ablegen',
+  'img2pdf.dropButton': 'Bilder wählen',
+  'img2pdf.notImage': {
+    one: '{count} Datei wurde übersprungen, weil sie kein unterstütztes Bild ist (JPEG, PNG, WebP, GIF oder BMP).',
+    other:
+      '{count} Dateien wurden übersprungen, weil sie keine unterstützten Bilder sind (JPEG, PNG, WebP, GIF oder BMP).',
+  },
+  'img2pdf.list': 'Bilder, eins pro Seite, in dieser Reihenfolge',
+  'img2pdf.reading': 'Datei wird gelesen…',
+  'img2pdf.meta': '{width} × {height} px · {size}',
+  'img2pdf.upLabel': '{name} nach oben',
+  'img2pdf.downLabel': '{name} nach unten',
+  'img2pdf.removeLabel': '{name} entfernen',
+  'img2pdf.added': { one: '{count} Bild hinzugefügt.', other: '{count} Bilder hinzugefügt.' },
+  'img2pdf.moved': '{name} steht jetzt an Stelle {position} von {total}.',
+  'img2pdf.removed': '{name} entfernt.',
+  'img2pdf.cleared': 'Alle Bilder entfernt.',
+  'img2pdf.outdated':
+    'Die Einstellungen oder die Bilder haben sich geändert, das PDF ist nicht mehr aktuell. Erstelle es noch einmal.',
+  'img2pdf.refused':
+    'Einige Dateien wurden nicht hinzugefügt: Ein PDF kann höchstens {max} Bilder und insgesamt {size} aufnehmen.',
+  'img2pdf.issue.unsupported':
+    '{name} ist kein Bild, das dieses Werkzeug lesen kann (JPEG, PNG, WebP, GIF oder BMP), oder die Datei ist beschädigt.',
+  'img2pdf.issue.tooManyPixels':
+    '{name} hat zu viele Pixel: höchstens {max} Megapixel, bei einem JPEG {jpeg}.',
+  'img2pdf.issue.tooLarge':
+    'Die Bilder sind zusammen zu groß: Das Limit für ein PDF liegt bei {size}.',
+  'img2pdf.issue.memory':
+    'Dem Browser ist bei {name} der Speicher ausgegangen. Schließe andere Tabs oder nimm weniger oder kleinere Bilder.',
+  'img2pdf.issue.failed':
+    'Dein Browser konnte {name} nicht lesen. Speichere es zuerst als JPEG oder PNG. Es wurde nichts hochgeladen.',
+  'img2pdf.issue.theImages': 'die Bilder',
+  'img2pdf.size': 'Seitengröße',
+  'img2pdf.size.fit': 'So groß wie das Bild',
+  'img2pdf.size.a4': 'A4',
+  'img2pdf.size.letter': 'Letter',
+  'img2pdf.orientation': 'Ausrichtung',
+  'img2pdf.orientation.auto': 'Automatisch (nach Bild)',
+  'img2pdf.orientation.portrait': 'Hochformat',
+  'img2pdf.orientation.landscape': 'Querformat',
+  'img2pdf.margin': 'Rand (mm)',
+  'img2pdf.marginHint':
+    'Eine ganze Zahl von 0 bis {max}. Bei „So groß wie das Bild“ kommt der Rand um das Bild hinzu.',
+  'img2pdf.marginError': 'Gib eine ganze Zahl von 0 bis {max} ein.',
+  'img2pdf.dpi': 'Auflösung einer angepassten Seite',
+  'img2pdf.dpi.option': '{dpi} dpi',
+  'img2pdf.dpiHint':
+    'Legt fest, wie groß die Seite wird: je höher die Auflösung, desto kleiner die Seite. 150 dpi passt für die meisten Fotos.',
+  'img2pdf.start': 'PDF erstellen',
+  'img2pdf.clear': 'Alle entfernen',
+  'img2pdf.needOne': 'Füge mindestens ein Bild hinzu, um ein PDF zu erstellen.',
+  'img2pdf.working': 'PDF wird erstellt…',
+  'img2pdf.done': {
+    one: 'PDF erstellt: {count} Seite, {size}.',
+    other: 'PDF erstellt: {count} Seiten, {size}.',
+  },
+  'img2pdf.cancelled': 'Abgebrochen.',
+  'img2pdf.download': '{name} herunterladen',
+  'pdf2img.reading': '{name} wird gelesen…',
+  'pdf2img.opened': {
+    one: '{name} geöffnet: {count} Seite.',
+    other: '{name} geöffnet: {count} Seiten.',
+  },
+  'pdf2img.format': 'Bildformat',
+  'pdf2img.format.png': 'PNG (verlustfrei)',
+  'pdf2img.format.jpeg': 'JPG',
+  'pdf2img.format.webp': 'WebP',
+  'pdf2img.quality': 'Qualität',
+  'pdf2img.qualityHint': 'Von 1 bis 100. Höher ist schärfer und größer.',
+  'pdf2img.qualityError': 'Gib eine ganze Zahl von 1 bis 100 ein.',
+  'pdf2img.dpi': 'Auflösung',
+  'pdf2img.dpi.option': '{dpi} dpi',
+  'pdf2img.dpiHint':
+    'Pixel pro Zoll: 150 liest sich gut am Bildschirm, 300 passt zum Drucken. Eine A4-Seite hat bei 150 dpi 1240 × 1754 Pixel.',
+  'pdf2img.pages': 'Seiten',
+  'pdf2img.pages.all': 'Alle Seiten',
+  'pdf2img.pages.range': 'Seitenbereich',
+  'pdf2img.rangesLabel': 'Seitenbereiche',
+  'pdf2img.rangesHint': 'Zum Beispiel 1-3, 5, 8-. Jede genannte Seite wird ein Bild.',
+  'pdf2img.tooMany':
+    'Das sind {count} Seiten; auf einmal lassen sich höchstens {max} umwandeln. Wähle „Seitenbereich“, um einen Teil umzuwandeln.',
+  'pdf2img.preview': { one: 'Das ergibt {count} Bild.', other: 'Das ergibt {count} Bilder.' },
+  'pdf2img.start': 'In Bilder umwandeln',
+  'pdf2img.working': 'Wird umgewandelt…',
+  'pdf2img.cancelled': 'Umwandeln abgebrochen.',
+  'pdf2img.done': {
+    one: '{count} Bild erstellt, {size}.',
+    other: '{count} Bilder erstellt, {size}.',
+  },
+  'pdf2img.noZip':
+    'Die Bilder sind zusammen zu groß für eine ZIP-Datei. Lade sie einzeln herunter.',
+  'pdf2img.results': 'Bilder',
+  'pdf2img.zip': 'Alle als ZIP herunterladen ({size})',
+  'pdf2img.downloadFile': '{name} herunterladen',
+  'pdf2img.meta': '{width} × {height} px · {size}',
+  'pdf2img.issue.pageTooLarge':
+    'Seite {page} wäre bei {dpi} dpi zu groß. Für sie geht höchstens {max} dpi: Wähle eine niedrigere Auflösung oder lass die Seite weg.',
+  'pdf2img.issue.format':
+    'Dieser Browser kann keine {format}-Bilder speichern. Wähle PNG oder JPG.',
+  'pdf2img.issue.outputTooLarge':
+    'Die Bilder wären zusammen größer als {size}. Wähle weniger Seiten oder eine niedrigere Auflösung.',
+  'pdf2img.issue.page': 'Seite {page} von {name} konnte nicht gezeichnet werden.',
   'tool.color.name': 'Farbwähler',
   'tool.color.description':
     'Farbe wählen und als HEX, RGB, HSL, OKLCH oder CMYK kopieren. Kontrast zweier Farben prüfen und eine Palette aus einem Bild ziehen.',

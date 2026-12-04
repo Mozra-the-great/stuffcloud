@@ -2,16 +2,17 @@ import type { PageRange } from './ranges.ts';
 
 const MAX_BASE_LENGTH = 80;
 
-/** Characters no file system takes in a name (and the control characters). */
+/** Characters no file system takes in a name, the control characters, and the ones that reorder text on screen (bidi marks and overrides). */
 // eslint-disable-next-line no-control-regex -- the control characters are the point
-const UNSAFE = /[\\/:*?"<>|\u0000-\u001f\u007f]/g;
+const UNSAFE = /[\\/:*?"<>|\u0000-\u001f\u007f-\u009f\u200e\u200f\u202a-\u202e\u2066-\u2069]/g;
 
 /**
- * The name of an uploaded file without its `.pdf`, safe to use inside a new name: no path
- * pieces, no characters a file system refuses, not empty, not endless.
+ * The name of an uploaded file without its extension (`.pdf` unless `extension` says otherwise),
+ * safe to use inside a new name: no path pieces, no characters a file system refuses, not empty,
+ * not endless.
  */
-export function baseName(fileName: string): string {
-  const withoutExtension = fileName.replace(/\.pdf$/i, '');
+export function baseName(fileName: string, extension = /\.pdf$/i): string {
+  const withoutExtension = fileName.replace(extension, '');
   const cleaned = Array.from(withoutExtension.replace(UNSAFE, '_').trim())
     .slice(0, MAX_BASE_LENGTH)
     .join('')

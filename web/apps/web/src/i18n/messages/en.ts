@@ -79,6 +79,17 @@ export const en = {
     'Turn, delete and reorder the pages of a PDF, with undo. Bookmarks and form fields are not carried over.',
   'tool.pdf-pages.keywords': 'pdf rotate turn delete remove reorder sort move pages',
 
+  'tool.images-to-pdf.name': 'Images to PDF',
+  'tool.images-to-pdf.description':
+    'Put JPEG, PNG, WebP, GIF and BMP images into one PDF, one image per page, in the order you choose. Pick the page size (A4, Letter or the size of each image), the margin and the orientation. A JPEG goes into the file without being recompressed and without its metadata (location, camera); the turn stored in a photo is respected.',
+  'tool.images-to-pdf.keywords':
+    'images to pdf jpg jpeg png webp gif bmp photo picture scan convert combine album',
+  'tool.pdf-to-images.name': 'PDF to images',
+  'tool.pdf-to-images.description':
+    'Turn the pages of a PDF into PNG, JPG or WebP images. Choose the resolution and the pages; several images come as one ZIP. Pages are drawn on a white ground.',
+  'tool.pdf-to-images.keywords':
+    'pdf to images png jpg jpeg webp picture convert export pages screenshot dpi zip',
+
   'pdf.drop.many': 'Drop PDFs here',
   'pdf.drop.manyButton': 'Choose PDFs',
   'pdf.drop.one': 'Drop a PDF here',
@@ -223,6 +234,102 @@ export const en = {
   'pdf.pages.cancelled': 'Saving cancelled.',
   'pdf.thumbs.failed': 'Some page pictures could not be drawn. The pages themselves are fine.',
 
+  'img2pdf.drop': 'Drop images here',
+  'img2pdf.dropButton': 'Choose images',
+  'img2pdf.notImage': {
+    one: '{count} file was skipped because it is not a supported image (JPEG, PNG, WebP, GIF or BMP).',
+    other:
+      '{count} files were skipped because they are not supported images (JPEG, PNG, WebP, GIF or BMP).',
+  },
+  'img2pdf.list': 'Images, one per page, in this order',
+  'img2pdf.reading': 'Reading file…',
+  'img2pdf.meta': '{width} × {height} px · {size}',
+  'img2pdf.upLabel': 'Move {name} up',
+  'img2pdf.downLabel': 'Move {name} down',
+  'img2pdf.removeLabel': 'Remove {name}',
+  'img2pdf.added': { one: '{count} image added.', other: '{count} images added.' },
+  'img2pdf.moved': '{name} is now number {position} of {total}.',
+  'img2pdf.removed': '{name} removed.',
+  'img2pdf.cleared': 'All images removed.',
+  'img2pdf.outdated':
+    'The choices or the images changed, so the PDF is not up to date. Make it again.',
+  'img2pdf.refused':
+    'Some files were not added: one PDF takes at most {max} images and {size} of files together.',
+  'img2pdf.issue.unsupported':
+    '{name} is not an image this tool can read (JPEG, PNG, WebP, GIF or BMP) or it is damaged.',
+  'img2pdf.issue.tooManyPixels':
+    '{name} has too many pixels: at most {max} megapixels, or {jpeg} for a JPEG.',
+  'img2pdf.issue.tooLarge': 'The images are too large together: the limit is {size} for one PDF.',
+  'img2pdf.issue.memory':
+    'The browser ran out of memory while working on {name}. Close other tabs or use fewer or smaller images.',
+  'img2pdf.issue.failed':
+    'Your browser could not read {name}. Try saving it as a JPEG or PNG first. Nothing was uploaded.',
+  'img2pdf.issue.theImages': 'the images',
+  'img2pdf.size': 'Page size',
+  'img2pdf.size.fit': 'Same size as the image',
+  'img2pdf.size.a4': 'A4',
+  'img2pdf.size.letter': 'Letter',
+  'img2pdf.orientation': 'Orientation',
+  'img2pdf.orientation.auto': 'Automatic (by image)',
+  'img2pdf.orientation.portrait': 'Portrait',
+  'img2pdf.orientation.landscape': 'Landscape',
+  'img2pdf.margin': 'Margin (mm)',
+  'img2pdf.marginHint':
+    'A whole number from 0 to {max}. With “Same size as the image” it is added around the image.',
+  'img2pdf.marginError': 'Enter a whole number from 0 to {max}.',
+  'img2pdf.dpi': 'Resolution of a fitted page',
+  'img2pdf.dpi.option': '{dpi} dpi',
+  'img2pdf.dpiHint':
+    'Decides how large the page becomes: the higher the resolution, the smaller the page. 150 dpi suits most photos.',
+  'img2pdf.start': 'Make PDF',
+  'img2pdf.clear': 'Remove all',
+  'img2pdf.needOne': 'Add at least one image to make a PDF.',
+  'img2pdf.working': 'Making the PDF…',
+  'img2pdf.done': {
+    one: 'PDF made: {count} page, {size}.',
+    other: 'PDF made: {count} pages, {size}.',
+  },
+  'img2pdf.cancelled': 'Cancelled.',
+  'img2pdf.download': 'Download {name}',
+  'pdf2img.reading': 'Reading {name}…',
+  'pdf2img.opened': { one: '{name} opened: {count} page.', other: '{name} opened: {count} pages.' },
+  'pdf2img.format': 'Image format',
+  'pdf2img.format.png': 'PNG (lossless)',
+  'pdf2img.format.jpeg': 'JPG',
+  'pdf2img.format.webp': 'WebP',
+  'pdf2img.quality': 'Quality',
+  'pdf2img.qualityHint': 'From 1 to 100. Higher is sharper and larger.',
+  'pdf2img.qualityError': 'Enter a whole number from 1 to 100.',
+  'pdf2img.dpi': 'Resolution',
+  'pdf2img.dpi.option': '{dpi} dpi',
+  'pdf2img.dpiHint':
+    'Pixels per inch: 150 reads well on screen, 300 suits printing. An A4 page at 150 dpi is 1240 × 1754 pixels.',
+  'pdf2img.pages': 'Pages',
+  'pdf2img.pages.all': 'All pages',
+  'pdf2img.pages.range': 'Page range',
+  'pdf2img.rangesLabel': 'Page ranges',
+  'pdf2img.rangesHint': 'For example 1-3, 5, 8-. Every page you name becomes one image.',
+  'pdf2img.tooMany':
+    'That is {count} pages; at most {max} can be converted at once. Choose “Page range” to convert a part.',
+  'pdf2img.preview': { one: 'This makes {count} image.', other: 'This makes {count} images.' },
+  'pdf2img.start': 'Convert',
+  'pdf2img.working': 'Converting…',
+  'pdf2img.cancelled': 'Conversion cancelled.',
+  'pdf2img.done': {
+    one: 'Created {count} image, {size}.',
+    other: 'Created {count} images, {size}.',
+  },
+  'pdf2img.noZip': 'The images are too large together for one ZIP file. Download them one by one.',
+  'pdf2img.results': 'Images',
+  'pdf2img.zip': 'Download all as ZIP ({size})',
+  'pdf2img.downloadFile': 'Download {name}',
+  'pdf2img.meta': '{width} × {height} px · {size}',
+  'pdf2img.issue.pageTooLarge':
+    'Page {page} would be too large at {dpi} dpi. At most {max} dpi works for it: choose a lower resolution or leave the page out.',
+  'pdf2img.issue.format': 'This browser cannot save {format} images. Choose PNG or JPG.',
+  'pdf2img.issue.outputTooLarge':
+    'The images would be larger than {size} together. Choose fewer pages or a lower resolution.',
+  'pdf2img.issue.page': 'Page {page} of {name} could not be drawn.',
   'tool.color.name': 'Colour picker',
   'tool.color.description':
     'Pick a colour and copy it as HEX, RGB, HSL, OKLCH or CMYK. Check the contrast of two colours and take a palette from an image.',

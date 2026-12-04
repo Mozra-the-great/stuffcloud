@@ -358,7 +358,7 @@ Library candidates (license must be verified per version before adoption):
 | Area | Tool | Candidate libraries |
 |---|---|---|
 | PDF | merge, split, rotate/delete/reorder pages | pdf-lib, pdf.js (ADR 0013) |
-| PDF | images to PDF, PDF to images | pdf-lib, pdf.js |
+| PDF | images to PDF, PDF to images | pdf-lib (JPEG as it is, other formats decoded by the browser), pdf.js; the browser's own encoders for PNG/JPEG/WebP (no new dependency; ADR 0013 addendum, T-11) |
 | PDF | set/remove password, edit metadata | qpdf (WASM), pdf-lib |
 | PDF | compress | **light method first**: re-encode embedded images via pdf.js + pdf-lib, object-stream optimisation via qpdf. Ghostscript WASM (AGPL, very large) only as an optional, lazily loaded extra if the light method falls short; measured in spike T-13 |
 | Image | resize, crop, rotate | Canvas, wasm-vips |

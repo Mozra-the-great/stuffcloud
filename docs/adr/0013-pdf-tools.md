@@ -101,7 +101,7 @@ the file, not just hidden.
 - Per-page progress inside one large copy: `copyPages` is one call per part; the bar counts parts
   and saves.
 - Password protection and metadata editing: T-12 ([#17](https://github.com/Mozra-the-great/stuffcloud/issues/17));
-  images to PDF and back: T-11 ([#16](https://github.com/Mozra-the-great/stuffcloud/issues/16)).
+  images to PDF and back: T-11 ([#16](https://github.com/Mozra-the-great/stuffcloud/issues/16), done: see the addendum).
 
 ## Alternatives considered
 
@@ -127,3 +127,47 @@ the file, not just hidden.
   [#29](https://github.com/Mozra-the-great/stuffcloud/issues/29) (T-25),
   [#121](https://github.com/Mozra-the-great/stuffcloud/issues/121) (design kit freeze)
 - [ADR 0004](0004-client-side-tools.md), [ADR 0012](0012-tool-registry-and-worker-pool.md)
+
+## Addendum (T-11, 2026-12-04): images to PDF and PDF to images
+
+Two more tools use the same libraries and workers; no new dependency, no new licence. Decisions:
+
+1. **Images to PDF** (`images-to-pdf`, its own worker `images-worker`, pool of two) writes with pdf-lib.
+   What a file is comes from its first bytes (`sniffImage`: JPEG, PNG, WebP, GIF, BMP: the size and, for a JPEG, the EXIF
+   orientation; for a GIF the larger of the logical screen and the first frame), never from its name or type. A **JPEG goes into the
+   file without being recompressed** (grey or colour; a DCT stream with the size from the header): `stripJpeg` copies the tables, the
+   frame, the Adobe segment and the scans bit for bit and **drops everything else**: EXIF (location, camera, the thumbnail), XMP,
+   IPTC, the colour profile, comments and any bytes after the end, so a shared PDF does not carry what a photo knows about its
+   owner. Its EXIF turn becomes the matrix that draws it (all eight orientations, tested against the corners the EXIF standard names). **Every other format is decoded by the browser**
+   (`createImageBitmap` with `imageOrientation: 'from-image'`, drawn in strips of about a million pixels on an `OffscreenCanvas`)
+   and stored as 8-bit RGB, deflated, with the opacity as a soft mask only when a pixel is not opaque. A CMYK JPEG is decoded too
+   (the browser converts it to sRGB; pdf-lib's own CMYK embedding always swaps the channels as a hedge, which is right for some files and wrong for others). No metadata is written.
+2. **Layout** (`layout.ts`): A4, US Letter or "fit" (the page has the image's shape; 1 pixel is 72 / dpi points, the resolution is one of
+   72, 96, 150, 300), an orientation for the fixed sizes (automatic by the image's shape, portrait or landscape), a margin of 0 to 50 mm.
+   An image fills the area inside the margins as far as its proportions allow (it is scaled up as well as down). A fitted page is at
+   most 14 400 points (Acrobat's limit; image and margins shrink together) and at least 3.
+3. **PDF to images** (`pdf-to-images`, its own worker `render-worker`, a pool of one: a job parses the whole file) opens the file with
+   the shared session (page count) and draws with pdf.js on an `OffscreenCanvas` on a white ground; the browser's encoders save PNG,
+   JPEG or WebP (a quality from 1 to 100 for the last two). A resolution of 72, 96, 150, 200, 300 or 600 dpi; a page is
+   `round(points x dpi / 72)` pixels, so image to PDF at a resolution and back at the same one gives the image's size
+   (an end-to-end test for four resolutions). All selected pages are measured before the first is drawn. The format the browser fell back to is
+   detected (`blob.type`) and refused rather than saved under the wrong name. Results are single files and, for more than one, a
+   stored ZIP with the CRC-32 computed in the worker (the writer of ADR 0013, decision 7).
+4. **Memory guard** (each limit has a message and a test on both sides): images to PDF: 500 images, 256 MiB of files, a decoded
+   image at most 36 megapixels and 16 384 pixels on a side, all decoded images together at most 300 megapixels (each stays in memory
+   as RGB until the file is written), a JPEG at most 100 megapixels (it is never decoded), and what the images add to the file in
+   memory at most 512 MiB; the size is read from the header before anything is decoded, and checked again on the decoded picture. PDF to images: 1000 pages, a picture at most
+   50 megapixels and 16 384 pixels on a side (the message names the highest resolution that fits the page), 1 GiB of pictures in
+   all. pdf.js is told not to decode an image of a page beyond 64 megapixels (`maxImageSize`), for these tools and for the page
+   pictures. Cancel stops the worker as before.
+5. **Shared change**: the opening of a document with pdf.js moved from `renderThumbnails` to `startDocument`/`closeDocument`
+   in `src/pdf/thumbnails.ts`, used by the page pictures and by the converter.
+
+Accepted residual risk: pdf.js's `maxImageSize` is a limit per image, so a hostile PDF whose single page draws very many distinct
+large images can still use a lot of memory before the page is finished. Every PDF viewer has this; Cancel stops the worker and a
+crashed tab is the worst case. The app sends no Content-Security-Policy yet; one with `connect-src 'self'; worker-src 'self'` would
+enforce "nothing leaves the browser" in the browser as well as in the tests (not part of T-11).
+
+Not done, deliberately: previews of the images in the list (they would decode every file on the page's thread, which is where the
+guard does not reach), AVIF and TIFF input (no reader that is cheap to guard), per-page selection by picture for PDF to images (a
+page range is typed), an own PNG/JPEG encoder (the browser's are used; a browser without WebP encoding says so).

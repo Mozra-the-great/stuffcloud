@@ -114,6 +114,24 @@ and the art URLs, 12.5 KiB JavaScript and 2.1 KiB CSS gzip; the 52 season SVGs (
 and a page loads only the few of the active set. The service worker caches the chunk when it loads (runtime cache), it is not
 in the precache. No tool budget moves.
 
+Added with the two converters of T-11 (#16, [ADR 0013](adr/0013-pdf-tools.md) addendum), measured on the production build of the
+branch (the unit-test build, the larger of the two, plus the 140 B a Linux CI build adds, rounded up to a whole KiB):
+
+| Tool           | Script (KiB) | Budget | Assets (KiB) | Budget |
+| -------------- | ------------ | ------ | ------------ | ------ |
+| images-to-pdf  | 21.38        | 22     | 175.36       | 176    |
+| pdf-to-images  | 21.50        | 22     | 844.50       | 845    |
+
+`images-to-pdf` has its own worker (`images-worker`: pdf-lib, which the tool uses to write the file, and the image reader; 175.4 KiB
+gzip) and never starts the pdf.js engine. `pdf-to-images` is charged for the whole PDF family because it opens the file with
+the shared session (the ops worker, the picture worker, the pdf.js parser) and draws with its own `render-worker` (pdf.js again,
+152.7 KiB): 845 KiB is the upper bound of what it downloads; a visitor who uses it after another PDF tool has the parser and the
+ops worker cached already. Two budgets moved with the new tools: the shell script from 112 to 115 KiB (the new catalogue texts
+in German and English sit in the shell's message catalogues: 114.21 KiB in the unit-test build, 114.35 KiB with the CI margin) and
+`pdf-pages` from 23 to 24 KiB (23.32 KiB measured: the shared `names` module is imported by the new tools too, so Rollup puts it in
+a chunk of its own, 403 B, which the page loads instead of carrying it inline). Neither can be made smaller from the app: the
+texts are the tools' own copy, and the split is the price of sharing the module.
+
 Raised with kern's `Sticker` on the stage (SF27, SF28, kern 0.16.3, #229): eleven tool scripts, `base64` 33 to 34, `cron` 24 to 25, `diff` 18 to 19, `hash` 20 to 21, `json-formatter` 24 to 25, `lorem` 20 to 21, `password` 12 to 13, `pdf-pages` 22 to 23, `sql-formatter` 21 to 22, `textops` 22 to 23 and `uuid` 19 to 20 KiB. kern's `Sticker` replaces the app's `Mascot` with code art (the component with its stage CSS: the panel behind the sticker and the outline around its silhouette) and adds 1.22 to 1.31 KiB gzip to every tool page, because `ToolFrame` draws it in the page header: measured in the unit-test build (the larger one) `base64` 31.64 to 32.87 KiB, `cron` 22.75 to 24.00, `diff` 17.46 to 18.69, `hash` 19.40 to 20.64, `json-formatter` 22.85 to 24.04, `lorem` 19.32 to 20.54, `password` 11.55 to 12.78, `pdf-pages` 21.20 to 22.46, `sql-formatter` 20.02 to 21.27, `textops` 21.56 to 22.79 and `uuid` 18.37 to 19.58 KiB. The rule applied to the unit-test size plus the 140 B a Linux CI build adds gives the new numbers. The other fourteen tools stay within their budgets, the shell grows by 36 B (111046 to 111082 B). The size cannot be reduced from the app: kern measured the component at about 1.2 KiB gzip per page (kern#208) and a sticker mode inside `Mascot` would make `Mascot` bigger for every user. What the pages gain: the stage the operator asked for, and a sticker that is kern's component instead of a `Mascot` configured by the app.
 
 ## Changing a budget
@@ -189,8 +207,8 @@ not open, the stickers and the font subsets the page did not need.
 
 **What the runtime cache adds:** a tool's files when the tool is opened (its chunks, workers and their assets), so
 each tool adds at most its two budgets above (`scriptKb` + `assetsKb`): 15 to 73 KiB of script for most tools, plus
-up to 800 KiB of assets for a PDF tool (the pdf.js engine, shared by the three PDF tools: a visitor who uses all three
-stores it once). A visitor who opened every tool stores the shell plus at most the sum of the tool budgets (about 1.5 MiB
+up to 845 KiB of assets for a PDF tool (the pdf.js engine, shared by the PDF tools except images to PDF: a visitor who uses
+all four stores it once; images to PDF adds its own 176 KiB worker). A visitor who opened every tool stores the shell plus at most the sum of the tool budgets (about 1.5 MiB
 gzip, more decoded). A new
 build gets a new cache and the old one is deleted when the new worker takes over, so the storage never holds two builds
 for longer than the switch.

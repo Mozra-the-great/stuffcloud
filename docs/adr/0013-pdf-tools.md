@@ -171,3 +171,10 @@ enforce "nothing leaves the browser" in the browser as well as in the tests (not
 Not done, deliberately: previews of the images in the list (they would decode every file on the page's thread, which is where the
 guard does not reach), AVIF and TIFF input (no reader that is cheap to guard), per-page selection by picture for PDF to images (a
 page range is typed), an own PNG/JPEG encoder (the browser's are used; a browser without WebP encoding says so).
+
+## Addendum (T-12, 2026-12-04): passwords and metadata
+
+Password protection and metadata editing are decided in [ADR 0018](0018-pdf-password-and-metadata.md):
+qpdf as WebAssembly for the passwords (`@cantoo/pdf-lib`, which this ADR named as an alternative to
+revisit, was tried and rejected: its writer leaves the strings of an "encrypted" file in clear text),
+pdf-lib for the metadata. The page tools above still drop the metadata of the files they write.

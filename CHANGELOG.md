@@ -8,6 +8,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- Two PDF tools (T-12, #17, [ADR 0018](docs/adr/0018-pdf-password-and-metadata.md)), fully in the browser, in workers. **Protect PDF**
+  adds a password (to open the file and/or an owner password) with AES-256 and optional rights (printing, copying, editing, comments
+  and forms, page assembly), or removes a password the visitor knows; it runs qpdf 12.2 compiled to WebAssembly
+  (`@neslinesli93/qpdf-wasm` 0.3.1: ISC wrapper, Apache-2.0 qpdf; new dependency, row in `THIRD-PARTY-ASSETS.md`), loaded from `/assets`
+  when the tool opens, with a progress bar. A new file is read back before it is offered (AES-256 revision 6, asks for the password
+  when one was set, the chosen rights, the owner password); a file with restrictions is unlocked only with the owner password;
+  AES-128, RC4 and AES-256 files can be unlocked; passwords are stored NFKC-normalised, at most 127 bytes, repeated in the form, never
+  kept after the job; a missing owner password is replaced by a random one nobody knows. **PDF metadata** shows the information
+  dictionary, the XMP block, private data and the file ID of a PDF, edits title, author, subject, keywords and the two program fields
+  in place (the XMP block is rewritten to say the same; pages, bookmarks and forms stay) or strips all of it (every unreachable object
+  goes too); it warns about digital signatures. The spike (qpdf, `@cantoo/pdf-lib`, an own handler) is in the ADR: the fork leaves
+  the strings of an "encrypted" file in clear text and was rejected. Budgets 23 + 528 KiB and 19 + 204 KiB. Tests include pdf.js
+  (and Poppler, where installed) as independent readers of every file the tools write, a check of the AES-256 user entry written from
+  ISO 32000-2 with `node:crypto`, and end-to-end runs in Chromium and Firefox. (#PR)
 - Two PDF converters (T-11, #16, [ADR 0013](docs/adr/0013-pdf-tools.md) addendum), fully in the browser, in workers, no new
   dependency. **Images to PDF**: JPEG, PNG, WebP, GIF and BMP (the kind is read from the bytes, not the name), one image per page
   in the order of a reorderable list; page size A4, Letter or fitted to the image (at 72, 96, 150 or 300 dpi), orientation,

@@ -36,6 +36,7 @@ recorded here by hand, with the license checked at adoption (`docs/SPEC.md`, sec
 | `jetbrains-mono-latin-wght-normal.woff2` (JetBrains Mono variable (wght), Latin) | font | 5.3.0 | `18be452724bfdc236c074ca94a249a7f41a86752c7d04ab258ce9ed5651f6a7e` | OFL-1.1 (Copyright 2020 The JetBrains Mono Project Authors; text in `web/apps/web/src/assets/fonts/OFL-*.txt`) | npm tarball of `@fontsource-variable/jetbrains-mono`, unmodified woff2 | labels and code; `web/apps/web/src/styles/fonts.css` |
 | `silkscreen-latin-400-normal.woff2` (Silkscreen Regular, Latin) | font | 5.3.0 | `e6c72ea4702249202bcdd79d3343057e4e25ef1f04e3fcffd8602ab53b40b4cc` | OFL-1.1 (Copyright 2001 The Silkscreen Project Authors; text in `web/apps/web/src/assets/fonts/OFL-*.txt`) | npm tarball of `@fontsource/silkscreen`, unmodified woff2 | wordmark and console headings; `web/apps/web/src/styles/fonts.css` |
 | `silkscreen-latin-700-normal.woff2` (Silkscreen Bold, Latin) | font | 5.3.0 | `5741b7f01a127f40ed70281fa2f686e8fc2cfe241930a120e4d1a1cebe78f995` | OFL-1.1 (Copyright 2001 The Silkscreen Project Authors; text in `web/apps/web/src/assets/fonts/OFL-*.txt`) | npm tarball of `@fontsource/silkscreen`, unmodified woff2 | wordmark and console headings; `web/apps/web/src/styles/fonts.css` |
+| `qpdf.wasm` (qpdf 12.2.0 with zlib and libjpeg-turbo, built with Emscripten 3.1.74; the file of `@neslinesli93/qpdf-wasm` 0.3.1, 1 334 286 bytes, 439 KiB gzip) | WASM | package 0.3.1, qpdf 12.2.0 | `69a17eecb26ef73e6b853487500802b18523c7b453382de0063bb2d387edb6bd` | qpdf: Apache-2.0; zlib: Zlib; libjpeg-turbo: BSD-3-Clause, IJG and Zlib; the npm wrapper `@neslinesli93/qpdf-wasm` (glue `qpdf.js`): ISC (all on the allow list; the wrapper is in `THIRD-PARTY.md` as an npm package) | npm `@neslinesli93/qpdf-wasm@0.3.1` (SLSA provenance attestation on the registry), built by https://github.com/neslinesli93/qpdf-wasm (its `Dockerfile` pins the commits of qpdf, zlib and libjpeg-turbo); the file is taken unmodified from the package by Vite (`?url`) into `/assets` | Protect PDF (`pdf-protect`, ADR 0018): password and permissions, AES-256; random bytes from `/dev/random` = `crypto.getRandomValues` |
 
 The fonts are the Google Fonts builds of the three families the design chose
 (`docs/design/README.md`), taken unmodified from the Fontsource npm tarballs (Latin and Latin
@@ -48,7 +49,8 @@ not a combined work, and issue #9 names OFL as the license of all three. The OFL
 bundling and redistribution with software; the fonts are not sold on their own and are not
 renamed, and none of the three declares a Reserved Font Name. A unit
 test (`web/apps/web/tests/fonts.test.ts`) fails when a file's SHA-256 differs from its row or
-a font file has no row.
+a font file has no row. The qpdf row is checked the same way by `web/apps/web/tests/tools/pdf-protect-load.test.ts`
+(the SHA-256 of the installed file, the version and the size).
 
 ## Candidates (not adopted, license not yet verified)
 
@@ -57,7 +59,6 @@ license check of the exact artifact before use.
 
 | Candidate | Kind | What to verify | Planned for |
 |---|---|---|---|
-| qpdf (WASM) | WASM | license of the compiled build and its bundled libraries | PDF tools |
 | wasm-vips / jSquash codecs | WASM | libvips is LGPL: linking terms of the WASM build; codec licenses (libwebp, libavif, mozjpeg) | image tools |
 | Ghostscript (WASM) | WASM | AGPL-3.0: only as an optional extra, decided in spike T-13 | PDF compression |
 | U²-Netp | model weights | Apache-2.0 per SPEC; confirm for the exact weights file | background removal |

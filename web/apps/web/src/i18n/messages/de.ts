@@ -86,6 +86,18 @@ export const de: Readonly<Record<MessageKey, Message>> = {
   'tool.pdf-to-images.keywords':
     'pdf zu bildern png jpg jpeg webp bild umwandeln exportieren seiten dpi zip',
 
+  'tool.pdf-protect.name': 'PDF schützen',
+  'tool.pdf-protect.description':
+    'Ein PDF mit einem Passwort schützen oder ein bekanntes Passwort entfernen. AES-256-Verschlüsselung, auf Wunsch mit Einschränkungen für Drucken, Kopieren und Bearbeiten. Die Datei wird nie hochgeladen.',
+  'tool.pdf-protect.keywords':
+    'pdf passwort schützen verschlüsseln entschlüsseln entsperren sperren entfernen sicherheit aes berechtigungen einschränkungen',
+
+  'tool.pdf-metadata.name': 'PDF-Metadaten',
+  'tool.pdf-metadata.description':
+    'Sieh, was ein PDF über sich selbst verrät: Titel, Autor, Programm, Datum, XMP-Block und private Daten. Bearbeite diese Angaben oder entferne sie alle. Die Datei wird nie hochgeladen.',
+  'tool.pdf-metadata.keywords':
+    'pdf metadaten eigenschaften titel autor betreff stichwörter xmp info entfernen löschen bereinigen datenschutz anonymisieren bearbeiten',
+
   'pdf.drop.many': 'PDFs hier ablegen',
   'pdf.drop.manyButton': 'PDFs wählen',
   'pdf.drop.one': 'Ein PDF hier ablegen',
@@ -1753,4 +1765,127 @@ export const de: Readonly<Record<MessageKey, Message>> = {
   'mac.vendor.error.timeout':
     'Das Lesen dauerte länger als {seconds} Sekunden und wurde abgebrochen.',
   'mac.vendor.error.failed': 'Die Dateien konnten nicht gelesen werden.',
+
+  'pdfprot.engine.label': 'PDF-Engine wird geladen',
+  'pdfprot.engine.percent': '{percent} %',
+  'pdfprot.engine.loading': 'PDF-Engine wird geladen…',
+  'pdfprot.engine.ready': 'Die PDF-Engine ist bereit.',
+  'pdfprot.reading': '{name} wird gelesen…',
+  'pdfprot.opened.plain': '{name} hat kein Passwort. Du kannst es schützen.',
+  'pdfprot.opened.password':
+    '{name} ist mit einem Passwort geschützt. Gib es ein, um es zu entfernen.',
+  'pdfprot.opened.restricted':
+    '{name} lässt sich ohne Passwort öffnen, hat aber Einschränkungen. Gib das Besitzer-Passwort ein, um sie zu entfernen.',
+  'pdfprot.mode': 'Was möchtest du tun?',
+  'pdfprot.mode.add': 'Passwort hinzufügen',
+  'pdfprot.mode.remove': 'Passwort entfernen',
+  'pdfprot.openPassword': 'Passwort zum Öffnen der Datei',
+  'pdfprot.openPasswordHint':
+    'Jeder, der das PDF öffnet, muss es eingeben. Leer lassen, um nur Drucken, Kopieren und Bearbeiten einzuschränken.',
+  'pdfprot.openRepeat': 'Passwort zum Öffnen wiederholen',
+  'pdfprot.ownerPassword': 'Besitzer-Passwort (optional)',
+  'pdfprot.ownerPasswordHint':
+    'Wird gebraucht, um die Einschränkungen unten später wieder aufzuheben. Ohne Besitzer-Passwort lassen sich keine Einschränkungen festlegen.',
+  'pdfprot.ownerRepeat': 'Besitzer-Passwort wiederholen',
+  'pdfprot.show': 'Passwörter anzeigen',
+  'pdfprot.rights': 'Was andere mit der Datei tun dürfen',
+  'pdfprot.rightsHint':
+    'PDF-Programme halten sich an diese Regeln, sie sind aber kein Schloss: Nur das Passwort zum Öffnen hält den Inhalt privat.',
+  'pdfprot.rightsNeedOwner': 'Gib ein Besitzer-Passwort ein, um Einschränkungen festzulegen.',
+  'pdfprot.print': 'Drucken',
+  'pdfprot.print.full': 'Erlaubt',
+  'pdfprot.print.low': 'Nur in niedriger Qualität',
+  'pdfprot.print.none': 'Nicht erlaubt',
+  'pdfprot.copy': 'Text und Bilder kopieren',
+  'pdfprot.edit': 'Inhalt bearbeiten',
+  'pdfprot.annotate': 'Kommentare hinzufügen und Formulare ausfüllen',
+  'pdfprot.assemble': 'Seiten einfügen, löschen und drehen',
+  'pdfprot.noRecovery':
+    'Ein vergessenes Passwort lässt sich nicht wiederherstellen: Niemand, auch dieses Tool nicht, kann die Datei ohne es öffnen. Notiere sie dir, bevor du die Datei schützt.',
+  'pdfprot.password': 'Passwort',
+  'pdfprot.passwordHint':
+    'Das Passwort zum Öffnen der Datei. Hat die Datei Einschränkungen, das Besitzer-Passwort.',
+  'pdfprot.start.add': 'PDF schützen',
+  'pdfprot.start.remove': 'Passwort entfernen',
+  'pdfprot.working.add': 'Wird geschützt…',
+  'pdfprot.working.remove': 'Passwort wird entfernt…',
+  'pdfprot.cancelled': 'Abgebrochen.',
+  'pdfprot.done.add':
+    'Geschützt: {name} ({size}). Bewahre die Passwörter gut auf, sie lassen sich nicht wiederherstellen.',
+  'pdfprot.done.remove': 'Das Passwort ist entfernt: {name} ({size}).',
+  'pdfprot.result': 'Ergebnis',
+  'pdfprot.downloadFile': '{name} herunterladen',
+  'pdfprot.problem.none': 'Gib ein Passwort zum Öffnen, ein Besitzer-Passwort oder beides ein.',
+  'pdfprot.problem.invalid':
+    'Ein Passwort darf keine Steuerzeichen wie Zeilenumbrüche enthalten und höchstens {max} Byte lang sein (Umlaute und Sonderzeichen brauchen mehr als eines).',
+  'pdfprot.problem.mismatch': 'Die beiden Eingaben stimmen nicht überein.',
+  'pdfprot.problem.same': 'Das Besitzer-Passwort muss sich vom Passwort zum Öffnen unterscheiden.',
+  'pdfprot.problem.restrictions': 'Einschränkungen brauchen ein Besitzer-Passwort.',
+  'pdfprot.issue.alreadyProtected':
+    '{name} hat schon ein Passwort oder Einschränkungen. Entferne sie zuerst und schütze die Datei dann neu.',
+  'pdfprot.issue.notProtected': '{name} hat weder ein Passwort noch Einschränkungen.',
+  'pdfprot.issue.wrongPassword': 'Dieses Passwort öffnet {name} nicht.',
+  'pdfprot.issue.ownerRequired':
+    '{name} hat Einschränkungen. Nur das Besitzer-Passwort entfernt sie; das Passwort zum Öffnen reicht nicht.',
+  'pdfprot.issue.unverified':
+    'Die neue Datei hat die Prüfung nicht bestanden, ob sie nach dem Passwort fragt, und wurde deshalb nicht bereitgestellt. Es wurde nichts hochgeladen. Bitte versuche es noch einmal.',
+  'pdfprot.issue.engine':
+    'Die PDF-Engine konnte nicht geladen werden oder ist ausgefallen. Lade die Seite neu und versuche es noch einmal. Es wurde nichts hochgeladen.',
+
+  'pdfmeta.reading': '{name} wird gelesen…',
+  'pdfmeta.opened': {
+    one: '{name} geöffnet: {count} Seite.',
+    other: '{name} geöffnet: {count} Seiten.',
+  },
+  'pdfmeta.summary': 'Was die Datei über sich selbst sagt',
+  'pdfmeta.created': 'Erstellt',
+  'pdfmeta.modified': 'Geändert',
+  'pdfmeta.other': 'Weitere Angaben',
+  'pdfmeta.other.item': '{key}: {value}',
+  'pdfmeta.xmp.none': 'Kein XMP-Block.',
+  'pdfmeta.xmp.summary': {
+    one: 'XMP-Block: {count} Eigenschaft, {size}',
+    other: 'XMP-Block: {count} Eigenschaften, {size}',
+  },
+  'pdfmeta.xmp.unreadable': 'XMP-Block: {size}, konnte nicht gelesen werden.',
+  'pdfmeta.xmp.truncated': 'Nur die ersten {count} Eigenschaften sind aufgelistet.',
+  'pdfmeta.xmp.list': 'Eigenschaften des XMP-Blocks',
+  'pdfmeta.private': {
+    one: 'Private Daten von Programmen an {count} Stelle.',
+    other: 'Private Daten von Programmen an {count} Stellen.',
+  },
+  'pdfmeta.noPrivate': 'Keine privaten Daten von Programmen.',
+  'pdfmeta.id': 'Die Datei hat eine ID, an der sich Kopien eines Dokuments unterscheiden lassen.',
+  'pdfmeta.noId': 'Die Datei hat keine ID.',
+  'pdfmeta.signed':
+    'Diese Datei ist digital signiert. Eine geänderte Kopie trägt keine gültige Signatur mehr.',
+  'pdfmeta.mode': 'Was möchtest du tun?',
+  'pdfmeta.mode.edit': 'Angaben bearbeiten',
+  'pdfmeta.mode.strip': 'Alle Metadaten entfernen',
+  'pdfmeta.field.title': 'Titel',
+  'pdfmeta.field.author': 'Autor',
+  'pdfmeta.field.subject': 'Betreff',
+  'pdfmeta.field.keywords': 'Stichwörter',
+  'pdfmeta.field.creator': 'Erstellt mit',
+  'pdfmeta.field.creatorHint': 'Das Programm, das das ursprüngliche Dokument gemacht hat.',
+  'pdfmeta.field.producer': 'Umgewandelt von',
+  'pdfmeta.field.producerHint': 'Das Programm, das das PDF geschrieben hat.',
+  'pdfmeta.editHint':
+    'Eine leere Angabe wird entfernt. Hat die Datei einen XMP-Block, wird er neu geschrieben und sagt dasselbe; seine übrigen Eigenschaften entfallen. Die Datumsangaben und die weiteren Angaben bleiben.',
+  'pdfmeta.stripHint':
+    'Entfernt Titel, Autor, Betreff, Stichwörter, „Erstellt mit“ und „Umgewandelt von“, die weiteren Angaben und beide Datumsangaben, den XMP-Block, die privaten Daten von Programmen und die Datei-ID. Seiten, Text, Bilder, Lesezeichen und Anhänge bleiben unverändert; Kommentare behalten Autor und Datum; Metadaten in einem Bild (etwa die EXIF-Daten eines Fotos) werden nicht angefasst.',
+  'pdfmeta.noChange': 'Ändere mindestens eine Angabe, um eine Kopie zu erstellen.',
+  'pdfmeta.start.edit': 'Kopie mit diesen Angaben erstellen',
+  'pdfmeta.start.strip': 'Kopie ohne Metadaten erstellen',
+  'pdfmeta.working.edit': 'Kopie wird erstellt…',
+  'pdfmeta.working.strip': 'Metadaten werden entfernt…',
+  'pdfmeta.cancelled': 'Abgebrochen.',
+  'pdfmeta.done.edit': 'Kopie erstellt: {name} ({size}).',
+  'pdfmeta.done.strip': 'Die Metadaten sind entfernt: {name} ({size}).',
+  'pdfmeta.result': 'Ergebnis',
+  'pdfmeta.downloadFile': '{name} herunterladen',
+  'pdfprot.problem.repeat': 'Wiederhole die Passwörter, um sicherzugehen, dass sie stimmen.',
+  'pdfmeta.strip.current': 'Das wird entfernt',
+  'pdfprot.problem.nothing':
+    'Ohne Passwort zum Öffnen musst du mindestens ein Recht einschränken, sonst ist die Datei nicht geschützt.',
 };

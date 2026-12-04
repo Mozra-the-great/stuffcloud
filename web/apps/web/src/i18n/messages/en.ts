@@ -90,6 +90,18 @@ export const en = {
   'tool.pdf-to-images.keywords':
     'pdf to images png jpg jpeg webp picture convert export pages screenshot dpi zip',
 
+  'tool.pdf-protect.name': 'Protect PDF',
+  'tool.pdf-protect.description':
+    'Add a password to a PDF, or remove one you know. AES-256 encryption, with optional limits on printing, copying and editing. The file is never uploaded.',
+  'tool.pdf-protect.keywords':
+    'pdf password protect encrypt decrypt unlock lock remove security aes permissions restrictions',
+
+  'tool.pdf-metadata.name': 'PDF metadata',
+  'tool.pdf-metadata.description':
+    'See what a PDF says about itself: title, author, program, dates, XMP block and private data. Edit these entries or remove all of them. The file is never uploaded.',
+  'tool.pdf-metadata.keywords':
+    'pdf metadata properties title author subject keywords xmp info strip remove clean privacy anonymise edit',
+
   'pdf.drop.many': 'Drop PDFs here',
   'pdf.drop.manyButton': 'Choose PDFs',
   'pdf.drop.one': 'Drop a PDF here',
@@ -1711,6 +1723,128 @@ export const en = {
   'mac.vendor.error.notCsv': 'Only .csv files can be read.',
   'mac.vendor.error.timeout': 'Reading took longer than {seconds} seconds and was stopped.',
   'mac.vendor.error.failed': 'The files could not be read.',
+
+  'pdfprot.engine.label': 'Loading the PDF engine',
+  'pdfprot.engine.percent': '{percent} %',
+  'pdfprot.engine.loading': 'Loading the PDF engine…',
+  'pdfprot.engine.ready': 'The PDF engine is ready.',
+  'pdfprot.reading': 'Reading {name}…',
+  'pdfprot.opened.plain': '{name} has no password. You can protect it.',
+  'pdfprot.opened.password': '{name} is protected by a password. Enter it to remove it.',
+  'pdfprot.opened.restricted':
+    '{name} opens without a password but has restrictions. Enter the owner password to remove them.',
+  'pdfprot.mode': 'What do you want to do?',
+  'pdfprot.mode.add': 'Add a password',
+  'pdfprot.mode.remove': 'Remove a password',
+  'pdfprot.openPassword': 'Password to open the file',
+  'pdfprot.openPasswordHint':
+    'Everyone who opens the PDF has to type it. Leave it empty to only restrict printing, copying and editing.',
+  'pdfprot.openRepeat': 'Repeat the password to open the file',
+  'pdfprot.ownerPassword': 'Owner password (optional)',
+  'pdfprot.ownerPasswordHint':
+    'Needed to lift the restrictions below later. Without an owner password you cannot set restrictions.',
+  'pdfprot.ownerRepeat': 'Repeat the owner password',
+  'pdfprot.show': 'Show passwords',
+  'pdfprot.rights': 'What others may do with the file',
+  'pdfprot.rightsHint':
+    'Viewers follow these rules, but they are not a lock: only the password to open the file keeps the content private.',
+  'pdfprot.rightsNeedOwner': 'Enter an owner password to set restrictions.',
+  'pdfprot.print': 'Printing',
+  'pdfprot.print.full': 'Allowed',
+  'pdfprot.print.low': 'Low quality only',
+  'pdfprot.print.none': 'Not allowed',
+  'pdfprot.copy': 'Copy text and pictures',
+  'pdfprot.edit': 'Edit the content',
+  'pdfprot.annotate': 'Add comments and fill in forms',
+  'pdfprot.assemble': 'Insert, delete and rotate pages',
+  'pdfprot.noRecovery':
+    'A lost password cannot be recovered: nobody, including this tool, can open the file without it. Write them down before you protect the file.',
+  'pdfprot.password': 'Password',
+  'pdfprot.passwordHint':
+    'The password to open the file. If the file has restrictions, the owner password.',
+  'pdfprot.start.add': 'Protect PDF',
+  'pdfprot.start.remove': 'Remove password',
+  'pdfprot.working.add': 'Protecting…',
+  'pdfprot.working.remove': 'Removing the password…',
+  'pdfprot.cancelled': 'Cancelled.',
+  'pdfprot.done.add':
+    'Protected: {name} ({size}). Keep the passwords safe, they cannot be recovered.',
+  'pdfprot.done.remove': 'The password is removed: {name} ({size}).',
+  'pdfprot.result': 'Result',
+  'pdfprot.downloadFile': 'Download {name}',
+  'pdfprot.problem.none': 'Enter a password to open the file, an owner password, or both.',
+  'pdfprot.problem.invalid':
+    'A password cannot contain control characters such as line breaks, and can be at most {max} bytes long (umlauts and symbols take more than one).',
+  'pdfprot.problem.mismatch': 'The two entries do not match.',
+  'pdfprot.problem.same': 'The owner password must differ from the password to open the file.',
+  'pdfprot.problem.restrictions': 'Restrictions need an owner password.',
+  'pdfprot.issue.alreadyProtected':
+    '{name} already has a password or restrictions. Remove them first, then protect the file again.',
+  'pdfprot.issue.notProtected': '{name} has no password and no restrictions.',
+  'pdfprot.issue.wrongPassword': 'That password does not open {name}.',
+  'pdfprot.issue.ownerRequired':
+    '{name} has restrictions. Only the owner password removes them; the password to open the file is not enough.',
+  'pdfprot.issue.unverified':
+    'The new file did not pass the check that it asks for the password, so it was not made available. Nothing was uploaded. Please try again.',
+  'pdfprot.issue.engine':
+    'The PDF engine could not be loaded or stopped working. Reload the page and try again. Nothing was uploaded.',
+
+  'pdfmeta.reading': 'Reading {name}…',
+  'pdfmeta.opened': {
+    one: '{name} opened: {count} page.',
+    other: '{name} opened: {count} pages.',
+  },
+  'pdfmeta.summary': 'What the file says about itself',
+  'pdfmeta.created': 'Created',
+  'pdfmeta.modified': 'Modified',
+  'pdfmeta.other': 'Other entries',
+  'pdfmeta.other.item': '{key}: {value}',
+  'pdfmeta.xmp.none': 'No XMP block.',
+  'pdfmeta.xmp.summary': {
+    one: 'XMP block: {count} property, {size}',
+    other: 'XMP block: {count} properties, {size}',
+  },
+  'pdfmeta.xmp.unreadable': 'XMP block: {size}, could not be read.',
+  'pdfmeta.xmp.truncated': 'Only the first {count} properties are listed.',
+  'pdfmeta.xmp.list': 'Properties of the XMP block',
+  'pdfmeta.private': {
+    one: 'Private data of programs in {count} place.',
+    other: 'Private data of programs in {count} places.',
+  },
+  'pdfmeta.noPrivate': 'No private data of programs.',
+  'pdfmeta.id': 'The file has an ID that tells copies of a document apart.',
+  'pdfmeta.noId': 'The file has no ID.',
+  'pdfmeta.signed':
+    'This file is digitally signed. A changed copy no longer carries a valid signature.',
+  'pdfmeta.mode': 'What do you want to do?',
+  'pdfmeta.mode.edit': 'Edit the entries',
+  'pdfmeta.mode.strip': 'Remove all metadata',
+  'pdfmeta.field.title': 'Title',
+  'pdfmeta.field.author': 'Author',
+  'pdfmeta.field.subject': 'Subject',
+  'pdfmeta.field.keywords': 'Keywords',
+  'pdfmeta.field.creator': 'Created with',
+  'pdfmeta.field.creatorHint': 'The program that made the original document.',
+  'pdfmeta.field.producer': 'Converted by',
+  'pdfmeta.field.producerHint': 'The program that wrote the PDF.',
+  'pdfmeta.editHint':
+    'An empty entry is removed. If the file has an XMP block, it is rewritten to say the same; its other properties are dropped. The dates and the other entries stay.',
+  'pdfmeta.stripHint':
+    'Removes title, author, subject, keywords, “Created with” and “Converted by”, the other entries and both dates, the XMP block, the private data of programs and the file ID. Pages, text, pictures, bookmarks and attachments stay as they are; comments keep their author and date; metadata inside a picture (such as the EXIF data of a photo) is not touched.',
+  'pdfmeta.noChange': 'Change at least one entry to create a copy.',
+  'pdfmeta.start.edit': 'Create a copy with these entries',
+  'pdfmeta.start.strip': 'Create a copy without metadata',
+  'pdfmeta.working.edit': 'Creating the copy…',
+  'pdfmeta.working.strip': 'Removing the metadata…',
+  'pdfmeta.cancelled': 'Cancelled.',
+  'pdfmeta.done.edit': 'Copy created: {name} ({size}).',
+  'pdfmeta.done.strip': 'The metadata is removed: {name} ({size}).',
+  'pdfmeta.result': 'Result',
+  'pdfmeta.downloadFile': 'Download {name}',
+  'pdfprot.problem.repeat': 'Repeat the passwords to make sure they are right.',
+  'pdfmeta.strip.current': 'What is removed',
+  'pdfprot.problem.nothing':
+    'Without a password to open the file, withhold at least one right, or the file is not protected.',
 } as const satisfies Readonly<Record<string, Message>>;
 
 export type MessageKey = keyof typeof en;

@@ -41,6 +41,7 @@ function messageOf(error: unknown): string {
   if (typeof error === 'object' && error !== null && 'message' in error) {
     return String(error.message);
   }
+  // Stryker disable next-line StringLiteral: the text is only tested against `/encrypted/i`, so any text without "encrypted" in it (the empty one or another) is the same.
   return typeof error === 'string' ? error : '';
 }
 
@@ -151,6 +152,7 @@ function keepAnnotation(context: PDFContext, annotation: PDFDict): boolean {
     }
     return true;
   }
+  // Stryker disable next-line ConditionalExpression: without the first test `MARKUP.has(undefined)` is false too, so a missing subtype is dropped all the same; the test only narrows the type.
   if (subtype === undefined || !MARKUP.has(subtype)) {
     return false;
   }
@@ -167,6 +169,7 @@ function isolatePage(document: PDFDocument, index: number): void {
   const annots = lookupAs(context, node, 'Annots', isArray);
   if (annots !== undefined) {
     const kept: PDFObject[] = [];
+    // Stryker disable next-line EqualityOperator: `annots.get(annots.size())` is `undefined`, which `context.lookup` passes on and which is no dictionary, so the extra turn keeps nothing.
     for (let at = 0; at < annots.size(); at += 1) {
       const entry = annots.get(at);
       const annotation = context.lookup(entry);
@@ -185,14 +188,13 @@ function isolatePage(document: PDFDocument, index: number): void {
   node.delete(PDFName.of('AA'));
 }
 
-/** A source that could not be used: the issue and, when it is one file, which one. */
+/** A source that could not be used: the issue and, when it is one file, which one. It never leaves `buildPdfs`. */
 class SourceFailure extends Error {
   readonly issue: PdfIssue;
   readonly source: number;
 
   constructor(issue: PdfIssue, source: number) {
-    super(`PDF problem in source ${String(source)}: ${issue}`);
-    this.name = 'SourceFailure';
+    super(issue);
     this.issue = issue;
     this.source = source;
   }
@@ -203,7 +205,7 @@ function checkPart(
   spec: OutputSpec,
   source: number,
   pages: readonly { readonly index: number; readonly turn: number }[],
-  pageCount: number | undefined,
+  pageCount: number,
 ): void {
   for (const page of pages) {
     if (!Number.isInteger(page.index) || page.index < 0) {
@@ -212,7 +214,7 @@ function checkPart(
     if (!Number.isInteger(page.turn) || page.turn < 0 || page.turn > 270 || page.turn % 90 !== 0) {
       throw new TypeError(`${spec.name}: a turn of ${String(page.turn)} degrees is not allowed`);
     }
-    if (pageCount !== undefined && page.index >= pageCount) {
+    if (page.index >= pageCount) {
       throw new TypeError(
         `${spec.name}: page ${String(page.index + 1)} does not exist in source ${String(source)}`,
       );
@@ -223,11 +225,8 @@ function checkPart(
 /** The bytes in a buffer of their own (a view into a larger buffer is copied), so the buffer can be moved. */
 export function ownBuffer(bytes: Uint8Array): Uint8Array<ArrayBuffer> {
   const { buffer } = bytes;
-  if (
-    buffer instanceof ArrayBuffer &&
-    bytes.byteOffset === 0 &&
-    bytes.byteLength === buffer.byteLength
-  ) {
+  // A view that is as long as its buffer starts at 0, so no test of the offset is needed.
+  if (buffer instanceof ArrayBuffer && bytes.byteLength === buffer.byteLength) {
     return new Uint8Array(buffer);
   }
   return bytes.slice();
@@ -294,6 +293,7 @@ export async function buildPdfs(
         }
         const copies = await output.copyPages(document, indices);
         copies.forEach((copy, at) => {
+          // Stryker disable next-line OptionalChaining: `copyPages` returns one page per index asked for, so `part.pages[at]` always exists; `?.` only satisfies `noUncheckedIndexedAccess`.
           const turn = part.pages[at]?.turn ?? 0;
           if (turn !== 0) {
             copy.setRotation(degrees(addTurn(normalizeRotation(copy.getRotation().angle), turn)));

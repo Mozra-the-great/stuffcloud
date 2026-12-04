@@ -38,12 +38,14 @@ export function remove(pages: Pages, ids: ReadonlySet<number>): Pages {
  */
 export function shift(pages: Pages, ids: ReadonlySet<number>, direction: -1 | 1): Pages {
   const result = [...pages];
+  // Stryker disable next-line ArithmeticOperator: `last + 2` only adds two steps whose index is outside the list (`undefined`), which the loop skips.
   const last = result.length - 1;
   for (let step = 0; step <= last; step += 1) {
     const index = direction === -1 ? step : last - step;
     const neighbour = index + direction;
     const page = result[index];
     const other = result[neighbour];
+    // Stryker disable next-line ConditionalExpression: `index` runs from 0 to `last`, so `page` always exists; only `other` can be missing (at the edge).
     if (page !== undefined && other !== undefined && ids.has(page.id) && !ids.has(other.id)) {
       result[index] = other;
       result[neighbour] = page;

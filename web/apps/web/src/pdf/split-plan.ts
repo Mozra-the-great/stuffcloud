@@ -35,6 +35,7 @@ function specs(
     parts: [
       {
         source: 0,
+        // Stryker disable next-line ArrayDeclaration: `names` and `groups` are made from the same list of ranges, so `groups[at]` always exists; `?? []` only satisfies `noUncheckedIndexedAccess`.
         pages: (groups[at] ?? []).map((index) => ({ index, turn: 0 })),
       },
     ],

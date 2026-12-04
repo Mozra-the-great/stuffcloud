@@ -48,9 +48,10 @@ export function parseRanges(text: string, total: number): RangeResult {
       return { ok: false, problem: { code: 'syntax', text: item } };
     }
     const from = Number(match[1]);
+    // The dash and the digits after it are one optional group: no group, no dash (`5`); a dash with
+    // nothing behind it (`5-`) runs to the last page.
     const rest = match[2];
-    const dash = item.includes('-');
-    const to = !dash ? from : rest === undefined || rest === '' ? total : Number(rest);
+    const to = rest === undefined ? from : rest === '' ? total : Number(rest);
     for (const page of [from, to]) {
       if (page < 1 || page > total) {
         return { ok: false, problem: { code: 'outside', page, total } };

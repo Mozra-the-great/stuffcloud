@@ -70,6 +70,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   schedule runs on at month ends and leap years, next runs across daylight saving changes and for zones with a quarter-hour offset,
   and the fallback list of time zones; equivalent mutants are marked in the source with a proof. The unused third unit form in German
   and three redundant checks (the size of a day-of-week star, the guard of `L-n`, `Asia/Kolkata` in the fallback list) are gone. (#230)
+- No surviving mutant in the JSON, YAML and XML converter (#162): the exact shape of every error (a field that is absent is absent), the
+  limits of input, values, depth, characters and result at exactly the limit, the notes of every direction, the YAML reader's options
+  (always YAML 1.2 core, no anchors in the output), numbers that XML text stands for, line and column after every kind of line break, the
+  offsets after comments, CDATA sections and instructions, references and the code points they may name, the syntax of attributes and
+  of the document type, the paths and codes of write errors, the depth of the output, the cache of valid names, the message of every
+  error that leaves a field out, and `worker.ts` run as a worker. Equivalent mutants are marked in the source with a proof; checks that
+  changed nothing are gone (`isFormat`'s `typeof`, the `notes` that a YAML or XML read never has, the bounds checks of the XML
+  reader's line counter and space skipper, a stack check that the root already implies, the number branch of both path writers). (#231)
 - Measured cost of the full StrykerJS run in ADR 0007 (#162): the tools in four local shards took 2.3 to over 3.5 hours each, the
   end of a run is slow where the tests use large inputs, so the shards of `web-mutants-full` get 330 minutes instead of 120. (#192)
 - Mutation testing of the Python CI helpers (#161, ADR 0007 addendum): job `mutation-python` in `ci.yml` (part of

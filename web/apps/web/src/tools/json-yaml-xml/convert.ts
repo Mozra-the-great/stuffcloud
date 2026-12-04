@@ -26,7 +26,8 @@ export const FORMATS = ['json', 'yaml', 'xml'] as const;
 export type Format = (typeof FORMATS)[number];
 
 export function isFormat(value: unknown): value is Format {
-  return typeof value === 'string' && (FORMATS as readonly string[]).includes(value);
+  // `includes` compares with `===`, so a value that is not a string is never found
+  return (FORMATS as readonly unknown[]).includes(value);
 }
 
 /** Longest input accepted, in characters. */
@@ -108,7 +109,8 @@ interface Read {
   readonly value: unknown;
   /** The document as read, when it is JSON (so a JSON to JSON run keeps every digit). */
   readonly node?: JsonNode;
-  readonly notes: readonly Note[];
+  /** What a JSON read lost (a number with too many digits); YAML and XML lose nothing. */
+  readonly notes?: readonly Note[];
 }
 
 class Problem extends Error {
@@ -124,6 +126,7 @@ function problem(error: ConvertError): never {
 // -- reading -------------------------------------------------------------------------------
 
 function readJson(text: string): Read {
+  // Stryker disable next-line ObjectLiteral: `{}` leaves `strict` undefined, which the reader treats like `false`
   const result = parseJson(text, { strict: false });
   if (!result.ok) {
     const { error } = result;
@@ -152,6 +155,7 @@ function readYaml(text: string): Read {
       prettyErrors: false,
       uniqueKeys: true,
       // Always YAML 1.2 core: a `%YAML 1.1` line would switch on merge keys, which copy.
+      // Stryker disable next-line StringLiteral: the schema is named by `(typeof schema === 'string' && schema) || 'core'`, so "" is `core` too
       schema: 'core',
       version: '1.2',
     });
@@ -169,11 +173,8 @@ function readYaml(text: string): Read {
         detail: first.message,
       });
     }
-    return { value: document.toJS({ maxAliasCount: ALIAS_LIMIT }) as unknown, notes: [] };
+    return { value: document.toJS({ maxAliasCount: ALIAS_LIMIT }) as unknown };
   } catch (error: unknown) {
-    if (error instanceof Problem) {
-      throw error;
-    }
     if (error instanceof ReferenceError) {
       // The alias limit of the reader: "Excessive alias count indicates a resource exhaustion attack".
       return problem({ where: 'read', format: 'yaml', code: 'aliasLimit', max: ALIAS_LIMIT });
@@ -222,7 +223,7 @@ function readXml(text: string, typed: boolean): Read {
       ...(error.expected === undefined ? {} : { expected: error.expected }),
     });
   }
-  return { value: typed ? typify(result.value) : result.value, notes: [] };
+  return { value: typed ? typify(result.value) : result.value };
 }
 
 // -- checking ------------------------------------------------------------------------------
@@ -237,17 +238,14 @@ function pathOf(trail: Trail | undefined): string {
   for (let step = trail; step !== undefined; step = step.parent) {
     keys.push(step.key);
   }
-  return keys
-    .reverse()
-    .reduce<string>(
-      (path, key) =>
-        typeof key === 'number'
-          ? `${path}[${String(key)}]`
-          : /^[A-Za-z_$][\w$]*$/.test(key)
-            ? `${path}.${key}`
-            : `${path}[${JSON.stringify(key)}]`,
-      '$',
-    );
+  return keys.reverse().reduce<string>(
+    // A number (an index) never looks like a name, so it is written in brackets, as a number.
+    (path, key) =>
+      /^[A-Za-z_$][\w$]*$/.test(String(key))
+        ? `${path}.${String(key)}`
+        : `${path}[${JSON.stringify(key)}]`,
+    '$',
+  );
 }
 
 export interface Checked {
@@ -289,6 +287,9 @@ export function checkData(root: unknown, finite: boolean): Checked {
     if (depth > MAX_DEPTH) {
       problem({ where: 'limit', format: 'json', code: 'tooDeep', max: MAX_DEPTH });
     }
+    if (typeof value === 'boolean') {
+      continue;
+    }
     if (value === null) {
       nulls += 1;
     } else if (typeof value === 'string') {
@@ -306,8 +307,6 @@ export function checkData(root: unknown, finite: boolean): Checked {
           path: pathOf(trail),
         });
       }
-    } else if (typeof value === 'boolean') {
-      continue;
     } else if (Array.isArray(value)) {
       const items = value as readonly unknown[];
       // XML writes the key of a list again for every item, as the open and the close tag.
@@ -330,7 +329,7 @@ export function checkData(root: unknown, finite: boolean): Checked {
         where: 'write',
         format: 'json',
         code: 'notData',
-        found: typeof value === 'object' ? 'object' : typeof value,
+        found: typeof value,
         path: pathOf(trail),
       });
     }
@@ -343,6 +342,7 @@ function sorted(value: unknown): unknown {
   }
   if (typeof value === 'object' && value !== null) {
     const result: Record<string, unknown> = {};
+    // Stryker disable next-line EqualityOperator: the keys of an object are distinct, so `a` and `b` are never equal
     const keys = Object.keys(value).sort((a, b) => (a < b ? -1 : 1));
     for (const key of keys) {
       setOwn(result, key, sorted((value as Readonly<Record<string, unknown>>)[key]));
@@ -419,21 +419,20 @@ export function convert(input: Input): Output {
       (input.to === 'json' && input.from !== 'json') ||
       (input.to === 'yaml' && input.from === 'json');
     const checked = checkData(read.value, finite);
-    const notes: Note[] = input.from === 'json' ? [...read.notes] : [];
+    const notes: Note[] = [...(read.notes ?? [])];
     if (input.to === 'xml' && checked.nulls > 0) {
       notes.push({ kind: 'nulls', count: checked.nulls });
     }
     if (outputEstimate(checked, input.indent) > MAX_OUTPUT_CHARS) {
       problem({ where: 'limit', format: input.to, code: 'tooLarge', max: MAX_OUTPUT_CHARS });
     }
-    if (input.from === 'json' && input.to === 'json' && read.node !== undefined) {
+    // Only a JSON read has a `node`
+    if (input.to === 'json' && read.node !== undefined) {
       return {
         ok: true,
-        text: formatJson(read.node, {
-          indent: input.indent === 'tab' ? 'tab' : input.indent,
-          sortKeys: input.sortKeys,
-        }),
-        notes: notes.filter((note) => note.kind !== 'bigNumbers'),
+        text: formatJson(read.node, { indent: input.indent, sortKeys: input.sortKeys }),
+        // The digits are written as they were read, so the note about digits that were lost does not apply.
+        notes: [],
       };
     }
     // YAML and XML numbers are plain values here: only JSON text can carry a digit too many.

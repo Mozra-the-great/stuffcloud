@@ -4,15 +4,16 @@
  * pixels, so the size of an image is known before anything is decoded (a decompression bomb is a
  * small file with a huge header).
  *
- * Every number is read through a `Reader`, which answers `undefined` for a read that does not fit
- * the bytes it has. A header that is cut off, or lies about its own length, therefore ends in
- * `undefined` (not an image) and never in an exception or a read past the end.
+ * Every number is read through a `Reader`, which throws a `ShortRead` for a read that does not fit
+ * the bytes it has; `sniffImage` turns that into "not an image". A header that is cut off, or lies
+ * about its own length, therefore never reads past the end and never leaks an exception.
  */
 
 export type ImageFormat = 'jpeg' | 'png' | 'webp' | 'gif' | 'bmp';
 
 /** EXIF orientation: where the first row and column of the stored picture sit when it is shown. */
-export type ExifOrientation = 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8;
+const ORIENTATIONS = [1, 2, 3, 4, 5, 6, 7, 8] as const;
+export type ExifOrientation = (typeof ORIENTATIONS)[number];
 
 export interface ImageInfo {
   readonly format: ImageFormat;
@@ -25,7 +26,10 @@ export interface ImageInfo {
   readonly channels: number;
 }
 
-class Reader {
+/** A read past the end of the bytes. */
+export class ShortRead extends Error {}
+
+export class Reader {
   readonly #view: DataView;
 
   constructor(
@@ -39,44 +43,67 @@ class Reader {
     return this.bytes.length;
   }
 
-  u8(at: number): number | undefined {
-    return at < this.length ? this.#view.getUint8(at) : undefined;
+  #need(at: number, size: number): void {
+    if (at + size > this.length) {
+      throw new ShortRead();
+    }
   }
 
-  u16(at: number): number | undefined {
-    return at + 2 <= this.length ? this.#view.getUint16(at, this.little) : undefined;
+  u8(at: number): number {
+    this.#need(at, 1);
+    return this.#view.getUint8(at);
+  }
+
+  u16(at: number): number {
+    this.#need(at, 2);
+    return this.#view.getUint16(at, this.little);
   }
 
   /** Three bytes, least significant first (the WebP size fields). */
-  u24(at: number): number | undefined {
-    const low = this.u16(at);
-    const high = this.u8(at + 2);
-    return low === undefined || high === undefined ? undefined : low | (high << 16);
+  u24(at: number): number {
+    return this.u16(at) | (this.u8(at + 2) << 16);
   }
 
-  u32(at: number): number | undefined {
-    return at + 4 <= this.length ? this.#view.getUint32(at, this.little) : undefined;
+  u32(at: number): number {
+    this.#need(at, 4);
+    return this.#view.getUint32(at, this.little);
   }
 
-  i32(at: number): number | undefined {
-    return at + 4 <= this.length ? this.#view.getInt32(at, this.little) : undefined;
+  i32(at: number): number {
+    this.#need(at, 4);
+    return this.#view.getInt32(at, this.little);
   }
 
   /** Whether the bytes from `at` on are `text` (characters) or the given byte values. */
   starts(at: number, text: readonly number[] | string): boolean {
-    const expected =
-      typeof text === 'string' ? Array.from(text, (char) => char.charCodeAt(0)) : text;
-    return expected.every((byte, n) => this.bytes[at + n] === byte);
+    return startsWith(this.bytes, at, text);
+  }
+}
+
+function startsWith(bytes: Uint8Array, at: number, text: readonly number[] | string): boolean {
+  const expected = typeof text === 'string' ? Array.from(text, (char) => char.charCodeAt(0)) : text;
+  return expected.every((byte, n) => bytes[at + n] === byte);
+}
+
+/** Runs a reader of a header: what runs past the end of the bytes gives `undefined`. */
+export function attempt<T>(read: () => T): T | undefined {
+  try {
+    return read();
+  } catch (error: unknown) {
+    if (error instanceof ShortRead) {
+      return undefined;
+    }
+    throw error;
   }
 }
 
 function info(
   format: ImageFormat,
-  width: number | undefined,
-  height: number | undefined,
+  width: number,
+  height: number,
   extra: { orientation?: ExifOrientation; channels?: number } = {},
 ): ImageInfo | undefined {
-  if (width === undefined || height === undefined || width < 1 || height < 1) {
+  if (width < 1 || height < 1) {
     return undefined;
   }
   return {
@@ -88,14 +115,6 @@ function info(
   };
 }
 
-function plusOne(value: number | undefined): number | undefined {
-  return value === undefined ? undefined : value + 1;
-}
-
-function low14(value: number | undefined): number | undefined {
-  return value === undefined ? undefined : value & 0x3fff;
-}
-
 function png(r: Reader): ImageInfo | undefined {
   // Right after the signature: the IHDR chunk, 13 bytes long, with the size as two integers.
   if (!r.starts(12, 'IHDR') || r.u32(8) !== 13) {
@@ -104,39 +123,29 @@ function png(r: Reader): ImageInfo | undefined {
   return info('png', r.u32(16), r.u32(20));
 }
 
-/** The corner of the first frame of a GIF, found after the colour table and the extension blocks; `undefined` when the data ends first. */
+/** The corner of the first frame of a GIF, found after the colour table and the extension blocks. */
 function firstFrame(r: Reader): { right: number; bottom: number } | undefined {
   const packed = r.u8(10);
-  if (packed === undefined) {
-    return undefined;
-  }
   let at = 13 + (packed >= 0x80 ? 3 * 2 ** ((packed & 7) + 1) : 0);
   for (;;) {
     const block = r.u8(at);
     if (block === 0x2c) {
-      const left = r.u16(at + 1);
-      const top = r.u16(at + 3);
-      const width = r.u16(at + 5);
-      const height = r.u16(at + 7);
-      return left === undefined || top === undefined || width === undefined || height === undefined
-        ? undefined
-        : { right: left + width, bottom: top + height };
+      return {
+        right: r.u16(at + 1) + r.u16(at + 5),
+        bottom: r.u16(at + 3) + r.u16(at + 7),
+      };
     }
     if (block !== 0x21) {
       return undefined;
     }
     // An extension: a label, then data in sub-blocks that end with a block of length 0.
     at += 2;
-    for (;;) {
-      const size = r.u8(at);
-      if (size === undefined) {
-        return undefined;
-      }
+    let size = r.u8(at);
+    while (size !== 0) {
       at += 1 + size;
-      if (size === 0) {
-        break;
-      }
+      size = r.u8(at);
     }
+    at += 1;
   }
 }
 
@@ -145,13 +154,8 @@ function firstFrame(r: Reader): { right: number; bottom: number } | undefined {
  * grow the picture to the frame, so the larger of the two is what has to fit the memory guard).
  */
 function gif(r: Reader): ImageInfo | undefined {
-  const width = r.u16(6);
-  const height = r.u16(8);
-  if (width === undefined || height === undefined) {
-    return undefined;
-  }
-  const frame = firstFrame(r);
-  return info('gif', Math.max(width, frame?.right ?? 0), Math.max(height, frame?.bottom ?? 0));
+  const frame = attempt(() => firstFrame(r));
+  return info('gif', Math.max(r.u16(6), frame?.right ?? 0), Math.max(r.u16(8), frame?.bottom ?? 0));
 }
 
 function bmp(r: Reader): ImageInfo | undefined {
@@ -160,64 +164,58 @@ function bmp(r: Reader): ImageInfo | undefined {
     // The old OS/2 header: unsigned 16-bit sizes.
     return info('bmp', r.u16(18), r.u16(20));
   }
-  if (header === undefined || header < 40) {
+  if (header < 40) {
     return undefined;
   }
   // A negative height means the rows are stored top-down; the size is its size.
-  const height = r.i32(22);
-  return info('bmp', r.i32(18), height === undefined ? undefined : Math.abs(height));
+  return info('bmp', r.i32(18), Math.abs(r.i32(22)));
 }
 
 function webp(r: Reader): ImageInfo | undefined {
-  if (!r.starts(8, 'WEBP')) {
+  if (!r.starts(0, 'RIFF') || !r.starts(8, 'WEBP')) {
     return undefined;
   }
   // The size sits at a different place in each of the three kinds.
   if (r.starts(12, 'VP8X')) {
-    return info('webp', plusOne(r.u24(24)), plusOne(r.u24(27)));
+    return info('webp', r.u24(24) + 1, r.u24(27) + 1);
   }
   if (r.starts(12, 'VP8L') && r.u8(20) === 0x2f) {
     const bits = r.u32(21);
-    return bits === undefined
-      ? undefined
-      : info('webp', (bits & 0x3fff) + 1, ((bits >>> 14) & 0x3fff) + 1);
+    return info('webp', (bits & 0x3fff) + 1, ((bits >>> 14) & 0x3fff) + 1);
   }
   if (r.starts(12, 'VP8 ') && r.starts(23, [0x9d, 0x01, 0x2a])) {
-    return info('webp', low14(r.u16(26)), low14(r.u16(28)));
+    return info('webp', r.u16(26) & 0x3fff, r.u16(28) & 0x3fff);
   }
   return undefined;
 }
 
 /** Reads the orientation tag (0x0112) from the payload of an EXIF segment; 1 when it is not there or not sane. */
 function exifOrientation(payload: Uint8Array): ExifOrientation {
-  const head = new Reader(payload, false);
-  if (!head.starts(0, 'Exif\0\0')) {
+  return attempt(() => readOrientation(payload)) ?? 1;
+}
+
+function readOrientation(payload: Uint8Array): ExifOrientation {
+  if (!startsWith(payload, 0, 'Exif\0\0')) {
     return 1;
   }
   // The TIFF header follows: a byte order mark, 42, and where the first directory starts.
-  const little = head.starts(6, 'II');
-  if (!little && !head.starts(6, 'MM')) {
+  const little = startsWith(payload, 6, 'II');
+  if (!little && !startsWith(payload, 6, 'MM')) {
     return 1;
   }
   const tiff = new Reader(payload.subarray(6), little);
-  const directory = tiff.u32(4);
-  const count = directory === undefined ? undefined : tiff.u16(directory);
-  if (tiff.u16(2) !== 42 || directory === undefined || count === undefined) {
+  if (tiff.u16(2) !== 42) {
     return 1;
   }
+  const directory = tiff.u32(4);
+  const count = tiff.u16(directory);
   for (let n = 0; n < count; n += 1) {
     const entry = directory + 2 + n * 12;
-    const tag = tiff.u16(entry);
-    if (tag === undefined) {
-      return 1;
-    }
-    if (tag === 0x0112) {
+    if (tiff.u16(entry) === 0x0112) {
       // Type 3 (a 16-bit integer), one value.
       const value = tiff.u16(entry + 8);
       const sane = tiff.u16(entry + 2) === 3 && tiff.u32(entry + 4) === 1;
-      return sane && value !== undefined && value >= 1 && value <= 8
-        ? (value as ExifOrientation)
-        : 1;
+      return sane ? (ORIENTATIONS.find((orientation) => orientation === value) ?? 1) : 1;
     }
   }
   return 1;
@@ -242,10 +240,10 @@ function jpeg(r: Reader): ImageInfo | undefined {
   let orientation: ExifOrientation = 1;
   let at = 2;
   for (;;) {
-    const marker = r.u8(at + 1);
-    if (r.u8(at) !== 0xff || marker === undefined) {
+    if (r.u8(at) !== 0xff) {
       return undefined;
     }
+    const marker = r.u8(at + 1);
     if (marker === 0xff) {
       // A fill byte before a marker.
       at += 1;
@@ -260,7 +258,7 @@ function jpeg(r: Reader): ImageInfo | undefined {
       return undefined;
     }
     const length = r.u16(at + 2);
-    if (length === undefined || length < 2 || at + 2 + length > r.length) {
+    if (length < 2 || at + 2 + length > r.length) {
       return undefined;
     }
     if (marker === 0xe1 && orientation === 1) {
@@ -270,12 +268,11 @@ function jpeg(r: Reader): ImageInfo | undefined {
       return undefined;
     }
     if (isDecodableFrame(marker)) {
-      const channels = r.u8(at + 9);
       // Only 8 bits per sample, and a frame header that holds height, width and the channel count.
-      if (length < 8 || r.u8(at + 4) !== 8 || channels === undefined) {
+      if (length < 8 || r.u8(at + 4) !== 8) {
         return undefined;
       }
-      return info('jpeg', r.u16(at + 7), r.u16(at + 5), { orientation, channels });
+      return info('jpeg', r.u16(at + 7), r.u16(at + 5), { orientation, channels: r.u8(at + 9) });
     }
     at += 2 + length;
   }
@@ -289,20 +286,19 @@ function jpeg(r: Reader): ImageInfo | undefined {
 export function sniffImage(bytes: Uint8Array): ImageInfo | undefined {
   const big = new Reader(bytes, false);
   const little = new Reader(bytes, true);
-  if (big.starts(0, [0xff, 0xd8])) {
-    return jpeg(big);
-  }
-  if (big.starts(0, [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])) {
-    return png(big);
-  }
-  if (big.starts(0, 'GIF87a') || big.starts(0, 'GIF89a')) {
-    return gif(little);
-  }
-  if (big.starts(0, 'BM')) {
-    return bmp(little);
-  }
-  if (big.starts(0, 'RIFF')) {
+  return attempt(() => {
+    if (big.starts(0, [0xff, 0xd8])) {
+      return jpeg(big);
+    }
+    if (big.starts(0, [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])) {
+      return png(big);
+    }
+    if (big.starts(0, 'GIF87a') || big.starts(0, 'GIF89a')) {
+      return gif(little);
+    }
+    if (big.starts(0, 'BM')) {
+      return bmp(little);
+    }
     return webp(little);
-  }
-  return undefined;
+  });
 }

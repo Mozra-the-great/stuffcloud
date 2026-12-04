@@ -59,9 +59,9 @@ function guardPixels(info: ImageInfo): ImageIssue | undefined {
     : undefined;
 }
 
-/** A grey or colour JPEG is written into the PDF as it is; CMYK and everything else is decoded. */
+/** A grey or colour JPEG is written into the PDF as it is; CMYK and everything else is decoded (only a JPEG has channels). */
 function passesThrough(info: ImageInfo): boolean {
-  return info.format === 'jpeg' && (info.channels === 1 || info.channels === 3);
+  return info.channels === 1 || info.channels === 3;
 }
 
 /** What a header says about an image the tool can use, or why it cannot be used. */

@@ -231,3 +231,11 @@ describe('stripJpeg: the edges', () => {
     ]);
   });
 });
+
+describe('stripJpeg: bytes that are no marker', () => {
+  it('stops at a byte that should start a marker and is none, and so finds no picture', () => {
+    // A byte pair that would read as a segment of length 2 if it were taken for a marker.
+    const input = bytes(SOI, DQT, [0x00, 0x7a, 0x00, 0x02], SOF, SOS, ENTROPY, EOI);
+    expect(() => stripJpeg(input)).toThrow('no picture data');
+  });
+});

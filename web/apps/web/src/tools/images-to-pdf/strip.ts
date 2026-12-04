@@ -1,3 +1,5 @@
+import { attempt, Reader } from './sniff.ts';
+
 /**
  * Takes a JPEG apart and puts back only what a viewer needs to show the picture. A photo carries a
  * lot besides its pixels: EXIF (where it was taken, which camera, when, a small copy of the
@@ -28,22 +30,26 @@ function isInsideScan(next: number): boolean {
   return next === 0x00 || (next >= 0xd0 && next <= 0xd7);
 }
 
-/** The end of the entropy-coded data that starts at `from`: the first 0xFF that begins a real marker, or the end of the file. */
-function endOfScan(view: DataView, from: number): number {
+/** The first 0xFF from `from` on that begins a real marker; throws a short read where the bytes end first. */
+function findMarker(r: Reader, from: number): number {
   let at = from;
-  while (at + 1 < view.byteLength) {
-    if (view.getUint8(at) !== 0xff) {
+  for (;;) {
+    if (r.u8(at) !== 0xff) {
       at += 1;
-    } else if (isInsideScan(view.getUint8(at + 1))) {
+    } else if (isInsideScan(r.u8(at + 1))) {
       at += 2;
-    } else if (view.getUint8(at + 1) === 0xff) {
+    } else if (r.u8(at + 1) === 0xff) {
       // A fill byte before the marker.
       at += 1;
     } else {
       return at;
     }
   }
-  return view.byteLength;
+}
+
+/** The end of the entropy-coded data that starts at `from`: the next real marker, or the end of the file. */
+function endOfScan(r: Reader, from: number): number {
+  return attempt(() => findMarker(r, from)) ?? r.length;
 }
 
 /**
@@ -52,38 +58,43 @@ function endOfScan(view: DataView, from: number): number {
  * marker.
  */
 export function stripJpeg(bytes: Uint8Array): Uint8Array<ArrayBuffer> {
-  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const r = new Reader(bytes, false);
   const pieces: Uint8Array[] = [Uint8Array.from(SOI)];
-  let scanned = false;
+  // Set from inside the reader below.
+  const seen = { scan: false };
   let at = 2;
-  while (at + 2 <= bytes.length && view.getUint8(at) === 0xff) {
-    const marker = view.getUint8(at + 1);
-    if (marker === 0xff) {
-      // A fill byte before a marker.
-      at += 1;
-    } else if (marker === 0xd9) {
-      break;
-    } else if (isStandalone(marker)) {
-      at += 2;
-    } else {
-      const length = at + 4 <= bytes.length ? view.getUint16(at + 2) : 0;
-      if (length < 2 || at + 2 + length > bytes.length) {
+  // The segments run until the end marker, until something that is no marker, until a segment that
+  // does not fit, or until the bytes end.
+  attempt(() => {
+    while (r.u8(at) === 0xff) {
+      const marker = r.u8(at + 1);
+      if (marker === 0xff) {
+        // A fill byte before a marker.
+        at += 1;
+      } else if (marker === 0xd9) {
         break;
-      }
-      const end = at + 2 + length;
-      if (KEEP.has(marker)) {
-        pieces.push(bytes.subarray(at, end));
-      }
-      at = end;
-      if (marker === START_OF_SCAN) {
-        scanned = true;
-        const finish = endOfScan(view, at);
-        pieces.push(bytes.subarray(at, finish));
-        at = finish;
+      } else if (isStandalone(marker)) {
+        at += 2;
+      } else {
+        const length = r.u16(at + 2);
+        const end = at + 2 + length;
+        if (length < 2 || end > r.length) {
+          break;
+        }
+        if (KEEP.has(marker)) {
+          pieces.push(bytes.subarray(at, end));
+        }
+        at = end;
+        if (marker === START_OF_SCAN) {
+          seen.scan = true;
+          const finish = endOfScan(r, at);
+          pieces.push(bytes.subarray(at, finish));
+          at = finish;
+        }
       }
     }
-  }
-  if (!scanned) {
+  });
+  if (!seen.scan) {
     throw new Error('the JPEG has no picture data');
   }
   pieces.push(Uint8Array.from(EOI));

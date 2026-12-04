@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { sniffImage } from '../../src/tools/images-to-pdf/sniff.ts';
+import { attempt, ShortRead, sniffImage } from '../../src/tools/images-to-pdf/sniff.ts';
 import {
   bmp,
   bytes,
@@ -302,13 +302,13 @@ describe('sniffImage: the first frame of a GIF', () => {
     const trailer = gifWithFrame(
       [10, 10],
       { left: 0, top: 0, width: 500, height: 500 },
-      { blocks: bytes(0x3b) },
+      { blocks: bytes(0x3b, 0x00, 0x00) },
     );
     expect(sniffImage(trailer)).toMatchObject({ width: 10, height: 10 });
     const odd = gifWithFrame(
       [10, 10],
       { left: 0, top: 0, width: 500, height: 500 },
-      { blocks: bytes(0x99, 0x00) },
+      { blocks: bytes(0x99, 0x00, 0x00) },
     );
     expect(sniffImage(odd)).toMatchObject({ width: 10, height: 10 });
   });
@@ -538,5 +538,79 @@ describe('sniffImage: EXIF orientation of a JPEG', () => {
     expect(
       sniffImage(jpeg({ width: 3, height: 2, before: [segment(0xe1, atEnd)] }))?.orientation,
     ).toBe(1);
+  });
+});
+
+describe('sniffImage: the last checks of each reader', () => {
+  const frame = jpeg({ width: 7, height: 8 }).subarray(2);
+
+  it('does not read a RIFF file that is no WebP, nor a WebP without the RIFF mark', () => {
+    const notRiff = webp('lossy', 10, 10);
+    notRiff.set(bytes('RIFX'), 0);
+    expect(sniffImage(notRiff)).toBeUndefined();
+    expect(sniffImage(webp('lossy', 10, 10))).toBeDefined();
+  });
+
+  it('reads a byte order mark that is neither II nor MM as no EXIF', () => {
+    // The directory is written big-endian and valid; only the mark ("IM") is wrong.
+    const entry = [{ tag: 0x0112, type: 3, count: 1, value: 6 }];
+    const wrong = exif(entry, { little: false, order: 'IM' });
+    const file = jpeg({ width: 30, height: 20, before: [segment(0xe1, wrong)] });
+    expect(sniffImage(file)?.orientation).toBe(1);
+    const right = exif(entry, { little: false });
+    expect(
+      sniffImage(jpeg({ width: 30, height: 20, before: [segment(0xe1, right)] }))?.orientation,
+    ).toBe(6);
+  });
+
+  it('reads only as many directory entries as the directory says', () => {
+    // What follows the last entry looks like an orientation entry; it is the next-directory field.
+    const none = exif([{ tag: 0x0112, type: 3, count: 1, value: 6 }], { claimed: 0 });
+    expect(
+      sniffImage(jpeg({ width: 30, height: 20, before: [segment(0xe1, none)] }))?.orientation,
+    ).toBe(1);
+    const one = exif(
+      [
+        { tag: 0x010f, type: 2, count: 1, value: 0 },
+        { tag: 0x0112, type: 3, count: 1, value: 6 },
+      ],
+      {
+        claimed: 1,
+      },
+    );
+    expect(
+      sniffImage(jpeg({ width: 30, height: 20, before: [segment(0xe1, one)] }))?.orientation,
+    ).toBe(1);
+  });
+
+  it('takes a byte that starts no marker for the end of the markers, even when a frame follows', () => {
+    const file = bytes(0xff, 0xd8, [0x00, 0xe0, 0x00, 0x02], frame);
+    expect(sniffImage(file)).toBeUndefined();
+  });
+
+  it('refuses a lossless frame, even when a baseline frame follows it', () => {
+    const lossless = segment(0xc3, bytes(8, [0, 5], [0, 5], 1, [1, 0x11, 0]));
+    expect(sniffImage(bytes(0xff, 0xd8, lossless, frame))).toBeUndefined();
+  });
+
+  it('knows the end of a GIF block list from a block it does not know, even with a frame after it', () => {
+    // (the cases are in the GIF tests above; this one checks the trailer byte on its own)
+    expect(sniffImage(bytes('GIF89a', u16(3, true), u16(4, true), [0, 0, 0], 0x3b))).toMatchObject({
+      width: 3,
+      height: 4,
+    });
+  });
+});
+
+describe('attempt', () => {
+  const fail = (error: Error): number => {
+    throw error;
+  };
+
+  it('turns a read past the end into undefined, and lets every other error through', () => {
+    expect(attempt(() => 5)).toBe(5);
+    expect(attempt(() => fail(new ShortRead()))).toBeUndefined();
+    expect(() => attempt(() => fail(new Error('something else')))).toThrow('something else');
+    expect(() => attempt(() => fail(new TypeError('not a short read')))).toThrow(TypeError);
   });
 });

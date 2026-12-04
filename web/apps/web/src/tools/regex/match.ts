@@ -42,6 +42,7 @@ export function isInput(value: unknown): value is Input {
     typeof record['pattern'] === 'string' &&
     typeof record['flags'] === 'string' &&
     typeof record['text'] === 'string' &&
+    // Stryker disable next-line ConditionalExpression: Number.isSafeInteger is false for what is no number, so the type check only narrows the type
     typeof record['maxMatches'] === 'number' &&
     Number.isSafeInteger(record['maxMatches']) &&
     record['maxMatches'] >= 1

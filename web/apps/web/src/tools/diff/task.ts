@@ -8,8 +8,6 @@ import type { TaskContext } from '@stuffcloud/tools';
 
 export type DiffUnit = 'lines' | 'words';
 
-export const DIFF_UNITS: readonly DiffUnit[] = ['lines', 'words'];
-
 export interface Input {
   readonly before: string;
   readonly after: string;
@@ -100,6 +98,7 @@ export function isInput(value: unknown): value is Input {
     typeof record['after'] === 'string' &&
     (record['unit'] === 'lines' || record['unit'] === 'words') &&
     typeof record['ignoreWhitespace'] === 'boolean' &&
+    // Stryker disable next-line ConditionalExpression: `Number.isSafeInteger` is false for what is not a number, the `typeof` is for the type
     typeof record['context'] === 'number' &&
     Number.isSafeInteger(record['context']) &&
     record['context'] >= -1 &&
@@ -194,17 +193,14 @@ function alignLines(
 ): LineRun[] | undefined {
   if (old.length === 0 || fresh.length === 0) {
     return [
+      // Stryker disable next-line ConditionalExpression,ArrayDeclaration: a run of no lines adds no row, so the runs are the same with or without it
       ...(old.length === 0 ? [] : [{ kind: 'removed' as const, count: old.length }]),
+      // Stryker disable next-line ConditionalExpression,ArrayDeclaration: a run of no lines adds no row, so the runs are the same with or without it
       ...(fresh.length === 0 ? [] : [{ kind: 'added' as const, count: fresh.length }]),
     ];
   }
   const key = (line: string): string =>
-    ignoreWhitespace
-      ? line
-          .split(/\s+/)
-          .filter((word) => word !== '')
-          .join(' ')
-      : line;
+    ignoreWhitespace ? line.trim().split(/\s+/).join(' ') : line;
   const parts = diffArrays(old.map(key), fresh.map(key), { timeout });
   if (parts === undefined) {
     return undefined;
@@ -230,8 +226,10 @@ function lineRows(input: Input): { rows: Row[]; stats: Stats; degraded: boolean 
   let added = 0;
   let removed = 0;
   let unchanged = 0;
+  // Stryker disable next-line EqualityOperator: the pass after the last run finds no run and ends at the guard below
   for (let index = 0; index < runs.length; index += 1) {
     const run = runs[index];
+    // Stryker disable next-line ConditionalExpression,LogicalOperator,BlockStatement: `index` is below the length, and a run of no lines adds no row (a removed one pairs with nothing)
     if (run === undefined || run.count === 0) {
       continue;
     }
@@ -258,6 +256,7 @@ function lineRows(input: Input): { rows: Row[]; stats: Stats; degraded: boolean 
       after += 1;
       added += 1;
       removed += 1;
+      // Stryker disable next-line StringLiteral: `line` is below both lengths, the fallbacks are for the type
       const { left, right } = pair(gone[line] ?? '', came[line] ?? '', input.ignoreWhitespace);
       rows.push({ kind: 'changed', before, after, left, right });
     }
@@ -283,33 +282,33 @@ export function fold(rows: readonly Row[], context: number): Row[] {
   if (context < 0) {
     return [...rows];
   }
-  const keep = new Array<boolean>(rows.length).fill(false);
+  const keep = new Set<number>();
   for (const [index, row] of rows.entries()) {
     if (row.kind === 'same') {
       continue;
     }
-    for (
-      let near = Math.max(0, index - context);
-      near <= Math.min(rows.length - 1, index + context);
-      near += 1
-    ) {
-      keep[near] = true;
+    // Stryker disable next-line ArithmeticOperator: a row past the end is never asked for
+    const last = Math.min(rows.length - 1, index + context);
+    for (let near = Math.max(0, index - context); near <= last; near += 1) {
+      keep.add(near);
     }
   }
   const folded: Row[] = [];
   let index = 0;
+  // Stryker disable next-line EqualityOperator: the pass after the last row finds no row and ends at the guard below
   while (index < rows.length) {
     const row = rows[index];
+    // Stryker disable next-line ConditionalExpression,BlockStatement: `index` is below the length
     if (row === undefined) {
       break;
     }
-    if (keep[index] === true || row.kind !== 'same') {
+    if (keep.has(index)) {
       folded.push(row);
       index += 1;
       continue;
     }
     let end = index;
-    while (end < rows.length && keep[end] !== true) {
+    while (end < rows.length && !keep.has(end)) {
       end += 1;
     }
     const count = end - index;
@@ -328,7 +327,7 @@ function wordsOf(segments: readonly Segment[]): Stats {
   let removed = 0;
   let unchanged = 0;
   for (const segment of segments) {
-    const count = segment.text.split(/\s+/).filter((word) => word !== '').length;
+    const count = segment.text.match(/\S+/g)?.length ?? 0;
     if (segment.kind === 'added') {
       added += count;
     } else if (segment.kind === 'removed') {
@@ -351,9 +350,10 @@ export function runTask(input: Input, { progress }: TaskContext): Output {
       input.ignoreWhitespace,
       input.budgetMs ?? TIME_BUDGET_MS,
     );
+    // Only a pair of texts with something on both sides is ever aligned, so both are in the replaced text.
     const segments: Segment[] = found ?? [
-      ...(input.before === '' ? [] : [{ text: input.before, kind: 'removed' as const }]),
-      ...(input.after === '' ? [] : [{ text: input.after, kind: 'added' as const }]),
+      { text: input.before, kind: 'removed' },
+      { text: input.after, kind: 'added' },
     ];
     output = { unit: 'words', segments, stats: wordsOf(segments), degraded: found === undefined };
   } else {

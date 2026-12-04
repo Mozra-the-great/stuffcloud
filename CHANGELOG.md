@@ -119,6 +119,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   source with a proof; checks that changed nothing are gone (a clause kind string that was only compared with `block`, the fixed
   `contentIndent`, the redundant `kind` and bound checks of the tokenizer and the layout, dead resets of the spacing state, the
   duplicate `ties` keyword, four call-like type names that are no keyword in any dialect). (#237)
+- No surviving mutant in the hash tool and the text tools (#162): a pasted checksum with a character that is not hexadecimal in front,
+  pieces of a hash that end at a block boundary, a carriage return in every case style, runs of digits as one word, sentence starts
+  (two spaces after the full stop, digits in front of the first letter), the counters on a space with a mark behind or in front of
+  it, the lines and paragraphs of texts with white space only, the dedupe of lines that differ in inner white space or in the case of
+  `ß`, the pad width of numbered lines, the transliteration of `ð`, `þ`, `ı` and `ħ`, letters with two accents, no match of a
+  pattern, the guard on the worker input field by field, and `worker.ts` run as a worker. Equivalent mutants are marked in the source
+  with a proof; checks that changed nothing are gone (the empty-block test of the SHA feed and the `< 2` shortcut of the integer root,
+  the `^` alternative of the sentence start and its second anchored regex, the `+` of a white space split that is filtered anyway,
+  `trim()` over lines that are already trimmed, the `typeof` in front of `includes` and `Number.isSafeInteger`). (#239)
 - Measured cost of the full StrykerJS run in ADR 0007 (#162): the tools in four local shards took 2.3 to over 3.5 hours each, the
   end of a run is slow where the tests use large inputs, so the shards of `web-mutants-full` get 330 minutes instead of 120. (#192)
 - Mutation testing of the Python CI helpers (#161, ADR 0007 addendum): job `mutation-python` in `ci.yml` (part of

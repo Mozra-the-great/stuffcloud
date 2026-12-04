@@ -27,6 +27,7 @@ export function wordsOf(line: string): string[] {
 }
 
 function capitalise(word: string): string {
+  // Stryker disable next-line StringLiteral: a word is a match of `WORD`, which is never empty, so the first character always exists
   const [first = '', ...rest] = word;
   return first.toUpperCase() + rest.join('').toLowerCase();
 }
@@ -46,10 +47,10 @@ function sentenceCase(line: string): string {
   return line
     .toLowerCase()
     .replace(
-      /(^|[.!?…]\s+)(\p{L})/gu,
+      /([.!?…]\s+)(\p{L})/gu,
       (_, lead: string, letter: string) => lead + letter.toUpperCase(),
     )
-    .replace(/^(\P{L}*)(\p{L})/u, (_, lead: string, letter: string) => lead + letter.toUpperCase());
+    .replace(/\p{L}/u, (letter) => letter.toUpperCase());
 }
 
 function convertLine(line: string, style: CaseStyle): string {

@@ -65,11 +65,11 @@ function runs(
   include: (column: number, row: number) => boolean,
 ): readonly Rect[] {
   const rects: Rect[] = [];
-  for (let row = 0; row < matrix.size; row += 1) {
+  for (const [row, line] of matrix.modules.entries()) {
     let start = -1;
+    // The step past the last column ends a run that reaches the edge: there is no module there, so it is not dark.
     for (let column = 0; column <= matrix.size; column += 1) {
-      const filled =
-        column < matrix.size && matrix.modules[row]?.[column] === true && include(column, row);
+      const filled = line[column] === true && include(column, row);
       if (filled && start < 0) {
         start = column;
       } else if (!filled && start >= 0) {

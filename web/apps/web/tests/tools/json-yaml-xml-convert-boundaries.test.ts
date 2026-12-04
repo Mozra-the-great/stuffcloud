@@ -57,7 +57,7 @@ function notesOf(
 function error(from: Format, to: Format, text: string, extra: Partial<Input> = {}): ConvertError {
   const result = run(from, to, text, extra);
   if (result.ok) {
-    throw new Error(`converted without an error: ${result.text}`);
+    throw new Error(`converted without an error: ${result.text.slice(0, 200)}`);
   }
   return result.error;
 }

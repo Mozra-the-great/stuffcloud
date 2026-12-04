@@ -17,7 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   with the highest resolution that fits, before anything is drawn. Image to PDF to image keeps the size at the chosen
   resolution (end-to-end test). Limits per job (also on all decoded pixels together and on what the images add to the file) are in the ADR; pdf.js skips images beyond 64 megapixels. File names drop bidi controls.
   The shell budget goes from 112 to 115 KiB (new catalogue texts) and `pdf-pages` from 23 to 24 KiB; the new tools have budgets
-  of 22 + 175 KiB and 22 + 845 KiB (`docs/PERFORMANCE.md`).
+  of 22 + 176 KiB and 22 + 845 KiB (`docs/PERFORMANCE.md`). (#236)
 - Season decoration in the web UI (#199, SPEC 12, [ADR 0016](docs/adr/0016-kern-is-the-design-source.md) addendum): after the
   first render the shell lazy-loads the season layer, which reads the `appearance` settings group (default `auto` when it
   cannot be read) and applies it with kern's `setSeason`; kern's `SeasonDecor` draws the backdrop and the strips under the

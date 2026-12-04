@@ -152,7 +152,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   answer fails the next test anyway, the first `skip` of the member loop, the anchors of the identifier and hexadecimal-digit
   patterns, the cut of a bad number in front of `slice`, the second check of an unquoted key, the early return of `pathAt`, the
   empty-escape test of the path parser, the options of `Intl.ListFormat` that are its defaults); the key sort now breaks a tie by
-  position instead of leaning on the comparator. (#PR)
+  position instead of leaning on the comparator. (#248)
 - No surviving mutant in the MAC address tool (#162): where a dot, a group of four digits and a group of two meet (`aa.bb.cc.dd.ee.ff`
   is no address, `aabb-ccdd-eeff` is), an odd number of digits, the six styles, the dotted style for fewer than two bytes, every
   line ending, empty row and quoted field of a vendor CSV file, a header with padding and capitals, rows without the column, the lookup

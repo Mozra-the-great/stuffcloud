@@ -17,7 +17,7 @@ test.describe('a fixed set', () => {
     await page.goto('/');
     await expect(page.getByRole('heading', { level: 1 })).toHaveText(HOME);
     const header = page.getByRole('banner');
-    const button = header.getByRole('button', { name: 'Christmas' });
+    const button = header.getByRole('button', { name: 'Christmas (season)' });
     await expect(button).toBeVisible();
     await expect(button).toHaveAttribute('aria-expanded', 'false');
     // Decoration only: hidden from assistive technology, never in the way of a click or the focus.
@@ -35,6 +35,10 @@ test.describe('a fixed set', () => {
     await expect(page.getByRole('button', { name: 'Dark mode' })).toHaveCount(0);
     await expect(header.getByRole('combobox')).toHaveCount(0);
     await expect(header.locator('.k-theme-toggle')).toHaveCount(0);
+    // The page theme is not touched: `index.html` has `data-theme="code"` and kern leaves it as it is.
+    await expect(page.locator('html')).toHaveAttribute('data-theme', 'code');
+    // The visible text is the set name; the accessible name says what the button is for (kern 0.17.0).
+    await expect(button).toContainText('Christmas');
     await a11y.check(page, 'season christmas');
     await attachScreenshot(page, testInfo, 'season-christmas-desktop');
 
@@ -62,7 +66,7 @@ test.describe('a fixed set', () => {
 
     // The visitor's choice stays in this browser; the button stays to switch it on again.
     await page.reload();
-    await expect(header.getByRole('button', { name: 'Christmas' })).toBeVisible();
+    await expect(header.getByRole('button', { name: 'Christmas (season)' })).toBeVisible();
     await expect(page.locator('.k-season-decor')).toHaveCount(0);
   });
 
@@ -78,7 +82,7 @@ test.describe('a fixed set', () => {
     await attachScreenshot(page, testInfo, 'season-christmas-390');
     const header = page.getByRole('banner');
     await header.getByRole('button', { name: 'Menu' }).click();
-    const button = header.getByRole('button', { name: 'Christmas' });
+    const button = header.getByRole('button', { name: 'Christmas (season)' });
     await expect(button).toBeVisible();
     await expectNoHorizontalScroll(page);
     await a11y.check(page, 'season phone menu');
@@ -101,7 +105,7 @@ test.describe('a fixed set', () => {
       if (await menu.isVisible()) {
         await menu.click();
       }
-      await header.getByRole('button', { name: 'Christmas' }).click();
+      await header.getByRole('button', { name: 'Christmas (season)' }).click();
       await expect(page.locator('.season-card')).toBeVisible();
       await expectNoHorizontalScroll(page);
     }
@@ -110,9 +114,9 @@ test.describe('a fixed set', () => {
   test('speaks the app’s language', async ({ page }) => {
     await page.goto('/');
     const header = page.getByRole('banner');
-    await expect(header.getByRole('button', { name: 'Christmas' })).toBeVisible();
+    await expect(header.getByRole('button', { name: 'Christmas (season)' })).toBeVisible();
     await header.getByRole('button', { name: 'Deutsch' }).click();
-    await expect(header.getByRole('button', { name: 'Weihnachten' })).toBeVisible();
+    await expect(header.getByRole('button', { name: 'Weihnachten (Saison)' })).toBeVisible();
   });
 });
 

@@ -1,4 +1,5 @@
 import type { BrowserContext, Page, Request, WebSocket } from '@playwright/test';
+import { TOOL_CATEGORIES } from '@stuffcloud/tools';
 import { describe, expect, it, vi } from 'vitest';
 import { createA11yGate } from '../e2e/support/a11y.ts';
 import { noise, sampleFile, sha256Hex } from '../e2e/support/files.ts';
@@ -8,6 +9,7 @@ import {
   fileNeedles,
   ignoredHosts,
   inspect,
+  isAppAddress,
   isIgnoredHost,
   Navigations,
   NetworkRecorder,
@@ -154,10 +156,7 @@ describe('inspect', () => {
     expect(inspect(request(), ORIGIN)).toEqual([]);
     expect(inspect(request({ method: 'HEAD' }), ORIGIN)).toEqual([]);
     expect(
-      inspect(
-        request({ url: `${ORIGIN}/tools/sample-tool?category=text`, resourceType: 'document' }),
-        ORIGIN,
-      ),
+      inspect(request({ url: `${ORIGIN}/tools/sample-tool`, resourceType: 'document' }), ORIGIN),
     ).toEqual([]);
   });
 
@@ -238,6 +237,93 @@ describe('inspect', () => {
   });
 });
 
+describe('the address of a page (a document request)', () => {
+  const page = (path: string, overrides: Partial<RecordedRequest> = {}): RecordedRequest =>
+    request({ url: `${ORIGIN}${path}`, resourceType: 'document', ...overrides });
+  const check = (path: string, overrides: Partial<RecordedRequest> = {}): Rule[] =>
+    rules(inspect(page(path, overrides), ORIGIN));
+
+  it('accepts any route without a query string, the not-found page included', () => {
+    for (const path of ['/', '/tools', '/tools/base64', '/nowhere', '/this/is/not/a/page']) {
+      expect(check(path), path).toEqual([]);
+    }
+  });
+
+  it('accepts the category filter of the tool list with each known category, and only that', () => {
+    expect(TOOL_CATEGORIES.length).toBeGreaterThan(0);
+    for (const category of TOOL_CATEGORIES) {
+      expect(check(`/tools?category=${category}`), category).toEqual([]);
+    }
+  });
+
+  it('flags any other query string on a page, however short', () => {
+    for (const path of [
+      '/?d=1',
+      '/?x',
+      '/tools/base64?d=1',
+      '/tools/sample-tool?category=text',
+      '/nowhere?category=pdf',
+      '/tools/?category=pdf',
+      '/tools?d=1',
+      '/tools?category',
+      '/tools?category=',
+      '/tools?category=nope',
+      '/tools?category=PDF',
+      '/tools?category=pdf&d=1',
+      '/tools?d=1&category=pdf',
+      '/tools?category=pdf&category=text',
+      '/tools?category=pdf%00',
+      '/tools?category=%70df',
+      '/tools?category=pdf=',
+      '/tools?category=pdfx',
+      '/tools?Category=pdf',
+      '/tools?category[]=pdf',
+      '/tools?category=eyJrIjoiZGF0YSJ9',
+    ]) {
+      expect(check(path), path).toEqual(['query']);
+    }
+  });
+
+  it('says how long the query string is, not what it holds', () => {
+    const [violation] = inspect(page('/?d=abcdef'), ORIGIN);
+    expect(violation?.rule).toBe('query');
+    expect(violation?.detail).toBe('a document request carries a query string of 9 characters');
+  });
+
+  it('flags data in the query of a page whatever its encoding, and finds the content too when it can', () => {
+    const file = noise(300, 21);
+    const needles = fileNeedles(file);
+    // Compressed or encrypted data is no needle: the query rule is the only one that sees it.
+    const disguised = Buffer.from(file).reverse().toString('base64url');
+    expect(rules(inspect(page(`/?d=${disguised}`), ORIGIN, needles))).toEqual(['query']);
+    // A raw copy is found by both rules.
+    expect(rules(inspect(page(`/?d=${file.toString('hex')}`), ORIGIN, needles))).toEqual([
+      'query',
+      'content',
+    ]);
+  });
+
+  it('keeps the other rules for a page, and treats the request of a worker as no page', () => {
+    expect(check('/tools/base64', { method: 'POST' })).toEqual(['method']);
+    expect(check('/tools/base64', { body: Buffer.from('x') })).toEqual(['body']);
+    expect(
+      rules(inspect(page('/tools/base64', { url: 'https://other.example/' }), ORIGIN)),
+    ).toEqual(['origin']);
+    // A document request of the worker is no navigation of the page: its path counts.
+    expect(check('/tools/base64', { serviceWorker: true })).toEqual(['path']);
+  });
+
+  it('is an address of the app without a query, or with the category filter alone', () => {
+    const address = (path: string): boolean => isAppAddress(new URL(path, ORIGIN));
+    expect(address('/')).toBe(true);
+    expect(address('/anything/at/all')).toBe(true);
+    expect(address('/tools?category=text')).toBe(true);
+    expect(address('/tools?category=text&x=1')).toBe(false);
+    expect(address('/x?category=text')).toBe(false);
+    expect(address('/?x')).toBe(false);
+  });
+});
+
 describe('the exemptions for the offline worker (ADR 0017)', () => {
   const NAV = `${ORIGIN}/tools/base64`;
   /** One navigation to `urls`, each; a fresh budget for every call, as `take` uses it up. */
@@ -292,6 +378,35 @@ describe('the exemptions for the offline worker (ADR 0017)', () => {
     expect(
       rules(inspect(request({ ...forwarded, url: withQuery }), ORIGIN, [], navigations(withQuery))),
     ).toEqual(['path']);
+  });
+
+  it('lets the worker pass on a navigation to the category filter, once, and no other query', () => {
+    const filter = `${ORIGIN}/tools?category=pdf`;
+    const forwarded = request({ url: filter, resourceType: 'fetch', serviceWorker: true });
+    const once = navigations(filter);
+    expect(inspect(forwarded, ORIGIN, [], once)).toEqual([]);
+    expect(rules(inspect(forwarded, ORIGIN, [], once))).toEqual(['path']);
+    // Without the navigation, as a page `fetch`, and for another type it is no exemption.
+    expect(rules(inspect(forwarded, ORIGIN))).toEqual(['path']);
+    expect(
+      rules(
+        inspect(request({ ...forwarded, serviceWorker: false }), ORIGIN, [], navigations(filter)),
+      ),
+    ).toEqual(['path']);
+    expect(
+      rules(
+        inspect(request({ ...forwarded, resourceType: 'script' }), ORIGIN, [], navigations(filter)),
+      ),
+    ).toEqual(['path']);
+    // Navigations to anything else with a query are no address of the app; nor does the page's
+    // own address (a violation as well) make the worker's pass-through one.
+    for (const other of ['/tools?category=nope', '/tools?category=pdf&d=1', '/?category=pdf']) {
+      const url = `${ORIGIN}${other}`;
+      expect(
+        rules(inspect(request({ ...forwarded, url }), ORIGIN, [], navigations(url))),
+        other,
+      ).toEqual(['path']);
+    }
   });
 
   it('lets the worker pass on one request for each navigation, and no repeat', () => {
@@ -572,6 +687,9 @@ describe('what the end-to-end server received', () => {
     expect(check(dest('empty', 'other.example'))).toEqual(['origin']);
     // A navigation of the browser is a document request, as for the page.
     expect(check({ target: '/tools/base64', ...dest('document') })).toEqual([]);
+    expect(check({ target: '/tools?category=pdf', ...dest('document') })).toEqual([]);
+    expect(check({ target: '/?d=1', ...dest('document') })).toEqual(['query']);
+    expect(check({ target: '/tools?category=pdf&d=1', ...dest('document') })).toEqual(['query']);
     expect(check({ method: 'POST', target: '/tools/base64', ...dest('document') })).toEqual([
       'method',
     ]);

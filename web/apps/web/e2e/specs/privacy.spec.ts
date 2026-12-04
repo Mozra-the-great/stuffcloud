@@ -75,7 +75,7 @@ test.describe('a tool run sends no file content', () => {
 });
 
 test.describe('the check can fail', () => {
-  // `leaky-tool` breaks the promise four ways. These tests turn the privacy rules off for the
+  // `leaky-tool` breaks the promise five ways. These tests turn the privacy rules off for the
   // run and assert that they would have fired: a check that cannot fail proves nothing.
   test.use({ enforcePrivacy: false });
 
@@ -134,6 +134,31 @@ test.describe('the check can fail', () => {
       }).toThrow(/file content found/);
     });
   }
+
+  test('data in the query string of a page address is caught without any file content', async ({
+    page,
+    context,
+    baseURL,
+    net,
+  }) => {
+    await blockLeaks(context, new URL(baseURL ?? '').origin);
+    await runLeak(page, net, {
+      button: 'Leak in a page address',
+      done: 'sent frame',
+      rules: ['query'],
+    });
+
+    // The frame is a document request; the data is disguised, so only the `query` rule can see it.
+    await expect
+      .poll(() => net.violations().some((violation) => violation.rule === 'query'))
+      .toBe(true);
+    const found = net.violations();
+    expect(found.map((violation) => violation.rule)).toEqual(['query']);
+    expect(found[0]?.detail).toMatch(/^a document request carries a query string/);
+    expect(() => {
+      net.assertClean();
+    }).toThrow(/a document request carries a query string/);
+  });
 
   test('a clean run on the same tool is not flagged', async ({ page, context, baseURL, net }) => {
     await blockLeaks(context, new URL(baseURL ?? '').origin);

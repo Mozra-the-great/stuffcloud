@@ -159,6 +159,7 @@ function readEscape(
       next: start + 2,
     };
   }
+  // Stryker disable next-line StringLiteral: the fallback is only tested for a digit, and neither '' nor the mutant text has one
   if (next === '0' && !/\d/.test(chars[start + 2] ?? '')) {
     return {
       char: undefined,
@@ -169,6 +170,7 @@ function readEscape(
   }
   if (/[1-9]/.test(next) && !inClass) {
     let end = start + 2;
+    // Stryker disable next-line StringLiteral: the fallback is only tested for a digit, and neither '' nor the mutant text has one
     while (/\d/.test(chars[end] ?? '')) {
       end += 1;
     }
@@ -194,14 +196,16 @@ function readEscape(
   if (next === 'u') {
     if (chars[start + 2] === '{' && unicode) {
       const close = chars.indexOf('}', start + 3);
-      const digits = close < 0 ? '' : chars.slice(start + 3, close).join('');
-      if (HEX.test(digits)) {
-        return {
-          char: undefined,
-          piece: codePointPiece(Number.parseInt(digits, 16)),
-          source: source(close + 1),
-          next: close + 1,
-        };
+      if (close !== -1) {
+        const braced = chars.slice(start + 3, close).join('');
+        if (HEX.test(braced)) {
+          return {
+            char: undefined,
+            piece: codePointPiece(Number.parseInt(braced, 16)),
+            source: source(close + 1),
+            next: close + 1,
+          };
+        }
       }
     }
     const digits = chars.slice(start + 2, start + 6).join('');
@@ -214,18 +218,18 @@ function readEscape(
       };
     }
   }
-  if (next === 'c' && /[A-Za-z]/.test(chars[start + 2] ?? '')) {
-    const letter = (chars[start + 2] ?? '').toUpperCase();
+  const controlLetter = chars[start + 2];
+  if (next === 'c' && controlLetter !== undefined && /[A-Za-z]/.test(controlLetter)) {
     return {
       char: undefined,
-      piece: { key: 'control', params: { letter } },
+      piece: { key: 'control', params: { letter: controlLetter.toUpperCase() } },
       source: source(start + 3),
       next: start + 3,
     };
   }
   if ((next === 'p' || next === 'P') && unicode && chars[start + 2] === '{') {
     const close = chars.indexOf('}', start + 3);
-    if (close > 0) {
+    if (close !== -1) {
       const property = chars.slice(start + 3, close).join('');
       const key: ExplainKey = next === 'p' ? 'property' : 'notProperty';
       return {
@@ -238,7 +242,7 @@ function readEscape(
   }
   if (next === 'k' && !inClass && chars[start + 2] === '<') {
     const close = chars.indexOf('>', start + 3);
-    if (close > 0) {
+    if (close !== -1) {
       const name = chars.slice(start + 3, close).join('');
       return {
         char: undefined,
@@ -260,6 +264,7 @@ function classEnd(
 ): { end: number; complex: boolean } {
   let depth = 0;
   let complex = false;
+  // Stryker disable next-line EqualityOperator: at `index === chars.length` the character is undefined, which no branch below matches
   for (let index = start; index < chars.length; index += 1) {
     const char = chars[index];
     if (char === '\\') {
@@ -326,10 +331,13 @@ export function explainPattern(pattern: string, flags: string): ExplainItem[] {
       return end + 1;
     }
     add(depth, source, { key: negated ? 'classStartNot' : 'classStart', params: {} });
-    const readAtom = (at: number): Atom =>
-      chars[at] === '\\'
-        ? readEscape(chars, at, true, unicode)
-        : { char: chars[at], piece: undefined, source: chars[at] ?? '', next: at + 1 };
+    const readAtom = (at: number): Atom => {
+      if (chars[at] === '\\') {
+        return readEscape(chars, at, true, unicode);
+      }
+      // Stryker disable next-line StringLiteral: `at` is always below `end`, so the character exists and the fallback is never used
+      return { char: chars[at], piece: undefined, source: chars[at] ?? '', next: at + 1 };
+    };
     while (index < end) {
       const first = readAtom(index);
       if (first.char !== undefined && chars[first.next] === '-' && first.next + 1 < end) {
@@ -346,6 +354,7 @@ export function explainPattern(pattern: string, flags: string): ExplainItem[] {
       add(
         depth + 1,
         first.source,
+        // Stryker disable next-line StringLiteral: without a piece the atom is a character (readEscape and readAtom set one of the two), so the fallback is never used
         first.piece ?? { key: 'literal', params: { text: first.char ?? '' } },
       );
       index = first.next;
@@ -355,14 +364,16 @@ export function explainPattern(pattern: string, flags: string): ExplainItem[] {
 
   let index = 0;
   while (index < chars.length) {
+    // Stryker disable next-line StringLiteral: `index` is below the length, so the character exists and the fallback is never used
     const char = chars[index] ?? '';
     if (char === '\\') {
       const atom = readEscape(chars, index, false, unicode);
-      if (atom.char !== undefined) {
-        literals.push({ text: atom.char, source: atom.source });
-      } else if (atom.piece !== undefined) {
+      if (atom.piece !== undefined) {
         flushLiterals();
         add(depth, atom.source, atom.piece);
+      } else {
+        // Stryker disable next-line StringLiteral: an atom has a piece or a character, so without a piece the fallback is never used
+        literals.push({ text: atom.char ?? '', source: atom.source });
       }
       index = atom.next;
     } else if (char === '[') {
@@ -378,23 +389,23 @@ export function explainPattern(pattern: string, flags: string): ExplainItem[] {
         header = { source: '(?=', piece: { key: 'lookahead', params: {} } };
       } else if (rest.startsWith('(?!')) {
         header = { source: '(?!', piece: { key: 'notLookahead', params: {} } };
-      } else if (rest.startsWith('(?<=')) {
+      } else if (rest === '(?<=') {
         header = { source: '(?<=', piece: { key: 'lookbehind', params: {} } };
-      } else if (rest.startsWith('(?<!')) {
+      } else if (rest === '(?<!') {
         header = { source: '(?<!', piece: { key: 'notLookbehind', params: {} } };
       } else if (rest.startsWith('(?<')) {
         const close = chars.indexOf('>', index + 3);
-        const name = chars.slice(index + 3, close < 0 ? index + 3 : close).join('');
+        const name = close === -1 ? '' : chars.slice(index + 3, close).join('');
         groups += 1;
         header = {
-          source: chars.slice(index, (close < 0 ? index + 2 : close) + 1).join(''),
+          source: chars.slice(index, (close === -1 ? index + 2 : close) + 1).join(''),
           piece: { key: 'groupNamed', params: { n: groups, name } },
         };
       } else if (rest.startsWith('(?')) {
         const colon = chars.indexOf(':', index + 2);
-        const modifiers = chars.slice(index + 2, colon < 0 ? index + 2 : colon).join('');
+        const modifiers = colon === -1 ? '' : chars.slice(index + 2, colon).join('');
         header = {
-          source: chars.slice(index, (colon < 0 ? index + 1 : colon) + 1).join(''),
+          source: chars.slice(index, (colon === -1 ? index + 1 : colon) + 1).join(''),
           piece: { key: 'modifiers', params: { modifiers } },
         };
       } else {
@@ -423,7 +434,7 @@ export function explainPattern(pattern: string, flags: string): ExplainItem[] {
         char === '^' ? (line ? 'startLine' : 'start') : line ? 'endLine' : 'end';
       add(depth, char, { key, params: {} });
       index += 1;
-    } else if (char === '*' || char === '+' || char === '?' || char === '{') {
+    } else {
       let source = char;
       let piece: Piece | undefined;
       if (char === '*') {
@@ -433,6 +444,7 @@ export function explainPattern(pattern: string, flags: string): ExplainItem[] {
       } else if (char === '?') {
         piece = { key: 'optional', params: {} };
       } else {
+        // QUANTIFIER starts with `^\{`: only a `{` can match, any other character is an ordinary one.
         const found = QUANTIFIER.exec(chars.slice(index).join(''));
         if (found !== null) {
           source = found[0];
@@ -447,7 +459,7 @@ export function explainPattern(pattern: string, flags: string): ExplainItem[] {
         }
       }
       if (piece === undefined) {
-        // A brace that starts no repetition is an ordinary character.
+        // A brace that starts no repetition, like any other plain character, is an ordinary one.
         literals.push({ text: char, source: char });
         index += 1;
       } else {
@@ -462,9 +474,6 @@ export function explainPattern(pattern: string, flags: string): ExplainItem[] {
         }
         add(depth, source, piece, lazy);
       }
-    } else {
-      literals.push({ text: char, source: char });
-      index += 1;
     }
   }
   flushLiterals();

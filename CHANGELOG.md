@@ -138,6 +138,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   with a proof; checks that changed nothing are gone (the empty-block test of the SHA feed and the `< 2` shortcut of the integer root,
   the `^` alternative of the sentence start and its second anchored regex, the `+` of a white space split that is filtered anyway,
   `trim()` over lines that are already trimmed, the `typeof` in front of `includes` and `Number.isSafeInteger`). (#239)
+- No surviving mutant in the user-agent parser (#162): every row of the crawler, library, browser and Android vendor tables is read
+  with a version of several parts and once behind text that would let a rule without its anchor or version match (a crawler-like
+  word in front, a library name after other text, a vendor name inside a model), the Gecko, WebKit and Blink rules (Gecko needs Firefox
+  and no AppleWebKit, an iPhone string that says Chrome stays WebKit, Chrome without AppleWebKit is no Blink), the PlayStation version,
+  the Nintendo systems, every spelling of ARM, the Android model (a two-letter locale, empty parts, the build marker, the SAMSUNG
+  prefix, a line break after the marker), every Linux distribution as a desktop, Samsung TVs with and without the hyphen and a KaiOS
+  phone. Equivalent mutants are marked in the source with a proof; checks that changed nothing are gone (the `undefined` half of the
+  empty-version test, the `?? ''` and `trim()` of the Nintendo name, the empty-model test and `trim()` of the Android model).
+  (#PR)
 - No surviving mutant in the MAC address tool (#162): where a dot, a group of four digits and a group of two meet (`aa.bb.cc.dd.ee.ff`
   is no address, `aabb-ccdd-eeff` is), an odd number of digits, the six styles, the dotted style for fewer than two bytes, every
   line ending, empty row and quoted field of a vendor CSV file, a header with padding and capitals, rows without the column, the lookup

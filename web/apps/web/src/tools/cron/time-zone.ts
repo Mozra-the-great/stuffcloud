@@ -3,7 +3,10 @@
  * a zone, and the instants at which a wall-clock time happens.
  */
 
-/** Zones offered when the browser cannot list them (`Intl.supportedValuesOf`). */
+/**
+ * Zones offered when the browser cannot list them (`Intl.supportedValuesOf`); the zones of `MODERN_NAMES`
+ * (Asia/Kolkata among them) come on top of this list.
+ */
 const FALLBACK_ZONES: readonly string[] = [
   'Africa/Cairo',
   'Africa/Johannesburg',
@@ -19,7 +22,6 @@ const FALLBACK_ZONES: readonly string[] = [
   'America/Toronto',
   'Asia/Dubai',
   'Asia/Hong_Kong',
-  'Asia/Kolkata',
   'Asia/Seoul',
   'Asia/Shanghai',
   'Asia/Singapore',
@@ -79,6 +81,7 @@ function formatterFor(timeZone: string): Intl.DateTimeFormat {
 
 /** Whether `name` is a time zone this browser knows. */
 export function isTimeZone(name: string): boolean {
+  // Stryker disable next-line ConditionalExpression,BlockStatement,StringLiteral: `new Intl.DateTimeFormat(locale, { timeZone: '' })` throws a `RangeError` (ECMA-402: the empty string is not a time zone name), which the `catch` below turns into the same `false`
   if (name === '') {
     return false;
   }
@@ -96,6 +99,7 @@ export function listTimeZones(): string[] {
     .supportedValuesOf;
   let names: readonly string[];
   try {
+    // Stryker disable next-line ConditionalExpression: calling `undefined` throws a `TypeError`, which the `catch` below turns into the same fallback
     names = supported === undefined ? FALLBACK_ZONES : supported('timeZone');
   } catch {
     names = FALLBACK_ZONES;
@@ -124,6 +128,7 @@ export function browserTimeZone(): string {
 export function wallTimeAt(instant: number, timeZone: string): WallTime {
   const fields: Record<string, number> = {};
   for (const part of formatterFor(timeZone).formatToParts(new Date(instant))) {
+    // Stryker disable next-line ConditionalExpression,StringLiteral: a literal part would only be stored under the key `literal`, which nothing reads
     if (part.type !== 'literal') {
       fields[part.type] = Number(part.value);
     }
@@ -196,6 +201,7 @@ export function offsetsAround(dayStart: number, timeZone: string): DayOffsets {
  */
 export function instantsOf(wall: number, offsets: DayOffsets): number[] {
   const early = wall - offsets.before;
+  // Stryker disable next-line ConditionalExpression,BlockStatement: without the shortcut the general path below gives the same single instant: with no switch `before === after`, so `late === early`, and exactly one of `early < at` and `late >= at` holds
   if (offsets.before === offsets.after) {
     return [early];
   }
@@ -207,5 +213,6 @@ export function instantsOf(wall: number, offsets: DayOffsets): number[] {
   if (late >= offsets.at) {
     instants.push(late);
   }
+  // Stryker disable next-line MethodExpression,ArrowFunction: the instants are pushed in ascending order already: with `before > after` (clock back) `late > early` and `early` goes first, and with `before < after` (clock forward) at most one of them is pushed (`late < early`, so `early < at` rules `late >= at` out)
   return instants.sort((a, b) => a - b);
 }

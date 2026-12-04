@@ -207,8 +207,8 @@ not open, the stickers and the font subsets the page did not need.
 
 **What the runtime cache adds:** a tool's files when the tool is opened (its chunks, workers and their assets), so
 each tool adds at most its two budgets above (`scriptKb` + `assetsKb`): 15 to 73 KiB of script for most tools, plus
-up to 845 KiB of assets for a PDF tool (the pdf.js engine, shared by the PDF tools: a visitor who uses all three
-stores it once). A visitor who opened every tool stores the shell plus at most the sum of the tool budgets (about 1.5 MiB
+up to 845 KiB of assets for a PDF tool (the pdf.js engine, shared by the PDF tools except images to PDF: a visitor who uses
+all four stores it once; images to PDF adds its own 176 KiB worker). A visitor who opened every tool stores the shell plus at most the sum of the tool budgets (about 1.5 MiB
 gzip, more decoded). A new
 build gets a new cache and the old one is deleted when the new worker takes over, so the storage never holds two builds
 for longer than the switch.

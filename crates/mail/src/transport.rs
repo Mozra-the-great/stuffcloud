@@ -316,7 +316,7 @@ mod tests {
             recording.send(&server, &first).await,
             Err(SendError::answered(FailureKind::Rejected, 550))
         );
-        assert!(recording.sent().is_empty());
+        assert_eq!(recording.sent(), Vec::<Outgoing>::new());
         assert_eq!(recording.send(&server, &first).await, Ok(()));
         assert_eq!(recording.send(&server, &mail("two")).await, Ok(()));
         let subjects: Vec<String> = clone.sent().into_iter().map(|m| m.subject).collect();

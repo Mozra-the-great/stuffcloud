@@ -887,7 +887,7 @@ mod tests {
         until(|| metrics_of(&state).contains(&counter("failed", 1))).await;
         until(|| log.text().contains("mail given up")).await;
         assert_eq!(recording.attempts(), 1);
-        assert!(recording.sent().is_empty());
+        assert_eq!(recording.sent(), Vec::<Outgoing>::new());
         let text = log.text();
         assert!(text.contains("mail given up"), "{text}");
         assert!(text.contains("SMTP 550"), "{text}");
@@ -943,7 +943,7 @@ mod tests {
         state.mailer().submit(job("alice", Language::En)).unwrap();
         until(|| metrics_of(&state).contains(&counter("failed", 1))).await;
         assert_eq!(recording.attempts(), 3);
-        assert!(recording.sent().is_empty());
+        assert_eq!(recording.sent(), Vec::<Outgoing>::new());
         assert!(metrics_of(&state).contains(&counter("retry", 2)));
     }
 
@@ -989,7 +989,7 @@ mod tests {
             )
             .unwrap();
         until(|| metrics_of(&state).contains("result=\"not_configured\"")).await;
-        assert!(recording.sent().is_empty());
+        assert_eq!(recording.sent(), Vec::<Outgoing>::new());
     }
 
     #[tokio::test]

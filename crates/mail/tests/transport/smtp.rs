@@ -61,7 +61,7 @@ async fn a_permanent_refusal_is_final_and_does_not_repeat_the_server_text() {
     let shown = error.to_string();
     assert_eq!(shown, "the server rejected the mail (SMTP 550)");
     assert!(!shown.contains("alice") && !shown.contains("unknown"));
-    assert!(fake.seen().messages.is_empty());
+    assert_eq!(fake.seen().messages, Vec::<String>::new());
 }
 
 #[tokio::test]
@@ -92,7 +92,7 @@ async fn an_answer_that_is_no_smtp_is_a_protocol_error() {
         .unwrap_err();
     assert_eq!(error, SendError::new(FailureKind::Protocol));
     assert!(error.is_transient());
-    assert!(fake.seen().messages.is_empty());
+    assert_eq!(fake.seen().messages, Vec::<String>::new());
 }
 
 #[tokio::test]

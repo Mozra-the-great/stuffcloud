@@ -734,6 +734,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - `claude.yml`: explicit `claude_args` tool allowlist
   (`--allowedTools Skill,Bash,Read,Edit,Write,Grep,Glob`) instead of the action's
   unrestricted default; documented in `docs/TEMPLATE-SETUP.md`.
+- Nightly `beta` job red again since 2026-11-27: the beta clippy (1.101) lint `assert_is_empty` flags `assert!(x.is_empty())` in the tests of the mail and app crates (`crates/mail/src/transport.rs`, `crates/mail/tests/transport/{smtp,tls}.rs`, `crates/app/src/mail.rs`, `crates/app/tests/integration/mail.rs`), which arrived after #163 fixed the same lint elsewhere; they are `assert_eq!(x, Vec::<T>::new())` now, which shows the value on failure. No check is relaxed. (#253)
 
 ### Changed
 - `claude-code-review.yml` replaced by the hardened nagellacke version

@@ -138,13 +138,15 @@ const STRICT_NUMBER = /^-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?$/;
 const LOOSE_NUMBER = /^([+-]?)(0|[1-9]\d*)?(?:\.(\d*))?(?:[eE]([+-]?\d+))?$/;
 const HEX_NUMBER = /^([+-]?)0[xX]([0-9a-fA-F]+)$/;
 const NUMBER_RUN = /[0-9A-Za-z.+-]/;
-const IDENTIFIER_START = /^[\p{ID_Start}$_]$/u;
-const IDENTIFIER_PART = /^[\p{ID_Continue}$‌‍]$/u;
+/** `char()` gives one code point, so the tests of the two identifier patterns need no anchors. */
+const IDENTIFIER_START = /[\p{ID_Start}$_]/u;
+const IDENTIFIER_PART = /[\p{ID_Continue}$‌‍]/u;
 const WORD_PART = /[\w$]/;
 const JSON5_SPACE = new Set(['\v', '\f', '\u00a0', '\ufeff', '\u2028', '\u2029']);
 const SIMPLE_ESCAPES = new Set(['"', '\\', '/', 'b', 'f', 'n', 'r', 't']);
-const HEX4 = /^[0-9a-fA-F]{4}$/;
-const HEX2 = /^[0-9a-fA-F]{2}$/;
+/** Run on a slice of at most 4 (2) characters: four (two) hexadecimal digits are all of it, so no anchors. */
+const HEX4 = /[0-9a-fA-F]{4}/;
+const HEX2 = /[0-9a-fA-F]{2}/;
 
 class Reader {
   position = 0;
@@ -183,10 +185,11 @@ class Reader {
   found(): string {
     const start = this.position;
     let end = start;
-    while (end < this.text.length && WORD_PART.test(this.text.charAt(end))) {
+    // At the end of the text `charAt` answers '', which is no word character.
+    while (WORD_PART.test(this.text.charAt(end))) {
       end += 1;
     }
-    return end - start > 1
+    return end > start
       ? this.text.slice(start, Math.min(end, start + 24))
       : describeChar(this.char());
   }
@@ -194,6 +197,7 @@ class Reader {
   /** The code point at the position as a string. */
   char(): string {
     const point = this.text.codePointAt(this.position);
+    // Stryker disable next-line StringLiteral: at the end of the text every caller only runs the answer through the identifier patterns, which refuse '' and any longer text alike.
     return point === undefined ? '' : String.fromCodePoint(point);
   }
 
@@ -209,7 +213,8 @@ class Reader {
       } else if (char === '/' && text.charAt(this.position + 1) === '/') {
         this.feature('comment', this.position);
         this.position += 2;
-        while (this.position < text.length && !'\n\r\u2028\u2029'.includes(this.peek())) {
+        // At the end of the text `peek()` is '', which `includes` finds in every string.
+        while (!'\n\r\u2028\u2029'.includes(this.peek())) {
           this.position += 1;
         }
       } else if (char === '/' && text.charAt(this.position + 1) === '*') {
@@ -242,7 +247,7 @@ class Reader {
     if (char === '-' || char === '+' || char === '.' || (char >= '0' && char <= '9')) {
       return this.number();
     }
-    if (char !== '' && /[A-Za-z]/.test(char)) {
+    if (/[A-Za-z]/.test(char)) {
       return this.word();
     }
     return this.unexpected('value');
@@ -274,7 +279,7 @@ class Reader {
     const start = this.position;
     let end = start;
     // A sign may be followed by the word `Infinity` or `NaN`.
-    while (end < text.length && NUMBER_RUN.test(text.charAt(end))) {
+    while (NUMBER_RUN.test(text.charAt(end))) {
       end += 1;
     }
     const token = text.slice(start, end);
@@ -282,6 +287,7 @@ class Reader {
     if (STRICT_NUMBER.test(token)) {
       return { kind: 'number', raw: token, start, end };
     }
+    // Stryker disable next-line Regex: a token starts with a sign, a dot or a digit, so a sign anywhere else can never be what turns it into `Infinity` or `NaN`.
     const signless = token.replace(/^[+-]/, '');
     if (signless === 'Infinity' || signless === 'NaN') {
       this.position = start;
@@ -290,7 +296,7 @@ class Reader {
     const raw = this.looseNumber(token);
     if (raw === undefined) {
       return this.fail('badNumber', start, {
-        found: token.length > 24 ? token.slice(0, 24) : token,
+        found: token.slice(0, 24),
       });
     }
     this.feature('number', start);
@@ -301,6 +307,7 @@ class Reader {
   looseNumber(token: string): string | undefined {
     const hex = HEX_NUMBER.exec(token);
     if (hex !== null) {
+      // Stryker disable next-line StringLiteral: group 2 (`+`) always takes part in the match; `?? '0'` only satisfies `noUncheckedIndexedAccess`.
       const digits = BigInt(`0x${hex[2] ?? '0'}`).toString();
       return hex[1] === '-' && digits !== '0' ? `-${digits}` : digits;
     }
@@ -408,24 +415,23 @@ class Reader {
     return this.fail('badEscape', slash, { found: `\\${char}` });
   }
 
-  key(): string {
+  /** A key in quotes or a JSON5 identifier; `expected` says what the reader was waiting for when it is neither. */
+  key(expected: JsonExpected): string {
     const char = this.peek();
     if (char === '"' || char === "'") {
       return this.string();
     }
     const start = this.position;
     const first = this.char();
-    if (first === '' || !IDENTIFIER_START.test(first)) {
-      return this.unexpected('key');
+    // At the end of the text `char()` is '', which is no identifier start.
+    if (!IDENTIFIER_START.test(first)) {
+      return this.unexpected(expected);
     }
     this.feature('unquotedKey', start);
     this.position += first.length;
-    while (this.position < this.text.length) {
-      const next = this.char();
-      if (!IDENTIFIER_PART.test(next)) {
-        break;
-      }
-      this.position += next.length;
+    // And no identifier part, so the loop ends there too.
+    while (IDENTIFIER_PART.test(this.char())) {
+      this.position += this.char().length;
     }
     return this.text.slice(start, this.position);
   }
@@ -439,14 +445,10 @@ class Reader {
       this.position += 1;
       return { kind: 'object', members, start, end: this.position };
     }
+    // Both ways into the loop (the brace, the comma) have skipped the white space already.
     for (;;) {
-      this.skip();
       const memberStart = this.position;
-      const char = this.peek();
-      if (char !== '"' && char !== "'" && !IDENTIFIER_START.test(this.char())) {
-        this.unexpected(members.length === 0 ? 'keyOrBrace' : 'key');
-      }
-      const key = this.key();
+      const key = this.key(members.length === 0 ? 'keyOrBrace' : 'key');
       this.skip();
       if (this.peek() !== ':') {
         this.unexpected('colon');
@@ -548,11 +550,17 @@ export interface FormatOptions {
   readonly sortKeys: boolean;
 }
 
-function compareKeys(a: JsonMember, b: JsonMember): number {
-  if (a.key === b.key) {
-    return 0;
-  }
-  return a.key < b.key ? -1 : 1;
+/**
+ * The members in the order of their keys (UTF-16 code units). Equal keys keep their order: the
+ * position settles a tie, so the result is the same whatever the sort does with equal elements.
+ */
+function sortedByKey(members: readonly JsonMember[]): JsonMember[] {
+  return members
+    .map((member, at) => ({ member, at }))
+    .sort((a, b) =>
+      a.member.key < b.member.key ? -1 : a.member.key > b.member.key ? 1 : a.at - b.at,
+    )
+    .map(({ member }) => member);
 }
 
 /** Writes a document as JSON text (strict, with the numbers exactly as read). */
@@ -580,7 +588,7 @@ export function formatJson(node: JsonNode, options: FormatOptions): string {
         if (current.members.length === 0) {
           return '{}';
         }
-        const members = options.sortKeys ? [...current.members].sort(compareKeys) : current.members;
+        const members = options.sortKeys ? sortedByKey(current.members) : current.members;
         const colon = compact ? ':' : ': ';
         const inner = members.map(
           (member) => `${JSON.stringify(member.key)}${colon}${write(member.value, level + 1)}`,
@@ -754,9 +762,8 @@ export function pathAt(root: JsonNode, offset: number): readonly PathSegment[] {
       }
       path.push(member.key);
       node = member.value;
-      if (offset < node.start) {
-        return path;
-      }
+      // An offset on the key is before the value, so no item or member of the value holds it and
+      // the next round ends here.
     } else {
       return path;
     }
@@ -782,21 +789,19 @@ export function parsePath(text: string): PathParse {
     if (char === '.' || (first && PLAIN_KEY.test(char))) {
       const start = char === '.' ? position + 1 : position;
       let end = start;
-      while (end < source.length && /[\w$]/.test(source.charAt(end))) {
+      // At the end of the text `charAt` answers '', which is no name character.
+      while (/[\w$]/.test(source.charAt(end))) {
         end += 1;
       }
       const name = source.slice(start, end);
-      if (!PLAIN_KEY.test(name)) {
+      if (PLAIN_KEY.test(name)) {
+        segments.push(name);
+      } else if (/^\d+$/.test(name)) {
         // A name that is only digits is an index: `a.0`.
-        if (/^\d+$/.test(name)) {
-          segments.push(Number(name));
-          position = end;
-          first = false;
-          continue;
-        }
+        segments.push(Number(name));
+      } else {
         return fail(start);
       }
-      segments.push(name);
       position = end;
     } else if (char === '[') {
       const quote = source.charAt(position + 1);
@@ -809,8 +814,8 @@ export function parsePath(text: string): PathParse {
         position = parsed.end + 1;
       } else {
         const close = source.indexOf(']', position);
-        const digits = close === -1 ? '' : source.slice(position + 1, close);
-        if (!/^\d+$/.test(digits)) {
+        const digits = source.slice(position + 1, close);
+        if (close === -1 || !/^\d+$/.test(digits)) {
           return fail(position + 1);
         }
         segments.push(Number(digits));
@@ -827,6 +832,7 @@ export function parsePath(text: string): PathParse {
 function readQuoted(source: string, start: number): { value: string; end: number } | undefined {
   const quote = source.charAt(start);
   let value = '';
+  // Stryker disable next-line EqualityOperator: the extra round at `index === source.length` reads '', which is neither the quote nor a backslash, adds nothing and ends the loop.
   for (let index = start + 1; index < source.length; index += 1) {
     const char = source.charAt(index);
     if (char === quote) {
@@ -834,10 +840,8 @@ function readQuoted(source: string, start: number): { value: string; end: number
     }
     if (char === '\\') {
       index += 1;
+      // A backslash at the very end gives '' here; the loop then ends without a closing quote.
       const escaped = source.charAt(index);
-      if (escaped === '') {
-        return undefined;
-      }
       value += escaped === 'n' ? '\n' : escaped === 't' ? '\t' : escaped;
     } else {
       value += char;

@@ -69,7 +69,8 @@ export function jsonErrorText(
 
 /** "comments, trailing commas and unquoted keys". */
 export function featureList(features: readonly JsonFeature[]): string {
-  return new Intl.ListFormat(i18n.locale, { style: 'long', type: 'conjunction' }).format(
+  // The defaults of `Intl.ListFormat` are the long form with "and".
+  return new Intl.ListFormat(i18n.locale).format(
     features.map((feature) => t(FEATURE_KEYS[feature])),
   );
 }

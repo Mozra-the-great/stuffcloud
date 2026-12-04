@@ -22,7 +22,8 @@ export const DEFAULT_COLORS = 6;
 
 /** The number of colours asked for, as the whole number it can be: out of range or unreadable text falls back. */
 export function parseColorCount(text: string): number {
-  const value = Number(text.trim());
+  // `Number` takes off the white space around the digits itself.
+  const value = Number(text);
   if (text.trim() === '' || !Number.isFinite(value)) {
     return DEFAULT_COLORS;
   }
@@ -87,6 +88,7 @@ function average(box: Box): Rgb {
 export function extractPalette(pixels: Pixels, count: number): readonly PaletteColor[] {
   const wanted = Math.min(MAX_COLORS, Math.max(1, Math.round(count)));
   const visible: number[] = [];
+  // Stryker disable next-line ArithmeticOperator: the bound only stops the loop early (a huge `width * height` over little data); a pixel past the data has no alpha byte, which reads as 0 and is skipped, so a larger bound gives the same visible pixels
   const total = Math.min(Math.floor(pixels.data.length / 4), pixels.width * pixels.height);
   for (let index = 0; index < total; index += 1) {
     if (byte(pixels.data, index * 4 + 3) >= MIN_ALPHA) {
@@ -104,32 +106,27 @@ export function extractPalette(pixels: Pixels, count: number): readonly PaletteC
   const boxes: Box[] = [{ pixels: visible }];
   while (boxes.length < wanted) {
     let target: Box | undefined;
-    let targetIndex = -1;
-    for (const [index, box] of boxes.entries()) {
+    for (const box of boxes) {
       if (
         widestChannel(box).range > 0 &&
         (target === undefined || box.pixels.length > target.pixels.length)
       ) {
         target = box;
-        targetIndex = index;
       }
     }
     if (target === undefined) {
       break;
     }
+    const targetIndex = boxes.indexOf(target);
     const { channel } = widestChannel(target);
-    const sorted = [...target.pixels].sort(
-      (a, b) => component(a, channel) - component(b, channel) || a - b,
-    );
+    // Pixels of the same value in the channel stay together whatever their order, and the cut falls between values.
+    const sorted = [...target.pixels].sort((a, b) => component(a, channel) - component(b, channel));
     // Cut between two different values of the channel, nearest to the median: the first such place
     // at or after the median, else the last one before it (the box has at least two values).
     const middle = Math.floor(sorted.length / 2);
     const keys = sorted.map((packed) => component(packed, channel));
     const after = keys.findIndex((key, index) => index >= middle && key !== keys[index - 1]);
-    const cut =
-      after === -1
-        ? keys.findLastIndex((key, index) => index > 0 && key !== keys[index - 1])
-        : after;
+    const cut = after === -1 ? keys.findLastIndex((key, index) => key !== keys[index - 1]) : after;
     boxes.splice(targetIndex, 1, { pixels: sorted.slice(0, cut) }, { pixels: sorted.slice(cut) });
   }
 

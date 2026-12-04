@@ -79,10 +79,9 @@ function round(value: number, decimals: number): number {
   return Math.round(value * factor) / factor;
 }
 
-/** A number as short text: at most `decimals` places, no trailing zeros, never `-0`. */
+/** A number as short text: at most `decimals` places, no trailing zeros, never `-0` (`String(-0)` is `'0'`). */
 export function formatNumber(value: number, decimals: number): string {
-  const rounded = round(value, decimals);
-  return String(Object.is(rounded, -0) ? 0 : rounded);
+  return String(round(value, decimals));
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -168,9 +167,11 @@ export function cmykToRgb({ c, m, y, k }: Cmyk): Rgb {
 // OKLCH (Björn Ottosson's OKLab, as in CSS Color 4)
 
 const toLinear = (value: number): number =>
+  // Stryker disable next-line EqualityOperator: `value` is `channel / 255` for a whole channel, and no whole number over 255 is 0.04045 (10.31475 is not whole), so the two sides of the edge are never asked for the edge itself
   value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
 
 const fromLinear = (value: number): number =>
+  // Stryker disable next-line EqualityOperator: at the edge itself the two pieces give 0.04044994 and 0.04044991, which are the channel 10.31 (of 255) either way, so the edge belongs to either side
   value <= 0.0031308 ? value * 12.92 : 1.055 * value ** (1 / 2.4) - 0.055;
 
 export function rgbToOklch({ r, g, b }: Rgb): Oklch {
@@ -185,8 +186,13 @@ export function rgbToOklch({ r, g, b }: Rgb): Oklch {
   const bb = 0.0259040371 * l + 0.7827717662 * m - 0.808675766 * s;
   const chroma = Math.hypot(a, bb);
   // Below this chroma the colour is grey and its hue means nothing (rounding noise of the matrices).
-  const hue = chroma < 1e-4 ? 0 : wrapHue((Math.atan2(bb, a) * 180) / Math.PI);
-  return { l: clamp(lightness, 0, 1), c: chroma < 1e-4 ? 0 : chroma, h: hue };
+  // Stryker disable next-line EqualityOperator: no whole channel triple (all 16 777 216 were tried) has a chroma of exactly 1e-4, so the edge is never asked for itself
+  const grey = chroma < 1e-4;
+  return {
+    l: clamp(lightness, 0, 1),
+    c: grey ? 0 : chroma,
+    h: grey ? 0 : wrapHue((Math.atan2(bb, a) * 180) / Math.PI),
+  };
 }
 
 /** Linear-light sRGB of an OKLCH colour; channels may fall outside 0 to 1 (out of gamut). */
@@ -211,7 +217,8 @@ function oklchToLinear({ l, c, h }: Oklch): readonly [number, number, number] {
  */
 const GAMUT_EPSILON = 5e-4;
 
-function fitsGamut(linear: readonly [number, number, number]): boolean {
+/** Whether a linear-light colour is inside the gamut, with the slack of `GAMUT_EPSILON` on both edges. */
+export function fitsGamut(linear: readonly [number, number, number]): boolean {
   return linear.every((value) => value >= -GAMUT_EPSILON && value <= 1 + GAMUT_EPSILON);
 }
 
@@ -339,7 +346,8 @@ function splitArguments(body: string): { values: string[]; alpha: string | undef
   const slash = body.indexOf('/');
   const main = slash === -1 ? body : body.slice(0, slash);
   return {
-    values: main.split(/[\s,]+/).filter((token) => token !== ''),
+    // A run of separators gives empty tokens between them, which are dropped.
+    values: main.split(/[\s,]/).filter((token) => token !== ''),
     alpha: slash === -1 ? undefined : body.slice(slash + 1).trim(),
   };
 }
@@ -369,9 +377,6 @@ const exact = (rgb: Rgb, format: ColorFormat, inGamut = true): ParsedColor => ({
 
 /** A channel: a number of the given maximum or a percentage of it. */
 function scaled(value: Value, max: number): number | undefined {
-  if (value.unit === 'deg') {
-    return undefined;
-  }
   const result = value.unit === '%' ? (value.number / 100) * max : value.number;
   return result >= 0 && result <= max ? result : undefined;
 }
@@ -453,8 +458,13 @@ export function parseColor(text: string): ParsedColor {
     return parseHex(String(hex[1]));
   }
   const call = FUNCTION.exec(input);
-  const definition = call === null ? undefined : FUNCTIONS[String(call[1]).toLowerCase()];
-  if (call === null || definition === undefined) {
+  if (call === null) {
+    return fail('unknown');
+  }
+  // Own names only: `constructor(1 2 3)` is not a colour function, whatever `Object` has.
+  const name = String(call[1]).toLowerCase();
+  const definition = Object.hasOwn(FUNCTIONS, name) ? FUNCTIONS[name] : undefined;
+  if (definition === undefined) {
     return fail('unknown');
   }
   const { values, alpha } = splitArguments(String(call[2]));

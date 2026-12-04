@@ -5,6 +5,7 @@ import { formatHex, parseColor, type ParsedColor, type Rgb } from './color.ts';
  * last colour it described, so the results stay put while a half-typed value is not a colour yet.
  */
 export class ColorEntry {
+  // Stryker disable next-line StringLiteral: the constructor sets the text before anything reads it
   #text = $state('');
   #rgb = $state<Rgb>({ r: 0, g: 0, b: 0 });
   #inGamut = $state(true);

@@ -119,6 +119,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   source with a proof; checks that changed nothing are gone (a clause kind string that was only compared with `block`, the fixed
   `contentIndent`, the redundant `kind` and bound checks of the tokenizer and the layout, dead resets of the spacing state, the
   duplicate `ties` keyword, four call-like type names that are no keyword in any dialect). (#237)
+- No surviving mutant in the colour tool (#162): both edges of every range the parser checks (`rgb`, `hsl`, `oklch`, `cmyk`, the
+  alpha value), the shapes of a number (a leading dot, exponents, units in any case) and of a function call, the edges of the gamut and
+  the lightness 0 and 1, the 32 steps of the chroma search (pinned by a colour on which a 33rd step would change a channel), the
+  starting state of an entry, the message keys, `readPixels` asking for a 2D context that is read often, and the palette against a
+  plain second reading of its rule on 4 200 random small images (every channel alone and in pairs). Equivalent mutants are marked in
+  the source with a proof; checks that changed nothing are gone (the `-0` test of `formatNumber`, the `+` of the separator split,
+  the `deg` test that `scaled` never reaches, the tie break of the median sort, `trim()` before `Number`, the start index of the
+  box search). (#240)
+- The colour parser no longer takes the property `constructor` of `Object` for a colour function: `constructor(1 2 3)` is now
+  "unknown" like any other name, not a syntax error. (#240)
 - No surviving mutant in the hash tool and the text tools (#162): a pasted checksum with a character that is not hexadecimal in front,
   pieces of a hash that end at a block boundary, a carriage return in every case style, runs of digits as one word, sentence starts
   (two spaces after the full stop, digits in front of the first letter), the counters on a space with a mark behind or in front of

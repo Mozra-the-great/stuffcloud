@@ -79,6 +79,8 @@ export interface Finding extends Measurement {
 interface ManifestChunk {
   readonly file: string;
   readonly isEntry?: boolean;
+  /** Set by Vite 8.4 and later on the manifest entry of a Web Worker script (`_worker_assets/...`). */
+  readonly isWorker?: boolean;
   readonly imports?: readonly string[];
   readonly dynamicImports?: readonly string[];
   readonly css?: readonly string[];
@@ -284,8 +286,10 @@ export interface ToolSizes {
 /**
  * What the tool `id` brings on top of the shell. `script` is its part of the code-split graph the
  * Vite manifest records (its page chunk, the chunks it imports that the first page load did not
- * already fetch, their CSS). `assets` is everything those chunks name by file name that the manifest
- * does not list as a chunk: Web Worker scripts, what workers load in turn (the pdf.js engine), WASM.
+ * already fetch, their CSS). `assets` is everything those chunks name by file name that is not a chunk,
+ * meaning no manifest entry other than a Web Worker script (Vite 8.4 and later list workers with
+ * `isWorker`; they still count as assets): Web Worker scripts, what workers load in turn (the pdf.js
+ * engine), WASM.
  */
 export function measureTool(build: BuildOutput, shell: Shell, id: string): ToolSizes {
   const entryKey = `src/tools/${id}/Tool.svelte`;
@@ -296,7 +300,12 @@ export function measureTool(build: BuildOutput, shell: Shell, id: string): ToolS
     );
   }
   const initial = new Set([...shell.script, ...shell.style].map((item) => item.file));
-  const chunkFiles = new Set(Object.values(build.chunks).map((chunk) => chunk.file));
+  // Since Vite 8.4 the manifest lists Web Worker scripts too (`isWorker`); they are assets of the tool, not chunks.
+  const chunkFiles = new Set(
+    Object.values(build.chunks)
+      .filter((chunk) => chunk.isWorker !== true)
+      .map((chunk) => chunk.file),
+  );
   const script = new Set<string>();
   const visited = new Set<string>();
   const visit = (key: string): void => {

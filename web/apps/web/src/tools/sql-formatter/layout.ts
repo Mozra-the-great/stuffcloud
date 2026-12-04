@@ -266,7 +266,8 @@ function isUnary(text: string, previous: Token | undefined, dialect: Dialect): b
 /**
  * Whether a space belongs between two neighbours. `opening`: the token before asks for a space before `(`.
  * The text of a token that is not a punctuation mark or an operator never equals one of the marks named here
- * (strings and names keep their quotes, a comment its `--` or `/*`), so only the text is compared.
+ * (strings and names keep their quotes, a comment its `--` or `/*`), so only the text is compared; the one
+ * exception is a name in brackets that is never closed, which can be a lone `[`.
  */
 function spaceBetween(previous: Token, token: Token, opening: boolean): boolean {
   const before = previous.text;
@@ -274,7 +275,8 @@ function spaceBetween(previous: Token, token: Token, opening: boolean): boolean 
   if (after === ',' || after === ';' || after === '.' || after === ')' || after === ']') {
     return false;
   }
-  if (after === '[') {
+  // An opening bracket that is a punctuation mark: an unclosed name in brackets at the end of the text has the text '[' too.
+  if (after === '[' && token.kind === 'punct') {
     return !(
       previous.kind === 'word' ||
       previous.kind === 'quoted' ||
@@ -504,7 +506,7 @@ export function formatSql(sql: string, options: FormatOptions): string {
       // Only a word has the text of a modifier (a string or a name keeps its quotes).
       if (MODIFIERS.has(lower)) {
         modifiers += 1;
-        write(token, caseOf(token, keywordCase, dialect));
+        write(token, caseOf(token, keywordCase, dialect), true);
         continue;
       }
       // Stryker disable next-line OptionalChaining: after the keyword of a clause something was written, so `previous` is set (the type does not know it)
@@ -578,6 +580,7 @@ export function formatSql(sql: string, options: FormatOptions): string {
       root.block = false;
       root.between = 0;
       root.cases = [];
+      nameBeforeList = false;
       creatingTable = false;
       continue;
     }

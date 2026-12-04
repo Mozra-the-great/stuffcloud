@@ -2411,6 +2411,42 @@ const CASES: readonly Case[] = [
     lines: ['SELECT', '  (', '    SELECT', '      1', '    CREATE TABLE t (a INT, b INT)', '  )'],
   },
   {
+    name: 'semi: resets the name before a list',
+    sql: 'create table t2 like t1; call p(1);',
+    options: {},
+    lines: ['CREATE TABLE t2 LIKE t1;', '', 'call p(1);'],
+  },
+  {
+    name: 'semi: resets the name before a list in minify',
+    sql: 'create table t2 like t1; call p(1);',
+    options: { minify: true },
+    lines: ['CREATE TABLE t2 LIKE t1; call p(1);'],
+  },
+  {
+    name: 'brackets: a name in brackets that is never closed after a word',
+    sql: 'select a [',
+    options: { dialect: 'sqlserver' },
+    lines: ['SELECT', '  a ['],
+  },
+  {
+    name: 'brackets: a lone opening bracket after a word',
+    sql: 'select a [',
+    options: { dialect: 'postgresql' },
+    lines: ['SELECT', '  a['],
+  },
+  {
+    name: 'modifier: paren after a modifier in minify',
+    sql: 'select distinct (a), b from t',
+    options: { minify: true },
+    lines: ['SELECT DISTINCT (a), b FROM t'],
+  },
+  {
+    name: 'modifier: paren after top in minify',
+    sql: 'select top (5) a from t',
+    options: { minify: true, dialect: 'sqlserver' },
+    lines: ['SELECT TOP (5) a FROM t'],
+  },
+  {
     name: 'dialect: mysql hash comment',
     sql: 'select a # note\nfrom t',
     options: { dialect: 'mysql' },

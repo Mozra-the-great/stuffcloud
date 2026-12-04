@@ -20,7 +20,7 @@ is the production app with one difference: `e2e/vite.config.ts` swaps `src/app/t
 
 - the sample tool of the registry tests (`tests/fixtures/sample-tool`),
 - `worker-lab`: hashes files in a pool of two workers, can start a job that never ends, downloads a report,
-- `leaky-tool`: sends file content away four ways (POST, URL, beacon, worker) on purpose.
+- `leaky-tool`: sends file content away five ways (POST, URL, beacon, worker, the address of a frame) on purpose.
 
 The test-only tools live in `e2e/app/tools/`, outside `src/tools`, so they are never part of the shipped
 app (the source scan of `tests/tool-rules.test.ts` and the rule that generic components go to kern, #121, do not apply to them).
@@ -30,7 +30,8 @@ Their texts are in `e2e/app/messages.ts`.
 
 - Import `test` and `expect` from `../support/fixtures.ts`. Two things then happen on their own:
   - **Privacy** (SPEC 14): when the test ends it fails if the page sent anything except a `GET` of
-    its own `/assets/...` (no query string), the page itself, one of the three narrow exemptions of the
+    its own `/assets/...` (no query string), the page itself (any route, and no query string except the
+    tool list's `/tools?category=<id>` with a known category), one of the three narrow exemptions of the
     offline service worker (`/sw.js`, the worker's `fetch` of `/`, the navigations it passes on, one per navigation; see "The offline
     service worker" below) or the page's one API read, a `fetch` of `/api/v1/settings/appearance` without a query
     (the season setting, SPEC 12), if anything went to another origin,
@@ -74,7 +75,10 @@ shell and then takes over the page. What follows from it:
   page), and a worker request for exactly the URL a page navigated to (the worker passing the navigation on). The last
   two only for the resource type `fetch`, and the pass-through uses up one navigation: each navigation covers one
   request, a repeat is a violation (`Navigations` in `support/network.ts`). Everything else the worker sends is checked
-  like any request; the rules are tested in `tests/e2e-support.test.ts`.
+  like any request; the rules are tested in `tests/e2e-support.test.ts`. The page's own document requests (a
+  navigation, a frame) are checked for a query string as well: only `/tools?category=<id>` (`isAppAddress`) is allowed,
+  and so is the worker's pass-through of that navigation. `leaky-tool` leaks a disguised copy of a file in the address of a
+  frame to show that rule failing on its own (`specs/privacy.spec.ts`).
 - **Per browser.** Chromium reports the worker's requests (verified in Playwright 1.65.1: on unless
   `PLAYWRIGHT_DISABLE_SERVICE_WORKER_NETWORK` is set, which the config refuses; the config also sets
   `PW_EXPERIMENTAL_SERVICE_WORKER_NETWORK_EVENTS=1`, which 1.65.1 does not read, and whether an older release needs it is

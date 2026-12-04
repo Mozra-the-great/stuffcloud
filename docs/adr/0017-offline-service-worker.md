@@ -146,6 +146,17 @@ allowed to make). Decision 6 stands with these changes to the check:
 - Not decided here and tracked as #249: document requests of the page are exempt from the `path` and `query`
   rules (as before the worker existed).
 
+Closed in #249 (SC-SW3): the exemption of a page's document requests was only ever meant for the page itself, which
+may be any route of the app (an unknown path shows the not-found page, and the specs open one), and it predates the
+worker. It no longer covers the query string. A document request of a page, in the browser record and in the server log,
+has no query, with one exception: the app itself has one query string, the category filter `/tools?category=<id>` of the
+tool list (`Tools.svelte`; the router sets it with `pushState`, so it is a request only on a reload or a deep link), where
+`<id>` must be one of the closed list of tool categories (`TOOL_CATEGORIES`). A fixed word from a list of seven cannot
+carry what a person put into a tool; a second parameter, another path or another value fails the `query` rule. The
+worker's pass-through of a navigation to that address (resource type `fetch`, one per navigation) is allowed as well,
+every other query on a worker request stays a violation. The path of a page stays free; `leaky-tool` shows the rule
+failing with a disguised copy of a file in the address of a frame, which the `content` rule cannot recognise.
+
 ## Links
 
 - SPEC 7 (offline use), SPEC 14 (privacy check)

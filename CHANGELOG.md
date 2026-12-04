@@ -583,9 +583,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - `docs/TEMPLATE-SETUP.md`: secrets, runner choice, rulesets and costs of a new repo.
 
 ### Changed
-- The full StrykerJS run (`web-mutants-full` in `deep-tests.yml`, #162, ADR 0007 addendum) runs every night now: the last survivor
-  of the progress list is closed, so the `if:` that kept it on demand is gone and CONTRIBUTING.md, the ADR addendum and SPEC 14 say
-  so. A red night is a mutant that a changed test or helper let live; it is treated like a red PR. (#251)
+- End-to-end privacy check, page addresses ([ADR 0017](docs/adr/0017-offline-service-worker.md) addendum): the page's own document requests are no longer exempt from the `query` rule. A navigation or a frame to `/?d=<data>` is reported (data that is compressed or encrypted passes the `content` rule); the one query string of the app, `/tools?category=<id>` with `<id>` one of the closed list of tool categories (a reload or deep link of the filtered list), stays allowed, and so does the worker's pass-through of that navigation. Any other query on a page, a second parameter or an unknown category value fails `query`. The path of a page stays free (any route, the not-found page included). `leaky-tool` gets a fifth leak, a disguised copy of a file in the address of a frame; it fails the check in Chromium and Firefox with only the `query` rule firing. Unit tests cover both sides, in the browser record and in the server log. Closes the open point of #249. (#252)
 - End-to-end privacy check, offline service worker (SF26, [ADR 0017](docs/adr/0017-offline-service-worker.md) addendum): the three exemptions of the worker are confirmed and tightened. The shell fetch of `/` and the navigation pass-through now apply to the resource type `fetch` only, and a navigation covers exactly one pass-through (a count per URL instead of a set, so a repeat fails). Firefox is covered: the end-to-end static server (`scripts/static-server.ts`, `onRequest`) logs every request it receives, `serveBuildCopy` hands the log to the `serverLog` fixture option, and the offline spec checks it against the same rules (method, body, path, query, content, `Host` as origin) in both browsers, so the leak test with a test-only worker now runs in Firefox too. Unit tests cover both sides of the new rules. Document requests of the page with a query stay exempt (own issue, #249). `CLAUDE.md` names the page's read of the season setting among the exemptions (approved as SF30 a). (#250)
 - kern 0.17.0 (kern#228, ADR 0016 addendum): the header's `ThemeToggle` is used with `themeControl={false}` and `size="sm"`. It shows only the
   season button and never touches the page theme, and the button is as high as the search and language buttons and starts at the
@@ -669,6 +667,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   private homelab jobs or as fallback; D2: hosted minutes for private repos are
   available; D6: workflows are copied per repo, no central reusable workflows).
 - `claude-code-review.yml`: the orchestrator model is the alias `sonnet` instead of the pinned ID `claude-sonnet-5-5`, so it follows the current Sonnet like the agents under `.claude/agents/`.
+- The full StrykerJS run (`web-mutants-full` in `deep-tests.yml`, #162, ADR 0007 addendum) runs every night now: the last survivor
+  of the progress list is closed, so the `if:` that kept it on demand is gone and CONTRIBUTING.md, the ADR addendum and SPEC 14 say
+  so. A red night is a mutant that a changed test or helper let live; it is treated like a red PR. (#251)
 
 ### Removed
 - Design PDF enforcement (#199, #201): the "Design PDF is current" CI step, `source_hash.py` and `pdf-source.sha256`, the "Rebuild design PDF" workflow (`design-pdf.yml`; the Actions secret `DESIGN_PDF_DEPLOY_KEY` and its deploy key can be deleted), the PR template box and the CLAUDE.md and CONTRIBUTING rules, plus the PDF build tooling `docs/design/tools/pdf/` (a frozen PDF needs no builder; git history keeps it). `pnpm tokens`, `pnpm tokens:check`, `scripts/tokens.ts`, `scripts/gen-tokens.ts` and the generated `src/styles/tokens.css`.

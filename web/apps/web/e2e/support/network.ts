@@ -1,4 +1,5 @@
 import type { BrowserContext, Page, Request, WebSocket } from '@playwright/test';
+import { TOOL_CATEGORIES } from '@stuffcloud/tools';
 import type { ServedRequest } from '../../scripts/static-server.ts';
 
 /** What the privacy test remembers of a request: only what left the page, never the answer. */
@@ -99,6 +100,29 @@ export const SHELL_PAGE = '/';
  */
 export const APPEARANCE_SETTING = '/api/v1/settings/appearance';
 
+/** The page that lists the tools; the one route of the app that has a query string in its address. */
+const TOOLS_PAGE = '/tools';
+
+/** The only query the app itself puts in an address: the category filter of the tool list. */
+const CATEGORY_QUERY = '?category=';
+
+/**
+ * Whether the address of a page is one the app itself navigates to: no query string, or exactly
+ * `/tools?category=<id>` with `<id>` one of the closed list of categories (SPEC 7). A reload or a
+ * deep link of the filtered list sends that address as a document request; a value from a fixed
+ * list of seven words cannot carry what a person put into a tool. Anything else, a second
+ * parameter, another path or an unknown value, is not an address of the app.
+ */
+export function isAppAddress(url: URL): boolean {
+  if (url.search === '') {
+    return true;
+  }
+  if (url.pathname !== TOOLS_PAGE || !url.search.startsWith(CATEGORY_QUERY)) {
+    return false;
+  }
+  return (TOOL_CATEGORIES as readonly string[]).includes(url.search.slice(CATEGORY_QUERY.length));
+}
+
 /**
  * The navigations the pages made, as a count per URL: each one lets the service worker pass exactly
  * one request for that URL on to the network (ADR 0017), so a repeat of that request is no longer
@@ -148,7 +172,13 @@ export class Navigations {
  */
 function exempt(request: RecordedRequest, url: URL, navigations: Navigations): boolean {
   if (url.search !== '') {
-    return false;
+    // Only the worker's pass-through of a navigation to an address of the app (`isAppAddress`).
+    return (
+      request.serviceWorker &&
+      request.resourceType === 'fetch' &&
+      isAppAddress(url) &&
+      navigations.take(request.url)
+    );
   }
   if (url.pathname === APPEARANCE_SETTING) {
     return request.resourceType === 'fetch' && !request.serviceWorker;
@@ -180,7 +210,8 @@ function decoded(text: string): string {
  * - `path` / `query`: apart from the page itself (a document), a request is one of the app's own
  *   assets, `/assets/<file>` without a query string, so loading an asset cannot carry data; the
  *   offline worker adds three narrow exemptions (`exempt` above, ADR 0017), the season layer one
- *   (the page's `fetch` of `APPEARANCE_SETTING`);
+ *   (the page's `fetch` of `APPEARANCE_SETTING`). The page itself may be any route but has no
+ *   query string except `/tools?category=<id>` (`isAppAddress`);
  * - `content`: no needle (a piece of a watched file, in any encoding) in the URL, the headers
  *   or the body.
  * Every request is checked against every rule, so a leak reports every way it was caught.
@@ -211,9 +242,18 @@ export function inspect(
     add('body', `${String(request.body.length)} bytes of body`);
   }
   // A document request of the service worker is no navigation of the page: it is exempt only as one
-  // the page made (`exempt`), never for its resource type alone.
+  // the page made (`exempt`), never for its resource type alone. The page itself may be any route
+  // (an unknown one shows the not-found page), but its address carries no query string of its own
+  // making: a navigation to `/?d=<data>` is a way out for data like any other request.
   const document = request.resourceType === 'document' && !request.serviceWorker;
-  if (!document && !exempt(request, url, navigations)) {
+  if (document) {
+    if (!isAppAddress(url)) {
+      add(
+        'query',
+        `a document request carries a query string of ${String(url.search.length)} characters`,
+      );
+    }
+  } else if (!exempt(request, url, navigations)) {
     if (!url.pathname.startsWith(ASSET_PREFIX)) {
       const sender = request.serviceWorker ? ', sent by the service worker' : '';
       add(

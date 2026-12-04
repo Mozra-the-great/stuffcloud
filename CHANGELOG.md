@@ -150,7 +150,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   entries). Equivalent mutants are marked in the source with a proof; checks that changed nothing are gone (the `byteOffset` test
   of `ownBuffer`, the `undefined` case of the page count in `checkPart`, the message and name of an internal error that never
   leaves `buildPdfs`, the per-entry size test of `buildZip` that the test of the whole archive repeats with the same message, the
-  `dash` flag of `parseRanges`, the initial fill of the thumbnail list). (#PR)
+  `dash` flag of `parseRanges`, the initial fill of the thumbnail list). (#247)
 - No surviving mutant in the MAC address tool (#162): where a dot, a group of four digits and a group of two meet (`aa.bb.cc.dd.ee.ff`
   is no address, `aabb-ccdd-eeff` is), an odd number of digits, the six styles, the dotted style for fewer than two bytes, every
   line ending, empty row and quoted field of a vendor CSV file, a header with padding and capitals, rows without the column, the lookup

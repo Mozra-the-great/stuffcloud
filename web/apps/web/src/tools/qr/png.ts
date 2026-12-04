@@ -29,6 +29,7 @@ function chunk(type: string, data: Uint8Array): Uint8Array<ArrayBuffer> {
   const out = new Uint8Array(12 + data.length);
   const view = new DataView(out.buffer);
   view.setUint32(0, data.length);
+  // Stryker disable next-line EqualityOperator: with `<= 4` the byte at 8 gets NaN (0), and `data` (for an empty chunk the CRC) is written over it right after
   for (let index = 0; index < 4; index += 1) {
     out[4 + index] = type.charCodeAt(index);
   }

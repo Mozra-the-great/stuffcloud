@@ -95,11 +95,14 @@ async fn anyone_reads_it_and_only_an_admin_writes_it() {
         .await;
     assert_eq!(reset.status, 200, "{}", reset.text());
     assert_eq!(app.get(PATH).await.status, 404);
+    // Exactly the three admin writes changed the group; the refused writes changed nothing.
     let actions = app.audit_actions();
-    assert!(
-        actions.iter().filter(|a| a.contains("appearance")).count() >= 3,
-        "{actions:?}"
-    );
+    let changes: Vec<&str> = actions
+        .iter()
+        .map(String::as_str)
+        .filter(|action| ["created", "updated", "deleted"].contains(action))
+        .collect();
+    assert_eq!(changes, ["created", "updated", "deleted"], "{actions:?}");
 }
 
 #[tokio::test]

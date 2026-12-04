@@ -139,3 +139,5 @@ repository, so a new service or image is covered without registering it, and che
 containers again. A new service copies the `x-hardened` block in `compose.dev.yml`. `app` runs from a
 distroless image without a shell (its health check is `stuffcloud-app healthcheck`); `edge` joins
 with its own Dockerfile in H-19.
+
+<!-- crv1 throwaway test, do not merge -->

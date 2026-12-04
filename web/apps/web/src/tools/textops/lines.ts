@@ -60,7 +60,7 @@ export function dedupeLines(
   for (const line of lines) {
     let key = options.ignoreWhitespace
       ? line
-          .split(/\s+/)
+          .split(/\s/)
           .filter((word) => word !== '')
           .join(' ')
       : line;
@@ -97,7 +97,7 @@ export function trimLines(text: string, options: TrimOptions): string {
     }
     return options.mode === 'start' ? result.trimStart() : result.trimEnd();
   });
-  const kept = options.removeEmptyLines ? trimmed.filter((line) => line.trim() !== '') : trimmed;
+  const kept = options.removeEmptyLines ? trimmed.filter((line) => line !== '') : trimmed;
   return joinLines(kept, trailingBreak);
 }
 

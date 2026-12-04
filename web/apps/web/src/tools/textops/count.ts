@@ -18,6 +18,7 @@ export interface Counts {
   readonly bytes: number;
 }
 
+// Stryker disable next-line ObjectLiteral: `grapheme` is the granularity `Intl.Segmenter` has without options (ECMA-402), spelled out so that the count does not depend on a default
 const GRAPHEMES = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
 const WORDS = new Intl.Segmenter(undefined, { granularity: 'word' });
 

@@ -99,16 +99,16 @@ abstract class BlockHasher implements Hasher {
 
   #feed(data: Uint8Array): void {
     const size = this.#block.length;
-    let offset = 0;
-    if (this.#filled > 0) {
-      const take = Math.min(size - this.#filled, data.length);
-      this.#block.set(data.subarray(0, take), this.#filled);
-      this.#filled += take;
-      offset = take;
-      if (this.#filled === size) {
-        this.compress(this.#block, 0);
-        this.#filled = 0;
-      }
+    // Tops up the block that is partly filled. With an empty block this copies the start of `data` into it
+    // (a whole block is mixed in at once, a shorter start stays in the block): the same state as
+    // reading it from `data` below, so there is no need to ask whether the block is empty.
+    const take = Math.min(size - this.#filled, data.length);
+    this.#block.set(data.subarray(0, take), this.#filled);
+    this.#filled += take;
+    let offset = take;
+    if (this.#filled === size) {
+      this.compress(this.#block, 0);
+      this.#filled = 0;
     }
     while (offset + size <= data.length) {
       this.compress(data, offset);
@@ -144,6 +144,7 @@ class Sha1 extends BlockHasher {
     for (let t = 0; t < 16; t += 1) {
       w[t] = view.getUint32(t * 4);
     }
+    // Stryker disable next-line EqualityOperator: `w` has 80 words, so with `t <= 80` the write to `w[80]` of a typed array is dropped and nothing reads it
     for (let t = 16; t < 80; t += 1) {
       w[t] = rotl(at(w, t - 3) ^ at(w, t - 8) ^ at(w, t - 14) ^ at(w, t - 16), 1);
     }
@@ -191,6 +192,7 @@ class Sha1 extends BlockHasher {
 /** The first `count` primes. */
 function primes(count: number): number[] {
   const found: number[] = [];
+  // Stryker disable next-line EqualityOperator: with `<=` one prime more is found; the constants below are read for at most the first 80 primes, so the extra one is never used
   for (let n = 2; found.length < count; n += 1) {
     if (found.every((p) => n % p !== 0)) {
       found.push(n);
@@ -201,9 +203,7 @@ function primes(count: number): number[] {
 
 /** The largest integer whose `degree`-th power is at most `value` (Newton's method on BigInt). */
 function integerRoot(value: bigint, degree: bigint): bigint {
-  if (value < 2n) {
-    return value;
-  }
+  // Stryker disable next-line ArithmeticOperator: Newton's iteration falls from any start at or above the root to the integer root, so a larger start only takes more steps; the start 2^ceil(bits / degree) is above the root and so is any larger one
   let x = 1n << BigInt(Math.ceil(value.toString(2).length / Number(degree)));
   for (;;) {
     const next = ((degree - 1n) * x + value / x ** (degree - 1n)) / degree;
@@ -229,6 +229,7 @@ function fractionalRoot(prime: number, degree: bigint): bigint {
 /** Cube-root constants: 80 of 64 bits (SHA-512); SHA-256 uses the high 32 bits of the first 64. */
 const K512: readonly bigint[] = PRIMES.map((prime) => fractionalRoot(prime, 3n));
 /** Square-root initial values of the primes 1 to 8 (SHA-256, SHA-512) and 9 to 16 (SHA-384). */
+// Stryker disable next-line MethodExpression: the slices of `SQRT` below take the entries 0 to 15 only; more entries would not be read
 const SQRT: readonly bigint[] = PRIMES.slice(0, 16).map((prime) => fractionalRoot(prime, 2n));
 
 function high(value: bigint): number {
@@ -239,9 +240,11 @@ function low(value: bigint): number {
   return Number(value & 0xffff_ffffn);
 }
 
+// Stryker disable next-line MethodExpression: the rounds read `K256[t]` for `t < 64` only
 const K256 = Uint32Array.from(K512.slice(0, 64), high);
 
 class Sha256 extends BlockHasher {
+  // Stryker disable next-line MethodExpression: the rounds and the output read the words 0 to 7 of the state only
   readonly #state = Uint32Array.from(SQRT.slice(0, 8), high);
   readonly #w = new Uint32Array(64);
 
@@ -255,6 +258,7 @@ class Sha256 extends BlockHasher {
     for (let t = 0; t < 16; t += 1) {
       w[t] = view.getUint32(t * 4);
     }
+    // Stryker disable next-line EqualityOperator: `w` has 64 words, so with `t <= 64` the write to `w[64]` of a typed array is dropped and nothing reads it
     for (let t = 16; t < 64; t += 1) {
       const w15 = at(w, t - 15);
       const w2 = at(w, t - 2);
@@ -327,6 +331,7 @@ class Sha512 extends BlockHasher {
     for (let t = 0; t < 32; t += 1) {
       w[t] = view.getUint32(t * 4);
     }
+    // Stryker disable next-line EqualityOperator: `w` has 160 words (80 pairs), so with `t <= 80` the writes to `w[160]` and `w[161]` of a typed array are dropped and nothing reads them
     for (let t = 16; t < 80; t += 1) {
       // sigma0 of w[t-15]: ROTR 1 ^ ROTR 8 ^ SHR 7; sigma1 of w[t-2]: ROTR 19 ^ ROTR 61 ^ SHR 6.
       const h15 = at(w, (t - 15) * 2);
@@ -416,6 +421,7 @@ class Sha512 extends BlockHasher {
     }
 
     const next = [ah, al, bh, bl, ch, cl, dh, dl, eh, el, fh, fl, gh, gl, hh, hl];
+    // Stryker disable next-line EqualityOperator: the state has 16 words, so with `pair <= 8` the writes to `s[16]` and `s[17]` of a typed array are dropped (`next` has no entry 16 and 17 either, they would add 0)
     for (let pair = 0; pair < 8; pair += 1) {
       const lowSum = at(s, pair * 2 + 1) + at(next, pair * 2 + 1);
       s[pair * 2 + 1] = lowSum >>> 0;
@@ -438,6 +444,7 @@ export function createHasher(algorithm: HashAlgorithm): Hasher {
     case 'SHA-384':
       return new Sha512(SQRT.slice(8, 16), 48);
     case 'SHA-512':
+      // Stryker disable next-line MethodExpression: the state takes the first 8 words (16 halves) of what it is given and the output reads those only
       return new Sha512(SQRT.slice(0, 8), 64);
   }
 }
@@ -454,6 +461,7 @@ export function toHex(bytes: Uint8Array): string {
 /** The bytes of a hexadecimal text of even length (case does not matter); the text is already checked. */
 export function fromHex(hex: string): Uint8Array {
   const bytes = new Uint8Array(hex.length / 2);
+  // Stryker disable next-line EqualityOperator: with `<=` the write to `bytes[bytes.length]` of a typed array is dropped
   for (let index = 0; index < bytes.length; index += 1) {
     bytes[index] = Number.parseInt(hex.slice(index * 2, index * 2 + 2), 16);
   }

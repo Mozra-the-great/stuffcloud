@@ -179,6 +179,8 @@ test.describe('reflow (WCAG 1.4.10)', () => {
     ['/tools/pdf-merge', 'Merge PDFs'],
     ['/tools/pdf-split', 'Split PDF'],
     ['/tools/pdf-pages', 'Rotate, delete, reorder PDF pages'],
+    ['/tools/images-to-pdf', 'Images to PDF'],
+    ['/tools/pdf-to-images', 'PDF to images'],
     ['/nowhere', 'Nothing here'],
     ['/gallery.html', 'Components'],
   ] as const) {

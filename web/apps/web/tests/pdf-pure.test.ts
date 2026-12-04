@@ -226,6 +226,20 @@ describe('names', () => {
     expect(baseName('a/b\\c:d*e?f"g<h>i|j.pdf')).toBe('a_b_c_d_e_f_g_h_i_j');
     expect(baseName('x\u0000y\u001fz\u007f')).toBe('x_y_z_');
     expect(baseName('my.report.pdf')).toBe('my.report');
+    // Another extension can be named: an image's .png is cut, a .pdf then stays.
+    expect(baseName('scan.png', /\.png$/i)).toBe('scan');
+    expect(baseName('scan.pdf', /\.png$/i)).toBe('scan.pdf');
+    expect(baseName('scanxpng', /\.png$/i)).toBe('scanxpng');
+    // Characters that reorder text on screen, and the C1 controls, are replaced like the C0 ones.
+    expect(baseName('a\u202egpj.exe.pdf')).toBe('a_gpj.exe');
+    expect(baseName('a\u200eb\u200fc')).toBe('a_b_c');
+    expect(baseName('a\u202ab\u202bc\u202cd\u202de\u202e')).toBe('a_b_c_d_e_');
+    expect(baseName('a\u2066b\u2067c\u2068d\u2069e')).toBe('a_b_c_d_e');
+    expect(baseName('a\u0080b\u009fc')).toBe('a_b_c');
+    // The neighbours of those ranges stay.
+    expect(baseName('a\u00a0b\u200dc\u202fd\u2065e\u206af')).toBe(
+      'a\u00a0b\u200dc\u202fd\u2065e\u206af',
+    );
   });
 
   it('never returns an empty name, a hidden file or an endless one', () => {

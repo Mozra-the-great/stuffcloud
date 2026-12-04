@@ -8,6 +8,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- Two PDF converters (T-11, #16, [ADR 0013](docs/adr/0013-pdf-tools.md) addendum), fully in the browser, in workers, no new
+  dependency. **Images to PDF**: JPEG, PNG, WebP, GIF and BMP (the kind is read from the bytes, not the name), one image per page
+  in the order of a reorderable list; page size A4, Letter or fitted to the image (at 72, 96, 150 or 300 dpi), orientation,
+  margin 0 to 50 mm. A JPEG goes into the file without recompression and without its metadata (EXIF location and camera, thumbnail, XMP, IPTC, comments); the EXIF turn of a photo is applied for all eight orientations; other
+  formats are decoded by the browser and stored as RGB with a soft mask for transparency. **PDF to images**: PNG, JPG (quality)
+  or WebP, at 72 to 600 dpi, all pages or a page range, single files or one ZIP; a page too large for the memory guard is named
+  with the highest resolution that fits, before anything is drawn. Image to PDF to image keeps the size at the chosen
+  resolution (end-to-end test). Limits per job (also on all decoded pixels together and on what the images add to the file) are in the ADR; pdf.js skips images beyond 64 megapixels. File names drop bidi controls.
+  The shell budget goes from 112 to 115 KiB (new catalogue texts) and `pdf-pages` from 23 to 24 KiB; the new tools have budgets
+  of 22 + 175 KiB and 22 + 845 KiB (`docs/PERFORMANCE.md`).
 - Season decoration in the web UI (#199, SPEC 12, [ADR 0016](docs/adr/0016-kern-is-the-design-source.md) addendum): after the
   first render the shell lazy-loads the season layer, which reads the `appearance` settings group (default `auto` when it
   cannot be read) and applies it with kern's `setSeason`; kern's `SeasonDecor` draws the backdrop and the strips under the

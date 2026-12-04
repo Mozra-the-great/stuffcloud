@@ -1,4 +1,8 @@
-import { getDocument, PDFWorker } from 'pdfjs-dist/legacy/build/pdf.mjs';
+import {
+  getDocument,
+  PDFWorker,
+  type PDFDocumentLoadingTask,
+} from 'pdfjs-dist/legacy/build/pdf.mjs';
 import type { TaskContext } from '@stuffcloud/tools';
 import { fitsInputLimit } from './limits.ts';
 import type { PdfIssue, Thumb, ThumbBitmap, ThumbInput, ThumbOutput } from './types.ts';
@@ -24,8 +28,12 @@ export interface ParserWorker {
   terminate(): void;
 }
 
-export interface ThumbnailDeps {
-  createCanvas(width: number, height: number): CanvasLike;
+/** What pdf.js needs of a surface it draws on; every canvas of a worker has it. */
+export type Surface2d = Pick<CanvasLike, 'width' | 'height' | 'getContext'>;
+
+/** What opening a document needs: a drawing surface, and where pdf.js parses. */
+export interface DocumentDeps {
+  createCanvas(width: number, height: number): Surface2d;
   /**
    * Starts the worker pdf.js parses in. Without it pdf.js parses in the calling thread, which
    * needs `globalThis.pdfjsWorker` (the tests do that); a worker must not load pdf.js's worker
@@ -34,13 +42,17 @@ export interface ThumbnailDeps {
   createParserWorker?: () => ParserWorker;
 }
 
+export interface ThumbnailDeps extends DocumentDeps {
+  createCanvas(width: number, height: number): CanvasLike;
+}
+
 /** The tallest picture is this many times as high as it is wide (a page 1 m long stays a picture). */
 const MAX_ASPECT = 3;
 
 const WHITE = 'rgb(255,255,255)';
 
 interface Surface {
-  canvas: CanvasLike | null;
+  canvas: Surface2d | null;
   context: unknown;
 }
 
@@ -48,11 +60,11 @@ type CanvasFactoryClass = new () => {
   create(width: number, height: number): Surface;
   reset(surface: Surface, width: number, height: number): void;
   destroy(surface: Surface): void;
-  getNoAlphaContext(canvas: CanvasLike): unknown;
+  getNoAlphaContext(canvas: Surface2d): unknown;
 };
 
 /** The pdf.js canvas factory, backed by `deps` instead of `document.createElement`. */
-function canvasFactoryFor(deps: ThumbnailDeps): CanvasFactoryClass {
+function canvasFactoryFor(deps: DocumentDeps): CanvasFactoryClass {
   return class CanvasFactory {
     create(width: number, height: number): Surface {
       const canvas = deps.createCanvas(width, height);
@@ -75,7 +87,7 @@ function canvasFactoryFor(deps: ThumbnailDeps): CanvasFactoryClass {
       surface.context = null;
     }
 
-    getNoAlphaContext(canvas: CanvasLike): unknown {
+    getNoAlphaContext(canvas: Surface2d): unknown {
       return canvas.getContext('2d');
     }
   };
@@ -115,7 +127,8 @@ class NoFilters {
   }
 }
 
-function issueOf(error: unknown): PdfIssue {
+/** What went wrong while pdf.js opened or drew a document, as the visitor needs to hear it. */
+export function issueOf(error: unknown): PdfIssue {
   if (error instanceof Error && error.name === 'PasswordException') {
     return 'encrypted';
   }
@@ -126,6 +139,46 @@ function issueOf(error: unknown): PdfIssue {
     return 'out-of-memory';
   }
   return 'broken';
+}
+
+/** The most pixels pdf.js decodes for one image of a page; a larger one is left out (a decompression bomb). */
+export const MAX_IMAGE_PIXELS = 64_000_000;
+
+/** A document being opened, and the parser worker that serves it (end both with `closeDocument`). */
+export interface OpenDocument {
+  readonly task: PDFDocumentLoadingTask;
+  readonly parser: ParserWorker | undefined;
+}
+
+/**
+ * Starts opening `data` with pdf.js, configured for a worker: its canvas and parser come from
+ * `deps`, glyphs are drawn as paths, nothing is fetched, and images that would need more than
+ * `MAX_IMAGE_PIXELS` are not decoded.
+ */
+export function startDocument(data: Uint8Array, deps: DocumentDeps): OpenDocument {
+  const parser = deps.createParserWorker?.();
+  const task = getDocument({
+    data,
+    ...(parser === undefined
+      ? {}
+      : { worker: PDFWorker.create({ port: parser as unknown as Worker, verbosity: 0 }) }),
+    CanvasFactory: canvasFactoryFor(deps),
+    FilterFactory: NoFilters,
+    // Glyphs are drawn as paths: there is no page to register fonts with in a worker.
+    disableFontFace: true,
+    useSystemFonts: false,
+    useWasm: false,
+    disableWorkerRendering: true,
+    maxImageSize: MAX_IMAGE_PIXELS,
+    verbosity: 0,
+  });
+  return { task, parser };
+}
+
+/** Lets go of a document and of its parser worker. */
+export async function closeDocument({ task, parser }: OpenDocument): Promise<void> {
+  await task.destroy();
+  parser?.terminate();
 }
 
 /**
@@ -140,22 +193,7 @@ export async function renderThumbnails(
   if (!fitsInputLimit(input.file.size)) {
     return { ok: false, issue: 'too-large' };
   }
-  const data = new Uint8Array(await input.file.arrayBuffer());
-  const parser = deps.createParserWorker?.();
-  const task = getDocument({
-    data,
-    ...(parser === undefined
-      ? {}
-      : { worker: PDFWorker.create({ port: parser as unknown as Worker, verbosity: 0 }) }),
-    CanvasFactory: canvasFactoryFor(deps),
-    FilterFactory: NoFilters,
-    // Glyphs are drawn as paths: there is no page to register fonts with in a worker.
-    disableFontFace: true,
-    useSystemFonts: false,
-    useWasm: false,
-    disableWorkerRendering: true,
-    verbosity: 0,
-  });
+  const { task, parser } = startDocument(new Uint8Array(await input.file.arrayBuffer()), deps);
   try {
     const document = await task.promise;
     const thumbs: Thumb[] = [];
@@ -190,8 +228,7 @@ export async function renderThumbnails(
   } catch (error: unknown) {
     return { ok: false, issue: issueOf(error) };
   } finally {
-    await task.destroy();
-    parser?.terminate();
+    await closeDocument({ task, parser });
   }
 }
 

@@ -31,7 +31,7 @@ Their texts are in `e2e/app/messages.ts`.
 - Import `test` and `expect` from `../support/fixtures.ts`. Two things then happen on their own:
   - **Privacy** (SPEC 14): when the test ends it fails if the page sent anything except a `GET` of
     its own `/assets/...` (no query string), the page itself, one of the three narrow exemptions of the
-    offline service worker (`/sw.js`, the worker's fetch of `/`, the navigations it passes on; see "The offline
+    offline service worker (`/sw.js`, the worker's `fetch` of `/`, the navigations it passes on, one per navigation; see "The offline
     service worker" below) or the page's one API read, a `fetch` of `/api/v1/settings/appearance` without a query
     (the season setting, SPEC 12), if anything went to another origin,
     if a WebSocket was opened, or if a piece of a file registered with `net.watch(buffer)` is in a URL,
@@ -70,15 +70,25 @@ shell and then takes over the page. What follows from it:
 
 - **Privacy check.** The recorder also records the service worker's own requests (`serviceWorker: true`). The
   `path` rule lets through exactly three more things: `/sw.js` without a query as a `script` or `other` request (the
-  browser registering and updating the worker), `/` without a query sent by the worker (the precache of the shell page),
-  and a worker request for exactly the URL a page navigated to (the worker passing the navigation on). Everything else
-  the worker sends is checked like any request; the rules are tested in `tests/e2e-support.test.ts`.
+  browser registering and updating the worker), `/` without a query fetched by the worker (the precache of the shell
+  page), and a worker request for exactly the URL a page navigated to (the worker passing the navigation on). The last
+  two only for the resource type `fetch`, and the pass-through uses up one navigation: each navigation covers one
+  request, a repeat is a violation (`Navigations` in `support/network.ts`). Everything else the worker sends is checked
+  like any request; the rules are tested in `tests/e2e-support.test.ts`.
 - **Per browser.** Chromium reports the worker's requests (verified in Playwright 1.65.1: on unless
   `PLAYWRIGHT_DISABLE_SERVICE_WORKER_NETWORK` is set, which the config refuses; the config also sets
   `PW_EXPERIMENTAL_SERVICE_WORKER_NETWORK_EVENTS=1`, which 1.65.1 does not read, and whether an older release needs it is
   not verified). Firefox did not report them to Playwright 1.65.1 in an experiment (the server saw them, the
-  `request` event did not; other releases are not verified), so there the check sees the page's requests
-  only; `specs/offline.spec.ts` proves in Chromium that a test-only worker that leaks a watched file fails the check.
+  `request` event did not; other releases are not verified). The server's log closes that gap: `serveBuildCopy` keeps
+  every request its server receives (`scripts/static-server.ts`, `onRequest`), the `serverLog` fixture option hands it to
+  the recorder, and `specs/offline.spec.ts` sets it, so in both browsers every request that reached the server is checked
+  against the same rules (`recordedFromServer`; method, body, path, query, content and the `Host` as origin). The server
+  cannot tell the page from the worker; it reads document requests and the worker script from the browser-set
+  `Sec-Fetch-Dest` header and treats every other request as one the worker may have sent, while Playwright's record
+  checks the page's own requests in both browsers. What the server cannot see: requests to another origin (those are
+  caught in Chromium's record only) and requests from specs that run on the shared preview server, which keeps no log
+  (the worker is the same file there, and `offline.spec.ts` runs it in both browsers).
+  `specs/offline.spec.ts` proves in both browsers that a test-only worker that leaks a watched file fails the check.
 - **Offline and error states.** Playwright's routing (`page.route`) does not see a request the worker answers, and its
   offline emulation does not reach the worker in Firefox. `specs/offline.spec.ts` therefore runs against its own copy of
   the build on its own server (`serveBuildCopy` in `support/service-worker.ts`) and stops that server for a real loss of

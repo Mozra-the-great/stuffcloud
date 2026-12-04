@@ -59,9 +59,11 @@ export async function runTask({ files }: Input, { progress }: TaskContext): Prom
     if (!parsed.ok) {
       return { ok: false, error: parsed.error, file: file.name };
     }
-    for (const [at, prefix] of parsed.prefixes.entries()) {
+    for (const prefix of parsed.prefixes) {
       prefixes.push(prefix);
-      names.push(parsed.names[at] ?? '');
+    }
+    for (const name of parsed.names) {
+      names.push(name);
     }
     summaries.push({ name: file.name, entries: parsed.prefixes.length, skipped: parsed.skipped });
     progress(index + 1, files.length);

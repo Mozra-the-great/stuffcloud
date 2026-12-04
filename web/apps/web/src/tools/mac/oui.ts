@@ -50,10 +50,8 @@ export function parseCsv(input: string): CsvResult {
       field = '';
       started = true;
     } else if (char === '\n' || char === '\r') {
-      if (char === '\r' && text.charAt(at + 1) === '\n') {
-        at += 1;
-      }
-      if (started || field !== '') {
+      // A CRLF is two breaks, the second one of an empty row, which is dropped.
+      if (started) {
         row.push(field);
         rows.push(row);
       }
@@ -68,7 +66,7 @@ export function parseCsv(input: string): CsvResult {
   if (quoted) {
     return { ok: false, error: 'unterminated' };
   }
-  if (started || field !== '') {
+  if (started) {
     row.push(field);
     rows.push(row);
   }
@@ -105,9 +103,11 @@ export function parseOui(text: string): OuiParse {
     return csv;
   }
   const [header, ...rows] = csv.rows;
-  const assignment = header === undefined ? -1 : column(header, ['assignment']);
-  const organisation =
-    header === undefined ? -1 : column(header, ['organization name', 'organisation name']);
+  if (header === undefined) {
+    return { ok: false, error: 'columns' };
+  }
+  const assignment = column(header, ['assignment']);
+  const organisation = column(header, ['organization name', 'organisation name']);
   if (assignment === -1 || organisation === -1) {
     return { ok: false, error: 'columns' };
   }
@@ -115,6 +115,7 @@ export function parseOui(text: string): OuiParse {
   const names: string[] = [];
   let skipped = 0;
   for (const row of rows) {
+    // Stryker disable next-line StringLiteral: a row without the column gives no prefix; any other text that is no prefix (the mutant has letters and spaces) is skipped just the same
     const prefix = (row[assignment] ?? '').trim().toUpperCase();
     const name = (row[organisation] ?? '').replace(/\s+/g, ' ').trim().slice(0, MAX_NAME_LENGTH);
     if (!PREFIX.test(prefix) || name === '') {
@@ -139,7 +140,12 @@ export interface Vendor {
   readonly registry: Registry;
 }
 
-const REGISTRY_OF_LENGTH: Readonly<Record<number, Registry>> = { 6: 'MA-L', 7: 'MA-M', 9: 'MA-S' };
+/** The registries by the digits of their assignment, the longest first. */
+const REGISTRIES: readonly (readonly [number, Registry])[] = [
+  [9, 'MA-S'],
+  [7, 'MA-M'],
+  [6, 'MA-L'],
+];
 
 /** The loaded entries, looked up by prefix. */
 export class OuiIndex {
@@ -169,11 +175,10 @@ export class OuiIndex {
       .map((byte) => byte.toString(16).padStart(2, '0'))
       .join('')
       .toUpperCase();
-    for (const length of [9, 7, 6]) {
+    for (const [length, registry] of REGISTRIES) {
       const prefix = digits.slice(0, length);
       const name = this.#entries.get(prefix);
-      const registry = REGISTRY_OF_LENGTH[length];
-      if (name !== undefined && registry !== undefined) {
+      if (name !== undefined) {
         return { name, prefix, registry };
       }
     }

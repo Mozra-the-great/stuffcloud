@@ -55,13 +55,13 @@ export function parseMac(input: string): MacResult {
   if (separators.size > 1) {
     return { ok: false, error: 'separators' };
   }
-  if (separators.size === 0) {
+  const [separator] = separators;
+  if (separator === undefined) {
     if (!HEX.test(text)) {
       return { ok: false, error: 'characters' };
     }
-    return bytesOrLength(text.length % 2 === 0 ? fromHex(text) : []);
+    return text.length % 2 === 0 ? bytesOrLength(fromHex(text)) : { ok: false, error: 'length' };
   }
-  const separator = [...separators][0] ?? ':';
   const parts = text.split(separator);
   if (parts.some((part) => !HEX.test(part) && part !== '')) {
     return { ok: false, error: 'characters' };
@@ -69,15 +69,13 @@ export function parseMac(input: string): MacResult {
   if (parts.some((part) => part === '')) {
     return { ok: false, error: 'group' };
   }
-  if (separator === '.' || parts.every((part) => part.length === 4)) {
-    // Groups of four digits: `aabb.ccdd.eeff` (three or four groups).
+  if (separator === '.' || parts.some((part) => part.length > 2)) {
+    // Groups of four digits: `aabb.ccdd.eeff` (three or four groups), after a dot always, after any other
+    // separator when a group is wider than a byte (`aabb-ccdd-eeff`). Anything else in them is no group.
     if (parts.some((part) => part.length !== 4)) {
       return { ok: false, error: 'group' };
     }
     return bytesOrLength(fromHex(parts.join('')));
-  }
-  if (parts.some((part) => part.length > 2)) {
-    return { ok: false, error: 'group' };
   }
   return bytesOrLength(parts.map((part) => Number.parseInt(part, 16)));
 }

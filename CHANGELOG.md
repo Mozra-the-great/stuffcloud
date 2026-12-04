@@ -151,6 +151,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   of `ownBuffer`, the `undefined` case of the page count in `checkPart`, the message and name of an internal error that never
   leaves `buildPdfs`, the per-entry size test of `buildZip` that the test of the whole archive repeats with the same message, the
   `dash` flag of `parseRanges`, the initial fill of the thumbnail list). (#247)
+- No surviving mutant in the user-agent parser (#162): every row of the crawler, library, browser and Android vendor tables is read
+  with a version of several parts and once behind text that would let a rule without its anchor or version match (a crawler-like
+  word in front, a library name after other text, a vendor name inside a model), the Gecko, WebKit and Blink rules (Gecko needs Firefox
+  and no AppleWebKit, an iPhone string that says Chrome stays WebKit, Chrome without AppleWebKit is no Blink), the PlayStation version,
+  the Nintendo systems, every spelling of ARM, the Android model (a two-letter locale, empty parts, the build marker, the SAMSUNG
+  prefix, a line break after the marker), every Linux distribution as a desktop, Samsung TVs with and without the hyphen and a KaiOS
+  phone. Equivalent mutants are marked in the source with a proof; checks that changed nothing are gone (the `undefined` half of the
+  empty-version test, the `?? ''` and `trim()` of the Nintendo name, the empty-model test and `trim()` of the Android model).
+  (#245)
 - No surviving mutant in the MAC address tool (#162): where a dot, a group of four digits and a group of two meet (`aa.bb.cc.dd.ee.ff`
   is no address, `aabb-ccdd-eeff` is), an odd number of digits, the six styles, the dotted style for fewer than two bytes, every
   line ending, empty row and quoted field of a vendor CSV file, a header with padding and capitals, rows without the column, the lookup
@@ -640,6 +649,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   2026-11-04 (D1: hosted runners are the default, the own runner on CT121 only for
   private homelab jobs or as fallback; D2: hosted minutes for private repos are
   available; D6: workflows are copied per repo, no central reusable workflows).
+- `claude-code-review.yml`: the orchestrator model is the alias `sonnet` instead of the pinned ID `claude-sonnet-5-5`, so it follows the current Sonnet like the agents under `.claude/agents/`.
 
 ### Removed
 - Design PDF enforcement (#199, #201): the "Design PDF is current" CI step, `source_hash.py` and `pdf-source.sha256`, the "Rebuild design PDF" workflow (`design-pdf.yml`; the Actions secret `DESIGN_PDF_DEPLOY_KEY` and its deploy key can be deleted), the PR template box and the CLAUDE.md and CONTRIBUTING rules, plus the PDF build tooling `docs/design/tools/pdf/` (a frozen PDF needs no builder; git history keeps it). `pnpm tokens`, `pnpm tokens:check`, `scripts/tokens.ts`, `scripts/gen-tokens.ts` and the generated `src/styles/tokens.css`.

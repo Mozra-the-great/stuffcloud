@@ -31,6 +31,7 @@ export interface FormatOptions {
 }
 
 export function isDialect(value: unknown): value is Dialect {
+  // Stryker disable next-line ConditionalExpression: `includes` is false for what is no string, so the type check only narrows the type
   return typeof value === 'string' && (DIALECTS as readonly string[]).includes(value);
 }
 
@@ -175,6 +176,8 @@ const OPERATORS = [
 const WORD_START = /[\p{L}_]/u;
 const WORD_PART = /[\p{L}\p{N}_$·]/u;
 const DIGIT = /[0-9]/;
+/** The opening of a dollar-quoted string: `$$` or `$tag$`. */
+const DOLLAR_TAG = /^\$[A-Za-z_]*\$/;
 
 /** Reads the text into tokens. It never fails: what it cannot read is a one-character operator. */
 export function tokenize(sql: string, dialect: Dialect): Token[] {
@@ -195,6 +198,7 @@ export function tokenize(sql: string, dialect: Dialect): Token[] {
     backslash: boolean,
   ): number => {
     let index = from;
+    // Stryker disable next-line EqualityOperator: at `index === sql.length` the character is '' (no quote, no backslash), so `<=` takes one more step and returns the same end
     while (index < sql.length) {
       const char = sql.charAt(index);
       if (backslash && char === '\\') {
@@ -216,6 +220,7 @@ export function tokenize(sql: string, dialect: Dialect): Token[] {
   while (position < sql.length) {
     const char = sql.charAt(position);
     const rest = sql.slice(position, position + 64);
+    const dollarTag = rules.dollarQuotes ? DOLLAR_TAG.exec(rest)?.[0] : undefined;
     if (char === '\n' || char === '\r') {
       newline = true;
       position += 1;
@@ -223,6 +228,7 @@ export function tokenize(sql: string, dialect: Dialect): Token[] {
       position += 1;
     } else if (rest.startsWith('--') || (rules.hashComments && char === '#')) {
       let end = position;
+      // Stryker disable next-line EqualityOperator: `<=` lets `end` reach `sql.length + 1`, which ends the text the same way (the slice and the loop of the tokenizer stop at the end)
       while (end < sql.length && sql.charAt(end) !== '\n' && sql.charAt(end) !== '\r') {
         end += 1;
       }
@@ -242,13 +248,10 @@ export function tokenize(sql: string, dialect: Dialect): Token[] {
         'string',
         sql.slice(position, closeQuote(position + 1, char, true, rules.backslashEscapes)),
       );
-    } else if (
-      /^[EeNnBbXxUu]&?'/.test(rest.slice(0, 3)) &&
-      !WORD_PART.test(sql.charAt(position - 1))
-    ) {
+    } else if (/^[EeNnBbXxUu]&?'/.test(rest) && !WORD_PART.test(sql.charAt(position - 1))) {
       // A prefixed string: E'..', N'..', B'..', X'..', U&'..'.
       const quote = rest.indexOf("'");
-      const escapes = rules.backslashEscapes || /^[Ee]/.test(char);
+      const escapes = rules.backslashEscapes || char === 'E' || char === 'e';
       push('string', sql.slice(position, closeQuote(position + quote + 1, "'", true, escapes)));
     } else if (char === '"') {
       push('quoted', sql.slice(position, closeQuote(position + 1, '"', true, false)));
@@ -257,29 +260,31 @@ export function tokenize(sql: string, dialect: Dialect): Token[] {
     } else if (char === '[' && rules.bracketNames) {
       const close = sql.indexOf(']', position + 1);
       push('quoted', sql.slice(position, close === -1 ? sql.length : close + 1));
-    } else if (char === '$' && rules.dollarQuotes && /^\$[A-Za-z_]*\$/.test(rest)) {
-      const tag = /^\$[A-Za-z_]*\$/.exec(rest)?.[0] ?? '$$';
-      const close = sql.indexOf(tag, position + tag.length);
-      push('string', sql.slice(position, close === -1 ? sql.length : close + tag.length));
+    } else if (dollarTag !== undefined) {
+      const close = sql.indexOf(dollarTag, position + dollarTag.length);
+      push('string', sql.slice(position, close === -1 ? sql.length : close + dollarTag.length));
     } else if (DIGIT.test(char) || (char === '.' && DIGIT.test(sql.charAt(position + 1)))) {
-      const match = /^(?:0[xX][0-9a-fA-F]+|(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?)/.exec(rest);
+      // No `^`: the character here is a digit, or a dot before a digit, so the first match starts at once.
+      const match = /(?:0[xX][0-9a-fA-F]+|(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?)/.exec(rest);
+      // Stryker disable next-line OptionalChaining: there always is a match (see above), so `match` is never null
       push('number', match?.[0] ?? char);
     } else if (
       WORD_START.test(char) ||
-      (dialect === 'sqlserver' && char === '#' && /^#{1,2}[\p{L}_]/u.test(rest))
+      (dialect === 'sqlserver' && /^#{1,2}[\p{L}_]/u.test(rest))
     ) {
       let end = position + 1;
       while (char === '#' && sql.charAt(end) === '#') {
         end += 1;
       }
-      while (end < sql.length && WORD_PART.test(sql.charAt(end))) {
+      // No bound on `end`: past the text `charAt` is '' and WORD_PART does not match it.
+      while (WORD_PART.test(sql.charAt(end))) {
         end += 1;
       }
       push('word', sql.slice(position, end));
     } else {
       const placeholder = rules.placeholders
         .map((pattern) => pattern.exec(rest)?.[0])
-        .find((found) => found !== undefined && found !== '');
+        .find((found) => found !== undefined);
       if (placeholder !== undefined) {
         push('placeholder', placeholder);
       } else if ('(),;.[]'.includes(char)) {

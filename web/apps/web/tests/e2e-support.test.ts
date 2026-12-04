@@ -9,10 +9,13 @@ import {
   ignoredHosts,
   inspect,
   isIgnoredHost,
+  Navigations,
   NetworkRecorder,
+  recordedFromServer,
   type RecordedRequest,
   type Rule,
 } from '../e2e/support/network.ts';
+import type { ServedRequest } from '../scripts/static-server.ts';
 
 /**
  * The privacy check of the end-to-end suite is only worth something if it can fail, so its
@@ -237,7 +240,14 @@ describe('inspect', () => {
 
 describe('the exemptions for the offline worker (ADR 0017)', () => {
   const NAV = `${ORIGIN}/tools/base64`;
-  const navigations = new Set([NAV]);
+  /** One navigation to `urls`, each; a fresh budget for every call, as `take` uses it up. */
+  const navigations = (...urls: string[]): Navigations => {
+    const made = new Navigations();
+    for (const url of urls) {
+      made.add(url);
+    }
+    return made;
+  };
 
   it('lets the browser fetch the worker script, and only to register or update it, without a query', () => {
     for (const serviceWorker of [false, true]) {
@@ -270,18 +280,104 @@ describe('the exemptions for the offline worker (ADR 0017)', () => {
 
   it('lets the service worker pass on exactly the navigations the page made', () => {
     const forwarded = { url: NAV, resourceType: 'fetch', serviceWorker: true };
-    expect(inspect(request(forwarded), ORIGIN, [], navigations)).toEqual([]);
+    expect(inspect(request(forwarded), ORIGIN, [], navigations(NAV))).toEqual([]);
     expect(rules(inspect(request(forwarded), ORIGIN))).toEqual(['path']);
     expect(
-      rules(inspect(request({ ...forwarded, serviceWorker: false }), ORIGIN, [], navigations)),
+      rules(inspect(request({ ...forwarded, serviceWorker: false }), ORIGIN, [], navigations(NAV))),
     ).toEqual(['path']);
     expect(
-      rules(inspect(request({ ...forwarded, url: `${NAV}/x` }), ORIGIN, [], navigations)),
+      rules(inspect(request({ ...forwarded, url: `${NAV}/x` }), ORIGIN, [], navigations(NAV))),
     ).toEqual(['path']);
     const withQuery = `${NAV}?d=1`;
     expect(
-      rules(inspect(request({ ...forwarded, url: withQuery }), ORIGIN, [], new Set([withQuery]))),
+      rules(inspect(request({ ...forwarded, url: withQuery }), ORIGIN, [], navigations(withQuery))),
     ).toEqual(['path']);
+  });
+
+  it('lets the worker pass on one request for each navigation, and no repeat', () => {
+    const forwarded = request({ url: NAV, resourceType: 'fetch', serviceWorker: true });
+    const once = navigations(NAV);
+    expect(inspect(forwarded, ORIGIN, [], once)).toEqual([]);
+    expect(rules(inspect(forwarded, ORIGIN, [], once))).toEqual(['path']);
+    expect(rules(inspect(forwarded, ORIGIN, [], once))).toEqual(['path']);
+    const twice = navigations(NAV, NAV);
+    expect(inspect(forwarded, ORIGIN, [], twice)).toEqual([]);
+    expect(inspect(forwarded, ORIGIN, [], twice)).toEqual([]);
+    expect(rules(inspect(forwarded, ORIGIN, [], twice))).toEqual(['path']);
+    // Another URL has its own count.
+    const other = request({ url: `${ORIGIN}/tools`, resourceType: 'fetch', serviceWorker: true });
+    const mixed = navigations(NAV, `${ORIGIN}/tools`);
+    expect(inspect(forwarded, ORIGIN, [], mixed)).toEqual([]);
+    expect(inspect(other, ORIGIN, [], mixed)).toEqual([]);
+    expect(rules(inspect(other, ORIGIN, [], mixed))).toEqual(['path']);
+  });
+
+  it('uses a navigation up only for a request it covers', () => {
+    const budget = navigations(NAV);
+    // Refused for its type, its sender, a query or the method: the navigation stays available.
+    expect(
+      rules(
+        inspect(
+          request({ url: NAV, resourceType: 'xhr', serviceWorker: true }),
+          ORIGIN,
+          [],
+          budget,
+        ),
+      ),
+    ).toEqual(['path']);
+    expect(
+      rules(
+        inspect(
+          request({ url: NAV, resourceType: 'fetch', serviceWorker: false }),
+          ORIGIN,
+          [],
+          budget,
+        ),
+      ),
+    ).toEqual(['path']);
+    expect(
+      inspect(
+        request({ url: NAV, resourceType: 'fetch', serviceWorker: true }),
+        ORIGIN,
+        [],
+        budget,
+      ),
+    ).toEqual([]);
+  });
+
+  it('counts the shell page of the worker without using a navigation up', () => {
+    const budget = navigations(`${ORIGIN}/`);
+    const shell = request({ url: `${ORIGIN}/`, resourceType: 'fetch', serviceWorker: true });
+    for (let n = 0; n < 3; n += 1) {
+      expect(inspect(shell, ORIGIN, [], budget)).toEqual([]);
+    }
+    expect(budget.take(`${ORIGIN}/`)).toBe(true);
+  });
+
+  it('covers the shell page and the navigations for the resource type fetch only', () => {
+    for (const resourceType of [
+      'script',
+      'other',
+      'document',
+      'xhr',
+      'image',
+      'stylesheet',
+      'ping',
+    ]) {
+      for (const url of [`${ORIGIN}/`, NAV]) {
+        expect(
+          rules(
+            inspect(
+              request({ url, resourceType, serviceWorker: true }),
+              ORIGIN,
+              [],
+              navigations(NAV),
+            ),
+          ),
+          `${resourceType} ${url}`,
+        ).toEqual(['path']);
+      }
+    }
   });
 
   it('keeps every other rule for exempt paths', () => {
@@ -304,7 +400,7 @@ describe('the exemptions for the offline worker (ADR 0017)', () => {
           request({ url: NAV, resourceType: 'fetch', serviceWorker: true, method: 'POST' }),
           ORIGIN,
           [],
-          navigations,
+          navigations(NAV),
         ),
       ),
     ).toEqual(['method']);
@@ -359,6 +455,139 @@ describe('the exemption for the season setting (SPEC 12, #199)', () => {
         ),
       ),
     ).toEqual(['origin']);
+  });
+});
+
+describe('Navigations', () => {
+  it('counts the document requests of the pages, per URL, and nothing else', () => {
+    const page = (url: string, resourceType = 'document'): RecordedRequest =>
+      request({ url, resourceType });
+    const made = Navigations.of([
+      page(`${ORIGIN}/a`),
+      page(`${ORIGIN}/a`),
+      page(`${ORIGIN}/b`),
+      page(`${ORIGIN}/c`, 'fetch'),
+      request({ url: `${ORIGIN}/d`, resourceType: 'document', serviceWorker: true }),
+    ]);
+    expect(made.take(`${ORIGIN}/a`)).toBe(true);
+    expect(made.take(`${ORIGIN}/a`)).toBe(true);
+    expect(made.take(`${ORIGIN}/a`)).toBe(false);
+    expect(made.take(`${ORIGIN}/b`)).toBe(true);
+    expect(made.take(`${ORIGIN}/b`)).toBe(false);
+    expect(made.take(`${ORIGIN}/c`)).toBe(false);
+    expect(made.take(`${ORIGIN}/d`)).toBe(false);
+  });
+
+  it('starts empty, and a URL differs from its prefixes and its query forms', () => {
+    const made = new Navigations();
+    expect(made.take(`${ORIGIN}/a`)).toBe(false);
+    made.add(`${ORIGIN}/a`);
+    expect(made.take(`${ORIGIN}/a/`)).toBe(false);
+    expect(made.take(`${ORIGIN}/a?x=1`)).toBe(false);
+    expect(made.take(`${ORIGIN}/a`)).toBe(true);
+  });
+});
+
+describe('what the end-to-end server received', () => {
+  function served(overrides: Partial<ServedRequest> = {}): ServedRequest {
+    return {
+      method: 'GET',
+      target: '/assets/a.js',
+      headers: { host: '127.0.0.1:4173', 'sec-fetch-dest': 'empty' },
+      body: Buffer.alloc(0),
+      ...overrides,
+    };
+  }
+  /** The headers of a request with this `Sec-Fetch-Dest` (none when undefined), to this host (none when null). */
+  const dest = (
+    value: string | undefined,
+    host: string | null = '127.0.0.1:4173',
+  ): Pick<ServedRequest, 'headers'> => ({
+    headers: {
+      ...(host === null ? {} : { host }),
+      ...(value === undefined ? {} : { 'sec-fetch-dest': value }),
+    },
+  });
+
+  it('reads the sender and the type from the browser-set Sec-Fetch-Dest header', () => {
+    expect(recordedFromServer(served(dest('document')), ORIGIN)).toMatchObject({
+      resourceType: 'document',
+      serviceWorker: false,
+    });
+    expect(recordedFromServer(served(dest('serviceworker')), ORIGIN)).toMatchObject({
+      resourceType: 'script',
+      serviceWorker: true,
+    });
+    for (const value of ['empty', 'script', 'worker', 'iframe', 'image', undefined]) {
+      expect(recordedFromServer(served(dest(value)), ORIGIN), String(value)).toMatchObject({
+        resourceType: 'fetch',
+        serviceWorker: true,
+      });
+    }
+  });
+
+  it('builds the URL from the address the request was sent to, and keeps method, headers and body', () => {
+    const body = Buffer.from('payload');
+    const recorded = recordedFromServer(
+      served({ method: 'POST', target: '/x?y=1', body, ...dest('empty') }),
+      ORIGIN,
+    );
+    expect(recorded).toMatchObject({
+      url: `${ORIGIN}/x?y=1`,
+      method: 'POST',
+      headers: { host: '127.0.0.1:4173', 'sec-fetch-dest': 'empty' },
+    });
+    expect(recorded.body).toBe(body);
+    // Without a Host header the app origin stands in; another Host is another origin.
+    expect(recordedFromServer(served(dest('empty', null)), ORIGIN).url).toBe(
+      `${ORIGIN}/assets/a.js`,
+    );
+    expect(recordedFromServer(served(dest('empty', 'other.example')), ORIGIN).url).toBe(
+      'http://other.example/assets/a.js',
+    );
+    // A request in absolute form (to a proxy) is taken as it is.
+    expect(
+      recordedFromServer(served({ target: 'http://other.example/p', ...dest('empty') }), ORIGIN)
+        .url,
+    ).toBe('http://other.example/p');
+  });
+
+  it('lets the rules decide, both ways', () => {
+    const check = (overrides: Partial<ServedRequest>): Rule[] =>
+      rules(inspect(recordedFromServer(served(overrides), ORIGIN), ORIGIN));
+    expect(check({})).toEqual([]);
+    // The worker script: only the browser's own fetch of it, without a query.
+    expect(check({ target: '/sw.js', ...dest('serviceworker') })).toEqual([]);
+    expect(check({ target: '/sw.js', ...dest('empty') })).toEqual(['path']);
+    expect(check({ target: '/sw.js', ...dest('script') })).toEqual(['path']);
+    expect(check({ target: '/sw.js?v=1', ...dest('serviceworker') })).toEqual(['path']);
+    // The shell page: without a query.
+    expect(check({ target: '/', ...dest('empty') })).toEqual([]);
+    expect(check({ target: '/?d=1', ...dest('empty') })).toEqual(['path']);
+    // Every other rule.
+    expect(check({ method: 'POST' })).toEqual(['method']);
+    expect(check({ method: 'POST', body: Buffer.from('x') })).toEqual(['method', 'body']);
+    expect(check({ target: '/assets/a.js?d=1' })).toEqual(['query']);
+    expect(check({ target: '/__leak' })).toEqual(['path']);
+    expect(check(dest('empty', 'other.example'))).toEqual(['origin']);
+    // A navigation of the browser is a document request, as for the page.
+    expect(check({ target: '/tools/base64', ...dest('document') })).toEqual([]);
+    expect(check({ method: 'POST', target: '/tools/base64', ...dest('document') })).toEqual([
+      'method',
+    ]);
+  });
+
+  it('finds watched file content in the target, the headers and the body', () => {
+    const file = noise(300, 13);
+    const needles = fileNeedles(file);
+    const found = (overrides: Partial<ServedRequest>): Rule[] =>
+      rules(inspect(recordedFromServer(served(overrides), ORIGIN), ORIGIN, needles));
+    expect(found({ target: `/assets/a.js?d=${file.toString('hex')}` })).toContain('content');
+    expect(found({ body: file, method: 'POST' })).toContain('content');
+    expect(found({ headers: { host: '127.0.0.1:4173', 'x-t': file.toString('hex') } })).toContain(
+      'content',
+    );
+    expect(found({})).toEqual([]);
   });
 });
 
@@ -470,7 +699,17 @@ describe('NetworkRecorder', () => {
       fakeRequest(request({ url: `${ORIGIN}/tools/base64`, resourceType: 'document' })),
     );
     expect(recorder.requests[2]?.serviceWorker).toBe(false);
-    expect(recorder.violations()).toEqual([]);
+    // The navigation covers the worker's `fetch` of it (its own `document` request stays a violation).
+    expect(rules(recorder.violations())).toEqual(['path']);
+    expect(recorder.violations()[0]?.detail).toContain('(document, sent by the service worker)');
+    // One navigation, one pass-through: a repeat is a violation until the page navigates again.
+    context.emit('request', fakeRequest(request(forwarded)));
+    expect(rules(recorder.violations())).toEqual(['path', 'path']);
+    context.emit(
+      'request',
+      fakeRequest(request({ url: `${ORIGIN}/tools/base64`, resourceType: 'document' })),
+    );
+    expect(rules(recorder.violations())).toEqual(['path']);
   });
 
   it('counts a WebSocket of any page as a violation', () => {
@@ -505,6 +744,115 @@ describe('NetworkRecorder', () => {
     );
     expect(recorder.requests).toHaveLength(1);
     expect(rules(recorder.violations())).toContain('origin');
+  });
+
+  describe('with the log of the server it runs against', () => {
+    const HOST = { host: '127.0.0.1:4173' };
+    function served(overrides: Partial<ServedRequest>): ServedRequest {
+      return {
+        method: 'GET',
+        target: '/assets/a.js',
+        headers: { ...HOST, 'sec-fetch-dest': 'empty' },
+        body: Buffer.alloc(0),
+        ...overrides,
+      };
+    }
+    function withLog(log: ServedRequest[]): { context: FakeContext; recorder: NetworkRecorder } {
+      const context = new FakeContext();
+      return {
+        context,
+        recorder: new NetworkRecorder(context as unknown as BrowserContext, ORIGIN, [], () => log),
+      };
+    }
+
+    it('has nothing to add without a log', () => {
+      const { recorder } = setup();
+      expect(recorder.serverViolations()).toEqual([]);
+    });
+
+    it('checks what reached the server, also what the browser never reported', () => {
+      const log: ServedRequest[] = [served({})];
+      const { recorder } = withLog(log);
+      expect(recorder.requests).toHaveLength(0);
+      expect(recorder.violations()).toEqual([]);
+      log.push(served({ method: 'POST', target: '/__leak', body: Buffer.from('secret') }));
+      expect(rules(recorder.serverViolations())).toEqual(['method', 'body', 'path']);
+      expect(
+        recorder.serverViolations().every((v) => v.detail.endsWith('; reached the server')),
+      ).toBe(true);
+      expect(recorder.browserViolations()).toEqual([]);
+      expect(() => {
+        recorder.assertClean();
+      }).toThrow(/\[method\] .*reached the server/);
+    });
+
+    it('looks for the bytes of watched files in what reached the server', () => {
+      const file = noise(300, 17);
+      const log = [served({ target: `/assets/a.js?d=${file.toString('base64url')}` })];
+      const { recorder } = withLog(log);
+      expect(rules(recorder.violations())).toEqual(['query']);
+      recorder.watch(file);
+      expect(rules(recorder.violations())).toEqual(['query', 'content']);
+    });
+
+    it('reports a leak of the worker in both records when the browser saw it, too', () => {
+      const log = [served({ method: 'POST', target: '/__leak', body: Buffer.from('x') })];
+      const { context, recorder } = withLog(log);
+      context.emit(
+        'request',
+        fakeRequest(
+          request({
+            url: `${ORIGIN}/__leak`,
+            method: 'POST',
+            body: Buffer.from('x'),
+            resourceType: 'fetch',
+            serviceWorker: true,
+          }),
+        ),
+      );
+      expect(rules(recorder.browserViolations())).toEqual(['method', 'body', 'path']);
+      expect(rules(recorder.serverViolations())).toEqual(['method', 'body', 'path']);
+      expect(rules(recorder.violations())).toHaveLength(6);
+    });
+
+    it('lets the worker pass a navigation on once, in the server log as in the browser record', () => {
+      const page = request({ url: `${ORIGIN}/tools/base64`, resourceType: 'document' });
+      const pass = served({
+        target: '/tools/base64',
+        headers: { ...HOST, 'sec-fetch-dest': 'empty', 'sec-fetch-mode': 'navigate' },
+      });
+      const log = [pass];
+      const { context, recorder } = withLog(log);
+      // The server saw a pass-through no page navigation explains.
+      expect(rules(recorder.serverViolations())).toEqual(['path']);
+      context.emit('request', fakeRequest(page));
+      expect(recorder.serverViolations()).toEqual([]);
+      // Chromium's record holds the worker's request as well: each record counts for itself.
+      context.emit(
+        'request',
+        fakeRequest(request({ ...page, resourceType: 'fetch', serviceWorker: true })),
+      );
+      expect(recorder.violations()).toEqual([]);
+      // A second pass-through of the same navigation is not covered, in either record.
+      log.push(pass);
+      context.emit(
+        'request',
+        fakeRequest(request({ ...page, resourceType: 'fetch', serviceWorker: true })),
+      );
+      expect(rules(recorder.serverViolations())).toEqual(['path']);
+      expect(rules(recorder.browserViolations())).toEqual(['path']);
+      // A second navigation covers it again.
+      context.emit('request', fakeRequest(page));
+      expect(recorder.violations()).toEqual([]);
+    });
+
+    it('reads the log afresh at every check', () => {
+      const log: ServedRequest[] = [];
+      const { recorder } = withLog(log);
+      expect(recorder.violations()).toEqual([]);
+      log.push(served({ target: '/collect' }));
+      expect(rules(recorder.violations())).toEqual(['path']);
+    });
   });
 
   it('stops listening on dispose', () => {

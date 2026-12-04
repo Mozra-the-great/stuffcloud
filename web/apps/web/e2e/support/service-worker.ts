@@ -2,7 +2,7 @@ import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:f
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, type Page } from '@playwright/test';
-import { serveBuild } from '../../scripts/static-server.ts';
+import { serveBuild, type ServedRequest } from '../../scripts/static-server.ts';
 import { E2E_DIST } from '../paths.ts';
 
 // Helpers for the offline service worker (T-25b, #190, ADR 0017). The app registers `/sw.js` after
@@ -35,6 +35,11 @@ export function cachedPaths(page: Page, name: string): Promise<string[]> {
 export interface BuildCopy {
   /** `http://localhost:<port>`, the origin of the copy. */
   readonly origin: string;
+  /**
+   * Every request the server has received so far, in order (also after `stop`): what the browser
+   * and its service worker sent, whatever Playwright reported of it.
+   */
+  readonly requests: () => readonly ServedRequest[];
   /** Replaces a file of the copy, as a new deployment would. */
   readonly replace: (path: string, change: (text: string) => string) => void;
   /** Stops the server: from then on every request to it fails, as without a network. */
@@ -54,7 +59,12 @@ export interface BuildCopy {
 export async function serveBuildCopy(): Promise<BuildCopy> {
   const dir = mkdtempSync(join(tmpdir(), 'stuffcloud-e2e-build-'));
   cpSync(E2E_DIST, dir, { recursive: true, filter: (source) => !source.endsWith('.map') });
-  const server = await serveBuild(dir);
+  const received: ServedRequest[] = [];
+  const server = await serveBuild(dir, {
+    onRequest: (request) => {
+      received.push(request);
+    },
+  });
   let running = true;
   const stop = async (): Promise<void> => {
     if (running) {
@@ -64,6 +74,7 @@ export async function serveBuildCopy(): Promise<BuildCopy> {
   };
   return {
     origin: new URL(server.url).origin,
+    requests: () => received,
     replace: (path, change) => {
       const file = join(dir, path);
       writeFileSync(file, change(readFileSync(file, 'utf8')));

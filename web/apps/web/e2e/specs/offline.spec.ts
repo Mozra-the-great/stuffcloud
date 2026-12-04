@@ -18,8 +18,9 @@ import {
 // worker in Firefox, and a stopped server needs no emulation in either browser. The privacy check
 // covers every test, against the origin of that server.
 //
-// Firefox did not report a service worker's own requests to Playwright 1.65.1 (Chromium does): the one
-// test that depends on it runs in Chromium only. The worker is the same file in both browsers.
+// Firefox did not report a service worker's own requests to Playwright 1.65.1 (Chromium does). The
+// server's log closes that gap (`serverLog`): the privacy check applies to every request that reached
+// the server, in both browsers, so what the worker really sends in Firefox is checked too.
 
 const BASE64_EXAMPLE = 'SGVsbG8sIHN0dWZmY2xvdWQh';
 
@@ -32,6 +33,12 @@ test.use({
     await use(copy.origin);
     await copy.close();
     copy = undefined;
+  },
+  // Read when the check runs, which is before the copy is removed (`net` depends on `baseURL`); the
+  // log outlives `stop()`.
+  // eslint-disable-next-line no-empty-pattern
+  serverLog: async ({}, use) => {
+    await use(() => server().requests());
   },
 });
 
@@ -200,7 +207,9 @@ test.describe('a new deployment', () => {
 
 test.describe('the privacy check sees the service worker', () => {
   // A test-only worker: the real `/sw.js` with a listener appended that sends what the page posts
-  // to it, three ways. The check must report each request, as sent by the worker.
+  // to it, three ways. The check must report each request, as sent by the worker: in Chromium from
+  // Playwright's own record and from the server's log, in Firefox (where Playwright does not report
+  // the worker's requests) from the server's log alone.
   test.use({ enforcePrivacy: false });
 
   const LEAK = `
@@ -218,9 +227,11 @@ self.addEventListener('message', (event) => {
 `;
 
   async function blockLeaks(context: BrowserContext, origin: string): Promise<void> {
-    // Nothing really leaves the machine: everything but the own origin's plain files is cut off.
+    // Nothing leaves the machine: the other origin (a name that never resolves, `.invalid`) is cut
+    // off where the browser's routing reaches the worker; the two own-origin requests go to the test
+    // server itself, which answers `405` and `404` and keeps them in its log.
     await context.route(
-      (url) => url.origin !== origin || url.pathname === '/__leak' || url.search !== '',
+      (url) => url.origin !== origin,
       (route: Route) => route.abort(),
     );
   }
@@ -232,10 +243,6 @@ self.addEventListener('message', (event) => {
     net,
     browserName,
   }) => {
-    test.skip(
-      browserName === 'firefox',
-      'Firefox did not report the service worker’s own requests to Playwright 1.65.1',
-    );
     await blockLeaks(context, new URL(baseURL ?? '').origin);
     server().replace('sw.js', (script) => `${script}\n${LEAK}`);
     await openHome(page);
@@ -255,16 +262,37 @@ self.addEventListener('message', (event) => {
       [...file.buffer],
     );
 
-    await expect.poll(() => net.violations().length).toBeGreaterThanOrEqual(3);
-    const leaks = net.requests.filter(
-      (request) => request.serviceWorker && !request.url.endsWith('/sw.js'),
-    );
-    expect(leaks.map((request) => new URL(request.url).pathname)).toEqual(
-      expect.arrayContaining(['/__leak', '/assets/x.js', '/c']),
-    );
-    const rules = new Set(net.violations().map((violation) => violation.rule));
-    for (const rule of ['method', 'body', 'path', 'query', 'origin', 'content'] as const) {
-      expect(rules, `rule ${rule}`).toContain(rule);
+    // Both browsers: the server saw the three requests that can reach it, and the check names the
+    // rules they broke (the request to the other origin never reaches the server).
+    await expect.poll(() => net.serverViolations().length).toBeGreaterThanOrEqual(5);
+    expect(
+      server()
+        .requests()
+        .map((request) => request.target),
+    ).toEqual(expect.arrayContaining(['/__leak', expect.stringMatching(/^\/assets\/x\.js\?d=/)]));
+    const serverRules = new Set(net.serverViolations().map((violation) => violation.rule));
+    for (const rule of ['method', 'body', 'path', 'query', 'content'] as const) {
+      expect(serverRules, `rule ${rule} in the server's log`).toContain(rule);
+    }
+    expect(serverRules).not.toContain('origin');
+
+    if (browserName === 'chromium') {
+      // Chromium reports the worker's own requests, so the browser's record has all three.
+      await expect.poll(() => net.browserViolations().length).toBeGreaterThanOrEqual(3);
+      const leaks = net.requests.filter(
+        (request) => request.serviceWorker && !request.url.endsWith('/sw.js'),
+      );
+      expect(leaks.map((request) => new URL(request.url).pathname)).toEqual(
+        expect.arrayContaining(['/__leak', '/assets/x.js', '/c']),
+      );
+      const rules = new Set(net.browserViolations().map((violation) => violation.rule));
+      for (const rule of ['method', 'body', 'path', 'query', 'origin', 'content'] as const) {
+        expect(rules, `rule ${rule}`).toContain(rule);
+      }
+    } else {
+      // Firefox does not report them: the server's log is what catches the leak there.
+      expect(net.requests.filter((request) => request.serviceWorker)).toEqual([]);
+      expect(net.browserViolations()).toEqual([]);
     }
     // The same call the suite makes at the end of every test would fail it here.
     expect(() => {

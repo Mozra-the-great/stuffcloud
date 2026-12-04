@@ -196,7 +196,7 @@ content anywhere: `fileContent: 'stays-in-browser'`, no network API in tool sour
 them). Heavy work runs in a worker through `createWorkerPool`/`serveWorker`. New generic pieces
 go to kern; the base components come from `@mozra-the-great/kern` (ADR 0014; #121 and its follow-up #202 are done, the last addendum lists what stays local; only the two diff tables are still plain markup) and `src/ui` is gone. A tool gets an e2e spec in `web/apps/web/e2e/specs/` (import `test`
 from `../support/fixtures.ts`: it fails the test when the page sends anything but `GET`s of its own
-assets (plus the three narrow exemptions of the offline service worker `/sw.js`, ADR 0017; its own requests are
+assets (plus the three narrow exemptions of the offline service worker `/sw.js`, ADR 0017, and the page's read of the season setting; its own requests are
 recorded in Chromium); call `net.watch(file)` so a piece of an uploaded file in any request fails it too, and
 `a11y.check(page, '<state>')` after each state: that runs axe).
 

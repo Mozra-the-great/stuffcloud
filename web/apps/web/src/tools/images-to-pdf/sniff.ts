@@ -258,7 +258,8 @@ function jpeg(r: Reader): ImageInfo | undefined {
       return undefined;
     }
     const length = r.u16(at + 2);
-    if (length < 2 || at + 2 + length > r.length) {
+    // (A length below 2 cannot be a segment either; it ends the markers at the next read.)
+    if (at + 2 + length > r.length) {
       return undefined;
     }
     if (marker === 0xe1 && orientation === 1) {

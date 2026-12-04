@@ -588,9 +588,33 @@ describe('sniffImage: the last checks of each reader', () => {
     expect(sniffImage(file)).toBeUndefined();
   });
 
-  it('refuses a lossless frame, even when a baseline frame follows it', () => {
-    const lossless = segment(0xc3, bytes(8, [0, 5], [0, 5], 1, [1, 0x11, 0]));
-    expect(sniffImage(bytes(0xff, 0xd8, lossless, frame))).toBeUndefined();
+  it('refuses every other kind of frame, even when a baseline frame follows it', () => {
+    for (const marker of [0xc3, 0xc5, 0xc6, 0xc7, 0xc9, 0xca, 0xcb, 0xcd, 0xce, 0xcf]) {
+      const other = segment(marker, bytes(8, [0, 5], [0, 5], 1, [1, 0x11, 0]));
+      expect(sniffImage(bytes(0xff, 0xd8, other, frame)), marker.toString(16)).toBeUndefined();
+    }
+  });
+
+  it('takes a segment for a frame only by its marker, whatever its bytes look like', () => {
+    // Decoys that look like a frame of 1 x 2 pixels, with markers on both sides of the frame markers.
+    const look = bytes(8, [0, 2], [0, 1], 3, [1, 0x11, 0, 2, 0x11, 0, 3, 0x11, 0]);
+    for (const marker of [0xb0, 0xbf, 0xc4, 0xc8, 0xcc, 0xdb, 0xe0]) {
+      const file = bytes(0xff, 0xd8, segment(marker, look), frame);
+      expect(sniffImage(file), marker.toString(16)).toMatchObject({ width: 7, height: 8 });
+    }
+  });
+
+  it('keeps the orientation that was read when other segments follow the EXIF one', () => {
+    const file = jpeg({
+      width: 30,
+      height: 20,
+      before: [
+        segment(0xe1, orientationExif(6)),
+        segment(0xfe, bytes('comment')),
+        segment(0xe2, bytes('profile')),
+      ],
+    });
+    expect(sniffImage(file)?.orientation).toBe(6);
   });
 
   it('knows the end of a GIF block list from a block it does not know, even with a frame after it', () => {

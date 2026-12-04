@@ -60,8 +60,8 @@ function endOfScan(r: Reader, from: number): number {
 export function stripJpeg(bytes: Uint8Array): Uint8Array<ArrayBuffer> {
   const r = new Reader(bytes, false);
   const pieces: Uint8Array[] = [Uint8Array.from(SOI)];
-  // Set from inside the reader below.
-  const seen = { scan: false };
+  // The scans found, noted from inside the reader below.
+  const scans: number[] = [];
   let at = 2;
   // The segments run until the end marker, until something that is no marker, until a segment that
   // does not fit, or until the bytes end.
@@ -86,7 +86,7 @@ export function stripJpeg(bytes: Uint8Array): Uint8Array<ArrayBuffer> {
         }
         at = end;
         if (marker === START_OF_SCAN) {
-          seen.scan = true;
+          scans.push(at);
           const finish = endOfScan(r, at);
           pieces.push(bytes.subarray(at, finish));
           at = finish;
@@ -94,7 +94,7 @@ export function stripJpeg(bytes: Uint8Array): Uint8Array<ArrayBuffer> {
       }
     }
   });
-  if (!seen.scan) {
+  if (scans.length === 0) {
     throw new Error('the JPEG has no picture data');
   }
   pieces.push(Uint8Array.from(EOI));

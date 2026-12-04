@@ -300,13 +300,17 @@ test.describe('design kit theme (ADR 0014)', () => {
       const body = getComputedStyle(document.body);
       return {
         kernBg: body.getPropertyValue('--k-bg').trim(),
-        background: body.backgroundColor,
+        // The page background is the root's (kern's `[data-theme]` rule); the body stays transparent so the
+        // backdrop of the season layer shows (#199).
+        background: root.backgroundColor,
+        bodyBackground: body.backgroundColor,
         lineHeight: body.lineHeight,
         rootFontSize: root.fontSize,
       };
     });
     expect(metrics.kernBg).toBe('#101012');
     expect(metrics.background).toBe('rgb(16, 16, 18)');
+    expect(metrics.bodyBackground).toBe('rgba(0, 0, 0, 0)');
     // The design sets no line height (kern#145) and the root keeps the reader's font size (kern#144).
     expect(metrics.lineHeight).toBe('normal');
     expect(metrics.rootFontSize).toBe('16px');

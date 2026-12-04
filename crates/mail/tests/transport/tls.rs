@@ -103,7 +103,7 @@ async fn a_certificate_nobody_trusts_stops_the_delivery_before_anything_is_sent(
     assert!(error.is_transient());
     let seen = fake.seen();
     assert!(seen.commands.is_empty(), "{:?}", seen.commands);
-    assert!(seen.messages.is_empty());
+    assert_eq!(seen.messages, Vec::<String>::new());
 }
 
 #[tokio::test]
@@ -115,7 +115,7 @@ async fn a_certificate_for_another_name_is_refused() {
         .await
         .unwrap_err();
     assert_eq!(error.kind, FailureKind::Tls);
-    assert!(fake.seen().commands.is_empty());
+    assert_eq!(fake.seen().commands, Vec::<String>::new());
 }
 
 #[tokio::test]
@@ -168,7 +168,7 @@ async fn starttls_is_required_a_server_without_it_gets_nothing() {
         .await;
     assert!(result.is_err());
     let seen = fake.seen();
-    assert!(seen.messages.is_empty());
+    assert_eq!(seen.messages, Vec::<String>::new());
     assert!(
         !seen
             .commands
@@ -210,5 +210,5 @@ async fn a_wrong_password_delivers_nothing() {
         .unwrap_err();
     let shown = error.to_string();
     assert!(!shown.contains("not-the-password"));
-    assert!(fake.seen().messages.is_empty());
+    assert_eq!(fake.seen().messages, Vec::<String>::new());
 }

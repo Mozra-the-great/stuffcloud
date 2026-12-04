@@ -94,7 +94,11 @@ describe('Sticker', () => {
     expect(image.getAttribute('aria-hidden')).toBe('true');
     expect(Number(image.getAttribute('height'))).toBe(grid.rows * stickerScale(48, grid.rows));
     expect(Number(image.getAttribute('width'))).toBe(grid.cols * stickerScale(48, grid.rows));
-    expect(container.querySelector('.k-mascot')?.getAttribute('data-motion')).toBe('still');
+    // kern's Sticker is a still picture, never a control; the app puts every sticker on the stage (SF27).
+    const sticker = must(container.querySelector('.k-sticker'));
+    expect(sticker.getAttribute('data-sticker')).toBe('pdf-merge');
+    expect(sticker.hasAttribute('data-stage')).toBe(true);
+    expect(container.querySelector('.k-mascot')).toBeNull();
   });
 
   it('takes another size', () => {

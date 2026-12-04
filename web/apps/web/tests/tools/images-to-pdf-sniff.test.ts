@@ -638,3 +638,16 @@ describe('attempt', () => {
     expect(() => attempt(() => fail(new TypeError('not a short read')))).toThrow(TypeError);
   });
 });
+
+describe('sniffImage: only APP1 holds the EXIF block', () => {
+  it('ignores an EXIF payload in any other segment', () => {
+    for (const marker of [0xe0, 0xe2, 0xed, 0xfe, 0xdb]) {
+      const file = jpeg({
+        width: 30,
+        height: 20,
+        before: [segment(marker, orientationExif(6))],
+      });
+      expect(sniffImage(file)?.orientation, marker.toString(16)).toBe(1);
+    }
+  });
+});

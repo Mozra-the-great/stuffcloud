@@ -65,6 +65,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   limits and character sets of the generator, and for JWT every way a key, a PEM block and the time claims can be wrong, keys that are
   imported as not extractable, and a signature check that fails inside WebCrypto; a key import now answers `{ key }` or `{ error }`
   instead of a boolean a later `catch` could mask. (#191)
+- No surviving mutant in the cron tool (#162): the parser at the edge of every field (names, ranges, steps, the `L`, `W`, `#`
+  and `?` forms of Quartz), the wording of descriptions for lists that mix values, ranges and steps in English and German, the days a
+  schedule runs on at month ends and leap years, next runs across daylight saving changes and for zones with a quarter-hour offset,
+  and the fallback list of time zones; equivalent mutants are marked in the source with a proof. The unused third unit form in German
+  and three redundant checks (the size of a day-of-week star, the guard of `L-n`, `Asia/Kolkata` in the fallback list) are gone.
 - Measured cost of the full StrykerJS run in ADR 0007 (#162): the tools in four local shards took 2.3 to over 3.5 hours each, the
   end of a run is slow where the tests use large inputs, so the shards of `web-mutants-full` get 330 minutes instead of 120. (#192)
 - Mutation testing of the Python CI helpers (#161, ADR 0007 addendum): job `mutation-python` in `ci.yml` (part of

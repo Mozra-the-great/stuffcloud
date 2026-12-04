@@ -415,7 +415,8 @@ function parseField(name: CronFieldName, text: string, special: boolean): FieldR
   const plainOnly = items.every(
     (item) => item.kind === 'value' || item.kind === 'range' || item.kind === 'step',
   );
-  const size = spec.name === 'dayOfWeek' ? 7 : spec.starMax - spec.min + 1;
+  // The values a star stands for: for the day of week (0 to 6, `starMax` 6) that is the seven weekdays.
+  const size = spec.starMax - spec.min + 1;
   return {
     ok: true,
     field: {
@@ -552,9 +553,8 @@ function domDays(field: CronField, year: number, month: number): Set<number> {
     if (item.kind === 'last') {
       days.add(size);
     } else if (item.kind === 'last-offset') {
-      if (size - item.offset >= 1) {
-        days.add(size - item.offset);
-      }
+      // A month shorter than the offset gives day 0 or less: `matchingDays` asks only for days from 1 to `size`, so it is never found
+      days.add(size - item.offset);
     } else if (item.kind === 'last-weekday') {
       const weekday = weekdayOf(year, month, size);
       days.add(weekday === 6 ? size - 1 : weekday === 0 ? size - 2 : size);

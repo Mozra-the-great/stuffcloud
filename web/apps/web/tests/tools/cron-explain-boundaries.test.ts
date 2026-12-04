@@ -17,6 +17,12 @@ function schedule(text: string): CronSchedule {
 /** Expression, English text, German text. */
 const CORPUS: readonly (readonly [string, string, string])[] = [
   [
+    '5/55,10-12 * * * *',
+    'At minute 5 and every minute from minute 10 through 12 of every hour',
+    'In Minute 5 und jede Minute von Minute 10 bis 12 jeder Stunde',
+  ],
+  ['5/55,20 * * * *', 'At minutes 5 and 20 of every hour', 'In den Minuten 5 und 20 jeder Stunde'],
+  [
     '30-40,10-20 * * * *',
     'Every minute from minute 10 through 20 and every minute from minute 30 through 40 of every hour',
     'Jede Minute von Minute 10 bis 20 und jede Minute von Minute 30 bis 40 jeder Stunde',

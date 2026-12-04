@@ -3,7 +3,10 @@
  * a zone, and the instants at which a wall-clock time happens.
  */
 
-/** Zones offered when the browser cannot list them (`Intl.supportedValuesOf`). */
+/**
+ * Zones offered when the browser cannot list them (`Intl.supportedValuesOf`); the zones of `MODERN_NAMES`
+ * (Asia/Kolkata among them) come on top of this list.
+ */
 const FALLBACK_ZONES: readonly string[] = [
   'Africa/Cairo',
   'Africa/Johannesburg',
@@ -19,7 +22,6 @@ const FALLBACK_ZONES: readonly string[] = [
   'America/Toronto',
   'Asia/Dubai',
   'Asia/Hong_Kong',
-  'Asia/Kolkata',
   'Asia/Seoul',
   'Asia/Shanghai',
   'Asia/Singapore',

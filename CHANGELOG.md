@@ -119,6 +119,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   source with a proof; checks that changed nothing are gone (a clause kind string that was only compared with `block`, the fixed
   `contentIndent`, the redundant `kind` and bound checks of the tokenizer and the layout, dead resets of the spacing state, the
   duplicate `ties` keyword, four call-like type names that are no keyword in any dialect). (#237)
+- No surviving mutant in the colour tool (#162): both edges of every range the parser checks (`rgb`, `hsl`, `oklch`, `cmyk`, the
+  alpha value), the shapes of a number (a leading dot, exponents, units in any case) and of a function call, the edges of the gamut and
+  the lightness 0 and 1, the 32 steps of the chroma search (pinned by a colour on which a 33rd step would change a channel), the
+  starting state of an entry, the message keys, `readPixels` asking for a 2D context that is read often, and the palette against a
+  plain second reading of its rule on 4 200 random small images (every channel alone and in pairs). Equivalent mutants are marked in
+  the source with a proof; checks that changed nothing are gone (the `-0` test of `formatNumber`, the `+` of the separator split,
+  the `deg` test that `scaled` never reaches, the tie break of the median sort, `trim()` before `Number`, the start index of the
+  box search). (#240)
+- The colour parser no longer takes the property `constructor` of `Object` for a colour function: `constructor(1 2 3)` is now
+  "unknown" like any other name, not a syntax error. (#240)
 - Measured cost of the full StrykerJS run in ADR 0007 (#162): the tools in four local shards took 2.3 to over 3.5 hours each, the
   end of a run is slow where the tests use large inputs, so the shards of `web-mutants-full` get 330 minutes instead of 120. (#192)
 - Mutation testing of the Python CI helpers (#161, ADR 0007 addendum): job `mutation-python` in `ci.yml` (part of

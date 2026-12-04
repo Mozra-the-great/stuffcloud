@@ -22,7 +22,7 @@
     "e2e": "playwright test --config e2e/playwright.config.ts"
   },
   "dependencies": {
-    "@mozra-the-great/kern": "https://github.com/Mozra-the-great/kern/releases/download/v0.17.0/mozra-the-great-kern-0.17.0.tgz",
+    "@mozra-the-great/kern": "https://github.com/Mozra-the-great/kern/releases/download/v0.17.1/mozra-the-great-kern-0.17.1.tgz",
     "@stuffcloud/api-client": "workspace:*",
     "@stuffcloud/tools": "workspace:*",
     "diff": "^9.0.0",

@@ -213,8 +213,8 @@ importers:
   apps/web:
     dependencies:
       '@mozra-the-great/kern':
-        specifier: https://github.com/Mozra-the-great/kern/releases/download/v0.17.0/mozra-the-great-kern-0.17.0.tgz
-        version: https://github.com/Mozra-the-great/kern/releases/download/v0.17.0/mozra-the-great-kern-0.17.0.tgz(svelte@5.59.2(@typescript-eslint/types@8.74.0))
+        specifier: https://github.com/Mozra-the-great/kern/releases/download/v0.17.1/mozra-the-great-kern-0.17.1.tgz
+        version: https://github.com/Mozra-the-great/kern/releases/download/v0.17.1/mozra-the-great-kern-0.17.1.tgz(svelte@5.59.2(@typescript-eslint/types@8.74.0))
       '@stuffcloud/api-client':
         specifier: workspace:*
         version: link:../../packages/api-client
@@ -818,9 +818,9 @@ packages:
   '@keyv/serialize@1.1.1':
     resolution: {integrity: sha512-dXn3FZhPv0US+7dtJsIi2R+c7qWYiReoEh5zUntWCf4oSpMNib8FDhSoed6m3QyZdx5hK7iLFkYk3rNxwt8vTA==}
 
-  '@mozra-the-great/kern@https://github.com/Mozra-the-great/kern/releases/download/v0.17.0/mozra-the-great-kern-0.17.0.tgz':
-    resolution: {integrity: sha512-ZLbx0lMyqYP5jsOi0IrDD5MQZ+3OMyI2D2Nd8NtcBfYkB6mTJdWUQUGWuCd8EDJVKS4gaOT31IwyApDbJ7xtyQ==, tarball: https://github.com/Mozra-the-great/kern/releases/download/v0.17.0/mozra-the-great-kern-0.17.0.tgz}
-    version: 0.17.0
+  '@mozra-the-great/kern@https://github.com/Mozra-the-great/kern/releases/download/v0.17.1/mozra-the-great-kern-0.17.1.tgz':
+    resolution: {integrity: sha512-9y6n6QN5epeqyWQhAkdsNqBzTXjg7JDf/cYER3tXfnU8HOnsqlSz8LnAVM8IDgSpjaNrsnXMiXirK1G4rsvpIA==, tarball: https://github.com/Mozra-the-great/kern/releases/download/v0.17.1/mozra-the-great-kern-0.17.1.tgz}
+    version: 0.17.1
     engines: {node: '>=22'}
     peerDependencies:
       svelte: ^5.20.0
@@ -3431,7 +3431,7 @@ snapshots:
 
   '@keyv/serialize@1.1.1': {}
 
-  '@mozra-the-great/kern@https://github.com/Mozra-the-great/kern/releases/download/v0.17.0/mozra-the-great-kern-0.17.0.tgz(svelte@5.59.2(@typescript-eslint/types@8.74.0))':
+  '@mozra-the-great/kern@https://github.com/Mozra-the-great/kern/releases/download/v0.17.1/mozra-the-great-kern-0.17.1.tgz(svelte@5.59.2(@typescript-eslint/types@8.74.0))':
     dependencies:
       svelte: 5.59.2(@typescript-eslint/types@8.74.0)
 

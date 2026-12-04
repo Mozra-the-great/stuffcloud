@@ -174,7 +174,7 @@ rule of decisions 2 and 5 holds for it: a surviving mutant is a missing test.
   run is slow: the mutants of files whose tests use large inputs (QR codes scanned back, a regex that runs
   away, large documents) cost minutes each, because the tests that cover them run instrumented. One run of the
   whole scope is therefore hours, which is why the PR job takes the changed files (2 to 10 minutes on a
-  hosted runner for a module of 500 to 1 000 mutants) and the full run is sharded and starts on demand. The
+  hosted runner for a module of 500 to 1 000 mutants) and the full run is sharded and runs nightly (and on demand). The
   tests that hash megabytes in pure JavaScript had to learn to work in small pieces (the instrumented loops are
   far slower), see `hash-task.test.ts`. A mutant that is killed or a timeout in one environment can survive
   in another (the timeout counts as caught, but the test that kills it may not finish in time on a slower

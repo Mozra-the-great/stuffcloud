@@ -71,7 +71,7 @@ be ported back into stuffcloud's mockups, README, tokens and the PDF before it c
 
 ## Open points
 
-- The art, season sets and theme texts (decision 5) wait for kern's release of #182 to #185.
+- The art, season sets and theme texts (decision 5) wait for kern's release of #182 to #185 (done: addenda below).
 - `--sc-stage` waits for kern#188.
 
 ## Alternatives considered
@@ -90,6 +90,31 @@ kern#188 is done (kern 0.15.0): the panel behind the mascot is `--k-bg-stage`, a
 (`--sc-stage` is gone, the token test expects none). The mascots, the 42 tool stickers and the logo are read from
 kern's package as well (ADR 0014, addendum "pixel art from kern"). The text above stays as the record of the decision at
 the time.
+
+## Addendum: the season layer from kern (2026-12-04, #199, SF23)
+
+The season and special-day sets and the theme texts (decision 5) are used from kern 0.16.3, behind the admin setting SPEC 12
+asks for (SF23 answer a):
+
+- **The setting** is an API resource: settings group `appearance`, `season` = `auto` (default) | `off` | one of kern's set ids
+  (PR #233). The server keeps the ids as an enum; a web test compares the OpenAPI enum with kern's `SEASON_SETS`, and the
+  generated client type must equal kern's `SeasonChoice` (type check), so a kern bump that changes the sets fails CI.
+- **The layer** (`src/app/season-layer.ts`) reads the setting with the generated client at start, falls back to `auto` when
+  the group was never written or cannot be read (no API behind a static deployment, offline), and calls kern's `setSeason`
+  with the art from kern's package (`season-art.ts`, a Vite glob like the mascots) and a `localStorage` key for the visitor's
+  switch. kern's `SeasonDecor` draws the backdrop, the strip under the header and the one above the footer; kern's
+  `ThemeToggle` sits in the header actions. It loads as its own chunk after the shell (`season.ts`), so the first load does
+  not carry it (`docs/PERFORMANCE.md`).
+- **Dark only** (SPEC 12): the `ThemeToggle` gets the one theme `code`, so it shows no light/dark switch, only its season
+  button with the card and the switch that hides the decoration (kern renders the switch for two themes and a menu for
+  three or more; one theme gives neither; kern#228 asks kern to document and test that case).
+- **Language:** the season names, the switch label and the theme texts follow the app's language through kern's `de`
+  strings and `deThemeTexts` (only the `themeToggle` part of kern's strings is set).
+- **Privacy check:** the page's `fetch` of `/api/v1/settings/appearance` (no query, never from the service worker) is the
+  one API read the end-to-end privacy check lets through; method, body, origin and content rules still apply
+  (`e2e/support/network.ts`). The end-to-end fixture answers it with `off` unless a spec chooses a set.
+
+The decision above is unchanged; with this addendum its decision 5 is done.
 
 ## Links
 

@@ -71,8 +71,11 @@ key (WCAG 2.1.4); the one global shortcut uses a modifier.
 - **Landmarks**: `header` (banner), `nav` (main navigation, categories), `main`, `footer`
   (contentinfo), the search form (`role="search"`) and the notification region.
 - **One `h1` per page**, the page's name; it is also the target of the focus move (below).
-- **Header**: brand link, Tools, search button (`Ctrl+K`), language switch. On a phone the links and
-  the language switch sit behind the menu button, which is the only header stop.
+- **Header**: brand link, Tools, search button (`Ctrl+K`), language switch and, while a season set is
+  active (SPEC 12), kern's season button (`aria-expanded`; `Enter` opens its card with the facts and the
+  switch that hides the decoration, `Esc` closes it and returns focus to the button). On a phone the links,
+  the language switch and the season button sit behind the menu button, which is the only header stop. The
+  decoration itself is `aria-hidden`, takes no focus and no pointer events.
 
 ### Components
 

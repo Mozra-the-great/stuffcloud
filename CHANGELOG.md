@@ -8,6 +8,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- Season decoration in the web UI (#199, SPEC 12, [ADR 0016](docs/adr/0016-kern-is-the-design-source.md) addendum): after the
+  first render the shell lazy-loads the season layer, which reads the `appearance` settings group (default `auto` when it
+  cannot be read) and applies it with kern's `setSeason`; kern's `SeasonDecor` draws the backdrop and the strips under the
+  header and above the footer, and kern's `ThemeToggle` puts the season button (dark only: no theme switch) into the header,
+  with the switch that hides the decoration for this browser. Names and texts follow the app's language. The shell grows by
+  2.2 KiB gzip (within the 112 KiB budget); the layer is its own 12.5 KiB chunk. The end-to-end privacy check lets the page's
+  `fetch` of the setting through; `body` no longer paints its own background, so the backdrop shows. (#234)
 - Settings group `appearance` (#199, SPEC 12): `GET`/`PUT`/`DELETE /api/v1/settings/appearance` with `season` = `auto`
   (the default), `off` or one of kern's 17 season set ids; the read is public (the web UI needs it before a login), writes
   need `admin:settings:write`; part of the bootstrap file. A web test keeps the OpenAPI enum equal to kern's `SEASON_SETS`.

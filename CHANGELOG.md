@@ -138,6 +138,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   with a proof; checks that changed nothing are gone (the empty-block test of the SHA feed and the `< 2` shortcut of the integer root,
   the `^` alternative of the sentence start and its second anchored regex, the `+` of a white space split that is filtered anyway,
   `trim()` over lines that are already trimmed, the `typeof` in front of `includes` and `Number.isSafeInteger`). (#239)
+- No surviving mutant in the shared PDF code `src/pdf` (#162): what `classify` makes of every kind of thrown value (a text, an
+  object with a message, a symbol, a function named like the error), the page limit to the page (a file with exactly as many pages
+  as allowed opens, one more does not), all 14 annotation types that are copied, every tie of a web link that is cut (`Parent`, `P`,
+  `AA`), links whose action has no type or a type that is not a name, no `Annots` entry left when every annotation was dropped, odd
+  rotations of the source (-90, 450) kept without a turn, the sentence of every bad request (page number, turn, a page behind the
+  last, a missing source), the buffer a result is moved in (a whole buffer, a part, a shared buffer), the numbers of a split (white
+  space, several digits, `1e1`, `0x10`, `+3` and `3.0` are no numbers), the position and range parsers, `isPdfInput` and
+  `isThumbInput` for every shape, the calls on the thumbnail canvas, the session before it has a file and after `dispose`, a
+  thumbnail job that says no, and every field of a ZIP archive byte by byte (little-endian, both headers, the end record, 65 535
+  entries). Equivalent mutants are marked in the source with a proof; checks that changed nothing are gone (the `byteOffset` test
+  of `ownBuffer`, the `undefined` case of the page count in `checkPart`, the message and name of an internal error that never
+  leaves `buildPdfs`, the per-entry size test of `buildZip` that the test of the whole archive repeats with the same message, the
+  `dash` flag of `parseRanges`, the initial fill of the thumbnail list). (#247)
 - No surviving mutant in the user-agent parser (#162): every row of the crawler, library, browser and Android vendor tables is read
   with a version of several parts and once behind text that would let a rule without its anchor or version match (a crawler-like
   word in front, a library name after other text, a vendor name inside a model), the Gecko, WebKit and Blink rules (Gecko needs Firefox

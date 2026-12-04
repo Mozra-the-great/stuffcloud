@@ -38,7 +38,6 @@ export class ThumbnailStore {
     this.#runner = runner;
     this.#file = file;
     this.#pageCount = pageCount;
-    this.#bitmaps = Array.from({ length: pageCount }, () => undefined);
   }
 
   /** The picture of the zero-based page, once it is there. */

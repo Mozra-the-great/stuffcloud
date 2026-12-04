@@ -59,9 +59,6 @@ export function buildZip(entries: readonly ZipEntry[], now: Date = new Date()): 
   let offset = 0;
   for (const entry of entries) {
     const name = encoder.encode(entry.name);
-    if (entry.size > MAX_BYTES || offset + 30 + name.length + entry.size > MAX_BYTES) {
-      throw new ZipLimitError('the archive would be larger than 4 GiB');
-    }
     const local = writer(30 + name.length);
     local.view.setUint32(0, LOCAL_HEADER, true);
     local.view.setUint16(4, VERSION, true);
@@ -94,6 +91,8 @@ export function buildZip(entries: readonly ZipEntry[], now: Date = new Date()): 
     offset += local.bytes.length + entry.size;
   }
   const directorySize = central.reduce((sum, header) => sum + header.length, 0);
+  // `offset` adds up the local headers and the sizes of every entry, so this one test also refuses a
+  // single entry that is too big (the header fields it wrote on the way wrap around, but nothing is read).
   if (offset + directorySize + 22 > MAX_BYTES) {
     throw new ZipLimitError('the archive would be larger than 4 GiB');
   }

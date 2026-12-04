@@ -12,6 +12,7 @@ export function isThumbInput(value: unknown): value is ThumbInput {
   const { pages, width } = record;
   return (
     record['file'] instanceof Blob &&
+    // Stryker disable next-line ConditionalExpression: `Number.isFinite` is false for anything but a finite number, so the test only narrows the type for the comparisons below.
     typeof width === 'number' &&
     Number.isFinite(width) &&
     width >= 16 &&

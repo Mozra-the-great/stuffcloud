@@ -109,7 +109,8 @@ export function badCharacterAt(text: string): number {
 function lineColumn(text: string, offset: number): { line: number; column: number } {
   let line = 1;
   let lineStart = 0;
-  for (let index = 0; index < offset && index < text.length; index += 1) {
+  // Past the end, `charCodeAt` is `NaN`, which is no line break
+  for (let index = 0; index < offset; index += 1) {
     const code = text.charCodeAt(index);
     if (code === 10 || (code === 13 && text.charCodeAt(index + 1) !== 10)) {
       line += 1;
@@ -188,12 +189,14 @@ function addChildren(
     }
   }
   for (const [name, group] of groups) {
+    // Stryker disable next-line StringLiteral: a group has at least one value, the fallback is for the type
     setOwn(target, name, group.length === 1 ? (group[0] ?? '') : group);
   }
 }
 
 /** Replaces the references in `raw` (text or an attribute value); `base` is where `raw` starts. */
 function decode(raw: string, base: number): string {
+  // Stryker disable next-line ConditionalExpression,BlockStatement,StringLiteral: a shortcut, the loop below returns `raw` too when there is no `&`
   if (!raw.includes('&')) {
     return raw;
   }
@@ -210,10 +213,12 @@ function decode(raw: string, base: number): string {
       throw new Failure(
         'badReference',
         base + amp,
+        // Stryker disable next-line OptionalChaining,Regex: the slice starts with `&`, so the pattern matches at its start, always
         /^&[^\s;&<]*/.exec(raw.slice(amp, amp + 40))?.[0],
       );
     }
     const reference = match[0];
+    // Stryker disable next-line StringLiteral: the group of the pattern always takes part in a match, the fallback is for the type
     const body = match[1] ?? '';
     const semicolon = amp + reference.length - 1;
     const predefined = PREDEFINED.get(body);
@@ -244,7 +249,8 @@ class Reader {
   }
 
   skipSpace(): void {
-    while (this.position < this.text.length && SPACE.test(this.text.charAt(this.position))) {
+    // Past the end `charAt` is '', which is no space
+    while (SPACE.test(this.text.charAt(this.position))) {
       this.position += 1;
     }
   }
@@ -286,6 +292,7 @@ class Reader {
   doctype(): void {
     const start = this.position;
     let quote = '';
+    // Stryker disable next-line EqualityOperator: `charAt` of the end is '', which none of the branches below takes
     for (let index = start + 9; index < this.text.length; index += 1) {
       const char = this.text.charAt(index);
       if (quote !== '') {
@@ -360,6 +367,7 @@ class Reader {
     for (;;) {
       const lt = text.indexOf('<', this.position);
       const chunkEnd = lt === -1 ? text.length : lt;
+      // Stryker disable next-line ConditionalExpression,EqualityOperator: an empty chunk adds an empty piece of text, which nothing reads
       if (chunkEnd > this.position) {
         const raw = text.slice(this.position, chunkEnd);
         const open = stack[stack.length - 1];
@@ -431,7 +439,8 @@ class Reader {
         this.fail('badName', lt + 2, text.slice(lt + 2, lt + 10).split(/[ >]/)[0]);
       } else {
         this.position = lt + 1;
-        if (stack.length === 0 && root !== undefined) {
+        // Once the root is closed the stack is empty
+        if (root !== undefined) {
           this.fail('multipleRoots', lt);
         }
         if (stack.length >= MAX_XML_DEPTH) {
@@ -569,12 +578,11 @@ function escapeAttribute(text: string): string {
 
 function pathText(path: readonly (string | number)[]): string {
   return path.reduce<string>(
+    // A number (an index) never looks like a name, so it is written in brackets, as a number.
     (result, part) =>
-      typeof part === 'number'
-        ? `${result}[${String(part)}]`
-        : /^[A-Za-z_$][\w$]*$/.test(part)
-          ? `${result}.${part}`
-          : `${result}[${JSON.stringify(part)}]`,
+      /^[A-Za-z_$][\w$]*$/.test(String(part))
+        ? `${result}.${String(part)}`
+        : `${result}[${JSON.stringify(part)}]`,
     '$',
   );
 }
@@ -605,9 +613,8 @@ function rootOf(
     return { name: rootName, content: { item: value }, path: [] };
   }
   const entries = Object.entries(value);
-  const [only] = entries;
+  const only = entries.length === 1 ? entries[0] : undefined;
   if (
-    entries.length === 1 &&
     only !== undefined &&
     !only[0].startsWith(ATTRIBUTE_PREFIX) &&
     only[0] !== TEXT_KEY &&

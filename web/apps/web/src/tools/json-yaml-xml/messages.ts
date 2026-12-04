@@ -74,12 +74,14 @@ function problemText(error: ConvertError): string {
     });
   }
   if (error.format === 'json') {
+    // Stryker disable ConditionalExpression: `jsonProblemText` reads `found`, `expected` and `max` with `??`, so a missing field and `undefined` are the same
     return jsonProblemText({
       code: error.code as JsonErrorCode,
       ...(error.found === undefined ? {} : { found: error.found }),
       ...(error.expected === undefined ? {} : { expected: error.expected as JsonExpected }),
       ...(error.max === undefined ? {} : { max: error.max }),
     });
+    // Stryker enable ConditionalExpression
   }
   if (error.format === 'yaml') {
     if (error.code === 'empty') {

@@ -138,6 +138,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   with a proof; checks that changed nothing are gone (the empty-block test of the SHA feed and the `< 2` shortcut of the integer root,
   the `^` alternative of the sentence start and its second anchored regex, the `+` of a white space split that is filtered anyway,
   `trim()` over lines that are already trimmed, the `typeof` in front of `includes` and `Number.isSafeInteger`). (#239)
+- No surviving mutant in the MAC address tool (#162): where a dot, a group of four digits and a group of two meet (`aa.bb.cc.dd.ee.ff`
+  is no address, `aabb-ccdd-eeff` is), an odd number of digits, the six styles, the dotted style for fewer than two bytes, every
+  line ending, empty row and quoted field of a vendor CSV file, a header with padding and capitals, rows without the column, the lookup
+  (longest assignment first with fall-through, locally administered addresses, the group bit, an entry without a name), the guard
+  on the worker input, and `worker.ts` run as a worker (the test helper `talkToWorker` takes the number of messages to wait for).
+  Equivalent mutants are marked in the source with a proof; checks that changed nothing are gone (the skip of the `LF` of a `CRLF`,
+  which only starts an empty row, `field !== ''` next to `started`, the `?? ''` and `?? ':'` fallbacks that never apply, the
+  `undefined` test of the registry of a lookup, the `-1` columns of a file without a header row). (#242)
 - No surviving mutant in the QR code tool (#162): the exact text of the SVG (several rectangles and layers, fractions cut to three
   decimals), the shape of a colour, a scale of 1, a picture with an index the palette lacks, a PNG palette of 1 and of 256 colours, the
   limit on the text (4000 digits at level L fit, 4001 do not) and the level that is asked for (not a stronger one that would fit), the

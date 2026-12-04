@@ -13,10 +13,13 @@ export interface WorkerReply {
  * in a worker scope, sends it the requests and returns what it posted back, in order, with the
  * transfer list of each reply. This is what shows that the entry file wires the right task, input
  * check and transfer, which no other test reaches (the tests of a task call the function directly).
+ * It returns once `replyCount` messages came (one per request unless told otherwise: a task that
+ * posts progress or that finishes later answers with more messages than it was sent requests).
  */
 export async function talkToWorkerDetailed(
   load: () => Promise<unknown>,
   requests: readonly unknown[],
+  replyCount: number = requests.length,
 ): Promise<WorkerReply[]> {
   vi.resetModules();
   let listener: Listener | undefined;
@@ -38,8 +41,8 @@ export async function talkToWorkerDetailed(
       listener({ data: request });
     }
     await vi.waitFor(() => {
-      if (replies.length < requests.length) {
-        throw new Error(`${String(replies.length)} of ${String(requests.length)} replies so far`);
+      if (replies.length < replyCount) {
+        throw new Error(`${String(replies.length)} of ${String(replyCount)} replies so far`);
       }
     });
   } finally {
@@ -52,7 +55,8 @@ export async function talkToWorkerDetailed(
 export async function talkToWorker(
   load: () => Promise<unknown>,
   requests: readonly unknown[],
+  replyCount: number = requests.length,
 ): Promise<unknown[]> {
-  const replies = await talkToWorkerDetailed(load, requests);
+  const replies = await talkToWorkerDetailed(load, requests, replyCount);
   return replies.map((reply) => reply.message);
 }

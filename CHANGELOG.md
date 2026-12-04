@@ -138,6 +138,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   with a proof; checks that changed nothing are gone (the empty-block test of the SHA feed and the `< 2` shortcut of the integer root,
   the `^` alternative of the sentence start and its second anchored regex, the `+` of a white space split that is filtered anyway,
   `trim()` over lines that are already trimmed, the `typeof` in front of `includes` and `Number.isSafeInteger`). (#239)
+- No surviving mutant in the JSON formatter (#162): the line and column of an offset that is on a line break, both edges of the
+  control characters an error shows (U+009F, U+00A0, U+2029), a slash that starts no comment, a block comment that is closed by
+  the `*/` of its own opening, every kind of line break that ends a line comment or continues a string, the full error of `NaN`,
+  `Infinity` and their signed forms (what was found, what was expected), a number cut to 24 characters, exponents and hexadecimal
+  numbers whole and only whole, a raw carriage return in a string, an unterminated string in strict mode, white space before a
+  trailing comma and in empty brackets, what is expected where a key is missing, unquoted keys beyond ASCII, the `x` and `u`
+  escapes, sorted keys against a stable reference (up to 400 keys with many equal ones), the properties `toValue` makes, the
+  offsets of `pathAt` on a key and on both ends of a value, `valueAt` and `formatPath` for numbers, the path parser (an index of
+  several digits, a bare name only at the start, a bracket that is not closed, a quoted name with escapes), the sentence of every
+  expected token and feature, and an error that is not the reader's own, which is passed on. Equivalent mutants are marked in the
+  source with a proof; checks that changed nothing are gone (the bounds tests in front of `charAt` and `peek`, whose empty
+  answer fails the next test anyway, the first `skip` of the member loop, the anchors of the identifier and hexadecimal-digit
+  patterns, the cut of a bad number in front of `slice`, the second check of an unquoted key, the early return of `pathAt`, the
+  empty-escape test of the path parser, the options of `Intl.ListFormat` that are its defaults); the key sort now groups equal keys
+  and sorts the distinct ones, so no comparison ever meets a tie. (#248)
 - No surviving mutant in the shared PDF code `src/pdf` (#162): what `classify` makes of every kind of thrown value (a text, an
   object with a message, a symbol, a function named like the error), the page limit to the page (a file with exactly as many pages
   as allowed opens, one more does not), all 14 annotation types that are copied, every tie of a web link that is cut (`Parent`, `P`,

@@ -1,4 +1,5 @@
 import type { BrowserContext, Page, Request, WebSocket } from '@playwright/test';
+import type { ServedRequest } from '../../scripts/static-server.ts';
 
 /** What the privacy test remembers of a request: only what left the page, never the answer. */
 export interface RecordedRequest {
@@ -99,17 +100,53 @@ export const SHELL_PAGE = '/';
 export const APPEARANCE_SETTING = '/api/v1/settings/appearance';
 
 /**
+ * The navigations the pages made, as a count per URL: each one lets the service worker pass exactly
+ * one request for that URL on to the network (ADR 0017), so a repeat of that request is no longer
+ * covered by it. `take` uses one up; build a new one for every pass over the requests.
+ */
+export class Navigations {
+  readonly #open = new Map<string, number>();
+
+  /** The document requests the pages made (those of the service worker are not navigations). */
+  static of(requests: readonly RecordedRequest[]): Navigations {
+    const navigations = new Navigations();
+    for (const request of requests) {
+      if (!request.serviceWorker && request.resourceType === 'document') {
+        navigations.add(request.url);
+      }
+    }
+    return navigations;
+  }
+
+  add(url: string): void {
+    this.#open.set(url, (this.#open.get(url) ?? 0) + 1);
+  }
+
+  /** Uses up one navigation to exactly `url`; false when there is none left. */
+  take(url: string): boolean {
+    const left = this.#open.get(url) ?? 0;
+    if (left === 0) {
+      return false;
+    }
+    this.#open.set(url, left - 1);
+    return true;
+  }
+}
+
+/**
  * The exemptions of the `path` rule (ADR 0017), each as narrow as the worker needs it, plus the shell's
  * read of `APPEARANCE_SETTING` (a page `fetch` without a query, never from the worker):
  * - the browser fetches the worker script `/sw.js` (no query; as a `script` to register it, as
  *   `other` to check for an update), never as a `fetch` or `xhr` of a page;
- * - the service worker itself fetches the shell page `/` (no query) into its cache at install, and
- *   passes a navigation of the page on to the network: the exact URL the page navigated to, which
- *   the record holds as a document request (and checks as one).
- * A query string, another path, a page `fetch` of `/sw.js` or a worker fetch of any other page stay
- * violations; the method, body, origin and content rules apply to these requests as to any other.
+ * - the service worker itself fetches (resource type `fetch`, no query) the shell page `/` into its
+ *   cache at install, and passes a navigation of the page on to the network: the exact URL the page
+ *   navigated to, once for each navigation (`Navigations`), as the page's document request is
+ *   recorded and checked as well.
+ * A query string, another path, a page `fetch` of `/sw.js`, a worker request of any other type, a
+ * worker fetch of any other page and a second pass-through of one navigation stay violations; the
+ * method, body, origin and content rules apply to these requests as to any other.
  */
-function exempt(request: RecordedRequest, url: URL, navigations: ReadonlySet<string>): boolean {
+function exempt(request: RecordedRequest, url: URL, navigations: Navigations): boolean {
   if (url.search !== '') {
     return false;
   }
@@ -120,7 +157,10 @@ function exempt(request: RecordedRequest, url: URL, navigations: ReadonlySet<str
     // Chromium reports the registration fetch as `script` and an update check as `other`.
     return request.resourceType === 'script' || request.resourceType === 'other';
   }
-  return request.serviceWorker && (url.pathname === SHELL_PAGE || navigations.has(request.url));
+  if (!request.serviceWorker || request.resourceType !== 'fetch') {
+    return false;
+  }
+  return url.pathname === SHELL_PAGE || navigations.take(request.url);
 }
 
 function decoded(text: string): string {
@@ -144,13 +184,14 @@ function decoded(text: string): string {
  * - `content`: no needle (a piece of a watched file, in any encoding) in the URL, the headers
  *   or the body.
  * Every request is checked against every rule, so a leak reports every way it was caught.
- * `navigations` are the URLs the pages navigated to (their document requests).
+ * `navigations` are the navigations the pages made (their document requests); a worker request
+ * passing one on uses one up.
  */
 export function inspect(
   request: RecordedRequest,
   appOrigin: string,
   needles: readonly Needle[] = [],
-  navigations: ReadonlySet<string> = new Set(),
+  navigations: Navigations = new Navigations(),
 ): Violation[] {
   const url = new URL(request.url);
   if (url.protocol === 'data:' || url.protocol === 'blob:') {
@@ -200,6 +241,35 @@ export function inspect(
 }
 
 /**
+ * A request as the end-to-end server received it, in the shape the rules take. The server has what
+ * Playwright's `request` event misses in Firefox (a service worker's own requests) but not who sent
+ * a request or its resource type; it reads both from the `Sec-Fetch-Dest` header, which the browser
+ * sets and no page code can:
+ * - `document`: a navigation the browser made, which is what `inspect` already exempts for a page;
+ * - `serviceworker`: the browser fetching the worker script (read as `script`);
+ * - anything else: a `fetch` that may be the service worker's (`serviceWorker: true`), so the
+ *   exemptions of the worker are open to it, and nothing else; a `fetch` of `/sw.js` or any
+ *   other `Sec-Fetch-Dest` for it is a violation (stricter than the browser's record, which accepts
+ *   a `script` or `other` request). What the page sends is checked as such by the browser's record
+ *   in both browsers; the server's record is the second look at everything that reached the server.
+ * The origin is the one the request was addressed to (`Host`); a target in absolute form (a proxy
+ * request) is taken as it is.
+ */
+export function recordedFromServer(served: ServedRequest, appOrigin: string): RecordedRequest {
+  const dest = served.headers['sec-fetch-dest'];
+  const host = served.headers['host'];
+  const origin = host === undefined ? appOrigin : `${new URL(appOrigin).protocol}//${host}`;
+  return {
+    url: served.target.startsWith('/') ? `${origin}${served.target}` : served.target,
+    method: served.method,
+    resourceType: dest === 'document' ? 'document' : dest === 'serviceworker' ? 'script' : 'fetch',
+    headers: served.headers,
+    body: served.body,
+    serviceWorker: dest !== 'document',
+  };
+}
+
+/**
  * Hosts whose requests are left out of the record, from `E2E_IGNORE_HOSTS` (comma separated; a
  * host also covers its subdomains). Empty by default and never set in CI: it exists for a
  * developer machine whose security software injects its own traffic into the browser, which
@@ -223,12 +293,17 @@ export function describeViolations(violations: readonly Violation[]): string {
   return violations.map((v) => `[${v.rule}] ${v.url} (${v.detail})`).join('\n');
 }
 
+/** What the end-to-end server received so far (`BuildCopy.requests`), read afresh at every check. */
+export type ServerLog = () => readonly ServedRequest[];
+
 /**
  * Records every request of a browser context (pages, their workers and the service worker: a leak
  * from a worker is still a leak) and every WebSocket, from creation until `dispose`. Chromium
  * reports the service worker's own fetches (verified for Playwright 1.65.1, where it is on unless
  * `PLAYWRIGHT_DISABLE_SERVICE_WORKER_NETWORK` is set, which the config refuses); Firefox did not
- * report them in Playwright 1.65.1 (ADR 0017).
+ * report them in Playwright 1.65.1 (ADR 0017). A test that runs against its own server
+ * (`serveBuildCopy`) hands over that server's log: every request that reached the server is then
+ * checked against the same rules a second time (`recordedFromServer`), in both browsers.
  */
 export class NetworkRecorder {
   readonly requests: RecordedRequest[] = [];
@@ -237,6 +312,7 @@ export class NetworkRecorder {
   readonly #appOrigin: string;
   readonly #context: BrowserContext;
   readonly #ignored: readonly string[];
+  readonly #serverLog: ServerLog | undefined;
   readonly #onRequest = (request: Request): void => {
     if (isIgnoredHost(new URL(request.url()).hostname, this.#ignored)) {
       return;
@@ -261,10 +337,12 @@ export class NetworkRecorder {
     context: BrowserContext,
     appOrigin: string,
     ignored: readonly string[] = ignoredHosts(process.env['E2E_IGNORE_HOSTS']),
+    serverLog?: ServerLog,
   ) {
     this.#context = context;
     this.#appOrigin = appOrigin;
     this.#ignored = ignored;
+    this.#serverLog = serverLog;
     context.on('request', this.#onRequest);
     context.on('page', this.#onPage);
   }
@@ -274,12 +352,9 @@ export class NetworkRecorder {
     this.#needles.push(...fileNeedles(file));
   }
 
-  violations(): Violation[] {
-    const navigations = new Set(
-      this.requests
-        .filter((request) => !request.serviceWorker && request.resourceType === 'document')
-        .map((request) => request.url),
-    );
+  /** The rules applied to what the browser reported (Playwright's `request` event) and to the WebSockets. */
+  browserViolations(): Violation[] {
+    const navigations = Navigations.of(this.requests);
     return [
       ...this.requests.flatMap((request) =>
         inspect(request, this.#appOrigin, this.#needles, navigations),
@@ -290,6 +365,27 @@ export class NetworkRecorder {
         detail: 'a WebSocket was opened',
       })),
     ];
+  }
+
+  /**
+   * The same rules applied to what reached the end-to-end server (none without a server log). The
+   * navigations are the pages' own document requests, which the browser reports in both browsers;
+   * the server's record is counted against them separately from the browser's record.
+   */
+  serverViolations(): Violation[] {
+    const navigations = Navigations.of(this.requests);
+    return (this.#serverLog?.() ?? []).flatMap((served) =>
+      inspect(
+        recordedFromServer(served, this.#appOrigin),
+        this.#appOrigin,
+        this.#needles,
+        navigations,
+      ).map((violation) => ({ ...violation, detail: `${violation.detail}; reached the server` })),
+    );
+  }
+
+  violations(): Violation[] {
+    return [...this.browserViolations(), ...this.serverViolations()];
   }
 
   /** Throws when anything that left the page broke a rule. */

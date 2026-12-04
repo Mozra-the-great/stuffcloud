@@ -125,6 +125,27 @@ storage. Clearing the browser's HTTP cache alone does not remove Cache Storage.
 - **Updating the cached shell page at runtime**: a newer page could name assets the cache of the running build
   does not have; the shell is replaced only together with its assets, by the next worker.
 
+## Addendum (2026-12-04): the three exemptions confirmed, tightened, and Firefox covered
+
+Maintainer decision on the queue question SF26 (option d, 2026-12-04), after SF19 a had named only `/sw.js` while
+the implementation also exempts the shell fetch and the navigation pass-through. Both extra exemptions follow from
+SF19 a: once the check sees the worker's own requests, it sees the precache of `/` and the pass-through of every
+navigation, and neither carries data a tool can choose (a fixed `GET` of `/`; a repeat of a navigation the page was
+allowed to make). Decision 6 stands with these changes to the check:
+
+- The exemptions for `/` and for the navigation pass-through apply to the resource type `fetch` only (the type
+  both browsers report for them); a worker request of another type for these URLs is a violation.
+- A navigation covers one pass-through: the check counts the page's document requests per URL and every pass-through
+  uses one up, so a second worker request for the same URL fails (was: a set of URLs the page had navigated to).
+- Decision 7's Firefox limit is closed for the specs that run on their own server (`serveBuildCopy`, the offline spec):
+  that server keeps a log of every request it receives, and the privacy rules apply to the log in both browsers
+  (method, body, path, query, content, and the `Host` as the origin). It cannot name the sender, so it reads document
+  requests and the worker script from `Sec-Fetch-Dest` and gives every other request the worker's exemptions;
+  Playwright's record still checks the page's own requests in both browsers. Requests to another origin never reach the
+  server and stay covered by Chromium's record only. The leak test with the test-only worker now runs in Firefox.
+- Not decided here and tracked as #249: document requests of the page are exempt from the `path` and `query`
+  rules (as before the worker existed).
+
 ## Links
 
 - SPEC 7 (offline use), SPEC 14 (privacy check)

@@ -12,7 +12,12 @@ import {
   type RunScores,
 } from '../scripts/lighthouse-scores.ts';
 import type { LighthouseBudget } from '../scripts/perf-budget.ts';
-import { serveBuild, type RunningServer } from '../scripts/static-server.ts';
+import {
+  BODY_LIMIT,
+  serveBuild,
+  type RunningServer,
+  type ServedRequest,
+} from '../scripts/static-server.ts';
 
 const BUDGET: LighthouseBudget = {
   runs: 5,
@@ -262,5 +267,115 @@ describe('serveBuild lifecycle', () => {
     await server.close();
     await expect(fetch(server.url)).rejects.toThrow();
     rmSync(dist, { recursive: true, force: true });
+  });
+});
+
+describe('serveBuild request log', () => {
+  let dist = '';
+  let server: RunningServer;
+  const log: ServedRequest[] = [];
+
+  beforeAll(async () => {
+    dist = mkdtempSync(join(tmpdir(), 'stuffcloud-serve-'));
+    mkdirSync(join(dist, 'assets'));
+    writeFileSync(join(dist, 'index.html'), '<!doctype html>');
+    writeFileSync(join(dist, 'assets', 'a.js'), 'x');
+    server = await serveBuild(dist, {
+      onRequest: (received) => {
+        log.push(received);
+      },
+    });
+  });
+
+  afterAll(async () => {
+    await server.close();
+    rmSync(dist, { recursive: true, force: true });
+  });
+
+  function send(
+    path: string,
+    options: { method?: string; headers?: string[] | Record<string, string>; body?: Buffer } = {},
+  ): Promise<number> {
+    const { port } = new URL(server.url);
+    return new Promise((resolve, reject) => {
+      const req = request(
+        {
+          host: '127.0.0.1',
+          port,
+          path,
+          method: options.method ?? 'GET',
+          headers: options.headers ?? {},
+        },
+        (res) => {
+          res.resume();
+          res.on('end', () => {
+            resolve(res.statusCode ?? 0);
+          });
+        },
+      );
+      req.on('error', reject);
+      req.end(options.body);
+    });
+  }
+
+  it('hands over every request, answered or not, before the answer, with path and query as sent', async () => {
+    log.length = 0;
+    expect(await send('/assets/a.js?d=1')).toBe(200);
+    expect(await send('/nowhere?x=%41')).toBe(200);
+    expect(await send('/assets/missing.js')).toBe(404);
+    expect(log.map((entry) => [entry.method, entry.target])).toEqual([
+      ['GET', '/assets/a.js?d=1'],
+      ['GET', '/nowhere?x=%41'],
+      ['GET', '/assets/missing.js'],
+    ]);
+    expect(log.every((entry) => entry.body.length === 0)).toBe(true);
+  });
+
+  it('keeps the headers by lower-case name, and joins a header sent twice', async () => {
+    log.length = 0;
+    const host = new URL(server.url).host;
+    await send('/', {
+      headers: ['Host', host, 'Sec-Fetch-Dest', 'document', 'X-Dup', 'a', 'x-dup', 'b'],
+    });
+    expect(log[0]?.headers).toMatchObject({
+      'sec-fetch-dest': 'document',
+      'x-dup': 'a, b',
+      host,
+    });
+  });
+
+  it('keeps the body of a request the server refuses, and still refuses it', async () => {
+    log.length = 0;
+    const body = Buffer.from('secret payload');
+    expect(await send('/__leak', { method: 'POST', body })).toBe(405);
+    expect(log).toHaveLength(1);
+    expect(log[0]?.method).toBe('POST');
+    expect(log[0]?.body.equals(body)).toBe(true);
+  });
+
+  it('keeps at most the first BODY_LIMIT bytes of a body', async () => {
+    log.length = 0;
+    const body = Buffer.alloc(BODY_LIMIT + 10, 0x61);
+    body.write('END', BODY_LIMIT + 7);
+    expect(await send('/__leak', { method: 'POST', body })).toBe(405);
+    expect(log[0]?.body).toHaveLength(BODY_LIMIT);
+    expect(log[0]?.body.includes('END')).toBe(false);
+  });
+
+  it('keeps no log, and does not wait for a body, when no one asks for it', async () => {
+    const plain = await serveBuild(dist);
+    const { port } = new URL(plain.url);
+    const status = await new Promise<number>((resolve, reject) => {
+      const req = request({ host: '127.0.0.1', port, path: '/__x', method: 'POST' }, (res) => {
+        res.resume();
+        res.on('end', () => {
+          resolve(res.statusCode ?? 0);
+        });
+      });
+      req.on('error', reject);
+      req.end(Buffer.from('x'));
+    });
+    expect(status).toBe(405);
+    await plain.close();
   });
 });

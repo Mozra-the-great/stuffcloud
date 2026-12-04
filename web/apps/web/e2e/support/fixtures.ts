@@ -1,7 +1,7 @@
 import { test as base, expect, type Page, type TestInfo } from '@playwright/test';
 import { createA11yGate, type A11yGate } from './a11y.ts';
 import { createAxeRunner } from './axe.ts';
-import { APPEARANCE_SETTING, NetworkRecorder } from './network.ts';
+import { APPEARANCE_SETTING, NetworkRecorder, type ServerLog } from './network.ts';
 
 interface Options {
   /**
@@ -15,6 +15,13 @@ interface Options {
    * `404` (the server's answer before an admin wrote the group).
    */
   season: string;
+  /**
+   * What the server the test runs against received (`BuildCopy.requests`), when the test has its own
+   * (`serveBuildCopy`, `specs/offline.spec.ts`): the privacy rules then apply to everything that
+   * reached it as well, which is how a service worker's requests are checked in Firefox, where
+   * Playwright does not report them. Undefined for the shared preview server, which keeps no log.
+   */
+  serverLog: ServerLog | undefined;
 }
 
 interface Fixtures {
@@ -38,6 +45,7 @@ function originOf(baseURL: string | undefined): string {
 export const test = base.extend<Fixtures & Options>({
   enforcePrivacy: [true, { option: true }],
   season: ['off', { option: true }],
+  serverLog: [undefined, { option: true }],
 
   // The preview server has no API behind it; this stands in for the app's answer.
   appearance: [
@@ -61,8 +69,8 @@ export const test = base.extend<Fixtures & Options>({
   ],
 
   net: [
-    async ({ context, baseURL, enforcePrivacy }, use) => {
-      const recorder = new NetworkRecorder(context, originOf(baseURL));
+    async ({ context, baseURL, enforcePrivacy, serverLog }, use) => {
+      const recorder = new NetworkRecorder(context, originOf(baseURL), undefined, serverLog);
       await use(recorder);
       recorder.dispose();
       if (enforcePrivacy) {

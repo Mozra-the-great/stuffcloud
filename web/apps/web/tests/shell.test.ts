@@ -1,9 +1,17 @@
-import { sharedAnnouncer } from '@mozra-the-great/kern';
+import {
+  getSeason,
+  resetSeason,
+  setSeasonDecorations,
+  setStrings,
+  setThemeTexts,
+  sharedAnnouncer,
+} from '@mozra-the-great/kern';
 import { render, screen, within } from '@testing-library/svelte';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Router } from '../src/app/router/router.svelte.ts';
 import Shell from '../src/app/Shell.svelte';
+import { loadSeasonLayer, type SeasonLayer } from '../src/app/season.ts';
 import type { ToolEntry } from '../src/app/tools.ts';
 import { i18n } from '../src/i18n/index.ts';
 import { TOOLS, createRouter, makeTool, settle, must } from './app-helpers.ts';
@@ -495,5 +503,94 @@ describe('offline', () => {
     renderShell('/');
     await heading('Your stuff, in your cloud.');
     expect(document.querySelector('.k-online-status .notice')).not.toBeNull();
+  });
+});
+
+describe('season layer', () => {
+  function renderWithSeason(choice: string): void {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(() =>
+      Promise.resolve(
+        new Response(JSON.stringify({ season: choice }), {
+          headers: { 'content-type': 'application/json' },
+        }),
+      ),
+    );
+    window.history.replaceState(null, '', '/');
+    render(Shell, { router: createRouter(TOOLS), tools: TOOLS, season: loadSeasonLayer });
+  }
+
+  afterEach(() => {
+    resetSeason();
+    setSeasonDecorations(true);
+    setStrings();
+    setThemeTexts();
+  });
+
+  it('shows the set the admin chose: decoration hidden from assistive technology, season button in the header', async () => {
+    renderWithSeason('christmas');
+    await heading('Your stuff, in your cloud.');
+    const button = await within(screen.getByRole('banner')).findByRole('button', {
+      name: /Christmas/,
+    });
+    expect(button).toBeTruthy();
+    const decor = document.querySelectorAll('.k-season-decor');
+    expect(decor.length).toBeGreaterThan(0);
+    for (const element of decor) {
+      expect(element.getAttribute('aria-hidden')).toBe('true');
+    }
+    // Dark only: no light/dark switch next to it.
+    expect(screen.queryByRole('button', { name: 'Dark mode' })).toBeNull();
+  });
+
+  it('names the set in the app’s language', async () => {
+    renderWithSeason('christmas');
+    await within(screen.getByRole('banner')).findByRole('button', { name: /Christmas/ });
+    i18n.setLocale('de');
+    expect(
+      await within(screen.getByRole('banner')).findByRole('button', { name: /Weihnachten/ }),
+    ).toBeTruthy();
+  });
+
+  it('shows nothing when the admin switched it off', async () => {
+    renderWithSeason('off');
+    await heading('Your stuff, in your cloud.');
+    await vi.waitFor(() => {
+      expect(getSeason().choice).toBe('off');
+    });
+    expect(document.querySelector('.k-season-decor')).toBeNull();
+    expect(screen.queryByRole('button', { name: /Christmas/ })).toBeNull();
+  });
+
+  it('starts nothing when the shell is gone before the layer arrives', async () => {
+    const started = vi.fn(() => Promise.resolve(undefined));
+    let arrive: (layer: SeasonLayer) => void = () => undefined;
+    const pending = new Promise<SeasonLayer>((resolve) => {
+      arrive = resolve;
+    });
+    window.history.replaceState(null, '', '/');
+    const { unmount } = render(Shell, {
+      router: createRouter(TOOLS),
+      tools: TOOLS,
+      season: () => pending,
+    });
+    await heading('Your stuff, in your cloud.');
+    unmount();
+    const real = await loadSeasonLayer();
+    arrive({ ...real, startSeason: started });
+    await vi.waitFor(() => {
+      expect(started).toHaveBeenCalledTimes(1);
+    });
+    expect(document.querySelector('.k-season-decor')).toBeNull();
+  });
+
+  it('keeps the page working when the layer cannot load', async () => {
+    window.history.replaceState(null, '', '/');
+    render(Shell, {
+      router: createRouter(TOOLS),
+      tools: TOOLS,
+      season: () => Promise.reject(new Error('chunk failed')),
+    });
+    await heading('Your stuff, in your cloud.');
+    expect(document.querySelector('.k-season-decor')).toBeNull();
   });
 });

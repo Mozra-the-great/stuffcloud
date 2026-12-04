@@ -30,14 +30,19 @@ Their texts are in `e2e/app/messages.ts`.
 
 - Import `test` and `expect` from `../support/fixtures.ts`. Two things then happen on their own:
   - **Privacy** (SPEC 14): when the test ends it fails if the page sent anything except a `GET` of
-    its own `/assets/...` (no query string), the page itself or one of the three narrow exemptions of the
+    its own `/assets/...` (no query string), the page itself, one of the three narrow exemptions of the
     offline service worker (`/sw.js`, the worker's fetch of `/`, the navigations it passes on; see "The offline
-    service worker" below), if anything went to another origin,
+    service worker" below) or the page's one API read, a `fetch` of `/api/v1/settings/appearance` without a query
+    (the season setting, SPEC 12), if anything went to another origin,
     if a WebSocket was opened, or if a piece of a file registered with `net.watch(buffer)` is in a URL,
     header or body (raw, hex, base64, base64url, percent-escaped). Workers are recorded too. The rules
     are in `support/network.ts` and tested without a browser in `tests/e2e-support.test.ts`.
   - **Uncaught errors** in the page fail the test.
 - `leaky-tool` proves the privacy check can fail (`specs/privacy.spec.ts`, "the check can fail").
+- **Season setting.** The preview server has no API; the fixture answers `GET /api/v1/settings/appearance` for every
+  page with `{"season": "off"}`, so no spec depends on the date it runs on. A spec that tests the season layer sets
+  `test.use({ season: 'christmas' })` (any choice) or `'never-written'` (a `404`: the default `auto`, with
+  `page.clock` fixing the day; `specs/season.spec.ts`).
   Those tests switch the enforcement off with `test.use({ enforcePrivacy: false })`; nothing else should.
 - Call `a11y.check(page, '<state>')` after each state a test puts on screen. It runs axe
   (`support/axe.ts`, rule sets in `support/axe-report.ts`: WCAG 2.0 to 2.2 A/AA and best practice) in

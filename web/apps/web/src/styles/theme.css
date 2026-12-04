@@ -10,10 +10,11 @@
   box-sizing: border-box;
 }
 
+/* No background of its own: `<html data-theme>` carries kern's `--k-bg`, so the backdrop of the season layer
+   (kern's SeasonDecor, fixed at z-index -1) shows between the root background and the page (#199). */
 body {
   margin: 0;
   min-height: 100vh;
-  background: var(--k-bg);
   color: var(--k-fg);
   font-family: var(--k-font-sans);
 }

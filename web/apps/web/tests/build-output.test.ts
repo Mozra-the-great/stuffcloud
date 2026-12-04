@@ -90,9 +90,21 @@ describe('production build output', () => {
     }
   });
 
-  it('emits the nine mascot svgs, the logo and every tool sticker as files and never inlines them', () => {
+  it('emits the nine mascot svgs, the logo, every tool sticker and the season art as files and never inlines them', () => {
     const svgs = [...files.keys()].filter((name) => name.endsWith('.svg'));
-    expect(svgs).toHaveLength(10 + STICKER_NAMES.length);
+    // The season art (kern's `assets/code/seasonal`) is emitted for the lazy season layer (#199).
+    const seasonal = readdirSync(
+      resolve(appRoot, 'node_modules/@mozra-the-great/kern/assets/code/seasonal'),
+    ).filter((name) => name.endsWith('.svg'));
+    expect(seasonal.length).toBeGreaterThan(0);
+    expect(svgs).toHaveLength(10 + STICKER_NAMES.length + seasonal.length);
+    for (const art of seasonal) {
+      const stem = art.slice(0, -'.svg'.length);
+      expect(
+        svgs.some((name) => name.startsWith(`assets/${stem}-`)),
+        `season art ${art} is missing from the build`,
+      ).toBe(true);
+    }
     expect(svgs.filter((name) => name.startsWith('assets/logo-'))).toHaveLength(1);
     for (const sticker of STICKER_NAMES) {
       expect(

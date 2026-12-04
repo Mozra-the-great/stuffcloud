@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { createA11yGate } from '../e2e/support/a11y.ts';
 import { noise, sampleFile, sha256Hex } from '../e2e/support/files.ts';
 import {
+  APPEARANCE_SETTING,
   describeViolations,
   fileNeedles,
   ignoredHosts,
@@ -314,6 +315,50 @@ describe('the exemptions for the offline worker (ADR 0017)', () => {
     expect(
       rules(inspect(request({ url: `${ORIGIN}/collect`, serviceWorker: true }), ORIGIN)),
     ).toEqual(['path']);
+  });
+});
+
+describe('the exemption for the season setting (SPEC 12, #199)', () => {
+  const SETTING = `${ORIGIN}${APPEARANCE_SETTING}`;
+
+  it('lets the page fetch the appearance settings group, without a query', () => {
+    expect(APPEARANCE_SETTING).toBe('/api/v1/settings/appearance');
+    expect(inspect(request({ url: SETTING, resourceType: 'fetch' }), ORIGIN)).toEqual([]);
+    expect(
+      rules(inspect(request({ url: `${SETTING}?x=1`, resourceType: 'fetch' }), ORIGIN)),
+    ).toEqual(['path']);
+    for (const resourceType of ['xhr', 'script', 'image', 'other']) {
+      expect(rules(inspect(request({ url: SETTING, resourceType }), ORIGIN)), resourceType).toEqual(
+        ['path'],
+      );
+    }
+    expect(
+      rules(inspect(request({ url: SETTING, resourceType: 'fetch', serviceWorker: true }), ORIGIN)),
+    ).toEqual(['path']);
+    for (const other of [
+      '/api/v1/settings/signup',
+      '/api/v1/settings/appearance/x',
+      '/api/v1/settings/appearanc',
+    ]) {
+      expect(
+        rules(inspect(request({ url: `${ORIGIN}${other}`, resourceType: 'fetch' }), ORIGIN)),
+        other,
+      ).toEqual(['path']);
+    }
+  });
+
+  it('keeps the method, body, origin and content rules for it', () => {
+    const file = noise(300, 7);
+    const leak = request({ url: SETTING, resourceType: 'fetch', method: 'PUT', body: file });
+    expect(rules(inspect(leak, ORIGIN, fileNeedles(file)))).toEqual(['method', 'body', 'content']);
+    expect(
+      rules(
+        inspect(
+          request({ url: `https://other.example${APPEARANCE_SETTING}`, resourceType: 'fetch' }),
+          ORIGIN,
+        ),
+      ),
+    ).toEqual(['origin']);
   });
 });
 

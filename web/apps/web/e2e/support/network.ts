@@ -92,7 +92,15 @@ export const SERVICE_WORKER_SCRIPT = '/sw.js';
 export const SHELL_PAGE = '/';
 
 /**
- * The exemptions of the `path` rule (ADR 0017), each as narrow as the worker needs it:
+ * The one API read of the shell (SPEC 12, #199): the settings group `appearance`, which says which
+ * season decoration to show. A fixed `GET` without a query or a body, sent by the page as a `fetch`
+ * before anything is uploaded, so it cannot carry tool data; the content rule still checks it.
+ */
+export const APPEARANCE_SETTING = '/api/v1/settings/appearance';
+
+/**
+ * The exemptions of the `path` rule (ADR 0017), each as narrow as the worker needs it, plus the shell's
+ * read of `APPEARANCE_SETTING` (a page `fetch` without a query, never from the worker):
  * - the browser fetches the worker script `/sw.js` (no query; as a `script` to register it, as
  *   `other` to check for an update), never as a `fetch` or `xhr` of a page;
  * - the service worker itself fetches the shell page `/` (no query) into its cache at install, and
@@ -104,6 +112,9 @@ export const SHELL_PAGE = '/';
 function exempt(request: RecordedRequest, url: URL, navigations: ReadonlySet<string>): boolean {
   if (url.search !== '') {
     return false;
+  }
+  if (url.pathname === APPEARANCE_SETTING) {
+    return request.resourceType === 'fetch' && !request.serviceWorker;
   }
   if (url.pathname === SERVICE_WORKER_SCRIPT) {
     // Chromium reports the registration fetch as `script` and an update check as `other`.
@@ -128,7 +139,8 @@ function decoded(text: string): string {
  * - `body`: no request body at all;
  * - `path` / `query`: apart from the page itself (a document), a request is one of the app's own
  *   assets, `/assets/<file>` without a query string, so loading an asset cannot carry data; the
- *   offline worker adds three narrow exemptions (`exempt` above, ADR 0017);
+ *   offline worker adds three narrow exemptions (`exempt` above, ADR 0017), the season layer one
+ *   (the page's `fetch` of `APPEARANCE_SETTING`);
  * - `content`: no needle (a piece of a watched file, in any encoding) in the URL, the headers
  *   or the body.
  * Every request is checked against every rule, so a leak reports every way it was caught.

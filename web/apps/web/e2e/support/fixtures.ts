@@ -1,7 +1,7 @@
 import { test as base, expect, type Page, type TestInfo } from '@playwright/test';
 import { createA11yGate, type A11yGate } from './a11y.ts';
 import { createAxeRunner } from './axe.ts';
-import { NetworkRecorder } from './network.ts';
+import { APPEARANCE_SETTING, NetworkRecorder } from './network.ts';
 
 interface Options {
   /**
@@ -9,9 +9,17 @@ interface Options {
    * test and fail it at the end. Only the tests that leak on purpose switch this off.
    */
   enforcePrivacy: boolean;
+  /**
+   * What `GET /api/v1/settings/appearance` answers (the season layer, SPEC 12): `off` by default, so
+   * no spec depends on the date it runs on; a season spec sets a fixed set. `never-written` answers
+   * `404` (the server's answer before an admin wrote the group).
+   */
+  season: string;
 }
 
 interface Fixtures {
+  /** Answers the season setting for every page of the test (`season`). */
+  appearance: undefined;
   /** Every request of the test, with the privacy rules. */
   net: NetworkRecorder;
   /** Uncaught errors of the page; a test fails when there are any. */
@@ -29,6 +37,28 @@ function originOf(baseURL: string | undefined): string {
 
 export const test = base.extend<Fixtures & Options>({
   enforcePrivacy: [true, { option: true }],
+  season: ['off', { option: true }],
+
+  // The preview server has no API behind it; this stands in for the app's answer.
+  appearance: [
+    async ({ context, baseURL, season }, use) => {
+      await context.route(`${originOf(baseURL)}${APPEARANCE_SETTING}`, (route) =>
+        season === 'never-written'
+          ? route.fulfill({
+              status: 404,
+              contentType: 'application/problem+json',
+              body: JSON.stringify({ status: 404, title: 'Not Found' }),
+            })
+          : route.fulfill({
+              status: 200,
+              contentType: 'application/json',
+              body: JSON.stringify({ season, meta: { etag: '"e2e"' } }),
+            }),
+      );
+      await use(undefined);
+    },
+    { auto: true },
+  ],
 
   net: [
     async ({ context, baseURL, enforcePrivacy }, use) => {

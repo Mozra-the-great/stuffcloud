@@ -23,6 +23,7 @@
   },
   "dependencies": {
     "@mozra-the-great/kern": "https://github.com/Mozra-the-great/kern/releases/download/v0.16.3/mozra-the-great-kern-0.16.3.tgz",
+    "@stuffcloud/api-client": "workspace:*",
     "@stuffcloud/tools": "workspace:*",
     "diff": "^9.0.0",
     "dompurify": "^3.5.0",

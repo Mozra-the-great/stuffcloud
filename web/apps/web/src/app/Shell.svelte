@@ -1,11 +1,12 @@
 <script lang="ts">
   import { LiveAnnouncer, OnlineStatus, SkipLink, Toaster } from '@mozra-the-great/kern';
-  import { t } from '../i18n/index.ts';
+  import { i18n, t } from '../i18n/index.ts';
   import { provideTools } from './context.ts';
   import Footer from './Footer.svelte';
   import Header from './Header.svelte';
   import Outlet from './Outlet.svelte';
   import type { Router } from './router/router.svelte.ts';
+  import type { SeasonLayer } from './season.ts';
   import SearchDialog from './SearchDialog.svelte';
   import { isSearchShortcut, searchShortcutLabel } from './shortcut.ts';
   import type { ToolEntry } from './tools.ts';
@@ -13,9 +14,38 @@
   interface Props {
     router: Router;
     tools: readonly ToolEntry[];
+    /**
+     * Loads the season layer (SPEC 12): the app passes `loadSeasonLayer`; without it (tests of the
+     * shell) the page has no season decoration.
+     */
+    season?: (() => Promise<SeasonLayer>) | undefined;
   }
 
-  let { router, tools }: Props = $props();
+  let { router, tools, season }: Props = $props();
+
+  // The season layer, once loaded and started with the admin's choice; it never delays the page.
+  let layer = $state<SeasonLayer | undefined>();
+  $effect(() => {
+    if (season === undefined) {
+      return;
+    }
+    let live = true;
+    void season()
+      .then(async (loaded) => {
+        await loaded.startSeason(window.location.origin);
+        if (live) {
+          layer = loaded;
+        }
+      })
+      .catch(() => undefined);
+    return () => {
+      live = false;
+    };
+  });
+  // The season button speaks the app's language.
+  $effect(() => {
+    layer?.applyLanguage(i18n.locale);
+  });
 
   provideTools(() => tools);
 
@@ -40,14 +70,20 @@
 <SkipLink target="main" label={t('skip.toContent')} />
 <!-- Before OnlineStatus: that component announces through the first live region that is mounted. -->
 <LiveAnnouncer />
+{#if layer}
+  <!-- Particles and corner sprite of the active set, fixed behind the content (kern's SeasonDecor). -->
+  <layer.SeasonDecor />
+{/if}
 <div class="frame">
   <Header
     currentPath={router.current.path}
     {shortcut}
+    seasonToggle={layer?.ThemeToggle}
     onsearch={() => {
       searchOpen = true;
     }}
   />
+  {#if layer}<layer.SeasonDecor edge="top" />{/if}
   <OnlineStatus
     bind:online
     offlineTitle={t('offline.title')}
@@ -55,6 +91,7 @@
     onlineText={t('offline.back')}
   />
   <Outlet {router} offline={!online} />
+  {#if layer}<layer.SeasonDecor edge="bottom" />{/if}
   <Footer />
 </div>
 <SearchDialog

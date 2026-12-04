@@ -14,6 +14,7 @@ const KEYWORDS = new Set(
 );
 
 const DIALECT_KEYWORDS: Readonly<Record<Dialect, readonly string[]>> = {
+  // Stryker disable next-line ArrayDeclaration: a word never contains a space, so the mutant's one entry matches nothing
   standard: [],
   postgresql: [
     'ilike',
@@ -72,7 +73,6 @@ const DIALECT_KEYWORDS: Readonly<Record<Dialect, readonly string[]>> = {
     'matched',
     'apply',
     'percent',
-    'ties',
   ],
   oracle: [
     'dual',
@@ -89,22 +89,28 @@ const DIALECT_KEYWORDS: Readonly<Record<Dialect, readonly string[]>> = {
 };
 
 /** Words that are also function names: with a `(` after them they are a call, not a keyword. */
-const CALLABLE = new Set(['left', 'right', 'replace', 'if', 'insert', 'truncate']);
-/** Keywords written like a call, without a space before the `(`: `CAST(x AS INT)`, `VARCHAR(255)`. */
+const CALLABLE = new Set<string | undefined>([
+  'left',
+  'right',
+  'replace',
+  'if',
+  'insert',
+  'truncate',
+]);
+/**
+ * Keywords written like a call, without a space before the `(`: `CAST(x AS INT)`, `VARCHAR(255)`. Only
+ * keywords belong here: a word that is none never asks for a space.
+ */
 const KEYWORD_CALLS = new Set([
   'cast',
   'char',
   'varchar',
-  'nchar',
   'nvarchar',
   'varchar2',
   'number',
   'numeric',
   'decimal',
   'float',
-  'binary',
-  'varbinary',
-  'bit',
   'time',
   'timestamp',
   'datetime2',
@@ -118,36 +124,43 @@ function isKeyword(word: string, dialect: Dialect): boolean {
 
 // -- clauses -------------------------------------------------------------------------------
 
-type ClauseKind = 'block' | 'inline';
-
-/** The phrases that open a clause on a line of their own. */
-const CLAUSES: readonly { readonly words: readonly string[]; readonly kind: ClauseKind }[] = [
-  { words: ['select'], kind: 'block' },
-  { words: ['from'], kind: 'block' },
-  { words: ['where'], kind: 'block' },
-  { words: ['group', 'by'], kind: 'block' },
-  { words: ['having'], kind: 'block' },
-  { words: ['qualify'], kind: 'block' },
-  { words: ['order', 'by'], kind: 'block' },
-  { words: ['values'], kind: 'block' },
-  { words: ['set'], kind: 'block' },
-  { words: ['returning'], kind: 'block' },
-  { words: ['with'], kind: 'block' },
-  { words: ['limit'], kind: 'inline' },
-  { words: ['offset'], kind: 'inline' },
-  { words: ['fetch'], kind: 'inline' },
-  { words: ['insert', 'into'], kind: 'inline' },
-  { words: ['replace', 'into'], kind: 'inline' },
-  { words: ['delete', 'from'], kind: 'inline' },
-  { words: ['update'], kind: 'inline' },
-  { words: ['create'], kind: 'inline' },
-  { words: ['alter', 'table'], kind: 'inline' },
-  { words: ['drop'], kind: 'inline' },
-  { words: ['truncate'], kind: 'inline' },
+/** The phrases that open a clause on a line of their own; `block`: its content goes on lines of its own too, one per comma. */
+const CLAUSES: readonly { readonly words: readonly string[]; readonly block: boolean }[] = [
+  { words: ['select'], block: true },
+  { words: ['from'], block: true },
+  { words: ['where'], block: true },
+  { words: ['group', 'by'], block: true },
+  { words: ['having'], block: true },
+  { words: ['qualify'], block: true },
+  { words: ['order', 'by'], block: true },
+  { words: ['values'], block: true },
+  { words: ['set'], block: true },
+  { words: ['returning'], block: true },
+  { words: ['with'], block: true },
+  { words: ['limit'], block: false },
+  { words: ['offset'], block: false },
+  { words: ['fetch'], block: false },
+  { words: ['insert', 'into'], block: false },
+  { words: ['replace', 'into'], block: false },
+  { words: ['delete', 'from'], block: false },
+  { words: ['update'], block: false },
+  { words: ['create'], block: false },
+  { words: ['alter', 'table'], block: false },
+  { words: ['drop'], block: false },
+  { words: ['truncate'], block: false },
 ];
 
-const JOIN_PREFIX = new Set(['inner', 'left', 'right', 'full', 'cross', 'natural', 'outer']);
-const SET_OPERATORS = new Set(['union', 'intersect', 'except', 'minus']);
+// The sets take `undefined` too (the word that is not there): they say no to it.
+const JOIN_PREFIX = new Set<string | undefined>([
+  'inner',
+  'left',
+  'right',
+  'full',
+  'cross',
+  'natural',
+  'outer',
+]);
+const SET_OPERATORS = new Set<string | undefined>(['union', 'intersect', 'except', 'minus']);
 /** Words that may follow `SELECT` or `WITH` on the same line. */
 const MODIFIERS = new Set([
   'distinct',
@@ -159,7 +172,7 @@ const MODIFIERS = new Set([
   'recursive',
 ]);
 /** What these words are the second half of: `FOR UPDATE`, `ON DUPLICATE KEY UPDATE`, `DO UPDATE`. */
-const NOT_A_CLAUSE_AFTER = new Set(['for', 'key', 'do', 'no']);
+const NOT_A_CLAUSE_AFTER = new Set<string | undefined>(['for', 'key', 'do', 'no']);
 const CONDITION_CLAUSES = new Set(['where', 'having', 'join', 'qualify']);
 
 type Phrase =
@@ -167,13 +180,14 @@ type Phrase =
       readonly kind: 'clause';
       readonly length: number;
       readonly name: string;
-      readonly clause: ClauseKind;
+      readonly block: boolean;
     }
   | { readonly kind: 'join' | 'setop'; readonly length: number };
 
 function wordsAt(tokens: readonly Token[], index: number): string[] {
   const words: string[] = [];
-  for (let at = index; at < tokens.length && words.length < 5; at += 1) {
+  // Past the last token `tokens[at]` is undefined, which ends the loop like any token that is no word.
+  for (let at = index; words.length < 5; at += 1) {
     const token = tokens[at];
     if (token?.kind !== 'word') {
       break;
@@ -191,11 +205,7 @@ function phraseAt(
 ): Phrase | undefined {
   const words = wordsAt(tokens, index);
   const [first] = words;
-  if (first === undefined) {
-    return undefined;
-  }
-  const next = tokens[index + 1];
-  if (CALLABLE.has(first) && next?.text === '(' && next.kind === 'punct') {
+  if (CALLABLE.has(first) && tokens[index + 1]?.text === '(') {
     return undefined;
   }
   if (SET_OPERATORS.has(first)) {
@@ -204,20 +214,16 @@ function phraseAt(
   }
   if (JOIN_PREFIX.has(first) || first === 'join' || first === 'straight_join') {
     let length = 0;
-    while (length < words.length && JOIN_PREFIX.has(words[length] ?? '')) {
+    while (JOIN_PREFIX.has(words[length])) {
       length += 1;
     }
-    if (
-      words[length] === 'join' ||
-      words[length] === 'apply' ||
-      (length === 0 && first === 'straight_join')
-    ) {
+    // `straight_join` is no prefix, so as the first word it leaves `length` at 0.
+    if (words[length] === 'join' || words[length] === 'apply' || first === 'straight_join') {
       return { kind: 'join', length: length + 1 };
     }
     return undefined;
   }
-  const before = tokens[index - 1];
-  if (before?.kind === 'word' && NOT_A_CLAUSE_AFTER.has(before.text.toLowerCase())) {
+  if (NOT_A_CLAUSE_AFTER.has(tokens[index - 1]?.text.toLowerCase())) {
     return undefined;
   }
   // `WITH` opens a statement; later it is `WITH TIES`, `WITH (NOLOCK)`, `WITH CHECK OPTION`.
@@ -230,7 +236,7 @@ function phraseAt(
         kind: 'clause',
         length: clause.words.length,
         name: clause.words.join(' '),
-        clause: clause.kind,
+        block: clause.block,
       };
     }
   }
@@ -250,66 +256,58 @@ function isUnary(text: string, previous: Token | undefined, dialect: Dialect): b
   if (previous.kind === 'punct') {
     return previous.text === '(' || previous.text === ',' || previous.text === '[';
   }
+  // Only a word can be a keyword: the text of any other token has quotes, digits or signs in it.
   return (
-    previous.kind === 'word' &&
     isKeyword(previous.text, dialect) &&
     !['null', 'true', 'false', 'end'].includes(previous.text.toLowerCase())
   );
 }
 
-/** Whether a space belongs between two neighbours. `opening`: the token before asks for a space before `(`. */
+/**
+ * Whether a space belongs between two neighbours. `opening`: the token before asks for a space before `(`.
+ * The text of a token that is not a punctuation mark or an operator never equals one of the marks named here
+ * (strings and names keep their quotes, a comment its `--` or `/*`), so only the text is compared.
+ */
 function spaceBetween(previous: Token, token: Token, opening: boolean): boolean {
   const before = previous.text;
   const after = token.text;
-  if (token.kind === 'punct') {
-    if (after === ',' || after === ';' || after === '.' || after === ')' || after === ']') {
-      return false;
+  if (after === ',' || after === ';' || after === '.' || after === ')' || after === ']') {
+    return false;
+  }
+  if (after === '[') {
+    return !(
+      previous.kind === 'word' ||
+      previous.kind === 'quoted' ||
+      before === ')' ||
+      before === ']'
+    );
+  }
+  if (after === '(') {
+    if (previous.kind === 'punct') {
+      return !(before === '(' || before === '[' || before === '.');
     }
-    if (after === '[') {
-      return !(
-        previous.kind === 'word' ||
-        previous.kind === 'quoted' ||
-        before === ')' ||
-        before === ']'
-      );
+    if (previous.kind === 'operator') {
+      return before !== '::';
     }
-    if (after === '(') {
-      if (previous.kind === 'punct') {
-        return !(before === '(' || before === '[' || before === '.');
-      }
-      if (previous.kind === 'operator') {
-        return before !== '::';
-      }
-      if (previous.kind === 'word' || previous.kind === 'quoted') {
-        return opening;
-      }
-      return true;
+    if (previous.kind === 'word' || previous.kind === 'quoted') {
+      return opening;
     }
+    return true;
   }
   if (previous.kind === 'punct') {
     return !(before === '(' || before === '.' || before === '[');
   }
-  if (previous.kind === 'operator' && before === '::') {
-    return false;
-  }
-  return !(token.kind === 'operator' && after === '::');
+  return before !== '::' && after !== '::';
 }
 
 function caseOf(
   token: Token,
   keywordCase: FormatOptions['keywordCase'],
   dialect: Dialect,
-  call: boolean,
   force = false,
 ): string {
-  if (
-    token.kind !== 'word' ||
-    keywordCase === 'preserve' ||
-    !(force || isKeyword(token.text, dialect))
-  ) {
-    return token.text;
-  }
-  if (call && CALLABLE.has(token.text.toLowerCase())) {
+  // Only words come here (the other tokens are written as they are).
+  if (keywordCase === 'preserve' || !(force || isKeyword(token.text, dialect))) {
     return token.text;
   }
   return keywordCase === 'upper' ? token.text.toUpperCase() : token.text.toLowerCase();
@@ -328,9 +326,8 @@ interface Frame {
   /** Indent level of the line the opening parenthesis was on. */
   readonly parentIndent: number;
   clause: string;
-  clauseKind: ClauseKind;
-  /** Indent of the lines inside the current clause. */
-  contentIndent: number;
+  /** The current clause is a block: its content goes on lines of its own, one per comma. */
+  block: boolean;
   /** Open `BETWEEN`s: their `AND` is not a break. */
   between: number;
   /** Indent levels of the open `CASE`s. */
@@ -343,8 +340,7 @@ function frameOf(kind: Frame['kind'], base: number, parentIndent: number): Frame
     kind,
     parentIndent,
     clause: '',
-    clauseKind: 'inline',
-    contentIndent: base + 1,
+    block: false,
     between: 0,
     cases: [],
   };
@@ -358,6 +354,7 @@ export function formatSql(sql: string, options: FormatOptions): string {
   const tokens = tokenize(sql, options.dialect);
   const { dialect, keywordCase } = options;
   const compact = options.minify;
+  // Stryker disable next-line StringLiteral: `unit` is read by `startLine` only, which returns before it in compact mode; the guard keeps `repeat` from throwing on an indent it cannot take
   const unit = compact ? '' : options.indent === 'tab' ? '\t' : ' '.repeat(options.indent);
   const lines: string[] = [];
   let line = '';
@@ -366,6 +363,7 @@ export function formatSql(sql: string, options: FormatOptions): string {
   let lineIndent = 0;
   /** The last token written on this line, as the spacing rules see it. */
   let previous: Token | undefined;
+  // Stryker disable next-line BooleanLiteral: it is read only after a write, which sets it (no token is written before the first one)
   let previousOpens = false;
   /** Indent of the line the next token starts, when it must start a new one. */
   let pending: number | undefined;
@@ -394,18 +392,20 @@ export function formatSql(sql: string, options: FormatOptions): string {
     lineIndent = indent;
     line = unit.repeat(indent);
     previous = undefined;
-    previousOpens = false;
   };
   const open = (): void => {
     if (pending !== undefined) {
       startLine(pending);
     }
   };
-  const write = (token: Token, text: string, opens: boolean, asksSpace = false): void => {
+  /**
+   * Writes a token. `opens`: a `(` after it takes a space (only a word or a name asks, so every other
+   * token leaves it out); `asksSpace`: this token is a `(` that takes a space after the word before it.
+   */
+  const write = (token: Token, text: string, opens = false, asksSpace?: boolean): void => {
     if (
       previous !== undefined &&
-      hasContent &&
-      spaceBetween(previous, token, asksSpace || previousOpens)
+      spaceBetween(previous, token, asksSpace === true || previousOpens)
     ) {
       line += ' ';
     }
@@ -416,29 +416,18 @@ export function formatSql(sql: string, options: FormatOptions): string {
   };
   /** Writes the words of a phrase (`GROUP BY`) with the case rule. */
   const writePhrase = (at: number, length: number): void => {
-    for (let offset = 0; offset < length; offset += 1) {
-      const part = tokens[at + offset];
-      if (part !== undefined) {
-        write(part, caseOf(part, keywordCase, dialect, false, true), true);
-      }
+    for (const part of tokens.slice(at, at + length)) {
+      write(part, caseOf(part, keywordCase, dialect, true), true);
     }
   };
 
-  for (let index = 0; index < tokens.length; index += 1) {
-    const token = tokens[index];
-    if (token === undefined) {
-      break;
-    }
+  for (let index = 0, token = tokens[0]; token !== undefined; index += 1, token = tokens[index]) {
     const next = tokens[index + 1];
     const frame = top();
     const lower = token.text.toLowerCase();
     const layoutFrame = frame.kind === 'root' || frame.kind === 'sub';
 
-    if (
-      previous?.kind === 'lineComment' &&
-      token.kind !== 'lineComment' &&
-      token.kind !== 'blockComment'
-    ) {
+    if (previous?.kind === 'lineComment') {
       // Nothing may follow a line comment on its line, not even a `,` or a `;`.
       open();
     }
@@ -446,7 +435,7 @@ export function formatSql(sql: string, options: FormatOptions): string {
     if (token.kind === 'lineComment' || token.kind === 'blockComment') {
       if (!compact && (token.newlineBefore || !hasContent)) {
         // A comment on a line of its own stays there; what follows starts a new line.
-        const indent = pending ?? (!hasContent && layoutFrame ? frame.base : lineIndent);
+        const indent = pending ?? lineIndent;
         startLine(indent);
         line += token.text;
         hasContent = true;
@@ -458,22 +447,16 @@ export function formatSql(sql: string, options: FormatOptions): string {
           // Nothing may follow a line comment on its line.
           if (compact) {
             flush();
-            previous = undefined;
           } else {
             pending ??= lineIndent;
           }
         }
       }
-      if (token.kind === 'lineComment' && compact) {
-        previous = undefined;
-      } else {
-        previous = token;
-      }
-      previousOpens = false;
+      previous = token.kind === 'lineComment' && compact ? undefined : token;
       continue;
     }
 
-    if (token.kind === 'word' && layoutFrame) {
+    if (layoutFrame) {
       const phrase = phraseAt(tokens, index, frame.clause !== '');
       if (phrase?.kind === 'setop') {
         startLine(frame.base);
@@ -481,7 +464,7 @@ export function formatSql(sql: string, options: FormatOptions): string {
         index += phrase.length - 1;
         startLine(frame.base);
         frame.clause = 'setop';
-        frame.clauseKind = 'inline';
+        frame.block = false;
         modifiers = -1;
         continue;
       }
@@ -490,8 +473,7 @@ export function formatSql(sql: string, options: FormatOptions): string {
         writePhrase(index, phrase.length);
         index += phrase.length - 1;
         frame.clause = 'join';
-        frame.clauseKind = 'inline';
-        frame.contentIndent = frame.base + 1;
+        frame.block = false;
         modifiers = -1;
         continue;
       }
@@ -500,8 +482,7 @@ export function formatSql(sql: string, options: FormatOptions): string {
         writePhrase(index, phrase.length);
         index += phrase.length - 1;
         frame.clause = phrase.name;
-        frame.clauseKind = phrase.clause;
-        frame.contentIndent = frame.base + 1;
+        frame.block = phrase.block;
         frame.between = 0;
         nameBeforeList = phrase.name === 'insert into' || phrase.name === 'replace into';
         creatingTable = false;
@@ -511,8 +492,8 @@ export function formatSql(sql: string, options: FormatOptions): string {
           nameBeforeList = creatingTable;
         }
         modifiers = phrase.name === 'select' || phrase.name === 'with' ? 0 : -1;
-        if (phrase.clause === 'block') {
-          pending = frame.contentIndent;
+        if (phrase.block) {
+          pending = frame.base + 1;
         }
         continue;
       }
@@ -520,48 +501,47 @@ export function formatSql(sql: string, options: FormatOptions): string {
 
     // `SELECT DISTINCT a`, `SELECT TOP 10 a`, `WITH RECURSIVE x`: these stay on the keyword's line.
     if (modifiers >= 0 && modifiers < 3 && pending !== undefined) {
-      if (token.kind === 'word' && MODIFIERS.has(lower)) {
+      // Only a word has the text of a modifier (a string or a name keeps its quotes).
+      if (MODIFIERS.has(lower)) {
         modifiers += 1;
-        write(token, caseOf(token, keywordCase, dialect, false), true);
+        write(token, caseOf(token, keywordCase, dialect));
         continue;
       }
-      if (
-        token.kind === 'number' &&
-        previous?.kind === 'word' &&
-        previous.text.toLowerCase() === 'top'
-      ) {
-        write(token, token.text, false);
+      // Stryker disable next-line OptionalChaining: after the keyword of a clause something was written, so `previous` is set (the type does not know it)
+      if (token.kind === 'number' && previous?.text.toLowerCase() === 'top') {
+        write(token, token.text);
         continue;
       }
     }
     modifiers = -1;
 
-    if (token.kind === 'punct' && token.text === '(') {
+    if (token.text === '(') {
       open();
       const following = wordsAt(tokens, index + 1)[0];
       // Past this depth a query is no longer indented further (the indentation alone would grow without bound).
       const sub =
         stack.length < MAX_INDENT_LEVELS && (following === 'select' || following === 'with');
       const list = !sub && creatingTable && frame.kind === 'root';
-      write(token, '(', false, nameBeforeList);
+      write(token, '(', undefined, nameBeforeList);
       nameBeforeList = false;
       const here = lineIndent;
       if (sub || list) {
-        if (list) {
-          creatingTable = false;
-        }
+        // A sub query starts with a clause, which resets it anyway.
+        creatingTable = false;
         stack.push(frameOf(sub ? 'sub' : 'list', here + 1, here));
         pending = here + 1;
       } else {
+        // Stryker disable next-line StringLiteral: only 'root', 'sub' and 'list' are ever compared; any other kind is an inline one
         stack.push(frameOf('inline', here, here));
       }
       continue;
     }
 
-    if (token.kind === 'punct' && token.text === ')') {
+    if (token.text === ')') {
       if (stack.length > 1) {
-        const closing = stack.pop();
-        if (closing?.kind === 'sub' || closing?.kind === 'list') {
+        const closing = top();
+        stack.pop();
+        if (closing.kind === 'sub' || closing.kind === 'list') {
           startLine(closing.parentIndent);
         }
         pending = undefined;
@@ -569,24 +549,24 @@ export function formatSql(sql: string, options: FormatOptions): string {
         // A `)` that closes nothing is an ordinary token.
         open();
       }
-      write(token, ')', false);
+      write(token, ')');
       continue;
     }
 
-    if (token.kind === 'punct' && token.text === ',') {
+    if (token.text === ',') {
       pending = undefined;
-      write(token, ',', false);
+      write(token, ',');
       if (frame.kind === 'list') {
         pending = frame.base;
-      } else if (layoutFrame && frame.clauseKind === 'block') {
-        pending = frame.contentIndent;
+      } else if (layoutFrame && frame.block) {
+        pending = frame.base + 1;
       }
       continue;
     }
 
-    if (token.kind === 'punct' && token.text === ';') {
+    if (token.text === ';') {
       pending = undefined;
-      write(token, ';', false);
+      write(token, ';');
       if (!compact) {
         flush();
         lines.push('');
@@ -595,10 +575,9 @@ export function formatSql(sql: string, options: FormatOptions): string {
       }
       stack.length = 1;
       root.clause = '';
-      root.clauseKind = 'inline';
+      root.block = false;
       root.between = 0;
       root.cases = [];
-      nameBeforeList = false;
       creatingTable = false;
       continue;
     }
@@ -614,7 +593,7 @@ export function formatSql(sql: string, options: FormatOptions): string {
         frame.cases.length === 0 &&
         CONDITION_CLAUSES.has(frame.clause)
       ) {
-        startLine(frame.clause === 'join' ? frame.base + 1 : frame.contentIndent);
+        startLine(frame.base + 1);
       } else if ((lower === 'when' || lower === 'else') && layoutFrame && frame.cases.length > 0) {
         startLine((frame.cases[frame.cases.length - 1] ?? 0) + 1);
       } else if (lower === 'end' && frame.cases.length > 0) {
@@ -627,25 +606,27 @@ export function formatSql(sql: string, options: FormatOptions): string {
       if (lower === 'case') {
         frame.cases.push(lineIndent);
       }
-      const call = next?.kind === 'punct' && next.text === '(';
+      const call = next?.text === '(';
       const opens =
         isKeyword(token.text, dialect) &&
         !(call && (CALLABLE.has(lower) || KEYWORD_CALLS.has(lower)));
-      write(token, caseOf(token, keywordCase, dialect, call), opens);
+      write(
+        token,
+        call && CALLABLE.has(lower) ? token.text : caseOf(token, keywordCase, dialect),
+        opens,
+      );
       continue;
     }
 
     open();
-    if (token.kind === 'operator') {
-      const unary = isUnary(token.text, previous, dialect);
-      write(token, token.text, false);
-      if (unary) {
-        // The operand follows without a space: `-1`.
-        previous = { kind: 'punct', text: '(', newlineBefore: false };
-      }
-      continue;
+    // Only an operator has the text of a unary operator.
+    const unary = isUnary(token.text, previous, dialect);
+    write(token, token.text);
+    if (unary) {
+      // The operand follows without a space: `-1`. Nothing reads the line break of this token.
+      // Stryker disable next-line BooleanLiteral: spaceBetween never reads `newlineBefore`
+      previous = { kind: 'punct', text: '(', newlineBefore: false };
     }
-    write(token, token.text, false);
   }
   flush();
   while (lines[lines.length - 1] === '') {

@@ -101,6 +101,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   (`&&`, `--`, nesting, `\q`), the guard on the worker input, an empty match on U+FFFF, the message key of every explanation part and
   flag, and `worker.ts` run as a worker. Equivalent mutants are marked in the source with a proof; the `> 0` tests of `indexOf`
   results are now `!== -1`, and the branch for plain characters that only repeated the brace branch is gone. (#235)
+- No surviving mutant in the SQL formatter (#162): what every rule of every dialect reads (comments, quoted names, strings and their
+  escapes, dollar quotes, placeholders, numbers, temporary table names, prefixed strings), the keywords of every dialect in every
+  case option, every clause, join and set operator, the words that stay on the line of `SELECT` (including after a comment), the
+  spacing around brackets, calls, unary operators and `::`, `BETWEEN`, `CASE` and `AND`/`OR` breaks, comments in every position,
+  what a `;` resets, the indent options, and the depth at which sub queries stop indenting. Equivalent mutants are marked in the
+  source with a proof; checks that changed nothing are gone (a clause kind string that was only compared with `block`, the fixed
+  `contentIndent`, the redundant `kind` and bound checks of the tokenizer and the layout, dead resets of the spacing state, the
+  duplicate `ties` keyword, four call-like type names that are no keyword in any dialect). (#TBD)
 - Measured cost of the full StrykerJS run in ADR 0007 (#162): the tools in four local shards took 2.3 to over 3.5 hours each, the
   end of a run is slow where the tests use large inputs, so the shards of `web-mutants-full` get 330 minutes instead of 120. (#192)
 - Mutation testing of the Python CI helpers (#161, ADR 0007 addendum): job `mutation-python` in `ci.yml` (part of

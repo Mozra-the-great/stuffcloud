@@ -585,7 +585,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 ### Changed
 - The full StrykerJS run (`web-mutants-full` in `deep-tests.yml`, #162, ADR 0007 addendum) runs every night now: the last survivor
   of the progress list is closed, so the `if:` that kept it on demand is gone and CONTRIBUTING.md, the ADR addendum and SPEC 14 say
-  so. A red night is a mutant that a changed test or helper let live; it is treated like a red PR. (#PR)
+  so. A red night is a mutant that a changed test or helper let live; it is treated like a red PR. (#251)
 - kern 0.17.0 (kern#228, ADR 0016 addendum): the header's `ThemeToggle` is used with `themeControl={false}` and `size="sm"`. It shows only the
   season button and never touches the page theme, and the button is as high as the search and language buttons and starts at the
   edge in the phone menu. That replaces the one-entry `themes` workaround and the local header CSS rule for the height and the

@@ -105,9 +105,11 @@ asks for (SF23 answer a):
   switch. kern's `SeasonDecor` draws the backdrop, the strip under the header and the one above the footer; kern's
   `ThemeToggle` sits in the header actions. It loads as its own chunk after the shell (`season.ts`), so the first load does
   not carry it (`docs/PERFORMANCE.md`).
-- **Dark only** (SPEC 12): the `ThemeToggle` gets the one theme `code`, so it shows no light/dark switch, only its season
-  button with the card and the switch that hides the decoration (kern renders the switch for two themes and a menu for
-  three or more; one theme gives neither; kern#228 asks kern to document and test that case).
+- **Dark only** (SPEC 12): the `ThemeToggle` is used with `themeControl={false}` (kern 0.17.0, kern#228): it shows no
+  light/dark switch or menu and never reads or writes the page theme, only its season button with the card and the switch
+  that hides the decoration. `size="sm"` makes the button as high as the search and language buttons next to it. (Until
+  0.17.0 the header passed the one theme `code`, which gave the same picture by accident of the list length, and a local
+  CSS rule for the height and the start margin.)
 - **Language:** the season names, the switch label and the theme texts follow the app's language through kern's `de`
   strings and `deThemeTexts` (only the `themeToggle` part of kern's strings is set).
 - **Privacy check:** the page's `fetch` of `/api/v1/settings/appearance` (no query, never from the service worker) is the
@@ -115,6 +117,13 @@ asks for (SF23 answer a):
   (`e2e/support/network.ts`). The end-to-end fixture answers it with `off` unless a spec chooses a set.
 
 The decision above is unchanged; with this addendum its decision 5 is done.
+
+**Update, kern 0.17.0 (2026-12-04, SC-D7, kern#228):** the follow-up that this addendum filed is released. The header uses
+`themeControl={false}` and `size="sm"`; the one-theme list and the local header CSS rule are gone. The season button's
+accessible name is now "{name} (season)" ("{name} (Saison)" in German) while its visible text stays the set name, so a
+screen reader says what the button is for and the name starts with the visible label (WCAG 2.5.3). The app keeps kern's
+new name (no `setStrings` override); the end-to-end tests use it. `ThemeToggle` also gains one wrapper element
+(`div.k-theme-group`), which has no visual effect with only the season button.
 
 ## Links
 

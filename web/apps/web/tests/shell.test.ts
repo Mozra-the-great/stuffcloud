@@ -527,27 +527,35 @@ describe('season layer', () => {
   });
 
   it('shows the set the admin chose: decoration hidden from assistive technology, season button in the header', async () => {
+    const themeBefore = document.documentElement.getAttribute('data-theme');
     renderWithSeason('christmas');
     await heading('Your stuff, in your cloud.');
+    // kern 0.17.0: the visible text is the set name, the accessible name says what the button is for.
     const button = await within(screen.getByRole('banner')).findByRole('button', {
-      name: /Christmas/,
+      name: 'Christmas (season)',
     });
-    expect(button).toBeTruthy();
+    expect(button.textContent).toContain('Christmas');
     const decor = document.querySelectorAll('.k-season-decor');
     expect(decor.length).toBeGreaterThan(0);
     for (const element of decor) {
       expect(element.getAttribute('aria-hidden')).toBe('true');
     }
-    // Dark only: no light/dark switch next to it.
+    // Dark only (`themeControl={false}`): no light/dark switch or menu, and the page theme stays as it is.
+    const banner = screen.getByRole('banner');
+    expect(banner.querySelector('.k-theme-toggle')).toBeNull();
+    expect(within(banner).queryByRole('combobox')).toBeNull();
     expect(screen.queryByRole('button', { name: 'Dark mode' })).toBeNull();
+    expect(document.documentElement.getAttribute('data-theme')).toBe(themeBefore);
   });
 
   it('names the set in the app’s language', async () => {
     renderWithSeason('christmas');
-    await within(screen.getByRole('banner')).findByRole('button', { name: /Christmas/ });
+    await within(screen.getByRole('banner')).findByRole('button', { name: 'Christmas (season)' });
     i18n.setLocale('de');
     expect(
-      await within(screen.getByRole('banner')).findByRole('button', { name: /Weihnachten/ }),
+      await within(screen.getByRole('banner')).findByRole('button', {
+        name: 'Weihnachten (Saison)',
+      }),
     ).toBeTruthy();
   });
 

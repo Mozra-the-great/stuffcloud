@@ -129,15 +129,15 @@ function firstMatch(rules: readonly Rule[], text: string): Named | undefined {
   for (const [name, pattern] of rules) {
     const match = pattern.exec(text);
     if (match !== null) {
-      const version = match[1];
-      return { name, version: version === undefined || version === '' ? undefined : version };
+      return toNamed(name, match[1]);
     }
   }
   return undefined;
 }
 
+/** An empty capture (a rule that names a bot but has no version, `()`) is no version. */
 function toNamed(name: string, version: string | undefined): Named {
-  return { name, version: version === undefined || version === '' ? undefined : version };
+  return { name, version: version === '' ? undefined : version };
 }
 
 function parseBrowser(ua: string): { named: Named | undefined; type: DeviceType | undefined } {
@@ -161,6 +161,7 @@ function parseBrowser(ua: string): { named: Named | undefined; type: DeviceType 
   if (/\bAppleWebKit\//.test(ua) && /\bMobile\//.test(ua) && !/\bSafari\//.test(ua)) {
     return { named: { name: 'iOS WebView', version: undefined }, type: undefined };
   }
+  // Stryker disable next-line ObjectLiteral: `{}` reads the same: the caller takes `named` and `type`, and a missing property is `undefined` like an explicit one.
   return { named: undefined, type: undefined };
 }
 
@@ -226,6 +227,7 @@ function dotted(version: string | undefined): string | undefined {
 }
 
 function majorOf(version: string | undefined): number {
+  // Stryker disable next-line StringLiteral: `parseInt` of any text that does not start with a digit is NaN, whatever the text is, and `NaN >= 13` is false like for a missing version.
   return Number.parseInt(version ?? '', 10);
 }
 
@@ -236,6 +238,7 @@ function parseOs(ua: string): Named | undefined {
   }
   const windows = /\bWindows NT ([\d.]+)/.exec(ua);
   if (windows !== null) {
+    // Stryker disable next-line StringLiteral: group 1 always takes part in the match; `?? ''` only satisfies `noUncheckedIndexedAccess`.
     const nt = windows[1] ?? '';
     return toNamed('Windows', WINDOWS_NT[nt] ?? nt);
   }
@@ -287,9 +290,9 @@ function parseOs(ua: string): Named | undefined {
   if (/\bXbox\b/.test(ua)) {
     return toNamed('Xbox', undefined);
   }
-  const nintendo = /\bNintendo (Switch|3DS|Wii U|WiiU|DSi)\b/.exec(ua);
+  const nintendo = /\bNintendo (?:Switch|3DS|Wii U|WiiU|DSi)\b/.exec(ua);
   if (nintendo !== null) {
-    return toNamed(`Nintendo ${nintendo[1] ?? ''}`.trim(), undefined);
+    return toNamed(nintendo[0], undefined);
   }
   const distribution = firstMatch(LINUX_DISTRIBUTIONS, ua);
   if (distribution !== undefined) {
@@ -340,6 +343,7 @@ const ANDROID_VENDORS: readonly (readonly [RegExp, string])[] = [
 /** The text up to the parenthesis that closes the one it is in ("moto g(30)" stays whole). */
 function untilClosing(text: string): string {
   let depth = 0;
+  // Stryker disable next-line EqualityOperator: `at === text.length` reads `undefined`, which is neither parenthesis, and the loop ends there.
   for (let at = 0; at < text.length; at += 1) {
     if (text[at] === '(') {
       depth += 1;
@@ -369,11 +373,8 @@ function androidModel(ua: string): string | undefined {
   if (candidate === undefined) {
     return undefined;
   }
-  const model = candidate
-    .replace(/\s+Build\/.*$/, '')
-    .replace(/^SAMSUNG\s+/i, '')
-    .trim();
-  return model === '' || model.includes('/') ? undefined : model;
+  const model = candidate.replace(/\s+Build\/.*$/, '').replace(/^SAMSUNG\s+/i, '');
+  return model.includes('/') ? undefined : model;
 }
 
 function vendorOf(model: string): string | undefined {
@@ -440,6 +441,7 @@ function parseDevice(ua: string, os: Named | undefined): { device: DeviceInfo; r
     // Chrome 110+ replaces the model with a single letter.
     const reduced = model === 'K';
     const shown = reduced ? undefined : model;
+    // Stryker disable next-line ConditionalExpression: `vendorOf(undefined)` tests the text "undefined", which no vendor pattern matches, so it answers `undefined` too; the check only keeps the call typed.
     const vendor = shown === undefined ? undefined : vendorOf(shown);
     const type: DeviceType = /\bMobile\b|\bOpera Mini\b|\bOpera Mobi\b/.test(ua)
       ? 'mobile'

@@ -127,7 +127,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   pattern, the guard on the worker input field by field, and `worker.ts` run as a worker. Equivalent mutants are marked in the source
   with a proof; checks that changed nothing are gone (the empty-block test of the SHA feed and the `< 2` shortcut of the integer root,
   the `^` alternative of the sentence start and its second anchored regex, the `+` of a white space split that is filtered anyway,
-  `trim()` over lines that are already trimmed, the `typeof` in front of `includes` and `Number.isSafeInteger`).
+  `trim()` over lines that are already trimmed, the `typeof` in front of `includes` and `Number.isSafeInteger`). (#239)
 - Measured cost of the full StrykerJS run in ADR 0007 (#162): the tools in four local shards took 2.3 to over 3.5 hours each, the
   end of a run is slow where the tests use large inputs, so the shards of `web-mutants-full` get 330 minutes instead of 120. (#192)
 - Mutation testing of the Python CI helpers (#161, ADR 0007 addendum): job `mutation-python` in `ci.yml` (part of

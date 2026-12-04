@@ -26,8 +26,7 @@ function isLayoutOptions(value: unknown): value is LayoutOptions {
     typeof marginMm === 'number' &&
     marginMm >= 0 &&
     marginMm <= MAX_MARGIN_MM &&
-    typeof fitDpi === 'number' &&
-    FIT_DPIS.includes(fitDpi)
+    FIT_DPIS.includes(fitDpi as number)
   );
 }
 

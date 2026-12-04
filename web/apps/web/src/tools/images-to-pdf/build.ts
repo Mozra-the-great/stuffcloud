@@ -151,7 +151,7 @@ function embedDecoded(document: PDFDocument, image: DecodedImage): Embedded {
     ...base,
     ColorSpace: 'DeviceRGB',
     BitsPerComponent: 8,
-    ...(mask === undefined ? {} : { SMask: mask }),
+    SMask: mask,
   });
   return {
     ref: context.register(colour),
@@ -176,7 +176,6 @@ function issueOf(error: unknown): ImageIssue {
 class ImageFailure extends Error {
   constructor(readonly issue: ImageIssue) {
     super(issue);
-    this.name = 'ImageFailure';
   }
 }
 

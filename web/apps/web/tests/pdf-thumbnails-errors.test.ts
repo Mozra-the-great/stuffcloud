@@ -188,3 +188,43 @@ describe('renderThumbnails: why a file cannot be drawn', () => {
     expect(getDocument.mock.calls[0]?.[0]).not.toHaveProperty('worker');
   });
 });
+
+describe('renderThumbnails: which pages it asks pdf.js for, and how it draws them', () => {
+  function pages(count: number): {
+    readonly getPage: ReturnType<typeof vi.fn>;
+    readonly render: ReturnType<typeof vi.fn>;
+    readonly destroy: ReturnType<typeof vi.fn>;
+  } {
+    const destroy = vi.fn(() => Promise.resolve());
+    const render = vi.fn(() => ({ promise: Promise.resolve() }));
+    const getPage = vi.fn(() =>
+      Promise.resolve({
+        getViewport: ({ scale }: { scale: number }) => ({
+          width: 100 * scale,
+          height: 200 * scale,
+        }),
+        render,
+        cleanup: vi.fn(),
+      }),
+    );
+    getDocument.mockReturnValue({
+      promise: Promise.resolve({ numPages: count, getPage }),
+      destroy,
+    });
+    return { getPage, render, destroy };
+  }
+
+  it('does not ask for the page after the last one', async () => {
+    const fake = pages(2);
+    const output = await renderThumbnails({ ...input, pages: [1, 2] }, deps, { progress });
+    expect(output.ok && output.thumbs.map((thumb) => thumb.page)).toEqual([1]);
+    expect(fake.getPage.mock.calls).toEqual([[2]]);
+  });
+
+  it('draws on a white ground', async () => {
+    const fake = pages(1);
+    await renderThumbnails(input, deps, { progress });
+    const [args] = fake.render.mock.calls[0] as [{ background: string }];
+    expect(args.background).toBe('rgb(255,255,255)');
+  });
+});

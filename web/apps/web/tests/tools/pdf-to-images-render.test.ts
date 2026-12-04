@@ -297,7 +297,7 @@ describe('renderPages: refusals', () => {
       recorder().deps,
       { progress },
     );
-    expect(output).toEqual({ ok: false, issue: 'broken' });
+    expect(output).toStrictEqual({ ok: false, issue: 'broken' });
   });
 
   it('says "encrypted" for a protected file, without a page', async () => {

@@ -262,3 +262,15 @@ describe('imageMatrix', () => {
     ]);
   });
 });
+
+describe('layoutImage: a fitted page that is too large at a resolution other than 72', () => {
+  it('shrinks by the size of the page in points, not in pixels', () => {
+    // 40 000 x 20 000 pixels at 150 dpi are 19 200 x 9 600 points: the page is held to 14 400.
+    const placed = layoutImage(40_000, 20_000, options({ size: 'fit', fitDpi: 150 }));
+    expect(placed.pageWidth).toBeCloseTo(MAX_PAGE_POINTS, 6);
+    expect(placed.pageHeight).toBeCloseTo(MAX_PAGE_POINTS / 2, 6);
+    // 20 000 pixels at 150 dpi are 9 600 points: nothing to shrink.
+    const fine = layoutImage(20_000, 10_000, options({ size: 'fit', fitDpi: 150 }));
+    expect(fine.pageWidth).toBeCloseTo(9600, 6);
+  });
+});

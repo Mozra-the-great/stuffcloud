@@ -8,8 +8,8 @@ const EXTENSION = /\.[^./\\]{1,5}$/;
  * `images.pdf` otherwise.
  */
 export function pdfName(fileNames: readonly string[]): string {
-  const [only] = fileNames;
-  return fileNames.length === 1 && only !== undefined
+  const [only, ...others] = fileNames;
+  return only !== undefined && others.length === 0
     ? `${baseName(only, EXTENSION)}.pdf`
     : 'images.pdf';
 }

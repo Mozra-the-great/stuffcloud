@@ -59,9 +59,6 @@ export async function renderPages(
     const sizes: { width: number; height: number }[] = [];
     for (const index of input.pages) {
       current = index;
-      if (index >= document.numPages) {
-        return { ok: false, issue: 'broken', page: index };
-      }
       const page = await document.getPage(index + 1);
       const viewport = page.getViewport({ scale });
       const width = pixelsOf(viewport.width);

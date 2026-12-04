@@ -8,7 +8,8 @@ import {
   PDFRef,
   type PDFContext,
 } from 'pdf-lib';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import type * as LimitsModule from '../../src/tools/images-to-pdf/limits.ts';
 import {
   buildPdf,
   checkImage,
@@ -32,6 +33,31 @@ import {
 } from '../../src/tools/images-to-pdf/limits.ts';
 import type { DecodedImage } from '../../src/tools/images-to-pdf/types.ts';
 import { bytes, gif, jpeg, jpegTurned, png, segment } from '../image-fixtures.ts';
+
+/** The limits the tests may lower: a limit that is `undefined` keeps its real value. */
+const limits = vi.hoisted((): { embedded?: number; pixels?: number; side?: number } => ({}));
+
+vi.mock('../../src/tools/images-to-pdf/limits.ts', async (original) => {
+  const real = await original<typeof LimitsModule>();
+  const mocked = { ...real };
+  for (const [name, key] of [
+    ['MAX_EMBEDDED_BYTES', 'embedded'],
+    ['MAX_DECODED_PIXELS', 'pixels'],
+    ['MAX_DECODED_SIDE', 'side'],
+  ] as const) {
+    Object.defineProperty(mocked, name, {
+      enumerable: true,
+      get: (): number => limits[key] ?? real[name],
+    });
+  }
+  return mocked;
+});
+
+afterEach(() => {
+  delete limits.embedded;
+  delete limits.pixels;
+  delete limits.side;
+});
 
 const OPTIONS: LayoutOptions = { size: 'fit', orientation: 'auto', marginMm: 0, fitDpi: 72 };
 
@@ -266,6 +292,7 @@ describe('limits', () => {
     expect(fitsImageBytes(MAX_IMAGE_BYTES)).toBe(true);
     expect(fitsImageBytes(MAX_IMAGE_BYTES + 1)).toBe(false);
     expect(new ImageTooLargeError().name).toBe('ImageTooLargeError');
+    expect(new ImageTooLargeError().message).toBe('the image has too many pixels to decode');
     expect(new ImageTooLargeError()).toBeInstanceOf(Error);
   });
 });
@@ -650,5 +677,109 @@ describe('buildPdf: refusals', () => {
       },
     );
     expect(output).toEqual({ kind: 'build', ok: false, issue: 'failed' });
+  });
+});
+
+describe('buildPdf: the bytes the images add to the file', () => {
+  it('counts a decoded picture with its mask, and all pictures together, against the limit', async () => {
+    const image = decoded(6, 4, true);
+    const probe = await firstPage(await built([blob(png(6, 4))], OPTIONS, deps(image)));
+    const mask = probe.context.lookup(probe.imageDict.get(PDFName.of('SMask'))) as PDFRawStream;
+    const one = probe.image.contents.length + mask.contents.length;
+    expect(mask.contents.length).toBeGreaterThan(0);
+    const run = (count: number): ReturnType<typeof buildPdf> =>
+      buildPdf(
+        {
+          kind: 'build',
+          files: Array.from({ length: count }, () => blob(png(6, 4))),
+          options: OPTIONS,
+        },
+        deps(image),
+        progress,
+      );
+    limits.embedded = one;
+    expect(await run(1)).toMatchObject({ ok: true });
+    limits.embedded = one - 1;
+    expect(await run(1)).toStrictEqual({ kind: 'build', ok: false, issue: 'too-large', index: 0 });
+    limits.embedded = 2 * one;
+    expect(await run(2)).toMatchObject({ ok: true });
+    limits.embedded = 2 * one - 1;
+    expect(await run(2)).toStrictEqual({ kind: 'build', ok: false, issue: 'too-large', index: 1 });
+  });
+
+  it('counts a picture without a mask by its own stream only', async () => {
+    const image = decoded(6, 4);
+    const probe = await firstPage(await built([blob(png(6, 4))], OPTIONS, deps(image)));
+    limits.embedded = probe.image.contents.length;
+    const output = await buildPdf(
+      { kind: 'build', files: [blob(png(6, 4))], options: OPTIONS },
+      deps(image),
+      progress,
+    );
+    expect(output).toMatchObject({ ok: true });
+  });
+
+  it('counts a JPEG by the bytes that are written, which are fewer than the file', async () => {
+    const photo = jpegTurned(30, 20, 6);
+    const probe = await firstPage(await built([blob(photo)]));
+    const written = probe.image.contents.length;
+    expect(written).toBeLessThan(photo.length);
+    limits.embedded = written;
+    expect(
+      await buildPdf({ kind: 'build', files: [blob(photo)], options: OPTIONS }, deps(), progress),
+    ).toMatchObject({ ok: true });
+    limits.embedded = written - 1;
+    expect(
+      await buildPdf({ kind: 'build', files: [blob(photo)], options: OPTIONS }, deps(), progress),
+    ).toStrictEqual({
+      kind: 'build',
+      ok: false,
+      issue: 'too-large',
+      index: 0,
+    });
+  });
+});
+
+describe('buildPdf: the objects it writes', () => {
+  it('types every image object as an image XObject and names it on the page', async () => {
+    const jpegPage = await firstPage(await built([blob(jpeg({ width: 8, height: 8 }))]));
+    expect(entry(jpegPage.imageDict, 'Type')).toBe('/XObject');
+    expect(jpegPage.ops).toMatch(/\/Image\S* Do/);
+    const decodedPage = await firstPage(
+      await built([blob(png(6, 4))], OPTIONS, deps(decoded(6, 4, true))),
+    );
+    expect(entry(decodedPage.imageDict, 'Type')).toBe('/XObject');
+    expect(entry(decodedPage.imageDict, 'Subtype')).toBe('/Image');
+    expect(decodedPage.ops).toMatch(/\/Image\S* Do/);
+    const maskRef = decodedPage.imageDict.get(PDFName.of('SMask'));
+    const mask = decodedPage.context.lookup(maskRef) as PDFRawStream;
+    expect(entry(mask.dict, 'Type')).toBe('/XObject');
+  });
+
+  it('writes no soft mask entry for a picture without opacity', async () => {
+    const page = await firstPage(await built([blob(png(6, 4))], OPTIONS, deps(decoded(6, 4))));
+    expect(page.imageDict.has(PDFName.of('SMask'))).toBe(false);
+  });
+
+  it('says which image failed, and nothing else when the failure is in the file as a whole', async () => {
+    const failing: BuildDeps = { decode: () => Promise.reject(new Error('EncodingError')) };
+    const output = await buildPdf(
+      { kind: 'build', files: [blob(png(5, 5))], options: OPTIONS },
+      failing,
+      progress,
+    );
+    expect(output).toStrictEqual({ kind: 'build', ok: false, issue: 'failed', index: 0 });
+    const writing = await buildPdf(
+      { kind: 'build', files: [blob(jpeg({ width: 4, height: 4 }))], options: OPTIONS },
+      deps(),
+      (done, total) => {
+        if (done === total) {
+          throw new Error('the file could not be written');
+        }
+      },
+    );
+    expect(writing).toStrictEqual({ kind: 'build', ok: false, issue: 'failed' });
+    const count = await buildPdf({ kind: 'build', files: [], options: OPTIONS }, deps(), progress);
+    expect(count).toStrictEqual({ kind: 'build', ok: false, issue: 'too-large' });
   });
 });

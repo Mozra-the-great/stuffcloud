@@ -131,6 +131,16 @@ describe('sniffImage: formats and sizes', () => {
     expect(sniffImage(jpeg({ width: 5, height: 0 }))).toBeUndefined();
   });
 
+  it('does not mistake a lossy WebP whose frame tag looks like the lossless mark', () => {
+    const lossy = webp('lossy', 321, 123);
+    lossy[20] = 0x2f;
+    expect(sniffImage(lossy)).toMatchObject({ format: 'webp', width: 321, height: 123 });
+    // And a lossless one that has no mark is not read.
+    const lossless = webp('lossless', 10, 10);
+    lossless[20] = 0x2e;
+    expect(sniffImage(lossless)).toBeUndefined();
+  });
+
   it('refuses what it cannot tell from its first bytes', () => {
     expect(sniffImage(bytes())).toBeUndefined();
     expect(sniffImage(bytes('hello world, this is text'))).toBeUndefined();
@@ -156,7 +166,7 @@ describe('sniffImage: formats and sizes', () => {
     prefixesAreRefused(png(10, 20), 24);
     prefixesAreRefused(gif(10, 20), 10);
     prefixesAreRefused(bmp(10, 20), 26);
-    prefixesAreRefused(bmp(10, 20, 'os2'), 26);
+    prefixesAreRefused(bmp(10, 20, 'os2'), 22);
     prefixesAreRefused(webp('lossy', 10, 20), 30);
     prefixesAreRefused(webp('lossless', 10, 20), 25);
     prefixesAreRefused(webp('extended', 10, 20), 30);
@@ -247,6 +257,22 @@ describe('sniffImage: the first frame of a GIF', () => {
     expect(sniffImage(none)).toMatchObject({ width: 300, height: 200 });
   });
 
+  it('knows a colour table of two colours (the smallest) and the end of the sub-blocks', () => {
+    const small = gifWithFrame([1, 1], { left: 0, top: 0, width: 77, height: 66 });
+    // Packed byte 0x80: a table of 2 colours, 6 bytes instead of 12.
+    const two = bytes(
+      small.subarray(0, 10),
+      0x80,
+      small.subarray(11, 13),
+      new Uint8Array(6),
+      small.subarray(25),
+    );
+    expect(sniffImage(two)).toMatchObject({ width: 77, height: 66 });
+    // Without the table flag the same bytes are read as blocks right after the header.
+    const none = bytes(small.subarray(0, 10), 0x00, small.subarray(11, 13), small.subarray(25));
+    expect(sniffImage(none)).toMatchObject({ width: 77, height: 66 });
+  });
+
   it('takes a frame on a screen of size zero (the frame is the picture)', () => {
     expect(
       sniffImage(gifWithFrame([0, 0], { left: 0, top: 0, width: 20, height: 10 })),
@@ -260,17 +286,18 @@ describe('sniffImage: the first frame of a GIF', () => {
     const full = gifWithFrame([10, 10], { left: 0, top: 0, width: 500, height: 500 });
     // Cut anywhere before the frame header is complete: the screen it is.
     const frameStart = full.length - 10;
+    // (The frame is known from its marker and 8 bytes: left, top, width and height.)
     for (let length = 10; length < frameStart + 9; length += 1) {
       expect(sniffImage(full.subarray(0, length)), `${String(length)} bytes`).toMatchObject({
         width: 10,
         height: 10,
       });
     }
-    expect(sniffImage(full.subarray(0, frameStart + 9))).toMatchObject({ width: 10, height: 10 });
-    expect(sniffImage(full.subarray(0, frameStart + 10))).toMatchObject({
+    expect(sniffImage(full.subarray(0, frameStart + 9))).toMatchObject({
       width: 500,
       height: 500,
     });
+    expect(sniffImage(full.subarray(0, frameStart + 8))).toMatchObject({ width: 10, height: 10 });
     // The trailer, or a byte that is no block at all, before any frame.
     const trailer = gifWithFrame(
       [10, 10],
@@ -281,7 +308,7 @@ describe('sniffImage: the first frame of a GIF', () => {
     const odd = gifWithFrame(
       [10, 10],
       { left: 0, top: 0, width: 500, height: 500 },
-      { blocks: bytes(0x99) },
+      { blocks: bytes(0x99, 0x00) },
     );
     expect(sniffImage(odd)).toMatchObject({ width: 10, height: 10 });
   });
@@ -348,6 +375,29 @@ describe('sniffImage: JPEG', () => {
       sniffImage(bytes(0xff, 0xd8, segment(0xda, bytes(1, 2, 3)), new Uint8Array(10))),
     ).toBeUndefined();
     expect(sniffImage(bytes(0xff, 0xd8))).toBeUndefined();
+  });
+
+  it('stops at the end or the scan before a frame, even when a frame follows', () => {
+    const frame = jpeg({ width: 7, height: 8 }).subarray(2);
+    for (const marker of [0xd9, 0xda]) {
+      expect(sniffImage(bytes(0xff, 0xd8, 0xff, marker, u16(2), frame))).toBeUndefined();
+    }
+    // The same bytes with a marker that is none of those are skipped.
+    expect(sniffImage(bytes(0xff, 0xd8, 0xff, 0xdb, u16(2), frame))).toMatchObject({
+      width: 7,
+      height: 8,
+    });
+  });
+
+  it('refuses a segment that says it is shorter than its own length field', () => {
+    const frame = jpeg({ width: 7, height: 8 }).subarray(2);
+    for (const length of [0, 1]) {
+      expect(sniffImage(bytes(0xff, 0xd8, 0xff, 0xe0, u16(length), frame))).toBeUndefined();
+    }
+    expect(sniffImage(bytes(0xff, 0xd8, 0xff, 0xe0, u16(2), frame))).toMatchObject({
+      width: 7,
+      height: 8,
+    });
   });
 
   it('refuses a damaged marker structure', () => {
@@ -466,12 +516,13 @@ describe('sniffImage: EXIF orientation of a JPEG', () => {
   it('reads an EXIF block that ends exactly at its last entry, and not one that is cut', () => {
     const entry = [{ tag: 0x0112, type: 3, count: 1, value: 6 }];
     const full = exif(entry);
-    // The block without the 4-byte "next directory" field still holds the entry completely.
-    const trimmed = full.subarray(0, full.length - 4);
+    // The block without the 4-byte "next directory" field and the 2 padding bytes after the value
+    // still holds the entry completely.
+    const trimmed = full.subarray(0, full.length - 6);
     expect(
       sniffImage(jpeg({ width: 3, height: 2, before: [segment(0xe1, trimmed)] }))?.orientation,
     ).toBe(6);
-    const cut = full.subarray(0, full.length - 4 - 1);
+    const cut = full.subarray(0, full.length - 7);
     expect(
       sniffImage(jpeg({ width: 3, height: 2, before: [segment(0xe1, cut)] }))?.orientation,
     ).toBe(1);

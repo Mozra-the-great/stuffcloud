@@ -54,7 +54,7 @@ function endOfScan(view: DataView, from: number): number {
 export function stripJpeg(bytes: Uint8Array): Uint8Array<ArrayBuffer> {
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   const pieces: Uint8Array[] = [Uint8Array.from(SOI)];
-  let scans = 0;
+  let scanned = false;
   let at = 2;
   while (at + 2 <= bytes.length && view.getUint8(at) === 0xff) {
     const marker = view.getUint8(at + 1);
@@ -76,14 +76,14 @@ export function stripJpeg(bytes: Uint8Array): Uint8Array<ArrayBuffer> {
       }
       at = end;
       if (marker === START_OF_SCAN) {
-        scans += 1;
+        scanned = true;
         const finish = endOfScan(view, at);
         pieces.push(bytes.subarray(at, finish));
         at = finish;
       }
     }
   }
-  if (scans === 0) {
+  if (!scanned) {
     throw new Error('the JPEG has no picture data');
   }
   pieces.push(Uint8Array.from(EOI));

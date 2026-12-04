@@ -230,6 +230,11 @@ describe('names', () => {
     expect(baseName('scan.png', /\.png$/i)).toBe('scan');
     expect(baseName('scan.pdf', /\.png$/i)).toBe('scan.pdf');
     expect(baseName('scanxpng', /\.png$/i)).toBe('scanxpng');
+    // The extension is cut at the end only.
+    expect(baseName('x.pdf.bak')).toBe('x.pdf.bak');
+    // Spaces at the start go before the name is cut to its length; dots and spaces after the dots go too.
+    expect(baseName(`  ${'x'.repeat(100)}`)).toBe('x'.repeat(80));
+    expect(baseName('.  name ')).toBe('name');
     // Characters that reorder text on screen, and the C1 controls, are replaced like the C0 ones.
     expect(baseName('a\u202egpj.exe.pdf')).toBe('a_gpj.exe');
     expect(baseName('a\u200eb\u200fc')).toBe('a_b_c');
@@ -269,6 +274,8 @@ describe('names', () => {
       'a-2-2.pdf',
     ]);
     expect(uniqueNames([])).toEqual([]);
+    // Only the ending .pdf is the extension: a name that holds .pdf earlier keeps it.
+    expect(uniqueNames(['a.pdf.b.pdf', 'a.pdf.b.pdf'])).toEqual(['a.pdf.b.pdf', 'a.pdf.b-2.pdf']);
   });
 });
 

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { sniffImage } from '../../src/tools/images-to-pdf/sniff.ts';
 import { stripJpeg } from '../../src/tools/images-to-pdf/strip.ts';
-import { bytes, orientationExif, segment } from '../image-fixtures.ts';
+import { bytes, orientationExif, segment, u16 } from '../image-fixtures.ts';
 
 const SOI = bytes(0xff, 0xd8);
 const EOI = bytes(0xff, 0xd9);
@@ -186,5 +186,48 @@ describe('stripJpeg', () => {
     const output = stripJpeg(padded.subarray(3, 3 + file.length));
     expect([...output]).toEqual([...bytes(SOI, DQT, SOF, SOS, ENTROPY, EOI)]);
     expect(output.buffer.byteLength).toBe(output.length);
+  });
+});
+
+describe('stripJpeg: the edges', () => {
+  it('passes the first restart marker as a marker without a length', () => {
+    const input = bytes(SOI, 0xff, 0xd0, DQT, SOF, SOS, ENTROPY, EOI);
+    expect([...stripJpeg(input)]).toEqual([...bytes(SOI, DQT, SOF, SOS, ENTROPY, EOI)]);
+  });
+
+  it('drops a table that is no table of a decoder between two scans, and keeps the ones that are', () => {
+    const arithmetic = segment(0xcc, bytes(0, 0));
+    const input = bytes(SOI, DQT, SOF, SOS, ENTROPY, arithmetic, DHT, SOS, ENTROPY, EOI);
+    expect([...stripJpeg(input)]).toEqual([
+      ...bytes(SOI, DQT, SOF, SOS, ENTROPY, DHT, SOS, ENTROPY, EOI),
+    ]);
+  });
+
+  it('keeps a segment that ends exactly at the end of the file', () => {
+    const empty = bytes(0xff, 0xdb, [0, 2]);
+    const input = bytes(SOI, DQT, SOF, SOS, ENTROPY, empty);
+    expect([...stripJpeg(input)]).toEqual([...bytes(SOI, DQT, SOF, SOS, ENTROPY, empty, EOI)]);
+  });
+
+  it('keeps nothing that comes after the end marker, whatever it looks like', () => {
+    const after = bytes([0x00, 0x02], SOS, ENTROPY, DHT);
+    const input = bytes(SOI, DQT, SOF, SOS, ENTROPY, EOI, after);
+    expect([...stripJpeg(input)]).toEqual([...bytes(SOI, DQT, SOF, SOS, ENTROPY, EOI)]);
+  });
+
+  it('does not take a segment whose length runs a few bytes past the end', () => {
+    for (const missing of [1, 2, 3, 4]) {
+      // The length field says 12; the file holds 12 - missing bytes from the length field on.
+      const data = new Uint8Array(12 - 2 - missing).fill(9);
+      const input = bytes(SOI, DQT, SOF, SOS, ENTROPY, 0xff, 0xdb, u16(12), data);
+      expect([...stripJpeg(input)], `${String(missing)} bytes missing`).toEqual([
+        ...bytes(SOI, DQT, SOF, SOS, ENTROPY, EOI),
+      ]);
+    }
+    // With nothing missing the segment is whole and kept.
+    const whole = bytes(0xff, 0xdb, u16(12), new Uint8Array(10).fill(9));
+    expect([...stripJpeg(bytes(SOI, DQT, SOF, SOS, ENTROPY, whole))]).toEqual([
+      ...bytes(SOI, DQT, SOF, SOS, ENTROPY, whole, EOI),
+    ]);
   });
 });

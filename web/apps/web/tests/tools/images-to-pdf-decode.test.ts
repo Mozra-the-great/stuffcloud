@@ -1,10 +1,36 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import type * as LimitsModule from '../../src/tools/images-to-pdf/limits.ts';
 import { decodeInBrowser, STRIP_PIXELS } from '../../src/tools/images-to-pdf/decode.ts';
 import {
   ImageTooLargeError,
   MAX_DECODED_PIXELS,
   MAX_DECODED_SIDE,
 } from '../../src/tools/images-to-pdf/limits.ts';
+
+/** The limits the tests may lower: a limit that is `undefined` keeps its real value. */
+const limits = vi.hoisted((): { embedded?: number; pixels?: number; side?: number } => ({}));
+
+vi.mock('../../src/tools/images-to-pdf/limits.ts', async (original) => {
+  const real = await original<typeof LimitsModule>();
+  const mocked = { ...real };
+  for (const [name, key] of [
+    ['MAX_EMBEDDED_BYTES', 'embedded'],
+    ['MAX_DECODED_PIXELS', 'pixels'],
+    ['MAX_DECODED_SIDE', 'side'],
+  ] as const) {
+    Object.defineProperty(mocked, name, {
+      enumerable: true,
+      get: (): number => limits[key] ?? real[name],
+    });
+  }
+  return mocked;
+});
+
+afterEach(() => {
+  delete limits.embedded;
+  delete limits.pixels;
+  delete limits.side;
+});
 
 /** A picture of `width` x `height`: the pixel at (x, y) has the RGBA value `pixel(x, y)`. */
 function fakeBitmap(
@@ -176,6 +202,33 @@ describe('decodeInBrowser', () => {
     expect(at(700, 1500)).toEqual([700 % 256, 1500 % 256, 2200 % 256]);
     expect(at(1023, 2048)).toEqual([255, 2048 % 256, (1023 + 2048) % 256]);
     expect(image.rgb.length).toBe(width * height * 3);
+  });
+
+  it('takes a picture with exactly as many pixels as the limit and refuses one more', async () => {
+    limits.pixels = 100;
+    const exact = fakeBitmap(10, 10, () => [0, 0, 0, 255]);
+    stubBrowser(exact);
+    expect((await decodeInBrowser(new Blob(['x']))).width).toBe(10);
+    const over = fakeBitmap(101, 1, () => [0, 0, 0, 255]);
+    stubBrowser(over);
+    await expect(decodeInBrowser(new Blob(['x']))).rejects.toBeInstanceOf(ImageTooLargeError);
+  });
+
+  it('takes a side exactly as long as the limit and refuses a longer one', async () => {
+    limits.side = 12;
+    stubBrowser(fakeBitmap(12, 2, () => [0, 0, 0, 255]));
+    expect((await decodeInBrowser(new Blob(['x']))).width).toBe(12);
+    stubBrowser(fakeBitmap(13, 2, () => [0, 0, 0, 255]));
+    await expect(decodeInBrowser(new Blob(['x']))).rejects.toBeInstanceOf(ImageTooLargeError);
+    stubBrowser(fakeBitmap(2, 13, () => [0, 0, 0, 255]));
+    await expect(decodeInBrowser(new Blob(['x']))).rejects.toBeInstanceOf(ImageTooLargeError);
+  });
+
+  it('draws no empty strip after a picture whose height the strips divide', async () => {
+    const bitmap = fakeBitmap(1024, 2048, () => [1, 2, 3, 255]);
+    const browser = stubBrowser(bitmap);
+    await decodeInBrowser(new Blob(['x']));
+    expect(browser.draws.map((draw) => draw.args[1])).toEqual([0, 1024]);
   });
 
   it('refuses a picture beyond the pixel limit or the side limit, before it allocates anything', async () => {

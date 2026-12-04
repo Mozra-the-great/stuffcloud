@@ -36,6 +36,7 @@ describe('isImagesInput', () => {
       42,
       {},
       { kind: 'inspect' },
+      { kind: 'nope', files: [blob], options: OPTIONS },
       { kind: 'inspect', file: 'file' },
       { kind: 'nope', file: blob },
       { ...build, files: 'x' },
@@ -164,10 +165,10 @@ describe('the calls of the page', () => {
   it('refuses an answer of the other kind', async () => {
     await expect(
       inspectImageFile(runner({ kind: 'build', ok: false, issue: 'failed' }), blob),
-    ).rejects.toThrow(TypeError);
+    ).rejects.toThrow(new TypeError('the worker answered an inspect job with something else'));
     await expect(
       buildImagesPdf(runner({ kind: 'inspect', ok: false, issue: 'failed' }), [blob], OPTIONS),
-    ).rejects.toThrow(TypeError);
+    ).rejects.toThrow(new TypeError('the worker answered a build job with something else'));
   });
 });
 

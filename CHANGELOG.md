@@ -627,6 +627,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   2026-11-04 (D1: hosted runners are the default, the own runner on CT121 only for
   private homelab jobs or as fallback; D2: hosted minutes for private repos are
   available; D6: workflows are copied per repo, no central reusable workflows).
+- `claude-code-review.yml`: the orchestrator model is the alias `sonnet` instead of the pinned ID `claude-sonnet-5-5`, so it follows the current Sonnet like the agents under `.claude/agents/`.
 
 ### Removed
 - Design PDF enforcement (#199, #201): the "Design PDF is current" CI step, `source_hash.py` and `pdf-source.sha256`, the "Rebuild design PDF" workflow (`design-pdf.yml`; the Actions secret `DESIGN_PDF_DEPLOY_KEY` and its deploy key can be deleted), the PR template box and the CLAUDE.md and CONTRIBUTING rules, plus the PDF build tooling `docs/design/tools/pdf/` (a frozen PDF needs no builder; git history keeps it). `pnpm tokens`, `pnpm tokens:check`, `scripts/tokens.ts`, `scripts/gen-tokens.ts` and the generated `src/styles/tokens.css`.

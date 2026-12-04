@@ -146,7 +146,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   prefix, a line break after the marker), every Linux distribution as a desktop, Samsung TVs with and without the hyphen and a KaiOS
   phone. Equivalent mutants are marked in the source with a proof; checks that changed nothing are gone (the `undefined` half of the
   empty-version test, the `?? ''` and `trim()` of the Nintendo name, the empty-model test and `trim()` of the Android model).
-  (#PR)
+  (#245)
 - No surviving mutant in the MAC address tool (#162): where a dot, a group of four digits and a group of two meet (`aa.bb.cc.dd.ee.ff`
   is no address, `aabb-ccdd-eeff` is), an odd number of digits, the six styles, the dotted style for fewer than two bytes, every
   line ending, empty row and quoted field of a vendor CSV file, a header with padding and capitals, rows without the column, the lookup

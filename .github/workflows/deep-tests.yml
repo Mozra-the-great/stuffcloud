@@ -1,7 +1,7 @@
 name: Deep tests
 
 # The long runs that do not fit into a PR: hours of fuzzing that grow the shared
-# corpus, the full mutation run (Rust, the Python CI helpers with mutmut, and the TypeScript logic of web/ with StrykerJS, on demand until its survivors are closed), Miri (undefined behaviour, including inside
+# corpus, the full mutation run (Rust, the Python CI helpers with mutmut, and the TypeScript logic of web/ with StrykerJS), Miri (undefined behaviour, including inside
 # dependencies), property tests with a hundred times more cases, a fresh RustSec
 # advisory check (a new advisory needs no code change to matter) and the beta
 # toolchain (breakage before the next pin bump).
@@ -171,13 +171,11 @@ jobs:
   # a changed test or a shared helper that lets a mutant of an untouched file live. The HTML and
   # JSON reports are kept as artifacts either way.
   #
-  # Not scheduled yet: surviving mutants that are not closed (progress list in #162) would make
-  # every night red, and a job that is allowed to fail would weaken the check (CLAUDE.md), so until
-  # the last one is gone the job runs on demand only (`workflow_dispatch`, which also measures the
-  # runtime). The commit that kills the last survivor removes the `if:` line below.
+  # It runs every night since the last survivor of the progress list in #162 was closed: the whole
+  # scope is at 100 %, so a red night is a mutant that a changed test or helper let live (treat it
+  # like a red PR, never allow the job to fail, CLAUDE.md).
   web-mutants-full:
     name: web-mutants-full (${{ matrix.package }} ${{ matrix.shard }})
-    if: ${{ github.event_name == 'workflow_dispatch' }}
     runs-on: ubuntu-latest
     # A shard of the tools took 2.3 to more than 3.5 hours on sixteen local workers (the end of a run is slow);
     # one eighth of the scope on a hosted runner may need as much (a job may run six hours at most).

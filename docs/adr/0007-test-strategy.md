@@ -154,13 +154,12 @@ rule of decisions 2 and 5 holds for it: a surviving mutant is a missing test.
 - **CI:** job `web-mutants` in `ci.yml`, part of `build`, one leg per package. It never skips itself
   (decision 1): it mutates the scoped files the PR changes, with `--incremental` and the report cached from
   the last push to `main`, and a PR without such a file passes with nothing to do. Changed files, not the
-  whole scope, because the full run takes much longer than a PR can wait (see Cost), and because the scope
-  has survivors that other PRs do not own; every file a PR touches must therefore be clean. What that
-  leaves out (a changed test or a shared helper that lets a mutant of an untouched file live) is what the
-  full run in `deep-tests.yml` (`web-mutants-full`, sharded by file size, HTML and JSON reports as
-  artifacts) finds. It runs on demand until the progress list in #162 is empty: a scheduled job that is red
-  every night, or one that is allowed to fail, would weaken the check. The commit that kills the last
-  survivor removes its `if:` line.
+  whole scope, because the full run takes much longer than a PR can wait (see Cost); every file a PR
+  touches must therefore be clean. What that leaves out (a changed test or a shared helper that lets a
+  mutant of an untouched file live) is what the full run in `deep-tests.yml` (`web-mutants-full`, sharded
+  by file size, HTML and JSON reports as artifacts) finds. It ran on demand only while the progress list
+  in #162 had survivors (a scheduled job that is red every night, or one that is allowed to fail, would
+  weaken the check); the commit that closed the last one removed its `if:` line, and it runs nightly.
 - **Layout:** the tests read files outside their package (`docs/design`, `packages/tools/src`), so Stryker
   instruments in place instead of in a sandbox copy. `vitest.stryker.config.ts` is the normal config with
   longer test timeouts, no coverage run and `STRYKER_SLOWDOWN`, which the tests that bound their run time

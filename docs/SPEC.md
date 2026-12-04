@@ -745,7 +745,7 @@ On every PR and push (`ci.yml`):
 
 Nightly and on demand (`deep-tests.yml`, not required, failures handled like a red
 PR): fuzzing for 45 minutes per target that grows and minimises the shared
-corpus, the full mutation run (Rust and the Python CI helpers; StrykerJS over the whole `web/` scope on demand until its survivors are closed), Miri over the whole test suite, property tests with
+corpus, the full mutation run (Rust and the Python CI helpers; StrykerJS over the whole `web/` scope), Miri over the whole test suite, property tests with
 500 000 cases, a fresh advisory check, and tests plus lints on the beta toolchain.
 
 Test layers and what each must cover:

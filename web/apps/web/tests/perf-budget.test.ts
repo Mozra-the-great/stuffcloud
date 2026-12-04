@@ -70,6 +70,7 @@ interface ChunkSpec {
   readonly imports?: readonly string[];
   readonly dynamicImports?: readonly string[];
   readonly css?: readonly string[];
+  readonly isWorker?: boolean;
 }
 
 interface DistSpec {
@@ -390,6 +391,25 @@ describe('measureTool', () => {
       },
     };
     const b = readBuild(makeDist(looping));
+    const sizes = measureTool(b, measureShell(b), 'beta');
+    expect(names(sizes.script)).toEqual([
+      'assets/beta-a.js',
+      'assets/lazy-a.js',
+      'assets/shared-a.js',
+    ]);
+    expect(names(sizes.assets)).toEqual(['assets/engine-a.js', 'assets/worker-a.js']);
+  });
+
+  it('counts a Web Worker script the manifest lists (Vite 8.4 and later) as an asset, not as a chunk', () => {
+    const spec = app();
+    const listed: DistSpec = {
+      ...spec,
+      chunks: {
+        ...spec.chunks,
+        '_worker_assets/worker-a.js': { file: 'assets/worker-a.js', isWorker: true },
+      },
+    };
+    const b = readBuild(makeDist(listed));
     const sizes = measureTool(b, measureShell(b), 'beta');
     expect(names(sizes.script)).toEqual([
       'assets/beta-a.js',

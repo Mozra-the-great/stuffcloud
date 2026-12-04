@@ -79,6 +79,8 @@ export interface Finding extends Measurement {
 interface ManifestChunk {
   readonly file: string;
   readonly isEntry?: boolean;
+  /** Set by Vite 8.4 and later on the manifest entry of a Web Worker script (`_worker_assets/...`). */
+  readonly isWorker?: boolean;
   readonly imports?: readonly string[];
   readonly dynamicImports?: readonly string[];
   readonly css?: readonly string[];
@@ -296,7 +298,12 @@ export function measureTool(build: BuildOutput, shell: Shell, id: string): ToolS
     );
   }
   const initial = new Set([...shell.script, ...shell.style].map((item) => item.file));
-  const chunkFiles = new Set(Object.values(build.chunks).map((chunk) => chunk.file));
+  // Since Vite 8.4 the manifest lists Web Worker scripts too (`isWorker`); they are assets of the tool, not chunks.
+  const chunkFiles = new Set(
+    Object.values(build.chunks)
+      .filter((chunk) => chunk.isWorker !== true)
+      .map((chunk) => chunk.file),
+  );
   const script = new Set<string>();
   const visited = new Set<string>();
   const visit = (key: string): void => {

@@ -37,6 +37,23 @@
     await fetch(`${GET_PATH}?d=${encodeURIComponent(base64(data))}`).catch(() => undefined);
   }
 
+  /**
+   * The data goes out as the address of a frame (a document request), and disguised (the base64
+   * text reversed, as stands for compressed or encrypted data): the `content` rule does not
+   * recognise it, so only the rule on the query string of a page address can catch it.
+   */
+  function viaFrame(data: ArrayBuffer): Promise<void> {
+    let disguised = '';
+    for (const char of base64(data)) {
+      disguised = char + disguised;
+    }
+    const frame = document.createElement('iframe');
+    frame.hidden = true;
+    frame.src = `${POST_PATH}?d=${encodeURIComponent(disguised)}`;
+    document.body.append(frame);
+    return Promise.resolve();
+  }
+
   function viaBeacon(data: ArrayBuffer): Promise<void> {
     navigator.sendBeacon(POST_PATH, data);
     return Promise.resolve();
@@ -79,6 +96,9 @@
     </Button>
     <Button variant="secondary" size="sm" onclick={() => void leak(viaQuery, 'query')}>
       Leak in a URL
+    </Button>
+    <Button variant="secondary" size="sm" onclick={() => void leak(viaFrame, 'frame')}>
+      Leak in a page address
     </Button>
     <Button variant="secondary" size="sm" onclick={() => void leak(viaBeacon, 'beacon')}>
       Leak by beacon

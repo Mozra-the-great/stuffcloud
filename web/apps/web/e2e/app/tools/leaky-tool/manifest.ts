@@ -2,7 +2,7 @@ import { defineTool } from '@stuffcloud/tools';
 import type { RouteModule } from '../../../../src/app/router/router.svelte.ts';
 
 /**
- * Test-only tool that breaks the privacy promise on purpose, four ways. The privacy test must
+ * Test-only tool that breaks the privacy promise on purpose, five ways. The privacy test must
  * notice every one of them; without this tool nothing would show that the check can fail.
  */
 export default defineTool<string, RouteModule>({

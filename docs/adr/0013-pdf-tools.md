@@ -100,7 +100,7 @@ the file, not just hidden.
   the files these tools write.
 - Per-page progress inside one large copy: `copyPages` is one call per part; the bar counts parts
   and saves.
-- Password protection and metadata editing: T-12 ([#17](https://github.com/Mozra-the-great/stuffcloud/issues/17));
+- Password protection and metadata editing: T-12 ([#17](https://github.com/Mozra-the-great/stuffcloud/issues/17), done: see [ADR 0018](0018-pdf-password-and-metadata.md));
   images to PDF and back: T-11 ([#16](https://github.com/Mozra-the-great/stuffcloud/issues/16), done: see the addendum).
 
 ## Alternatives considered

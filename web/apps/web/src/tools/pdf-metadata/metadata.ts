@@ -213,7 +213,7 @@ export async function readMetadata(file: Blob): Promise<ReadOutput> {
       created: dateText(dateOf(info, context, 'CreationDate')),
       modified: dateText(dateOf(info, context, 'ModDate')),
       other: otherEntries(info, context),
-      ...(xmp === undefined ? { xmp: undefined } : { xmp }),
+      xmp,
       privateData: countPrivateData(document),
       hasId: context.lookup(context.trailerInfo.ID) instanceof PDFArray,
       signed: hasSignature(document),
@@ -273,12 +273,10 @@ export async function editMetadata(input: EditInput): Promise<WriteOutput> {
         Subtype: 'XML',
       });
       document.catalog.set(PDFName.of('Metadata'), context.register(stream));
-      if (previous instanceof PDFRef) {
-        context.delete(previous);
-      }
     }
-    // Older versions of the file (incremental updates) are in the context too: what they hold
-    // (a former author, an old XMP packet) must not stay behind as an object nothing points at.
+    // The replaced XMP packet, and older versions of the file (incremental updates), are in the
+    // context too: what they hold (a former author, an old XMP packet) must not stay behind as an
+    // object nothing points at.
     removeUnreachable(context);
     const bytes = await document.save();
     return { kind: 'edit', ok: true, bytes: new Uint8Array(bytes) };
@@ -298,20 +296,19 @@ const keyOf = (ref: PDFRef): string =>
  */
 export function removeUnreachable(context: PDFContext): number {
   const reached = new Set<string>();
-  const pending: PDFObject[] = [
+  // A root a file does not have (no `Encrypt`) is `undefined`: no branch below takes it.
+  const pending: (PDFObject | undefined)[] = [
     context.trailerInfo.Root,
     context.trailerInfo.Encrypt,
     context.trailerInfo.Info,
-  ].filter((root): root is PDFRef => root instanceof PDFRef);
+  ];
   while (pending.length > 0) {
     const next = pending.pop();
     if (next instanceof PDFRef) {
       const key = keyOf(next);
       if (!reached.has(key)) {
         reached.add(key);
-        pending.push(
-          ...[context.lookup(next)].filter((found): found is PDFObject => found !== undefined),
-        );
+        pending.push(context.lookup(next));
       }
     } else if (next instanceof PDFDict) {
       for (const value of next.values()) {

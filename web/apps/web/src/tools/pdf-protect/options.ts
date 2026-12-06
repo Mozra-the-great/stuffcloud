@@ -77,7 +77,8 @@ export function optionsProblem(options: ProtectOptions): OptionsProblem | undefi
   if (passwordProblem(ownerPassword) !== undefined) {
     return 'owner-password-invalid';
   }
-  if (openPassword !== '' && storedPassword(openPassword) === storedPassword(ownerPassword)) {
+  // Only an open password can equal the owner password here: with none, the owner password is not empty.
+  if (storedPassword(openPassword) === storedPassword(ownerPassword)) {
     return 'same-passwords';
   }
   if (ownerPassword === '' && isRestricted(permissions)) {

@@ -52,6 +52,12 @@ describe('parsePdfDate', () => {
     expect(parsePdfDate("  D:20240503142210+02'00'  ")?.offsetMinutes).toBe(120);
   });
 
+  it('takes only a whole date: nothing in front of it, nothing behind it', () => {
+    expect(parsePdfDate('x2024')).toBeUndefined();
+    expect(parsePdfDate('D:2024x')).toBeUndefined();
+    expect(parsePdfDate('1D:2024')).toBeUndefined();
+  });
+
   it('takes the UTC form some producers write, a Z followed by a zero offset', () => {
     expect(parsePdfDate("D:20240503142210Z00'00'")?.offsetMinutes).toBe(0);
     expect(parsePdfDate('D:20240503142210Z0000')?.offsetMinutes).toBe(0);
@@ -213,6 +219,123 @@ describe('readXmp', () => {
     expect(readXmp(bytes(packet)).properties).toEqual([{ name: 'p:Shallow', value: 'ok' }]);
   });
 
+  it('reads only the items of an Alt, a Seq and a Bag, and nothing of what else the container holds', () => {
+    const wrap = (inner: string): string =>
+      `<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="urn:r"><rdf:Description rdf:about="" xmlns:p="urn:p">${inner}</rdf:Description></rdf:RDF></x:xmpmeta>`;
+    for (const kind of ['rdf:Alt', 'rdf:Seq', 'rdf:Bag']) {
+      const packet = wrap(
+        `<p:L><${kind}><rdf:li>one</rdf:li><p:other>stray</p:other><rdf:li>two</rdf:li></${kind}></p:L>`,
+      );
+      expect(readXmp(bytes(packet)).properties, kind).toEqual([{ name: 'p:L', value: 'one, two' }]);
+    }
+  });
+
+  it('lists nothing for a container without items or with text instead of them', () => {
+    const wrap = (inner: string): string =>
+      `<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="urn:r"><rdf:Description rdf:about="" xmlns:p="urn:p">${inner}</rdf:Description></rdf:RDF></x:xmpmeta>`;
+    for (const kind of ['rdf:Alt', 'rdf:Seq', 'rdf:Bag']) {
+      expect(readXmp(bytes(wrap(`<p:L><${kind}>text</${kind}></p:L>`))).properties, kind).toEqual(
+        [],
+      );
+      expect(
+        readXmp(bytes(wrap(`<p:L><${kind}><p:other>stray</p:other></${kind}></p:L>`))).properties,
+        kind,
+      ).toEqual([]);
+      expect(readXmp(bytes(wrap(`<p:L><${kind}/></p:L>`))).properties, kind).toEqual([]);
+    }
+  });
+
+  it('leaves out the parts of a list or a structure that are empty, and does not count the text of a description', () => {
+    const wrap = (inner: string, attributes = ''): string =>
+      `<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="urn:r"><rdf:Description rdf:about="" xmlns:p="urn:p"${attributes}>${inner}</rdf:Description></rdf:RDF></x:xmpmeta>`;
+    expect(readXmp(bytes(wrap('<p:Rep>1</p:Rep><p:Rep/><p:Rep>2</p:Rep>'))).properties).toEqual([
+      { name: 'p:Rep', value: '1, 2' },
+    ]);
+    expect(readXmp(bytes(wrap('<p:S><p:A>x</p:A><p:B/><p:C>y</p:C></p:S>'))).properties).toEqual([
+      { name: 'p:S', value: 'x, y' },
+    ]);
+    expect(readXmp(bytes(wrap('words between', ' p:A="kept"'))).properties).toEqual([
+      { name: 'p:A', value: 'kept' },
+    ]);
+  });
+
+  it('reads a text with attributes next to it as the text', () => {
+    const packet =
+      '<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="urn:r"><rdf:Description rdf:about="" xmlns:p="urn:p"><p:T xml:lang="de">  Hallo  </p:T></rdf:Description></rdf:RDF></x:xmpmeta>';
+    expect(readXmp(bytes(packet)).properties).toEqual([{ name: 'p:T', value: 'Hallo' }]);
+  });
+
+  it('follows a structure down to the sixth level and no further, also inside a repeated element', () => {
+    const wrap = (inner: string): string =>
+      `<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="urn:r"><rdf:Description rdf:about="" xmlns:p="urn:p">${inner}</rdf:Description></rdf:RDF></x:xmpmeta>`;
+    const chain = (levels: number, leaf: string): string => {
+      let nested = leaf;
+      for (let level = levels - 1; level >= 0; level -= 1) {
+        nested = `<p:N${String(level)}>${nested}</p:N${String(level)}>`;
+      }
+      return nested;
+    };
+    const leaf = '<p:Leaf>deep</p:Leaf>';
+    // N0 .. N5 are six levels: the structure of the last one is read, the one of a seventh level is not.
+    expect(readXmp(bytes(wrap(chain(6, leaf)))).properties).toEqual([
+      { name: 'p:N0', value: 'deep' },
+    ]);
+    expect(readXmp(bytes(wrap(chain(7, leaf)))).properties).toEqual([]);
+    // A repeated element counts as one level: its items are one level deeper than the list.
+
+    const items = '<p:X><p:Leaf>a</p:Leaf></p:X><p:X><p:Leaf>b</p:Leaf></p:X>';
+
+    expect(readXmp(bytes(wrap(chain(4, items)))).properties).toEqual([
+      { name: 'p:N0', value: 'a, b' },
+    ]);
+    expect(readXmp(bytes(wrap(chain(5, items)))).properties).toEqual([]);
+    // The items of an Alt, a Seq or a Bag are one level deeper than the container.
+    const structured = '<rdf:Bag><rdf:li><p:A>x</p:A></rdf:li></rdf:Bag>';
+    expect(readXmp(bytes(wrap(chain(5, structured)))).properties).toEqual([
+      { name: 'p:N0', value: 'x' },
+    ]);
+    expect(readXmp(bytes(wrap(chain(6, structured)))).properties).toEqual([]);
+    // Text items of a list at the deepest level are still read.
+    expect(readXmp(bytes(wrap(chain(6, '<p:T>a</p:T><p:T>b</p:T>')))).properties).toEqual([
+      { name: 'p:N0', value: 'a, b' },
+    ]);
+  });
+
+  it('knows a UTF-16 packet by both bytes of its mark and by nothing else', () => {
+    const packet =
+      '<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="urn:r"><rdf:Description rdf:about="" xmlns:p="urn:p" p:A="ü"/></rdf:RDF></x:xmpmeta>';
+    const big = Array.from(packet).flatMap((c) => [0, c.charCodeAt(0)]);
+    const little = Array.from(packet).flatMap((c) => [c.charCodeAt(0), 0]);
+    const withMark = (mark: number[], body: number[]): Uint8Array =>
+      Uint8Array.from([...mark, ...body]);
+    expect(readXmp(withMark([0xfe, 0xff], big)).unreadable).toBe(false);
+    expect(readXmp(withMark([0xff, 0xfe], little)).unreadable).toBe(false);
+    for (const mark of [
+      [0xfe, 0x00],
+      [0x00, 0xff],
+      [0xfe, 0xfe],
+      [0xff, 0xff],
+    ]) {
+      expect(readXmp(withMark(mark, big)).unreadable, mark.join()).toBe(true);
+    }
+    for (const mark of [
+      [0xff, 0x00],
+      [0x00, 0xfe],
+      [0xfe, 0xfe],
+      [0xff, 0xff],
+    ]) {
+      expect(readXmp(withMark(mark, little)).unreadable, mark.join()).toBe(true);
+    }
+  });
+
+  it('reads a packet of exactly 1 MiB', () => {
+    const head = '<x:xmpmeta xmlns:x="adobe:ns:meta/"/>';
+    const packet = `${head}${' '.repeat(MAX_XMP_BYTES - head.length)}`;
+    expect(bytes(packet).length).toBe(MAX_XMP_BYTES);
+    expect(readXmp(bytes(packet)).unreadable).toBe(false);
+    expect(readXmp(bytes(`${packet} `)).unreadable).toBe(true);
+  });
+
   it('says it cannot read a packet that is no XML, is empty, or is over 1 MiB, and gives only its size', () => {
     for (const text of ['<unclosed>', '', 'plain text', '<!DOCTYPE x [<!ENTITY a "b">]><x/>']) {
       expect(readXmp(bytes(text)), text).toEqual({
@@ -291,6 +414,41 @@ describe('buildXmp', () => {
       { name: 'xmp:CreateDate', value: '2024-05-03T14:22:10+02:00' },
       { name: 'xmp:ModifyDate', value: '2024-05-04T00:00:00Z' },
     ]);
+  });
+
+  it('writes an element only for a field that has text, each under its own name', () => {
+    const only = (name: keyof Fields): string =>
+      buildXmp({ fields: { ...NONE, [name]: 'x' }, created: undefined, modified: undefined });
+    const elements = {
+      title: '<dc:title>',
+      author: '<dc:creator>',
+      subject: '<dc:description>',
+      keywords: '<pdf:Keywords>',
+      producer: '<pdf:Producer>',
+      creator: '<xmp:CreatorTool>',
+    } as const;
+    const empty = buildXmp({ fields: NONE, created: undefined, modified: undefined });
+    for (const [name, element] of Object.entries(elements) as [keyof Fields, string][]) {
+      expect(empty, name).not.toContain(element);
+      const packet = only(name);
+      expect(packet, name).toContain(element);
+      for (const other of Object.values(elements)) {
+        if (other !== element) {
+          expect(packet, `${name} not ${other}`).not.toContain(other);
+        }
+      }
+    }
+  });
+
+  it('keeps line breaks and tabs in a text and drops what XML cannot hold', () => {
+    const packet = buildXmp({
+      fields: { ...NONE, title: 'a\nb\rc\td\u0000e\u0008f\ud7ffg\ue000h\ufffdi\ufffej😀k' },
+      created: undefined,
+      modified: undefined,
+    });
+    expect(packet).toContain('a\nb\rc\td' + 'ef\ud7ffg\ue000h\ufffdi' + 'j😀k');
+    expect(packet).not.toContain('\u0000');
+    expect(packet).not.toContain('\ufffe');
   });
 
   it('leaves out what is empty, and dates it cannot read', () => {

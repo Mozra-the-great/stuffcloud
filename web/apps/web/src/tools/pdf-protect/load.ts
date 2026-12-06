@@ -64,6 +64,7 @@ export function createQpdfLoader(deps: LoaderDeps): QpdfLoader {
       onProgress?.(1, 1);
     }
     const located = deps.locate(await bytes);
+    // Stryker disable next-line ArrayDeclaration: `wrap` empties the list at the start of every run, so what it holds before the first one is never read
     const errors: number[] = [];
     try {
       // qpdf writes its messages to the standard error stream; the glue sends it to the console of

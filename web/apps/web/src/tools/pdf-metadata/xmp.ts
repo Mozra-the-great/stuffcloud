@@ -35,19 +35,16 @@ function isObject(value: XmlValue | undefined): value is XmlObject {
   return typeof value === 'object' && !Array.isArray(value);
 }
 
-/** The values of a repeated element as a list (one element is a list of one). */
-function listOf(value: XmlValue | undefined): readonly XmlValue[] {
-  if (value === undefined) {
-    return [];
-  }
+/** The values of a repeated element as a list (one element is a list of one, none is a list of `undefined`). */
+function listOf(value: XmlValue | undefined): readonly (XmlValue | undefined)[] {
   return Array.isArray(value) ? (value as readonly XmlValue[]) : [value];
 }
 
 function clip(text: string): string {
-  const chars = Array.from(text.trim());
+  const chars = Array.from(text);
   return chars.length > MAX_XMP_VALUE_CHARS
     ? `${chars.slice(0, MAX_XMP_VALUE_CHARS).join('')}…`
-    : chars.join('');
+    : text;
 }
 
 /** The text of a value: text as it is, the items of an Alt/Seq/Bag joined by ", ", a structure as its leaves. */
@@ -69,9 +66,7 @@ function flatten(value: XmlValue, depth: number): string {
     if (key.startsWith('@_')) {
       continue;
     }
-    if (key === '#text') {
-      parts.push(flatten(child, depth + 1));
-    } else if (key === 'rdf:Alt' || key === 'rdf:Seq' || key === 'rdf:Bag') {
+    if (key === 'rdf:Alt' || key === 'rdf:Seq' || key === 'rdf:Bag') {
       parts.push(flatten(isObject(child) ? (child['rdf:li'] ?? '') : '', depth + 1));
     } else {
       parts.push(flatten(child, depth + 1));
@@ -152,7 +147,7 @@ function xmlSafe(text: string): string {
       code === 0xd ||
       (code >= 0x20 && code <= 0xd7ff) ||
       (code >= 0xe000 && code <= 0xfffd) ||
-      (code >= 0x10000 && code <= 0x10ffff);
+      code >= 0x10000;
     if (allowed) {
       safe += char;
     }

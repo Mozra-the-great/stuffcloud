@@ -113,6 +113,18 @@ describe('transferOf', () => {
     expect(transferOf({ kind: 'edit', ok: false, issue: 'broken' })).toEqual([]);
     expect(transferOf({ kind: 'strip', ok: false, issue: 'broken' })).toEqual([]);
     expect(transferOf({ kind: 'read', ok: false, issue: 'broken' })).toEqual([]);
+    const report = {
+      pageCount: 1,
+      fields,
+      created: undefined,
+      modified: undefined,
+      other: [],
+      xmp: undefined,
+      privateData: 0,
+      hasId: false,
+      signed: false,
+    };
+    expect(transferOf({ kind: 'read', ok: true, report })).toEqual([]);
   });
 });
 

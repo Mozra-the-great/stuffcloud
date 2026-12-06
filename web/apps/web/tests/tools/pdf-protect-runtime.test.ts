@@ -387,6 +387,28 @@ describe('the worker and its pool', () => {
     expect(transfer({ kind: 'protect', ok: true, bytes })).toEqual([bytes.buffer]);
   });
 
+  it('runs its jobs with the engine of load.ts and the owner password of owner.ts', async () => {
+    const engine = realEngine();
+    const load = vi.fn(engine.load);
+    const randomOwner = vi.fn(() => 'owner-from-the-worker');
+    vi.doMock('../../src/tools/pdf-protect/load.ts', () => ({ loadQpdf: load }));
+    vi.doMock('../../src/tools/pdf-protect/owner.ts', () => ({ randomOwner }));
+    try {
+      await import('../../src/tools/pdf-protect/protect-worker.ts');
+      const run = served[0]?.handler as (input: unknown, context: unknown) => Promise<unknown>;
+      const context = { progress: vi.fn() };
+      expect(await run({ kind: 'prepare' }, context)).toEqual({ kind: 'prepare', ok: true });
+      expect(load).toHaveBeenCalledTimes(1);
+      const file = new Blob([await makePdf(1)]);
+      const done = (await run({ kind: 'protect', file, options }, context)) as { ok: boolean };
+      expect(done.ok).toBe(true);
+      expect(randomOwner).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.doUnmock('../../src/tools/pdf-protect/load.ts');
+      vi.doUnmock('../../src/tools/pdf-protect/owner.ts');
+    }
+  });
+
   it('starts one worker from protect-worker.ts as a module', async () => {
     const created: { url: URL; options: WorkerOptions | undefined }[] = [];
     vi.stubGlobal(

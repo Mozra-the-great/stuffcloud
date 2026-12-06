@@ -42,6 +42,7 @@ function messageOf(error: unknown): string {
   if (typeof error === 'object' && error !== null && 'message' in error) {
     return String(error.message);
   }
+  // Stryker disable next-line StringLiteral: any other text is no memory message either, so "" and a made-up text end the same way
   return typeof error === 'string' ? error : '';
 }
 
@@ -114,11 +115,13 @@ function isRecord(value: unknown): value is Readonly<Record<string, unknown>> {
 /** The report of qpdf's JSON (`--json-key=encrypt`), or `undefined` when it does not have the shape this version writes. */
 export function readEncryption(text: string): EncryptionReport | undefined {
   let json: unknown;
+  // Stryker disable BlockStatement: without the return `json` stays `undefined`, which the check below turns into `undefined` too
   try {
     json = JSON.parse(text);
   } catch {
     return undefined;
   }
+  // Stryker restore BlockStatement
   const encrypt = isRecord(json) ? json['encrypt'] : undefined;
   if (!isRecord(encrypt)) {
     return undefined;

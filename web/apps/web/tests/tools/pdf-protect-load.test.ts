@@ -126,7 +126,12 @@ describe('createQpdfLoader', () => {
 
   it('does not need a progress callback', async () => {
     const state = fake();
-    const load = createQpdfLoader(depsFor(state, () => Promise.resolve(new Uint8Array(1))));
+    const load = createQpdfLoader(
+      depsFor(state, (progress) => {
+        progress(1, 2);
+        return Promise.resolve(new Uint8Array(1));
+      }),
+    );
     await load();
     await load();
     expect(state.created).toBe(2);

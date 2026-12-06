@@ -106,7 +106,10 @@ test.describe('pdf-protect', () => {
     await a11y.check(page, 'pdf-protect add form');
 
     await page.getByLabel(OPEN, { exact: true }).fill(SECRET);
+    // The beginning of the password is not wrong yet; a letter that cannot belong to it is.
     await page.getByLabel(OPEN_AGAIN).fill('correct-horse');
+    await expect(page.getByText('The two entries do not match.')).toHaveCount(0);
+    await page.getByLabel(OPEN_AGAIN).fill('wrong-horse');
     await expect(page.getByText('The two entries do not match.')).toBeVisible();
     await a11y.check(page, 'pdf-protect repeat does not match');
     await page.getByLabel(OPEN_AGAIN).fill(SECRET);

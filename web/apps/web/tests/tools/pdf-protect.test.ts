@@ -625,7 +625,7 @@ describe('pdf-protect', () => {
     const view = await openTool(manifest);
     const user = await open(view.main, await plainFile(), /has no password/);
     await fillOpen(user, 'sesame');
-    runner().override['protect'] = { kind: 'protect', ok: false, issue: 'unverified' };
+    runner().override.protect = { kind: 'protect', ok: false, issue: 'unverified' };
     await user.click(button('Protect PDF'));
     await waitFor(() => {
       expect(alert().textContent).toContain('did not pass the check');

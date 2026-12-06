@@ -22,7 +22,7 @@ import {
   stripMetadata,
   textOf,
 } from '../../src/tools/pdf-metadata/metadata.ts';
-import type { Fields, Report } from '../../src/tools/pdf-metadata/types.ts';
+import { MAX_FIELD_CHARS, type Fields, type Report } from '../../src/tools/pdf-metadata/types.ts';
 import { makeEncryptedPdf, makePdf } from '../pdf-fixtures.ts';
 import { dig, makeDescribedPdf, mentions, SECRETS } from '../metadata-fixtures.ts';
 
@@ -226,6 +226,19 @@ describe('readMetadata', () => {
     expect((await report(new Uint8Array(await exact.save()))).other[0]?.value).toBe(
       'v'.repeat(MAX_VALUE_CHARS),
     );
+  });
+
+  it('cuts a field the file holds beyond what the worker accepts, so an edit of another field still goes through', async () => {
+    const document = await PDFDocument.create({ updateMetadata: false });
+    document.addPage();
+    const info = infoOf(document);
+    info.set(PDFName.of('Keywords'), PDFString.of('k'.repeat(MAX_FIELD_CHARS + 500)));
+    info.set(PDFName.of('Title'), PDFString.of('t'.repeat(MAX_FIELD_CHARS)));
+    info.set(PDFName.of('Author'), PDFHexString.fromText('😀'.repeat(MAX_FIELD_CHARS + 1)));
+    const found = await report(new Uint8Array(await document.save()));
+    expect(found.fields.keywords).toBe('k'.repeat(MAX_FIELD_CHARS));
+    expect(found.fields.title).toBe('t'.repeat(MAX_FIELD_CHARS));
+    expect(found.fields.author).toBe('😀'.repeat(MAX_FIELD_CHARS));
   });
 
   it('reads an XMP packet that is compressed, in UTF-16, or both an attribute and an element per property', async () => {

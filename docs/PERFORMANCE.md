@@ -144,7 +144,7 @@ branch (`pnpm perf:build`; the budget is the measure plus 15 %, rounded up):
 
 | Tool         | Script (KiB) | Budget | Assets (KiB) | Budget |
 | ------------ | ------------ | ------ | ------------ | ------ |
-| pdf-protect  | 19.64        | 23     | 458.22       | 528    |
+| pdf-protect  | 19.64        | 24     | 458.22       | 528    |
 | pdf-metadata | 16.24        | 20     | 177.22       | 204    |
 
 `pdf-protect` downloads its own worker with the Emscripten glue (19.1 KiB gzip) and the qpdf WebAssembly file (439.1 KiB gzip), only
@@ -154,7 +154,8 @@ starts pdf.js or qpdf. The shell script grows by about 4.4 KiB gzip with the too
 `pnpm perf:build`, 109.35 KiB with the final texts); the unit-test build, the larger of the two, measures 118.97 KiB (121828 B) with
 the branch merged onto main. The shell budget goes from 115 to 120 KiB (SF32: the measure plus the 140 B a Linux CI build adds is
 119.11 KiB, which the rule rounds up to 120; 119 would leave 28 B of margin on a build that is not this one), and the `pdf-metadata`
-script budget from 19 to 20 KiB (19.02 KiB in the unit-test build, 19 B over). The texts are the tools' own copy and cannot be made
+script budget from 19 to 20 KiB (19.02 KiB in the unit-test build, 19 B over); the `pdf-protect` script budget
+from 23 to 24 KiB (23.07 KiB in the Linux CI unit-test build, 69 B over). The texts are the tools' own copy and cannot be made
 smaller from the app.
 
 Raised with kern's `Sticker` on the stage (SF27, SF28, kern 0.16.3, #229): eleven tool scripts, `base64` 33 to 34, `cron` 24 to 25, `diff` 18 to 19, `hash` 20 to 21, `json-formatter` 24 to 25, `lorem` 20 to 21, `password` 12 to 13, `pdf-pages` 22 to 23, `sql-formatter` 21 to 22, `textops` 22 to 23 and `uuid` 19 to 20 KiB. kern's `Sticker` replaces the app's `Mascot` with code art (the component with its stage CSS: the panel behind the sticker and the outline around its silhouette) and adds 1.22 to 1.31 KiB gzip to every tool page, because `ToolFrame` draws it in the page header: measured in the unit-test build (the larger one) `base64` 31.64 to 32.87 KiB, `cron` 22.75 to 24.00, `diff` 17.46 to 18.69, `hash` 19.40 to 20.64, `json-formatter` 22.85 to 24.04, `lorem` 19.32 to 20.54, `password` 11.55 to 12.78, `pdf-pages` 21.20 to 22.46, `sql-formatter` 20.02 to 21.27, `textops` 21.56 to 22.79 and `uuid` 18.37 to 19.58 KiB. The rule applied to the unit-test size plus the 140 B a Linux CI build adds gives the new numbers. The other fourteen tools stay within their budgets, the shell grows by 36 B (111046 to 111082 B). The size cannot be reduced from the app: kern measured the component at about 1.2 KiB gzip per page (kern#208) and a sticker mode inside `Mascot` would make `Mascot` bigger for every user. What the pages gain: the stage the operator asked for, and a sticker that is kern's component instead of a `Mascot` configured by the app.

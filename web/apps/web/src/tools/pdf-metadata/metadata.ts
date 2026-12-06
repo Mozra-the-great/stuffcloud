@@ -18,16 +18,17 @@ import {
 import { classify } from '../../pdf/engine.ts';
 import { fitsInputLimit } from '../../pdf/limits.ts';
 import { formatPdfDate } from './date.ts';
-import type {
-  DateText,
-  EditInput,
-  Fields,
-  InfoEntry,
-  ReadOutput,
-  Report,
-  StripInput,
-  WriteOutput,
-  XmpReport,
+import {
+  MAX_FIELD_CHARS,
+  type DateText,
+  type EditInput,
+  type Fields,
+  type InfoEntry,
+  type ReadOutput,
+  type Report,
+  type StripInput,
+  type WriteOutput,
+  type XmpReport,
 } from './types.ts';
 import { buildXmp, readXmp } from './xmp.ts';
 
@@ -97,9 +98,14 @@ function infoOf(document: PDFDocument): PDFDict | undefined {
   return lookup(document.context, document.context.trailerInfo.Info, isDict);
 }
 
+/** At most `MAX_FIELD_CHARS` code points: the page must never hand the worker a field it refuses (a longer existing value is cut). */
+function limitField(text: string): string {
+  return Array.from(text).slice(0, MAX_FIELD_CHARS).join('');
+}
+
 function readFields(info: PDFDict | undefined, context: PDFContext): Fields {
   const read = (key: string): string =>
-    info === undefined ? '' : textOf(context.lookup(info.get(PDFName.of(key))));
+    info === undefined ? '' : limitField(textOf(context.lookup(info.get(PDFName.of(key)))));
   return {
     title: read(FIELD_KEYS.title),
     author: read(FIELD_KEYS.author),

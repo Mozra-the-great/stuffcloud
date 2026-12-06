@@ -1,11 +1,11 @@
 /**
  * PDF dates (ISO 32000-1, 7.9.4): `D:YYYYMMDDHHmmSSOHH'mm'`, where everything after the year is
- * optional and the offset is `Z`, `+` or `-`. Files in the wild leave out the `D:`, the apostrophes
+ * optional and the offset is `Z` (which some producers follow with `00'00'`), `+` or `-`. Files in the wild leave out the `D:`, the apostrophes
  * and the seconds, so the reader is forgiving; anything it cannot place stays as the file wrote it.
  */
 
 const PDF_DATE =
-  /^(?:D:)?(\d{4})(\d{2})?(\d{2})?(\d{2})?(\d{2})?(\d{2})?(?:(Z)|([+-])(\d{2})(?:'?(\d{2})'?)?)?'?$/;
+  /^(?:D:)?(\d{4})(\d{2})?(\d{2})?(\d{2})?(\d{2})?(\d{2})?(?:(Z)(?:\d{2}'?\d{2}'?)?|([+-])(\d{2})(?:'?(\d{2})'?)?)?'?$/;
 
 export interface PdfDate {
   readonly year: number;

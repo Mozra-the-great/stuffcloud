@@ -95,9 +95,9 @@ salts or IVs (tested).
    address stands in the source (the privacy scan looks for one).
 8. **Limits.** The memory guard of ADR 0013 applies (400 MiB of file). One worker per tool, since a
    job holds the whole file.
-9. **Budgets.** `pdf-protect`: 23 KiB script, 528 KiB assets (the worker and glue 19 KiB, the file
-   439 KiB gzip); `pdf-metadata`: 19 KiB script, 204 KiB assets (the worker with pdf-lib). The shell
-   gains the tools' texts in both languages (about 4.4 KiB gzip): its budget is a reviewed change in
+9. **Budgets.** `pdf-protect`: 24 KiB script, 528 KiB assets (the worker and glue 19 KiB, the file
+   439 KiB gzip); `pdf-metadata`: 20 KiB script, 204 KiB assets (the worker with pdf-lib). The shell
+   gains the tools' texts in both languages (about 4.4 KiB gzip): its budget (115 to 120 KiB) is a reviewed change in
    the PR (`docs/PERFORMANCE.md`).
 
 ## Consequences

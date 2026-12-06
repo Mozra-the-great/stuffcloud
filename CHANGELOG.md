@@ -19,7 +19,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   dictionary, the XMP block, private data and the file ID of a PDF, edits title, author, subject, keywords and the two program fields
   in place (the XMP block is rewritten to say the same; pages, bookmarks and forms stay) or strips all of it (every unreachable object
   goes too); it warns about digital signatures. The spike (qpdf, `@cantoo/pdf-lib`, an own handler) is in the ADR: the fork leaves
-  the strings of an "encrypted" file in clear text and was rejected. Budgets 23 + 528 KiB and 19 + 204 KiB. Tests include pdf.js
+  the strings of an "encrypted" file in clear text and was rejected. Budgets 24 + 528 KiB and 20 + 204 KiB. Tests include pdf.js
   (and Poppler, where installed) as independent readers of every file the tools write, a check of the AES-256 user entry written from
   ISO 32000-2 with `node:crypto`, and end-to-end runs in Chromium and Firefox. (#255)
 - Two PDF converters (T-11, #16, [ADR 0013](docs/adr/0013-pdf-tools.md) addendum), fully in the browser, in workers, no new

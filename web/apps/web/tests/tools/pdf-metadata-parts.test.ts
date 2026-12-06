@@ -52,6 +52,15 @@ describe('parsePdfDate', () => {
     expect(parsePdfDate("  D:20240503142210+02'00'  ")?.offsetMinutes).toBe(120);
   });
 
+  it('takes the UTC form some producers write, a Z followed by a zero offset', () => {
+    expect(parsePdfDate("D:20240503142210Z00'00'")?.offsetMinutes).toBe(0);
+    expect(parsePdfDate('D:20240503142210Z0000')?.offsetMinutes).toBe(0);
+    expect(parsePdfDate("D:20240503142210Z00'00")?.offsetMinutes).toBe(0);
+    expect(parsePdfDate('D:20240503142210Z00')).toBeUndefined();
+    expect(formatPdfDate("D:20240503142210Z00'00'")).toBe('2024-05-03 14:22:10 +00:00');
+    expect(xmpDate("D:20240503142210Z00'00'")).toBe('2024-05-03T14:22:10Z');
+  });
+
   it('knows the days of each month, leap years included', () => {
     expect(parsePdfDate('D:20240229')).toBeDefined();
     expect(parsePdfDate('D:20230229')).toBeUndefined();

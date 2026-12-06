@@ -223,7 +223,7 @@ async fn a_reset_mail_arrives_with_a_link_that_works_once() {
         )
         .await;
     assert_eq!(answer.status, 202, "{}", answer.text());
-    assert!(answer.body.is_empty());
+    assert_eq!(answer.body, Vec::<u8>::new());
     until(|| app.mail.sent().len() == 1).await;
     let mail = app.mail.sent().remove(0);
     assert_eq!(mail.to.as_str(), "alice@example.org");

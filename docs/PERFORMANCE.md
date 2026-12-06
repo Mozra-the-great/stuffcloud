@@ -119,6 +119,8 @@ script at 107577 B before and 107564 B after (105.06 to 105.04 KiB, budget 115 K
 of `pnpm check-budgets` are met. The lazy `season-layer` chunk grows from 12.96 to 13.15 KiB JavaScript and from 2.10 to 2.24 KiB
 CSS gzip (the new wrapper, the size variants and the new text), loaded after the first page like before.
 
+Not raised for kern 0.17.1 (SC-K1, only the Pop and Line themes change): the shell script measures 107557 B (105.04 KiB, budget 115 KiB) and the built app differs from 0.17.0 by one byte in the `mount-app` chunk (330269 B to 330270 B, e2e build); all 57 budgets of `pnpm check-budgets` are met.
+
 Added with the two converters of T-11 (#16, [ADR 0013](adr/0013-pdf-tools.md) addendum), measured on the production build of the
 branch (the unit-test build, the larger of the two, plus the 140 B a Linux CI build adds, rounded up to a whole KiB):
 

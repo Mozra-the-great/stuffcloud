@@ -668,6 +668,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   private homelab jobs or as fallback; D2: hosted minutes for private repos are
   available; D6: workflows are copied per repo, no central reusable workflows).
 - `claude-code-review.yml`: the orchestrator model is the alias `sonnet` instead of the pinned ID `claude-sonnet-5-5`, so it follows the current Sonnet like the agents under `.claude/agents/`.
+- The full StrykerJS run (`web-mutants-full` in `deep-tests.yml`, #162, ADR 0007 addendum) runs every night now: the last survivor
+  of the progress list is closed, so the `if:` that kept it on demand is gone and CONTRIBUTING.md, the ADR addendum and SPEC 14 say
+  so. A red night is a mutant that a changed test or helper let live; it is treated like a red PR. (#251)
 
 ### Removed
 - Design PDF enforcement (#199, #201): the "Design PDF is current" CI step, `source_hash.py` and `pdf-source.sha256`, the "Rebuild design PDF" workflow (`design-pdf.yml`; the Actions secret `DESIGN_PDF_DEPLOY_KEY` and its deploy key can be deleted), the PR template box and the CLAUDE.md and CONTRIBUTING rules, plus the PDF build tooling `docs/design/tools/pdf/` (a frozen PDF needs no builder; git history keeps it). `pnpm tokens`, `pnpm tokens:check`, `scripts/tokens.ts`, `scripts/gen-tokens.ts` and the generated `src/styles/tokens.css`.

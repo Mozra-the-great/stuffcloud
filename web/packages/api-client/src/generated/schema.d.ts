@@ -34,6 +34,75 @@ export interface paths {
         readonly patch?: never;
         readonly trace?: never;
     };
+    readonly "/api/v1/account/recovery-codes": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        readonly put?: never;
+        /** `POST /api/v1/account/recovery-codes`. */
+        readonly post: operations["regenerateRecoveryCodes"];
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/api/v1/account/second-factor": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        /** `GET /api/v1/account/second-factor`. */
+        readonly get: operations["getSecondFactor"];
+        readonly put?: never;
+        readonly post?: never;
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/api/v1/account/totp": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        readonly put?: never;
+        /** `POST /api/v1/account/totp`. */
+        readonly post: operations["beginTotp"];
+        /** `DELETE /api/v1/account/totp`. */
+        readonly delete: operations["disableTotp"];
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/api/v1/account/totp/confirm": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        readonly put?: never;
+        /** `POST /api/v1/account/totp/confirm`. */
+        readonly post: operations["confirmTotp"];
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
     readonly "/api/v1/admin/invitations": {
         readonly parameters: {
             readonly query?: never;
@@ -97,6 +166,23 @@ export interface paths {
         readonly put?: never;
         /** `POST /api/v1/auth/login`. */
         readonly post: operations["login"];
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/api/v1/auth/login/second-factor": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        readonly put?: never;
+        /** `POST /api/v1/auth/login/second-factor`. */
+        readonly post: operations["loginSecondFactor"];
         readonly delete?: never;
         readonly options?: never;
         readonly head?: never;
@@ -184,6 +270,23 @@ export interface paths {
         readonly post?: never;
         /** `DELETE /api/v1/auth/sessions` (logout everywhere). */
         readonly delete: operations["deleteSessions"];
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/api/v1/auth/step-up": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        readonly put?: never;
+        /** `POST /api/v1/auth/step-up`. */
+        readonly post: operations["stepUp"];
+        readonly delete?: never;
         readonly options?: never;
         readonly head?: never;
         readonly patch?: never;
@@ -581,6 +684,19 @@ export interface components {
             readonly type: string;
         };
         /**
+         * @description `POST /api/v1/account/totp/confirm` and `POST /api/v1/account/recovery-codes`: the one time
+         *     the codes are shown.
+         */
+        readonly RecoveryCodes: {
+            /**
+             * @description Ten codes, each usable once, written `ABCD-EFGH-IJKL-MNOP`. Only their hashes are
+             *     stored: nothing can show them again.
+             */
+            readonly codes: readonly string[];
+            /** @description When the set was made (RFC 3339, UTC). */
+            readonly generated_at: string;
+        };
+        /**
          * @description `POST /api/v1/auth/register`. The password policy is checked after these rules, by the
          *     server (its minimum length and the offline list are deployment configuration).
          */
@@ -668,6 +784,47 @@ export interface components {
          * @enum {string}
          */
         readonly SeasonChoice: "auto" | "off" | "winter" | "newYear" | "valentine" | "carnival" | "womensDay" | "earthDay" | "easter" | "europeDay" | "pride" | "autumn" | "unityDay" | "harvest" | "halloween" | "stNicholas" | "humanRightsDay" | "advent" | "christmas";
+        /**
+         * @description `POST /api/v1/auth/login` for an account with a second factor (202): the password was right,
+         *     the login is not complete.
+         */
+        readonly SecondFactorChallenge: {
+            /**
+             * @description Send it with the code to `POST /api/v1/auth/login/second-factor`.
+             * @example 0f1e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c4b5a69788796a5b4c3d2e1f0
+             */
+            readonly challenge: string;
+            /** @description When the challenge ends (RFC 3339, UTC). */
+            readonly expires_at: string;
+            /** @description What the person may give: `totp` (six digits) or `recovery_code`. */
+            readonly methods: readonly string[];
+            /** @description Always `true`: tells this answer from a started session. */
+            readonly second_factor_required: boolean;
+        };
+        /** @description `POST /api/v1/auth/login/second-factor`: the second step of a login. */
+        readonly SecondFactorLoginRequest: {
+            /** @description The challenge the password step answered with. */
+            readonly challenge: string;
+            /**
+             * @description The six digits of the authenticator app, or a recovery code.
+             * @example 123456
+             */
+            readonly code: string;
+        };
+        /** @description `GET /api/v1/account/second-factor`. */
+        readonly SecondFactorState: {
+            /** @description When it was activated (RFC 3339, UTC); only when active. */
+            readonly enabled_at?: string | null;
+            /** @description When the current set of recovery codes was made (RFC 3339, UTC). */
+            readonly recovery_codes_generated_at?: string | null;
+            /**
+             * Format: int64
+             * @description How many recovery codes are unused.
+             */
+            readonly recovery_codes_remaining: number;
+            /** @description The state of the authenticator. */
+            readonly totp: components["schemas"]["TotpStatus"];
+        };
         /** @description A reference to a secret of the deployment configuration (the SMTP password). */
         readonly SecretRef: {
             /**
@@ -699,6 +856,12 @@ export interface components {
             readonly created_at: string;
             /** @description The session ends at this time if it is not used before (RFC 3339, UTC). */
             readonly idle_expires_at: string;
+            /**
+             * @description Until when the session counts as freshly authenticated (RFC 3339, UTC): operations that
+             *     need a step-up (`step-up-required`) work until then. Absent once it has passed; send
+             *     `POST /api/v1/auth/step-up` to start it again.
+             */
+            readonly step_up_expires_at?: string | null;
         };
         /** @description The account of a session. */
         readonly SessionUser: {
@@ -759,6 +922,59 @@ export interface components {
          * @enum {string}
          */
         readonly SmtpSecurity: "starttls" | "tls" | "none";
+        /**
+         * @description `POST /api/v1/auth/step-up`: the password again, and the second factor when the account has
+         *     one.
+         */
+        readonly StepUpRequest: {
+            /**
+             * @description The six digits of the authenticator app, or a recovery code (required when the account
+             *     has a second factor).
+             * @example 123456
+             */
+            readonly code?: string | null;
+            /** @description The password of the account. */
+            readonly password: string;
+        };
+        /** @description `POST /api/v1/auth/step-up`. */
+        readonly StepUpState: {
+            /** @description Until when the session counts as freshly authenticated (RFC 3339, UTC). */
+            readonly expires_at: string;
+        };
+        /** @description `POST /api/v1/account/totp/confirm`: the first code from the new authenticator app. */
+        readonly TotpConfirmRequest: {
+            /**
+             * @description The six digits the authenticator app shows now.
+             * @example 123456
+             */
+            readonly code: string;
+        };
+        /** @description `POST /api/v1/account/totp`: the one time the secret is shown. */
+        readonly TotpEnrolment: {
+            /** @description The HMAC algorithm the app must use. */
+            readonly algorithm: string;
+            /** @description Digits of a code. */
+            readonly digits: number;
+            /** @description Who the app lists the account under (the host of the app address). */
+            readonly issuer: string;
+            /**
+             * Format: int64
+             * @description Seconds a code is valid.
+             */
+            readonly period: number;
+            /**
+             * @description The secret in base32 (20 random bytes), for apps that take it typed.
+             * @example GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ
+             */
+            readonly secret: string;
+            /** @description The `otpauth://` URI of the secret (the content of the QR code). */
+            readonly uri: string;
+        };
+        /**
+         * @description The state of the authenticator.
+         * @enum {string}
+         */
+        readonly TotpStatus: "off" | "pending" | "active";
         /**
          * @description Kind of an account (SPEC 10.4).
          * @enum {string}
@@ -926,6 +1142,285 @@ export interface operations {
                 };
             };
             /** @description Too many wrong passwords; see Retry-After */
+            readonly 429: {
+                headers: {
+                    /** @description Seconds until the next attempt is checked */
+                    readonly "Retry-After"?: number;
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readonly regenerateRecoveryCodes: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header: {
+                /** @description The CSRF token from GET /api/v1/auth/session */
+                readonly "X-CSRF-Token": string;
+            };
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description Ten new codes, shown now, once; every earlier code stopped working */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["RecoveryCodes"];
+                };
+            };
+            /** @description Not authenticated */
+            readonly 401: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A browser session is needed (not an API token), and it must have confirmed the password recently (step-up-required), or the Origin or CSRF check failed */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The account has no active authenticator */
+            readonly 409: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readonly getSecondFactor: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description The state of the authenticator and the recovery codes (never a secret or a code) */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["SecondFactorState"];
+                };
+            };
+            /** @description Not authenticated */
+            readonly 401: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The token lacks the scope account:read */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readonly beginTotp: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header: {
+                /** @description The CSRF token from GET /api/v1/auth/session */
+                readonly "X-CSRF-Token": string;
+            };
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description A new secret is stored as pending and shown now, once; confirm it with a code from the app (an earlier pending secret is replaced) */
+            readonly 201: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["TotpEnrolment"];
+                };
+            };
+            /** @description Not authenticated */
+            readonly 401: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A browser session is needed (not an API token), and it must have confirmed the password recently (step-up-required), or the Origin or CSRF check failed */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The account has an active authenticator; remove it first */
+            readonly 409: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readonly disableTotp: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header: {
+                /** @description The CSRF token from GET /api/v1/auth/session */
+                readonly "X-CSRF-Token": string;
+            };
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description The authenticator and the recovery codes are removed; every other session of the account has ended when it was active */
+            readonly 204: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not authenticated */
+            readonly 401: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A browser session is needed (not an API token), and it must have confirmed the password recently (step-up-required), or the Origin or CSRF check failed */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The account has no authenticator */
+            readonly 404: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readonly confirmTotp: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header: {
+                /** @description The CSRF token from GET /api/v1/auth/session */
+                readonly "X-CSRF-Token": string;
+            };
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        /** @description The six digits the new authenticator app shows */
+        readonly requestBody: {
+            readonly content: {
+                readonly "application/json": components["schemas"]["TotpConfirmRequest"];
+            };
+        };
+        readonly responses: {
+            /** @description The authenticator is active. The ten recovery codes are shown now, once; every other session of the account has ended */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["RecoveryCodes"];
+                };
+            };
+            /** @description Malformed body */
+            readonly 400: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not authenticated */
+            readonly 401: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A browser session is needed (not an API token), or the Origin or CSRF check failed */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description No authenticator is waiting for a code */
+            readonly 409: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Body is not JSON */
+            readonly 415: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Invalid fields: not six digits, a wrong code */
+            readonly 422: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Too many wrong codes; see Retry-After */
             readonly 429: {
                 headers: {
                     /** @description Seconds until the next attempt is checked */
@@ -1188,6 +1683,15 @@ export interface operations {
                     readonly "application/json": components["schemas"]["SessionState"];
                 };
             };
+            /** @description The password is right and the account has a second factor: nothing is logged in yet. Send the challenge with a code to POST /api/v1/auth/login/second-factor */
+            readonly 202: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["SecondFactorChallenge"];
+                };
+            };
             /** @description Malformed body */
             readonly 400: {
                 headers: {
@@ -1225,6 +1729,90 @@ export interface operations {
                 };
             };
             /** @description Invalid fields (empty or too long) */
+            readonly 422: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Too many failed attempts; see Retry-After */
+            readonly 429: {
+                headers: {
+                    /** @description Seconds until the next attempt is checked */
+                    readonly "Retry-After"?: number;
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readonly loginSecondFactor: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header: {
+                /** @description The CSRF token from GET /api/v1/auth/session */
+                readonly "X-CSRF-Token": string;
+            };
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        /** @description The challenge of the password step, and a code of the authenticator app or a recovery code */
+        readonly requestBody: {
+            readonly content: {
+                readonly "application/json": components["schemas"]["SecondFactorLoginRequest"];
+            };
+        };
+        readonly responses: {
+            /** @description Logged in: the new session and its CSRF token (sets both cookies; the previous session of the browser has ended) */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["SessionState"];
+                };
+            };
+            /** @description Malformed body */
+            readonly 400: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The code is wrong, or the challenge is unknown, used up (five wrong codes) or expired: the same answer for all of them */
+            readonly 401: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Origin or CSRF check failed */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Body is not JSON */
+            readonly 415: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Invalid fields: the challenge is not a token, the code is neither six digits nor a recovery code */
             readonly 422: {
                 headers: {
                     readonly [name: string]: unknown;
@@ -1568,6 +2156,90 @@ export interface operations {
             /** @description Origin or CSRF check failed */
             readonly 403: {
                 headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readonly stepUp: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header: {
+                /** @description The CSRF token from GET /api/v1/auth/session */
+                readonly "X-CSRF-Token": string;
+            };
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        /** @description The password again, and a code of the authenticator app or a recovery code when the account has a second factor */
+        readonly requestBody: {
+            readonly content: {
+                readonly "application/json": components["schemas"]["StepUpRequest"];
+            };
+        };
+        readonly responses: {
+            /** @description The session counts as freshly authenticated until `expires_at` */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["StepUpState"];
+                };
+            };
+            /** @description Malformed body */
+            readonly 400: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description No session */
+            readonly 401: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A browser session is needed (not an API token), or the Origin or CSRF check failed */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Body is not JSON */
+            readonly 415: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Invalid fields: a wrong password, a missing or wrong code */
+            readonly 422: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Too many wrong attempts; see Retry-After */
+            readonly 429: {
+                headers: {
+                    /** @description Seconds until the next attempt is checked */
+                    readonly "Retry-After"?: number;
                     readonly [name: string]: unknown;
                 };
                 content: {

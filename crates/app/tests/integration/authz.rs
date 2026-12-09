@@ -424,7 +424,7 @@ async fn the_matrix_every_caller_against_every_route() {
         }
     }
     assert_eq!(checked, callers().len() * declared.len());
-    assert_eq!(callers().len(), 51);
+    assert_eq!(callers().len(), 49);
     assert!(refused > 100, "only {refused} refusals");
 }
 

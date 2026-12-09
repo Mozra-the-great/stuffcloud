@@ -402,15 +402,17 @@ fn a_code_works_once_even_in_the_next_window() {
         accepted
     );
     // Replayed in the same window, one step later and one more: refused each time.
-    for replay in [later, later + STEP_MS, later + 2 * STEP_MS] {
-        let _ = db.create_challenge(alice.id, &hash(11), replay).unwrap();
+    for (index, replay) in [later, later + STEP_MS, later + 2 * STEP_MS]
+        .into_iter()
+        .enumerate()
+    {
+        let token = hash(20 + u8::try_from(index).unwrap());
+        let _ = db.create_challenge(alice.id, &token, replay).unwrap();
         assert_eq!(
-            db.complete_challenge(&hash(11), &totp(used), replay)
-                .unwrap(),
+            db.complete_challenge(&token, &totp(used), replay).unwrap(),
             rejected,
             "{replay}"
         );
-        // The challenge is still there and takes the next step's code (or the one after).
     }
     // A code of an earlier step than the accepted one is refused too, though inside the window.
     let earlier = code_near(&secret(), later, -1);
@@ -561,11 +563,12 @@ fn regenerating_voids_the_old_set() {
     assert_eq!(status.recovery_codes_generated_at, Some(NOW + 7));
     assert_eq!(count(&db, "SELECT COUNT(*) FROM recovery_codes"), 10);
     // None of the old codes works, the used one included; every new one does.
-    let _ = db.create_challenge(alice.id, &hash(11), NOW).unwrap();
-    for code in &old {
+    for (index, code) in old.iter().enumerate() {
+        // One challenge for each: five wrong codes would end a single one.
+        let token = hash(30 + u8::try_from(index).unwrap());
+        let _ = db.create_challenge(alice.id, &token, NOW).unwrap();
         assert_eq!(
-            db.complete_challenge(&hash(11), &recovery(code), NOW)
-                .unwrap(),
+            db.complete_challenge(&token, &recovery(code), NOW).unwrap(),
             ChallengeOutcome::Rejected { user_id: alice.id }
         );
     }
@@ -658,6 +661,7 @@ fn a_challenge_ends_after_five_wrong_codes_and_after_a_right_one() {
     let later = now + 5 * STEP_MS;
     let _ = db.create_challenge(alice.id, &hash(11), later).unwrap();
     let right = totp(code(&secret(), later));
+    let wrong = totp(code_near(&secret(), later, 5));
     for _ in 0..5 {
         assert_eq!(
             db.complete_challenge(&hash(11), &wrong, later).unwrap(),

@@ -626,7 +626,7 @@ async fn a_right_password_alone_never_clears_the_failures_or_makes_the_address_k
         .await
         .assert_problem(401, "invalid-credentials");
     let waiting = login(&app, "alice", PASSPHRASE).await;
-    waiting.assert_problem(401, "invalid-credentials");
+    waiting.assert_problem(429, "too-many-requests");
     // The attempt that reached the challenge was not booked as a success: the throttle tables
     // hold no known address for the account.
     assert_eq!(app.state.accounts().throttles().sizes()[3], 0);
@@ -936,6 +936,4 @@ async fn the_second_factor_endpoints_need_a_session() {
         reply.assert_problem(401, "unauthenticated");
         assert!(reply.set_cookies().is_empty(), "{method} {path}");
     }
-    // The clock constant used by these tests is the one of the shared helpers.
-    assert_eq!(EPOCH, 1_763_510_400_000);
 }

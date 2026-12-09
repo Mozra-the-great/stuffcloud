@@ -12,6 +12,8 @@
 //!   tried and the answer does not tell that the two names belong together. A success starts a new session
 //!   through [`crate::auth::start_session`] (the presented session ends: no fixation) and
 //!   answers with the session state and its new CSRF token.
+//!   An account with a second factor ([`crate::second_factor`]) gets 202 and a challenge after
+//!   the right password instead of a session; the second step completes the login.
 //! - `POST /api/v1/auth/register` (public): creates an account as the sign-up mode allows
 //!   (`open`, `invite-only` with an invitation, never in `oidc-only`) and logs it in.
 //! - `POST /api/v1/auth/password-reset` (public): redeems a reset token (single use, 60 minutes)
@@ -52,6 +54,7 @@ use crate::password::Passwords;
 use crate::problem::{Problem, ProblemBody, ProblemKind};
 use crate::resource::{read_body, require_json, rfc3339};
 use crate::sampler::{KeyedLimiter, LogSampler};
+use crate::second_factor::{SecondFactorChallenge, challenge_response};
 use crate::sessions::{SessionState, describe};
 use crate::settings::KIND as SETTINGS_KIND;
 use crate::state::AppState;
@@ -230,14 +233,14 @@ pub async fn signup_mode(state: &AppState) -> Result<SignupMode, Problem> {
     }
 }
 
-fn throttled(state: &AppState, wait_ms: i64, method: &str) -> Problem {
+pub(crate) fn throttled(state: &AppState, wait_ms: i64, method: &str) -> Problem {
     note_rejection(state, REASON_THROTTLED, method);
     Problem::too_many_requests(wait_ms)
 }
 
 /// Checks a password with the reservation held: a refusal for a full hashing queue gives the
 /// reservation back (nothing was checked), any other error books it as a failure.
-async fn verify_reserved<'a>(
+pub(crate) async fn verify_reserved<'a>(
     state: &AppState,
     reservation: Reservation<'a>,
     password: &str,
@@ -255,7 +258,7 @@ async fn verify_reserved<'a>(
     }
 }
 
-fn field(name: &str, code: FieldErrorCode, detail: &str) -> Problem {
+pub(crate) fn field(name: &str, code: FieldErrorCode, detail: &str) -> Problem {
     Problem::validation(vec![FieldError::new(
         JsonPointer::root().key(name),
         code,
@@ -285,14 +288,14 @@ fn policy_errors(
 
 /// The answer to a started session: the session state with the new CSRF token, and both
 /// cookies.
-fn session_response(
+pub(crate) fn session_response(
     state: &AppState,
     status: StatusCode,
     session: &Session,
     tokens: &IssuedTokens,
 ) -> Result<Response, Problem> {
     let timeouts = state.auth().timeouts;
-    let body: SessionState = describe(session, &tokens.csrf, timeouts)?;
+    let body: SessionState = describe(session, &tokens.csrf, timeouts, state.now_millis())?;
     let mut response = (status, Json(body)).into_response();
     let max_age = timeouts.remaining_secs(session.created_at, state.now_millis());
     tokens.set_cookies(response.headers_mut(), max_age);
@@ -302,7 +305,7 @@ fn session_response(
 /// Audits a failed login of an existing account in the background (at most once a minute per
 /// account), so the answer does not wait for a database write that an unknown account would
 /// not cause.
-fn audit_failed_login(state: &AppState, user_id: i64) {
+pub(crate) fn audit_failed_login(state: &AppState, user_id: i64) {
     if !state.accounts().login_audit.admit(user_id) {
         return;
     }
@@ -381,12 +384,19 @@ async fn login_inner(state: &AppState, request: Request<Body>) -> Result<Respons
             ));
         }
     };
-    reservation.succeeded(now);
     let user_id = user.id;
     let rehash = verdict.rehash;
     state
         .db(move |db| db.record_password_use(user_id, rehash.as_deref(), now))
         .await?;
+    // An account with a second factor is not logged in yet: the password was right, nothing
+    // more. No success is booked (the account's failures stay, the address does not become
+    // known); the second step books it.
+    if state.db(move |db| db.has_second_factor(user_id)).await? {
+        reservation.refund();
+        return challenge_response(state, user_id).await;
+    }
+    reservation.succeeded(now);
     let (session, tokens) = start_session(state, &parts, user_id).await?;
     session_response(state, StatusCode::OK, &session, &tokens)
 }
@@ -403,6 +413,7 @@ async fn login_inner(state: &AppState, request: Request<Body>) -> Result<Respons
     request_body(content = LoginRequest, description = "Login name or e-mail address, and the password"),
     responses(
         (status = 200, description = "Logged in: the new session and its CSRF token (sets both cookies; the previous session of the browser has ended)", body = SessionState),
+        (status = 202, description = "The password is right and the account has a second factor: nothing is logged in yet. Send the challenge with a code to POST /api/v1/auth/login/second-factor", body = SecondFactorChallenge),
         (status = 400, description = "Malformed body", body = ProblemBody, content_type = "application/problem+json"),
         (status = 401, description = "Wrong login or password (the same answer for an unknown account)", body = ProblemBody, content_type = "application/problem+json"),
         (status = 403, description = "Origin or CSRF check failed", body = ProblemBody, content_type = "application/problem+json"),
@@ -627,7 +638,7 @@ pub async fn reset_password(State(state): State<AppState>, request: Request<Body
 }
 
 /// The account behind a request; the guard admits only requests that have one.
-fn caller(parts: &Parts) -> Result<Authentication, Problem> {
+pub(crate) fn caller(parts: &Parts) -> Result<Authentication, Problem> {
     let authentication = Authentication::of(parts);
     if authentication.user().is_some() {
         Ok(authentication)

@@ -48,6 +48,7 @@ pub mod password;
 pub mod problem;
 pub mod resource;
 pub mod sampler;
+pub mod second_factor;
 pub mod server;
 pub mod sessions;
 pub mod settings;

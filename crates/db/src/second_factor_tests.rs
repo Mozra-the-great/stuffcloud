@@ -706,6 +706,32 @@ fn a_challenge_expires_after_five_minutes() {
 }
 
 #[test]
+fn a_challenge_names_its_owner_until_it_expires() {
+    let (_dir, db) = db();
+    let alice = person(&db, "alice");
+    let bob = person(&db, "bob");
+    let expires = db.create_challenge(alice.id, &hash(10), NOW).unwrap();
+    let _ = db.create_challenge(bob.id, &hash(11), NOW).unwrap();
+    assert_eq!(db.challenge_owner(&hash(10), NOW).unwrap(), Some(alice.id));
+    assert_eq!(db.challenge_owner(&hash(11), NOW).unwrap(), Some(bob.id));
+    assert_eq!(db.challenge_owner(&hash(12), NOW).unwrap(), None);
+    assert_eq!(
+        db.challenge_owner(&hash(10), expires - 1).unwrap(),
+        Some(alice.id)
+    );
+    assert_eq!(db.challenge_owner(&hash(10), expires).unwrap(), None);
+    // Looking is not using: nothing changed.
+    assert_eq!(
+        count(&db, "SELECT COUNT(*) FROM second_factor_challenges"),
+        2
+    );
+    assert_eq!(
+        count(&db, "SELECT SUM(failures) FROM second_factor_challenges"),
+        0
+    );
+}
+
+#[test]
 fn an_unknown_challenge_is_unknown() {
     let (_dir, db) = db();
     let alice = person(&db, "alice");

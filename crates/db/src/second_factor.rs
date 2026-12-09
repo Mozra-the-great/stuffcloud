@@ -536,6 +536,28 @@ impl Database {
         Ok(expires_at)
     }
 
+    /// The account an open challenge belongs to; `None` for an unknown, expired or used-up one.
+    /// Nothing is counted or changed.
+    ///
+    /// # Errors
+    ///
+    /// [`DbError::Sqlite`] or [`DbError::Poisoned`].
+    pub fn challenge_owner(
+        &self,
+        token_hash: &TokenHash,
+        now: i64,
+    ) -> Result<Option<i64>, DbError> {
+        Ok(self
+            .lock()?
+            .query_row(
+                "SELECT user_id FROM second_factor_challenges
+                 WHERE token_hash = ?1 AND expires_at > ?2",
+                params![&token_hash[..], now],
+                |row| row.get(0),
+            )
+            .optional()?)
+    }
+
     /// The second step of a login: checks `factor` against the challenge of a token hash. A right
     /// factor ends the challenge; a wrong one counts against it, and the
     /// [`MAX_CHALLENGE_FAILURES`]th ends it. The check, the use of a code and the count are one

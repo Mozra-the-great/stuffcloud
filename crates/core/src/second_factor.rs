@@ -56,6 +56,16 @@ pub const fn step_up_active(stepped_up_at: Option<i64>, now: i64) -> bool {
     }
 }
 
+/// Until when a session counts as freshly authenticated at `now` (Unix milliseconds), or `None`
+/// when it does not any more. The person proved who they are when the session was created (the
+/// password, and the second factor if the account has one) and at every step-up, so the later of
+/// the two starts the window of [`STEP_UP_MS`].
+#[must_use]
+pub fn fresh_until(created_at: i64, stepped_up_at: Option<i64>, now: i64) -> Option<i64> {
+    let proof = stepped_up_at.map_or(created_at, |at| at.max(created_at));
+    step_up_active(Some(proof), now).then(|| step_up_expires_at(proof))
+}
+
 /// What a person types as the second factor.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SecondFactor {
@@ -207,6 +217,39 @@ mod tests {
         assert_eq!(MAX_CHALLENGE_FAILURES, 5);
         assert_eq!(MAX_CHALLENGES_PER_USER, 5);
         assert_eq!(MAX_CODE_BYTES, 64);
+    }
+
+    #[test]
+    fn a_session_is_fresh_after_its_login_and_after_each_step_up() {
+        let created = 1_000_000;
+        // The login itself starts the window.
+        assert_eq!(
+            fresh_until(created, None, created),
+            Some(created + STEP_UP_MS)
+        );
+        assert_eq!(
+            fresh_until(created, None, created + STEP_UP_MS - 1),
+            Some(created + STEP_UP_MS)
+        );
+        assert_eq!(fresh_until(created, None, created + STEP_UP_MS), None);
+        // A step-up later restarts it; the later of the two counts.
+        let stepped = created + 10 * STEP_UP_MS;
+        assert_eq!(
+            fresh_until(created, Some(stepped), stepped + 5),
+            Some(stepped + STEP_UP_MS)
+        );
+        assert_eq!(
+            fresh_until(created, Some(stepped), stepped + STEP_UP_MS),
+            None
+        );
+        assert_eq!(fresh_until(created, Some(stepped), created + 1), None);
+        // A step-up mark older than the session (cannot happen) does not shorten the login's.
+        assert_eq!(
+            fresh_until(created, Some(created - 5), created + 1),
+            Some(created + STEP_UP_MS)
+        );
+        // A clock before the login is not fresh.
+        assert_eq!(fresh_until(created, None, created - 1), None);
     }
 
     #[test]

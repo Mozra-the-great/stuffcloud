@@ -18,6 +18,7 @@ use axum::extract::State;
 use axum::http::{Request, StatusCode};
 use axum::response::{IntoResponse, Response};
 use serde::Serialize;
+use stuffcloud_core::second_factor::fresh_until;
 use stuffcloud_core::session::{Role, Timeouts, UserKind};
 use stuffcloud_core::token::Token;
 use stuffcloud_db::auth::actor;
@@ -58,6 +59,11 @@ pub struct SessionTimes {
     pub idle_expires_at: String,
     /// The session ends at this time at the latest (RFC 3339, UTC).
     pub absolute_expires_at: String,
+    /// Until when the session counts as freshly authenticated (RFC 3339, UTC): operations that
+    /// need a step-up (`step-up-required`) work until then. Absent once it has passed; send
+    /// `POST /api/v1/auth/step-up` to start it again.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub step_up_expires_at: Option<String>,
 }
 
 /// `GET /api/v1/auth/session`.
@@ -100,6 +106,7 @@ pub fn describe(
     session: &Session,
     csrf: &Token,
     timeouts: Timeouts,
+    now: i64,
 ) -> Result<SessionState, Problem> {
     Ok(SessionState {
         authenticated: true,
@@ -113,6 +120,9 @@ pub fn describe(
             created_at: rfc3339(session.created_at)?,
             idle_expires_at: rfc3339(session.last_seen_at.saturating_add(timeouts.idle_ms))?,
             absolute_expires_at: rfc3339(session.created_at.saturating_add(timeouts.absolute_ms))?,
+            step_up_expires_at: fresh_until(session.created_at, session.stepped_up_at, now)
+                .map(rfc3339)
+                .transpose()?,
         }),
     })
 }
@@ -147,7 +157,7 @@ async fn session_state(state: &AppState, request: Request<Body>) -> Result<Respo
             user: None,
             session: None,
         },
-        Some(session) => describe(session, &token, state.auth().timeouts)?,
+        Some(session) => describe(session, &token, state.auth().timeouts, state.now_millis())?,
     };
     let mut response = Json(body).into_response();
     if keep {

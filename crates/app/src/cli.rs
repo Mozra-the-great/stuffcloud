@@ -9,6 +9,12 @@
 //!                            print a password reset link for an account (break-glass: works
 //!                            without an admin session and without e-mail; configuration from
 //!                            the environment, the database must be migrated)
+//! stuffcloud-app 2fa-status <login>
+//!                            print the second factor of an account (the authenticator and the
+//!                            recovery codes left; never a secret)
+//! stuffcloud-app 2fa-reset <login>
+//!                            switch the second factor of an account off and end its sessions
+//!                            (break-glass: the person lost the app and the recovery codes)
 //! stuffcloud-app version     print the version
 //! ```
 //!
@@ -24,7 +30,7 @@ use stuffcloud_db::Database;
 
 use stuffcloud_core::account::{Login, PasswordContext};
 use stuffcloud_core::session::Role;
-use stuffcloud_db::NewAccount;
+use stuffcloud_db::{NewAccount, TotpState};
 use stuffcloud_mail::SmtpTransport;
 
 use crate::access::{MatrixPolicy, permissions_markdown, verify};
@@ -48,7 +54,7 @@ pub const EXIT_USAGE: u8 = 2;
 /// How long the health check waits for a connection and an answer.
 pub const HEALTHCHECK_TIMEOUT: Duration = Duration::from_secs(3);
 
-const USAGE: &str = "usage: stuffcloud-app [serve | healthcheck | openapi | permissions | reset-link <login> | version]";
+const USAGE: &str = "usage: stuffcloud-app [serve | healthcheck | openapi | permissions | reset-link <login> | 2fa-status <login> | 2fa-reset <login> | version]";
 
 /// Runs the command given by `args` (without the program name).
 pub fn run<E: Environment + ?Sized>(
@@ -78,6 +84,12 @@ pub fn run<E: Environment + ?Sized>(
             _ => usage(err),
         },
         [command, login] if command == "reset-link" => reset_link_command(env, login, out, err),
+        [command, login] if command == "2fa-status" => {
+            second_factor_command(env, login, SecondFactorAction::Status, out, err)
+        }
+        [command, login] if command == "2fa-reset" => {
+            second_factor_command(env, login, SecondFactorAction::Reset, out, err)
+        }
         _ => usage(err),
     }
 }
@@ -133,6 +145,90 @@ fn reset_link<E: Environment + ?Sized>(env: &E, login: &str) -> Result<String, S
             "{:?} is an admin account; its link was refused",
             login.as_str()
         )),
+    }
+}
+
+/// What a second-factor command of the command line does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SecondFactorAction {
+    /// Print the state.
+    Status,
+    /// Switch the second factor off.
+    Reset,
+}
+
+/// `stuffcloud-app 2fa-status <login>` and `2fa-reset <login>`: straight from the database, for
+/// an operator who has a shell on the host (the person lost the app and the recovery codes).
+fn second_factor_command<E: Environment + ?Sized>(
+    env: &E,
+    login: &str,
+    action: SecondFactorAction,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> u8 {
+    match second_factor(env, login, action) {
+        Ok(lines) => {
+            report(out, &lines);
+            EXIT_OK
+        }
+        Err(message) => {
+            report(err, &message);
+            EXIT_FAILURE
+        }
+    }
+}
+
+/// The work of `2fa-status` and `2fa-reset`: a sentence for the operator.
+fn second_factor<E: Environment + ?Sized>(
+    env: &E,
+    login: &str,
+    action: SecondFactorAction,
+) -> Result<String, String> {
+    let config = config::from_env(env).map_err(|errors| errors.to_string())?;
+    let login =
+        Login::parse(login).map_err(|error| format!("{login:?} is not a login name: {error}"))?;
+    let path = config.database_path();
+    let db = Database::open(&path)
+        .map_err(|error| format!("cannot open the database {}: {error}", path.display()))?;
+    db.check_schema()
+        .map_err(|error| format!("the database is not ready (start the app once): {error}"))?;
+    let user = db
+        .user_by_login(&login)
+        .map_err(|error| error.to_string())?
+        .ok_or_else(|| format!("no account is named {:?}", login.as_str()))?;
+    match action {
+        SecondFactorAction::Status => {
+            let status = db
+                .second_factor_status(user.id)
+                .map_err(|error| error.to_string())?;
+            let totp = match status.totp {
+                TotpState::Off => "off",
+                TotpState::Pending => {
+                    "pending (no code confirmed it yet; logging in needs the password only)"
+                }
+                TotpState::Active => "active",
+            };
+            Ok(format!(
+                "authenticator: {totp}\nrecovery codes left: {}",
+                status.recovery_codes_remaining
+            ))
+        }
+        SecondFactorAction::Reset => {
+            let removed = db
+                .reset_second_factor(user.id, SystemClock.now_millis())
+                .map_err(|error| error.to_string())?;
+            if removed {
+                Ok(format!(
+                    "the second factor of {:?} is off and every session of the account has ended; the person can enrol again after logging in",
+                    login.as_str()
+                ))
+            } else {
+                Err(format!(
+                    "{:?} has no authenticator, nothing was changed",
+                    login.as_str()
+                ))
+            }
+        }
     }
 }
 
@@ -610,6 +706,100 @@ mod tests {
         );
         assert_eq!(passwords_listed(true), "configured");
         assert_eq!(passwords_listed(false), "none");
+    }
+
+    #[test]
+    fn the_second_factor_commands_show_and_reset_an_account() {
+        use stuffcloud_core::recovery::{CODE_BYTES, COUNT, set_from};
+        use stuffcloud_core::totp::{Secret, code_at, step_at};
+        let dir = tempfile::tempdir().unwrap();
+        let env = MapEnvironment::default()
+            .with("STUFFCLOUD_APP_URL", "https://app.example.com")
+            .with("STUFFCLOUD_DATA_DIR", dir.path().to_str().unwrap());
+        // Before the first start the database is not ready.
+        let (code, out, err) = call(&["2fa-status", "alice"], &env);
+        assert_eq!((code, out.as_str()), (EXIT_FAILURE, ""));
+        assert!(
+            err.starts_with("the database is not ready (start the app once): "),
+            "{err}"
+        );
+        let config = config::from_env(&env).unwrap();
+        let db = Database::open(&config.database_path()).unwrap();
+        let _ = db.migrate().unwrap();
+        let alice = db
+            .create_user(
+                "alice",
+                stuffcloud_core::session::UserKind::Person,
+                Role::User,
+                None,
+                1,
+            )
+            .unwrap();
+        let (code, out, err) = call(&["2fa-status", "alice"], &env);
+        assert_eq!(code, EXIT_OK, "{err}");
+        assert_eq!(out.trim_end(), "authenticator: off\nrecovery codes left: 0");
+        let (code, out, err) = call(&["2fa-reset", "alice"], &env);
+        assert_eq!((code, out.as_str()), (EXIT_FAILURE, ""));
+        assert_eq!(
+            err.trim_end(),
+            "\"alice\" has no authenticator, nothing was changed"
+        );
+        // Enrol and confirm: the account has a second factor and ten codes.
+        let secret = Secret::from_bytes([5; 20]);
+        let now = SystemClock.now_millis();
+        let _ = db.begin_totp(alice.id, &secret, now).unwrap();
+        let (_, out, _) = call(&["2fa-status", "alice"], &env);
+        assert!(out.starts_with("authenticator: pending ("), "{out}");
+        let step = u64::try_from(step_at(now / 1000)).unwrap();
+        let hashes: Vec<_> = set_from(&[[7; CODE_BYTES]; COUNT])
+            .iter()
+            .map(stuffcloud_db::recovery_hash)
+            .collect();
+        let _ = db
+            .confirm_totp(alice.id, &code_at(&secret, step), &hashes, None, now)
+            .unwrap();
+        let (code, out, err) = call(&["2fa-status", "alice"], &env);
+        assert_eq!(code, EXIT_OK, "{err}");
+        assert_eq!(
+            out.trim_end(),
+            "authenticator: active\nrecovery codes left: 10"
+        );
+        let (code, out, err) = call(&["2fa-reset", "alice"], &env);
+        assert_eq!(code, EXIT_OK, "{err}");
+        assert_eq!(
+            out.trim_end(),
+            "the second factor of \"alice\" is off and every session of the account has ended; the person can enrol again after logging in"
+        );
+        assert!(!db.has_second_factor(alice.id).unwrap());
+        let (_, out, _) = call(&["2fa-status", "alice"], &env);
+        assert_eq!(out.trim_end(), "authenticator: off\nrecovery codes left: 0");
+        assert_eq!(
+            call(&["2fa-reset", "bob"], &env).2.trim_end(),
+            "no account is named \"bob\""
+        );
+        assert!(
+            call(&["2fa-status", "Bob"], &env)
+                .2
+                .starts_with("\"Bob\" is not a login name: ")
+        );
+        let (code, _, err) = call(&["2fa-reset", "alice"], &MapEnvironment::default());
+        assert_eq!(code, EXIT_FAILURE);
+        assert!(err.starts_with("invalid configuration:"), "{err}");
+        let blocked = tempfile::tempdir().unwrap();
+        std::fs::create_dir(blocked.path().join("stuffcloud.sqlite3")).unwrap();
+        let env = MapEnvironment::default()
+            .with("STUFFCLOUD_APP_URL", "https://app.example.com")
+            .with("STUFFCLOUD_DATA_DIR", blocked.path().to_str().unwrap());
+        assert!(
+            call(&["2fa-status", "alice"], &env)
+                .2
+                .starts_with("cannot open the database")
+        );
+        // Each needs exactly one login name.
+        for command in ["2fa-status", "2fa-reset"] {
+            assert_eq!(call(&[command], &env).0, EXIT_USAGE);
+            assert_eq!(call(&[command, "a", "b"], &env).0, EXIT_USAGE);
+        }
     }
 
     #[test]

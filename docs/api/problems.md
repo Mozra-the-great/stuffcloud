@@ -62,6 +62,15 @@ the role of the account does not have the permission, the API token has no scope
 accounts use tokens only), or the operation needs a browser session and a token was used. The
 refusal of an authenticated account is written to the audit log.
 
+<a id="step-up-required"></a>
+## step-up-required (403)
+
+The operation changes how the account is protected (the second factor, its recovery codes) and
+the session has not confirmed the password recently (A-05, ADR 0020). A session counts as
+confirmed for five minutes after the login and after each `POST /api/v1/auth/step-up`. Send
+that request with the password (and a code of the second factor, if the account has one), then
+repeat the operation. An API token never passes it: these operations need a browser session.
+
 <a id="csrf-rejected"></a>
 ## csrf-rejected (403)
 
@@ -94,6 +103,14 @@ The `detail` says which.
 
 No such resource or route. A settings group that was never written does not exist; its defaults
 apply. `DELETE` of a missing resource is a 404 too (`apply` counts it as unchanged).
+
+<a id="conflict"></a>
+## conflict (409)
+
+The request does not fit the current state of the resource. The second factor uses it for: an
+authenticator that is active already when a new one is started (remove it first), a confirmation
+when no enrolment is pending, and recovery codes when there is no second factor to recover.
+The `detail` names the state and the way out.
 
 <a id="limit-reached"></a>
 ## limit-reached (409)

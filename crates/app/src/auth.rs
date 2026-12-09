@@ -44,6 +44,7 @@ use stuffcloud_core::csrf::{
 };
 use stuffcloud_core::policy::{Account, Subject};
 use stuffcloud_core::scope::Scopes;
+use stuffcloud_core::second_factor::fresh_until;
 use stuffcloud_core::session::Timeouts;
 use stuffcloud_core::token::{TOKEN_BYTES, Token, constant_time_eq};
 use stuffcloud_db::auth::{LOGIN_REFUSED, USER_KIND, actor};
@@ -148,12 +149,21 @@ impl Authentication {
         }
     }
 
-    /// The request's sender as the access policy sees it.
+    /// The request's sender as the access policy sees it. A session counts as fresh (the
+    /// person gave the password, and the second factor if there is one, a few minutes ago)
+    /// when it was created or stepped up within `STEP_UP_MS` before `now` (A-05, ADR 0020).
     #[must_use]
-    pub fn subject(&self) -> Subject<'_> {
+    pub fn subject(&self, now: i64) -> Subject<'_> {
         match self {
             Self::Anonymous => Subject::Anonymous,
-            Self::Session(session) => Subject::Session(account_of(&session.user)),
+            Self::Session(session) => {
+                let account = account_of(&session.user);
+                if fresh_until(session.created_at, session.stepped_up_at, now).is_some() {
+                    Subject::FreshSession(account)
+                } else {
+                    Subject::Session(account)
+                }
+            }
             Self::Token(caller) => Subject::Token {
                 owner: account_of(&caller.owner),
                 scopes: &caller.scopes,

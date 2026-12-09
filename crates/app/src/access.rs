@@ -205,10 +205,10 @@ async fn enforce(State(guard): State<Guard>, request: Request, next: Next) -> Re
             .get::<Authentication>()
             .unwrap_or(&fallback);
         (
-            guard
-                .state
-                .policy()
-                .decide(&authentication.subject(), guard.requirement),
+            guard.state.policy().decide(
+                &authentication.subject(guard.state.now_millis()),
+                guard.requirement,
+            ),
             authentication.user().map(|user| user.id),
         )
     };
@@ -246,7 +246,9 @@ async fn refuse(
 #[must_use]
 pub fn audit_subject(requirement: Requirement) -> (&'static str, &'static str) {
     match requirement {
-        Requirement::Permit(permission) => (permission.area.as_str(), permission.level.as_str()),
+        Requirement::Permit(permission) | Requirement::StepUp(permission) => {
+            (permission.area.as_str(), permission.level.as_str())
+        }
         Requirement::Session => ("session", "use"),
         Requirement::Public => ("public", "use"),
     }
@@ -256,7 +258,7 @@ pub fn audit_subject(requirement: Requirement) -> (&'static str, &'static str) {
 /// was refused by the same rule for the same permission within the last minute.
 async fn audit_denial(state: &AppState, user_id: i64, requirement: Requirement, denial: Denial) {
     let permission = match requirement {
-        Requirement::Permit(permission) => Some(permission),
+        Requirement::Permit(permission) | Requirement::StepUp(permission) => Some(permission),
         Requirement::Session | Requirement::Public => None,
     };
     if !state
@@ -300,6 +302,12 @@ pub fn problem_for(denial: Denial, requirement: Requirement) -> Problem {
         Denial::SessionRequired => Problem::with_detail(
             ProblemKind::Forbidden,
             "this needs a browser session, not an API token",
+        ),
+        Denial::StepUpRequired => Problem::with_detail(
+            ProblemKind::StepUpRequired,
+            format!(
+                "this needs a recent confirmation of your password: POST /api/v1/auth/step-up first ({needed})"
+            ),
         ),
     }
 }
@@ -412,7 +420,10 @@ pub fn permissions_markdown(declared: &[Declared]) -> String {
          \n\
          Every operation of the OpenAPI document declares one requirement: `public` (nobody has to\n\
          log in), `session` (a browser session of a person; no token, no anonymous client) or a\n\
-         permission from the matrix.\n\
+         permission from the matrix. `with step-up` means a browser session that has confirmed its\n\
+         password (and second factor) in the last five minutes, by logging in or by\n\
+         `POST /api/v1/auth/step-up`; an older session gets 403 `step-up-required`, a token never\n\
+         passes (A-05, ADR 0020).\n\
          \n\
          | Method | Path | Requirement |\n\
          |---|---|---|\n",
@@ -424,6 +435,7 @@ pub fn permissions_markdown(declared: &[Declared]) -> String {
     for route in routes {
         let requirement = match route.requirement {
             Requirement::Permit(permission) => format!("`{permission}`"),
+            Requirement::StepUp(permission) => format!("`{permission}` with step-up"),
             other => other.label(),
         };
         let _line = writeln!(

@@ -26,7 +26,7 @@ use stuffcloud_core::session::{Role, UserKind};
 use stuffcloud_db::{Session, User};
 use tower::ServiceExt;
 
-use crate::common::{Policy, TestApp, csrf_headers};
+use crate::common::{EPOCH, Policy, TestApp, csrf_headers};
 
 const SETTINGS: &str = "/api/v1/settings/reserved-names";
 
@@ -57,10 +57,11 @@ const MATRIX: [(&str, bool, Role); 18] = [
 #[derive(Debug, Clone)]
 enum Caller {
     Anonymous,
-    /// A browser session of an account.
+    /// A browser session of an account; `fresh`: its login or step-up is within five minutes.
     Session {
         role: Role,
         kind: UserKind,
+        fresh: bool,
     },
     /// An API token: the owner and the scopes.
     Token {
@@ -75,6 +76,8 @@ enum Caller {
 enum Expected {
     Allowed,
     Status(u16),
+    /// 403 `step-up-required`: allowed by the matrix, but the session is not fresh.
+    StepUp,
 }
 
 fn lowest_role(permission: &str) -> (bool, Role) {
@@ -94,17 +97,18 @@ fn scope_grants(scope: &str, permission: &str) -> bool {
 }
 
 /// The requirement of a route in the words of the hand-written matrix.
-fn need(requirement: Requirement) -> Option<(bool, Option<String>)> {
-    // (is a session route, permission)
+fn need(requirement: Requirement) -> Option<(bool, Option<String>, bool)> {
+    // (is a session route, permission, needs a fresh session)
     match requirement {
         Requirement::Public => None,
-        Requirement::Session => Some((true, None)),
-        Requirement::Permit(permission) => Some((false, Some(permission.to_string()))),
+        Requirement::Session => Some((true, None, false)),
+        Requirement::Permit(permission) => Some((false, Some(permission.to_string()), false)),
+        Requirement::StepUp(permission) => Some((false, Some(permission.to_string()), true)),
     }
 }
 
 fn expected(caller: &Caller, requirement: Requirement) -> Expected {
-    let Some((session_route, permission)) = need(requirement) else {
+    let Some((session_route, permission, step_up)) = need(requirement) else {
         return Expected::Allowed;
     };
     if session_route {
@@ -115,6 +119,7 @@ fn expected(caller: &Caller, requirement: Requirement) -> Expected {
                 kind: UserKind::Service,
                 ..
             } => Expected::Status(403),
+            // A route that only needs a session does not look at its age.
             Caller::Session {
                 kind: UserKind::Person,
                 ..
@@ -130,8 +135,18 @@ fn expected(caller: &Caller, requirement: Requirement) -> Expected {
             kind: UserKind::Service,
             ..
         } => Expected::Status(403),
-        Caller::Session { role, .. } if *role >= lowest => Expected::Allowed,
+        // A step-up route is for a browser session: never a token, whatever its scopes. The role
+        // is checked before the age of the session, so a refusal never tells a stale session of
+        // a role without the permission to step up.
+        Caller::Session { role, fresh, .. } if *role >= lowest => {
+            if step_up && !fresh {
+                Expected::StepUp
+            } else {
+                Expected::Allowed
+            }
+        }
         Caller::Session { .. } => Expected::Status(403),
+        Caller::Token { .. } if step_up => Expected::Status(403),
         Caller::Token { role, scopes, .. } => {
             if scopes.iter().any(|scope| scope_grants(scope, &permission)) && *role >= lowest {
                 Expected::Allowed
@@ -165,10 +180,13 @@ fn callers() -> Vec<(String, Caller)> {
     let mut all = vec![("anonymous".to_owned(), Caller::Anonymous)];
     for kind in UserKind::ALL {
         for role in Role::ALL {
-            all.push((
-                format!("{kind:?} {role:?} session"),
-                Caller::Session { role, kind },
-            ));
+            for fresh in [true, false] {
+                let age = if fresh { "fresh" } else { "stale" };
+                all.push((
+                    format!("{kind:?} {role:?} {age} session"),
+                    Caller::Session { role, kind, fresh },
+                ));
+            }
             for scopes in SCOPE_SETS {
                 all.push((
                     format!("{kind:?} {role:?} token {scopes:?}"),
@@ -190,15 +208,18 @@ fn user(id: i64, role: Role, kind: UserKind) -> User {
     }
 }
 
-fn authentication(caller: &Caller, id: i64) -> Authentication {
+/// The caller as `authenticate` would hand it over at `now`: a fresh session was created at
+/// `now`, a stale one long before.
+fn authentication(caller: &Caller, id: i64, now: i64) -> Authentication {
     match caller {
         Caller::Anonymous => Authentication::Anonymous,
-        Caller::Session { role, kind } => Authentication::Session(Session {
+        Caller::Session { role, kind, fresh } => Authentication::Session(Session {
             id,
             user: user(id, *role, *kind),
             csrf_hash: [0; 32],
-            created_at: 0,
+            created_at: if *fresh { now } else { 0 },
             last_seen_at: 0,
+            stepped_up_at: None,
         }),
         Caller::Token { role, kind, scopes } => Authentication::Token(ApiCaller {
             owner: user(id, *role, *kind),
@@ -267,7 +288,20 @@ fn the_requirements_of_the_routes_are_the_documented_ones() {
         .collect();
     let expected = [
         ("/api/v1/account", "GET", "account:read"),
-        ("/api/v1/account/password", "POST", "account:write"),
+        (
+            "/api/v1/account/password",
+            "POST",
+            "account:write (step-up)",
+        ),
+        (
+            "/api/v1/account/recovery-codes",
+            "POST",
+            "account:write (step-up)",
+        ),
+        ("/api/v1/account/second-factor", "GET", "account:read"),
+        ("/api/v1/account/totp", "DELETE", "account:write (step-up)"),
+        ("/api/v1/account/totp", "POST", "account:write (step-up)"),
+        ("/api/v1/account/totp/confirm", "POST", "session"),
         ("/api/v1/admin/invitations", "GET", "admin:users:read"),
         ("/api/v1/admin/invitations", "POST", "admin:users:write"),
         (
@@ -281,12 +315,14 @@ fn the_requirements_of_the_routes_are_the_documented_ones() {
             "admin:users:write",
         ),
         ("/api/v1/auth/login", "POST", "public"),
+        ("/api/v1/auth/login/second-factor", "POST", "public"),
         ("/api/v1/auth/password-reset", "POST", "public"),
         ("/api/v1/auth/password-reset/request", "POST", "public"),
         ("/api/v1/auth/register", "POST", "public"),
         ("/api/v1/auth/session", "DELETE", "session"),
         ("/api/v1/auth/session", "GET", "public"),
         ("/api/v1/auth/sessions", "DELETE", "session"),
+        ("/api/v1/auth/step-up", "POST", "session"),
         ("/api/v1/features", "GET", "public"),
         ("/api/v1/openapi.json", "GET", "public"),
         (
@@ -326,13 +362,14 @@ fn the_requirements_of_the_routes_are_the_documented_ones() {
 
 #[tokio::test]
 async fn the_matrix_every_caller_against_every_route() {
-    let app = TestApp::new(Policy::Production);
+    // A clock that stands still: a fresh session stays fresh through the thousands of requests.
+    let app = TestApp::frozen(Policy::Production);
     let declared = declared_routes();
     let mut checked = 0;
     let mut refused = 0;
     for (index, (name, caller)) in callers().into_iter().enumerate() {
         let id = i64::try_from(index).unwrap() + 1;
-        let router = router_for(&app, authentication(&caller, id));
+        let router = router_for(&app, authentication(&caller, id, EPOCH));
         for route in &declared {
             let reply = router.clone().oneshot(request_for(route)).await.unwrap();
             let status = reply.status().as_u16();
@@ -344,6 +381,22 @@ async fn the_matrix_every_caller_against_every_route() {
                         route.method,
                         route.path
                     );
+                }
+                Expected::StepUp => {
+                    assert_eq!(
+                        status, 403,
+                        "{name}: {} {} answered {status}",
+                        route.method, route.path
+                    );
+                    let body = axum::body::to_bytes(reply.into_body(), usize::MAX)
+                        .await
+                        .unwrap();
+                    let problem: serde_json::Value = serde_json::from_slice(&body).unwrap();
+                    assert_eq!(
+                        problem["type"],
+                        format!("{}step-up-required", stuffcloud_app::problem::TYPE_BASE)
+                    );
+                    refused += 1;
                 }
                 Expected::Status(wanted) => {
                     assert_eq!(
@@ -371,7 +424,7 @@ async fn the_matrix_every_caller_against_every_route() {
         }
     }
     assert_eq!(checked, callers().len() * declared.len());
-    assert_eq!(callers().len(), 43);
+    assert_eq!(callers().len(), 51);
     assert!(refused > 100, "only {refused} refusals");
 }
 
@@ -391,7 +444,7 @@ async fn a_token_with_admin_scopes_owned_by_a_non_admin_is_refused() {
             kind: UserKind::Person,
             scopes: all_admin,
         };
-        let router = router_for(&app, authentication(&caller, id));
+        let router = router_for(&app, authentication(&caller, id, EPOCH));
         for method in [Method::PUT, Method::DELETE] {
             let route = Declared {
                 method,
@@ -408,7 +461,7 @@ async fn a_token_with_admin_scopes_owned_by_a_non_admin_is_refused() {
         kind: UserKind::Person,
         scopes: all_admin,
     };
-    let router = router_for(&app, authentication(&caller, 2));
+    let router = router_for(&app, authentication(&caller, 2, EPOCH));
     let put = Declared {
         method: Method::PUT,
         path: SETTINGS.to_owned(),

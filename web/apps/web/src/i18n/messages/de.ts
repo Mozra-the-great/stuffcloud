@@ -85,6 +85,16 @@ export const de: Readonly<Record<MessageKey, Message>> = {
     'Die Seiten eines PDFs in PNG-, JPG- oder WebP-Bilder umwandeln. Auflösung und Seiten sind wählbar; mehrere Bilder kommen als ein ZIP. Die Seiten werden auf weißem Grund gezeichnet.',
   'tool.pdf-to-images.keywords':
     'pdf zu bildern png jpg jpeg webp bild umwandeln exportieren seiten dpi zip',
+  'tool.pdf-protect.name': 'PDF schützen',
+  'tool.pdf-protect.description':
+    'Ein PDF mit einem Passwort schützen oder ein bekanntes Passwort entfernen. AES-256-Verschlüsselung, auf Wunsch mit Einschränkungen für Drucken, Kopieren und Bearbeiten. Die Datei wird nie hochgeladen.',
+  'tool.pdf-protect.keywords':
+    'pdf passwort schützen verschlüsseln entschlüsseln entsperren sperren entfernen sicherheit aes berechtigungen einschränkungen',
+  'tool.pdf-metadata.name': 'PDF-Metadaten',
+  'tool.pdf-metadata.description':
+    'Sieh, was ein PDF über sich selbst verrät: Titel, Autor, Programm, Datum, XMP-Block und private Daten. Bearbeite diese Angaben oder entferne sie alle. Die Datei wird nie hochgeladen.',
+  'tool.pdf-metadata.keywords':
+    'pdf metadaten eigenschaften titel autor betreff stichwörter xmp info entfernen löschen bereinigen datenschutz anonymisieren bearbeiten',
   'tool.image-edit.name': 'Bilder skalieren, zuschneiden, drehen',
   'tool.image-edit.description':
     'Bilder verkleinern oder vergrößern, den gewünschten Ausschnitt wählen, drehen und spiegeln. Ein Bild oder viele auf einmal (viele kommen als ein ZIP). JPEG, PNG, WebP, GIF und BMP gehen hinein; PNG, JPG und WebP kommen heraus. Die Bilder werden in deinem Browser bearbeitet, und die gespeicherten Dateien tragen keine Metadaten wie Ort oder Kamera.',

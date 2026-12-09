@@ -18,7 +18,7 @@ budget passes, one byte more fails.
 | Shell, `styleKb`  | `perf-budgets.json`                      | CSS the first page load fetches: the `stylesheet` links of `index.html`                                                                                                                                                                                                                                                                                                    |
 | Shell, `fontsKb`  | `perf-budgets.json`                      | The font files that CSS names: the worst case, because the browser fetches only the Unicode subsets a page needs                                                                                                                                                                                                                                                           |
 | Tool, `scriptKb`  | `budget` in `src/tools/<id>/manifest.ts` | The tool's own lazy code: its page chunk, every chunk it imports that the first page load did not fetch (the parts tools share, such as the file drop or the select, count for each tool that uses them), and their CSS                                                                                                                                                    |
-| Tool, `assetsKb`  | `budget` in the manifest                 | Everything else the tool can download: Web Worker scripts and what a worker loads in turn (the pdf.js engine), and later WASM and models. Found by file name in the chunks above, so it is the **upper bound** of what the tool fetches (the PDF tools share one module that names the page-picture worker, so the merge tool is charged for it though it never starts it) |
+| Tool, `assetsKb`  | `budget` in the manifest                 | Everything else the tool can download: Web Worker scripts and what a worker loads in turn (the pdf.js engine, the qpdf WebAssembly file of `pdf-protect`), and later models. Found by file name in the chunks above, so it is the **upper bound** of what the tool fetches (the PDF tools share one module that names the page-picture worker, so the merge tool is charged for it though it never starts it) |
 
 `pnpm check-budgets` (in `web/`, after `pnpm perf:build`) prints every number and exits 1 with the files and
 the overshoot in bytes when a budget is exceeded. The unit tests run the same check against the real build
@@ -139,7 +139,26 @@ in German and English sit in the shell's message catalogues: 114.21 KiB in the u
 a chunk of its own, 403 B, which the page loads instead of carrying it inline). Neither can be made smaller from the app: the
 texts are the tools' own copy, and the split is the price of sharing the module.
 
-Raised with kern's `Sticker` on the stage (SF27, SF28, kern 0.16.3, #229): eleven tool scripts, `base64` 33 to 34, `cron` 24 to 25, `diff` 18 to 19, `hash` 20 to 21, `json-formatter` 24 to 25, `lorem` 20 to 21, `password` 12 to 13, `pdf-pages` 22 to 23, `sql-formatter` 21 to 22, `textops` 22 to 23 and `uuid` 19 to 20 KiB. kern's `Sticker` replaces the app's `Mascot` with code art (the component with its stage CSS: the panel behind the sticker and the outline around its silhouette) and adds 1.22 to 1.31 KiB gzip to every tool page, because `ToolFrame` draws it in the page header: measured in the unit-test build (the larger one) `base64` 31.64 to 32.87 KiB, `cron` 22.75 to 24.00, `diff` 17.46 to 18.69, `hash` 19.40 to 20.64, `json-formatter` 22.85 to 24.04, `lorem` 19.32 to 20.54, `password` 11.55 to 12.78, `pdf-pages` 21.20 to 22.46, `sql-formatter` 20.02 to 21.27, `textops` 21.56 to 22.79 and `uuid` 18.37 to 19.58 KiB. The rule applied to the unit-test size plus the 140 B a Linux CI build adds gives the new numbers. The other fourteen tools stay within their budgets, the shell grows by 36 B (111046 to 111082 B). The size cannot be reduced from the app: kern measured the component at about 1.2 KiB gzip per page (kern#208) and a sticker mode inside `Mascot` would make `Mascot` bigger for every user. What the pages gain: the stage the operator asked for, and a sticker that is kern's component instead of a `Mascot` configured by the app.
+Added with the two PDF tools of T-12 (#17, [ADR 0018](adr/0018-pdf-password-and-metadata.md)), measured on the branch merged onto main after
+the tools' own texts moved out of the shell (#264, below). The texts of both tools are their own scopes
+(`src/i18n/tools/pdf-protect.ts`, `pdf-metadata.ts`, with the shared PDF texts as a base) and load with the tool's chunk; the shell
+catalogue gets only `tool.<id>.name|description|keywords` of the two. The rule is the one above (the larger build, the unit-test
+build, plus the 140 B a Linux CI build adds, rounded up to a whole KiB):
+
+| Part                  | Unit-test build | Production build (`pnpm perf:build`) | Budget before | Budget after |
+| --------------------- | --------------- | ------------------------------------ | ------------- | ------------ |
+| shell, script         | 75875 B         | 66310 B (64.76 KiB)                  | 74            | 75           |
+| pdf-protect, script   | 28191 B         | 24878 B (24.29 KiB)                  | (new)         | 28           |
+| pdf-protect, assets   |                 | 458.33 KiB                           | (new)         | 528          |
+| pdf-metadata, script  | 23240 B         | 20582 B (20.10 KiB)                  | (new)         | 23           |
+| pdf-metadata, assets  |                 | 177.21 KiB                           | (new)         | 204          |
+
+The shell grows by 1076 B gzip (74799 B on main before this merge, in the unit-test build) for the six texts of the two manifests; the
+tools' pages hold their other texts. `pdf-protect` downloads its own worker with the Emscripten glue (19.1 KiB gzip) and the qpdf
+WebAssembly file (439.1 KiB gzip), only when the tool opens (a test shows the home page requests no `.wasm`); the share of the
+download is shown as a progress bar. The `assets` budget covers both. `pdf-metadata` has a worker with pdf-lib (the same engine as
+`images-to-pdf`, 177.2 KiB) and never starts pdf.js or qpdf. The asset budgets are the measure plus 15 %, rounded up, as for every
+new tool.
 
 Lowered and raised with the tools' own texts moving out of the shell (#264, [ADR 0011](adr/0011-spa-routing-and-i18n.md) addendum).
 **Cause.** The performance median of the Lighthouse gate on PR #255 (two PDF tools) was 94 (runs 94, 94, 94, 96, 94) against 96 on
@@ -307,9 +326,11 @@ not open, the stickers and the font subsets the page did not need.
 
 **What the runtime cache adds:** a tool's files when the tool is opened (its chunks, workers and their assets), so
 each tool adds at most its two budgets above (`scriptKb` + `assetsKb`): 15 to 73 KiB of script for most tools, plus
-up to 845 KiB of assets for a PDF tool (the pdf.js engine, shared by the PDF tools except images to PDF: a visitor who uses
-all four stores it once; images to PDF adds its own 176 KiB worker). A visitor who opened every tool stores the shell plus at most the sum of the tool budgets (about 1.5 MiB
-gzip, more decoded). A new
+up to 845 KiB of assets for a PDF tool (the pdf.js engine, shared by merge, pages, split and PDF to images: a visitor who uses
+all four stores it once; images to PDF adds its own 176 KiB worker, protect and metadata do not use pdf.js: `pdf-protect` brings the
+qpdf WebAssembly file, 528 KiB of assets, `pdf-metadata` its pdf-lib worker, 204 KiB). A visitor who opened every tool stores the
+shell plus at most the sum of the tool budgets, the shared engine counted once (T-12 numbers, 750 KiB of script budgets plus 1835 KiB
+of asset budgets, about 2.5 MiB gzip, more decoded). A new
 build gets a new cache and the old one is deleted when the new worker takes over, so the storage never holds two builds
 for longer than the switch.
 

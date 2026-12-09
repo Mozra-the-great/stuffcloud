@@ -23,6 +23,7 @@
   },
   "dependencies": {
     "@mozra-the-great/kern": "https://github.com/Mozra-the-great/kern/releases/download/v0.18.0/mozra-the-great-kern-0.18.0.tgz",
+    "@neslinesli93/qpdf-wasm": "0.3.1",
     "@stuffcloud/api-client": "workspace:*",
     "@stuffcloud/tools": "workspace:*",
     "diff": "^9.0.0",

@@ -217,6 +217,9 @@ importers:
       '@mozra-the-great/kern':
         specifier: https://github.com/Mozra-the-great/kern/releases/download/v0.18.0/mozra-the-great-kern-0.18.0.tgz
         version: https://github.com/Mozra-the-great/kern/releases/download/v0.18.0/mozra-the-great-kern-0.18.0.tgz(svelte@5.60.0(@typescript-eslint/types@8.74.0))
+      '@neslinesli93/qpdf-wasm':
+        specifier: 0.3.1
+        version: 0.3.1
       '@stuffcloud/api-client':
         specifier: workspace:*
         version: link:../../packages/api-client
@@ -826,6 +829,9 @@ packages:
     engines: {node: '>=22'}
     peerDependencies:
       svelte: ^5.20.0
+
+  '@neslinesli93/qpdf-wasm@0.3.1':
+    resolution: {integrity: sha512-pN6wK7JSq66dtmFpncxPAvuOrILm+sdrm1SI8ZKMCl3TSKKHQeCXoes4p8gXNez8dpEhZ0st+qeN4tLbeCm3kw==}
 
   '@opentelemetry/api@1.10.0':
     resolution: {integrity: sha512-lMkyes8iHrG+mk6WH7X70MdCLI2RS0FwNBY1PyQ8UemaijE2m5mv5A0Niy3HtbYTFrgkUEQjFMXmSAk2hQDuPQ==}
@@ -3436,6 +3442,8 @@ snapshots:
   '@mozra-the-great/kern@https://github.com/Mozra-the-great/kern/releases/download/v0.18.0/mozra-the-great-kern-0.18.0.tgz(svelte@5.60.0(@typescript-eslint/types@8.74.0))':
     dependencies:
       svelte: 5.60.0(@typescript-eslint/types@8.74.0)
+
+  '@neslinesli93/qpdf-wasm@0.3.1': {}
 
   '@opentelemetry/api@1.10.0': {}
 

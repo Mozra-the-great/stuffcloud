@@ -89,6 +89,16 @@ export const en = {
     'Turn the pages of a PDF into PNG, JPG or WebP images. Choose the resolution and the pages; several images come as one ZIP. Pages are drawn on a white ground.',
   'tool.pdf-to-images.keywords':
     'pdf to images png jpg jpeg webp picture convert export pages screenshot dpi zip',
+  'tool.pdf-protect.name': 'Protect PDF',
+  'tool.pdf-protect.description':
+    'Add a password to a PDF, or remove one you know. AES-256 encryption, with optional limits on printing, copying and editing. The file is never uploaded.',
+  'tool.pdf-protect.keywords':
+    'pdf password protect encrypt decrypt unlock lock remove security aes permissions restrictions',
+  'tool.pdf-metadata.name': 'PDF metadata',
+  'tool.pdf-metadata.description':
+    'See what a PDF says about itself: title, author, program, dates, XMP block and private data. Edit these entries or remove all of them. The file is never uploaded.',
+  'tool.pdf-metadata.keywords':
+    'pdf metadata properties title author subject keywords xmp info strip remove clean privacy anonymise edit',
   'tool.image-edit.name': 'Resize, crop, rotate images',
   'tool.image-edit.description':
     'Make pictures smaller or larger, cut out the part you want, turn and flip them. One image or many at once (many come as one ZIP). JPEG, PNG, WebP, GIF and BMP go in; PNG, JPG and WebP come out. The pictures are edited in your browser, and the saved files carry no metadata such as location or camera.',

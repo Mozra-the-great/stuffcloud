@@ -193,6 +193,12 @@ the app reads the pixel art from the kern package and no test reads `docs/design
 and kern's files in `node_modules` from `apps/web`, so Stryker keeps instrumenting in place; nothing else about the layout
 changes.
 
+## Addendum: the WASM loader is mutated too (2026-12-09, T-12, PR #255)
+
+"What is mutated" above lists `apps/web/src/tools/*/**/*.ts`, `apps/web/src/pdf/**/*.ts` and `packages/tools/src/**/*.ts`. Since
+T-12 it also lists `apps/web/src/wasm/**/*.ts` (the shared asset loader, first used by `pdf-protect`), with the same gate and
+the same exclusions; the scope is in `web/apps/web/stryker.config.mjs`.
+
 ## Links
 
 - [SPEC 4](../SPEC.md#4-architecture-overview), [14](../SPEC.md#14-quality-ci-and-testing), [15](../SPEC.md#15-phases)

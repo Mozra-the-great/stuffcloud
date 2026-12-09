@@ -17,6 +17,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   a JPG is laid on white. Limits: 50 MP and 16384 px per picture (also for the result, checked before decoding), 100 files, 128 MiB each,
   512 MiB together. The shared pieces move to `src/images/` (header reader, formats, limits, `Raster`, the browser codec), which the
   network scan and the mutation run now cover. 20 MP resized in 1.9 s (`docs/PERFORMANCE.md`); budget 38 + 6 KiB (the shell script budget 73 to 74 KiB and `pdf-to-images` 25 to 26 KiB by the documented rule, after kern 0.18.0). The crop frame and the geometry of the crop rectangle are kern's `SelectionFrame` and selection functions (kern#233): kern is bumped 0.17.1 to 0.18.0 for it (no **BREAKING** item; sha256 and sha512 of the tarball checked against the release notes and the `.sha256`/`.sha512` assets, one URL in `package.json`, one URL and `integrity` in the lockfile, [ADR 0014](docs/adr/0014-frontend-components-from-shared-design-kit.md) addendum); the frame is `decorative`, the number fields are the one keyboard route. (#275)
+- Two PDF tools (T-12, #17, [ADR 0018](docs/adr/0018-pdf-password-and-metadata.md)), fully in the browser, in workers. **Protect PDF**
+  adds a password (to open the file and/or an owner password) with AES-256 and optional rights (printing, copying, editing, comments
+  and forms, page assembly), or removes a password the visitor knows; it runs qpdf 12.2 compiled to WebAssembly
+  (`@neslinesli93/qpdf-wasm` 0.3.1: ISC wrapper, Apache-2.0 qpdf; new dependency, row in `THIRD-PARTY-ASSETS.md`), loaded from `/assets`
+  when the tool opens, with a progress bar. A new file is read back before it is offered (AES-256 revision 6, asks for the password
+  when one was set, the chosen rights, the owner password); removing a password also removes the restrictions (with the open password, the owner password or, for a file that
+  opens without one, with none: qpdf's behaviour, ADR 0018 addendum 2026-12-08);
+  AES-128, RC4 and AES-256 files can be unlocked; passwords are stored NFKC-normalised, at most 127 bytes, repeated in the form, never
+  kept after the job; a missing owner password is replaced by a random one nobody knows. **PDF metadata** shows the information
+  dictionary, the XMP block, private data and the file ID of a PDF, edits title, author, subject, keywords and the two program fields
+  in place (the XMP block is rewritten to say the same; pages, bookmarks and forms stay) or strips all of it (every unreachable object
+  goes too); it warns about digital signatures. The spike (qpdf, `@cantoo/pdf-lib`, an own handler) is in the ADR: the fork leaves
+  the strings of an "encrypted" file in clear text and was rejected. Budgets 28 + 528 KiB and 23 + 204 KiB; the tools' own texts load with the tools, the shell script budget goes 74 to 75 KiB for their names and descriptions. Tests include pdf.js
+  (and Poppler, where installed) as independent readers of every file the tools write, a check of the AES-256 user entry written from
+  ISO 32000-2 with `node:crypto`, and end-to-end runs in Chromium and Firefox. (#255)
 - Two PDF converters (T-11, #16, [ADR 0013](docs/adr/0013-pdf-tools.md) addendum), fully in the browser, in workers, no new
   dependency. **Images to PDF**: JPEG, PNG, WebP, GIF and BMP (the kind is read from the bytes, not the name), one image per page
   in the order of a reorderable list; page size A4, Letter or fitted to the image (at 72, 96, 150 or 300 dpi), orientation,

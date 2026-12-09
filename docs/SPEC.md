@@ -359,7 +359,8 @@ Library candidates (license must be verified per version before adoption):
 |---|---|---|
 | PDF | merge, split, rotate/delete/reorder pages | pdf-lib, pdf.js (ADR 0013) |
 | PDF | images to PDF, PDF to images | pdf-lib (JPEG as it is, other formats decoded by the browser), pdf.js; the browser's own encoders for PNG/JPEG/WebP (no new dependency; ADR 0013 addendum, T-11) |
-| PDF | set/remove password, edit metadata | qpdf (WASM), pdf-lib |
+| PDF | set/remove password | qpdf 12.2 as WASM (`@neslinesli93/qpdf-wasm`, Apache-2.0 inside an ISC wrapper): AES-256, owner password and rights, read-back check of every file written; loads lazily with progress (ADR 0018, T-12) |
+| PDF | view/edit/strip metadata | pdf-lib in place (Info dictionary, XMP rewritten to match, strip removes every unreachable object); XMP read with the converter's XML reader (ADR 0018, T-12) |
 | PDF | compress | **light method first**: re-encode embedded images via pdf.js + pdf-lib, object-stream optimisation via qpdf. Ghostscript WASM (AGPL, very large) only as an optional, lazily loaded extra if the light method falls short; measured in spike T-13 |
 | Image | resize, crop, rotate | the browser decodes (`createImageBitmap`) and saves (`OffscreenCanvas`) in a worker; own pixel code for turn, flip, crop and the resize (area average down, Catmull-Rom up); no dependency (ADR 0019, T-14). wasm-vips stays a candidate for convert and compress |
 | Image | convert PNG/JPG/WebP/AVIF | wasm-vips or jSquash |
@@ -392,6 +393,7 @@ Rules
 - PDF page tools (merge, split, edit pages) write a new document from the chosen pages: a deleted
   page is gone from the file, bookmarks, form fields and document metadata are not carried over, and
   one operation takes at most 400 MiB of files and 10 000 pages (memory guard, ADR 0013).
+- The password tool never writes a file it has not read back (AES-256 revision 6, the open password asked for, the chosen rights); removing a password also removes the restrictions, with the open password, the owner password or, for a file that opens freely, with none (ADR 0018 addendum); a lost password cannot be recovered (ADR 0018). The metadata tool edits a file in place and says what it does not touch (signatures, picture metadata).
 
 ## 8. Hosting engine
 

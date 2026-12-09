@@ -193,7 +193,7 @@ come from neither package manager are in
 | zerovec-derive | 0.11.7 | Unicode-3.0 | [crates.io](https://crates.io/crates/zerovec-derive/0.11.7) |
 | zmij | 1.0.23 | MIT | [crates.io](https://crates.io/crates/zmij/1.0.23) |
 
-## npm (36)
+## npm (37)
 
 | Name | Version | License | Source |
 |---|---|---|---|
@@ -203,6 +203,7 @@ come from neither package manager are in
 | @jridgewell/sourcemap-codec | 1.6.0 | MIT | [npm](https://www.npmjs.com/package/@jridgewell/sourcemap-codec/v/1.6.0) |
 | @jridgewell/trace-mapping | 0.3.31 | MIT | [npm](https://www.npmjs.com/package/@jridgewell/trace-mapping/v/0.3.31) |
 | @mozra-the-great/kern | 0.18.0 | GPL-3.0-or-later | [release](https://github.com/Mozra-the-great/kern/releases/download/v0.18.0/mozra-the-great-kern-0.18.0.tgz) |
+| @neslinesli93/qpdf-wasm | 0.3.1 | ISC | [npm](https://www.npmjs.com/package/@neslinesli93/qpdf-wasm/v/0.3.1) |
 | @pdf-lib/standard-fonts | 1.0.0 | MIT | [npm](https://www.npmjs.com/package/@pdf-lib/standard-fonts/v/1.0.0) |
 | @pdf-lib/upng | 1.0.1 | MIT | [npm](https://www.npmjs.com/package/@pdf-lib/upng/v/1.0.1) |
 | @sveltejs/acorn-typescript | 1.0.13 | MIT | [npm](https://www.npmjs.com/package/@sveltejs/acorn-typescript/v/1.0.13) |

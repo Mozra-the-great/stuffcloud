@@ -198,7 +198,7 @@ proptest! {
     }
 
     #[test]
-    fn the_provisioning_uri_has_six_parameters_whatever_the_names(
+    fn the_provisioning_uri_has_five_parameters_whatever_the_names(
         issuer in "\\PC{0,30}",
         account in "\\PC{0,30}",
         secret in secret(),
@@ -211,7 +211,7 @@ proptest! {
         prop_assert_eq!(label.matches(':').count(), 1);
         prop_assert!(!label.contains(['/', '?', '#', '&', '=', ' ']));
         let parameters: Vec<&str> = query.split('&').collect();
-        prop_assert_eq!(parameters.len(), 6);
+        prop_assert_eq!(parameters.len(), 5);
         prop_assert!(parameters[0].starts_with("secret="));
         prop_assert!(parameters[1].starts_with("issuer="));
         prop_assert_eq!(&parameters[2..], ["algorithm=SHA1", "digits=6", "period=30"]);

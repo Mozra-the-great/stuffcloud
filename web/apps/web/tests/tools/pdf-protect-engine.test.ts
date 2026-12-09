@@ -485,7 +485,7 @@ describe('unlockPdf', () => {
     });
   });
 
-  it('lifts restrictions only for the owner password: the empty password and the open password are not enough', async () => {
+  it('lifts restrictions with the open password, the owner password and, for a file that opens freely, with none', async () => {
     const restricted = new Blob([
       await protectedBytes({
         openPassword: 'open-pw',
@@ -493,17 +493,25 @@ describe('unlockPdf', () => {
         permissions: { ...ALL_ALLOWED, copy: false },
       }),
     ]);
-    expect(await unlockPdf(restricted, 'open-pw', engine, none)).toEqual({
-      kind: 'unlock',
-      ok: false,
-      issue: 'owner-required',
-    });
-    const viaOwner = await unlockPdf(restricted, 'owner-pw', engine, none);
-    expect(viaOwner.ok).toBe(true);
-    if (viaOwner.ok) {
-      expect(await pdfJsPasswordCode(viaOwner.bytes)).toBeUndefined();
-      expect((await openWithPdfJs(viaOwner.bytes)).permissions).toBeNull();
+    for (const password of ['open-pw', 'owner-pw']) {
+      const unlocked = await unlockPdf(restricted, password, engine, none);
+      expect(unlocked.ok, password).toBe(true);
+      if (unlocked.ok) {
+        expect(await pdfJsPasswordCode(unlocked.bytes), password).toBeUndefined();
+        expect((await openWithPdfJs(unlocked.bytes)).permissions, password).toBeNull();
+      }
     }
+    // Neither the empty password nor a wrong one opens a file that asks for one.
+    for (const password of ['', 'wrong-pw']) {
+      expect(await unlockPdf(restricted, password, engine, none), password).toEqual({
+        kind: 'unlock',
+        ok: false,
+        issue: 'wrong-password',
+      });
+    }
+  });
+
+  it('lifts the restrictions of a file that opens without a password, with no password and with any typed text', async () => {
     const onlyRestricted = new Blob([
       await protectedBytes({
         openPassword: '',
@@ -511,12 +519,17 @@ describe('unlockPdf', () => {
         permissions: { ...ALL_ALLOWED, print: 'none' },
       }),
     ]);
-    expect(await unlockPdf(onlyRestricted, '', engine, none)).toEqual({
-      kind: 'unlock',
-      ok: false,
-      issue: 'owner-required',
-    });
-    expect((await unlockPdf(onlyRestricted, 'owner-pw', engine, none)).ok).toBe(true);
+    // The empty text, the owner password and a text that is no password at all end the same way.
+    for (const password of ['', 'owner-pw', 'not-a-password']) {
+      const unlocked = await unlockPdf(onlyRestricted, password, engine, none);
+      expect(unlocked.ok, password).toBe(true);
+      if (unlocked.ok) {
+        expect(await pdfJsPasswordCode(unlocked.bytes), password).toBeUndefined();
+        const opened = await openWithPdfJs(unlocked.bytes);
+        expect(opened.permissions, password).toBeNull();
+        expect(opened.pages, password).toBe(3);
+      }
+    }
   });
 
   it('unlocks a file with a password and no restrictions with that password, which is the open password', async () => {

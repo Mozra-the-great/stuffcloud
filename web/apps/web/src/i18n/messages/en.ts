@@ -1732,7 +1732,7 @@ export const en = {
   'pdfprot.opened.plain': '{name} has no password. You can protect it.',
   'pdfprot.opened.password': '{name} is protected by a password. Enter it to remove it.',
   'pdfprot.opened.restricted':
-    '{name} opens without a password but has restrictions. Enter the owner password to remove them.',
+    '{name} opens without a password but has restrictions. You can remove them without typing anything.',
   'pdfprot.mode': 'What do you want to do?',
   'pdfprot.mode.add': 'Add a password',
   'pdfprot.mode.remove': 'Remove a password',
@@ -1747,7 +1747,7 @@ export const en = {
   'pdfprot.show': 'Show passwords',
   'pdfprot.rights': 'What others may do with the file',
   'pdfprot.rightsHint':
-    'Viewers follow these rules, but they are not a lock: only the password to open the file keeps the content private.',
+    'Viewers follow these rules, but they are not a lock: anyone who can open the file can remove them, for example with this tool. Only the password to open the file keeps the content private.',
   'pdfprot.rightsNeedOwner': 'Enter an owner password to set restrictions.',
   'pdfprot.print': 'Printing',
   'pdfprot.print.full': 'Allowed',
@@ -1761,7 +1761,9 @@ export const en = {
     'A lost password cannot be recovered: nobody, including this tool, can open the file without it. Write them down before you protect the file.',
   'pdfprot.password': 'Password',
   'pdfprot.passwordHint':
-    'The password to open the file. If the file has restrictions, the owner password.',
+    'The password to open the file (the owner password works too). Removing the password removes the restrictions as well.',
+  'pdfprot.noPasswordNeeded':
+    'This file opens without a password, so none is needed. Removing the restrictions makes a copy that has none.',
   'pdfprot.start.add': 'Protect PDF',
   'pdfprot.start.remove': 'Remove password',
   'pdfprot.working.add': 'Protecting…',
@@ -1769,7 +1771,7 @@ export const en = {
   'pdfprot.cancelled': 'Cancelled.',
   'pdfprot.done.add':
     'Protected: {name} ({size}). Keep the passwords safe, they cannot be recovered.',
-  'pdfprot.done.remove': 'The password is removed: {name} ({size}).',
+  'pdfprot.done.remove': 'The password and the restrictions are removed: {name} ({size}).',
   'pdfprot.result': 'Result',
   'pdfprot.downloadFile': 'Download {name}',
   'pdfprot.problem.none': 'Enter a password to open the file, an owner password, or both.',
@@ -1782,8 +1784,6 @@ export const en = {
     '{name} already has a password or restrictions. Remove them first, then protect the file again.',
   'pdfprot.issue.notProtected': '{name} has no password and no restrictions.',
   'pdfprot.issue.wrongPassword': 'That password does not open {name}.',
-  'pdfprot.issue.ownerRequired':
-    '{name} has restrictions. Only the owner password removes them; the password to open the file is not enough.',
   'pdfprot.issue.unverified':
     'The new file did not pass the check that it asks for the password, so it was not made available. Nothing was uploaded. Please try again.',
   'pdfprot.issue.engine':

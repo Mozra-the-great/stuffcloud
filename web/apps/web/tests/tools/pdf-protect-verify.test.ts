@@ -422,25 +422,11 @@ describe('unlockPdf never gives out a file that still asks for a password', () =
     });
   });
 
-  it('calls a file broken when qpdf cannot write the copy, or cannot report on it', async () => {
+  it('calls a file broken when qpdf cannot write the copy', async () => {
     const cannotWrite = tamper(base, (args) =>
       args.includes('--decrypt') ? { status: 2, errors: 'x' } : undefined,
     );
     expect(await unlockPdf(await locked(), 'open', cannotWrite, none)).toEqual({
-      kind: 'unlock',
-      ok: false,
-      issue: 'broken',
-    });
-    const noReport = tamper(base, (args) =>
-      args.includes('--json') ? { status: 2, errors: 'x' } : undefined,
-    );
-    expect(await unlockPdf(await locked(), 'open', noReport, none)).toEqual({
-      kind: 'unlock',
-      ok: false,
-      issue: 'broken',
-    });
-    const garbled = rewriteReport(() => ({}));
-    expect(await unlockPdf(await locked(), 'open', garbled, none)).toEqual({
       kind: 'unlock',
       ok: false,
       issue: 'broken',
@@ -454,20 +440,30 @@ describe('unlockPdf never gives out a file that still asks for a password', () =
     expect((await unlockPdf(await locked(), 'open', engine, none)).ok).toBe(true);
   });
 
-  it('lifts nothing when the owner matched flag is the only thing missing', async () => {
+  it('checks the copy of a file that opens without a password as well', async () => {
     const restricted = await protectPdf(await source(), { ...ownerOnly }, base, none);
     if (!restricted.ok) {
       throw new Error('setup');
     }
     const blob = new Blob([restricted.bytes]);
-    const claimsOwner = rewriteReport((json) => ({
-      encrypt: { ...encrypt(json), ownerpasswordmatched: true },
-    }));
-    expect((await unlockPdf(blob, '', claimsOwner, none)).ok).toBe(true);
-    expect(await unlockPdf(blob, '', base, none)).toEqual({
+    expect((await unlockPdf(blob, '', base, none)).ok).toBe(true);
+    const cannotWrite = tamper(base, (args) =>
+      args.includes('--decrypt') ? { status: 2, errors: 'x' } : undefined,
+    );
+    expect(await unlockPdf(blob, '', cannotWrite, none)).toEqual({
       kind: 'unlock',
       ok: false,
-      issue: 'owner-required',
+      issue: 'broken',
+    });
+    const stillEncrypted = tamper(base, (args, result) =>
+      args[0] === '--requires-password' && args.at(-1) === '/output.pdf'
+        ? { ...result, status: 3, errors: '' }
+        : undefined,
+    );
+    expect(await unlockPdf(blob, '', stillEncrypted, none)).toEqual({
+      kind: 'unlock',
+      ok: false,
+      issue: 'unverified',
     });
   });
 });

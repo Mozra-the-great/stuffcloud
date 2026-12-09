@@ -107,7 +107,9 @@
       protection !== undefined &&
       modeIssue === undefined &&
       !working &&
-      (mode === 'add' ? addProblem === undefined && repeatsMatch : removePassword !== ''),
+      (mode === 'add'
+        ? addProblem === undefined && repeatsMatch
+        : protection === 'restricted' || removePassword !== ''),
   );
   const passwordType = $derived(showPasswords ? 'text' : 'password');
   const sharePercent = $derived(Math.round(engineShare * 100));
@@ -410,6 +412,10 @@
         {:else if needsRepeat}
           <p class="hint">{t('pdfprot.problem.repeat')}</p>
         {/if}
+      </div>
+    {:else if modeIssue === undefined && protection === 'restricted'}
+      <div class="options">
+        <p class="hint">{t('pdfprot.noPasswordNeeded')}</p>
       </div>
     {:else if modeIssue === undefined}
       <div class="options">

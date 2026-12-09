@@ -157,7 +157,7 @@ test.describe('pdf-protect', () => {
     expect(await pageWidths(unlocked)).toEqual([100, 101, 102]);
   });
 
-  test('restricts what a viewer allows with an owner password, and only that password lifts it', async ({
+  test('restricts what a viewer allows with an owner password, and removing the protection lifts the restrictions', async ({
     page,
     net,
     a11y,
@@ -195,13 +195,62 @@ test.describe('pdf-protect', () => {
       .locator('input[type="file"]')
       .setInputFiles(pdfSample('rules_protected.pdf', restricted));
     await expect(status(page)).toHaveText(
-      'rules_protected.pdf opens without a password but has restrictions. Enter the owner password to remove them.',
+      'rules_protected.pdf opens without a password but has restrictions. You can remove them without typing anything.',
     );
-    await page.getByLabel('Password', { exact: true }).fill(BOSS);
-    await page.getByRole('button', { name: 'Remove password' }).click();
+    // The file opens freely, so the form asks for nothing: no password field, the button is ready.
+    await expect(page.getByLabel('Password', { exact: true })).toHaveCount(0);
     await expect(
-      page.getByRole('link', { name: 'Download rules_protected_unlocked.pdf' }),
+      page.getByText(/^This file opens without a password, so none is needed\./),
     ).toBeVisible();
+    await a11y.check(page, 'pdf-protect remove restrictions only');
+    await page.getByRole('button', { name: 'Remove password' }).click();
+    const link = page.getByRole('link', { name: 'Download rules_protected_unlocked.pdf' });
+    await expect(link).toBeVisible();
+    await expect(status(page)).toContainText('The password and the restrictions are removed');
+    const download = page.waitForEvent('download');
+    await link.click();
+    const unlocked = await downloaded(await download);
+    expect(await passwordCode(unlocked)).toBeUndefined();
+    const reopened = await openWithPdfJs(unlocked);
+    expect(reopened.text).toBe('LIMITED');
+    // no restriction is left: pdf.js reports no permission list for a file that is not encrypted
+    expect(reopened.permissions).toBeNull();
+    if (hasPoppler()) {
+      expect(popplerText(unlocked)).toBe('LIMITED');
+    }
+  });
+
+  test('takes the restrictions off together with the open password, and also with the owner password', async ({
+    page,
+    net,
+  }) => {
+    net.watch(Buffer.from(BOSS));
+    net.watch(Buffer.from(SECRET));
+    const original = await makePdf(1, { text: 'BOTH' });
+    await openFile(page, net, original, 'both.pdf', /has no password/);
+    await page.getByLabel(OPEN, { exact: true }).fill(SECRET);
+    await page.getByLabel(OPEN_AGAIN).fill(SECRET);
+    await page.getByLabel(OWNER, { exact: true }).fill(BOSS);
+    await page.getByLabel(OWNER_AGAIN).fill(BOSS);
+    await page.getByLabel('Copy text and pictures').uncheck();
+    const both = pdfSample('both_protected.pdf', await protect(page, 'both_protected.pdf'));
+    for (const password of [SECRET, BOSS]) {
+      await page.locator('input[type="file"]').setInputFiles(both);
+      await expect(status(page)).toHaveText(
+        'both_protected.pdf is protected by a password. Enter it to remove it.',
+      );
+      await page.getByLabel('Password', { exact: true }).fill(password);
+      await page.getByRole('button', { name: 'Remove password' }).click();
+      const link = page.getByRole('link', { name: 'Download both_protected_unlocked.pdf' });
+      await expect(link).toBeVisible();
+      const download = page.waitForEvent('download');
+      await link.click();
+      const unlocked = await downloaded(await download);
+      expect(await passwordCode(unlocked), password).toBeUndefined();
+      const opened = await openWithPdfJs(unlocked);
+      expect(opened.text, password).toBe('BOTH');
+      expect(opened.permissions, password).toBeNull();
+    }
   });
 
   test('shows the passwords only on request, and keeps them off the page address', async ({

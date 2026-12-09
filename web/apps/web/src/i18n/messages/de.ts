@@ -1775,7 +1775,7 @@ export const de: Readonly<Record<MessageKey, Message>> = {
   'pdfprot.opened.password':
     '{name} ist mit einem Passwort geschützt. Gib es ein, um es zu entfernen.',
   'pdfprot.opened.restricted':
-    '{name} lässt sich ohne Passwort öffnen, hat aber Einschränkungen. Gib das Besitzer-Passwort ein, um sie zu entfernen.',
+    '{name} lässt sich ohne Passwort öffnen, hat aber Einschränkungen. Du kannst sie entfernen, ohne etwas einzugeben.',
   'pdfprot.mode': 'Was möchtest du tun?',
   'pdfprot.mode.add': 'Passwort hinzufügen',
   'pdfprot.mode.remove': 'Passwort entfernen',
@@ -1790,7 +1790,7 @@ export const de: Readonly<Record<MessageKey, Message>> = {
   'pdfprot.show': 'Passwörter anzeigen',
   'pdfprot.rights': 'Was andere mit der Datei tun dürfen',
   'pdfprot.rightsHint':
-    'PDF-Programme halten sich an diese Regeln, sie sind aber kein Schloss: Nur das Passwort zum Öffnen hält den Inhalt privat.',
+    'PDF-Programme halten sich an diese Regeln, sie sind aber kein Schloss: Wer die Datei öffnen kann, kann sie auch entfernen, zum Beispiel mit diesem Tool. Nur das Passwort zum Öffnen hält den Inhalt privat.',
   'pdfprot.rightsNeedOwner': 'Gib ein Besitzer-Passwort ein, um Einschränkungen festzulegen.',
   'pdfprot.print': 'Drucken',
   'pdfprot.print.full': 'Erlaubt',
@@ -1804,7 +1804,9 @@ export const de: Readonly<Record<MessageKey, Message>> = {
     'Ein vergessenes Passwort lässt sich nicht wiederherstellen: Niemand, auch dieses Tool nicht, kann die Datei ohne es öffnen. Notiere sie dir, bevor du die Datei schützt.',
   'pdfprot.password': 'Passwort',
   'pdfprot.passwordHint':
-    'Das Passwort zum Öffnen der Datei. Hat die Datei Einschränkungen, das Besitzer-Passwort.',
+    'Das Passwort zum Öffnen der Datei (das Besitzer-Passwort geht auch). Wer das Passwort entfernt, entfernt auch die Einschränkungen.',
+  'pdfprot.noPasswordNeeded':
+    'Diese Datei lässt sich ohne Passwort öffnen, deshalb ist keins nötig. Das Entfernen der Einschränkungen erstellt eine Kopie ohne sie.',
   'pdfprot.start.add': 'PDF schützen',
   'pdfprot.start.remove': 'Passwort entfernen',
   'pdfprot.working.add': 'Wird geschützt…',
@@ -1812,7 +1814,7 @@ export const de: Readonly<Record<MessageKey, Message>> = {
   'pdfprot.cancelled': 'Abgebrochen.',
   'pdfprot.done.add':
     'Geschützt: {name} ({size}). Bewahre die Passwörter gut auf, sie lassen sich nicht wiederherstellen.',
-  'pdfprot.done.remove': 'Das Passwort ist entfernt: {name} ({size}).',
+  'pdfprot.done.remove': 'Das Passwort und die Einschränkungen sind entfernt: {name} ({size}).',
   'pdfprot.result': 'Ergebnis',
   'pdfprot.downloadFile': '{name} herunterladen',
   'pdfprot.problem.none': 'Gib ein Passwort zum Öffnen, ein Besitzer-Passwort oder beides ein.',
@@ -1825,8 +1827,6 @@ export const de: Readonly<Record<MessageKey, Message>> = {
     '{name} hat schon ein Passwort oder Einschränkungen. Entferne sie zuerst und schütze die Datei dann neu.',
   'pdfprot.issue.notProtected': '{name} hat weder ein Passwort noch Einschränkungen.',
   'pdfprot.issue.wrongPassword': 'Dieses Passwort öffnet {name} nicht.',
-  'pdfprot.issue.ownerRequired':
-    '{name} hat Einschränkungen. Nur das Besitzer-Passwort entfernt sie; das Passwort zum Öffnen reicht nicht.',
   'pdfprot.issue.unverified':
     'Die neue Datei hat die Prüfung nicht bestanden, ob sie nach dem Passwort fragt, und wurde deshalb nicht bereitgestellt. Es wurde nichts hochgeladen. Bitte versuche es noch einmal.',
   'pdfprot.issue.engine':

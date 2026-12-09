@@ -298,7 +298,6 @@ describe('texts', () => {
     'already-protected',
     'not-protected',
     'wrong-password',
-    'owner-required',
     'unverified',
     'engine',
   ];
@@ -311,7 +310,6 @@ describe('texts', () => {
     );
     expect(protectIssueText('too-large', 'a.pdf')).toContain('400');
     expect(protectIssueText('wrong-password', 'a.pdf')).toBe('That password does not open a.pdf.');
-    expect(protectIssueText('owner-required', 'a.pdf')).toContain('owner password');
     expect(protectIssueText('already-protected', 'a.pdf')).toContain('a.pdf');
     expect(protectIssueText('not-protected', 'a.pdf')).toContain('a.pdf');
     expect(protectIssueText('out-of-memory', 'a.pdf')).toContain('a.pdf');

@@ -63,13 +63,21 @@ describe.each([
 });
 
 describe('a file with an open password and restrictions, protected the old way', () => {
-  it('needs the owner password to lift them', async () => {
+  it('loses them with the open password and with the owner password', async () => {
     const bytes = await legacy('128', ['--use-aes=y', '--print=none']);
-    expect(await unlockPdf(new Blob([bytes]), 'user1', engine, none)).toEqual({
+    expect(await pdfJsPasswordCode(bytes)).toBe(1);
+    for (const password of ['user1', 'owner1']) {
+      const result = await unlockPdf(new Blob([bytes]), password, engine, none);
+      expect(result.ok, password).toBe(true);
+      if (result.ok) {
+        expect(await pdfJsPasswordCode(result.bytes), password).toBeUndefined();
+        expect((await openWithPdfJs(result.bytes)).permissions, password).toBeNull();
+      }
+    }
+    expect(await unlockPdf(new Blob([bytes]), 'nope', engine, none)).toEqual({
       kind: 'unlock',
       ok: false,
-      issue: 'owner-required',
+      issue: 'wrong-password',
     });
-    expect((await unlockPdf(new Blob([bytes]), 'owner1', engine, none)).ok).toBe(true);
   });
 });

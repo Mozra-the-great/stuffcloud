@@ -1,6 +1,6 @@
 # ADR 0018: PDF passwords and metadata: qpdf as WebAssembly, pdf-lib for metadata
 
-- Status: Accepted
+- Status: Accepted (decision 6, removing a password: addendum 2026-12-08)
 - Date: 2026-12-04
 - Decided in: issue [#17](https://github.com/Mozra-the-great/stuffcloud/issues/17) (T-12),
   [SPEC 7](../SPEC.md#7-toolbox)
@@ -152,3 +152,35 @@ salts or IVs (tested).
 - [ADR 0004](0004-client-side-tools.md), [ADR 0012](0012-tool-registry-and-worker-pool.md),
   [ADR 0013](0013-pdf-tools.md)
 - [`docs/THIRD-PARTY-ASSETS.md`](../THIRD-PARTY-ASSETS.md) (the qpdf row)
+
+## Addendum 2026-12-08: removing a password also removes the restrictions
+
+Decided by the operator (question SF33, answer b) while PR [#255](https://github.com/Mozra-the-great/stuffcloud/pull/255)
+was in review. Decision 6 above stays as it was written; this addendum replaces its rule about
+restrictions.
+
+- **What changes.** Removing the protection lifts the restrictions (printing, copying, editing, ...) together
+  with the encryption in every case where the file can be opened: with the open password, with the owner
+  password, and with no password at all when the file opens without one (a file that only has restrictions).
+  The `owner-required` issue and its two messages are gone; `unlockPdf` no longer reads the encryption report
+  of the input, it opens the file the way a viewer does (probe without a password, then the typed password in
+  its three spellings) and writes it with `--decrypt`.
+- **Why.** The restrictions are advice to a viewer, not a lock (the page says so, and now says that anyone who
+  can open the file can remove them, for example with this tool): qpdf, and most "unlock PDF" pages, do
+  exactly this, so a rule that only the owner password lifts them protected nothing and surprised visitors
+  who own the file and hold its open password. The opinion that decision 6 recorded ("not what a password
+  tool should do quietly") is answered by saying it aloud: the result text names the restrictions ("The
+  password and the restrictions are removed"), and a file that opens freely says "You can remove them
+  without typing anything".
+- **A file that opens without a password** shows no password field in the remove form, only that sentence; a
+  password typed for such a file in an older form would not be looked at (the engine ignores it, a test pins
+  that). A file that asks for a password still refuses the empty text and any wrong one with the "does not
+  open" message.
+- **Unchanged.** The output is still checked (it must not be encrypted any more, else `unverified`), AES-128,
+  RC4 and AES-256 inputs all work, and adding restrictions still needs an owner password.
+- **Tests.** Both sides of every boundary: open password, owner password, no password, a typed text for a
+  file that opens freely, empty and wrong text for a file that asks, restrictions of every degree (print low
+  and none), legacy RC4 and AES-128 files, the arguments qpdf gets (a password file only when a password
+  opened the file, no report requested), qpdf failing to write or leaving the copy encrypted, the form in
+  both languages' flow (component tests) and the end-to-end spec in Chromium and Firefox with pdf.js reading
+  the result.

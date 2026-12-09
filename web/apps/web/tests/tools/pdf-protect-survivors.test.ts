@@ -165,27 +165,64 @@ describe('the progress of the engine download', () => {
   });
 });
 
-describe('unlockPdf and the right to print', () => {
-  it('counts a file as restricted when it withholds high quality printing only, or printing only in part', async () => {
-    const low = await protectedWith({ ...both, permissions: { ...ALL_ALLOWED, print: 'low' } });
-    expect(await unlockPdf(low, 'open', base, none)).toEqual({
+describe('unlockPdf and the rights of the file', () => {
+  it('lifts a withheld right, however little of it is withheld, with the open password', async () => {
+    for (const print of ['low', 'none'] as const) {
+      const restricted = await protectedWith({
+        ...both,
+        permissions: { ...ALL_ALLOWED, print },
+      });
+      const result = await unlockPdf(restricted, 'open', base, none);
+      expect(result.ok, print).toBe(true);
+    }
+  });
+
+  it('does not ask qpdf for the rights of the file: what they are does not change what is written', async () => {
+    const asked: (readonly string[])[] = [];
+    const engine = tamper(base, (args) => {
+      asked.push(args);
+      return undefined;
+    });
+    expect((await unlockPdf(await protectedWith(both), 'open', engine, none)).ok).toBe(true);
+    expect(asked.some((args) => args.includes('--json'))).toBe(false);
+  });
+
+  it('writes no password file for a file that opens freely, even when a password was typed', async () => {
+    const watched = watching(base);
+    const freely = await protectedWith({ ...both, openPassword: '' });
+    expect((await unlockPdf(freely, 'typed anyway', watched.deps, none)).ok).toBe(true);
+    expect(watched.writes).toEqual(['/input.pdf']);
+  });
+
+  it('does not decrypt a file qpdf cannot check, even when the file is not encrypted', async () => {
+    const unreadable = tamper(base, (args, result) =>
+      args[0] === '--check' && args.at(-1) === '/input.pdf' ? { ...result, status: 2 } : undefined,
+    );
+    expect(await unlockPdf(await plain(), '', unreadable, none)).toEqual({
       kind: 'unlock',
       ok: false,
-      issue: 'owner-required',
+      issue: 'broken',
     });
-    const locked = await protectedWith(open);
-    const oddReport = rewriting(withCapabilities({ printlow: false }), () => true);
-    expect(await unlockPdf(locked, 'open', oddReport, none)).toEqual({
-      kind: 'unlock',
-      ok: false,
-      issue: 'owner-required',
+  });
+
+  it('gives qpdf the password for a file that asks for one and none for a file that opens freely', async () => {
+    const decrypts: (readonly string[])[] = [];
+    const engine = tamper(base, (args) => {
+      if (args.includes('--decrypt')) {
+        decrypts.push(args);
+      }
+      return undefined;
     });
-    const otherOdd = rewriting(withCapabilities({ printhigh: false }), () => true);
-    expect(await unlockPdf(locked, 'open', otherOdd, none)).toEqual({
-      kind: 'unlock',
-      ok: false,
-      issue: 'owner-required',
-    });
+    expect((await unlockPdf(await protectedWith(both), 'open', engine, none)).ok).toBe(true);
+    expect(decrypts.at(-1)).toEqual([
+      '--decrypt',
+      '--password-file=/password',
+      '/input.pdf',
+      '/output.pdf',
+    ]);
+    const freely = await protectedWith({ ...both, openPassword: '' });
+    expect((await unlockPdf(freely, 'typed anyway', engine, none)).ok).toBe(true);
+    expect(decrypts.at(-1)).toEqual(['--decrypt', '/input.pdf', '/output.pdf']);
   });
 });
 

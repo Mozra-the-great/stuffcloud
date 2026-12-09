@@ -402,7 +402,9 @@ describe('pdf-protect', () => {
     await user.click(button('Remove password'));
     const link = await screen.findByRole('link', { name: 'Download secret_unlocked.pdf' });
     expect(link.getAttribute('download')).toBe('secret_unlocked.pdf');
-    expect(status().textContent).toMatch(/^The password is removed: secret_unlocked\.pdf \(/);
+    expect(status().textContent).toMatch(
+      /^The password and the restrictions are removed: secret_unlocked\.pdf \(/,
+    );
     expect(runner().calls.find((call) => call.kind === 'unlock')).toMatchObject({
       password: 'sesame',
     });
@@ -431,34 +433,52 @@ describe('pdf-protect', () => {
     expect(alert().textContent).toBe('');
   });
 
-  it('asks for the owner password of a file that has restrictions, and says a wrong one is wrong', async () => {
+  it('takes the restrictions off with the open password as well as with the owner password, and says a wrong one is wrong', async () => {
     const view = await openTool(manifest);
     const restricted = await lockedFile('limited.pdf', 'sesame', 'boss');
     const user = await open(view.main, restricted, /protected by a password/);
-    await user.type(field('Password'), 'sesame');
-    await user.click(button('Remove password'));
-    await waitFor(() => {
-      expect(alert().textContent).toContain('Only the owner password removes them');
-    });
-    await user.clear(field('Password'));
     await user.type(field('Password'), 'x');
     await user.click(button('Remove password'));
     await waitFor(() => {
       expect(alert().textContent).toBe('That password does not open limited.pdf.');
     });
     await user.clear(field('Password'));
+    await user.type(field('Password'), 'sesame');
+    await user.click(button('Remove password'));
+    await screen.findByRole('link', { name: 'Download limited_unlocked.pdf' });
+    expect(alert().textContent).toBe('');
+    expect(status().textContent).toMatch(/^The password and the restrictions are removed: /);
+    expect(
+      await runner().run({ kind: 'inspect', file: lastResult(urls.created.at(-1)) }),
+    ).toMatchObject({ protection: 'plain' });
+    // the owner password works too
+    await user.upload(fileField(view.main), [await lockedFile('limited.pdf', 'sesame', 'boss')]);
+    await waitFor(() => {
+      expect(status().textContent).toMatch(/protected by a password/);
+    });
     await user.type(field('Password'), 'boss');
     await user.click(button('Remove password'));
     await screen.findByRole('link', { name: 'Download limited_unlocked.pdf' });
   });
 
-  it('offers a file that only has restrictions the same way', async () => {
+  it('removes the restrictions of a file that opens freely without asking for anything', async () => {
     const view = await openTool(manifest);
     const restricted = await lockedFile('free.pdf', '', 'boss');
     const user = await open(view.main, restricted, /opens without a password but has restrictions/);
-    await user.type(field('Password'), 'boss');
+    expect(status().textContent).toBe(
+      'free.pdf opens without a password but has restrictions. You can remove them without typing anything.',
+    );
+    expect(screen.queryByLabelText('Password', { exact: true })).toBeNull();
+    expect(
+      screen.getByText(/^This file opens without a password, so none is needed\./),
+    ).toBeDefined();
+    expect(disabled('Remove password')).toBe(false);
     await user.click(button('Remove password'));
     await screen.findByRole('link', { name: 'Download free_unlocked.pdf' });
+    expect(runner().calls.find((call) => call.kind === 'unlock')).toMatchObject({ password: '' });
+    expect(
+      await runner().run({ kind: 'inspect', file: lastResult(urls.created.at(-1)) }),
+    ).toMatchObject({ protection: 'plain' });
   });
 
   it('says at once that the other mode has nothing to do for this file', async () => {

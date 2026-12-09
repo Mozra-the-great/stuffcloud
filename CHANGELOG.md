@@ -13,7 +13,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   and forms, page assembly), or removes a password the visitor knows; it runs qpdf 12.2 compiled to WebAssembly
   (`@neslinesli93/qpdf-wasm` 0.3.1: ISC wrapper, Apache-2.0 qpdf; new dependency, row in `THIRD-PARTY-ASSETS.md`), loaded from `/assets`
   when the tool opens, with a progress bar. A new file is read back before it is offered (AES-256 revision 6, asks for the password
-  when one was set, the chosen rights, the owner password); a file with restrictions is unlocked only with the owner password;
+  when one was set, the chosen rights, the owner password); removing a password also removes the restrictions (with the open password, the owner password or, for a file that
+  opens without one, with none: qpdf's behaviour, ADR 0018 addendum 2026-12-08);
   AES-128, RC4 and AES-256 files can be unlocked; passwords are stored NFKC-normalised, at most 127 bytes, repeated in the form, never
   kept after the job; a missing owner password is replaced by a random one nobody knows. **PDF metadata** shows the information
   dictionary, the XMP block, private data and the file ID of a PDF, edits title, author, subject, keywords and the two program fields

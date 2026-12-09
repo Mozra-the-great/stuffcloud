@@ -212,18 +212,6 @@ export function rightsMatch(found: EncryptionReport, asked: Permissions): boolea
   );
 }
 
-function isRestricted(found: EncryptionReport): boolean {
-  return !(
-    found.printHigh &&
-    found.printLow &&
-    found.extract &&
-    found.modifyOther &&
-    found.annotations &&
-    found.forms &&
-    found.assembly
-  );
-}
-
 /** Tells what protection a PDF has: none, a password to open it, or restrictions only. */
 export async function inspectPdf(
   file: Blob,
@@ -326,9 +314,11 @@ function verifyProtected(module: QpdfModule, options: ProtectOptions): boolean {
 }
 
 /**
- * Writes a copy of `file` without password and without restrictions. The password is tried as
- * typed and in the two Unicode normalisations a viewer may have used. A file with restrictions is
- * only unlocked with its owner password: the open password does not grant the right to lift them.
+ * Writes a copy of `file` without password and without restrictions (ADR 0018, addendum 2026-12-08).
+ * A file that opens without a password needs none: its restrictions go with the encryption. A file
+ * that asks for one is opened with the password as typed or in the two Unicode normalisations a
+ * viewer may have used; the open password and the owner password both do. This is what qpdf does:
+ * the restrictions are advice to a viewer, and whoever can open the file can copy it anyway.
  */
 export async function unlockPdf(
   file: Blob,
@@ -349,22 +339,26 @@ export async function unlockPdf(
     if (state === 'plain') {
       return { kind: 'unlock', ...fail('not-protected') };
     }
-    const accepted = passwordCandidates(password).find(
-      (candidate) => probe(module, INPUT, candidate) === 'open',
-    );
-    if (accepted === undefined) {
-      return { kind: 'unlock', ...fail('wrong-password') };
-    }
-    const found = report(module, INPUT, accepted);
-    if (found === undefined) {
-      return { kind: 'unlock', ...fail('broken') };
-    }
-    if (isRestricted(found) && !found.ownerMatched) {
-      return { kind: 'unlock', ...fail('owner-required') };
+    // `open`: restrictions only, nothing to type (a password given anyway is not looked at).
+    let accepted: string | undefined;
+    if (state === 'needed') {
+      accepted = passwordCandidates(password).find(
+        (candidate) => probe(module, INPUT, candidate) === 'open',
+      );
+      if (accepted === undefined) {
+        return { kind: 'unlock', ...fail('wrong-password') };
+      }
     }
     progress(3, 4);
-    writeText(module, PASSWORD, accepted);
-    const { status } = module.run(['--decrypt', `--password-file=${PASSWORD}`, INPUT, OUTPUT]);
+    if (accepted !== undefined) {
+      writeText(module, PASSWORD, accepted);
+    }
+    const { status } = module.run([
+      '--decrypt',
+      ...(accepted === undefined ? [] : [`--password-file=${PASSWORD}`]),
+      INPUT,
+      OUTPUT,
+    ]);
     if (!isDone(status)) {
       return { kind: 'unlock', ...fail('broken') };
     }

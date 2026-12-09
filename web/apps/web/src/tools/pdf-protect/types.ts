@@ -15,8 +15,6 @@ export type ProtectIssue =
   | 'not-protected'
   /** The password the visitor gave opens nothing. */
   | 'wrong-password'
-  /** The file has restrictions and the password given is not the owner password. */
-  | 'owner-required'
   /** The finished file did not pass the check that it asks for the password. */
   | 'unverified'
   /** The PDF engine (a WebAssembly file of the app) could not be loaded or crashed. */

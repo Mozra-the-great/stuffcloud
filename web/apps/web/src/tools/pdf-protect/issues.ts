@@ -11,7 +11,6 @@ const ISSUE_KEYS: Readonly<Record<ProtectIssue, MessageKey>> = {
   'already-protected': 'pdfprot.issue.alreadyProtected',
   'not-protected': 'pdfprot.issue.notProtected',
   'wrong-password': 'pdfprot.issue.wrongPassword',
-  'owner-required': 'pdfprot.issue.ownerRequired',
   unverified: 'pdfprot.issue.unverified',
   engine: 'pdfprot.issue.engine',
 };

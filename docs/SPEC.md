@@ -393,7 +393,7 @@ Rules
 - PDF page tools (merge, split, edit pages) write a new document from the chosen pages: a deleted
   page is gone from the file, bookmarks, form fields and document metadata are not carried over, and
   one operation takes at most 400 MiB of files and 10 000 pages (memory guard, ADR 0013).
-- The password tool never writes a file it has not read back (AES-256 revision 6, the open password asked for, the chosen rights); a file with rights withheld is unlocked only with its owner password; a lost password cannot be recovered (ADR 0018). The metadata tool edits a file in place and says what it does not touch (signatures, picture metadata).
+- The password tool never writes a file it has not read back (AES-256 revision 6, the open password asked for, the chosen rights); removing a password also removes the restrictions, with the open password, the owner password or, for a file that opens freely, with none (ADR 0018 addendum); a lost password cannot be recovered (ADR 0018). The metadata tool edits a file in place and says what it does not touch (signatures, picture metadata).
 
 ## 8. Hosting engine
 

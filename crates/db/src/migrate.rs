@@ -43,6 +43,11 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "accounts",
         sql: include_str!("../migrations/0003_accounts.sql"),
     },
+    Migration {
+        version: 4,
+        name: "second_factor",
+        sql: include_str!("../migrations/0004_second_factor.sql"),
+    },
 ];
 
 /// What [`migrate`] did.
@@ -383,6 +388,7 @@ mod tests {
                 "recovery_codes",
                 "resources",
                 "schema_migrations",
+                "second_factor_challenges",
                 "sessions",
                 "sqlite_sequence",
                 "users"

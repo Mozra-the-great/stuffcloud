@@ -82,6 +82,10 @@ pub struct Session {
     pub created_at: i64,
     /// Unix milliseconds of the last recorded use.
     pub last_seen_at: i64,
+    /// When the person last entered the password (and second factor) again on this session
+    /// (step-up, A-05); `None` when never. Whether it still counts is
+    /// `stuffcloud_core::second_factor::step_up_active`.
+    pub stepped_up_at: Option<i64>,
 }
 
 /// Result of [`Database::find_session`].
@@ -122,7 +126,18 @@ pub struct RoleChange {
 }
 
 /// The columns [`Database::find_session`] reads: the session and its account.
-type SessionRow = (i64, Vec<u8>, i64, i64, i64, String, String, String, i64);
+type SessionRow = (
+    i64,
+    Vec<u8>,
+    i64,
+    i64,
+    i64,
+    String,
+    String,
+    String,
+    i64,
+    Option<i64>,
+);
 
 /// Adds a security event to the audit log.
 pub(crate) fn audit(
@@ -190,7 +205,7 @@ fn read_session_row(conn: &Connection, hash: &TokenHash) -> Result<Option<Sessio
     Ok(conn
         .query_row(
             "SELECT s.id, s.csrf_hash, s.created_at, s.last_seen_at,
-                    u.id, u.login, u.kind, u.role, u.created_at
+                    u.id, u.login, u.kind, u.role, u.created_at, s.stepped_up_at
              FROM sessions s JOIN users u ON u.id = s.user_id
              WHERE s.token_hash = ?1",
             [&hash[..]],
@@ -205,6 +220,7 @@ fn read_session_row(conn: &Connection, hash: &TokenHash) -> Result<Option<Sessio
                     row.get(6)?,
                     row.get(7)?,
                     row.get(8)?,
+                    row.get(9)?,
                 ))
             },
         )
@@ -231,13 +247,15 @@ fn session_needs_write(row: &SessionRow, timeouts: &Timeouts, now: i64) -> bool 
 
 /// The session of a stored row.
 fn session_from(row: SessionRow) -> Result<Session, DbError> {
-    let (id, csrf, created_at, last_seen_at, user_id, login, kind, role, user_created) = row;
+    let (id, csrf, created_at, last_seen_at, user_id, login, kind, role, user_created, stepped_up) =
+        row;
     Ok(Session {
         id,
         user: user_from(user_id, login, &kind, &role, user_created)?,
         csrf_hash: hash_from(&csrf)?,
         created_at,
         last_seen_at,
+        stepped_up_at: stepped_up,
     })
 }
 
@@ -504,6 +522,7 @@ impl Database {
             csrf_hash: new.csrf_hash,
             created_at: now,
             last_seen_at: now,
+            stepped_up_at: None,
         })
     }
 

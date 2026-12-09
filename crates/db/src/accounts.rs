@@ -15,6 +15,7 @@ use stuffcloud_core::account::{Email, Identifier, Login};
 use stuffcloud_core::session::{Role, UserKind};
 
 use crate::auth::{USER_KIND, User, actor, audit, end_all, read_user, user_from};
+use crate::second_factor::purge_challenges;
 use crate::{Database, DbError, TokenHash};
 
 /// Audit kind of invitation rows.
@@ -729,7 +730,8 @@ impl Database {
         Ok(Some(user))
     }
 
-    /// Deletes the invitations and reset tokens that have expired at `now`; returns how many.
+    /// Deletes the invitations, reset tokens and sign-in challenges that have expired at `now`;
+    /// returns how many.
     ///
     /// # Errors
     ///
@@ -739,8 +741,11 @@ impl Database {
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let invitations = tx.execute("DELETE FROM invitations WHERE expires_at <= ?1", [now])?;
         let resets = tx.execute("DELETE FROM password_resets WHERE expires_at <= ?1", [now])?;
+        let challenges = purge_challenges(&tx, now)?;
         tx.commit()?;
-        Ok(invitations.saturating_add(resets))
+        Ok(invitations
+            .saturating_add(resets)
+            .saturating_add(challenges))
     }
 }
 

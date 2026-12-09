@@ -352,3 +352,22 @@ export function avifFile(options: AvifBoxes): Uint8Array<ArrayBuffer> {
   );
   return bytes(ftyp, meta, box('mdat', 0));
 }
+
+/** A PNG (8 bits, colour type 6) with the pixels of `raster`, written plainly, the way a fast encoder does. */
+export function pngOf(raster: {
+  readonly width: number;
+  readonly height: number;
+  readonly data: Uint8ClampedArray;
+}): Uint8Array<ArrayBuffer> {
+  const stride = raster.width * 4;
+  const raw = new Uint8Array((stride + 1) * raster.height);
+  for (let y = 0; y < raster.height; y += 1) {
+    raw.set(raster.data.subarray(y * stride, (y + 1) * stride), y * (stride + 1) + 1);
+  }
+  return bytes(
+    [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a],
+    chunk('IHDR', bytes(u32(raster.width), u32(raster.height), [8, 6, 0, 0, 0])),
+    chunk('IDAT', deflateSync(raw, { level: 1 })),
+    chunk('IEND', []),
+  );
+}

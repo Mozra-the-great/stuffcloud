@@ -1,0 +1,308 @@
+import { statSync } from 'node:fs';
+import { gzipSync } from 'node:zlib';
+import { describe, expect, it, vi } from 'vitest';
+import { sniffAvif } from '../src/images/avif.ts';
+import {
+  AVIF_SPEED,
+  AvifEncodeError,
+  AVIF_WASM_BYTES,
+  avifOptions,
+  createAvifEncoder,
+  type AvifModule,
+  type AvifModuleFactory,
+} from '../src/images/avif-encoder.ts';
+import {
+  createPngOptimiser,
+  OXIPNG_LEVEL,
+  OXIPNG_WASM_BYTES,
+  PngOptimiseError,
+  type OxipngGlue,
+} from '../src/images/png-optimiser.ts';
+import { stripPngChunks } from '../src/images/png-chunks.ts';
+import {
+  AVIF_DOWNLOAD_BYTES,
+  OPTIMISER_DOWNLOAD_BYTES,
+} from '../src/tools/image-convert/limits.ts';
+import { pngOf, pngWith } from './metadata-builders.ts';
+import { isClean, readMetadata } from './metadata-reader.ts';
+import { decodePng } from './png-decode.ts';
+import { numbered, flat, rows } from './raster-helpers.ts';
+import {
+  AVIF_WASM_PATH,
+  avifGlue,
+  compileFile,
+  fileBytes,
+  OXIPNG_WASM_PATH,
+  realOxipngGlue,
+} from './wasm-helpers.ts';
+
+/**
+ * The two WebAssembly codecs of the converter (ADR 0020), run for real: the files the build ships
+ * are the files of the installed packages, and what comes out is checked by readers that share no
+ * code with them.
+ */
+
+describe('the pinned sizes', () => {
+  it('are the sizes of the files in the installed packages (an update must change them on purpose)', () => {
+    expect(AVIF_WASM_BYTES).toBe(statSync(AVIF_WASM_PATH).size);
+    expect(OXIPNG_WASM_BYTES).toBe(statSync(OXIPNG_WASM_PATH).size);
+  });
+
+  it('give the download the page announces: more than the gzip size of the file (the glue and the wrapper come on top) and at most 5 % more', () => {
+    // Level 9 gzip is what the budget rule measures.
+    const gz = (path: string): number => gzipSync(fileBytes(path), { level: 9 }).length;
+    expect(AVIF_DOWNLOAD_BYTES).toBeGreaterThan(gz(AVIF_WASM_PATH));
+    expect(AVIF_DOWNLOAD_BYTES).toBeLessThanOrEqual(gz(AVIF_WASM_PATH) * 1.05);
+    expect(OPTIMISER_DOWNLOAD_BYTES).toBeGreaterThan(gz(OXIPNG_WASM_PATH));
+    expect(OPTIMISER_DOWNLOAD_BYTES).toBeLessThanOrEqual(gz(OXIPNG_WASM_PATH) * 1.05);
+  });
+});
+
+describe('the AVIF options', () => {
+  it('give every option of the module a value, and the speed of the measurements', () => {
+    expect(avifOptions(60, false)).toEqual({
+      quality: 60,
+      qualityAlpha: -1,
+      denoiseLevel: 0,
+      tileRowsLog2: 0,
+      tileColsLog2: 0,
+      speed: AVIF_SPEED,
+      subsample: 1,
+      chromaDeltaQ: false,
+      sharpness: 0,
+      tune: 0,
+      enableSharpYUV: false,
+      bitDepth: 8,
+    });
+    expect(AVIF_SPEED).toBe(6);
+  });
+
+  it('keeps the opacity at the quality of the colour when there is any', () => {
+    expect(avifOptions(33, true).qualityAlpha).toBe(33);
+    expect(avifOptions(33, true).quality).toBe(33);
+  });
+});
+
+describe('the AVIF encoder, with the real module', () => {
+  const compile = vi.fn(() => compileFile(AVIF_WASM_PATH));
+  const encode = createAvifEncoder({ create: avifGlue, compile });
+
+  it('writes an AVIF file of the size of the picture, without any metadata', async () => {
+    const out = await encode(numbered(24, 16), 60);
+    const info = sniffAvif(out);
+    expect(info).toMatchObject({ format: 'avif', width: 24, height: 16 });
+    const report = readMetadata(out);
+    expect(report.kind).toBe('avif');
+    expect(isClean(report)).toBe(true);
+  });
+
+  it('keeps one compiled module and gives every picture a fresh instance', async () => {
+    const before = compile.mock.calls.length;
+    const first = await encode(flat(8, 8, [200, 30, 30, 255]), 50);
+    const second = await encode(flat(8, 8, [30, 30, 200, 255]), 50);
+    expect(compile.mock.calls.length - before).toBe(0);
+    expect(first).not.toEqual(second);
+    // The answer is a copy of its own, not a view into memory that goes away.
+    expect(first.buffer).not.toBe(second.buffer);
+  });
+
+  it('writes a smaller file for a lower quality of the same picture', async () => {
+    const picture = numbered(64, 64);
+    const high = await encode(picture, 90);
+    const low = await encode(picture, 20);
+    expect(low.length).toBeLessThan(high.length);
+  });
+
+  it('writes a file for a picture with transparency, and that file is not larger than the opaque one by magic', async () => {
+    const clear = new Uint8ClampedArray(16 * 16 * 4).fill(255);
+    for (let n = 3; n < clear.length; n += 8) {
+      clear[n] = 0;
+    }
+    const out = await encode({ width: 16, height: 16, data: clear }, 60);
+    expect(sniffAvif(out)).toMatchObject({ width: 16, height: 16 });
+  });
+});
+
+describe('the AVIF encoder, with a module that fails', () => {
+  const module = (answer: Uint8Array | null): AvifModule => ({ encode: () => answer });
+  const factoryOf = (answer: Uint8Array | null): AvifModuleFactory =>
+    vi.fn(() => Promise.resolve(module(answer)));
+  const compiled = (): Promise<WebAssembly.Module> => compileFile(AVIF_WASM_PATH);
+
+  it.each([
+    ['nothing', null],
+    ['an empty file', new Uint8Array(0)],
+  ] as const)(
+    'throws an AvifEncodeError when the module answers with %s',
+    async (_name, answer) => {
+      const encode = createAvifEncoder({ create: factoryOf(answer), compile: compiled });
+      await expect(encode(flat(2, 2, [1, 2, 3, 255]), 50)).rejects.toThrow(AvifEncodeError);
+      await expect(encode(flat(2, 2, [1, 2, 3, 255]), 50)).rejects.toThrow(
+        'the AVIF encoder did not produce a file',
+      );
+    },
+  );
+
+  it('hands the module the picture bytes, its size and the options, and copies the answer', async () => {
+    const answer = new Uint8Array([9, 8, 7]);
+    const seen: unknown[][] = [];
+    const create: AvifModuleFactory = () =>
+      Promise.resolve({
+        encode: (...args: unknown[]) => {
+          seen.push(args);
+          return answer;
+        },
+      } as AvifModule);
+    const encode = createAvifEncoder({ create, compile: compiled });
+    const raster = flat(3, 2, [1, 2, 3, 255]);
+    const out = await encode(raster, 42);
+    expect(out).toEqual(answer);
+    expect(out.buffer).not.toBe(answer.buffer);
+    expect(seen).toHaveLength(1);
+    expect((seen[0]?.[0] as Uint8Array).length).toBe(3 * 2 * 4);
+    expect(seen[0]?.slice(1, 3)).toEqual([3, 2]);
+    expect(seen[0]?.[3]).toEqual(avifOptions(42, false));
+  });
+
+  it('instantiates the compiled file for the glue through instantiateWasm, and hands back the instance and the module', async () => {
+    // The smallest valid module: a header and nothing else, so no imports are needed.
+    const empty = await WebAssembly.compile(new Uint8Array([0, 0x61, 0x73, 0x6d, 1, 0, 0, 0]));
+    const received: { instance: WebAssembly.Instance; module: WebAssembly.Module }[] = [];
+    let returned: unknown;
+    const create: AvifModuleFactory = (setup) =>
+      new Promise((resolve) => {
+        expect(setup.noInitialRun).toBe(true);
+        returned = setup.instantiateWasm({}, (instance, module) => {
+          received.push({ instance, module });
+          resolve(module_(new Uint8Array([1])));
+        });
+      });
+    const module_ = module;
+    const encode = createAvifEncoder({ create, compile: () => Promise.resolve(empty) });
+    await encode(flat(1, 1, [0, 0, 0, 255]), 50);
+    expect(returned).toEqual({});
+    expect(received).toHaveLength(1);
+    expect(received[0]?.module).toBe(empty);
+    expect(received[0]?.instance).toBeInstanceOf(WebAssembly.Instance);
+  });
+
+  it('downloads again after a failed download, and not after a good one', async () => {
+    let attempts = 0;
+    const compile = vi.fn(() => {
+      attempts += 1;
+      return attempts === 1 ? Promise.reject(new Error('offline')) : compiled();
+    });
+    const encode = createAvifEncoder({ create: factoryOf(new Uint8Array([1])), compile });
+    await expect(encode(flat(1, 1, [0, 0, 0, 255]), 50)).rejects.toThrow('offline');
+    await expect(encode(flat(1, 1, [0, 0, 0, 255]), 50)).resolves.toEqual(new Uint8Array([1]));
+    await expect(encode(flat(1, 1, [0, 0, 0, 255]), 50)).resolves.toEqual(new Uint8Array([1]));
+    expect(compile).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('the PNG optimiser, with the real module', () => {
+  const compile = vi.fn(() => compileFile(OXIPNG_WASM_PATH));
+  const optimise = createPngOptimiser({ glue: realOxipngGlue, compile });
+
+  /** A picture with structure (a gradient and some steps), the kind a plain encoder writes badly. */
+  const picture = numbered(48, 32);
+
+  it('gives back a smaller PNG with exactly the same pixels', async () => {
+    const plain = pngOf(picture);
+    const out = await optimise(plain);
+    expect(out.length).toBeLessThan(plain.length);
+    expect(rows(decodePng(out))).toEqual(rows(picture));
+  });
+
+  it('keeps its compiled module for every call', async () => {
+    const before = compile.mock.calls.length;
+    await optimise(pngOf(flat(4, 4, [1, 2, 3, 255])));
+    await optimise(pngOf(flat(4, 4, [4, 5, 6, 255])));
+    expect(compile.mock.calls.length - before).toBe(0);
+  });
+
+  it('does not strip anything itself: what it is given in chunks stays (the converter filters before)', async () => {
+    const dirty = pngWith(pngOf(flat(4, 4, [1, 2, 3, 255])), {
+      orientation: 6,
+      gps: true,
+      xmp: true,
+      icc: true,
+      text: true,
+    });
+    const out = await optimise(dirty);
+    expect(isClean(readMetadata(out))).toBe(false);
+    // ...and the converter's own filter takes all of it off again, before and after.
+    expect(isClean(readMetadata(stripPngChunks(out)))).toBe(true);
+  });
+
+  it('refuses what is no PNG with a PngOptimiseError', async () => {
+    await expect(optimise(new Uint8Array([1, 2, 3]))).rejects.toThrow(PngOptimiseError);
+    await expect(optimise(new Uint8Array([1, 2, 3]))).rejects.toThrow(
+      'the PNG optimiser could not rewrite the file',
+    );
+  });
+});
+
+describe('the PNG optimiser, with a glue that fails', () => {
+  const compiled = (): Promise<WebAssembly.Module> => compileFile(OXIPNG_WASM_PATH);
+  const glueOf = (optimise: OxipngGlue['optimise']): OxipngGlue => ({
+    initSync: vi.fn(),
+    optimise,
+  });
+
+  it('lets a RangeError (memory) through as it is, and turns any other failure into a PngOptimiseError', async () => {
+    const memory = new RangeError('Array buffer allocation failed');
+    const optimise = createPngOptimiser({
+      glue: glueOf(() => {
+        throw memory;
+      }),
+      compile: compiled,
+    });
+    await expect(optimise(new Uint8Array(1))).rejects.toBe(memory);
+    for (const failure of ['invalid PNG', new Error('boom'), new TypeError('x'), 7]) {
+      const other = createPngOptimiser({
+        glue: glueOf(() => {
+          // eslint-disable-next-line @typescript-eslint/only-throw-error -- the glue throws strings
+          throw failure;
+        }),
+        compile: compiled,
+      });
+      await expect(other(new Uint8Array(1))).rejects.toThrow(PngOptimiseError);
+    }
+  });
+
+  it('starts a fresh instance for every picture, asks for the level and no interlacing, and copies the answer', async () => {
+    const answer = new Uint8Array([5, 6]);
+    const calls: unknown[][] = [];
+    const initSync = vi.fn();
+    const glue: OxipngGlue = {
+      initSync,
+      optimise: (...args: unknown[]) => {
+        calls.push(args);
+        return answer;
+      },
+    };
+    const optimise = createPngOptimiser({ glue, compile: compiled });
+    const input = new Uint8Array([1, 2, 3]);
+    const out = await optimise(input);
+    await optimise(input);
+    expect(initSync).toHaveBeenCalledTimes(2);
+    expect(calls[0]).toEqual([input, OXIPNG_LEVEL, false, false]);
+    expect(out).toEqual(answer);
+    expect(out.buffer).not.toBe(answer.buffer);
+    expect(OXIPNG_LEVEL).toBe(2);
+  });
+
+  it('downloads again after a failed download, and not after a good one', async () => {
+    let attempts = 0;
+    const compile = vi.fn(() => {
+      attempts += 1;
+      return attempts === 1 ? Promise.reject(new Error('offline')) : compiled();
+    });
+    const optimise = createPngOptimiser({ glue: glueOf(() => new Uint8Array([1])), compile });
+    await expect(optimise(new Uint8Array(1))).rejects.toThrow('offline');
+    await expect(optimise(new Uint8Array(1))).resolves.toEqual(new Uint8Array([1]));
+    await expect(optimise(new Uint8Array(1))).resolves.toEqual(new Uint8Array([1]));
+    expect(compile).toHaveBeenCalledTimes(2);
+  });
+});

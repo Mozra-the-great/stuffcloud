@@ -104,6 +104,11 @@ export const en = {
     'Make pictures smaller or larger, cut out the part you want, turn and flip them. One image or many at once (many come as one ZIP). JPEG, PNG, WebP, GIF and BMP go in; PNG, JPG and WebP come out. The pictures are edited in your browser, and the saved files carry no metadata such as location or camera.',
   'tool.image-edit.keywords':
     'image picture photo resize scale crop rotate turn flip mirror shrink enlarge jpg jpeg png webp gif bmp batch zip',
+  'tool.image-convert.name': 'Convert and compress images',
+  'tool.image-convert.description':
+    'Save pictures as PNG, JPG, WebP or AVIF, make the files smaller, and drop everything the camera or phone wrote into them: location, device, time and colour profile. One picture or many at once (many come as one ZIP), with the size before and after and a picture of what changed. Everything happens in your browser.',
+  'tool.image-convert.keywords':
+    'image picture photo convert converter compress compression optimize optimise shrink smaller file size reduce png jpg jpeg webp avif exif gps metadata strip remove privacy clean anonymise batch zip',
   'tool.color.name': 'Colour picker',
   'tool.color.description':
     'Pick a colour and copy it as HEX, RGB, HSL, OKLCH or CMYK. Check the contrast of two colours and take a palette from an image.',

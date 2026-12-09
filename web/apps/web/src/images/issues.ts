@@ -16,7 +16,7 @@ export type ImageIssue =
   | 'failed';
 
 /** The memory errors of the browsers: V8 ("Array buffer allocation failed"), SpiderMonkey ("allocation size overflow"), WebAssembly ("Memory.grow"). */
-const MEMORY_ERROR = /alloc|memory|array length|buffer length/i;
+const MEMORY_ERROR = /alloc|memory|array length|buffer length|\boom\b/i;
 
 /** What a failure of decoding, changing or saving is called to the visitor. */
 export function imageIssueOf(error: unknown): ImageIssue {
@@ -26,7 +26,9 @@ export function imageIssueOf(error: unknown): ImageIssue {
   if (error instanceof FormatUnsupportedError) {
     return 'format-unsupported';
   }
-  return error instanceof RangeError && MEMORY_ERROR.test(error.message)
-    ? 'out-of-memory'
-    : 'failed';
+  // A WebAssembly module that cannot grow its memory aborts with a `RuntimeError` (Emscripten: "Aborted(OOM)") or a `RangeError`.
+  const memory =
+    (error instanceof RangeError || error instanceof WebAssembly.RuntimeError) &&
+    MEMORY_ERROR.test(error.message);
+  return memory ? 'out-of-memory' : 'failed';
 }

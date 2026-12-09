@@ -791,7 +791,7 @@ jobs:
 
   # ── Frontend (web/): mutation testing of the TypeScript logic (#162, ADR 0007) ─────────────
   # Like `mutants` for the Rust code: a surviving mutant is a missing test. StrykerJS mutates the
-  # scoped .ts files of this change (web/apps/web/src/tools and src/pdf, web/packages/tools/src;
+  # scoped .ts files of this change (web/apps/web/src/tools, src/pdf and src/images, web/packages/tools/src;
   # scope and exclusions with their reasons in web/stryker.shared.mjs and the stryker.config.mjs
   # of each package) and reruns only the Vitest tests that cover the mutated line;
   # `thresholds.break: 100` fails the job on any survivor, so a file a PR touches must be clean.

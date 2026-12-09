@@ -1753,4 +1753,123 @@ export const de: Readonly<Record<MessageKey, Message>> = {
   'mac.vendor.error.timeout':
     'Das Lesen dauerte länger als {seconds} Sekunden und wurde abgebrochen.',
   'mac.vendor.error.failed': 'Die Dateien konnten nicht gelesen werden.',
+
+  'tool.image-edit.name': 'Bilder skalieren, zuschneiden, drehen',
+  'tool.image-edit.description':
+    'Bilder verkleinern oder vergrößern, den gewünschten Ausschnitt wählen, drehen und spiegeln. Ein Bild oder viele auf einmal (viele kommen als ein ZIP). JPEG, PNG, WebP, GIF und BMP gehen hinein; PNG, JPG und WebP kommen heraus. Die Bilder werden in deinem Browser bearbeitet, und die gespeicherten Dateien tragen keine Metadaten wie Ort oder Kamera.',
+  'tool.image-edit.keywords':
+    'bild foto skalieren größe ändern zuschneiden ausschnitt drehen spiegeln verkleinern vergrößern jpg jpeg png webp gif bmp stapel zip',
+
+  'imgedit.drop': 'Bilder hier ablegen',
+  'imgedit.dropButton': 'Bilder auswählen',
+  'imgedit.notImage': {
+    one: '{count} Datei wurde übersprungen, weil sie kein unterstütztes Bild ist (JPEG, PNG, WebP, GIF oder BMP).',
+    other:
+      '{count} Dateien wurden übersprungen, weil sie keine unterstützten Bilder sind (JPEG, PNG, WebP, GIF oder BMP).',
+  },
+  'imgedit.list': 'Bilder',
+  'imgedit.reading': 'Datei wird gelesen …',
+  'imgedit.meta': '{width} × {height} px · {size}',
+  'imgedit.removeLabel': '{name} entfernen',
+  'imgedit.remove': 'Entfernen',
+  'imgedit.added': { one: '{count} Bild hinzugefügt.', other: '{count} Bilder hinzugefügt.' },
+  'imgedit.removed': '{name} entfernt.',
+  'imgedit.cleared': 'Alle Bilder entfernt.',
+  'imgedit.refused':
+    'Einige Dateien wurden nicht hinzugefügt: Ein Auftrag nimmt höchstens {max} Bilder, {fileSize} je Datei und {size} insgesamt.',
+  'imgedit.issue.unsupported':
+    '{name} ist kein Bild, das dieses Werkzeug lesen kann (JPEG, PNG, WebP, GIF oder BMP), oder die Datei ist beschädigt.',
+  'imgedit.issue.tooLarge': '{name} ist größer als {size}.',
+  'imgedit.issue.tooManyPixels':
+    '{name} hat zu viele Pixel: höchstens {max} Megapixel und {side} Pixel an einer Seite.',
+  'imgedit.issue.outputTooLarge':
+    'Das Ergebnis für {name} hätte mehr als {max} Megapixel oder mehr als {side} Pixel an einer Seite. Wähle eine kleinere Größe.',
+  'imgedit.issue.memory':
+    'Dem Browser ging bei {name} der Speicher aus. Schließe andere Tabs oder nimm kleinere Bilder.',
+  'imgedit.issue.format':
+    'Dieser Browser kann {name} nicht im gewählten Format speichern. Wähle stattdessen PNG oder JPG.',
+  'imgedit.issue.failed':
+    'Dein Browser konnte {name} nicht lesen oder speichern. Versuche ein anderes Format. Es wurde nichts hochgeladen.',
+  'imgedit.crashed':
+    'Bei der Bearbeitung der Bilder ist etwas schiefgegangen. Es wurde nichts hochgeladen. Bitte versuche es noch einmal.',
+  'imgedit.issue.resultsTooLarge':
+    'Die Ergebnisse sind zusammen zu groß: Das Limit ist {size}. Bearbeite weniger Bilder auf einmal oder wähle eine kleinere Größe.',
+  'imgedit.preview': 'Vorschau',
+  'imgedit.save': 'Speichern',
+  'imgedit.preview.alt': 'Vorschau von {name}, {width} × {height} px',
+  'imgedit.preview.drawing': 'Vorschau wird gezeichnet …',
+  'imgedit.preview.failed':
+    'Die Vorschau konnte nicht gezeichnet werden. Das Bild selbst ist in Ordnung.',
+  'imgedit.preview.batch':
+    'Die Vorschau zeigt {name}. Die Einstellungen gelten für alle {count} Bilder.',
+  'imgedit.turn': 'Drehen und spiegeln',
+  'imgedit.turnLeft': 'Nach links drehen',
+  'imgedit.turnRight': 'Nach rechts drehen',
+  'imgedit.flipH': 'Links-rechts spiegeln',
+  'imgedit.flipV': 'Oben-unten spiegeln',
+  'imgedit.turnReset': 'Drehen und Spiegeln zurücksetzen',
+  'imgedit.turned.left': 'Nach links gedreht.',
+  'imgedit.turned.right': 'Nach rechts gedreht.',
+  'imgedit.flipped.h': 'Links-rechts gespiegelt.',
+  'imgedit.flipped.v': 'Oben-unten gespiegelt.',
+  'imgedit.turned.reset': 'Drehen und Spiegeln zurückgesetzt.',
+  'imgedit.crop': 'Zuschneiden',
+  'imgedit.crop.preset': 'Zuschneiden auf',
+  'imgedit.crop.free': 'Frei',
+  'imgedit.crop.original': 'Original (kein Zuschnitt)',
+  'imgedit.crop.r1x1': '1:1 (quadratisch)',
+  'imgedit.crop.r4x3': '4:3',
+  'imgedit.crop.r3x2': '3:2',
+  'imgedit.crop.r16x9': '16:9',
+  'imgedit.crop.hint': 'Ziehe den Rahmen in der Vorschau oder gib unten die Zahlen ein.',
+  'imgedit.crop.batchHint':
+    'Bei mehreren Bildern wird der Zuschnitt auf jedem Bild zentriert, ein freier Zuschnitt gilt deshalb nur für ein Bild.',
+  'imgedit.crop.area': 'Zuschnitt in Pixeln',
+  'imgedit.crop.x': 'Links',
+  'imgedit.crop.y': 'Oben',
+  'imgedit.crop.width': 'Breite',
+  'imgedit.crop.height': 'Höhe',
+  'imgedit.crop.status': 'Zuschnitt: {width} × {height} px, {x} von links, {y} von oben.',
+  'imgedit.resize': 'Größe',
+  'imgedit.resize.mode': 'Größe ändern',
+  'imgedit.resize.sides': 'Größe in Pixeln',
+  'imgedit.resize.none': 'Größe beibehalten',
+  'imgedit.resize.pixels': 'In Pixeln festlegen',
+  'imgedit.resize.percent': 'In Prozent festlegen',
+  'imgedit.resize.width': 'Breite (px)',
+  'imgedit.resize.height': 'Höhe (px)',
+  'imgedit.resize.lock': 'Seitenverhältnis beibehalten',
+  'imgedit.resize.lockHint':
+    'An: Das Bild wird so skaliert, dass es in die eingegebenen Seiten passt, und eine leere Seite folgt. Aus: Eine leere Seite bleibt, wie sie ist.',
+  'imgedit.resize.percentLabel': 'Prozent',
+  'imgedit.resize.percentHint': 'Von 1 bis {max}. 50 halbiert die Größe, 200 verdoppelt sie.',
+  'imgedit.resize.needSide': 'Gib eine Breite oder eine Höhe ein.',
+  'imgedit.resize.result': 'Ergebnis: {width} × {height} px',
+  'imgedit.resize.resultFor': 'Ergebnis für {name}: {width} × {height} px',
+  'imgedit.resize.tooBig':
+    'Das Ergebnis wäre zu groß: höchstens {max} Megapixel und {side} Pixel an einer Seite.',
+  'imgedit.format': 'Speichern als',
+  'imgedit.format.same': 'Wie das Bild (GIF und BMP werden PNG)',
+  'imgedit.format.png': 'PNG (verlustfrei)',
+  'imgedit.format.jpeg': 'JPG',
+  'imgedit.format.webp': 'WebP',
+  'imgedit.quality': 'Qualität',
+  'imgedit.qualityHint': 'Von 1 bis 100. Höher ist schärfer und größer.',
+  'imgedit.jpegNote': 'Ein JPG kann nicht transparent sein: Transparente Stellen werden weiß.',
+  'imgedit.start': 'Änderungen anwenden',
+  'imgedit.clear': 'Alle entfernen',
+  'imgedit.needOne': 'Füge mindestens ein Bild hinzu, um zu beginnen.',
+  'imgedit.working': 'Wird bearbeitet …',
+  'imgedit.done': {
+    one: 'Fertig: {count} Bild bearbeitet, {size}.',
+    other: 'Fertig: {count} Bilder bearbeitet, {size}.',
+  },
+  'imgedit.cancelled': 'Abgebrochen.',
+  'imgedit.outdated':
+    'Die Einstellungen oder die Bilder haben sich geändert, die Ergebnisse sind also nicht mehr aktuell. Wende die Änderungen erneut an.',
+  'imgedit.results': 'Ergebnisse',
+  'imgedit.zip': 'Alle als ZIP herunterladen ({size})',
+  'imgedit.download': '{name} herunterladen',
+  'imgedit.noZip':
+    'Die Bilder sind zusammen zu groß für eine ZIP-Datei. Lade sie einzeln herunter.',
 };

@@ -141,6 +141,40 @@ texts are the tools' own copy, and the split is the price of sharing the module.
 
 Raised with kern's `Sticker` on the stage (SF27, SF28, kern 0.16.3, #229): eleven tool scripts, `base64` 33 to 34, `cron` 24 to 25, `diff` 18 to 19, `hash` 20 to 21, `json-formatter` 24 to 25, `lorem` 20 to 21, `password` 12 to 13, `pdf-pages` 22 to 23, `sql-formatter` 21 to 22, `textops` 22 to 23 and `uuid` 19 to 20 KiB. kern's `Sticker` replaces the app's `Mascot` with code art (the component with its stage CSS: the panel behind the sticker and the outline around its silhouette) and adds 1.22 to 1.31 KiB gzip to every tool page, because `ToolFrame` draws it in the page header: measured in the unit-test build (the larger one) `base64` 31.64 to 32.87 KiB, `cron` 22.75 to 24.00, `diff` 17.46 to 18.69, `hash` 19.40 to 20.64, `json-formatter` 22.85 to 24.04, `lorem` 19.32 to 20.54, `password` 11.55 to 12.78, `pdf-pages` 21.20 to 22.46, `sql-formatter` 20.02 to 21.27, `textops` 21.56 to 22.79 and `uuid` 18.37 to 19.58 KiB. The rule applied to the unit-test size plus the 140 B a Linux CI build adds gives the new numbers. The other fourteen tools stay within their budgets, the shell grows by 36 B (111046 to 111082 B). The size cannot be reduced from the app: kern measured the component at about 1.2 KiB gzip per page (kern#208) and a sticker mode inside `Mascot` would make `Mascot` bigger for every user. What the pages gain: the stage the operator asked for, and a sticker that is kern's component instead of a `Mascot` configured by the app.
 
+Added with the image editor of T-14 (#19, [ADR 0019](adr/0019-image-editing.md)), measured on the production build of the
+branch with kern 0.18.0 (`pnpm perf:build`: 28.48 KiB script, 5.12 KiB assets; the rule applied to the production size plus 15 %
+and rounded up to a whole KiB):
+
+| Tool       | Script (KiB) | Budget | Assets (KiB) | Budget |
+| ---------- | ------------ | ------ | ------------ | ------ |
+| image-edit | 28.48        | 33     | 5.12         | 6      |
+
+The script is the tool page (the tool's own code and markup: the fields, the results), kern's file drop, select, checkbox,
+`SelectionFrame` (1.6 KiB more than the tool's own frame of the first version, which it replaced) and the shared ZIP writer,
+which every tool that uses them is charged for. The assets are the tool's worker
+(`worker.ts`: the decoder and encoder seam, the turn/crop pass and the resize, 5.1 KiB gzip; kern's geometry functions it imports add 0.1 KiB), which loads when the first
+picture is added. No dependency was added. The shell is not changed by the code of the tool; its UI texts (about 3.7 KiB
+gzip for German and English together) sit in the shell's message catalogues like those of every tool, which is what
+[#264](https://github.com/Mozra-the-great/stuffcloud/issues/264) moves out. `pnpm perf:build` measures the shell script at
+111435 B (108.82 KiB, budget 115 KiB, met). The unit-test build, the larger one, measures 121295 B against the budget of 117760 B:
+about 2.8 KiB of that is these strings and 0.7 KiB the `selectionFrame` texts that kern 0.18.0 adds to its catalogue; the shell budget
+is not raised (the rule is the same as before), the strings move out with #264.
+
+**Measured with a large picture** (`pnpm e2e:build && node perf/image-large.ts`, Chromium 159 on a Windows 11 laptop, a noisy
+PNG of 5472 x 3648 px = 20.0 MP, 26.4 MB; click on "Apply changes" until the download is offered):
+
+| Job                                            | Time    | Worst frame on the page | Longest task on the page |
+| ---------------------------------------------- | ------- | ----------------------- | ------------------------ |
+| Read the file and draw the preview             | 0.9 s   |                         |                          |
+| Resize to 2736 px wide (area average, PNG)     | 1.9 s   | 20 ms                   | 67 ms                    |
+| Resize to 4000 px wide, JPEG quality 90        | 2.4 s   | 20 ms                   | 95 ms                    |
+| Turn a quarter and crop to 16:9, PNG           | 1.4 s   | 23 ms                   | 98 ms                    |
+| Enlarge to 150 % (8208 x 5472 = 44.9 MP, PNG)  | 21.4 s  | 19 ms                   | 94 ms                    |
+
+The page stays responsive in every job (the work is in the worker). The acceptance target of the issue (a 20 MP resize under 3 s)
+is met for shrinking and for the transform pass; enlarging by half to 45 MP, the largest result the limit allows, is slow
+because every output pixel takes a four-by-four neighbourhood in plain JavaScript and the PNG encoder then writes 45 MP.
+
 ## Changing a budget
 
 A budget goes up only in a reviewed change: the `budget` of the tool manifest, or `perf-budgets.json` for the

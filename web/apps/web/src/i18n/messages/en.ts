@@ -1711,6 +1711,123 @@ export const en = {
   'mac.vendor.error.notCsv': 'Only .csv files can be read.',
   'mac.vendor.error.timeout': 'Reading took longer than {seconds} seconds and was stopped.',
   'mac.vendor.error.failed': 'The files could not be read.',
+
+  'tool.image-edit.name': 'Resize, crop, rotate images',
+  'tool.image-edit.description':
+    'Make pictures smaller or larger, cut out the part you want, turn and flip them. One image or many at once (many come as one ZIP). JPEG, PNG, WebP, GIF and BMP go in; PNG, JPG and WebP come out. The pictures are edited in your browser, and the saved files carry no metadata such as location or camera.',
+  'tool.image-edit.keywords':
+    'image picture photo resize scale crop rotate turn flip mirror shrink enlarge jpg jpeg png webp gif bmp batch zip',
+
+  'imgedit.drop': 'Drop images here',
+  'imgedit.dropButton': 'Choose images',
+  'imgedit.notImage': {
+    one: '{count} file was skipped because it is not a supported image (JPEG, PNG, WebP, GIF or BMP).',
+    other:
+      '{count} files were skipped because they are not supported images (JPEG, PNG, WebP, GIF or BMP).',
+  },
+  'imgedit.list': 'Images',
+  'imgedit.reading': 'Reading file…',
+  'imgedit.meta': '{width} × {height} px · {size}',
+  'imgedit.removeLabel': 'Remove {name}',
+  'imgedit.remove': 'Remove',
+  'imgedit.added': { one: '{count} image added.', other: '{count} images added.' },
+  'imgedit.removed': '{name} removed.',
+  'imgedit.cleared': 'All images removed.',
+  'imgedit.refused':
+    'Some files were not added: one job takes at most {max} images, {fileSize} for each and {size} together.',
+  'imgedit.issue.unsupported':
+    '{name} is not an image this tool can read (JPEG, PNG, WebP, GIF or BMP) or it is damaged.',
+  'imgedit.issue.tooLarge': '{name} is larger than {size}.',
+  'imgedit.issue.tooManyPixels':
+    '{name} has too many pixels: at most {max} megapixels and {side} pixels on a side.',
+  'imgedit.issue.outputTooLarge':
+    'The result for {name} would have more than {max} megapixels or more than {side} pixels on a side. Choose a smaller size.',
+  'imgedit.issue.memory':
+    'The browser ran out of memory while working on {name}. Close other tabs or use smaller pictures.',
+  'imgedit.issue.format':
+    'This browser cannot save {name} in the chosen format. Choose PNG or JPG instead.',
+  'imgedit.issue.failed':
+    'Your browser could not read or save {name}. Try another format. Nothing was uploaded.',
+  'imgedit.crashed':
+    'Something went wrong while editing the images. Nothing was uploaded. Please try again.',
+  'imgedit.issue.resultsTooLarge':
+    'The results are too large together: the limit is {size}. Edit fewer pictures at a time or choose a smaller size.',
+  'imgedit.preview': 'Preview',
+  'imgedit.save': 'Save',
+  'imgedit.preview.alt': 'Preview of {name}, {width} × {height} px',
+  'imgedit.preview.drawing': 'Drawing the preview…',
+  'imgedit.preview.failed': 'The preview could not be drawn. The picture itself is fine.',
+  'imgedit.preview.batch': 'The preview shows {name}. The settings apply to all {count} images.',
+  'imgedit.turn': 'Turn and flip',
+  'imgedit.turnLeft': 'Rotate left',
+  'imgedit.turnRight': 'Rotate right',
+  'imgedit.flipH': 'Flip left to right',
+  'imgedit.flipV': 'Flip top to bottom',
+  'imgedit.turnReset': 'Undo turning and flipping',
+  'imgedit.turned.left': 'Rotated left.',
+  'imgedit.turned.right': 'Rotated right.',
+  'imgedit.flipped.h': 'Flipped left to right.',
+  'imgedit.flipped.v': 'Flipped top to bottom.',
+  'imgedit.turned.reset': 'Turning and flipping undone.',
+  'imgedit.crop': 'Crop',
+  'imgedit.crop.preset': 'Crop to',
+  'imgedit.crop.free': 'Free',
+  'imgedit.crop.original': 'Original (no crop)',
+  'imgedit.crop.r1x1': '1:1 (square)',
+  'imgedit.crop.r4x3': '4:3',
+  'imgedit.crop.r3x2': '3:2',
+  'imgedit.crop.r16x9': '16:9',
+  'imgedit.crop.hint': 'Drag the frame on the preview or type the numbers below.',
+  'imgedit.crop.batchHint':
+    'With several images the crop is centred on each of them, so a free crop is for one image.',
+  'imgedit.crop.area': 'Crop area in pixels',
+  'imgedit.crop.x': 'Left',
+  'imgedit.crop.y': 'Top',
+  'imgedit.crop.width': 'Width',
+  'imgedit.crop.height': 'Height',
+  'imgedit.crop.status': 'Crop area: {width} × {height} px, {x} from the left, {y} from the top.',
+  'imgedit.resize': 'Size',
+  'imgedit.resize.mode': 'Resize',
+  'imgedit.resize.sides': 'Size in pixels',
+  'imgedit.resize.none': 'Keep the size',
+  'imgedit.resize.pixels': 'Set in pixels',
+  'imgedit.resize.percent': 'Set in percent',
+  'imgedit.resize.width': 'Width (px)',
+  'imgedit.resize.height': 'Height (px)',
+  'imgedit.resize.lock': 'Keep the proportions',
+  'imgedit.resize.lockHint':
+    'On: the picture is scaled to fit the sides you enter, and a side you leave empty follows. Off: a side you leave empty stays as it is.',
+  'imgedit.resize.percentLabel': 'Percent',
+  'imgedit.resize.percentHint': 'From 1 to {max}. 50 halves the size, 200 doubles it.',
+  'imgedit.resize.needSide': 'Enter a width or a height.',
+  'imgedit.resize.result': 'Result: {width} × {height} px',
+  'imgedit.resize.resultFor': 'Result for {name}: {width} × {height} px',
+  'imgedit.resize.tooBig':
+    'The result would be too large: at most {max} megapixels and {side} pixels on a side.',
+  'imgedit.format': 'Save as',
+  'imgedit.format.same': 'Same as the image (GIF and BMP become PNG)',
+  'imgedit.format.png': 'PNG (lossless)',
+  'imgedit.format.jpeg': 'JPG',
+  'imgedit.format.webp': 'WebP',
+  'imgedit.quality': 'Quality',
+  'imgedit.qualityHint': 'From 1 to 100. Higher is sharper and larger.',
+  'imgedit.jpegNote': 'A JPG cannot be transparent: transparent parts become white.',
+  'imgedit.start': 'Apply changes',
+  'imgedit.clear': 'Remove all',
+  'imgedit.needOne': 'Add at least one image to start.',
+  'imgedit.working': 'Editing…',
+  'imgedit.done': {
+    one: 'Done: {count} image edited, {size}.',
+    other: 'Done: {count} images edited, {size}.',
+  },
+  'imgedit.cancelled': 'Cancelled.',
+  'imgedit.outdated':
+    'The settings or the images changed, so the results are not up to date. Apply the changes again.',
+  'imgedit.results': 'Results',
+  'imgedit.zip': 'Download all as ZIP ({size})',
+  'imgedit.download': 'Download {name}',
+  'imgedit.noZip':
+    'The pictures are too large together for one ZIP file. Download them one by one.',
 } as const satisfies Readonly<Record<string, Message>>;
 
 export type MessageKey = keyof typeof en;

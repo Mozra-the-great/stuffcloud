@@ -39,7 +39,7 @@ come from neither package manager are in
 | digest | 0.11.3 | MIT OR Apache-2.0 | [crates.io](https://crates.io/crates/digest/0.11.3) |
 | displaydoc | 0.2.7 | MIT OR Apache-2.0 | [crates.io](https://crates.io/crates/displaydoc/0.2.7) |
 | dtoa | 1.0.11 | MIT OR Apache-2.0 | [crates.io](https://crates.io/crates/dtoa/1.0.11) |
-| email-encoding | 0.4.3 | MIT OR Apache-2.0 | [crates.io](https://crates.io/crates/email-encoding/0.4.3) |
+| email-encoding | 0.4.4 | MIT OR Apache-2.0 | [crates.io](https://crates.io/crates/email-encoding/0.4.4) |
 | email_address | 0.2.10 | MIT OR Apache-2.0 | [crates.io](https://crates.io/crates/email_address/0.2.10) |
 | equivalent | 1.0.3 | Apache-2.0 OR MIT | [crates.io](https://crates.io/crates/equivalent/1.0.3) |
 | errno | 0.3.15 | MIT OR Apache-2.0 | [crates.io](https://crates.io/crates/errno/0.3.15) |
@@ -77,7 +77,7 @@ come from neither package manager are in
 | indexmap | 2.14.2 | Apache-2.0 OR MIT | [crates.io](https://crates.io/crates/indexmap/2.14.2) |
 | itoa | 1.0.19 | MIT OR Apache-2.0 | [crates.io](https://crates.io/crates/itoa/1.0.19) |
 | lazy_static | 1.5.1 | MIT OR Apache-2.0 | [crates.io](https://crates.io/crates/lazy_static/1.5.1) |
-| lettre | 0.11.24 | MIT | [crates.io](https://crates.io/crates/lettre/0.11.24) |
+| lettre | 0.11.26 | MIT | [crates.io](https://crates.io/crates/lettre/0.11.26) |
 | libc | 0.2.191 | MIT OR Apache-2.0 | [crates.io](https://crates.io/crates/libc/0.2.191) |
 | libsqlite3-sys | 0.40.0 | MIT | [crates.io](https://crates.io/crates/libsqlite3-sys/0.40.0) |
 | litemap | 0.8.3 | Unicode-3.0 | [crates.io](https://crates.io/crates/litemap/0.8.3) |
@@ -111,7 +111,7 @@ come from neither package manager are in
 | ring | 0.17.14 | Apache-2.0 AND ISC | [crates.io](https://crates.io/crates/ring/0.17.14) |
 | rsqlite-vfs | 0.2.0 | MIT | [crates.io](https://crates.io/crates/rsqlite-vfs/0.2.0) |
 | rusqlite | 0.43.0 | MIT | [crates.io](https://crates.io/crates/rusqlite/0.43.0) |
-| rustls | 0.23.46 | Apache-2.0 OR ISC OR MIT | [crates.io](https://crates.io/crates/rustls/0.23.46) |
+| rustls | 0.23.48 | Apache-2.0 OR ISC OR MIT | [crates.io](https://crates.io/crates/rustls/0.23.48) |
 | rustls-native-certs | 0.8.5 | Apache-2.0 OR ISC OR MIT | [crates.io](https://crates.io/crates/rustls-native-certs/0.8.5) |
 | rustls-pki-types | 1.16.0 | MIT OR Apache-2.0 | [crates.io](https://crates.io/crates/rustls-pki-types/1.16.0) |
 | rustls-webpki | 0.103.17 | ISC | [crates.io](https://crates.io/crates/rustls-webpki/0.103.17) |
@@ -124,7 +124,7 @@ come from neither package manager are in
 | serde_derive | 1.0.230 | MIT OR Apache-2.0 | [crates.io](https://crates.io/crates/serde_derive/1.0.230) |
 | serde_json | 1.0.157 | MIT OR Apache-2.0 | [crates.io](https://crates.io/crates/serde_json/1.0.157) |
 | serde_path_to_error | 0.1.20 | MIT OR Apache-2.0 | [crates.io](https://crates.io/crates/serde_path_to_error/0.1.20) |
-| sha2 | 0.11.1 | MIT OR Apache-2.0 | [crates.io](https://crates.io/crates/sha2/0.11.1) |
+| sha2 | 0.11.3 | MIT OR Apache-2.0 | [crates.io](https://crates.io/crates/sha2/0.11.3) |
 | sharded-slab | 0.1.7 | MIT | [crates.io](https://crates.io/crates/sharded-slab/0.1.7) |
 | shlex | 2.0.1 | MIT OR Apache-2.0 | [crates.io](https://crates.io/crates/shlex/2.0.1) |
 | signal-hook-registry | 1.4.8 | MIT OR Apache-2.0 | [crates.io](https://crates.io/crates/signal-hook-registry/1.4.8) |

@@ -18,10 +18,10 @@ fn pki(name: &str) -> (TlsAcceptor, Vec<u8>) {
     let certified = rcgen::generate_simple_self_signed(vec![name.to_owned()]).unwrap();
     let certificate: CertificateDer<'static> = certified.cert.der().clone();
     let key = PrivatePkcs8KeyDer::from(certified.signing_key.serialize_der());
-    let provider = Arc::new(rustls::crypto::ring::default_provider());
-    let config = ServerConfig::builder_with_provider(provider)
-        .with_safe_default_protocol_versions()
-        .unwrap()
+    // The provider is the one the crate features name (only `ring` is enabled, ADR 0015 addendum
+    // 2026-12-09), the same one `lettre` takes for the client: `ring::default_provider()` is
+    // deprecated since rustls 0.23.48 and is not called by name anywhere in this repository.
+    let config = ServerConfig::builder()
         .with_no_client_auth()
         .with_single_cert(vec![certificate], PrivateKeyDer::Pkcs8(key))
         .unwrap();

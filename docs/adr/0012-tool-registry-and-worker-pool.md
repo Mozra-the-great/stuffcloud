@@ -111,8 +111,9 @@ promise must also be something the build can check, not only a sentence in the U
 
 ## Open points
 
-- The shared asset loader (WASM and model files from the own origin, with progress) and its single
-  exemption in the network scan: with the first tool that needs one (T-10, [#15](https://github.com/Mozra-the-great/stuffcloud/issues/15)).
+- The shared asset loader (WASM and model files from the own origin, with progress): done in T-12
+  ([#17](https://github.com/Mozra-the-great/stuffcloud/issues/17)), see the addendum of 2026-12-09. It needs no exemption in
+  the network scan.
 - Budget enforcement against the build output, per tool: done in T-25 ([#29](https://github.com/Mozra-the-great/stuffcloud/issues/29)): CI job `perf-budgets`, budgets in gzip KiB, numbers and rules in [`docs/PERFORMANCE.md`](../PERFORMANCE.md). The decision above is unchanged.
 - The admin toggle replacing `tools.config.json`: A-09 ([#39](https://github.com/Mozra-the-great/stuffcloud/issues/39)).
 - Real-browser coverage of the worker pool and the "no request carries file content" test: T-06
@@ -155,3 +156,9 @@ decision 3 after all: their workers are bundled files of `/assets` and start eac
 is still open for the first tool that downloads a WASM or model file at run time; see
 [ADR 0013](0013-pdf-tools.md).
 
+
+## Addendum: the shared asset loader exists (2026-12-09, T-12, PR #255)
+
+The loader that the addendum of 2026-11-19 left open is `web/apps/web/src/wasm/load.ts`, first used by `pdf-protect`
+([ADR 0018](0018-pdf-password-and-metadata.md)): it fetches a WASM file from the own origin and reports progress. It lies
+outside the directories the network scan reads (`src/tools` and `packages/tools/src`), so the scan needs no exemption. Decision 3 stands as accepted.

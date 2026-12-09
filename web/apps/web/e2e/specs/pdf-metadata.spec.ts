@@ -116,9 +116,10 @@ test.describe('pdf-metadata', () => {
     await expect(save).toBeEnabled();
     await a11y.check(page, 'pdf-metadata edited');
     await save.click();
+    // Wait for the status message before the download link is looked up (e2e/README.md, "Firefox, axe and the download link").
+    await expect(status(page)).toContainText('Copy created: minutes_edited.pdf');
     const link = page.getByRole('link', { name: 'Download minutes_edited.pdf' });
     await expect(link).toBeVisible();
-    await expect(status(page)).toContainText('Copy created: minutes_edited.pdf');
     await a11y.check(page, 'pdf-metadata edit done');
     const download = page.waitForEvent('download');
     await link.click();
@@ -139,6 +140,8 @@ test.describe('pdf-metadata', () => {
     await expect(page.getByText(/^Removes title, author, subject/)).toBeVisible();
     await a11y.check(page, 'pdf-metadata strip');
     await page.getByRole('button', { name: 'Create a copy without metadata' }).click();
+    // Wait for the status message before the download link is looked up (e2e/README.md, "Firefox, axe and the download link").
+    await expect(status(page)).toContainText('The metadata is removed: minutes_clean.pdf');
     const link = page.getByRole('link', { name: 'Download minutes_clean.pdf' });
     await expect(link).toBeVisible();
     await a11y.check(page, 'pdf-metadata strip done');

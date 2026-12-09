@@ -64,6 +64,26 @@ Their texts are in `e2e/app/messages.ts`.
   the order of a saved file can be read from its page widths; `drawnPages` checks that a picture was
   really drawn). The measurement with a 100 MB PDF is not a test but a script: `node perf/pdf-large.ts`.
 
+## Firefox, axe and the download link
+
+On Linux, Firefox's content process crashed in axe (`frame.evaluate: Page crashed`, about every second run) after a
+tool had produced a file, in `pdf-metadata` and `pdf-protect` (T-12). It was found with CI runs on a scratch branch
+(Playwright traces, then axe one rule at a time, then ablation of the page and of the test):
+
+- It is not the app and not memory: the same page state, scanned with the same rules, never crashed when the test had
+  waited for the tool's status message (`The metadata is removed`, `Protected: ...`) before it touched the download link
+  (0 crashes in more than 200 runs), and crashed in 11 to 12 of 25 runs when the first thing the test did after the click was
+  `expect(page.getByRole('link', { name })).toBeVisible()`, which polls until the link appears.
+- Terminating the workers, revoking the blob address, scrolling, the live region, the focus move, an `aria-labelledby` on
+  the results section and the section element itself made no difference (each variant still crashed); the idle page never
+  crashed either (12 s, 10 runs).
+- Several rule sets crashed on their own in that state (the whole gate, `hidden-content`, `target-size`,
+  `label-content-name-mismatch`); `color-contrast` alone and `document-title` alone did not in 10 runs each, so no single
+  rule is to blame.
+
+So: **after the click, wait for the status message, then look the link up**; the axe check stays, Firefox stays, there
+are no retries. The status message is also what a screen-reader user perceives first. Not reproducible on Windows.
+
 ## The offline service worker
 
 The build registers `/sw.js` after `load` (ADR 0017), so every spec runs with a service worker that precaches the

@@ -56,6 +56,8 @@ async function openFile(
 
 async function protect(page: Page, name: string): Promise<Buffer> {
   await page.getByRole('button', { name: 'Protect PDF', exact: true }).click();
+  // Wait for the status message before the download link is looked up (e2e/README.md, "Firefox, axe and the download link").
+  await expect(status(page)).toContainText(`Protected: ${name}`);
   const link = page.getByRole('link', { name: `Download ${name}` });
   await expect(link).toBeVisible();
   const download = page.waitForEvent('download');
@@ -145,6 +147,9 @@ test.describe('pdf-protect', () => {
     await a11y.check(page, 'pdf-protect wrong password');
     await page.getByLabel('Password', { exact: true }).fill(SECRET);
     await page.getByRole('button', { name: 'Remove password' }).click();
+    await expect(status(page)).toContainText(
+      'The password and the restrictions are removed: report_protected_unlocked.pdf',
+    );
     const link = page.getByRole('link', { name: 'Download report_protected_unlocked.pdf' });
     await expect(link).toBeVisible();
     await expect(alert(page)).toHaveText('');
@@ -204,9 +209,9 @@ test.describe('pdf-protect', () => {
     ).toBeVisible();
     await a11y.check(page, 'pdf-protect remove restrictions only');
     await page.getByRole('button', { name: 'Remove password' }).click();
+    await expect(status(page)).toContainText('The password and the restrictions are removed');
     const link = page.getByRole('link', { name: 'Download rules_protected_unlocked.pdf' });
     await expect(link).toBeVisible();
-    await expect(status(page)).toContainText('The password and the restrictions are removed');
     const download = page.waitForEvent('download');
     await link.click();
     const unlocked = await downloaded(await download);
@@ -241,6 +246,9 @@ test.describe('pdf-protect', () => {
       );
       await page.getByLabel('Password', { exact: true }).fill(password);
       await page.getByRole('button', { name: 'Remove password' }).click();
+      await expect(status(page)).toContainText(
+        'The password and the restrictions are removed: both_protected_unlocked.pdf',
+      );
       const link = page.getByRole('link', { name: 'Download both_protected_unlocked.pdf' });
       await expect(link).toBeVisible();
       const download = page.waitForEvent('download');

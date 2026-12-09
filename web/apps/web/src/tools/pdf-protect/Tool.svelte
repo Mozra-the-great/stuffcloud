@@ -9,7 +9,8 @@
     Select,
   } from '@mozra-the-great/kern';
   import ToolFrame from '../../app/ToolFrame.svelte';
-  import { i18n, t, type MessageKey } from '../../i18n/index.ts';
+  import { i18n } from '../../i18n/index.ts';
+  import { t, type MessageKey } from '../../i18n/tools/pdf-protect.ts';
   import { CANCEL, focusFirst, PICK, START } from '../../pdf/focus.ts';
   import { formatBytes } from '../../pdf/format.ts';
   import { failureText, isAbort } from '../../pdf/issues.ts';

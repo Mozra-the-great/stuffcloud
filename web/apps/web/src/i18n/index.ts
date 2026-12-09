@@ -10,3 +10,4 @@ export {
 } from './locales.ts';
 export type { MessageKey } from './messages/en.ts';
 export type { Message, MessageParams } from './types.ts';
+export { defineMessages, type MessageScope, type ScopeKey } from './scope.ts';

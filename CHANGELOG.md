@@ -8,6 +8,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- Image editor: resize, crop, rotate (T-14, #19, [ADR 0019](docs/adr/0019-image-editing.md)), fully in the browser, in workers, no new
+  dependency. JPEG, PNG, WebP, GIF and BMP in (the kind is read from the bytes); turn by quarters, flip, crop (free, or 1:1, 4:3, 3:2,
+  16:9; a frame over the preview and four number fields, so no drag is needed), resize in pixels (the proportions kept or not) or percent,
+  and save as PNG, JPG or WebP (with a quality); several pictures take one setting (a ratio crop is centred on each) and come back as a ZIP.
+  The browser decodes and saves; turning, cropping and the resize (area average down, Catmull-Rom up, opacity-weighted) are own code on
+  an RGBA `Raster`, tested against reference implementations and properties. EXIF orientation is applied, metadata is not carried over,
+  a JPG is laid on white. Limits: 50 MP and 16384 px per picture (also for the result, checked before decoding), 100 files, 128 MiB each,
+  512 MiB together. The shared pieces move to `src/images/` (header reader, formats, limits, `Raster`, the browser codec), which the
+  network scan and the mutation run now cover. 20 MP resized in 1.9 s (`docs/PERFORMANCE.md`); budget 38 + 6 KiB (the shell script budget 73 to 74 KiB and `pdf-to-images` 25 to 26 KiB by the documented rule, after kern 0.18.0). The crop frame and the geometry of the crop rectangle are kern's `SelectionFrame` and selection functions (kern#233): kern is bumped 0.17.1 to 0.18.0 for it (no **BREAKING** item; sha256 and sha512 of the tarball checked against the release notes and the `.sha256`/`.sha512` assets, one URL in `package.json`, one URL and `integrity` in the lockfile, [ADR 0014](docs/adr/0014-frontend-components-from-shared-design-kit.md) addendum); the frame is `decorative`, the number fields are the one keyboard route. (#275)
 - Two PDF tools (T-12, #17, [ADR 0018](docs/adr/0018-pdf-password-and-metadata.md)), fully in the browser, in workers. **Protect PDF**
   adds a password (to open the file and/or an owner password) with AES-256 and optional rights (printing, copying, editing, comments
   and forms, page assembly), or removes a password the visitor knows; it runs qpdf 12.2 compiled to WebAssembly
@@ -20,7 +29,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   dictionary, the XMP block, private data and the file ID of a PDF, edits title, author, subject, keywords and the two program fields
   in place (the XMP block is rewritten to say the same; pages, bookmarks and forms stay) or strips all of it (every unreachable object
   goes too); it warns about digital signatures. The spike (qpdf, `@cantoo/pdf-lib`, an own handler) is in the ADR: the fork leaves
-  the strings of an "encrypted" file in clear text and was rejected. Budgets 24 + 528 KiB and 20 + 204 KiB. Tests include pdf.js
+  the strings of an "encrypted" file in clear text and was rejected. Budgets 28 + 528 KiB and 23 + 204 KiB; the tools' own texts load with the tools, the shell script budget goes 74 to 75 KiB for their names and descriptions. Tests include pdf.js
   (and Poppler, where installed) as independent readers of every file the tools write, a check of the AES-256 user entry written from
   ISO 32000-2 with `node:crypto`, and end-to-end runs in Chromium and Firefox. (#255)
 - Two PDF converters (T-11, #16, [ADR 0013](docs/adr/0013-pdf-tools.md) addendum), fully in the browser, in workers, no new
@@ -598,6 +607,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - `docs/TEMPLATE-SETUP.md`: secrets, runner choice, rulesets and costs of a new repo.
 
 ### Changed
+- Web UI, first page load (#264, [ADR 0011](docs/adr/0011-spa-routing-and-i18n.md) addendum): the texts a tool shows inside its own page (German and English) are a message scope in `src/i18n/tools/<id>.ts` (`defineMessages`, typed keys, the catalogue check runs on every scope) and load with the tool's lazy chunk; what the PDF tools share is `src/i18n/shared/pdf.ts`. The shell catalogue keeps the chrome, the shared strings and `tool.<id>.name|description|keywords`, so the shell script drops from 105.04 to 62.93 KiB gzip (`scriptKb` 115 to 73), the Lighthouse performance score no longer falls with every new tool, and the language switch inside an open tool needs no reload. Twenty tool budgets rise by 1 to 4 KiB for their own texts (numbers in `docs/PERFORMANCE.md`). `pnpm new-tool` creates the tool's catalogue. The `lighthouse` job now uploads its reports (the directory is hidden and was skipped).
 - CI: the `e2e` job runs as two parallel legs, `e2e (chromium)` and `e2e (firefox)` (matrix on the same job id, one Playwright project, browser cache and report artifact `playwright-report-<browser>` per leg), so a leg stays inside its 20-minute timeout as tools are added; `build` still fails when any leg fails, is skipped or cancelled. No retries, no test and no browser dropped. (#259, #260)
 - `.gitignore` also excludes the local `Prompts, Claude & Files/` folder (queue prompts and work files, never committed) (#258).
 - CLAUDE.md (CI section): the full StrykerJS run (`web-mutants-full`) is described as nightly, on demand too, since the nightly schedule of #251 (#162, #257).
@@ -694,6 +704,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - Design PDF enforcement (#199, #201): the "Design PDF is current" CI step, `source_hash.py` and `pdf-source.sha256`, the "Rebuild design PDF" workflow (`design-pdf.yml`; the Actions secret `DESIGN_PDF_DEPLOY_KEY` and its deploy key can be deleted), the PR template box and the CLAUDE.md and CONTRIBUTING rules, plus the PDF build tooling `docs/design/tools/pdf/` (a frozen PDF needs no builder; git history keeps it). `pnpm tokens`, `pnpm tokens:check`, `scripts/tokens.ts`, `scripts/gen-tokens.ts` and the generated `src/styles/tokens.css`.
 
 ### Fixed
+- Flaky tests that assert on a captured log (#262): `tracing` caches per call site whether anyone listens and takes the answer from the subscriber of the thread that reaches the call site first while one scoped subscriber is registered, so a mail test without a capture could hide the retry lines from `a_transient_failure_is_retried_and_the_log_names_no_one`. Every mail test that starts the delivery worker now has a capture (the test helper asks for it), the `telemetry` tests log through call sites of their own, and `crates/app/tests/callsite_interest.rs` pins the behaviour. Test code only. (#263)
+- `minimatch` 11.0.8 -> 11.0.11, 10.2.6 -> 11.0.11 and `qs` 6.15.1 -> 6.17.1 in `web/pnpm-lock.yaml`: GHSA-g3hv-75wg-m249, GHSA-c859-jr93-m5j4, GHSA-3924-r96c-gp9w (minimatch) and GHSA-q8mj-m7cp-5q26, GHSA-4mjr-xmp4-gh2g, GHSA-x5fp-wj9c-mxmx, GHSA-6pq8-jhm2-2vcw (qs). Dev tooling only (ESLint, Lighthouse, StrykerJS), nothing in the app bundle; two `overrides` in `web/pnpm-workspace.yaml` limited to the vulnerable ranges lift what StrykerJS pins. (#261)
 - `serde` and its two companions 1.0.229 -> 1.0.230 and `serde_json` 1.0.154 -> 1.0.157 in `Cargo.lock` and `fuzz/Cargo.lock`: RUSTSEC-2026-0649, -0650 and -0659 (serde_json) and the yanked serde 1.0.229 made `cargo deny` (job `supply-chain`, and with it `build`) fail on `main` and on every PR. No code change. (#256)
 - `pin-project-lite` 0.2.17 -> 0.2.19 in `Cargo.lock`: 0.2.17 was yanked, which made `cargo deny` (job `supply-chain`) fail on every PR. No code change. (#218)
 - Test `mail::tests::a_transient_failure_is_retried_and_the_log_names_no_one` waits for the `sent` counter as well as the recorded mail (the transport stores the mail before the worker counts it), the same race as the one in #208. (#212)

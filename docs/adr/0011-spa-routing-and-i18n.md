@@ -113,3 +113,41 @@ such as the shell but no new generic base components in `src/ui`.
 - [SPEC 7](../SPEC.md#7-toolbox), [12](../SPEC.md#12-design-and-ux), [13](../SPEC.md#13-internationalisation-and-privacy)
 - Issues [#11](https://github.com/Mozra-the-great/stuffcloud/issues/11) (T-03), [#121](https://github.com/Mozra-the-great/stuffcloud/issues/121) (design kit freeze)
 - [ADR 0001](0001-stack.md), [ADR 0008](0008-pixel-art-animation-runtime.md)
+
+## Addendum: the tools' own texts load with the tool (2026-12-09, #264)
+
+Decision 5 said that the catalogues of individual tools can be loaded with the tool later. That day came with the
+second Lighthouse failure of a PDF tool PR: every tool put its texts into `messages/en.ts` and `messages/de.ts`, so the
+shell script carried the texts of 27 tools in two languages (about 42 KiB gzip of the 105 KiB shell) although a visitor
+opens one or two of them. Each new tool made the first load slower. The decisions of 5 and 6 stand; this addendum only
+changes where a tool's texts live and how a tool reaches them.
+
+1. **The shell catalogue keeps what the shell renders**: the app chrome, the shared strings (`tool.localOnly`, `tool.copy`,
+   `tool.download`, ...) and, for every tool, `tool.<id>.name|description|keywords`, because the list, the search and the
+   page title read those before the tool is loaded.
+2. **A tool's own texts are a message scope** in `src/i18n/tools/<id>.ts`: `en` (the source of the keys, `as const`), `de`
+   typed `Readonly<Record<keyof typeof en, Message>>` (a missing or an extra key is a compile error, as before) and
+   `messages = defineMessages(en, de)`, which the file exports with its `t` and its `MessageKey`. Only the files of
+   `src/tools/<id>/` import it, so Rollup puts it into the tool's lazy chunk with the tool. Both languages travel together
+   (a second request on a language switch would show raw keys for a moment), which is the price: the texts of a tool
+   weigh the same as before, but only for a visitor who opens it.
+3. **`t` of a scope reads, in this order, the scope, its bases and the shell catalogue**, and then falls back to English and
+   to the key like the shell's `t`. It reads the reactive `i18n.locale`, so the language switch inside an open tool
+   re-renders it at once, without a reload and without a flash of keys. The key type of a scope is its own keys, those of
+   its bases and the shell's: a tool cannot use another tool's text (it does not compile) and a key of a tool is not in the
+   shell. Key names stay as they were (`base64.error.empty`), so the e2e specs that read visible text did not change.
+4. **What several tools share is a scope of its own** in `src/i18n/shared/<name>.ts`, named as a base by the scopes that use
+   it (`defineMessages(en, de, [pdf])`): `shared/pdf` holds the texts of `src/pdf` and of the PDF tools together. A text
+   used by two tools that have no common code belongs to the shell or is duplicated under two keys: the choice is
+   made by size, and the check below makes sure nothing is silently missing.
+5. **The CI check covers every scope**: `tests/i18n-catalogs.test.ts` runs the rules of decision 6 (same keys, no empty
+   or malformed text, same placeholders, CLDR plural forms) on each scope, fails a key that no source of the scope uses and a
+   key that two catalogues both define, checks every literal `t('...')` against the shell and the scope of the file it is in,
+   and fails a scope without a tool directory. `tests/i18n-scope.test.ts` tests `defineMessages` (lookup order, bases,
+   fallbacks, the language switch in a rendered page, and by `@ts-expect-error` that a missing, an extra or an unknown key
+   does not compile). The new catalogue directories are data like `messages/` and out of the Stryker scope for the same reason.
+6. **`pnpm new-tool` creates `src/i18n/tools/<id>.ts`** (empty, with `t`) next to the three shell texts.
+7. **Budgets**: the shell script drops from 105.05 to 62.90 KiB (`pnpm perf:build`; the budget from 115 to 73 KiB) and each
+   tool chunk grows by its texts; the numbers are in `docs/PERFORMANCE.md`. A tool must not import another tool's
+   message module only for a small helper: base64 and the JSON converters used a helper from the JSON formatter's message
+   file, which would have pulled the formatter's texts into them; the helper (`shown`) moved to the formatter's `json.ts`.

@@ -1,4 +1,4 @@
-import { t } from '../i18n/index.ts';
+import { t } from '../i18n/shared/pdf.ts';
 import { baseName, partName, rangeName, uniqueNames } from './names.ts';
 import { everyN, parseRanges, rangeIndices, type PageRange, type RangeProblem } from './ranges.ts';
 import type { OutputSpec } from './types.ts';

@@ -1,4 +1,5 @@
-import { i18n, t, type MessageKey } from '../../i18n/index.ts';
+import { i18n } from '../../i18n/index.ts';
+import { t, type MessageKey } from '../../i18n/tools/pdf-protect.ts';
 import { formatBytes } from '../../pdf/format.ts';
 import { MAX_TOTAL_INPUT_BYTES, MAX_TOTAL_PAGES } from '../../pdf/limits.ts';
 import { MAX_PASSWORD_BYTES, type OptionsProblem } from './options.ts';

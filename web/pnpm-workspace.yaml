@@ -21,3 +21,14 @@ peerDependencyRules:
 overrides:
   '@napi-rs/canvas': '-'
   sentry: '-'
+  #
+  # Two transitive dependencies of StrykerJS (mutation testing, dev tooling only) are raised past security
+  # advisories because the parent pins them below the fix and no parent release has the fix yet:
+  # `@stryker-mutator/core` pins `minimatch` to `~10.2.4`, and no 10.x release is patched (GHSA-g3hv-75wg-m249,
+  # GHSA-c859-jr93-m5j4, GHSA-3924-r96c-gp9w; fixed in 11.0.10); its only use is the `minimatch` / `Minimatch`
+  # glob matcher API, which v11 keeps. `typed-rest-client@2.3.1`, which Stryker allows only as `~2.3.0`,
+  # pins `qs` to 6.15.1 (GHSA-q8mj-m7cp-5q26, GHSA-4mjr-xmp4-gh2g, GHSA-x5fp-wj9c-mxmx, GHSA-6pq8-jhm2-2vcw;
+  # fixed in 6.16.1). The selectors only match the vulnerable ranges, so the overrides do nothing once the
+  # parents move on; minimatch 5.x (before the affected range) is left alone. Remove them then.
+  'minimatch@>=7.0.0 <11.0.10': '^11.0.10'
+  'qs@<6.16.1': '^6.16.1'

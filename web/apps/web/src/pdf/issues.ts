@@ -1,4 +1,5 @@
-import { i18n, t, type MessageKey } from '../i18n/index.ts';
+import { i18n } from '../i18n/index.ts';
+import { t, type MessageKey } from '../i18n/shared/pdf.ts';
 import { formatBytes } from './format.ts';
 import { MAX_TOTAL_INPUT_BYTES, MAX_TOTAL_PAGES } from './limits.ts';
 import type { PdfIssue } from './types.ts';

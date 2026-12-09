@@ -545,16 +545,28 @@ mod tests {
     }
 
     /// A state with a working mailer that delivers to `recording`, retrying after 5 ms (twice).
-    fn state_with_recording(recording: &Recording) -> AppState {
-        state_with_delays(recording, vec![Duration::from_millis(5); 2])
+    fn state_with_recording(log: &Capture, recording: &Recording) -> AppState {
+        state_with_delays(log, recording, vec![Duration::from_millis(5); 2])
     }
 
-    fn state_with_delays(recording: &Recording, delays: Vec<Duration>) -> AppState {
+    fn state_with_delays(log: &Capture, recording: &Recording, delays: Vec<Duration>) -> AppState {
+        state_with_environment(log, recording, env(), delays)
+    }
+
+    /// The one place that starts a delivery worker in these tests. It asks for the [`Capture`] of
+    /// the test: the worker logs through call sites that every test of this module shares, and
+    /// `tracing` caches per call site whether anyone listens (see [`Capture`]).
+    fn state_with_environment(
+        _log: &Capture,
+        recording: &Recording,
+        environment: Arc<MapEnvironment>,
+        delays: Vec<Duration>,
+    ) -> AppState {
         let (mailer, worker) = Mailer::queue(8);
         let state = state_with_mailer(accounts(), mailer);
         let _worker = worker.spawn(
             state.clone(),
-            Delivery::with_delays(Arc::new(recording.clone()), env(), delays),
+            Delivery::with_delays(Arc::new(recording.clone()), environment, delays),
         );
         state
     }
@@ -623,14 +635,36 @@ mod tests {
         }
     }
 
-    fn capture() -> (Log, tracing::subscriber::DefaultGuard) {
+    /// The log of one test: what the delivery worker logs on this thread, at the most verbose
+    /// level, until the capture is dropped.
+    ///
+    /// Every test that starts a delivery worker takes one first (`state_with_environment` asks
+    /// for it), also the ones that never read the log. The worker logs through call sites that
+    /// all of these tests share, and `tracing` caches per call site whether anyone listens: while
+    /// a single scoped subscriber is registered in the process, the answer comes from the
+    /// subscriber of the thread that reaches the call site first. A test without a subscriber
+    /// that got there first answered "never" and the capturing test lost its retry lines for good
+    /// (#262; `tests/callsite_interest.rs` shows it without the mailer). With a subscriber on
+    /// every one of these threads, and the same filter on all of them, "never" cannot come out.
+    struct Capture {
+        log: Log,
+        _guard: tracing::subscriber::DefaultGuard,
+    }
+
+    impl Capture {
+        fn text(&self) -> String {
+            self.log.text()
+        }
+    }
+
+    fn capture() -> Capture {
         let log = Log::default();
         let guard = tracing::subscriber::set_default(crate::telemetry::subscriber(
             crate::config::LogLevel::Debug,
             crate::config::LogFormat::Text,
             log.clone(),
         ));
-        (log, guard)
+        Capture { log, _guard: guard }
     }
 
     fn metrics_of(state: &AppState) -> String {
@@ -801,9 +835,9 @@ mod tests {
 
     #[tokio::test]
     async fn a_request_becomes_a_mail_without_a_trace_in_the_log() {
-        let (log, _guard) = capture();
+        let log = capture();
         let recording = Recording::new();
-        let state = state_with_recording(&recording);
+        let state = state_with_recording(&log, &recording);
         store(&state, &smtp());
         alice(&state);
         assert_eq!(
@@ -849,9 +883,9 @@ mod tests {
 
     #[tokio::test]
     async fn a_transient_failure_is_retried_and_the_log_names_no_one() {
-        let (log, _guard) = capture();
+        let log = capture();
         let recording = Recording::new();
-        let state = state_with_recording(&recording);
+        let state = state_with_recording(&log, &recording);
         store(&state, &smtp());
         alice(&state);
         // Two failures, then it goes through (the schedule allows three attempts here).
@@ -876,9 +910,9 @@ mod tests {
 
     #[tokio::test]
     async fn a_rejection_is_final_at_once() {
-        let (log, _guard) = capture();
+        let log = capture();
         let recording = Recording::new();
-        let state = state_with_recording(&recording);
+        let state = state_with_recording(&log, &recording);
         store(&state, &smtp());
         alice(&state);
         recording.fail_next(SendError::answered(FailureKind::Rejected, 550));
@@ -896,8 +930,9 @@ mod tests {
 
     #[tokio::test]
     async fn a_mail_that_waits_for_its_retry_holds_no_place_for_the_others() {
+        let log = capture();
         let recording = Recording::new();
-        let state = state_with_delays(&recording, vec![Duration::from_secs(5)]);
+        let state = state_with_delays(&log, &recording, vec![Duration::from_secs(5)]);
         store(&state, &smtp());
         let people = ["alice", "bob", "carol", "dave", "erin"];
         for name in people {
@@ -932,8 +967,9 @@ mod tests {
 
     #[tokio::test]
     async fn a_schedule_that_runs_out_ends_the_mail() {
+        let log = capture();
         let recording = Recording::new();
-        let state = state_with_recording(&recording);
+        let state = state_with_recording(&log, &recording);
         store(&state, &smtp());
         alice(&state);
         // Three failures in a row exhaust a schedule of two waits.
@@ -949,8 +985,9 @@ mod tests {
 
     #[tokio::test]
     async fn without_settings_nothing_is_sent_and_no_token_is_issued() {
+        let log = capture();
         let recording = Recording::new();
-        let state = state_with_recording(&recording);
+        let state = state_with_recording(&log, &recording);
         alice(&state);
         state.mailer().submit(job("alice", Language::En)).unwrap();
         until(|| metrics_of(&state).contains(&counter("not_configured", 1))).await;
@@ -971,8 +1008,9 @@ mod tests {
 
     #[tokio::test]
     async fn settings_that_vanish_between_attempts_drop_the_mail() {
+        let log = capture();
         let recording = Recording::new();
-        let state = state_with_delays(&recording, vec![Duration::from_millis(300)]);
+        let state = state_with_delays(&log, &recording, vec![Duration::from_millis(300)]);
         store(&state, &smtp());
         alice(&state);
         // The first attempt fails; the settings are removed while the mail waits for the second.
@@ -994,16 +1032,13 @@ mod tests {
 
     #[tokio::test]
     async fn a_missing_secret_fails_the_attempt_and_the_transport_is_never_asked() {
+        let log = capture();
         let recording = Recording::new();
-        let (mailer, worker) = Mailer::queue(8);
-        let state = state_with_mailer(accounts(), mailer);
-        let _worker = worker.spawn(
-            state.clone(),
-            Delivery::with_delays(
-                Arc::new(recording.clone()),
-                Arc::new(MapEnvironment::default()),
-                vec![Duration::from_millis(5)],
-            ),
+        let state = state_with_environment(
+            &log,
+            &recording,
+            Arc::new(MapEnvironment::default()),
+            vec![Duration::from_millis(5)],
         );
         store(&state, &smtp());
         alice(&state);
@@ -1015,8 +1050,9 @@ mod tests {
 
     #[tokio::test]
     async fn a_stored_sender_that_is_not_valid_fails_for_good() {
+        let log = capture();
         let recording = Recording::new();
-        let state = state_with_recording(&recording);
+        let state = state_with_recording(&log, &recording);
         let mut broken = smtp();
         broken.from = "not an address".to_owned();
         // Stored behind the validation (a document from an older version, or a damaged one).

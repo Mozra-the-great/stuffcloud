@@ -8,7 +8,8 @@
     type Column,
   } from '@mozra-the-great/kern';
   import { tick } from 'svelte';
-  import { i18n, t, type MessageKey } from '../../i18n/index.ts';
+  import { i18n } from '../../i18n/index.ts';
+  import { t, type MessageKey } from '../../i18n/tools/subnet.ts';
   import CopyButton from '../../app/CopyButton.svelte';
   import DownloadButton from '../../app/DownloadButton.svelte';
   import ToolFrame from '../../app/ToolFrame.svelte';

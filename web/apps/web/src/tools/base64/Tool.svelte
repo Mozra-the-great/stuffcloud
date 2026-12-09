@@ -10,7 +10,7 @@
     StatusMessage,
   } from '@mozra-the-great/kern';
   import type { WorkerPool } from '@stuffcloud/tools';
-  import { t } from '../../i18n/index.ts';
+  import { t } from '../../i18n/tools/base64.ts';
   import DownloadButton from '../../app/DownloadButton.svelte';
   import CopyButton from '../../app/CopyButton.svelte';
   import ToolFrame from '../../app/ToolFrame.svelte';

@@ -1,4 +1,4 @@
-import type { MessageKey } from '../../i18n/index.ts';
+import type { MessageKey } from '../../i18n/tools/cron.ts';
 import type { CronErrorCode, CronFieldName } from './cron.ts';
 
 /** The message of every reason a text is not a CRON expression. */

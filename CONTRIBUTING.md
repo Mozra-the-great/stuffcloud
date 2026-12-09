@@ -105,12 +105,12 @@ passes the 95 % floor. [StrykerJS](https://stryker-mutator.io/) 10 (Apache-2.0) 
 small step at a time (an inverted comparison, a removed statement, a changed string or number) and
 reruns the Vitest tests that cover that line; a mutant that no test notices fails the check.
 
-- **Scope:** the `.ts` files of `web/apps/web/src/tools/<id>/`, `web/apps/web/src/pdf/` and `web/apps/web/src/wasm/`, and of
+- **Scope:** the `.ts` files of `web/apps/web/src/tools/<id>/`, `web/apps/web/src/pdf/`, `web/apps/web/src/images/` and `web/apps/web/src/wasm/`, and of
   `web/packages/tools/src/`, without tests, the `manifest.ts` of each tool (static data that the manifest schema, which is
   mutated, and `pnpm check-tools` check) and `.d.ts` files. The scope and its exclusions, each with its reason,
   are in `web/apps/web/stryker.config.mjs`, `web/packages/tools/stryker.config.mjs` and
-  `web/stryker.shared.mjs`. Not in scope for now: `packages/api-client` (generated), `src/i18n/messages`
-  (catalogues, string literals only), `src/styles` (base CSS and the app-local `--sc-*` tokens; the tokens are kern's) and the `.svelte` components (they
+  `web/stryker.shared.mjs`. Not in scope for now: `packages/api-client` (generated), `src/i18n/messages`,
+  `src/i18n/tools` and `src/i18n/shared` (catalogues, string literals only), `src/styles` (base CSS and the app-local `--sc-*` tokens; the tokens are kern's) and the `.svelte` components (they
   mostly render, and the e2e specs with axe cover them); the components are worth another look once the
   logic is clean.
 - **Locally**, from `web/`: `pnpm test:mutation` runs both packages, `pnpm --filter @stuffcloud/tools test:mutation`
@@ -211,9 +211,14 @@ pnpm build       # Vite production build + package emit checks
 pnpm format      # Prettier --write
 ```
 
-A new tool starts with `pnpm new-tool <id>` (manifest, page, test, German and English texts;
-`--worker` adds the worker setup); `pnpm check-tools` validates every manifest and `pnpm build`
-fails on a bad one (ADR 0012).
+A new tool starts with `pnpm new-tool <id>` (manifest, page, test, the three German and English texts of the list in
+`src/i18n/messages/`, and an empty `src/i18n/tools/<id>.ts` for the texts of the tool's own page; `--worker` adds the
+worker setup); `pnpm check-tools` validates every manifest and `pnpm build` fails on a bad one (ADR 0012). The tool's own
+texts go into its catalogue (English first, the German ones with the same keys: the compiler and
+`tests/i18n-catalogs.test.ts` fail on a missing, an extra or an unused key) and the tool's files read them with
+`import { t } from '../../i18n/tools/<id>.ts'`; the catalogue loads with the tool, so a text there costs the tool's
+budget, not the shell's, and the first page load stays as fast as it was (ADR 0011 addendum, `docs/PERFORMANCE.md`).
+Never add a tool's text to `src/i18n/messages/en.ts`.
 
 Size budgets (T-25): `pnpm perf:build && pnpm check-budgets` builds the app with the Vite manifest and checks the
 gzip size of the shell and of every tool against `web/apps/web/perf-budgets.json` and the `budget` of each manifest

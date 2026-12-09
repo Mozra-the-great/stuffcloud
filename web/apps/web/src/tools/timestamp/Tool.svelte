@@ -1,6 +1,7 @@
 <script lang="ts">
   import { Input, Select, Button, StatusMessage, Table, type Column } from '@mozra-the-great/kern';
-  import { i18n, t, type MessageKey } from '../../i18n/index.ts';
+  import { i18n } from '../../i18n/index.ts';
+  import { t, type MessageKey } from '../../i18n/tools/timestamp.ts';
   import CopyButton from '../../app/CopyButton.svelte';
   import ToolFrame from '../../app/ToolFrame.svelte';
   import { listTimeZones } from '../cron/time-zone.ts';

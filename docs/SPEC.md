@@ -362,7 +362,7 @@ Library candidates (license must be verified per version before adoption):
 | PDF | set/remove password | qpdf 12.2 as WASM (`@neslinesli93/qpdf-wasm`, Apache-2.0 inside an ISC wrapper): AES-256, owner password and rights, read-back check of every file written; loads lazily with progress (ADR 0018, T-12) |
 | PDF | view/edit/strip metadata | pdf-lib in place (Info dictionary, XMP rewritten to match, strip removes every unreachable object); XMP read with the converter's XML reader (ADR 0018, T-12) |
 | PDF | compress | **light method first**: re-encode embedded images via pdf.js + pdf-lib, object-stream optimisation via qpdf. Ghostscript WASM (AGPL, very large) only as an optional, lazily loaded extra if the light method falls short; measured in spike T-13 |
-| Image | resize, crop, rotate | Canvas, wasm-vips |
+| Image | resize, crop, rotate | the browser decodes (`createImageBitmap`) and saves (`OffscreenCanvas`) in a worker; own pixel code for turn, flip, crop and the resize (area average down, Catmull-Rom up); no dependency (ADR 0019, T-14). wasm-vips stays a candidate for convert and compress |
 | Image | convert PNG/JPG/WebP/AVIF | wasm-vips or jSquash |
 | Image | compress, strip EXIF | jSquash, exif libs |
 | Image | background removal, pixel-art filter | **U²-Netp** (Apache-2.0 weights, about 5 MB) through ONNX Runtime Web (MIT) as default; **BiRefNet-lite** (MIT, about 114 MB) as an opt-in higher-quality download; own pixelate filter. Not used: `@imgly/background-removal` (GPL/AGPL, commercial dual license), MODNet (conflicting license statements). Exact weights are re-checked at adoption |
@@ -736,7 +736,7 @@ On every PR and push (`ci.yml`):
 | `coverage` | `cargo-llvm-cov`, fails below 95 % of lines and of regions |
 | `mutants` | `cargo-mutants` on the lines the PR changes (all mutants on `main`); a surviving mutant fails |
 | `mutation-python` | `mutmut` over every `scripts/ci/*.py` (when a PR touches them, and on `main`), with line and branch coverage of the helpers first; `scripts/ci/mutation_gate.py` fails on a surviving mutant (ADR 0007, addendum) |
-| `web-mutants` | StrykerJS over the scoped `.ts` files of `web/apps/web` (`src/tools`, `src/pdf`) and `web/packages/tools` that the PR changes, with `--incremental`; any surviving mutant fails; never skips itself (ADR 0007, addendum) |
+| `web-mutants` | StrykerJS over the scoped `.ts` files of `web/apps/web` (`src/tools`, `src/pdf`, `src/images`) and `web/packages/tools` that the PR changes, with `--incremental`; any surviving mutant fails; never skips itself (ADR 0007, addendum) |
 | `fuzz` | every cargo-fuzz target for 2 minutes with AddressSanitizer, starting from the committed seeds and the nightly corpus |
 | `e2e` | Playwright in Chromium and Firefox against the built app: app shell, tool registry, worker pool in a real browser, and the privacy test (no request carries file content, no request leaves the own origin or is anything but a `GET` of an own asset, apart from the three narrow exemptions of the offline service worker, ADR 0017, and the page's `fetch` of the season setting `/api/v1/settings/appearance`, ADR 0016 addendum); no retries; axe joins with T-05 |
 | `perf-budgets` | gzip size of the shell (first-load JavaScript, CSS, fonts) and of every tool (its lazy code, and what its workers can download) against the budgets in `perf-budgets.json` and the tool manifests; exact numbers in the job summary, fails with the files and the overshoot ([`docs/PERFORMANCE.md`](PERFORMANCE.md), T-25) |

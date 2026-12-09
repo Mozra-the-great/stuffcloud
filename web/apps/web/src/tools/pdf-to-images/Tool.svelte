@@ -1,7 +1,8 @@
 <script lang="ts">
   import { Button, FileDrop, Input, Progress, Select } from '@mozra-the-great/kern';
   import ToolFrame from '../../app/ToolFrame.svelte';
-  import { i18n, t } from '../../i18n/index.ts';
+  import { i18n } from '../../i18n/index.ts';
+  import { t } from '../../i18n/tools/pdf-to-images.ts';
   import { CANCEL, focusFirst, START } from '../../pdf/focus.ts';
   import { formatBytes } from '../../pdf/format.ts';
   import { failureText, isAbort, issueText } from '../../pdf/issues.ts';
@@ -10,7 +11,7 @@
   import { SingleDocument } from '../../pdf/session.svelte.ts';
   import { buildZip, ZipLimitError } from '../../pdf/zip.ts';
   import { renderInWorker, type RenderRunner } from './client.ts';
-  import { DEFAULT_QUALITY, FORMAT_INFO, type ImageFormat } from './formats.ts';
+  import { DEFAULT_QUALITY, FORMAT_INFO, type OutputFormat } from '../../images/formats.ts';
   import { renderFailureText } from './issues.ts';
   import { DEFAULT_DPI, DPIS } from './limits.ts';
   import { imageName, planPages, type PagesMode } from './plan.ts';
@@ -30,7 +31,7 @@
 
   let runner: RenderRunner | undefined;
   let controller: AbortController | undefined;
-  let format = $state<ImageFormat>('png');
+  let format = $state<OutputFormat>('png');
   let qualityText = $state(String(DEFAULT_QUALITY));
   let dpiText = $state(String(DEFAULT_DPI));
   let mode = $state<PagesMode>('all');

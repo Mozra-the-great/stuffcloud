@@ -9,7 +9,7 @@
   } from '@mozra-the-great/kern';
   import type { WorkerPool } from '@stuffcloud/tools';
   import { tick } from 'svelte';
-  import { t, type MessageKey } from '../../i18n/index.ts';
+  import { t, type MessageKey } from '../../i18n/tools/mac.ts';
   import {
     IEEE_REGISTRATION_AUTHORITY_TEXT,
     IEEE_REGISTRATION_AUTHORITY_URL,

@@ -1,6 +1,6 @@
 <script lang="ts">
   import { ColorPicker, Input } from '@mozra-the-great/kern';
-  import { t } from '../../i18n/index.ts';
+  import { t } from '../../i18n/tools/color.ts';
   import type { ColorEntry } from './color-entry.svelte.ts';
   import { formatHex, rgbFromPicker } from './color.ts';
   import { ERROR_KEYS } from './messages.ts';

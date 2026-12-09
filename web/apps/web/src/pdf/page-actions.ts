@@ -1,4 +1,4 @@
-import { t, type MessageKey } from '../i18n/index.ts';
+import { t, type MessageKey } from '../i18n/shared/pdf.ts';
 import type { Pages } from './page-edit.ts';
 
 /** What a step of the page editor did; the sentence is made when it is announced, in the current language. */

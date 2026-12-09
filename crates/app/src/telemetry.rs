@@ -104,20 +104,30 @@ mod tests {
         assert_eq!(level_filter(LogLevel::Trace), LevelFilter::TRACE);
     }
 
-    fn capture(level: LogLevel, format: LogFormat) -> String {
-        let buffer = Buffer::default();
-        let _guard = tracing::subscriber::set_default(subscriber(level, format, buffer.clone()));
-        tracing::info!(target: "stuffcloud::http", answer = 42, "own info");
-        tracing::debug!(target: "stuffcloud::http", "own debug");
-        tracing::info!(target: "hyper::proto", "dependency info");
-        tracing::warn!(target: "hyper::proto", "dependency warning");
-        tracing::error!(target: "stuffcloud_db", "db error");
-        buffer.text()
+    /// Logs five lines under a subscriber of `$level` and `$format` and returns what it wrote.
+    ///
+    /// A macro, so that every test logs through call sites of its own: `tracing` caches per call
+    /// site whether anyone listens, and while a single scoped subscriber is registered in the
+    /// process the answer comes from the subscriber of the thread that reaches the call site
+    /// first (`tests/callsite_interest.rs`). Call sites shared by tests that filter differently
+    /// would show one test the filter of another (#262).
+    macro_rules! capture {
+        ($level:expr, $format:expr) => {{
+            let buffer = Buffer::default();
+            let _guard =
+                tracing::subscriber::set_default(subscriber($level, $format, buffer.clone()));
+            tracing::info!(target: "stuffcloud::http", answer = 42, "own info");
+            tracing::debug!(target: "stuffcloud::http", "own debug");
+            tracing::info!(target: "hyper::proto", "dependency info");
+            tracing::warn!(target: "hyper::proto", "dependency warning");
+            tracing::error!(target: "stuffcloud_db", "db error");
+            buffer.text()
+        }};
     }
 
     #[test]
     fn json_lines_and_filtering() {
-        let text = capture(LogLevel::Info, LogFormat::Json);
+        let text = capture!(LogLevel::Info, LogFormat::Json);
         let lines: Vec<serde_json::Value> = text
             .lines()
             .map(|line| serde_json::from_str(line).unwrap())
@@ -134,7 +144,7 @@ mod tests {
 
     #[test]
     fn debug_level_and_text_format() {
-        let text = capture(LogLevel::Debug, LogFormat::Text);
+        let text = capture!(LogLevel::Debug, LogFormat::Text);
         assert!(text.contains("own debug"), "{text}");
         assert!(!text.contains("dependency info"), "{text}");
         assert!(text.contains("dependency warning"), "{text}");
@@ -143,7 +153,7 @@ mod tests {
 
     #[test]
     fn error_level_silences_dependency_warnings() {
-        let text = capture(LogLevel::Error, LogFormat::Json);
+        let text = capture!(LogLevel::Error, LogFormat::Json);
         assert!(!text.contains("dependency warning"), "{text}");
         assert!(!text.contains("own info"), "{text}");
         assert!(text.contains("db error"), "{text}");

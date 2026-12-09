@@ -783,8 +783,8 @@ jobs:
   # `--incremental` reuses the results of an earlier run (cache `web-stryker-incremental-*`, saved
   # on pushes to main) for mutants whose code and tests did not change. The job never skips itself
   # (the `build` aggregate counts a skipped job as a failure): a change without a scoped file runs
-  # its steps and passes with nothing to do. The full run of every file is the manual and, once the
-  # last survivor is gone, nightly job `web-mutants-full` in deep-tests.yml.
+  # its steps and passes with nothing to do. The full run of every file is the nightly (and
+  # on-demand) job `web-mutants-full` in deep-tests.yml.
   web-mutants:
     name: web-mutants (${{ matrix.package }})
     runs-on: ubuntu-latest

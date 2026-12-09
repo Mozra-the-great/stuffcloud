@@ -769,7 +769,7 @@ async fn change_inner(state: &AppState, request: Request<Body>) -> Result<Respon
         (status = 204, description = "The password is changed; every other session of the account has ended"),
         (status = 400, description = "Malformed body", body = ProblemBody, content_type = "application/problem+json"),
         (status = 401, description = "Not authenticated", body = ProblemBody, content_type = "application/problem+json"),
-        (status = 403, description = "The token lacks the scope account:write, or the Origin or CSRF check failed", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 403, description = "The token lacks the scope account:write, a token was used (this operation needs a browser session with a recent step-up), the session has not confirmed its password recently (step-up-required), or the Origin or CSRF check failed", body = ProblemBody, content_type = "application/problem+json"),
         (status = 415, description = "Body is not JSON", body = ProblemBody, content_type = "application/problem+json"),
         (status = 422, description = "Invalid fields: a wrong current password, the password policy", body = ProblemBody, content_type = "application/problem+json"),
         (status = 429, description = "Too many wrong passwords; see Retry-After", body = ProblemBody, content_type = "application/problem+json",

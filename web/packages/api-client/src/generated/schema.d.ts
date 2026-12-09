@@ -1114,7 +1114,7 @@ export interface operations {
                     readonly "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description The token lacks the scope account:write, or the Origin or CSRF check failed */
+            /** @description The token lacks the scope account:write, a token was used (this operation needs a browser session with a recent step-up), the session has not confirmed its password recently (step-up-required), or the Origin or CSRF check failed */
             readonly 403: {
                 headers: {
                     readonly [name: string]: unknown;

@@ -65,7 +65,7 @@ refusal of an authenticated account is written to the audit log.
 <a id="step-up-required"></a>
 ## step-up-required (403)
 
-The operation changes how the account is protected (the second factor, its recovery codes) and
+The operation changes how the account is protected (the second factor, its recovery codes, the password) and
 the session has not confirmed the password recently (A-05, ADR 0020). A session counts as
 confirmed for five minutes after the login and after each `POST /api/v1/auth/step-up`. Send
 that request with the password (and a code of the second factor, if the account has one), then

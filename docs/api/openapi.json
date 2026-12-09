@@ -108,7 +108,7 @@
             }
           },
           "403": {
-            "description": "The token lacks the scope account:write, or the Origin or CSRF check failed",
+            "description": "The token lacks the scope account:write, a token was used (this operation needs a browser session with a recent step-up), the session has not confirmed its password recently (step-up-required), or the Origin or CSRF check failed",
             "content": {
               "application/problem+json": {
                 "schema": {

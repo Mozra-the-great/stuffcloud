@@ -384,6 +384,17 @@ option b (use kern's `Sticker` and raise the affected tool budgets). This supers
 - Cost: about 1.2 to 1.3 KiB gzip per tool page (the component, about 0.7 KiB, and its stage CSS, about 0.5 KiB), shell
   +36 B. Eleven tool budgets went up for it (`docs/PERFORMANCE.md`).
 
+## Addendum: kern 0.18.0, the selection frame (2026-12-09, kern#233, PR for #19)
+
+kern 0.18.0 adds `SelectionFrame` and the pure geometry of a selection rectangle (`clampRect`, `moveRect`, `dragCorner`,
+`setSide`, `stepSide`, `centredRatioRect`, `wholeRect`, `isSelectionRect`); it has no **BREAKING** item. The tarball's
+sha256 and sha512 were checked against the release notes ("Integrity") and the attached `.sha256`/`.sha512` files, the
+diff is one URL in `package.json` and one URL plus `integrity` in the lockfile, and `pnpm why` finds one copy. The image
+editor (ADR 0019) uses it in place of the crop frame it first had of its own (a kern candidate until then): the frame is
+`decorative` (the number fields are the keyboard route), the geometry of the crop rectangle is kern's, and only the orientation
+group, the presets, the plan and the resampling stay local. Because the editor's worker imports the geometry, the worker
+build runs the Svelte plugin too (kern's index file re-exports the components).
+
 ## Links
 
 - Issue [#121](https://github.com/Mozra-the-great/stuffcloud/issues/121), kern

@@ -7,6 +7,9 @@ import { toolManifestCheck } from './scripts/tool-check.ts';
 export default defineConfig({
   // A tool manifest that breaks the schema fails the build (and the dev server start).
   plugins: [toolManifestCheck(), svelte(), serviceWorker()],
+  // A worker that imports from kern (the geometry of the crop frame, ADR 0019) needs the Svelte compiler for
+  // kern's index file; the bundler drops every component the worker does not use.
+  worker: { plugins: () => [svelte()] },
   build: {
     target: 'es2023',
     sourcemap: true,

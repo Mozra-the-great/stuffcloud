@@ -194,6 +194,43 @@ with the 140 B margin and are not touched; the asset budgets do not move. A visi
 before for the shell, and a visitor who opens none no longer downloads any: the first page load is 42.1 KiB gzip lighter.
 The offline precache below is measured again on this build.
 
+Added with the image editor of T-14 (#19, [ADR 0019](adr/0019-image-editing.md)) and kern 0.18.0 (`SelectionFrame`, kern#233). The tool's
+texts are its own scope (`src/i18n/tools/image-edit.ts`, with the shared PDF texts as a base), so they travel with its chunk.
+The rule is the one above (the larger build plus 140 B, rounded up to a whole KiB):
+
+| Part                | Unit-test build | Production build (`pnpm perf:build`) | Budget before | Budget after |
+| ------------------- | --------------- | ------------------------------------ | ------------- | ------------ |
+| image-edit, script  | 37.52 KiB       | 33.53 KiB                            | (new)         | 38           |
+| image-edit, assets  |                 | 5.11 KiB                             | (new)         | 6            |
+| shell, script       | 74799 B         | 65272 B (63.74 KiB)                  | 73            | 74           |
+| pdf-to-images, script | 25630 B       | 22.64 KiB                            | 25            | 26           |
+
+The script of the tool is the page (the fields, the results, both languages' texts: about 3.7 KiB gzip), kern's file drop, select,
+checkbox, `SelectionFrame` and the shared ZIP writer, which every tool that uses them is charged for. The assets are the tool's
+worker (`worker.ts`: the decoder and encoder seam, the turn/crop pass and the resize, 5.1 KiB gzip; kern's geometry functions it
+imports add 0.1 KiB), which loads when the first picture is added; because it imports from kern's index file, the worker build runs
+the Svelte plugin too (`worker.plugins` in `vite.config.ts`, ADR 0014 addendum) and the bundler drops every component the worker
+does not use. No dependency was added. The shell grows by 834 B (64438 to 65272 B) in the production build: the `selectionFrame`
+texts that kern 0.18.0 adds to its catalogue, the three catalogue keys and the manifest of the tool; the shell budget follows the
+rule, 73 to 74. `pdf-to-images` is 30 B over its budget in the unit-test build after kern 0.18.0 and the move of the format list to
+`src/images/`, 25 to 26.
+
+**Measured with a large picture** (`pnpm e2e:build && node perf/image-large.ts`, Chromium 159 on a Windows 11 laptop, a noisy
+PNG of 5472 x 3648 px = 20.0 MP, 26.4 MB; click on "Apply changes" until the download is offered):
+
+| Job                                            | Time    | Worst frame on the page | Longest task on the page |
+| ---------------------------------------------- | ------- | ----------------------- | ------------------------ |
+| Read the file and draw the preview             | 0.9 s   |                         |                          |
+| Resize to 2736 px wide (area average, PNG)     | 1.9 s   | 20 ms                   | 67 ms                    |
+| Resize to 4000 px wide, JPEG quality 90        | 2.4 s   | 20 ms                   | 95 ms                    |
+| Turn a quarter and crop to 16:9, PNG           | 1.4 s   | 23 ms                   | 98 ms                    |
+| Enlarge to 150 % (8208 x 5472 = 44.9 MP, PNG)  | 21.4 s  | 19 ms                   | 94 ms                    |
+
+The page stays responsive in every job (the work is in the worker). The acceptance target of the issue (a 20 MP resize under 3 s)
+is met for shrinking and for the transform pass; enlarging by half to 45 MP, the largest result the limit allows, is slow
+because every output pixel takes a four-by-four neighbourhood in plain JavaScript and the PNG encoder then writes 45 MP.
+
+
 ## Changing a budget
 
 A budget goes up only in a reviewed change: the `budget` of the tool manifest, or `perf-budgets.json` for the

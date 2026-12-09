@@ -1,5 +1,5 @@
 import type { LayoutOptions } from './layout.ts';
-import type { ImageFormat } from './sniff.ts';
+import type { ImageFormat } from '../../images/sniff.ts';
 
 /**
  * The messages between the Images to PDF tool and its worker. Everything here must survive

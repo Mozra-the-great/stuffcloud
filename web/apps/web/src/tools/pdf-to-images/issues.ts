@@ -2,14 +2,14 @@ import { i18n } from '../../i18n/index.ts';
 import { t } from '../../i18n/tools/pdf-to-images.ts';
 import { issueText } from '../../pdf/issues.ts';
 import { formatBytes } from '../../pdf/format.ts';
-import { FORMAT_INFO, type ImageFormat } from './formats.ts';
+import { FORMAT_INFO, type OutputFormat } from '../../images/formats.ts';
 import { MAX_OUTPUT_BYTES } from './limits.ts';
 import type { RenderOutput } from './types.ts';
 
 /** The sentence for a job that did not succeed: what is wrong, and for a page problem which page. */
 export function renderFailureText(
   output: Extract<RenderOutput, { ok: false }>,
-  context: { readonly name: string; readonly dpi: number; readonly format: ImageFormat },
+  context: { readonly name: string; readonly dpi: number; readonly format: OutputFormat },
 ): string {
   const page = output.page === undefined ? undefined : output.page + 1;
   switch (output.issue) {

@@ -8,6 +8,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- Image editor: resize, crop, rotate (T-14, #19, [ADR 0019](docs/adr/0019-image-editing.md)), fully in the browser, in workers, no new
+  dependency. JPEG, PNG, WebP, GIF and BMP in (the kind is read from the bytes); turn by quarters, flip, crop (free, or 1:1, 4:3, 3:2,
+  16:9; a frame over the preview and four number fields, so no drag is needed), resize in pixels (the proportions kept or not) or percent,
+  and save as PNG, JPG or WebP (with a quality); several pictures take one setting (a ratio crop is centred on each) and come back as a ZIP.
+  The browser decodes and saves; turning, cropping and the resize (area average down, Catmull-Rom up, opacity-weighted) are own code on
+  an RGBA `Raster`, tested against reference implementations and properties. EXIF orientation is applied, metadata is not carried over,
+  a JPG is laid on white. Limits: 50 MP and 16384 px per picture (also for the result, checked before decoding), 100 files, 128 MiB each,
+  512 MiB together. The shared pieces move to `src/images/` (header reader, formats, limits, `Raster`, the browser codec), which the
+  network scan and the mutation run now cover. 20 MP resized in 1.9 s (`docs/PERFORMANCE.md`); budget 38 + 6 KiB (the shell script budget 73 to 74 KiB and `pdf-to-images` 25 to 26 KiB by the documented rule, after kern 0.18.0). The crop frame and the geometry of the crop rectangle are kern's `SelectionFrame` and selection functions (kern#233): kern is bumped 0.17.1 to 0.18.0 for it (no **BREAKING** item; sha256 and sha512 of the tarball checked against the release notes and the `.sha256`/`.sha512` assets, one URL in `package.json`, one URL and `integrity` in the lockfile, [ADR 0014](docs/adr/0014-frontend-components-from-shared-design-kit.md) addendum); the frame is `decorative`, the number fields are the one keyboard route. (#275)
 - Two PDF converters (T-11, #16, [ADR 0013](docs/adr/0013-pdf-tools.md) addendum), fully in the browser, in workers, no new
   dependency. **Images to PDF**: JPEG, PNG, WebP, GIF and BMP (the kind is read from the bytes, not the name), one image per page
   in the order of a reorderable list; page size A4, Letter or fitted to the image (at 72, 96, 150 or 300 dpi), orientation,

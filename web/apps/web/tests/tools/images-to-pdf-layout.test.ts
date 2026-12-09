@@ -13,7 +13,7 @@ import {
   type LayoutOptions,
   type Matrix,
 } from '../../src/tools/images-to-pdf/layout.ts';
-import type { ExifOrientation } from '../../src/tools/images-to-pdf/sniff.ts';
+import type { ExifOrientation } from '../../src/images/sniff.ts';
 
 const A4 = { width: (210 * 72) / 25.4, height: (297 * 72) / 25.4 };
 

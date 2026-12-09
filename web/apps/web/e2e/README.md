@@ -64,7 +64,7 @@ Their texts are in `e2e/app/messages.ts`.
 - Files for uploads are generated (`support/files.ts`, deterministic noise), not committed. PDFs for
   the PDF tools come from `support/pdf.ts` (built with pdf-lib: page `n` is `100 + n` points wide, so
   the order of a saved file can be read from its page widths; `drawnPages` checks that a picture was
-  really drawn). The measurement with a 100 MB PDF is not a test but a script: `node perf/pdf-large.ts`.
+  really drawn). The measurement with a 100 MB PDF is not a test but a script: `node perf/pdf-large.ts` (and `node perf/image-large.ts` for a 20-megapixel picture in the image editor).
 
 ## The offline service worker
 

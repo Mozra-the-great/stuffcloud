@@ -89,6 +89,11 @@ export const en = {
     'Turn the pages of a PDF into PNG, JPG or WebP images. Choose the resolution and the pages; several images come as one ZIP. Pages are drawn on a white ground.',
   'tool.pdf-to-images.keywords':
     'pdf to images png jpg jpeg webp picture convert export pages screenshot dpi zip',
+  'tool.image-edit.name': 'Resize, crop, rotate images',
+  'tool.image-edit.description':
+    'Make pictures smaller or larger, cut out the part you want, turn and flip them. One image or many at once (many come as one ZIP). JPEG, PNG, WebP, GIF and BMP go in; PNG, JPG and WebP come out. The pictures are edited in your browser, and the saved files carry no metadata such as location or camera.',
+  'tool.image-edit.keywords':
+    'image picture photo resize scale crop rotate turn flip mirror shrink enlarge jpg jpeg png webp gif bmp batch zip',
   'tool.color.name': 'Colour picker',
   'tool.color.description':
     'Pick a colour and copy it as HEX, RGB, HSL, OKLCH or CMYK. Check the contrast of two colours and take a palette from an image.',

@@ -85,6 +85,11 @@ export const de: Readonly<Record<MessageKey, Message>> = {
     'Die Seiten eines PDFs in PNG-, JPG- oder WebP-Bilder umwandeln. Auflösung und Seiten sind wählbar; mehrere Bilder kommen als ein ZIP. Die Seiten werden auf weißem Grund gezeichnet.',
   'tool.pdf-to-images.keywords':
     'pdf zu bildern png jpg jpeg webp bild umwandeln exportieren seiten dpi zip',
+  'tool.image-edit.name': 'Bilder skalieren, zuschneiden, drehen',
+  'tool.image-edit.description':
+    'Bilder verkleinern oder vergrößern, den gewünschten Ausschnitt wählen, drehen und spiegeln. Ein Bild oder viele auf einmal (viele kommen als ein ZIP). JPEG, PNG, WebP, GIF und BMP gehen hinein; PNG, JPG und WebP kommen heraus. Die Bilder werden in deinem Browser bearbeitet, und die gespeicherten Dateien tragen keine Metadaten wie Ort oder Kamera.',
+  'tool.image-edit.keywords':
+    'bild foto skalieren größe ändern zuschneiden ausschnitt drehen spiegeln verkleinern vergrößern jpg jpeg png webp gif bmp stapel zip',
   'tool.color.name': 'Farbwähler',
   'tool.color.description':
     'Farbe wählen und als HEX, RGB, HSL, OKLCH oder CMYK kopieren. Kontrast zweier Farben prüfen und eine Palette aus einem Bild ziehen.',

@@ -8,7 +8,7 @@ import {
   type DocumentDeps,
   type Surface2d,
 } from '../../pdf/thumbnails.ts';
-import { FORMAT_INFO } from './formats.ts';
+import { FORMAT_INFO } from '../../images/formats.ts';
 import { fitsRenderLimits, MAX_OUTPUT_BYTES, maxDpiFor } from './limits.ts';
 import type { RenderedPage, RenderInput, RenderOutput } from './types.ts';
 

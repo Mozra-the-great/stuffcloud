@@ -1,5 +1,5 @@
 import type { TaskContext } from '@stuffcloud/tools';
-import { IMAGE_FORMATS, type ImageFormat } from './formats.ts';
+import { OUTPUT_FORMATS, type OutputFormat } from '../../images/formats.ts';
 import { DPIS, MAX_RENDER_PAGES } from './limits.ts';
 import { renderPages, type RenderDeps } from './render.ts';
 import type { RenderInput, RenderOutput } from './types.ts';
@@ -28,7 +28,7 @@ export function isRenderInput(value: unknown): value is RenderInput {
     file instanceof Blob &&
     isPageList(pages) &&
     DPIS.includes(dpi as number) &&
-    IMAGE_FORMATS.includes(format as ImageFormat) &&
+    OUTPUT_FORMATS.includes(format as OutputFormat) &&
     Number.isInteger(quality) &&
     (quality as number) >= 1 &&
     (quality as number) <= 100

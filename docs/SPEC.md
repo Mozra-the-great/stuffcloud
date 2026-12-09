@@ -277,6 +277,23 @@ Authorisation (A-07, ADR 0005 addendum "Authorisation")
 Authentication
 - Local accounts: e-mail + password (Argon2id), **passkeys (WebAuthn)**,
   **TOTP 2FA**, recovery codes.
+- Second factor (A-05, ADR 0020; implemented: TOTP and recovery codes, passkeys follow with A-04):
+  TOTP (RFC 6238: HMAC-SHA1, 6 digits, 30 s, a code is good for one step either way and only
+  once), enrolled in two steps (`POST /api/v1/account/totp` shows the secret and its `otpauth://`
+  URI once, `POST /api/v1/account/totp/confirm` with the first code activates it, shows the
+  **10 recovery codes** once and ends the other sessions). Recovery codes: 80 random bits each,
+  stored hashed, single use, `POST /api/v1/account/recovery-codes` replaces the set,
+  `GET /api/v1/account/second-factor` shows the state and how many are left. The TOTP secret is
+  stored as text in the database (needed to check a code; it never leaves the enrolment answer
+  and is in no log or audit row), so protect the database and every backup of it; encryption
+  with the secrets key comes with #152. Login: a right password for an account with a second factor
+  answers `202` with a challenge (5 minutes, 5 wrong codes, single use) and starts no session;
+  `POST /api/v1/auth/login/second-factor` completes it (one `401` for every failure). Wrong codes
+  are throttled with the password throttles (same account count). **Step-up**: a route declared
+  with `StepUp` (managing the second factor, changing the password) needs a session that logged in
+  or confirmed its password (and code) with `POST /api/v1/auth/step-up` in the last 5 minutes;
+  otherwise `403 step-up-required`; a token never passes. The operator's way back in is `stuffcloud-app
+  2fa-reset <login>` (and `2fa-status <login>`) on the host.
 - **OIDC**, generic, with **authentik as the primary and only tested provider**.
   In the homelab OIDC is the preferred login. Roles come from group claims
   (configurable mapping, e.g. `stuffcloud-admins` -> admin). Local accounts stay
@@ -645,7 +662,8 @@ zones:
   dropped, `no-new-privileges`; only the data directory is writable, and `edge`
   gets the database read-only apart from the tables it writes.
 - Backups: a documented data directory (SQLite + site files) picked up by the
-  homelab Restic job; temporary sites may be excluded. Built-in **per-user export**
+  homelab Restic job; temporary sites may be excluded. The database holds the TOTP secrets
+  (ADR 0020) in clear: protect a backup like the database itself. Built-in **per-user export**
   (ZIP of sites and account data) and account deletion.
 - Observability: `/healthz` (liveness), `/readyz` (database ready), Prometheus metrics
   (`/metrics`, OpenMetrics), structured logs **without IP

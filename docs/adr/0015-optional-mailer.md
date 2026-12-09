@@ -169,7 +169,15 @@ addendum records what that means for decision 2; it changes none of the decision
   also rests in the relay's mailbox in clear anyway. So the one asset with a long life is the
   relay password. It is a reference to the deployment's configuration (decision 3), so an operator
   rotates it without a deploy, and a dedicated sending account at a relay on the host or the LAN
-  (the usual case for a self-hosted instance) keeps the hop off the open internet. The visitors'
+  (the usual case for a self-hosted instance) keeps the hop off the open internet. A recording also
+  keeps personal data for good, though no secret: the relay username, the recipient's e-mail
+  address (envelope and `To`), and the login name and the instance's address in the text (the reset
+  link's host comes from the configuration). Operators should therefore rotate the relay password
+  regularly (every password ever sent is open once the curves fall) and restrict the sending
+  account at the relay (fixed sender address, allow-listed source). The hop from the relay to the
+  recipient's mail server is outside the instance's control and usually only opportunistic TLS; for
+  the mail content it is the larger risk. `deny.toml` bans `aws-lc-sys`, `aws-lc-rs` and
+  `openssl-sys`, so no other provider can join the tree unnoticed before #277. The visitors'
   TLS is not affected: rustls is used by the mailer only (`cargo tree -i rustls`), the edge is
   Caddy.
 - **Dependency updates.** The updates of `lettre` 0.11.26 (a security release: SMTP command and

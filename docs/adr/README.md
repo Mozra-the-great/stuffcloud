@@ -23,7 +23,7 @@ stuffcloud is, an ADR says *why* a core choice was made and what it costs.
 | [0012](0012-tool-registry-and-worker-pool.md) | Tool registry, manifest schema and worker pool | Accepted (a tool's own texts: addendum 2026-12-09) | 2026-11-19 |
 | [0013](0013-pdf-tools.md) | PDF tools: engines, workers, what a new file keeps, limits | Accepted | 2026-11-19 |
 | [0014](0014-frontend-components-from-shared-design-kit.md) | Frontend components from the shared design kit kern | Partly superseded by ADR 0016 (decision 4, the design source, and the generated `tokens.css` of decision 3) | 2026-11-26 |
-| [0015](0015-optional-mailer.md) | The optional mailer: the `smtp` settings group, TLS, an in-memory queue, reset by e-mail | Accepted | 2026-11-26 |
+| [0015](0015-optional-mailer.md) | The optional mailer: the `smtp` settings group, TLS, an in-memory queue, reset by e-mail | Accepted (the `ring` provider stays, post-quantum as a residual risk: addendum 2026-12-09) | 2026-11-26 |
 | [0016](0016-kern-is-the-design-source.md) | kern is the design source; `docs/design` is a frozen reference | Accepted | 2026-11-26 |
 | [0017](0017-offline-service-worker.md) | Offline service worker at `/sw.js`, covered by the privacy check | Accepted | 2026-11-27 |
 | [0018](0018-pdf-password-and-metadata.md) | PDF passwords and metadata: qpdf as WebAssembly, pdf-lib for metadata | Accepted (decision 6, removing a password lifts the restrictions too: addendum 2026-12-08) | 2026-12-04 |

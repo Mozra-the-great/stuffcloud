@@ -128,3 +128,50 @@ accounts exist and a way to send mail to a stranger. And the app has to run with
 - **Mailing admin accounts too:** the SPEC's sentence "the account asks for it itself" can be read
   that way; refused by default because the break-glass admin has the host command and a stolen
   mailbox should not be enough for the account that can do everything.
+
+## Addendum: the `ring` provider stays, post-quantum is a residual risk (2026-12-09, #276)
+
+rustls 0.23.48 (2026-12-03) deprecates `rustls::crypto::ring::default_provider()` ("no support for
+post-quantum algorithms") and makes `aws-lc-rs` prefer `X25519MLKEM768`; lettre 0.11.26 deprecates
+its `ring` feature for the same reason ("switch to a provider that has it, like `aws-lc-rs`"). This
+addendum records what that means for decision 2; it changes none of the decisions above.
+
+- **What rustls offers instead.** There is no other `ring` constructor: the deprecated function is
+  the only way to build a `ring` `CryptoProvider` (its `Ring` key and random source and its
+  signature algorithm table are private), and the way forward the maintainers name is `aws-lc-rs`.
+  What stays supported is the selection by crate feature: with exactly one of `ring` and `aws_lc_rs`
+  enabled, `ServerConfig::builder()` and `ClientConfig::builder()` take the provider the features
+  name (rustls does that inside its own code, where the deprecation is silenced). `lettre` does
+  the same: it uses the process default if one is installed and its own `ring` provider otherwise.
+- **Product: the SMTP client keeps `ring`.** Nothing in the product calls the deprecated function:
+  `crates/mail/src/smtp.rs` goes through `lettre`, which builds the provider itself, so there is
+  nothing to change and no warning to silence. A move to `aws-lc-rs` was weighed and postponed
+  ([#277](https://github.com/Mozra-the-great/stuffcloud/issues/277)): it adds a large C and
+  assembler code base to every build (CI runners, the build image, a distroless `cc` runtime) for a
+  connection whose exposure is small (see the residual risk), and a licence check and a superseding
+  ADR with it. The reason in decision 2 and in the alternatives, that `aws-lc-rs` brings the
+  `OpenSSL` licence, is outdated: crates.io lists `aws-lc-sys` 0.47.0 as `ISC AND (Apache-2.0 OR
+  ISC) AND Apache-2.0 AND MIT AND BSD-3-Clause AND ...`, all of them on the allow list. That
+  metadata is not verified against the crate's `LICENSE` files here; #277 does it before any move.
+  The move becomes necessary when a rustls or lettre release removes the `ring` provider or the
+  feature; then `lettre` is built with `aws-lc-rs` (or `rustls-no-provider` and a provider installed
+  at start-up) and a new ADR supersedes decision 2's choice of provider.
+- **Tests.** The fake SMTP servers of `crates/mail/tests/transport/tls.rs` build their
+  `ServerConfig` with `ServerConfig::builder()`, i.e. with the provider the crate features name
+  (`ring`, the only one in the tree), which is also what the client under test uses. STARTTLS and
+  TLS from the first byte are covered as before. The deprecated function is called nowhere in the
+  repository and nothing is allowed or expected for it (never `#[allow(deprecated)]`).
+- **Residual risk: no post-quantum key exchange on the SMTP hop.** `rustls` with `ring` offers
+  P-384, X25519 and P-256 (since 0.23.48 in that order); a recording of the session could be
+  decrypted once a quantum computer can break those curves. What such a recording holds: the
+  relay's username and password (`AUTH`, only ever sent inside TLS, decision 2) and the mail, whose
+  token (one time, valid 60 minutes) is useless long before then; the mail text
+  also rests in the relay's mailbox in clear anyway. So the one asset with a long life is the
+  relay password. It is a reference to the deployment's configuration (decision 3), so an operator
+  rotates it without a deploy, and a dedicated sending account at a relay on the host or the LAN
+  (the usual case for a self-hosted instance) keeps the hop off the open internet. The visitors'
+  TLS is not affected: rustls is used by the mailer only (`cargo tree -i rustls`), the edge is
+  Caddy.
+- **Dependency updates.** The updates of `lettre` 0.11.26 (a security release: SMTP command and
+  header injection, addresses, TLS URL parameters), `rustls` 0.23.48 and `sha2` 0.11.3 come with
+  this change; the floor of `lettre` in `Cargo.toml` is raised to 0.11.26.

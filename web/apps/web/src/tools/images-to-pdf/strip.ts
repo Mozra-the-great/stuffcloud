@@ -1,4 +1,4 @@
-import { attempt, Reader } from './sniff.ts';
+import { attempt, Reader } from '../../images/sniff.ts';
 
 /**
  * Takes a JPEG apart and puts back only what a viewer needs to show the picture. A photo carries a

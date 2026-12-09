@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { sniffImage } from '../../src/tools/images-to-pdf/sniff.ts';
+import { sniffImage } from '../../src/images/sniff.ts';
 import { stripJpeg } from '../../src/tools/images-to-pdf/strip.ts';
 import { bytes, orientationExif, segment, u16 } from '../image-fixtures.ts';
 

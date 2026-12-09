@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { attempt, ShortRead, sniffImage } from '../../src/tools/images-to-pdf/sniff.ts';
+import { attempt, ShortRead, sniffImage } from '../src/images/sniff.ts';
 import {
   bmp,
   bytes,
@@ -12,7 +12,7 @@ import {
   segment,
   u16,
   webp,
-} from '../image-fixtures.ts';
+} from './image-fixtures.ts';
 
 /** Every prefix shorter than `needed` bytes is a file that ends too early: none is an image. */
 function prefixesAreRefused(file: Uint8Array, needed: number): void {

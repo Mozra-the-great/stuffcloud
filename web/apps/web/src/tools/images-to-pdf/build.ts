@@ -18,7 +18,7 @@ import {
   MAX_JPEG_PIXELS,
   MAX_TOTAL_DECODED_PIXELS,
 } from './limits.ts';
-import { sniffImage, type ExifOrientation, type ImageInfo } from './sniff.ts';
+import { sniffImage, type ExifOrientation, type ImageInfo } from '../../images/sniff.ts';
 import { stripJpeg } from './strip.ts';
 import type {
   BuildPdfInput,

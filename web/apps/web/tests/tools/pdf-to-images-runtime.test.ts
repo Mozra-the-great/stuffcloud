@@ -3,11 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { i18n } from '../../src/i18n/index.ts';
 import { MAX_OUTPUT_BYTES, MAX_RENDER_PAGES } from '../../src/tools/pdf-to-images/limits.ts';
 import { renderInWorker, type RenderRunner } from '../../src/tools/pdf-to-images/client.ts';
-import {
-  DEFAULT_QUALITY,
-  FORMAT_INFO,
-  IMAGE_FORMATS,
-} from '../../src/tools/pdf-to-images/formats.ts';
+import { DEFAULT_QUALITY, FORMAT_INFO, OUTPUT_FORMATS } from '../../src/images/formats.ts';
 import { renderFailureText } from '../../src/tools/pdf-to-images/issues.ts';
 import { imageName, planPages } from '../../src/tools/pdf-to-images/plan.ts';
 import { createRenderTask, isRenderInput } from '../../src/tools/pdf-to-images/task.ts';
@@ -22,11 +18,11 @@ beforeEach(() => {
 
 describe('formats', () => {
   it('knows the three formats, their types, extensions and which have a quality', () => {
-    expect(IMAGE_FORMATS).toEqual(['png', 'jpeg', 'webp']);
+    expect(OUTPUT_FORMATS).toEqual(['png', 'jpeg', 'webp']);
     expect(FORMAT_INFO).toEqual({
-      png: { mime: 'image/png', extension: 'png', lossy: false },
-      jpeg: { mime: 'image/jpeg', extension: 'jpg', lossy: true },
-      webp: { mime: 'image/webp', extension: 'webp', lossy: true },
+      png: { mime: 'image/png', extension: 'png', lossy: false, alpha: true },
+      jpeg: { mime: 'image/jpeg', extension: 'jpg', lossy: true, alpha: false },
+      webp: { mime: 'image/webp', extension: 'webp', lossy: true, alpha: true },
     });
     expect(DEFAULT_QUALITY).toBe(90);
   });
@@ -35,7 +31,7 @@ describe('formats', () => {
 describe('isRenderInput', () => {
   it('takes a job with a file, ascending pages, a resolution, a format and a quality', () => {
     expect(isRenderInput(good)).toBe(true);
-    for (const format of IMAGE_FORMATS) {
+    for (const format of OUTPUT_FORMATS) {
       expect(isRenderInput({ ...good, format })).toBe(true);
     }
     for (const dpi of [72, 96, 150, 200, 300, 600]) {

@@ -2,7 +2,7 @@ import { t } from '../../i18n/index.ts';
 import { baseName } from '../../pdf/names.ts';
 import { parseRanges } from '../../pdf/ranges.ts';
 import { problemText } from '../../pdf/split-plan.ts';
-import { FORMAT_INFO, type ImageFormat } from './formats.ts';
+import { FORMAT_INFO, type OutputFormat } from '../../images/formats.ts';
 import { MAX_RENDER_PAGES } from './limits.ts';
 
 export type PagesMode = 'all' | 'range';
@@ -46,7 +46,7 @@ export function imageName(
   fileName: string,
   page: number,
   pageCount: number,
-  format: ImageFormat,
+  format: OutputFormat,
 ): string {
   const width = String(pageCount).length;
   return `${baseName(fileName)}_page-${String(page + 1).padStart(width, '0')}.${FORMAT_INFO[format].extension}`;

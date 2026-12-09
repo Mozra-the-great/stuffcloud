@@ -1,5 +1,5 @@
 import type { PdfIssue } from '../../pdf/types.ts';
-import type { ImageFormat } from './formats.ts';
+import type { OutputFormat } from '../../images/formats.ts';
 
 /** The messages between the PDF to images tool and its worker (structured clone: plain data and `Blob`s). */
 
@@ -18,7 +18,7 @@ export interface RenderInput {
   readonly pages: readonly number[];
   /** Pixels per inch. */
   readonly dpi: number;
-  readonly format: ImageFormat;
+  readonly format: OutputFormat;
   /** 1 to 100; only formats with a quality setting use it. */
   readonly quality: number;
 }

@@ -1,4 +1,4 @@
-import type { ExifOrientation } from './sniff.ts';
+import type { ExifOrientation } from '../../images/sniff.ts';
 
 /** Where an image goes on its page, and how large the page is. All lengths are PDF points (1/72 inch). */
 

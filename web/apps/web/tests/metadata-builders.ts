@@ -225,8 +225,24 @@ export function pngWith(png: Uint8Array, wanted: Wanted): Uint8Array<ArrayBuffer
   return bytes(png.subarray(0, 33), ...extra, png.subarray(33));
 }
 
+/** The chunk that holds the picture (`VP8 ` or `VP8L`) of a WebP file, plain or extended, with its padding. */
+function pictureChunk(webp: Uint8Array): Uint8Array {
+  const view = new DataView(webp.buffer, webp.byteOffset, webp.byteLength);
+  let at = 12;
+  while (at + 8 <= webp.length) {
+    const name = ascii(webp, at, 4);
+    const length = view.getUint32(at + 4, true);
+    const end = at + 8 + length + (length % 2);
+    if (name === 'VP8 ' || name === 'VP8L') {
+      return webp.subarray(at, end);
+    }
+    at = end;
+  }
+  throw new Error('webpWith needs a WebP file with a picture chunk');
+}
+
 /**
- * `webp` (a plain lossy or lossless file, as a browser writes it) as an extended file with the
+ * `webp` (a lossy or lossless file, plain or extended: only its picture chunk is taken, as a browser writes it) as an extended file with the
  * metadata `wanted`: a `VP8X` header chunk with the canvas size and the flags, `ICCP` in front of
  * the picture, `EXIF` and `XMP ` behind it.
  */
@@ -236,10 +252,7 @@ export function webpWith(
   height: number,
   wanted: Wanted,
 ): Uint8Array<ArrayBuffer> {
-  if (ascii(webp, 12, 4) === 'VP8X') {
-    throw new Error('webpWith takes a plain WebP file, not an extended one');
-  }
-  const picture = webp.subarray(12);
+  const picture = pictureChunk(webp);
   const profile = wanted.icc === true ? iccProfile() : undefined;
   const exifData = tiffBlock(wanted);
   const xmpData = wanted.xmp === true ? bytes(XMP_PACKET) : undefined;
@@ -370,4 +383,18 @@ export function pngOf(raster: {
     chunk('IDAT', deflateSync(raw, { level: 1 })),
     chunk('IEND', []),
   );
+}
+
+/** A plain lossy WebP file (a `VP8 ` chunk with the bytes `payload`, which no decoder would take: the tests of the converter only read its structure). */
+export function plainWebp(
+  payload: readonly number[] = [1, 2, 3, 4, 5, 6],
+): Uint8Array<ArrayBuffer> {
+  const chunk = bytes(
+    'VP8 ',
+    u32(payload.length, true),
+    payload,
+    payload.length % 2 === 1 ? [0] : [],
+  );
+  const body = bytes('WEBP', chunk);
+  return bytes('RIFF', u32(body.length, true), body);
 }

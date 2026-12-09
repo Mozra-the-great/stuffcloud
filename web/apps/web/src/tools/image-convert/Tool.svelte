@@ -806,13 +806,16 @@
   {/if}
 
   {#if working}
-    <Progress
-      hideLabel
-      label={t('pdf.progress')}
-      value={completed}
-      max={total}
-      valueText={t('pdf.progress.steps', { completed, total })}
-    />
+    <!-- The tool's own boxes do not stretch (ToolFrame): without a width the bar has none and cannot be seen. -->
+    <div class="progress">
+      <Progress
+        hideLabel
+        label={t('pdf.progress')}
+        value={completed}
+        max={total}
+        valueText={t('pdf.progress.steps', { completed, total })}
+      />
+    </div>
   {/if}
 
   <LiveStatus {status} {error} />
@@ -865,6 +868,11 @@
   .hint {
     margin: 0;
     color: var(--k-fg-muted);
+  }
+
+  .progress {
+    width: 100%;
+    max-width: 40rem;
   }
 
   .actions {

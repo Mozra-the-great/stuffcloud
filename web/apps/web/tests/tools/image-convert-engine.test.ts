@@ -39,10 +39,12 @@ import {
 import { convertedName, ZIP_NAME } from '../../src/tools/image-convert/names.ts';
 import type { ConvertOutput, ConvertSettings } from '../../src/tools/image-convert/types.ts';
 import { bmp, gif, jpeg, jpegTurned, png, webp } from '../image-fixtures.ts';
-import { avifFile, pngOf, pngWith } from '../metadata-builders.ts';
+import { avifFile, jpegWith, plainWebp, pngOf, pngWith, webpWith } from '../metadata-builders.ts';
 import { isClean, readMetadata } from '../metadata-reader.ts';
 import { decodePng } from '../png-decode.ts';
 import { flat, numbered, pixelAt, rasterOf, rows } from '../raster-helpers.ts';
+
+const DIRT = { orientation: 6, gps: true, xmp: true, icc: true, text: true } as const;
 
 const SETTINGS: ConvertSettings = { format: 'same', quality: 80, optimisePng: false };
 
@@ -65,10 +67,13 @@ function fakeDeps(raster: Raster): {
   const decode = vi.fn((): Promise<Raster> => Promise.resolve(raster));
   const encode = vi.fn((shaped: Raster, format: string): Promise<Blob> => {
     const plain = pngOf(shaped);
+    // What an encoder of a browser might write besides the pixels: EXIF, a profile, text, a time.
     const bytes =
       format === 'png'
-        ? pngWith(plain, { orientation: 6, gps: true, xmp: true, icc: true, text: true })
-        : new Uint8Array([1, 2, 3, 4, 5]);
+        ? pngWith(plain, DIRT)
+        : format === 'jpeg'
+          ? jpegWith(jpeg({ width: shaped.width, height: shaped.height }), DIRT)
+          : webpWith(plainWebp(), shaped.width, shaped.height, DIRT);
     return Promise.resolve(new Blob([bytes], { type: FORMAT_INFO[format as 'png'].mime }));
   });
   const encodeAvif = vi.fn((): Promise<Uint8Array<ArrayBuffer>> =>
@@ -447,7 +452,9 @@ describe('convertFile', () => {
       height: 4,
     });
     const bytes = await bytesOf(output);
-    expect(Array.from(bytes)).toEqual([1, 2, 3, 4, 5]);
+    // The encoder wrote metadata; what is saved is the picture alone.
+    expect(bytes).toEqual(jpeg({ width: 6, height: 4 }));
+    expect(readMetadata(bytes).found).toEqual([]);
     expect(output.ok && output.crc32).toBe(crc32(bytes));
     expect(output.ok && output.blob.type).toBe('image/jpeg');
     expect(output.ok && output.comparison).toBeUndefined();
@@ -785,15 +792,45 @@ describe('convertFile', () => {
     ).toEqual({ kind: 'convert', ok: false, issue: 'out-of-memory' });
   });
 
-  it('refuses a PNG from the encoder that is no PNG, as a failure', async () => {
-    const { deps, encode } = fakeDeps(picture);
-    encode.mockResolvedValue(new Blob([new Uint8Array([1, 2, 3])]));
-    expect(
-      await convertFile(
-        { kind: 'convert', file: file(), settings: { ...SETTINGS, format: 'png' }, compare: null },
+  it('takes metadata out of every format the browser saves: PNG, JPEG and WebP, whatever the encoder wrote', async () => {
+    const { deps } = fakeDeps(picture);
+    const kinds = { png: 'png', jpeg: 'jpeg', webp: 'webp' } as const;
+    for (const format of ['png', 'jpeg', 'webp'] as const) {
+      const output = await convertFile(
+        { kind: 'convert', file: file(), settings: { ...SETTINGS, format }, compare: null },
         deps,
         { progress: vi.fn() },
-      ),
-    ).toEqual({ kind: 'convert', ok: false, issue: 'failed' });
+      );
+      const bytes = await bytesOf(output);
+      const report = readMetadata(bytes);
+      expect(report.kind).toBe(kinds[format]);
+      expect(report.found, format).toEqual([]);
+      expect(output.ok && output.crc32).toBe(crc32(bytes));
+      // The proof is not vacuous: the encoder did write all of it, and the reader finds it.
+      const written = new Uint8Array(await (await deps.encode(picture, format, 80)).arrayBuffer());
+      expect(readMetadata(written).found).toEqual(
+        expect.arrayContaining(['exif', 'gps', 'xmp', 'icc']),
+      );
+    }
   });
+
+  it.each([
+    ['png', new Uint8Array([1, 2, 3])],
+    ['jpeg', new Uint8Array([1, 2, 3])],
+    ['webp', new Uint8Array([1, 2, 3])],
+    ['jpeg', pngOf(flat(2, 2, [0, 0, 0, 255]))],
+  ] as const)(
+    'refuses a %s from the encoder that is no such file, as a failure',
+    async (format, bytes) => {
+      const { deps, encode } = fakeDeps(picture);
+      encode.mockResolvedValue(new Blob([bytes]));
+      expect(
+        await convertFile(
+          { kind: 'convert', file: file(), settings: { ...SETTINGS, format }, compare: null },
+          deps,
+          { progress: vi.fn() },
+        ),
+      ).toEqual({ kind: 'convert', ok: false, issue: 'failed' });
+    },
+  );
 });

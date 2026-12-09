@@ -3,7 +3,7 @@ import { sniffAnyImage } from '../../images/avif.ts';
 import { checkHeader, shownSize } from '../../images/header.ts';
 import { imageIssueOf } from '../../images/issues.ts';
 import type { OutputFormat } from '../../images/formats.ts';
-import { stripPngChunks } from '../../images/png-chunks.ts';
+import { stripMetadata } from '../../images/strip.ts';
 import type { Raster } from '../../images/raster.ts';
 import { crc32 } from '../../pdf/crc32.ts';
 import { compareRasters } from './compare.ts';
@@ -76,15 +76,13 @@ async function save(
     return new Blob([await deps.encodeAvif(raster, settings.quality)], { type: mime });
   }
   const saved = await deps.encode(raster, format, settings.quality);
-  if (format !== 'png') {
-    return saved;
-  }
   const written = new Uint8Array(await saved.arrayBuffer());
-  const optimised = settings.optimisePng ? await deps.optimisePng(written) : written;
-  // The optimiser never makes a file larger on purpose; if it did, the browser's file is the result.
+  // Only a PNG goes through the optimiser. It never makes a file larger on purpose; if it did, the browser's file is the result.
+  const optimised =
+    format === 'png' && settings.optimisePng ? await deps.optimisePng(written) : written;
   const smaller = optimised.length < written.length ? optimised : written;
   // Whatever the browser's encoder or the optimiser wrote besides the pixels goes (ADR 0020).
-  return new Blob([stripPngChunks(smaller)], { type: mime });
+  return new Blob([stripMetadata(smaller, format)], { type: mime });
 }
 
 /** Reads the result back and compares it with what the encoder was given; a result that cannot be read back has no comparison. */

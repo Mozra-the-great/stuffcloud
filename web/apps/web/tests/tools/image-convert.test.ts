@@ -16,7 +16,7 @@ import { LIVE_DELAY_MS } from '../../src/tools/image-convert/limits.ts';
 import manifest from '../../src/tools/image-convert/manifest.ts';
 import type { ConvertJob, ConvertResult } from '../../src/tools/image-convert/types.ts';
 import { bmp, gif, jpeg, png, webp } from '../image-fixtures.ts';
-import { avifFile, pngOf } from '../metadata-builders.ts';
+import { avifFile, plainWebp, pngOf } from '../metadata-builders.ts';
 import { stubObjectUrls, stubWorkerCapability } from '../pdf-helpers.ts';
 import { flat } from '../raster-helpers.ts';
 import { openTool } from '../tool-helpers.ts';
@@ -33,7 +33,7 @@ vi.mock('../../src/tools/image-convert/pool.ts', () => ({
 }));
 
 /** What the fake codecs do: they can be made to fail, and the result of a lossy format can be made larger or smaller. */
-const behaviour = { fail: false, failAvif: false, failFormat: '', resultBytes: 0 };
+const behaviour = { fail: false, failAvif: false, failFormat: '' };
 
 /** A runner that does the work right here: the decoder makes a flat picture of the size the header says, the encoders make files of their own. */
 function inProcess(): Runner {
@@ -61,10 +61,10 @@ function inProcess(): Runner {
       const bytes =
         format === 'png'
           ? pngOf(raster)
-          : new TextEncoder().encode(`${format}:${String(raster.width)}x${String(raster.height)}`);
-      return Promise.resolve(
-        new Blob([bytes, new Uint8Array(behaviour.resultBytes)], { type: mime }),
-      );
+          : format === 'jpeg'
+            ? jpeg({ width: raster.width, height: raster.height })
+            : plainWebp();
+      return Promise.resolve(new Blob([bytes], { type: mime }));
     },
     encodeAvif: (raster) =>
       behaviour.failAvif
@@ -120,7 +120,6 @@ beforeEach(() => {
   behaviour.fail = false;
   behaviour.failAvif = false;
   behaviour.failFormat = '';
-  behaviour.resultBytes = 0;
 });
 
 afterEach(() => {

@@ -215,8 +215,10 @@ describe('the reader, WebP', () => {
     expect(report.orientation).toBe(6);
   });
 
-  it('refuses to build on a file that is extended already, and flags bytes past the declared size', () => {
-    expect(() => webpWith(webp('extended', 8, 4), 8, 4, {})).toThrow('plain WebP');
+  it('refuses to build on a file with no picture chunk, takes the picture of an extended file, and flags bytes past the declared size', () => {
+    expect(() => webpWith(webp('extended', 8, 4), 8, 4, {})).toThrow('picture chunk');
+    const again = webpWith(webpWith(plain, 8, 4, EVERYTHING), 8, 4, {});
+    expect(readMetadata(again).structure).toEqual(['VP8X', 'VP8 ', 'EXIF']);
     expect(readMetadata(new Uint8Array([...plain, 0, 0])).found).toEqual(['trailing']);
   });
 });

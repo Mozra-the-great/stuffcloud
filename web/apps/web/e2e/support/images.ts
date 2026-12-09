@@ -159,3 +159,50 @@ export async function pictureColors(
     { base64: file.toString('base64'), points },
   );
 }
+
+/** A picture of seeded noise (every pixel its own colour): a photo's worth of detail, so that file sizes follow the quality. */
+export async function makeNoisePicture(
+  page: Page,
+  type: 'image/jpeg' | 'image/png' | 'image/webp',
+  width: number,
+  height: number,
+  seed: number,
+): Promise<Buffer> {
+  const base64 = await page.evaluate(
+    async ({ type, width, height, seed }) => {
+      const canvas = document.createElement('canvas');
+      canvas.width = width;
+      canvas.height = height;
+      const context = canvas.getContext('2d');
+      if (context === null) {
+        throw new Error('no 2D context');
+      }
+      const image = context.createImageData(width, height);
+      let state = seed >>> 0;
+      for (let at = 0; at < image.data.length; at += 4) {
+        // A smooth gradient with seeded noise on top.
+        state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
+        const pixel = (at / 4) % width;
+        image.data[at] = (pixel * 255) / width + (state >>> 24) / 8;
+        image.data[at + 1] = (state >>> 16) & 0xff;
+        image.data[at + 2] = (state >>> 8) & 0xff;
+        image.data[at + 3] = 255;
+      }
+      context.putImageData(image, 0, 0);
+      const blob = await new Promise<Blob | null>((resolve) => {
+        canvas.toBlob(resolve, type, 0.95);
+      });
+      if (blob === null) {
+        throw new Error(`the browser cannot encode ${type}`);
+      }
+      const data = new Uint8Array(await blob.arrayBuffer());
+      let text = '';
+      for (const byte of data) {
+        text += String.fromCharCode(byte);
+      }
+      return btoa(text);
+    },
+    { type, width, height, seed },
+  );
+  return Buffer.from(base64, 'base64');
+}

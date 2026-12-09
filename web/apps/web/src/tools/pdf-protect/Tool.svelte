@@ -157,7 +157,8 @@
       });
       if (output.ok) {
         engine = 'ready';
-        if (announce) {
+        // Only while the page has nothing else to say: once a file was chosen, the status line is about the file.
+        if (announce && file === undefined) {
           status = t('pdfprot.engine.ready');
         }
       } else {

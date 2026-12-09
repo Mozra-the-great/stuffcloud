@@ -215,6 +215,22 @@ describe('pdf-protect', () => {
     expect(runner().calls[0]).toEqual({ kind: 'prepare' });
   });
 
+  it('does not let a late engine overwrite what the status line says about the chosen file', async () => {
+    let release: () => void = () => undefined;
+    runner().gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const view = await openTool(manifest);
+    await screen.findByRole('progressbar', { name: 'Loading the PDF engine' });
+    await open(view.main, await plainFile('early.pdf'), /early\.pdf has no password/);
+    release();
+    await waitFor(() => {
+      expect(screen.queryByRole('progressbar')).toBeNull();
+    });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(status().textContent).toBe('early.pdf has no password. You can protect it.');
+  });
+
   it('says so when the engine cannot be loaded, in the alert region', async () => {
     runner().override.prepare = { kind: 'prepare', ok: false, issue: 'engine' };
     await openTool(manifest);

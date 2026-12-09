@@ -27,6 +27,9 @@ export function convertIssueText(issue: FileIssue, name: string): string {
     name,
     max: issue === 'too-many-pixels' ? MAX_PIXELS / 1_000_000 : limit / 1_000_000,
     side: MAX_SIDE,
-    size: formatBytes(issue === 'results-too-large' ? MAX_OUTPUT_BYTES : MAX_FILE_BYTES, i18n.locale),
+    size: formatBytes(
+      issue === 'results-too-large' ? MAX_OUTPUT_BYTES : MAX_FILE_BYTES,
+      i18n.locale,
+    ),
   });
 }

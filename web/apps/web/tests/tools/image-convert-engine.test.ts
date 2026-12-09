@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
 import { i18n } from '../../src/i18n/index.ts';
 import { FormatUnsupportedError } from '../../src/images/codec.ts';
 import { FORMAT_INFO } from '../../src/images/formats.ts';
@@ -51,7 +51,7 @@ function blobOf(bytes: Uint8Array<ArrayBuffer>): Blob {
 }
 
 function sizedBlob(size: number): Blob {
-  return Object.defineProperty(new Blob([]), 'size', { value: size }) as Blob;
+  return Object.defineProperty<Blob>(new Blob([]), 'size', { value: size });
 }
 
 /** Every dependency a recorder: decoding gives `raster`; the browser's PNG encoder writes the metadata an encoder might. */
@@ -60,7 +60,7 @@ function fakeDeps(raster: Raster): {
   decode: ReturnType<typeof vi.fn>;
   encode: ReturnType<typeof vi.fn>;
   encodeAvif: ReturnType<typeof vi.fn>;
-  optimisePng: ReturnType<typeof vi.fn>;
+  optimisePng: Mock<ConvertDeps['optimisePng']>;
 } {
   const decode = vi.fn((): Promise<Raster> => Promise.resolve(raster));
   const encode = vi.fn((shaped: Raster, format: string): Promise<Blob> => {

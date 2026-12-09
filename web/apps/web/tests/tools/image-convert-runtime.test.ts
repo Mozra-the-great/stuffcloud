@@ -16,7 +16,7 @@ import type {
 } from '../../src/tools/image-convert/types.ts';
 import { png } from '../image-fixtures.ts';
 import { pngOf } from '../metadata-builders.ts';
-import { flat, item } from '../raster-helpers.ts';
+import { flat } from '../raster-helpers.ts';
 import { talkToWorkerDetailed } from '../worker-entry.ts';
 
 const blob = new Blob(['x']);
@@ -57,7 +57,7 @@ describe('isConvertJob', () => {
   it('checks the comparison size: null or a whole number from 1 to the longest side', () => {
     const job = (compare: unknown): unknown => ({ kind: 'convert', file: blob, settings, compare });
     for (const compare of [undefined, 0, -1, MAX_SIDE + 1, 1.5, '1024', Number.NaN, Infinity, {}]) {
-      expect(isConvertJob(job(compare)), String(compare)).toBe(false);
+      expect(isConvertJob(job(compare)), JSON.stringify(compare)).toBe(false);
     }
   });
 

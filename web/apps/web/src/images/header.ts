@@ -20,8 +20,7 @@ export interface HeaderInfo {
 export type HeaderIssue = 'unsupported' | 'too-large' | 'too-many-pixels';
 
 export type HeaderCheck<Info> =
-  | { readonly ok: true; readonly info: Info }
-  | { readonly ok: false; readonly issue: HeaderIssue };
+  { readonly ok: true; readonly info: Info } | { readonly ok: false; readonly issue: HeaderIssue };
 
 /** What a file's header says about a picture a tool can use, or why it cannot be used. */
 export async function checkHeader<Info extends HeaderInfo>(

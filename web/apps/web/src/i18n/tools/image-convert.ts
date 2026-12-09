@@ -43,8 +43,6 @@ export const en = {
     'Your browser could not read or save {name}. Try another format. Nothing was uploaded.',
   'imgconv.issue.resultsTooLarge':
     'The results are too large together: the limit is {size}. Convert fewer pictures at a time.',
-  'imgconv.crashed':
-    'Something went wrong while converting the images. Nothing was uploaded. Please try again.',
   'imgconv.output': 'Output',
   'imgconv.format': 'Save as',
   'imgconv.format.same': 'Same as the image (GIF and BMP become PNG)',
@@ -97,21 +95,22 @@ export const en = {
   'imgconv.clear': 'Remove all',
   'imgconv.needOne': 'Add at least one image to start.',
   'imgconv.working': 'Converting…',
-  'imgconv.status.waiting': 'Waiting',
   'imgconv.status.working': 'Converting…',
   'imgconv.status.done': '{before} → {after} ({change})',
   'imgconv.done': {
     one: 'Done: {count} image converted, {before} became {after}.',
     other: 'Done: {count} images converted, {before} became {after}.',
   },
-  'imgconv.done.failed': { one: '{count} could not be converted.', other: '{count} could not be converted.' },
+  'imgconv.done.failed': {
+    one: '{count} could not be converted.',
+    other: '{count} could not be converted.',
+  },
   'imgconv.cancelled': 'Cancelled.',
   'imgconv.reset': 'The settings changed, so the converted images were discarded.',
-  'imgconv.results': 'Results',
-  'imgconv.resultFile': '{name}, {width} × {height} px · {size}',
   'imgconv.zip': 'Download all as ZIP ({size})',
   'imgconv.download': 'Download {name}',
-  'imgconv.noZip': 'The pictures are too large together for one ZIP file. Download them one by one.',
+  'imgconv.noZip':
+    'The pictures are too large together for one ZIP file. Download them one by one.',
 } as const satisfies Readonly<Record<string, Message>>;
 
 /** German texts: exactly the keys of `en` (a missing or an extra key does not compile). */
@@ -150,8 +149,6 @@ export const de: Readonly<Record<keyof typeof en, Message>> = {
     'Dein Browser konnte {name} nicht lesen oder speichern. Versuche ein anderes Format. Es wurde nichts hochgeladen.',
   'imgconv.issue.resultsTooLarge':
     'Die Ergebnisse sind zusammen zu groß: Das Limit ist {size}. Konvertiere weniger Bilder auf einmal.',
-  'imgconv.crashed':
-    'Bei der Umwandlung der Bilder ist etwas schiefgegangen. Es wurde nichts hochgeladen. Bitte versuche es noch einmal.',
   'imgconv.output': 'Ausgabe',
   'imgconv.format': 'Speichern als',
   'imgconv.format.same': 'Wie das Bild (GIF und BMP werden PNG)',
@@ -205,7 +202,6 @@ export const de: Readonly<Record<keyof typeof en, Message>> = {
   'imgconv.clear': 'Alle entfernen',
   'imgconv.needOne': 'Füge mindestens ein Bild hinzu, um zu beginnen.',
   'imgconv.working': 'Wird umgewandelt …',
-  'imgconv.status.waiting': 'Wartet',
   'imgconv.status.working': 'Wird umgewandelt …',
   'imgconv.status.done': '{before} → {after} ({change})',
   'imgconv.done': {
@@ -217,9 +213,8 @@ export const de: Readonly<Record<keyof typeof en, Message>> = {
     other: '{count} ließen sich nicht umwandeln.',
   },
   'imgconv.cancelled': 'Abgebrochen.',
-  'imgconv.reset': 'Die Einstellungen haben sich geändert, die umgewandelten Bilder wurden verworfen.',
-  'imgconv.results': 'Ergebnisse',
-  'imgconv.resultFile': '{name}, {width} × {height} px · {size}',
+  'imgconv.reset':
+    'Die Einstellungen haben sich geändert, die umgewandelten Bilder wurden verworfen.',
   'imgconv.zip': 'Alle als ZIP herunterladen ({size})',
   'imgconv.download': '{name} herunterladen',
   'imgconv.noZip':

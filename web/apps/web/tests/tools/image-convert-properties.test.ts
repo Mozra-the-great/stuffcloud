@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import type { Raster } from '../../src/images/raster.ts';
 import { previewSize } from '../../src/images/header.ts';
 import { compareRasters, psnrOf } from '../../src/tools/image-convert/compare.ts';
 import { describeChange } from '../../src/tools/image-convert/change.ts';
@@ -54,7 +55,7 @@ describe('compareRasters (properties)', () => {
       const width = whole(next, 2, 16);
       const height = whole(next, 2, 16);
       const base = noise(next, width, height);
-      const by = (amount: number) =>
+      const by = (amount: number): Raster =>
         rasterOf(width, height, (x, y) => {
           const at = (y * width + x) * 4;
           return [

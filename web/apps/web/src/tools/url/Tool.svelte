@@ -8,7 +8,7 @@
     Table,
     type Column,
   } from '@mozra-the-great/kern';
-  import { t, type MessageKey } from '../../i18n/index.ts';
+  import { t, type MessageKey } from '../../i18n/tools/url.ts';
   import CopyButton from '../../app/CopyButton.svelte';
   import ToolFrame from '../../app/ToolFrame.svelte';
   import {

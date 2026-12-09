@@ -9,7 +9,7 @@
     saveText,
     StatusMessage,
   } from '@mozra-the-great/kern';
-  import { t, type MessageKey } from '../../i18n/index.ts';
+  import { t, type MessageKey } from '../../i18n/tools/qr.ts';
   import ToolFrame from '../../app/ToolFrame.svelte';
   import { ECC_LEVELS, buildQr, type QrResult } from './check.ts';
   import type { Ecc } from './matrix.ts';

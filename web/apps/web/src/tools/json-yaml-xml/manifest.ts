@@ -10,6 +10,6 @@ export default defineTool({
   runsIn: 'client',
   fileContent: 'stays-in-browser',
   requires: ['worker'],
-  budget: { scriptKb: 39, assetsKb: 43 },
+  budget: { scriptKb: 43, assetsKb: 43 },
   load: () => import('./Tool.svelte'),
 });

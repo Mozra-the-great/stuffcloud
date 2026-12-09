@@ -1,4 +1,5 @@
-import { i18n, t } from '../../i18n/index.ts';
+import { i18n } from '../../i18n/index.ts';
+import { t } from '../../i18n/tools/pdf-to-images.ts';
 import { issueText } from '../../pdf/issues.ts';
 import { formatBytes } from '../../pdf/format.ts';
 import { FORMAT_INFO, type ImageFormat } from './formats.ts';

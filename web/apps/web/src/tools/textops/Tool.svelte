@@ -1,7 +1,8 @@
 <script lang="ts">
   import { Input, Select, Button, Checkbox, Textarea, StatusMessage } from '@mozra-the-great/kern';
   import type { WorkerPool } from '@stuffcloud/tools';
-  import { i18n, t, type MessageKey } from '../../i18n/index.ts';
+  import { i18n } from '../../i18n/index.ts';
+  import { t, type MessageKey } from '../../i18n/tools/textops.ts';
   import CopyButton from '../../app/CopyButton.svelte';
   import DownloadButton from '../../app/DownloadButton.svelte';
   import ToolFrame from '../../app/ToolFrame.svelte';

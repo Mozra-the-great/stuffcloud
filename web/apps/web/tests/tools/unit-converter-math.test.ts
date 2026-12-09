@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { de } from '../../src/i18n/messages/de.ts';
-import { en } from '../../src/i18n/messages/en.ts';
+import { de, en } from '../../src/i18n/tools/unit-converter.ts';
 import {
   CATEGORIES,
   categoryName,

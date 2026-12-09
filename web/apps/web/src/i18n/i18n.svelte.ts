@@ -2,7 +2,7 @@ import { DEFAULT_LOCALE, detectLocale, isLocale, type Locale } from './locales.t
 import { de } from './messages/de.ts';
 import { en, type MessageKey } from './messages/en.ts';
 import { formatMessage } from './translate.ts';
-import type { Catalog, MessageParams } from './types.ts';
+import type { Catalog, Message, MessageParams } from './types.ts';
 
 export const CATALOGS: Readonly<Record<Locale, Catalog>> = { de, en };
 
@@ -72,8 +72,16 @@ export class I18n {
 
   /** Text for `key` in the current locale; falls back to English, then to the key itself. */
   t(key: MessageKey, params?: MessageParams): string {
+    return this.translate(key, params);
+  }
+
+  /**
+   * `t` for a key that is only known as text: the shell catalogue first, English second, the key
+   * itself last. The message scopes of the tools (`scope.ts`) end here for the shell's own keys.
+   */
+  translate(key: string, params?: MessageParams): string {
     const locale = this.#locale;
-    const message = this.#catalogs[locale][key] ?? this.#catalogs[DEFAULT_LOCALE][key];
+    const message = this.#find(locale, key) ?? this.#find(DEFAULT_LOCALE, key);
     return message === undefined ? key : formatMessage(locale, message, params);
   }
 
@@ -87,6 +95,10 @@ export class I18n {
     options: Intl.DateTimeFormatOptions = { dateStyle: 'medium' },
   ): string {
     return new Intl.DateTimeFormat(this.#locale, options).format(value);
+  }
+
+  #find(locale: Locale, key: string): Message | undefined {
+    return Object.hasOwn(this.#catalogs[locale], key) ? this.#catalogs[locale][key] : undefined;
   }
 
   #initialLocale(): Locale {

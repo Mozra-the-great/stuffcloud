@@ -1,3 +1,4 @@
+import type { Locator } from '@playwright/test';
 import { attachScreenshot, expect, test } from '../support/fixtures.ts';
 
 // The app shell of T-03 in a real browser: navigation, focus, announcements, 404, language,
@@ -117,6 +118,40 @@ test.describe('language', () => {
     await expect(page).toHaveTitle('Deine Sachen in deiner Cloud. · stuffcloud');
     await expect(page.locator('html')).toHaveAttribute('lang', 'de');
   });
+
+  // A tool's own texts load with the tool (ADR 0011 addendum): both languages arrive together, so the
+  // switch inside an open tool needs no request, no reload and shows no catalogue key in between.
+  for (const { path, role, english, german } of [
+    { path: '/tools/base64', role: 'textbox', english: 'Result', german: 'Ergebnis' },
+    { path: '/tools/pdf-merge', role: 'button', english: 'Choose PDFs', german: 'PDFs wählen' },
+  ] as const) {
+    test(`${path}: the language switch inside the open tool changes its own texts`, async ({
+      page,
+      a11y,
+    }) => {
+      const own = (name: string): Locator => page.getByRole(role, { name, exact: true });
+      await page.goto(path);
+      await expect(own(english)).toBeVisible();
+      await page.evaluate(() => {
+        document.documentElement.dataset['e2eMarker'] = 'same document';
+      });
+
+      await page.getByRole('button', { name: 'Deutsch' }).click();
+
+      await expect(own(german)).toBeVisible();
+      await expect(own(english)).toHaveCount(0);
+      await expect(page.locator('html')).toHaveAttribute('lang', 'de');
+      await expect(page.locator('html')).toHaveAttribute('data-e2e-marker', 'same document');
+      // No key of any catalogue shows (a text missing from a lazily loaded catalogue would).
+      await expect(page.locator('body')).not.toContainText(
+        /\b(?:base64|pdf|tool|nav|search|footer|home|category|capability)\.[A-Za-z]+/,
+      );
+      await a11y.check(page, `${path} in German`);
+
+      await page.getByRole('button', { name: 'English' }).click();
+      await expect(own(english)).toBeVisible();
+    });
+  }
 
   test('the title follows the language on the same page', async ({ page }) => {
     await page.goto('/this-is-not-a-page');

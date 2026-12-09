@@ -1,6 +1,5 @@
-import type { Locale, Message, MessageKey } from '../../i18n/index.ts';
-import { de } from '../../i18n/messages/de.ts';
-import { en } from '../../i18n/messages/en.ts';
+import type { Locale, Message } from '../../i18n/index.ts';
+import { de, en } from '../../i18n/tools/unit-converter.ts';
 
 /**
  * The unit tables of the unit converter. Every unit knows how to get to the base unit of its
@@ -8,6 +7,9 @@ import { en } from '../../i18n/messages/en.ts';
  * factors are exact definitions (the international inch is 0.0254 m, the avoirdupois pound is
  * 0.45359237 kg, a US gallon is 231 cubic inches), not measurements.
  */
+
+/** A key of the unit converter's own catalogue (the names of units and categories). */
+type MessageKey = keyof typeof en;
 
 export type CategoryId =
   'length' | 'mass' | 'temperature' | 'data' | 'time' | 'speed' | 'area' | 'volume';

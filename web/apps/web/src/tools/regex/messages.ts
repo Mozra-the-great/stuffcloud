@@ -1,4 +1,4 @@
-import type { MessageKey } from '../../i18n/index.ts';
+import type { MessageKey } from '../../i18n/tools/regex.ts';
 import type { ExplainKey } from './explain.ts';
 import type { Flag } from './match.ts';
 

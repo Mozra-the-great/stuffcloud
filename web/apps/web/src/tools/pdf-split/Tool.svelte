@@ -1,7 +1,8 @@
 <script lang="ts">
   import { Input, Progress, Select, Button, FileDrop } from '@mozra-the-great/kern';
   import ToolFrame from '../../app/ToolFrame.svelte';
-  import { i18n, t } from '../../i18n/index.ts';
+  import { i18n } from '../../i18n/index.ts';
+  import { t } from '../../i18n/tools/pdf-split.ts';
   import { buildFiles } from '../../pdf/client.ts';
   import { release, toResult, type ResultFile } from '../../pdf/download.ts';
   import { formatBytes } from '../../pdf/format.ts';

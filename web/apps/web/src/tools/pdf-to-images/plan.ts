@@ -1,4 +1,4 @@
-import { t } from '../../i18n/index.ts';
+import { t } from '../../i18n/tools/pdf-to-images.ts';
 import { baseName } from '../../pdf/names.ts';
 import { parseRanges } from '../../pdf/ranges.ts';
 import { problemText } from '../../pdf/split-plan.ts';

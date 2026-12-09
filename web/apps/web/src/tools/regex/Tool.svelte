@@ -8,7 +8,7 @@
     type Column,
   } from '@mozra-the-great/kern';
   import type { WorkerPool } from '@stuffcloud/tools';
-  import { t } from '../../i18n/index.ts';
+  import { t } from '../../i18n/tools/regex.ts';
   import ToolFrame from '../../app/ToolFrame.svelte';
   import { explainPattern } from './explain.ts';
   import {

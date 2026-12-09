@@ -976,7 +976,7 @@ async fn a_known_address_keeps_its_exemption_through_the_second_factor() {
     }
     login_from(&app, [192, 0, 2, 1], "alice", PASSPHRASE)
         .await
-        .assert_problem(401, "invalid-credentials");
+        .assert_problem(429, "too-many-requests");
     // Home is still let in under either name, in both steps.
     app.clock.advance(STEP_MS);
     for name in ["alice@example.com", "alice"] {

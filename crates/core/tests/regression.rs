@@ -772,8 +772,8 @@ fn second_factor_look_alikes_stay_refused() {
         "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJ0",
         "GEZDGNBVGY3TQOJQ GEZDGNBVGY3TQOJQ",
     ];
-    for text in not_secrets {
-        assert!(Secret::parse(text).is_err(), "{text:?}");
+    for (index, text) in not_secrets.into_iter().enumerate() {
+        assert!(Secret::parse(text).is_err(), "look-alike number {index}");
     }
 }
 

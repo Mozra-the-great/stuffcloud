@@ -181,12 +181,11 @@ pub fn code_at(secret: &Secret, step: u64) -> Code {
     // Dynamic truncation (RFC 4226, section 5.3): the low nibble of the last byte says where
     // the four bytes are, the top bit of the first is dropped.
     let offset = digest.last().map_or(0, |byte| usize::from(byte & 0x0f));
-    let truncated = digest
-        .iter()
-        .skip(offset)
-        .take(4)
-        .fold(0_u32, |acc, byte| acc.wrapping_shl(8) | u32::from(*byte))
-        & 0x7fff_ffff;
+    let mut word = [0_u8; 4];
+    for (slot, byte) in word.iter_mut().zip(digest.iter().skip(offset)) {
+        *slot = *byte;
+    }
+    let truncated = u32::from_be_bytes(word) & 0x7fff_ffff;
     Code(truncated % MODULUS)
 }
 

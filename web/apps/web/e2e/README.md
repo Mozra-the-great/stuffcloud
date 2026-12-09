@@ -1,13 +1,15 @@
 # End-to-end tests (Playwright)
 
 Browser tests of the built app in Chromium and Firefox (issue #14, SPEC 14, ADR 0007). CI job:
-`e2e` in `.github/workflows/ci.yml`, part of `needs` of `build`.
+`e2e` in `.github/workflows/ci.yml`, part of `needs` of `build`: one parallel matrix leg per browser
+(`e2e (chromium)`, `e2e (firefox)`, each `--project=<browser>`, own browser cache and report artifact
+`playwright-report-<browser>`), so a leg stays well inside its timeout as tools are added.
 
 ```sh
 # once: the browsers (about 300 MB, cached by Playwright)
 pnpm --filter @stuffcloud/web exec playwright install chromium firefox
 pnpm e2e                    # from web/: build, start `vite preview`, run both browsers
-pnpm --filter @stuffcloud/web e2e -- --project=chromium shell     # one browser, one spec file
+pnpm --filter @stuffcloud/web e2e --project=chromium shell     # one browser, one spec file
 pnpm --filter @stuffcloud/web exec playwright show-report         # after a CI-style run
 ```
 

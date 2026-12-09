@@ -151,9 +151,12 @@ branch (`pnpm perf:build`; the budget is the measure plus 15 %, rounded up):
 when the tool opens (a test shows the home page requests no `.wasm`); the share of the download is shown as a progress bar. The
 `assets` budget covers both. `pdf-metadata` has a worker with pdf-lib (the same engine as `images-to-pdf`, 177.2 KiB) and never
 starts pdf.js or qpdf. The shell script grows by about 4.4 KiB gzip with the tools' texts in both languages (107.56 to 111.98 KiB in
-`pnpm perf:build`, 109.35 KiB with the final texts); the unit-test build, the larger of the two, measures 118.97 KiB (121828 B) with
-the branch merged onto main. The shell budget goes from 115 to 120 KiB (SF32: the measure plus the 140 B a Linux CI build adds is
-119.11 KiB, which the rule rounds up to 120; 119 would leave 28 B of margin on a build that is not this one), and the `pdf-metadata`
+`pnpm perf:build`, 109.35 KiB with the first texts); the unit-test build, the larger of the two, measures 119.09 KiB (121945 B) with
+the final texts (the texts of removing a password and its restrictions, ADR 0018 addendum, added 117 B to the 121828 B of the first
+version) and the branch merged onto main. The shell budget goes from 115 to 120 KiB (SF32: the operator chose to apply the rule
+"unit-test build + 140 B, rounded up" and not to go beyond it; it gave 119 KiB for the 118.73 KiB measured at the time, and for the final
+texts it gives 121945 B + 140 B = 122085 B = 119.22 KiB, which rounds up to 120; 119 KiB (121856 B) would fail the unit test by 89 B, 120 KiB leaves
+935 B), and the `pdf-metadata`
 script budget from 19 to 20 KiB (19.02 KiB in the unit-test build, 19 B over); the `pdf-protect` script budget
 from 23 to 24 KiB (23.07 KiB in the Linux CI unit-test build, 69 B over). The texts are the tools' own copy and cannot be made
 smaller from the app.

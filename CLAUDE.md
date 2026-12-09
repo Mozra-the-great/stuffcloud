@@ -156,7 +156,7 @@ handlers), licenses (npm
 license gate + THIRD-PARTY.md freshness), dev-stack (container hardening gate on every compose file
 and Dockerfile, Caddyfile check, smoke test of the dev stack), supply-chain, codeql and repo-checks (add new jobs to its `needs`; no job skips itself on changed
 paths, because the aggregate counts a skipped job as a failure). `deep-tests.yml` runs nightly: long fuzzing (grows the cached corpus),
-full mutants, full mutmut run (with report artifact), the full StrykerJS run (`web-mutants-full`, report artifacts; on demand until the survivors listed in #162 are closed), Miri, 500k proptest cases, fresh advisories, beta toolchain.
+full mutants, full mutmut run (with report artifact), the full StrykerJS run (`web-mutants-full`, report artifacts; nightly, on demand too), Miri, 500k proptest cases, fresh advisories, beta toolchain.
 Toolchain bump: `rust-toolchain.toml` + `rust-version` in `Cargo.toml` + the `rust:` image in
 `docker/app/Dockerfile` (a test enforces it); nightly
 bump: `NIGHTLY` in both workflows. Dependabot handles actions, cargo, npm (`/web`,

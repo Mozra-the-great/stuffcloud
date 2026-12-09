@@ -39,7 +39,7 @@ export const en = {
   'imgedit.issue.resultsTooLarge':
     'The results are too large together: the limit is {size}. Edit fewer pictures at a time or choose a smaller size.',
   'imgedit.preview': 'Preview',
-  'imgedit.save': 'Save',
+  'imgedit.save': 'Output',
   'imgedit.preview.alt': 'Preview of {name}, {width} × {height} px',
   'imgedit.preview.drawing': 'Drawing the preview…',
   'imgedit.preview.failed': 'The preview could not be drawn. The picture itself is fine.',
@@ -71,6 +71,7 @@ export const en = {
   'imgedit.crop.y': 'Top',
   'imgedit.crop.width': 'Width',
   'imgedit.crop.height': 'Height',
+  'imgedit.crop.none': 'No crop: the whole picture is kept.',
   'imgedit.crop.status': 'Crop area: {width} × {height} px, {x} from the left, {y} from the top.',
   'imgedit.resize': 'Size',
   'imgedit.resize.mode': 'Resize',
@@ -153,7 +154,7 @@ export const de: Readonly<Record<keyof typeof en, Message>> = {
   'imgedit.issue.resultsTooLarge':
     'Die Ergebnisse sind zusammen zu groß: Das Limit ist {size}. Bearbeite weniger Bilder auf einmal oder wähle eine kleinere Größe.',
   'imgedit.preview': 'Vorschau',
-  'imgedit.save': 'Speichern',
+  'imgedit.save': 'Ausgabe',
   'imgedit.preview.alt': 'Vorschau von {name}, {width} × {height} px',
   'imgedit.preview.drawing': 'Vorschau wird gezeichnet …',
   'imgedit.preview.failed':
@@ -187,6 +188,7 @@ export const de: Readonly<Record<keyof typeof en, Message>> = {
   'imgedit.crop.y': 'Oben',
   'imgedit.crop.width': 'Breite',
   'imgedit.crop.height': 'Höhe',
+  'imgedit.crop.none': 'Kein Zuschnitt: das ganze Bild bleibt erhalten.',
   'imgedit.crop.status': 'Zuschnitt: {width} × {height} px, {x} von links, {y} von oben.',
   'imgedit.resize': 'Größe',
   'imgedit.resize.mode': 'Größe ändern',

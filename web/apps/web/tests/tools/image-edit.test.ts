@@ -592,6 +592,53 @@ describe('image-edit', () => {
     expect(button('Apply changes').disabled).toBe(true);
   });
 
+  it('moves the focus to the Remove button of the next picture when one is removed', async () => {
+    const { user } = await open([image(png(30, 20), 'a.png'), image(png(10, 10), 'b.png')]);
+    await user.click(button('Remove a.png'));
+    await waitFor(() => {
+      expect(document.activeElement).toBe(button('Remove b.png'));
+    });
+    await user.click(button('Remove b.png'));
+    await waitFor(() => {
+      expect(document.activeElement?.hasAttribute('data-pick')).toBe(true);
+    });
+  });
+
+  it('says what a chosen crop preset did, once', async () => {
+    const { user } = await open();
+    await screen.findByRole('img', { name: /Preview of/ });
+    await user.selectOptions(screen.getByLabelText('Crop to'), 'free');
+    expect(status().textContent).toBe('Crop area: 30 × 20 px, 0 from the left, 0 from the top.');
+    await user.selectOptions(screen.getByLabelText('Crop to'), '1:1');
+    expect(status().textContent).toBe('Crop area: 20 × 20 px, 5 from the left, 0 from the top.');
+    await user.selectOptions(screen.getByLabelText('Crop to'), 'original');
+    expect(status().textContent).toBe('No crop: the whole picture is kept.');
+  });
+
+  it('counts in the size of the decoded picture when the browser turned it (an orientation in a WebP or PNG)', async () => {
+    const inner = runners.pool as Runner;
+    runners.pool = {
+      ...inner,
+      run: async (job: EditJob, options?: Parameters<Runner['run']>[1]) => {
+        const output = await inner.run(job, options);
+        if (output.kind === 'preview' && output.ok) {
+          return {
+            ...output,
+            raster: flat(output.height, output.width, [10, 20, 30, 255]),
+            width: output.height,
+            height: output.width,
+          };
+        }
+        return output;
+      },
+    };
+    const { user } = await open();
+    await screen.findByRole('img', { name: 'Preview of a.png, 20 × 30 px' });
+    await user.selectOptions(screen.getByLabelText('Crop to'), 'free');
+    expect(field('Width').value).toBe('20');
+    expect(field('Height').value).toBe('30');
+  });
+
   it('removes one picture and all pictures, and announces it', async () => {
     const { user } = await open([image(png(30, 20), 'a.png'), image(png(10, 10), 'b.png')]);
     await user.click(button('Remove a.png'));

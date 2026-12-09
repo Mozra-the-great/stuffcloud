@@ -123,6 +123,30 @@ test.describe('image-edit', () => {
     await a11y.check(page, 'image-edit frame dragged');
   });
 
+  test('walks from the crop preset through the four number fields; the frame is no stop on the way', async ({
+    page,
+    net,
+  }) => {
+    await open(page);
+    const picture = await makePicture(page, 'image/png', 120, 80, QUARTERS);
+    net.watch(picture);
+    await upload(page, imageSample('quarters.png', 'image/png', picture));
+    await expect(page.getByRole('img', { name: /^Preview of quarters.png/ })).toBeVisible();
+    const crop = page.getByLabel('Crop to', { exact: true });
+    await crop.focus();
+    await crop.selectOption('free');
+    await expect(status(page)).toHaveText(
+      'Crop area: 120 × 80 px, 0 from the left, 0 from the top.',
+    );
+    for (const label of ['Left', 'Top', 'Width', 'Height']) {
+      await page.keyboard.press('Tab');
+      await expect(page.getByLabel(label, { exact: true })).toBeFocused();
+      expect(await page.evaluate(() => document.activeElement?.closest('.k-selection-frame'))).toBe(
+        null,
+      );
+    }
+  });
+
   test('turns, crops to a ratio and resizes, with the keyboard, and saves exactly those pixels', async ({
     page,
     net,

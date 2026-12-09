@@ -28,6 +28,9 @@
   import { MAX_PIXELS, MAX_SIDE } from '../../images/limits.ts';
   import type { Raster } from '../../images/raster.ts';
   import { CANCEL, focusFirst, PICK, START } from '../../pdf/focus.ts';
+
+  /** The Remove buttons of the list (`data-remove`). */
+  const REMOVE = '[data-remove]';
   import { formatBytes } from '../../pdf/format.ts';
   import { isAbort } from '../../pdf/issues.ts';
   import LiveStatus from '../../pdf/LiveStatus.svelte';
@@ -327,6 +330,10 @@
 
   /** A file that cannot be used stays in the list with its reason, and the first one is announced. */
   function fail(entry: Entry, issue: EditIssue): void {
+    if (!entries.some((candidate) => candidate.key === entry.key)) {
+      // The picture was removed while it was being read.
+      return;
+    }
     update(entry.key, { state: 'failed', issue });
     if (error === '') {
       error = editIssueText(issue, entry.file.name);
@@ -365,6 +372,12 @@
         preview = output.ok
           ? { kind: 'ready', key: entry.key, raster: output.raster }
           : { kind: 'failed', key: entry.key };
+        // The browser turns a WebP or PNG that carries an orientation while it decodes, the header says nothing
+        // of it: the size of the decoded picture is the one the frame and the fields count in.
+        if (output.ok && (output.width !== entry.width || output.height !== entry.height)) {
+          update(entry.key, { width: output.width, height: output.height });
+          resetCrop();
+        }
       }
     } catch {
       if (currentKey === entry.key) {
@@ -444,15 +457,16 @@
   }
 
   function remove(entry: Entry): void {
+    forgetResults();
     entries = entries.filter((candidate) => candidate.key !== entry.key);
     error = '';
     status = t('imgedit.removed', { name: entry.file.name });
-    if (entries.length === 0) {
-      void focusFirst(PICK);
-    }
+    // The button that was pressed is gone: the focus goes to the next picture's, or to the picker.
+    void focusFirst(REMOVE, PICK);
   }
 
   function clear(): void {
+    forgetResults();
     entries = [];
     error = '';
     status = t('imgedit.cleared');
@@ -463,6 +477,12 @@
     orientation = next;
     resetCrop();
     status = t(message);
+  }
+
+  /** A preset was chosen: the frame and the fields appear or go, which is said once. */
+  function choosePreset(): void {
+    resetCrop();
+    status = area === undefined ? t('imgedit.crop.none') : t('imgedit.crop.status', { ...area });
   }
 
   function announceCrop(at: SelectionRect): void {
@@ -542,6 +562,7 @@
         status = t('imgedit.cancelled');
       } else {
         status = '';
+        forgetResults();
         error = t('imgedit.crashed');
       }
     } finally {
@@ -642,6 +663,7 @@
             variant="secondary"
             size="sm"
             disabled={working}
+            data-remove
             aria-label={t('imgedit.removeLabel', { name: entry.file.name })}
             onclick={() => {
               remove(entry);
@@ -762,7 +784,7 @@
           options={presetOptions}
           bind:value={preset}
           disabled={working}
-          onchange={resetCrop}
+          onchange={choosePreset}
         />
         {#if batch}
           <p class="hint">{t('imgedit.crop.batchHint')}</p>

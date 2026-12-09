@@ -10,6 +10,6 @@ export default defineTool({
   runsIn: 'client',
   fileContent: 'stays-in-browser',
   requires: ['webcrypto'],
-  budget: { scriptKb: 22, assetsKb: 0 },
+  budget: { scriptKb: 23, assetsKb: 0 },
   load: () => import('./Tool.svelte'),
 });

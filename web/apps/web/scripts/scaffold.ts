@@ -151,6 +151,27 @@ export default defineTool({
 
 <ToolFrame id=${JSON.stringify(id)} />
 `,
+    [`src/i18n/tools/${id}.ts`]: `import { defineMessages, type ScopeKey } from '../scope.ts';
+import type { Message } from '../types.ts';
+
+/**
+ * English texts of what the tool shows inside its own page (its name, description and keywords
+ * stay in the shell catalogues, which the list and the search read). This file loads with the
+ * tool, never with the shell: only the files of src/tools/${id}/ import it. Keys are
+ * \`${id}.<name>\`; a text with a number reads \`{count}\` and has plural forms.
+ */
+export const en = {} as const satisfies Readonly<Record<string, Message>>;
+
+/** German texts: exactly the keys of \`en\` (a missing or an extra key does not compile). */
+export const de: Readonly<Record<keyof typeof en, Message>> = {};
+
+export const messages = defineMessages(en, de);
+
+/** Text for a key of this tool or of the shell, in the current language. */
+export const t = messages.t;
+
+export type MessageKey = ScopeKey<typeof messages>;
+`,
     [`tests/tools/${id}.test.ts`]: renderTest(options),
     [`e2e/specs/${id}.spec.ts`]: renderSpec(options),
   };
@@ -315,9 +336,9 @@ function insertMessages(
 }
 
 /**
- * Creates the tool in the app at `root`: manifest, page, test, and the three texts in both
- * catalogues. Refuses to touch anything when the tool or one of its message keys already exists.
- * Returns the paths written, relative to `root`.
+ * Creates the tool in the app at `root`: manifest, page, test, its own (still empty) message catalogue
+ * and the three shell texts in both shell catalogues. Refuses to touch anything when the tool or one
+ * of its message keys already exists. Returns the paths written, relative to `root`.
  */
 export async function scaffoldTool(
   options: ScaffoldOptions,
@@ -389,7 +410,8 @@ export async function runScaffoldCli(
       [
         'next:',
         `  - choose category and sticker in src/tools/${parsed.options.id}/manifest.ts (now ${parsed.options.category}, ${parsed.options.sticker})`,
-        '  - translate the German texts in src/i18n/messages/de.ts',
+        '  - translate the German name, description and keywords in src/i18n/messages/de.ts',
+        `  - write the tool's own texts, English then German, in src/i18n/tools/${parsed.options.id}.ts and import { t } from it in Tool.svelte (they load with the tool, not with the shell)`,
         `  - extend e2e/specs/${parsed.options.id}.spec.ts: one test per state, a11y.check after each (pnpm e2e)`,
         `  - build the tool in src/tools/${parsed.options.id}/Tool.svelte, inside <ToolFrame>`,
         '  - pnpm lint && pnpm typecheck && pnpm test',

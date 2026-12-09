@@ -1,6 +1,6 @@
 <script lang="ts">
   import { SelectGrid } from '@mozra-the-great/kern';
-  import { t } from '../i18n/index.ts';
+  import { t } from '../i18n/shared/pdf.ts';
   import PageThumb from './PageThumb.svelte';
   import type { ThumbnailStore } from './thumbs.svelte.ts';
 

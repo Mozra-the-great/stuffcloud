@@ -1,8 +1,7 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { de } from '../src/i18n/messages/de.ts';
-import { en } from '../src/i18n/messages/en.ts';
+import { ALL_CATALOGS } from './all-catalogs.ts';
 import { appRoot } from './helpers.ts';
 
 /**
@@ -44,8 +43,8 @@ function labelKeys(): Use[] {
 describe('names of the Copy and Download buttons', () => {
   const uses = labelKeys();
   const catalogs = [
-    { locale: 'en', messages: en as Readonly<Record<string, unknown>> },
-    { locale: 'de', messages: de as Readonly<Record<string, unknown>> },
+    { locale: 'en', messages: ALL_CATALOGS.en as Readonly<Record<string, unknown>> },
+    { locale: 'de', messages: ALL_CATALOGS.de as Readonly<Record<string, unknown>> },
   ];
 
   it('finds the buttons of the tools', () => {

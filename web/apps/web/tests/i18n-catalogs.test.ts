@@ -1,4 +1,4 @@
-import { readdirSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join, relative, sep } from 'node:path';
 import { parse } from 'svelte/compiler';
 import { describe, expect, it } from 'vitest';
@@ -12,7 +12,9 @@ import { CATALOGS } from '../src/i18n/i18n.svelte.ts';
 import type { Locale } from '../src/i18n/locales.ts';
 import { de } from '../src/i18n/messages/de.ts';
 import { en } from '../src/i18n/messages/en.ts';
+import type { MessageScope } from '../src/i18n/scope.ts';
 import type { Catalog } from '../src/i18n/types.ts';
+import { SCOPES } from './all-catalogs.ts';
 import { appRoot } from './helpers.ts';
 
 const srcRoot = join(appRoot, 'src');
@@ -27,13 +29,47 @@ function sourceFiles(dir: string, extensions: readonly string[]): string[] {
   });
 }
 
+/** The shell catalogue and the catalogues of the tools (`i18n/tools`, `i18n/shared`) are data, not users. */
+const CATALOGUE_DIRECTORIES: ReadonlySet<string> = new Set(['messages', 'tools', 'shared']);
+
 /** App code that uses messages: everything except the catalogues, the base components and the gallery. */
 function isAppSource(path: string): boolean {
   const parts = relative(srcRoot, path).split(sep);
-  return parts[0] !== 'gallery' && parts[0] !== 'ui' && parts[1] !== 'messages';
+  return (
+    parts[0] !== 'gallery' &&
+    parts[0] !== 'ui' &&
+    !(parts[0] === 'i18n' && CATALOGUE_DIRECTORIES.has(parts[1] ?? ''))
+  );
 }
 
 const appSources = sourceFiles(srcRoot, ['.ts', '.svelte']).filter(isAppSource);
+
+/** The scope a source file writes its texts in: its tool's, the PDF tools' share, or none (the shell). */
+function scopeNameOf(path: string): string | undefined {
+  const parts = relative(srcRoot, path).split(sep);
+  if (parts[0] === 'tools' && parts[1] !== undefined && `tools/${parts[1]}` in SCOPES) {
+    return `tools/${parts[1]}`;
+  }
+  return parts[0] === 'pdf' ? 'shared/pdf' : undefined;
+}
+
+/** The keys a scope offers, with those of its bases. */
+function scopeKeys(scope: MessageScope<never>): readonly string[] {
+  return [...Object.keys(scope.catalogs.en), ...scope.bases.flatMap((base) => scopeKeys(base))];
+}
+
+function usesScope(own: MessageScope<never>, target: MessageScope<never>): boolean {
+  return own === target || own.bases.some((base) => usesScope(base, target));
+}
+
+/** The sources whose texts come from the scope: its own directory and that of every scope built on it. */
+function scopeSources(name: string): readonly string[] {
+  const target = SCOPES[name];
+  return appSources.filter((path) => {
+    const own = SCOPES[scopeNameOf(path) ?? ''];
+    return target !== undefined && own !== undefined && usesScope(own, target);
+  });
+}
 
 function kinds(issues: readonly CatalogIssue[]): string[] {
   return issues.map((issue) => `${issue.kind}:${issue.locale}:${issue.key}`);
@@ -57,14 +93,63 @@ describe('shipped catalogues', () => {
   it('are only asked for keys that exist: every literal t(...) call resolves', () => {
     const missing: string[] = [];
     for (const path of appSources) {
+      const scope = SCOPES[scopeNameOf(path) ?? ''];
+      const known = new Set([...Object.keys(en), ...(scope === undefined ? [] : scopeKeys(scope))]);
       for (const key of findTranslationCalls(readFileSync(path, 'utf8'))) {
-        if (!Object.hasOwn(en, key)) {
+        if (!known.has(key)) {
           missing.push(`${relative(srcRoot, path)}: ${key}`);
         }
       }
     }
     expect(missing).toEqual([]);
     expect(appSources.length).toBeGreaterThan(10);
+  });
+});
+
+/**
+ * The tools' own texts (ADR 0011, addendum): one scope per tool in `src/i18n/tools`, one for what
+ * the PDF tools share in `src/i18n/shared`. They get the same checks as the shell catalogue.
+ */
+describe('tool catalogues', () => {
+  const names = Object.keys(SCOPES).toSorted();
+
+  it('exist for the tools and the shared groups', () => {
+    expect(names.length).toBeGreaterThan(20);
+    expect(names).toContain('shared/pdf');
+    expect(names).toContain('tools/base64');
+  });
+
+  it.each(names)('%s has the same keys in every language and consistent messages', (name) => {
+    const scope = SCOPES[name];
+    expect(scope).toBeDefined();
+    if (scope !== undefined) {
+      expect(checkCatalogs(scope.catalogs, 'en')).toEqual([]);
+      expect(Object.keys(scope.catalogs.de).toSorted()).toEqual(
+        Object.keys(scope.catalogs.en).toSorted(),
+      );
+    }
+  });
+
+  it.each(names)('%s has no unused key: its own sources use every one', (name) => {
+    const scope = SCOPES[name];
+    const sources = scopeSources(name).map((path) => readFileSync(path, 'utf8'));
+    expect(sources.length).toBeGreaterThan(0);
+    expect(findUnusedKeys(Object.keys(scope?.catalogs.en ?? {}), sources)).toEqual([]);
+  });
+
+  it('never repeats a key: the shell and every scope own their own', () => {
+    const all = [
+      ...Object.keys(en),
+      ...Object.values(SCOPES).flatMap((scope) => Object.keys(scope.catalogs.en)),
+    ];
+    expect(all.filter((key, index) => all.indexOf(key) !== index)).toEqual([]);
+  });
+
+  it('belong to a tool: tools/<id> has the directory src/tools/<id>', () => {
+    const missing = names
+      .filter((name) => name.startsWith('tools/'))
+      .filter((name) => !existsSync(join(srcRoot, name)));
+    expect(missing).toEqual([]);
   });
 });
 

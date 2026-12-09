@@ -2,11 +2,11 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { i18n } from '../../src/i18n/index.ts';
 import type { DecodeError, DecodeErrorCode } from '../../src/tools/base64/codec.ts';
 import { decodeErrorText, formatSize } from '../../src/tools/base64/messages.ts';
+import { shown } from '../../src/tools/json-formatter/json.ts';
 import {
   featureList,
   jsonErrorText,
   jsonProblemText,
-  shown,
 } from '../../src/tools/json-formatter/messages.ts';
 
 afterEach(() => {

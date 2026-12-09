@@ -1,6 +1,6 @@
 <script lang="ts">
   import { Select, Button, Textarea, StatusMessage } from '@mozra-the-great/kern';
-  import { t, type MessageKey } from '../../i18n/index.ts';
+  import { t, type MessageKey } from '../../i18n/tools/sql-formatter.ts';
   import DownloadButton from '../../app/DownloadButton.svelte';
   import CopyButton from '../../app/CopyButton.svelte';
   import ToolFrame from '../../app/ToolFrame.svelte';

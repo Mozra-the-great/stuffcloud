@@ -1,6 +1,7 @@
 <script lang="ts">
   import { Combobox, Input, StatusMessage, Table, type Column } from '@mozra-the-great/kern';
-  import { i18n, t } from '../../i18n/index.ts';
+  import { i18n } from '../../i18n/index.ts';
+  import { t } from '../../i18n/tools/cron.ts';
   import CopyButton from '../../app/CopyButton.svelte';
   import ToolFrame from '../../app/ToolFrame.svelte';
   import { parseCron, type CronError } from './cron.ts';

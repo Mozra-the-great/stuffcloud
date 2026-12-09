@@ -2,7 +2,7 @@ import { screen, waitFor, within } from '@testing-library/svelte';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { i18n } from '../../src/i18n/index.ts';
-import { CATALOGS } from '../../src/i18n/i18n.svelte.ts';
+import { ALL_CATALOGS } from '../all-catalogs.ts';
 import type { CronErrorCode } from '../../src/tools/cron/cron.ts';
 import manifest from '../../src/tools/cron/manifest.ts';
 import { ERROR_KEYS, FIELD_KEYS } from '../../src/tools/cron/messages.ts';
@@ -210,8 +210,8 @@ describe('reading an expression', () => {
 
   it('has a name for every field and a text in both languages for every message', () => {
     for (const key of [...Object.values(ERROR_KEYS), ...Object.values(FIELD_KEYS)]) {
-      expect(CATALOGS.en[key], key).toBeDefined();
-      expect(CATALOGS.de[key], key).toBeDefined();
+      expect(ALL_CATALOGS.en[key], key).toBeDefined();
+      expect(ALL_CATALOGS.de[key], key).toBeDefined();
     }
   });
 

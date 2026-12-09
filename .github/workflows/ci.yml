@@ -545,6 +545,8 @@ jobs:
         with:
           name: lighthouse-reports
           path: web/apps/web/.lighthouse
+          # The directory name starts with a dot: without this the action skips it and uploads nothing.
+          include-hidden-files: true
           if-no-files-found: ignore
           retention-days: 14
 

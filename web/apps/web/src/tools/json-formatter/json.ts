@@ -120,6 +120,11 @@ export function describeChar(char: string): string {
   return char;
 }
 
+/** The error as a visitor reads it: a character is quoted, a code point (`U+000A`) is not. */
+export function shown(found: string): string {
+  return found.startsWith('U+') ? found : `“${found}”`;
+}
+
 class Failure extends Error {
   constructor(
     readonly code: JsonErrorCode,

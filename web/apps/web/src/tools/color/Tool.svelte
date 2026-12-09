@@ -7,7 +7,7 @@
     Table,
     type Column,
   } from '@mozra-the-great/kern';
-  import { t } from '../../i18n/index.ts';
+  import { t } from '../../i18n/tools/color.ts';
   import CopyButton from '../../app/CopyButton.svelte';
   import ToolFrame from '../../app/ToolFrame.svelte';
   import { ColorEntry } from './color-entry.svelte.ts';

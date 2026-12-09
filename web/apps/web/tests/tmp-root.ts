@@ -15,7 +15,17 @@ export interface TempRoot {
   readonly remove: () => void;
 }
 
-const COPIED = ['src/tools/define.ts', 'src/i18n/messages/en.ts', 'src/i18n/messages/de.ts'];
+const COPIED = [
+  'src/tools/define.ts',
+  'src/i18n/messages/en.ts',
+  'src/i18n/messages/de.ts',
+  // What a scaffolded message catalogue imports (`defineMessages`).
+  'src/i18n/scope.ts',
+  'src/i18n/i18n.svelte.ts',
+  'src/i18n/locales.ts',
+  'src/i18n/translate.ts',
+  'src/i18n/types.ts',
+];
 
 export function createTempRoot(): TempRoot {
   const root = mkdtempSync(join(appRoot, '.tmp-test-'));

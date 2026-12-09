@@ -2,7 +2,7 @@ import { screen, waitFor, within } from '@testing-library/svelte';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { i18n } from '../../src/i18n/index.ts';
-import { CATALOGS } from '../../src/i18n/i18n.svelte.ts';
+import { ALL_CATALOGS } from '../all-catalogs.ts';
 import manifest from '../../src/tools/user-agent/manifest.ts';
 import { MAX_USER_AGENT_LENGTH } from '../../src/tools/user-agent/user-agent.ts';
 import { toast } from '@mozra-the-great/kern';
@@ -261,10 +261,10 @@ describe('in German', () => {
   });
 
   it('has every text of the tool in both languages', () => {
-    const own = Object.keys(CATALOGS.en).filter((key) => key.startsWith('ua.'));
+    const own = Object.keys(ALL_CATALOGS.en).filter((key) => key.startsWith('ua.'));
     expect(own.length).toBeGreaterThan(30);
     for (const key of own) {
-      expect(Object.keys(CATALOGS.de), key).toContain(key);
+      expect(Object.keys(ALL_CATALOGS.de), key).toContain(key);
     }
   });
 });

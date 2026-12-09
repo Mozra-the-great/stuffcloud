@@ -1,5 +1,12 @@
-import { i18n, t, type MessageKey } from '../../i18n/index.ts';
-import type { JsonError, JsonErrorCode, JsonExpected, JsonFeature } from './json.ts';
+import { i18n } from '../../i18n/index.ts';
+import { t, type MessageKey } from '../../i18n/tools/json-formatter.ts';
+import {
+  shown,
+  type JsonError,
+  type JsonErrorCode,
+  type JsonExpected,
+  type JsonFeature,
+} from './json.ts';
 
 const EXPECTED_KEYS: Readonly<Record<JsonExpected, MessageKey>> = {
   value: 'json.expected.value',
@@ -36,11 +43,6 @@ const ERROR_KEYS: Readonly<Record<JsonErrorCode, MessageKey>> = {
   feature: 'json.error.feature',
   notRepresentable: 'json.error.notRepresentable',
 };
-
-/** The error as a visitor reads it: a character is quoted, a code point (`U+000A`) is not. */
-export function shown(found: string): string {
-  return found.startsWith('U+') ? found : `“${found}”`;
-}
 
 /** What is wrong, without the position. */
 export function jsonProblemText(

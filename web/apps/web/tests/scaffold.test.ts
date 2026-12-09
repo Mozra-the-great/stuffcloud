@@ -1,9 +1,11 @@
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { createRequire } from 'node:module';
 import type * as Prettier from 'prettier';
 import { afterEach, describe, expect, it } from 'vitest';
 import { checkTools } from '../scripts/tool-check.ts';
+import type { MessageScope } from '../src/i18n/scope.ts';
 import {
   defaultName,
   parseScaffoldArgs,
@@ -125,6 +127,7 @@ describe('renderTool', () => {
     const { files, messages } = renderTool(BASE);
     expect(Object.keys(files).toSorted()).toEqual([
       'e2e/specs/merge-pdf.spec.ts',
+      'src/i18n/tools/merge-pdf.ts',
       'src/tools/merge-pdf/Tool.svelte',
       'src/tools/merge-pdf/manifest.ts',
       'tests/tools/merge-pdf.test.ts',
@@ -134,6 +137,19 @@ describe('renderTool', () => {
       ['tool.merge-pdf.description', 'Merge PDFs in your browser.'],
       ['tool.merge-pdf.keywords', 'merge pdf'],
     ]);
+  });
+
+  it('gives the tool its own, still empty message catalogue that loads with the tool only', () => {
+    const catalogue = renderTool(BASE).files['src/i18n/tools/merge-pdf.ts'] ?? '';
+    expect(catalogue).toContain('export const en = {} as const satisfies');
+    expect(catalogue).toContain(
+      'export const de: Readonly<Record<keyof typeof en, Message>> = {};',
+    );
+    expect(catalogue).toContain('export const messages = defineMessages(en, de);');
+    expect(catalogue).toContain('export const t = messages.t;');
+    expect(catalogue).toContain('export type MessageKey = ScopeKey<typeof messages>;');
+    expect(catalogue).toContain('only the files of src/tools/merge-pdf/ import it');
+    expect(catalogue).toContain('`merge-pdf.<name>`');
   });
 
   it('puts the privacy promise and the keys into the manifest', () => {
@@ -175,6 +191,7 @@ describe('renderTool', () => {
     const { files } = renderTool({ ...BASE, worker: true });
     expect(Object.keys(files).toSorted()).toEqual([
       'e2e/specs/merge-pdf.spec.ts',
+      'src/i18n/tools/merge-pdf.ts',
       'src/tools/merge-pdf/Tool.svelte',
       'src/tools/merge-pdf/manifest.ts',
       'src/tools/merge-pdf/pool.ts',
@@ -211,6 +228,7 @@ describe('scaffoldTool', () => {
       'src/i18n/messages/de.ts',
       'src/tools/merge-pdf/manifest.ts',
       'src/tools/merge-pdf/Tool.svelte',
+      'src/i18n/tools/merge-pdf.ts',
       'tests/tools/merge-pdf.test.ts',
       'e2e/specs/merge-pdf.spec.ts',
     ]);
@@ -218,6 +236,16 @@ describe('scaffoldTool', () => {
       expect(existsSync(join(target.root, file))).toBe(true);
     }
     expect(await checkTools(target.root)).toEqual([]);
+  });
+
+  it('writes a catalogue that loads, is empty and offers the shell texts through `t`', async () => {
+    const target = tree();
+    await scaffoldTool(BASE, target.root);
+    const module = (await import(
+      /* @vite-ignore */ pathToFileURL(join(target.root, 'src/i18n/tools/merge-pdf.ts')).href
+    )) as { readonly messages: MessageScope<string>; readonly t: (key: string) => string };
+    expect(module.messages.catalogs).toEqual({ en: {}, de: {} });
+    expect(module.t('nav.menu')).toBe('Menu');
   });
 
   it('puts the three texts in both catalogues, after a blank line, and keeps the rest', async () => {
@@ -351,7 +379,13 @@ describe('pnpm new-tool (runScaffoldCli)', () => {
     expect(result.out[0]).toContain('  src/tools/merge-pdf/manifest.ts');
     expect(result.out[1]).toContain('choose category and sticker');
     expect(result.out[1]).toContain('(now pdf, pdf-merge)');
-    expect(result.out[1]).toContain('translate the German texts');
+    expect(result.out[0]).toContain('  src/i18n/tools/merge-pdf.ts');
+    expect(result.out[1]).toContain(
+      'translate the German name, description and keywords in src/i18n/messages/de.ts',
+    );
+    expect(result.out[1]).toContain(
+      "the tool's own texts, English then German, in src/i18n/tools/merge-pdf.ts",
+    );
     expect(result.err).toEqual([]);
     expect(await checkTools(target.root)).toEqual([]);
   });

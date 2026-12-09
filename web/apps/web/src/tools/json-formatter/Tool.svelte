@@ -1,6 +1,6 @@
 <script lang="ts">
   import { Input, Select, Button, Checkbox, Textarea, StatusMessage } from '@mozra-the-great/kern';
-  import { t } from '../../i18n/index.ts';
+  import { t } from '../../i18n/tools/json-formatter.ts';
   import DownloadButton from '../../app/DownloadButton.svelte';
   import CopyButton from '../../app/CopyButton.svelte';
   import ToolFrame from '../../app/ToolFrame.svelte';

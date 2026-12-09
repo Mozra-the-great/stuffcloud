@@ -54,7 +54,7 @@ use crate::problem::{Problem, ProblemBody, ProblemKind};
 use crate::resource::rfc3339;
 use crate::sessions::SessionState;
 use crate::state::AppState;
-use crate::throttle::id_key;
+use crate::throttle::{account_key, id_key};
 
 /// Route of the second-factor state below `/api/v1`.
 pub const SECOND_FACTOR_PATH: &str = "/account/second-factor";
@@ -482,7 +482,8 @@ async fn login_second_inner(state: &AppState, request: Request<Body>) -> Result<
         .accounts()
         .throttles()
         .reserve_client(client.bucket, now)
-        .map_err(|wait| throttled(state, wait, method))?;
+        .map_err(|wait| throttled(state, wait, method))?
+        .with_exemptions(client.exemptions);
     let challenge = Token::parse(form.challenge.as_bytes())
         .map(|token| token_hash(&token))
         .map_err(|error| Problem::internal(&error))?;
@@ -512,6 +513,14 @@ async fn login_second_inner(state: &AppState, request: Request<Body>) -> Result<
             return Err(invalid_second_factor());
         }
     };
+    // The login is complete: the address becomes known for every name the person may type in
+    // the password step (the login name and the e-mail address) and for the account itself, as
+    // after a login without a second factor.
+    if let Some(profile) = state.db(move |db| db.profile(user_id)).await? {
+        for typed in std::iter::once(&profile.user.login).chain(profile.email.as_ref()) {
+            reservation.remember(account_key(typed));
+        }
+    }
     reservation.succeeded(now);
     let (session, tokens) = start_session(state, &parts, user_id).await?;
     session_response(state, StatusCode::OK, &session, &tokens)

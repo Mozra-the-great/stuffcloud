@@ -99,7 +99,7 @@ pub(crate) async fn login(app: &TestApp, login: &str, password: &str) -> Reply {
 
 /// A request with `headers` and a JSON body, from a client address (as `axum::serve` with
 /// connect info hands it over) or without one.
-fn request_from(
+pub(crate) fn request_from(
     from: Option<[u8; 4]>,
     path: &str,
     headers: &[(String, String)],
@@ -131,7 +131,7 @@ fn login_request(from: [u8; 4], login: &str, password: &str) -> Request<Body> {
 }
 
 /// A login from a client address.
-async fn login_from(app: &TestApp, from: [u8; 4], login: &str, password: &str) -> Reply {
+pub(crate) async fn login_from(app: &TestApp, from: [u8; 4], login: &str, password: &str) -> Reply {
     app.send(login_request(from, login, password)).await
 }
 

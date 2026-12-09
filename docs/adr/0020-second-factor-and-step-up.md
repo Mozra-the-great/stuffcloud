@@ -80,7 +80,11 @@ the first question cannot lean on it.
    and a second factor is due: it books neither a failure nor a success, so a login that stops
    at the challenge neither clears the account's failures nor makes the address "known" (the
    30-day exemption of the account rule is never granted by a password alone). Wrong codes count
-   as failures, a completed login is the success. Guessing a six-digit code costs the same as
+   as failures, a completed login is the success: it forgets the account's failures and makes the
+   address known for the account's id and for both names the person may type (login name and
+   e-mail address), exactly as a login without a second factor does, so an attacker who trips the
+   account rule cannot lock out a known address of a 2FA account (the second step honours the
+   same "no exemption behind an unlisted proxy" flag). Guessing a six-digit code costs the same as
    guessing a password, and knowing the password gives no extra tries. Enrolment confirmation and
    step-up use the same reservation.
 10. **Step-up is a requirement of the route, decided in one place.** `Requirement::StepUp(permission)`

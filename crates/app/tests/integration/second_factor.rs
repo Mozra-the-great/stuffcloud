@@ -17,7 +17,7 @@ use stuffcloud_core::second_factor::STEP_UP_MS;
 use stuffcloud_core::totp::{Secret, code_at, step_at};
 use stuffcloud_db::User;
 
-use crate::accounts::{account, browser_of, cookie, login};
+use crate::accounts::{account, browser_of, cookie, login, login_from, request_from};
 use crate::common::{Browser, EPOCH, Policy, Reply, TestApp, csrf_headers};
 use stuffcloud_core::session::Role;
 
@@ -936,4 +936,75 @@ async fn the_second_factor_endpoints_need_a_session() {
         reply.assert_problem(401, "unauthenticated");
         assert!(reply.set_cookies().is_empty(), "{method} {path}");
     }
+}
+
+/// The second step from a client address.
+async fn second_from(app: &TestApp, from: [u8; 4], challenge: &str, code: &str) -> Reply {
+    app.send(request_from(
+        Some(from),
+        SECOND,
+        &csrf_headers(),
+        &json!({"challenge": challenge, "code": code}),
+    ))
+    .await
+}
+
+#[tokio::test]
+async fn a_known_address_keeps_its_exemption_through_the_second_factor() {
+    let app = TestApp::frozen(Policy::Production);
+    let alice = enrol(&app, "alice").await;
+    app.clock.advance(STEP_MS);
+    let home = [198, 51, 100, 7];
+    // A complete login from home makes the address known, as without a second factor.
+    let step = login_from(&app, home, "alice", PASSPHRASE).await;
+    assert_eq!(step.status.as_u16(), 202, "{}", step.text());
+    let challenge = step.json()["challenge"].as_str().unwrap().to_owned();
+    let code = now_digits(&app, &alice.secret);
+    assert_eq!(
+        second_from(&app, home, &challenge, &code)
+            .await
+            .status
+            .as_u16(),
+        200
+    );
+    // Somebody guesses passwords for the account until its rule trips: another address is
+    // refused now, even with the right password.
+    for n in 0..11 {
+        login_from(&app, [203, 0, 113, n], "alice", "guess")
+            .await
+            .assert_problem(401, "invalid-credentials");
+    }
+    login_from(&app, [192, 0, 2, 1], "alice", PASSPHRASE)
+        .await
+        .assert_problem(401, "invalid-credentials");
+    // Home is still let in under either name, in both steps.
+    app.clock.advance(STEP_MS);
+    for name in ["alice@example.com", "alice"] {
+        let step = login_from(&app, home, name, PASSPHRASE).await;
+        assert_eq!(step.status.as_u16(), 202, "{name}: {}", step.text());
+        let challenge = step.json()["challenge"].as_str().unwrap().to_owned();
+        let code = now_digits(&app, &alice.secret);
+        let done = second_from(&app, home, &challenge, &code).await;
+        assert_eq!(done.status.as_u16(), 200, "{name}: {}", done.text());
+        app.clock.advance(STEP_MS);
+    }
+}
+
+#[tokio::test]
+async fn behind_an_unlisted_proxy_the_second_factor_makes_no_address_known() {
+    let app = TestApp::frozen(Policy::Production);
+    let alice = enrol(&app, "alice").await;
+    app.clock.advance(STEP_MS);
+    let proxy = [172, 18, 0, 3];
+    let step = login_from(&app, proxy, "alice", PASSPHRASE).await;
+    let challenge = step.json()["challenge"].as_str().unwrap().to_owned();
+    let code = now_digits(&app, &alice.secret);
+    assert_eq!(
+        second_from(&app, proxy, &challenge, &code)
+            .await
+            .status
+            .as_u16(),
+        200
+    );
+    assert_eq!(app.state.accounts().throttles().sizes()[3], 0);
 }

@@ -751,10 +751,12 @@ mod tests {
         let (_, out, _) = call(&["2fa-status", "alice"], &env);
         assert!(out.starts_with("authenticator: pending ("), "{out}");
         let step = u64::try_from(step_at(now / 1000)).unwrap();
-        let hashes: Vec<_> = set_from(&[[7; CODE_BYTES]; COUNT])
-            .iter()
-            .map(stuffcloud_db::recovery_hash)
-            .collect();
+        let hashes: Vec<_> = set_from(&std::array::from_fn::<_, COUNT, _>(|index| {
+            [u8::try_from(index).unwrap(); CODE_BYTES]
+        }))
+        .iter()
+        .map(stuffcloud_db::recovery_hash)
+        .collect();
         let _ = db
             .confirm_totp(alice.id, &code_at(&secret, step), &hashes, None, now)
             .unwrap();

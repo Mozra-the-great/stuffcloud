@@ -9,7 +9,8 @@
     StatusMessage,
   } from '@mozra-the-great/kern';
   import type { WorkerPool } from '@stuffcloud/tools';
-  import { i18n, t } from '../../i18n/index.ts';
+  import { i18n } from '../../i18n/index.ts';
+  import { t } from '../../i18n/tools/hash.ts';
   import CopyButton from '../../app/CopyButton.svelte';
   import ToolFrame from '../../app/ToolFrame.svelte';
   import {

@@ -14,7 +14,7 @@ budget passes, one byte more fails.
 
 | Budget            | Where it is declared                     | What it covers                                                                                                                                                                                                                                                                                                                                                             |
 | ----------------- | ---------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Shell, `scriptKb` | `web/apps/web/perf-budgets.json`         | JavaScript the first page load fetches: the `<script type="module">` and the `modulepreload` links of `index.html` (the app code, Svelte, kern, the tool registry, both message catalogues)                                                                                                                                                                                |
+| Shell, `scriptKb` | `web/apps/web/perf-budgets.json`         | JavaScript the first page load fetches: the `<script type="module">` and the `modulepreload` links of `index.html` (the app code, Svelte, kern, the tool registry and the shell's message catalogues: the app chrome, the shared strings and the name, description and keywords of every tool, but no tool's own texts)                                                                                                                                                                                |
 | Shell, `styleKb`  | `perf-budgets.json`                      | CSS the first page load fetches: the `stylesheet` links of `index.html`                                                                                                                                                                                                                                                                                                    |
 | Shell, `fontsKb`  | `perf-budgets.json`                      | The font files that CSS names: the worst case, because the browser fetches only the Unicode subsets a page needs                                                                                                                                                                                                                                                           |
 | Tool, `scriptKb`  | `budget` in `src/tools/<id>/manifest.ts` | The tool's own lazy code: its page chunk, every chunk it imports that the first page load did not fetch (the parts tools share, such as the file drop or the select, count for each tool that uses them), and their CSS                                                                                                                                                    |
@@ -141,24 +141,79 @@ texts are the tools' own copy, and the split is the price of sharing the module.
 
 Raised with kern's `Sticker` on the stage (SF27, SF28, kern 0.16.3, #229): eleven tool scripts, `base64` 33 to 34, `cron` 24 to 25, `diff` 18 to 19, `hash` 20 to 21, `json-formatter` 24 to 25, `lorem` 20 to 21, `password` 12 to 13, `pdf-pages` 22 to 23, `sql-formatter` 21 to 22, `textops` 22 to 23 and `uuid` 19 to 20 KiB. kern's `Sticker` replaces the app's `Mascot` with code art (the component with its stage CSS: the panel behind the sticker and the outline around its silhouette) and adds 1.22 to 1.31 KiB gzip to every tool page, because `ToolFrame` draws it in the page header: measured in the unit-test build (the larger one) `base64` 31.64 to 32.87 KiB, `cron` 22.75 to 24.00, `diff` 17.46 to 18.69, `hash` 19.40 to 20.64, `json-formatter` 22.85 to 24.04, `lorem` 19.32 to 20.54, `password` 11.55 to 12.78, `pdf-pages` 21.20 to 22.46, `sql-formatter` 20.02 to 21.27, `textops` 21.56 to 22.79 and `uuid` 18.37 to 19.58 KiB. The rule applied to the unit-test size plus the 140 B a Linux CI build adds gives the new numbers. The other fourteen tools stay within their budgets, the shell grows by 36 B (111046 to 111082 B). The size cannot be reduced from the app: kern measured the component at about 1.2 KiB gzip per page (kern#208) and a sticker mode inside `Mascot` would make `Mascot` bigger for every user. What the pages gain: the stage the operator asked for, and a sticker that is kern's component instead of a `Mascot` configured by the app.
 
-Added with the image editor of T-14 (#19, [ADR 0019](adr/0019-image-editing.md)), measured on the production build of the
-branch with kern 0.18.0 (`pnpm perf:build`: 28.48 KiB script, 5.12 KiB assets; the rule applied to the production size plus 15 %
-and rounded up to a whole KiB):
+Lowered and raised with the tools' own texts moving out of the shell (#264, [ADR 0011](adr/0011-spa-routing-and-i18n.md) addendum).
+**Cause.** The performance median of the Lighthouse gate on PR #255 (two PDF tools) was 94 (runs 94, 94, 94, 96, 94) against 96 on
+`main` (96, 96, 95, 96, 96). The `lighthouse-reports` artifact was empty in every run: the directory is `.lighthouse` and
+`upload-artifact` skips hidden files, so the job now sets `include-hidden-files: true` and the reports are there from the next
+run on. The build logs of both runs show the cause: the `mount-app` chunk, the one script of the first load, grows from 108.28 to
+113.09 kB gzip (327.23 to 344.54 kB raw, Vite's kB are 1000 bytes), and the only shell code that #255 changes is the two message catalogues (+269
+lines) and two manifests, because every tool kept all its texts, in German and English, in `src/i18n/messages/`. On the
+development machine (the CI numbers differ, the direction does not; five runs, median) the same shell before and after this change
+reads: performance 93 to 96, first contentful paint 1918 to 1779 ms, largest contentful paint 2899 to 2680 ms, total blocking time
+63 to 60 ms, 195888 to 152752 bytes transferred. So it is bytes and parse time of the script the first paint waits for (FCP and LCP
+under the mobile profile's 4x CPU slowdown), not blocking time: each tool's strings cost every visitor of the shell, and each
+new tool added to it.
 
-| Tool       | Script (KiB) | Budget | Assets (KiB) | Budget |
-| ---------- | ------------ | ------ | ------------ | ------ |
-| image-edit | 28.48        | 33     | 5.12         | 6      |
+**Shell** (`pnpm perf:build`; the unit-test build is the larger one): the script measures 107559 B (105.04 KiB) before and
+64438 B (62.93 KiB) after, 116956 B (114.21 KiB) and 73629 B (71.90 KiB) in the unit-test build. The budget follows reality
+(the larger of the two builds plus the 140 B a Linux CI build adds, rounded up to a whole KiB: 73629 + 140 B = 72.04 KiB):
+`scriptKb` **115 to 73**. Style (8865 B) and fonts do not change.
 
-The script is the tool page (the tool's own code and markup: the fields, the results), kern's file drop, select, checkbox,
-`SelectionFrame` (1.6 KiB more than the tool's own frame of the first version, which it replaced) and the shared ZIP writer,
-which every tool that uses them is charged for. The assets are the tool's worker
-(`worker.ts`: the decoder and encoder seam, the turn/crop pass and the resize, 5.1 KiB gzip; kern's geometry functions it imports add 0.1 KiB), which loads when the first
-picture is added. No dependency was added. The shell is not changed by the code of the tool; its UI texts (about 3.7 KiB
-gzip for German and English together) sit in the shell's message catalogues like those of every tool, which is what
-[#264](https://github.com/Mozra-the-great/stuffcloud/issues/264) moves out. `pnpm perf:build` measures the shell script at
-111435 B (108.82 KiB, budget 115 KiB, met). The unit-test build, the larger one, measures 121295 B against the budget of 117760 B:
-about 2.8 KiB of that is these strings and 0.7 KiB the `selectionFrame` texts that kern 0.18.0 adds to its catalogue; the shell budget
-is not raised (the rule is the same as before), the strings move out with #264.
+**Tools.** A tool's chunk now holds its texts in both languages (the files of a tool read them with the `t` of
+`src/i18n/tools/<id>.ts`, the five PDF tools also with the shared `src/i18n/shared/pdf.ts`). In the unit-test build the tool scripts
+grow by 0.33 to 5.11 KiB gzip, 54.2 KiB over all 27 tools against the 42.3 KiB the shell loses: the 11.9 KiB more in total come
+from gzip finding less to share in 27 small files than in one large one, and from the shared PDF texts, which sit in one chunk
+that each of the five PDF tools is charged for (a visitor downloads it once). Every budget is the rule applied to the larger of
+the two builds plus 140 B, and only the ones that no longer fit are raised, **20 of 27**:
+
+| Tool           | Script before (unit-test build, KiB) | after (KiB) | Budget before | Budget after |
+| -------------- | ------------------------------------ | ----------- | ------------- | ------------ |
+| base64         | 32.85                                | 34.30       | 34            | 35           |
+| cron           | 24.04                                | 26.08       | 25            | 27           |
+| diff           | 18.82                                | 19.64       | 19            | 20           |
+| hash           | 20.66                                | 21.80       | 21            | 22           |
+| images-to-pdf  | 21.38                                | 25.19       | 22            | 26           |
+| json-formatter | 24.01                                | 26.16       | 25            | 27           |
+| json-yaml-xml  | 36.85                                | 41.95       | 39            | 43           |
+| jwt            | 19.96                                | 22.56       | 22            | 23           |
+| lorem          | 20.57                                | 20.89       | 21            | 22           |
+| password       | 12.82                                | 13.65       | 13            | 14           |
+| pdf-merge      | 18.22                                | 20.83       | 19            | 21           |
+| pdf-pages      | 23.30                                | 26.19       | 24            | 27           |
+| pdf-split      | 26.05                                | 28.54       | 28            | 29           |
+| pdf-to-images  | 21.46                                | 24.75       | 22            | 25           |
+| regex          | 18.58                                | 21.24       | 21            | 22           |
+| sql-formatter  | 21.10                                | 21.91       | 22            | 23           |
+| subnet         | 25.59                                | 29.12       | 29            | 30           |
+| textops        | 22.82                                | 24.65       | 23            | 25           |
+| url            | 17.41                                | 18.95       | 19            | 20           |
+| uuid           | 19.62                                | 20.37       | 20            | 21           |
+
+The other seven tools (`color`, `mac`, `markdown`, `qr`, `timestamp`, `unit-converter`, `user-agent`) stay within their budgets
+with the 140 B margin and are not touched; the asset budgets do not move. A visitor who opens a tool downloads its texts with it, as
+before for the shell, and a visitor who opens none no longer downloads any: the first page load is 42.1 KiB gzip lighter.
+The offline precache below is measured again on this build.
+
+Added with the image editor of T-14 (#19, [ADR 0019](adr/0019-image-editing.md)) and kern 0.18.0 (`SelectionFrame`, kern#233). The tool's
+texts are its own scope (`src/i18n/tools/image-edit.ts`, with the shared PDF texts as a base), so they travel with its chunk.
+The rule is the one above (the larger build plus 140 B, rounded up to a whole KiB):
+
+| Part                | Unit-test build | Production build (`pnpm perf:build`) | Budget before | Budget after |
+| ------------------- | --------------- | ------------------------------------ | ------------- | ------------ |
+| image-edit, script  | 37.52 KiB       | 33.53 KiB                            | (new)         | 38           |
+| image-edit, assets  |                 | 5.11 KiB                             | (new)         | 6            |
+| shell, script       | 74799 B         | 65272 B (63.74 KiB)                  | 73            | 74           |
+| pdf-to-images, script | 25630 B       | 22.64 KiB                            | 25            | 26           |
+
+The script of the tool is the page (the fields, the results, both languages' texts: about 3.7 KiB gzip), kern's file drop, select,
+checkbox, `SelectionFrame` and the shared ZIP writer, which every tool that uses them is charged for. The assets are the tool's
+worker (`worker.ts`: the decoder and encoder seam, the turn/crop pass and the resize, 5.1 KiB gzip; kern's geometry functions it
+imports add 0.1 KiB), which loads when the first picture is added; because it imports from kern's index file, the worker build runs
+the Svelte plugin too (`worker.plugins` in `vite.config.ts`, ADR 0014 addendum) and the bundler drops every component the worker
+does not use. No dependency was added. The shell grows by 834 B (64438 to 65272 B) in the production build: the `selectionFrame`
+texts that kern 0.18.0 adds to its catalogue, the three catalogue keys and the manifest of the tool; the shell budget follows the
+rule, 73 to 74. `pdf-to-images` is 30 B over its budget in the unit-test build after kern 0.18.0 and the move of the format list to
+`src/images/`, 25 to 26.
 
 **Measured with a large picture** (`pnpm e2e:build && node perf/image-large.ts`, Chromium 159 on a Windows 11 laptop, a noisy
 PNG of 5472 x 3648 px = 20.0 MP, 26.4 MB; click on "Apply changes" until the download is offered):
@@ -175,6 +230,7 @@ The page stays responsive in every job (the work is in the worker). The acceptan
 is met for shrinking and for the transform pass; enlarging by half to 45 MP, the largest result the limit allows, is slow
 because every output pixel takes a four-by-four neighbourhood in plain JavaScript and the PNG encoder then writes 45 MP.
 
+
 ## Changing a budget
 
 A budget goes up only in a reviewed change: the `budget` of the tool manifest, or `perf-budgets.json` for the
@@ -182,7 +238,10 @@ shell, with the reason (the library, the feature, the measured numbers) in the P
 the code smaller or loading it later: a large dependency belongs in a lazy chunk or a worker, not in the
 shell. A new tool starts from `pnpm new-tool`, runs `pnpm perf:build && pnpm check-budgets`, and sets its
 `budget` to the measured size plus 15 % in the same PR. Dependabot bumps that grow a tool past its budget
-fail the job the same way, and are decided the same way.
+fail the job the same way, and are decided the same way. A tool's own texts are part of its budget: they live in
+`src/i18n/tools/<id>.ts` and load with the tool; a text added to the shell catalogues (`src/i18n/messages/`) instead is
+downloaded by every visitor of the first page and shows in the Lighthouse score, so only what the shell itself renders
+belongs there (#264).
 
 ## Lighthouse
 
@@ -230,17 +289,17 @@ The service worker `/sw.js` (T-25b, [#190](https://github.com/Mozra-the-great/st
 network. It is registered after `load`, so the first page load and the Lighthouse score do not wait for it; then it
 fetches the shell into a cache named after the build and takes over.
 
-**What the precache holds** (production build of 2026-12-02, 28 tools; the Cache API stores the decoded files, the
-transfer is gzip as the server sends it):
+**What the precache holds** (production build of 2026-12-09, after the tools' texts left the shell, #264; the Cache API stores
+the decoded files, the transfer is gzip as the server sends it):
 
 | Part                                                              | Files | Stored (KiB) | Transfer (KiB) |
 | ----------------------------------------------------------------- | ----- | ------------ | -------------- |
-| Shell page `/`                                                    | 1     | 1.1          | 0.4            |
-| JavaScript (entry, preloads, home, tools list, not found)        | 11    | 305.3        | 102.3          |
-| CSS                                                               | 7     | 50.1         | 11.3           |
+| Shell page `/`                                                    | 1     | 0.6          | 0.3            |
+| JavaScript (entry, preloads, home, tools list, not found)        | 7     | 192.8        | 68.3           |
+| CSS                                                               | 5     | 51.6         | 11.2           |
 | Pictures (logo, 9 mascots, 42 tool stickers)                      | 52    | 26.8         | 12.8           |
 | Fonts (all six subsets, the worst case of the shell budget)      | 6     | 200.1        | 200.1          |
-| **Total**                                                         | 77    | **583.4**    | **326.9**      |
+| **Total**                                                         | 71    | **471.7**    | **292.7**      |
 
 The worker script itself is 4.6 KiB (1.9 KiB gzip). Most of the precache is what the first page load fetched anyway
 (the browser's HTTP cache answers it, the hashed files are `immutable`); what it adds is the pages the first load did

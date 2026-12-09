@@ -1,7 +1,7 @@
 <script lang="ts">
   import { Textarea, StatusMessage } from '@mozra-the-great/kern';
   import type { WorkerPool } from '@stuffcloud/tools';
-  import { t } from '../../i18n/index.ts';
+  import { t } from '../../i18n/tools/markdown.ts';
   import CopyButton from '../../app/CopyButton.svelte';
   import ToolFrame from '../../app/ToolFrame.svelte';
   import type { Input as TaskInput, Output as TaskOutput } from './parse.ts';

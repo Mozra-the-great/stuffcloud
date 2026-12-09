@@ -1,4 +1,5 @@
-import { i18n, t, type MessageKey } from '../../i18n/index.ts';
+import { i18n } from '../../i18n/index.ts';
+import { t, type MessageKey } from '../../i18n/tools/images-to-pdf.ts';
 import { formatBytes } from '../../pdf/format.ts';
 import { MAX_DECODED_PIXELS, MAX_IMAGE_BYTES, MAX_JPEG_PIXELS } from './limits.ts';
 import type { ImageIssue } from './types.ts';

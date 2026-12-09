@@ -16,7 +16,8 @@
   } from '@mozra-the-great/kern';
   import { untrack } from 'svelte';
   import ToolFrame from '../../app/ToolFrame.svelte';
-  import { i18n, t, type MessageKey } from '../../i18n/index.ts';
+  import { i18n } from '../../i18n/index.ts';
+  import { t, type MessageKey } from '../../i18n/tools/image-edit.ts';
   import {
     DEFAULT_QUALITY,
     FORMAT_INFO,

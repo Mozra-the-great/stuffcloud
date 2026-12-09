@@ -1,4 +1,5 @@
-import { i18n, t, type MessageKey } from '../../i18n/index.ts';
+import { i18n } from '../../i18n/index.ts';
+import { t, type MessageKey } from '../../i18n/tools/image-edit.ts';
 import { MAX_PIXELS, MAX_SIDE } from '../../images/limits.ts';
 import { formatBytes } from '../../pdf/format.ts';
 import { MAX_FILE_BYTES } from './limits.ts';

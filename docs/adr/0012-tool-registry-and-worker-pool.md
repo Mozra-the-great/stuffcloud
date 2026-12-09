@@ -155,3 +155,10 @@ decision 3 after all: their workers are bundled files of `/assets` and start eac
 is still open for the first tool that downloads a WASM or model file at run time; see
 [ADR 0013](0013-pdf-tools.md).
 
+## Addendum: a tool's own texts (2026-12-09, #264)
+
+Decisions 1 and 9 keep the three texts of a manifest (`tool.<id>.name|description|keywords`) in the shell catalogues, because the
+list, the search and the page title read them before the tool loads. Every other text of a tool is a message scope in
+`src/i18n/tools/<id>.ts` that loads with the tool's chunk ([ADR 0011](0011-spa-routing-and-i18n.md), addendum). `pnpm new-tool`
+creates that file (empty, with its `t`) next to the three shell texts, and the manifest check and the catalogue check still
+object to a tool with a missing text in either language.

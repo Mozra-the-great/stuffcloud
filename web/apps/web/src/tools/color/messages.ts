@@ -1,4 +1,4 @@
-import type { MessageKey } from '../../i18n/index.ts';
+import type { MessageKey } from '../../i18n/tools/color.ts';
 import type { ColorErrorCode, ContrastCheckId } from './color.ts';
 
 /** The message of every reason a text is not a colour. */

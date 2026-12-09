@@ -1,6 +1,6 @@
-import { i18n, t, type MessageKey } from '../../i18n/index.ts';
-import { describeChar } from '../json-formatter/json.ts';
-import { shown } from '../json-formatter/messages.ts';
+import { i18n } from '../../i18n/index.ts';
+import { t, type MessageKey } from '../../i18n/tools/base64.ts';
+import { describeChar, shown } from '../json-formatter/json.ts';
 import type { DecodeError, DecodeErrorCode } from './codec.ts';
 
 const ERROR_KEYS: Readonly<Record<DecodeErrorCode, MessageKey>> = {

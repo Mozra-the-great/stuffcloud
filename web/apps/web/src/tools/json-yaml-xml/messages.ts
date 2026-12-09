@@ -1,6 +1,12 @@
-import { i18n, t, type MessageKey } from '../../i18n/index.ts';
-import { describeChar, type JsonErrorCode, type JsonExpected } from '../json-formatter/json.ts';
-import { jsonProblemText, shown } from '../json-formatter/messages.ts';
+import { i18n } from '../../i18n/index.ts';
+import { t, type MessageKey } from '../../i18n/tools/json-yaml-xml.ts';
+import {
+  describeChar,
+  shown,
+  type JsonErrorCode,
+  type JsonExpected,
+} from '../json-formatter/json.ts';
+import { jsonProblemText } from '../json-formatter/messages.ts';
 import type { ConvertError, Format } from './convert.ts';
 
 export const FORMAT_KEYS: Readonly<Record<Format, MessageKey>> = {

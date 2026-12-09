@@ -2,7 +2,8 @@
   import { Button, FileDrop, Input, Progress, Select, SortableList } from '@mozra-the-great/kern';
   import { untrack } from 'svelte';
   import ToolFrame from '../../app/ToolFrame.svelte';
-  import { i18n, t } from '../../i18n/index.ts';
+  import { i18n } from '../../i18n/index.ts';
+  import { t } from '../../i18n/tools/images-to-pdf.ts';
   import { formatBytes } from '../../pdf/format.ts';
   import { CANCEL, focusFirst, PICK, START } from '../../pdf/focus.ts';
   import { failureText, isAbort } from '../../pdf/issues.ts';

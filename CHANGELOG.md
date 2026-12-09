@@ -676,6 +676,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - Design PDF enforcement (#199, #201): the "Design PDF is current" CI step, `source_hash.py` and `pdf-source.sha256`, the "Rebuild design PDF" workflow (`design-pdf.yml`; the Actions secret `DESIGN_PDF_DEPLOY_KEY` and its deploy key can be deleted), the PR template box and the CLAUDE.md and CONTRIBUTING rules, plus the PDF build tooling `docs/design/tools/pdf/` (a frozen PDF needs no builder; git history keeps it). `pnpm tokens`, `pnpm tokens:check`, `scripts/tokens.ts`, `scripts/gen-tokens.ts` and the generated `src/styles/tokens.css`.
 
 ### Fixed
+- `serde` and its two companions 1.0.229 -> 1.0.230 and `serde_json` 1.0.154 -> 1.0.157 in `Cargo.lock` and `fuzz/Cargo.lock`: RUSTSEC-2026-0649, -0650 and -0659 (serde_json) and the yanked serde 1.0.229 made `cargo deny` (job `supply-chain`, and with it `build`) fail on `main` and on every PR. No code change. (#256)
 - `pin-project-lite` 0.2.17 -> 0.2.19 in `Cargo.lock`: 0.2.17 was yanked, which made `cargo deny` (job `supply-chain`) fail on every PR. No code change. (#218)
 - Test `mail::tests::a_transient_failure_is_retried_and_the_log_names_no_one` waits for the `sent` counter as well as the recorded mail (the transport stores the mail before the worker counts it), the same race as the one in #208. (#212)
 - Test `mail::tests::a_rejection_is_final_at_once` waits for the "mail given up" log line as well as the counter: the worker counts a failure before it logs it, so the test failed about every other CI run. (#208)

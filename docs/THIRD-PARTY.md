@@ -119,10 +119,10 @@ come from neither package manager are in
 | scopeguard | 1.2.0 | MIT OR Apache-2.0 | [crates.io](https://crates.io/crates/scopeguard/1.2.0) |
 | security-framework | 3.7.0 | MIT OR Apache-2.0 | [crates.io](https://crates.io/crates/security-framework/3.7.0) |
 | security-framework-sys | 2.17.0 | MIT OR Apache-2.0 | [crates.io](https://crates.io/crates/security-framework-sys/2.17.0) |
-| serde | 1.0.229 | MIT OR Apache-2.0 | [crates.io](https://crates.io/crates/serde/1.0.229) |
-| serde_core | 1.0.229 | MIT OR Apache-2.0 | [crates.io](https://crates.io/crates/serde_core/1.0.229) |
-| serde_derive | 1.0.229 | MIT OR Apache-2.0 | [crates.io](https://crates.io/crates/serde_derive/1.0.229) |
-| serde_json | 1.0.154 | MIT OR Apache-2.0 | [crates.io](https://crates.io/crates/serde_json/1.0.154) |
+| serde | 1.0.230 | MIT OR Apache-2.0 | [crates.io](https://crates.io/crates/serde/1.0.230) |
+| serde_core | 1.0.230 | MIT OR Apache-2.0 | [crates.io](https://crates.io/crates/serde_core/1.0.230) |
+| serde_derive | 1.0.230 | MIT OR Apache-2.0 | [crates.io](https://crates.io/crates/serde_derive/1.0.230) |
+| serde_json | 1.0.157 | MIT OR Apache-2.0 | [crates.io](https://crates.io/crates/serde_json/1.0.157) |
 | serde_path_to_error | 0.1.20 | MIT OR Apache-2.0 | [crates.io](https://crates.io/crates/serde_path_to_error/0.1.20) |
 | sha2 | 0.11.1 | MIT OR Apache-2.0 | [crates.io](https://crates.io/crates/sha2/0.11.1) |
 | sharded-slab | 0.1.7 | MIT | [crates.io](https://crates.io/crates/sharded-slab/0.1.7) |

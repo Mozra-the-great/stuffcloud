@@ -8,6 +8,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- Background remover and pixel-art filter (T-16, #21, [ADR 0024](docs/adr/0024-background-removal-and-pixel-art.md)), two tools, fully in the browser, in workers.
+  **Remove image background** cuts the subject out of a picture and saves a transparent PNG (no metadata), with soft or sharp edges, a progress bar with the
+  phases and the bytes of the download, and cancel. The model is **U²-Netp** (Apache-2.0 weights and code, 4.6 MB) on **ONNX Runtime Web** 1.31.1 (MIT,
+  WebAssembly, one thread, no cross-origin isolation needed); both files are fetched by the worker from the app's own address at the first cut only (19.4 MB,
+  7.7 MiB gzip, said on the page), kept by the offline service worker afterwards (a second cut works without a network: end-to-end spec with the server
+  stopped), and registered with source, version and SHA-256 in `docs/THIRD-PARTY-ASSETS.md`, pinned by a test. BiRefNet-lite was measured and does not run in the
+  single-thread runtime (`std::bad_alloc` at 3.9 GiB), so its opt-in is a follow-up (#298); the spike (generated, licence-clean test set, IoU 0.996 on clean
+  shapes, 1.4 s a picture) is in the ADR. **Pixel art filter**: the picture becomes a grid of 2 to 512 cells across (average colour of each cell), the
+  colours are limited by median cut (2 to 256), with ordered (Bayer) or Floyd-Steinberg dithering, and saved at 1 to 16 pixels a cell or the original size; no
+  random numbers, so the same picture and settings give the same file byte for byte (property tests, and the end-to-end spec downloads it twice). Budgets
+  23 + 7904 KiB and 26 + 7 KiB (shell unchanged); `onnxruntime-web` (MIT) is a new dependency, its `protobufjs` install script stays off. (#301)
 - PDF compressor (T-13, #18, [ADR 0022](docs/adr/0022-pdf-compress.md)), fully in the browser, in a worker: the pictures of a PDF are shrunk to the
   resolution they are drawn at and saved again as JPEG with the browser's own encoder, objects nothing reaches any more are dropped and the file is
   written with object streams; pages, text, fonts, links and bookmarks are not touched. Three presets (low 220 dpi, medium 150 dpi, high 100 dpi); a

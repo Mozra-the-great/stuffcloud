@@ -247,6 +247,18 @@ export const en = {
     'Read a MAC address in any spelling and write it in the others, see whether it is unicast or multicast and universally or locally administered, and get its OUI prefix. Vendor names come only from IEEE lists that you load yourself.',
   'tool.mac.keywords':
     'mac address ethernet oui vendor lookup eui-48 eui-64 multicast unicast locally administered universal format colon dash cisco ieee manufacturer',
+
+  'tool.image-background.name': 'Remove image background',
+  'tool.image-background.description':
+    'Cut the background out of a picture and save the subject as a transparent PNG. A small AI model does the work in your browser; the first cut downloads it once, and your picture is never uploaded.',
+  'tool.image-background.keywords':
+    'remove background cut out cutout transparent png subject matting ai model u2net onnx photo remover clear backdrop isolate',
+
+  'tool.image-pixelate.name': 'Pixel art filter',
+  'tool.image-pixelate.description':
+    'Turn a picture into pixel art: choose how many blocks it is made of, limit the colours and dither if you like, and save the result as a PNG. The same picture and settings always give the same result.',
+  'tool.image-pixelate.keywords':
+    'pixel art pixelate pixelise retro 8-bit sprite dither dithering palette colours limit blocks mosaic low resolution png floyd steinberg bayer',
 } as const satisfies Readonly<Record<string, Message>>;
 
 export type MessageKey = keyof typeof en;

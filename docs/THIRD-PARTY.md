@@ -195,7 +195,7 @@ come from neither package manager are in
 | zerovec-derive | 0.11.7 | Unicode-3.0 | [crates.io](https://crates.io/crates/zerovec-derive/0.11.7) |
 | zmij | 1.0.23 | MIT | [crates.io](https://crates.io/crates/zmij/1.0.23) |
 
-## npm (40)
+## npm (58)
 
 | Name | Version | License | Source |
 |---|---|---|---|
@@ -210,8 +210,18 @@ come from neither package manager are in
 | @neslinesli93/qpdf-wasm | 0.3.1 | ISC | [npm](https://www.npmjs.com/package/@neslinesli93/qpdf-wasm/v/0.3.1) |
 | @pdf-lib/standard-fonts | 1.0.0 | MIT | [npm](https://www.npmjs.com/package/@pdf-lib/standard-fonts/v/1.0.0) |
 | @pdf-lib/upng | 1.0.1 | MIT | [npm](https://www.npmjs.com/package/@pdf-lib/upng/v/1.0.1) |
+| @protobufjs/aspromise | 1.1.2 | BSD-3-Clause | [npm](https://www.npmjs.com/package/@protobufjs/aspromise/v/1.1.2) |
+| @protobufjs/base64 | 1.1.2 | BSD-3-Clause | [npm](https://www.npmjs.com/package/@protobufjs/base64/v/1.1.2) |
+| @protobufjs/codegen | 2.0.5 | BSD-3-Clause | [npm](https://www.npmjs.com/package/@protobufjs/codegen/v/2.0.5) |
+| @protobufjs/eventemitter | 1.1.1 | BSD-3-Clause | [npm](https://www.npmjs.com/package/@protobufjs/eventemitter/v/1.1.1) |
+| @protobufjs/fetch | 1.1.1 | BSD-3-Clause | [npm](https://www.npmjs.com/package/@protobufjs/fetch/v/1.1.1) |
+| @protobufjs/float | 1.0.2 | BSD-3-Clause | [npm](https://www.npmjs.com/package/@protobufjs/float/v/1.0.2) |
+| @protobufjs/path | 1.1.2 | BSD-3-Clause | [npm](https://www.npmjs.com/package/@protobufjs/path/v/1.1.2) |
+| @protobufjs/pool | 1.1.0 | BSD-3-Clause | [npm](https://www.npmjs.com/package/@protobufjs/pool/v/1.1.0) |
+| @protobufjs/utf8 | 1.1.2 | BSD-3-Clause | [npm](https://www.npmjs.com/package/@protobufjs/utf8/v/1.1.2) |
 | @sveltejs/acorn-typescript | 1.0.13 | MIT | [npm](https://www.npmjs.com/package/@sveltejs/acorn-typescript/v/1.0.13) |
 | @types/estree | 1.0.10 | MIT | [npm](https://www.npmjs.com/package/@types/estree/v/1.0.10) |
+| @types/node | 24.19.4 | MIT | [npm](https://www.npmjs.com/package/@types/node/v/24.19.4) |
 | @types/trusted-types | 2.0.7 | MIT | [npm](https://www.npmjs.com/package/@types/trusted-types/v/2.0.7) |
 | @typescript-eslint/types | 8.74.0 | MIT | [npm](https://www.npmjs.com/package/@typescript-eslint/types/v/8.74.0) |
 | acorn | 8.19.0 | MIT | [npm](https://www.npmjs.com/package/acorn/v/8.19.0) |
@@ -223,18 +233,26 @@ come from neither package manager are in
 | dompurify | 3.5.1 | (MPL-2.0 OR Apache-2.0) | [npm](https://www.npmjs.com/package/dompurify/v/3.5.1) |
 | esm-env | 1.2.2 | MIT | [npm](https://www.npmjs.com/package/esm-env/v/1.2.2) |
 | esrap | 2.4.2 | MIT | [npm](https://www.npmjs.com/package/esrap/v/2.4.2) |
+| flatbuffers | 25.9.23 | Apache-2.0 | [npm](https://www.npmjs.com/package/flatbuffers/v/25.9.23) |
+| guid-typescript | 1.0.9 | ISC | [npm](https://www.npmjs.com/package/guid-typescript/v/1.0.9) |
 | is-reference | 3.0.3 | MIT | [npm](https://www.npmjs.com/package/is-reference/v/3.0.3) |
 | jsqr | 1.4.0 | Apache-2.0 | [npm](https://www.npmjs.com/package/jsqr/v/1.4.0) |
 | locate-character | 3.0.0 | MIT | [npm](https://www.npmjs.com/package/locate-character/v/3.0.0) |
+| long | 5.3.2 | Apache-2.0 | [npm](https://www.npmjs.com/package/long/v/5.3.2) |
 | magic-string | 0.30.21 | MIT | [npm](https://www.npmjs.com/package/magic-string/v/0.30.21) |
 | marked | 18.4.0 | MIT | [npm](https://www.npmjs.com/package/marked/v/18.4.0) |
+| onnxruntime-common | 1.31.1 | MIT | [npm](https://www.npmjs.com/package/onnxruntime-common/v/1.31.1) |
+| onnxruntime-web | 1.31.1 | MIT | [npm](https://www.npmjs.com/package/onnxruntime-web/v/1.31.1) |
 | openapi-fetch | 0.17.0 | MIT | [npm](https://www.npmjs.com/package/openapi-fetch/v/0.17.0) |
 | openapi-typescript-helpers | 0.1.0 | MIT | [npm](https://www.npmjs.com/package/openapi-typescript-helpers/v/0.1.0) |
 | pako | 1.0.11 | (MIT AND Zlib) | [npm](https://www.npmjs.com/package/pako/v/1.0.11) |
 | pdf-lib | 1.17.1 | MIT | [npm](https://www.npmjs.com/package/pdf-lib/v/1.17.1) |
 | pdfjs-dist | 6.5.438 | Apache-2.0 | [npm](https://www.npmjs.com/package/pdfjs-dist/v/6.5.438) |
+| platform | 1.3.6 | MIT | [npm](https://www.npmjs.com/package/platform/v/1.3.6) |
+| protobufjs | 7.6.6 | BSD-3-Clause | [npm](https://www.npmjs.com/package/protobufjs/v/7.6.6) |
 | svelte | 5.60.0 | MIT | [npm](https://www.npmjs.com/package/svelte/v/5.60.0) |
 | tslib | 1.14.1 | 0BSD | [npm](https://www.npmjs.com/package/tslib/v/1.14.1) |
+| undici-types | 7.24.6 | MIT | [npm](https://www.npmjs.com/package/undici-types/v/7.24.6) |
 | uqr | 0.1.3 | MIT | [npm](https://www.npmjs.com/package/uqr/v/0.1.3) |
 | wasm-feature-detect | 1.10.1 | Apache-2.0 | [npm](https://www.npmjs.com/package/wasm-feature-detect/v/1.10.1) |
 | yaml | 2.9.1 | ISC | [npm](https://www.npmjs.com/package/yaml/v/2.9.1) |

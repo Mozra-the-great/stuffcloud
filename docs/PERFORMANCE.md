@@ -297,6 +297,39 @@ about 10 s and 0.7 GB of memory, optimising 25 MP of PNG about 11 s and 1.4 GB, 
 these two with a sentence (the other formats go up to the 50 MP of the image editor). A 640 x 480 test picture (the set of ADR 0021)
 took 46 to 285 ms through oxipng.
 
+Added with the background remover and the pixel-art filter of T-16 (#21, [ADR 0024](adr/0024-background-removal-and-pixel-art.md)). Each tool's
+texts are its own scope (`src/i18n/tools/image-background.ts`, `image-pixelate.ts`), so they travel with its chunk; the shell only gains the names,
+descriptions and keywords (production shell script 65.12 KiB, budget 75 KiB, unchanged). The rule is the one above (the larger of the two builds plus
+140 B, rounded up to a whole KiB; the asset budget is the production measure plus the same margin):
+
+| Part                      | Unit-test build | Production build (`pnpm perf:build`) | Budget before | Budget after |
+| ------------------------- | --------------- | ------------------------------------ | ------------- | ------------ |
+| image-background, script  | 23231 B         | 20883 B (20.39 KiB)                  | (new)         | 23           |
+| image-background, assets  | 8092927 B       | 8092927 B (7903.25 KiB)              | (new)         | 7904         |
+| image-pixelate, script    | 26090 B         | 23279 B (22.73 KiB)                  | (new)         | 26           |
+| image-pixelate, assets    | 6622 B          | 6622 B (6.47 KiB)                    | (new)         | 7            |
+
+**The model counts as an asset** (the rule above: "models" are found by file name in the chunks of the tool, so the figure is the upper
+bound of what the tool fetches). The assets of `image-background` are its worker (the cut, the matte and the segmenter, with the JavaScript of the `onnxruntime-web` `wasm`
+build), the runtime's WebAssembly file and the model:
+
+| Part (gzip level 9)                               | Size                  | When it is fetched                                              |
+| ------------------------------------------------- | --------------------- | --------------------------------------------------------------- |
+| worker with the `onnxruntime-web` glue            | 55708 B (54 KiB)      | when the first picture is added                                 |
+| `ort-wasm-simd-threaded.wasm` (ONNX Runtime, one thread) | 3799585 B (3711 KiB) | when the first picture is cut                              |
+| `u2netp.onnx` (U²-Netp)                           | 4237634 B (4138 KiB)  | when the first picture is cut                                   |
+
+A visitor who only reads pictures and never cuts one downloads the worker and nothing else. The page says what the first cut costs
+(`DOWNLOAD_GZIP_BYTES`, 8.1 MB, which a unit test holds between the gzip size of both files and 5 % above it) and, after it, that the model is in the
+browser. The offline service worker ([ADR 0017](adr/0017-offline-service-worker.md)) keeps same-origin assets after their first use, so both
+files are stored once and the second visit needs no download, and no network at all (`image-background-offline.spec.ts` stops the server and
+cuts again); the 19.4 MB the browser stores is decoded size, 7.7 MiB gzip on the wire. `image-pixelate` has a worker of its own (the grid,
+the palette, the dithering, the PNG writer: 6.5 KiB gzip) and no file to download. No budget was raised beyond the rule.
+
+**Measured in Chromium 159** (Playwright, the production build on `localhost`): one cut of a 512 x 384 picture takes 2.4 s the first time (with the
+19.4 MB read from the server) and 1.9 s after that, from the click to the result; in Node the same model takes 1.4 s a picture and the process
+reaches 327 MiB.
+
 ## Changing a budget
 
 A budget goes up only in a reviewed change: the `budget` of the tool manifest, or `perf-budgets.json` for the

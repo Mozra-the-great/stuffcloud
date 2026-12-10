@@ -1,4 +1,4 @@
-//! API tokens and service accounts (A-08, ADR 0022, SPEC 10.4): the storage side.
+//! API tokens and service accounts (A-08, ADR 0023, SPEC 10.4): the storage side.
 //!
 //! - A token is a row of `api_tokens`, keyed by its owner and its name. The database holds the
 //!   SHA-256 of the secret's 32 random bytes ([`crate::token_hash`]) and the secret's visible

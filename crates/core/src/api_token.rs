@@ -1,4 +1,4 @@
-//! API tokens for the CLI and automation (A-08, SPEC 10.4, ADR 0010 decision 5, ADR 0022).
+//! API tokens for the CLI and automation (A-08, SPEC 10.4, ADR 0010 decision 5, ADR 0023).
 //!
 //! - A token **secret** is [`SECRET_PREFIX`] followed by the 64 lowercase hex digits of 32
 //!   random bytes (256 bits, a [`Token`]): `sct_0f3a...`. The prefix makes a leaked secret easy

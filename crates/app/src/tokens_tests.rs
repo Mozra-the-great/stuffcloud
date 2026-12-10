@@ -103,9 +103,11 @@ fn a_full_pace_table_forgets_idle_tokens_and_never_grows() {
     let paces = TokenPaces::with_capacity(pace, 2);
     assert_eq!(paces.admit(1, 0), Ok(()));
     assert_eq!(paces.admit(2, 1000), Ok(()));
-    // Token 1 is idle at 1000: it makes room.
+    // Token 1 is idle at 1000: it makes room, and token 3 is counted from then on.
     assert_eq!(paces.admit(3, 1000), Ok(()));
     assert_eq!(paces.len(), 2);
+    assert_eq!(paces.admit(3, 1000), Ok(()));
+    assert_eq!(paces.admit(3, 1000), Err(100));
     // Both are busy now: a new token is admitted, not counted.
     assert_eq!(paces.admit(4, 1000), Ok(()));
     assert_eq!(paces.admit(4, 1000), Ok(()));
@@ -115,6 +117,29 @@ fn a_full_pace_table_forgets_idle_tokens_and_never_grows() {
     assert_eq!(paces.admit(2, 1000), Ok(()));
     assert_eq!(paces.admit(2, 1000), Err(100));
     assert_eq!(TokenPaces::new(TOKEN_PACE).capacity, PACE_CAPACITY);
+}
+
+#[test]
+fn only_a_new_token_in_a_full_table_sweeps_idle_ones() {
+    let pace = Pace {
+        interval_ms: 100,
+        burst: 2,
+    };
+    let paces = TokenPaces::with_capacity(pace, 3);
+    assert_eq!(paces.admit(1, 0), Ok(()));
+    // Token 1 is idle at 1000, but the table has room: a new token sweeps nothing.
+    assert_eq!(paces.admit(2, 1000), Ok(()));
+    assert_eq!(paces.len(), 2);
+    assert_eq!(paces.admit(3, 1000), Ok(()));
+    assert_eq!(paces.len(), 3);
+    // The table is full, but a remembered token needs no room: still nothing is swept.
+    assert_eq!(paces.admit(2, 1000), Ok(()));
+    assert_eq!(paces.len(), 3);
+    // A new token in the full table sweeps the idle token 1 and takes its place.
+    assert_eq!(paces.admit(4, 1000), Ok(()));
+    assert_eq!(paces.len(), 3);
+    assert_eq!(paces.admit(4, 1000), Ok(()));
+    assert_eq!(paces.admit(4, 1000), Err(100));
 }
 
 #[test]
@@ -752,6 +777,12 @@ fn service_accounts_through_the_shared_operations() {
     let account = read_service_account(&db, "robot").unwrap();
     assert_eq!(service_document(&account).unwrap(), document);
     assert_eq!(document.meta.etag, service_etag(&account));
+    // The tag is the store's tag of the account in quotes, as in the `ETag` header.
+    assert_eq!(
+        service_etag(&account),
+        format!("\"{}\"", service_account_etag(&account))
+    );
+    assert!(service_etag(&account).len() > 2);
     assert_eq!(
         list_service_accounts(&db).unwrap().service_accounts,
         std::slice::from_ref(&document)

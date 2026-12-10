@@ -396,6 +396,66 @@ async fn a_token_beyond_its_pace_is_slowed_down() {
     assert_eq!(get_with(&app, TOKENS, &busy).await.status.as_u16(), 200);
 }
 
+async fn put_role(app: &TestApp, headers: &[(String, String)], path: &str, role: &str) -> Reply {
+    app.call(Method::PUT, path, headers, Some(&json!({ "role": role })))
+        .await
+}
+
+#[tokio::test]
+async fn a_service_account_put_answers_201_only_when_it_creates() {
+    let app = TestApp::new(Policy::Production);
+    let admin = app.login("root", Role::Admin);
+    let headers = admin.write_headers();
+    // A dry run of a creation creates nothing: 200, and the account is still unknown.
+    let dry = put_role(
+        &app,
+        &headers,
+        "/api/v1/admin/service-accounts/deployer?dry_run=true",
+        "user",
+    )
+    .await;
+    assert_eq!(dry.status.as_u16(), 200, "{}", dry.text());
+    assert_eq!(dry.json()["result"], "created");
+    assert_eq!(dry.json()["dry_run"], true);
+    let unknown = app
+        .call(
+            Method::GET,
+            "/api/v1/admin/service-accounts/deployer",
+            &admin.read_headers(),
+            None,
+        )
+        .await;
+    assert_eq!(unknown.status.as_u16(), 404, "{}", unknown.text());
+    let created = put_role(
+        &app,
+        &headers,
+        "/api/v1/admin/service-accounts/deployer",
+        "user",
+    )
+    .await;
+    assert_eq!(created.status.as_u16(), 201, "{}", created.text());
+    // A write that changes or keeps an account answers 200.
+    let unchanged = put_role(
+        &app,
+        &headers,
+        "/api/v1/admin/service-accounts/deployer",
+        "user",
+    )
+    .await;
+    assert_eq!(unchanged.status.as_u16(), 200, "{}", unchanged.text());
+    assert_eq!(unchanged.json()["result"], "unchanged");
+    let updated = put_role(
+        &app,
+        &headers,
+        "/api/v1/admin/service-accounts/deployer",
+        "moderator",
+    )
+    .await;
+    assert_eq!(updated.status.as_u16(), 200, "{}", updated.text());
+    assert_eq!(updated.json()["result"], "updated");
+    assert_ne!(updated.header("etag"), created.header("etag"));
+}
+
 #[tokio::test]
 async fn admins_manage_service_accounts_and_their_tokens() {
     let app = TestApp::new(Policy::Production);

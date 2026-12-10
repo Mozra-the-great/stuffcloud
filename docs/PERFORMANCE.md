@@ -160,6 +160,21 @@ download is shown as a progress bar. The `assets` budget covers both. `pdf-metad
 `images-to-pdf`, 177.2 KiB) and never starts pdf.js or qpdf. The asset budgets are the measure plus 15 %, rounded up, as for every
 new tool.
 
+Added with the PDF compressor of T-13 (#18, [ADR 0022](adr/0022-pdf-compress.md)), by the same rule (the unit-test build, plus the 140 B a Linux CI
+build adds, rounded up to a whole KiB; the asset budget is the production measure plus the same margin):
+
+| Part                  | Unit-test build | Production build (`pnpm perf:build`) | Budget before | Budget after |
+| --------------------- | --------------- | ------------------------------------ | ------------- | ------------ |
+| pdf-compress, script  | 21688 B         | 19348 B (18.89 KiB)                  | (new)         | 22           |
+| pdf-compress, assets  |                 | 182612 B (178.33 KiB)                | (new)         | 179          |
+
+The tool has one worker with pdf-lib (the same engine as `pdf-metadata`) plus the picture engine of the tool (content-stream scan,
+resampling, the browser's own JPEG encoder through `OffscreenCanvas`); it never starts pdf.js or qpdf (the spike measured qpdf at under
+one point of extra reduction for 440 KiB, ADR 0022). No picture codec is shipped: the browser's is used, so the download is the worker
+only. The shell budget is untouched (the three manifest texts of the tool are the only addition to it, and the unit test
+`stays within every performance budget` is green with 75 KiB); the tool's own texts load with its chunk
+(`src/i18n/tools/pdf-compress.ts`).
+
 Lowered and raised with the tools' own texts moving out of the shell (#264, [ADR 0011](adr/0011-spa-routing-and-i18n.md) addendum).
 **Cause.** The performance median of the Lighthouse gate on PR #255 (two PDF tools) was 94 (runs 94, 94, 94, 96, 94) against 96 on
 `main` (96, 96, 95, 96, 96). The `lighthouse-reports` artifact was empty in every run: the directory is `.lighthouse` and

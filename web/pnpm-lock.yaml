@@ -293,6 +293,9 @@ importers:
       chrome-launcher:
         specifier: 1.2.3
         version: 1.2.3(supports-color@10.2.2)
+      jpeg-js:
+        specifier: 0.4.4
+        version: 0.4.4
       jsdom:
         specifier: ^31.0.1
         version: 31.0.1

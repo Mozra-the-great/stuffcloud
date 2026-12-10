@@ -172,6 +172,16 @@ describe('decodeRaster', () => {
     expect([made[0]?.width, made[0]?.height]).toEqual([0, 0]);
   });
 
+  it('can be told to leave the turn of the picture alone, as a PDF stores it', async () => {
+    resetCanvas();
+    FakeCanvas.context = new FakeContext(new Uint8ClampedArray([1, 2, 3, 255]));
+    const create = vi.fn(() => Promise.resolve(bitmap(1, 1)));
+    vi.stubGlobal('createImageBitmap', create);
+    const file = new Blob(['f']);
+    await decodeRaster(file, 'none');
+    expect(create).toHaveBeenCalledWith(file, { imageOrientation: 'none' });
+  });
+
   it('refuses a picture beyond the limits and still closes the bitmap', async () => {
     resetCanvas();
     for (const [width, height] of [

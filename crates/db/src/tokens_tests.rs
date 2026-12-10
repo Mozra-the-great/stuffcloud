@@ -808,7 +808,7 @@ fn service_written(outcome: ServiceWrite) -> (Change, Option<User>, User) {
             previous,
             current,
         } => (change, previous, current),
-        other => panic!("{other:?}"),
+        _ => panic!("the service account was not written"),
     }
 }
 

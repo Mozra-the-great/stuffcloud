@@ -404,9 +404,13 @@ struct Credential {
     last_failed_at: Option<i64>,
 }
 
+/// The columns of [`Credential`] as the database returns them: id, secret, last step, count of wrong
+/// ones in a row and the moment of the last one.
+type CredentialRow = (i64, String, Option<i64>, i64, Option<i64>);
+
 /// The active TOTP credential of an account, `None` when it has none (or only a pending one).
 fn load_credential(conn: &Connection, user_id: i64) -> Result<Option<Credential>, DbError> {
-    let row: Option<(i64, String, Option<i64>, i64, Option<i64>)> = conn
+    let row: Option<CredentialRow> = conn
         .query_row(
             "SELECT id, data, last_step, failed_attempts, last_failed_at FROM credentials
              WHERE user_id = ?1 AND kind = 'totp' AND confirmed_at IS NOT NULL",
@@ -560,20 +564,17 @@ fn consume_factor(
         }
         SecondFactor::Recovery(code) => redeem_recovery(tx, user_id, code, now)?,
     };
-    match accepted {
-        Some(used) => {
-            reset_failures(tx, user_id)?;
-            Ok(FactorOutcome::Accepted(used))
+    if let Some(used) = accepted {
+        reset_failures(tx, user_id)?;
+        Ok(FactorOutcome::Accepted(used))
+    } else {
+        let failure = record_failure(tx, user_id, credential, event, now)?;
+        // Only a checked wrong *code* is a guess at the six digits; a wrong recovery code is
+        // counted in a row but never held back (80 random bits).
+        if matches!(factor, SecondFactor::Totp(_)) {
+            note_window_failure(tx, credential.id, now)?;
         }
-        None => {
-            let failure = record_failure(tx, user_id, credential, event, now)?;
-            // Only a checked wrong *code* is a guess at the six digits; a wrong recovery code is
-            // counted in a row but never held back (80 random bits).
-            if matches!(factor, SecondFactor::Totp(_)) {
-                note_window_failure(tx, credential.id, now)?;
-            }
-            Ok(FactorOutcome::Rejected(failure))
-        }
+        Ok(FactorOutcome::Rejected(failure))
     }
 }
 

@@ -68,6 +68,11 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "api_tokens",
         sql: include_str!("../migrations/0008_api_tokens.sql"),
     },
+    Migration {
+        version: 9,
+        name: "token_provenance",
+        sql: include_str!("../migrations/0009_token_provenance.sql"),
+    },
 ];
 
 /// What [`migrate`] did.
@@ -415,6 +420,73 @@ mod tests {
                 "sqlite_sequence",
                 "users"
             ]
+        );
+    }
+
+    /// Migration 9 on a database that already holds tokens (what an upgrade finds): the old
+    /// tokens survive with no recorded provenance, the column is a real reference to a token
+    /// (a missing parent is refused, a deleted parent takes its children with it) and nothing
+    /// is left dangling.
+    #[test]
+    fn the_provenance_migration_upgrades_a_database_with_tokens() {
+        let mut conn = memory();
+        conn.execute_batch("PRAGMA foreign_keys = ON;").unwrap();
+        let known = &MIGRATIONS[..8];
+        assert_eq!(migrate(&mut conn, known).unwrap().version, 8);
+        let _ = conn
+            .execute(
+                "INSERT INTO users (login, kind, role, created_at, updated_at)
+                 VALUES ('robot', 'service', 'admin', 1, 1)",
+                [],
+            )
+            .unwrap();
+        let _ = conn
+            .execute(
+                "INSERT INTO api_tokens (user_id, name, token_hash, prefix, scopes, created_at,
+                                         updated_at)
+                 VALUES (1, 'old', randomblob(32), 'sct_00000000', 'sites:read', 1, 1)",
+                [],
+            )
+            .unwrap();
+        let report = migrate(&mut conn, MIGRATIONS).unwrap();
+        assert_eq!(report.applied, vec![9]);
+        let provenance: Option<i64> = conn
+            .query_row(
+                "SELECT issued_by_token_id FROM api_tokens WHERE name = 'old'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(
+            provenance, None,
+            "a token that existed before has no provenance"
+        );
+        let child = "INSERT INTO api_tokens (user_id, name, token_hash, prefix, scopes, created_at,
+                                            updated_at, issued_by_token_id)
+                     VALUES (1, ?1, randomblob(32), 'sct_00000000', 'sites:read', 2, 2, ?2)";
+        // A parent that does not exist is refused.
+        assert!(conn.execute(child, params!["orphan", 999]).is_err());
+        // A parent that does, and a grandchild.
+        let _ = conn.execute(child, params!["child", 1]).unwrap();
+        let _ = conn.execute(child, params!["grandchild", 2]).unwrap();
+        let violations: i64 = conn
+            .query_row("SELECT COUNT(*) FROM pragma_foreign_key_check", [], |row| {
+                row.get(0)
+            })
+            .unwrap();
+        assert_eq!(violations, 0);
+        // Deleting a row any other way than through the store still takes its descendants.
+        let _ = conn
+            .execute("DELETE FROM api_tokens WHERE id = 1", [])
+            .unwrap();
+        let left: i64 = conn
+            .query_row("SELECT COUNT(*) FROM api_tokens", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(left, 0);
+        // The migration only added what the runner records.
+        assert_eq!(
+            recorded_checksum(&conn, 9).unwrap(),
+            Some(checksum(MIGRATIONS[8].sql))
         );
     }
 }

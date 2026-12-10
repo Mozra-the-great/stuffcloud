@@ -1,6 +1,7 @@
 # ADR 0020: Second factor: TOTP, recovery codes and step-up re-authentication
 
-- Status: Accepted
+- Status: Partly superseded by [ADR 0025](0025-step-up-for-admin-reset-links.md) (decision 10, the
+  reset link without step-up; the rest stays accepted)
 - Date: 2026-12-09
 - Decided in: issue [#35](https://github.com/Mozra-the-great/stuffcloud/issues/35) (A-05),
   [SPEC 6](../SPEC.md#6-users-roles-and-authentication)

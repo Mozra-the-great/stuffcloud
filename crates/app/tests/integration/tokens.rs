@@ -1,14 +1,17 @@
 //! API tokens and service accounts end to end (A-08, ADR 0023): the secret once, step-up for
 //! sessions, the subset rule, immediate refusal of revoked and expired tokens, the per-token
-//! rate limit, service accounts and the `tokens` settings group. The matrix of every route and
+//! rate limit, service accounts and the `tokens` settings group. The provenance of a token and
+//! the cascade of a revocation, a rotation and a narrowing, "revoke all tokens of an account"
+//! and the credential in the audit log are at the end (#299). The matrix of every route and
 //! caller is in `authz.rs`; the log redaction in `tests/logging.rs`.
 
 use axum::http::Method;
 use serde_json::{Value, json};
 use stuffcloud_core::api_token::{ApiSecret, DAY_MS, format_timestamp};
-use stuffcloud_core::session::Role;
+use stuffcloud_core::session::{Role, UserKind};
+use stuffcloud_db::{AuditEntry, User};
 
-use crate::common::{Policy, Reply, TestApp, bearer};
+use crate::common::{Policy, Reply, TestApp, bearer, csrf_headers};
 
 const TOKENS: &str = "/api/v1/tokens";
 const SETTINGS: &str = "/api/v1/settings/tokens";
@@ -313,13 +316,7 @@ async fn an_expiring_token_issues_only_tokens_that_expire_no_later() {
     let app = TestApp::new(Policy::Production);
     let robot = app
         .db
-        .create_user(
-            "robot",
-            stuffcloud_core::session::UserKind::Service,
-            Role::User,
-            None,
-            1,
-        )
+        .create_user("robot", UserKind::Service, Role::User, None, 1)
         .unwrap();
     let ends = app.state.now_millis() + 2 * DAY_MS;
     let parent = app.token_for(
@@ -694,4 +691,509 @@ async fn the_tokens_settings_group_bounds_admin_scopes() {
         .await;
     assert!(removed.status.is_success(), "{}", removed.text());
     app.get(SETTINGS).await.assert_problem(404, "not-found");
+}
+
+const ADMIN_TOKENS: &str = "/api/v1/admin/users";
+
+/// A service account `robot` with a token `test` (`tokens:write`, `sites:read`).
+fn robot_with_parent(app: &TestApp) -> (User, ApiSecret, i64) {
+    let robot = app
+        .db
+        .create_user("robot", UserKind::Service, Role::User, None, 1)
+        .unwrap();
+    let parent = app.token_for(robot.id, "test", &["tokens:write", "sites:read"], None);
+    let id = token_id(app, robot.id, "test");
+    (robot, parent, id)
+}
+
+fn token_id(app: &TestApp, owner: i64, name: &str) -> i64 {
+    app.db
+        .token(owner, name, app.state.now_millis())
+        .unwrap()
+        .unwrap()
+        .id
+}
+
+/// A child `name` made by `parent` (`sites:read`, no expiry).
+/// Whether a secret is accepted (`/features` is public, so only the credential is judged).
+async fn alive(app: &TestApp, secret: &ApiSecret) -> bool {
+    get_with(app, "/api/v1/features", secret)
+        .await
+        .status
+        .as_u16()
+        == 200
+}
+
+fn user_id(app: &TestApp, login: &str) -> i64 {
+    app.db
+        .user_by_login(&stuffcloud_core::account::Login::parse(login).unwrap())
+        .unwrap()
+        .unwrap()
+        .id
+}
+
+async fn make_child(app: &TestApp, parent: &ApiSecret, name: &str) -> ApiSecret {
+    let made = app
+        .call(
+            Method::PUT,
+            &format!("{TOKENS}/{name}"),
+            &[bearer(parent)],
+            Some(&json!({"scopes": ["sites:read"], "expires_at": null})),
+        )
+        .await;
+    assert_eq!(made.status.as_u16(), 201, "{}", made.text());
+    secret_in(&made)
+}
+
+fn names_of(list: &Value) -> Vec<String> {
+    let mut names: Vec<String> = list
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|document| document["meta"]["name"].as_str().unwrap().to_owned())
+        .collect();
+    names.sort();
+    names
+}
+
+fn audit_rows(app: &TestApp, action: &str) -> Vec<AuditEntry> {
+    app.db
+        .audit_log()
+        .unwrap()
+        .into_iter()
+        .filter(|entry| entry.action == action)
+        .collect()
+}
+
+#[tokio::test]
+async fn a_token_records_who_made_it_and_the_list_shows_it() {
+    let app = TestApp::new(Policy::Production);
+    let admin = app.login("root", Role::Admin);
+    let (robot, parent, parent_id) = robot_with_parent(&app);
+    let _child = make_child(&app, &parent, "child").await;
+    let child_id = token_id(&app, robot.id, "child");
+    let list = app
+        .call(
+            Method::GET,
+            &format!("{ADMIN_TOKENS}/robot/tokens"),
+            &admin.read_headers(),
+            None,
+        )
+        .await
+        .json();
+    let tokens = list["tokens"].as_array().unwrap();
+    let issued_by = |name: &str| {
+        tokens
+            .iter()
+            .find(|document| document["meta"]["name"] == name)
+            .unwrap()["meta"]["issued_by"]
+            .clone()
+    };
+    assert_eq!(issued_by("child"), json!(parent_id));
+    assert_eq!(issued_by("test"), Value::Null);
+    // A session made the parent (here: the test fixture, no issuer): the field is `null`, not absent.
+    assert!(tokens[0]["meta"].get("issued_by").is_some());
+    // The audit row of the create names the credential: the account and the token.
+    let created = audit_rows(&app, "token.created");
+    let by_token = created
+        .iter()
+        .find(|entry| entry.key == child_id.to_string())
+        .unwrap();
+    assert_eq!(
+        by_token.actor,
+        Some(format!("user:{}/token:{parent_id}", robot.id))
+    );
+    // A change never changes who made it.
+    let again = app
+        .call(
+            Method::PUT,
+            &format!("{ADMIN_TOKENS}/robot/tokens/child"),
+            &admin.write_headers(),
+            Some(&json!({"scopes": ["sites:read"], "expires_at": null})),
+        )
+        .await;
+    assert_eq!(again.status.as_u16(), 200, "{}", again.text());
+    assert_eq!(
+        again.json()["resource"]["meta"]["issued_by"],
+        json!(parent_id)
+    );
+}
+
+#[tokio::test]
+async fn revoking_a_token_revokes_what_it_made_and_names_it() {
+    let app = TestApp::new(Policy::Production);
+    let admin = app.login("root", Role::Admin);
+    let (robot, parent, parent_id) = robot_with_parent(&app);
+    let child = make_child(&app, &parent, "child").await;
+    // A grandchild: the child needs `tokens:write` to make one.
+    let _ = app.token_for(robot.id, "other", &["sites:read"], None);
+    let wide = app
+        .call(
+            Method::PUT,
+            &format!("{TOKENS}/wide"),
+            &[bearer(&parent)],
+            Some(&json!({"scopes": ["tokens:write", "sites:read"], "expires_at": null})),
+        )
+        .await;
+    assert_eq!(wide.status.as_u16(), 201, "{}", wide.text());
+    let wide = secret_in(&wide);
+    let grandchild = app
+        .call(
+            Method::PUT,
+            &format!("{TOKENS}/grandchild"),
+            &[bearer(&wide)],
+            Some(&json!({"scopes": ["sites:read"], "expires_at": null})),
+        )
+        .await;
+    assert_eq!(grandchild.status.as_u16(), 201, "{}", grandchild.text());
+    let grandchild = secret_in(&grandchild);
+    let path = format!("{ADMIN_TOKENS}/robot/tokens/test");
+    // A dry run lists what would go and keeps all of it.
+    let would = app
+        .call(
+            Method::DELETE,
+            &format!("{path}?dry_run=true"),
+            &admin.write_headers(),
+            None,
+        )
+        .await;
+    assert_eq!(would.status.as_u16(), 200, "{}", would.text());
+    assert_eq!(would.json()["dry_run"], true);
+    assert_eq!(
+        names_of(&would.json()["cascaded"]),
+        ["child", "grandchild", "wide"]
+    );
+    assert!(alive(&app, &grandchild).await);
+    // The real revocation takes the whole tree, and only it ("other" has no issuer).
+    let revoked = app
+        .call(Method::DELETE, &path, &admin.write_headers(), None)
+        .await;
+    assert_eq!(revoked.status.as_u16(), 200, "{}", revoked.text());
+    let body = revoked.json();
+    assert_eq!(body["result"], "deleted");
+    assert_eq!(names_of(&body["cascaded"]), ["child", "grandchild", "wide"]);
+    for secret in [&parent, &child, &wide, &grandchild] {
+        get_with(&app, TOKENS, secret)
+            .await
+            .assert_problem(401, "unauthenticated");
+    }
+    let rest = app
+        .call(
+            Method::GET,
+            &format!("{ADMIN_TOKENS}/robot/tokens"),
+            &admin.read_headers(),
+            None,
+        )
+        .await
+        .json();
+    assert_eq!(names_of(&rest["tokens"]), ["other"]);
+    // Each is audited as revoked by the admin's session; the parent is not among the children.
+    let rows = audit_rows(&app, "token.revoked");
+    assert_eq!(rows.len(), 4);
+    let expected = Some(format!("user:{}/session", admin.session.user.id));
+    assert!(rows.iter().all(|row| row.actor == expected), "{rows:?}");
+    assert!(rows.iter().any(|row| row.key == parent_id.to_string()));
+}
+
+#[tokio::test]
+async fn rotating_a_token_revokes_what_it_made_and_keeps_it() {
+    let app = TestApp::new(Policy::Production);
+    let admin = app.login("root", Role::Admin);
+    let (_robot, parent, _id) = robot_with_parent(&app);
+    let child = make_child(&app, &parent, "child").await;
+    let rotated = app
+        .call(
+            Method::POST,
+            &format!("{ADMIN_TOKENS}/robot/tokens/test/rotate"),
+            &admin.write_headers(),
+            None,
+        )
+        .await;
+    assert_eq!(rotated.status.as_u16(), 200, "{}", rotated.text());
+    let body = rotated.json();
+    assert_eq!(names_of(&body["cascaded"]), ["child"]);
+    let fresh = secret_in(&rotated);
+    get_with(&app, TOKENS, &child)
+        .await
+        .assert_problem(401, "unauthenticated");
+    get_with(&app, TOKENS, &parent)
+        .await
+        .assert_problem(401, "unauthenticated");
+    assert!(alive(&app, &fresh).await);
+    // Nothing made: no `cascaded` field at all.
+    let plain = app
+        .call(
+            Method::POST,
+            &format!("{ADMIN_TOKENS}/robot/tokens/test/rotate"),
+            &admin.write_headers(),
+            None,
+        )
+        .await;
+    assert!(plain.json().get("cascaded").is_none());
+}
+
+#[tokio::test]
+async fn narrowing_a_token_revokes_the_children_it_no_longer_covers() {
+    let app = TestApp::new(Policy::Production);
+    let admin = app.login("root", Role::Admin);
+    let (_robot, parent, _id) = robot_with_parent(&app);
+    let child = make_child(&app, &parent, "child").await;
+    let path = format!("{ADMIN_TOKENS}/robot/tokens/test");
+    // Unchanged: nothing goes.
+    let same = app
+        .call(
+            Method::PUT,
+            &path,
+            &admin.write_headers(),
+            Some(&json!({"scopes": ["tokens:write", "sites:read"], "expires_at": null})),
+        )
+        .await;
+    assert_eq!(same.json()["result"], "unchanged");
+    assert!(same.json().get("cascaded").is_none());
+    assert!(alive(&app, &child).await);
+    // Narrower than the child: a dry run says so, the real change does it.
+    let narrower = json!({"scopes": ["tokens:write"], "expires_at": null});
+    let would = app
+        .call(
+            Method::PUT,
+            &format!("{path}?dry_run=true"),
+            &admin.write_headers(),
+            Some(&narrower),
+        )
+        .await;
+    assert_eq!(names_of(&would.json()["cascaded"]), ["child"]);
+    assert!(alive(&app, &child).await);
+    let changed = app
+        .call(Method::PUT, &path, &admin.write_headers(), Some(&narrower))
+        .await;
+    assert_eq!(changed.json()["result"], "updated");
+    assert_eq!(names_of(&changed.json()["cascaded"]), ["child"]);
+    get_with(&app, TOKENS, &child)
+        .await
+        .assert_problem(401, "unauthenticated");
+    assert!(alive(&app, &parent).await);
+}
+
+#[tokio::test]
+async fn an_earlier_expiry_revokes_the_children_that_would_outlive_it() {
+    let app = TestApp::new(Policy::Production);
+    let admin = app.login("root", Role::Admin);
+    let robot = app
+        .db
+        .create_user("robot", UserKind::Service, Role::User, None, 1)
+        .unwrap();
+    let now = app.state.now_millis();
+    let parent = app.token_for(
+        robot.id,
+        "test",
+        &["tokens:write", "sites:read"],
+        Some(now + 10 * DAY_MS),
+    );
+    let late = format_timestamp(now + 9 * DAY_MS).unwrap();
+    let early = format_timestamp(now + 3 * DAY_MS).unwrap();
+    let make = |name: &'static str, expires: String| {
+        let app = &app;
+        let parent = &parent;
+        async move {
+            app.call(
+                Method::PUT,
+                &format!("{TOKENS}/{name}"),
+                &[bearer(parent)],
+                Some(&json!({"scopes": ["sites:read"], "expires_at": expires})),
+            )
+            .await
+        }
+    };
+    assert_eq!(make("late", late).await.status.as_u16(), 201);
+    assert_eq!(make("early", early).await.status.as_u16(), 201);
+    let shorter = format_timestamp(now + 5 * DAY_MS).unwrap();
+    let changed = app
+        .call(
+            Method::PUT,
+            &format!("{ADMIN_TOKENS}/robot/tokens/test"),
+            &admin.write_headers(),
+            Some(&json!({"scopes": ["tokens:write", "sites:read"], "expires_at": shorter})),
+        )
+        .await;
+    assert_eq!(changed.status.as_u16(), 200, "{}", changed.text());
+    assert_eq!(names_of(&changed.json()["cascaded"]), ["late"]);
+}
+
+#[tokio::test]
+async fn a_person_revokes_all_their_tokens_and_what_they_made() {
+    let app = TestApp::new(Policy::Production);
+    let alice = app.login("alice", Role::User);
+    let bob = app.login("bob", Role::User);
+    let id = alice.session.user.id;
+    let first = app.token_for(id, "first", &["tokens:write", "sites:read"], None);
+    let _second = app.token_for(id, "second", &["tokens:read"], None);
+    let kept = app.token_for(bob.session.user.id, "kept", &["tokens:read"], None);
+    let kid = make_child(&app, &first, "kid").await;
+    // A dry run changes nothing.
+    let would = app
+        .call(
+            Method::DELETE,
+            &format!("{TOKENS}?dry_run=true"),
+            &alice.write_headers(),
+            None,
+        )
+        .await;
+    assert_eq!(would.status.as_u16(), 200, "{}", would.text());
+    assert_eq!(would.json()["dry_run"], true);
+    assert_eq!(would.json()["revoked"], 3);
+    assert!(alive(&app, &first).await);
+    // The real one: a count, the documents without secrets, and bob's token is untouched.
+    let done = app
+        .call(Method::DELETE, TOKENS, &alice.write_headers(), None)
+        .await;
+    assert_eq!(done.status.as_u16(), 200, "{}", done.text());
+    let body = done.json();
+    assert_eq!(body["revoked"], 3);
+    assert_eq!(names_of(&body["tokens"]), ["first", "kid", "second"]);
+    assert!(!done.text().contains(&first.expose()));
+    for secret in [&first, &kid] {
+        get_with(&app, TOKENS, secret)
+            .await
+            .assert_problem(401, "unauthenticated");
+    }
+    assert!(alive(&app, &kept).await);
+    // Idempotent: nothing left is an empty list, not an error.
+    let again = app
+        .call(Method::DELETE, TOKENS, &alice.write_headers(), None)
+        .await;
+    assert_eq!(again.status.as_u16(), 200);
+    assert_eq!(again.json()["revoked"], 0);
+    assert_eq!(again.json()["tokens"], json!([]));
+    // The audit rows name the session.
+    let rows = audit_rows(&app, "token.revoked");
+    assert_eq!(rows.len(), 3);
+    let expected = Some(format!("user:{id}/session"));
+    assert!(rows.iter().all(|row| row.actor == expected), "{rows:?}");
+}
+
+#[tokio::test]
+async fn a_token_may_revoke_all_tokens_of_its_account_itself() {
+    let app = TestApp::new(Policy::Production);
+    let alice = app.login("alice", Role::User);
+    let id = alice.session.user.id;
+    let writer = app.token_for(id, "writer", &["tokens:write"], None);
+    let reader = app.token_for(id, "reader", &["tokens:read"], None);
+    let writer_id = token_id(&app, id, "writer");
+    // A token without `tokens:write` is refused and changes nothing.
+    app.call(Method::DELETE, TOKENS, &[bearer(&reader)], None)
+        .await
+        .assert_problem(403, "forbidden");
+    assert!(alive(&app, &reader).await);
+    // One with it revokes everything, itself included: its secret is refused from then on.
+    let done = app
+        .call(Method::DELETE, TOKENS, &[bearer(&writer)], None)
+        .await;
+    assert_eq!(done.status.as_u16(), 200, "{}", done.text());
+    assert_eq!(done.json()["revoked"], 2);
+    get_with(&app, TOKENS, &writer)
+        .await
+        .assert_problem(401, "unauthenticated");
+    get_with(&app, TOKENS, &reader)
+        .await
+        .assert_problem(401, "unauthenticated");
+    // Audited with the token that did it.
+    let rows = audit_rows(&app, "token.revoked");
+    assert_eq!(rows.len(), 2);
+    let expected = Some(format!("user:{id}/token:{writer_id}"));
+    assert!(rows.iter().all(|row| row.actor == expected), "{rows:?}");
+    // A revoked and an expired token are refused, a request without credentials too.
+    app.call(Method::DELETE, TOKENS, &[bearer(&writer)], None)
+        .await
+        .assert_problem(401, "unauthenticated");
+    let ends = app.state.now_millis() + 60_000;
+    let short = app.token_for(id, "short", &["tokens:write"], Some(ends));
+    app.clock.advance(120_000);
+    app.call(Method::DELETE, TOKENS, &[bearer(&short)], None)
+        .await
+        .assert_problem(401, "unauthenticated");
+    app.call(Method::DELETE, TOKENS, &csrf_headers(), None)
+        .await
+        .assert_problem(401, "unauthenticated");
+}
+
+#[tokio::test]
+async fn an_admin_revokes_all_tokens_of_an_account() {
+    let app = TestApp::new(Policy::Production);
+    let admin = app.login("root", Role::Admin);
+    let moderator = app.login("mod", Role::Moderator);
+    let alice = app.login("alice", Role::User);
+    let id = alice.session.user.id;
+    let one = app.token_for(id, "one", &["tokens:read"], None);
+    let path = format!("{ADMIN_TOKENS}/alice/tokens");
+    // Who may: a role without the permission, a token without the scope, a user.
+    app.call(Method::DELETE, &path, &moderator.write_headers(), None)
+        .await
+        .assert_problem(403, "forbidden");
+    app.call(Method::DELETE, &path, &alice.write_headers(), None)
+        .await
+        .assert_problem(403, "forbidden");
+    let scoped = app.service_token("scoped", Role::Admin, &["admin:tokens:read"]);
+    app.call(Method::DELETE, &path, &[bearer(&scoped)], None)
+        .await
+        .assert_problem(403, "forbidden");
+    assert!(alive(&app, &one).await);
+    // An admin's token with `admin:tokens:write` may; the audit row names it.
+    let writer = app.service_token("writer", Role::Admin, &["admin:tokens:write"]);
+    let writer_owner = user_id(&app, "writer");
+    let writer_id = token_id(&app, writer_owner, "test");
+    let would = app
+        .call(
+            Method::DELETE,
+            &format!("{path}?dry_run=true"),
+            &[bearer(&writer)],
+            None,
+        )
+        .await;
+    assert_eq!(would.json()["revoked"], 1);
+    assert!(alive(&app, &one).await);
+    let done = app
+        .call(Method::DELETE, &path, &[bearer(&writer)], None)
+        .await;
+    assert_eq!(done.status.as_u16(), 200, "{}", done.text());
+    assert_eq!(done.json()["revoked"], 1);
+    get_with(&app, TOKENS, &one)
+        .await
+        .assert_problem(401, "unauthenticated");
+    let rows = audit_rows(&app, "token.revoked");
+    assert_eq!(rows.len(), 1);
+    assert_eq!(
+        rows[0].actor,
+        Some(format!("user:{writer_owner}/token:{writer_id}"))
+    );
+    // An admin session may too; an unknown account is a 404, a malformed login too.
+    let session = app
+        .call(Method::DELETE, &path, &admin.write_headers(), None)
+        .await;
+    assert_eq!(session.status.as_u16(), 200, "{}", session.text());
+    assert_eq!(session.json()["revoked"], 0);
+    app.call(
+        Method::DELETE,
+        &format!("{ADMIN_TOKENS}/nobody/tokens"),
+        &admin.write_headers(),
+        None,
+    )
+    .await
+    .assert_problem(404, "not-found");
+    app.call(
+        Method::DELETE,
+        &format!("{ADMIN_TOKENS}/{{login}}/tokens"),
+        &admin.write_headers(),
+        None,
+    )
+    .await
+    .assert_problem(404, "not-found");
+    // Anything but the dry-run parameter is refused.
+    app.call(
+        Method::DELETE,
+        &format!("{path}?all=true"),
+        &admin.write_headers(),
+        None,
+    )
+    .await
+    .assert_problem(400, "bad-request");
 }

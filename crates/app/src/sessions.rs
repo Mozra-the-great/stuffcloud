@@ -6,7 +6,10 @@
 //!   the session: a new token for a session is stored only when the request may bind one
 //!   ([`crate::auth::may_bind_csrf`]: same-origin, from the user, or without `Sec-Fetch-Site`).
 //! - `DELETE /auth/session` ends the current session (logout).
-//! - `DELETE /auth/sessions` ends every session of the account (logout everywhere).
+//! - `DELETE /auth/sessions` ends every session of the account (logout everywhere);
+//!   `?revoke_tokens=true` also revokes every API token of the account and what they made
+//!   (ADR 0023 addendum, #299). Tokens are kept by default: they are the account's automation, and
+//!   ending the sessions does not say they leaked.
 //!
 //! Logging in is not here: it is part of the login flows (`crate::accounts` for passwords,
 //! A-04 to A-06 for the others), which call [`crate::auth::start_session`] and answer with
@@ -18,10 +21,11 @@ use axum::extract::State;
 use axum::http::{Request, StatusCode};
 use axum::response::{IntoResponse, Response};
 use serde::Serialize;
+use stuffcloud_core::query::SessionsQuery;
 use stuffcloud_core::second_factor::fresh_until;
 use stuffcloud_core::session::{Role, Timeouts, UserKind};
 use stuffcloud_core::token::Token;
-use stuffcloud_db::auth::actor;
+use stuffcloud_db::auth::{actor, session_actor};
 use stuffcloud_db::{Session, token_hash};
 use utoipa::ToSchema;
 
@@ -88,6 +92,9 @@ pub struct SessionState {
 pub struct EndedSessions {
     /// How many sessions were ended (the current one included).
     pub ended: u64,
+    /// How many API tokens were revoked with them, with what they made (`revoke_tokens=true`;
+    /// otherwise 0: the tokens stay).
+    pub revoked_tokens: u64,
 }
 
 /// Adds the headers that delete both cookies.
@@ -222,13 +229,26 @@ async fn end_all_sessions(state: &AppState, request: Request<Body>) -> Result<Re
         .session()
         .cloned()
         .ok_or_else(no_session)?;
+    let query = SessionsQuery::parse(parts.uri.query())
+        .map_err(|error| Problem::with_detail(ProblemKind::BadRequest, error.to_string()))?;
     let now = state.now_millis();
     let user_id = session.user.id;
-    let ended = state
-        .db(move |db| db.end_user_sessions(user_id, Some(&actor(user_id)), now))
+    let (ended, revoked) = state
+        .db(move |db| {
+            let who = actor(user_id);
+            let token_who = session_actor(user_id);
+            if query.revoke_tokens {
+                db.end_user_sessions_and_tokens(user_id, Some(&who), Some(&token_who), now)
+                    .map(|(ended, tokens)| (ended, tokens.len()))
+            } else {
+                db.end_user_sessions(user_id, Some(&who), now)
+                    .map(|ended| (ended, 0))
+            }
+        })
         .await?;
     let mut response = Json(EndedSessions {
         ended: u64::try_from(ended).unwrap_or(u64::MAX),
+        revoked_tokens: u64::try_from(revoked).unwrap_or(u64::MAX),
     })
     .into_response();
     clear_cookies(&mut response);
@@ -242,10 +262,12 @@ async fn end_all_sessions(state: &AppState, request: Request<Body>) -> Result<Re
     tag = "auth",
     operation_id = "deleteSessions",
     params(
+        ("revoke_tokens" = Option<bool>, Query, description = "`true`: also revoke every API token of the account and what they made (default: the tokens stay)"),
         ("X-CSRF-Token" = Option<String>, Header, description = "The CSRF token from GET /api/v1/auth/session (required for browser sessions; the generated client adds it when given `csrfToken`)"),
     ),
     responses(
-        (status = 200, description = "Every session of the account has ended; both cookies are deleted", body = EndedSessions),
+        (status = 200, description = "Every session of the account has ended (and with `revoke_tokens=true` every API token is revoked); both cookies are deleted", body = EndedSessions),
+        (status = 400, description = "Malformed or unknown query parameter", body = ProblemBody, content_type = "application/problem+json"),
         (status = 401, description = "There is no session", body = ProblemBody, content_type = "application/problem+json"),
         (status = 403, description = "Origin or CSRF check failed", body = ProblemBody, content_type = "application/problem+json"),
     ),

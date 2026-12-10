@@ -316,6 +316,7 @@ impl TestApp {
                 &TokenFields {
                     scopes: Scopes::parse(scopes.iter().copied()).unwrap(),
                     expires_at,
+                    issued_by: None,
                 },
                 &stuffcloud_app::tokens::issued(&secret),
                 &Preconditions::default(),

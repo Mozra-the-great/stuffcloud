@@ -255,6 +255,7 @@ pub fn token_fields(
     Ok(TokenFields {
         scopes: token.scopes.clone(),
         expires_at: Some(expires_at),
+        issued_by: None,
     })
 }
 
@@ -707,6 +708,7 @@ mod tests {
             TokenFields {
                 scopes: admin.scopes.clone(),
                 expires_at: Some(NOW + 91 * DAY_MS),
+                issued_by: None,
             }
         );
         // Another group is not taken for it, and a broken body means the defaults.

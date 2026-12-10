@@ -738,6 +738,28 @@ pub fn check_grant(
     }
 }
 
+/// Whether a token made by another token still lies within it: every scope of the child is
+/// granted by the parent's scopes, and the child ends no later than the parent (a parent that
+/// never expires bounds nothing; a child that never expires outlives every parent that does).
+///
+/// [`check_grant`] keeps this true when a child is made; the store asks it again when a parent
+/// is narrowed (fewer scopes or an earlier expiry) and revokes the children that no longer meet
+/// it (ADR 0023 addendum, #299), so a token never keeps what its issuer no longer has.
+#[must_use]
+pub fn within_issuer(
+    parent_scopes: &Scopes,
+    parent_expires_at: Option<i64>,
+    child_scopes: &Scopes,
+    child_expires_at: Option<i64>,
+) -> bool {
+    let ends_in_time = match (parent_expires_at, child_expires_at) {
+        (None, _) => true,
+        (Some(_), None) => false,
+        (Some(parent), Some(child)) => child <= parent,
+    };
+    ends_in_time && parent_scopes.may_grant(child_scopes)
+}
+
 /// A fresh secret from 32 random bytes (the `app` crate fills them from the operating system).
 #[must_use]
 pub const fn secret_from(bytes: [u8; TOKEN_BYTES]) -> ApiSecret {
@@ -1444,5 +1466,41 @@ mod tests {
             ]
         );
         assert!(!Permission::new(Area::Sites, Level::Write).area.is_admin());
+    }
+
+    #[test]
+    fn a_child_lies_within_its_issuer_only_when_scopes_and_expiry_both_do() {
+        let scopes = |list: &[&str]| Scopes::parse(list.iter().copied()).unwrap();
+        let parent = scopes(&["sites:write", "tokens:write"]);
+        // Scopes: a subset (a `write` covers the `read` of its area) is within, a scope the
+        // parent lacks is not, and no scope at all always is.
+        for (child, within) in [
+            (scopes(&["sites:write"]), true),
+            (scopes(&["sites:read", "tokens:read"]), true),
+            (scopes(&["sites:write", "tokens:write"]), true),
+            (Scopes::none(), true),
+            (scopes(&["account:read"]), false),
+            (scopes(&["sites:write", "account:read"]), false),
+        ] {
+            assert_eq!(
+                within_issuer(&parent, Some(100), &child, Some(100)),
+                within,
+                "{child:?}"
+            );
+            assert_eq!(
+                within_issuer(&parent, None, &child, None),
+                within,
+                "{child:?}"
+            );
+        }
+        // Expiry: earlier or the same moment is within, later is not, and "never" is not
+        // within a parent that ends; a parent that never ends bounds nothing.
+        let same = scopes(&["sites:read"]);
+        assert!(within_issuer(&parent, Some(100), &same, Some(99)));
+        assert!(within_issuer(&parent, Some(100), &same, Some(100)));
+        assert!(!within_issuer(&parent, Some(100), &same, Some(101)));
+        assert!(!within_issuer(&parent, Some(100), &same, None));
+        assert!(within_issuer(&parent, None, &same, Some(i64::MAX)));
+        assert!(within_issuer(&parent, None, &same, None));
     }
 }

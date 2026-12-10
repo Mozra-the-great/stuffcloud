@@ -201,6 +201,37 @@ fn write_query_attacks_are_rejected() {
     }
 }
 
+/// #299: the flag that makes "log out everywhere" revoke the API tokens too must never be read
+/// as set by a misspelling, an odd spelling or a repeat, and never as unset by one either: a
+/// caller that did not get exactly what it asked for gets an error instead.
+const SESSIONS_QUERY_ATTACKS: &[&str] = &[
+    "revoke_token=true",
+    "revoke-tokens=true",
+    "REVOKE_TOKENS=true",
+    "revoke_tokens=TRUE",
+    "revoke_tokens=1",
+    "revoke_tokens=yes",
+    "revoke_tokens=true&revoke_tokens=false",
+    "revoke_tokens=false&revoke_tokens=true",
+    "revoke_tokens=true;x=1",
+    "revoke_tokens=%74rue",
+    "revoke%5Ftokens=true",
+    "revoke_tokens[]=true",
+    "revoke_tokens",
+    "dry_run=true",
+    "revoke_tokens=true&dry_run=true",
+];
+
+#[test]
+fn sessions_query_attacks_are_rejected() {
+    for input in SESSIONS_QUERY_ATTACKS {
+        assert!(
+            stuffcloud_core::query::SessionsQuery::parse(Some(input)).is_err(),
+            "accepted attack query {input:?}"
+        );
+    }
+}
+
 /// Fuzz finding (`write_query`, 2026-11-19): a refused parameter made of control characters
 /// was escaped in the message after it had been clipped, so the message grew far beyond its
 /// bound. Seed: `fuzz/seeds/write_query/seed-07`.
@@ -1187,4 +1218,28 @@ fn a_token_cannot_widen_itself_or_outlive_itself() {
         ),
         Ok(())
     );
+}
+
+/// #299: a token that makes tokens left its children alive after it was revoked or narrowed.
+/// The rule the store applies to the children of a narrowed parent: a child that holds a scope
+/// the parent lost, or that never expires under a parent that now does, no longer lies within it.
+#[test]
+fn a_child_does_not_keep_what_its_issuer_lost() {
+    use stuffcloud_core::api_token::within_issuer;
+    use stuffcloud_core::scope::Scopes;
+    let wide = Scopes::parse(["tokens:write", "sites:write"]).unwrap();
+    let narrow = Scopes::parse(["tokens:write"]).unwrap();
+    let child = Scopes::parse(["sites:read"]).unwrap();
+    // The child was made while the parent was wide and never expired.
+    assert!(within_issuer(&wide, None, &child, None));
+    // The parent loses `sites:write`: the child's `sites:read` is no longer granted by it.
+    assert!(!within_issuer(&narrow, None, &child, None));
+    // The parent now expires: a child that never does outlives it.
+    assert!(!within_issuer(&wide, Some(1_800_000_000_000), &child, None));
+    assert!(within_issuer(
+        &wide,
+        Some(1_800_000_000_000),
+        &child,
+        Some(1_800_000_000_000)
+    ));
 }

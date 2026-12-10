@@ -124,7 +124,8 @@ either record changes.
   `session.replaced`, `session.rotated`, `session.ended`, `session.ended_all`,
   `session.ended_by_role_change`, `session.expired`) carry internal ids only (`user:<id>` as
   the actor), never a login name, e-mail address, token, hash or IP address. Resource writes
-  record the acting account the same way.
+  record the acting account and the credential (`user:<id>/session` or `user:<id>/token:<id>`,
+  ADR 0023 addendum).
 - **Interim authorisation:** until the permission matrix of A-07
   ([#37](https://github.com/Mozra-the-great/stuffcloud/issues/37)), reads stay open and writes
   need an admin session (`AdminWritePolicy`). A-07 replaced this, see "Addendum: authorisation".
@@ -451,6 +452,8 @@ throttling paragraph of the A-03 addendum is made precise as follows.
   `stuffcloud-app reset-link <login>` on the host still issues one. A re-authentication step was
   considered and rejected: an API token has no password to repeat, and the host command is the
   break-glass path anyway.
+  *Superseded in part by ADR 0025 (#299): the reset link is now a step-up route and an API token
+  never issues one. An admin account still gets no reset link through the API.*
 - **Bootstrap secrets.** The docs recommend `STUFFCLOUD_BOOTSTRAP_ADMIN_PASSWORD_FILE`, and the
   log line of every later start asks to remove the variables and the file from the deployment.
 

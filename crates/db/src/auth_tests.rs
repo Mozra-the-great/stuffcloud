@@ -88,6 +88,12 @@ fn hashes_and_actors() {
         "66687aadf862bd776c8fc18b8e9f8e20089714856ee233b3902a591d0d5f2925"
     );
     assert_eq!(actor(42), "user:42");
+    assert_eq!(session_actor(42), "user:42/session");
+    assert_eq!(token_actor(42, 7), "user:42/token:7");
+    // The credential tells a session from a token, and one token from another.
+    assert_ne!(session_actor(42), token_actor(42, 7));
+    assert_ne!(token_actor(42, 7), token_actor(42, 8));
+    assert_ne!(token_actor(42, 7), token_actor(43, 7));
     assert!(matches!(hash_from(&[0; 31]), Err(DbError::Corrupt(_))));
     assert_eq!(hash_from(&[7; 32]).unwrap(), [7; 32]);
 }

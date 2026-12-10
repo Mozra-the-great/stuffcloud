@@ -3608,19 +3608,19 @@ fn a_recovery_code_whose_row_cannot_be_used_up_is_not_accepted() {
 /// What an owner or an attacker does to the authenticator app, for the property test.
 #[derive(Debug, Clone, Copy)]
 enum Move {
-    RightCode,
-    WrongCode,
-    WrongRecoveryCode,
-    RightRecoveryCode,
+    Right,
+    Wrong,
+    WrongRecovery,
+    RightRecovery,
 }
 
 fn a_move() -> impl Strategy<Value = (Move, i64)> {
     (
         prop_oneof![
-            4 => Just(Move::WrongCode),
-            2 => Just(Move::RightCode),
-            2 => Just(Move::WrongRecoveryCode),
-            1 => Just(Move::RightRecoveryCode),
+            4 => Just(Move::Wrong),
+            2 => Just(Move::Right),
+            2 => Just(Move::WrongRecovery),
+            1 => Just(Move::RightRecovery),
         ],
         // From a second to about 14 hours later than the move before.
         1_000_i64..50_000_000,
@@ -3650,10 +3650,10 @@ proptest! {
             let token = 10 + u8::try_from(index).unwrap();
             let before = in_window(&checked_wrong, now);
             let factor = match step {
-                Move::RightCode => Some(totp(code(&secret(), now))),
-                Move::WrongCode => Some(wrong_at(now)),
-                Move::WrongRecoveryCode => Some(stranger()),
-                Move::RightRecoveryCode => unused.next().map(recovery),
+                Move::Right => Some(totp(code(&secret(), now))),
+                Move::Wrong => Some(wrong_at(now)),
+                Move::WrongRecovery => Some(stranger()),
+                Move::RightRecovery => unused.next().map(recovery),
             };
             let Some(factor) = factor else { continue };
             let outcome = attempt(&db, &alice, token, &factor, now);

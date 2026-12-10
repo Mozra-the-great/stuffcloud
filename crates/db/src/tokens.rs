@@ -212,7 +212,7 @@ pub struct BootstrapToken<'a> {
 pub fn scope_text(scopes: &Scopes) -> String {
     scopes
         .iter()
-        .map(ToString::to_string)
+        .map(|scope| scope.to_string())
         .collect::<Vec<_>>()
         .join(" ")
 }

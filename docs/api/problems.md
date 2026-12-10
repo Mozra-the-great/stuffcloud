@@ -42,7 +42,11 @@ unknown, expired or ended) and the operation needs an account. The `detail` name
 permission the operation needs. It is also the answer to an `Authorization` header that is not
 exactly one well-formed `Bearer` token (a `Bearer` without a credential, a bad character, a
 credential over 512 bytes, or several `Authorization` headers): such a request is never
-treated as anonymous. Other schemes (`Basic`, ...) are ignored.
+treated as anonymous. Other schemes (`Basic`, ...) are ignored. A well-formed `Bearer` value
+that is no live API token (A-08, ADR 0023: not a secret at all, never issued, revoked, rotated
+away or expired) gets the detail "the bearer token is not a valid API token (unknown, revoked or
+expired)"; the request never falls back to the session cookie, and every request looks the
+token up again, so a revoked token fails at its next request.
 
 <a id="invalid-credentials"></a>
 ## invalid-credentials (401)
@@ -60,7 +64,11 @@ The client is authenticated but the access policy refuses the operation (A-07, S
 the role of the account does not have the permission, the API token has no scope that grants it
 (a token never has more than its owner), the caller is a service account's session (service
 accounts use tokens only), or the operation needs a browser session and a token was used. The
-refusal of an authenticated account is written to the audit log.
+refusal of an authenticated account is written to the audit log. API tokens (ADR 0023) add two
+refusals of the handler: a token asked for scopes it does not have itself ("the issuer does not
+have ... itself; a token can only grant scopes it has"; a session may grant only what its account
+may do), and an admin asked to issue or rotate a person's token (an admin issues tokens for
+service accounts only).
 
 <a id="step-up-required"></a>
 ## step-up-required (403)
@@ -70,6 +78,9 @@ the session has not confirmed the password recently (A-05, ADR 0020). A session 
 confirmed for five minutes after the login and after each `POST /api/v1/auth/step-up`. Send
 that request with the password (and a code of the second factor, if the account has one), then
 repeat the operation. An API token never passes it: these operations need a browser session.
+Creating, changing and rotating an API token (ADR 0023) also need a confirmed session when a
+browser session sends them; an API token with the scope `tokens:write` (or `admin:tokens:write`)
+needs none, but it never grants more than it has.
 
 <a id="second-factor-locked"></a>
 ## second-factor-locked (403)
@@ -122,13 +133,15 @@ apply. `DELETE` of a missing resource is a 404 too (`apply` counts it as unchang
 The request does not fit the current state of the resource. The second factor uses it for: an
 authenticator that is active already when a new one is started (remove it first), a confirmation
 when no enrolment is pending, and recovery codes when there is no second factor to recover.
+A service account (`PUT /api/v1/admin/service-accounts/{login}`) whose login name a person has
+gets it too: a person never becomes a service account.
 The `detail` names the state and the way out.
 
 <a id="limit-reached"></a>
 ## limit-reached (409)
 
-A limit of the instance is reached, for example 1000 pending invitations. Revoke or wait for
-some to expire, then retry.
+A limit of the instance is reached, for example 1000 pending invitations or 100 API tokens of
+one account. Revoke or wait for some to expire, then retry.
 
 <a id="mail-not-configured"></a>
 ## mail-not-configured (409)
@@ -177,6 +190,12 @@ Pointer (RFC 6901) into the request body and a stable `code`:
 | `too_many` | the list has more entries than allowed |
 | `taken` | another account already has this login name or e-mail address |
 
+API tokens (ADR 0023) answer it for the rules of a token: a scope beyond the owner's role
+(`/scopes/<i>`), an admin scope without an expiry or beyond the maximum of the settings group
+`tokens` (`/expires_at`, default 90 days), an expiry in the past, and a token made by an
+expiring token that would outlive it. A rotation answers it too when the token no longer meets
+the rules (for example after the maximum was lowered): change its expiry first.
+
 <a id="too-many-requests"></a>
 ## too-many-requests (429)
 
@@ -193,7 +212,10 @@ hours", and a `Retry-After` of up to 86 400 seconds, until the oldest of them is
 Attempts that are still being checked count too, so a burst of parallel requests gets no more
 checks than the same requests one after another. The same type, with the detail "the server is
 busy checking other passwords", answers a request that found the password-hashing queue full;
-it was not checked or counted, and `Retry-After` is one second.
+it was not checked or counted, and `Retry-After` is one second. An API token has a pace of its
+own (ADR 0023): 10 requests a second on average, up to 300 at once after a quiet time; beyond it
+the detail is "this API token sent too many requests" and `Retry-After` the seconds until the
+next request passes. Other tokens of the same account have their own pace.
 
 <a id="internal"></a>
 ## internal (500)

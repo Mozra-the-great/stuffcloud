@@ -108,6 +108,16 @@ inside the Caddy container is still checked while the host is throttled.
 first start; remove both from the deployment afterwards (later starts ignore them and say so). A
 reset link for an admin account comes only from the host: `stuffcloud-app reset-link <login>`.
 
+**Automation without a browser** (ADR 0023). `STUFFCLOUD_BOOTSTRAP_TOKEN_FILE` names a file with
+a secret you made (`sct_` and 64 hex digits of 32 random bytes, for example
+`printf 'sct_%s' "$(openssl rand -hex 32)"`); the first start creates the service account
+`automation` (role `admin`) with that token, stored as its hash, expiring after 90 days
+(`_LOGIN`, `_SCOPES`, `_DAYS` change that). Clients send `Authorization: Bearer <secret>`. Tokens
+and service accounts are managed through the API (`/api/v1/tokens`, `/api/v1/admin/...`) or on the
+host: `stuffcloud-app token list|get|put|rotate|revoke ...` and `stuffcloud-app service-account
+list|get|put|delete ...` print the same JSON documents; a secret is shown once, never passed as
+an argument.
+
 Every variable is listed in `crates/app/src/config.rs`; secrets are also read from a file with
 the `_FILE` suffix. After a handler change regenerate the OpenAPI document and the client
 (CI job `openapi` fails otherwise):

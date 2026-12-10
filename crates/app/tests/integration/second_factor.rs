@@ -16,6 +16,13 @@
 //!   app is paused with a wait that doubles, after 20 it is locked, a recovery code is never held
 //!   back and resets it, every wrong one is an unsampled audit event and a metric, and nothing
 //!   raises the count without the password;
+//! - hardening (#284): a pending enrolment expires after 15 minutes and only the session that
+//!   started it confirms it, a password change ends the open challenges, the state shows the
+//!   wrong codes in a row, and a code that was not checked (paused, locked) costs the client
+//!   address a failure;
+//! - a rolling cap (#289): at most ten wrong codes of the authenticator app in any 24 hours,
+//!   whatever the owner's right codes in between did to the count in a row, `429` with the
+//!   seconds until the oldest is a day old, a recovery code is never held back;
 //! - the audit log and the answers hold no secret, code or hash.
 
 use axum::http::Method;
@@ -184,8 +191,11 @@ const STRANGER: &str = "AAAA-AAAA-AAAA-AAAA";
 /// `times` wrong recovery codes of `user_id` at the clock's time, straight through the database
 /// (the throttles of the endpoints are tested elsewhere): the persistent count of wrong codes.
 fn wrong_codes_in_a_row(app: &TestApp, user_id: i64, times: u32) {
+    // Every challenge of the process gets a token of its own, also across calls of one test.
+    static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
     let stranger = SecondFactor::Recovery(RecoveryCode::from_bytes([200; CODE_BYTES]));
-    for n in 0..times {
+    for _ in 0..times {
+        let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let mut bytes = [0_u8; 32];
         bytes[..4].copy_from_slice(&n.to_be_bytes());
         bytes[31] = 77;
@@ -227,7 +237,7 @@ async fn the_enrolment_shows_the_secret_and_the_codes_once() {
         .await;
     assert_eq!(
         state.json(),
-        json!({"totp": "off", "recovery_codes_remaining": 0})
+        json!({"totp": "off", "recovery_codes_remaining": 0, "failed_attempts": 0})
     );
     // Start: the answer carries the secret, its URI and the parameters of the code.
     let begun = post(&app, TOTP, &browser.write_headers(), None).await;
@@ -240,6 +250,8 @@ async fn the_enrolment_shows_the_secret_and_the_codes_once() {
     assert_eq!(body["algorithm"], "SHA1");
     assert_eq!(body["digits"], 6);
     assert_eq!(body["period"], 30);
+    // The enrolment waits 15 minutes for its first code.
+    assert_eq!(body["expires_at"], "2025-11-19T00:15:00Z");
     assert_eq!(
         body["uri"],
         format!(
@@ -253,7 +265,7 @@ async fn the_enrolment_shows_the_secret_and_the_codes_once() {
         .await;
     assert_eq!(
         state.json(),
-        json!({"totp": "pending", "recovery_codes_remaining": 0})
+        json!({"totp": "pending", "recovery_codes_remaining": 0, "failed_attempts": 0})
     );
     assert!(!state.text().contains(secret_text));
     assert_eq!(login(&app, "alice", PASSPHRASE).await.status.as_u16(), 200);
@@ -1015,7 +1027,7 @@ async fn switching_the_second_factor_off_ends_the_other_sessions_and_the_login_n
         .await;
     assert_eq!(
         state.json(),
-        json!({"totp": "off", "recovery_codes_remaining": 0})
+        json!({"totp": "off", "recovery_codes_remaining": 0, "failed_attempts": 0})
     );
     // Back to the password alone, and the old recovery codes are gone.
     assert_eq!(login(&app, "alice", PASSPHRASE).await.status.as_u16(), 200);
@@ -1169,7 +1181,7 @@ async fn behind_an_unlisted_proxy_the_second_factor_makes_no_address_known() {
 /// The persistent count of wrong second factors of an account.
 fn failed_attempts(app: &TestApp, user_id: i64) -> u32 {
     app.db
-        .second_factor_status(user_id)
+        .second_factor_status(user_id, app.state.now_millis())
         .unwrap()
         .failed_attempts
 }
@@ -1443,4 +1455,389 @@ async fn the_step_up_counts_pauses_and_locks_like_the_login() {
     .await;
     let _browser = rotated(&browser, &unlocked);
     assert_eq!(failed_attempts(&app, alice.user.id), 0);
+}
+
+// ---- hardening (ADR 0020 addendum, #284) ----
+
+/// `GET /api/v1/account/second-factor` of a browser.
+async fn state_of(app: &TestApp, browser: &Browser) -> Value {
+    let reply = app
+        .call(Method::GET, STATE, &browser.read_headers(), None)
+        .await;
+    assert_eq!(reply.status.as_u16(), 200, "{}", reply.text());
+    reply.json()
+}
+
+/// Moves the clock by `total` milliseconds in steps of five minutes, and uses the session in
+/// between so the idle timeout (10 minutes) does not end it.
+async fn advance_keeping_alive(app: &TestApp, browser: &Browser, total: i64) {
+    let mut left = total;
+    while left > 0 {
+        let step = left.min(5 * 60_000);
+        app.clock.advance(step);
+        left -= step;
+        let _state = state_of(app, browser).await;
+    }
+}
+
+#[tokio::test]
+async fn the_state_shows_the_wrong_codes_in_a_row() {
+    let app = TestApp::frozen(Policy::Production);
+    let alice = enrol(&app, "alice").await;
+    app.clock.advance(STEP_MS);
+    // No wrong code: the count is 0 and there is no moment.
+    let clean = state_of(&app, &alice.browser).await;
+    assert_eq!(clean["failed_attempts"], 0);
+    assert!(clean.get("last_failed_at").is_none(), "{clean}");
+    // Three wrong codes at the second step: the count and the moment of the last one.
+    wrong_codes_in_a_row(&app, alice.user.id, 2);
+    app.clock.advance(STEP_MS);
+    wrong_codes_in_a_row(&app, alice.user.id, 1);
+    let shown = state_of(&app, &alice.browser).await;
+    assert_eq!(shown["failed_attempts"], 3);
+    assert_eq!(shown["last_failed_at"], "2025-11-19T00:01:00Z");
+    assert_eq!(shown["totp"], "active");
+    // Nothing else of the credential shows: no secret, no code, no hash.
+    assert!(shown.get("secret").is_none() && shown.get("last_step").is_none());
+    // A right code resets it, and the moment goes with it.
+    let challenge = challenge_of(&app, "alice").await;
+    app.clock.advance(STEP_MS);
+    let done = second(&app, &challenge, &now_digits(&app, &alice.secret)).await;
+    assert_eq!(done.status.as_u16(), 200, "{}", done.text());
+    let reset = state_of(&app, &alice.browser).await;
+    assert_eq!(reset["failed_attempts"], 0);
+    assert!(reset.get("last_failed_at").is_none(), "{reset}");
+}
+
+#[tokio::test]
+async fn a_pending_enrolment_is_confirmed_only_by_the_session_that_started_it() {
+    let app = TestApp::frozen(Policy::Production);
+    let user = account(&app, "alice", "alice@example.com", Role::User, PASSPHRASE).await;
+    let first = app.session_for(user.id);
+    let other = app.session_for(user.id);
+    let begun = post(&app, TOTP, &first.write_headers(), None).await;
+    let secret = Secret::parse(begun.json()["secret"].as_str().unwrap()).unwrap();
+    let code = now_digits(&app, &secret);
+    // Another session of the account has the right code and is refused, with the way out.
+    let refused = post(
+        &app,
+        CONFIRM,
+        &other.write_headers(),
+        Some(&json!({"code": code})),
+    )
+    .await;
+    let problem = refused.problem(409, "conflict");
+    assert_eq!(
+        problem["detail"],
+        "the authenticator was started in another session; confirm it there, or start a new one in this session with POST /api/v1/account/totp"
+    );
+    assert!(refused.set_cookies().is_empty());
+    // Nothing changed: still pending, no codes, both sessions alive.
+    assert_eq!(state_of(&app, &first).await["totp"], "pending");
+    assert_eq!(app.db.session_count(user.id).unwrap(), 2);
+    // The session that started it confirms.
+    let confirmed = post(
+        &app,
+        CONFIRM,
+        &first.write_headers(),
+        Some(&json!({"code": code})),
+    )
+    .await;
+    assert_eq!(confirmed.status.as_u16(), 200, "{}", confirmed.text());
+    let _first = rotated(&first, &confirmed);
+}
+
+#[tokio::test]
+async fn starting_in_another_session_moves_the_enrolment_to_it() {
+    let app = TestApp::frozen(Policy::Production);
+    let user = account(&app, "alice", "alice@example.com", Role::User, PASSPHRASE).await;
+    let first = app.session_for(user.id);
+    let second_browser = app.session_for(user.id);
+    let _early = post(&app, TOTP, &first.write_headers(), None).await;
+    let begun = post(&app, TOTP, &second_browser.write_headers(), None).await;
+    let secret = Secret::parse(begun.json()["secret"].as_str().unwrap()).unwrap();
+    let code = now_digits(&app, &secret);
+    post(
+        &app,
+        CONFIRM,
+        &first.write_headers(),
+        Some(&json!({"code": code})),
+    )
+    .await
+    .assert_problem(409, "conflict");
+    let confirmed = post(
+        &app,
+        CONFIRM,
+        &second_browser.write_headers(),
+        Some(&json!({"code": code})),
+    )
+    .await;
+    assert_eq!(confirmed.status.as_u16(), 200, "{}", confirmed.text());
+}
+
+#[tokio::test]
+async fn a_pending_enrolment_expires_after_fifteen_minutes() {
+    let app = TestApp::frozen(Policy::Production);
+    let user = account(&app, "alice", "alice@example.com", Role::User, PASSPHRASE).await;
+    let browser = app.session_for(user.id);
+    let begun = post(&app, TOTP, &browser.write_headers(), None).await;
+    let secret = Secret::parse(begun.json()["secret"].as_str().unwrap()).unwrap();
+    // One millisecond before the end the state still says pending ...
+    advance_keeping_alive(&app, &browser, 15 * 60_000 - 1).await;
+    assert_eq!(state_of(&app, &browser).await["totp"], "pending");
+    // ... and on the millisecond it is none, and a confirmation says why.
+    app.clock.advance(1);
+    assert_eq!(state_of(&app, &browser).await["totp"], "off");
+    let late = post(
+        &app,
+        CONFIRM,
+        &browser.write_headers(),
+        Some(&json!({"code": now_digits(&app, &secret)})),
+    )
+    .await;
+    let problem = late.problem(409, "conflict");
+    assert_eq!(
+        problem["detail"],
+        "the authenticator waited too long for its first code; start a new one with POST /api/v1/account/totp"
+    );
+    assert!(late.set_cookies().is_empty());
+    // A new start works (the session of the account is not fresh any more after 15 minutes: it
+    // steps up first) and its secret confirms.
+    let browser = {
+        let stepped = post(
+            &app,
+            STEP_UP,
+            &browser.write_headers(),
+            Some(&json!({"password": PASSPHRASE})),
+        )
+        .await;
+        rotated(&browser, &stepped)
+    };
+    let again = post(&app, TOTP, &browser.write_headers(), None).await;
+    assert_eq!(again.status.as_u16(), 201, "{}", again.text());
+    assert_eq!(again.json()["expires_at"], "2025-11-19T00:30:00Z");
+    let fresh = Secret::parse(again.json()["secret"].as_str().unwrap()).unwrap();
+    let confirmed = post(
+        &app,
+        CONFIRM,
+        &browser.write_headers(),
+        Some(&json!({"code": now_digits(&app, &fresh)})),
+    )
+    .await;
+    assert_eq!(confirmed.status.as_u16(), 200, "{}", confirmed.text());
+}
+
+#[tokio::test]
+async fn a_password_change_ends_a_pending_second_step() {
+    let app = TestApp::frozen(Policy::Production);
+    let alice = enrol(&app, "alice").await;
+    app.clock.advance(STEP_MS);
+    // A login that stopped at the challenge, with a code that somebody phished for it.
+    let challenge = challenge_of(&app, "alice").await;
+    let phished = now_digits(&app, &alice.secret);
+    // The owner changes the password from the session of the enrolment.
+    let changed = post(
+        &app,
+        PASSWORD,
+        &alice.browser.write_headers(),
+        Some(&json!({"current_password": PASSPHRASE, "new_password": "a brand new passphrase"})),
+    )
+    .await;
+    assert!(changed.status.is_success(), "{}", changed.text());
+    // The challenge is gone with the old password: the phished code finishes nothing, and it is
+    // not even counted as a wrong code of the account.
+    second(&app, &challenge, &phished)
+        .await
+        .assert_problem(401, "invalid-credentials");
+    assert_eq!(failed_attempts(&app, alice.user.id), 0);
+    assert_eq!(audited(&app, "login.second_factor_failed"), 0);
+    // The new password gets a new challenge, and the code works there.
+    let reply = login(&app, "alice", "a brand new passphrase").await;
+    assert_eq!(reply.status.as_u16(), 202, "{}", reply.text());
+    app.clock.advance(STEP_MS);
+    let next = reply.json()["challenge"].as_str().unwrap().to_owned();
+    let done = second(&app, &next, &now_digits(&app, &alice.secret)).await;
+    assert_eq!(done.status.as_u16(), 200, "{}", done.text());
+}
+
+/// A second step that was not checked because the app is paused costs the client address one
+/// failure (and the account none): after the free ones and one more the address waits, whatever
+/// the challenge. A refund would have let it open write transactions without end.
+#[tokio::test]
+async fn unchecked_second_steps_are_throttled_by_client_address() {
+    let app = TestApp::frozen(Policy::Production);
+    let alice = enrol(&app, "alice").await;
+    app.clock.advance(STEP_MS);
+    // Six wrong codes: the app is paused for a minute and the address has booked none.
+    wrong_codes_in_a_row(&app, alice.user.id, 6);
+    let challenge = challenge_of(&app, "alice").await;
+    let right = now_digits(&app, &alice.secret);
+    // 21 unchecked second steps from one address (20 free failures and the one that makes the
+    // next wait) are answered as paused; the one after is the throttle of the address.
+    for n in 1..=21 {
+        let paused = second(&app, &challenge, &right).await;
+        assert_eq!(paused.status.as_u16(), 429, "{n}: {}", paused.text());
+        // The pause of the app (a minute from the last wrong code), not the throttle.
+        assert_eq!(paused.header("retry-after"), Some("60"), "{n}");
+        // The account's count is not raised by any of them.
+        assert_eq!(failed_attempts(&app, alice.user.id), 6);
+    }
+    let throttled = second(&app, &challenge, &right).await;
+    throttled.assert_problem(429, "too-many-requests");
+    assert_eq!(throttled.header("retry-after"), Some("1"));
+    assert_eq!(failed_attempts(&app, alice.user.id), 6);
+    // Another address is not affected: the app is paused for it, it is not throttled.
+    let elsewhere = second_from(&app, [198, 51, 100, 7], &challenge, &right).await;
+    elsewhere.assert_problem(429, "too-many-requests");
+    assert_eq!(elsewhere.header("retry-after"), Some("60"));
+}
+
+// ---- the rolling cap (ADR 0020 addendum, #289) ----
+
+/// A code that is wrong now: the one of a step ten steps away.
+fn wrong_now(app: &TestApp, secret: &Secret) -> String {
+    digits(secret, app.state.now_millis() + 10 * STEP_MS)
+}
+
+/// One wrong code at the second step of a fresh login, answered with the one `401`.
+async fn wrong_second_step(app: &TestApp, secret: &Secret) {
+    let challenge = challenge_of(app, "alice").await;
+    second(app, &challenge, &wrong_now(app, secret))
+        .await
+        .assert_problem(401, "invalid-credentials");
+}
+
+/// A right code of the app at the second step of a fresh login, answered with the cap.
+async fn assert_capped(app: &TestApp, alice: &Enrolled, seconds: u32) {
+    let challenge = challenge_of(app, "alice").await;
+    let capped = second(app, &challenge, &now_digits(app, &alice.secret)).await;
+    let problem = capped.problem(429, "too-many-requests");
+    assert_eq!(
+        capped.header("retry-after"),
+        Some(seconds.to_string().as_str())
+    );
+    let plural = if seconds == 1 { "" } else { "s" };
+    assert_eq!(
+        problem["detail"],
+        format!(
+            "too many wrong codes in the last 24 hours, so the authenticator app is paused (a recovery code still works); try again in {seconds} second{plural}"
+        )
+    );
+    assert!(capped.set_cookies().is_empty());
+}
+
+#[tokio::test]
+async fn ten_wrong_codes_a_day_cap_the_app_whatever_the_owner_does_in_between() {
+    let app = TestApp::frozen(Policy::Production);
+    let alice = enrol(&app, "alice").await;
+    let hours = |n: i64| n * 3_600_000;
+    // Five wrong codes, two hours apart.
+    for _ in 0..5 {
+        app.clock.advance(hours(2));
+        wrong_second_step(&app, &alice.secret).await;
+    }
+    assert_eq!(failed_attempts(&app, alice.user.id), 5);
+    // The owner logs in with a right code: the count in a row starts again (as the throttles and
+    // the rule of #283 want it) ...
+    app.clock.advance(hours(2));
+    let challenge = challenge_of(&app, "alice").await;
+    let done = second(&app, &challenge, &now_digits(&app, &alice.secret)).await;
+    assert_eq!(done.status.as_u16(), 200, "{}", done.text());
+    assert_eq!(failed_attempts(&app, alice.user.id), 0);
+    // ... but not the window: five more wrong codes are the tenth in 20 hours.
+    for _ in 0..5 {
+        app.clock.advance(hours(2));
+        wrong_second_step(&app, &alice.secret).await;
+    }
+    assert_eq!(failed_attempts(&app, alice.user.id), 5);
+    assert_eq!(audited(&app, "login.second_factor_failed"), 10);
+    // The first wrong code was 20 hours ago: the app is capped for four more hours, with the one
+    // problem type of a pause, whatever the right code says.
+    assert_capped(&app, &alice, 14_400).await;
+    // The count in a row did not move (nothing was checked), and no lock was written.
+    assert_eq!(failed_attempts(&app, alice.user.id), 5);
+    assert_eq!(audited(&app, "second_factor.locked"), 0);
+    // A recovery code is never held back: it logs in, and resets the count in a row only.
+    let challenge = challenge_of(&app, "alice").await;
+    let by_recovery = second(&app, &challenge, &alice.codes[0]).await;
+    assert_eq!(by_recovery.status.as_u16(), 200, "{}", by_recovery.text());
+    assert_eq!(failed_attempts(&app, alice.user.id), 0);
+    assert_capped(&app, &alice, 14_400).await;
+    // The wait counts down to the second and ends when the first wrong code is a day old.
+    app.clock.advance(14_399_000);
+    assert_capped(&app, &alice, 1).await;
+    app.clock.advance(1000);
+    let challenge = challenge_of(&app, "alice").await;
+    let open = second(&app, &challenge, &now_digits(&app, &alice.secret)).await;
+    assert_eq!(open.status.as_u16(), 200, "{}", open.text());
+    // The metrics tell the guesses and the unchecked codes apart; no code is in the audit log.
+    let metrics = app.get("/metrics").await.text();
+    assert!(
+        metrics.contains("stuffcloud_auth_rejections_total{reason=\"second_factor_failed\"} 10"),
+        "{metrics}"
+    );
+    assert!(
+        metrics.contains("stuffcloud_auth_rejections_total{reason=\"second_factor_blocked\"} 3"),
+        "{metrics}"
+    );
+}
+
+#[tokio::test]
+async fn the_cap_holds_for_a_step_up_and_a_recovery_code_is_the_way_out() {
+    let app = TestApp::frozen(Policy::Production);
+    let alice = enrol(&app, "alice").await;
+    app.clock.advance(STEP_UP_MS);
+    let now = app.state.now_millis();
+    let hours = |n: i64| n * 3_600_000;
+    // Ten wrong codes in the last 20 hours, two hours apart, written the way the second step
+    // writes them (the throttles of the endpoints are tested elsewhere).
+    for n in 0..10_u8 {
+        let at = now - hours(20) + i64::from(n) * hours(2);
+        let token = token_hash(&Token::from_bytes([n + 40; 32]));
+        let _expires = app.db.create_challenge(alice.user.id, &token, at).unwrap();
+        let wrong = SecondFactor::parse(&digits(&alice.secret, at + 10 * STEP_MS)).unwrap();
+        let _outcome = app.db.complete_challenge(&token, &wrong, at).unwrap();
+    }
+    assert_eq!(failed_attempts(&app, alice.user.id), 10);
+    // A step-up with the right code is not checked: the first wrong code is 20 hours old.
+    let mut browser = alice.browser.clone();
+    let right = now_digits(&app, &alice.secret);
+    let capped = post(
+        &app,
+        STEP_UP,
+        &browser.write_headers(),
+        Some(&json!({"password": PASSPHRASE, "code": right})),
+    )
+    .await;
+    let problem = capped.problem(429, "too-many-requests");
+    assert_eq!(capped.header("retry-after"), Some("14400"));
+    assert!(
+        problem["detail"]
+            .as_str()
+            .unwrap()
+            .starts_with("too many wrong codes in the last 24 hours, "),
+        "{problem}"
+    );
+    assert!(capped.set_cookies().is_empty());
+    assert_eq!(failed_attempts(&app, alice.user.id), 10);
+    // A recovery code steps up at once.
+    let by_recovery = post(
+        &app,
+        STEP_UP,
+        &browser.write_headers(),
+        Some(&json!({"password": PASSPHRASE, "code": alice.codes[0]})),
+    )
+    .await;
+    browser = rotated(&browser, &by_recovery);
+    assert_eq!(failed_attempts(&app, alice.user.id), 0);
+    // The window is still full: the app stays capped for the same four hours.
+    let again = post(
+        &app,
+        STEP_UP,
+        &browser.write_headers(),
+        Some(&json!({"password": PASSPHRASE, "code": now_digits(&app, &alice.secret)})),
+    )
+    .await;
+    again.assert_problem(429, "too-many-requests");
+    assert_eq!(again.header("retry-after"), Some("14400"));
 }

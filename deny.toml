@@ -52,6 +52,20 @@ deny = [
     { crate = "aws-lc-sys", reason = "TLS provider is ring until #277 (ADR 0015 addendum)" },
     { crate = "aws-lc-rs", reason = "TLS provider is ring until #277 (ADR 0015 addendum)" },
     { crate = "openssl-sys", reason = "no OpenSSL in the tree (ADR 0015: rustls only)" },
+    # The crypto gate (scripts/ci/check_crypto.py) finds SHA-1 and the broken hashes by their names in
+    # the source and in the manifests. A dependency renamed in a manifest (`foo = { package = "sha1" }`)
+    # is not found there, but the dependency graph knows it under its real name: these bans close
+    # that gap (#284). `sha1` is allowed only as a direct dependency of `stuffcloud-core`, the one
+    # crate that computes the HMAC-SHA1 of TOTP (RFC 6238, ADR 0020 decision 2); any other crate
+    # that pulls it in fails here, whatever it calls it. `hmac` is not banned: HMAC is no weak
+    # primitive, the gate does not restrict it, and a ban would only break a later dependency
+    # (a key derivation, a token format) that has every right to use it.
+    { crate = "sha1", wrappers = ["stuffcloud-core"], reason = "SHA-1 only inside the HMAC-SHA1 of TOTP (ADR 0020 decision 2; check_crypto.py SHA1_MANIFESTS)" },
+    { crate = "sha-1", reason = "legacy SHA-1 crate: no allowlist (check_crypto.py weak-hash)" },
+    { crate = "sha1_smol", reason = "legacy SHA-1 crate: no allowlist (check_crypto.py weak-hash)" },
+    { crate = "md5", reason = "MD5 is broken: no allowlist (check_crypto.py weak-hash)" },
+    { crate = "md-5", reason = "MD5 is broken: no allowlist (check_crypto.py weak-hash)" },
+    { crate = "md4", reason = "MD4 is broken: no allowlist (check_crypto.py weak-hash)" },
 ]
 
 [sources]

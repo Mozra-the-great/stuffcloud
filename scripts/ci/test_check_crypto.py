@@ -8,6 +8,7 @@ from __future__ import annotations
 import io
 import sys
 import tempfile
+import tomllib
 import unittest
 from contextlib import contextmanager, redirect_stdout
 from collections.abc import Iterator
@@ -47,6 +48,10 @@ FAILING = {
     "sha1": "fn f() { let h = <Sha1 as Digest>::new(); }",
     "sha1  ": "fn f() { let h = sha1 :: compute(data); }",
     "sha1 ": "fn f() { let h = Sha1Core::default(); }",
+    "sha1   ": "fn f() { let d = ring::digest::digest(&ring::digest::SHA1_FOR_LEGACY_USE_ONLY, data); }",
+    "sha1    ": "fn f() { let k = hmac::Key::new(hmac::HMAC_SHA1_FOR_LEGACY_USE_ONLY, key); }",
+    "sha1     ": "fn f() { let a = &signature::RSA_PKCS1_2048_8192_SHA1_FOR_LEGACY_USE_ONLY; }",
+    "sha1      ": "fn f() { pbkdf2::derive(pbkdf2::PBKDF2_HMAC_SHA1, n, salt, p, &mut out); }",
     "weak-hash ": "fn f() { let h = sha_1::compute(data); }",
     "weak-hash  ": "fn f() { let h = Md5::new(); }",
     "weak-hash   ": "fn f() { let h = md_5::compute(data); }",
@@ -78,6 +83,10 @@ class PatternTest(unittest.TestCase):
             'fn f() { let s = "Sha256::new() md5::compute"; let t = r#"Sha1"#; }\n'
             "fn g() { my_hash_password_with_salt_x(); Sha256Digest::new(); from_bytes(buffer); }\n"
             "fn h() { let sha1_like = 1; let md5sum = 2; }\n"
+            "fn i() { let legacy = SHA256_FOR_LEGACY_USE_ONLY; let x = SHA1_FOR_LEGACY_USE_ONLY_NOT; }\n"
+            "fn j() { let a = SHA1_FOR_LEGACY_USE; let b = PBKDF2_HMAC_SHA1_X; let c = PBKDF2_HMAC_SHA256; }\n"
+            "// ring::digest::SHA1_FOR_LEGACY_USE_ONLY and PBKDF2_HMAC_SHA1 in a comment\n"
+            'fn k() { let s = "HMAC_SHA1_FOR_LEGACY_USE_ONLY"; }\n'
         )
         self.assertEqual(check_crypto.check_file(PRODUCT, source), [])
 
@@ -153,6 +162,18 @@ class AllowlistTest(unittest.TestCase):
         elsewhere = check_crypto.check_file(PRODUCT, alias)
         self.assertEqual(len(elsewhere), 2)
         self.assertTrue(all("sha1 in product code" in finding for finding in elsewhere))
+
+    def test_a_ring_constant_is_one_more_hit_at_the_totp_site_and_a_finding_elsewhere(self) -> None:
+        alias = "type HmacSha1 = Hmac<sha1::Sha1>;\n"
+        ring = "fn f() { let k = hmac::Key::new(hmac::HMAC_SHA1_FOR_LEGACY_USE_ONLY, key); }\n"
+        # At the listed site the count of the allowlist no longer matches: it is reviewed.
+        findings = check_crypto.check_file(TOTP, alias + ring)
+        self.assertEqual(len(findings), 1)
+        self.assertIn("sha1 has 3 hit(s), ALLOWLIST expects 2", findings[0])
+        # Anywhere else it is a finding of its own, with its line.
+        elsewhere = check_crypto.check_file(PRODUCT, "\n" + ring)
+        self.assertEqual(len(elsewhere), 1)
+        self.assertTrue(elsewhere[0].startswith(f"{PRODUCT}:2: sha1 in product code"), elsewhere)
 
     def test_weak_hashes_are_never_allowed(self) -> None:
         listed = {(PASSWORD, "weak-hash"): check_crypto.Allowed(1, "a reason that is long enough")}
@@ -314,6 +335,15 @@ class LineNumberTest(unittest.TestCase):
         source = "fn a() { Sha256::new(); }\n\nfn b() { Md5::new(); }\nfn c() { Sha512::new(); }\n"
         self.assertEqual(check_crypto.hits(source), {"sha2": [1, 4], "weak-hash": [3]})
         self.assertEqual(check_crypto.hits("fn a() {}\nfn b() { Sha1::new(); }\n"), {"sha1": [2]})
+        # Every ring constant is one hit, however many words the name has.
+        self.assertEqual(
+            check_crypto.hits(
+                "fn a() { SHA1_FOR_LEGACY_USE_ONLY; }\n"
+                "fn b() { HMAC_SHA1_FOR_LEGACY_USE_ONLY; RSA_PKCS1_1024_8192_SHA1_FOR_LEGACY_USE_ONLY; }\n"
+                "fn c() { PBKDF2_HMAC_SHA1; }\n"
+            ),
+            {"sha1": [1, 2, 2, 3]},
+        )
 
     def test_manifest_lines_are_counted_from_the_first_character(self) -> None:
         self.assertEqual(
@@ -430,6 +460,35 @@ class EncodingTest(unittest.TestCase):
             with mock.patch.object(Path, "read_text", spy), only({}):
                 self.assertEqual(check_crypto.check(root), [])
         self.assertEqual(seen, ["utf-8", "utf-8"])
+
+
+class DenyTomlTest(unittest.TestCase):
+    """`deny.toml` closes the gap of the manifest scan: a renamed dependency (#284)."""
+
+    @staticmethod
+    def bans() -> dict[str, dict[str, object]]:
+        deny = tomllib.loads((REPOSITORY / "deny.toml").read_text(encoding="utf-8"))["bans"]["deny"]
+        return {entry["crate"]: entry for entry in deny}
+
+    def test_every_weak_hash_crate_is_banned_without_a_way_in(self) -> None:
+        bans = self.bans()
+        for name in check_crypto.WEAK_NAMES.split("|"):
+            with self.subTest(name):
+                self.assertIn(name, bans)
+                self.assertNotIn("wrappers", bans[name])
+                self.assertTrue(bans[name]["reason"])
+
+    def test_sha1_is_banned_except_below_the_crate_that_computes_totp(self) -> None:
+        entry = self.bans()[check_crypto.SHA1_NAMES]
+        manifest = tomllib.loads((REPOSITORY / "crates/core/Cargo.toml").read_text(encoding="utf-8"))
+        self.assertIn("crates/core/Cargo.toml", check_crypto.SHA1_MANIFESTS)
+        self.assertEqual(entry["wrappers"], [manifest["package"]["name"]])
+        self.assertTrue(entry["reason"])
+
+    def test_only_the_manifests_of_the_wrapper_and_the_workspace_may_name_sha1(self) -> None:
+        # The deny entry lists crates, the gate lists manifests: they name the same one crate and
+        # the workspace manifest that declares the version.
+        self.assertEqual(sorted(check_crypto.SHA1_MANIFESTS), ["Cargo.toml", "crates/core/Cargo.toml"])
 
 
 if __name__ == "__main__":

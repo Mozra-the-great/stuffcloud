@@ -18,6 +18,11 @@
 //!   [`LOCK_AFTER_FAILURES`] it is locked until a recovery code (or the operator) clears it.
 //!   [`standing`] says which of the three an account is in, [`next_failures`] and [`alert`] are
 //!   the transitions. Only a right second factor resets the count.
+//! - **A rolling cap** on wrong *codes of the authenticator app* (ADR 0020 addendum, #289): at
+//!   most [`CAP_WRONG_CODES`] in any [`CAP_WINDOW_MS`], whatever the owner's right codes in
+//!   between did to the count above. [`in_window`] is the one rule: it says how many wrong codes
+//!   lie in the window and, when the cap is reached, how long until the oldest one that counts
+//!   leaves it.
 
 use std::fmt;
 
@@ -33,6 +38,11 @@ use crate::totp::Code;
 
 /// How long a sign-in challenge is valid: 5 minutes.
 pub const CHALLENGE_TTL_MS: i64 = 5 * MINUTE_MS;
+
+/// How long an authenticator that was started and not yet confirmed waits for its first code:
+/// 15 minutes (ADR 0020 addendum, #284). Long enough to find the phone, scan the code and type
+/// the digits; short enough that a forgotten secret does not linger in the database.
+pub const PENDING_TOTP_TTL_MS: i64 = 15 * MINUTE_MS;
 
 /// How many wrong codes end a challenge.
 pub const MAX_CHALLENGE_FAILURES: u32 = 5;
@@ -61,6 +71,16 @@ pub const FAILURE_WAIT_MAX_MS: i64 = 6 * HOUR_MS;
 /// sign-in and step-up: only a recovery code (or the operator's `2fa-reset`) helps from then
 /// on. NIST SP 800-63B section 5.2.2 allows at most 100 consecutive failed attempts.
 pub const LOCK_AFTER_FAILURES: u32 = 20;
+
+/// The length of the rolling window of the cap on wrong codes of the authenticator app: 24
+/// hours (ADR 0020 addendum, #289).
+pub const CAP_WINDOW_MS: i64 = 24 * HOUR_MS;
+
+/// How many wrong codes of the authenticator app are checked in any [`CAP_WINDOW_MS`]: the tenth
+/// is the last one that is. Unlike the count of wrong ones in a row, a right second factor does
+/// not clear it, so an owner who logs in often does not give a guesser a new budget with every
+/// login: at 3 chances in 10^6 per guess, 10 a day are about 1.1 % a year.
+pub const CAP_WRONG_CODES: usize = 10;
 
 /// The rule of the waits. The count is never forgotten with time (the window cannot pass), only
 /// a right second factor resets it.
@@ -103,6 +123,36 @@ pub fn standing(failures: u32, last_failed_at: i64, now: i64) -> Standing {
         .map_or(Standing::Open, |wait_ms| Standing::Paused { wait_ms })
 }
 
+/// The wrong codes of the authenticator app of an account in the rolling window.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Window {
+    /// How many of the given times lie inside the window.
+    pub count: usize,
+    /// `Some`: the cap is reached and no code is checked for this many more milliseconds (at
+    /// least 1), until the [`CAP_WRONG_CODES`]th newest wrong code leaves the window.
+    pub wait_ms: Option<i64>,
+}
+
+/// What the wrong codes of the authenticator app that were given at `failed_at` (Unix
+/// milliseconds, in any order, for example only the newest [`CAP_WRONG_CODES`] of an account)
+/// mean at `now`. A wrong code counts from the millisecond it was given until
+/// [`CAP_WINDOW_MS`] later: it still counts at `at + CAP_WINDOW_MS - 1` and is forgotten at
+/// `at + CAP_WINDOW_MS`. A time after `now` (a clock that went back) counts too, so a clock
+/// that goes back does not give the budget back.
+#[must_use]
+pub fn in_window(failed_at: &[i64], now: i64) -> Window {
+    let since = now.saturating_sub(CAP_WINDOW_MS);
+    let mut inside: Vec<i64> = failed_at.iter().copied().filter(|at| *at > since).collect();
+    inside.sort_unstable_by(|a, b| b.cmp(a));
+    let wait_ms = inside
+        .get(CAP_WRONG_CODES.saturating_sub(1))
+        .map(|oldest| oldest.saturating_add(CAP_WINDOW_MS).saturating_sub(now));
+    Window {
+        count: inside.len(),
+        wait_ms,
+    }
+}
+
 /// The count after one more wrong second factor: it stops at [`LOCK_AFTER_FAILURES`].
 #[must_use]
 pub const fn next_failures(failures: u32) -> u32 {
@@ -136,6 +186,22 @@ pub const fn alert(before: u32, after: u32) -> Option<FailureAlert> {
     } else {
         None
     }
+}
+
+/// When a pending authenticator started at `started_at` stops waiting for a code (Unix
+/// milliseconds).
+#[must_use]
+pub const fn pending_totp_expires_at(started_at: i64) -> i64 {
+    started_at.saturating_add(PENDING_TOTP_TTL_MS)
+}
+
+/// Whether a pending authenticator started at `started_at` has run out at `now`: the
+/// millisecond of [`pending_totp_expires_at`] is the first one that is too late. A clock that
+/// went back keeps it alive, which costs nothing: it can still only be confirmed from the session
+/// that started it.
+#[must_use]
+pub const fn pending_totp_expired(started_at: i64, now: i64) -> bool {
+    now >= pending_totp_expires_at(started_at)
 }
 
 /// When a step-up made at `stepped_up_at` ends (Unix milliseconds).
@@ -459,6 +525,111 @@ mod tests {
     }
 
     #[test]
+    fn the_numbers_of_the_cap() {
+        assert_eq!(CAP_WINDOW_MS, 86_400_000);
+        assert_eq!(CAP_WRONG_CODES, 10);
+        // The cap is reached before the lock of the consecutive count (20), so it binds an owner
+        // who logs in in between; and it is more than the free failures of one cycle.
+        let cap = u32::try_from(CAP_WRONG_CODES).unwrap();
+        assert!(cap < LOCK_AFTER_FAILURES);
+        assert!(cap > FREE_FAILURES);
+    }
+
+    /// The age, in milliseconds, of the oldest of ten wrong codes given a second apart.
+    const NINE_SECONDS: i64 = 9_000;
+    /// When the oldest of ten wrong codes was given, the newest being at `LAST`.
+    const OLDEST: i64 = LAST - NINE_SECONDS;
+
+    /// `n` wrong codes a second apart, the newest at `newest`.
+    fn spread(n: usize, newest: i64) -> Vec<i64> {
+        (0..n)
+            .map(|index| {
+                newest.saturating_sub(1_000_i64.saturating_mul(i64::try_from(index).unwrap()))
+            })
+            .collect()
+    }
+
+    fn window(count: usize, wait_ms: Option<i64>) -> Window {
+        Window { count, wait_ms }
+    }
+
+    #[test]
+    fn no_wrong_code_is_an_empty_window() {
+        assert_eq!(in_window(&[], LAST), window(0, None));
+        assert_eq!(in_window(&[], LAST), Window::default());
+    }
+
+    #[test]
+    fn the_cap_is_reached_with_the_tenth_wrong_code_and_not_before() {
+        assert_eq!(
+            in_window(&spread(CAP_WRONG_CODES - 1, LAST), LAST),
+            window(9, None)
+        );
+        // The tenth newest is the oldest of ten: 9 s before LAST, and it frees a day after it.
+        let waits = Some(CAP_WINDOW_MS - NINE_SECONDS);
+        assert_eq!(
+            in_window(&spread(CAP_WRONG_CODES, LAST), LAST),
+            window(10, waits)
+        );
+        // More than ten (never stored, but allowed as input) wait for the tenth newest.
+        assert_eq!(in_window(&spread(12, LAST), LAST), window(12, waits));
+        assert_eq!(in_window(&spread(1, LAST), LAST), window(1, None));
+    }
+
+    #[test]
+    fn a_wrong_code_leaves_the_window_to_the_millisecond() {
+        let ten = spread(CAP_WRONG_CODES, LAST);
+        // One millisecond before the oldest leaves, 1 ms of wait is left and all ten count.
+        assert_eq!(
+            in_window(&ten, OLDEST + CAP_WINDOW_MS - 1),
+            window(10, Some(1))
+        );
+        // At that millisecond it is forgotten: nine count, the cap is not reached.
+        assert_eq!(in_window(&ten, OLDEST + CAP_WINDOW_MS), window(9, None));
+        assert_eq!(in_window(&ten, OLDEST + CAP_WINDOW_MS + 1), window(9, None));
+        // The newest leaves a day after it was given, and the last of the others a millisecond
+        // before.
+        assert_eq!(in_window(&ten, LAST + CAP_WINDOW_MS), window(0, None));
+        assert_eq!(in_window(&ten, LAST + CAP_WINDOW_MS - 1), window(1, None));
+    }
+
+    #[test]
+    fn the_order_of_the_times_does_not_matter() {
+        let mut ten = spread(CAP_WRONG_CODES, LAST);
+        let sorted = in_window(&ten, LAST);
+        ten.reverse();
+        assert_eq!(in_window(&ten, LAST), sorted);
+        ten.swap(0, 5);
+        ten.swap(2, 7);
+        assert_eq!(in_window(&ten, LAST), sorted);
+        assert_eq!(sorted.wait_ms, Some(CAP_WINDOW_MS - NINE_SECONDS));
+    }
+
+    #[test]
+    fn old_wrong_codes_do_not_count_towards_the_cap() {
+        // Five fresh ones and five of two days ago: the cap is not reached.
+        let mut mixed = spread(5, LAST);
+        mixed.extend(spread(5, LAST - 2 * CAP_WINDOW_MS));
+        assert_eq!(in_window(&mixed, LAST), window(5, None));
+    }
+
+    #[test]
+    fn a_clock_that_went_back_does_not_give_the_budget_back() {
+        // Ten wrong codes in what is now the future: they all count, and the wait is longer
+        // than a day, never shorter.
+        assert_eq!(
+            in_window(&spread(CAP_WRONG_CODES, LAST + MINUTE), LAST),
+            window(10, Some(CAP_WINDOW_MS + MINUTE - NINE_SECONDS))
+        );
+        // The extremes saturate instead of overflowing.
+        assert_eq!(
+            in_window(&[i64::MAX; 10], i64::MIN),
+            window(10, Some(i64::MAX))
+        );
+        assert_eq!(in_window(&[i64::MIN + 1], i64::MAX), window(0, None));
+    }
+
+    #[test]
     fn a_session_is_fresh_after_its_login_and_after_each_step_up() {
         let created = 1_000_000;
         // The login itself starts the window.
@@ -640,5 +811,36 @@ mod tests {
         };
         assert_eq!(pointers(&long.validate()), ["/password"]);
         assert!(parse_action::<StepUpRequest>(br#"{"code":"123456"}"#).is_err());
+    }
+
+    #[test]
+    fn a_pending_authenticator_waits_fifteen_minutes() {
+        assert_eq!(PENDING_TOTP_TTL_MS, 900_000);
+        // Longer than a sign-in challenge (a person scans a code), shorter than the step-up
+        // a stolen session could be abused over for a whole afternoon.
+        const { assert!(PENDING_TOTP_TTL_MS > CHALLENGE_TTL_MS) };
+        const { assert!(PENDING_TOTP_TTL_MS <= HOUR_MS) };
+        assert_eq!(pending_totp_expires_at(1_000), 901_000);
+        assert_eq!(pending_totp_expires_at(i64::MAX), i64::MAX);
+    }
+
+    #[test]
+    fn a_pending_authenticator_expires_to_the_millisecond() {
+        let started = 1_000_000;
+        assert!(!pending_totp_expired(started, started));
+        assert!(!pending_totp_expired(
+            started,
+            started + PENDING_TOTP_TTL_MS - 1
+        ));
+        assert!(pending_totp_expired(started, started + PENDING_TOTP_TTL_MS));
+        assert!(pending_totp_expired(
+            started,
+            started + PENDING_TOTP_TTL_MS + 1
+        ));
+        // A clock that went back does not end it early.
+        assert!(!pending_totp_expired(started, started - 1));
+        assert!(!pending_totp_expired(started, 0));
+        // Saturating arithmetic: a start at the end of time never expires before it.
+        assert!(!pending_totp_expired(i64::MAX, i64::MAX - 1));
     }
 }

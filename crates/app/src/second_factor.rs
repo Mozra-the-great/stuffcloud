@@ -3,14 +3,17 @@
 //!
 //! All paths are below `/api/v1`:
 //!
-//! - `GET /account/second-factor` (`account:read`): the state of the authenticator and how many
-//!   recovery codes are left. Never a secret.
+//! - `GET /account/second-factor` (`account:read`): the state of the authenticator, how many
+//!   recovery codes are left and the wrong codes in a row (`failed_attempts`, `last_failed_at`:
+//!   what the owner needs to see an attack without a mailer). Never a secret.
 //! - `POST /account/totp` (`account:write`, step-up): starts an enrolment and answers with the
 //!   new secret and its `otpauth://` URI **once**; the secret is stored pending and never
-//!   returned or logged again.
+//!   returned or logged again. The enrolment is bound to the session that started it and waits
+//!   [`stuffcloud_core::second_factor::PENDING_TOTP_TTL_MS`] (15 minutes) for its first code.
 //! - `POST /account/totp/confirm` (browser session): the first code of the new app activates
 //!   it, answers with the ten recovery codes **once**, and ends the account's other sessions.
-//!   The confirming session gets new tokens (see below).
+//!   Only the session that started the enrolment can confirm it, and only while it has not
+//!   expired (409 otherwise). The confirming session gets new tokens (see below).
 //! - `DELETE /account/totp` (`account:write`, step-up): switches the second factor off; the
 //!   session that did it gets new tokens (see below).
 //! - `POST /account/recovery-codes` (`account:write`, step-up): a new set of ten; the old
@@ -43,7 +46,21 @@
 //! never held back. Every wrong one is the unsampled audit event `login.second_factor_failed`
 //! (`step_up.second_factor_failed`), the metric `second_factor_failed`, and, where the count
 //! crosses the five or reaches the lock, a mail to the account's address when the mailer is set
-//! up ([`crate::mail::FailureJob`]).
+//! up ([`crate::mail::FailureJob`]). A second step that was **not checked** because the app is
+//! paused or locked is no guess, so it does not count against the account, but it counts as a
+//! light failure for the client address (no refund): nobody can make the server open write
+//! transactions at will with a valid challenge in hand ([`crate::throttle::Reservation::blocked`]).
+//!
+//! **A rolling cap** (ADR 0020 addendum, #289) bounds what the count in a row cannot: it is
+//! reset by every right second factor, so an owner who logs in often would give a guesser who
+//! holds the password a new budget with each login. Every wrong *code* of the authenticator app
+//! (not a recovery code) is also written to a window of 24 hours that a right second factor does
+//! not clear and a restart does not forget; at ten of them no code is checked until the oldest
+//! is a day old: `429` with `Retry-After` and the detail "too many wrong codes in the last 24
+//! hours" (the same problem type, the metric `second_factor_blocked` and the address failure as
+//! for a pause). A recovery code is never held back, so it is the owner's way out; only the
+//! holder of the password can raise the count (the second step needs a challenge, a step-up the
+//! password), so it tells a stranger nothing.
 
 use axum::Json;
 use axum::body::Body;
@@ -54,15 +71,16 @@ use axum::response::{IntoResponse, Response};
 use serde::Serialize;
 use stuffcloud_core::account::{Identifier, Login};
 use stuffcloud_core::field::FieldErrorCode;
-use stuffcloud_core::recovery::{CODE_BYTES, COUNT, RecoveryCode, set_from};
+use stuffcloud_core::recovery::{CODE_BYTES, COUNT, RecoveryCode, SALT_BYTES, set_from};
 use stuffcloud_core::second_factor::{
     SecondFactor, SecondFactorLoginRequest, StepUpRequest, TotpConfirmRequest, fresh_until,
+    pending_totp_expires_at,
 };
 use stuffcloud_core::token::Token;
 use stuffcloud_core::totp::{Code, Secret, provisioning_uri};
 use stuffcloud_db::{
-    Blocked, ChallengeOutcome, Confirmation, Disabling, Enrolment, Failure, RecoveryHash,
-    SecondFactorStatus, Session, StepUpOutcome, TotpState, User, recovery_hash, token_hash,
+    Blocked, ChallengeOutcome, Confirmation, Disabling, Enrolment, Failure, RecoveryEntry,
+    SecondFactorStatus, Session, StepUpOutcome, TotpState, User, recovery_entry, token_hash,
 };
 use utoipa::ToSchema;
 
@@ -131,6 +149,11 @@ pub struct SecondFactorState {
     /// When the current set of recovery codes was made (RFC 3339, UTC).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub recovery_codes_generated_at: Option<String>,
+    /// Wrong codes in a row since the last right second factor: after 5 the authenticator app is paused, at 20 it is locked, and a recovery code is never held back.
+    pub failed_attempts: u32,
+    /// When the latest wrong code was given (RFC 3339, UTC); only while `failed_attempts` is above 0.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub last_failed_at: Option<String>,
 }
 
 /// `POST /api/v1/account/totp`: the one time the secret is shown.
@@ -149,6 +172,8 @@ pub struct TotpEnrolment {
     pub digits: usize,
     /// Seconds a code is valid.
     pub period: i64,
+    /// When the enrolment runs out (RFC 3339, UTC): the first code must be confirmed before, by this session.
+    pub expires_at: String,
 }
 
 /// `POST /api/v1/account/recovery-codes`: the one time the codes are shown.
@@ -220,15 +245,18 @@ fn random<const N: usize>() -> Result<[u8; N], Problem> {
     Ok(bytes)
 }
 
-/// A new set of recovery codes and their hashes.
-fn new_recovery_set() -> Result<(Vec<RecoveryCode>, Vec<RecoveryHash>), Problem> {
+/// A new set of recovery codes and what is stored for them: each with a fresh random salt.
+fn new_recovery_set() -> Result<(Vec<RecoveryCode>, Vec<RecoveryEntry>), Problem> {
     let mut random_codes = [[0_u8; CODE_BYTES]; COUNT];
     for code in &mut random_codes {
         *code = random::<CODE_BYTES>()?;
     }
     let codes = set_from(&random_codes);
-    let hashes = codes.iter().map(recovery_hash).collect();
-    Ok((codes, hashes))
+    let entries = codes
+        .iter()
+        .map(|code| Ok(recovery_entry(code, random::<SALT_BYTES>()?)))
+        .collect::<Result<Vec<_>, Problem>>()?;
+    Ok((codes, entries))
 }
 
 /// The recovery codes as they are shown.
@@ -263,11 +291,13 @@ fn browser_identity(parts: &Parts) -> Result<(User, Session), Problem> {
 }
 
 /// The answer to a second factor that was not checked: the authenticator app is paused (429
-/// with `Retry-After`) or locked (403). Counted as `second_factor_blocked`.
+/// with `Retry-After`, after wrong codes in a row or at the cap of 24 hours) or locked (403).
+/// Counted as `second_factor_blocked`.
 fn blocked_problem(state: &AppState, blocked: Blocked, method: &str) -> Problem {
     note_rejection(state, REASON_SECOND_FACTOR_BLOCKED, method);
     match blocked {
         Blocked::Paused { wait_ms } => Problem::second_factor_paused(wait_ms),
+        Blocked::Capped { wait_ms } => Problem::second_factor_capped(wait_ms),
         Blocked::Locked => Problem::second_factor_locked(),
     }
 }
@@ -302,6 +332,8 @@ fn describe_state(status: SecondFactorStatus) -> Result<SecondFactorState, Probl
             .recovery_codes_generated_at
             .map(rfc3339)
             .transpose()?,
+        failed_attempts: status.failed_attempts,
+        last_failed_at: status.last_failed_at.map(rfc3339).transpose()?,
     })
 }
 
@@ -309,7 +341,10 @@ async fn state_inner(state: &AppState, request: Request<Body>) -> Result<Respons
     let (parts, _body) = request.into_parts();
     let (user, _session) = identity(&parts)?;
     let user_id = user.id;
-    let status = state.db(move |db| db.second_factor_status(user_id)).await?;
+    let now = state.now_millis();
+    let status = state
+        .db(move |db| db.second_factor_status(user_id, now))
+        .await?;
     Ok(Json(describe_state(status)?).into_response())
 }
 
@@ -320,7 +355,7 @@ async fn state_inner(state: &AppState, request: Request<Body>) -> Result<Respons
     tag = "account",
     operation_id = "getSecondFactor",
     responses(
-        (status = 200, description = "The state of the authenticator and the recovery codes (never a secret or a code)", body = SecondFactorState),
+        (status = 200, description = "The state of the authenticator, the recovery codes and the wrong second factors in a row (never a secret or a code); a pending authenticator that ran out counts as none", body = SecondFactorState),
         (status = 401, description = "Not authenticated", body = ProblemBody, content_type = "application/problem+json"),
         (status = 403, description = "The token lacks the scope account:read", body = ProblemBody, content_type = "application/problem+json"),
     ),
@@ -333,14 +368,15 @@ pub async fn get_second_factor(State(state): State<AppState>, request: Request<B
 
 async fn begin_inner(state: &AppState, request: Request<Body>) -> Result<Response, Problem> {
     let (parts, _body) = request.into_parts();
-    let (user, _session) = identity(&parts)?;
+    let (user, session) = browser_identity(&parts)?;
     let user_id = user.id;
+    let session_id = session.id;
     let secret = Secret::from_bytes(random()?);
     let issuer = state.auth().app_origin.host().to_owned();
     let now = state.now_millis();
     let stored = secret.clone();
     match state
-        .db(move |db| db.begin_totp(user_id, &stored, now))
+        .db(move |db| db.begin_totp(user_id, &stored, Some(session_id), now))
         .await?
     {
         Enrolment::Started => {}
@@ -361,6 +397,7 @@ async fn begin_inner(state: &AppState, request: Request<Body>) -> Result<Respons
             algorithm: "SHA1".to_owned(),
             digits: stuffcloud_core::totp::DIGITS,
             period: stuffcloud_core::totp::PERIOD_SECS,
+            expires_at: rfc3339(pending_totp_expires_at(now))?,
         }),
     )
         .into_response())
@@ -376,7 +413,7 @@ async fn begin_inner(state: &AppState, request: Request<Body>) -> Result<Respons
         ("X-CSRF-Token" = String, Header, description = "The CSRF token from GET /api/v1/auth/session"),
     ),
     responses(
-        (status = 201, description = "A new secret is stored as pending and shown now, once; confirm it with a code from the app (an earlier pending secret is replaced)", body = TotpEnrolment),
+        (status = 201, description = "A new secret is stored as pending and shown now, once; confirm it with a code from the app, from this session, before `expires_at` (15 minutes; an earlier pending secret is replaced)", body = TotpEnrolment),
         (status = 401, description = "Not authenticated", body = ProblemBody, content_type = "application/problem+json"),
         (status = 403, description = "A browser session is needed (not an API token), and it must have confirmed the password recently (step-up-required), or the Origin or CSRF check failed", body = ProblemBody, content_type = "application/problem+json"),
         (status = 409, description = "The account has an active authenticator; remove it first", body = ProblemBody, content_type = "application/problem+json"),
@@ -402,7 +439,7 @@ async fn confirm_inner(state: &AppState, request: Request<Body>) -> Result<Respo
         .throttles()
         .reserve_login(client.bucket, id_key(user_id), false, now)
         .map_err(|wait| throttled(state, wait, method))?;
-    let (codes, hashes) = new_recovery_set()?;
+    let (codes, entries) = new_recovery_set()?;
     let tokens = IssuedTokens::generate()?;
     let rotation = tokens.rotation();
     let session_id = session.id;
@@ -411,7 +448,7 @@ async fn confirm_inner(state: &AppState, request: Request<Body>) -> Result<Respo
             db.confirm_totp(
                 user_id,
                 &code,
-                &hashes,
+                &entries,
                 Some(session_id),
                 Some(&rotation),
                 now,
@@ -442,6 +479,20 @@ async fn confirm_inner(state: &AppState, request: Request<Body>) -> Result<Respo
                 "no authenticator is waiting for a code; start one with POST /api/v1/account/totp",
             ))
         }
+        Confirmation::Expired => {
+            reservation.refund();
+            Err(Problem::with_detail(
+                ProblemKind::Conflict,
+                "the authenticator waited too long for its first code; start a new one with POST /api/v1/account/totp",
+            ))
+        }
+        Confirmation::OtherSession => {
+            reservation.refund();
+            Err(Problem::with_detail(
+                ProblemKind::Conflict,
+                "the authenticator was started in another session; confirm it there, or start a new one in this session with POST /api/v1/account/totp",
+            ))
+        }
         Confirmation::WrongCode => {
             reservation.failed(now);
             note_rejection(state, REASON_LOGIN_FAILED, method);
@@ -469,7 +520,7 @@ async fn confirm_inner(state: &AppState, request: Request<Body>) -> Result<Respo
         (status = 400, description = "Malformed body", body = ProblemBody, content_type = "application/problem+json"),
         (status = 401, description = "Not authenticated, or the session ended while the request was handled (nothing was changed)", body = ProblemBody, content_type = "application/problem+json"),
         (status = 403, description = "A browser session is needed (not an API token), or the Origin or CSRF check failed", body = ProblemBody, content_type = "application/problem+json"),
-        (status = 409, description = "No authenticator is waiting for a code", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 409, description = "No authenticator is waiting for a code, it waited longer than 15 minutes, or another session started it", body = ProblemBody, content_type = "application/problem+json"),
         (status = 415, description = "Body is not JSON", body = ProblemBody, content_type = "application/problem+json"),
         (status = 422, description = "Invalid fields: not six digits, a wrong code", body = ProblemBody, content_type = "application/problem+json"),
         (status = 429, description = "Too many wrong codes; see Retry-After", body = ProblemBody, content_type = "application/problem+json",
@@ -536,10 +587,10 @@ async fn regenerate_inner(state: &AppState, request: Request<Body>) -> Result<Re
     let (parts, _body) = request.into_parts();
     let (user, _session) = identity(&parts)?;
     let user_id = user.id;
-    let (codes, hashes) = new_recovery_set()?;
+    let (codes, entries) = new_recovery_set()?;
     let now = state.now_millis();
     let replaced = state
-        .db(move |db| db.regenerate_recovery_codes(user_id, &hashes, now))
+        .db(move |db| db.regenerate_recovery_codes(user_id, &entries, now))
         .await?;
     if replaced {
         Ok(Json(show_codes(&codes, now)?).into_response())
@@ -646,7 +697,8 @@ async fn login_second_inner(state: &AppState, request: Request<Body>) -> Result<
         }
         ChallengeOutcome::Blocked { blocked, .. } => {
             // Nothing was checked, so nothing was guessed: the account's count is not raised.
-            reservation.refund();
+            // The attempt still cost a write transaction, so the address pays a failure.
+            reservation.blocked(now);
             return Err(blocked_problem(state, blocked, method));
         }
         ChallengeOutcome::Unknown => {
@@ -779,8 +831,9 @@ async fn step_up_inner(state: &AppState, request: Request<Body>) -> Result<Respo
             ))
         }
         StepUpOutcome::Blocked(blocked) => {
-            // The password was right and the code was not checked: no guess, no failure.
-            reservation.refund();
+            // The password was right and the code was not checked: no guess, so no failure for
+            // the account, but the address pays one for the work it caused.
+            reservation.blocked(now);
             Err(blocked_problem(state, blocked, method))
         }
         StepUpOutcome::NoSession => {
@@ -818,4 +871,43 @@ pub async fn step_up(State(state): State<AppState>, request: Request<Body>) -> R
     step_up_inner(&state, request)
         .await
         .unwrap_or_else(IntoResponse::into_response)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_recovery_set_has_ten_codes_each_with_a_salt_of_its_own() {
+        let (codes, entries) = new_recovery_set().unwrap();
+        assert_eq!(codes.len(), COUNT);
+        assert_eq!(entries.len(), COUNT);
+        let mut salts: Vec<[u8; SALT_BYTES]> = entries.iter().map(|entry| entry.salt).collect();
+        // Every entry is the one of its code with its own salt, and nothing is all zeros (an
+        // unfilled buffer).
+        for (code, entry) in codes.iter().zip(&entries) {
+            assert_eq!(*entry, recovery_entry(code, entry.salt));
+            assert_ne!(entry.salt, [0; SALT_BYTES]);
+        }
+        salts.sort_unstable();
+        salts.dedup();
+        assert_eq!(salts.len(), COUNT, "no two codes share a salt");
+        // The next set shares neither a code nor a salt with this one.
+        let (other_codes, other_entries) = new_recovery_set().unwrap();
+        for (code, entry) in other_codes.iter().zip(&other_entries) {
+            assert!(!codes.contains(code));
+            assert!(entries.iter().all(|old| old.salt != entry.salt));
+        }
+    }
+
+    #[test]
+    fn the_shown_codes_are_the_text_of_the_stored_ones() {
+        let (codes, _entries) = new_recovery_set().unwrap();
+        let shown = show_codes(&codes, 1_763_510_400_000).unwrap();
+        assert_eq!(shown.generated_at, "2025-11-19T00:00:00Z");
+        assert_eq!(shown.codes.len(), COUNT);
+        for (text, code) in shown.codes.iter().zip(&codes) {
+            assert_eq!(RecoveryCode::parse(text).unwrap(), *code);
+        }
+    }
 }

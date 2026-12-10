@@ -18,7 +18,11 @@ Rust scanner of `check_cookies.py`):
   token or salt built from bytes written into the source.
 * `sha2`: `Sha224`/`Sha256`/`Sha384`/`Sha512` hashing (`::digest`, `::new`, `::default`,
   `::new_with_prefix`): fine for keys, checksums and lookups, never for passwords.
-* `sha1`: SHA-1 in code (`sha1::`, `Sha1`, `Sha1Core`). The one legitimate use is HMAC-SHA1 of
+* `sha1`: SHA-1 in code (`sha1::`, `Sha1`, `Sha1Core`, and the constants of `ring` that name
+  it: `ring::digest::SHA1_FOR_LEGACY_USE_ONLY`, `ring::hmac::HMAC_SHA1_FOR_LEGACY_USE_ONLY`, every
+  other `*SHA1_FOR_LEGACY_USE_ONLY` of ring's signature and HKDF modules, `PBKDF2_HMAC_SHA1`;
+  ring is in the tree through rustls, so neither the manifest scan nor the `deny.toml` ban
+  sees it). The one legitimate use is HMAC-SHA1 of
   the TOTP second factor (RFC 6238, A-05, ADR 0020): every authenticator app computes it, and
   HMAC does not rely on the collision resistance that SHA-1 lacks. It may appear only at the
   call sites listed in `ALLOWLIST`, and the `sha1` crate only in the manifests of
@@ -62,7 +66,9 @@ PATTERNS: dict[str, re.Pattern[str]] = {
         r"\bfrom_bytes\s*\(\s*\[|\bSaltString\s*::\s*from_b64\s*\(|\bSalt\s*::\s*from\s*\("
     ),
     "sha2": re.compile(r"\bSha(?:224|256|384|512)\s*::\s*(?:digest|new|default|new_with_prefix)\b"),
-    "sha1": re.compile(r"\bsha1\s*::|\bSha1(?:Core)?\b"),
+    "sha1": re.compile(
+        r"\bsha1\s*::|\bSha1(?:Core)?\b|\b\w*SHA1_FOR_LEGACY_USE_ONLY\b|\bPBKDF2_HMAC_SHA1\b"
+    ),
     "weak-hash": re.compile(r"\b(?:md5|md_5|md4|sha_1|sha1_smol)\s*::|\b(?:Md5|Md4|Md5Core)\b"),
 }
 
@@ -91,8 +97,9 @@ ALLOWLIST: dict[tuple[str, str], Allowed] = {
     ),
     ("crates/db/src/second_factor.rs", "sha2"): Allowed(
         1,
-        "recovery_hash: a recovery code is 80 random bits, stored as a domain-separated SHA-256 "
-        "(no salt or stretching needed at that entropy)",
+        "recovery_digest: a recovery code is 80 random bits, stored as a SHA-256 over a domain, a "
+        "fresh random salt of its own and the code (ADR 0020 addendum, #284; no stretching "
+        "needed at that entropy)",
     ),
     ("crates/db/src/store.rs", "sha2"): Allowed(
         1, "etag_for: the strong entity tag of a resource, a content hash and not a secret"

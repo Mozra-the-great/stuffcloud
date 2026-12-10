@@ -53,6 +53,16 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "second_factor_failures",
         sql: include_str!("../migrations/0005_second_factor_failures.sql"),
     },
+    Migration {
+        version: 6,
+        name: "second_factor_hardening",
+        sql: include_str!("../migrations/0006_second_factor_hardening.sql"),
+    },
+    Migration {
+        version: 7,
+        name: "second_factor_window",
+        sql: include_str!("../migrations/0007_second_factor_window.sql"),
+    },
 ];
 
 /// What [`migrate`] did.
@@ -394,6 +404,7 @@ mod tests {
                 "resources",
                 "schema_migrations",
                 "second_factor_challenges",
+                "second_factor_failures",
                 "sessions",
                 "sqlite_sequence",
                 "users"

@@ -5,8 +5,11 @@
 //! ones (which voids the old set). A [`RecoveryCode`] is 80 random bits, written as 16 base32
 //! symbols in four groups (`ABCD-EFGH-IJKL-MNOP`; the alphabet has no `0`, `1`, `8` or `9`, so
 //! the usual mix-ups cannot happen). 80 bits are far beyond what an online guess (the sign-in
-//! throttles of `app`) or an offline one (the database stores a SHA-256 hash) can reach, which
-//! is why a fast hash is enough here and a password hash would only cost time.
+//! throttles of `app`) can reach. Offline, the database stores for each code a fresh random
+//! [`SALT_BYTES`]-byte salt and a SHA-256 over domain, salt and code (ADR 0020 addendum, #284):
+//! the salt makes every code its own 2^80 search with no shared table, and the entropy, not an
+//! iteration count, is what carries the cost, so a password hash would only slow down the one
+//! request of a person who has lost their phone.
 //!
 //! The text a person types is normalised ([`RecoveryCode::parse`]): case, spaces and hyphens do
 //! not matter. This crate does no I/O, so it never creates a code: `app` fills the bytes from the
@@ -21,6 +24,10 @@ pub const COUNT: usize = 10;
 
 /// Random bytes in a code: 80 bits.
 pub const CODE_BYTES: usize = 10;
+
+/// Random bytes of the salt stored with each code (128 bits; NIST SP 800-63B asks for at
+/// least 32). The database stores it next to the hash; `app` fills it from the random source.
+pub const SALT_BYTES: usize = 16;
 
 /// Symbols in a code without its hyphens.
 pub const CODE_SYMBOLS: usize = 16;
@@ -141,6 +148,8 @@ mod tests {
         assert_eq!(CODE_BYTES * 8, 80);
         assert_eq!(CODE_SYMBOLS * 5, CODE_BYTES * 8);
         assert_eq!(MAX_INPUT_LEN, 32);
+        // 128 bits of salt, far above the 32 bits NIST SP 800-63B asks for.
+        assert_eq!(SALT_BYTES, 16);
     }
 
     #[test]

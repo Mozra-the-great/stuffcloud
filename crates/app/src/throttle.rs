@@ -397,6 +397,15 @@ impl Reservation<'_> {
         self.settle(Outcome::Failed, Outcome::Failed, now);
     }
 
+    /// The attempt was not checked because the second factor it carried is paused or locked: no
+    /// guess was made, so the account keeps its failures, but the client address books one (a
+    /// light failure, no refund). Without it a caller with a valid challenge or session could
+    /// make the server open write transactions without any limit; with it an address gets
+    /// [`CLIENT_RULE`]'s free attempts and then waits.
+    pub fn blocked(mut self, now: i64) {
+        self.settle(Outcome::Failed, Outcome::Refunded, now);
+    }
+
     /// The attempt was not checked, or the check passed without being a login (a valid reset
     /// token, a correct current password): nothing is counted.
     pub fn refund(mut self) {

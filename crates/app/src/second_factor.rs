@@ -26,7 +26,7 @@
 //! the confirmation of an authenticator and switching it off store new session and CSRF tokens
 //! in the transaction that makes the change, so a copy of the old token never profits from it
 //! (it is `401` from then on) and a copy that was taken before a step-up cannot ride on it. The
-//! new cookies are set through [`crate::auth::set_rotated_cookies`], the new CSRF token is in
+//! new cookies are set through `crate::auth::set_rotated_cookies`, the new CSRF token is in
 //! the body. The account's other sessions behave as before: a step-up leaves them alone,
 //! confirming ends them, switching off ends them when the authenticator was active.
 //!

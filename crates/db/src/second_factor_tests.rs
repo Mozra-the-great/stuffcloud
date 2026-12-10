@@ -1841,13 +1841,19 @@ proptest! {
                         prop_assert_eq!(outcome, blocked(&alice, Blocked::Locked));
                     } else {
                         model = before + 1;
-                        prop_assert!(matches!(outcome, ChallengeOutcome::Rejected { .. }));
+                        prop_assert!(
+                            matches!(outcome, ChallengeOutcome::Rejected { .. }),
+                            "{outcome:?}"
+                        );
                     }
                 }
                 Step::WrongRecoveryCode => {
                     let outcome = attempt(&db, &alice, token, &stranger(), now);
                     model = (before + 1).min(LOCK_AFTER_FAILURES);
-                    prop_assert!(matches!(outcome, ChallengeOutcome::Rejected { .. }));
+                    prop_assert!(
+                            matches!(outcome, ChallengeOutcome::Rejected { .. }),
+                            "{outcome:?}"
+                        );
                 }
                 Step::RightRecoveryCode => {
                     if let Some(code) = unused.next() {

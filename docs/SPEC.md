@@ -339,8 +339,10 @@ Authentication
   addendum. Registrations: 5 per address, then waits up to an hour. Argon2id parameters below
   OWASP's minimum pairs are refused.
 - Password reset: a reset token is single use, valid for 60 minutes, stored as a hash, and ends
-  every session of the account when redeemed. Without SMTP an admin issues the link
-  (`POST /api/v1/admin/users/{login}/password-reset`) or the operator does on the host
+  every session **and every API token** of the account (with what they made) when redeemed.
+  Without SMTP an admin issues the link (`POST /api/v1/admin/users/{login}/password-reset`, only
+  from a browser session with a fresh step-up, never with an API token: #299) or the operator
+  does on the host
   (`stuffcloud-app reset-link <login>`; for an admin account only the host command issues one);
   with SMTP (A-10, ADR 0015) the account asks for it itself: `POST
   /api/v1/auth/password-reset/request` (login name or address, language `de` or `en`) answers `202`
@@ -350,13 +352,15 @@ Authentication
   at most one link per 5 minutes and three an hour, and a valid link of an admin is not replaced;
   admin accounts get no link by mail. Without SMTP the request is `409
   mail-not-configured` and `GET /api/v1/features` says `{"mail": false}`. A password change needs the
-  current password, ends the account's other sessions and voids an open reset link.
+  current password, ends the account's other sessions and voids an open reset link; it leaves
+  the account's API tokens alone.
 - Sessions: `__Host-` prefixed, HttpOnly, Secure, SameSite=Lax cookies, host-only on the
   app address (no `Domain=` attribute); `Origin` check and CSRF token on every
   state-changing request (section 5.5). Session tokens are random, stored only as hashes,
   end after an idle and an absolute timeout (deployment configuration, defaults 8 hours and
   7 days), are never reused across a login (fixation) and end on logout, "logout everywhere"
-  and a role change. At most `STUFFCLOUD_SESSION_MAX_PER_USER` sessions per account (default 10):
+  (`DELETE /api/v1/auth/sessions`; with `?revoke_tokens=true` it revokes the account's API
+  tokens too) and a role change. At most `STUFFCLOUD_SESSION_MAX_PER_USER` sessions per account (default 10):
   a login beyond it ends the oldest. Expired sessions and tokens are purged every 10 minutes.
   The client gets the CSRF token from `GET /api/v1/auth/session` and sends
   it as `X-CSRF-Token`; requests with a well-formed `Authorization: Bearer` header (tokens) are
@@ -612,6 +616,13 @@ configuration can be managed as code.
   token has a pace of 10 requests a second, up to 300 at once (429 beyond). Service accounts are
   `/api/v1/admin/service-accounts/{login}` (`admin:users:*`, the writable shape is the role);
   deleting one revokes its tokens.
+- Provenance (#299, ADR 0023 addendum): a token made by a token records it (`meta.issued_by`, the
+  issuer's `meta.id`); revoking or rotating the issuer, or narrowing it below what a child holds
+  (fewer scopes, an earlier expiry), revokes the children and what they made, and the answer
+  lists them (`cascaded`). `DELETE /api/v1/tokens` and `DELETE /api/v1/admin/users/{login}/tokens`
+  revoke every token of an account with what they made (`tokens:write`, `admin:tokens:write`;
+  `stuffcloud-app token revoke-all <login>`). Every write of the token and admin areas is
+  audited with the account and the credential: `user:<id>/session` or `user:<id>/token:<id>`.
 
 ### 10.5 CLI
 - The `cli` crate: one static binary per platform, using the same `core` types (and the same
@@ -624,7 +635,7 @@ configuration can be managed as code.
 - Exit codes: `0` success, `1` error, `2` changes present (with `--detailed-exitcode`), `3`
   precondition failed (changed since read), `4` usage error.
 - Until the `cli` crate exists (H-13), the app binary has host commands that work on the
-  host's database as the operator: `stuffcloud-app token list|get|put|rotate|revoke` and
+  host's database as the operator: `stuffcloud-app token list|get|put|rotate|revoke|revoke-all` and
   `service-account list|get|put|delete` (A-08) cover every token and service-account
   operation with the API's JSON documents, and a test keeps them in step with the OpenAPI
   document (the settings group `tokens` is a listed exception: API and bootstrap file).

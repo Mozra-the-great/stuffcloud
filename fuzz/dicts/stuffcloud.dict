@@ -34,6 +34,7 @@
 "*"
 ", "
 "dry_run"
+"revoke_tokens"
 "=true"
 "=false"
 "&"

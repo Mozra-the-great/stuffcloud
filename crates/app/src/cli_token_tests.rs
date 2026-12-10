@@ -204,6 +204,44 @@ fn the_operator_issues_rotates_and_revokes_tokens() {
 }
 
 #[test]
+fn the_operator_revokes_every_token_of_an_account() {
+    let (_dir, env, db) = instance();
+    let _ = ok(&["service-account", "put", "robot", "admin"], &env);
+    let _ = ok(&["service-account", "put", "other", "user"], &env);
+    let first = secret_of(&ok(&["token", "put", "robot", "one"], &env));
+    let second = secret_of(&ok(&["token", "put", "robot", "two"], &env));
+    let spared = secret_of(&ok(&["token", "put", "other", "keep"], &env));
+    // A dry run lists them and changes nothing.
+    let would = ok(&["token", "revoke-all", "robot", "--dry-run"], &env);
+    assert_eq!(would["dry_run"], true);
+    assert_eq!(would["revoked"], 2);
+    assert_eq!(would["tokens"].as_array().unwrap().len(), 2);
+    assert!(active(&db, &first) && active(&db, &second));
+    // The real one ends them, never shows a secret, and leaves other accounts alone.
+    let done = ok(&["token", "revoke-all", "robot"], &env);
+    assert_eq!(done["dry_run"], false);
+    assert_eq!(done["revoked"], 2);
+    let names: Vec<&str> = done["tokens"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|token| token["meta"]["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, ["one", "two"]);
+    assert!(!done.to_string().contains(&first.expose()));
+    assert!(!active(&db, &first) && !active(&db, &second));
+    assert!(active(&db, &spared));
+    // Idempotent: nothing left to revoke is an empty answer, not an error.
+    let again = ok(&["token", "revoke-all", "robot"], &env);
+    assert_eq!(again["revoked"], 0);
+    assert_eq!(again["tokens"], serde_json::json!([]));
+    assert_eq!(
+        failed(&["token", "revoke-all", "nobody"], &env),
+        "Not found (404): account \"nobody\" does not exist"
+    );
+}
+
+#[test]
 fn the_operator_may_issue_a_persons_token() {
     let (_dir, env, db) = instance();
     let _ = db
@@ -245,6 +283,10 @@ fn token_commands_need_their_words_and_a_ready_database() {
         &["token", "get", "a", "b", "--dry-run"][..],
         &["token", "rotate", "a", "b", "--scope", "sites:read"][..],
         &["token", "revoke", "a", "b", "--expires", "never"][..],
+        &["token", "revoke-all"][..],
+        &["token", "revoke-all", "a", "b"][..],
+        &["token", "revoke-all", "a", "--scope", "sites:read"][..],
+        &["token", "revoke-all", "a", "--expires", "never"][..],
         &["service-account"][..],
         &["service-account", "list", "--dry-run"][..],
         &["service-account", "get", "a", "--dry-run"][..],
@@ -332,11 +374,13 @@ fn a_problem_reads_as_one_message() {
 /// Every token and service-account operation of the API with its host command. The settings
 /// group `tokens` is set like every other settings group: through the API and the bootstrap
 /// file; its command arrives with the `stuffcloud` client (H-13, #57).
-const PARITY: [(&str, &str); 15] = [
+const PARITY: [(&str, &str); 17] = [
     ("listTokens", "token list [<login>]"),
     ("getToken", "token get <login> <name>"),
     ("putToken", "token put <login> <name>"),
     ("revokeToken", "token revoke <login> <name>"),
+    ("revokeAllTokens", "token revoke-all <login>"),
+    ("revokeAllUserTokens", "token revoke-all <login>"),
     ("rotateToken", "token rotate <login> <name>"),
     ("listAllTokens", "token list [<login>]"),
     ("listUserTokens", "token list [<login>]"),

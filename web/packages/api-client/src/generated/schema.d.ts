@@ -219,7 +219,8 @@ export interface paths {
         readonly get: operations["listUserTokens"];
         readonly put?: never;
         readonly post?: never;
-        readonly delete?: never;
+        /** `DELETE /api/v1/admin/users/{login}/tokens`. */
+        readonly delete: operations["revokeAllUserTokens"];
         readonly options?: never;
         readonly head?: never;
         readonly patch?: never;
@@ -538,7 +539,8 @@ export interface paths {
         readonly get: operations["listTokens"];
         readonly put?: never;
         readonly post?: never;
-        readonly delete?: never;
+        /** `DELETE /api/v1/tokens`. */
+        readonly delete: operations["revokeAllTokens"];
         readonly options?: never;
         readonly head?: never;
         readonly patch?: never;
@@ -669,6 +671,12 @@ export interface components {
              * @description How many sessions were ended (the current one included).
              */
             readonly ended: number;
+            /**
+             * Format: int64
+             * @description How many API tokens were revoked with them, with what they made (`revoke_tokens=true`;
+             *     otherwise 0: the tokens stay).
+             */
+            readonly revoked_tokens: number;
         };
         /** @description A resource as `GET` returns it: the writable shape plus `meta`. */
         readonly Envelope_Appearance: {
@@ -1240,6 +1248,14 @@ export interface components {
              */
             readonly id: number;
             /**
+             * Format: int64
+             * @description The id (`meta.id`) of the API token that made this one; `null` when a browser session,
+             *     the host's command line or the bootstrap did, or when it was made before this was
+             *     recorded. Revoking or rotating that token revokes this one, and so does narrowing it
+             *     below what this one holds.
+             */
+            readonly issued_by?: number | null;
+            /**
              * @description The last use (RFC 3339, UTC; recorded at most once a minute); `null`: never used since
              *     it was created or rotated.
              */
@@ -1258,6 +1274,11 @@ export interface components {
         };
         /** @description The answer to a rotation. */
         readonly TokenRotated: {
+            /**
+             * @description The live tokens it made, directly or through others: a rotation revokes them (the
+             *     secret may have been leaked, and so may what it made). Absent when there are none.
+             */
+            readonly cascaded?: readonly components["schemas"]["TokenDocument"][];
             /** @description Whether this was a dry run (then nothing was changed and there is no secret). */
             readonly dry_run: boolean;
             /** @description The token with its new prefix. */
@@ -1293,6 +1314,13 @@ export interface components {
         };
         /** @description The answer to a write of a token (`PUT`, `DELETE`). */
         readonly TokenWritten: {
+            /**
+             * @description The other live tokens this write revoked (or would, in a dry run): after a revocation
+             *     the tokens the revoked one made, directly or through others; after a change that
+             *     narrows the token, the children that no longer lie within it and what they made.
+             *     Absent when there are none.
+             */
+            readonly cascaded?: readonly components["schemas"]["TokenDocument"][];
             /** @description Every field that changed (or would change). */
             readonly diff: readonly components["schemas"]["FieldChange"][];
             /** @description Whether this was a dry run (then nothing was changed). */
@@ -1306,6 +1334,21 @@ export interface components {
              * @example sct_000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f
              */
             readonly secret?: string | null;
+        };
+        /** @description The answer to "revoke all tokens of an account". */
+        readonly TokensRevoked: {
+            /** @description Whether this was a dry run (then nothing was changed). */
+            readonly dry_run: boolean;
+            /**
+             * Format: int64
+             * @description How many live tokens were revoked (or would be, in a dry run): `tokens.len()`.
+             */
+            readonly revoked: number;
+            /**
+             * @description The live tokens revoked: every token of the account and everything they made, also for
+             *     other accounts, by owner and name. Never their secrets.
+             */
+            readonly tokens: readonly components["schemas"]["TokenDocument"][];
         };
         /**
          * @description `POST /api/v1/account/totp/confirm`: the one time the recovery codes are shown, and the new
@@ -2359,7 +2402,7 @@ export interface operations {
                     readonly "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description The account or token lacks the permission admin:users:write, the account is a service account or an admin account (their links come only from `stuffcloud-app reset-link`), or the Origin or CSRF check failed */
+            /** @description The account lacks the permission admin:users:write, the request is an API token's (only a browser session may ask), the session needs a fresh step-up (step-up-required), the account is a service account or an admin account (their links come only from `stuffcloud-app reset-link`), or the Origin or CSRF check failed */
             readonly 403: {
                 headers: {
                     readonly [name: string]: unknown;
@@ -2410,6 +2453,71 @@ export interface operations {
                 };
             };
             /** @description The account or token lacks the permission admin:tokens:read */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description No account has this login name */
+            readonly 404: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readonly revokeAllUserTokens: {
+        readonly parameters: {
+            readonly query?: {
+                /** @description Report what would be revoked, change nothing */
+                readonly dry_run?: boolean;
+            };
+            readonly header?: {
+                /** @description The CSRF token from GET /api/v1/auth/session (required for browser sessions) */
+                readonly "X-CSRF-Token"?: string | null;
+            };
+            readonly path: {
+                /** @description The account's login name */
+                readonly login: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description Every token of the account is revoked, with everything those tokens made, also for other accounts (or a dry run); none is fine, the list is then empty */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["TokensRevoked"];
+                };
+            };
+            /** @description Malformed query */
+            readonly 400: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not authenticated */
+            readonly 401: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The account or token lacks the permission admin:tokens:write, or the Origin or CSRF check failed */
             readonly 403: {
                 headers: {
                     readonly [name: string]: unknown;
@@ -2512,7 +2620,7 @@ export interface operations {
             };
         };
         readonly responses: {
-            /** @description Updated or unchanged (or a dry run); no secret */
+            /** @description Updated or unchanged (or a dry run); no secret. A change that narrows the token revokes the children it no longer covers and what they made (`cascaded`) */
             readonly 200: {
                 headers: {
                     readonly [name: string]: unknown;
@@ -2635,7 +2743,7 @@ export interface operations {
         };
         readonly requestBody?: never;
         readonly responses: {
-            /** @description Revoked (or a dry run) */
+            /** @description Revoked (or a dry run), with the tokens it made (`cascaded`) */
             readonly 200: {
                 headers: {
                     readonly [name: string]: unknown;
@@ -2713,7 +2821,7 @@ export interface operations {
         };
         readonly requestBody?: never;
         readonly responses: {
-            /** @description Rotated: the new secret is shown only now */
+            /** @description Rotated: the new secret is shown only now, and the tokens it made are revoked (`cascaded`) */
             readonly 200: {
                 headers: {
                     /** @description Strong entity tag (a rotation keeps it) */
@@ -3248,7 +3356,10 @@ export interface operations {
     };
     readonly deleteSessions: {
         readonly parameters: {
-            readonly query?: never;
+            readonly query?: {
+                /** @description `true`: also revoke every API token of the account and what they made (default: the tokens stay) */
+                readonly revoke_tokens?: boolean;
+            };
             readonly header?: {
                 /** @description The CSRF token from GET /api/v1/auth/session (required for browser sessions; the generated client adds it when given `csrfToken`) */
                 readonly "X-CSRF-Token"?: string | null;
@@ -3258,13 +3369,22 @@ export interface operations {
         };
         readonly requestBody?: never;
         readonly responses: {
-            /** @description Every session of the account has ended; both cookies are deleted */
+            /** @description Every session of the account has ended (and with `revoke_tokens=true` every API token is revoked); both cookies are deleted */
             readonly 200: {
                 headers: {
                     readonly [name: string]: unknown;
                 };
                 content: {
                     readonly "application/json": components["schemas"]["EndedSessions"];
+                };
+            };
+            /** @description Malformed or unknown query parameter */
+            readonly 400: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description There is no session */
@@ -4502,6 +4622,59 @@ export interface operations {
             };
         };
     };
+    readonly revokeAllTokens: {
+        readonly parameters: {
+            readonly query?: {
+                /** @description Report what would be revoked, change nothing */
+                readonly dry_run?: boolean;
+            };
+            readonly header?: {
+                /** @description The CSRF token from GET /api/v1/auth/session (required for browser sessions) */
+                readonly "X-CSRF-Token"?: string | null;
+            };
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description Every token of the caller's account is revoked, with everything those tokens made (or a dry run); none is fine, the list is then empty. The token that made the request is among them: its secret is refused from the next request on */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["TokensRevoked"];
+                };
+            };
+            /** @description Malformed query */
+            readonly 400: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not authenticated */
+            readonly 401: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The account or token lacks the permission tokens:write, or the Origin or CSRF check failed */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     readonly getToken: {
         readonly parameters: {
             readonly query?: never;
@@ -4581,7 +4754,7 @@ export interface operations {
             };
         };
         readonly responses: {
-            /** @description Updated or unchanged (or a dry run); no secret */
+            /** @description Updated or unchanged (or a dry run); no secret. A change that narrows the token revokes the children it no longer covers and what they made (`cascaded`) */
             readonly 200: {
                 headers: {
                     readonly [name: string]: unknown;
@@ -4693,7 +4866,7 @@ export interface operations {
         };
         readonly requestBody?: never;
         readonly responses: {
-            /** @description Revoked (or a dry run); the secret is refused from the next request on */
+            /** @description Revoked (or a dry run); the secret is refused from the next request on, and so are the tokens it made (`cascaded`) */
             readonly 200: {
                 headers: {
                     readonly [name: string]: unknown;
@@ -4769,7 +4942,7 @@ export interface operations {
         };
         readonly requestBody?: never;
         readonly responses: {
-            /** @description Rotated: the new secret is shown only now, the old one stopped working */
+            /** @description Rotated: the new secret is shown only now, the old one stopped working, and the tokens it made are revoked (`cascaded`) */
             readonly 200: {
                 headers: {
                     /** @description Strong entity tag (a rotation keeps it) */

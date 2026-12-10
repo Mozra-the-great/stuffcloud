@@ -1,5 +1,5 @@
 //! The query string of a write request (ADR 0010 decision 3: every write accepts
-//! `?dry_run=true`).
+//! `?dry_run=true`) and of "log out everywhere" (`?revoke_tokens=true`).
 //!
 //! The parser is strict on purpose: a misspelt parameter (`?dryrun=true`) must not turn a
 //! dry run into a real write, so every parameter other than `dry_run` is refused, as are
@@ -89,6 +89,49 @@ fn quoted(text: &str) -> String {
     clip(&format!("{text:?}"), ECHO_LEN.saturating_mul(2))
 }
 
+/// Parses a query string of boolean parameters: each of `names` at most once, `true` or
+/// `false`, nothing else. Returns the value of each name in the order given (`false` for one that
+/// is absent). Both [`WriteQuery`] and [`SessionsQuery`] are this with their own names.
+fn parse_flags<const N: usize>(
+    query: Option<&str>,
+    names: [&str; N],
+) -> Result<[bool; N], QueryError> {
+    let Some(query) = query else {
+        return Ok([false; N]);
+    };
+    if query.len() > MAX_QUERY_LEN {
+        return Err(QueryError::TooLong);
+    }
+    let mut found: [Option<bool>; N] = [None; N];
+    for pair in query.split('&').filter(|pair| !pair.is_empty()) {
+        let (name, value) = match pair.split_once('=') {
+            Some((name, value)) => (name, Some(value)),
+            None => (pair, None),
+        };
+        let Some((_known, slot)) = names
+            .iter()
+            .zip(found.iter_mut())
+            .find(|(known, _slot)| **known == name)
+        else {
+            return Err(QueryError::Unknown(clip(name, ECHO_LEN)));
+        };
+        if slot.is_some() {
+            return Err(QueryError::Repeated(name.to_owned()));
+        }
+        *slot = Some(match value {
+            Some("true") => true,
+            Some("false") => false,
+            other => {
+                return Err(QueryError::InvalidValue {
+                    name: name.to_owned(),
+                    value: other.map(|value| clip(value, ECHO_LEN)),
+                });
+            }
+        });
+    }
+    Ok(found.map(|flag| flag.unwrap_or(false)))
+}
+
 impl WriteQuery {
     /// Parses the query string of a write request (`None`: the URL had no `?`).
     ///
@@ -96,38 +139,29 @@ impl WriteQuery {
     ///
     /// See [`QueryError`].
     pub fn parse(query: Option<&str>) -> Result<Self, QueryError> {
-        let Some(query) = query else {
-            return Ok(Self::default());
-        };
-        if query.len() > MAX_QUERY_LEN {
-            return Err(QueryError::TooLong);
-        }
-        let mut dry_run = None;
-        for pair in query.split('&').filter(|pair| !pair.is_empty()) {
-            let (name, value) = match pair.split_once('=') {
-                Some((name, value)) => (name, Some(value)),
-                None => (pair, None),
-            };
-            if name != "dry_run" {
-                return Err(QueryError::Unknown(clip(name, ECHO_LEN)));
-            }
-            if dry_run.is_some() {
-                return Err(QueryError::Repeated(name.to_owned()));
-            }
-            dry_run = Some(match value {
-                Some("true") => true,
-                Some("false") => false,
-                other => {
-                    return Err(QueryError::InvalidValue {
-                        name: name.to_owned(),
-                        value: other.map(|value| clip(value, ECHO_LEN)),
-                    });
-                }
-            });
-        }
-        Ok(Self {
-            dry_run: dry_run.unwrap_or(false),
-        })
+        let [dry_run] = parse_flags(query, ["dry_run"])?;
+        Ok(Self { dry_run })
+    }
+}
+
+/// The parameters of "log out everywhere" (`DELETE /api/v1/auth/sessions`, ADR 0023 addendum).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct SessionsQuery {
+    /// `revoke_tokens=true`: also revoke every API token of the account (and what they made).
+    pub revoke_tokens: bool,
+}
+
+impl SessionsQuery {
+    /// Parses the query string (`None`: the URL had no `?`). As strict as [`WriteQuery`]: a
+    /// misspelt `revoke_tokens` is refused rather than ignored, so a caller never believes it
+    /// cut the tokens when it did not.
+    ///
+    /// # Errors
+    ///
+    /// See [`QueryError`].
+    pub fn parse(query: Option<&str>) -> Result<Self, QueryError> {
+        let [revoke_tokens] = parse_flags(query, ["revoke_tokens"])?;
+        Ok(Self { revoke_tokens })
     }
 }
 
@@ -278,5 +312,62 @@ mod tests {
             .to_string(),
             "query parameter \"dry_run\" must be true or false, not \"1\""
         );
+    }
+
+    #[test]
+    fn the_sessions_query_takes_revoke_tokens_and_nothing_else() {
+        assert_eq!(
+            SessionsQuery::parse(None),
+            Ok(SessionsQuery {
+                revoke_tokens: false
+            })
+        );
+        assert_eq!(SessionsQuery::parse(Some("")), Ok(SessionsQuery::default()));
+        assert_eq!(
+            SessionsQuery::parse(Some("revoke_tokens=true")),
+            Ok(SessionsQuery {
+                revoke_tokens: true
+            })
+        );
+        assert_eq!(
+            SessionsQuery::parse(Some("&revoke_tokens=false&")),
+            Ok(SessionsQuery {
+                revoke_tokens: false
+            })
+        );
+        for (query, error) in [
+            ("dry_run=true", QueryError::Unknown("dry_run".to_owned())),
+            (
+                "revoke_token=true",
+                QueryError::Unknown("revoke_token".to_owned()),
+            ),
+            (
+                "revoke_tokens=true&revoke_tokens=true",
+                QueryError::Repeated("revoke_tokens".to_owned()),
+            ),
+            (
+                "revoke_tokens=1",
+                QueryError::InvalidValue {
+                    name: "revoke_tokens".to_owned(),
+                    value: Some("1".to_owned()),
+                },
+            ),
+            (
+                "revoke_tokens",
+                QueryError::InvalidValue {
+                    name: "revoke_tokens".to_owned(),
+                    value: None,
+                },
+            ),
+        ] {
+            assert_eq!(SessionsQuery::parse(Some(query)), Err(error), "{query:?}");
+        }
+        // The other parameter of a write is not this one's, and the other way round.
+        assert_eq!(
+            WriteQuery::parse(Some("revoke_tokens=true")),
+            Err(QueryError::Unknown("revoke_tokens".to_owned()))
+        );
+        let long = format!("revoke_tokens=true{}", "&".repeat(MAX_QUERY_LEN));
+        assert_eq!(SessionsQuery::parse(Some(&long)), Err(QueryError::TooLong));
     }
 }

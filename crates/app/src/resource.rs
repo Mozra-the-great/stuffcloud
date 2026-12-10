@@ -277,11 +277,11 @@ pub fn parse_document<T: Writable>(bytes: &[u8]) -> Result<T, Problem> {
     })
 }
 
-/// The audit actor of a request: the account of its session (`user:<id>`), none otherwise.
+/// The audit actor of a request: the account and the credential it used
+/// ([`Authentication::actor`]: `user:<id>/session` or `user:<id>/token:<token id>`), none for an
+/// anonymous request.
 fn actor_of(parts: &Parts) -> Option<String> {
-    Authentication::of(parts)
-        .user()
-        .map(|user| stuffcloud_db::auth::actor(user.id))
+    Authentication::of(parts).actor()
 }
 
 fn with_etag(mut response: Response, stored: &Stored) -> Response {

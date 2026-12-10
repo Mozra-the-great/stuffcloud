@@ -18,18 +18,26 @@
 //! - Service accounts are accounts of kind `service` ([`Database::put_service_account`]): no
 //!   password, no session, tokens only. They are a resource keyed by login name whose writable
 //!   shape is the role.
-//! - Every change is a security event in the audit log with internal ids only (`user:<id>` or
-//!   `bootstrap` as the actor, the token's or account's id as the key): no name, no prefix, no
-//!   secret, no hash.
+//! - A token made by another token records it (`issued_by`, ADR 0023 addendum, #299): revoking
+//!   the parent, rotating it, or narrowing it so that a child no longer lies within it
+//!   ([`stuffcloud_core::api_token::within_issuer`]) revokes the children and, through them,
+//!   every descendant, in the same transaction, one audit row each. Revoking every token of an
+//!   account ([`Database::revoke_all_tokens`]) takes their descendants with them, and so do
+//!   deleting a service account, redeeming a password reset and ending every session with
+//!   the tokens ([`Database::end_user_sessions_and_tokens`]).
+//! - Every change is a security event in the audit log with internal ids only (`user:<id>`,
+//!   followed by `/session` or `/token:<id>` when the credential is known, or `bootstrap` as the
+//!   actor, the token's or account's id as the key): no name, no prefix, no secret, no hash.
 
 use rusqlite::{Connection, OptionalExtension, Params, Row, TransactionBehavior, params};
 use stuffcloud_core::account::{Identifier, Login};
+use stuffcloud_core::api_token::within_issuer;
 use stuffcloud_core::etag::EntityTag;
 use stuffcloud_core::scope::Scopes;
 use stuffcloud_core::session::{Role, UserKind};
 
 use crate::accounts::read_record;
-use crate::auth::{TOUCH_INTERVAL_MS, USER_KIND, User, audit, read_user, user_from};
+use crate::auth::{TOUCH_INTERVAL_MS, USER_KIND, User, audit, end_all, read_user, user_from};
 use crate::store::{Change, Preconditions, WriteContext, etag_for, finish};
 use crate::{Database, DbError, TokenHash};
 
@@ -65,6 +73,10 @@ pub struct ApiToken {
     /// Unix milliseconds of the last recorded use (at most one write a minute); `None`: never
     /// used.
     pub last_used_at: Option<i64>,
+    /// The id of the token that made this one (`None`: a browser session, the command line or
+    /// the bootstrap made it, or it was made before the provenance was recorded). Its
+    /// revocation, rotation or narrowing revokes this token.
+    pub issued_by: Option<i64>,
 }
 
 impl ApiToken {
@@ -96,6 +108,10 @@ pub struct TokenFields {
     pub scopes: Scopes,
     /// The expiry (Unix milliseconds); `None`: never.
     pub expires_at: Option<i64>,
+    /// The token that makes it, when a token does. Used only when the write creates the token
+    /// (the provenance of an existing token never changes, and it is not part of its entity
+    /// tag).
+    pub issued_by: Option<i64>,
 }
 
 /// The stored form of a new secret: its hash and its visible prefix.
@@ -127,6 +143,10 @@ pub struct WrittenToken {
     pub previous: Option<ApiToken>,
     /// The token after the write.
     pub current: ApiToken,
+    /// The live tokens that the write revoked because they no longer lie within the token
+    /// after it was narrowed (fewer scopes or an earlier expiry): its children that exceed it
+    /// and everything those made.
+    pub revoked: Vec<ApiToken>,
 }
 
 /// Result of [`Database::put_token`].
@@ -140,13 +160,22 @@ pub enum TokenWrite {
     LimitReached,
     /// The owner does not exist (any more).
     UnknownOwner,
+    /// The token that was to make the new one no longer exists (it was revoked while the
+    /// request ran); nothing was written.
+    IssuerGone,
 }
 
 /// Result of [`Database::rotate_token`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TokenRotate {
     /// The token has the new secret now (or would, in a dry run); the old one is dead.
-    Rotated(ApiToken),
+    Rotated {
+        /// The token with its new prefix.
+        token: ApiToken,
+        /// The live tokens made by it, directly or through others: they are revoked with the
+        /// rotation, because a rotation is what a leaked secret is answered with.
+        revoked: Vec<ApiToken>,
+    },
     /// There is no such token (or it has expired).
     NotFound,
     /// A precondition failed; nothing changed.
@@ -156,12 +185,27 @@ pub enum TokenRotate {
 /// Result of [`Database::revoke_token`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TokenRevoke {
-    /// The token is deleted (or would be, in a dry run).
-    Revoked(ApiToken),
+    /// The token is deleted (or would be, in a dry run), and the live tokens made by it with it.
+    Revoked {
+        /// The token.
+        token: ApiToken,
+        /// The live tokens made by it, directly or through others.
+        descendants: Vec<ApiToken>,
+    },
     /// There is no such token (or it has expired).
     NotFound,
     /// A precondition failed; nothing changed.
     PreconditionFailed,
+}
+
+/// Result of [`Database::revoke_all_tokens`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TokenRevokeAll {
+    /// Every token of the account is deleted (or would be, in a dry run), and everything they
+    /// made, also for other accounts: the live ones, by owner and name.
+    Revoked(Vec<ApiToken>),
+    /// The account does not exist (any more).
+    UnknownOwner,
 }
 
 /// Result of [`Database::put_service_account`].
@@ -236,8 +280,25 @@ pub fn service_account_etag(account: &User) -> String {
 
 /// The columns every token read selects, and the join with the owner.
 const SELECT_TOKEN: &str = "SELECT t.id, t.name, t.prefix, t.scopes, t.expires_at, t.created_at,
-            t.updated_at, t.last_used_at, u.id, u.login, u.kind, u.role, u.created_at
+            t.updated_at, t.last_used_at, u.id, u.login, u.kind, u.role, u.created_at,
+            t.issued_by_token_id
      FROM api_tokens t JOIN users u ON u.id = t.user_id";
+
+/// The condition for the tokens made by the token `?1`, directly or through others (not `?1`
+/// itself). `UNION` makes the walk stop even where a damaged file had a loop.
+const DESCENDANTS: &str = "t.id IN (WITH RECURSIVE tree(id) AS (
+         SELECT id FROM api_tokens WHERE issued_by_token_id = ?1
+         UNION
+         SELECT child.id FROM api_tokens child JOIN tree ON child.issued_by_token_id = tree.id
+     ) SELECT id FROM tree)";
+
+/// The condition for every token of the account `?1` and everything those made, also for other
+/// accounts.
+const OF_ACCOUNT: &str = "t.id IN (WITH RECURSIVE tree(id) AS (
+         SELECT id FROM api_tokens WHERE user_id = ?1
+         UNION
+         SELECT child.id FROM api_tokens child JOIN tree ON child.issued_by_token_id = tree.id
+     ) SELECT id FROM tree)";
 
 /// A token row as SQLite returns it, before its values are checked.
 struct RawToken {
@@ -254,6 +315,7 @@ struct RawToken {
     kind: String,
     role: String,
     user_created_at: i64,
+    issued_by: Option<i64>,
 }
 
 /// Reads the columns of [`SELECT_TOKEN`].
@@ -272,6 +334,7 @@ fn raw(row: &Row<'_>) -> rusqlite::Result<RawToken> {
         kind: row.get(10)?,
         role: row.get(11)?,
         user_created_at: row.get(12)?,
+        issued_by: row.get(13)?,
     })
 }
 
@@ -296,6 +359,7 @@ impl RawToken {
             created_at: self.created_at,
             updated_at: self.updated_at,
             last_used_at: self.last_used_at,
+            issued_by: self.issued_by,
         })
     }
 }
@@ -312,7 +376,8 @@ fn read_token<P: Params>(
         .transpose()
 }
 
-/// The tokens that are valid at `now` and meet a condition, by owner login and name.
+/// The tokens that meet a condition (expired ones too, unless it excludes them), by owner login
+/// and name.
 fn read_live_tokens<P: Params>(
     conn: &Connection,
     condition: &str,
@@ -338,17 +403,108 @@ fn read_named(conn: &Connection, owner_id: i64, name: &str) -> Result<Option<Api
     )
 }
 
-/// Deletes an expired token and audits it.
+/// Deletes every token of `tokens` and audits each one as `action` by `actor`.
+fn delete_all(
+    conn: &Connection,
+    tokens: &[ApiToken],
+    actor: Option<&str>,
+    action: &str,
+    now: i64,
+) -> Result<(), DbError> {
+    for token in tokens {
+        let _rows = conn.execute("DELETE FROM api_tokens WHERE id = ?1", [token.id])?;
+        audit(conn, now, actor, action, TOKEN_KIND, &token.id.to_string())?;
+    }
+    Ok(())
+}
+
+/// The live ones of `tokens`.
+fn live_of(tokens: Vec<ApiToken>, now: i64) -> Vec<ApiToken> {
+    tokens
+        .into_iter()
+        .filter(|token| !token.is_expired(now))
+        .collect()
+}
+
+/// Deletes an expired token and everything made by it, and audits each one.
 fn drop_expired(conn: &Connection, token: &ApiToken, now: i64) -> Result<(), DbError> {
-    let _rows = conn.execute("DELETE FROM api_tokens WHERE id = ?1", [token.id])?;
-    audit(
+    let mut tree = vec![token.clone()];
+    tree.extend(read_live_tokens(conn, DESCENDANTS, [token.id])?);
+    delete_all(conn, &tree, None, "token.expired", now)
+}
+
+/// Revokes `root` and every token made by it, directly or through others, and audits each as
+/// `token.revoked` by `actor` (the root first). Returns the live descendants: the ones an
+/// answer lists.
+fn revoke_tree(
+    conn: &Connection,
+    root: &ApiToken,
+    actor: Option<&str>,
+    now: i64,
+) -> Result<Vec<ApiToken>, DbError> {
+    let descendants = read_live_tokens(conn, DESCENDANTS, [root.id])?;
+    delete_all(
         conn,
+        std::slice::from_ref(root),
+        actor,
+        "token.revoked",
         now,
-        None,
-        "token.expired",
-        TOKEN_KIND,
-        &token.id.to_string(),
-    )
+    )?;
+    delete_all(conn, &descendants, actor, "token.revoked", now)?;
+    Ok(live_of(descendants, now))
+}
+
+/// Revokes every token of the account `user_id` and everything made by them (which may belong
+/// to other accounts), each audited as `token.revoked` by `actor`. Returns the live ones, by
+/// owner and name. Used by revoking all tokens of an account, deleting a service account,
+/// redeeming a password reset and ending every session with the tokens.
+pub(crate) fn revoke_account_tokens(
+    conn: &Connection,
+    user_id: i64,
+    actor: Option<&str>,
+    now: i64,
+) -> Result<Vec<ApiToken>, DbError> {
+    let tree = read_live_tokens(conn, OF_ACCOUNT, [user_id])?;
+    delete_all(conn, &tree, actor, "token.revoked", now)?;
+    Ok(live_of(tree, now))
+}
+
+/// Revokes the children of `token` that no longer lie within it after it was narrowed to
+/// `fields` (fewer scopes, an earlier expiry), with everything those made. Returns the live
+/// tokens that went, each child before its own descendants.
+fn revoke_beyond(
+    conn: &Connection,
+    token: &ApiToken,
+    fields: &TokenFields,
+    actor: Option<&str>,
+    now: i64,
+) -> Result<Vec<ApiToken>, DbError> {
+    let mut revoked = Vec::new();
+    for child in read_live_tokens(conn, "t.issued_by_token_id = ?1", [token.id])? {
+        if within_issuer(
+            &fields.scopes,
+            fields.expires_at,
+            &child.scopes,
+            child.expires_at,
+        ) {
+            continue;
+        }
+        let descendants = revoke_tree(conn, &child, actor, now)?;
+        if !child.is_expired(now) {
+            revoked.push(child);
+        }
+        revoked.extend(descendants);
+    }
+    Ok(revoked)
+}
+
+/// Whether a token with this id exists.
+fn token_exists(conn: &Connection, id: i64) -> Result<bool, DbError> {
+    Ok(conn.query_row(
+        "SELECT EXISTS (SELECT 1 FROM api_tokens WHERE id = ?1)",
+        [id],
+        |row| row.get(0),
+    )?)
 }
 
 /// The live token of an owner with this name; an expired one is deleted on the way (inside the
@@ -390,8 +546,8 @@ fn insert_token(
 ) -> Result<ApiToken, DbError> {
     let _rows = conn.execute(
         "INSERT INTO api_tokens (user_id, name, token_hash, prefix, scopes, expires_at,
-                                 created_at, updated_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?7)",
+                                 created_at, updated_at, issued_by_token_id)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?7, ?8)",
         params![
             owner.id,
             name,
@@ -399,7 +555,8 @@ fn insert_token(
             secret.prefix,
             scope_text(&fields.scopes),
             fields.expires_at,
-            now
+            now,
+            fields.issued_by
         ],
     )?;
     let id = conn.last_insert_rowid();
@@ -421,6 +578,7 @@ fn insert_token(
         created_at: now,
         updated_at: now,
         last_used_at: None,
+        issued_by: fields.issued_by,
     })
 }
 
@@ -500,6 +658,8 @@ impl Database {
     /// secret is then not used), idempotently: the same fields change nothing, not even a
     /// timestamp. An expired token of the name is deleted first, so the write creates a new
     /// one. Who may issue what is decided before (`stuffcloud_core::api_token::check_grant`).
+    /// A create records [`TokenFields::issued_by`]; a change that narrows the token revokes the
+    /// children that exceed it (and what they made), listed in [`WrittenToken::revoked`].
     ///
     /// # Errors
     ///
@@ -525,6 +685,7 @@ impl Database {
             return Ok(TokenWrite::PreconditionFailed);
         }
         let actor = ctx.actor.as_deref();
+        let mut revoked = Vec::new();
         let (change, current) = match &previous {
             Some(old) if old.scopes == fields.scopes && old.expires_at == fields.expires_at => {
                 (Change::Unchanged, old.clone())
@@ -548,6 +709,7 @@ impl Database {
                     TOKEN_KIND,
                     &old.id.to_string(),
                 )?;
+                revoked = revoke_beyond(&tx, old, fields, actor, ctx.now)?;
                 (
                     Change::Updated,
                     ApiToken {
@@ -562,6 +724,11 @@ impl Database {
                 if count_tokens(&tx, owner_id)? >= MAX_TOKENS_PER_ACCOUNT {
                     return Ok(TokenWrite::LimitReached);
                 }
+                if let Some(issuer) = fields.issued_by
+                    && !token_exists(&tx, issuer)?
+                {
+                    return Ok(TokenWrite::IssuerGone);
+                }
                 let created = insert_token(&tx, &owner, name, fields, secret, actor, ctx.now)?;
                 (Change::Created, created)
             }
@@ -571,11 +738,14 @@ impl Database {
             change,
             previous,
             current,
+            revoked,
         })))
     }
 
     /// Gives a live token a new secret: the old one stops working with the commit. Its scopes,
     /// expiry and entity tag stay; its last use is forgotten (the new secret was never used).
+    /// The tokens it made, and what those made, are revoked with the rotation: a rotation is
+    /// what a leaked secret is answered with, and a thief's children would outlive it.
     ///
     /// # Errors
     ///
@@ -604,25 +774,31 @@ impl Database {
              WHERE id = ?4",
             params![&secret.hash[..], secret.prefix, ctx.now, token.id],
         )?;
+        let actor = ctx.actor.as_deref();
         audit(
             &tx,
             ctx.now,
-            ctx.actor.as_deref(),
+            actor,
             "token.rotated",
             TOKEN_KIND,
             &token.id.to_string(),
         )?;
+        let descendants = read_live_tokens(&tx, DESCENDANTS, [token.id])?;
+        delete_all(&tx, &descendants, actor, "token.revoked", ctx.now)?;
         finish(tx, ctx.dry_run)?;
-        Ok(TokenRotate::Rotated(ApiToken {
-            prefix: secret.prefix.clone(),
-            updated_at: ctx.now,
-            last_used_at: None,
-            ..token
-        }))
+        Ok(TokenRotate::Rotated {
+            token: ApiToken {
+                prefix: secret.prefix.clone(),
+                updated_at: ctx.now,
+                last_used_at: None,
+                ..token
+            },
+            revoked: live_of(descendants, ctx.now),
+        })
     }
 
     /// Revokes a live token: its row is deleted, so its secret is refused from the next request
-    /// on.
+    /// on. The tokens it made, and what those made, are revoked with it.
     ///
     /// # Errors
     ///
@@ -643,17 +819,53 @@ impl Database {
         if !preconditions.allow(token.entity_tag().as_ref()) {
             return Ok(TokenRevoke::PreconditionFailed);
         }
-        let _rows = tx.execute("DELETE FROM api_tokens WHERE id = ?1", [token.id])?;
-        audit(
-            &tx,
-            ctx.now,
-            ctx.actor.as_deref(),
-            "token.revoked",
-            TOKEN_KIND,
-            &token.id.to_string(),
-        )?;
+        let descendants = revoke_tree(&tx, &token, ctx.actor.as_deref(), ctx.now)?;
         finish(tx, ctx.dry_run)?;
-        Ok(TokenRevoke::Revoked(token))
+        Ok(TokenRevoke::Revoked { token, descendants })
+    }
+
+    /// Revokes every token of an account, and everything those made (which may belong to other
+    /// accounts): "revoke all tokens of an account" (own account, or an admin for any). Expired
+    /// tokens go too. A dry run reports and changes nothing.
+    ///
+    /// # Errors
+    ///
+    /// [`DbError::Sqlite`], [`DbError::Corrupt`] or [`DbError::Poisoned`]. An unknown account
+    /// is an outcome.
+    pub fn revoke_all_tokens(
+        &self,
+        owner_id: i64,
+        ctx: &WriteContext,
+    ) -> Result<TokenRevokeAll, DbError> {
+        let mut conn = self.lock()?;
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        if read_user(&tx, owner_id)?.is_none() {
+            return Ok(TokenRevokeAll::UnknownOwner);
+        }
+        let revoked = revoke_account_tokens(&tx, owner_id, ctx.actor.as_deref(), ctx.now)?;
+        finish(tx, ctx.dry_run)?;
+        Ok(TokenRevokeAll::Revoked(revoked))
+    }
+
+    /// Ends every session of an account and revokes every token of it (and what they made) in
+    /// one transaction: "log out everywhere" that also cuts the tokens. Returns how many sessions
+    /// ended and the live tokens revoked.
+    ///
+    /// # Errors
+    ///
+    /// [`DbError::Sqlite`], [`DbError::Corrupt`] or [`DbError::Poisoned`].
+    pub fn end_user_sessions_and_tokens(
+        &self,
+        user_id: i64,
+        actor: Option<&str>,
+        now: i64,
+    ) -> Result<(usize, Vec<ApiToken>), DbError> {
+        let mut conn = self.lock()?;
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let ended = end_all(&tx, user_id, actor, "session.ended_all", now)?;
+        let revoked = revoke_account_tokens(&tx, user_id, actor, now)?;
+        tx.commit()?;
+        Ok((ended, revoked))
     }
 
     /// Looks a token up by the hash of its secret at `now`. A valid token's use is recorded at
@@ -834,22 +1046,9 @@ impl Database {
             return Ok(ServiceDelete::PreconditionFailed);
         }
         let actor = ctx.actor.as_deref();
-        let tokens: Vec<i64> = {
-            let mut statement =
-                tx.prepare("SELECT id FROM api_tokens WHERE user_id = ?1 ORDER BY id")?;
-            let rows = statement.query_map([account.id], |row| row.get(0))?;
-            rows.collect::<Result<_, _>>()?
-        };
-        for id in &tokens {
-            audit(
-                &tx,
-                ctx.now,
-                actor,
-                "token.revoked",
-                TOKEN_KIND,
-                &id.to_string(),
-            )?;
-        }
+        // Its tokens, and what they made for other accounts, are revoked and audited one by one
+        // before the account goes.
+        let _revoked = revoke_account_tokens(&tx, account.id, actor, ctx.now)?;
         let _rows = tx.execute("DELETE FROM users WHERE id = ?1", [account.id])?;
         audit(
             &tx,

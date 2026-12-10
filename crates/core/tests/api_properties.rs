@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 use stuffcloud_core::body::{MAX_FIELD_ERRORS, canonical, parse_writable};
 use stuffcloud_core::etag::{Condition, EntityTag, MAX_TAGS};
 use stuffcloud_core::field::JsonPointer;
-use stuffcloud_core::query::{QueryError, WriteQuery};
+use stuffcloud_core::query::{QueryError, SessionsQuery, WriteQuery};
 use stuffcloud_core::settings::{Appearance, ReservedNames, SeasonChoice};
 
 /// Opaque entity tag values: the allowed characters, commas and slashes included.
@@ -80,6 +80,19 @@ proptest! {
                 let pairs: Vec<&str> = input.split('&').filter(|p| !p.is_empty()).collect();
                 prop_assert!(pairs.len() <= 1);
                 prop_assert_eq!(query.dry_run, pairs.first() == Some(&"dry_run=true"));
+            }
+            Err(QueryError::TooLong) => prop_assert!(false, "short input"),
+            Err(_) => {}
+        }
+    }
+
+    #[test]
+    fn sessions_query_accepts_only_revoke_tokens(input in "[a-z_=&%0-9]{0,40}") {
+        match SessionsQuery::parse(Some(&input)) {
+            Ok(query) => {
+                let pairs: Vec<&str> = input.split('&').filter(|p| !p.is_empty()).collect();
+                prop_assert!(pairs.len() <= 1);
+                prop_assert_eq!(query.revoke_tokens, pairs.first() == Some(&"revoke_tokens=true"));
             }
             Err(QueryError::TooLong) => prop_assert!(false, "short input"),
             Err(_) => {}

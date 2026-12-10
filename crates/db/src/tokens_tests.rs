@@ -182,8 +182,14 @@ fn names_are_per_owner() {
     assert_ne!(of_alice.id, of_bob.id);
     // The same scopes of another owner have another entity tag.
     assert_ne!(of_alice.etag(), of_bob.etag());
-    assert_eq!(db.tokens_of(alice.id, NOW).unwrap(), [of_alice.clone()]);
-    assert_eq!(db.tokens_of(bob.id, NOW).unwrap(), [of_bob.clone()]);
+    assert_eq!(
+        db.tokens_of(alice.id, NOW).unwrap(),
+        std::slice::from_ref(&of_alice)
+    );
+    assert_eq!(
+        db.tokens_of(bob.id, NOW).unwrap(),
+        std::slice::from_ref(&of_bob)
+    );
     let (_, _, deploy) = put(&db, &alice, "deploy", &read, 3, NOW);
     assert_eq!(
         db.all_tokens(NOW).unwrap(),
@@ -602,7 +608,10 @@ fn expired_tokens_are_purged() {
     assert_eq!(db.purge_expired_api_tokens(NOW + 10).unwrap(), 1);
     assert_eq!(db.purge_expired_api_tokens(NOW + 10).unwrap(), 0);
     assert_eq!(db.purge_expired_api_tokens(i64::MAX).unwrap(), 1);
-    assert_eq!(db.tokens_of(alice.id, i64::MAX).unwrap(), [never.clone()]);
+    assert_eq!(
+        db.tokens_of(alice.id, i64::MAX).unwrap(),
+        std::slice::from_ref(&never)
+    );
     assert_eq!(
         security(&db),
         [
@@ -818,7 +827,10 @@ fn service_accounts_are_resources_keyed_by_login() {
     assert_eq!(created.role, Role::User);
     assert_eq!(created.login, "robot");
     assert_eq!(db.service_account(&robot).unwrap(), Some(created.clone()));
-    assert_eq!(db.service_accounts().unwrap(), [created.clone()]);
+    assert_eq!(
+        db.service_accounts().unwrap(),
+        std::slice::from_ref(&created)
+    );
     let (change, _, same) = service_written(
         db.put_service_account(&robot, Role::User, &none, &ctx(NOW + 1, false))
             .unwrap(),
@@ -859,7 +871,7 @@ fn service_accounts_are_resources_keyed_by_login() {
         ServiceWrite::PersonExists
     );
     assert_eq!(db.service_account(&login("alice")).unwrap(), None);
-    assert_eq!(db.service_accounts().unwrap(), [admin.clone()]);
+    assert_eq!(db.service_accounts().unwrap(), std::slice::from_ref(&admin));
     assert_eq!(
         db.delete_service_account(&login("alice"), &none, &ctx(NOW, false))
             .unwrap(),

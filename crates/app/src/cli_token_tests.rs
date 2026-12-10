@@ -62,7 +62,7 @@ fn active(db: &Database, secret: &ApiSecret) -> bool {
 }
 
 #[test]
-fn the_operator_manages_service_accounts_and_tokens() {
+fn the_operator_manages_service_accounts() {
     let (_dir, env, db) = instance();
     let created = ok(&["service-account", "put", "robot", "admin"], &env);
     assert_eq!(created["result"], "created");
@@ -89,7 +89,26 @@ fn the_operator_manages_service_accounts_and_tokens() {
         failed(&["service-account", "put", "robot", "root"], &env),
         "\"root\" is not a role (user, moderator or admin)"
     );
+    // Deleting the account revokes its tokens.
+    let token = secret_of(&ok(&["token", "put", "robot", "again"], &env));
+    assert!(active(&db, &token));
+    let _ = ok(&["service-account", "delete", "robot", "--dry-run"], &env);
+    assert!(active(&db, &token));
+    assert_eq!(
+        ok(&["service-account", "delete", "robot"], &env)["result"],
+        "deleted"
+    );
+    assert!(!active(&db, &token));
+    assert_eq!(
+        failed(&["service-account", "delete", "robot"], &env),
+        "Not found (404): service account \"robot\" does not exist"
+    );
+}
 
+#[test]
+fn the_operator_issues_rotates_and_revokes_tokens() {
+    let (_dir, env, db) = instance();
+    let _ = ok(&["service-account", "put", "robot", "admin"], &env);
     // A token: the secret once, as JSON on stdout. An admin scope expires within 90 days.
     let in_30_days = stuffcloud_core::api_token::format_timestamp(
         SystemClock
@@ -181,20 +200,6 @@ fn the_operator_manages_service_accounts_and_tokens() {
             &env
         ),
         "Validation failed (422): 1 invalid field\n  /scopes/0: \"root:write\" is not a scope: this scope names no area"
-    );
-    // Deleting the account revokes its tokens.
-    let third = secret_of(&ok(&["token", "put", "robot", "again"], &env));
-    assert!(active(&db, &third));
-    let _ = ok(&["service-account", "delete", "robot", "--dry-run"], &env);
-    assert!(active(&db, &third));
-    assert_eq!(
-        ok(&["service-account", "delete", "robot"], &env)["result"],
-        "deleted"
-    );
-    assert!(!active(&db, &third));
-    assert_eq!(
-        failed(&["service-account", "delete", "robot"], &env),
-        "Not found (404): service account \"robot\" does not exist"
     );
 }
 
@@ -324,13 +329,13 @@ fn a_problem_reads_as_one_message() {
 /// group `tokens` is set like every other settings group: through the API and the bootstrap
 /// file; its command arrives with the `stuffcloud` client (H-13, #57).
 const PARITY: [(&str, &str); 15] = [
-    ("listTokens", "token list <login>"),
+    ("listTokens", "token list [<login>]"),
     ("getToken", "token get <login> <name>"),
     ("putToken", "token put <login> <name>"),
     ("revokeToken", "token revoke <login> <name>"),
     ("rotateToken", "token rotate <login> <name>"),
-    ("listAllTokens", "token list"),
-    ("listUserTokens", "token list <login>"),
+    ("listAllTokens", "token list [<login>]"),
+    ("listUserTokens", "token list [<login>]"),
     ("getUserToken", "token get <login> <name>"),
     ("putUserToken", "token put <login> <name>"),
     ("revokeUserToken", "token revoke <login> <name>"),
@@ -359,7 +364,7 @@ const EXCEPTIONS: [(&str, &str); 3] = [
 
 #[test]
 fn every_token_operation_has_a_host_command() {
-    let document = serde_json::to_value(crate::openapi::document()).unwrap();
+    let document = serde_json::to_value(openapi::document()).unwrap();
     let mut documented = BTreeSet::new();
     for (path, item) in document["paths"].as_object().unwrap() {
         if !(path.contains("/tokens") || path.contains("/service-accounts")) {

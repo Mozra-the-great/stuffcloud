@@ -310,7 +310,7 @@ fn a_token_is_created_once_with_its_secret() {
         list_tokens(&db, Some(&Owner::Login("alice".to_owned())), NOW)
             .unwrap()
             .tokens,
-        [read.clone()]
+        std::slice::from_ref(&read)
     );
     assert_eq!(list_tokens(&db, None, NOW).unwrap().tokens, [read]);
 }
@@ -448,12 +448,8 @@ fn admin_scopes_follow_the_settings_group() {
     let (_dir, db) = database();
     let admin = person(&db, "root", Role::Admin);
     let ask = request(Owner::Caller(admin), "ops", session_of(Role::Admin));
-    let in_days = |days: i64| {
-        stuffcloud_core::api_token::format_timestamp(
-            NOW.saturating_add(days.saturating_mul(DAY_MS)),
-        )
-        .unwrap()
-    };
+    let in_days =
+        |days: i64| format_timestamp(NOW.saturating_add(days.saturating_mul(DAY_MS))).unwrap();
     let wanted = |days: i64| spec(&["admin:zones:write"], Some(&in_days(days)));
     assert_eq!(
         problem_of(put_token(
@@ -758,7 +754,7 @@ fn service_accounts_through_the_shared_operations() {
     assert_eq!(document.meta.etag, service_etag(&account));
     assert_eq!(
         list_service_accounts(&db).unwrap().service_accounts,
-        [document.clone()]
+        std::slice::from_ref(&document)
     );
     let same = put_service_account(
         &db,
@@ -789,6 +785,20 @@ fn service_accounts_through_the_shared_operations() {
         problem_of(delete_service_account(&db, "robot", &stale, &ctx(false))).0,
         ProblemKind::PreconditionFailed
     );
+}
+
+#[test]
+fn service_accounts_refuse_persons_and_unknown_logins() {
+    let (_dir, db) = database();
+    let none = Preconditions::default();
+    let _ = put_service_account(
+        &db,
+        "robot",
+        ServiceAccountSpec { role: Role::User },
+        &none,
+        &ctx(false),
+    )
+    .unwrap();
     let _alice = person(&db, "alice", Role::User);
     assert_eq!(
         problem_of(put_service_account(
@@ -863,7 +873,7 @@ fn a_token_document_reports_the_last_use() {
     let read = read_token(&db, &Owner::Caller(alice), "ci", NOW).unwrap();
     assert_eq!(
         read.meta.last_used_at.as_deref(),
-        Some(crate::resource::rfc3339(NOW).unwrap().as_str())
+        Some(rfc3339(NOW).unwrap().as_str())
     );
 }
 

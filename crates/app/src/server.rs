@@ -87,13 +87,7 @@ fn table(endpoints: Endpoints) -> Endpoints {
     let step_up_account = Requirement::StepUp(Permission::new(Area::Account, Level::Write));
     let read_users = Requirement::Permit(Permission::new(Area::AdminUsers, Level::Read));
     let write_users = Requirement::Permit(Permission::new(Area::AdminUsers, Level::Write));
-    let read_tokens = Requirement::Permit(Permission::new(Area::Tokens, Level::Read));
-    let write_tokens = Requirement::Permit(Permission::new(Area::Tokens, Level::Write));
-    let issue_tokens = Requirement::Issue(Permission::new(Area::Tokens, Level::Write));
-    let read_all_tokens = Requirement::Permit(Permission::new(Area::AdminTokens, Level::Read));
-    let write_all_tokens = Requirement::Permit(Permission::new(Area::AdminTokens, Level::Write));
-    let issue_all_tokens = Requirement::Issue(Permission::new(Area::AdminTokens, Level::Write));
-    endpoints
+    let endpoints = endpoints
         .get("/healthz", Requirement::Public, health::live)
         .get("/readyz", Requirement::Public, health::ready)
         .get("/metrics", Requirement::Public, metrics::render)
@@ -154,7 +148,24 @@ fn table(endpoints: Endpoints) -> Endpoints {
         .delete(&v1(SMTP_PATH), write_settings, delete_smtp)
         .get(&v1(APPEARANCE_PATH), Requirement::Public, get_appearance)
         .put(&v1(APPEARANCE_PATH), write_settings, put_appearance)
-        .delete(&v1(APPEARANCE_PATH), write_settings, delete_appearance)
+        .delete(&v1(APPEARANCE_PATH), write_settings, delete_appearance);
+    token_table(endpoints)
+}
+
+/// The routes of API tokens and service accounts (A-08, ADR 0023): creating, changing and
+/// rotating a token is `Requirement::Issue` (a fresh step-up for a session, the scope for a
+/// token).
+fn token_table(endpoints: Endpoints) -> Endpoints {
+    let write_settings = Requirement::Permit(Permission::new(Area::AdminSettings, Level::Write));
+    let read_users = Requirement::Permit(Permission::new(Area::AdminUsers, Level::Read));
+    let write_users = Requirement::Permit(Permission::new(Area::AdminUsers, Level::Write));
+    let read_tokens = Requirement::Permit(Permission::new(Area::Tokens, Level::Read));
+    let write_tokens = Requirement::Permit(Permission::new(Area::Tokens, Level::Write));
+    let issue_tokens = Requirement::Issue(Permission::new(Area::Tokens, Level::Write));
+    let read_all_tokens = Requirement::Permit(Permission::new(Area::AdminTokens, Level::Read));
+    let write_all_tokens = Requirement::Permit(Permission::new(Area::AdminTokens, Level::Write));
+    let issue_all_tokens = Requirement::Issue(Permission::new(Area::AdminTokens, Level::Write));
+    endpoints
         .get(
             &v1(TOKENS_SETTINGS_PATH),
             Requirement::Public,

@@ -1,11 +1,17 @@
 //! Tests of [`crate::second_factor`].
 
+#![expect(
+    clippy::arithmetic_side_effects,
+    reason = "test code: the numbers are small test values and times, and an overflow would be a failed test"
+)]
+
 use stuffcloud_core::recovery::{CODE_BYTES, COUNT, RecoveryCode, set_from};
 use stuffcloud_core::session::{Role, Timeouts, UserKind};
 use stuffcloud_core::token::Token;
 use stuffcloud_core::totp::{code_at, step_at};
 
 use super::*;
+use crate::auth::actor;
 use crate::{NewSession, SessionLookup, User, token_hash};
 
 const T: Timeouts = Timeouts {
@@ -89,8 +95,15 @@ fn enrolled(db: &Database, user: &User, codes: &[RecoveryCode]) {
         Enrolment::Started
     );
     assert_eq!(
-        db.confirm_totp(user.id, &code(&secret(), NOW), &hashes(codes), None, NOW)
-            .unwrap(),
+        db.confirm_totp(
+            user.id,
+            &code(&secret(), NOW),
+            &hashes(codes),
+            None,
+            None,
+            NOW
+        )
+        .unwrap(),
         Confirmation::Confirmed { ended_sessions: 0 }
     );
 }
@@ -129,6 +142,27 @@ fn totp(code: Code) -> SecondFactor {
     SecondFactor::Totp(code)
 }
 
+/// How a wrong second factor is counted: the `failures`-th in a row, with the alert that the
+/// crossing of the free failures and of the lock cause.
+fn failure(failures: u32) -> Failure {
+    Failure {
+        failures,
+        alert: match failures {
+            6 => Some(FailureAlert::Paused),
+            20 => Some(FailureAlert::Locked),
+            _ => None,
+        },
+    }
+}
+
+/// The answer to the `failures`-th wrong code in a row of an account's challenge.
+fn rejected(user_id: i64, failures: u32) -> ChallengeOutcome {
+    ChallengeOutcome::Rejected {
+        user_id,
+        failure: failure(failures),
+    }
+}
+
 fn recovery(code: &RecoveryCode) -> SecondFactor {
     SecondFactor::Recovery(code.clone())
 }
@@ -161,16 +195,21 @@ fn an_account_starts_without_a_second_factor() {
             enabled_at: None,
             recovery_codes_remaining: 0,
             recovery_codes_generated_at: None,
+            failed_attempts: 0,
+            last_failed_at: None,
         }
     );
     assert!(!db.has_second_factor(alice.id).unwrap());
     // Nothing to confirm, switch off, regenerate or log in with.
     assert_eq!(
-        db.confirm_totp(alice.id, &code(&secret(), NOW), &[], None, NOW)
+        db.confirm_totp(alice.id, &code(&secret(), NOW), &[], None, None, NOW)
             .unwrap(),
         Confirmation::NothingPending
     );
-    assert!(!db.disable_totp(alice.id, None, NOW).unwrap());
+    assert_eq!(
+        db.disable_totp(alice.id, None, None, NOW).unwrap(),
+        Disabling::NothingToDisable
+    );
     assert!(!db.reset_second_factor(alice.id, NOW).unwrap());
     assert!(
         !db.regenerate_recovery_codes(alice.id, &hashes(&recovery_set(1)), NOW)
@@ -209,6 +248,7 @@ fn enrolment_is_pending_until_a_code_confirms_it() {
             &code_near(&secret(), NOW, 5),
             &hashes(&recovery_set(1)),
             None,
+            None,
             NOW
         )
         .unwrap(),
@@ -227,6 +267,7 @@ fn enrolment_is_pending_until_a_code_confirms_it() {
             &code(&secret(), NOW),
             &hashes(&codes),
             None,
+            None,
             NOW + 5
         )
         .unwrap(),
@@ -239,6 +280,8 @@ fn enrolment_is_pending_until_a_code_confirms_it() {
             enabled_at: Some(NOW + 5),
             recovery_codes_remaining: COUNT,
             recovery_codes_generated_at: Some(NOW + 5),
+            failed_attempts: 0,
+            last_failed_at: None,
         }
     );
     assert!(db.has_second_factor(alice.id).unwrap());
@@ -249,7 +292,7 @@ fn enrolment_is_pending_until_a_code_confirms_it() {
         Enrolment::AlreadyActive
     );
     assert_eq!(
-        db.confirm_totp(alice.id, &code(&secret(), NOW), &[], None, NOW)
+        db.confirm_totp(alice.id, &code(&secret(), NOW), &[], None, None, NOW)
             .unwrap(),
         Confirmation::NothingPending
     );
@@ -292,12 +335,12 @@ fn a_new_enrolment_replaces_a_pending_one() {
     );
     // The first secret is gone; only the second confirms.
     assert_eq!(
-        db.confirm_totp(alice.id, &code(&secret(), NOW), &[], None, NOW)
+        db.confirm_totp(alice.id, &code(&secret(), NOW), &[], None, None, NOW)
             .unwrap(),
         Confirmation::WrongCode
     );
     assert_eq!(
-        db.confirm_totp(alice.id, &code(&other, NOW), &[], None, NOW)
+        db.confirm_totp(alice.id, &code(&other, NOW), &[], None, None, NOW)
             .unwrap(),
         Confirmation::Confirmed { ended_sessions: 0 }
     );
@@ -331,6 +374,7 @@ fn confirming_ends_the_other_sessions_and_keeps_the_given_one() {
             &code(&secret(), NOW),
             &hashes(&recovery_set(1)),
             Some(current),
+            None,
             NOW
         )
         .unwrap(),
@@ -366,7 +410,7 @@ fn the_code_that_confirmed_cannot_log_in_again() {
     assert_eq!(
         db.complete_challenge(&hash(10), &totp(code(&secret(), NOW)), NOW)
             .unwrap(),
-        ChallengeOutcome::Rejected { user_id: alice.id }
+        rejected(alice.id, 1)
     );
     // The next step's code works.
     assert_eq!(
@@ -394,7 +438,6 @@ fn a_code_works_once_even_in_the_next_window() {
         user_id: alice.id,
         used: Used::Totp,
     };
-    let rejected = ChallengeOutcome::Rejected { user_id: alice.id };
     let _ = db.create_challenge(alice.id, &hash(10), later).unwrap();
     assert_eq!(
         db.complete_challenge(&hash(10), &totp(used), later)
@@ -410,7 +453,7 @@ fn a_code_works_once_even_in_the_next_window() {
         let _ = db.create_challenge(alice.id, &token, replay).unwrap();
         assert_eq!(
             db.complete_challenge(&token, &totp(used), replay).unwrap(),
-            rejected,
+            rejected(alice.id, u32::try_from(index).unwrap() + 1),
             "{replay}"
         );
     }
@@ -420,7 +463,7 @@ fn a_code_works_once_even_in_the_next_window() {
     assert_eq!(
         db.complete_challenge(&hash(12), &totp(earlier), later)
             .unwrap(),
-        rejected
+        rejected(alice.id, 4)
     );
     // The code of the following step is fine, and the step after it.
     let next = code_near(&secret(), later, 1);
@@ -434,7 +477,7 @@ fn a_code_works_once_even_in_the_next_window() {
     assert_eq!(
         db.complete_challenge(&hash(13), &totp(after), later)
             .unwrap(),
-        rejected,
+        rejected(alice.id, 1),
         "the step that was just used"
     );
 }
@@ -495,7 +538,7 @@ fn a_recovery_code_works_once() {
     assert_eq!(
         db.complete_challenge(&hash(11), &recovery(&codes[3]), NOW)
             .unwrap(),
-        ChallengeOutcome::Rejected { user_id: alice.id }
+        rejected(alice.id, 1)
     );
     // Another code of the set still works, and a code that is not in the set does not.
     assert_eq!(
@@ -511,7 +554,7 @@ fn a_recovery_code_works_once() {
     assert_eq!(
         db.complete_challenge(&hash(12), &recovery(&stranger), NOW)
             .unwrap(),
-        ChallengeOutcome::Rejected { user_id: alice.id }
+        rejected(alice.id, 1)
     );
     // A used code keeps its row (the count of what is left, and the audit, need it).
     assert_eq!(count(&db, "SELECT COUNT(*) FROM recovery_codes"), 10);
@@ -537,7 +580,7 @@ fn a_recovery_code_of_another_account_does_not_work() {
     assert_eq!(
         db.complete_challenge(&hash(10), &recovery(&alices[0]), NOW)
             .unwrap(),
-        ChallengeOutcome::Rejected { user_id: bob.id }
+        rejected(bob.id, 1)
     );
 }
 
@@ -567,9 +610,10 @@ fn regenerating_voids_the_old_set() {
         // One challenge for each: five wrong codes would end a single one.
         let token = hash(30 + u8::try_from(index).unwrap());
         let _ = db.create_challenge(alice.id, &token, NOW).unwrap();
+        // Wrong recovery codes count too, and the sixth is the one that makes the owner hear of it.
         assert_eq!(
             db.complete_challenge(&token, &recovery(code), NOW).unwrap(),
-            ChallengeOutcome::Rejected { user_id: alice.id }
+            rejected(alice.id, u32::try_from(index).unwrap() + 1)
         );
     }
     let _ = db.create_challenge(alice.id, &hash(12), NOW).unwrap();
@@ -627,13 +671,12 @@ fn a_challenge_ends_after_five_wrong_codes_and_after_a_right_one() {
     let now = NOW + 10 * STEP_MS;
     let wrong = totp(code_near(&secret(), now, 5));
     let right = totp(code(&secret(), now));
-    let rejected = ChallengeOutcome::Rejected { user_id: alice.id };
     // Four wrong ones, then the right one still works.
     let _ = db.create_challenge(alice.id, &hash(10), now).unwrap();
-    for _ in 0..4 {
+    for n in 1..=4 {
         assert_eq!(
             db.complete_challenge(&hash(10), &wrong, now).unwrap(),
-            rejected
+            rejected(alice.id, n)
         );
     }
     assert_eq!(
@@ -662,10 +705,11 @@ fn a_challenge_ends_after_five_wrong_codes_and_after_a_right_one() {
     let _ = db.create_challenge(alice.id, &hash(11), later).unwrap();
     let right = totp(code(&secret(), later));
     let wrong = totp(code_near(&secret(), later, 5));
-    for _ in 0..5 {
+    // The right one reset the count: the five of this challenge are all free again.
+    for n in 1..=5 {
         assert_eq!(
             db.complete_challenge(&hash(11), &wrong, later).unwrap(),
-            rejected
+            rejected(alice.id, n)
         );
     }
     assert_eq!(
@@ -856,7 +900,7 @@ fn step_up_without_a_second_factor_needs_nothing_more() {
     let alice = person(&db, "alice");
     let id = session(&db, &alice, 1);
     assert_eq!(
-        db.step_up(id, alice.id, None, NOW + 1000).unwrap(),
+        db.step_up(id, alice.id, None, None, NOW + 1000).unwrap(),
         StepUpOutcome::Granted
     );
     let SessionLookup::Active(found) = db.find_session(&hash(1), &T, NOW + 2000).unwrap() else {
@@ -869,7 +913,7 @@ fn step_up_without_a_second_factor_needs_nothing_more() {
         Enrolment::Started
     );
     assert_eq!(
-        db.step_up(id, alice.id, None, NOW + 5000).unwrap(),
+        db.step_up(id, alice.id, None, None, NOW + 5000).unwrap(),
         StepUpOutcome::Granted
     );
     assert_eq!(
@@ -892,37 +936,44 @@ fn step_up_with_a_second_factor_needs_a_good_code() {
     };
     // No code, a wrong code: refused, nothing marked.
     assert_eq!(
-        db.step_up(id, alice.id, None, now).unwrap(),
+        db.step_up(id, alice.id, None, None, now).unwrap(),
         StepUpOutcome::SecondFactorRequired
     );
     assert_eq!(
-        db.step_up(id, alice.id, Some(&totp(code_near(&secret(), now, 4))), now)
-            .unwrap(),
-        StepUpOutcome::Rejected
+        db.step_up(
+            id,
+            alice.id,
+            Some(&totp(code_near(&secret(), now, 4))),
+            None,
+            now
+        )
+        .unwrap(),
+        StepUpOutcome::Rejected(failure(1))
     );
     assert_eq!(stepped(&db), None);
     // The right code marks the session at `now`.
     let good = totp(code(&secret(), now));
     assert_eq!(
-        db.step_up(id, alice.id, Some(&good), now).unwrap(),
+        db.step_up(id, alice.id, Some(&good), None, now).unwrap(),
         StepUpOutcome::Granted
     );
     assert_eq!(stepped(&db), Some(now));
     // The same code does not step up again; a recovery code does, once.
     assert_eq!(
-        db.step_up(id, alice.id, Some(&good), now + 1).unwrap(),
-        StepUpOutcome::Rejected
+        db.step_up(id, alice.id, Some(&good), None, now + 1)
+            .unwrap(),
+        StepUpOutcome::Rejected(failure(1))
     );
     assert_eq!(
-        db.step_up(id, alice.id, Some(&recovery(&codes[0])), now + 2)
+        db.step_up(id, alice.id, Some(&recovery(&codes[0])), None, now + 2)
             .unwrap(),
         StepUpOutcome::Granted
     );
     assert_eq!(stepped(&db), Some(now + 2));
     assert_eq!(
-        db.step_up(id, alice.id, Some(&recovery(&codes[0])), now + 3)
+        db.step_up(id, alice.id, Some(&recovery(&codes[0])), None, now + 3)
             .unwrap(),
-        StepUpOutcome::Rejected
+        StepUpOutcome::Rejected(failure(1))
     );
     assert_eq!(stepped(&db), Some(now + 2));
 }
@@ -936,15 +987,15 @@ fn step_up_marks_only_the_session_of_the_account() {
     let bobs = session(&db, &bob, 2);
     // Bob's id with Alice's account, and an id nobody has.
     assert_eq!(
-        db.step_up(bobs, alice.id, None, NOW).unwrap(),
+        db.step_up(bobs, alice.id, None, None, NOW).unwrap(),
         StepUpOutcome::NoSession
     );
     assert_eq!(
-        db.step_up(999, alice.id, None, NOW).unwrap(),
+        db.step_up(999, alice.id, None, None, NOW).unwrap(),
         StepUpOutcome::NoSession
     );
     assert_eq!(
-        db.step_up(alices, alice.id, None, NOW).unwrap(),
+        db.step_up(alices, alice.id, None, None, NOW).unwrap(),
         StepUpOutcome::Granted
     );
     assert_eq!(
@@ -971,7 +1022,11 @@ fn switching_the_second_factor_off_removes_everything_and_ends_other_sessions() 
     let _other = session(&db, &alice, 2);
     let _bobs = session(&db, &bob, 3);
     let _ = db.create_challenge(alice.id, &hash(10), NOW).unwrap();
-    assert!(db.disable_totp(alice.id, Some(current), NOW + 9).unwrap());
+    assert_eq!(
+        db.disable_totp(alice.id, Some(current), None, NOW + 9)
+            .unwrap(),
+        Disabling::Disabled
+    );
     assert_eq!(
         db.second_factor_status(alice.id).unwrap(),
         SecondFactorStatus {
@@ -979,6 +1034,8 @@ fn switching_the_second_factor_off_removes_everything_and_ends_other_sessions() 
             enabled_at: None,
             recovery_codes_remaining: 0,
             recovery_codes_generated_at: None,
+            failed_attempts: 0,
+            last_failed_at: None,
         }
     );
     assert!(!db.has_second_factor(alice.id).unwrap());
@@ -997,7 +1054,10 @@ fn switching_the_second_factor_off_removes_everything_and_ends_other_sessions() 
         COUNT
     );
     // Nothing is left to switch off a second time.
-    assert!(!db.disable_totp(alice.id, None, NOW).unwrap());
+    assert_eq!(
+        db.disable_totp(alice.id, None, None, NOW).unwrap(),
+        Disabling::NothingToDisable
+    );
     let events = security(&db);
     assert!(events.contains(&row(Some("user:1"), "totp.disabled", "user", alice.id)));
     assert!(events.contains(&row(
@@ -1018,7 +1078,10 @@ fn abandoning_an_enrolment_keeps_the_other_sessions() {
         db.begin_totp(alice.id, &secret(), NOW).unwrap(),
         Enrolment::Started
     );
-    assert!(db.disable_totp(alice.id, Some(first), NOW).unwrap());
+    assert_eq!(
+        db.disable_totp(alice.id, Some(first), None, NOW).unwrap(),
+        Disabling::Disabled
+    );
     assert_eq!(db.session_count(alice.id).unwrap(), 2);
     assert_eq!(
         db.second_factor_status(alice.id).unwrap().totp,
@@ -1090,7 +1153,7 @@ fn a_broken_secret_is_reported_and_never_accepted() {
         )
         .unwrap();
     assert!(matches!(
-        db.confirm_totp(bob.id, &code(&secret(), NOW), &[], None, NOW),
+        db.confirm_totp(bob.id, &code(&secret(), NOW), &[], None, None, NOW),
         Err(DbError::Corrupt("a stored TOTP secret is not valid"))
     ));
 }
@@ -1108,10 +1171,16 @@ fn nothing_secret_reaches_the_audit_log() {
         .complete_challenge(&hash(10), &recovery(&codes[0]), later)
         .unwrap();
     let _ = db
-        .step_up(id, alice.id, Some(&totp(code(&secret(), later))), later)
+        .step_up(
+            id,
+            alice.id,
+            Some(&totp(code(&secret(), later))),
+            None,
+            later,
+        )
         .unwrap();
     let _ = db.regenerate_recovery_codes(alice.id, &hashes(&recovery_set(9)), later);
-    let _ = db.disable_totp(alice.id, Some(id), later).unwrap();
+    let _ = db.disable_totp(alice.id, Some(id), None, later).unwrap();
     let everything = format!("{:?}", db.audit_log().unwrap());
     let secret_text = secret().to_base32();
     let leaked: Vec<String> = codes
@@ -1136,5 +1205,934 @@ fn nothing_secret_reaches_the_audit_log() {
             "recovery_codes.regenerated",
             "totp.disabled",
         ]
+    );
+}
+
+// ---- wrong codes in a row (ADR 0020 addendum, #283) ----
+
+use proptest::prelude::*;
+use stuffcloud_core::second_factor::LOCK_AFTER_FAILURES;
+
+/// 6 hours: the longest wait.
+const SIX_HOURS: i64 = 21_600_000;
+
+/// The second step of a login: a challenge with the token `token`, made at `at`, and `factor`
+/// given at `at`.
+fn attempt(
+    db: &Database,
+    user: &User,
+    token: u8,
+    factor: &SecondFactor,
+    at: i64,
+) -> ChallengeOutcome {
+    let _ = db.create_challenge(user.id, &hash(token), at).unwrap();
+    db.complete_challenge(&hash(token), factor, at).unwrap()
+}
+
+/// A code that is wrong at `at` and a little after (the code of a step that is 10 away).
+fn wrong_at(at: i64) -> SecondFactor {
+    totp(code_near(&secret(), at, 10))
+}
+
+fn stranger() -> SecondFactor {
+    recovery(&RecoveryCode::from_bytes([200; CODE_BYTES]))
+}
+
+fn standing_of(db: &Database, user: &User) -> (u32, Option<i64>) {
+    let status = db.second_factor_status(user.id).unwrap();
+    (status.failed_attempts, status.last_failed_at)
+}
+
+fn actions(db: &Database, wanted: &str) -> usize {
+    security(db)
+        .iter()
+        .filter(|entry| entry.1 == wanted)
+        .count()
+}
+
+fn blocked(user: &User, blocked: Blocked) -> ChallengeOutcome {
+    ChallengeOutcome::Blocked {
+        user_id: user.id,
+        blocked,
+    }
+}
+
+#[test]
+fn the_count_cannot_be_negative_and_a_huge_one_is_reported() {
+    let (_dir, db) = db();
+    let alice = person(&db, "alice");
+    enrolled(&db, &alice, &recovery_set(1));
+    assert_eq!(standing_of(&db, &alice), (0, None));
+    assert!(
+        db.lock()
+            .unwrap()
+            .execute("UPDATE credentials SET failed_attempts = -1", [])
+            .is_err()
+    );
+    let _rows = db
+        .lock()
+        .unwrap()
+        .execute(
+            "UPDATE credentials SET failed_attempts = 9999999999 WHERE kind = 'totp'",
+            [],
+        )
+        .unwrap();
+    assert!(matches!(
+        db.second_factor_status(alice.id),
+        Err(DbError::Corrupt("a stored failure count is out of range"))
+    ));
+    let _ = db.create_challenge(alice.id, &hash(10), NOW).unwrap();
+    assert!(matches!(
+        db.complete_challenge(&hash(10), &totp(code(&secret(), NOW)), NOW),
+        Err(DbError::Corrupt("a stored failure count is out of range"))
+    ));
+}
+
+#[test]
+fn every_wrong_second_factor_is_counted_and_audited_without_sampling() {
+    let (_dir, db) = db();
+    let alice = person(&db, "alice");
+    let bob = person(&db, "bob");
+    enrolled(&db, &alice, &recovery_set(1));
+    enrolled(&db, &bob, &recovery_set(50));
+    let start = NOW + 100 * STEP_MS;
+    // Three wrong codes and two wrong recovery codes.
+    for n in 1..=3 {
+        assert_eq!(
+            attempt(
+                &db,
+                &alice,
+                10 + u8::try_from(n).unwrap(),
+                &wrong_at(start),
+                start
+            ),
+            rejected(alice.id, n)
+        );
+    }
+    for n in 4..=5 {
+        assert_eq!(
+            attempt(
+                &db,
+                &alice,
+                10 + u8::try_from(n).unwrap(),
+                &stranger(),
+                start + 7
+            ),
+            rejected(alice.id, n)
+        );
+    }
+    assert_eq!(standing_of(&db, &alice), (5, Some(start + 7)));
+    // One audit row per wrong one, with ids only, and no sampled `login.failed`; bob is not
+    // touched.
+    assert_eq!(actions(&db, LOGIN_SECOND_FACTOR_FAILED), 5);
+    assert_eq!(actions(&db, "login.failed"), 0);
+    assert!(security(&db).contains(&row(
+        Some(actor(alice.id).as_str()),
+        "login.second_factor_failed",
+        "user",
+        alice.id
+    )));
+    assert_eq!(standing_of(&db, &bob), (0, None));
+}
+
+#[test]
+fn only_a_right_second_factor_resets_the_count() {
+    let (_dir, db) = db();
+    let alice = person(&db, "alice");
+    let codes = recovery_set(1);
+    enrolled(&db, &alice, &codes);
+    let start = NOW + 100 * STEP_MS;
+    for n in 1..=3 {
+        let _ = attempt(
+            &db,
+            &alice,
+            10 + u8::try_from(n).unwrap(),
+            &wrong_at(start),
+            start,
+        );
+    }
+    assert_eq!(standing_of(&db, &alice), (3, Some(start)));
+    // A right password and nothing more is a challenge that nobody completes; a restart is a
+    // new connection to the same file.
+    let _ = db.create_challenge(alice.id, &hash(60), start + 1).unwrap();
+    assert_eq!(standing_of(&db, &alice), (3, Some(start)));
+    let path = db.lock().unwrap().path().map(std::path::PathBuf::from);
+    drop(db);
+    let reopened = Database::open(&path.unwrap()).unwrap();
+    assert_eq!(standing_of(&reopened, &alice), (3, Some(start)));
+    // A right TOTP code starts the count again.
+    let right = totp(code(&secret(), start + STEP_MS));
+    assert_eq!(
+        attempt(&reopened, &alice, 61, &right, start + STEP_MS),
+        ChallengeOutcome::Accepted {
+            user_id: alice.id,
+            used: Used::Totp
+        }
+    );
+    assert_eq!(standing_of(&reopened, &alice), (0, None));
+    // So does a right recovery code.
+    for n in 1..=2 {
+        let _ = attempt(
+            &reopened,
+            &alice,
+            70 + u8::try_from(n).unwrap(),
+            &wrong_at(start),
+            start + 2 * STEP_MS,
+        );
+    }
+    assert_eq!(
+        standing_of(&reopened, &alice),
+        (2, Some(start + 2 * STEP_MS))
+    );
+    assert_eq!(
+        attempt(
+            &reopened,
+            &alice,
+            80,
+            &recovery(&codes[0]),
+            start + 3 * STEP_MS
+        ),
+        ChallengeOutcome::Accepted {
+            user_id: alice.id,
+            used: Used::RecoveryCode { remaining: 9 }
+        }
+    );
+    assert_eq!(standing_of(&reopened, &alice), (0, None));
+}
+
+#[test]
+fn the_authenticator_app_pauses_after_the_free_failures() {
+    let (_dir, db) = db();
+    let alice = person(&db, "alice");
+    enrolled(&db, &alice, &recovery_set(1));
+    let start = NOW + 100 * STEP_MS;
+    for n in 1..=5 {
+        assert_eq!(
+            attempt(
+                &db,
+                &alice,
+                10 + u8::try_from(n).unwrap(),
+                &wrong_at(start),
+                start
+            ),
+            rejected(alice.id, n)
+        );
+    }
+    // The sixth is still checked, starts the first wait, and is the one that alerts.
+    assert_eq!(
+        attempt(&db, &alice, 20, &wrong_at(start), start),
+        ChallengeOutcome::Rejected {
+            user_id: alice.id,
+            failure: Failure {
+                failures: 6,
+                alert: Some(FailureAlert::Paused)
+            }
+        }
+    );
+    // A challenge that lives through the pause: the code is not checked and not counted.
+    let _ = db.create_challenge(alice.id, &hash(30), start).unwrap();
+    let right = totp(code(&secret(), start));
+    assert_eq!(
+        db.complete_challenge(&hash(30), &right, start).unwrap(),
+        blocked(&alice, Blocked::Paused { wait_ms: 60_000 })
+    );
+    assert_eq!(
+        db.complete_challenge(&hash(30), &wrong_at(start), start + 59_999)
+            .unwrap(),
+        blocked(&alice, Blocked::Paused { wait_ms: 1 })
+    );
+    assert_eq!(standing_of(&db, &alice), (6, Some(start)));
+    assert_eq!(
+        count(
+            &db,
+            "SELECT failures FROM second_factor_challenges ORDER BY id DESC LIMIT 1"
+        ),
+        0
+    );
+    assert_eq!(actions(&db, LOGIN_SECOND_FACTOR_FAILED), 6);
+    // At the end of the wait the right code is checked and accepted: the count starts again.
+    let after = start + 60_000;
+    assert_eq!(
+        db.complete_challenge(&hash(30), &totp(code(&secret(), after)), after)
+            .unwrap(),
+        ChallengeOutcome::Accepted {
+            user_id: alice.id,
+            used: Used::Totp
+        }
+    );
+    assert_eq!(standing_of(&db, &alice), (0, None));
+}
+
+#[test]
+fn the_wait_doubles_with_every_wrong_code() {
+    let (_dir, db) = db();
+    let alice = person(&db, "alice");
+    enrolled(&db, &alice, &recovery_set(1));
+    let mut now = NOW + 100 * STEP_MS;
+    for n in 1..=5 {
+        let _ = attempt(
+            &db,
+            &alice,
+            10 + u8::try_from(n).unwrap(),
+            &wrong_at(now),
+            now,
+        );
+    }
+    // The sixth to the ninth wrong code make the next one wait 1, 2, 4 and 8 minutes.
+    for (index, wait) in [60_000_i64, 120_000, 240_000, 480_000]
+        .into_iter()
+        .enumerate()
+    {
+        let n = 6 + u32::try_from(index).unwrap();
+        let token = 20 + u8::try_from(index).unwrap();
+        assert_eq!(
+            attempt(&db, &alice, token, &wrong_at(now), now),
+            rejected(alice.id, n)
+        );
+        assert_eq!(
+            attempt(&db, &alice, token + 50, &wrong_at(now), now),
+            blocked(&alice, Blocked::Paused { wait_ms: wait }),
+            "{n}"
+        );
+        now += wait;
+    }
+}
+
+#[test]
+fn a_recovery_code_is_never_held_back_and_ends_the_pause() {
+    let (_dir, db) = db();
+    let alice = person(&db, "alice");
+    let codes = recovery_set(1);
+    enrolled(&db, &alice, &codes);
+    let start = NOW + 100 * STEP_MS;
+    for n in 1..=6 {
+        let _ = attempt(
+            &db,
+            &alice,
+            10 + u8::try_from(n).unwrap(),
+            &wrong_at(start),
+            start,
+        );
+    }
+    assert_eq!(
+        attempt(&db, &alice, 30, &totp(code(&secret(), start)), start),
+        blocked(&alice, Blocked::Paused { wait_ms: 60_000 })
+    );
+    // A wrong recovery code during the wait is checked and counted.
+    assert_eq!(
+        attempt(&db, &alice, 31, &stranger(), start),
+        rejected(alice.id, 7)
+    );
+    // A right one is accepted at the same moment and ends the pause for the app too.
+    assert_eq!(
+        attempt(&db, &alice, 32, &recovery(&codes[1]), start),
+        ChallengeOutcome::Accepted {
+            user_id: alice.id,
+            used: Used::RecoveryCode { remaining: 9 }
+        }
+    );
+    assert_eq!(standing_of(&db, &alice), (0, None));
+    assert!(matches!(
+        attempt(&db, &alice, 33, &totp(code(&secret(), start)), start),
+        ChallengeOutcome::Accepted { .. }
+    ));
+}
+
+#[test]
+fn twenty_wrong_codes_lock_the_authenticator_app_until_a_recovery_code() {
+    let (_dir, db) = db();
+    let alice = person(&db, "alice");
+    let codes = recovery_set(1);
+    enrolled(&db, &alice, &codes);
+    let start = NOW + 100 * STEP_MS;
+    // 19 wrong ones in a row (set directly: the waits are tested above, this is about the end).
+    let _rows = db
+        .lock()
+        .unwrap()
+        .execute(
+            "UPDATE credentials SET failed_attempts = 19, last_failed_at = ?1 WHERE kind = 'totp'",
+            [start],
+        )
+        .unwrap();
+    // The wait after the 19th is the longest, to the millisecond.
+    let wait = start + SIX_HOURS;
+    assert_eq!(
+        attempt(&db, &alice, 10, &totp(code(&secret(), wait - 1)), wait - 1),
+        blocked(&alice, Blocked::Paused { wait_ms: 1 })
+    );
+    // The 20th wrong one locks it, alerts once and writes the lock row.
+    assert_eq!(
+        attempt(&db, &alice, 11, &wrong_at(wait), wait),
+        ChallengeOutcome::Rejected {
+            user_id: alice.id,
+            failure: Failure {
+                failures: 20,
+                alert: Some(FailureAlert::Locked)
+            }
+        }
+    );
+    assert_eq!(standing_of(&db, &alice), (20, Some(wait)));
+    assert_eq!(actions(&db, SECOND_FACTOR_LOCKED), 1);
+    assert_eq!(actions(&db, LOGIN_SECOND_FACTOR_FAILED), 1);
+    // Locked: a right code is never checked, whenever it comes, and nothing is counted.
+    for (index, at) in [wait, wait + SIX_HOURS, wait + 400 * 24 * 3_600_000]
+        .into_iter()
+        .enumerate()
+    {
+        assert_eq!(
+            attempt(
+                &db,
+                &alice,
+                20 + u8::try_from(index).unwrap(),
+                &totp(code(&secret(), at)),
+                at
+            ),
+            blocked(&alice, Blocked::Locked),
+            "{at}"
+        );
+    }
+    assert_eq!(standing_of(&db, &alice), (20, Some(wait)));
+    // Wrong recovery codes are still counted (the count stops at the lock) and audited, and
+    // alert nobody a second time.
+    assert_eq!(
+        attempt(&db, &alice, 30, &stranger(), wait + 1),
+        ChallengeOutcome::Rejected {
+            user_id: alice.id,
+            failure: Failure {
+                failures: 20,
+                alert: None
+            }
+        }
+    );
+    assert_eq!(standing_of(&db, &alice), (20, Some(wait + 1)));
+    assert_eq!(actions(&db, LOGIN_SECOND_FACTOR_FAILED), 2);
+    assert_eq!(actions(&db, SECOND_FACTOR_LOCKED), 1);
+    // A right recovery code unlocks it.
+    assert_eq!(
+        attempt(&db, &alice, 31, &recovery(&codes[2]), wait + 2),
+        ChallengeOutcome::Accepted {
+            user_id: alice.id,
+            used: Used::RecoveryCode { remaining: 9 }
+        }
+    );
+    assert_eq!(standing_of(&db, &alice), (0, None));
+    let later = wait + 3 * STEP_MS;
+    assert!(matches!(
+        attempt(&db, &alice, 32, &totp(code(&secret(), later)), later),
+        ChallengeOutcome::Accepted { .. }
+    ));
+}
+
+#[test]
+fn the_step_up_shares_the_count_and_its_rule() {
+    let (_dir, db) = db();
+    let alice = person(&db, "alice");
+    let codes = recovery_set(1);
+    enrolled(&db, &alice, &codes);
+    let id = session(&db, &alice, 1);
+    let start = NOW + 100 * STEP_MS;
+    // Wrong codes at step-up are counted, audited under their own action, and kept although
+    // the step-up failed.
+    for n in 1..=5 {
+        assert_eq!(
+            db.step_up(id, alice.id, Some(&wrong_at(start)), None, start)
+                .unwrap(),
+            StepUpOutcome::Rejected(failure(n))
+        );
+    }
+    assert_eq!(standing_of(&db, &alice), (5, Some(start)));
+    assert_eq!(actions(&db, STEP_UP_SECOND_FACTOR_FAILED), 5);
+    assert_eq!(actions(&db, LOGIN_SECOND_FACTOR_FAILED), 0);
+    // The login and the step-up are one count: a wrong login code is the sixth.
+    assert_eq!(
+        attempt(&db, &alice, 10, &wrong_at(start), start),
+        rejected(alice.id, 6)
+    );
+    // Paused: the step-up refuses the right code without marking the session or counting.
+    let right = totp(code(&secret(), start));
+    assert_eq!(
+        db.step_up(id, alice.id, Some(&right), None, start).unwrap(),
+        StepUpOutcome::Blocked(Blocked::Paused { wait_ms: 60_000 })
+    );
+    assert_eq!(
+        count(
+            &db,
+            "SELECT COUNT(*) FROM sessions WHERE stepped_up_at IS NOT NULL"
+        ),
+        0
+    );
+    assert_eq!(standing_of(&db, &alice), (6, Some(start)));
+    // A recovery code steps up and resets the count; then the app works again.
+    assert_eq!(
+        db.step_up(id, alice.id, Some(&recovery(&codes[0])), None, start + 1)
+            .unwrap(),
+        StepUpOutcome::Granted
+    );
+    assert_eq!(standing_of(&db, &alice), (0, None));
+    let later = start + 2 * STEP_MS;
+    assert_eq!(
+        db.step_up(
+            id,
+            alice.id,
+            Some(&totp(code(&secret(), later))),
+            None,
+            later
+        )
+        .unwrap(),
+        StepUpOutcome::Granted
+    );
+    // Locked: the step-up says so too, and asking without a code counts nothing.
+    let _rows = db
+        .lock()
+        .unwrap()
+        .execute(
+            "UPDATE credentials SET failed_attempts = 20, last_failed_at = ?1 WHERE kind = 'totp'",
+            [later],
+        )
+        .unwrap();
+    let much_later = later + 3 * STEP_MS;
+    assert_eq!(
+        db.step_up(
+            id,
+            alice.id,
+            Some(&totp(code(&secret(), much_later))),
+            None,
+            much_later
+        )
+        .unwrap(),
+        StepUpOutcome::Blocked(Blocked::Locked)
+    );
+    assert_eq!(
+        db.step_up(id, alice.id, None, None, much_later).unwrap(),
+        StepUpOutcome::SecondFactorRequired
+    );
+    assert_eq!(standing_of(&db, &alice), (20, Some(later)));
+}
+
+#[test]
+fn a_failed_step_up_does_not_mark_the_session_and_counts_for_the_account_only() {
+    let (_dir, db) = db();
+    let alice = person(&db, "alice");
+    let bob = person(&db, "bob");
+    enrolled(&db, &alice, &recovery_set(1));
+    enrolled(&db, &bob, &recovery_set(50));
+    let id = session(&db, &alice, 1);
+    let start = NOW + 100 * STEP_MS;
+    assert_eq!(
+        db.step_up(id, alice.id, Some(&wrong_at(start)), None, start)
+            .unwrap(),
+        StepUpOutcome::Rejected(failure(1))
+    );
+    assert_eq!(
+        count(
+            &db,
+            "SELECT COUNT(*) FROM sessions WHERE stepped_up_at IS NOT NULL"
+        ),
+        0
+    );
+    assert_eq!(standing_of(&db, &alice), (1, Some(start)));
+    assert_eq!(standing_of(&db, &bob), (0, None));
+}
+
+#[test]
+fn switching_the_second_factor_off_and_on_again_starts_the_count_over() {
+    let (_dir, db) = db();
+    let alice = person(&db, "alice");
+    enrolled(&db, &alice, &recovery_set(1));
+    let start = NOW + 100 * STEP_MS;
+    for n in 1..=4 {
+        let _ = attempt(
+            &db,
+            &alice,
+            10 + u8::try_from(n).unwrap(),
+            &wrong_at(start),
+            start,
+        );
+    }
+    assert_eq!(standing_of(&db, &alice), (4, Some(start)));
+    assert_eq!(
+        db.disable_totp(alice.id, None, None, start).unwrap(),
+        Disabling::Disabled
+    );
+    assert_eq!(standing_of(&db, &alice), (0, None));
+    enrolled(&db, &alice, &recovery_set(1));
+    assert_eq!(standing_of(&db, &alice), (0, None));
+    // The operator's reset removes the count with the credential too.
+    for n in 1..=2 {
+        let _ = attempt(
+            &db,
+            &alice,
+            30 + u8::try_from(n).unwrap(),
+            &wrong_at(start),
+            start,
+        );
+    }
+    assert_eq!(standing_of(&db, &alice), (2, Some(start)));
+    assert!(db.reset_second_factor(alice.id, start).unwrap());
+    assert_eq!(standing_of(&db, &alice), (0, None));
+}
+
+#[test]
+fn a_wrong_confirmation_of_a_pending_credential_is_not_counted() {
+    let (_dir, db) = db();
+    let alice = person(&db, "alice");
+    assert_eq!(
+        db.begin_totp(alice.id, &secret(), NOW).unwrap(),
+        Enrolment::Started
+    );
+    assert_eq!(standing_of(&db, &alice), (0, None));
+    // Only a holder of a session can try it, and it has its own throttle in `app`.
+    assert_eq!(
+        db.confirm_totp(
+            alice.id,
+            &code_near(&secret(), NOW, 5),
+            &[],
+            None,
+            None,
+            NOW
+        )
+        .unwrap(),
+        Confirmation::WrongCode
+    );
+    assert_eq!(standing_of(&db, &alice), (0, None));
+}
+
+/// What a person or an attacker can do to an account, for the property test.
+#[derive(Debug, Clone, Copy)]
+enum Step {
+    WrongCode,
+    WrongRecoveryCode,
+    RightRecoveryCode,
+    PasswordOnly,
+}
+
+fn step() -> impl Strategy<Value = Step> {
+    prop_oneof![
+        5 => Just(Step::WrongCode),
+        3 => Just(Step::WrongRecoveryCode),
+        1 => Just(Step::RightRecoveryCode),
+        2 => Just(Step::PasswordOnly),
+    ]
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(24))]
+
+    /// The stored count only grows (to the lock) until a right second factor resets it; a
+    /// right password and a new challenge change nothing; a locked app refuses every code, and
+    /// a recovery code always works.
+    #[test]
+    fn the_stored_count_follows_the_rule(steps in proptest::collection::vec(step(), 0..40)) {
+        let (_dir, db) = db();
+        let alice = person(&db, "alice");
+        let codes = recovery_set(1);
+        enrolled(&db, &alice, &codes);
+        let mut unused = codes.iter();
+        let mut model = 0_u32;
+        let mut now = NOW + 100 * STEP_MS;
+        for (index, step) in steps.into_iter().enumerate() {
+            // Far apart: the waits of the rule never get in the way of what is counted here.
+            now += 2 * SIX_HOURS;
+            let token = 10 + u8::try_from(index).unwrap();
+            let before = model;
+            match step {
+                Step::WrongCode => {
+                    let outcome = attempt(&db, &alice, token, &wrong_at(now), now);
+                    if before >= LOCK_AFTER_FAILURES {
+                        prop_assert_eq!(outcome, blocked(&alice, Blocked::Locked));
+                    } else {
+                        model = before + 1;
+                        prop_assert!(matches!(outcome, ChallengeOutcome::Rejected { .. }));
+                    }
+                }
+                Step::WrongRecoveryCode => {
+                    let outcome = attempt(&db, &alice, token, &stranger(), now);
+                    model = (before + 1).min(LOCK_AFTER_FAILURES);
+                    prop_assert!(matches!(outcome, ChallengeOutcome::Rejected { .. }));
+                }
+                Step::RightRecoveryCode => {
+                    if let Some(code) = unused.next() {
+                        let outcome = attempt(&db, &alice, token, &recovery(code), now);
+                        prop_assert!(
+                            matches!(outcome, ChallengeOutcome::Accepted { .. }),
+                            "{outcome:?}"
+                        );
+                        model = 0;
+                    }
+                }
+                Step::PasswordOnly => {
+                    let _ = db.create_challenge(alice.id, &hash(token), now).unwrap();
+                }
+            }
+            let (stored, _last) = standing_of(&db, &alice);
+            prop_assert_eq!(stored, model);
+            prop_assert!(model >= before || matches!(step, Step::RightRecoveryCode));
+            prop_assert!(stored <= LOCK_AFTER_FAILURES);
+        }
+    }
+}
+
+// ---- rotation of the session (ADR 0020 addendum, #282) ----
+
+fn rotation(byte: u8) -> Rotation {
+    Rotation {
+        token_hash: hash(byte),
+        csrf_hash: hash(byte.wrapping_add(100)),
+    }
+}
+
+fn active_session(db: &Database, token: u8, now: i64) -> crate::Session {
+    match db.find_session(&hash(token), &T, now).unwrap() {
+        SessionLookup::Active(found) => found,
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn confirming_rotates_the_kept_session_and_ends_the_others() {
+    let (_dir, db) = db();
+    let alice = person(&db, "alice");
+    let kept = session(&db, &alice, 1);
+    let _other = session(&db, &alice, 2);
+    assert_eq!(
+        db.begin_totp(alice.id, &secret(), NOW).unwrap(),
+        Enrolment::Started
+    );
+    assert_eq!(
+        db.confirm_totp(
+            alice.id,
+            &code(&secret(), NOW),
+            &hashes(&recovery_set(1)),
+            Some(kept),
+            Some(&rotation(7)),
+            NOW + 5
+        )
+        .unwrap(),
+        Confirmation::Confirmed { ended_sessions: 1 }
+    );
+    // The old tokens are dead, the new ones are the same session with the same age.
+    assert_eq!(
+        db.find_session(&hash(1), &T, NOW + 6).unwrap(),
+        SessionLookup::Unknown
+    );
+    let found = active_session(&db, 7, NOW + 6);
+    assert_eq!(found.id, kept);
+    assert_eq!(found.created_at, NOW);
+    assert_eq!(found.csrf_hash, hash(107));
+    assert_eq!(db.session_count(alice.id).unwrap(), 1);
+    assert!(security(&db).contains(&row(
+        Some(actor(alice.id).as_str()),
+        "session.rotated",
+        "session",
+        kept
+    )));
+}
+
+#[test]
+fn confirming_for_a_session_that_is_gone_changes_nothing() {
+    let (_dir, db) = db();
+    let alice = person(&db, "alice");
+    let kept = session(&db, &alice, 1);
+    assert_eq!(
+        db.begin_totp(alice.id, &secret(), NOW).unwrap(),
+        Enrolment::Started
+    );
+    assert_eq!(
+        db.confirm_totp(
+            alice.id,
+            &code(&secret(), NOW),
+            &hashes(&recovery_set(1)),
+            Some(kept + 100),
+            Some(&rotation(7)),
+            NOW + 5
+        )
+        .unwrap(),
+        Confirmation::NoSession
+    );
+    // Rolled back: still pending, no codes, the existing session untouched and not rotated.
+    assert_eq!(
+        db.second_factor_status(alice.id).unwrap().totp,
+        TotpState::Pending
+    );
+    assert_eq!(count(&db, "SELECT COUNT(*) FROM recovery_codes"), 0);
+    assert_eq!(active_session(&db, 1, NOW).id, kept);
+    assert_eq!(actions(&db, "session.rotated"), 0);
+    assert_eq!(actions(&db, "totp.enabled"), 0);
+}
+
+#[test]
+fn a_rotation_without_a_kept_session_has_nothing_to_rotate() {
+    let (_dir, db) = db();
+    let alice = person(&db, "alice");
+    let _only = session(&db, &alice, 1);
+    assert_eq!(
+        db.begin_totp(alice.id, &secret(), NOW).unwrap(),
+        Enrolment::Started
+    );
+    assert_eq!(
+        db.confirm_totp(
+            alice.id,
+            &code(&secret(), NOW),
+            &[],
+            None,
+            Some(&rotation(7)),
+            NOW + 5
+        )
+        .unwrap(),
+        Confirmation::Confirmed { ended_sessions: 1 }
+    );
+    assert_eq!(actions(&db, "session.rotated"), 0);
+    // Switching off with a rotation but no kept session changes no token either.
+    let _third = session(&db, &alice, 3);
+    assert_eq!(
+        db.disable_totp(alice.id, None, Some(&rotation(8)), NOW + 6)
+            .unwrap(),
+        Disabling::Disabled
+    );
+    assert_eq!(db.session_count(alice.id).unwrap(), 0);
+    assert_eq!(actions(&db, "session.rotated"), 0);
+}
+
+#[test]
+fn switching_off_rotates_the_kept_session_and_ends_the_others() {
+    let (_dir, db) = db();
+    let alice = person(&db, "alice");
+    enrolled(&db, &alice, &recovery_set(1));
+    let kept = session(&db, &alice, 1);
+    let _other = session(&db, &alice, 2);
+    assert_eq!(
+        db.disable_totp(alice.id, Some(kept), Some(&rotation(7)), NOW + 9)
+            .unwrap(),
+        Disabling::Disabled
+    );
+    assert_eq!(
+        db.find_session(&hash(1), &T, NOW + 10).unwrap(),
+        SessionLookup::Unknown
+    );
+    assert_eq!(active_session(&db, 7, NOW + 10).id, kept);
+    assert_eq!(db.session_count(alice.id).unwrap(), 1);
+    assert_eq!(actions(&db, "session.rotated"), 1);
+}
+
+#[test]
+fn abandoning_an_enrolment_rotates_the_kept_session_and_keeps_the_others() {
+    let (_dir, db) = db();
+    let alice = person(&db, "alice");
+    let kept = session(&db, &alice, 1);
+    let _other = session(&db, &alice, 2);
+    assert_eq!(
+        db.begin_totp(alice.id, &secret(), NOW).unwrap(),
+        Enrolment::Started
+    );
+    assert_eq!(
+        db.disable_totp(alice.id, Some(kept), Some(&rotation(7)), NOW)
+            .unwrap(),
+        Disabling::Disabled
+    );
+    assert_eq!(db.session_count(alice.id).unwrap(), 2);
+    assert_eq!(active_session(&db, 7, NOW).id, kept);
+    // Nothing to remove: nothing rotates.
+    assert_eq!(
+        db.disable_totp(alice.id, Some(kept), Some(&rotation(9)), NOW)
+            .unwrap(),
+        Disabling::NothingToDisable
+    );
+    assert_eq!(
+        db.find_session(&hash(9), &T, NOW).unwrap(),
+        SessionLookup::Unknown
+    );
+}
+
+#[test]
+fn switching_off_for_a_session_that_is_gone_changes_nothing() {
+    let (_dir, db) = db();
+    let alice = person(&db, "alice");
+    enrolled(&db, &alice, &recovery_set(1));
+    let kept = session(&db, &alice, 1);
+    assert_eq!(
+        db.disable_totp(alice.id, Some(kept + 100), Some(&rotation(7)), NOW + 9)
+            .unwrap(),
+        Disabling::NoSession
+    );
+    assert!(db.has_second_factor(alice.id).unwrap());
+    assert_eq!(db.session_count(alice.id).unwrap(), 1);
+    assert_eq!(actions(&db, "totp.disabled"), 0);
+}
+
+#[test]
+fn a_step_up_rotates_the_session_it_marks() {
+    let (_dir, db) = db();
+    let alice = person(&db, "alice");
+    let id = session(&db, &alice, 1);
+    let other = session(&db, &alice, 2);
+    assert_eq!(
+        db.step_up(id, alice.id, None, Some(&rotation(7)), NOW + 1000)
+            .unwrap(),
+        StepUpOutcome::Granted
+    );
+    // The old token is dead; the new one is the stepped-up session; the other is not touched.
+    assert_eq!(
+        db.find_session(&hash(1), &T, NOW + 2000).unwrap(),
+        SessionLookup::Unknown
+    );
+    let found = active_session(&db, 7, NOW + 2000);
+    assert_eq!(found.id, id);
+    assert_eq!(found.stepped_up_at, Some(NOW + 1000));
+    assert_eq!(found.csrf_hash, hash(107));
+    let untouched = active_session(&db, 2, NOW + 2000);
+    assert_eq!(untouched.id, other);
+    assert_eq!(untouched.stepped_up_at, None);
+    assert_eq!(actions(&db, "session.rotated"), 1);
+    assert_eq!(actions(&db, "step_up.granted"), 1);
+}
+
+#[test]
+fn a_refused_step_up_rotates_nothing() {
+    let (_dir, db) = db();
+    let alice = person(&db, "alice");
+    let codes = recovery_set(1);
+    enrolled(&db, &alice, &codes);
+    let id = session(&db, &alice, 1);
+    let start = NOW + 100 * STEP_MS;
+    // No code, a wrong code, and a session that does not exist.
+    assert_eq!(
+        db.step_up(id, alice.id, None, Some(&rotation(7)), start)
+            .unwrap(),
+        StepUpOutcome::SecondFactorRequired
+    );
+    assert_eq!(
+        db.step_up(
+            id,
+            alice.id,
+            Some(&wrong_at(start)),
+            Some(&rotation(7)),
+            start
+        )
+        .unwrap(),
+        StepUpOutcome::Rejected(failure(1))
+    );
+    assert_eq!(
+        db.step_up(
+            999,
+            alice.id,
+            Some(&recovery(&codes[0])),
+            Some(&rotation(7)),
+            start
+        )
+        .unwrap(),
+        StepUpOutcome::NoSession
+    );
+    assert_eq!(
+        db.find_session(&hash(7), &T, start).unwrap(),
+        SessionLookup::Unknown
+    );
+    assert_eq!(active_session(&db, 1, start).id, id);
+    assert_eq!(actions(&db, "session.rotated"), 0);
+    // The recovery code of the attempt for a session that does not exist was not used up.
+    assert_eq!(
+        db.second_factor_status(alice.id)
+            .unwrap()
+            .recovery_codes_remaining,
+        COUNT
     );
 }

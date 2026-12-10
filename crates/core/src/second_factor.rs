@@ -12,6 +12,12 @@
 //!   again at `stepped_up_at`. It counts for [`STEP_UP_MS`]; [`step_up_active`] is the one place
 //!   that says whether it still does. Which routes need it is declared with the route
 //!   (`Requirement::StepUp` in [`crate::policy`]).
+//! - **Wrong codes in a row** are counted per account and for good (ADR 0020 addendum, #283): the
+//!   first [`FREE_FAILURES`] cost nothing, then the authenticator app is paused for a wait that
+//!   doubles from [`FAILURE_WAIT_BASE_MS`] up to [`FAILURE_WAIT_MAX_MS`], and at
+//!   [`LOCK_AFTER_FAILURES`] it is locked until a recovery code (or the operator) clears it.
+//!   [`standing`] says which of the three an account is in, [`next_failures`] and [`alert`] are
+//!   the transitions. Only a right second factor resets the count.
 
 use std::fmt;
 
@@ -21,7 +27,8 @@ use crate::account::{MAX_PASSWORD_BYTES, bounded, token_field};
 use crate::body::Action;
 use crate::field::{FieldError, FieldErrorCode, JsonPointer};
 use crate::recovery::RecoveryCode;
-use crate::session::MINUTE_MS;
+use crate::session::{HOUR_MS, MINUTE_MS};
+use crate::throttle::{Failures, Rule};
 use crate::totp::Code;
 
 /// How long a sign-in challenge is valid: 5 minutes.
@@ -38,6 +45,99 @@ pub const STEP_UP_MS: i64 = 5 * MINUTE_MS;
 
 /// The longest text of a code of either kind that the endpoints take, in bytes.
 pub const MAX_CODE_BYTES: usize = 64;
+
+/// Wrong second factors in a row (since the last right one) that cost nothing: the five of one
+/// challenge.
+pub const FREE_FAILURES: u32 = MAX_CHALLENGE_FAILURES;
+
+/// The wait after the first wrong code beyond the free ones: 1 minute; it doubles with every
+/// further one.
+pub const FAILURE_WAIT_BASE_MS: i64 = MINUTE_MS;
+
+/// The longest wait: 6 hours (reached with the 15th wrong code in a row).
+pub const FAILURE_WAIT_MAX_MS: i64 = 6 * HOUR_MS;
+
+/// The number of wrong second factors in a row at which the authenticator app is locked for
+/// sign-in and step-up: only a recovery code (or the operator's `2fa-reset`) helps from then
+/// on. NIST SP 800-63B section 5.2.2 allows at most 100 consecutive failed attempts.
+pub const LOCK_AFTER_FAILURES: u32 = 20;
+
+/// The rule of the waits. The count is never forgotten with time (the window cannot pass), only
+/// a right second factor resets it.
+const FAILURE_RULE: Rule = Rule {
+    free: FREE_FAILURES,
+    base_ms: FAILURE_WAIT_BASE_MS,
+    max_ms: FAILURE_WAIT_MAX_MS,
+    window_ms: i64::MAX,
+};
+
+/// Whether the authenticator app may be tried now.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Standing {
+    /// Yes.
+    Open,
+    /// Not yet: the wrong codes in a row have made it wait, this many milliseconds more.
+    Paused {
+        /// Milliseconds until the next code is checked (at least 1).
+        wait_ms: i64,
+    },
+    /// No: [`LOCK_AFTER_FAILURES`] wrong codes in a row. Recovery codes still work.
+    Locked,
+}
+
+/// The standing of an account after `failures` wrong second factors in a row, the last at
+/// `last_failed_at` (Unix milliseconds), at `now`.
+#[must_use]
+pub fn standing(failures: u32, last_failed_at: i64, now: i64) -> Standing {
+    if failures >= LOCK_AFTER_FAILURES {
+        return Standing::Locked;
+    }
+    FAILURE_RULE
+        .wait(
+            Failures {
+                count: failures,
+                last_at: last_failed_at,
+            },
+            now,
+        )
+        .map_or(Standing::Open, |wait_ms| Standing::Paused { wait_ms })
+}
+
+/// The count after one more wrong second factor: it stops at [`LOCK_AFTER_FAILURES`].
+#[must_use]
+pub const fn next_failures(failures: u32) -> u32 {
+    let next = failures.saturating_add(1);
+    if next > LOCK_AFTER_FAILURES {
+        LOCK_AFTER_FAILURES
+    } else {
+        next
+    }
+}
+
+/// What the owner of an account is told about its wrong codes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FailureAlert {
+    /// The free failures are used up: the authenticator app is paused now and again after each
+    /// wrong code.
+    Paused,
+    /// The authenticator app is locked.
+    Locked,
+}
+
+/// The alert that a change of the count from `before` to `after` wrong codes in a row causes:
+/// one when the count passes [`FREE_FAILURES`], one when it reaches [`LOCK_AFTER_FAILURES`],
+/// never a second one for the same crossing, so an attacker cannot make the mailer send more
+/// than two mails between two right codes.
+#[must_use]
+pub const fn alert(before: u32, after: u32) -> Option<FailureAlert> {
+    if before < LOCK_AFTER_FAILURES && after >= LOCK_AFTER_FAILURES {
+        Some(FailureAlert::Locked)
+    } else if before <= FREE_FAILURES && after > FREE_FAILURES {
+        Some(FailureAlert::Paused)
+    } else {
+        None
+    }
+}
 
 /// When a step-up made at `stepped_up_at` ends (Unix milliseconds).
 #[must_use]
@@ -217,6 +317,146 @@ mod tests {
         assert_eq!(MAX_CHALLENGE_FAILURES, 5);
         assert_eq!(MAX_CHALLENGES_PER_USER, 5);
         assert_eq!(MAX_CODE_BYTES, 64);
+    }
+
+    #[test]
+    fn the_numbers_of_the_failure_rule() {
+        assert_eq!(FREE_FAILURES, 5);
+        assert_eq!(FAILURE_WAIT_BASE_MS, 60_000);
+        assert_eq!(FAILURE_WAIT_MAX_MS, 21_600_000);
+        assert_eq!(LOCK_AFTER_FAILURES, 20);
+        // Well inside the 100 consecutive failures of NIST SP 800-63B section 5.2.2.
+        assert!(LOCK_AFTER_FAILURES <= 100);
+        // The free ones are what one challenge takes, and the lock comes after the waits are at
+        // their longest.
+        assert_eq!(FREE_FAILURES, MAX_CHALLENGE_FAILURES);
+        assert!(FREE_FAILURES < LOCK_AFTER_FAILURES);
+    }
+
+    const LAST: i64 = 1_000_000;
+
+    #[test]
+    fn a_fresh_account_and_the_free_failures_are_open() {
+        assert_eq!(standing(0, 0, LAST), Standing::Open);
+        for failures in 0..=FREE_FAILURES {
+            assert_eq!(standing(failures, LAST, LAST), Standing::Open, "{failures}");
+        }
+    }
+
+    #[test]
+    fn the_wait_doubles_from_a_minute_up_to_six_hours() {
+        let waits: Vec<i64> = (FREE_FAILURES + 1..LOCK_AFTER_FAILURES)
+            .map(|failures| match standing(failures, LAST, LAST) {
+                Standing::Paused { wait_ms } => wait_ms,
+                other => panic!("{failures}: {other:?}"),
+            })
+            .collect();
+        const MINUTE: i64 = 60_000;
+        const SIX_HOURS: i64 = 21_600_000;
+        assert_eq!(
+            waits,
+            [
+                MINUTE,
+                2 * MINUTE,
+                4 * MINUTE,
+                8 * MINUTE,
+                16 * MINUTE,
+                32 * MINUTE,
+                64 * MINUTE,
+                128 * MINUTE,
+                256 * MINUTE,
+                SIX_HOURS,
+                SIX_HOURS,
+                SIX_HOURS,
+                SIX_HOURS,
+                SIX_HOURS,
+            ]
+        );
+    }
+
+    #[test]
+    fn a_wait_ends_to_the_millisecond() {
+        let six = FREE_FAILURES + 1;
+        assert_eq!(
+            standing(six, LAST, LAST + 59_999),
+            Standing::Paused { wait_ms: 1 }
+        );
+        assert_eq!(standing(six, LAST, LAST + 60_000), Standing::Open);
+        assert_eq!(standing(six, LAST, LAST + 60_001), Standing::Open);
+        // A clock that went back lengthens the wait, it does not open the account.
+        assert_eq!(
+            standing(six, LAST, LAST - 10),
+            Standing::Paused { wait_ms: 60_010 }
+        );
+        // Time never forgives a failure: a year later the count is still there.
+        const YEAR: i64 = 365 * 24 * HOUR_MS;
+        assert_eq!(
+            standing(LOCK_AFTER_FAILURES - 1, LAST, LAST + YEAR),
+            Standing::Open
+        );
+        assert_eq!(
+            standing(LOCK_AFTER_FAILURES, LAST, LAST + YEAR),
+            Standing::Locked
+        );
+    }
+
+    #[test]
+    fn the_lock_has_no_end() {
+        for failures in [LOCK_AFTER_FAILURES, LOCK_AFTER_FAILURES + 1, u32::MAX] {
+            for now in [0, LAST, LAST + FAILURE_WAIT_MAX_MS, i64::MAX] {
+                assert_eq!(standing(failures, LAST, now), Standing::Locked);
+            }
+        }
+        assert_eq!(
+            standing(LOCK_AFTER_FAILURES - 1, LAST, LAST),
+            Standing::Paused {
+                wait_ms: FAILURE_WAIT_MAX_MS
+            }
+        );
+    }
+
+    #[test]
+    fn the_count_stops_at_the_lock() {
+        assert_eq!(next_failures(0), 1);
+        assert_eq!(next_failures(FREE_FAILURES), FREE_FAILURES + 1);
+        assert_eq!(
+            next_failures(LOCK_AFTER_FAILURES - 2),
+            LOCK_AFTER_FAILURES - 1
+        );
+        assert_eq!(next_failures(LOCK_AFTER_FAILURES - 1), LOCK_AFTER_FAILURES);
+        assert_eq!(next_failures(LOCK_AFTER_FAILURES), LOCK_AFTER_FAILURES);
+        assert_eq!(next_failures(u32::MAX), LOCK_AFTER_FAILURES);
+    }
+
+    #[test]
+    fn an_alert_goes_out_once_per_crossing() {
+        let paused = Some(FailureAlert::Paused);
+        let locked = Some(FailureAlert::Locked);
+        assert_eq!(alert(0, 1), None);
+        assert_eq!(alert(FREE_FAILURES - 1, FREE_FAILURES), None);
+        assert_eq!(alert(FREE_FAILURES, FREE_FAILURES + 1), paused);
+        assert_eq!(alert(FREE_FAILURES + 1, FREE_FAILURES + 2), None);
+        assert_eq!(
+            alert(LOCK_AFTER_FAILURES - 2, LOCK_AFTER_FAILURES - 1),
+            None
+        );
+        assert_eq!(alert(LOCK_AFTER_FAILURES - 1, LOCK_AFTER_FAILURES), locked);
+        // At the lock the count stays: no alert for the failures that follow.
+        assert_eq!(alert(LOCK_AFTER_FAILURES, LOCK_AFTER_FAILURES), None);
+        // A jump over both thresholds is the lock.
+        assert_eq!(alert(0, LOCK_AFTER_FAILURES), locked);
+        // No change is no alert.
+        assert_eq!(alert(0, 0), None);
+        assert_eq!(alert(FREE_FAILURES + 1, FREE_FAILURES + 1), None);
+        // The sequence of the counts of a long attack: exactly two alerts.
+        let mut count = 0;
+        let mut alerts = Vec::new();
+        for _ in 0..1_000 {
+            let next = next_failures(count);
+            alerts.extend(alert(count, next));
+            count = next;
+        }
+        assert_eq!(alerts, [FailureAlert::Paused, FailureAlert::Locked]);
     }
 
     #[test]

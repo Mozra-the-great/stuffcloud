@@ -289,11 +289,18 @@ Authentication
   with the secrets key comes with #152. Login: a right password for an account with a second factor
   answers `202` with a challenge (5 minutes, 5 wrong codes, single use) and starts no session;
   `POST /api/v1/auth/login/second-factor` completes it (one `401` for every failure). Wrong codes
-  are throttled with the password throttles (same account count). **Step-up**: a route declared
+  are throttled with the password throttles (same account count) and counted per account for good
+  (a persistent count of wrong codes in a row, reset only by a right code or recovery code: after 5
+  the authenticator app is paused for a wait that doubles from 1 minute to 6 hours, at 20 it is
+  locked and only a recovery code or `2fa-reset` helps; recovery codes are never held back; each
+  wrong one is the unsampled audit event `login.second_factor_failed`, and the owner gets a mail at
+  the 6th and at the lock when a mailer is set up; ADR 0020 addendum). A step-up, the confirmation
+  of an authenticator and switching it off give the session new tokens (the old ones are dead, the
+  new CSRF token is in the answer). **Step-up**: a route declared
   with `StepUp` (managing the second factor, changing the password) needs a session that logged in
   or confirmed its password (and code) with `POST /api/v1/auth/step-up` in the last 5 minutes;
   otherwise `403 step-up-required`; a token never passes. The operator's way back in is `stuffcloud-app
-  2fa-reset <login>` (and `2fa-status <login>`) on the host.
+  2fa-reset <login>` (and `2fa-status <login>`, which shows the count of wrong codes) on the host.
 - **OIDC**, generic, with **authentik as the primary and only tested provider**.
   In the homelab OIDC is the preferred login. Roles come from group claims
   (configurable mapping, e.g. `stuffcloud-admins` -> admin). Local accounts stay

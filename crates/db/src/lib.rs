@@ -35,12 +35,14 @@ pub use accounts::{
     Profile, Registration, ResetIssue,
 };
 pub use auth::{
-    NewSession, RoleChange, Session, SessionLookup, TOUCH_INTERVAL_MS, TokenHash, User, token_hash,
+    NewSession, RoleChange, Rotation, Session, SessionLookup, TOUCH_INTERVAL_MS, TokenHash, User,
+    token_hash,
 };
 pub use migrate::{MIGRATIONS, Migration, MigrationReport};
 pub use second_factor::{
-    ChallengeOutcome, Confirmation, Enrolment, FactorOutcome, RecoveryHash, SecondFactorStatus,
-    StepUpOutcome, TotpState, Used, recovery_hash,
+    Blocked, ChallengeOutcome, Confirmation, Disabling, Enrolment, FactorOutcome, Failure,
+    LOGIN_SECOND_FACTOR_FAILED, RecoveryHash, SECOND_FACTOR_LOCKED, STEP_UP_SECOND_FACTOR_FAILED,
+    SecondFactorStatus, StepUpOutcome, TotpState, Used, recovery_hash,
 };
 pub use store::{
     AuditEntry, BootstrapOutcome, Change, DeleteOutcome, Preconditions, PutOutcome, Stored,

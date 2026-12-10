@@ -6,6 +6,10 @@
 //!   no HTML part, no image and no tracking link: the only link is the reset link, and the
 //!   text says in words what it does. Every value that goes into the text comes from the
 //!   server (login name, app address, link), never from the request.
+//! - [`FailureMail`]: the notice to the owner of an account whose second factor is being guessed
+//!   (wrong codes in a row, #283), in both languages in one mail because an account has no
+//!   language of its own. It holds no secret, no code, no link and no address of the sender of
+//!   the codes (the server stores none).
 //! - [`retry_delay`]: the back-off between delivery attempts. A mail carries a one-time reset
 //!   token, so the attempts stop well before the token expires.
 //!
@@ -18,6 +22,7 @@ use serde::{Deserialize, Serialize};
 use crate::account::MAX_IDENTIFIER_LEN;
 use crate::body::Action;
 use crate::field::{FieldError, FieldErrorCode, JsonPointer};
+use crate::second_factor::{FREE_FAILURES, FailureAlert, LOCK_AFTER_FAILURES};
 
 /// The language of a mail.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -159,6 +164,100 @@ impl ResetMail<'_> {
                     minutes = self.valid_minutes,
                 ),
             },
+        }
+    }
+}
+
+/// The notice that wrong second-factor codes were given for an account: somebody knew the
+/// password and kept guessing the code.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FailureMail<'a> {
+    /// What happened.
+    pub alert: FailureAlert,
+    /// The app address, so a person with several instances knows which one wrote.
+    pub app: &'a str,
+    /// The login name of the account.
+    pub login: &'a str,
+}
+
+impl FailureMail<'_> {
+    /// How many wrong codes in a row the alert is about.
+    const fn failures(&self) -> u32 {
+        match self.alert {
+            FailureAlert::Paused => FREE_FAILURES.saturating_add(1),
+            FailureAlert::Locked => LOCK_AFTER_FAILURES,
+        }
+    }
+
+    /// The subject and the text in one language.
+    #[must_use]
+    pub fn render(&self, language: Language) -> Rendered {
+        let failures = self.failures();
+        let (subject, lead, outcome, advice) = match (language, self.alert) {
+            (Language::En, FailureAlert::Paused) => (
+                "stuffcloud: wrong codes for your second factor",
+                format!(
+                    "someone signed in to the account \"{login}\" on\n{app}\nwith the right password and then gave {failures} wrong codes for the second factor.",
+                    login = self.login,
+                    app = self.app,
+                ),
+                "Further codes of the authenticator app are paused for a while after every wrong one. A recovery code still works.",
+                "If that was you (for example an app with a wrong clock), wait or use a recovery code. If it was not, somebody knows your password: change it now.",
+            ),
+            (Language::En, FailureAlert::Locked) => (
+                "stuffcloud: your second factor is locked",
+                format!(
+                    "someone signed in to the account \"{login}\" on\n{app}\nwith the right password and then gave {failures} wrong codes in a row for the second factor.",
+                    login = self.login,
+                    app = self.app,
+                ),
+                "The authenticator app is locked for signing in until a recovery code is used. The operator of this instance can reset the second factor too.",
+                "If that was you, sign in with a recovery code. If it was not, somebody knows your password: change it now.",
+            ),
+            (Language::De, FailureAlert::Paused) => (
+                "stuffcloud: falsche Codes f\u{fc}r deinen zweiten Faktor",
+                format!(
+                    "jemand hat sich mit dem richtigen Passwort beim Konto \"{login}\" auf\n{app}\nangemeldet und dann {failures} falsche Codes f\u{fc}r den zweiten Faktor eingegeben.",
+                    login = self.login,
+                    app = self.app,
+                ),
+                "Weitere Codes der Authenticator-App werden nach jedem falschen eine Weile nicht gepr\u{fc}ft. Ein Wiederherstellungscode funktioniert weiter.",
+                "Warst du das (zum Beispiel mit einer falsch gehenden Uhr in der App), warte oder nimm einen Wiederherstellungscode. Warst du es nicht, kennt jemand dein Passwort: \u{e4}ndere es jetzt.",
+            ),
+            (Language::De, FailureAlert::Locked) => (
+                "stuffcloud: dein zweiter Faktor ist gesperrt",
+                format!(
+                    "jemand hat sich mit dem richtigen Passwort beim Konto \"{login}\" auf\n{app}\nangemeldet und dann {failures} falsche Codes hintereinander f\u{fc}r den zweiten Faktor eingegeben.",
+                    login = self.login,
+                    app = self.app,
+                ),
+                "Die Authenticator-App ist f\u{fc}r die Anmeldung gesperrt, bis ein Wiederherstellungscode benutzt wird. Der Betreiber dieser Instanz kann den zweiten Faktor auch zur\u{fc}cksetzen.",
+                "Warst du das, melde dich mit einem Wiederherstellungscode an. Warst du es nicht, kennt jemand dein Passwort: \u{e4}ndere es jetzt.",
+            ),
+        };
+        let (greeting, signature) = match language {
+            Language::En => ("Hello", "stuffcloud on"),
+            Language::De => ("Hallo", "stuffcloud auf"),
+        };
+        Rendered {
+            subject: subject.to_owned(),
+            text: format!(
+                "{greeting} {login},\n\n{lead}\n\n{outcome}\n\n{advice}\n\n-- \n{signature} {app}\n",
+                login = self.login,
+                app = self.app,
+            ),
+        }
+    }
+
+    /// The mail in both languages, English first: the subjects joined by ` / `, the texts
+    /// separated by a line.
+    #[must_use]
+    pub fn render_bilingual(&self) -> Rendered {
+        let english = self.render(Language::En);
+        let german = self.render(Language::De);
+        Rendered {
+            subject: format!("{} / {}", english.subject, german.subject),
+            text: format!("{}\n==========\n\n{}", english.text, german.text),
         }
     }
 }
@@ -359,6 +458,177 @@ mod tests {
                 "unknown field \"extra\"".to_owned()
             )]
         );
+    }
+
+    fn failure(alert: FailureAlert) -> FailureMail<'static> {
+        FailureMail {
+            alert,
+            app: "https://app.example.com",
+            login: "alice",
+        }
+    }
+
+    #[test]
+    fn the_paused_notice_in_english() {
+        let rendered = failure(FailureAlert::Paused).render(Language::En);
+        assert_eq!(
+            rendered.subject,
+            "stuffcloud: wrong codes for your second factor"
+        );
+        assert_eq!(
+            rendered.text,
+            "Hello alice,\n\
+             \n\
+             someone signed in to the account \"alice\" on\n\
+             https://app.example.com\n\
+             with the right password and then gave 6 wrong codes for the second factor.\n\
+             \n\
+             Further codes of the authenticator app are paused for a while after every wrong one. A recovery code still works.\n\
+             \n\
+             If that was you (for example an app with a wrong clock), wait or use a recovery code. If it was not, somebody knows your password: change it now.\n\
+             \n\
+             -- \n\
+             stuffcloud on https://app.example.com\n"
+        );
+    }
+
+    #[test]
+    fn the_locked_notice_in_english() {
+        let rendered = failure(FailureAlert::Locked).render(Language::En);
+        assert_eq!(rendered.subject, "stuffcloud: your second factor is locked");
+        assert_eq!(
+            rendered.text,
+            "Hello alice,\n\
+             \n\
+             someone signed in to the account \"alice\" on\n\
+             https://app.example.com\n\
+             with the right password and then gave 20 wrong codes in a row for the second factor.\n\
+             \n\
+             The authenticator app is locked for signing in until a recovery code is used. The operator of this instance can reset the second factor too.\n\
+             \n\
+             If that was you, sign in with a recovery code. If it was not, somebody knows your password: change it now.\n\
+             \n\
+             -- \n\
+             stuffcloud on https://app.example.com\n"
+        );
+    }
+
+    #[test]
+    fn the_paused_notice_in_german() {
+        let rendered = failure(FailureAlert::Paused).render(Language::De);
+        assert_eq!(
+            rendered.subject,
+            "stuffcloud: falsche Codes f\u{fc}r deinen zweiten Faktor"
+        );
+        assert_eq!(
+            rendered.text,
+            "Hallo alice,\n\
+             \n\
+             jemand hat sich mit dem richtigen Passwort beim Konto \"alice\" auf\n\
+             https://app.example.com\n\
+             angemeldet und dann 6 falsche Codes f\u{fc}r den zweiten Faktor eingegeben.\n\
+             \n\
+             Weitere Codes der Authenticator-App werden nach jedem falschen eine Weile nicht gepr\u{fc}ft. Ein Wiederherstellungscode funktioniert weiter.\n\
+             \n\
+             Warst du das (zum Beispiel mit einer falsch gehenden Uhr in der App), warte oder nimm einen Wiederherstellungscode. Warst du es nicht, kennt jemand dein Passwort: \u{e4}ndere es jetzt.\n\
+             \n\
+             -- \n\
+             stuffcloud auf https://app.example.com\n"
+        );
+    }
+
+    #[test]
+    fn the_locked_notice_in_german() {
+        let rendered = failure(FailureAlert::Locked).render(Language::De);
+        assert_eq!(
+            rendered.subject,
+            "stuffcloud: dein zweiter Faktor ist gesperrt"
+        );
+        assert_eq!(
+            rendered.text,
+            "Hallo alice,\n\
+             \n\
+             jemand hat sich mit dem richtigen Passwort beim Konto \"alice\" auf\n\
+             https://app.example.com\n\
+             angemeldet und dann 20 falsche Codes hintereinander f\u{fc}r den zweiten Faktor eingegeben.\n\
+             \n\
+             Die Authenticator-App ist f\u{fc}r die Anmeldung gesperrt, bis ein Wiederherstellungscode benutzt wird. Der Betreiber dieser Instanz kann den zweiten Faktor auch zur\u{fc}cksetzen.\n\
+             \n\
+             Warst du das, melde dich mit einem Wiederherstellungscode an. Warst du es nicht, kennt jemand dein Passwort: \u{e4}ndere es jetzt.\n\
+             \n\
+             -- \n\
+             stuffcloud auf https://app.example.com\n"
+        );
+    }
+
+    #[test]
+    fn the_notice_says_how_many_codes_the_alert_is_about() {
+        // The numbers in the text are the thresholds of the rule, not literals of the text.
+        assert!(
+            failure(FailureAlert::Paused)
+                .render(Language::En)
+                .text
+                .contains(&format!("gave {} wrong codes", FREE_FAILURES + 1))
+        );
+        assert!(
+            failure(FailureAlert::Locked)
+                .render(Language::En)
+                .text
+                .contains(&format!("gave {LOCK_AFTER_FAILURES} wrong codes in a row"))
+        );
+    }
+
+    #[test]
+    fn the_bilingual_notice_holds_both_texts() {
+        for alert in [FailureAlert::Paused, FailureAlert::Locked] {
+            let mail = failure(alert);
+            let english = mail.render(Language::En);
+            let german = mail.render(Language::De);
+            let both = mail.render_bilingual();
+            assert_eq!(
+                both.subject,
+                format!("{} / {}", english.subject, german.subject)
+            );
+            assert_eq!(
+                both.text,
+                format!("{}\n==========\n\n{}", english.text, german.text)
+            );
+            assert!(!both.subject.contains(['\r', '\n']));
+        }
+    }
+
+    #[test]
+    fn the_notices_are_plain_text_without_a_link_or_a_code() {
+        for alert in [FailureAlert::Paused, FailureAlert::Locked] {
+            let mail = failure(alert);
+            for rendered in [
+                mail.render(Language::En),
+                mail.render(Language::De),
+                mail.render_bilingual(),
+            ] {
+                assert!(!rendered.subject.contains(['\r', '\n']));
+                assert!(!rendered.text.contains(['\r', '<', '>']));
+                // The app address is named once per language, never a path, query or fragment
+                // that could carry a token.
+                assert!(!rendered.text.contains("http://"));
+                assert!(!rendered.text.contains("token"));
+                assert!(!rendered.text.contains('#'));
+                assert!(!rendered.text.contains('?'));
+                for line in rendered.text.lines() {
+                    assert!(line.len() <= 200, "{line}");
+                }
+                // Nothing that looks like a code of either kind.
+                assert!(
+                    !rendered
+                        .text
+                        .as_bytes()
+                        .windows(6)
+                        .any(|w| w.iter().all(u8::is_ascii_digit)),
+                    "{}",
+                    rendered.text
+                );
+            }
+        }
     }
 
     #[test]

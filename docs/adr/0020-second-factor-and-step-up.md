@@ -154,3 +154,87 @@ the first question cannot lean on it.
   [#35](https://github.com/Mozra-the-great/stuffcloud/issues/35), `docs/api/permissions.md`,
   `docs/api/problems.md#step-up-required`.
 - RFC 4226 (HOTP), RFC 6238 (TOTP), the Key URI Format of the Google Authenticator project.
+
+## Addendum: rotation on a change of privilege and a persistent count of wrong codes (2026-12-10, #282, #283)
+
+Two gaps of the first version, found in its review, are closed here. Neither changes a decision
+above; both fill in what it left open.
+
+### 1. The session is rotated when its privilege changes (#282)
+
+A step-up marks a session as freshly authenticated, the confirmation of an authenticator ends the
+other sessions, switching it off does too. A copy of the token of the session that did it (a
+stolen cookie that was read before) kept working with the new privilege. Now all three give the
+session **new tokens in the transaction that makes the change** (`Rotation`, `rotate_in` in
+`crates/db/src/auth.rs`; the session keeps its id, its age and its absolute timeout): the commit
+that marks the session, activates the credential or removes it also replaces the hashes of the
+session token and the CSRF token, so there is no instant at which the old token has the new
+privilege, and if the session is gone meanwhile nothing is changed (`NoSession`, `401`). The new
+cookies are set by `crates/app/src/auth.rs` like every other (the cookie gate stays green), the new
+CSRF token is in the body (`csrf_token` of `StepUpState`, `TotpConfirmed`, `RotatedSession`; the
+`DELETE /api/v1/account/totp` answer is `200` with that body instead of `204`). A client must send
+the new CSRF token from then on. The other sessions of the account behave as before: a step-up
+leaves them alone, confirming ends them, switching off ends them when the authenticator was
+active. Every rotation is the audit row `session.rotated`.
+
+### 2. Wrong second factors in a row are counted for good (#283)
+
+The throttles of A-03 are in memory: a restart forgets them, and a slow guesser stays under them.
+For the *second* step this matters, because it is the last line of defence once the password is
+known. Each account with a TOTP credential now has a **persistent counter** (`failed_attempts`,
+`last_failed_at` on `credentials`, migration `0005`): every wrong code or recovery code, at the
+second step of a login or at a step-up, raises it in the transaction that checked it, and only a
+**right second factor** (a code or a recovery code) resets it: not a right password, not time, not
+a restart. Only somebody who holds the password can raise it (the second step needs a challenge,
+a step-up needs the password first), so a stranger cannot lock anyone out.
+
+The rule (`stuffcloud_core::second_factor::standing`):
+
+| Wrong codes in a row | The authenticator app |
+|---|---|
+| 1 to 5 | checked (the free failures, equal to the five tries of one challenge) |
+| 6 | paused 1 minute after the last wrong code, doubling with each further one: 2, 4, 8, ... minutes |
+| 15 to 19 | paused 6 hours after the last wrong code (the cap) |
+| 20 | **locked**: no code is checked, however much time passes |
+
+A paused or locked app answers `429` with `Retry-After` (the detail says a recovery code still works)
+or `403 second-factor-locked`; the code is neither checked nor counted, and the challenge is not
+spent. **A recovery code is never held back** and is the way out: it works during a pause and a lock,
+and a right one resets the count. Wrong recovery codes are counted too (they raise the count and so
+lengthen the pause of the app) but are always checked: they have 80 random bits, so no number of
+guesses that any wait could prevent gets near them, and checking them keeps the owner's way back
+open. The operator's `2fa-reset` removes the credential and with it the count.
+
+**Why these numbers.** NIST SP 800-63B section 5.2.2 asks for a limit of "no more than 100
+consecutive failed authentication attempts" on a single account; the rule stops at 20, a fifth of
+it. To get there, an attacker has to wait the schedule out: 9 waits of 1 to 256 minutes (511
+minutes) and 5 of 6 hours (1800 minutes), about 38.5 hours for 20 guesses. A six-digit code
+checked against three steps (one of drift either way) is a guess with probability 3 in 10^6, so 20
+guesses succeed with probability under 6 in 10^5 (0.006 %), and the lock ends it for good. The
+five free failures are the ones a person with a clumsy thumb needs; the 1 minute start is
+below what a person notices and above what a script wants.
+
+**It is not the lockout the alternatives rejected.** The account itself is not locked: the password
+step, the recovery codes and every session keep working. What is locked is the one factor an
+attacker is guessing, and only after 20 wrong codes by somebody who knows the password. The price
+for the owner is one recovery code; the price for an attacker who holds the password and wants to
+lock the owner out of the app is the same, a bounded nuisance next to what the password alone
+allows (the sessions of the account stay, the operator can reset). No anonymous denial of service
+is possible.
+
+**What is recorded.** Every wrong one is the audit event `login.second_factor_failed` (a login) or
+`step_up.second_factor_failed`, **never sampled** (it is "password right, code wrong"), and the one
+that locks writes `second_factor.locked` too; the rows hold the internal id only. The metric
+`stuffcloud_auth_rejections_total` has the reasons `second_factor_failed` (a wrong one) and
+`second_factor_blocked` (a code that was not checked), apart from `login_failed`. When the mailer is
+configured, the owner gets a mail (German and English in one message, no link, code or secret) at
+the sixth wrong code in a row and at the lock, never more often (a crossing sends one), through the
+existing queue; without a mailer, without an address or with a full queue nothing is sent and
+nothing else changes. `stuffcloud-app 2fa-status <login>` shows the count and whether the app is
+paused or locked.
+
+**Consequences.** A person who mistypes five times and then sixth waits a minute (or uses a
+recovery code); a person who is being guessed against is told. The counter makes the second factor
+cost one more column write per attempt, inside the transaction that already ran. The locks and
+waits of the two paths (login, step-up) are one count, so splitting guesses between them gains
+nothing.

@@ -701,3 +701,166 @@ async fn the_dev_stack_bootstrap_sets_mail_up_for_the_catcher() {
         .expect("bootstrap.dev.json has no signup group");
     assert_eq!(signup.2, r#"{"mode":"open"}"#);
 }
+
+/// An account with an authenticator and ten recovery codes, set up straight in the database.
+fn with_second_factor(app: &TestApp, user: &User) {
+    use stuffcloud_core::recovery::{CODE_BYTES, COUNT, set_from};
+    use stuffcloud_core::totp::{Secret, code_at, step_at};
+    let secret = Secret::from_bytes([5; 20]);
+    let now = app.state.now_millis();
+    let _started = app.db.begin_totp(user.id, &secret, now).unwrap();
+    let step = u64::try_from(step_at(now / 1000)).unwrap();
+    let hashes: Vec<_> = set_from(&std::array::from_fn::<_, COUNT, _>(|index| {
+        [u8::try_from(index).unwrap(); CODE_BYTES]
+    }))
+    .iter()
+    .map(stuffcloud_db::recovery_hash)
+    .collect();
+    let _confirmed = app
+        .db
+        .confirm_totp(user.id, &code_at(&secret, step), &hashes, None, None, now)
+        .unwrap();
+}
+
+/// A wrong recovery code at the second step of a login (always checked, whatever the standing of
+/// the authenticator app), with the challenge `n` of the account.
+async fn wrong_second_step(app: &TestApp, user: &User, n: u8) -> Reply {
+    use stuffcloud_core::recovery::{CODE_BYTES, RecoveryCode};
+    let token = Token::from_bytes([n; 32]);
+    let _id = app
+        .db
+        .create_challenge(user.id, &token_hash(&token), app.state.now_millis())
+        .unwrap();
+    // Not one of the ten codes of `with_second_factor` (the bytes 0 to 9).
+    let stranger = RecoveryCode::from_bytes([200; CODE_BYTES]).to_text();
+    app.call(
+        Method::POST,
+        "/api/v1/auth/login/second-factor",
+        &csrf_headers(),
+        Some(&json!({"challenge": token.to_hex(), "code": stranger})),
+    )
+    .await
+}
+
+/// The wrong codes `from` to `to` of the account, straight through the database: the throttles
+/// of the endpoint would make a test that gives 20 of them over HTTP wait.
+fn wrong_in_db(app: &TestApp, user: &User, from: u8, to: u8) {
+    use stuffcloud_core::recovery::{CODE_BYTES, RecoveryCode};
+    use stuffcloud_core::second_factor::SecondFactor;
+    let stranger = SecondFactor::Recovery(RecoveryCode::from_bytes([200; CODE_BYTES]));
+    for n in from..=to {
+        let hash = token_hash(&Token::from_bytes([n; 32]));
+        let now = app.state.now_millis();
+        let _id = app.db.create_challenge(user.id, &hash, now).unwrap();
+        let _outcome = app.db.complete_challenge(&hash, &stranger, now).unwrap();
+    }
+}
+
+#[tokio::test]
+async fn wrong_second_factor_codes_in_a_row_are_reported_to_the_owner_twice_at_most() {
+    let app = TestApp::with_mail(Policy::Production);
+    let admin = admin(&app).await;
+    configure(&app, &admin).await;
+    let alice = account(&app, "alice", Some("alice@example.org"), Role::User).await;
+    with_second_factor(&app, &alice);
+    // Five wrong codes are free and silent.
+    for n in 1..=2 {
+        wrong_second_step(&app, &alice, n)
+            .await
+            .assert_problem(401, "invalid-credentials");
+    }
+    wrong_in_db(&app, &alice, 3, 5);
+    settle().await;
+    assert_eq!(app.mail.sent().len(), 0);
+    // The sixth pauses the authenticator app and tells the owner, in both languages, with no
+    // link, code or secret.
+    wrong_second_step(&app, &alice, 6)
+        .await
+        .assert_problem(401, "invalid-credentials");
+    until(|| app.mail.sent().len() == 1).await;
+    let mail = app.mail.sent().remove(0);
+    assert_eq!(mail.to.as_str(), "alice@example.org");
+    assert_eq!(
+        mail.subject,
+        "stuffcloud: wrong codes for your second factor / stuffcloud: falsche Codes f\u{fc}r deinen zweiten Faktor"
+    );
+    assert!(mail.text.contains("Hello alice,"), "{}", mail.text);
+    assert!(mail.text.contains("Hallo alice,"), "{}", mail.text);
+    for fragment in ["AAAA", "token", "password-reset", "http://"] {
+        assert!(!mail.text.contains(fragment), "{fragment} in {}", mail.text);
+    }
+    // More wrong ones up to the lock send nothing; the one that locks sends the second mail.
+    wrong_in_db(&app, &alice, 7, 19);
+    settle().await;
+    assert_eq!(app.mail.sent().len(), 1);
+    wrong_second_step(&app, &alice, 20)
+        .await
+        .assert_problem(401, "invalid-credentials");
+    until(|| app.mail.sent().len() == 2).await;
+    assert_eq!(
+        app.mail.sent()[1].subject,
+        "stuffcloud: your second factor is locked / stuffcloud: dein zweiter Faktor ist gesperrt"
+    );
+    // After the lock a wrong code is counted and audited but mails nobody again.
+    wrong_second_step(&app, &alice, 21)
+        .await
+        .assert_problem(401, "invalid-credentials");
+    settle().await;
+    assert_eq!(app.mail.sent().len(), 2);
+    assert!(
+        metrics(&app)
+            .await
+            .contains("stuffcloud_mail_deliveries_total{result=\"sent\"} 2")
+    );
+}
+
+#[tokio::test]
+async fn an_account_without_an_address_or_a_mailer_still_counts_and_answers_the_same() {
+    // No address: nothing to send, nothing breaks.
+    let app = TestApp::with_mail(Policy::Production);
+    let admin = admin(&app).await;
+    configure(&app, &admin).await;
+    let carol = account(&app, "carol", None, Role::User).await;
+    with_second_factor(&app, &carol);
+    for n in 1..=6 {
+        wrong_second_step(&app, &carol, n)
+            .await
+            .assert_problem(401, "invalid-credentials");
+    }
+    settle().await;
+    assert_eq!(app.mail.attempts(), 0);
+    // No mailer set up (the `smtp` group is empty): the same answers, the mail is dropped and
+    // counted.
+    let app = TestApp::with_mail(Policy::Production);
+    let alice = account(&app, "alice", Some("alice@example.org"), Role::User).await;
+    with_second_factor(&app, &alice);
+    for n in 1..=6 {
+        wrong_second_step(&app, &alice, n)
+            .await
+            .assert_problem(401, "invalid-credentials");
+    }
+    until_metric(
+        &app,
+        "stuffcloud_mail_deliveries_total{result=\"not_configured\"} 1",
+    )
+    .await;
+    assert_eq!(app.mail.attempts(), 0);
+    assert_eq!(
+        app.db
+            .second_factor_status(alice.id)
+            .unwrap()
+            .failed_attempts,
+        6
+    );
+}
+
+/// Waits (at most two seconds) until the metrics text has `line`.
+async fn until_metric(app: &TestApp, line: &str) {
+    for _ in 0..400 {
+        if metrics(app).await.contains(line) {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    panic!("the metrics never had {line}");
+}

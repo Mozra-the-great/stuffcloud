@@ -48,7 +48,7 @@ use stuffcloud_core::second_factor::fresh_until;
 use stuffcloud_core::session::Timeouts;
 use stuffcloud_core::token::{TOKEN_BYTES, Token, constant_time_eq};
 use stuffcloud_db::auth::{LOGIN_REFUSED, USER_KIND, actor};
-use stuffcloud_db::{DbError, NewSession, Session, SessionLookup, User, token_hash};
+use stuffcloud_db::{DbError, NewSession, Rotation, Session, SessionLookup, User, token_hash};
 
 use crate::problem::{Problem, ProblemKind};
 use crate::state::AppState;
@@ -408,6 +408,32 @@ impl IssuedTokens {
         append_cookie(headers, &SESSION_COOKIE.set(&self.session, Some(max_age)));
         append_cookie(headers, &CSRF_COOKIE.set(&self.csrf, None));
     }
+
+    /// What the database stores to give an existing session these tokens: their hashes.
+    #[must_use]
+    pub fn rotation(&self) -> Rotation {
+        Rotation {
+            token_hash: token_hash(&self.session),
+            csrf_hash: token_hash(&self.csrf),
+        }
+    }
+}
+
+/// Sets the cookies of a session that was just given `tokens` (a rotation after a change of its
+/// privilege, A-05) on `response`: the session cookie lives until the absolute timeout of the
+/// session, which still counts from its login. The one place besides the login that sets the
+/// cookies of a session; they are built here, like every other cookie of the app.
+pub(crate) fn set_rotated_cookies(
+    state: &AppState,
+    response: &mut Response,
+    session: &Session,
+    tokens: &IssuedTokens,
+) {
+    let max_age = state
+        .auth()
+        .timeouts
+        .remaining_secs(session.created_at, state.now_millis());
+    tokens.set_cookies(response.headers_mut(), max_age);
 }
 
 /// Starts a session for an account that has just proved who it is (the login flows of
@@ -479,11 +505,10 @@ async fn refuse_service_login(state: &AppState, user_id: i64) {
 pub async fn rotate_session(state: &AppState, session: &Session) -> Result<IssuedTokens, Problem> {
     let tokens = IssuedTokens::generate()?;
     let id = session.id;
-    let token = token_hash(&tokens.session);
-    let csrf = token_hash(&tokens.csrf);
+    let rotation = tokens.rotation();
     let now = state.now_millis();
     if state
-        .db(move |db| db.rotate_session(id, &token, &csrf, now))
+        .db(move |db| db.rotate_session(id, &rotation.token_hash, &rotation.csrf_hash, now))
         .await?
     {
         Ok(tokens)
@@ -525,6 +550,15 @@ mod tests {
         assert_ne!(a.as_bytes(), &[0; TOKEN_BYTES]);
         let issued = IssuedTokens::generate().unwrap();
         assert_ne!(issued.session, issued.csrf);
+    }
+
+    #[test]
+    fn a_rotation_holds_the_hashes_of_both_tokens() {
+        let issued = IssuedTokens::generate().unwrap();
+        let rotation = issued.rotation();
+        assert_eq!(rotation.token_hash, token_hash(&issued.session));
+        assert_eq!(rotation.csrf_hash, token_hash(&issued.csrf));
+        assert_ne!(rotation.token_hash, rotation.csrf_hash);
     }
 
     #[test]

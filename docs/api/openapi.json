@@ -342,11 +342,18 @@
           }
         ],
         "responses": {
-          "204": {
-            "description": "The authenticator and the recovery codes are removed; every other session of the account has ended when it was active"
+          "200": {
+            "description": "The authenticator and the recovery codes are removed; every other session of the account has ended when it was active, and this session got new tokens (both cookies are set, the new CSRF token is in the body; the old session token and CSRF token are dead)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RotatedSession"
+                }
+              }
+            }
           },
           "401": {
-            "description": "Not authenticated",
+            "description": "Not authenticated, or the session ended while the request was handled (nothing was changed)",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -409,11 +416,11 @@
         },
         "responses": {
           "200": {
-            "description": "The authenticator is active. The ten recovery codes are shown now, once; every other session of the account has ended",
+            "description": "The authenticator is active. The ten recovery codes are shown now, once; every other session of the account has ended, and this session got new tokens (both cookies are set, the new CSRF token is in the body; the old session token and CSRF token are dead)",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/RecoveryCodes"
+                  "$ref": "#/components/schemas/TotpConfirmed"
                 }
               }
             }
@@ -429,7 +436,7 @@
             }
           },
           "401": {
-            "description": "Not authenticated",
+            "description": "Not authenticated, or the session ended while the request was handled (nothing was changed)",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -971,7 +978,7 @@
             }
           },
           "403": {
-            "description": "Origin or CSRF check failed",
+            "description": "Origin or CSRF check failed, or the authenticator app is locked after 20 wrong codes in a row (second-factor-locked): a recovery code works, and so does the operator's reset",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -1001,7 +1008,7 @@
             }
           },
           "429": {
-            "description": "Too many failed attempts; see Retry-After",
+            "description": "Too many failed attempts, or the authenticator app is paused after wrong codes in a row (a recovery code still works); see Retry-After",
             "headers": {
               "Retry-After": {
                 "schema": {
@@ -1481,7 +1488,7 @@
         },
         "responses": {
           "200": {
-            "description": "The session counts as freshly authenticated until `expires_at`",
+            "description": "The session counts as freshly authenticated until `expires_at`, and it got new tokens (both cookies are set, the new CSRF token is in the body; the old session token and CSRF token are dead)",
             "content": {
               "application/json": {
                 "schema": {
@@ -1511,7 +1518,7 @@
             }
           },
           "403": {
-            "description": "A browser session is needed (not an API token), or the Origin or CSRF check failed",
+            "description": "A browser session is needed (not an API token), the Origin or CSRF check failed, or the authenticator app is locked after 20 wrong codes in a row (second-factor-locked): a recovery code works",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -1541,7 +1548,7 @@
             }
           },
           "429": {
-            "description": "Too many wrong attempts; see Retry-After",
+            "description": "Too many wrong attempts, or the authenticator app is paused after wrong codes in a row (a recovery code still works); see Retry-After",
             "headers": {
               "Retry-After": {
                 "schema": {
@@ -3338,7 +3345,7 @@
       },
       "RecoveryCodes": {
         "type": "object",
-        "description": "`POST /api/v1/account/totp/confirm` and `POST /api/v1/account/recovery-codes`: the one time\nthe codes are shown.",
+        "description": "`POST /api/v1/account/recovery-codes`: the one time the codes are shown.",
         "required": [
           "codes",
           "generated_at"
@@ -3498,6 +3505,20 @@
           "moderator",
           "admin"
         ]
+      },
+      "RotatedSession": {
+        "type": "object",
+        "description": "`DELETE /api/v1/account/totp`: the new CSRF token of the session that switched the\nauthenticator off (its tokens were rotated).",
+        "required": [
+          "csrf_token"
+        ],
+        "properties": {
+          "csrf_token": {
+            "type": "string",
+            "description": "Send this in the `X-CSRF-Token` header of every write from now on; the matching cookie\nis set by this answer. The CSRF token of the request no longer works.",
+            "example": "0f1e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c4b5a69788796a5b4c3d2e1f0"
+          }
+        }
       },
       "SeasonChoice": {
         "type": "string",
@@ -3837,9 +3858,15 @@
         "type": "object",
         "description": "`POST /api/v1/auth/step-up`.",
         "required": [
-          "expires_at"
+          "expires_at",
+          "csrf_token"
         ],
         "properties": {
+          "csrf_token": {
+            "type": "string",
+            "description": "Send this in the `X-CSRF-Token` header of every write from now on; the matching cookie\nis set by this answer. The session was given new tokens, so the CSRF token of the\nrequest no longer works.",
+            "example": "0f1e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c4b5a69788796a5b4c3d2e1f0"
+          },
           "expires_at": {
             "type": "string",
             "description": "Until when the session counts as freshly authenticated (RFC 3339, UTC)."
@@ -3860,6 +3887,33 @@
           }
         },
         "additionalProperties": false
+      },
+      "TotpConfirmed": {
+        "type": "object",
+        "description": "`POST /api/v1/account/totp/confirm`: the one time the recovery codes are shown, and the new\nCSRF token of the session that confirmed (its tokens were rotated).",
+        "required": [
+          "codes",
+          "generated_at",
+          "csrf_token"
+        ],
+        "properties": {
+          "codes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Ten codes, each usable once, written `ABCD-EFGH-IJKL-MNOP`. Only their hashes are\nstored: nothing can show them again."
+          },
+          "csrf_token": {
+            "type": "string",
+            "description": "Send this in the `X-CSRF-Token` header of every write from now on; the matching cookie\nis set by this answer. The CSRF token of the request no longer works.",
+            "example": "0f1e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c4b5a69788796a5b4c3d2e1f0"
+          },
+          "generated_at": {
+            "type": "string",
+            "description": "When the set was made (RFC 3339, UTC)."
+          }
+        }
       },
       "TotpEnrolment": {
         "type": "object",

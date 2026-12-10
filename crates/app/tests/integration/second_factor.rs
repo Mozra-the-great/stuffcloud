@@ -9,13 +9,22 @@
 //! - recovery codes: single use, a regenerated set voids the old one;
 //! - step-up: a route declared with `StepUp` answers `step-up-required` for a stale session, the
 //!   step-up (password and, with a second factor, a code) makes it work for five minutes;
+//! - the session is rotated when its privilege changes (a step-up, the confirmation of the
+//!   authenticator, switching it off, #282): the old tokens are dead, the new ones come in the
+//!   cookies and the CSRF token in the body;
+//! - wrong codes in a row are counted per account for good (#283): after five the authenticator
+//!   app is paused with a wait that doubles, after 20 it is locked, a recovery code is never held
+//!   back and resets it, every wrong one is an unsampled audit event and a metric, and nothing
+//!   raises the count without the password;
 //! - the audit log and the answers hold no secret, code or hash.
 
 use axum::http::Method;
 use serde_json::{Value, json};
-use stuffcloud_core::second_factor::STEP_UP_MS;
+use stuffcloud_core::recovery::{CODE_BYTES, RecoveryCode};
+use stuffcloud_core::second_factor::{STEP_UP_MS, SecondFactor};
+use stuffcloud_core::token::Token;
 use stuffcloud_core::totp::{Secret, code_at, step_at};
-use stuffcloud_db::User;
+use stuffcloud_db::{User, token_hash};
 
 use crate::accounts::{account, browser_of, cookie, login, login_from, request_from};
 use crate::common::{Browser, EPOCH, Policy, Reply, TestApp, csrf_headers};
@@ -89,11 +98,101 @@ async fn enrol(app: &TestApp, name: &str) -> Enrolled {
         .iter()
         .map(|code| code.as_str().unwrap().to_owned())
         .collect();
+    // The confirming session got new tokens.
+    let browser = rotated(&browser, &confirmed);
     Enrolled {
         user,
         browser,
         secret,
         codes,
+    }
+}
+
+/// The browser that a reply which rotated the session leaves behind: the same session with the
+/// tokens of the new cookies, and the CSRF token of the body is the one of the cookie.
+fn rotated(old: &Browser, reply: &Reply) -> Browser {
+    assert_eq!(reply.status.as_u16(), 200, "{}", reply.text());
+    let cookies = reply.set_cookies();
+    assert_eq!(cookies.len(), 2, "{cookies:?}");
+    for set in &cookies {
+        assert!(set.starts_with("__Host-"), "{set}");
+        assert!(!set.to_ascii_lowercase().contains("domain"), "{set}");
+        assert!(
+            set.contains("; Secure") && set.contains("; HttpOnly") && set.contains("; Path=/"),
+            "{set}"
+        );
+    }
+    let token = cookie(reply, "__Host-stuffcloud-session").unwrap();
+    let csrf = cookie(reply, "__Host-stuffcloud-csrf").unwrap();
+    assert_eq!(reply.json()["csrf_token"], csrf);
+    assert_ne!(token, old.token.to_hex());
+    assert_ne!(csrf, old.csrf.to_hex());
+    Browser {
+        session: old.session.clone(),
+        token: Token::parse(token.as_bytes()).unwrap(),
+        csrf: Token::parse(csrf.as_bytes()).unwrap(),
+    }
+}
+
+/// The session of `browser` is alive: a read of the account works.
+async fn assert_session_works(app: &TestApp, browser: &Browser) {
+    let read = app
+        .call(Method::GET, ACCOUNT_PATH, &browser.read_headers(), None)
+        .await;
+    assert_eq!(read.status.as_u16(), 200, "{}", read.text());
+}
+
+/// Ten recovery codes: `ABCD-EFGH-IJKL-MNOP` in the base32 alphabet, all different.
+fn assert_recovery_code_shapes(codes: &[Value]) {
+    for code in codes {
+        let text = code.as_str().unwrap();
+        assert_eq!(text.len(), 19, "{text}");
+        assert_eq!(text.matches('-').count(), 3, "{text}");
+        assert!(
+            text.chars()
+                .all(|c| c == '-' || c.is_ascii_uppercase() || ('2'..='7').contains(&c)),
+            "{text}"
+        );
+    }
+    let unique: std::collections::BTreeSet<&str> =
+        codes.iter().map(|code| code.as_str().unwrap()).collect();
+    assert_eq!(unique.len(), 10);
+}
+
+/// The old tokens of a rotated session are dead, as a read and as a write with the new cookies
+/// but the old CSRF token.
+async fn assert_old_tokens_are_dead(app: &TestApp, old: &Browser, new: &Browser) {
+    let read = app
+        .call(Method::GET, ACCOUNT_PATH, &old.read_headers(), None)
+        .await;
+    read.assert_problem(401, "unauthenticated");
+    let write = app
+        .call(Method::POST, RECOVERY, &old.write_headers(), None)
+        .await;
+    write.assert_problem(401, "unauthenticated");
+    let mut stale_csrf = new.write_headers();
+    stale_csrf[1] = ("x-csrf-token".to_owned(), old.csrf.to_hex());
+    app.call(Method::POST, RECOVERY, &stale_csrf, None)
+        .await
+        .assert_problem(403, "csrf-rejected");
+}
+
+/// A wrong second factor that is always checked, whatever the standing of the app: a recovery
+/// code that was never issued.
+const STRANGER: &str = "AAAA-AAAA-AAAA-AAAA";
+
+/// `times` wrong recovery codes of `user_id` at the clock's time, straight through the database
+/// (the throttles of the endpoints are tested elsewhere): the persistent count of wrong codes.
+fn wrong_codes_in_a_row(app: &TestApp, user_id: i64, times: u32) {
+    let stranger = SecondFactor::Recovery(RecoveryCode::from_bytes([200; CODE_BYTES]));
+    for n in 0..times {
+        let mut bytes = [0_u8; 32];
+        bytes[..4].copy_from_slice(&n.to_be_bytes());
+        bytes[31] = 77;
+        let hash = token_hash(&Token::from_bytes(bytes));
+        let now = app.state.now_millis();
+        let _id = app.db.create_challenge(user_id, &hash, now).unwrap();
+        let _outcome = app.db.complete_challenge(&hash, &stranger, now).unwrap();
     }
 }
 
@@ -204,19 +303,29 @@ async fn the_confirmation_shows_ten_codes_once_and_ends_the_other_sessions() {
     assert_eq!(confirmed.status.as_u16(), 200, "{}", confirmed.text());
     let codes = confirmed.json()["codes"].as_array().unwrap().clone();
     assert_eq!(codes.len(), 10);
-    for code in &codes {
-        let text = code.as_str().unwrap();
-        assert_eq!(text.len(), 19, "{text}");
-        assert_eq!(text.matches('-').count(), 3, "{text}");
-        assert!(
-            text.chars()
-                .all(|c| c == '-' || c.is_ascii_uppercase() || ('2'..='7').contains(&c)),
-            "{text}"
-        );
-    }
-    let unique: std::collections::BTreeSet<&str> =
-        codes.iter().map(|code| code.as_str().unwrap()).collect();
-    assert_eq!(unique.len(), 10);
+    // The confirming session has new tokens (cookies and CSRF token in the body); the old ones
+    // are dead at once, so a copy of them gets nothing from the new privilege (#282).
+    let old = browser;
+    let browser = rotated(&old, &confirmed);
+    assert_old_tokens_are_dead(&app, &old, &browser).await;
+    assert_eq!(app.db.session_count(user.id).unwrap(), 1);
+    assert_eq!(
+        cookie(&confirmed, "__Host-stuffcloud-session")
+            .unwrap()
+            .len(),
+        64
+    );
+    assert!(
+        confirmed
+            .set_cookies()
+            .iter()
+            .any(|set| set.starts_with("__Host-stuffcloud-session=")
+                && set.contains("; Max-Age=3600")),
+        "{:?}",
+        confirmed.set_cookies()
+    );
+    assert_eq!(confirmed.header("cache-control"), Some("no-store"));
+    assert_recovery_code_shapes(&codes);
     assert!(
         confirmed.json()["generated_at"]
             .as_str()
@@ -262,6 +371,7 @@ async fn the_confirmation_shows_ten_codes_once_and_ends_the_other_sessions() {
     assert!(log.contains("totp.enrolment_started"));
     assert!(log.contains("totp.enabled"));
     assert!(log.contains("session.ended_by_second_factor_change"));
+    assert!(log.contains("session.rotated"));
     assert!(!log.contains(secret_text));
     for code in &codes {
         assert!(!log.contains(code.as_str().unwrap()));
@@ -574,8 +684,9 @@ async fn wrong_codes_are_throttled_with_the_password_throttles() {
     let app = TestApp::frozen(Policy::Production);
     let alice = enrol(&app, "alice").await;
     app.clock.advance(STEP_MS);
-    let wrong = digits(&alice.secret, app.state.now_millis() + 10 * STEP_MS);
-    let right = now_digits(&app, &alice.secret);
+    // Wrong recovery codes are always checked, so the account's throttle is what is tested
+    // here, not the pause of the authenticator app (below).
+    let right = alice.codes[0].clone();
     // The account's 10 free failures and the one check after them: three challenges of five.
     let challenges = [
         challenge_of(&app, "alice").await,
@@ -584,13 +695,13 @@ async fn wrong_codes_are_throttled_with_the_password_throttles() {
     ];
     for challenge in &challenges[..2] {
         for _ in 0..5 {
-            second(&app, challenge, &wrong)
+            second(&app, challenge, STRANGER)
                 .await
                 .assert_problem(401, "invalid-credentials");
         }
     }
     // Failure number 11 is checked; the next attempt waits, whatever the code.
-    second(&app, &challenges[2], &wrong)
+    second(&app, &challenges[2], STRANGER)
         .await
         .assert_problem(401, "invalid-credentials");
     let waiting = second(&app, &challenges[2], &right).await;
@@ -599,7 +710,7 @@ async fn wrong_codes_are_throttled_with_the_password_throttles() {
     // The password step counts the same account: it is refused as a wrong password now.
     let blocked = login(&app, "alice", PASSPHRASE).await;
     blocked.assert_problem(401, "invalid-credentials");
-    // After the wait the right code is checked, and a success forgets the failures.
+    // After the wait the right recovery code is checked, and a success forgets the failures.
     app.clock.advance(2000);
     assert_eq!(
         second(&app, &challenges[2], &right).await.status.as_u16(),
@@ -719,6 +830,8 @@ async fn the_step_up_with_the_password_makes_the_routes_work_for_five_minutes() 
         .await
         .assert_problem(403, "step-up-required");
     // The right one works until five minutes after.
+    let other = app.session_for(user.id);
+    let old = browser.clone();
     let granted = post(
         &app,
         STEP_UP,
@@ -727,10 +840,26 @@ async fn the_step_up_with_the_password_makes_the_routes_work_for_five_minutes() 
     )
     .await;
     assert_eq!(granted.status.as_u16(), 200, "{}", granted.text());
+    // The session got new tokens: a copy of the old ones is dead, the other session of the
+    // account is not touched, and the cookie lives for what is left of the absolute timeout.
+    let browser = rotated(&old, &granted);
     assert_eq!(
         granted.json(),
-        json!({"expires_at": "2025-11-19T00:10:00Z"})
+        json!({"expires_at": "2025-11-19T00:10:00Z", "csrf_token": browser.csrf.to_hex()})
     );
+    assert!(
+        granted
+            .set_cookies()
+            .iter()
+            .any(|set| set.starts_with("__Host-stuffcloud-session=")
+                && set.contains("; Max-Age=3300")),
+        "{:?}",
+        granted.set_cookies()
+    );
+    assert_eq!(granted.header("cache-control"), Some("no-store"));
+    assert_old_tokens_are_dead(&app, &old, &browser).await;
+    assert_session_works(&app, &other).await;
+    assert_eq!(app.db.session_count(user.id).unwrap(), 2);
     let session = app
         .call(Method::GET, SESSION, &browser.read_headers(), None)
         .await;
@@ -766,6 +895,8 @@ async fn the_step_up_with_the_password_makes_the_routes_work_for_five_minutes() 
     )
     .await;
     without.assert_problem(403, "csrf-rejected");
+    // Nothing of that rotated the session again.
+    assert_session_works(&app, &browser).await;
     let anonymous = post(
         &app,
         STEP_UP,
@@ -781,65 +912,68 @@ async fn the_step_up_of_an_account_with_a_second_factor_needs_a_code() {
     let app = TestApp::frozen(Policy::Production);
     let alice = enrol(&app, "alice").await;
     app.clock.advance(STEP_UP_MS);
-    let headers = alice.browser.write_headers();
+    let mut browser = alice.browser.clone();
     let password = json!({"password": PASSPHRASE});
     // The password alone is not enough: a field error, and no failure is booked for it.
-    let missing = post(&app, STEP_UP, &headers, Some(&password)).await;
+    let missing = post(&app, STEP_UP, &browser.write_headers(), Some(&password)).await;
     let problem = missing.problem(422, "validation-failed");
     assert_eq!(problem["errors"][0]["pointer"], "/code");
     assert_eq!(problem["errors"][0]["code"], "missing_field");
-    // A wrong code is refused; so is the right code with a wrong password.
+    // A wrong code is refused (and is not rotated); so is the right code with a wrong password.
     let wrong_code = digits(&alice.secret, app.state.now_millis() + 10 * STEP_MS);
     let refused = post(
         &app,
         STEP_UP,
-        &headers,
+        &browser.write_headers(),
         Some(&json!({"password": PASSPHRASE, "code": wrong_code})),
     )
     .await;
     let problem = refused.problem(422, "validation-failed");
     assert_eq!(problem["errors"][0]["pointer"], "/code");
+    assert!(refused.set_cookies().is_empty());
     let right = now_digits(&app, &alice.secret);
-    post(
+    let wrong_password = post(
         &app,
         STEP_UP,
-        &headers,
+        &browser.write_headers(),
         Some(&json!({"password": "not the passphrase", "code": right})),
     )
-    .await
-    .assert_problem(422, "validation-failed");
-    // The right pair steps up; the same code cannot step up again.
+    .await;
+    wrong_password.assert_problem(422, "validation-failed");
+    assert!(wrong_password.set_cookies().is_empty());
+    // The right pair steps up and rotates; the same code cannot step up again.
     let granted = post(
         &app,
         STEP_UP,
-        &headers,
+        &browser.write_headers(),
         Some(&json!({"password": PASSPHRASE, "code": right})),
     )
     .await;
-    assert_eq!(granted.status.as_u16(), 200, "{}", granted.text());
+    browser = rotated(&browser, &granted);
     let replay = post(
         &app,
         STEP_UP,
-        &headers,
+        &browser.write_headers(),
         Some(&json!({"password": PASSPHRASE, "code": right})),
     )
     .await;
     assert_eq!(replay.status.as_u16(), 422);
+    assert!(replay.set_cookies().is_empty());
     // A recovery code steps up too, once.
     app.clock.advance(STEP_UP_MS);
     let by_recovery = post(
         &app,
         STEP_UP,
-        &headers,
+        &browser.write_headers(),
         Some(&json!({"password": PASSPHRASE, "code": alice.codes[0]})),
     )
     .await;
-    assert_eq!(by_recovery.status.as_u16(), 200, "{}", by_recovery.text());
+    browser = rotated(&browser, &by_recovery);
     app.clock.advance(STEP_UP_MS);
     let used_up = post(
         &app,
         STEP_UP,
-        &headers,
+        &browser.write_headers(),
         Some(&json!({"password": PASSPHRASE, "code": alice.codes[0]})),
     )
     .await;
@@ -855,7 +989,11 @@ async fn switching_the_second_factor_off_ends_the_other_sessions_and_the_login_n
     let removed = app
         .call(Method::DELETE, TOTP, &alice.browser.write_headers(), None)
         .await;
-    assert_eq!(removed.status.as_u16(), 204, "{}", removed.text());
+    assert_eq!(removed.status.as_u16(), 200, "{}", removed.text());
+    // The session that did it has new tokens, the old ones are dead, the others have ended.
+    let browser = rotated(&alice.browser, &removed);
+    assert_eq!(removed.json(), json!({"csrf_token": browser.csrf.to_hex()}));
+    assert_old_tokens_are_dead(&app, &alice.browser, &browser).await;
     assert_eq!(
         app.call(Method::GET, ACCOUNT_PATH, &other.read_headers(), None)
             .await
@@ -863,23 +1001,17 @@ async fn switching_the_second_factor_off_ends_the_other_sessions_and_the_login_n
             .as_u16(),
         401
     );
-    assert_eq!(
-        app.call(
-            Method::GET,
-            ACCOUNT_PATH,
-            &alice.browser.read_headers(),
-            None
-        )
-        .await
-        .status
-        .as_u16(),
-        200
-    );
-    app.call(Method::DELETE, TOTP, &alice.browser.write_headers(), None)
-        .await
-        .assert_problem(404, "not-found");
+    assert_session_works(&app, &browser).await;
+    assert_eq!(app.db.session_count(alice.user.id).unwrap(), 1);
+    let nothing = app
+        .call(Method::DELETE, TOTP, &browser.write_headers(), None)
+        .await;
+    nothing.assert_problem(404, "not-found");
+    // Nothing to remove: nothing rotated.
+    assert!(nothing.set_cookies().is_empty());
+    assert_session_works(&app, &browser).await;
     let state = app
-        .call(Method::GET, STATE, &alice.browser.read_headers(), None)
+        .call(Method::GET, STATE, &browser.read_headers(), None)
         .await;
     assert_eq!(
         state.json(),
@@ -894,12 +1026,35 @@ async fn switching_the_second_factor_off_ends_the_other_sessions_and_the_login_n
     );
     // It can be enrolled again from scratch.
     assert_eq!(
-        post(&app, TOTP, &alice.browser.write_headers(), None)
+        post(&app, TOTP, &browser.write_headers(), None)
             .await
             .status
             .as_u16(),
         201
     );
+}
+
+#[tokio::test]
+async fn abandoning_a_pending_enrolment_rotates_the_session_but_keeps_the_others() {
+    let app = TestApp::frozen(Policy::Production);
+    let user = account(&app, "alice", "alice@example.com", Role::User, PASSPHRASE).await;
+    let browser = app.session_for(user.id);
+    let other = app.session_for(user.id);
+    assert_eq!(
+        post(&app, TOTP, &browser.write_headers(), None)
+            .await
+            .status
+            .as_u16(),
+        201
+    );
+    let removed = app
+        .call(Method::DELETE, TOTP, &browser.write_headers(), None)
+        .await;
+    let new = rotated(&browser, &removed);
+    assert_old_tokens_are_dead(&app, &browser, &new).await;
+    // The authenticator was never active: the other session lives on.
+    assert_session_works(&app, &other).await;
+    assert_eq!(app.db.session_count(user.id).unwrap(), 2);
 }
 
 #[tokio::test]
@@ -1007,4 +1162,285 @@ async fn behind_an_unlisted_proxy_the_second_factor_makes_no_address_known() {
         200
     );
     assert_eq!(app.state.accounts().throttles().sizes()[3], 0);
+}
+
+// ---- wrong codes in a row (ADR 0020 addendum, #283) ----
+
+/// The persistent count of wrong second factors of an account.
+fn failed_attempts(app: &TestApp, user_id: i64) -> u32 {
+    app.db
+        .second_factor_status(user_id)
+        .unwrap()
+        .failed_attempts
+}
+
+fn audited(app: &TestApp, action: &str) -> usize {
+    app.audit_actions()
+        .iter()
+        .filter(|found| found.as_str() == action)
+        .count()
+}
+
+#[tokio::test]
+async fn every_wrong_code_is_counted_audited_and_measured_and_the_sixth_pauses_the_app() {
+    let app = TestApp::frozen(Policy::Production);
+    let alice = enrol(&app, "alice").await;
+    app.clock.advance(STEP_MS);
+    let wrong = digits(&alice.secret, app.state.now_millis() + 10 * STEP_MS);
+    assert_eq!(failed_attempts(&app, alice.user.id), 0);
+    // Five wrong codes are free: each is the same 401 and an own audit event, counted for good.
+    for n in 1..=5 {
+        let challenge = challenge_of(&app, "alice").await;
+        second(&app, &challenge, &wrong)
+            .await
+            .assert_problem(401, "invalid-credentials");
+        assert_eq!(failed_attempts(&app, alice.user.id), n);
+        assert_eq!(
+            audited(&app, "login.second_factor_failed"),
+            usize::try_from(n).unwrap()
+        );
+    }
+    // The sixth is still checked, and now the app is paused for a minute: the right code is not
+    // checked, the answer says why and when, and nothing more is counted.
+    let challenge = challenge_of(&app, "alice").await;
+    second(&app, &challenge, &wrong)
+        .await
+        .assert_problem(401, "invalid-credentials");
+    assert_eq!(failed_attempts(&app, alice.user.id), 6);
+    let right = now_digits(&app, &alice.secret);
+    let paused = second(&app, &challenge, &right).await;
+    let problem = paused.problem(429, "too-many-requests");
+    assert_eq!(paused.header("retry-after"), Some("60"));
+    assert_eq!(
+        problem["detail"],
+        "too many wrong codes in a row, so the authenticator app is paused (a recovery code still works); try again in 60 seconds"
+    );
+    assert!(paused.set_cookies().is_empty());
+    assert_eq!(failed_attempts(&app, alice.user.id), 6);
+    assert_eq!(audited(&app, "login.second_factor_failed"), 6);
+    // The wait counts down to the millisecond; the challenge outlives it.
+    app.clock.advance(59_000);
+    let still = second(&app, &challenge, &now_digits(&app, &alice.secret)).await;
+    still.assert_problem(429, "too-many-requests");
+    assert_eq!(still.header("retry-after"), Some("1"));
+    // The right code at the end of the wait is checked, accepted, and starts the count again.
+    app.clock.advance(1000);
+    let done = second(&app, &challenge, &now_digits(&app, &alice.secret)).await;
+    assert_eq!(done.status.as_u16(), 200, "{}", done.text());
+    assert_eq!(failed_attempts(&app, alice.user.id), 0);
+    // The metrics tell "password right, code wrong" and "not checked" apart from wrong
+    // passwords, and no code is in the audit log.
+    let metrics = app.get("/metrics").await.text();
+    assert!(
+        metrics.contains("stuffcloud_auth_rejections_total{reason=\"second_factor_failed\"} 6"),
+        "{metrics}"
+    );
+    assert!(
+        metrics.contains("stuffcloud_auth_rejections_total{reason=\"second_factor_blocked\"} 2"),
+        "{metrics}"
+    );
+    assert!(!metrics.contains("reason=\"login_failed\""), "{metrics}");
+    assert!(!audit_text(&app).contains(&wrong));
+}
+
+#[tokio::test]
+async fn the_wait_grows_with_every_wrong_code_and_a_recovery_code_is_never_held_back() {
+    let app = TestApp::frozen(Policy::Production);
+    let alice = enrol(&app, "alice").await;
+    app.clock.advance(STEP_MS);
+    // Seven wrong codes in a row: the wait after the seventh is two minutes (1, 2, 4, ...).
+    wrong_codes_in_a_row(&app, alice.user.id, 7);
+    let challenge = challenge_of(&app, "alice").await;
+    let paused = second(&app, &challenge, &now_digits(&app, &alice.secret)).await;
+    paused.assert_problem(429, "too-many-requests");
+    assert_eq!(paused.header("retry-after"), Some("120"));
+    // A wrong recovery code is checked at once and counted (the app stays paused longer) ...
+    second(&app, &challenge, STRANGER)
+        .await
+        .assert_problem(401, "invalid-credentials");
+    assert_eq!(failed_attempts(&app, alice.user.id), 8);
+    let longer = second(&app, &challenge, &now_digits(&app, &alice.secret)).await;
+    assert_eq!(longer.header("retry-after"), Some("240"));
+    // ... and a right one logs in at the same moment and resets everything.
+    let done = second(&app, &challenge, &alice.codes[4]).await;
+    assert_eq!(done.status.as_u16(), 200, "{}", done.text());
+    assert_eq!(failed_attempts(&app, alice.user.id), 0);
+    let next = challenge_of(&app, "alice").await;
+    let code = now_digits(&app, &alice.secret);
+    assert_eq!(second(&app, &next, &code).await.status.as_u16(), 200);
+}
+
+#[tokio::test]
+async fn twenty_wrong_codes_lock_the_app_until_a_recovery_code_and_time_does_not_help() {
+    let app = TestApp::frozen(Policy::Production);
+    let alice = enrol(&app, "alice").await;
+    app.clock.advance(STEP_MS);
+    wrong_codes_in_a_row(&app, alice.user.id, 19);
+    // The wait after the 19th is the longest, six hours; at its end the 20th wrong code is
+    // checked like the others and locks the app.
+    app.clock.advance(6 * 3_600_000);
+    let challenge = challenge_of(&app, "alice").await;
+    second(
+        &app,
+        &challenge,
+        &digits(&alice.secret, app.state.now_millis() + 10 * STEP_MS),
+    )
+    .await
+    .assert_problem(401, "invalid-credentials");
+    assert_eq!(failed_attempts(&app, alice.user.id), 20);
+    assert_eq!(audited(&app, "second_factor.locked"), 1);
+    // Locked: a right code is refused, with the way out in the answer, and no `Retry-After`.
+    let locked = second(&app, &challenge, &now_digits(&app, &alice.secret)).await;
+    let problem = locked.problem(403, "second-factor-locked");
+    assert_eq!(problem["title"], "Second factor locked");
+    assert_eq!(
+        problem["detail"],
+        "too many wrong codes in a row, so the authenticator app is locked: use a recovery code, or ask the operator to reset the second factor"
+    );
+    assert_eq!(locked.header("retry-after"), None);
+    assert!(locked.set_cookies().is_empty());
+    // Time does not unlock it, not even a year of it.
+    app.clock.advance(365 * 24 * 3_600_000);
+    let later = challenge_of(&app, "alice").await;
+    second(&app, &later, &now_digits(&app, &alice.secret))
+        .await
+        .assert_problem(403, "second-factor-locked");
+    assert_eq!(failed_attempts(&app, alice.user.id), 20);
+    // Only the right recovery code does, and then the app works again.
+    let done = second(&app, &later, &alice.codes[1]).await;
+    assert_eq!(done.status.as_u16(), 200, "{}", done.text());
+    assert_eq!(failed_attempts(&app, alice.user.id), 0);
+    let again = challenge_of(&app, "alice").await;
+    let code = now_digits(&app, &alice.secret);
+    assert_eq!(second(&app, &again, &code).await.status.as_u16(), 200);
+    let metrics = app.get("/metrics").await.text();
+    assert!(
+        metrics.contains("stuffcloud_auth_rejections_total{reason=\"second_factor_blocked\"} 2"),
+        "{metrics}"
+    );
+}
+
+#[tokio::test]
+async fn the_count_is_per_account_and_a_right_password_alone_does_not_reset_it() {
+    let app = TestApp::frozen(Policy::Production);
+    let alice = enrol(&app, "alice").await;
+    let bob = enrol(&app, "bob").await;
+    app.clock.advance(STEP_MS);
+    wrong_codes_in_a_row(&app, alice.user.id, 6);
+    assert_eq!(failed_attempts(&app, bob.user.id), 0);
+    // Bob is not held back by Alice's count.
+    let theirs = challenge_of(&app, "bob").await;
+    let code = now_digits(&app, &bob.secret);
+    assert_eq!(second(&app, &theirs, &code).await.status.as_u16(), 200);
+    // A right password and a new challenge change nothing for Alice, however often.
+    for _ in 0..3 {
+        let _challenge = challenge_of(&app, "alice").await;
+    }
+    assert_eq!(failed_attempts(&app, alice.user.id), 6);
+    let challenge = challenge_of(&app, "alice").await;
+    second(&app, &challenge, &now_digits(&app, &alice.secret))
+        .await
+        .assert_problem(429, "too-many-requests");
+}
+
+#[tokio::test]
+async fn nobody_without_the_password_can_raise_the_count() {
+    let app = TestApp::frozen(Policy::Production);
+    let alice = enrol(&app, "alice").await;
+    app.clock.advance(STEP_MS);
+    let right = now_digits(&app, &alice.secret);
+    // Wrong passwords, a second step with a challenge that nobody issued, and a step-up with a
+    // wrong password change nothing about the second factor of the account.
+    for _ in 0..4 {
+        login(&app, "alice", "not the passphrase")
+            .await
+            .assert_problem(401, "invalid-credentials");
+    }
+    for _ in 0..4 {
+        second(&app, &"cd".repeat(32), &right)
+            .await
+            .assert_problem(401, "invalid-credentials");
+    }
+    let step_up = post(
+        &app,
+        STEP_UP,
+        &alice.browser.write_headers(),
+        Some(&json!({"password": "not the passphrase", "code": right})),
+    )
+    .await;
+    step_up.assert_problem(422, "validation-failed");
+    assert_eq!(failed_attempts(&app, alice.user.id), 0);
+    assert_eq!(audited(&app, "login.second_factor_failed"), 0);
+    assert_eq!(audited(&app, "step_up.second_factor_failed"), 0);
+    // The code was not used up by any of it.
+    let challenge = challenge_of(&app, "alice").await;
+    assert_eq!(second(&app, &challenge, &right).await.status.as_u16(), 200);
+}
+
+#[tokio::test]
+async fn the_step_up_counts_pauses_and_locks_like_the_login() {
+    let app = TestApp::frozen(Policy::Production);
+    let alice = enrol(&app, "alice").await;
+    app.clock.advance(STEP_UP_MS);
+    let mut browser = alice.browser.clone();
+    let wrong = digits(&alice.secret, app.state.now_millis() + 10 * STEP_MS);
+    // A wrong code at the step-up is counted and audited under its own action, and the session
+    // is not rotated.
+    for n in 1..=6 {
+        let refused = post(
+            &app,
+            STEP_UP,
+            &browser.write_headers(),
+            Some(&json!({"password": PASSPHRASE, "code": wrong})),
+        )
+        .await;
+        refused.assert_problem(422, "validation-failed");
+        assert!(refused.set_cookies().is_empty());
+        assert_eq!(failed_attempts(&app, alice.user.id), n);
+    }
+    assert_eq!(audited(&app, "step_up.second_factor_failed"), 6);
+    assert_eq!(audited(&app, "login.second_factor_failed"), 0);
+    // Paused: the right code is not checked and the session is not stepped up.
+    let right = now_digits(&app, &alice.secret);
+    let paused = post(
+        &app,
+        STEP_UP,
+        &browser.write_headers(),
+        Some(&json!({"password": PASSPHRASE, "code": right})),
+    )
+    .await;
+    paused.assert_problem(429, "too-many-requests");
+    assert_eq!(paused.header("retry-after"), Some("60"));
+    assert!(paused.set_cookies().is_empty());
+    // A recovery code steps up at once and resets the count.
+    let by_recovery = post(
+        &app,
+        STEP_UP,
+        &browser.write_headers(),
+        Some(&json!({"password": PASSPHRASE, "code": alice.codes[0]})),
+    )
+    .await;
+    browser = rotated(&browser, &by_recovery);
+    assert_eq!(failed_attempts(&app, alice.user.id), 0);
+    // Locked: the code is refused for good (a recovery code is the way out again).
+    wrong_codes_in_a_row(&app, alice.user.id, 20);
+    app.clock.advance(STEP_UP_MS);
+    let locked = post(
+        &app,
+        STEP_UP,
+        &browser.write_headers(),
+        Some(&json!({"password": PASSPHRASE, "code": now_digits(&app, &alice.secret)})),
+    )
+    .await;
+    locked.assert_problem(403, "second-factor-locked");
+    assert!(locked.set_cookies().is_empty());
+    let unlocked = post(
+        &app,
+        STEP_UP,
+        &browser.write_headers(),
+        Some(&json!({"password": PASSPHRASE, "code": alice.codes[1]})),
+    )
+    .await;
+    let _browser = rotated(&browser, &unlocked);
+    assert_eq!(failed_attempts(&app, alice.user.id), 0);
 }

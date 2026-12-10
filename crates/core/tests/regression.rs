@@ -887,3 +887,56 @@ fn step_up_never_admits_a_token_or_a_stale_session() {
         Decision::Deny(Denial::ServiceSession)
     );
 }
+
+/// A-05, #283: slow guessing of the second factor is not forgotten. The wrong codes in a row
+/// pause the authenticator app for waits that double up to six hours and lock it at 20; no
+/// amount of time, however long after the last wrong code, brings a locked app back, and the
+/// count stops at the lock (a recovery code is what unlocks it, in `db`).
+#[test]
+fn slow_guessing_of_the_second_factor_ends_in_a_lock_that_time_does_not_lift() {
+    use stuffcloud_core::second_factor::{
+        FailureAlert, LOCK_AFTER_FAILURES, Standing, alert, next_failures, standing,
+    };
+    const MINUTE: i64 = 60_000;
+    const HOUR: i64 = 60 * MINUTE;
+    const AT: i64 = 1_763_510_400_000;
+    // The first wait is a minute after the sixth wrong code, then it doubles to the cap.
+    assert_eq!(standing(5, AT, AT), Standing::Open);
+    assert_eq!(standing(6, AT, AT), Standing::Paused { wait_ms: MINUTE });
+    assert_eq!(
+        standing(7, AT, AT),
+        Standing::Paused {
+            wait_ms: 2 * MINUTE
+        }
+    );
+    assert_eq!(
+        standing(14, AT, AT),
+        Standing::Paused {
+            wait_ms: 256 * MINUTE
+        }
+    );
+    for failures in 15..LOCK_AFTER_FAILURES {
+        assert_eq!(
+            standing(failures, AT, AT),
+            Standing::Paused { wait_ms: 6 * HOUR }
+        );
+        assert_eq!(standing(failures, AT, AT + 6 * HOUR), Standing::Open);
+    }
+    // 20 wrong codes in a row lock it for good: a day, a year, a century later.
+    for now in [
+        AT,
+        AT + HOUR,
+        AT + 24 * HOUR,
+        AT + 366 * 24 * HOUR,
+        AT + 36_500 * 24 * HOUR,
+    ] {
+        assert_eq!(standing(LOCK_AFTER_FAILURES, AT, now), Standing::Locked);
+    }
+    // The count never passes the lock, so a stored value cannot run away.
+    assert_eq!(next_failures(LOCK_AFTER_FAILURES), LOCK_AFTER_FAILURES);
+    assert_eq!(next_failures(u32::MAX), LOCK_AFTER_FAILURES);
+    // The owner is told once per crossing, not once per guess.
+    assert_eq!(alert(5, 6), Some(FailureAlert::Paused));
+    assert_eq!(alert(19, 20), Some(FailureAlert::Locked));
+    assert_eq!(alert(20, 20), None);
+}

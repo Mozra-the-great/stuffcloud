@@ -116,6 +116,17 @@ pub struct NewSession {
     pub max_per_user: Option<usize>,
 }
 
+/// The new tokens of a session whose privilege changes (a second factor, A-05): what
+/// [`Database::rotate_session`] stores, and what the operations that change a session's
+/// privilege take to store it in their own transaction.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Rotation {
+    /// Hash of the new session token.
+    pub token_hash: TokenHash,
+    /// Hash of the new CSRF token.
+    pub csrf_hash: TokenHash,
+}
+
 /// Result of [`Database::set_role`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RoleChange {
@@ -138,6 +149,45 @@ type SessionRow = (
     i64,
     Option<i64>,
 );
+
+/// Gives a session new tokens inside the caller's transaction, keeping its account and age
+/// (the absolute timeout still counts from the login): the old token and the old CSRF token
+/// stop working with the commit. `false` when the session does not exist.
+pub(crate) fn rotate_in(
+    conn: &Connection,
+    session_id: i64,
+    rotation: &Rotation,
+    now: i64,
+) -> Result<bool, DbError> {
+    let user_id: Option<i64> = conn
+        .query_row(
+            "SELECT user_id FROM sessions WHERE id = ?1",
+            [session_id],
+            |row| row.get(0),
+        )
+        .optional()?;
+    let Some(user_id) = user_id else {
+        return Ok(false);
+    };
+    let _rows = conn.execute(
+        "UPDATE sessions SET token_hash = ?1, csrf_hash = ?2, last_seen_at = ?3 WHERE id = ?4",
+        params![
+            &rotation.token_hash[..],
+            &rotation.csrf_hash[..],
+            now,
+            session_id
+        ],
+    )?;
+    audit(
+        conn,
+        now,
+        Some(&actor(user_id)),
+        "session.rotated",
+        SESSION_KIND,
+        &session_id.to_string(),
+    )?;
+    Ok(true)
+}
 
 /// Adds a security event to the audit log.
 pub(crate) fn audit(
@@ -575,28 +625,13 @@ impl Database {
     ) -> Result<bool, DbError> {
         let mut conn = self.lock()?;
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let user_id: Option<i64> = tx
-            .query_row(
-                "SELECT user_id FROM sessions WHERE id = ?1",
-                [session_id],
-                |row| row.get(0),
-            )
-            .optional()?;
-        let Some(user_id) = user_id else {
-            return Ok(false);
+        let rotation = Rotation {
+            token_hash: *token_hash,
+            csrf_hash: *csrf_hash,
         };
-        let _rows = tx.execute(
-            "UPDATE sessions SET token_hash = ?1, csrf_hash = ?2, last_seen_at = ?3 WHERE id = ?4",
-            params![&token_hash[..], &csrf_hash[..], now, session_id],
-        )?;
-        audit(
-            &tx,
-            now,
-            Some(&actor(user_id)),
-            "session.rotated",
-            SESSION_KIND,
-            &session_id.to_string(),
-        )?;
+        if !rotate_in(&tx, session_id, &rotation, now)? {
+            return Ok(false);
+        }
         tx.commit()?;
         Ok(true)
     }

@@ -36,6 +36,7 @@ export function compareRasters(original: Raster, result: Raster, maxSide: number
   const a = original.data;
   const b = result.data;
   let squares = 0;
+  // Stryker disable next-line EqualityOperator: the extra row `y === height` reads past the pixels (`valueAt` gives 0 for both pictures, so no difference) and writes to a cell past the grid, which a typed array ignores.
   for (let y = 0; y < height; y += 1) {
     const row = Math.floor((y * small.height) / height) * small.width;
     for (let x = 0; x < width; x += 1) {

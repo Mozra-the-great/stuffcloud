@@ -11,5 +11,6 @@ export function describeChange(before: number, after: number): Change {
   if (percent === 0) {
     return { kind: 'same' };
   }
+  // Stryker disable next-line EqualityOperator: `percent` is above 0 here, so `after` differs from `before` and `<=` decides the same.
   return { kind: after < before ? 'smaller' : 'larger', percent };
 }

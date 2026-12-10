@@ -20,12 +20,18 @@ const KEYS: Readonly<Record<FileIssue, MessageKey>> = {
   'results-too-large': 'imgconv.issue.resultsTooLarge',
 };
 
+/** The limit in pixels that the sentence of an issue names. */
+const PIXEL_LIMITS: Readonly<Partial<Record<FileIssue, number>>> = {
+  'too-many-pixels': MAX_PIXELS,
+  'avif-too-large': MAX_AVIF_PIXELS,
+  'optimise-too-large': MAX_OPTIMISE_PIXELS,
+};
+
 /** The sentence that tells the visitor why `name` cannot be used or converted. */
 export function convertIssueText(issue: FileIssue, name: string): string {
-  const limit = issue === 'avif-too-large' ? MAX_AVIF_PIXELS : MAX_OPTIMISE_PIXELS;
   return t(KEYS[issue], {
     name,
-    max: issue === 'too-many-pixels' ? MAX_PIXELS / 1_000_000 : limit / 1_000_000,
+    max: (PIXEL_LIMITS[issue] ?? 0) / 1_000_000,
     side: MAX_SIDE,
     size: formatBytes(
       issue === 'results-too-large' ? MAX_OUTPUT_BYTES : MAX_FILE_BYTES,

@@ -1,6 +1,6 @@
 import { statSync } from 'node:fs';
 import { gzipSync } from 'node:zlib';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { sniffAvif } from '../src/images/avif.ts';
 import {
   AVIF_SPEED,
@@ -8,11 +8,13 @@ import {
   AVIF_WASM_BYTES,
   avifOptions,
   createAvifEncoder,
+  encodeAvif,
   type AvifModule,
   type AvifModuleFactory,
 } from '../src/images/avif-encoder.ts';
 import {
   createPngOptimiser,
+  optimisePng,
   OXIPNG_LEVEL,
   OXIPNG_WASM_BYTES,
   PngOptimiseError,
@@ -304,5 +306,56 @@ describe('the PNG optimiser, with a glue that fails', () => {
     await expect(optimise(new Uint8Array(1))).resolves.toEqual(new Uint8Array([1]));
     await expect(optimise(new Uint8Array(1))).resolves.toEqual(new Uint8Array([1]));
     expect(compile).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('the encoders the worker uses, wired to the files of the build', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  /** A `fetch` that serves the two files of the packages by their name and records what was asked. */
+  function serveFiles(): { requests: { url: string; init: RequestInit | undefined }[] } {
+    const requests: { url: string; init: RequestInit | undefined }[] = [];
+    vi.stubGlobal('fetch', (url: string, init?: RequestInit): Promise<Response> => {
+      requests.push({ url, init });
+      const path = url.includes('avif_enc') ? AVIF_WASM_PATH : OXIPNG_WASM_PATH;
+      return Promise.resolve(new Response(fileBytes(path)));
+    });
+    return { requests };
+  }
+
+  it('optimises a PNG with the file of the optimiser, fetched as a plain same-origin GET', async () => {
+    const { requests } = serveFiles();
+    const picture = numbered(48, 32);
+    const png = pngOf(picture);
+    const out = await optimisePng(png);
+    expect(out.length).toBeLessThan(png.length);
+    expect(rows(decodePng(out))).toEqual(rows(picture));
+    expect(requests).toHaveLength(1);
+    expect(requests[0]?.url).toMatch(/oxipng/);
+    expect(requests[0]?.init).toMatchObject({
+      method: 'GET',
+      credentials: 'omit',
+      redirect: 'error',
+    });
+  });
+
+  it('saves AVIF with the file of the encoder, fetched as a plain same-origin GET', async () => {
+    const { requests } = serveFiles();
+    const out = await encodeAvif(numbered(16, 8), 60);
+    expect(sniffAvif(out)).toMatchObject({ format: 'avif', width: 16, height: 8 });
+    expect(requests).toHaveLength(1);
+    expect(requests[0]?.url).toMatch(/avif_enc/);
+    expect(requests[0]?.init).toMatchObject({
+      method: 'GET',
+      credentials: 'omit',
+      redirect: 'error',
+    });
+  });
+
+  it('names its failure', () => {
+    expect(new PngOptimiseError().name).toBe('PngOptimiseError');
+    expect(new AvifEncodeError().name).toBe('AvifEncodeError');
   });
 });

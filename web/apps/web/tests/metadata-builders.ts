@@ -315,7 +315,7 @@ export interface AvifBoxes {
   readonly brands?: readonly string[];
 }
 
-function box(
+export function box(
   type: string,
   ...content: (number | number[] | Uint8Array | string)[]
 ): Uint8Array<ArrayBuffer> {
@@ -323,7 +323,7 @@ function box(
   return bytes(u32(8 + body.length), type, body);
 }
 
-function fullBox(
+export function fullBox(
   type: string,
   version: number,
   ...content: (number | number[] | Uint8Array | string)[]

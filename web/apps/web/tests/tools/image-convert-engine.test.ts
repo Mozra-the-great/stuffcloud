@@ -23,8 +23,8 @@ import {
 import {
   CONVERT_FORMAT_INFO,
   CONVERT_FORMATS,
-  DEFAULT_QUALITIES,
-  DEFAULT_SAME_QUALITY,
+  DEFAULT_AVIF_QUALITY,
+  DEFAULT_QUALITY,
   defaultQualityFor,
   sameConvertFormat,
 } from '../../src/tools/image-convert/formats.ts';
@@ -126,8 +126,8 @@ describe('formats', () => {
   });
 
   it('starts every lossy format at its own quality', () => {
-    expect(DEFAULT_QUALITIES).toEqual({ jpeg: 80, webp: 80, avif: 60 });
-    expect(DEFAULT_SAME_QUALITY).toBe(80);
+    expect(DEFAULT_AVIF_QUALITY).toBe(60);
+    expect(DEFAULT_QUALITY).toBe(80);
     expect(defaultQualityFor('avif')).toBe(60);
     expect(defaultQualityFor('jpeg')).toBe(80);
     expect(defaultQualityFor('webp')).toBe(80);
@@ -231,6 +231,16 @@ describe('issue texts', () => {
     },
   );
 
+  it('says what to do about a memory error and about a format the browser cannot save (English)', () => {
+    i18n.setLocale('en');
+    expect(convertIssueText('out-of-memory', 'a.png')).toBe(
+      'The browser ran out of memory while working on a.png. Close other tabs, use smaller pictures or choose a lighter format.',
+    );
+    expect(convertIssueText('format-unsupported', 'a.png')).toBe(
+      'This browser cannot save a.png in the chosen format. Choose another format.',
+    );
+  });
+
   it('names the file and the limit each issue is about (English)', () => {
     expect(convertIssueText('too-many-pixels', 'a.png')).toBe(
       'a.png has too many pixels: at most 50 megapixels and 16,384 pixels on a side.',
@@ -255,6 +265,19 @@ describe('psnrOf', () => {
     expect(psnrOf(255 * 255)).toBeCloseTo(0, 10);
     expect(psnrOf(100)).toBeCloseTo(28.1308, 3);
     expect(psnrOf(0.0001)).toBeGreaterThan(psnrOf(0.001) ?? 0);
+  });
+});
+
+describe('compareRasters, the number', () => {
+  it('counts the three colour channels as they show, and the opacity only through them', () => {
+    const a = rasterOf(1, 1, () => [100, 50, 0, 255]);
+    const b = rasterOf(1, 1, () => [80, 50, 10, 128]);
+    const shown = (value: number, alpha: number): number => (value * alpha) / 255;
+    const squares =
+      (shown(100, 255) - shown(80, 128)) ** 2 +
+      (shown(50, 255) - shown(50, 128)) ** 2 +
+      (shown(0, 255) - shown(10, 128)) ** 2;
+    expect(compareRasters(a, b, 1).psnr).toBeCloseTo(psnrOf(squares / 3) ?? NaN, 10);
   });
 });
 
@@ -561,15 +584,18 @@ describe('convertFile', () => {
 
   it('keeps the browser file when the optimiser did not make it smaller (equal size included)', async () => {
     const { deps, optimisePng } = fakeDeps(picture);
-    const plain = pngOf(picture);
-    const withMetadata = pngWith(plain, {
-      orientation: 6,
-      gps: true,
-      xmp: true,
-      icc: true,
-      text: true,
-    });
-    for (const answer of [withMetadata, pngWith(withMetadata, { text: true })]) {
+    const written = new Uint8Array(await (await deps.encode(picture, 'png', 80)).arrayBuffer());
+    // The same size with other picture data (a byte inside `IDAT` flipped), and a larger file of another picture.
+    const sameSize = new Uint8Array(written);
+    const idat = Array.from(written).findIndex(
+      (_, at) => String.fromCharCode(...written.subarray(at, at + 4)) === 'IDAT',
+    );
+    sameSize[idat + 4] = (sameSize[idat + 4] ?? 0) ^ 0xff;
+    const larger = pngWith(pngOf(numbered(12, 9)), DIRT);
+    expect(larger.length).toBeGreaterThan(written.length);
+    expect(sameSize).not.toEqual(written);
+    expect(sameSize.length).toBe(written.length);
+    for (const answer of [sameSize, larger]) {
       optimisePng.mockImplementationOnce(() => Promise.resolve(new Uint8Array(answer)));
       const output = await convertFile(
         {
@@ -582,7 +608,7 @@ describe('convertFile', () => {
         { progress: vi.fn() },
       );
       const bytes = await bytesOf(output);
-      expect(bytes).toEqual(plain);
+      expect(bytes).toEqual(pngOf(picture));
       expect(isClean(readMetadata(bytes))).toBe(true);
     }
   });

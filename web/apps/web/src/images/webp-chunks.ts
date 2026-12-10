@@ -39,14 +39,17 @@ function nameAt(bytes: Uint8Array, at: number): string {
 
 function chunksOf(bytes: Uint8Array): Chunk[] {
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-  if (bytes.length < 12 || nameAt(bytes, 0) !== 'RIFF' || nameAt(bytes, 8) !== 'WEBP') {
+  // `WEBP` at 8 to 11 needs a file of 12 bytes or more, and the size field at 4 to 7 is then there to be read.
+  if (nameAt(bytes, 0) !== 'RIFF' || nameAt(bytes, 8) !== 'WEBP') {
     throw new WebpStructureError();
   }
-  // The size field counts everything after itself; bytes beyond it are not part of the file.
+  // The size field counts everything after itself; bytes beyond it are not part of the file. A size below 4 gives an
+  // `end` before the first chunk: no chunk, no picture, and the caller refuses the file.
   const end = view.getUint32(4, true) + 8;
-  if (end > bytes.length || end < 12) {
+  if (end > bytes.length) {
     throw new WebpStructureError();
   }
+  // Stryker disable next-line ArrayDeclaration: a stray string in the list has no `name`, which no `find` or `filter` of the caller matches, so the result is the same.
   const chunks: Chunk[] = [];
   let at = 12;
   while (at < end) {
@@ -91,20 +94,19 @@ export function stripWebpChunks(bytes: Uint8Array): Uint8Array<ArrayBuffer> {
     // The canvas never writes an animation, and a frame holds chunks of its own: not handled, not passed on.
     throw new WebpStructureError();
   }
-  const pictures = chunks.filter((chunk) => PICTURE.includes(chunk.name));
-  const alpha = chunks.filter((chunk) => chunk.name === 'ALPH');
+  const [picture, ...otherPictures] = chunks.filter((chunk) => PICTURE.includes(chunk.name));
+  const [transparency, ...otherAlpha] = chunks.filter((chunk) => chunk.name === 'ALPH');
   if (
-    pictures.length !== 1 ||
-    alpha.length > 1 ||
-    (alpha.length === 1 && pictures[0]?.name !== 'VP8 ')
+    picture === undefined ||
+    otherPictures.length > 0 ||
+    otherAlpha.length > 0 ||
+    (transparency !== undefined && picture.name !== 'VP8 ')
   ) {
     throw new WebpStructureError();
   }
-  const picture = pictures[0]?.bytes ?? new Uint8Array(0);
-  const [transparency] = alpha;
   if (transparency === undefined) {
     // Only the picture is left: the plain form says all there is to say (an extended header with no flags is not needed).
-    return riff([picture]);
+    return riff([picture.bytes]);
   }
   // Transparency next to a lossy picture needs the extended header, with the canvas size it had and no other flag.
   if (header === undefined || header.data.length < HEADER_DATA) {
@@ -113,5 +115,5 @@ export function stripWebpChunks(bytes: Uint8Array): Uint8Array<ArrayBuffer> {
   const kept = new Uint8Array(header.bytes);
   kept[8] = ALPHA;
   kept.fill(0, 9, 12);
-  return riff([kept, transparency.bytes, picture]);
+  return riff([kept, transparency.bytes, picture.bytes]);
 }

@@ -23,15 +23,11 @@ export const CONVERT_FORMAT_INFO: Readonly<Record<ConvertFormat, ConvertFormatIn
   avif: { mime: 'image/avif', extension: 'avif', lossy: true, alpha: true },
 };
 
-/** The quality a format starts with: AVIF's scale is its own (60 is about what 80 is for JPEG and WebP, ADR 0020). */
-export const DEFAULT_QUALITIES: Readonly<Record<'jpeg' | 'webp' | 'avif', number>> = {
-  jpeg: 80,
-  webp: 80,
-  avif: 60,
-};
+/** The quality JPEG, WebP and "same as the picture" start with. */
+export const DEFAULT_QUALITY = 80;
 
-/** The quality when the format is "same as the picture": the one of JPEG and WebP. */
-export const DEFAULT_SAME_QUALITY = 80;
+/** The quality AVIF starts with: its scale is its own (60 is about what 80 is for JPEG and WebP, ADR 0020). */
+export const DEFAULT_AVIF_QUALITY = 60;
 
 /** The format a picture keeps when the visitor does not choose one: JPEG, WebP and AVIF stay; PNG, GIF and BMP give PNG. */
 export function sameConvertFormat(input: InputFormat): ConvertFormat {
@@ -40,7 +36,5 @@ export function sameConvertFormat(input: InputFormat): ConvertFormat {
 
 /** The quality a format starts with, when the visitor chooses it. */
 export function defaultQualityFor(format: ConvertFormat | 'same'): number {
-  return format === 'jpeg' || format === 'webp' || format === 'avif'
-    ? DEFAULT_QUALITIES[format]
-    : DEFAULT_SAME_QUALITY;
+  return format === 'avif' ? DEFAULT_AVIF_QUALITY : DEFAULT_QUALITY;
 }

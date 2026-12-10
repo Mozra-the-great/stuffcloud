@@ -52,10 +52,14 @@ function keeps(bytes: Uint8Array, marker: number, at: number, length: number): b
   return !((marker >= 0xe1 && marker <= 0xef) || marker === 0xfe);
 }
 
-/** The position after the entropy-coded data that starts at `from`: the next marker that is not a restart marker or a stuffed `FF 00`. */
+/**
+ * The position after the entropy-coded data that starts at `from`: the next marker that is not a restart marker or a stuffed `FF 00`.
+ * A scan that never ends gives the length of the file, which the caller's next marker check refuses (there is no `FF` at that place).
+ */
 function endOfScan(bytes: Uint8Array, from: number): number {
   let at = from;
-  while (at + 1 < bytes.length) {
+  // Stryker disable next-line EqualityOperator: with `<=` the pass at `at === bytes.length` reads `undefined`, which is no `FF`, adds 1 and ends the loop: the same result.
+  while (at < bytes.length) {
     if (bytes[at] === 0xff) {
       const next = bytes[at + 1] ?? 0;
       if (next === 0xff) {
@@ -71,22 +75,22 @@ function endOfScan(bytes: Uint8Array, from: number): number {
     }
     at += 1;
   }
-  throw new JpegStructureError();
+  return bytes.length;
 }
 
 /** The JPEG `bytes` without its application segments, comments and anything after the end marker. */
 export function stripJpegSegments(bytes: Uint8Array): Uint8Array<ArrayBuffer> {
-  if (bytes.length < 4 || bytes[0] !== 0xff || bytes[1] !== SOI) {
+  if (bytes[0] !== 0xff || bytes[1] !== SOI) {
     throw new JpegStructureError();
   }
-  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   const kept: Uint8Array[] = [bytes.subarray(0, 2)];
   let size = 2;
   let at = 2;
-  let ended = false;
-  while (!ended) {
-    // A marker is `FF xx`; any number of `FF` fill bytes may come before the `xx`.
-    if (at + 1 >= bytes.length || bytes[at] !== 0xff) {
+  for (;;) {
+    // A marker is `FF xx`; any number of `FF` fill bytes may come before the `xx`. At the end of the file `bytes[at]` is
+    // `undefined`, which is no `FF`: a file that stops before its end marker is refused here, and so is a segment whose
+    // length reaches past the end.
+    if (bytes[at] !== 0xff) {
       throw new JpegStructureError();
     }
     const marker = bytes[at + 1] ?? 0;
@@ -97,11 +101,10 @@ export function stripJpegSegments(bytes: Uint8Array): Uint8Array<ArrayBuffer> {
     if (marker === EOI) {
       kept.push(bytes.subarray(at, at + 2));
       size += 2;
-      ended = true;
-      continue;
+      break;
     }
     if (marker === 0 || marker === SOI) {
-      // `FF 00` is only valid inside a scan, and a second start marker never is.
+      // `FF 00` is only valid inside a scan, and a second start marker never is (a lone `FF` at the end reads as `FF 00`).
       throw new JpegStructureError();
     }
     if (marker === TEM || (marker >= 0xd0 && marker <= 0xd7)) {
@@ -111,20 +114,16 @@ export function stripJpegSegments(bytes: Uint8Array): Uint8Array<ArrayBuffer> {
       at += 2;
       continue;
     }
-    if (at + 4 > bytes.length) {
-      throw new JpegStructureError();
-    }
-    const length = view.getUint16(at + 2);
+    // A missing byte of the length reads as 0. A length below 2 (a lie) puts `end` on a byte of the length field itself, which
+    // is 0 or 1 and so no `FF`: the next pass refuses it, as it refuses a segment that reaches past the end of the file.
+    const length = ((bytes[at + 2] ?? 0) << 8) | (bytes[at + 3] ?? 0);
     const end = at + 2 + length;
-    if (length < 2 || end > bytes.length) {
-      throw new JpegStructureError();
+    const next = marker === SOS ? endOfScan(bytes, end) : end;
+    if (keeps(bytes, marker, at + 2, length)) {
+      kept.push(bytes.subarray(at, next));
+      size += next - at;
     }
-    const scan = marker === SOS ? endOfScan(bytes, end) : end;
-    if (marker === SOS || keeps(bytes, marker, at + 2, length)) {
-      kept.push(bytes.subarray(at, scan));
-      size += scan - at;
-    }
-    at = scan;
+    at = next;
   }
   const out = new Uint8Array(size);
   let offset = 0;

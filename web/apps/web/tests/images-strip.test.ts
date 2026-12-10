@@ -150,6 +150,103 @@ describe('stripJpegSegments', () => {
     expect(stripJpegSegments(lone)).toEqual(lone);
   });
 
+  it('keeps a segment whose length is exactly the two bytes of the length, and every marker without a length', () => {
+    expect(
+      stripJpegSegments(bytes(base.subarray(0, 2), [0xff, 0xdb, 0, 2], base.subarray(2))),
+    ).toEqual(bytes(base.subarray(0, 2), [0xff, 0xdb, 0, 2], base.subarray(2)));
+    // A comment of length 2 has no text and goes.
+    expect(
+      stripJpegSegments(bytes(base.subarray(0, 2), [0xff, 0xfe, 0, 2], base.subarray(2))),
+    ).toEqual(base);
+    for (const marker of [0x01, 0xd0, 0xd1, 0xd2, 0xd3, 0xd4, 0xd5, 0xd6, 0xd7]) {
+      // What follows is no length: read as one it would reach past the end of the file.
+      const lone = bytes(base.subarray(0, 2), [0xff, marker], base.subarray(2));
+      expect(stripJpegSegments(lone), marker.toString(16)).toEqual(lone);
+    }
+  });
+
+  it('ends a scan at any marker that is not a restart marker, the tables between scans included', () => {
+    const scan = bytes([0x12, 0xff, 0x00, 0x34, 0xff, 0xd0, 0x56, 0xff, 0xd7, 0x78]);
+    const header = segment(0xda, bytes(1, 1, 0, 0, 63, 0));
+    const frame = segment(0xc2, bytes(8, [0, 30, 0, 40], 1, [1, 0x11, 0]));
+    for (const marker of [0xc4, 0xcf, 0xdb, 0xdd, 0xe1, 0xfe]) {
+      const next = segment(marker, bytes('table'));
+      const file = bytes([0xff, 0xd8], frame, header, scan, next, header, scan, [0xff, 0xd9]);
+      const expected =
+        (marker >= 0xe1 && marker <= 0xef) || marker === 0xfe
+          ? bytes([0xff, 0xd8], frame, header, scan, header, scan, [0xff, 0xd9])
+          : file;
+      expect(stripJpegSegments(file), marker.toString(16)).toEqual(expected);
+    }
+  });
+
+  it('keeps the entropy-coded data of a scan as it is: stuffed bytes, restart markers and fill bytes before a marker', () => {
+    const header = segment(0xda, bytes(1, 1, 0, 0, 63, 0));
+    const frame = segment(0xc2, bytes(8, [0, 30, 0, 40], 1, [1, 0x11, 0]));
+    const scans = [
+      [0x12, 0x34, 0x56],
+      [0x12, 0xff, 0x00, 0x34],
+      [0x12, 0xff, 0xff, 0xd0, 0x56],
+      [0x12, 0xff, 0xff, 0xff, 0xd7, 0x56],
+      [0x12, 0x34, 0xff],
+      [0x12, 0x34, 0xff, 0xff],
+    ];
+    for (const data of scans) {
+      const file = bytes([0xff, 0xd8], frame, header, data, [0xff, 0xd9]);
+      // A trailing `FF` of the data is a fill byte of the end marker: it stays with the scan.
+      expect(stripJpegSegments(file), JSON.stringify(data)).toEqual(file);
+    }
+  });
+
+  it('refuses what hides after a segment or a scan: bytes that are no marker, a table with a length that lies', () => {
+    const header = segment(0xda, bytes(1, 1, 0, 0, 63, 0));
+    const frame = segment(0xc2, bytes(8, [0, 30, 0, 40], 1, [1, 0x11, 0]));
+    const scan = [0x12, 0xff, 0x00, 0x34];
+    expect(() =>
+      stripJpegSegments(bytes([0xff, 0xd8], [0xff, 0xdb, 0, 2, 1, 2, 3], [0xff, 0xd9])),
+    ).toThrow(JpegStructureError);
+    expect(() =>
+      stripJpegSegments(
+        bytes([0xff, 0xd8], frame, header, scan, [0xff, 0xc4, 0xff, 0xff, 0], [0xff, 0xd9]),
+      ),
+    ).toThrow(JpegStructureError);
+    expect(() => stripJpegSegments(bytes([0xff, 0xd8], frame, header, scan))).toThrow(
+      JpegStructureError,
+    );
+  });
+
+  it('keeps the reserved extension markers F0 to FD as parts of the picture, and drops E1 to EF but Adobe’s EE', () => {
+    for (let marker = 0xf0; marker <= 0xfd; marker += 1) {
+      const file = bytes(base.subarray(0, 2), segment(marker, bytes('ext')), base.subarray(2));
+      expect(stripJpegSegments(file), marker.toString(16)).toEqual(file);
+    }
+  });
+
+  it('leaves random entropy-coded data untouched whatever metadata surrounds it (property)', () => {
+    const next = random(20_261_213);
+    const header = segment(0xda, bytes(1, 1, 0, 0, 63, 0));
+    const frame = segment(0xc2, bytes(8, [0, 30, 0, 40], 1, [1, 0x11, 0]));
+    for (let n = 0; n < 100; n += 1) {
+      const data: number[] = [];
+      for (let k = whole(next, 1, 60); k > 0; k -= 1) {
+        const value = whole(next, 0, 255);
+        data.push(value);
+        if (value === 0xff) {
+          data.push(0);
+        } else if (next() < 0.15) {
+          data.push(
+            ...Array.from({ length: whole(next, 0, 2) }, () => 0xff),
+            0xff,
+            0xd0 + whole(next, 0, 7),
+          );
+        }
+      }
+      const plain = bytes([0xff, 0xd8], frame, header, data, [0xff, 0xd9]);
+      const dirty = jpegWith(plain, EVERYTHING);
+      expect(stripJpegSegments(dirty), JSON.stringify(data)).toEqual(plain);
+    }
+  });
+
   it('drops whatever follows the end marker, even another JPEG with all its metadata', () => {
     expect(stripJpegSegments(bytes(base, [1, 2, 3]))).toEqual(base);
     expect(stripJpegSegments(bytes(base, jpegWith(base, EVERYTHING)))).toEqual(base);
@@ -172,6 +269,26 @@ describe('stripJpegSegments', () => {
       ['segment past the end', bytes(base.subarray(0, 2), [0xff, 0xdb, 0xff, 0xff, 1, 2])],
       ['segment one byte past the end', bytes(base.subarray(0, 2), [0xff, 0xe1, 0, 6, 1, 2, 3])],
       ['marker without a length at the end', bytes(base.subarray(0, 2), [0xff, 0xdb])],
+      [
+        'a first byte that is no marker, with a plausible length after it',
+        bytes(base.subarray(0, 2), [0x01, 0xdb, 0, 2], base.subarray(2)),
+      ],
+      [
+        'a stuffed zero with a plausible length after it',
+        bytes(base.subarray(0, 2), [0xff, 0x00, 0, 2], base.subarray(2)),
+      ],
+      [
+        'a second start marker with a plausible length after it',
+        bytes(base.subarray(0, 2), [0xff, 0xd8, 0, 2], base.subarray(2)),
+      ],
+      ['only the start marker', new Uint8Array([0xff, 0xd8])],
+      ['a marker byte without its marker', new Uint8Array([0xff, 0xd8, 0xff])],
+      ['first byte wrong', bytes([0x00, 0xd8], base.subarray(2))],
+      ['a segment cut inside its length', bytes(base.subarray(0, 2), [0xff, 0xdb, 0])],
+      [
+        'a segment that ends exactly at the end of the file',
+        bytes(base.subarray(0, 2), [0xff, 0xdb, 0, 2]),
+      ],
       ['stuffed zero outside a scan', bytes(base.subarray(0, 2), [0xff, 0x00, 0xff, 0xd9])],
       ['a second start marker', bytes(base.subarray(0, 2), [0xff, 0xd8], base.subarray(2))],
       [
@@ -290,6 +407,26 @@ describe('stripWebpChunks', () => {
     expect(odd.length).toBe(12);
     expect(stripWebpChunks(riff(chunk('abcd', [1, 2, 3, 4]), odd, chunk('zzzz', [9])))).toEqual(
       riff(odd),
+    );
+  });
+
+  it('accepts a chunk without data at the very end and refuses one whose header or data the declared size cuts', () => {
+    expect(stripWebpChunks(riff(LOSSY, chunk('abcd', [])))).toEqual(riff(LOSSY));
+    const file = riff(LOSSY, chunk('abcd', [1, 2, 3, 4]));
+    // The bytes are all there, the RIFF size declares less: a chunk header cut after 4 bytes, and a chunk whose data is cut.
+    for (const [cut, name] of [
+      [4, 'header cut'],
+      [2, 'data cut'],
+    ] as const) {
+      const copy = new Uint8Array(file);
+      const declared =
+        new DataView(copy.buffer).getUint32(4, true) - (name === 'header cut' ? 8 : cut);
+      new DataView(copy.buffer).setUint32(4, declared, true);
+      expect(() => stripWebpChunks(copy), name).toThrow(WebpStructureError);
+    }
+    // A header that the size cuts exactly: `RIFF` size 8 `WEBP` `VP8 ` and nothing more.
+    expect(() => stripWebpChunks(bytes('RIFF', u32(8, true), 'WEBP', 'VP8 '))).toThrow(
+      WebpStructureError,
     );
   });
 

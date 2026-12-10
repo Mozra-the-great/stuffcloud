@@ -59,6 +59,7 @@ export function createConvertTask(
 
 /** The pixels of a finished comparison, moved to the page instead of copied. */
 export function transferOf(output: ConvertResult): object[] {
+  // Stryker disable next-line ConditionalExpression,LogicalOperator: the two first tests narrow the type; a failed result and an inspect result have no `comparison`, so the third test alone decides at run time.
   if (output.kind !== 'convert' || !output.ok || output.comparison === undefined) {
     return [];
   }

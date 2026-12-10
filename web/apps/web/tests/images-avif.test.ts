@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { sniffAnyImage, sniffAvif } from '../src/images/avif.ts';
 import { sniffImage } from '../src/images/sniff.ts';
-import { avifFile } from './metadata-builders.ts';
+import { avifFile, box, fullBox } from './metadata-builders.ts';
+import { bytes, u32 } from './image-fixtures.ts';
 import { bmp, gif, jpeg, png, webp } from './image-fixtures.ts';
 
 describe('sniffAvif', () => {
@@ -172,5 +173,88 @@ describe('sniffAnyImage', () => {
 
   it('is not how the other image tools read: sniffImage stays without AVIF', () => {
     expect(sniffImage(avifFile({ width: 5, height: 7 }))).toBeUndefined();
+  });
+});
+
+/** A file of the boxes the reader looks at, with the property boxes `ipco` and the brands as given. */
+function handmade(
+  properties: Uint8Array[],
+  options: { ftyp?: Uint8Array; skipIprp?: boolean; skipIpco?: boolean } = {},
+): Uint8Array<ArrayBuffer> {
+  const ipco = box('ipco', ...properties);
+  const iprp = options.skipIpco === true ? box('iprp', box('free', 0)) : box('iprp', ipco);
+  const meta = fullBox('meta', 0, options.skipIprp === true ? box('free', 0) : iprp);
+  return bytes(options.ftyp ?? box('ftyp', 'avif', u32(0), 'avif', 'mif1'), meta);
+}
+
+const ISPE = fullBox('ispe', 0, u32(16), u32(8));
+
+describe('sniffAvif, box by box', () => {
+  it('reads a hand-made file the same way as the builder makes it', () => {
+    expect(sniffAvif(handmade([ISPE]))).toMatchObject({ width: 16, height: 8, orientation: 1 });
+  });
+
+  it('refuses a file whose meta has no iprp, or whose iprp has no ipco', () => {
+    expect(sniffAvif(handmade([ISPE], { skipIprp: true }))).toBeUndefined();
+    expect(sniffAvif(handmade([ISPE], { skipIpco: true }))).toBeUndefined();
+  });
+
+  it('wants "ftyp" as the first box, and a box of at least 16 bytes with a major or compatible brand', () => {
+    const other = box('free', 'avif', u32(0), 'avif', 'mif1');
+    expect(sniffAvif(handmade([ISPE], { ftyp: other }))).toBeUndefined();
+    // 16 bytes: the major brand and the minor version are enough when the major brand is AVIF.
+    expect(sniffAvif(handmade([ISPE], { ftyp: box('ftyp', 'avif', u32(0)) }))).toMatchObject({
+      width: 16,
+    });
+    // 12 bytes: no minor version, which no file has.
+    expect(sniffAvif(handmade([ISPE], { ftyp: box('ftyp', 'avif') }))).toBeUndefined();
+    // The major brand counts when the compatible brands name no AVIF; the compatible brands count when the major brand is another.
+    expect(
+      sniffAvif(handmade([ISPE], { ftyp: box('ftyp', 'avif', u32(0), 'mif1') })),
+    ).toMatchObject({ width: 16 });
+    expect(
+      sniffAvif(handmade([ISPE], { ftyp: box('ftyp', 'mif1', u32(0), 'mif1', 'avif') })),
+    ).toMatchObject({ width: 16 });
+    expect(
+      sniffAvif(handmade([ISPE], { ftyp: box('ftyp', 'mif1', u32(0), 'mif1') })),
+    ).toBeUndefined();
+  });
+
+  it('goes on after an empty box (8 bytes), and ends the list at a box with a size below its header or past its parent', () => {
+    expect(sniffAvif(handmade([box('free'), ISPE]))).toMatchObject({ width: 16, height: 8 });
+    // A size of 4: its type would be the first four bytes of the next box. The list ends there, so the picture box behind is not read.
+    const lie = bytes(u32(4), ISPE);
+    expect(sniffAvif(handmade([lie]))).toBeUndefined();
+    // A box that claims more than its parent holds, with the bytes there in the file after the parent: not read.
+    const file = handmade([ISPE]);
+    const ipcoAt = file.length - ISPE.length - 8;
+    expect(String.fromCharCode(...file.subarray(ipcoAt + 4, ipcoAt + 8))).toBe('ipco');
+    const longer = new Uint8Array(bytes(file, new Uint8Array(40)));
+    new DataView(longer.buffer).setUint32(ipcoAt, ISPE.length + 8 + 40);
+    expect(sniffAvif(longer)).toBeUndefined();
+  });
+
+  it('reads an ispe by its type and its length of at least 12, and an irot by its type', () => {
+    // A box of another type with the room of an ispe and bigger numbers.
+    const decoy = fullBox('colr', 0, u32(9999), u32(9999));
+    expect(sniffAvif(handmade([decoy, ISPE]))).toMatchObject({ width: 16, height: 8 });
+    // An ispe with 11 bytes of content is too short, whatever follows it.
+    const short = box('ispe', 0, 0, 0, 0, u32(7), 0, 0, 5);
+    expect(sniffAvif(handmade([short, box('free', u32(7), u32(7), u32(7))]))).toBeUndefined();
+    // An ispe of exactly 12 bytes is read.
+    expect(sniffAvif(handmade([ISPE]))?.width).toBe(16);
+    // A box of another type before the irot does not count as the turn; the first irot does.
+    const before = box('free', 1);
+    expect(sniffAvif(handmade([ISPE, before, box('irot', 2), box('irot', 1)]))?.orientation).toBe(
+      3,
+    );
+    // A box of another type after an irot is no second turn either.
+    expect(sniffAvif(handmade([ISPE, box('irot', 2), before]))?.orientation).toBe(3);
+  });
+
+  it('refuses a picture with a side of 0, either side', () => {
+    expect(sniffAvif(handmade([fullBox('ispe', 0, u32(0), u32(8))]))).toBeUndefined();
+    expect(sniffAvif(handmade([fullBox('ispe', 0, u32(8), u32(0))]))).toBeUndefined();
+    expect(sniffAvif(handmade([fullBox('ispe', 0, u32(0), u32(0))]))).toBeUndefined();
   });
 });

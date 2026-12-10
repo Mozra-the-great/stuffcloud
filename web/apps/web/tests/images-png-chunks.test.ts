@@ -122,6 +122,20 @@ describe('stripPngChunks', () => {
     );
   });
 
+  it('refuses a file cut inside a chunk header, at every length, with the refusal of this module and not a range error', () => {
+    const iend = chunk('IEND');
+    for (let cut = 0; cut < 12; cut += 1) {
+      const file = bytes(SIGNATURE, iend.subarray(0, cut));
+      if (cut === 0) {
+        expect(() => stripPngChunks(file), 'no chunk').toThrow(PngStructureError);
+      } else {
+        expect(() => stripPngChunks(file), String(cut)).toThrow(PngStructureError);
+      }
+    }
+    expect(() => stripPngChunks(new Uint8Array(SIGNATURE.slice(0, 7)))).toThrow(PngStructureError);
+    expect(() => stripPngChunks(new Uint8Array(0))).toThrow('the file is not a well-formed PNG');
+  });
+
   it('works on a view into a larger buffer', () => {
     const plain = pngOf(numbered(3, 2));
     const padded = bytes([7, 7, 7], plain, [8, 8]);

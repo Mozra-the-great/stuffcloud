@@ -36,8 +36,10 @@ function typeAt(r: Reader, at: number): string {
 
 /** The boxes between `from` and `to`; a box that does not fit its parent ends the list. */
 function boxes(r: Reader, from: number, to: number): Box[] {
+  // Stryker disable next-line ArrayDeclaration: a stray string in the list has no `type` and no `end`, so no `find` or loop below acts on it.
   const found: Box[] = [];
   let at = from;
+  // Stryker disable next-line EqualityOperator: a box of exactly 8 bytes is empty, and no box that is read here holds anything in it.
   while (at + 8 <= to) {
     let size = r.u32(at);
     let header = 8;
@@ -99,7 +101,8 @@ function properties(r: Reader): AvifInfo | undefined {
       turned = true;
     }
   }
-  if (width < 1 || height < 1) {
+  // A size is only taken when both sides are above 0 (`w * h > 0`), so one of them being 0 means all are.
+  if (width === 0) {
     return undefined;
   }
   return { format: 'avif', width, height, orientation: ROTATIONS[angle] ?? 1, channels: 0 };
@@ -112,12 +115,14 @@ export function sniffAvif(bytes: Uint8Array): AvifInfo | undefined {
     if (!r.starts(4, 'ftyp')) {
       return undefined;
     }
+    // A size past the file ends in a short read below, which `attempt` turns into `undefined`.
     const size = r.u32(0);
-    if (size < 16 || size > r.length) {
+    if (size < 16) {
       return undefined;
     }
     // The major brand, then (after the minor version) the compatible brands.
     const brands = [typeAt(r, 8)];
+    // Stryker disable next-line ArithmeticOperator: with `at - 4 <= size` one more brand is read, the four bytes after the box: the size of the next box, which would have to spell "avif" or "avis" (over 1.6 GB) and be followed by a `meta` box that this size would make unreachable.
     for (let at = 16; at + 4 <= size; at += 4) {
       brands.push(typeAt(r, at));
     }

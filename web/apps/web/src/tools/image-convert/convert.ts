@@ -92,6 +92,7 @@ async function compare(
   maxSide: number,
   deps: ConvertDeps,
 ): Promise<Comparison | undefined> {
+  // Stryker disable BlockStatement: the empty form of the `catch` block below is equivalent to it (it too leaves the function with `undefined`); the directive covers this function and no more (restored after it).
   try {
     return compareRasters(raster, await deps.decode(saved), maxSide);
   } catch {
@@ -99,6 +100,7 @@ async function compare(
   }
 }
 
+// Stryker restore BlockStatement
 /** Converts a file and reports progress in three steps: read, saved, compared. */
 export async function convertFile(
   input: ConvertInput,

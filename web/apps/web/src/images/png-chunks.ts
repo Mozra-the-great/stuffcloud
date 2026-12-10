@@ -23,7 +23,8 @@ export class PngStructureError extends Error {
 
 /** The PNG `bytes` without its ancillary chunks and without anything after its end (the kept chunks are copied as they are, checksums included). */
 export function stripPngChunks(bytes: Uint8Array): Uint8Array<ArrayBuffer> {
-  if (bytes.length < SIGNATURE.length || SIGNATURE.some((byte, at) => bytes[at] !== byte)) {
+  // A file shorter than the signature has `undefined` where a byte is missing, which is no byte of it.
+  if (SIGNATURE.some((byte, at) => bytes[at] !== byte)) {
     throw new PngStructureError();
   }
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
@@ -32,7 +33,8 @@ export function stripPngChunks(bytes: Uint8Array): Uint8Array<ArrayBuffer> {
   let at = SIGNATURE.length;
   let ended = false;
   // What follows the end chunk is not part of the picture (and could hold anything): it is dropped.
-  while (at < bytes.length && !ended) {
+  // At the end of the file the next chunk does not fit, so a file with no end chunk is refused inside the loop.
+  while (!ended) {
     // A chunk is 4 bytes of length, 4 of type, the data, and 4 of checksum.
     if (at + 12 > bytes.length) {
       throw new PngStructureError();
@@ -48,9 +50,6 @@ export function stripPngChunks(bytes: Uint8Array): Uint8Array<ArrayBuffer> {
     }
     ended = type === 'IEND';
     at = end;
-  }
-  if (!ended) {
-    throw new PngStructureError();
   }
   const out = new Uint8Array(size);
   out.set(SIGNATURE, 0);

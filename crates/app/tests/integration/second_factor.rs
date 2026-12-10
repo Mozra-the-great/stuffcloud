@@ -134,6 +134,31 @@ fn rotated(old: &Browser, reply: &Reply) -> Browser {
     }
 }
 
+/// The session of `browser` is alive: a read of the account works.
+async fn assert_session_works(app: &TestApp, browser: &Browser) {
+    let read = app
+        .call(Method::GET, ACCOUNT_PATH, &browser.read_headers(), None)
+        .await;
+    assert_eq!(read.status.as_u16(), 200, "{}", read.text());
+}
+
+/// Ten recovery codes: `ABCD-EFGH-IJKL-MNOP` in the base32 alphabet, all different.
+fn assert_recovery_code_shapes(codes: &[Value]) {
+    for code in codes {
+        let text = code.as_str().unwrap();
+        assert_eq!(text.len(), 19, "{text}");
+        assert_eq!(text.matches('-').count(), 3, "{text}");
+        assert!(
+            text.chars()
+                .all(|c| c == '-' || c.is_ascii_uppercase() || ('2'..='7').contains(&c)),
+            "{text}"
+        );
+    }
+    let unique: std::collections::BTreeSet<&str> =
+        codes.iter().map(|code| code.as_str().unwrap()).collect();
+    assert_eq!(unique.len(), 10);
+}
+
 /// The old tokens of a rotated session are dead, as a read and as a write with the new cookies
 /// but the old CSRF token.
 async fn assert_old_tokens_are_dead(app: &TestApp, old: &Browser, new: &Browser) {
@@ -300,19 +325,7 @@ async fn the_confirmation_shows_ten_codes_once_and_ends_the_other_sessions() {
         confirmed.set_cookies()
     );
     assert_eq!(confirmed.header("cache-control"), Some("no-store"));
-    for code in &codes {
-        let text = code.as_str().unwrap();
-        assert_eq!(text.len(), 19, "{text}");
-        assert_eq!(text.matches('-').count(), 3, "{text}");
-        assert!(
-            text.chars()
-                .all(|c| c == '-' || c.is_ascii_uppercase() || ('2'..='7').contains(&c)),
-            "{text}"
-        );
-    }
-    let unique: std::collections::BTreeSet<&str> =
-        codes.iter().map(|code| code.as_str().unwrap()).collect();
-    assert_eq!(unique.len(), 10);
+    assert_recovery_code_shapes(&codes);
     assert!(
         confirmed.json()["generated_at"]
             .as_str()
@@ -845,13 +858,7 @@ async fn the_step_up_with_the_password_makes_the_routes_work_for_five_minutes() 
     );
     assert_eq!(granted.header("cache-control"), Some("no-store"));
     assert_old_tokens_are_dead(&app, &old, &browser).await;
-    assert_eq!(
-        app.call(Method::GET, ACCOUNT_PATH, &other.read_headers(), None)
-            .await
-            .status
-            .as_u16(),
-        200
-    );
+    assert_session_works(&app, &other).await;
     assert_eq!(app.db.session_count(user.id).unwrap(), 2);
     let session = app
         .call(Method::GET, SESSION, &browser.read_headers(), None)
@@ -889,13 +896,7 @@ async fn the_step_up_with_the_password_makes_the_routes_work_for_five_minutes() 
     .await;
     without.assert_problem(403, "csrf-rejected");
     // Nothing of that rotated the session again.
-    assert_eq!(
-        app.call(Method::GET, ACCOUNT_PATH, &browser.read_headers(), None)
-            .await
-            .status
-            .as_u16(),
-        200
-    );
+    assert_session_works(&app, &browser).await;
     let anonymous = post(
         &app,
         STEP_UP,
@@ -1000,13 +1001,7 @@ async fn switching_the_second_factor_off_ends_the_other_sessions_and_the_login_n
             .as_u16(),
         401
     );
-    assert_eq!(
-        app.call(Method::GET, ACCOUNT_PATH, &browser.read_headers(), None)
-            .await
-            .status
-            .as_u16(),
-        200
-    );
+    assert_session_works(&app, &browser).await;
     assert_eq!(app.db.session_count(alice.user.id).unwrap(), 1);
     let nothing = app
         .call(Method::DELETE, TOTP, &browser.write_headers(), None)
@@ -1014,13 +1009,7 @@ async fn switching_the_second_factor_off_ends_the_other_sessions_and_the_login_n
     nothing.assert_problem(404, "not-found");
     // Nothing to remove: nothing rotated.
     assert!(nothing.set_cookies().is_empty());
-    assert_eq!(
-        app.call(Method::GET, ACCOUNT_PATH, &browser.read_headers(), None)
-            .await
-            .status
-            .as_u16(),
-        200
-    );
+    assert_session_works(&app, &browser).await;
     let state = app
         .call(Method::GET, STATE, &browser.read_headers(), None)
         .await;
@@ -1064,13 +1053,7 @@ async fn abandoning_a_pending_enrolment_rotates_the_session_but_keeps_the_others
     let new = rotated(&browser, &removed);
     assert_old_tokens_are_dead(&app, &browser, &new).await;
     // The authenticator was never active: the other session lives on.
-    assert_eq!(
-        app.call(Method::GET, ACCOUNT_PATH, &other.read_headers(), None)
-            .await
-            .status
-            .as_u16(),
-        200
-    );
+    assert_session_works(&app, &other).await;
     assert_eq!(app.db.session_count(user.id).unwrap(), 2);
 }
 

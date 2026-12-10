@@ -128,10 +128,10 @@ proptest! {
                 prop_assert!(before < LOCK_AFTER_FAILURES && after >= LOCK_AFTER_FAILURES);
             }
             None => {
-                prop_assert!(
-                    !(before < LOCK_AFTER_FAILURES && after >= LOCK_AFTER_FAILURES)
-                        && !(before <= FREE_FAILURES && after > FREE_FAILURES)
-                );
+                let locks = before < LOCK_AFTER_FAILURES && after >= LOCK_AFTER_FAILURES;
+                let pauses = before <= FREE_FAILURES && after > FREE_FAILURES;
+                prop_assert!(!locks);
+                prop_assert!(!pauses);
             }
         }
     }

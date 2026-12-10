@@ -1022,7 +1022,7 @@ mod tests {
             .unwrap();
         state
             .mailer()
-            .submit_failure(notice(carol + 100, FailureAlert::Locked))
+            .submit_failure(notice(i64::MAX, FailureAlert::Locked))
             .unwrap();
         // A job that nothing came of is not the end of the worker: a mail after it goes out.
         alice(&state);

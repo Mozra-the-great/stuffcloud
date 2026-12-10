@@ -762,13 +762,44 @@ mod tests {
         assert_eq!(wrong_codes_line(3, None, LAST), checked(3));
     }
 
-    #[test]
-    fn the_second_factor_commands_show_and_reset_an_account() {
-        use stuffcloud_core::recovery::{CODE_BYTES, COUNT, RecoveryCode, set_from};
+    /// `2fa-status` after wrong codes in a row: a few are free, then the app is paused, then
+    /// locked. Wrong recovery codes are always checked, so they are the way to raise the count.
+    fn show_wrong_codes(db: &Database, user_id: i64, now: i64, env: &MapEnvironment) {
+        use stuffcloud_core::recovery::{CODE_BYTES, RecoveryCode};
         use stuffcloud_core::second_factor::SecondFactor;
         use stuffcloud_core::token::Token;
-        use stuffcloud_core::totp::{Secret, code_at, step_at};
         use stuffcloud_db::token_hash;
+        let mut given = 0_u8;
+        let mut wrong_until = |count: u8| {
+            while given < count {
+                given = given.checked_add(1).unwrap();
+                let token = token_hash(&Token::from_bytes([given; 32]));
+                let _id = db.create_challenge(user_id, &token, now).unwrap();
+                let stranger = SecondFactor::Recovery(RecoveryCode::from_bytes([200; CODE_BYTES]));
+                let _outcome = db.complete_challenge(&token, &stranger, now).unwrap();
+            }
+            call(&["2fa-status", "alice"], env).1
+        };
+        assert!(
+            wrong_until(3)
+                .ends_with("wrong codes in a row: 3 (the authenticator app is checked)\n"),
+            "free failures"
+        );
+        let paused = wrong_until(6);
+        assert!(
+            paused.contains("wrong codes in a row: 6 (the authenticator app is paused for ")
+                && paused.contains(" more seconds; a recovery code still works)"),
+            "{paused}"
+        );
+        assert!(
+            wrong_until(20).ends_with("wrong codes in a row: 20 (the authenticator app is locked; a recovery code unlocks it, or reset the second factor with 2fa-reset)\n")
+        );
+    }
+
+    #[test]
+    fn the_second_factor_commands_show_and_reset_an_account() {
+        use stuffcloud_core::recovery::{CODE_BYTES, COUNT, set_from};
+        use stuffcloud_core::totp::{Secret, code_at, step_at};
         let dir = tempfile::tempdir().unwrap();
         let env = MapEnvironment::default()
             .with("STUFFCLOUD_APP_URL", "https://app.example.com")
@@ -826,34 +857,7 @@ mod tests {
             out.trim_end(),
             format!("authenticator: active\nrecovery codes left: 10\n{OPEN}")
         );
-        // Wrong codes are shown: a few are free, then the app is paused, then locked; a reset
-        // clears the count.
-        // Wrong recovery codes are always checked, so they are the way to raise the count.
-        let mut given = 0_u8;
-        let mut wrong_until = |count: u8| {
-            while given < count {
-                given = given.checked_add(1).unwrap();
-                let token = token_hash(&Token::from_bytes([given; 32]));
-                let _id = db.create_challenge(alice.id, &token, now).unwrap();
-                let stranger = SecondFactor::Recovery(RecoveryCode::from_bytes([200; CODE_BYTES]));
-                let _outcome = db.complete_challenge(&token, &stranger, now).unwrap();
-            }
-            call(&["2fa-status", "alice"], &env).1
-        };
-        assert!(
-            wrong_until(3)
-                .ends_with("wrong codes in a row: 3 (the authenticator app is checked)\n"),
-            "free failures"
-        );
-        let paused = wrong_until(6);
-        assert!(
-            paused.contains("wrong codes in a row: 6 (the authenticator app is paused for ")
-                && paused.contains(" more seconds; a recovery code still works)"),
-            "{paused}"
-        );
-        assert!(
-            wrong_until(20).ends_with("wrong codes in a row: 20 (the authenticator app is locked; a recovery code unlocks it, or reset the second factor with 2fa-reset)\n")
-        );
+        show_wrong_codes(&db, alice.id, now, &env);
         let (code, out, err) = call(&["2fa-reset", "alice"], &env);
         assert_eq!(code, EXIT_OK, "{err}");
         assert_eq!(

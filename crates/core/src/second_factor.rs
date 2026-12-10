@@ -326,14 +326,17 @@ mod tests {
         assert_eq!(FAILURE_WAIT_MAX_MS, 21_600_000);
         assert_eq!(LOCK_AFTER_FAILURES, 20);
         // Well inside the 100 consecutive failures of NIST SP 800-63B section 5.2.2.
-        assert!(LOCK_AFTER_FAILURES <= 100);
+        const { assert!(LOCK_AFTER_FAILURES <= 100) };
         // The free ones are what one challenge takes, and the lock comes after the waits are at
         // their longest.
         assert_eq!(FREE_FAILURES, MAX_CHALLENGE_FAILURES);
-        assert!(FREE_FAILURES < LOCK_AFTER_FAILURES);
+        const { assert!(FREE_FAILURES < LOCK_AFTER_FAILURES) };
     }
 
     const LAST: i64 = 1_000_000;
+    const MINUTE: i64 = 60_000;
+    const SIX_HOURS: i64 = 21_600_000;
+    const YEAR: i64 = 365 * 24 * HOUR_MS;
 
     #[test]
     fn a_fresh_account_and_the_free_failures_are_open() {
@@ -351,8 +354,6 @@ mod tests {
                 other => panic!("{failures}: {other:?}"),
             })
             .collect();
-        const MINUTE: i64 = 60_000;
-        const SIX_HOURS: i64 = 21_600_000;
         assert_eq!(
             waits,
             [
@@ -389,7 +390,6 @@ mod tests {
             Standing::Paused { wait_ms: 60_010 }
         );
         // Time never forgives a failure: a year later the count is still there.
-        const YEAR: i64 = 365 * 24 * HOUR_MS;
         assert_eq!(
             standing(LOCK_AFTER_FAILURES - 1, LAST, LAST + YEAR),
             Standing::Open

@@ -26,6 +26,9 @@
 //! account request documents ([`account`]), the login throttle ([`throttle`]) and the client
 //! address behind trusted proxies ([`client_ip`]).
 //!
+//! API tokens (A-08) add the token secret, its name, its writable shape and the rules of issuing
+//! one ([`api_token`]); the per-token request pace is [`throttle::Pace`].
+//!
 //! The second factor (A-05) adds TOTP ([`totp`], with [`base32`]), recovery codes ([`recovery`])
 //! and what a login, a confirmation and a step-up take and how long they count
 //! ([`second_factor`]).
@@ -34,6 +37,7 @@
 //! ([`smtp`]) and the texts and the retry schedule of the mails ([`mail`]).
 
 pub mod account;
+pub mod api_token;
 pub mod authorization;
 pub mod base32;
 pub mod body;

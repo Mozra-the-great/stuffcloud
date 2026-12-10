@@ -92,8 +92,8 @@ ALLOWLIST: dict[tuple[str, str], Allowed] = {
     ),
     ("crates/db/src/auth.rs", "sha2"): Allowed(
         1,
-        "token_hash: session, CSRF, invitation and reset tokens are 256 random bits, stored as "
-        "SHA-256 (no salt or stretching needed at that entropy)",
+        "token_hash: session, CSRF, invitation, reset and API tokens are 256 random bits, "
+        "stored as SHA-256 (no salt or stretching needed at that entropy)",
     ),
     ("crates/db/src/second_factor.rs", "sha2"): Allowed(
         1,

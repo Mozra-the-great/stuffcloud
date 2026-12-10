@@ -158,6 +158,33 @@ proptest! {
     }
 
     #[test]
+    fn issuing_is_a_permit_for_tokens_and_a_step_up_for_sessions(
+        owner_kind in kind(), owner_role in role(), scopes in scopes(), needed in permission()
+    ) {
+        let owner = Account { login: "owner", kind: owner_kind, role: owner_role };
+        let token = Subject::Token { owner, scopes: &scopes };
+        prop_assert_eq!(
+            decide(&token, Requirement::Issue(needed)),
+            decide(&token, Requirement::Permit(needed))
+        );
+        // A token never passes a step-up route, whatever it may issue.
+        prop_assert_eq!(
+            decide(&token, Requirement::StepUp(needed)),
+            Decision::Deny(Denial::SessionRequired)
+        );
+        for session in [Subject::Session(owner), Subject::FreshSession(owner)] {
+            prop_assert_eq!(
+                decide(&session, Requirement::Issue(needed)),
+                decide(&session, Requirement::StepUp(needed))
+            );
+        }
+        prop_assert_eq!(
+            decide(&Subject::Anonymous, Requirement::Issue(needed)),
+            Decision::Deny(Denial::Unauthenticated)
+        );
+    }
+
+    #[test]
     fn anonymous_is_the_lowest_and_roles_only_add(role_a in role(), role_b in role()) {
         prop_assert!(anonymous_permissions().is_subset(&role_permissions(Role::User)));
         if role_a <= role_b {

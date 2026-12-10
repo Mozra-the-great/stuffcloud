@@ -14,6 +14,8 @@
 //!   readable by others (#284).
 //! - [`second_factor`] holds the second factor (A-05): the TOTP credential and its replay
 //!   protection, recovery codes, sign-in challenges and step-up.
+//! - [`tokens`] holds API tokens and service accounts (A-08): hashed secrets with a visible
+//!   prefix, scopes, expiry, last use, rotation and revocation.
 //!
 //! The crate is synchronous (`rusqlite`). One connection is shared behind a mutex: SQLite
 //! has a single writer anyway, and the `app` crate calls every method from
@@ -26,6 +28,7 @@ pub mod files;
 pub mod migrate;
 pub mod second_factor;
 pub mod store;
+pub mod tokens;
 
 use std::path::Path;
 use std::sync::{Mutex, MutexGuard};
@@ -51,6 +54,10 @@ pub use second_factor::{
 pub use store::{
     AuditEntry, BootstrapOutcome, Change, DeleteOutcome, Preconditions, PutOutcome, Stored,
     WriteContext, Written,
+};
+pub use tokens::{
+    ApiToken, BootstrapToken, IssuedSecret, MAX_TOKENS_PER_ACCOUNT, ServiceDelete, ServiceWrite,
+    TokenFields, TokenLookup, TokenRevoke, TokenRotate, TokenWrite, WrittenToken,
 };
 
 /// How long a statement waits for a lock held by another connection (for example `edge`)
@@ -227,10 +234,10 @@ mod tests {
             db.check_schema(),
             Err(DbError::SchemaOutdated {
                 found: 0,
-                expected: 7
+                expected: 8
             })
         ));
-        assert_eq!(db.migrate().unwrap().applied, vec![1, 2, 3, 4, 5, 6, 7]);
+        assert_eq!(db.migrate().unwrap().applied, vec![1, 2, 3, 4, 5, 6, 7, 8]);
         db.check_schema().unwrap();
         assert_eq!(db.migrate().unwrap().applied, Vec::<u32>::new());
         let conn = db.lock().unwrap();

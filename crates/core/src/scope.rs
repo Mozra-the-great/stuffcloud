@@ -106,6 +106,13 @@ impl Area {
     pub fn parse(text: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|area| area.as_str() == text)
     }
+
+    /// Whether the area configures or moderates the instance (the admin areas of SPEC 10.4,
+    /// `moderation` included). A token with a scope in one of them needs an expiry (A-08).
+    #[must_use]
+    pub const fn is_admin(self) -> bool {
+        !matches!(self, Self::Sites | Self::Account | Self::Tokens)
+    }
 }
 
 /// An area at a level: what a route needs, what a role has, and what a token scope grants.

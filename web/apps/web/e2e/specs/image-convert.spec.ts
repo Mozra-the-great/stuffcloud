@@ -87,7 +87,27 @@ async function downloadOf(page: Page, link: ReturnType<Page['locator']>): Promis
 async function result(page: Page, name: string): Promise<Buffer> {
   const link = page.getByRole('link', { name: `Download ${name}` });
   await expect(link).toBeVisible({ timeout: 30_000 });
+  // The link downloads under the name the page promises.
+  await expect(link).toHaveAttribute('download', name);
+  // Playwright's Firefox never starts a download of a WebP or AVIF blob (a plain `application/octet-stream`, PNG or JPEG
+  // blob downloads at once; the click just hangs), so there the file is read from the address the link points to.
+  const firefox = page.context().browser()?.browserType().name() === 'firefox';
+  if (firefox && /\.(webp|avif)$/.test(name)) {
+    return blobOf(link);
+  }
   return downloadOf(page, link);
+}
+
+/** The bytes behind the `blob:` address of a link (the very file a click would save). */
+async function blobOf(link: ReturnType<Page['locator']>): Promise<Buffer> {
+  const bytes = await link.evaluate(async (anchor): Promise<number[]> => {
+    if (!(anchor instanceof HTMLAnchorElement)) {
+      throw new Error('not a link');
+    }
+    const response = await fetch(anchor.href);
+    return Array.from(new Uint8Array(await response.arrayBuffer()));
+  });
+  return Buffer.from(bytes);
 }
 
 /** The addresses of every WebAssembly file the page has asked for so far. */

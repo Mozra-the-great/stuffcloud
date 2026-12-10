@@ -543,7 +543,14 @@ impl Database {
                 "SELECT confirmed_at, failed_attempts, last_failed_at, created_at FROM credentials
                  WHERE user_id = ?1 AND kind = 'totp'",
                 [user_id],
-                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+                |row| {
+                    Ok((
+                        row.get::<_, Option<i64>>(0)?,
+                        row.get::<_, i64>(1)?,
+                        row.get::<_, Option<i64>>(2)?,
+                        row.get::<_, i64>(3)?,
+                    ))
+                },
             )
             .optional()?
             // A pending credential that ran out is as good as none.

@@ -683,10 +683,7 @@ export interface components {
             /** @description Stable identifier of the kind of problem (a URI). */
             readonly type: string;
         };
-        /**
-         * @description `POST /api/v1/account/totp/confirm` and `POST /api/v1/account/recovery-codes`: the one time
-         *     the codes are shown.
-         */
+        /** @description `POST /api/v1/account/recovery-codes`: the one time the codes are shown. */
         readonly RecoveryCodes: {
             /**
              * @description Ten codes, each usable once, written `ABCD-EFGH-IJKL-MNOP`. Only their hashes are
@@ -775,6 +772,18 @@ export interface components {
          * @enum {string}
          */
         readonly Role: "user" | "moderator" | "admin";
+        /**
+         * @description `DELETE /api/v1/account/totp`: the new CSRF token of the session that switched the
+         *     authenticator off (its tokens were rotated).
+         */
+        readonly RotatedSession: {
+            /**
+             * @description Send this in the `X-CSRF-Token` header of every write from now on; the matching cookie
+             *     is set by this answer. The CSRF token of the request no longer works.
+             * @example 0f1e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c4b5a69788796a5b4c3d2e1f0
+             */
+            readonly csrf_token: string;
+        };
         /**
          * @description What the season layer of the web UI shows (SPEC 12): the set of the day by the date rules
          *     (`auto`), nothing (`off`), or one of the seventeen season and special-day sets of the design
@@ -938,8 +947,34 @@ export interface components {
         };
         /** @description `POST /api/v1/auth/step-up`. */
         readonly StepUpState: {
+            /**
+             * @description Send this in the `X-CSRF-Token` header of every write from now on; the matching cookie
+             *     is set by this answer. The session was given new tokens, so the CSRF token of the
+             *     request no longer works.
+             * @example 0f1e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c4b5a69788796a5b4c3d2e1f0
+             */
+            readonly csrf_token: string;
             /** @description Until when the session counts as freshly authenticated (RFC 3339, UTC). */
             readonly expires_at: string;
+        };
+        /**
+         * @description `POST /api/v1/account/totp/confirm`: the one time the recovery codes are shown, and the new
+         *     CSRF token of the session that confirmed (its tokens were rotated).
+         */
+        readonly TotpConfirmed: {
+            /**
+             * @description Ten codes, each usable once, written `ABCD-EFGH-IJKL-MNOP`. Only their hashes are
+             *     stored: nothing can show them again.
+             */
+            readonly codes: readonly string[];
+            /**
+             * @description Send this in the `X-CSRF-Token` header of every write from now on; the matching cookie
+             *     is set by this answer. The CSRF token of the request no longer works.
+             * @example 0f1e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c4b5a69788796a5b4c3d2e1f0
+             */
+            readonly csrf_token: string;
+            /** @description When the set was made (RFC 3339, UTC). */
+            readonly generated_at: string;
         };
         /** @description `POST /api/v1/account/totp/confirm`: the first code from the new authenticator app. */
         readonly TotpConfirmRequest: {
@@ -1304,14 +1339,16 @@ export interface operations {
         };
         readonly requestBody?: never;
         readonly responses: {
-            /** @description The authenticator and the recovery codes are removed; every other session of the account has ended when it was active */
-            readonly 204: {
+            /** @description The authenticator and the recovery codes are removed; every other session of the account has ended when it was active, and this session got new tokens (both cookies are set, the new CSRF token is in the body; the old session token and CSRF token are dead) */
+            readonly 200: {
                 headers: {
                     readonly [name: string]: unknown;
                 };
-                content?: never;
+                content: {
+                    readonly "application/json": components["schemas"]["RotatedSession"];
+                };
             };
-            /** @description Not authenticated */
+            /** @description Not authenticated, or the session ended while the request was handled (nothing was changed) */
             readonly 401: {
                 headers: {
                     readonly [name: string]: unknown;
@@ -1357,13 +1394,13 @@ export interface operations {
             };
         };
         readonly responses: {
-            /** @description The authenticator is active. The ten recovery codes are shown now, once; every other session of the account has ended */
+            /** @description The authenticator is active. The ten recovery codes are shown now, once; every other session of the account has ended, and this session got new tokens (both cookies are set, the new CSRF token is in the body; the old session token and CSRF token are dead) */
             readonly 200: {
                 headers: {
                     readonly [name: string]: unknown;
                 };
                 content: {
-                    readonly "application/json": components["schemas"]["RecoveryCodes"];
+                    readonly "application/json": components["schemas"]["TotpConfirmed"];
                 };
             };
             /** @description Malformed body */
@@ -1375,7 +1412,7 @@ export interface operations {
                     readonly "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description Not authenticated */
+            /** @description Not authenticated, or the session ended while the request was handled (nothing was changed) */
             readonly 401: {
                 headers: {
                     readonly [name: string]: unknown;
@@ -1794,7 +1831,7 @@ export interface operations {
                     readonly "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description Origin or CSRF check failed */
+            /** @description Origin or CSRF check failed, or the authenticator app is locked after 20 wrong codes in a row (second-factor-locked): a recovery code works, and so does the operator's reset */
             readonly 403: {
                 headers: {
                     readonly [name: string]: unknown;
@@ -1821,7 +1858,7 @@ export interface operations {
                     readonly "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description Too many failed attempts; see Retry-After */
+            /** @description Too many failed attempts, or the authenticator app is paused after wrong codes in a row (a recovery code still works); see Retry-After */
             readonly 429: {
                 headers: {
                     /** @description Seconds until the next attempt is checked */
@@ -2181,7 +2218,7 @@ export interface operations {
             };
         };
         readonly responses: {
-            /** @description The session counts as freshly authenticated until `expires_at` */
+            /** @description The session counts as freshly authenticated until `expires_at`, and it got new tokens (both cookies are set, the new CSRF token is in the body; the old session token and CSRF token are dead) */
             readonly 200: {
                 headers: {
                     readonly [name: string]: unknown;
@@ -2208,7 +2245,7 @@ export interface operations {
                     readonly "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description A browser session is needed (not an API token), or the Origin or CSRF check failed */
+            /** @description A browser session is needed (not an API token), the Origin or CSRF check failed, or the authenticator app is locked after 20 wrong codes in a row (second-factor-locked): a recovery code works */
             readonly 403: {
                 headers: {
                     readonly [name: string]: unknown;
@@ -2235,7 +2272,7 @@ export interface operations {
                     readonly "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description Too many wrong attempts; see Retry-After */
+            /** @description Too many wrong attempts, or the authenticator app is paused after wrong codes in a row (a recovery code still works); see Retry-After */
             readonly 429: {
                 headers: {
                     /** @description Seconds until the next attempt is checked */

@@ -725,16 +725,19 @@ fn with_second_factor(app: &TestApp, user: &User) {
 /// A wrong recovery code at the second step of a login (always checked, whatever the standing of
 /// the authenticator app), with the challenge `n` of the account.
 async fn wrong_second_step(app: &TestApp, user: &User, n: u8) -> Reply {
+    use stuffcloud_core::recovery::{CODE_BYTES, RecoveryCode};
     let token = Token::from_bytes([n; 32]);
     let _id = app
         .db
         .create_challenge(user.id, &token_hash(&token), app.state.now_millis())
         .unwrap();
+    // Not one of the ten codes of `with_second_factor` (the bytes 0 to 9).
+    let stranger = RecoveryCode::from_bytes([200; CODE_BYTES]).to_text();
     app.call(
         Method::POST,
         "/api/v1/auth/login/second-factor",
         &csrf_headers(),
-        Some(&json!({"challenge": token.to_hex(), "code": "AAAA-AAAA-AAAA-AAAA"})),
+        Some(&json!({"challenge": token.to_hex(), "code": stranger})),
     )
     .await
 }

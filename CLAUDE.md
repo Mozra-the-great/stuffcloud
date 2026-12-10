@@ -26,11 +26,14 @@ crates/core/    domain types + validation (SafeRelPath, Subdomain), API building
                 building blocks (account: login names, e-mail addresses, password policy, action bodies;
                 throttle: backoff rule; client_ip: trusted proxies + X-Forwarded-For + unlisted-proxy detection),
                 mail building blocks (smtp: the `smtp` settings group + secret references, mail: DE/EN mail
-                texts, request document, retry schedule), no I/O
-  tests/        properties.rs, api_properties.rs, auth_properties.rs, policy_properties.rs, account_properties.rs, mail_properties.rs (proptest), regression.rs (attack corpus)
+                texts, request document, retry schedule), second-factor building blocks (base32, totp: RFC 6238
+                codes, drift window, replay rule, otpauth URI, recovery: recovery codes, second_factor: login
+                challenge numbers, step-up window, request documents), no I/O
+  tests/        properties.rs, api_properties.rs, auth_properties.rs, policy_properties.rs, account_properties.rs, mail_properties.rs, second_factor_properties.rs (proptest), regression.rs (attack corpus)
 crates/db/      SQLite (rusqlite, WAL): migrations/ + runner, resource store, audit log, bootstrap,
                 auth.rs (users, hashed sessions, timeouts, rotation, session cap, security audit events),
                 accounts.rs (passwords, registration, invitations, reset tokens, reset tokens for mail)
+                second_factor.rs (TOTP credential with replay guard, hashed recovery codes, sign-in challenges, step-up mark)
 crates/mail/    optional mailer, delivery side (lettre): message.rs (the message, injection-proof), transport.rs
                 (`Transport` seam, errors without server text, `Recording` for tests), smtp.rs (STARTTLS/TLS with
                 rustls + ring, system roots; ring has no post-quantum key exchange and stays on purpose, ADR 0015
@@ -42,9 +45,10 @@ crates/app/     LAN API (axum): config (env + _FILE), resource conventions (reso
                 change, profile), invitations.rs (admin invitations + reset links), password.rs (Argon2id,
                 dummy hash, offline breached list), throttle.rs (login throttles), maintenance.rs (periodic
                 purge), mail.rs (the optional mailer: in-memory queue, worker, retries, secret references),
+                second_factor.rs (TOTP enrolment, recovery codes, the second login step, step-up),
                 mail_api.rs (`GET /features`, `POST /auth/password-reset/request`), sampler.rs (rate-limited log lines),
                 health/metrics, telemetry, bootstrap,
-                OpenAPI (utoipa), CLI (`serve`, `healthcheck`, `openapi`, `permissions`, `reset-link`);
+                OpenAPI (utoipa), CLI (`serve`, `healthcheck`, `openapi`, `permissions`, `reset-link`, `2fa-status`, `2fa-reset`);
                 tests/integration (router, auth: cookies/CSRF of every route, authz: permission matrix of
                 every route x caller, accounts: enumeration, sign-up modes, throttles, reset, mail: the
                 reset mail end to end + the `smtp` group, log redaction, process)
@@ -55,7 +59,7 @@ web/            pnpm workspace (Node 24, own lockfile; the backend never depends
                 tool registry + `ToolFrame`), src/sw (offline service worker `/sw.js`, ADR 0017; emitted by scripts/service-worker.ts), src/tools/<id>/ (one directory per tool: manifest.ts + Tool.svelte),
                 src/pdf (what the PDF tools share: engine on pdf-lib, workers + pools, pictures on pdf.js,
                 page grid on kern's SelectGrid, ZIP writer; ADR 0013; the network scan covers it like src/tools),
-                src/images (what the image tools share: sniffing the header, formats, limits, the RGBA `Raster`, the browser codec; ADR 0019; the AVIF header reader and encoder, the PNG optimiser (jSquash WASM) and the per-format metadata filters `strip.ts`; ADR 0020; scanned and mutated like src/tools),
+                src/images (what the image tools share: sniffing the header, formats, limits, the RGBA `Raster`, the browser codec; ADR 0019; the AVIF header reader and encoder, the PNG optimiser (jSquash WASM) and the per-format metadata filters `strip.ts`; ADR 0021; scanned and mutated like src/tools),
                 tools.config.json (disabled tools), perf-budgets.json (shell budgets + Lighthouse minimums), scripts/ (check-tools, new-tool, perf-budget + check-budgets, lighthouse),
                 stryker.config.mjs + vitest.stryker.config.ts (mutation testing; shared options and the scope helper in web/stryker.shared.mjs),
                 src/i18n (shell catalogues messages/{de,en}.ts: app chrome, shared strings and `tool.<id>.name|description|keywords`; scope.ts `defineMessages`; tools/<id>.ts = the tool's own texts, de + en, typed keys, loaded with the tool's lazy chunk; shared/pdf.ts = what the PDF tools share; CI check), src/gallery (component gallery),
@@ -75,7 +79,7 @@ scripts/ci/     label script (opt-in via LABELS_ENABLED), npm license gate (lice
                 hardening gate (check_container_hardening.py), dev stack smoke test
                 (dev_stack_smoke.py), cookie scope gate (check_cookies.py: Rust, Cargo.toml, Caddyfiles, web/),
                 crypto misuse gate (check_crypto.py: reviewed call sites of salts, literal keys, SHA-2;
-                no MD5/SHA-1), operator-domain gate (check_operator_domains.py: domains and e-mail addresses
+                SHA-1 only for the HMAC of TOTP; no MD5), operator-domain gate (check_operator_domains.py: domains and e-mail addresses
                 from the Actions secret/variable STUFFCLOUD_FORBIDDEN_DOMAINS, reduced check without it), mutation
                 gate (mutation_gate.py + requirements-mutmut.txt/.in: mutmut over these scripts, config in
                 the root pyproject.toml), tests

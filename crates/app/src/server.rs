@@ -24,6 +24,11 @@ use crate::middleware::{
     observe, panic_response, problems_for_bare_errors, security_headers, timeout,
 };
 use crate::problem::{Problem, ProblemKind};
+use crate::second_factor::{
+    LOGIN_SECOND_FACTOR_PATH, RECOVERY_CODES_PATH, SECOND_FACTOR_PATH, STEP_UP_PATH,
+    TOTP_CONFIRM_PATH, TOTP_PATH, begin_totp, confirm_totp, disable_totp, get_second_factor,
+    login_second_factor, regenerate_recovery_codes, step_up,
+};
 use crate::sessions::{SESSION_PATH, SESSIONS_PATH, delete_session, delete_sessions, get_session};
 use crate::settings::{
     APPEARANCE_PATH, RESERVED_NAMES_PATH, SIGNUP_PATH, SMTP_PATH, delete_appearance,
@@ -64,7 +69,8 @@ fn table(endpoints: Endpoints) -> Endpoints {
     let read_settings = Requirement::Permit(Permission::new(Area::AdminSettings, Level::Read));
     let write_settings = Requirement::Permit(Permission::new(Area::AdminSettings, Level::Write));
     let read_account = Requirement::Permit(Permission::new(Area::Account, Level::Read));
-    let write_account = Requirement::Permit(Permission::new(Area::Account, Level::Write));
+    // A change of how the account is protected needs the password again (A-05, ADR 0020).
+    let step_up_account = Requirement::StepUp(Permission::new(Area::Account, Level::Write));
     let read_users = Requirement::Permit(Permission::new(Area::AdminUsers, Level::Read));
     let write_users = Requirement::Permit(Permission::new(Area::AdminUsers, Level::Write));
     endpoints
@@ -89,7 +95,22 @@ fn table(endpoints: Endpoints) -> Endpoints {
         )
         .get(&v1(FEATURES_PATH), Requirement::Public, get_features)
         .get(&v1(ACCOUNT_PATH), read_account, get_account)
-        .post(&v1(PASSWORD_PATH), write_account, change_password)
+        .post(&v1(PASSWORD_PATH), step_up_account, change_password)
+        .get(&v1(SECOND_FACTOR_PATH), read_account, get_second_factor)
+        .post(&v1(TOTP_PATH), step_up_account, begin_totp)
+        .post(&v1(TOTP_CONFIRM_PATH), Requirement::Session, confirm_totp)
+        .delete(&v1(TOTP_PATH), step_up_account, disable_totp)
+        .post(
+            &v1(RECOVERY_CODES_PATH),
+            step_up_account,
+            regenerate_recovery_codes,
+        )
+        .post(
+            &v1(LOGIN_SECOND_FACTOR_PATH),
+            Requirement::Public,
+            login_second_factor,
+        )
+        .post(&v1(STEP_UP_PATH), Requirement::Session, step_up)
         .post(&v1(INVITATIONS_PATH), write_users, create_invitation)
         .get(&v1(INVITATIONS_PATH), read_users, list_invitations)
         .delete(&v1(INVITATION_PATH), write_users, revoke_invitation)

@@ -4,7 +4,7 @@ import { bytes, segment, u16, u32 } from './image-fixtures.ts';
 
 /**
  * Pictures with everything a camera or a phone writes into them, for the tests of the converter
- * (issue #20, ADR 0020): EXIF with a GPS position, a camera make and an orientation, XMP, a colour
+ * (issue #20, ADR 0021): EXIF with a GPS position, a camera make and an orientation, XMP, a colour
  * profile, comments and text, a time stamp. The functions take the bytes of a real picture (made by
  * a browser) and put the metadata in, so the pixels stay decodable. Written for the tests, never
  * shipped; `metadata-reader.ts` is the independent reader that finds it again.

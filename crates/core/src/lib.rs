@@ -26,11 +26,16 @@
 //! account request documents ([`account`]), the login throttle ([`throttle`]) and the client
 //! address behind trusted proxies ([`client_ip`]).
 //!
+//! The second factor (A-05) adds TOTP ([`totp`], with [`base32`]), recovery codes ([`recovery`])
+//! and what a login, a confirmation and a step-up take and how long they count
+//! ([`second_factor`]).
+//!
 //! The optional mailer (A-10) adds the `smtp` settings group with its secret reference
 //! ([`smtp`]) and the texts and the retry schedule of the mails ([`mail`]).
 
 pub mod account;
 pub mod authorization;
+pub mod base32;
 pub mod body;
 pub mod client_ip;
 pub mod cookie;
@@ -42,13 +47,16 @@ pub mod mail;
 pub mod path;
 pub mod policy;
 pub mod query;
+pub mod recovery;
 pub mod scope;
+pub mod second_factor;
 pub mod session;
 pub mod settings;
 pub mod smtp;
 pub mod subdomain;
 pub mod throttle;
 pub mod token;
+pub mod totp;
 
 pub use path::{PathError, SafeRelPath};
 pub use subdomain::{Subdomain, SubdomainError};

@@ -4,7 +4,7 @@
  * lossy `VP8 `, `VP8X` (extended header) says which of the others are there. `ICCP` (colour
  * profile), `EXIF` and `XMP ` are something else, and so is every chunk this reader does not
  * know. The tool drops all of them from what it writes, whoever put them there (Chromium's canvas
- * encoder embeds an sRGB profile, ADR 0020), so that "no metadata" holds by construction. The flags
+ * encoder embeds an sRGB profile, ADR 0021), so that "no metadata" holds by construction. The flags
  * of the `VP8X` header are rewritten to match, and a file that needs no extended header gets a
  * plain one.
  */

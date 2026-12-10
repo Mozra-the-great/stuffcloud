@@ -40,7 +40,13 @@ const ALICE_PASSWORD: &str = "alice's long passphrase";
 const NEW_PASSWORD: &str = "a brand new passphrase";
 
 /// Creates a person with a password, as a registration would.
-async fn account(app: &TestApp, login: &str, email: &str, role: Role, password: &str) -> User {
+pub(crate) async fn account(
+    app: &TestApp,
+    login: &str,
+    email: &str,
+    role: Role,
+    password: &str,
+) -> User {
     let hash = app
         .state
         .accounts()
@@ -81,7 +87,7 @@ async fn admin(app: &TestApp) -> Browser {
     app.session_for(admin.id)
 }
 
-async fn login(app: &TestApp, login: &str, password: &str) -> Reply {
+pub(crate) async fn login(app: &TestApp, login: &str, password: &str) -> Reply {
     app.call(
         Method::POST,
         LOGIN,
@@ -93,7 +99,7 @@ async fn login(app: &TestApp, login: &str, password: &str) -> Reply {
 
 /// A request with `headers` and a JSON body, from a client address (as `axum::serve` with
 /// connect info hands it over) or without one.
-fn request_from(
+pub(crate) fn request_from(
     from: Option<[u8; 4]>,
     path: &str,
     headers: &[(String, String)],
@@ -125,7 +131,7 @@ fn login_request(from: [u8; 4], login: &str, password: &str) -> Request<Body> {
 }
 
 /// A login from a client address.
-async fn login_from(app: &TestApp, from: [u8; 4], login: &str, password: &str) -> Reply {
+pub(crate) async fn login_from(app: &TestApp, from: [u8; 4], login: &str, password: &str) -> Reply {
     app.send(login_request(from, login, password)).await
 }
 
@@ -154,7 +160,7 @@ fn expected(status: u16, count: usize, rest: usize) -> Vec<u16> {
 }
 
 /// The value of a cookie the reply sets.
-fn cookie(reply: &Reply, name: &str) -> Option<String> {
+pub(crate) fn cookie(reply: &Reply, name: &str) -> Option<String> {
     reply.set_cookies().into_iter().find_map(|set| {
         set.strip_prefix(&format!("{name}="))
             .map(|rest| rest.split(';').next().unwrap_or_default().to_owned())
@@ -162,7 +168,7 @@ fn cookie(reply: &Reply, name: &str) -> Option<String> {
 }
 
 /// The browser a login or registration reply leaves behind.
-fn browser_of(reply: &Reply) -> Vec<(String, String)> {
+pub(crate) fn browser_of(reply: &Reply) -> Vec<(String, String)> {
     let session = cookie(reply, "__Host-stuffcloud-session").unwrap();
     let csrf = cookie(reply, "__Host-stuffcloud-csrf").unwrap();
     assert_eq!(reply.json()["csrf_token"], csrf);

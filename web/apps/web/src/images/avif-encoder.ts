@@ -5,7 +5,7 @@ import { hasTransparency, type Raster } from './raster.ts';
 
 /**
  * The AVIF encoder: libavif with AV1 (aom) as WebAssembly, the file `avif_enc.wasm` of
- * `@jsquash/avif` (single-threaded build, ADR 0020). No browser saves AVIF from a canvas, so this is
+ * `@jsquash/avif` (single-threaded build, ADR 0021). No browser saves AVIF from a canvas, so this is
  * the one encoder of the image tools that is not the browser's. The file is a file of the build in
  * `/assets` (same origin); it is read once per worker and every picture gets a fresh instance of
  * it, so the memory of a large picture is given back and a failed encode never leaves a broken
@@ -69,7 +69,7 @@ export interface AvifDeps {
   readonly compile: () => Promise<WebAssembly.Module>;
 }
 
-/** The speed of libavif: 6 of 0 (slowest) to 10 (fastest), the encoder's own default and what the size measurements of ADR 0020 used. */
+/** The speed of libavif: 6 of 0 (slowest) to 10 (fastest), the encoder's own default and what the size measurements of ADR 0021 used. */
 export const AVIF_SPEED = 6;
 
 /** The options for a picture: the quality 1 to 100, the opacity at the same quality, 4:2:0 colour. */

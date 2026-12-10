@@ -250,7 +250,7 @@ is met for shrinking and for the transform pass; enlarging by half to 45 MP, the
 because every output pixel takes a four-by-four neighbourhood in plain JavaScript and the PNG encoder then writes 45 MP.
 
 
-Added with the image converter of T-15 (#20, [ADR 0020](adr/0020-image-convert-compress.md)). The tool's texts are its own scope
+Added with the image converter of T-15 (#20, [ADR 0021](adr/0021-image-convert-compress.md)). The tool's texts are its own scope
 (`src/i18n/tools/image-convert.ts`), so they travel with its chunk; the shell only gains the name, description and keywords. The rule is
 the one above (the larger build plus 140 B, rounded up to a whole KiB):
 
@@ -279,7 +279,7 @@ were used once and the second visit needs no download; the 1.1 MiB is part of wh
 **Measured with the real codecs** (Node 24, the files of the installed packages, one thread; the worker in the browser runs the same
 code at about the same speed): 25 MP is the limit of both (`MAX_AVIF_PIXELS`, `MAX_OPTIMISE_PIXELS`): saving 25 MP as AVIF took
 about 10 s and 0.7 GB of memory, optimising 25 MP of PNG about 11 s and 1.4 GB, which is why the tool refuses larger pictures for
-these two with a sentence (the other formats go up to the 50 MP of the image editor). A 640 x 480 test picture (the set of ADR 0020)
+these two with a sentence (the other formats go up to the 50 MP of the image editor). A 640 x 480 test picture (the set of ADR 0021)
 took 46 to 285 ms through oxipng.
 
 ## Changing a budget

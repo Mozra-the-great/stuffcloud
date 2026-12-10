@@ -5,7 +5,7 @@
  * (`APP1` to `APP15`: EXIF with its GPS position and thumbnail, XMP, ICC colour profiles, IPTC,
  * vendor data) and the comments (`COM`) are something else, and so is everything after the end
  * marker. The tool drops all of them from what it writes, whoever put them there (Chromium's canvas
- * encoder embeds an sRGB profile, ADR 0020), so that "no metadata" holds by construction.
+ * encoder embeds an sRGB profile, ADR 0021), so that "no metadata" holds by construction.
  * `APP0` stays when it is a plain JFIF header (version and pixel density, no thumbnail), and
  * `APP14` when it is Adobe's colour transform flag: both only say how to read the pixels.
  */

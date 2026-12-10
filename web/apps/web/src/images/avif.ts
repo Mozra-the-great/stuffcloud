@@ -1,7 +1,7 @@
 import { attempt, Reader, sniffImage, type ExifOrientation, type ImageInfo } from './sniff.ts';
 
 /**
- * AVIF headers. Only the converter reads AVIF (the browser decodes it, ADR 0020), so this reader is
+ * AVIF headers. Only the converter reads AVIF (the browser decodes it, ADR 0021), so this reader is
  * kept apart from `sniffImage`: the other image tools keep the formats they list. An AVIF file is a
  * tree of boxes (ISO base media file format); the size of the picture is in an `ispe` property
  * inside `meta` > `iprp` > `ipco`, a turn in an `irot` property next to it.

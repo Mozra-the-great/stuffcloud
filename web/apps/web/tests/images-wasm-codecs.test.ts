@@ -41,7 +41,7 @@ import {
 } from './wasm-helpers.ts';
 
 /**
- * The two WebAssembly codecs of the converter (ADR 0020), run for real: the files the build ships
+ * The two WebAssembly codecs of the converter (ADR 0021), run for real: the files the build ships
  * are the files of the installed packages, and what comes out is checked by readers that share no
  * code with them.
  */

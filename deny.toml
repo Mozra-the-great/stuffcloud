@@ -44,6 +44,15 @@ multiple-versions = "warn"
 wildcards = "deny"
 allow-wildcard-paths = true
 highlight = "all"
+# TLS stays on rustls with `ring` (ADR 0015, addendum 2026-12-09) until #277 decides a move to a
+# post-quantum provider. Banning the other providers makes "only ring in the tree" a gate instead of
+# a property the mail tests happen to notice: feature unification pulling in `aws-lc-rs` would make
+# `lettre` prefer it silently in the product.
+deny = [
+    { crate = "aws-lc-sys", reason = "TLS provider is ring until #277 (ADR 0015 addendum)" },
+    { crate = "aws-lc-rs", reason = "TLS provider is ring until #277 (ADR 0015 addendum)" },
+    { crate = "openssl-sys", reason = "no OpenSSL in the tree (ADR 0015: rustls only)" },
+]
 
 [sources]
 # crates.io only: no git dependencies, no other registries.

@@ -1,5 +1,5 @@
 /**
- * What the converter adds to the limits all image tools share (`src/images/limits.ts`, ADR 0020).
+ * What the converter adds to the limits all image tools share (`src/images/limits.ts`, ADR 0021).
  * The two WebAssembly codecs hold a picture in their own memory, besides the pixels the page has
  * (libaom needs about 30 bytes a pixel, oxipng about the same), and a browser tab has a few GB.
  */
@@ -23,10 +23,10 @@ export function fitsOptimiser(width: number, height: number): boolean {
   return width * height <= MAX_OPTIMISE_PIXELS;
 }
 
-/** What a visitor downloads for the AVIF encoder, gzip, the first time it is used (the module and its glue, ADR 0020). */
+/** What a visitor downloads for the AVIF encoder, gzip, the first time it is used (the module and its glue, ADR 0021). */
 export const AVIF_DOWNLOAD_BYTES = 1_127_120;
 
-/** What a visitor downloads for the PNG optimiser, gzip, the first time it is used (ADR 0020). */
+/** What a visitor downloads for the PNG optimiser, gzip, the first time it is used (ADR 0021). */
 export const OPTIMISER_DOWNLOAD_BYTES = 78_147;
 
 /** How long after the last change of a setting the live conversion of the compared picture starts (a slider sends many). */

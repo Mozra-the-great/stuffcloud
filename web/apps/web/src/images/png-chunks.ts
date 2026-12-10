@@ -5,7 +5,7 @@
  * every other chunk is ancillary and may carry something else: EXIF (`eXIf`), text (`tEXt`,
  * `zTXt`, `iTXt`, which also hold XMP), a colour profile (`iCCP`), a time (`tIME`), a thumbnail
  * of a kind. The tool drops all of them from what it writes, whoever put them there (the browser's
- * encoder, the optimiser), so that "no metadata" holds by construction (ADR 0020).
+ * encoder, the optimiser), so that "no metadata" holds by construction (ADR 0021).
  */
 
 const SIGNATURE = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];

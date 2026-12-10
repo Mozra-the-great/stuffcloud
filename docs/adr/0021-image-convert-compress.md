@@ -1,4 +1,4 @@
-# ADR 0020: Image convert and compress: browser codecs first, AVIF and oxipng as WebAssembly, metadata removed by construction
+# ADR 0021: Image convert and compress: browser codecs first, AVIF and oxipng as WebAssembly, metadata removed by construction
 
 - Status: Accepted
 - Date: 2026-12-10

@@ -33,12 +33,17 @@ pub enum ProblemKind {
     InvalidCredentials,
     /// 403: the client is authenticated but may not do this.
     Forbidden,
+    /// 403: the operation needs a recent confirmation of the password (step-up, A-05).
+    StepUpRequired,
     /// 403: a state-changing request failed the `Origin` / CSRF checks (SPEC 5.5).
     CsrfRejected,
     /// 403: the sign-up mode does not allow this registration.
     SignupClosed,
     /// 404: no such resource or route.
     NotFound,
+    /// 409: the request does not fit the state of the resource (for example a second
+    /// authenticator while one is active).
+    Conflict,
     /// 409: a limit of the instance is reached (for example pending invitations).
     LimitReached,
     /// 409: the instance has no mail set up (no `smtp` settings), so a feature that sends mail
@@ -73,9 +78,11 @@ impl ProblemKind {
         match self {
             Self::BadRequest | Self::MalformedBody => StatusCode::BAD_REQUEST,
             Self::Unauthenticated | Self::InvalidCredentials => StatusCode::UNAUTHORIZED,
-            Self::Forbidden | Self::CsrfRejected | Self::SignupClosed => StatusCode::FORBIDDEN,
+            Self::Forbidden | Self::StepUpRequired | Self::CsrfRejected | Self::SignupClosed => {
+                StatusCode::FORBIDDEN
+            }
             Self::NotFound => StatusCode::NOT_FOUND,
-            Self::LimitReached | Self::MailNotConfigured => StatusCode::CONFLICT,
+            Self::Conflict | Self::LimitReached | Self::MailNotConfigured => StatusCode::CONFLICT,
             Self::TooManyRequests => StatusCode::TOO_MANY_REQUESTS,
             Self::MethodNotAllowed => StatusCode::METHOD_NOT_ALLOWED,
             Self::PreconditionFailed => StatusCode::PRECONDITION_FAILED,
@@ -98,10 +105,12 @@ impl ProblemKind {
             Self::Unauthenticated => Some("unauthenticated"),
             Self::InvalidCredentials => Some("invalid-credentials"),
             Self::SignupClosed => Some("signup-closed"),
+            Self::Conflict => Some("conflict"),
             Self::LimitReached => Some("limit-reached"),
             Self::MailNotConfigured => Some("mail-not-configured"),
             Self::TooManyRequests => Some("too-many-requests"),
             Self::Forbidden => Some("forbidden"),
+            Self::StepUpRequired => Some("step-up-required"),
             Self::CsrfRejected => Some("csrf-rejected"),
             Self::NotFound => Some("not-found"),
             Self::MethodNotAllowed => Some("method-not-allowed"),
@@ -134,10 +143,12 @@ impl ProblemKind {
             Self::Unauthenticated => "Authentication required",
             Self::InvalidCredentials => "Invalid credentials",
             Self::SignupClosed => "Sign-up closed",
+            Self::Conflict => "Conflict",
             Self::LimitReached => "Limit reached",
             Self::MailNotConfigured => "Mail not configured",
             Self::TooManyRequests => "Too many requests",
             Self::Forbidden => "Forbidden",
+            Self::StepUpRequired => "Step-up required",
             Self::CsrfRejected => "Cross-site request refused",
             Self::NotFound => "Not found",
             Self::MethodNotAllowed => "Method not allowed",
@@ -306,15 +317,17 @@ mod tests {
 
     use super::*;
 
-    const ALL: [ProblemKind; 20] = [
+    const ALL: [ProblemKind; 22] = [
         ProblemKind::BadRequest,
         ProblemKind::MalformedBody,
         ProblemKind::Unauthenticated,
         ProblemKind::InvalidCredentials,
         ProblemKind::Forbidden,
+        ProblemKind::StepUpRequired,
         ProblemKind::CsrfRejected,
         ProblemKind::SignupClosed,
         ProblemKind::NotFound,
+        ProblemKind::Conflict,
         ProblemKind::LimitReached,
         ProblemKind::MailNotConfigured,
         ProblemKind::MethodNotAllowed,
@@ -344,9 +357,11 @@ mod tests {
                 (401, "Authentication required", t("unauthenticated")),
                 (401, "Invalid credentials", t("invalid-credentials")),
                 (403, "Forbidden", t("forbidden")),
+                (403, "Step-up required", t("step-up-required")),
                 (403, "Cross-site request refused", t("csrf-rejected")),
                 (403, "Sign-up closed", t("signup-closed")),
                 (404, "Not found", t("not-found")),
+                (409, "Conflict", t("conflict")),
                 (409, "Limit reached", t("limit-reached")),
                 (409, "Mail not configured", t("mail-not-configured")),
                 (405, "Method not allowed", t("method-not-allowed")),

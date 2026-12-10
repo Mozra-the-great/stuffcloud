@@ -32,7 +32,7 @@ import type {
  * Metadata never gets into the result: the file is decoded to pixels and the encoders are given
  * pixels and nothing else. EXIF (camera, time, GPS position), XMP, comments and colour profiles
  * stay behind. The decoder has turned a picture that was stored sideways upright and converted its
- * colours to sRGB before that, so the result shows what the original showed (ADR 0020).
+ * colours to sRGB before that, so the result shows what the original showed (ADR 0021).
  */
 
 export interface ConvertDeps {
@@ -81,7 +81,7 @@ async function save(
   const optimised =
     format === 'png' && settings.optimisePng ? await deps.optimisePng(written) : written;
   const smaller = optimised.length < written.length ? optimised : written;
-  // Whatever the browser's encoder or the optimiser wrote besides the pixels goes (ADR 0020).
+  // Whatever the browser's encoder or the optimiser wrote besides the pixels goes (ADR 0021).
   return new Blob([stripMetadata(smaller, format)], { type: mime });
 }
 

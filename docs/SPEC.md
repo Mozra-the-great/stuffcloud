@@ -277,6 +277,23 @@ Authorisation (A-07, ADR 0005 addendum "Authorisation")
 Authentication
 - Local accounts: e-mail + password (Argon2id), **passkeys (WebAuthn)**,
   **TOTP 2FA**, recovery codes.
+- Second factor (A-05, ADR 0020; implemented: TOTP and recovery codes, passkeys follow with A-04):
+  TOTP (RFC 6238: HMAC-SHA1, 6 digits, 30 s, a code is good for one step either way and only
+  once), enrolled in two steps (`POST /api/v1/account/totp` shows the secret and its `otpauth://`
+  URI once, `POST /api/v1/account/totp/confirm` with the first code activates it, shows the
+  **10 recovery codes** once and ends the other sessions). Recovery codes: 80 random bits each,
+  stored hashed, single use, `POST /api/v1/account/recovery-codes` replaces the set,
+  `GET /api/v1/account/second-factor` shows the state and how many are left. The TOTP secret is
+  stored as text in the database (needed to check a code; it never leaves the enrolment answer
+  and is in no log or audit row), so protect the database and every backup of it; encryption
+  with the secrets key comes with #152. Login: a right password for an account with a second factor
+  answers `202` with a challenge (5 minutes, 5 wrong codes, single use) and starts no session;
+  `POST /api/v1/auth/login/second-factor` completes it (one `401` for every failure). Wrong codes
+  are throttled with the password throttles (same account count). **Step-up**: a route declared
+  with `StepUp` (managing the second factor, changing the password) needs a session that logged in
+  or confirmed its password (and code) with `POST /api/v1/auth/step-up` in the last 5 minutes;
+  otherwise `403 step-up-required`; a token never passes. The operator's way back in is `stuffcloud-app
+  2fa-reset <login>` (and `2fa-status <login>`) on the host.
 - **OIDC**, generic, with **authentik as the primary and only tested provider**.
   In the homelab OIDC is the preferred login. Roles come from group claims
   (configurable mapping, e.g. `stuffcloud-admins` -> admin). Local accounts stay
@@ -363,7 +380,7 @@ Library candidates (license must be verified per version before adoption):
 | PDF | view/edit/strip metadata | pdf-lib in place (Info dictionary, XMP rewritten to match, strip removes every unreachable object); XMP read with the converter's XML reader (ADR 0018, T-12) |
 | PDF | compress | **light method first**: re-encode embedded images via pdf.js + pdf-lib, object-stream optimisation via qpdf. Ghostscript WASM (AGPL, very large) only as an optional, lazily loaded extra if the light method falls short; measured in spike T-13 |
 | Image | resize, crop, rotate | the browser decodes (`createImageBitmap`) and saves (`OffscreenCanvas`) in a worker; own pixel code for turn, flip, crop and the resize (area average down, Catmull-Rom up); no dependency (ADR 0019, T-14). wasm-vips stays a candidate for convert and compress |
-| Image | convert PNG/JPG/WebP/AVIF, compress, strip EXIF | the browser decodes and saves PNG, JPEG and WebP in a worker; **AVIF output** (`@jsquash/avif`, libaom, lazily loaded) and **lossless PNG optimisation** (`@jsquash/oxipng`) as WebAssembly because measurement showed a clear gain; MozJPEG and libwebp not adopted (no gain on the test set). Metadata is removed by construction (pixels only) plus a filter per format for what the browsers' encoders add, proven by an independent reader in tests (ADR 0020, T-15) |
+| Image | convert PNG/JPG/WebP/AVIF, compress, strip EXIF | the browser decodes and saves PNG, JPEG and WebP in a worker; **AVIF output** (`@jsquash/avif`, libaom, lazily loaded) and **lossless PNG optimisation** (`@jsquash/oxipng`) as WebAssembly because measurement showed a clear gain; MozJPEG and libwebp not adopted (no gain on the test set). Metadata is removed by construction (pixels only) plus a filter per format for what the browsers' encoders add, proven by an independent reader in tests (ADR 0021, T-15) |
 | Image | background removal, pixel-art filter | **U²-Netp** (Apache-2.0 weights, about 5 MB) through ONNX Runtime Web (MIT) as default; **BiRefNet-lite** (MIT, about 114 MB) as an opt-in higher-quality download; own pixelate filter. Not used: `@imgly/background-removal` (GPL/AGPL, commercial dual license), MODNet (conflicting license statements). Exact weights are re-checked at adoption |
 | Convert | JSON / YAML / XML | `yaml` (ISC, no dependencies; `js-yaml` needs `argparse`, license Python-2.0/PSF-2.0, which the policy does not allow); own JSON reader (positions, JSON5, exact numbers) and own XML reader/writer without DTDs or entities, run in a worker that is stopped on a timeout (T-17) |
 | Convert | Base64 encode/decode | own codec (RFC 4648: both alphabets, padding, line breaks, data URIs, error positions); files in a worker (no dependency; T-17) |
@@ -644,7 +661,8 @@ zones:
   dropped, `no-new-privileges`; only the data directory is writable, and `edge`
   gets the database read-only apart from the tables it writes.
 - Backups: a documented data directory (SQLite + site files) picked up by the
-  homelab Restic job; temporary sites may be excluded. Built-in **per-user export**
+  homelab Restic job; temporary sites may be excluded. The database holds the TOTP secrets
+  (ADR 0020) in clear: protect a backup like the database itself. Built-in **per-user export**
   (ZIP of sites and account data) and account deletion.
 - Observability: `/healthz` (liveness), `/readyz` (database ready), Prometheus metrics
   (`/metrics`, OpenMetrics), structured logs **without IP
@@ -808,7 +826,7 @@ Test layers and what each must cover:
   CodeQL excludes of `rust/hard-coded-cryptographic-value` and `rust/weak-sensitive-data-hashing`:
   in product code (outside tests and `#[cfg(test)]`) a salted password hash, a key or salt from
   literal bytes and SHA-2 hashing may appear only at the reviewed call sites listed with their
-  reason and exact count; MD5, MD4 and SHA-1 fail in code and as a dependency.
+  reason and exact count; MD5, MD4 and the legacy SHA-1 crates fail in code and as a dependency; `sha1` is allowed only for the HMAC-SHA1 of TOTP (ADR 0020) at the listed call site and manifests.
 - **Secret tests** (planned with write-only secrets, [#152](https://github.com/Mozra-the-great/stuffcloud/issues/152)):
   a distinctive canary value set through the API must be absent from every response, log line,
   metric, audit row, export, problem detail and `plan`/dry-run output, and from the database file

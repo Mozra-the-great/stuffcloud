@@ -4,7 +4,7 @@ import { loadAsset } from '../wasm/load.ts';
 
 /**
  * The PNG optimiser: oxipng as WebAssembly, the file `squoosh_oxipng_bg.wasm` of `@jsquash/oxipng`
- * (single-threaded build, ADR 0020). It rewrites a PNG with a better filter and a smaller
+ * (single-threaded build, ADR 0021). It rewrites a PNG with a better filter and a smaller
  * compressed stream and gives back exactly the same pixels, which is what the canvas encoder of
  * the browser (a fast zlib setting) leaves on the table. The file is a file of the build in
  * `/assets` (same origin), read once per worker. Its size is pinned by a test against the installed
@@ -12,7 +12,7 @@ import { loadAsset } from '../wasm/load.ts';
  */
 export const OXIPNG_WASM_BYTES = 164_172;
 
-/** oxipng's effort, 0 to 6: 2 is its default (the sizes and times of ADR 0020 were measured with it). */
+/** oxipng's effort, 0 to 6: 2 is its default (the sizes and times of ADR 0021 were measured with it). */
 export const OXIPNG_LEVEL = 2;
 
 /** The module of the wasm-bindgen glue, as far as it is used here. */

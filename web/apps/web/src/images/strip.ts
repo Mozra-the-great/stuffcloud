@@ -5,7 +5,7 @@ import { stripWebpChunks } from './webp-chunks.ts';
 
 /**
  * The file of an encoder of the browser with everything removed that is not the picture: EXIF,
- * XMP, colour profiles, comments, time stamps, text and what a browser adds of its own (ADR 0020).
+ * XMP, colour profiles, comments, time stamps, text and what a browser adds of its own (ADR 0021).
  * The browser's encoders are given pixels and nothing else, yet Chromium writes an sRGB profile
  * into JPEG and WebP files and Firefox a private chunk into PNG files, so every file the tool
  * saves goes through this. Throws when the file is not what its format says.

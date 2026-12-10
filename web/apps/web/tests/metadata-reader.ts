@@ -1,6 +1,6 @@
 /**
  * An independent reader of the metadata in picture files, for the tests of the converter (issue
- * #20, ADR 0020): "the metadata is gone" is only worth something when the one who checks it does
+ * #20, ADR 0021): "the metadata is gone" is only worth something when the one who checks it does
  * not share code with the one who removes it. Nothing here imports from `src/`; it reads the bytes
  * of JPEG, PNG, WebP and AVIF files with its own `DataView` code and reports everything that is
  * about the picture and not the picture: EXIF (and the GPS block and the thumbnail inside it),

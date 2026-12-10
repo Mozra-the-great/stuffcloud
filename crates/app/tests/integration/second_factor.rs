@@ -188,8 +188,11 @@ const STRANGER: &str = "AAAA-AAAA-AAAA-AAAA";
 /// `times` wrong recovery codes of `user_id` at the clock's time, straight through the database
 /// (the throttles of the endpoints are tested elsewhere): the persistent count of wrong codes.
 fn wrong_codes_in_a_row(app: &TestApp, user_id: i64, times: u32) {
+    // Every challenge of the process gets a token of its own, also across calls of one test.
+    static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
     let stranger = SecondFactor::Recovery(RecoveryCode::from_bytes([200; CODE_BYTES]));
-    for n in 0..times {
+    for _ in 0..times {
+        let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let mut bytes = [0_u8; 32];
         bytes[..4].copy_from_slice(&n.to_be_bytes());
         bytes[31] = 77;

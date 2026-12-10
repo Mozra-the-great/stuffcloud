@@ -1212,7 +1212,11 @@ fn nothing_secret_reaches_the_audit_log() {
         .iter()
         .flat_map(|code| [code.to_text(), code.to_text().replace('-', "")])
         .chain([secret_text, "alice".to_owned()])
-        .chain(hashes(&codes).iter().map(|hash| crate::migrate::hex(hash)))
+        .chain(
+            hashes(&codes)
+                .iter()
+                .flat_map(|entry| [migrate::hex(&entry.hash), migrate::hex(&entry.salt)]),
+        )
         .filter(|needle| everything.contains(needle.as_str()))
         .collect();
     assert_eq!(leaked, Vec::<String>::new());

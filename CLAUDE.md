@@ -55,7 +55,7 @@ web/            pnpm workspace (Node 24, own lockfile; the backend never depends
                 tool registry + `ToolFrame`), src/sw (offline service worker `/sw.js`, ADR 0017; emitted by scripts/service-worker.ts), src/tools/<id>/ (one directory per tool: manifest.ts + Tool.svelte),
                 src/pdf (what the PDF tools share: engine on pdf-lib, workers + pools, pictures on pdf.js,
                 page grid on kern's SelectGrid, ZIP writer; ADR 0013; the network scan covers it like src/tools),
-                src/images (what the image tools share: sniffing the header, formats, limits, the RGBA `Raster`, the browser codec; ADR 0019; scanned and mutated like src/tools),
+                src/images (what the image tools share: sniffing the header, formats, limits, the RGBA `Raster`, the browser codec; ADR 0019; the AVIF header reader and encoder, the PNG optimiser (jSquash WASM) and the per-format metadata filters `strip.ts`; ADR 0020; scanned and mutated like src/tools),
                 tools.config.json (disabled tools), perf-budgets.json (shell budgets + Lighthouse minimums), scripts/ (check-tools, new-tool, perf-budget + check-budgets, lighthouse),
                 stryker.config.mjs + vitest.stryker.config.ts (mutation testing; shared options and the scope helper in web/stryker.shared.mjs),
                 src/i18n (shell catalogues messages/{de,en}.ts: app chrome, shared strings and `tool.<id>.name|description|keywords`; scope.ts `defineMessages`; tools/<id>.ts = the tool's own texts, de + en, typed keys, loaded with the tool's lazy chunk; shared/pdf.ts = what the PDF tools share; CI check), src/gallery (component gallery),

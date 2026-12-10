@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { statSync } from 'node:fs';
 import { gzipSync } from 'node:zlib';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -25,6 +26,7 @@ import {
   AVIF_DOWNLOAD_BYTES,
   OPTIMISER_DOWNLOAD_BYTES,
 } from '../src/tools/image-convert/limits.ts';
+import { readRepoFile } from './helpers.ts';
 import { pngOf, pngWith } from './metadata-builders.ts';
 import { isClean, readMetadata } from './metadata-reader.ts';
 import { decodePng } from './png-decode.ts';
@@ -58,6 +60,24 @@ describe('the pinned sizes', () => {
     expect(OPTIMISER_DOWNLOAD_BYTES).toBeGreaterThan(gz(OXIPNG_WASM_PATH));
     expect(OPTIMISER_DOWNLOAD_BYTES).toBeLessThanOrEqual(gz(OXIPNG_WASM_PATH) * 1.05);
   });
+});
+
+describe('the register of the two files', () => {
+  it.each([
+    ['avif_enc.wasm', AVIF_WASM_PATH, AVIF_WASM_BYTES, '@jsquash/avif@2.1.1'],
+    ['squoosh_oxipng_bg.wasm', OXIPNG_WASM_PATH, OXIPNG_WASM_BYTES, '@jsquash/oxipng@2.3.0'],
+  ] as const)(
+    'has a row for %s with the SHA-256, the size and the package version',
+    (name, path, size, pkg) => {
+      const row = readRepoFile('docs/THIRD-PARTY-ASSETS.md')
+        .split(String.fromCharCode(10))
+        .find((line) => line.includes(`\`${name}\``));
+      expect(row, `${name} has no row in docs/THIRD-PARTY-ASSETS.md`).toBeDefined();
+      expect(row).toContain(createHash('sha256').update(fileBytes(path)).digest('hex'));
+      expect(row).toContain(String(size).replace(/(\d)(?=(\d{3})+$)/g, '$1 '));
+      expect(row).toContain(pkg);
+    },
+  );
 });
 
 describe('the AVIF options', () => {

@@ -45,6 +45,7 @@ that does not share code with the thing that removes it.
    **oxipng** (`@jsquash/oxipng` 2.3.0, MIT) is added as an option "smaller PNG files" (on by default) because it is lossless and
    saves 40 to 90 %. **MozJPEG and libwebp are not added**: the gain is within the noise or negative, and the size of the download and
    of the code is not worth it. A later release can revisit this against new numbers; the measurement script is described in this ADR.
+
 3. **How the two files are shipped.** Both are loaded as in ADR 0018: `?url` import of the `.wasm` (a file of the build in `/assets`,
    same origin), `loadAsset(url, { expectedBytes })` with the byte size pinned by a test against the installed package,
    `WebAssembly.compile`, a fresh instance for each picture so that the memory of a large picture is given back and a failed encode

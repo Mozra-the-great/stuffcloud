@@ -1,11 +1,11 @@
 import { screen, waitFor, within } from '@testing-library/svelte';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { MAX_FILE_BYTES, MAX_FILES, MAX_TOTAL_BYTES } from '../../src/images/limits.ts';
 import { sniffImage } from '../../src/images/sniff.ts';
 import type { PdfRunner } from '../../src/pdf/types.ts';
 import { createEditTask, transferOf } from '../../src/tools/image-edit/task.ts';
 import manifest from '../../src/tools/image-edit/manifest.ts';
-import { MAX_FILE_BYTES, MAX_FILES, MAX_TOTAL_BYTES } from '../../src/tools/image-edit/limits.ts';
 import type { EditJob, EditResult } from '../../src/tools/image-edit/types.ts';
 import { jpeg, png } from '../image-fixtures.ts';
 import { stubObjectUrls, stubWorkerCapability } from '../pdf-helpers.ts';

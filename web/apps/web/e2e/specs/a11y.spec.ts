@@ -182,6 +182,7 @@ test.describe('reflow (WCAG 1.4.10)', () => {
     ['/tools/images-to-pdf', 'Images to PDF'],
     ['/tools/pdf-to-images', 'PDF to images'],
     ['/tools/image-edit', 'Resize, crop, rotate images'],
+    ['/tools/image-convert', 'Convert and compress images'],
     ['/nowhere', 'Nothing here'],
     ['/gallery.html', 'Components'],
   ] as const) {

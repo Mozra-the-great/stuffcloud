@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { axisWeights, catmullRom, resizeRaster } from '../../src/tools/image-edit/resample.ts';
-import { valueAt } from '../../src/images/raster.ts';
-import { flat, item, noise, pixelAt, random, rasterOf, rows, whole } from '../raster-helpers.ts';
+import { axisWeights, catmullRom, resizeRaster } from '../src/images/resample.ts';
+import { valueAt } from '../src/images/raster.ts';
+import { flat, item, noise, pixelAt, random, rasterOf, rows, whole } from './raster-helpers.ts';
 
 /** The weights of one new pixel as a list. */
 function weightsOf(

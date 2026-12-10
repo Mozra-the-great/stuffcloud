@@ -1,4 +1,4 @@
-import { createRaster, hasTransparency, valueAt, type Raster } from '../../images/raster.ts';
+import { createRaster, hasTransparency, valueAt, type Raster } from './raster.ts';
 
 /**
  * Resizing a picture, in pure code so that every browser produces the same pixels. Each axis is

@@ -1,8 +1,7 @@
 import { i18n } from '../../i18n/index.ts';
 import { t, type MessageKey } from '../../i18n/tools/image-edit.ts';
-import { MAX_PIXELS, MAX_SIDE } from '../../images/limits.ts';
+import { MAX_FILE_BYTES, MAX_PIXELS, MAX_SIDE } from '../../images/limits.ts';
 import { formatBytes } from '../../pdf/format.ts';
-import { MAX_FILE_BYTES } from './limits.ts';
 import type { EditIssue } from './types.ts';
 
 const KEYS: Readonly<Record<EditIssue, MessageKey>> = {

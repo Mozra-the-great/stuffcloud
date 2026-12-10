@@ -107,6 +107,11 @@ pixel-art filter) will follow and want the same pieces.
 None. A WASM codec (wasm-vips, jSquash) is a later decision for the convert and compress tool
 (T-15, #20), which can replace `src/images/codec.ts` without touching the pixel code.
 
+Addendum (2026-12-10): decided in [ADR 0021](0021-image-convert-compress.md): the browser stays the codec for PNG, JPEG and WebP;
+AVIF output and PNG optimisation come from two jSquash WebAssembly modules, loaded only when used.
+The resampling (`resample.ts`), described under decision 8 as tool-specific code of `src/tools/image-edit/`, now lives in
+`src/images/` with the other shared code, because the converter's comparison uses it too.
+
 ## Alternatives considered
 
 - **wasm-vips** (the second candidate of the issue): one library for decode, resize and encode with

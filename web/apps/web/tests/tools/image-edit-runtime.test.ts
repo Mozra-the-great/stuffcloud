@@ -1,5 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { FORMAT_INFO } from '../../src/images/formats.ts';
+import {
+  fitsTotalBytes,
+  MAX_FILE_BYTES,
+  MAX_FILES,
+  MAX_TOTAL_BYTES,
+} from '../../src/images/limits.ts';
+import { uniqueNames } from '../../src/images/names.ts';
+import { paintRaster } from '../../src/images/paint.ts';
 import type { Raster } from '../../src/images/raster.ts';
 import {
   editImageFile,
@@ -8,14 +16,7 @@ import {
   type EditRunner,
 } from '../../src/tools/image-edit/client.ts';
 import { createEditTask, isEditJob, transferOf } from '../../src/tools/image-edit/task.ts';
-import {
-  fitsTotalBytes,
-  MAX_FILE_BYTES,
-  MAX_FILES,
-  MAX_TOTAL_BYTES,
-} from '../../src/tools/image-edit/limits.ts';
-import { editedName, uniqueNames, ZIP_NAME } from '../../src/tools/image-edit/names.ts';
-import { paintRaster } from '../../src/tools/image-edit/paint.ts';
+import { editedName, ZIP_NAME } from '../../src/tools/image-edit/names.ts';
 import { createEditPool, POOL_SIZE } from '../../src/tools/image-edit/pool.ts';
 import type { EditJob, EditResult, EditSettings } from '../../src/tools/image-edit/types.ts';
 import { MAX_SIDE } from '../../src/images/limits.ts';

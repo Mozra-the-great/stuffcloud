@@ -1,14 +1,13 @@
 import type { TaskContext } from '@stuffcloud/tools';
 import { crc32 } from '../../pdf/crc32.ts';
-import { FormatUnsupportedError } from '../../images/codec.ts';
 import { sameFormat, type OutputFormat } from '../../images/formats.ts';
-import { fitsPixels, ImageTooLargeError } from '../../images/limits.ts';
+import { checkHeader, previewSize, shownSize } from '../../images/header.ts';
+import { imageIssueOf } from '../../images/issues.ts';
 import type { Raster } from '../../images/raster.ts';
-import { sniffImage, type ImageInfo } from '../../images/sniff.ts';
+import { resizeRaster } from '../../images/resample.ts';
+import { sniffImage } from '../../images/sniff.ts';
 import { orientedSize } from './geometry.ts';
-import { HEADER_BYTES, MAX_FILE_BYTES } from './limits.ts';
 import { fitsResult, resolveCrop, resolveSize, resultSize } from './plan.ts';
-import { resizeRaster } from './resample.ts';
 import { transformRaster } from './transform.ts';
 import type {
   EditInput,
@@ -35,9 +34,6 @@ export interface EditDeps {
   encode: (raster: Raster, format: OutputFormat, quality: number) => Promise<Blob>;
 }
 
-/** The memory errors of the browsers: V8 ("Array buffer allocation failed"), SpiderMonkey ("allocation size overflow"). */
-const MEMORY_ERROR = /alloc|memory|array length|buffer length/i;
-
 /** The result of an edit would have more pixels than the memory guard allows. */
 export class OutputTooLargeError extends Error {
   constructor() {
@@ -48,50 +44,13 @@ export class OutputTooLargeError extends Error {
 
 /** What a failure of decoding, changing or saving is called to the visitor. */
 export function issueOf(error: unknown): EditIssue {
-  if (error instanceof ImageTooLargeError) {
-    return 'too-many-pixels';
-  }
-  if (error instanceof OutputTooLargeError) {
-    return 'output-too-large';
-  }
-  if (error instanceof FormatUnsupportedError) {
-    return 'format-unsupported';
-  }
-  return error instanceof RangeError && MEMORY_ERROR.test(error.message)
-    ? 'out-of-memory'
-    : 'failed';
-}
-
-/** What a file's header says about a picture the tool can use, or why it cannot be used. */
-async function checkHeader(
-  file: Blob,
-): Promise<
-  | { readonly ok: true; readonly info: ImageInfo }
-  | { readonly ok: false; readonly issue: EditIssue }
-> {
-  if (file.size > MAX_FILE_BYTES) {
-    return { ok: false, issue: 'too-large' };
-  }
-  const info = sniffImage(new Uint8Array(await file.slice(0, HEADER_BYTES).arrayBuffer()));
-  if (info === undefined) {
-    return { ok: false, issue: 'unsupported' };
-  }
-  return fitsPixels(info.width, info.height)
-    ? { ok: true, info }
-    : { ok: false, issue: 'too-many-pixels' };
-}
-
-/** EXIF orientations 5 to 8 show the picture on its side. */
-function shownSize(info: ImageInfo): { readonly width: number; readonly height: number } {
-  return info.orientation >= 5
-    ? { width: info.height, height: info.width }
-    : { width: info.width, height: info.height };
+  return error instanceof OutputTooLargeError ? 'output-too-large' : imageIssueOf(error);
 }
 
 /** Reads a file's header and reports what the picture is, as it will be shown. */
 export async function inspectFile(input: InspectInput): Promise<InspectOutput> {
   try {
-    const checked = await checkHeader(input.file);
+    const checked = await checkHeader(input.file, sniffImage);
     if (!checked.ok) {
       return { kind: 'inspect', ok: false, issue: checked.issue };
     }
@@ -101,23 +60,10 @@ export async function inspectFile(input: InspectInput): Promise<InspectOutput> {
   }
 }
 
-/** The size of a picture that is made to fit `maxSide` pixels on its longer side (never larger than it is). */
-export function previewSize(
-  width: number,
-  height: number,
-  maxSide: number,
-): { readonly width: number; readonly height: number } {
-  const scale = Math.min(1, maxSide / Math.max(width, height));
-  return {
-    width: Math.max(1, Math.round(width * scale)),
-    height: Math.max(1, Math.round(height * scale)),
-  };
-}
-
 /** A small copy of the picture, as the browser shows it, for the page to draw. */
 export async function previewFile(input: PreviewInput, deps: EditDeps): Promise<PreviewOutput> {
   try {
-    const checked = await checkHeader(input.file);
+    const checked = await checkHeader(input.file, sniffImage);
     if (!checked.ok) {
       return { kind: 'preview', ok: false, issue: checked.issue };
     }
@@ -154,7 +100,7 @@ export async function editFile(
 ): Promise<EditOutput> {
   const { settings } = input;
   try {
-    const checked = await checkHeader(input.file);
+    const checked = await checkHeader(input.file, sniffImage);
     if (!checked.ok) {
       return { kind: 'edit', ok: false, issue: checked.issue };
     }

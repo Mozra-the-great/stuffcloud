@@ -29,6 +29,7 @@ stuffcloud is, an ADR says *why* a core choice was made and what it costs.
 | [0018](0018-pdf-password-and-metadata.md) | PDF passwords and metadata: qpdf as WebAssembly, pdf-lib for metadata | Accepted (decision 6, removing a password lifts the restrictions too: addendum 2026-12-08) | 2026-12-04 |
 | [0019](0019-image-editing.md) | Image editing: the browser decodes and saves, own code changes the pixels | Accepted | 2026-12-09 |
 | [0020](0020-second-factor-and-step-up.md) | Second factor: TOTP, recovery codes and step-up re-authentication | Accepted | 2026-12-09 |
+| [0021](0021-image-convert-compress.md) | Image convert and compress: browser codecs first, AVIF and oxipng as WebAssembly, metadata removed by construction | Accepted | 2026-12-10 |
 
 ADRs 0001 to 0007 were written together (2026-11-16, issue
 [#8](https://github.com/Mozra-the-great/stuffcloud/issues/8)) from decisions that had already

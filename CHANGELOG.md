@@ -8,6 +8,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- Image converter: convert, compress, strip metadata (T-15, #20, [ADR 0021](docs/adr/0021-image-convert-compress.md)), fully in the browser, in workers. PNG,
+  JPEG, WebP, AVIF, GIF and BMP in; PNG, JPG, WebP and AVIF out, with a quality; the size before and after, the percentage, and a switch between the
+  original, the result and a difference picture with the PSNR, for a real conversion of the picture being looked at; several pictures with a status
+  each, a progress bar, cancel and one ZIP (up to 100 files). The browser's codecs are the default; two WebAssembly files are new and load only on
+  first use: **AVIF output** (`@jsquash/avif` 2.1.1, libaom, 1.1 MiB gzip, up to 25 MP) and a **lossless PNG optimiser** (`@jsquash/oxipng` 2.3.0, 76 KiB gzip, on by
+  default, up to 25 MP); MozJPEG and libwebp were measured and not added (rows in `THIRD-PARTY-ASSETS.md`). No metadata reaches a result: EXIF (GPS, camera, time),
+  XMP, comments, IPTC and thumbnails cannot, because encoders get pixels only (the EXIF orientation is applied first), and what the browsers' own encoders
+  add (Chromium's sRGB profile in JPEG and WebP, Firefox's private PNG chunk) is removed by a filter per format; colour profiles are not kept (saved as sRGB, and the
+  page says so). The tests prove it with a parser that shares no code with the product (EXIF, GPS, XMP, ICC, IPTC, comments, text and time chunks, trailing
+  data), on both sides of the boundary, in unit tests, properties and the e2e spec on real browser output. Budget 35 + 1189 KiB (shell unchanged). (#287)
 - Second factor (A-05, #35, [ADR 0020](docs/adr/0020-second-factor-and-step-up.md)): TOTP (RFC 6238, HMAC-SHA1, 6 digits, 30 s, one step of drift, a code works once), enrolled in two steps (`POST /api/v1/account/totp` shows the secret and its `otpauth://` URI once; `POST /api/v1/account/totp/confirm` activates it, shows ten recovery codes once and ends the other sessions); recovery codes (80 random bits, stored hashed, single use, `POST /api/v1/account/recovery-codes` replaces the set); `GET /api/v1/account/second-factor` for the state. A right password for an account with a second factor answers `202` with a challenge, `POST /api/v1/auth/login/second-factor` completes the login; wrong codes are throttled with the password throttles. Step-up re-authentication is a requirement of the route (`Requirement::StepUp`, `403 step-up-required`, `POST /api/v1/auth/step-up`, fresh for 5 minutes after a login or a step-up, never for a token), used for managing the second factor and changing the password. Host commands `stuffcloud-app 2fa-status|2fa-reset <login>`. The crypto gate allows SHA-1 only for that HMAC at one reviewed call site. New dependencies `hmac` and `sha1` (RustCrypto). The web pages are #141. The TOTP secret is stored as text in the database (protect backups; encryption with #152). (#281)
 - Image editor: resize, crop, rotate (T-14, #19, [ADR 0019](docs/adr/0019-image-editing.md)), fully in the browser, in workers, no new
   dependency. JPEG, PNG, WebP, GIF and BMP in (the kind is read from the bytes); turn by quarters, flip, crop (free, or 1:1, 4:3, 3:2,

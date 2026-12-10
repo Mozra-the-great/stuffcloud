@@ -2791,11 +2791,7 @@ fn using_a_recovery_code_uses_up_exactly_its_row() {
             &format!(
                 "SELECT COUNT(*) FROM recovery_codes WHERE id = {} AND code_hash = x'{}'",
                 used[0],
-                hashes(&codes)[4]
-                    .hash
-                    .iter()
-                    .map(|byte| format!("{byte:02x}"))
-                    .collect::<String>()
+                migrate::hex(&hashes(&codes)[4].hash)
             )
         ),
         1
@@ -2844,64 +2840,58 @@ fn a_recovery_code_of_one_account_does_not_work_for_another() {
     );
 }
 
-#[test]
-fn migrations_five_and_six_keep_the_rows_of_an_existing_database() {
-    let dir = tempfile::tempdir().unwrap();
-    let db = Database::open(&dir.path().join("upgrade.sqlite3")).unwrap();
-    // A database as the first build of A-05 (schema version 4) left it.
-    let report = migrate::migrate(&mut db.lock().unwrap(), &MIGRATIONS[..4]).unwrap();
-    assert_eq!(report.applied, vec![1, 2, 3, 4]);
-    let alice = person(&db, "alice");
-    let bob = person(&db, "bob");
-    let alice_session = session(&db, &alice, 1);
-    let bob_session = session(&db, &bob, 2);
-    let old_codes = recovery_set(1);
-    {
-        let conn = db.lock().unwrap();
+/// The rows of a database as the first build of A-05 (schema version 4) left them: a password,
+/// an active authenticator, an enrolment nobody confirmed, three unsalted recovery codes and an
+/// open challenge.
+fn insert_version_four_rows(db: &Database, alice: &User, bob: &User, old_codes: &[RecoveryCode]) {
+    let conn = db.lock().unwrap();
+    let _rows = conn
+        .execute(
+            "INSERT INTO credentials (user_id, kind, data, created_at, last_used_at)
+             VALUES (?1, 'password', 'phc-of-alice', ?2, ?2)",
+            params![alice.id, NOW],
+        )
+        .unwrap();
+    // Alice has an active authenticator that was used once.
+    let _rows = conn
+        .execute(
+            "INSERT INTO credentials (user_id, kind, data, created_at, confirmed_at, last_step, last_used_at)
+             VALUES (?1, 'totp', ?2, ?3, ?3, ?4, ?3)",
+            params![alice.id, secret().to_base32(), NOW, step_at(NOW / 1000)],
+        )
+        .unwrap();
+    // Bob started an enrolment and never confirmed it.
+    let _rows = conn
+        .execute(
+            "INSERT INTO credentials (user_id, kind, data, created_at)
+             VALUES (?1, 'totp', ?2, ?3)",
+            params![bob.id, secret().to_base32(), NOW],
+        )
+        .unwrap();
+    for code in &old_codes[..3] {
         let _rows = conn
             .execute(
-                "INSERT INTO credentials (user_id, kind, data, created_at, last_used_at)
-                 VALUES (?1, 'password', 'phc-of-alice', ?2, ?2)",
-                params![alice.id, NOW],
-            )
-            .unwrap();
-        // Alice has an active authenticator that was used once.
-        let _rows = conn
-            .execute(
-                "INSERT INTO credentials (user_id, kind, data, created_at, confirmed_at, last_step, last_used_at)
-                 VALUES (?1, 'totp', ?2, ?3, ?3, ?4, ?3)",
-                params![alice.id, secret().to_base32(), NOW, step_at(NOW / 1000)],
-            )
-            .unwrap();
-        // Bob started an enrolment and never confirmed it.
-        let _rows = conn
-            .execute(
-                "INSERT INTO credentials (user_id, kind, data, created_at)
-                 VALUES (?1, 'totp', ?2, ?3)",
-                params![bob.id, secret().to_base32(), NOW],
-            )
-            .unwrap();
-        for code in &old_codes[..3] {
-            let _rows = conn
-                .execute(
-                    "INSERT INTO recovery_codes (user_id, code_hash, created_at) VALUES (?1, ?2, ?3)",
-                    params![alice.id, &legacy_hash(code)[..], NOW],
-                )
-                .unwrap();
-        }
-        let _rows = conn
-            .execute(
-                "INSERT INTO second_factor_challenges (token_hash, user_id, created_at, expires_at, failures)
-                 VALUES (?1, ?2, ?3, ?4, 2)",
-                params![&hash(10)[..], alice.id, NOW, NOW + CHALLENGE_TTL_MS],
+                "INSERT INTO recovery_codes (user_id, code_hash, created_at) VALUES (?1, ?2, ?3)",
+                params![alice.id, &legacy_hash(code)[..], NOW],
             )
             .unwrap();
     }
+    let _rows = conn
+        .execute(
+            "INSERT INTO second_factor_challenges (token_hash, user_id, created_at, expires_at, failures)
+             VALUES (?1, ?2, ?3, ?4, 2)",
+            params![&hash(10)[..], alice.id, NOW, NOW + CHALLENGE_TTL_MS],
+        )
+        .unwrap();
+}
 
+/// Runs migration `0005` and then `0006` on the database of [`insert_version_four_rows`] and
+/// checks what each leaves behind: counters, versions and checksums.
+fn run_migrations_five_and_six(db: &Database, users: [&User; 2]) {
     // Migration 0005 on that database: the credential rows get a count of 0 and no moment.
     let report = migrate::migrate(&mut db.lock().unwrap(), &MIGRATIONS[..5]).unwrap();
     assert_eq!(report.applied, vec![5]);
-    for user in [&alice, &bob] {
+    for user in users {
         let (failed, last): (i64, Option<i64>) = db
             .lock()
             .unwrap()
@@ -2934,6 +2924,56 @@ fn migrations_five_and_six_keep_the_rows_of_an_existing_database() {
             checksum(MIGRATIONS[usize::try_from(version).unwrap() - 1].sql)
         );
     }
+}
+
+/// An enrolment from before migration `0006` has no session on record: no session can confirm
+/// it, and it expires like any other.
+fn assert_old_enrolment_is_unconfirmable(db: &Database, bob: &User, bob_session: i64) {
+    assert_eq!(
+        db.second_factor_status(bob.id, NOW + 1).unwrap().totp,
+        TotpState::Pending
+    );
+    assert_eq!(
+        db.confirm_totp(
+            bob.id,
+            &code(&secret(), NOW + 1),
+            &[],
+            Some(bob_session),
+            None,
+            NOW + 1
+        )
+        .unwrap(),
+        Confirmation::OtherSession
+    );
+    assert_eq!(
+        db.confirm_totp(
+            bob.id,
+            &code(&secret(), NOW + PENDING_TOTP_TTL_MS),
+            &[],
+            Some(bob_session),
+            None,
+            NOW + PENDING_TOTP_TTL_MS
+        )
+        .unwrap(),
+        Confirmation::Expired
+    );
+}
+
+#[test]
+fn migrations_five_and_six_keep_the_rows_of_an_existing_database() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = Database::open(&dir.path().join("upgrade.sqlite3")).unwrap();
+    // A database as the first build of A-05 (schema version 4) left it.
+    let report = migrate::migrate(&mut db.lock().unwrap(), &MIGRATIONS[..4]).unwrap();
+    assert_eq!(report.applied, vec![1, 2, 3, 4]);
+    let alice = person(&db, "alice");
+    let bob = person(&db, "bob");
+    let alice_session = session(&db, &alice, 1);
+    let bob_session = session(&db, &bob, 2);
+    let old_codes = recovery_set(1);
+    insert_version_four_rows(&db, &alice, &bob, &old_codes);
+
+    run_migrations_five_and_six(&db, [&alice, &bob]);
 
     // The rows are what they were.
     assert_eq!(
@@ -2973,36 +3013,7 @@ fn migrations_five_and_six_keep_the_rows_of_an_existing_database() {
         db.find_session(&hash(1), &T, NOW).unwrap(),
         SessionLookup::Active(found) if found.id == alice_session
     ));
-    // Bob's enrolment of before has no session on record: no session can confirm it, and it
-    // expires like any other.
-    assert_eq!(
-        db.second_factor_status(bob.id, NOW + 1).unwrap().totp,
-        TotpState::Pending
-    );
-    assert_eq!(
-        db.confirm_totp(
-            bob.id,
-            &code(&secret(), NOW + 1),
-            &[],
-            Some(bob_session),
-            None,
-            NOW + 1
-        )
-        .unwrap(),
-        Confirmation::OtherSession
-    );
-    assert_eq!(
-        db.confirm_totp(
-            bob.id,
-            &code(&secret(), NOW + PENDING_TOTP_TTL_MS),
-            &[],
-            Some(bob_session),
-            None,
-            NOW + PENDING_TOTP_TTL_MS
-        )
-        .unwrap(),
-        Confirmation::Expired
-    );
+    assert_old_enrolment_is_unconfirmable(&db, &bob, bob_session);
     // The challenge that was open keeps working, with a recovery code of before the salt.
     assert_eq!(
         db.complete_challenge(&hash(10), &recovery(&old_codes[1]), NOW + 1)

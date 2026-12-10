@@ -111,7 +111,8 @@ pub fn exposed_files(path: &Path) -> Vec<ExposedFile> {
     }
 }
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
+#[cfg(unix)]
 mod tests {
     use std::os::unix::fs::PermissionsExt;
 

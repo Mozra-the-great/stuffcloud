@@ -959,3 +959,70 @@ fn a_pending_authenticator_that_nobody_confirms_runs_out() {
     assert!(pending_totp_expired(AT, AT + 365 * 24 * 3_600_000));
     assert!(!pending_totp_expired(AT, AT - 1));
 }
+
+/// A-05, #289: the right second factor of the owner restarts the count of wrong codes in a row,
+/// so an attacker who holds the password and waits out the schedule between two logins of the
+/// owner got a new budget with every login (3 logins a day: about 40 guesses a day, hourly
+/// logins: 11 an hour). The rolling cap does not forget with a right code: whatever the owner's
+/// rhythm, no 24 hours hold more than `CAP_WRONG_CODES` checked wrong codes of the app.
+#[test]
+fn an_owner_who_logs_in_often_does_not_give_a_guesser_a_new_budget() {
+    use stuffcloud_core::second_factor::{
+        CAP_WINDOW_MS, CAP_WRONG_CODES, Standing, in_window, next_failures, standing,
+    };
+    const MINUTE: i64 = 60_000;
+    const HOUR: i64 = 60 * MINUTE;
+    const DAY: i64 = 24 * HOUR;
+    const AT: i64 = 1_763_510_400_000;
+    assert_eq!(CAP_WINDOW_MS, DAY);
+
+    // The attacker guesses at every minute at which the rule lets it; the owner logs in every
+    // `rhythm` and every right code starts the consecutive count again. Returns the times of the
+    // wrong codes that were checked, with and without the cap.
+    let guesses = |rhythm: i64, capped: bool| -> Vec<i64> {
+        let end = AT.saturating_add(30 * DAY);
+        let mut checked: Vec<i64> = Vec::new();
+        let (mut in_a_row, mut last, mut next_login, mut now) = (0_u32, AT, AT, AT);
+        while now < end {
+            if now >= next_login {
+                in_a_row = 0;
+                next_login = next_login.saturating_add(rhythm);
+            }
+            let open = standing(in_a_row, last, now) == Standing::Open;
+            let held_back = capped && in_window(&checked, now).wait_ms.is_some();
+            if open && !held_back {
+                in_a_row = next_failures(in_a_row);
+                last = now;
+                checked.push(now);
+            }
+            now = now.saturating_add(MINUTE);
+        }
+        checked
+    };
+    // The most checked codes in any 24 hours that start at one of them.
+    let busiest_day = |checked: &[i64]| -> usize {
+        checked
+            .iter()
+            .map(|start| {
+                checked
+                    .iter()
+                    .filter(|at| **at >= *start && **at < start.saturating_add(DAY))
+                    .count()
+            })
+            .max()
+            .unwrap_or(0)
+    };
+    for rhythm in [HOUR, 8 * HOUR, DAY] {
+        let free = guesses(rhythm, false);
+        let capped = guesses(rhythm, true);
+        assert!(busiest_day(&capped) <= CAP_WRONG_CODES, "{rhythm}");
+        // The cap is what binds: without it the owner's logins are a budget of their own.
+        assert!(busiest_day(&free) > CAP_WRONG_CODES, "{rhythm}");
+        assert!(capped.len() < free.len(), "{rhythm}");
+    }
+    // Three logins a day: at least 40 guesses a day without the cap, 10 with it.
+    let free = guesses(8 * HOUR, false);
+    let capped = guesses(8 * HOUR, true);
+    assert!(busiest_day(&free) >= 40);
+    assert_eq!(busiest_day(&capped), CAP_WRONG_CODES);
+}

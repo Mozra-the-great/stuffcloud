@@ -48,6 +48,10 @@ FAILING = {
     "sha1": "fn f() { let h = <Sha1 as Digest>::new(); }",
     "sha1  ": "fn f() { let h = sha1 :: compute(data); }",
     "sha1 ": "fn f() { let h = Sha1Core::default(); }",
+    "sha1   ": "fn f() { let d = ring::digest::digest(&ring::digest::SHA1_FOR_LEGACY_USE_ONLY, data); }",
+    "sha1    ": "fn f() { let k = hmac::Key::new(hmac::HMAC_SHA1_FOR_LEGACY_USE_ONLY, key); }",
+    "sha1     ": "fn f() { let a = &signature::RSA_PKCS1_2048_8192_SHA1_FOR_LEGACY_USE_ONLY; }",
+    "sha1      ": "fn f() { pbkdf2::derive(pbkdf2::PBKDF2_HMAC_SHA1, n, salt, p, &mut out); }",
     "weak-hash ": "fn f() { let h = sha_1::compute(data); }",
     "weak-hash  ": "fn f() { let h = Md5::new(); }",
     "weak-hash   ": "fn f() { let h = md_5::compute(data); }",
@@ -79,6 +83,10 @@ class PatternTest(unittest.TestCase):
             'fn f() { let s = "Sha256::new() md5::compute"; let t = r#"Sha1"#; }\n'
             "fn g() { my_hash_password_with_salt_x(); Sha256Digest::new(); from_bytes(buffer); }\n"
             "fn h() { let sha1_like = 1; let md5sum = 2; }\n"
+            "fn i() { let legacy = SHA256_FOR_LEGACY_USE_ONLY; let x = SHA1_FOR_LEGACY_USE_ONLY_NOT; }\n"
+            "fn j() { let a = SHA1_FOR_LEGACY_USE; let b = PBKDF2_HMAC_SHA1_X; let c = PBKDF2_HMAC_SHA256; }\n"
+            "// ring::digest::SHA1_FOR_LEGACY_USE_ONLY and PBKDF2_HMAC_SHA1 in a comment\n"
+            'fn k() { let s = "HMAC_SHA1_FOR_LEGACY_USE_ONLY"; }\n'
         )
         self.assertEqual(check_crypto.check_file(PRODUCT, source), [])
 
@@ -154,6 +162,18 @@ class AllowlistTest(unittest.TestCase):
         elsewhere = check_crypto.check_file(PRODUCT, alias)
         self.assertEqual(len(elsewhere), 2)
         self.assertTrue(all("sha1 in product code" in finding for finding in elsewhere))
+
+    def test_a_ring_constant_is_one_more_hit_at_the_totp_site_and_a_finding_elsewhere(self) -> None:
+        alias = "type HmacSha1 = Hmac<sha1::Sha1>;\n"
+        ring = "fn f() { let k = hmac::Key::new(hmac::HMAC_SHA1_FOR_LEGACY_USE_ONLY, key); }\n"
+        # At the listed site the count of the allowlist no longer matches: it is reviewed.
+        findings = check_crypto.check_file(TOTP, alias + ring)
+        self.assertEqual(len(findings), 1)
+        self.assertIn("sha1 has 3 hit(s), ALLOWLIST expects 2", findings[0])
+        # Anywhere else it is a finding of its own, with its line.
+        elsewhere = check_crypto.check_file(PRODUCT, "\n" + ring)
+        self.assertEqual(len(elsewhere), 1)
+        self.assertTrue(elsewhere[0].startswith(f"{PRODUCT}:2: sha1 in product code"), elsewhere)
 
     def test_weak_hashes_are_never_allowed(self) -> None:
         listed = {(PASSWORD, "weak-hash"): check_crypto.Allowed(1, "a reason that is long enough")}
@@ -315,6 +335,15 @@ class LineNumberTest(unittest.TestCase):
         source = "fn a() { Sha256::new(); }\n\nfn b() { Md5::new(); }\nfn c() { Sha512::new(); }\n"
         self.assertEqual(check_crypto.hits(source), {"sha2": [1, 4], "weak-hash": [3]})
         self.assertEqual(check_crypto.hits("fn a() {}\nfn b() { Sha1::new(); }\n"), {"sha1": [2]})
+        # Every ring constant is one hit, however many words the name has.
+        self.assertEqual(
+            check_crypto.hits(
+                "fn a() { SHA1_FOR_LEGACY_USE_ONLY; }\n"
+                "fn b() { HMAC_SHA1_FOR_LEGACY_USE_ONLY; RSA_PKCS1_1024_8192_SHA1_FOR_LEGACY_USE_ONLY; }\n"
+                "fn c() { PBKDF2_HMAC_SHA1; }\n"
+            ),
+            {"sha1": [1, 2, 2, 3]},
+        )
 
     def test_manifest_lines_are_counted_from_the_first_character(self) -> None:
         self.assertEqual(

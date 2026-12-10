@@ -10,9 +10,9 @@ use proptest::prelude::*;
 use stuffcloud_core::base32;
 use stuffcloud_core::recovery::{CODE_BYTES, RecoveryCode};
 use stuffcloud_core::second_factor::{
-    FAILURE_WAIT_MAX_MS, FREE_FAILURES, FailureAlert, LOCK_AFTER_FAILURES, PENDING_TOTP_TTL_MS,
-    STEP_UP_MS, SecondFactor, Standing, alert, next_failures, pending_totp_expired,
-    pending_totp_expires_at, standing, step_up_active,
+    CAP_WINDOW_MS, CAP_WRONG_CODES, FAILURE_WAIT_MAX_MS, FREE_FAILURES, FailureAlert,
+    LOCK_AFTER_FAILURES, PENDING_TOTP_TTL_MS, STEP_UP_MS, SecondFactor, Standing, alert, in_window,
+    next_failures, pending_totp_expired, pending_totp_expires_at, standing, step_up_active,
 };
 use stuffcloud_core::totp::{
     Code, DIGITS, DRIFT_STEPS, SECRET_BYTES, SECRET_TEXT_LEN, Secret, code_at, provisioning_uri,
@@ -114,6 +114,52 @@ proptest! {
         }
         if failures >= LOCK_AFTER_FAILURES {
             prop_assert_eq!(standing(failures, last, now), Standing::Locked);
+        }
+    }
+
+    /// The rolling window is the naive count of wrong codes younger than a day, whatever the
+    /// order and the times (also times after `now`, a clock that went back), and its wait is
+    /// the exact moment at which the count falls below the cap.
+    #[test]
+    fn the_window_is_the_count_of_the_last_day_and_its_wait_is_exact(
+        times in prop::collection::vec(0_i64..4_000_000_000_000, 0..30),
+        now in 0_i64..4_000_000_000_000,
+    ) {
+        let counted = |at: i64| times.iter().filter(|time| **time > at - CAP_WINDOW_MS).count();
+        let window = in_window(&times, now);
+        prop_assert_eq!(window.count, counted(now));
+        prop_assert_eq!(window.wait_ms.is_some(), counted(now) >= CAP_WRONG_CODES);
+        if let Some(wait) = window.wait_ms {
+            prop_assert!(wait >= 1);
+            // Still capped one millisecond before the wait ends, free at its end.
+            prop_assert!(counted(now + wait - 1) >= CAP_WRONG_CODES);
+            prop_assert!(counted(now + wait) < CAP_WRONG_CODES);
+        }
+        // The order of the times does not matter.
+        let mut reversed = times.clone();
+        reversed.reverse();
+        prop_assert_eq!(in_window(&reversed, now), window);
+    }
+
+    /// A wrong code that is a day old or older changes nothing, and one more wrong code now never
+    /// lifts a cap: time is the only way out.
+    #[test]
+    fn the_window_forgets_only_with_time(
+        times in prop::collection::vec(0_i64..4_000_000_000_000, 0..30),
+        now in 4_000_000_000_000_i64..5_000_000_000_000,
+        old in 0_i64..4_000_000_000_000,
+    ) {
+        let before = in_window(&times, now);
+        let mut with_old = times.clone();
+        with_old.push(now - CAP_WINDOW_MS - old % 1_000_000);
+        prop_assert_eq!(in_window(&with_old, now), before);
+        let mut with_new = times;
+        with_new.push(now);
+        let after = in_window(&with_new, now);
+        prop_assert_eq!(after.count, before.count + 1);
+        prop_assert!(before.wait_ms.is_none() || after.wait_ms.is_some());
+        if let (Some(then), Some(later)) = (before.wait_ms, after.wait_ms) {
+            prop_assert!(later >= then);
         }
     }
 

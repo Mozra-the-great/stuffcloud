@@ -14,7 +14,7 @@
 //! as some network or FAT mounts) stays as it is; [`exposed_files`] lists those so `serve` can
 //! warn about them at the start. On other platforms nothing is changed and nothing is reported:
 //! the access rights of a file there come from the access control list of its directory, which
-//! the operator sets (docs/OPERATIONS.md).
+//! the operator sets (`docs/SPEC.md`, section 11).
 
 use std::path::{Path, PathBuf};
 

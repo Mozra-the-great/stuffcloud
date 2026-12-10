@@ -298,8 +298,10 @@ Unix:
 
 - creates a missing database file with mode 0600 itself (the `-wal` and `-shm` take the mode of
   the database file), and sets 0600 on an existing one and on its `-wal` and `-shm` when group or
-  others can read it (`crates/db/src/files.rs`). The process umask is not touched: `unsafe` is
-  forbidden in this workspace, and a umask of the process would also change the files of the sites;
+  others can read it (`crates/db/src/files.rs`). The process umask is not touched, because it would
+  also change the mode of the files of the sites that the same process writes. (Setting it needs no
+  `unsafe`: `rustix::process::umask` is a safe function, so the workspace's ban on `unsafe` is no
+  argument either way; the sites are the whole argument);
 - `serve` logs a warning per file that is still group or world readable after that (a file of
   another owner, a file system without modes: network or FAT mounts), with its path and mode, so
   the operator learns it at the start and not from a leak.
@@ -323,12 +325,18 @@ format.
 
 ### 6. What the bound of the lock really is
 
+> **Corrected by #289 (addendum below).** This section took an owner who logs in once a day for
+> the worst case. That is wrong: every *right* second factor of the owner restarts the count in a
+> row, so **more** logins give a guesser more guesses, not fewer (3 logins a day about 40
+> guesses a day, hourly logins 11 an hour). The 1.8 % a year below holds for exactly one login a
+> day. The bound that holds for every rhythm is the rolling cap of #289 (10 a day, 1.1 % a year).
+
 The addendum of #283 says 20 guesses succeed with probability under 6 in 10^5. That is the
 probability **per cycle**, and a cycle ends with every *right* second factor of the owner:
 NIST SP 800-63B counts *consecutive* failed attempts (rev. 3 section 5.2.2, rev. 4 section 3.2.2),
 and so do we, so the owner's own login restarts the count. For an attacker who knows the password
-and waits out the schedule between two of the owner's logins, the worst case is an owner who logs
-in once a day: the schedule lets 17 guesses through in 24 hours (6 at once, the sixth being the
+and waits out the schedule between two of the owner's logins, an owner who logs in once a day
+lets the schedule through with 17 guesses in 24 hours (6 at once, the sixth being the
 one that starts the pause, then waits of 1, 2, 4, 8, 16, 32, 64, 128 and 256 minutes and of 6
 hours: the 18th guess comes after 26.5 hours). At 3 in 10^6
 per guess (three steps are valid) that is 5.1 in 10^5 a day and about **1.8 % a year**, for an
@@ -338,8 +346,9 @@ is an unsampled audit event, and `GET /account/second-factor` now shows `failed_
 `last_failed_at` (point 7); a password change ends the whole scenario. The recovery codes are no
 way around the bound for the attacker: they have 80 bits and every wrong one is counted too.
 
-**Not implemented: a slowly decaying long-term counter** that a right second factor does not reset
-(for example one failure forgiven per week). It would cut the yearly figure, but
+**Not implemented (decided again in #289): a slowly decaying long-term counter** that a right
+second factor does not reset (for example one failure forgiven per week). It would cut the yearly
+figure, but
 
 - it adds a second persistent state, a second rule and a second place where an owner locks
   themselves out: a person with a clumsy thumb and a daily login would reach it by accident, and
@@ -412,8 +421,9 @@ expires after 15 minutes: the person starts it again.
 `migrations_five_and_six_keep_the_rows_of_an_existing_database` (`second_factor_tests.rs`) builds
 a database at schema version 4 with a password, an active and a pending TOTP credential,
 unsalted recovery codes, a session and an open challenge, runs `0005` and then `0006`, and
-checks the rows, the defaults, the checksums, that the old codes still work once, that a new set
-replaces them and that the table refuses a salt of the wrong length.
+checks the rows, the defaults, the checksums, that the old codes still work once and that a new
+set replaces them. That the table refuses a salt of the wrong length is a test of its own,
+`a_salt_of_the_wrong_length_is_refused_by_the_table`.
 
 ### What a reviewer should verify
 
@@ -424,3 +434,156 @@ replaces them and that the table refuses a salt of the wrong length.
   when its mode could not be changed.
 - Point 9: the one `Sha256::new()` of the recovery code (`recovery_digest`) is the gate's reviewed
   call site; the legacy form is the same function with an empty salt.
+
+## Addendum: a rolling cap on wrong codes, and the leftovers of the review of #288 (2026-12-10, #289)
+
+The verification review of #288 found nothing exploitable, but one justification too optimistic
+(section 6 above) and a few nits. This addendum states the real bound, adds the cap that makes it
+hold for every rhythm, re-decides the decaying counter, and closes the nits. No decision above
+changes except what the corrected section 6 says.
+
+### 1. The bound of the count in a row, as a function of the owner's rhythm
+
+A right second factor of the owner resets the count in a row (NIST counts *consecutive* failures,
+and a reset by the owner is what keeps the owner from locking themselves out). The guesser who
+holds the password waits out the schedule between two right codes, so the guesses it gets per
+cycle depend on the time `T` between them: 6 at once (the five free ones and the sixth, which
+starts the first pause) plus one for every pause of the schedule that fits into `T`. The pauses
+are 1, 2, 4, ..., 256 minutes (511 minutes together) and then 6 hours each, up to the 20th wrong
+code, which locks the app until a recovery code is used: so at most 20 per cycle, whatever `T`.
+
+| The owner's right second factor | Guesses per cycle | Per day | Per year | Chance in a year (3 in 10^6 each) |
+|---|---|---|---|---|
+| every hour | 11 | 264 | 96 360 | 25 % |
+| every 8 hours (3 a day) | 14 | 42 | 15 330 | 4.5 % |
+| every 12 hours | 15 | 30 | 10 950 | 3.2 % |
+| once a day | 17 | 17 | 6 205 | 1.8 % |
+| every 2 days | 20 (locked) | 10 | 3 650 | 1.1 % |
+| every week | 20 (locked) | 2.9 | 1 040 | 0.3 % |
+
+These are the figures of an attacker who keeps the password *and* the schedule up for the whole
+year without the owner noticing (the mail at the 6th wrong code of every cycle, the unsampled audit
+events and the state endpoint are what should end it, and a password change ends the scenario for
+good). The more often the owner logs in, the worse it gets: the count in a row is a bound for an
+owner who is rarely there and none for an owner who is often there.
+
+### 2. The rolling cap: at most 10 wrong codes of the authenticator app in any 24 hours
+
+Every wrong *code* of the app (not a recovery code) that was checked is written to
+`second_factor_failures` (migration `0007`: the credential and the moment). Once ten of them are
+younger than 24 hours, **no code is checked** until the oldest of those is a day old:
+
+- `stuffcloud_core::second_factor::in_window` is the one rule (pure; unit tests on both sides of
+  the cap and of the millisecond a row leaves the window, a property test against a naive count,
+  and a regression test that simulates the rhythms of the table above). A wrong code counts from
+  the millisecond it was given until `at + 24 h - 1 ms` and is forgotten at `at + 24 h`. A time
+  after `now` (a clock that went back) counts too.
+- **A right second factor clears nothing of it, a restart forgets nothing.** A password change or
+  reset does not clear it either: a reset needs only the mailbox, so clearing it there would hand
+  the budget back to anybody who has the password and the mailbox. Only time, or the removal of the
+  credential (switching it off, the operator's `2fa-reset`, deleting the account: `ON DELETE
+  CASCADE`), empties it.
+- The answer is the existing `429 too-many-requests` with `Retry-After` (up to 86 400 seconds) and
+  the detail "too many wrong codes in the last 24 hours, so the authenticator app is paused (a
+  recovery code still works)"; no new problem type. A code that was not checked is the existing
+  metric `second_factor_blocked` and costs the client address one failure, exactly as a pause does
+  (`Reservation::blocked`). Each wrong code is the existing unsampled audit event; there is no new
+  event and no new mail (the mail goes out at the 6th wrong code of every cycle and at the lock).
+  The state endpoint is unchanged (section 4); `stuffcloud-app 2fa-status` shows the window ("wrong
+  codes of the authenticator app in the last 24 hours: n of 10") once it holds a wrong code.
+- **Which answer wins** when several apply: locked (`403`, a recovery code is the way out), then
+  the cap, then the pause. The cap is read in the transaction that checks the code, like the
+  count in a row, so parallel requests cannot pass it.
+- **Recovery codes keep the rule of #283**: never held back, wrong ones counted in a row but not
+  in the window. They have 80 random bits, so no number of guesses that any wait could prevent gets
+  near them. Writing them to the window would also let a guesser keep the cap shut for ever with
+  wrong recovery codes (they are always checked, so it would never free); as it is, shutting it
+  costs ten real wrong codes a day, which is the number the cap allows anyway.
+- **Storage.** A credential never holds more than ten rows: a row is written only for a code that
+  was checked, a code is checked only while fewer than ten rows are younger than a day, and every
+  write deletes the rows that are a day old first. The periodic purge deletes the old rows of
+  credentials nobody guesses at any more. Migration `0007` only adds the table and its index; the
+  test `migration_seven_adds_the_window_to_an_existing_database` runs it on a database at version
+  6 with an active credential and checks the counters, the checksum, that the old credential writes
+  its first row and that deleting the credential removes it.
+
+**Why 10.** The cap is the only bound that does not depend on the owner's rhythm: at most 10
+guesses a day, about 3 650 a year, a chance of **1.1 % a year** for the attacker of section 1 who is
+never noticed, whatever the owner does. Two things limit the number from below: it has to be more
+than the free failures of one cycle (5, the tries of one challenge), so that a person with a clumsy
+thumb who logs in once never meets it, and an owner gives 0 to 3 wrong codes on a bad day. Above
+that it should be as small as it can be, because the budget is what the table of section 1 shows.
+10 is two full challenges of typos. The 20 of the issue (2.2 % a year) was rejected: it would bind
+only the rhythms of 12 hours and faster, and leave the daily and the two-day owner at 17 and 10
+a day, so a cap of 20 would not even have improved on the corrected figure of section 6 for the
+most common rhythm. The cap is one constant (`CAP_WRONG_CODES`) next to the window
+(`CAP_WINDOW_MS`).
+
+**What it costs the owner.** A person who gave ten wrong codes in a day (a phone whose clock is a
+minute off does that: every code is wrong) uses a recovery code until the oldest of them is a day
+old. A guesser who holds the password can fill the window on purpose, once a day, and keep the app
+paused for the owner for as long as it likes; the owner sees it (the mail, the audit events, the
+state endpoint, `2fa-status`) and has a way out that costs one recovery code: log in with it (the
+login is fresh for 5 minutes), change the password (which ends every challenge of the guesser) and,
+if wanted, ask for a new set of recovery codes. The guesser has gained nothing; the owner has lost a
+day of convenience and one code. No anonymous denial of service is possible: the second step needs
+a challenge, which needs the password.
+
+### 3. The decaying long-term counter, decided again
+
+Section 6 above declined "a slowly decaying counter that a right second factor does not reset"
+because it adds a second persistent state, a second rule and a second place where an owner can lock
+themselves out, for a figure (1.8 %) that was too optimistic. With the figures of section 1 the
+decision is reversed in the one place that matters and kept where it does not:
+
+- what #289 adds *is* such a counter, but a **window instead of a decay**: it forgives everything
+  at once after a day instead of one failure a week, so it has no state to reason about except
+  "how many in the last 24 hours", an absolute bound per day instead of a trend per year, and an
+  owner who locks themselves out is free within a day (a counter that decays one failure a week
+  would hold a person for weeks);
+- what stays declined is a **long memory**: anything that remembers a wrong code for weeks locks a
+  careful owner out by accident, and the cost of a false lock (a recovery code, or the operator) is
+  larger than what a longer memory saves against an attacker who has to stay undetected for a year.
+  The remaining 1.1 % a year are the price of keeping the owner out of that trap; the answer to more
+  is the passkey (A-04), not a stricter counter on six digits;
+- the count in a row and its lock at 20 stay: the cap bounds *how many*, the count in a row bounds
+  *how fast* and ends in a lock for the guesser who does not stop.
+
+### 4. Hardening nits
+
+- `crates/db/src/files.rs` pointed to a `docs/OPERATIONS.md` that does not exist; it points to
+  `docs/SPEC.md` section 11.
+- `redeem_recovery` ignored the row count of its `UPDATE ... WHERE used_at IS NULL`. The immediate
+  transaction already makes it exactly one, so this is defence in depth: any other count is "not
+  accepted" (`None`, a wrong code like any other). The test
+  `a_recovery_code_whose_row_cannot_be_used_up_is_not_accepted` makes the statement change no row
+  with a trigger that skips the update.
+- Section 4 of the #284 addendum no longer gives "no `unsafe`" as a reason against a process umask
+  (`rustix::process::umask` is safe); the reason that stays is the files of the sites. Section 10
+  now says that the salt-length test is `a_salt_of_the_wrong_length_is_refused_by_the_table`.
+- **The state endpoint and a read token** (decided, not changed): `GET /account/second-factor`
+  needs `account:read`, which an API token of the owner can have, and shows `failed_attempts` and
+  `last_failed_at`. A guesser who holds the password *and* has stolen such a token can see when the
+  count in a row falls to 0 (the owner logged in) and time a new cycle after it: a reset oracle.
+  It needs a second, separate theft, and it is worth less than it was: the rolling cap bounds the
+  guesses of every cycle to 10 a day, and the window itself is not in the endpoint. Hiding the
+  count from tokens would take the signal away from the owner's own scripts, which is what it is
+  for.
+
+### 5. The crypto gate sees `ring`
+
+`ring` (in the tree through rustls) names SHA-1 `SHA1_FOR_LEGACY_USE_ONLY` and
+`HMAC_SHA1_FOR_LEGACY_USE_ONLY`; neither the `sha1` pattern of `check_crypto.py` nor the `deny.toml`
+bans matched them (the bans name the SHA-1 crates, and ring is not one). The `sha1` pattern now
+also matches every `*SHA1_FOR_LEGACY_USE_ONLY` (ring's digest, HMAC, HKDF and signature modules)
+and `PBKDF2_HMAC_SHA1`, in code only: a use outside the one reviewed call site of the TOTP code is
+a finding, and so is one more at that site. The gate's tests have a fixture for each form, lookalikes
+that must not match, and a test that the count of the reviewed site catches a ring constant.
+
+### What a reviewer should verify
+
+- `in_window` and its boundary (`at > now - 24 h`), the order locked, capped, paused (`blocked_totp`),
+  and that only a wrong *code* writes a row (`consume_factor`): `crates/core/src/second_factor.rs`
+  and `crates/db/src/second_factor.rs`.
+- Migration `0007`: the rows go with the credential and hold no code, secret or address.
+- The numbers of sections 1 and 2 (the schedule, 3 in 10^6 per guess, 365 days).

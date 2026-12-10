@@ -296,7 +296,9 @@ Authentication
   are throttled with the password throttles (same account count) and counted per account for good
   (a persistent count of wrong codes in a row, reset only by a right code or recovery code: after 5
   the authenticator app is paused for a wait that doubles from 1 minute to 6 hours, at 20 it is
-  locked and only a recovery code or `2fa-reset` helps; recovery codes are never held back; each
+  locked and only a recovery code or `2fa-reset` helps; a **rolling cap** that a right code does
+  not clear allows at most 10 wrong codes of the app in any 24 hours, then `429` with
+  `Retry-After` until the oldest is a day old; recovery codes are never held back; each
   wrong one is the unsampled audit event `login.second_factor_failed`, and the owner gets a mail at
   the 6th and at the lock when a mailer is set up; a code that was not checked because the app is
   paused costs the client address one failure; ADR 0020 addenda). A step-up, the confirmation
@@ -305,7 +307,7 @@ Authentication
   with `StepUp` (managing the second factor, changing the password) needs a session that logged in
   or confirmed its password (and code) with `POST /api/v1/auth/step-up` in the last 5 minutes;
   otherwise `403 step-up-required`; a token never passes. The operator's way back in is `stuffcloud-app
-  2fa-reset <login>` (and `2fa-status <login>`, which shows the count of wrong codes) on the host.
+  2fa-reset <login>` (and `2fa-status <login>`, which shows the counts of wrong codes) on the host.
 - **OIDC**, generic, with **authentik as the primary and only tested provider**.
   In the homelab OIDC is the preferred login. Roles come from group claims
   (configurable mapping, e.g. `stuffcloud-admins` -> admin). Local accounts stay
@@ -845,7 +847,7 @@ Test layers and what each must cover:
   CodeQL excludes of `rust/hard-coded-cryptographic-value` and `rust/weak-sensitive-data-hashing`:
   in product code (outside tests and `#[cfg(test)]`) a salted password hash, a key or salt from
   literal bytes and SHA-2 hashing may appear only at the reviewed call sites listed with their
-  reason and exact count; MD5, MD4 and the legacy SHA-1 crates fail in code and as a dependency; `sha1` is allowed only for the HMAC-SHA1 of TOTP (ADR 0020) at the listed call site and manifests.
+  reason and exact count; MD5, MD4 and the legacy SHA-1 crates fail in code and as a dependency; `sha1` is allowed only for the HMAC-SHA1 of TOTP (ADR 0020) at the listed call site and manifests (the `SHA1_FOR_LEGACY_USE_ONLY` constants of `ring` count as `sha1`).
 - **Secret tests** (planned with write-only secrets, [#152](https://github.com/Mozra-the-great/stuffcloud/issues/152)):
   a distinctive canary value set through the API must be absent from every response, log line,
   metric, audit row, export, problem detail and `plan`/dry-run output, and from the database file

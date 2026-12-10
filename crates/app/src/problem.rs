@@ -262,6 +262,17 @@ impl Problem {
         )
     }
 
+    /// The authenticator app of the account reached the cap of wrong codes in 24 hours (ADR 0020
+    /// addendum, #289): the same 429 with `Retry-After`, with a detail that says why and that a
+    /// recovery code works. Nothing was checked or counted.
+    #[must_use]
+    pub fn second_factor_capped(wait_ms: i64) -> Self {
+        Self::retry_later(
+            wait_ms,
+            "too many wrong codes in the last 24 hours, so the authenticator app is paused (a recovery code still works)",
+        )
+    }
+
     /// The authenticator app of the account is locked after wrong codes in a row. Nothing was
     /// checked or counted.
     #[must_use]
@@ -522,6 +533,16 @@ mod tests {
                 "too many wrong codes in a row, so the authenticator app is paused (a recovery code still works); try again in 61 seconds"
             )
         );
+        let capped = Problem::second_factor_capped(86_399_001);
+        assert_eq!(capped.kind(), ProblemKind::TooManyRequests);
+        assert_eq!(capped.retry_after(), Some(86_400));
+        assert_eq!(
+            capped.body().detail.as_deref(),
+            Some(
+                "too many wrong codes in the last 24 hours, so the authenticator app is paused (a recovery code still works); try again in 86400 seconds"
+            )
+        );
+        assert_eq!(Problem::second_factor_capped(1).retry_after(), Some(1));
         let busy = Problem::busy(1500);
         assert_eq!(busy.kind(), ProblemKind::TooManyRequests);
         assert_eq!(busy.retry_after(), Some(2));

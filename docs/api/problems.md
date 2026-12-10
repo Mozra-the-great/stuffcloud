@@ -187,7 +187,9 @@ failure, up to 15 minutes (registrations: one hour). It is a backoff, never a lo
 Wrong second-factor codes have an own, persistent rule (ADR 0020 addendum): after five in a row
 the authenticator app is paused for 1 minute, doubling with every further wrong code up to 6
 hours, and locked at 20 ([second-factor-locked](#second-factor-locked)); the answer says that a
-recovery code still works.
+recovery code still works. A rolling cap that a right code does not clear stops the app after 10
+wrong codes in any 24 hours: the same type, the detail "too many wrong codes in the last 24
+hours", and a `Retry-After` of up to 86 400 seconds, until the oldest of them is a day old.
 Attempts that are still being checked count too, so a burst of parallel requests gets no more
 checks than the same requests one after another. The same type, with the detail "the server is
 busy checking other passwords", answers a request that found the password-hashing queue full;

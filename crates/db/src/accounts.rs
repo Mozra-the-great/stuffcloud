@@ -15,7 +15,9 @@ use stuffcloud_core::account::{Email, Identifier, Login};
 use stuffcloud_core::session::{Role, UserKind};
 
 use crate::auth::{USER_KIND, User, actor, audit, end_all, read_user, user_from};
-use crate::second_factor::{forget_challenges, purge_challenges, purge_pending_totp};
+use crate::second_factor::{
+    forget_challenges, purge_challenges, purge_pending_totp, purge_window_failures,
+};
 use crate::{Database, DbError, TokenHash};
 
 /// Audit kind of invitation rows.
@@ -734,8 +736,8 @@ impl Database {
         Ok(Some(user))
     }
 
-    /// Deletes the invitations, reset tokens, sign-in challenges and pending TOTP enrolments that
-    /// have expired at `now`; returns how many.
+    /// Deletes the invitations, reset tokens, sign-in challenges, pending TOTP enrolments and
+    /// wrong codes of the rolling window that have expired at `now`; returns how many.
     ///
     /// # Errors
     ///
@@ -747,11 +749,13 @@ impl Database {
         let resets = tx.execute("DELETE FROM password_resets WHERE expires_at <= ?1", [now])?;
         let challenges = purge_challenges(&tx, now)?;
         let pending = purge_pending_totp(&tx, now)?;
+        let window = purge_window_failures(&tx, now)?;
         tx.commit()?;
         Ok(invitations
             .saturating_add(resets)
             .saturating_add(challenges)
-            .saturating_add(pending))
+            .saturating_add(pending)
+            .saturating_add(window))
     }
 }
 

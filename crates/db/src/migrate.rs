@@ -63,6 +63,11 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "second_factor_window",
         sql: include_str!("../migrations/0007_second_factor_window.sql"),
     },
+    Migration {
+        version: 8,
+        name: "api_tokens",
+        sql: include_str!("../migrations/0008_api_tokens.sql"),
+    },
 ];
 
 /// What [`migrate`] did.
@@ -394,6 +399,7 @@ mod tests {
         assert_eq!(
             tables(&conn),
             vec![
+                "api_tokens",
                 "audit_log",
                 "credentials",
                 "instance_state",

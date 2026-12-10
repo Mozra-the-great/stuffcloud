@@ -304,7 +304,7 @@ fn marker(conn: &Connection) -> Result<Option<i64>, DbError> {
 }
 
 /// Commits, or rolls back for a dry run.
-fn finish(tx: Transaction<'_>, dry_run: bool) -> Result<(), DbError> {
+pub(crate) fn finish(tx: Transaction<'_>, dry_run: bool) -> Result<(), DbError> {
     if dry_run {
         tx.rollback()?;
     } else {
@@ -418,6 +418,23 @@ impl Database {
         admin: Option<&crate::accounts::NewAccount<'_>>,
         now: i64,
     ) -> Result<BootstrapOutcome, DbError> {
+        self.bootstrap_with(writes, admin, None, now)
+    }
+
+    /// [`Database::bootstrap`], and also the bootstrap token (SPEC 10.7): a service account
+    /// with the role `admin` and its token, whose secret the operator supplied (stored as its
+    /// hash), in the same transaction.
+    ///
+    /// # Errors
+    ///
+    /// [`DbError::Sqlite`] or [`DbError::Poisoned`]; on an error nothing is applied.
+    pub fn bootstrap_with(
+        &self,
+        writes: &[(&str, &str, String)],
+        admin: Option<&crate::accounts::NewAccount<'_>>,
+        token: Option<&crate::tokens::BootstrapToken<'_>>,
+        now: i64,
+    ) -> Result<BootstrapOutcome, DbError> {
         let mut conn = self.lock()?;
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         if let Some(at) = marker(&tx)? {
@@ -447,6 +464,10 @@ impl Database {
             if let Some(admin) = admin {
                 let _admin =
                     crate::accounts::insert_account(&tx, admin, Some(BOOTSTRAP_ACTOR), now)?;
+            }
+            if let Some(token) = token {
+                let _token =
+                    crate::tokens::insert_bootstrap_token(&tx, token, BOOTSTRAP_ACTOR, now)?;
             }
             audit(&tx, &ctx, "bootstrap", "instance", "bootstrap")?;
             BootstrapOutcome::Applied { changes }

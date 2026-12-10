@@ -117,6 +117,46 @@ impl Rule {
     }
 }
 
+/// A request pace: a sustained rate with a burst, for keys that must not be slowed down by
+/// failures but by volume (the requests of one API token, A-08). It is the generic cell rate
+/// algorithm: a key's whole state is one time, its *theoretical arrival time* (`tat`), the
+/// moment by which every request it made so far would have been spent at the sustained rate.
+/// A request at `now` is admitted when that moment, plus one more interval, lies at most
+/// `burst` intervals ahead of `now`; it then moves the moment by one interval. A key that has
+/// been quiet catches up, but never collects more than `burst` requests in reserve.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Pace {
+    /// Milliseconds per request at the sustained rate (100 means 10 requests a second).
+    pub interval_ms: i64,
+    /// How many requests may come at once after a quiet time.
+    pub burst: i64,
+}
+
+impl Pace {
+    /// Admits a request at `now` for a key whose theoretical arrival time is `tat` (0 for a
+    /// new key).
+    ///
+    /// # Errors
+    ///
+    /// The wait in milliseconds until the request would be admitted; the state is unchanged
+    /// then.
+    pub fn admit(&self, tat: i64, now: i64) -> Result<i64, i64> {
+        let next = tat.max(now).saturating_add(self.interval_ms);
+        let limit = now.saturating_add(self.interval_ms.saturating_mul(self.burst));
+        if next > limit {
+            Err(next.saturating_sub(limit))
+        } else {
+            Ok(next)
+        }
+    }
+
+    /// Whether a key with this state can be forgotten at `now` (it would start fresh anyway).
+    #[must_use]
+    pub const fn is_idle(&self, tat: i64, now: i64) -> bool {
+        tat <= now
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -226,5 +266,52 @@ mod tests {
             RULE.current(after(1, i64::MIN), i64::MAX),
             Failures::default()
         );
+    }
+
+    const PACE: Pace = Pace {
+        interval_ms: 100,
+        burst: 3,
+    };
+
+    #[test]
+    fn a_pace_admits_a_burst_then_the_sustained_rate() {
+        let now = 10_000;
+        let first = PACE.admit(0, now).unwrap();
+        assert_eq!(first, now + 100);
+        let second = PACE.admit(first, now).unwrap();
+        let third = PACE.admit(second, now).unwrap();
+        assert_eq!(third, now + 300);
+        // The burst is used up: the next request waits one interval.
+        assert_eq!(PACE.admit(third, now), Err(100));
+        assert_eq!(PACE.admit(third, now + 99), Err(1));
+        assert_eq!(PACE.admit(third, now + 100), Ok(now + 400));
+        // A refused request changes nothing; a quiet key catches up, but only to the burst.
+        assert_eq!(PACE.admit(third, now + 10_000), Ok(now + 10_100));
+    }
+
+    #[test]
+    fn a_pace_of_one_request_per_interval() {
+        let single = Pace {
+            interval_ms: 1000,
+            burst: 1,
+        };
+        assert_eq!(single.admit(0, 5000), Ok(6000));
+        assert_eq!(single.admit(6000, 5000), Err(1000));
+        assert_eq!(single.admit(6000, 5999), Err(1));
+        assert_eq!(single.admit(6000, 6000), Ok(7000));
+    }
+
+    #[test]
+    fn pace_state_ages_out_and_saturates() {
+        assert!(PACE.is_idle(100, 100));
+        assert!(PACE.is_idle(99, 100));
+        assert!(!PACE.is_idle(101, 100));
+        assert_eq!(PACE.admit(i64::MAX, i64::MAX), Ok(i64::MAX));
+        assert_eq!(PACE.admit(i64::MAX, 0), Err(i64::MAX - 300));
+        let huge = Pace {
+            interval_ms: i64::MAX,
+            burst: i64::MAX,
+        };
+        assert_eq!(huge.admit(0, 0), Ok(i64::MAX));
     }
 }

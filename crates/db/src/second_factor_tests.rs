@@ -3722,10 +3722,15 @@ fn migration_seven_adds_the_window_to_an_existing_database() {
         ),
         0
     );
-    let report = migrate::migrate(&mut db.lock().unwrap(), MIGRATIONS).unwrap();
+    let report = migrate::migrate(&mut db.lock().unwrap(), &MIGRATIONS[..7]).unwrap();
     assert_eq!(report.applied, vec![7]);
     assert_eq!(report.version, 7);
-    assert_eq!(db.migrate().unwrap().applied, Vec::<u32>::new());
+    assert_eq!(
+        migrate::migrate(&mut db.lock().unwrap(), &MIGRATIONS[..7])
+            .unwrap()
+            .applied,
+        Vec::<u32>::new()
+    );
     let recorded: String = db
         .lock()
         .unwrap()

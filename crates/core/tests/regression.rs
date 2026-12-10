@@ -1026,3 +1026,165 @@ fn an_owner_who_logs_in_often_does_not_give_a_guesser_a_new_budget() {
     assert!(busiest_day(&free) >= 40);
     assert_eq!(busiest_day(&capped), CAP_WRONG_CODES);
 }
+
+/// Texts that look like an API token secret but are not one (A-08): the bare hex of a session
+/// token, other cases, padding, encodings, a truncated or a doubled secret, other vendors'
+/// prefixes. None is accepted, and no refusal repeats the text (the same strings are seeds of
+/// the `api_token` fuzz target).
+const NOT_A_TOKEN_SECRET: &[&str] = &[
+    "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+    "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f0000",
+    "SCT_000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+    "sct_000102030405060708090A0B0C0D0E0F101112131415161718191a1b1c1d1e1f",
+    "sct_000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1",
+    "sct_000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f ",
+    " sct_000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+    "sct_000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1\0",
+    "sct%5F000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+    "sct_sct_000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+    "ghp_000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+    "sct_\u{ff10}00102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+    "sct_00010203",
+    "sct_",
+    "",
+];
+
+#[test]
+fn only_a_well_formed_secret_is_a_token_secret() {
+    use stuffcloud_core::api_token::ApiSecret;
+    for text in NOT_A_TOKEN_SECRET {
+        let error = ApiSecret::parse(text.as_bytes()).expect_err(text);
+        if !text.is_empty() {
+            assert!(!error.to_string().contains(text), "{text:?}");
+        }
+    }
+    assert!(
+        ApiSecret::parse(b"sct_000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f")
+            .is_ok()
+    );
+}
+
+/// Token names that would escape their path segment or impersonate another name.
+const TOKEN_NAME_ATTACKS: &[&str] = &[
+    "..",
+    ".",
+    "../admin",
+    "a/b",
+    "a%2fb",
+    "a\\b",
+    "CI",
+    "ci\u{200b}",
+    "ci\0",
+    "ci ",
+    " ci",
+    "\u{441}i",
+    "ci\n",
+    "-rf",
+    "_",
+    "a:b",
+    "a?b",
+    "a#b",
+];
+
+#[test]
+fn token_names_stay_inside_their_segment() {
+    use stuffcloud_core::api_token::TokenName;
+    for text in TOKEN_NAME_ATTACKS {
+        assert!(TokenName::parse(text).is_err(), "{text:?}");
+    }
+}
+
+/// Expiry spellings that a lenient parser would accept with another meaning: offsets, a
+/// fraction, a leap second, a day that does not exist, lower case, a year before the epoch.
+const NOT_A_TOKEN_EXPIRY: &[&str] = &[
+    "2030-01-01T00:00:00+01:00",
+    "2030-01-01T00:00:00-00:00",
+    "2030-01-01T00:00:00.5Z",
+    "2030-12-31T23:59:60Z",
+    "2030-02-30T00:00:00Z",
+    "2030-01-01t00:00:00z",
+    "1969-12-31T23:59:59Z",
+    "0000-01-01T00:00:00Z",
+    "2030-01-01",
+    "1893456000",
+    "2030-01-01T00:00:00Z\n",
+];
+
+#[test]
+fn only_one_spelling_of_an_expiry_is_accepted() {
+    use stuffcloud_core::api_token::parse_timestamp;
+    for text in NOT_A_TOKEN_EXPIRY {
+        assert!(parse_timestamp(text).is_err(), "{text:?}");
+    }
+}
+
+/// The rules of issuing a token (A-08): a token never widens itself, never creates a broader
+/// token, never makes one that outlives it, and an admin-scoped token never lives without an
+/// expiry.
+#[test]
+fn a_token_cannot_widen_itself_or_outlive_itself() {
+    use stuffcloud_core::api_token::{DAY_MS, GrantLimits, GrantRefusal, Issuer, check_grant};
+    use stuffcloud_core::policy::{Account, Subject, effective};
+    use stuffcloud_core::scope::{Permission, Scopes};
+    use stuffcloud_core::session::{Role, UserKind};
+    const NOW: i64 = 1_800_000_000_000;
+    let limits = GrantLimits {
+        now: NOW,
+        admin_max_ms: 90 * DAY_MS,
+    };
+    let owner = Account {
+        login: "automation",
+        kind: UserKind::Service,
+        role: Role::Admin,
+    };
+    let scopes = Scopes::parse(["tokens:write", "admin:zones:read"]).unwrap();
+    let has = effective(&Subject::Token {
+        owner,
+        scopes: &scopes,
+    });
+    let issuer = Issuer::Token {
+        has: &has,
+        expires_at: Some(NOW + DAY_MS),
+    };
+    let p = |text: &str| Permission::parse(text).unwrap();
+    // Widening itself: its owner is an admin, the token is not.
+    for wider in [
+        &[p("admin:zones:write")][..],
+        &[p("admin:tokens:write")],
+        &[p("tokens:write"), p("sites:read")],
+    ] {
+        assert!(
+            matches!(
+                check_grant(&issuer, Role::Admin, wider, Some(NOW + DAY_MS), limits),
+                Err(GrantRefusal::Wider(_))
+            ),
+            "{wider:?}"
+        );
+    }
+    // Outliving itself, or an admin scope without an expiry.
+    for expires_at in [None, Some(NOW + DAY_MS + 1), Some(NOW + 365 * DAY_MS)] {
+        assert!(
+            matches!(
+                check_grant(
+                    &issuer,
+                    Role::Admin,
+                    &[p("admin:zones:read")],
+                    expires_at,
+                    limits
+                ),
+                Err(GrantRefusal::Invalid(_))
+            ),
+            "{expires_at:?}"
+        );
+    }
+    assert_eq!(
+        check_grant(
+            &issuer,
+            Role::Admin,
+            &[p("admin:zones:read"), p("tokens:read")],
+            Some(NOW + DAY_MS),
+            limits
+        ),
+        Ok(())
+    );
+}

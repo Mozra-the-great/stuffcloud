@@ -1,0 +1,889 @@
+//! API tokens and service accounts (A-08, ADR 0022, SPEC 10.4): the storage side.
+//!
+//! - A token is a row of `api_tokens`, keyed by its owner and its name. The database holds the
+//!   SHA-256 of the secret's 32 random bytes ([`crate::token_hash`]) and the secret's visible
+//!   prefix, never the secret: a copy of the database does not contain a usable token.
+//! - Writes follow the resource conventions (ADR 0010): [`Database::put_token`] creates or
+//!   changes a token's scopes and expiry idempotently, with `If-Match` / `If-None-Match`
+//!   ([`Preconditions`]) and dry runs; its entity tag is derived from owner, name, scopes and
+//!   expiry ([`ApiToken::etag`]), never from the secret. A new secret only comes with a create
+//!   or a rotation ([`Database::rotate_token`]); revoking ([`Database::revoke_token`]) deletes the
+//!   row. Every lookup reads the database ([`Database::find_token`]), so a revoked or expired
+//!   token is refused at its next request; nothing is cached.
+//! - An expired token counts as gone everywhere: reads skip it, a `PUT` of its name creates a
+//!   new token (with a new secret: an expired secret never comes back to life), and the periodic
+//!   purge deletes it ([`Database::purge_expired_api_tokens`]).
+//! - `last_used_at` is written at most every [`TOUCH_INTERVAL_MS`] per token, so a busy client
+//!   does not turn every request into a write, and an unknown or expired token never writes.
+//! - Service accounts are accounts of kind `service` ([`Database::put_service_account`]): no
+//!   password, no session, tokens only. They are a resource keyed by login name whose writable
+//!   shape is the role.
+//! - Every change is a security event in the audit log with internal ids only (`user:<id>` or
+//!   `bootstrap` as the actor, the token's or account's id as the key): no name, no prefix, no
+//!   secret, no hash.
+
+use rusqlite::{Connection, OptionalExtension, Params, Row, TransactionBehavior, params};
+use stuffcloud_core::account::{Identifier, Login};
+use stuffcloud_core::etag::EntityTag;
+use stuffcloud_core::scope::Scopes;
+use stuffcloud_core::session::{Role, UserKind};
+
+use crate::accounts::read_record;
+use crate::auth::{TOUCH_INTERVAL_MS, USER_KIND, User, audit, read_user, user_from};
+use crate::store::{Change, Preconditions, WriteContext, etag_for, finish};
+use crate::{Database, DbError, TokenHash};
+
+/// Audit kind of token rows (and the kind of their entity tags).
+pub const TOKEN_KIND: &str = "token";
+
+/// The kind of the entity tag of a service account.
+pub const SERVICE_ACCOUNT_KIND: &str = "service-account";
+
+/// Most tokens one account may hold; creating more is refused, so a stolen token or session
+/// cannot fill the database.
+pub const MAX_TOKENS_PER_ACCOUNT: usize = 100;
+
+/// A stored token (never its secret or its hash).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ApiToken {
+    /// Internal id (in audit rows).
+    pub id: i64,
+    /// The account the token belongs to, as stored now.
+    pub owner: User,
+    /// The name, unique per owner.
+    pub name: String,
+    /// The first twelve characters of the secret (`sct_` and eight hex digits).
+    pub prefix: String,
+    /// What the token may do (within its owner's role).
+    pub scopes: Scopes,
+    /// When it stops working (Unix milliseconds); `None`: never.
+    pub expires_at: Option<i64>,
+    /// Unix milliseconds.
+    pub created_at: i64,
+    /// Unix milliseconds of the last change of its scopes, expiry or secret.
+    pub updated_at: i64,
+    /// Unix milliseconds of the last recorded use (at most one write a minute); `None`: never
+    /// used.
+    pub last_used_at: Option<i64>,
+}
+
+impl ApiToken {
+    /// The opaque value of the token's strong entity tag: derived from owner, name, scopes and
+    /// expiry, so a rotation (a new secret) keeps it and a change of what the token may do
+    /// changes it.
+    #[must_use]
+    pub fn etag(&self) -> String {
+        token_etag(self.owner.id, &self.name, &self.scopes, self.expires_at)
+    }
+
+    /// The entity tag as a value that preconditions can be compared with.
+    #[must_use]
+    pub fn entity_tag(&self) -> Option<EntityTag> {
+        EntityTag::strong(&self.etag()).ok()
+    }
+
+    /// Whether the token has expired at `now` (from the exact millisecond of its expiry).
+    #[must_use]
+    pub fn is_expired(&self, now: i64) -> bool {
+        self.expires_at.is_some_and(|at| at <= now)
+    }
+}
+
+/// What a token may do: what [`Database::put_token`] writes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TokenFields {
+    /// The scopes.
+    pub scopes: Scopes,
+    /// The expiry (Unix milliseconds); `None`: never.
+    pub expires_at: Option<i64>,
+}
+
+/// The stored form of a new secret: its hash and its visible prefix.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IssuedSecret {
+    /// SHA-256 of the secret's 32 bytes ([`crate::token_hash`]).
+    pub hash: TokenHash,
+    /// The visible prefix (`sct_` and eight hex digits).
+    pub prefix: String,
+}
+
+/// Result of [`Database::find_token`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TokenLookup {
+    /// The token is valid (its use was recorded when due).
+    Active(ApiToken),
+    /// The token exists but has expired; it is refused (and purged later).
+    Expired,
+    /// No token has this hash (never issued, revoked, or rotated away).
+    Unknown,
+}
+
+/// What [`Database::put_token`] did (or would do, in a dry run).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WrittenToken {
+    /// `Created` (the secret given was stored), `Updated` or `Unchanged`.
+    pub change: Change,
+    /// The token before the write (`None`: there was none, or it had expired).
+    pub previous: Option<ApiToken>,
+    /// The token after the write.
+    pub current: ApiToken,
+}
+
+/// Result of [`Database::put_token`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TokenWrite {
+    /// The write went ahead (or would have, in a dry run).
+    Written(Box<WrittenToken>),
+    /// A precondition failed; nothing was written.
+    PreconditionFailed,
+    /// The owner holds [`MAX_TOKENS_PER_ACCOUNT`] tokens already; nothing was written.
+    LimitReached,
+    /// The owner does not exist (any more).
+    UnknownOwner,
+}
+
+/// Result of [`Database::rotate_token`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TokenRotate {
+    /// The token has the new secret now (or would, in a dry run); the old one is dead.
+    Rotated(ApiToken),
+    /// There is no such token (or it has expired).
+    NotFound,
+    /// A precondition failed; nothing changed.
+    PreconditionFailed,
+}
+
+/// Result of [`Database::revoke_token`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TokenRevoke {
+    /// The token is deleted (or would be, in a dry run).
+    Revoked(ApiToken),
+    /// There is no such token (or it has expired).
+    NotFound,
+    /// A precondition failed; nothing changed.
+    PreconditionFailed,
+}
+
+/// Result of [`Database::put_service_account`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ServiceWrite {
+    /// The write went ahead (or would have, in a dry run).
+    Written {
+        /// `Created`, `Updated` (the role changed) or `Unchanged`.
+        change: Change,
+        /// The account before the write.
+        previous: Option<User>,
+        /// The account after the write.
+        current: User,
+    },
+    /// A precondition failed; nothing was written.
+    PreconditionFailed,
+    /// A person has this login name: a service account cannot take it, and a person never
+    /// becomes one.
+    PersonExists,
+}
+
+/// Result of [`Database::delete_service_account`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ServiceDelete {
+    /// The account and its tokens are deleted (or would be, in a dry run).
+    Deleted(User),
+    /// No service account has this login name.
+    NotFound,
+    /// A precondition failed; nothing changed.
+    PreconditionFailed,
+}
+
+/// The service account and its token that the bootstrap creates (SPEC 10.7).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BootstrapToken<'a> {
+    /// Login name of the service account (role `admin`).
+    pub login: &'a Login,
+    /// Name of the token.
+    pub name: &'a str,
+    /// What the token may do.
+    pub fields: &'a TokenFields,
+    /// The operator's secret, as hash and prefix.
+    pub secret: &'a IssuedSecret,
+}
+
+/// The stored text of a set of scopes: space-separated, in their fixed order.
+#[must_use]
+pub fn scope_text(scopes: &Scopes) -> String {
+    scopes
+        .iter()
+        .map(ToString::to_string)
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// The opaque value of a token's strong entity tag (see [`ApiToken::etag`]).
+#[must_use]
+pub fn token_etag(owner_id: i64, name: &str, scopes: &Scopes, expires_at: Option<i64>) -> String {
+    let expiry = expires_at.map_or_else(String::new, |at| at.to_string());
+    etag_for(
+        TOKEN_KIND,
+        &format!("{owner_id}/{name}"),
+        &format!("{}\n{expiry}", scope_text(scopes)),
+    )
+}
+
+/// The opaque value of a service account's strong entity tag: its login name and role.
+#[must_use]
+pub fn service_account_etag(account: &User) -> String {
+    etag_for(SERVICE_ACCOUNT_KIND, &account.login, account.role.as_str())
+}
+
+/// The columns every token read selects, and the join with the owner.
+const SELECT_TOKEN: &str = "SELECT t.id, t.name, t.prefix, t.scopes, t.expires_at, t.created_at,
+            t.updated_at, t.last_used_at, u.id, u.login, u.kind, u.role, u.created_at
+     FROM api_tokens t JOIN users u ON u.id = t.user_id";
+
+/// A token row as SQLite returns it, before its values are checked.
+struct RawToken {
+    id: i64,
+    name: String,
+    prefix: String,
+    scopes: String,
+    expires_at: Option<i64>,
+    created_at: i64,
+    updated_at: i64,
+    last_used_at: Option<i64>,
+    user_id: i64,
+    login: String,
+    kind: String,
+    role: String,
+    user_created_at: i64,
+}
+
+/// Reads the columns of [`SELECT_TOKEN`].
+fn raw(row: &Row<'_>) -> rusqlite::Result<RawToken> {
+    Ok(RawToken {
+        id: row.get(0)?,
+        name: row.get(1)?,
+        prefix: row.get(2)?,
+        scopes: row.get(3)?,
+        expires_at: row.get(4)?,
+        created_at: row.get(5)?,
+        updated_at: row.get(6)?,
+        last_used_at: row.get(7)?,
+        user_id: row.get(8)?,
+        login: row.get(9)?,
+        kind: row.get(10)?,
+        role: row.get(11)?,
+        user_created_at: row.get(12)?,
+    })
+}
+
+impl RawToken {
+    /// The token, with its scopes and its owner checked.
+    fn into_token(self) -> Result<ApiToken, DbError> {
+        let scopes = Scopes::parse(self.scopes.split_whitespace())
+            .map_err(|_unknown| DbError::Corrupt("a stored token scope is unknown"))?;
+        Ok(ApiToken {
+            id: self.id,
+            owner: user_from(
+                self.user_id,
+                self.login,
+                &self.kind,
+                &self.role,
+                self.user_created_at,
+            )?,
+            name: self.name,
+            prefix: self.prefix,
+            scopes,
+            expires_at: self.expires_at,
+            created_at: self.created_at,
+            updated_at: self.updated_at,
+            last_used_at: self.last_used_at,
+        })
+    }
+}
+
+/// One token by a condition on the joined rows (expired ones included).
+fn read_token<P: Params>(
+    conn: &Connection,
+    condition: &str,
+    values: P,
+) -> Result<Option<ApiToken>, DbError> {
+    conn.query_row(&format!("{SELECT_TOKEN} WHERE {condition}"), values, raw)
+        .optional()?
+        .map(RawToken::into_token)
+        .transpose()
+}
+
+/// The tokens that are valid at `now` and meet a condition, by owner login and name.
+fn read_live_tokens<P: Params>(
+    conn: &Connection,
+    condition: &str,
+    values: P,
+) -> Result<Vec<ApiToken>, DbError> {
+    let mut statement = conn.prepare(&format!(
+        "{SELECT_TOKEN} WHERE {condition} ORDER BY u.login, t.name"
+    ))?;
+    let rows = statement.query_map(values, raw)?;
+    let mut tokens = Vec::new();
+    for row in rows {
+        tokens.push(row?.into_token()?);
+    }
+    Ok(tokens)
+}
+
+/// The token of an owner with this name, expired or not.
+fn read_named(conn: &Connection, owner_id: i64, name: &str) -> Result<Option<ApiToken>, DbError> {
+    read_token(
+        conn,
+        "t.user_id = ?1 AND t.name = ?2",
+        params![owner_id, name],
+    )
+}
+
+/// Deletes an expired token and audits it.
+fn drop_expired(conn: &Connection, token: &ApiToken, now: i64) -> Result<(), DbError> {
+    let _rows = conn.execute("DELETE FROM api_tokens WHERE id = ?1", [token.id])?;
+    audit(
+        conn,
+        now,
+        None,
+        "token.expired",
+        TOKEN_KIND,
+        &token.id.to_string(),
+    )
+}
+
+/// The live token of an owner with this name; an expired one is deleted on the way (inside the
+/// caller's write transaction) and counts as none.
+fn live_named(
+    conn: &Connection,
+    owner_id: i64,
+    name: &str,
+    now: i64,
+) -> Result<Option<ApiToken>, DbError> {
+    match read_named(conn, owner_id, name)? {
+        Some(token) if token.is_expired(now) => {
+            drop_expired(conn, &token, now)?;
+            Ok(None)
+        }
+        other => Ok(other),
+    }
+}
+
+/// How many tokens an account holds (expired ones until they are purged).
+fn count_tokens(conn: &Connection, owner_id: i64) -> Result<usize, DbError> {
+    let count: i64 = conn.query_row(
+        "SELECT COUNT(*) FROM api_tokens WHERE user_id = ?1",
+        [owner_id],
+        |row| row.get(0),
+    )?;
+    usize::try_from(count).map_err(|_negative| DbError::Corrupt("negative count"))
+}
+
+/// Inserts a token and audits it as `token.created` by `actor`.
+fn insert_token(
+    conn: &Connection,
+    owner: &User,
+    name: &str,
+    fields: &TokenFields,
+    secret: &IssuedSecret,
+    actor: Option<&str>,
+    now: i64,
+) -> Result<ApiToken, DbError> {
+    let _rows = conn.execute(
+        "INSERT INTO api_tokens (user_id, name, token_hash, prefix, scopes, expires_at,
+                                 created_at, updated_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?7)",
+        params![
+            owner.id,
+            name,
+            &secret.hash[..],
+            secret.prefix,
+            scope_text(&fields.scopes),
+            fields.expires_at,
+            now
+        ],
+    )?;
+    let id = conn.last_insert_rowid();
+    audit(
+        conn,
+        now,
+        actor,
+        "token.created",
+        TOKEN_KIND,
+        &id.to_string(),
+    )?;
+    Ok(ApiToken {
+        id,
+        owner: owner.clone(),
+        name: name.to_owned(),
+        prefix: secret.prefix.clone(),
+        scopes: fields.scopes.clone(),
+        expires_at: fields.expires_at,
+        created_at: now,
+        updated_at: now,
+        last_used_at: None,
+    })
+}
+
+/// A service account by login name (`None`: no account, or a person).
+fn read_service(conn: &Connection, login: &Login) -> Result<Option<User>, DbError> {
+    Ok(read_record(conn, &Identifier::Login(login.clone()))?
+        .map(|record| record.user)
+        .filter(|user| user.kind == UserKind::Service))
+}
+
+/// Inserts a service account and audits it as `user.created` by `actor`.
+fn insert_service(
+    conn: &Connection,
+    login: &Login,
+    role: Role,
+    actor: Option<&str>,
+    now: i64,
+) -> Result<User, DbError> {
+    let _rows = conn.execute(
+        "INSERT INTO users (login, kind, role, created_at, updated_at)
+         VALUES (?1, 'service', ?2, ?3, ?3)",
+        params![login.as_str(), role.as_str(), now],
+    )?;
+    let id = conn.last_insert_rowid();
+    audit(conn, now, actor, "user.created", USER_KIND, &id.to_string())?;
+    Ok(User {
+        id,
+        login: login.as_str().to_owned(),
+        kind: UserKind::Service,
+        role,
+        created_at: now,
+    })
+}
+
+/// Whether the last use of a token is due to be recorded at `now`.
+fn use_due(last_used_at: Option<i64>, now: i64) -> bool {
+    last_used_at.is_none_or(|at| now.saturating_sub(at) >= TOUCH_INTERVAL_MS)
+}
+
+impl Database {
+    /// A live token of an owner by name (`None`: none, or expired).
+    ///
+    /// # Errors
+    ///
+    /// [`DbError::Sqlite`], [`DbError::Corrupt`] or [`DbError::Poisoned`].
+    pub fn token(&self, owner_id: i64, name: &str, now: i64) -> Result<Option<ApiToken>, DbError> {
+        Ok(read_named(&*self.lock()?, owner_id, name)?.filter(|token| !token.is_expired(now)))
+    }
+
+    /// The live tokens of an account, by name.
+    ///
+    /// # Errors
+    ///
+    /// [`DbError::Sqlite`], [`DbError::Corrupt`] or [`DbError::Poisoned`].
+    pub fn tokens_of(&self, owner_id: i64, now: i64) -> Result<Vec<ApiToken>, DbError> {
+        read_live_tokens(
+            &*self.lock()?,
+            "t.user_id = ?1 AND (t.expires_at IS NULL OR t.expires_at > ?2)",
+            params![owner_id, now],
+        )
+    }
+
+    /// The live tokens of every account, by owner login and name.
+    ///
+    /// # Errors
+    ///
+    /// [`DbError::Sqlite`], [`DbError::Corrupt`] or [`DbError::Poisoned`].
+    pub fn all_tokens(&self, now: i64) -> Result<Vec<ApiToken>, DbError> {
+        read_live_tokens(
+            &*self.lock()?,
+            "t.expires_at IS NULL OR t.expires_at > ?1",
+            [now],
+        )
+    }
+
+    /// Creates a token with `secret`, or changes the scopes and expiry of the existing one (the
+    /// secret is then not used), idempotently: the same fields change nothing, not even a
+    /// timestamp. An expired token of the name is deleted first, so the write creates a new
+    /// one. Who may issue what is decided before (`stuffcloud_core::api_token::check_grant`).
+    ///
+    /// # Errors
+    ///
+    /// [`DbError::Sqlite`], [`DbError::Corrupt`] or [`DbError::Poisoned`]. A failed
+    /// precondition, a full account and an unknown owner are outcomes.
+    pub fn put_token(
+        &self,
+        owner_id: i64,
+        name: &str,
+        fields: &TokenFields,
+        secret: &IssuedSecret,
+        preconditions: &Preconditions,
+        ctx: &WriteContext,
+    ) -> Result<TokenWrite, DbError> {
+        let mut conn = self.lock()?;
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let Some(owner) = read_user(&tx, owner_id)? else {
+            return Ok(TokenWrite::UnknownOwner);
+        };
+        let previous = live_named(&tx, owner_id, name, ctx.now)?;
+        let current_tag = previous.as_ref().and_then(ApiToken::entity_tag);
+        if !preconditions.allow(current_tag.as_ref()) {
+            return Ok(TokenWrite::PreconditionFailed);
+        }
+        let actor = ctx.actor.as_deref();
+        let (change, current) = match &previous {
+            Some(old) if old.scopes == fields.scopes && old.expires_at == fields.expires_at => {
+                (Change::Unchanged, old.clone())
+            }
+            Some(old) => {
+                let _rows = tx.execute(
+                    "UPDATE api_tokens SET scopes = ?1, expires_at = ?2, updated_at = ?3
+                     WHERE id = ?4",
+                    params![
+                        scope_text(&fields.scopes),
+                        fields.expires_at,
+                        ctx.now,
+                        old.id
+                    ],
+                )?;
+                audit(
+                    &tx,
+                    ctx.now,
+                    actor,
+                    "token.updated",
+                    TOKEN_KIND,
+                    &old.id.to_string(),
+                )?;
+                (
+                    Change::Updated,
+                    ApiToken {
+                        scopes: fields.scopes.clone(),
+                        expires_at: fields.expires_at,
+                        updated_at: ctx.now,
+                        ..old.clone()
+                    },
+                )
+            }
+            None => {
+                if count_tokens(&tx, owner_id)? >= MAX_TOKENS_PER_ACCOUNT {
+                    return Ok(TokenWrite::LimitReached);
+                }
+                let created = insert_token(&tx, &owner, name, fields, secret, actor, ctx.now)?;
+                (Change::Created, created)
+            }
+        };
+        finish(tx, ctx.dry_run)?;
+        Ok(TokenWrite::Written(Box::new(WrittenToken {
+            change,
+            previous,
+            current,
+        })))
+    }
+
+    /// Gives a live token a new secret: the old one stops working with the commit. Its scopes,
+    /// expiry and entity tag stay; its last use is forgotten (the new secret was never used).
+    ///
+    /// # Errors
+    ///
+    /// [`DbError::Sqlite`], [`DbError::Corrupt`] or [`DbError::Poisoned`].
+    pub fn rotate_token(
+        &self,
+        owner_id: i64,
+        name: &str,
+        secret: &IssuedSecret,
+        preconditions: &Preconditions,
+        ctx: &WriteContext,
+    ) -> Result<TokenRotate, DbError> {
+        let mut conn = self.lock()?;
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let Some(token) = live_named(&tx, owner_id, name, ctx.now)? else {
+            // An expired token found on the way is deleted (not in a dry run).
+            finish(tx, ctx.dry_run)?;
+            return Ok(TokenRotate::NotFound);
+        };
+        if !preconditions.allow(token.entity_tag().as_ref()) {
+            return Ok(TokenRotate::PreconditionFailed);
+        }
+        let _rows = tx.execute(
+            "UPDATE api_tokens SET token_hash = ?1, prefix = ?2, updated_at = ?3,
+                                   last_used_at = NULL
+             WHERE id = ?4",
+            params![&secret.hash[..], secret.prefix, ctx.now, token.id],
+        )?;
+        audit(
+            &tx,
+            ctx.now,
+            ctx.actor.as_deref(),
+            "token.rotated",
+            TOKEN_KIND,
+            &token.id.to_string(),
+        )?;
+        finish(tx, ctx.dry_run)?;
+        Ok(TokenRotate::Rotated(ApiToken {
+            prefix: secret.prefix.clone(),
+            updated_at: ctx.now,
+            last_used_at: None,
+            ..token
+        }))
+    }
+
+    /// Revokes a live token: its row is deleted, so its secret is refused from the next request
+    /// on.
+    ///
+    /// # Errors
+    ///
+    /// [`DbError::Sqlite`], [`DbError::Corrupt`] or [`DbError::Poisoned`].
+    pub fn revoke_token(
+        &self,
+        owner_id: i64,
+        name: &str,
+        preconditions: &Preconditions,
+        ctx: &WriteContext,
+    ) -> Result<TokenRevoke, DbError> {
+        let mut conn = self.lock()?;
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let Some(token) = live_named(&tx, owner_id, name, ctx.now)? else {
+            finish(tx, ctx.dry_run)?;
+            return Ok(TokenRevoke::NotFound);
+        };
+        if !preconditions.allow(token.entity_tag().as_ref()) {
+            return Ok(TokenRevoke::PreconditionFailed);
+        }
+        let _rows = tx.execute("DELETE FROM api_tokens WHERE id = ?1", [token.id])?;
+        audit(
+            &tx,
+            ctx.now,
+            ctx.actor.as_deref(),
+            "token.revoked",
+            TOKEN_KIND,
+            &token.id.to_string(),
+        )?;
+        finish(tx, ctx.dry_run)?;
+        Ok(TokenRevoke::Revoked(token))
+    }
+
+    /// Looks a token up by the hash of its secret at `now`. A valid token's use is recorded at
+    /// most every [`TOUCH_INTERVAL_MS`]; an unknown or expired one writes nothing, so a client
+    /// that sends random or old tokens cannot make the server write.
+    ///
+    /// # Errors
+    ///
+    /// [`DbError::Sqlite`], [`DbError::Corrupt`] or [`DbError::Poisoned`].
+    pub fn find_token(&self, hash: &TokenHash, now: i64) -> Result<TokenLookup, DbError> {
+        let conn = self.lock()?;
+        let Some(token) = read_token(&conn, "t.token_hash = ?1", [&hash[..]])? else {
+            return Ok(TokenLookup::Unknown);
+        };
+        if token.is_expired(now) {
+            return Ok(TokenLookup::Expired);
+        }
+        if !use_due(token.last_used_at, now) {
+            return Ok(TokenLookup::Active(token));
+        }
+        let _rows = conn.execute(
+            "UPDATE api_tokens SET last_used_at = ?1 WHERE id = ?2",
+            params![now, token.id],
+        )?;
+        Ok(TokenLookup::Active(ApiToken {
+            last_used_at: Some(now),
+            ..token
+        }))
+    }
+
+    /// Deletes every token that has expired at `now`, one `token.expired` row each; returns how
+    /// many. Runs with the periodic purge.
+    ///
+    /// # Errors
+    ///
+    /// [`DbError::Sqlite`] or [`DbError::Poisoned`].
+    pub fn purge_expired_api_tokens(&self, now: i64) -> Result<usize, DbError> {
+        let mut conn = self.lock()?;
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let expired: Vec<i64> = {
+            let mut statement = tx.prepare(
+                "SELECT id FROM api_tokens WHERE expires_at IS NOT NULL AND expires_at <= ?1
+                 ORDER BY id",
+            )?;
+            let rows = statement.query_map([now], |row| row.get(0))?;
+            rows.collect::<Result<_, _>>()?
+        };
+        for id in &expired {
+            let _rows = tx.execute("DELETE FROM api_tokens WHERE id = ?1", [id])?;
+            audit(&tx, now, None, "token.expired", TOKEN_KIND, &id.to_string())?;
+        }
+        tx.commit()?;
+        Ok(expired.len())
+    }
+
+    /// A service account by login name (`None`: no account, or a person).
+    ///
+    /// # Errors
+    ///
+    /// [`DbError::Sqlite`], [`DbError::Corrupt`] or [`DbError::Poisoned`].
+    pub fn service_account(&self, login: &Login) -> Result<Option<User>, DbError> {
+        read_service(&*self.lock()?, login)
+    }
+
+    /// Every service account, by login name.
+    ///
+    /// # Errors
+    ///
+    /// [`DbError::Sqlite`], [`DbError::Corrupt`] or [`DbError::Poisoned`].
+    pub fn service_accounts(&self) -> Result<Vec<User>, DbError> {
+        let conn = self.lock()?;
+        let mut statement = conn.prepare(
+            "SELECT id, login, kind, role, created_at FROM users WHERE kind = 'service'
+             ORDER BY login",
+        )?;
+        let rows = statement.query_map([], |row| {
+            Ok((
+                row.get::<_, i64>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+                row.get::<_, String>(3)?,
+                row.get::<_, i64>(4)?,
+            ))
+        })?;
+        let mut accounts = Vec::new();
+        for row in rows {
+            let (id, login, kind, role, created_at) = row?;
+            accounts.push(user_from(id, login, &kind, &role, created_at)?);
+        }
+        Ok(accounts)
+    }
+
+    /// Creates a service account with `role`, or changes the role of the existing one,
+    /// idempotently. A lower role takes effect at the next request of each of its tokens (a
+    /// token never exceeds its owner's role). A person's login name is refused.
+    ///
+    /// # Errors
+    ///
+    /// [`DbError::Sqlite`], [`DbError::Corrupt`] or [`DbError::Poisoned`].
+    pub fn put_service_account(
+        &self,
+        login: &Login,
+        role: Role,
+        preconditions: &Preconditions,
+        ctx: &WriteContext,
+    ) -> Result<ServiceWrite, DbError> {
+        let mut conn = self.lock()?;
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let existing =
+            read_record(&tx, &Identifier::Login(login.clone()))?.map(|record| record.user);
+        if existing
+            .as_ref()
+            .is_some_and(|user| user.kind == UserKind::Person)
+        {
+            return Ok(ServiceWrite::PersonExists);
+        }
+        let current_tag = existing
+            .as_ref()
+            .and_then(|user| EntityTag::strong(&service_account_etag(user)).ok());
+        if !preconditions.allow(current_tag.as_ref()) {
+            return Ok(ServiceWrite::PreconditionFailed);
+        }
+        let actor = ctx.actor.as_deref();
+        let (change, current) = match &existing {
+            Some(old) if old.role == role => (Change::Unchanged, old.clone()),
+            Some(old) => {
+                let _rows = tx.execute(
+                    "UPDATE users SET role = ?1, updated_at = ?2 WHERE id = ?3",
+                    params![role.as_str(), ctx.now, old.id],
+                )?;
+                audit(
+                    &tx,
+                    ctx.now,
+                    actor,
+                    "user.role_changed",
+                    USER_KIND,
+                    &old.id.to_string(),
+                )?;
+                (
+                    Change::Updated,
+                    User {
+                        role,
+                        ..old.clone()
+                    },
+                )
+            }
+            None => (
+                Change::Created,
+                insert_service(&tx, login, role, actor, ctx.now)?,
+            ),
+        };
+        finish(tx, ctx.dry_run)?;
+        Ok(ServiceWrite::Written {
+            change,
+            previous: existing,
+            current,
+        })
+    }
+
+    /// Deletes a service account and with it every token it holds.
+    ///
+    /// # Errors
+    ///
+    /// [`DbError::Sqlite`], [`DbError::Corrupt`] or [`DbError::Poisoned`].
+    pub fn delete_service_account(
+        &self,
+        login: &Login,
+        preconditions: &Preconditions,
+        ctx: &WriteContext,
+    ) -> Result<ServiceDelete, DbError> {
+        let mut conn = self.lock()?;
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let Some(account) = read_service(&tx, login)? else {
+            return Ok(ServiceDelete::NotFound);
+        };
+        let tag = EntityTag::strong(&service_account_etag(&account)).ok();
+        if !preconditions.allow(tag.as_ref()) {
+            return Ok(ServiceDelete::PreconditionFailed);
+        }
+        let actor = ctx.actor.as_deref();
+        let tokens: Vec<i64> = {
+            let mut statement =
+                tx.prepare("SELECT id FROM api_tokens WHERE user_id = ?1 ORDER BY id")?;
+            let rows = statement.query_map([account.id], |row| row.get(0))?;
+            rows.collect::<Result<_, _>>()?
+        };
+        for id in &tokens {
+            audit(
+                &tx,
+                ctx.now,
+                actor,
+                "token.revoked",
+                TOKEN_KIND,
+                &id.to_string(),
+            )?;
+        }
+        let _rows = tx.execute("DELETE FROM users WHERE id = ?1", [account.id])?;
+        audit(
+            &tx,
+            ctx.now,
+            actor,
+            "user.deleted",
+            USER_KIND,
+            &account.id.to_string(),
+        )?;
+        finish(tx, ctx.dry_run)?;
+        Ok(ServiceDelete::Deleted(account))
+    }
+}
+
+/// Creates the bootstrap's service account (role `admin`) and its token inside the bootstrap's
+/// transaction (SPEC 10.7).
+pub(crate) fn insert_bootstrap_token(
+    conn: &Connection,
+    token: &BootstrapToken<'_>,
+    actor: &str,
+    now: i64,
+) -> Result<ApiToken, DbError> {
+    let account = insert_service(conn, token.login, Role::Admin, Some(actor), now)?;
+    insert_token(
+        conn,
+        &account,
+        token.name,
+        token.fields,
+        token.secret,
+        Some(actor),
+        now,
+    )
+}
+
+#[cfg(test)]
+#[path = "tokens_tests.rs"]
+mod tests;

@@ -262,6 +262,66 @@ impl Writable for Appearance {
     // No rules: every value of the enum is valid, and serde refuses anything else.
 }
 
+/// Default of [`TokenLimits::admin_max_days`].
+pub const DEFAULT_ADMIN_TOKEN_DAYS: u32 = 90;
+
+/// Largest accepted [`TokenLimits::admin_max_days`] (one year).
+pub const MAX_ADMIN_TOKEN_DAYS: u32 = 365;
+
+/// Settings group `tokens`: the limits of API tokens (A-08, SPEC 10.4). A group that was never
+/// written means the defaults. Its `GET` is public: a client reads it to offer an expiry, and it
+/// holds nothing private.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(deny_unknown_fields)]
+pub struct TokenLimits {
+    /// The longest a token with an admin scope (`admin:*`, `moderation:*`) may live, in days
+    /// from its creation or its last change (1 to 365, default 90). Such a token always has an
+    /// expiry.
+    #[cfg_attr(feature = "openapi", schema(example = 90, minimum = 1, maximum = 365))]
+    pub admin_max_days: u32,
+}
+
+impl Default for TokenLimits {
+    fn default() -> Self {
+        Self {
+            admin_max_days: DEFAULT_ADMIN_TOKEN_DAYS,
+        }
+    }
+}
+
+impl TokenLimits {
+    /// Name of the settings group in URLs and configuration files.
+    pub const GROUP: &'static str = "tokens";
+
+    /// [`TokenLimits::admin_max_days`] in milliseconds.
+    #[must_use]
+    pub fn admin_max_ms(&self) -> i64 {
+        i64::from(self.admin_max_days).saturating_mul(crate::api_token::DAY_MS)
+    }
+
+    /// The one rule: 1 to [`MAX_ADMIN_TOKEN_DAYS`] days.
+    fn check_days(&self) -> Vec<FieldError> {
+        if (1..=MAX_ADMIN_TOKEN_DAYS).contains(&self.admin_max_days) {
+            Vec::new()
+        } else {
+            vec![FieldError::new(
+                JsonPointer::root().key("admin_max_days"),
+                FieldErrorCode::InvalidValue,
+                format!(
+                    "{} days: a token with an admin scope lives 1 to {MAX_ADMIN_TOKEN_DAYS} days",
+                    self.admin_max_days
+                ),
+            )]
+        }
+    }
+}
+
+impl Writable for TokenLimits {
+    const FIELDS: &'static [&'static str] = &["admin_max_days"];
+    const RULES: &'static [Rule<Self>] = &[Self::check_days];
+}
+
 #[cfg(test)]
 mod tests {
     use serde_json::json;
@@ -486,5 +546,52 @@ mod tests {
             }
             other => panic!("{other:?}"),
         }
+    }
+
+    #[test]
+    fn token_limits() {
+        assert_eq!(TokenLimits::GROUP, "tokens");
+        assert_eq!(TokenLimits::default().admin_max_days, 90);
+        assert_eq!(
+            TokenLimits::default().admin_max_ms(),
+            90 * crate::api_token::DAY_MS
+        );
+        for good in [1, 90, 365] {
+            assert!(
+                TokenLimits {
+                    admin_max_days: good
+                }
+                .validate()
+                .is_empty(),
+                "{good}"
+            );
+        }
+        for bad in [0, 366, u32::MAX] {
+            assert_eq!(
+                TokenLimits {
+                    admin_max_days: bad
+                }
+                .validate(),
+                vec![FieldError::new(
+                    JsonPointer::root().key("admin_max_days"),
+                    FieldErrorCode::InvalidValue,
+                    format!("{bad} days: a token with an admin scope lives 1 to 365 days")
+                )],
+                "{bad}"
+            );
+        }
+        assert_eq!(
+            TokenLimits {
+                admin_max_days: u32::MAX
+            }
+            .admin_max_ms(),
+            i64::from(u32::MAX) * crate::api_token::DAY_MS
+        );
+        let parsed: TokenLimits = parse_writable(br#"{"admin_max_days": 30, "meta": {}}"#).unwrap();
+        assert_eq!(parsed.admin_max_days, 30);
+        assert!(matches!(
+            parse_writable::<TokenLimits>(br#"{"admin_max_days": -1}"#),
+            Err(BodyError::Invalid(_))
+        ));
     }
 }

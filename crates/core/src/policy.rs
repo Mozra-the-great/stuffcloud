@@ -19,6 +19,12 @@
 //!   (and the second factor) again a short time ago ([`Subject::FreshSession`], see
 //!   [`crate::second_factor::step_up_active`]). A token never qualifies: it has no session to
 //!   step up.
+//! - A route that issues a credential (creating, changing or rotating an API token, A-08)
+//!   declares [`Requirement::Issue`]: a browser session needs a fresh step-up, exactly as for
+//!   `StepUp`, so a stolen session alone cannot mint a token that outlives it; a token passes on
+//!   its scope, because what it may issue is bounded by itself
+//!   ([`crate::api_token::check_grant`]: a subset of its own scopes, never longer-lived). A
+//!   token still never satisfies `StepUp`.
 //! - A **token** has what its scopes grant intersected with what its owner's role has
 //!   ([`effective`]). It never exceeds its owner, and an admin scope stops working the moment
 //!   the owner is no longer an admin, because the role is read at every request.
@@ -137,6 +143,10 @@ pub enum Requirement {
     /// second factor and the other things that must not follow from a stolen session alone.
     /// Tokens never qualify.
     StepUp(Permission),
+    /// A permission for issuing a credential (an API token, A-08): a browser session must also
+    /// have stepped up a short time ago, like [`Requirement::StepUp`]; a token passes with the
+    /// scope alone (what it may issue is bounded by `api_token::check_grant`).
+    Issue(Permission),
 }
 
 impl Requirement {
@@ -148,6 +158,7 @@ impl Requirement {
             Self::Session => "session".to_owned(),
             Self::Permit(permission) => permission.to_string(),
             Self::StepUp(permission) => format!("{permission} (step-up)"),
+            Self::Issue(permission) => format!("{permission} (step-up for a session)"),
         }
     }
 }
@@ -258,13 +269,22 @@ pub fn decide(subject: &Subject<'_>, requirement: Requirement) -> Decision {
             Subject::Anonymous => Decision::Deny(Denial::Unauthenticated),
             Subject::Token { .. } => Decision::Deny(Denial::SessionRequired),
             Subject::FreshSession(_) => permit(subject, permission),
-            // The role and the kind are checked first: a refusal that no step-up can fix is
-            // not answered with "step up".
-            Subject::Session(_) => match permit(subject, permission) {
-                Decision::Allow => Decision::Deny(Denial::StepUpRequired),
-                refused @ Decision::Deny(_) => refused,
-            },
+            Subject::Session(_) => stale(subject, permission),
         },
+        Requirement::Issue(permission) => match subject {
+            Subject::Anonymous => Decision::Deny(Denial::Unauthenticated),
+            Subject::Token { .. } | Subject::FreshSession(_) => permit(subject, permission),
+            Subject::Session(_) => stale(subject, permission),
+        },
+    }
+}
+
+/// The decision for a session that did not step up on a route that needs it. The role and the
+/// kind are checked first: a refusal that no step-up can fix is not answered with "step up".
+fn stale(subject: &Subject<'_>, permission: Permission) -> Decision {
+    match permit(subject, permission) {
+        Decision::Allow => Decision::Deny(Denial::StepUpRequired),
+        refused @ Decision::Deny(_) => refused,
     }
 }
 
@@ -397,6 +417,84 @@ mod tests {
             Requirement::StepUp(p("account:write")).label(),
             "account:write (step-up)"
         );
+        assert_eq!(
+            Requirement::Issue(p("tokens:write")).label(),
+            "tokens:write (step-up for a session)"
+        );
+    }
+
+    #[test]
+    fn an_issue_route_wants_a_fresh_session_or_a_token_with_the_scope() {
+        let all = Scopes::of(Permission::all());
+        let nothing = Scopes::none();
+        for (name, _anonymous, lowest) in MATRIX {
+            let needed = Requirement::Issue(p(name));
+            // Not even where the permission is anonymous: issuing needs an account.
+            assert_eq!(
+                decide(&Subject::Anonymous, needed),
+                Decision::Deny(Denial::Unauthenticated),
+                "{name}"
+            );
+            for role in Role::ALL {
+                let allowed = role >= lowest;
+                assert_eq!(
+                    decide(&Subject::Session(person(role)), needed),
+                    if allowed {
+                        Decision::Deny(Denial::StepUpRequired)
+                    } else {
+                        Decision::Deny(Denial::InsufficientRole)
+                    },
+                    "{role:?} {name}"
+                );
+                assert_eq!(
+                    decide(&Subject::FreshSession(person(role)), needed),
+                    if allowed {
+                        Decision::Allow
+                    } else {
+                        Decision::Deny(Denial::InsufficientRole)
+                    },
+                    "{role:?} {name}"
+                );
+                // A token needs no step-up, but the scope and its owner's role.
+                for kind in UserKind::ALL {
+                    assert_eq!(
+                        decide(
+                            &Subject::Token {
+                                owner: account(kind, role),
+                                scopes: &all
+                            },
+                            needed
+                        ),
+                        if allowed {
+                            Decision::Allow
+                        } else {
+                            Decision::Deny(Denial::InsufficientRole)
+                        },
+                        "{kind:?} {role:?} {name}"
+                    );
+                    assert_eq!(
+                        decide(
+                            &Subject::Token {
+                                owner: account(kind, role),
+                                scopes: &nothing
+                            },
+                            needed
+                        ),
+                        Decision::Deny(Denial::MissingScope),
+                        "{kind:?} {role:?} {name}"
+                    );
+                }
+                for session in [
+                    Subject::Session(account(UserKind::Service, role)),
+                    Subject::FreshSession(account(UserKind::Service, role)),
+                ] {
+                    assert_eq!(
+                        decide(&session, needed),
+                        Decision::Deny(Denial::ServiceSession)
+                    );
+                }
+            }
+        }
     }
 
     #[test]

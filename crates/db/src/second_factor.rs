@@ -17,6 +17,16 @@
 //!   it too (single use).
 //! - **Step-up** ([`Database::step_up`]) marks a session after the password (checked by `app`)
 //!   and the second factor were entered again.
+//! - **Wrong codes in a row** are counted on the credential (`failed_attempts`,
+//!   `last_failed_at`, ADR 0020 addendum, #283): every wrong code or recovery code of a login or a
+//!   step-up raises it in the transaction that checked it, a right second factor of either kind
+//!   resets it, nothing else does (not a right password, not time, not a restart). The rule
+//!   ([`stuffcloud_core::second_factor::standing`]) pauses and then locks the *authenticator
+//!   app*; a recovery code is never held back by it. A blocked code is not checked and not
+//!   counted. Every wrong one is an unsampled audit row, the lock one more.
+//! - **Rotation**: confirming, switching off and stepping up change what a session may do, so
+//!   they store new tokens for it ([`Rotation`]) in their own transaction: the old token and
+//!   the old CSRF token stop working with the commit that changes the privilege.
 //! - Every change is a security event in the audit log with internal ids only: never a secret, a
 //!   code, a hash, a login name or an address.
 
@@ -24,12 +34,21 @@ use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, 
 use sha2::{Digest, Sha256};
 use stuffcloud_core::recovery::RecoveryCode;
 use stuffcloud_core::second_factor::{
-    CHALLENGE_TTL_MS, MAX_CHALLENGE_FAILURES, MAX_CHALLENGES_PER_USER, SecondFactor,
+    CHALLENGE_TTL_MS, FailureAlert, MAX_CHALLENGE_FAILURES, MAX_CHALLENGES_PER_USER, SecondFactor,
+    Standing, alert as alert_after, next_failures, standing,
 };
 use stuffcloud_core::totp::{Code, Secret, verify};
 
-use crate::auth::{SESSION_KIND, USER_KIND, actor, audit};
-use crate::{Database, DbError, TokenHash};
+use crate::auth::{SESSION_KIND, USER_KIND, actor, audit, rotate_in};
+use crate::{Database, DbError, Rotation, TokenHash};
+
+/// Audit action of a wrong second factor in the second step of a login (the row's key is the
+/// account's internal id). Never sampled: it is the signal "password right, code wrong".
+pub const LOGIN_SECOND_FACTOR_FAILED: &str = "login.second_factor_failed";
+/// Audit action of a wrong second factor in a step-up.
+pub const STEP_UP_SECOND_FACTOR_FAILED: &str = "step_up.second_factor_failed";
+/// Audit action of the wrong code that locked the authenticator app.
+pub const SECOND_FACTOR_LOCKED: &str = "second_factor.locked";
 
 /// The SHA-256 of a recovery code, the only form in which it is stored.
 pub type RecoveryHash = [u8; 32];
@@ -70,6 +89,10 @@ pub struct SecondFactorStatus {
     pub recovery_codes_remaining: usize,
     /// When the current set of recovery codes was made (Unix milliseconds).
     pub recovery_codes_generated_at: Option<i64>,
+    /// Wrong second factors in a row since the last right one (0 without a credential).
+    pub failed_attempts: u32,
+    /// When the latest of them was given (Unix milliseconds); `None` while the count is 0.
+    pub last_failed_at: Option<i64>,
 }
 
 /// Result of [`Database::begin_totp`].
@@ -94,6 +117,21 @@ pub enum Confirmation {
     NothingPending,
     /// The code is wrong or outside the window.
     WrongCode,
+    /// The session that confirms ended meanwhile, so it cannot be given new tokens: nothing
+    /// was changed.
+    NoSession,
+}
+
+/// Result of [`Database::disable_totp`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Disabling {
+    /// The credential, the recovery codes and the challenges are gone.
+    Disabled,
+    /// There was nothing to remove.
+    NothingToDisable,
+    /// The session that disables ended meanwhile, so it cannot be given new tokens: nothing
+    /// was changed.
+    NoSession,
 }
 
 /// What a second factor that was accepted was.
@@ -108,15 +146,38 @@ pub enum Used {
     },
 }
 
-/// Result of checking a second factor.
+/// A wrong second factor, as it was counted.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Failure {
+    /// Wrong second factors in a row including this one (at most the lock).
+    pub failures: u32,
+    /// What the owner of the account is to be told: set only by the failure that crosses a
+    /// threshold, never twice for one crossing.
+    pub alert: Option<FailureAlert>,
+}
+
+/// Why a TOTP code was not even checked.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Blocked {
+    /// The wrong codes in a row have paused the authenticator app for this many more
+    /// milliseconds (at least 1).
+    Paused {
+        /// Milliseconds until the next code is checked.
+        wait_ms: i64,
+    },
+    /// The authenticator app is locked: only a recovery code (or the operator) helps.
+    Locked,
+}
+
+/// Result of checking a second factor of an account that has one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FactorOutcome {
-    /// Accepted (a TOTP step or a recovery code is used up now).
+    /// Accepted (a TOTP step or a recovery code is used up now); the count of wrong ones is 0.
     Accepted(Used),
-    /// Wrong, used before, or outside the window.
-    Rejected,
-    /// The account has no active second factor.
-    NotEnrolled,
+    /// Wrong, used before, or outside the window; counted.
+    Rejected(Failure),
+    /// A TOTP code that was not checked and not counted.
+    Blocked(Blocked),
 }
 
 /// Result of [`Database::complete_challenge`].
@@ -129,10 +190,20 @@ pub enum ChallengeOutcome {
         /// What was accepted.
         used: Used,
     },
-    /// The code was wrong; the challenge stays (unless this was its last try).
+    /// The code was wrong and is counted; the challenge stays (unless this was its last try).
     Rejected {
         /// The account.
         user_id: i64,
+        /// How it was counted.
+        failure: Failure,
+    },
+    /// A TOTP code of an account whose authenticator app is paused or locked: not checked, not
+    /// counted; the challenge stays as it was.
+    Blocked {
+        /// The account.
+        user_id: i64,
+        /// Why.
+        blocked: Blocked,
     },
     /// There is no such challenge, it expired, ran out of tries, or the account has no second
     /// factor any more.
@@ -146,8 +217,11 @@ pub enum StepUpOutcome {
     Granted,
     /// The account has an active second factor and none was given.
     SecondFactorRequired,
-    /// The second factor was wrong.
-    Rejected,
+    /// The second factor was wrong; counted.
+    Rejected(Failure),
+    /// A TOTP code of an account whose authenticator app is paused or locked: not checked, not
+    /// counted.
+    Blocked(Blocked),
     /// The session does not exist any more.
     NoSession,
 }
@@ -213,43 +287,111 @@ fn end_other_sessions(
     Ok(ended)
 }
 
-/// Checks a second factor of an account and uses it up when it is right. Must run in a write
-/// transaction: the check and the use are one step.
+/// The TOTP credential of an account as the check of a second factor needs it.
+struct Credential {
+    data: String,
+    last_step: Option<i64>,
+    failures: u32,
+    last_failed_at: Option<i64>,
+}
+
+/// The active TOTP credential of an account, `None` when it has none (or only a pending one).
+fn load_credential(conn: &Connection, user_id: i64) -> Result<Option<Credential>, DbError> {
+    let row: Option<(String, Option<i64>, i64, Option<i64>)> = conn
+        .query_row(
+            "SELECT data, last_step, failed_attempts, last_failed_at FROM credentials
+             WHERE user_id = ?1 AND kind = 'totp' AND confirmed_at IS NOT NULL",
+            [user_id],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+        )
+        .optional()?;
+    row.map(|(data, last_step, failures, last_failed_at)| {
+        Ok(Credential {
+            data,
+            last_step,
+            failures: u32::try_from(failures)
+                .map_err(|_range| DbError::Corrupt("a stored failure count is out of range"))?,
+            last_failed_at,
+        })
+    })
+    .transpose()
+}
+
+/// Counts a wrong second factor: raises the count (it stops at the lock), writes the audit row
+/// `event` and, when the count reaches the lock, `second_factor.locked`.
+fn record_failure(
+    tx: &Transaction<'_>,
+    user_id: i64,
+    credential: &Credential,
+    event: &str,
+    now: i64,
+) -> Result<Failure, DbError> {
+    let failures = next_failures(credential.failures);
+    let _rows = tx.execute(
+        "UPDATE credentials SET failed_attempts = ?1, last_failed_at = ?2
+         WHERE user_id = ?3 AND kind = 'totp'",
+        params![failures, now, user_id],
+    )?;
+    let who = actor(user_id);
+    let key = user_id.to_string();
+    audit(tx, now, Some(&who), event, USER_KIND, &key)?;
+    let alert = alert_after(credential.failures, failures);
+    if alert == Some(FailureAlert::Locked) {
+        audit(tx, now, Some(&who), SECOND_FACTOR_LOCKED, USER_KIND, &key)?;
+    }
+    Ok(Failure { failures, alert })
+}
+
+/// A right second factor: the count of wrong ones starts again.
+fn reset_failures(tx: &Transaction<'_>, user_id: i64) -> Result<(), DbError> {
+    let _rows = tx.execute(
+        "UPDATE credentials SET failed_attempts = 0, last_failed_at = NULL
+         WHERE user_id = ?1 AND kind = 'totp'",
+        [user_id],
+    )?;
+    Ok(())
+}
+
+/// Checks a second factor against the credential of an account and uses it up when it is right.
+/// A wrong one is counted under the audit action `event`; a TOTP code of an account whose
+/// authenticator app is paused or locked is neither checked nor counted, a recovery code is
+/// always checked. Must run in a write transaction: the check, the use and the count are one
+/// step, and the caller commits after a wrong one too.
 fn consume_factor(
     tx: &Transaction<'_>,
     user_id: i64,
+    credential: &Credential,
     factor: &SecondFactor,
+    event: &str,
     now: i64,
 ) -> Result<FactorOutcome, DbError> {
-    let credential: Option<(String, Option<i64>)> = tx
-        .query_row(
-            "SELECT data, last_step FROM credentials
-             WHERE user_id = ?1 AND kind = 'totp' AND confirmed_at IS NOT NULL",
-            [user_id],
-            |row| Ok((row.get(0)?, row.get(1)?)),
-        )
-        .optional()?;
-    let Some((data, last_step)) = credential else {
-        return Ok(FactorOutcome::NotEnrolled);
-    };
-    match factor {
+    let accepted = match factor {
         SecondFactor::Totp(code) => {
-            let secret = Secret::parse(&data)
+            match standing(
+                credential.failures,
+                credential.last_failed_at.unwrap_or(0),
+                now,
+            ) {
+                Standing::Open => {}
+                Standing::Paused { wait_ms } => {
+                    return Ok(FactorOutcome::Blocked(Blocked::Paused { wait_ms }));
+                }
+                Standing::Locked => return Ok(FactorOutcome::Blocked(Blocked::Locked)),
+            }
+            let secret = Secret::parse(&credential.data)
                 .map_err(|_bad| DbError::Corrupt("a stored TOTP secret is not valid"))?;
-            let Some(step) = verify(&secret, now.div_euclid(1000), *code, last_step) else {
-                return Ok(FactorOutcome::Rejected);
-            };
-            let updated = tx.execute(
-                "UPDATE credentials SET last_step = ?1, last_used_at = ?2
-                 WHERE user_id = ?3 AND kind = 'totp'
-                   AND (last_step IS NULL OR last_step < ?1)",
-                params![step, now, user_id],
-            )?;
-            Ok(if updated == 1 {
-                FactorOutcome::Accepted(Used::Totp)
-            } else {
-                FactorOutcome::Rejected
-            })
+            match verify(&secret, now.div_euclid(1000), *code, credential.last_step) {
+                None => None,
+                Some(step) => {
+                    let updated = tx.execute(
+                        "UPDATE credentials SET last_step = ?1, last_used_at = ?2
+                         WHERE user_id = ?3 AND kind = 'totp'
+                           AND (last_step IS NULL OR last_step < ?1)",
+                        params![step, now, user_id],
+                    )?;
+                    (updated == 1).then_some(Used::Totp)
+                }
+            }
         }
         SecondFactor::Recovery(code) => {
             let used = tx.execute(
@@ -257,21 +399,31 @@ fn consume_factor(
                  WHERE user_id = ?2 AND code_hash = ?3 AND used_at IS NULL",
                 params![now, user_id, &recovery_hash(code)[..]],
             )?;
-            if used != 1 {
-                return Ok(FactorOutcome::Rejected);
+            if used == 1 {
+                audit(
+                    tx,
+                    now,
+                    Some(&actor(user_id)),
+                    "recovery_code.used",
+                    USER_KIND,
+                    &user_id.to_string(),
+                )?;
+                Some(Used::RecoveryCode {
+                    remaining: remaining_codes(tx, user_id)?,
+                })
+            } else {
+                None
             }
-            audit(
-                tx,
-                now,
-                Some(&actor(user_id)),
-                "recovery_code.used",
-                USER_KIND,
-                &user_id.to_string(),
-            )?;
-            Ok(FactorOutcome::Accepted(Used::RecoveryCode {
-                remaining: remaining_codes(tx, user_id)?,
-            }))
         }
+    };
+    match accepted {
+        Some(used) => {
+            reset_failures(tx, user_id)?;
+            Ok(FactorOutcome::Accepted(used))
+        }
+        None => Ok(FactorOutcome::Rejected(record_failure(
+            tx, user_id, credential, event, now,
+        )?)),
     }
 }
 
@@ -291,17 +443,18 @@ impl Database {
     /// [`DbError::Sqlite`], [`DbError::Corrupt`] or [`DbError::Poisoned`].
     pub fn second_factor_status(&self, user_id: i64) -> Result<SecondFactorStatus, DbError> {
         let conn = self.lock()?;
-        let credential: Option<Option<i64>> = conn
+        let credential: Option<(Option<i64>, i64, Option<i64>)> = conn
             .query_row(
-                "SELECT confirmed_at FROM credentials WHERE user_id = ?1 AND kind = 'totp'",
+                "SELECT confirmed_at, failed_attempts, last_failed_at FROM credentials
+                 WHERE user_id = ?1 AND kind = 'totp'",
                 [user_id],
-                |row| row.get(0),
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
             )
             .optional()?;
-        let (totp, enabled_at) = match credential {
-            None => (TotpState::Off, None),
-            Some(None) => (TotpState::Pending, None),
-            Some(Some(at)) => (TotpState::Active, Some(at)),
+        let (totp, enabled_at, failed_attempts, last_failed_at) = match credential {
+            None => (TotpState::Off, None, 0, None),
+            Some((None, failures, last)) => (TotpState::Pending, None, failures, last),
+            Some((Some(at), failures, last)) => (TotpState::Active, Some(at), failures, last),
         };
         let generated_at: Option<i64> = conn.query_row(
             "SELECT MAX(created_at) FROM recovery_codes WHERE user_id = ?1",
@@ -313,6 +466,9 @@ impl Database {
             enabled_at,
             recovery_codes_remaining: remaining_codes(&conn, user_id)?,
             recovery_codes_generated_at: generated_at,
+            failed_attempts: u32::try_from(failed_attempts)
+                .map_err(|_range| DbError::Corrupt("a stored failure count is out of range"))?,
+            last_failed_at,
         })
     }
 
@@ -365,7 +521,9 @@ impl Database {
     /// Confirms the pending TOTP credential with a code of the app: it becomes active, the
     /// recovery codes `hashes` replace any older ones, and every session of the account except
     /// `keep` ends (a stolen session must not outlive the second factor). The code's step is
-    /// recorded, so it does not work again as a login code.
+    /// recorded, so it does not work again as a login code. With a `rotation`, the kept session
+    /// gets new tokens in the same transaction (a copy of its old token is as dead as the other
+    /// sessions); [`Confirmation::NoSession`] when it is gone, and then nothing changed.
     ///
     /// # Errors
     ///
@@ -376,6 +534,7 @@ impl Database {
         code: &Code,
         hashes: &[RecoveryHash],
         keep: Option<i64>,
+        rotation: Option<&Rotation>,
         now: i64,
     ) -> Result<Confirmation, DbError> {
         let mut conn = self.lock()?;
@@ -412,22 +571,34 @@ impl Database {
             &user_id.to_string(),
         )?;
         let ended_sessions = end_other_sessions(&tx, user_id, keep, now)?;
+        if let (Some(id), Some(rotation)) = (keep, rotation)
+            && !rotate_in(&tx, id, rotation, now)?
+        {
+            return Ok(Confirmation::NoSession);
+        }
         tx.commit()?;
         Ok(Confirmation::Confirmed { ended_sessions })
     }
 
     /// Switches the second factor off: the TOTP credential (pending or active), the recovery
-    /// codes and the open challenges go, and every session except `keep` ends. `false` when
-    /// there was nothing to remove.
+    /// codes and the open challenges go, and every session except `keep` ends. With a
+    /// `rotation`, the kept session gets new tokens in the same transaction
+    /// ([`Disabling::NoSession`] when it is gone, and then nothing changed).
     ///
     /// # Errors
     ///
     /// [`DbError::Sqlite`] or [`DbError::Poisoned`].
-    pub fn disable_totp(&self, user_id: i64, keep: Option<i64>, now: i64) -> Result<bool, DbError> {
+    pub fn disable_totp(
+        &self,
+        user_id: i64,
+        keep: Option<i64>,
+        rotation: Option<&Rotation>,
+        now: i64,
+    ) -> Result<Disabling, DbError> {
         let mut conn = self.lock()?;
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let Some(was_active) = remove_second_factor(&tx, user_id)? else {
-            return Ok(false);
+            return Ok(Disabling::NothingToDisable);
         };
         audit(
             &tx,
@@ -441,8 +612,13 @@ impl Database {
         if was_active {
             let _ended = end_other_sessions(&tx, user_id, keep, now)?;
         }
+        if let (Some(id), Some(rotation)) = (keep, rotation)
+            && !rotate_in(&tx, id, rotation, now)?
+        {
+            return Ok(Disabling::NoSession);
+        }
         tx.commit()?;
-        Ok(true)
+        Ok(Disabling::Disabled)
     }
 
     /// Switches the second factor of an account off for its operator (the command line: the
@@ -585,18 +761,32 @@ impl Database {
         let Some((id, user_id, expires_at, failures)) = row else {
             return Ok(ChallengeOutcome::Unknown);
         };
-        let outcome = if now >= expires_at {
+        // Expired, or the account switched its second factor off since: nothing to check.
+        let credential = if now >= expires_at {
             None
         } else {
-            Some(consume_factor(&tx, user_id, factor, now)?)
+            load_credential(&tx, user_id)?
         };
+        let outcome = credential
+            .map(|credential| {
+                consume_factor(
+                    &tx,
+                    user_id,
+                    &credential,
+                    factor,
+                    LOGIN_SECOND_FACTOR_FAILED,
+                    now,
+                )
+            })
+            .transpose()?;
         let result = match outcome {
             Some(FactorOutcome::Accepted(used)) => {
                 let _rows =
                     tx.execute("DELETE FROM second_factor_challenges WHERE id = ?1", [id])?;
                 ChallengeOutcome::Accepted { user_id, used }
             }
-            Some(FactorOutcome::Rejected) => {
+            Some(FactorOutcome::Blocked(blocked)) => ChallengeOutcome::Blocked { user_id, blocked },
+            Some(FactorOutcome::Rejected(failure)) => {
                 let failures = failures.saturating_add(1);
                 if failures >= MAX_CHALLENGE_FAILURES {
                     let _rows =
@@ -607,10 +797,9 @@ impl Database {
                         params![failures, id],
                     )?;
                 }
-                ChallengeOutcome::Rejected { user_id }
+                ChallengeOutcome::Rejected { user_id, failure }
             }
-            // Expired, or the account switched its second factor off since: nothing to answer.
-            Some(FactorOutcome::NotEnrolled) | None => {
+            None => {
                 let _rows =
                     tx.execute("DELETE FROM second_factor_challenges WHERE id = ?1", [id])?;
                 ChallengeOutcome::Unknown
@@ -622,7 +811,10 @@ impl Database {
 
     /// Marks a session as stepped up at `now` (the password was checked by the caller): an
     /// account with an active second factor must give one too. A right code is used up like at
-    /// a login.
+    /// a login, a wrong one is counted like at a login (the transaction commits the count).
+    /// With a `rotation`, the session gets new tokens in the same transaction, so a copy of
+    /// its old token never counts as stepped up ([`StepUpOutcome::NoSession`] when the session
+    /// is gone, and then nothing changed).
     ///
     /// # Errors
     ///
@@ -632,21 +824,30 @@ impl Database {
         session_id: i64,
         user_id: i64,
         factor: Option<&SecondFactor>,
+        rotation: Option<&Rotation>,
         now: i64,
     ) -> Result<StepUpOutcome, DbError> {
         let mut conn = self.lock()?;
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        if is_active(&tx, user_id)? {
+        if let Some(credential) = load_credential(&tx, user_id)? {
             let Some(factor) = factor else {
                 return Ok(StepUpOutcome::SecondFactorRequired);
             };
-            match consume_factor(&tx, user_id, factor, now)? {
+            match consume_factor(
+                &tx,
+                user_id,
+                &credential,
+                factor,
+                STEP_UP_SECOND_FACTOR_FAILED,
+                now,
+            )? {
                 FactorOutcome::Accepted(_used) => {}
-                // `NotEnrolled` cannot happen inside this write transaction; it is refused like
-                // a wrong code anyway.
-                FactorOutcome::Rejected | FactorOutcome::NotEnrolled => {
-                    return Ok(StepUpOutcome::Rejected);
+                FactorOutcome::Rejected(failure) => {
+                    // The count and its audit row are the result of this attempt: keep them.
+                    tx.commit()?;
+                    return Ok(StepUpOutcome::Rejected(failure));
                 }
+                FactorOutcome::Blocked(blocked) => return Ok(StepUpOutcome::Blocked(blocked)),
             }
         }
         let marked = tx.execute(
@@ -655,6 +856,11 @@ impl Database {
         )?;
         if marked != 1 {
             return Ok(StepUpOutcome::NoSession);
+        }
+        if let Some(rotation) = rotation {
+            // The session exists: the update above matched it inside this write transaction, so
+            // nothing can end it before the commit.
+            let _exists = rotate_in(&tx, session_id, rotation, now)?;
         }
         audit(
             &tx,

@@ -1,5 +1,8 @@
 //! The optional mailer (A-10, SPEC 6, ADR 0015): a bounded queue in memory, a worker that turns a
-//! request for a reset link into a mail and delivers it, with retries and back-off.
+//! request for a reset link into a mail and delivers it, with retries and back-off. It also
+//! carries the one other mail of the app, the notice to the owner of an account whose second
+//! factor is being guessed ([`FailureJob`], ADR 0020 addendum): it holds only an account id and
+//! what happened, and the text has no secret, code or link.
 //!
 //! - **Optional.** The mailer works only while the settings group `smtp` exists
 //!   ([`smtp_settings`]); it is read for every job and every attempt, so an admin who sets
@@ -34,7 +37,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use stuffcloud_core::account::{Email, Identifier};
-use stuffcloud_core::mail::{Language, ResetMail, retry_delay};
+use stuffcloud_core::mail::{FailureMail, Language, Rendered, ResetMail, retry_delay};
+use stuffcloud_core::second_factor::FailureAlert;
 use stuffcloud_core::session::MINUTE_MS;
 use stuffcloud_core::smtp::{SecretRef, Smtp};
 use stuffcloud_core::token::Token;
@@ -83,6 +87,25 @@ pub struct ResetJob {
     pub language: Language,
 }
 
+/// A notice to the owner of an account that wrong second-factor codes were given for it (#283):
+/// what the queue holds, nothing secret. The mail goes to the address stored for the account.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FailureJob {
+    /// The account.
+    pub user_id: i64,
+    /// What happened.
+    pub alert: FailureAlert,
+}
+
+/// What the queue holds.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Job {
+    /// A request for a reset link.
+    Reset(ResetJob),
+    /// A notice about wrong second-factor codes.
+    Failure(FailureJob),
+}
+
 /// Why a job was not queued.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Rejected {
@@ -95,7 +118,7 @@ pub enum Rejected {
 /// The sending side of the queue. Cheap to clone.
 #[derive(Debug, Clone)]
 pub struct Mailer {
-    queue: Option<mpsc::Sender<ResetJob>>,
+    queue: Option<mpsc::Sender<Job>>,
 }
 
 impl Mailer {
@@ -124,6 +147,20 @@ impl Mailer {
     ///
     /// [`Rejected::Full`] when the queue is full, [`Rejected::Unavailable`] without a worker.
     pub fn submit(&self, job: ResetJob) -> Result<(), Rejected> {
+        self.enqueue(Job::Reset(job))
+    }
+
+    /// Puts a notice about wrong second-factor codes in the queue without waiting. The caller
+    /// does not depend on it: without a mailer, or with a full queue, the notice is dropped.
+    ///
+    /// # Errors
+    ///
+    /// [`Rejected::Full`] when the queue is full, [`Rejected::Unavailable`] without a worker.
+    pub fn submit_failure(&self, job: FailureJob) -> Result<(), Rejected> {
+        self.enqueue(Job::Failure(job))
+    }
+
+    fn enqueue(&self, job: Job) -> Result<(), Rejected> {
         match self.queue.as_ref().map(|queue| queue.try_send(job)) {
             Some(Ok(())) => Ok(()),
             Some(Err(mpsc::error::TrySendError::Full(_job))) => Err(Rejected::Full),
@@ -188,7 +225,7 @@ impl Delivery {
 /// The receiving side of the queue.
 #[derive(Debug)]
 pub struct Worker {
-    receiver: mpsc::Receiver<ResetJob>,
+    receiver: mpsc::Receiver<Job>,
 }
 
 impl Worker {
@@ -412,10 +449,72 @@ async fn deliver(state: &AppState, delivery: &Delivery, prepared: &Prepared) {
     }
 }
 
+/// What happens to a job after the answer of the request that queued it.
+async fn handle(state: &AppState, delivery: &Delivery, job: Job) {
+    match job {
+        Job::Reset(job) => handle_reset(state, delivery, job).await,
+        Job::Failure(job) => handle_failure(state, delivery, job).await,
+    }
+}
+
+/// The `Message-ID` of a mail: in the domain of the sender, never in the name of the host the
+/// app runs on. (A sender that is not valid fails the delivery for good.)
+fn message_id(smtp: &Smtp, id: [u8; stuffcloud_core::token::TOKEN_BYTES]) -> String {
+    let domain = smtp
+        .from_address()
+        .and_then(|from| from.as_str().rsplit('@').next().map(str::to_owned))
+        .unwrap_or_else(|| "localhost.invalid".to_owned());
+    format!("<{}@{domain}>", Token::from_bytes(id).to_hex())
+}
+
+/// The notice to the owner of an account whose second factor is being guessed: looks the
+/// account up, writes the text in both languages and delivers it. An account without an e-mail
+/// address, without the mailer set up or that is gone gets nothing, quietly.
+async fn handle_failure(state: &AppState, delivery: &Delivery, job: FailureJob) {
+    let smtp = match smtp_settings(state).await {
+        Ok(Some(smtp)) => smtp,
+        Ok(None) => {
+            state.metrics().record_mail(RESULT_NOT_CONFIGURED);
+            return;
+        }
+        Err(_problem) => return,
+    };
+    let user_id = job.user_id;
+    let Ok(Some(profile)) = state.db(move |db| db.profile(user_id)).await else {
+        return;
+    };
+    let Some(address) = profile.email else {
+        return;
+    };
+    let Ok(to) = Email::parse(&address) else {
+        tracing::error!(target: "stuffcloud::mail", "a stored e-mail address is not valid");
+        return;
+    };
+    let mut id = [0_u8; stuffcloud_core::token::TOKEN_BYTES];
+    if let Err(error) = getrandom::fill(&mut id) {
+        tracing::error!(target: "stuffcloud::mail", %error, "no random bytes for a message id");
+        return;
+    }
+    let app = state.auth().app_origin.to_string();
+    let rendered: Rendered = FailureMail {
+        alert: job.alert,
+        app: &app,
+        login: &profile.user.login,
+    }
+    .render_bilingual();
+    let prepared = Prepared {
+        to,
+        subject: rendered.subject,
+        text: rendered.text,
+        message_id: message_id(&smtp, id),
+    };
+    deliver(state, delivery, &prepared).await;
+}
+
 /// Everything that happens to one request for a reset link after the answer: the lookup, the
 /// token, the text and the delivery. Anything but a mail to send ends quietly (the request was
 /// answered like every other one).
-async fn handle(state: &AppState, delivery: &Delivery, job: ResetJob) {
+async fn handle_reset(state: &AppState, delivery: &Delivery, job: ResetJob) {
     let smtp = match smtp_settings(state).await {
         Ok(Some(smtp)) => smtp,
         Ok(None) => {
@@ -466,17 +565,11 @@ async fn handle(state: &AppState, delivery: &Delivery, job: ResetJob) {
         valid_minutes: RESET_TTL_MS / MINUTE_MS,
     }
     .render();
-    // The `Message-ID` is in the domain of the sender, never in the name of the host the app
-    // runs on. (A sender that is not valid fails the delivery for good.)
-    let domain = smtp
-        .from_address()
-        .and_then(|from| from.as_str().rsplit('@').next().map(str::to_owned))
-        .unwrap_or_else(|| "localhost.invalid".to_owned());
     let prepared = Prepared {
         to,
         subject: rendered.subject,
         text: rendered.text,
-        message_id: format!("<{}@{domain}>", Token::from_bytes(id).to_hex()),
+        message_id: message_id(&smtp, id),
     };
     deliver(state, delivery, &prepared).await;
 }
@@ -809,6 +902,153 @@ mod tests {
         // A queue never has room for zero jobs.
         let (mailer, _worker) = Mailer::queue(0);
         assert_eq!(mailer.submit(job()), Ok(()));
+    }
+
+    fn notice(user_id: i64, alert: FailureAlert) -> FailureJob {
+        FailureJob { user_id, alert }
+    }
+
+    #[tokio::test]
+    async fn the_queue_takes_notices_of_wrong_codes_too_and_says_why_it_refuses() {
+        let job = || notice(1, FailureAlert::Paused);
+        assert_eq!(
+            Mailer::disabled().submit_failure(job()),
+            Err(Rejected::Unavailable)
+        );
+        let (mailer, worker) = Mailer::queue(1);
+        assert_eq!(mailer.submit_failure(job()), Ok(()));
+        // Reset requests and notices share the room.
+        assert_eq!(mailer.clone().submit_failure(job()), Err(Rejected::Full));
+        assert_eq!(
+            mailer.submit(self::job("alice", Language::En)),
+            Err(Rejected::Full)
+        );
+        drop(worker);
+        assert_eq!(mailer.submit_failure(job()), Err(Rejected::Unavailable));
+    }
+
+    fn user_id_of(state: &AppState, login: &str) -> i64 {
+        state
+            .database()
+            .user_by_login(&Login::parse(login).unwrap())
+            .unwrap()
+            .unwrap()
+            .id
+    }
+
+    #[tokio::test]
+    async fn a_notice_of_wrong_codes_goes_to_the_stored_address_in_both_languages() {
+        let log = capture();
+        let recording = Recording::new();
+        let state = state_with_recording(&log, &recording);
+        store(&state, &smtp());
+        alice(&state);
+        let id = user_id_of(&state, "alice");
+        assert_eq!(
+            state
+                .mailer()
+                .submit_failure(notice(id, FailureAlert::Locked)),
+            Ok(())
+        );
+        until(|| recording.sent().len() == 1).await;
+        let mail = recording.sent().remove(0);
+        assert_eq!(mail.to.as_str(), "alice@example.org");
+        assert_eq!(mail.from.as_str(), "noreply@example.com");
+        assert_eq!(
+            mail.subject,
+            "stuffcloud: your second factor is locked / stuffcloud: dein zweiter Faktor ist gesperrt"
+        );
+        assert!(mail.text.starts_with("Hello alice,"), "{}", mail.text);
+        assert!(mail.text.contains("\nHallo alice,"), "{}", mail.text);
+        assert!(
+            mail.text.contains("https://app.example.com"),
+            "{}",
+            mail.text
+        );
+        // No link, no token, no code: nothing a reader could act on but the advice in words.
+        assert!(!mail.text.contains("#token"), "{}", mail.text);
+        assert!(!mail.text.contains("http://"), "{}", mail.text);
+        assert!(!mail.text.contains("password-reset"), "{}", mail.text);
+        assert!(mail.message_id.starts_with('<') && mail.message_id.ends_with("@example.com>"));
+        assert_eq!(mail.message_id.len(), 1 + 64 + "@example.com>".len());
+        until(|| metrics_of(&state).contains(&counter("sent", 1))).await;
+        let text = log.text();
+        assert!(text.contains("mail delivered"), "{text}");
+        for fragment in [
+            "alice",
+            "example.org",
+            "noreply",
+            "smtp.example.com",
+            PASSWORD,
+        ] {
+            assert!(!text.contains(fragment), "{fragment} in {text}");
+        }
+        // The other alert says the other thing.
+        state
+            .mailer()
+            .submit_failure(notice(id, FailureAlert::Paused))
+            .unwrap();
+        until(|| recording.sent().len() == 2).await;
+        assert_eq!(
+            recording.sent()[1].subject,
+            "stuffcloud: wrong codes for your second factor / stuffcloud: falsche Codes f\u{fc}r deinen zweiten Faktor"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_notice_goes_to_nobody_without_an_address_or_an_account() {
+        let log = capture();
+        let recording = Recording::new();
+        let state = state_with_recording(&log, &recording);
+        store(&state, &smtp());
+        let login = Login::parse("carol").unwrap();
+        let _created = state
+            .database()
+            .register(
+                &NewAccount {
+                    login: &login,
+                    email: None,
+                    role: Role::User,
+                    password_hash: "phc",
+                },
+                None,
+                1,
+            )
+            .unwrap();
+        let carol = user_id_of(&state, "carol");
+        state
+            .mailer()
+            .submit_failure(notice(carol, FailureAlert::Locked))
+            .unwrap();
+        state
+            .mailer()
+            .submit_failure(notice(i64::MAX, FailureAlert::Locked))
+            .unwrap();
+        // A job that nothing came of is not the end of the worker: a mail after it goes out.
+        alice(&state);
+        let id = user_id_of(&state, "alice");
+        state
+            .mailer()
+            .submit_failure(notice(id, FailureAlert::Paused))
+            .unwrap();
+        until(|| recording.sent().len() == 1).await;
+        assert_eq!(recording.sent()[0].to.as_str(), "alice@example.org");
+        assert_eq!(recording.attempts(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_notice_without_mail_settings_is_dropped_and_counted() {
+        let log = capture();
+        let recording = Recording::new();
+        let state = state_with_recording(&log, &recording);
+        alice(&state);
+        let id = user_id_of(&state, "alice");
+        state
+            .mailer()
+            .submit_failure(notice(id, FailureAlert::Locked))
+            .unwrap();
+        until(|| metrics_of(&state).contains(&counter("not_configured", 1))).await;
+        assert_eq!(recording.attempts(), 0);
     }
 
     #[tokio::test]

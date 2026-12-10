@@ -17,8 +17,8 @@ use crate::metrics;
 use crate::problem::ProblemBody;
 use crate::resource::{FieldChange, ResourceMeta, WriteChange};
 use crate::second_factor::{
-    self, RecoveryCodes, SecondFactorChallenge, SecondFactorState, StepUpState, TotpEnrolment,
-    TotpStatus,
+    self, RecoveryCodes, RotatedSession, SecondFactorChallenge, SecondFactorState, StepUpState,
+    TotpConfirmed, TotpEnrolment, TotpStatus,
 };
 use crate::sessions::{self, EndedSessions, SessionState, SessionTimes, SessionUser};
 use crate::settings;
@@ -97,6 +97,8 @@ use stuffcloud_core::second_factor::{SecondFactorLoginRequest, StepUpRequest, To
         TotpStatus,
         TotpEnrolment,
         RecoveryCodes,
+        TotpConfirmed,
+        RotatedSession,
         SecondFactorChallenge,
         StepUpState,
         InvitationRequest,

@@ -9,7 +9,10 @@
 use proptest::prelude::*;
 use stuffcloud_core::base32;
 use stuffcloud_core::recovery::{CODE_BYTES, RecoveryCode};
-use stuffcloud_core::second_factor::{STEP_UP_MS, SecondFactor, step_up_active};
+use stuffcloud_core::second_factor::{
+    FAILURE_WAIT_MAX_MS, FREE_FAILURES, FailureAlert, LOCK_AFTER_FAILURES, STEP_UP_MS,
+    SecondFactor, Standing, alert, next_failures, standing, step_up_active,
+};
 use stuffcloud_core::totp::{
     Code, DIGITS, DRIFT_STEPS, SECRET_BYTES, SECRET_TEXT_LEN, Secret, code_at, provisioning_uri,
     step_at, verify,
@@ -24,7 +27,115 @@ fn secret() -> impl Strategy<Value = Secret> {
     any::<[u8; SECRET_BYTES]>().prop_map(Secret::from_bytes)
 }
 
+/// What can happen to the count of wrong second factors of an account.
+#[derive(Debug, Clone, Copy)]
+enum Event {
+    /// A wrong second factor.
+    Wrong,
+    /// A right password and nothing more (the login stopped at the challenge).
+    PasswordOnly,
+    /// A right code or recovery code.
+    Right,
+    /// A restart of the app (the count is stored, so nothing changes).
+    Restart,
+}
+
+fn event() -> impl Strategy<Value = Event> {
+    prop_oneof![
+        6 => Just(Event::Wrong),
+        2 => Just(Event::PasswordOnly),
+        1 => Just(Event::Right),
+        1 => Just(Event::Restart),
+    ]
+}
+
 proptest! {
+    #[test]
+    fn the_count_only_grows_until_a_right_second_factor_resets_it(
+        events in prop::collection::vec(event(), 0..200),
+    ) {
+        let mut count = 0_u32;
+        let mut alerts_since_reset = 0;
+        for event in events {
+            let before = count;
+            match event {
+                Event::Wrong => {
+                    count = next_failures(count);
+                    prop_assert!(count >= before);
+                    if before < LOCK_AFTER_FAILURES {
+                        prop_assert_eq!(count, before + 1);
+                    } else {
+                        prop_assert_eq!(count, LOCK_AFTER_FAILURES);
+                    }
+                    alerts_since_reset += usize::from(alert(before, count).is_some());
+                }
+                Event::PasswordOnly | Event::Restart => prop_assert_eq!(count, before),
+                Event::Right => {
+                    count = 0;
+                    alerts_since_reset = 0;
+                }
+            }
+            prop_assert!(count <= LOCK_AFTER_FAILURES);
+            // However long the attack, the owner hears of it at most twice between two right codes.
+            prop_assert!(alerts_since_reset <= 2);
+        }
+    }
+
+    #[test]
+    fn the_standing_never_gets_better_with_more_failures(
+        failures in 0_u32..40,
+        last in 0_i64..4_000_000_000_000,
+        later in 0_i64..100_000_000,
+    ) {
+        let now = last + later;
+        let rank = |standing: Standing| match standing {
+            Standing::Open => 0,
+            Standing::Paused { .. } => 1,
+            Standing::Locked => 2,
+        };
+        // One more failure at the same moment is never a better standing.
+        prop_assert!(
+            rank(standing(next_failures(failures), now, now)) >= rank(standing(failures, now, now))
+        );
+        // The wait of a paused account is within the rule and ends with time.
+        if let Standing::Paused { wait_ms } = standing(failures, last, now) {
+            prop_assert!((1..=FAILURE_WAIT_MAX_MS).contains(&wait_ms));
+            prop_assert!(failures > FREE_FAILURES && failures < LOCK_AFTER_FAILURES);
+            prop_assert_eq!(standing(failures, last, now + wait_ms), Standing::Open);
+            prop_assert_eq!(
+                standing(failures, last, now + wait_ms - 1),
+                Standing::Paused { wait_ms: 1 }
+            );
+        }
+        // Free failures are open, the lock is locked, whatever the time.
+        if failures <= FREE_FAILURES {
+            prop_assert_eq!(standing(failures, last, now), Standing::Open);
+        }
+        if failures >= LOCK_AFTER_FAILURES {
+            prop_assert_eq!(standing(failures, last, now), Standing::Locked);
+        }
+    }
+
+    #[test]
+    fn an_alert_is_only_for_a_crossing(before in 0_u32..40, step in 0_u32..3) {
+        let after = next_failures(before).min(before + step);
+        match alert(before, after) {
+            Some(FailureAlert::Paused) => {
+                prop_assert!(before <= FREE_FAILURES && after > FREE_FAILURES);
+                prop_assert!(after < LOCK_AFTER_FAILURES);
+            }
+            Some(FailureAlert::Locked) => {
+                prop_assert!(before < LOCK_AFTER_FAILURES && after >= LOCK_AFTER_FAILURES);
+            }
+            None => {
+                let locks = before < LOCK_AFTER_FAILURES && after >= LOCK_AFTER_FAILURES;
+                let pauses = before <= FREE_FAILURES && after > FREE_FAILURES;
+                prop_assert!(!locks);
+                prop_assert!(!pauses);
+            }
+        }
+    }
+
     #[test]
     fn base32_round_trips(bytes in prop::collection::vec(any::<u8>(), 0..64)) {
         let text = base32::encode(&bytes);

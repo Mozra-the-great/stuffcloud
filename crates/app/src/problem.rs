@@ -39,6 +39,9 @@ pub enum ProblemKind {
     CsrfRejected,
     /// 403: the sign-up mode does not allow this registration.
     SignupClosed,
+    /// 403: too many wrong second-factor codes in a row; the authenticator app is locked until a
+    /// recovery code is used or the operator resets the second factor (A-05, ADR 0020).
+    SecondFactorLocked,
     /// 404: no such resource or route.
     NotFound,
     /// 409: the request does not fit the state of the resource (for example a second
@@ -78,9 +81,11 @@ impl ProblemKind {
         match self {
             Self::BadRequest | Self::MalformedBody => StatusCode::BAD_REQUEST,
             Self::Unauthenticated | Self::InvalidCredentials => StatusCode::UNAUTHORIZED,
-            Self::Forbidden | Self::StepUpRequired | Self::CsrfRejected | Self::SignupClosed => {
-                StatusCode::FORBIDDEN
-            }
+            Self::Forbidden
+            | Self::StepUpRequired
+            | Self::CsrfRejected
+            | Self::SignupClosed
+            | Self::SecondFactorLocked => StatusCode::FORBIDDEN,
             Self::NotFound => StatusCode::NOT_FOUND,
             Self::Conflict | Self::LimitReached | Self::MailNotConfigured => StatusCode::CONFLICT,
             Self::TooManyRequests => StatusCode::TOO_MANY_REQUESTS,
@@ -105,6 +110,7 @@ impl ProblemKind {
             Self::Unauthenticated => Some("unauthenticated"),
             Self::InvalidCredentials => Some("invalid-credentials"),
             Self::SignupClosed => Some("signup-closed"),
+            Self::SecondFactorLocked => Some("second-factor-locked"),
             Self::Conflict => Some("conflict"),
             Self::LimitReached => Some("limit-reached"),
             Self::MailNotConfigured => Some("mail-not-configured"),
@@ -143,6 +149,7 @@ impl ProblemKind {
             Self::Unauthenticated => "Authentication required",
             Self::InvalidCredentials => "Invalid credentials",
             Self::SignupClosed => "Sign-up closed",
+            Self::SecondFactorLocked => "Second factor locked",
             Self::Conflict => "Conflict",
             Self::LimitReached => "Limit reached",
             Self::MailNotConfigured => "Mail not configured",
@@ -244,6 +251,27 @@ impl Problem {
         Self::retry_later(wait_ms, "the server is busy checking other passwords")
     }
 
+    /// The authenticator app of the account is paused after wrong codes in a row: the same 429
+    /// with `Retry-After`, with a detail that says why and that a recovery code works. Nothing
+    /// was checked or counted.
+    #[must_use]
+    pub fn second_factor_paused(wait_ms: i64) -> Self {
+        Self::retry_later(
+            wait_ms,
+            "too many wrong codes in a row, so the authenticator app is paused (a recovery code still works)",
+        )
+    }
+
+    /// The authenticator app of the account is locked after wrong codes in a row. Nothing was
+    /// checked or counted.
+    #[must_use]
+    pub fn second_factor_locked() -> Self {
+        Self::with_detail(
+            ProblemKind::SecondFactorLocked,
+            "too many wrong codes in a row, so the authenticator app is locked: use a recovery code, or ask the operator to reset the second factor",
+        )
+    }
+
     /// Too many mails are waiting to be sent: the same 429 with `Retry-After`. Nothing was
     /// queued or counted against an account.
     #[must_use]
@@ -317,7 +345,7 @@ mod tests {
 
     use super::*;
 
-    const ALL: [ProblemKind; 22] = [
+    const ALL: [ProblemKind; 23] = [
         ProblemKind::BadRequest,
         ProblemKind::MalformedBody,
         ProblemKind::Unauthenticated,
@@ -326,6 +354,7 @@ mod tests {
         ProblemKind::StepUpRequired,
         ProblemKind::CsrfRejected,
         ProblemKind::SignupClosed,
+        ProblemKind::SecondFactorLocked,
         ProblemKind::NotFound,
         ProblemKind::Conflict,
         ProblemKind::LimitReached,
@@ -360,6 +389,7 @@ mod tests {
                 (403, "Step-up required", t("step-up-required")),
                 (403, "Cross-site request refused", t("csrf-rejected")),
                 (403, "Sign-up closed", t("signup-closed")),
+                (403, "Second factor locked", t("second-factor-locked")),
                 (404, "Not found", t("not-found")),
                 (409, "Conflict", t("conflict")),
                 (409, "Limit reached", t("limit-reached")),
@@ -483,6 +513,15 @@ mod tests {
                 seconds.to_string().as_str()
             );
         }
+        let paused = Problem::second_factor_paused(61_000);
+        assert_eq!(paused.kind(), ProblemKind::TooManyRequests);
+        assert_eq!(paused.retry_after(), Some(61));
+        assert_eq!(
+            paused.body().detail.as_deref(),
+            Some(
+                "too many wrong codes in a row, so the authenticator app is paused (a recovery code still works); try again in 61 seconds"
+            )
+        );
         let busy = Problem::busy(1500);
         assert_eq!(busy.kind(), ProblemKind::TooManyRequests);
         assert_eq!(busy.retry_after(), Some(2));
@@ -497,6 +536,23 @@ mod tests {
         assert_eq!(Problem::new(ProblemKind::NotFound).retry_after(), None);
         let plain = Problem::new(ProblemKind::NotFound).into_response();
         assert!(plain.headers().get(RETRY_AFTER).is_none());
+    }
+
+    #[tokio::test]
+    async fn a_locked_second_factor_is_a_403_with_the_way_out() {
+        let problem = Problem::second_factor_locked();
+        assert_eq!(problem.kind(), ProblemKind::SecondFactorLocked);
+        assert_eq!(problem.retry_after(), None);
+        assert_eq!(
+            problem.body().detail.as_deref(),
+            Some(
+                "too many wrong codes in a row, so the authenticator app is locked: use a recovery code, or ask the operator to reset the second factor"
+            )
+        );
+        let response = problem.into_response();
+        assert_eq!(response.status(), StatusCode::FORBIDDEN);
+        assert!(response.headers().get(RETRY_AFTER).is_none());
+        assert_eq!(response.headers()[CONTENT_TYPE], PROBLEM_JSON);
     }
 
     #[test]

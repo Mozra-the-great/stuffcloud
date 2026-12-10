@@ -35,12 +35,14 @@ pub use accounts::{
     Profile, Registration, ResetIssue,
 };
 pub use auth::{
-    NewSession, RoleChange, Session, SessionLookup, TOUCH_INTERVAL_MS, TokenHash, User, token_hash,
+    NewSession, RoleChange, Rotation, Session, SessionLookup, TOUCH_INTERVAL_MS, TokenHash, User,
+    token_hash,
 };
 pub use migrate::{MIGRATIONS, Migration, MigrationReport};
 pub use second_factor::{
-    ChallengeOutcome, Confirmation, Enrolment, FactorOutcome, RecoveryHash, SecondFactorStatus,
-    StepUpOutcome, TotpState, Used, recovery_hash,
+    Blocked, ChallengeOutcome, Confirmation, Disabling, Enrolment, FactorOutcome, Failure,
+    LOGIN_SECOND_FACTOR_FAILED, RecoveryHash, SECOND_FACTOR_LOCKED, STEP_UP_SECOND_FACTOR_FAILED,
+    SecondFactorStatus, StepUpOutcome, TotpState, Used, recovery_hash,
 };
 pub use store::{
     AuditEntry, BootstrapOutcome, Change, DeleteOutcome, Preconditions, PutOutcome, Stored,
@@ -215,10 +217,10 @@ mod tests {
             db.check_schema(),
             Err(DbError::SchemaOutdated {
                 found: 0,
-                expected: 4
+                expected: 5
             })
         ));
-        assert_eq!(db.migrate().unwrap().applied, vec![1, 2, 3, 4]);
+        assert_eq!(db.migrate().unwrap().applied, vec![1, 2, 3, 4, 5]);
         db.check_schema().unwrap();
         assert_eq!(db.migrate().unwrap().applied, Vec::<u32>::new());
         let conn = db.lock().unwrap();

@@ -71,6 +71,18 @@ confirmed for five minutes after the login and after each `POST /api/v1/auth/ste
 that request with the password (and a code of the second factor, if the account has one), then
 repeat the operation. An API token never passes it: these operations need a browser session.
 
+<a id="second-factor-locked"></a>
+## second-factor-locked (403)
+
+The authenticator app of the account is locked for the second step of a login and for a step-up:
+20 wrong codes or recovery codes in a row were given since the last right one (A-05, ADR 0020
+addendum). The code was not checked. This is only ever the answer to a request that already holds
+the password (a challenge of the password step, or a session), so it says nothing to a stranger. A
+right recovery code (`POST /api/v1/auth/login/second-factor` with a recovery code) unlocks it, and
+so does the operator (`stuffcloud-app 2fa-reset <login>`, which switches the second factor off).
+Before the lock the same wrong codes pause the app with a [too-many-requests](#too-many-requests)
+answer (the detail says so; a recovery code still works).
+
 <a id="csrf-rejected"></a>
 ## csrf-rejected (403)
 
@@ -172,6 +184,10 @@ Too many failed attempts: logins per client address and per login name, wrong re
 registrations per client address (SPEC 6). The attempt was not checked. The `Retry-After` header
 gives the seconds until the next attempt is checked; the wait doubles with every further
 failure, up to 15 minutes (registrations: one hour). It is a backoff, never a lockout.
+Wrong second-factor codes have an own, persistent rule (ADR 0020 addendum): after five in a row
+the authenticator app is paused for 1 minute, doubling with every further wrong code up to 6
+hours, and locked at 20 ([second-factor-locked](#second-factor-locked)); the answer says that a
+recovery code still works.
 Attempts that are still being checked count too, so a burst of parallel requests gets no more
 checks than the same requests one after another. The same type, with the detail "the server is
 busy checking other passwords", answers a request that found the password-hashing queue full;

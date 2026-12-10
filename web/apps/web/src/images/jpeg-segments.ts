@@ -40,6 +40,15 @@ function startsWith(bytes: Uint8Array, at: number, text: string): boolean {
   return true;
 }
 
+/** The markers of the segments that are the picture (see `keeps`). */
+function isStructure(marker: number): boolean {
+  return (
+    (marker >= 0xc0 && marker <= 0xcf && marker !== 0xc8) ||
+    marker === SOS ||
+    (marker >= 0xdb && marker <= 0xdd)
+  );
+}
+
 /** Whether the segment with this marker, at `at` (its length field), stays. */
 function keeps(bytes: Uint8Array, marker: number, at: number, length: number): boolean {
   if (marker === APP0) {
@@ -48,8 +57,10 @@ function keeps(bytes: Uint8Array, marker: number, at: number, length: number): b
   if (marker === APP14) {
     return length === ADOBE_LENGTH && startsWith(bytes, at + 2, ADOBE);
   }
-  // `APP1` to `APP13`, `APP15` and `COM` go; every other segment is part of the picture.
-  return !((marker >= 0xe1 && marker <= 0xef) || marker === 0xfe);
+  // Everything else stays only when it is part of the picture: a frame header (`SOF0` to `SOF15` but `JPG`), the tables
+  // (`DHT`, `DAC`, `DQT`) and `DNL`, `DRI` and the scan header. Every other segment goes: `APP1` to `APP13`, `APP15`,
+  // `COM`, the reserved `JPG0` to `JPG13` and the rest of the reserved markers can hold anything.
+  return isStructure(marker);
 }
 
 /**

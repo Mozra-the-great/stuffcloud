@@ -17,6 +17,7 @@ import { fitsAvif, fitsOptimiser } from './limits.ts';
 import type {
   Comparison,
   ConvertInput,
+  ConvertIssue,
   ConvertOutput,
   ConvertSettings,
   InspectInput,
@@ -62,6 +63,22 @@ export async function inspectFile(input: InspectInput): Promise<InspectOutput> {
 /** The format a file is saved as. */
 export function targetFormat(settings: ConvertSettings, input: InputFormat): ConvertFormat {
   return settings.format === 'same' ? sameConvertFormat(input) : settings.format;
+}
+
+/** Why a picture of this size cannot go to the WebAssembly codec the settings ask for (their memory is the limit), or `undefined`. */
+function codecRefusal(
+  format: ConvertFormat,
+  settings: ConvertSettings,
+  width: number,
+  height: number,
+): ConvertIssue | undefined {
+  if (format === 'avif' && !fitsAvif(width, height)) {
+    return 'avif-too-large';
+  }
+  if (format === 'png' && settings.optimisePng && !fitsOptimiser(width, height)) {
+    return 'optimise-too-large';
+  }
+  return undefined;
 }
 
 /** The bytes of the result and the type to give them. */
@@ -116,13 +133,16 @@ export async function convertFile(
     const format = targetFormat(settings, checked.info.format);
     const shown = shownSize(checked.info);
     // The memory the two WebAssembly codecs need is known from the header: refuse before anything is decoded.
-    if (format === 'avif' && !fitsAvif(shown.width, shown.height)) {
-      return { kind: 'convert', ok: false, issue: 'avif-too-large' };
-    }
-    if (format === 'png' && settings.optimisePng && !fitsOptimiser(shown.width, shown.height)) {
-      return { kind: 'convert', ok: false, issue: 'optimise-too-large' };
+    const early = codecRefusal(format, settings, shown.width, shown.height);
+    if (early !== undefined) {
+      return { kind: 'convert', ok: false, issue: early };
     }
     const raster = await deps.decode(input.file);
+    // A file can look smaller than it is (an AVIF sequence names one size and the browser decodes another): the pixels are counted again.
+    const late = codecRefusal(format, settings, raster.width, raster.height);
+    if (late !== undefined) {
+      return { kind: 'convert', ok: false, issue: late };
+    }
     progress(1, 3);
     const blob = await save(raster, format, settings, deps);
     progress(2, 3);

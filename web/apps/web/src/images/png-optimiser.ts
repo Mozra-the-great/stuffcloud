@@ -1,6 +1,6 @@
-import * as glue from '@jsquash/oxipng/codec/pkg/squoosh_oxipng.js';
 import wasmUrl from '@jsquash/oxipng/codec/pkg/squoosh_oxipng_bg.wasm?url';
 import { loadAsset } from '../wasm/load.ts';
+import { instantiateOxipng, type OxipngInstance } from './oxipng-instance.ts';
 
 /**
  * The PNG optimiser: oxipng as WebAssembly, the file `squoosh_oxipng_bg.wasm` of `@jsquash/oxipng`
@@ -15,19 +15,7 @@ export const OXIPNG_WASM_BYTES = 164_172;
 /** oxipng's effort, 0 to 6: 2 is its default (the sizes and times of ADR 0021 were measured with it). */
 export const OXIPNG_LEVEL = 2;
 
-/** The module of the wasm-bindgen glue, as far as it is used here. */
-export interface OxipngGlue {
-  /** Instantiates the glue on a module that is compiled already (a new instance replaces the old one). */
-  readonly initSync: (module: WebAssembly.Module) => unknown;
-  readonly optimise: (
-    data: Uint8Array,
-    level: number,
-    interlace: boolean,
-    optimiseAlpha: boolean,
-  ) => Uint8Array;
-}
-
-/** oxipng could not read the picture it was given (the glue throws a string, not an `Error`). */
+/** oxipng could not read the picture it was given (the module throws an `Error` with the reason, or traps). */
 export class PngOptimiseError extends Error {
   constructor() {
     super('the PNG optimiser could not rewrite the file');
@@ -36,7 +24,8 @@ export class PngOptimiseError extends Error {
 }
 
 export interface OptimiserDeps {
-  readonly glue: OxipngGlue;
+  /** Makes a new instance of the compiled module (a fresh memory). */
+  readonly instantiate: (module: WebAssembly.Module) => OxipngInstance;
   /** Downloads and compiles the WebAssembly file. */
   readonly compile: () => Promise<WebAssembly.Module>;
 }
@@ -54,12 +43,12 @@ export function createPngOptimiser(
         compiled = undefined;
       });
     }
-    // Every picture gets a fresh instance: the memory of the last one is let go.
-    deps.glue.initSync(await compiled);
+    // Every picture gets a fresh instance: the memory of the last one is let go, and one that trapped is never used again.
+    const instance = deps.instantiate(await compiled);
     let out: Uint8Array;
     try {
       // Not lossy: no interlacing, and the colour of fully transparent pixels is left as it is.
-      out = deps.glue.optimise(png, OXIPNG_LEVEL, false, false);
+      out = instance.optimise(png, OXIPNG_LEVEL, false, false);
     } catch (failure: unknown) {
       // A memory error stays what it is, so the page can tell "out of memory" from "not a PNG".
       if (failure instanceof RangeError) {
@@ -73,7 +62,7 @@ export function createPngOptimiser(
 
 /** The optimiser the worker uses. */
 export const optimisePng = createPngOptimiser({
-  glue,
+  instantiate: instantiateOxipng,
   compile: async () =>
     WebAssembly.compile(await loadAsset(wasmUrl, { expectedBytes: OXIPNG_WASM_BYTES })),
 });

@@ -51,16 +51,20 @@ that does not share code with the thing that removes it.
 3. **How the two files are shipped.** Both are loaded as in ADR 0018: `?url` import of the `.wasm` (a file of the build in `/assets`,
    same origin), `loadAsset(url, { expectedBytes })` with the byte size pinned by a test against the installed package,
    `WebAssembly.compile`, a fresh instance for each picture so that the memory of a large picture is given back and a failed encode
-   never leaves a broken module. They are separate lazy chunks (`import()` in `worker.ts`): a worker that only reads headers or saves
-   JPEG never fetches them. The single-threaded builds are used (deep imports `@jsquash/avif/codec/enc/avif_enc.js`,
-   `@jsquash/oxipng/codec/pkg/squoosh_oxipng.js`), because the `_mt` builds need cross-origin isolation, which the strict-CSP static
+   never leaves a broken module. The AVIF module gets it through the Emscripten glue (`instantiateWasm`; a failed instantiation
+   rejects the job and does not hang it). The wasm-bindgen glue of oxipng keeps one instance for the whole worker (its `initSync` returns
+   early the second time: the security review found that), so `src/images/oxipng-instance.ts` binds the module's `optimise` export, its
+   allocator and its one import to an instance of its own, the part of that glue the call needs, and checks the exports it was written for. They are separate lazy chunks (`import()` in `worker.ts`): a worker that only reads headers or saves
+   JPEG never fetches them. The single-threaded builds are used (deep import `@jsquash/avif/codec/enc/avif_enc.js`; of
+   oxipng only the `.wasm` file is used), because the `_mt` builds need cross-origin isolation, which the strict-CSP static
    hosting of ADR 0017 does not give, and every emitted `.wasm` counts in the asset budget. `THIRD-PARTY-ASSETS.md` lists both files
    with their sha256 and licences. The first AVIF takes a download of 1.1 MiB gzip, the first optimised PNG of 76 KiB; the page says so
    next to the setting, and the offline service worker keeps the files after the first use (`docs/PERFORMANCE.md`).
 4. **Limits that follow from the memory of the two codecs.** libaom needs about 30 bytes a pixel, oxipng about the same, on top of the
    pixels the page holds. Measured on one laptop: 25 MP as AVIF took about 10 s and 0.7 GB, 25 MP through oxipng about 11 s and
    1.4 GB. AVIF output and the PNG optimiser therefore refuse pictures above 25 MP (`MAX_AVIF_PIXELS`, `MAX_OPTIMISE_PIXELS`), checked
-   from the header before anything is decoded, with a sentence that names the limit and what to do (choose another format, or turn the
+   from the header before anything is decoded and once more from the decoded pixels (a file can look smaller than it is: an AVIF
+   sequence names one size and the browser decodes another), with a sentence that names the limit and what to do (choose another format, or turn the
    option off). The limits for all image tools (50 MP, 16384 px a side, 128 MiB a file, 512 MiB, 1 GiB of results, 100 files) are
    those of ADR 0019. A `RangeError` or a WebAssembly `RuntimeError` about memory becomes "not enough memory".
 5. **AVIF as input has its own header reader.** `src/images/avif.ts` reads the `ftyp` brands and the `ispe` and `irot` properties of
@@ -75,13 +79,15 @@ that does not share code with the thing that removes it.
      (`APP2 ICC_PROFILE`, 472 bytes) into every canvas JPEG and an `ICCP` chunk with a `VP8X` header into every canvas WebP, and
      Firefox writes a private `deBG` chunk into canvas PNGs. A claim "the files carry no metadata" would have been false without the
      next step: every file from a browser encoder, and every optimised PNG (oxipng keeps ancillary chunks, verified), goes through a
-     **filter that keeps only what is the picture** (`src/images/strip.ts`): `jpeg-segments.ts` keeps the tables, the frame, the scans
-     (restart markers and stuffed bytes copied as they are), a plain JFIF header without a thumbnail and Adobe's colour flag, and drops
-     `APP1` to `APP15`, comments and everything after the end marker; `png-chunks.ts` keeps `IHDR`, `PLTE`, `tRNS`, `IDAT`, `IEND` and drops
-     every other chunk and everything after the end; `webp-chunks.ts` keeps `VP8 `, `VP8L` and `ALPH`, drops `ICCP`, `EXIF`, `XMP ` and
-     unknown chunks, rewrites the extended header to the transparency flag alone or drops it when nothing needs it, and refuses
-     animations. A file the filter cannot read is a failure of that picture ("could not be saved"), never a file passed on. The AVIF
-     encoder takes pixels only and the file has no metadata item; the independent reader checks that too.
+     **filter that keeps only what is the picture** (`src/images/strip.ts`): `jpeg-segments.ts` is an allow list: it keeps the frame
+     header, the tables (`DHT`, `DAC`, `DQT`, `DRI`, `DNL`), the scans (restart markers and stuffed bytes copied as they are), a plain
+     JFIF header without a thumbnail and Adobe's colour flag, and drops every other segment (`APP1` to `APP15`, comments, the reserved
+     markers) and everything after the end marker; `png-chunks.ts` keeps `IHDR`, `PLTE`, `tRNS`, `IDAT` and writes the end chunk itself
+     (no data), dropping every other chunk and everything after the end; `webp-chunks.ts` keeps `VP8 `, `VP8L` and `ALPH`, drops `ICCP`, `EXIF`, `XMP ` and
+     unknown chunks, rewrites the extended header to the transparency flag alone (ten bytes of data exactly) or drops it when nothing needs it,
+     and refuses animations. A file the filter cannot read is a failure of that picture ("could not be saved"), never a file passed on. AVIF output has no filter: libavif is
+     given pixels only, no Exif or XMP, and the independent reader of the tests checks the real encoder's files (no `Exif` or `mime`
+     item, no colour profile) rather than a second parser of the AVIF boxes in the product code.
    - **Colour profiles.** The tool does not keep, add or convert to a profile: the decoder gives the colours as the browser shows them
      (sRGB, after the browser's own colour management), and the file is saved without a profile, which every browser and nearly all
      programs read as sRGB. The page says so ("Colours are converted to sRGB... a picture in another colour space keeps its look in

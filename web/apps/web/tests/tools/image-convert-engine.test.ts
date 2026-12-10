@@ -613,6 +613,38 @@ describe('convertFile', () => {
     }
   });
 
+  it('counts the pixels again after decoding: a file that looks small but decodes large is refused for AVIF and for the optimiser, before anything is encoded', async () => {
+    const big: Raster = { width: 6000, height: 4500, data: new Uint8ClampedArray(4) };
+    for (const [settings, issue] of [
+      [{ ...SETTINGS, format: 'avif' }, 'avif-too-large'],
+      [{ ...SETTINGS, format: 'png', optimisePng: true }, 'optimise-too-large'],
+    ] as const) {
+      const { deps, encode, encodeAvif, optimisePng } = fakeDeps(big);
+      const output = await convertFile(
+        { kind: 'convert', file: file(), settings, compare: null },
+        deps,
+        { progress: vi.fn() },
+      );
+      expect(output).toEqual({ kind: 'convert', ok: false, issue });
+      expect(encode).not.toHaveBeenCalled();
+      expect(encodeAvif).not.toHaveBeenCalled();
+      expect(optimisePng).not.toHaveBeenCalled();
+    }
+    // The same size is no problem for the formats that need no WebAssembly, or with the optimiser off.
+    for (const settings of [
+      { ...SETTINGS, format: 'jpeg' },
+      { ...SETTINGS, format: 'png', optimisePng: false },
+    ] as const) {
+      const { deps } = fakeDeps({ width: 5000, height: 4000, data: new Uint8ClampedArray(4) });
+      const output = await convertFile(
+        { kind: 'convert', file: file(), settings, compare: null },
+        deps,
+        { progress: vi.fn() },
+      );
+      expect(!output.ok && output.issue).not.toBe('avif-too-large');
+    }
+  });
+
   it('does not call the optimiser unless asked, and not for other formats', async () => {
     const { deps, optimisePng } = fakeDeps(picture);
     await convertFile(

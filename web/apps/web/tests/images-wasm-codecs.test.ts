@@ -19,9 +19,13 @@ import {
   OXIPNG_LEVEL,
   OXIPNG_WASM_BYTES,
   PngOptimiseError,
-  type OxipngGlue,
 } from '../src/images/png-optimiser.ts';
 import { stripPngChunks } from '../src/images/png-chunks.ts';
+import {
+  instantiateOxipng,
+  OxipngModuleError,
+  type OxipngInstance,
+} from '../src/images/oxipng-instance.ts';
 import {
   AVIF_DOWNLOAD_BYTES,
   OPTIMISER_DOWNLOAD_BYTES,
@@ -37,7 +41,6 @@ import {
   compileFile,
   fileBytes,
   OXIPNG_WASM_PATH,
-  realOxipngGlue,
 } from './wasm-helpers.ts';
 
 /**
@@ -102,6 +105,29 @@ describe('the AVIF options', () => {
   it('keeps the opacity at the quality of the colour when there is any', () => {
     expect(avifOptions(33, true).qualityAlpha).toBe(33);
     expect(avifOptions(33, true).quality).toBe(33);
+  });
+});
+
+describe('the AVIF encoder, when the instance cannot be made', () => {
+  it('reports the failure instead of waiting for ever, and is usable again afterwards', async () => {
+    const compile = vi.fn(() => compileFile(AVIF_WASM_PATH));
+    let attempts = 0;
+    const encode = createAvifEncoder({
+      // The glue as it behaves on a failure: it started the instantiation and waits for `done`, which never comes.
+      create: (setup) => {
+        attempts += 1;
+        if (attempts === 1) {
+          // No imports at all: the module cannot be linked.
+          setup.instantiateWasm({}, vi.fn());
+          return new Promise<AvifModule>(() => undefined);
+        }
+        return avifGlue(setup);
+      },
+      compile,
+    });
+    await expect(encode(numbered(8, 8), 60)).rejects.toThrow(/import/i);
+    expect(sniffAvif(await encode(numbered(8, 8), 60))).toMatchObject({ width: 8, height: 8 });
+    expect(compile).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -224,7 +250,7 @@ describe('the AVIF encoder, with a module that fails', () => {
 
 describe('the PNG optimiser, with the real module', () => {
   const compile = vi.fn(() => compileFile(OXIPNG_WASM_PATH));
-  const optimise = createPngOptimiser({ glue: realOxipngGlue, compile });
+  const optimise = createPngOptimiser({ instantiate: instantiateOxipng, compile });
 
   /** A picture with structure (a gradient and some steps), the kind a plain encoder writes badly. */
   const picture = numbered(48, 32);
@@ -265,17 +291,16 @@ describe('the PNG optimiser, with the real module', () => {
   });
 });
 
-describe('the PNG optimiser, with a glue that fails', () => {
+describe('the PNG optimiser, with an instance that fails', () => {
   const compiled = (): Promise<WebAssembly.Module> => compileFile(OXIPNG_WASM_PATH);
-  const glueOf = (optimise: OxipngGlue['optimise']): OxipngGlue => ({
-    initSync: vi.fn(),
-    optimise,
-  });
+  const instanceOf =
+    (optimise: OxipngInstance['optimise']): ((m: WebAssembly.Module) => OxipngInstance) =>
+    () => ({ optimise });
 
   it('lets a RangeError (memory) through as it is, and turns any other failure into a PngOptimiseError', async () => {
     const memory = new RangeError('Array buffer allocation failed');
     const optimise = createPngOptimiser({
-      glue: glueOf(() => {
+      instantiate: instanceOf(() => {
         throw memory;
       }),
       compile: compiled,
@@ -283,8 +308,8 @@ describe('the PNG optimiser, with a glue that fails', () => {
     await expect(optimise(new Uint8Array(1))).rejects.toBe(memory);
     for (const failure of ['invalid PNG', new Error('boom'), new TypeError('x'), 7]) {
       const other = createPngOptimiser({
-        glue: glueOf(() => {
-          // eslint-disable-next-line @typescript-eslint/only-throw-error -- the glue throws strings
+        instantiate: instanceOf(() => {
+          // eslint-disable-next-line @typescript-eslint/only-throw-error -- anything can be thrown
           throw failure;
         }),
         compile: compiled,
@@ -293,22 +318,20 @@ describe('the PNG optimiser, with a glue that fails', () => {
     }
   });
 
-  it('starts a fresh instance for every picture, asks for the level and no interlacing, and copies the answer', async () => {
+  it('makes a new instance for every picture, asks for the level and no interlacing, and copies the answer', async () => {
     const answer = new Uint8Array([5, 6]);
     const calls: unknown[][] = [];
-    const initSync = vi.fn();
-    const glue: OxipngGlue = {
-      initSync,
+    const instantiate = vi.fn((): OxipngInstance => ({
       optimise: (...args: unknown[]) => {
         calls.push(args);
         return answer;
       },
-    };
-    const optimise = createPngOptimiser({ glue, compile: compiled });
+    }));
+    const optimise = createPngOptimiser({ instantiate, compile: compiled });
     const input = new Uint8Array([1, 2, 3]);
     const out = await optimise(input);
     await optimise(input);
-    expect(initSync).toHaveBeenCalledTimes(2);
+    expect(instantiate).toHaveBeenCalledTimes(2);
     expect(calls[0]).toEqual([input, OXIPNG_LEVEL, false, false]);
     expect(out).toEqual(answer);
     expect(out.buffer).not.toBe(answer.buffer);
@@ -321,11 +344,57 @@ describe('the PNG optimiser, with a glue that fails', () => {
       attempts += 1;
       return attempts === 1 ? Promise.reject(new Error('offline')) : compiled();
     });
-    const optimise = createPngOptimiser({ glue: glueOf(() => new Uint8Array([1])), compile });
+    const optimise = createPngOptimiser({
+      instantiate: instanceOf(() => new Uint8Array([1])),
+      compile,
+    });
     await expect(optimise(new Uint8Array(1))).rejects.toThrow('offline');
     await expect(optimise(new Uint8Array(1))).resolves.toEqual(new Uint8Array([1]));
     await expect(optimise(new Uint8Array(1))).resolves.toEqual(new Uint8Array([1]));
     expect(compile).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('an instance of the optimiser module', () => {
+  it('has a memory of its own: two instances do not share what one was given, and a trapped one does not spoil the next', async () => {
+    const module = await compileFile(OXIPNG_WASM_PATH);
+    const first = instantiateOxipng(module);
+    const second = instantiateOxipng(module);
+    const png = pngOf(numbered(48, 32));
+    const a = first.optimise(png, OXIPNG_LEVEL, false, false);
+    expect(() => first.optimise(new Uint8Array([1, 2, 3]), OXIPNG_LEVEL, false, false)).toThrow();
+    // The instance that failed is still a working one, and the other one never saw any of it.
+    expect(second.optimise(png, OXIPNG_LEVEL, false, false)).toEqual(a);
+    expect(first.optimise(png, OXIPNG_LEVEL, false, false)).toEqual(a);
+    expect(a.length).toBeLessThan(png.length);
+  });
+
+  it('gives the reason the module names when it refuses a file, and checks the exports of the module it is given', async () => {
+    const module = await compileFile(OXIPNG_WASM_PATH);
+    expect(() =>
+      instantiateOxipng(module).optimise(new Uint8Array([1, 2, 3]), 2, false, false),
+    ).toThrow(/\S/);
+    // A module with a memory and nothing else is not the optimiser.
+    const bytes = new Uint8Array([
+      0, 0x61, 0x73, 0x6d, 1, 0, 0, 0, 5, 3, 1, 0, 1, 7, 10, 1, 6, 0x6d, 0x65, 0x6d, 0x6f, 0x72,
+      0x79, 2, 0,
+    ]);
+    expect(() => instantiateOxipng(new WebAssembly.Module(bytes))).toThrow(OxipngModuleError);
+    expect(new OxipngModuleError().name).toBe('OxipngModuleError');
+  });
+
+  it('optimises pictures of different sizes on one instance', async () => {
+    const module = await compileFile(OXIPNG_WASM_PATH);
+    const picture = numbered(160, 120);
+    const png = pngOf(picture);
+    const instance = instantiateOxipng(module);
+    const out = instance.optimise(png, OXIPNG_LEVEL, false, false);
+    expect(decodePng(out).data).toEqual(picture.data);
+    // A second, larger call on the same instance reads its answer from the grown memory too.
+    const larger = numbered(200, 150);
+    expect(decodePng(instance.optimise(pngOf(larger), OXIPNG_LEVEL, false, false)).data).toEqual(
+      larger.data,
+    );
   });
 });
 

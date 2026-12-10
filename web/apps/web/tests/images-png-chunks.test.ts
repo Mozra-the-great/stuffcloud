@@ -79,6 +79,15 @@ describe('stripPngChunks', () => {
     expect(out).toEqual(bytes(SIGNATURE, header, data, end));
   });
 
+  it('writes the end chunk the way every PNG has it, whatever data the file put into it', () => {
+    const plain = pngOf(numbered(3, 3));
+    const iend = chunk('IEND');
+    expect(plain.subarray(plain.length - 12)).toEqual(iend);
+    const stuffed = bytes(plain.subarray(0, plain.length - 12), chunk('IEND', [1, 2, 3, 4, 5]));
+    expect(stripPngChunks(stuffed)).toEqual(plain);
+    expect(readMetadata(stripPngChunks(stuffed)).found).toEqual([]);
+  });
+
   it('drops what follows the end chunk', () => {
     const plain = pngOf(numbered(2, 2));
     const out = stripPngChunks(bytes(plain, [1, 2, 3, 4, 5]));

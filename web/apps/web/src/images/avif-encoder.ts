@@ -104,16 +104,32 @@ export function createAvifEncoder(
       });
     }
     const module = await compiled;
-    const instance = await deps.create({
-      noInitialRun: true,
-      instantiateWasm: (imports, done) => {
-        // The glue waits for `done`; what it gets back now is only the (still empty) list of exports.
-        void WebAssembly.instantiate(module, imports).then((made) => {
-          done(made, module);
-        });
-        return {};
-      },
+    // The glue waits for `done` and has no way to hear that the instance could not be made (no memory, a bad import):
+    // a failure is handed to the race below, or the job would wait for ever.
+    const rejecters: ((reason: unknown) => void)[] = [];
+    const failure = new Promise<never>((_, reject) => {
+      rejecters.push(reject);
     });
+    const instance = await Promise.race([
+      deps.create({
+        noInitialRun: true,
+        instantiateWasm: (imports, done) => {
+          // What the glue gets back now is only the (still empty) list of exports.
+          void WebAssembly.instantiate(module, imports).then(
+            (made) => {
+              done(made, module);
+            },
+            (reason: unknown) => {
+              for (const reject of rejecters) {
+                reject(reason);
+              }
+            },
+          );
+          return {};
+        },
+      }),
+      failure,
+    ]);
     const { data, width, height } = raster;
     const out = instance.encode(
       new Uint8Array(data.buffer, data.byteOffset, data.byteLength),

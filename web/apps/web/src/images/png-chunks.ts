@@ -11,7 +11,10 @@
 const SIGNATURE = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
 
 /** The chunks that stay. */
-const KEPT = ['IHDR', 'PLTE', 'tRNS', 'IDAT', 'IEND'];
+const KEPT = ['IHDR', 'PLTE', 'tRNS', 'IDAT'];
+
+/** The end chunk as every PNG writes it: no data, and its checksum. */
+const IEND = new Uint8Array([0, 0, 0, 0, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82]);
 
 /** The file is not a PNG, or a chunk reaches past its end. */
 export class PngStructureError extends Error {
@@ -44,7 +47,11 @@ export function stripPngChunks(bytes: Uint8Array): Uint8Array<ArrayBuffer> {
       throw new PngStructureError();
     }
     const type = String.fromCharCode(...bytes.subarray(at + 4, at + 8));
-    if (KEPT.includes(type)) {
+    if (type === 'IEND') {
+      // The end chunk has no data: what a file puts in it is not read and is not passed on.
+      kept.push(IEND);
+      size += IEND.length;
+    } else if (KEPT.includes(type)) {
       kept.push(bytes.subarray(at, end));
       size += end - at;
     }

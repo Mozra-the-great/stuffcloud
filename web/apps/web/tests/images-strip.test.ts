@@ -215,10 +215,30 @@ describe('stripJpegSegments', () => {
     );
   });
 
-  it('keeps the reserved extension markers F0 to FD as parts of the picture, and drops E1 to EF but Adobe’s EE', () => {
-    for (let marker = 0xf0; marker <= 0xfd; marker += 1) {
-      const file = bytes(base.subarray(0, 2), segment(marker, bytes('ext')), base.subarray(2));
-      expect(stripJpegSegments(file), marker.toString(16)).toEqual(file);
+  it('keeps the segments that are the picture and drops every other marker, reserved ones included', () => {
+    const structure = new Set([
+      0xc0, 0xc1, 0xc2, 0xc3, 0xc4, 0xc5, 0xc6, 0xc7, 0xc9, 0xca, 0xcb, 0xcc, 0xcd, 0xce, 0xcf,
+      0xdb, 0xdc, 0xdd,
+    ]);
+    const lone = new Set([
+      0x00,
+      0x01,
+      0xd8,
+      0xd9,
+      0xda,
+      0xff,
+      0xe0,
+      0xee,
+      ...Array.from({ length: 8 }, (_, n) => 0xd0 + n),
+    ]);
+    for (let marker = 0x02; marker <= 0xfe; marker += 1) {
+      if (lone.has(marker)) {
+        continue;
+      }
+      const file = bytes(base.subarray(0, 2), segment(marker, bytes('data')), base.subarray(2));
+      expect(stripJpegSegments(file), marker.toString(16)).toEqual(
+        structure.has(marker) ? file : base,
+      );
     }
   });
 
@@ -427,6 +447,19 @@ describe('stripWebpChunks', () => {
     // A header that the size cuts exactly: `RIFF` size 8 `WEBP` `VP8 ` and nothing more.
     expect(() => stripWebpChunks(bytes('RIFF', u32(8, true), 'WEBP', 'VP8 '))).toThrow(
       WebpStructureError,
+    );
+  });
+
+  it('writes an extended header of exactly ten bytes of data, and refuses any other length', () => {
+    const alpha = chunk('ALPH', [0, 1, 2, 3]);
+    const flags = [0x10, 0, 0, 0, 1, 0, 0, 1, 0, 0];
+    for (const data of [flags.slice(0, 9), [...flags, 7, 7], [...flags, 7]]) {
+      expect(() => stripWebpChunks(riff(chunk('VP8X', data), alpha, LOSSY))).toThrow(
+        WebpStructureError,
+      );
+    }
+    expect(stripWebpChunks(riff(chunk('VP8X', flags), alpha, LOSSY))).toEqual(
+      riff(chunk('VP8X', flags), alpha, LOSSY),
     );
   });
 

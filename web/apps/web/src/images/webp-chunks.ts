@@ -109,7 +109,7 @@ export function stripWebpChunks(bytes: Uint8Array): Uint8Array<ArrayBuffer> {
     return riff([picture.bytes]);
   }
   // Transparency next to a lossy picture needs the extended header, with the canvas size it had and no other flag.
-  if (header === undefined || header.data.length < HEADER_DATA) {
+  if (header?.data.length !== HEADER_DATA) {
     throw new WebpStructureError();
   }
   const kept = new Uint8Array(header.bytes);

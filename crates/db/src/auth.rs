@@ -20,6 +20,7 @@ use sha2::{Digest, Sha256};
 use stuffcloud_core::session::{Role, SessionAge, Timeouts, UserKind};
 use stuffcloud_core::token::Token;
 
+use crate::second_factor::forget_challenges;
 use crate::{Database, DbError};
 
 /// SHA-256 of a token, the only form in which tokens are stored.
@@ -469,8 +470,9 @@ impl Database {
     }
 
     /// Changes the role of an account. A change of privilege ends every session of the
-    /// account, so a session never carries a role it was not created with; the account logs
-    /// in again. Setting the same role changes nothing and writes no audit row.
+    /// account, and its open sign-in challenges too, so a session never carries a role it was
+    /// not created with; the account logs in again. Setting the same role changes nothing and
+    /// writes no audit row.
     ///
     /// # Errors
     ///
@@ -505,6 +507,9 @@ impl Database {
             &user_id.to_string(),
         )?;
         let ended_sessions = end_all(&tx, user_id, actor, "session.ended_by_role_change", now)?;
+        // A login that the password step started under the old role finishes under the new one
+        // only after the password is given again.
+        let _challenges = forget_challenges(&tx, user_id)?;
         tx.commit()?;
         Ok(RoleChange {
             previous: user.role,

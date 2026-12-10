@@ -196,6 +196,86 @@ fn a_refund_counts_nothing_and_a_success_forgets_the_account_only() {
 }
 
 #[test]
+fn a_blocked_attempt_costs_the_address_a_failure_and_the_account_nothing() {
+    let throttles = Throttles::default();
+    let key = account_key("alice");
+    let a = client("192.0.2.1");
+    for _ in 0..3 {
+        fail_login(&throttles, a, key, 0).unwrap();
+    }
+    throttles
+        .reserve_login(a, key, true, 10)
+        .unwrap()
+        .blocked(10);
+    // The address paid one failure (at the time of the attempt), the account none, and nothing is
+    // left running.
+    assert_eq!(
+        entry(&throttles.clients, a),
+        Some(Entry {
+            failures: Failures {
+                count: 4,
+                last_at: 10
+            },
+            in_flight: 0
+        })
+    );
+    assert_eq!(
+        account_entry(&throttles, key),
+        Some(Entry {
+            failures: Failures {
+                count: 3,
+                last_at: 0
+            },
+            in_flight: 0
+        })
+    );
+}
+
+#[test]
+fn blocked_attempts_are_throttled_per_address_and_a_refund_is_not() {
+    let throttles = Throttles::default();
+    let key = account_key("alice");
+    let a = client("192.0.2.1");
+    // 20 free failures plus the one that makes the next wait: 21 attempts get through.
+    for n in 0..21 {
+        throttles
+            .reserve_login(a, key, true, 0)
+            .unwrap_or_else(|wait| panic!("{n}: {wait}"))
+            .blocked(0);
+    }
+    assert_eq!(throttles.reserve_login(a, key, true, 0).err(), Some(1000));
+    // The same number of refunds never throttles anybody.
+    let other = client("192.0.2.2");
+    for _ in 0..100 {
+        throttles
+            .reserve_login(other, key, true, 0)
+            .unwrap()
+            .refund();
+    }
+    assert_eq!(entry(&throttles.clients, other), None);
+    // The account's own rule never moved.
+    assert_eq!(account_entry(&throttles, key), None);
+}
+
+#[test]
+fn a_blocked_client_only_reservation_has_no_account_to_refund() {
+    let throttles = Throttles::default();
+    let a = client("192.0.2.1");
+    throttles.reserve_client(a, 5).unwrap().blocked(5);
+    assert_eq!(
+        entry(&throttles.clients, a),
+        Some(Entry {
+            failures: Failures {
+                count: 1,
+                last_at: 5
+            },
+            in_flight: 0
+        })
+    );
+    assert_eq!(throttles.sizes(), [1, 0, 0, 0, 0]);
+}
+
+#[test]
 fn a_success_keeps_the_places_of_other_running_attempts() {
     let throttles = Throttles::default();
     let key = account_key("alice");

@@ -708,13 +708,14 @@ fn with_second_factor(app: &TestApp, user: &User) {
     use stuffcloud_core::totp::{Secret, code_at, step_at};
     let secret = Secret::from_bytes([5; 20]);
     let now = app.state.now_millis();
-    let _started = app.db.begin_totp(user.id, &secret, now).unwrap();
+    let _started = app.db.begin_totp(user.id, &secret, None, now).unwrap();
     let step = u64::try_from(step_at(now / 1000)).unwrap();
     let hashes: Vec<_> = set_from(&std::array::from_fn::<_, COUNT, _>(|index| {
         [u8::try_from(index).unwrap(); CODE_BYTES]
     }))
     .iter()
-    .map(stuffcloud_db::recovery_hash)
+    .enumerate()
+    .map(|(index, code)| stuffcloud_db::recovery_entry(code, [u8::try_from(index).unwrap(); 16]))
     .collect();
     let _confirmed = app
         .db
@@ -847,7 +848,7 @@ async fn an_account_without_an_address_or_a_mailer_still_counts_and_answers_the_
     assert_eq!(app.mail.attempts(), 0);
     assert_eq!(
         app.db
-            .second_factor_status(alice.id)
+            .second_factor_status(alice.id, app.state.now_millis())
             .unwrap()
             .failed_attempts,
         6

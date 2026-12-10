@@ -8,9 +8,14 @@
 //! - A code is accepted only for a time step later than `last_step` of the credential, and the
 //!   step is stored in the same write transaction that checks the code, so a code works once
 //!   even when two requests carry it at the same time (RFC 6238, section 5.2).
-//! - **Recovery codes** are stored as the SHA-256 of their 80 random bits ([`recovery_hash`]); a
-//!   code is used up by setting `used_at`, in one statement that matches only an unused row, so
-//!   it works once. A new set replaces the old one in one transaction.
+//! - **Recovery codes** are stored with a fresh random salt each and the SHA-256 over domain,
+//!   salt and their 80 random bits ([`recovery_entry`]); a code is used up by setting `used_at`, in
+//!   one statement that matches only an unused row, so it works once. A new set replaces the
+//!   old one in one transaction. Rows made before migration `0006` have no salt and are checked
+//!   as the unsalted hash they were (ADR 0020 addendum, #284).
+//! - A **pending TOTP enrolment** expires after [`PENDING_TOTP_TTL_MS`] and can be confirmed
+//!   only by the session that started it; a password change, a reset and a change of role end
+//!   the open sign-in challenges of the account (`forget_challenges`).
 //! - A **sign-in challenge** ([`Database::create_challenge`]) is what a password step hands out
 //!   when the account has an active second factor. It holds the SHA-256 of an opaque token; a
 //!   wrong code counts against it and the [`MAX_CHALLENGE_FAILURES`]th ends it, a right one ends
@@ -32,11 +37,13 @@
 
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 use sha2::{Digest, Sha256};
-use stuffcloud_core::recovery::RecoveryCode;
+use stuffcloud_core::recovery::{RecoveryCode, SALT_BYTES};
 use stuffcloud_core::second_factor::{
-    CHALLENGE_TTL_MS, FailureAlert, MAX_CHALLENGE_FAILURES, MAX_CHALLENGES_PER_USER, SecondFactor,
-    Standing, alert as alert_after, next_failures, standing,
+    CHALLENGE_TTL_MS, FailureAlert, MAX_CHALLENGE_FAILURES, MAX_CHALLENGES_PER_USER,
+    PENDING_TOTP_TTL_MS, SecondFactor, Standing, alert as alert_after, next_failures,
+    pending_totp_expired, standing,
 };
+use stuffcloud_core::token::constant_time_eq;
 use stuffcloud_core::totp::{Code, Secret, verify};
 
 use crate::auth::{SESSION_KIND, USER_KIND, actor, audit, rotate_in};
@@ -50,21 +57,49 @@ pub const STEP_UP_SECOND_FACTOR_FAILED: &str = "step_up.second_factor_failed";
 /// Audit action of the wrong code that locked the authenticator app.
 pub const SECOND_FACTOR_LOCKED: &str = "second_factor.locked";
 
-/// The SHA-256 of a recovery code, the only form in which it is stored.
+/// The SHA-256 under which a recovery code is stored (with its salt).
 pub type RecoveryHash = [u8; 32];
 
 /// Mixed into the hash of a recovery code, so the hash of a code is never the hash of anything
 /// else stored in this database.
 const RECOVERY_DOMAIN: &[u8] = b"stuffcloud recovery code v1\0";
 
-/// The hash under which a recovery code is stored. A fast hash is enough: the code has 80
-/// random bits, so no offline guess gets anywhere near it.
-#[must_use]
-pub fn recovery_hash(code: &RecoveryCode) -> RecoveryHash {
+/// A recovery code as it is stored: a random salt of its own and the hash over domain, salt and
+/// code. The salt is not a secret; it makes every code a separate 2^80 search, with no table
+/// that works for two codes or two accounts. A fast hash is enough on top: the code has 80
+/// random bits, and the one request that checks it is the one of a person without a phone.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct RecoveryEntry {
+    /// The salt: fresh random bytes for this one code.
+    pub salt: [u8; SALT_BYTES],
+    /// The hash of domain, salt and code.
+    pub hash: RecoveryHash,
+}
+
+impl std::fmt::Debug for RecoveryEntry {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("RecoveryEntry(..)")
+    }
+}
+
+/// The SHA-256 over the domain, `salt` and the bytes of `code`. An empty salt is the unsalted hash
+/// of the rows made before migration `0006`.
+fn recovery_digest(salt: &[u8], code: &RecoveryCode) -> RecoveryHash {
     let mut hasher = Sha256::new();
     hasher.update(RECOVERY_DOMAIN);
+    hasher.update(salt);
     hasher.update(code.as_bytes());
     hasher.finalize().into()
+}
+
+/// What is stored for a recovery code: `salt` (fresh random bytes, one set for every code) and
+/// the hash that goes with it.
+#[must_use]
+pub fn recovery_entry(code: &RecoveryCode, salt: [u8; SALT_BYTES]) -> RecoveryEntry {
+    RecoveryEntry {
+        salt,
+        hash: recovery_digest(&salt, code),
+    }
 }
 
 /// Where an account stands with its TOTP credential.
@@ -115,6 +150,11 @@ pub enum Confirmation {
     },
     /// There is no pending credential (none was started, or it is active already).
     NothingPending,
+    /// The pending credential waited longer than [`PENDING_TOTP_TTL_MS`]: start again.
+    Expired,
+    /// The pending credential was started by another session (or before sessions were
+    /// recorded): only the session that started it can confirm it.
+    OtherSession,
     /// The code is wrong or outside the window.
     WrongCode,
     /// The session that confirms ended meanwhile, so it cannot be given new tokens: nothing
@@ -250,17 +290,67 @@ fn is_active(conn: &Connection, user_id: i64) -> Result<bool, DbError> {
 fn store_recovery_codes(
     conn: &Connection,
     user_id: i64,
-    hashes: &[RecoveryHash],
+    entries: &[RecoveryEntry],
     now: i64,
 ) -> Result<(), DbError> {
     let _rows = conn.execute("DELETE FROM recovery_codes WHERE user_id = ?1", [user_id])?;
-    for hash in hashes {
+    for entry in entries {
         let _rows = conn.execute(
-            "INSERT INTO recovery_codes (user_id, code_hash, created_at) VALUES (?1, ?2, ?3)",
-            params![user_id, &hash[..], now],
+            "INSERT INTO recovery_codes (user_id, code_hash, salt, created_at)
+             VALUES (?1, ?2, ?3, ?4)",
+            params![user_id, &entry.hash[..], &entry.salt[..], now],
         )?;
     }
     Ok(())
+}
+
+/// Uses up the unused recovery code of an account that `code` is, if there is one: `Some` with
+/// how many are left. Every unused row is checked with its own salt (a row without one is the
+/// unsalted hash of before migration `0006`); the row is then set to used in one statement that
+/// matches only an unused row, so two requests with one code cannot both pass.
+fn redeem_recovery(
+    tx: &Transaction<'_>,
+    user_id: i64,
+    code: &RecoveryCode,
+    now: i64,
+) -> Result<Option<Used>, DbError> {
+    let mut statement = tx.prepare(
+        "SELECT id, salt, code_hash FROM recovery_codes WHERE user_id = ?1 AND used_at IS NULL",
+    )?;
+    let unused = statement
+        .query_map([user_id], |row| {
+            Ok((
+                row.get::<_, i64>(0)?,
+                row.get::<_, Option<Vec<u8>>>(1)?,
+                row.get::<_, Vec<u8>>(2)?,
+            ))
+        })?
+        .collect::<Result<Vec<_>, _>>()?;
+    let Some((id, ..)) = unused.iter().find(|(_id, salt, hash)| {
+        constant_time_eq(
+            &recovery_digest(salt.as_deref().unwrap_or_default(), code),
+            hash,
+        )
+    }) else {
+        return Ok(None);
+    };
+    // The caller holds the write lock of an IMMEDIATE transaction, so the row found above is
+    // still unused here.
+    let _rows = tx.execute(
+        "UPDATE recovery_codes SET used_at = ?1 WHERE id = ?2 AND used_at IS NULL",
+        params![now, id],
+    )?;
+    audit(
+        tx,
+        now,
+        Some(&actor(user_id)),
+        "recovery_code.used",
+        USER_KIND,
+        &user_id.to_string(),
+    )?;
+    Ok(Some(Used::RecoveryCode {
+        remaining: remaining_codes(tx, user_id)?,
+    }))
 }
 
 /// Ends the sessions of an account except `keep`, with one audit row when any ended.
@@ -393,28 +483,7 @@ fn consume_factor(
                 }
             }
         }
-        SecondFactor::Recovery(code) => {
-            let used = tx.execute(
-                "UPDATE recovery_codes SET used_at = ?1
-                 WHERE user_id = ?2 AND code_hash = ?3 AND used_at IS NULL",
-                params![now, user_id, &recovery_hash(code)[..]],
-            )?;
-            if used == 1 {
-                audit(
-                    tx,
-                    now,
-                    Some(&actor(user_id)),
-                    "recovery_code.used",
-                    USER_KIND,
-                    &user_id.to_string(),
-                )?;
-                Some(Used::RecoveryCode {
-                    remaining: remaining_codes(tx, user_id)?,
-                })
-            } else {
-                None
-            }
-        }
+        SecondFactor::Recovery(code) => redeem_recovery(tx, user_id, code, now)?,
     };
     match accepted {
         Some(used) => {
@@ -435,26 +504,58 @@ pub(crate) fn purge_challenges(conn: &Connection, now: i64) -> Result<usize, DbE
     )?)
 }
 
+/// Deletes the pending TOTP credentials that ran out at `now` (a secret nobody confirmed does not
+/// stay in the database); returns how many. The boundary is [`pending_totp_expired`]: a credential
+/// started exactly [`PENDING_TOTP_TTL_MS`] ago is gone.
+pub(crate) fn purge_pending_totp(conn: &Connection, now: i64) -> Result<usize, DbError> {
+    Ok(conn.execute(
+        "DELETE FROM credentials
+         WHERE kind = 'totp' AND confirmed_at IS NULL AND created_at <= ?1",
+        [now.saturating_sub(PENDING_TOTP_TTL_MS)],
+    )?)
+}
+
+/// Ends the open sign-in challenges of an account. A change of the password or of the role
+/// ends them too: a challenge is the proof that the password was right, and a phished code must
+/// not outlive the password it was phished for (ADR 0020 addendum, #284). Returns how many.
+pub(crate) fn forget_challenges(conn: &Connection, user_id: i64) -> Result<usize, DbError> {
+    Ok(conn.execute(
+        "DELETE FROM second_factor_challenges WHERE user_id = ?1",
+        [user_id],
+    )?)
+}
+
 impl Database {
-    /// What the account shows about its second factor.
+    /// What the account shows about its second factor at `now`. A pending authenticator that
+    /// waited longer than [`PENDING_TOTP_TTL_MS`] counts as none: it can no longer be confirmed.
     ///
     /// # Errors
     ///
     /// [`DbError::Sqlite`], [`DbError::Corrupt`] or [`DbError::Poisoned`].
-    pub fn second_factor_status(&self, user_id: i64) -> Result<SecondFactorStatus, DbError> {
+    pub fn second_factor_status(
+        &self,
+        user_id: i64,
+        now: i64,
+    ) -> Result<SecondFactorStatus, DbError> {
         let conn = self.lock()?;
-        let credential: Option<(Option<i64>, i64, Option<i64>)> = conn
+        let credential: Option<(Option<i64>, i64, Option<i64>, i64)> = conn
             .query_row(
-                "SELECT confirmed_at, failed_attempts, last_failed_at FROM credentials
+                "SELECT confirmed_at, failed_attempts, last_failed_at, created_at FROM credentials
                  WHERE user_id = ?1 AND kind = 'totp'",
                 [user_id],
-                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
             )
-            .optional()?;
+            .optional()?
+            // A pending credential that ran out is as good as none.
+            .filter(|(confirmed_at, _failures, _last, started)| {
+                confirmed_at.is_some() || !pending_totp_expired(*started, now)
+            });
         let (totp, enabled_at, failed_attempts, last_failed_at) = match credential {
             None => (TotpState::Off, None, 0, None),
-            Some((None, failures, last)) => (TotpState::Pending, None, failures, last),
-            Some((Some(at), failures, last)) => (TotpState::Active, Some(at), failures, last),
+            Some((None, failures, last, _started)) => (TotpState::Pending, None, failures, last),
+            Some((Some(at), failures, last, _started)) => {
+                (TotpState::Active, Some(at), failures, last)
+            }
         };
         let generated_at: Option<i64> = conn.query_row(
             "SELECT MAX(created_at) FROM recovery_codes WHERE user_id = ?1",
@@ -481,8 +582,10 @@ impl Database {
         is_active(&*self.lock()?, user_id)
     }
 
-    /// Stores a new TOTP secret as pending; an earlier pending secret is replaced. An account
-    /// with an active credential must switch it off first ([`Enrolment::AlreadyActive`]).
+    /// Stores a new TOTP secret as pending, bound to the `session` that started it (only that
+    /// session can confirm it, and only within [`PENDING_TOTP_TTL_MS`]); an earlier pending secret
+    /// is replaced. An account with an active credential must switch it off first
+    /// ([`Enrolment::AlreadyActive`]).
     ///
     /// # Errors
     ///
@@ -491,6 +594,7 @@ impl Database {
         &self,
         user_id: i64,
         secret: &Secret,
+        session: Option<i64>,
         now: i64,
     ) -> Result<Enrolment, DbError> {
         let mut conn = self.lock()?;
@@ -503,8 +607,9 @@ impl Database {
             [user_id],
         )?;
         let _rows = tx.execute(
-            "INSERT INTO credentials (user_id, kind, data, created_at) VALUES (?1, 'totp', ?2, ?3)",
-            params![user_id, secret.to_base32(), now],
+            "INSERT INTO credentials (user_id, kind, data, created_at, enrolment_session_id)
+             VALUES (?1, 'totp', ?2, ?3, ?4)",
+            params![user_id, secret.to_base32(), now, session],
         )?;
         audit(
             &tx,
@@ -519,11 +624,16 @@ impl Database {
     }
 
     /// Confirms the pending TOTP credential with a code of the app: it becomes active, the
-    /// recovery codes `hashes` replace any older ones, and every session of the account except
+    /// recovery codes `entries` replace any older ones, and every session of the account except
     /// `keep` ends (a stolen session must not outlive the second factor). The code's step is
     /// recorded, so it does not work again as a login code. With a `rotation`, the kept session
     /// gets new tokens in the same transaction (a copy of its old token is as dead as the other
     /// sessions); [`Confirmation::NoSession`] when it is gone, and then nothing changed.
+    ///
+    /// `keep` is the session that confirms. It has to be the one that started the enrolment
+    /// ([`Confirmation::OtherSession`] otherwise), and the enrolment must be younger than
+    /// [`PENDING_TOTP_TTL_MS`] ([`Confirmation::Expired`]): a secret that lingers, or a
+    /// confirmation from a session that did not start it, activates nothing.
     ///
     /// # Errors
     ///
@@ -532,24 +642,30 @@ impl Database {
         &self,
         user_id: i64,
         code: &Code,
-        hashes: &[RecoveryHash],
+        entries: &[RecoveryEntry],
         keep: Option<i64>,
         rotation: Option<&Rotation>,
         now: i64,
     ) -> Result<Confirmation, DbError> {
         let mut conn = self.lock()?;
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let pending: Option<String> = tx
+        let pending: Option<(String, i64, Option<i64>)> = tx
             .query_row(
-                "SELECT data FROM credentials
+                "SELECT data, created_at, enrolment_session_id FROM credentials
                  WHERE user_id = ?1 AND kind = 'totp' AND confirmed_at IS NULL",
                 [user_id],
-                |row| row.get(0),
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
             )
             .optional()?;
-        let Some(data) = pending else {
+        let Some((data, started, started_by)) = pending else {
             return Ok(Confirmation::NothingPending);
         };
+        if pending_totp_expired(started, now) {
+            return Ok(Confirmation::Expired);
+        }
+        if started_by != keep {
+            return Ok(Confirmation::OtherSession);
+        }
         let secret = Secret::parse(&data)
             .map_err(|_bad| DbError::Corrupt("a stored TOTP secret is not valid"))?;
         let Some(step) = verify(&secret, now.div_euclid(1000), *code, None) else {
@@ -560,7 +676,7 @@ impl Database {
              WHERE user_id = ?3 AND kind = 'totp'",
             params![now, step, user_id],
         )?;
-        store_recovery_codes(&tx, user_id, hashes, now)?;
+        store_recovery_codes(&tx, user_id, entries, now)?;
         let who = actor(user_id);
         audit(
             &tx,
@@ -648,7 +764,7 @@ impl Database {
         Ok(true)
     }
 
-    /// Replaces the recovery codes of an account with an active second factor by `hashes`; the
+    /// Replaces the recovery codes of an account with an active second factor by `entries`; the
     /// old ones stop working. `false` when the account has no active second factor.
     ///
     /// # Errors
@@ -657,7 +773,7 @@ impl Database {
     pub fn regenerate_recovery_codes(
         &self,
         user_id: i64,
-        hashes: &[RecoveryHash],
+        entries: &[RecoveryEntry],
         now: i64,
     ) -> Result<bool, DbError> {
         let mut conn = self.lock()?;
@@ -665,7 +781,7 @@ impl Database {
         if !is_active(&tx, user_id)? {
             return Ok(false);
         }
-        store_recovery_codes(&tx, user_id, hashes, now)?;
+        store_recovery_codes(&tx, user_id, entries, now)?;
         audit(
             &tx,
             now,
@@ -887,10 +1003,7 @@ fn remove_second_factor(tx: &Transaction<'_>, user_id: i64) -> Result<Option<boo
         return Ok(None);
     }
     let _rows = tx.execute("DELETE FROM recovery_codes WHERE user_id = ?1", [user_id])?;
-    let _rows = tx.execute(
-        "DELETE FROM second_factor_challenges WHERE user_id = ?1",
-        [user_id],
-    )?;
+    let _rows = forget_challenges(tx, user_id)?;
     Ok(Some(was_active))
 }
 

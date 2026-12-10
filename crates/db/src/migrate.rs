@@ -53,6 +53,11 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "second_factor_failures",
         sql: include_str!("../migrations/0005_second_factor_failures.sql"),
     },
+    Migration {
+        version: 6,
+        name: "second_factor_hardening",
+        sql: include_str!("../migrations/0006_second_factor_hardening.sql"),
+    },
 ];
 
 /// What [`migrate`] did.

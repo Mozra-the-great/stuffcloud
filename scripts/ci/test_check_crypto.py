@@ -8,6 +8,7 @@ from __future__ import annotations
 import io
 import sys
 import tempfile
+import tomllib
 import unittest
 from contextlib import contextmanager, redirect_stdout
 from collections.abc import Iterator
@@ -430,6 +431,35 @@ class EncodingTest(unittest.TestCase):
             with mock.patch.object(Path, "read_text", spy), only({}):
                 self.assertEqual(check_crypto.check(root), [])
         self.assertEqual(seen, ["utf-8", "utf-8"])
+
+
+class DenyTomlTest(unittest.TestCase):
+    """`deny.toml` closes the gap of the manifest scan: a renamed dependency (#284)."""
+
+    @staticmethod
+    def bans() -> dict[str, dict[str, object]]:
+        deny = tomllib.loads((REPOSITORY / "deny.toml").read_text(encoding="utf-8"))["bans"]["deny"]
+        return {entry["crate"]: entry for entry in deny}
+
+    def test_every_weak_hash_crate_is_banned_without_a_way_in(self) -> None:
+        bans = self.bans()
+        for name in check_crypto.WEAK_NAMES.split("|"):
+            with self.subTest(name):
+                self.assertIn(name, bans)
+                self.assertNotIn("wrappers", bans[name])
+                self.assertTrue(bans[name]["reason"])
+
+    def test_sha1_is_banned_except_below_the_crate_that_computes_totp(self) -> None:
+        entry = self.bans()[check_crypto.SHA1_NAMES]
+        manifest = tomllib.loads((REPOSITORY / "crates/core/Cargo.toml").read_text(encoding="utf-8"))
+        self.assertIn("crates/core/Cargo.toml", check_crypto.SHA1_MANIFESTS)
+        self.assertEqual(entry["wrappers"], [manifest["package"]["name"]])
+        self.assertTrue(entry["reason"])
+
+    def test_only_the_manifests_of_the_wrapper_and_the_workspace_may_name_sha1(self) -> None:
+        # The deny entry lists crates, the gate lists manifests: they name the same one crate and
+        # the workspace manifest that declares the version.
+        self.assertEqual(sorted(check_crypto.SHA1_MANIFESTS), ["Cargo.toml", "crates/core/Cargo.toml"])
 
 
 if __name__ == "__main__":

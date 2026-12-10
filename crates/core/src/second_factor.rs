@@ -34,6 +34,11 @@ use crate::totp::Code;
 /// How long a sign-in challenge is valid: 5 minutes.
 pub const CHALLENGE_TTL_MS: i64 = 5 * MINUTE_MS;
 
+/// How long an authenticator that was started and not yet confirmed waits for its first code:
+/// 15 minutes (ADR 0020 addendum, #284). Long enough to find the phone, scan the code and type
+/// the digits; short enough that a forgotten secret does not linger in the database.
+pub const PENDING_TOTP_TTL_MS: i64 = 15 * MINUTE_MS;
+
 /// How many wrong codes end a challenge.
 pub const MAX_CHALLENGE_FAILURES: u32 = 5;
 
@@ -136,6 +141,22 @@ pub const fn alert(before: u32, after: u32) -> Option<FailureAlert> {
     } else {
         None
     }
+}
+
+/// When a pending authenticator started at `started_at` stops waiting for a code (Unix
+/// milliseconds).
+#[must_use]
+pub const fn pending_totp_expires_at(started_at: i64) -> i64 {
+    started_at.saturating_add(PENDING_TOTP_TTL_MS)
+}
+
+/// Whether a pending authenticator started at `started_at` has run out at `now`: the
+/// millisecond of [`pending_totp_expires_at`] is the first one that is too late. A clock that
+/// went back keeps it alive, which costs nothing: it can still only be confirmed from the session
+/// that started it.
+#[must_use]
+pub const fn pending_totp_expired(started_at: i64, now: i64) -> bool {
+    now >= pending_totp_expires_at(started_at)
 }
 
 /// When a step-up made at `stepped_up_at` ends (Unix milliseconds).
@@ -640,5 +661,36 @@ mod tests {
         };
         assert_eq!(pointers(&long.validate()), ["/password"]);
         assert!(parse_action::<StepUpRequest>(br#"{"code":"123456"}"#).is_err());
+    }
+
+    #[test]
+    fn a_pending_authenticator_waits_fifteen_minutes() {
+        assert_eq!(PENDING_TOTP_TTL_MS, 900_000);
+        // Longer than a sign-in challenge (a person scans a code), shorter than the step-up
+        // a stolen session could be abused over for a whole afternoon.
+        const { assert!(PENDING_TOTP_TTL_MS > CHALLENGE_TTL_MS) };
+        const { assert!(PENDING_TOTP_TTL_MS <= HOUR_MS) };
+        assert_eq!(pending_totp_expires_at(1_000), 901_000);
+        assert_eq!(pending_totp_expires_at(i64::MAX), i64::MAX);
+    }
+
+    #[test]
+    fn a_pending_authenticator_expires_to_the_millisecond() {
+        let started = 1_000_000;
+        assert!(!pending_totp_expired(started, started));
+        assert!(!pending_totp_expired(
+            started,
+            started + PENDING_TOTP_TTL_MS - 1
+        ));
+        assert!(pending_totp_expired(started, started + PENDING_TOTP_TTL_MS));
+        assert!(pending_totp_expired(
+            started,
+            started + PENDING_TOTP_TTL_MS + 1
+        ));
+        // A clock that went back does not end it early.
+        assert!(!pending_totp_expired(started, started - 1));
+        assert!(!pending_totp_expired(started, 0));
+        // Saturating arithmetic: a start at the end of time never expires before it.
+        assert!(!pending_totp_expired(i64::MAX, i64::MAX - 1));
     }
 }

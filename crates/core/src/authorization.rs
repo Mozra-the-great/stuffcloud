@@ -21,11 +21,11 @@
 //!   or malformed credential. The request is refused with 401; it never falls back to
 //!   cookies or to an anonymous client.
 //!
-//! What a well-formed credential looks like is decided here and nowhere else. Until the token
-//! store of A-08 (#38) exists any `token68` of up to [`MAX_CREDENTIAL_LEN`] bytes counts; A-08
-//! narrows [`is_credential`] to the real token format (prefix plus 256 random bits) and answers
-//! 401 for a well-formed credential that names no token. The function is pure so the fuzz
-//! targets and property tests reach it without a server.
+//! [`is_credential`] checks only the syntax: any `token68` of up to [`MAX_CREDENTIAL_LEN`]
+//! bytes is well-formed. Whether the credential is a real API secret (`sct_` plus 64 hex
+//! digits) and names a live token is decided in the app (`ApiSecret::parse`, then the token
+//! store, A-08), which answers 401 for a well-formed credential that is no secret or names no
+//! token. The function is pure so the fuzz targets and property tests reach it without a server.
 
 /// Longest credential after `Bearer ` in bytes. Longer values are malformed, so a client cannot
 /// make the app keep or compare an arbitrarily long string.

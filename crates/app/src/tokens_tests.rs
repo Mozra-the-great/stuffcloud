@@ -1,0 +1,948 @@
+//! Tests of [`crate::tokens`].
+
+#![expect(
+    clippy::arithmetic_side_effects,
+    reason = "test code: the numbers are small test values and times, and an overflow would be a failed test"
+)]
+
+use serde_json::json;
+use stuffcloud_core::api_token::{DAY_MS, secret_from};
+use stuffcloud_core::policy::role_permissions;
+use stuffcloud_core::scope::Scopes;
+use stuffcloud_core::session::Role;
+use stuffcloud_db::{Session, TokenLookup};
+
+use super::*;
+use crate::auth::ApiCaller;
+
+const NOW: i64 = 1_800_000_000_000;
+
+fn database() -> (tempfile::TempDir, Database) {
+    let dir = tempfile::tempdir().unwrap();
+    let db = Database::open(&dir.path().join("t.sqlite3")).unwrap();
+    let _ = db.migrate().unwrap();
+    (dir, db)
+}
+
+fn spec(scopes: &[&str], expires_at: Option<&str>) -> TokenSpec {
+    TokenSpec {
+        scopes: scopes.iter().map(|scope| (*scope).to_owned()).collect(),
+        expires_at: expires_at.map(str::to_owned),
+    }
+}
+
+fn ctx(dry_run: bool) -> WriteContext {
+    WriteContext {
+        now: NOW,
+        actor: Some("user:1".to_owned()),
+        dry_run,
+    }
+}
+
+fn request(owner: Owner, name: &str, grantor: Grantor) -> TokenRequest {
+    TokenRequest {
+        owner,
+        name: name.to_owned(),
+        grantor,
+        preconditions: Preconditions::default(),
+        ctx: ctx(false),
+    }
+}
+
+fn session_of(role: Role) -> Grantor {
+    Grantor::Session(role_permissions(role))
+}
+
+fn person(db: &Database, login: &str, role: Role) -> User {
+    db.create_user(login, UserKind::Person, role, None, 1)
+        .unwrap()
+}
+
+fn service(db: &Database, login: &str, role: Role) -> User {
+    db.create_user(login, UserKind::Service, role, None, 1)
+        .unwrap()
+}
+
+fn problem_of<T: fmt::Debug>(result: Result<T, Problem>) -> (ProblemKind, String) {
+    let problem = result.unwrap_err();
+    (problem.kind(), problem.body().detail.unwrap_or_default())
+}
+
+#[test]
+fn a_pace_admits_a_burst_then_the_sustained_rate() {
+    let pace = Pace {
+        interval_ms: 100,
+        burst: 3,
+    };
+    let paces = TokenPaces::new(pace);
+    assert!(paces.is_empty());
+    for _ in 0..3 {
+        assert_eq!(paces.admit(1, 1000), Ok(()));
+    }
+    assert_eq!(paces.admit(1, 1000), Err(100));
+    assert_eq!(paces.len(), 1);
+    // Another token has its own pace.
+    assert_eq!(paces.admit(2, 1000), Ok(()));
+    assert_eq!(paces.len(), 2);
+    assert!(!paces.is_empty());
+    assert_eq!(paces.admit(1, 1100), Ok(()));
+    assert_eq!(paces.admit(1, 1100), Err(100));
+    // Idle tokens are swept.
+    assert_eq!(paces.sweep(1100), 1, "token 2 is idle");
+    assert_eq!(paces.sweep(1100), 0);
+    assert_eq!(paces.sweep(1400), 1);
+    assert!(paces.is_empty());
+}
+
+#[test]
+fn a_full_pace_table_forgets_idle_tokens_and_never_grows() {
+    let pace = Pace {
+        interval_ms: 100,
+        burst: 2,
+    };
+    let paces = TokenPaces::with_capacity(pace, 2);
+    assert_eq!(paces.admit(1, 0), Ok(()));
+    assert_eq!(paces.admit(2, 1000), Ok(()));
+    // Token 1 is idle at 1000: it makes room, and token 3 is counted from then on.
+    assert_eq!(paces.admit(3, 1000), Ok(()));
+    assert_eq!(paces.len(), 2);
+    assert_eq!(paces.admit(3, 1000), Ok(()));
+    assert_eq!(paces.admit(3, 1000), Err(100));
+    // Both are busy now: a new token is admitted, not counted.
+    assert_eq!(paces.admit(4, 1000), Ok(()));
+    assert_eq!(paces.admit(4, 1000), Ok(()));
+    assert_eq!(paces.admit(4, 1000), Ok(()));
+    assert_eq!(paces.len(), 2);
+    // A remembered token is still counted in a full table.
+    assert_eq!(paces.admit(2, 1000), Ok(()));
+    assert_eq!(paces.admit(2, 1000), Err(100));
+    assert_eq!(TokenPaces::new(TOKEN_PACE).capacity, PACE_CAPACITY);
+}
+
+#[test]
+fn only_a_new_token_in_a_full_table_sweeps_idle_ones() {
+    let pace = Pace {
+        interval_ms: 100,
+        burst: 2,
+    };
+    let paces = TokenPaces::with_capacity(pace, 3);
+    assert_eq!(paces.admit(1, 0), Ok(()));
+    // Token 1 is idle at 1000, but the table has room: a new token sweeps nothing.
+    assert_eq!(paces.admit(2, 1000), Ok(()));
+    assert_eq!(paces.len(), 2);
+    assert_eq!(paces.admit(3, 1000), Ok(()));
+    assert_eq!(paces.len(), 3);
+    // The table is full, but a remembered token needs no room: still nothing is swept.
+    assert_eq!(paces.admit(2, 1000), Ok(()));
+    assert_eq!(paces.len(), 3);
+    // A new token in the full table sweeps the idle token 1 and takes its place.
+    assert_eq!(paces.admit(4, 1000), Ok(()));
+    assert_eq!(paces.len(), 3);
+    assert_eq!(paces.admit(4, 1000), Ok(()));
+    assert_eq!(paces.admit(4, 1000), Err(100));
+}
+
+#[test]
+fn the_default_pace() {
+    assert_eq!(TOKEN_PACE.interval_ms, 100);
+    assert_eq!(TOKEN_PACE.burst, 300);
+}
+
+#[test]
+fn secrets_are_issued_as_hash_and_prefix() {
+    let secret = new_secret().unwrap();
+    assert_ne!(secret, new_secret().unwrap());
+    assert!(secret.looks_random());
+    let stored = issued(&secret);
+    assert_eq!(stored.hash, token_hash(secret.token()));
+    assert_eq!(stored.prefix, secret.visible_prefix());
+    assert!(secret.expose().starts_with(&stored.prefix));
+}
+
+#[test]
+fn answers_with_a_secret_hide_it_from_debug() {
+    let secret = secret_from([7; 32]).expose();
+    let document = TokenDocument {
+        body: spec(&[], None),
+        meta: TokenMeta {
+            id: 1,
+            etag: "\"x\"".to_owned(),
+            owner: "alice".to_owned(),
+            name: "ci".to_owned(),
+            prefix: "sct_07070707".to_owned(),
+            created_at: "c".to_owned(),
+            updated_at: "u".to_owned(),
+            last_used_at: None,
+        },
+    };
+    let written = TokenWritten {
+        result: WriteChange::Created,
+        dry_run: false,
+        diff: Vec::new(),
+        resource: Some(document.clone()),
+        secret: Some(secret.clone()),
+    };
+    let rotated = TokenRotated {
+        dry_run: false,
+        secret: Some(secret.clone()),
+        resource: document,
+    };
+    for debug in [format!("{written:?}"), format!("{rotated:?}")] {
+        assert!(!debug.contains(&secret), "{debug}");
+        assert!(debug.contains("<redacted>"), "{debug}");
+        assert!(debug.contains("sct_07070707"), "{debug}");
+    }
+    let without = TokenWritten {
+        secret: None,
+        ..written.clone()
+    };
+    assert!(format!("{without:?}").contains("secret: None"));
+    // The JSON carries it: that is the one answer that shows it.
+    assert_eq!(
+        serde_json::to_value(&written).unwrap()["secret"],
+        json!(secret)
+    );
+    assert!(
+        serde_json::to_value(&without)
+            .unwrap()
+            .get("secret")
+            .is_none()
+    );
+    let rotated_value = serde_json::to_value(&rotated).unwrap();
+    assert_eq!(rotated_value["secret"], json!(secret));
+    let no_secret = TokenRotated {
+        secret: None,
+        ..rotated
+    };
+    assert!(format!("{no_secret:?}").contains("secret: None"));
+    assert!(
+        serde_json::to_value(&no_secret)
+            .unwrap()
+            .get("secret")
+            .is_none()
+    );
+}
+
+#[test]
+fn the_grantor_of_a_request() {
+    let user = User {
+        id: 3,
+        login: "alice".to_owned(),
+        kind: UserKind::Person,
+        role: Role::User,
+        created_at: 0,
+    };
+    let session = Authentication::Session(Session {
+        id: 1,
+        user: user.clone(),
+        csrf_hash: [0; 32],
+        created_at: NOW,
+        last_seen_at: NOW,
+        stepped_up_at: None,
+    });
+    assert_eq!(
+        Grantor::of(&session, NOW),
+        Grantor::Session(role_permissions(Role::User))
+    );
+    let scopes = Scopes::parse(["sites:write", "admin:users:write"]).unwrap();
+    let token = Authentication::Token(ApiCaller {
+        owner: user,
+        scopes,
+        token_id: 9,
+        expires_at: Some(NOW + 5),
+    });
+    let Grantor::Token { has, expires_at } = Grantor::of(&token, NOW) else {
+        panic!("not a token")
+    };
+    assert_eq!(expires_at, Some(NOW + 5));
+    // Within the owner's role: the admin scope of a user's token grants nothing.
+    assert_eq!(
+        has,
+        Scopes::parse(["sites:write", "sites:read"])
+            .unwrap()
+            .iter()
+            .collect::<BTreeSet<_>>()
+    );
+    assert_eq!(
+        Grantor::of(&Authentication::Anonymous, NOW),
+        Grantor::Session(stuffcloud_core::policy::anonymous_permissions())
+    );
+    assert_eq!(Grantor::Operator.issuer(), Issuer::Operator);
+}
+
+#[test]
+fn a_token_is_created_once_with_its_secret() {
+    let (_dir, db) = database();
+    let alice = person(&db, "alice", Role::User);
+    let secret = secret_from([1; 32]);
+    let wanted = spec(
+        &["tokens:read", "sites:write"],
+        Some("2027-02-01T00:00:00Z"),
+    );
+    let ask = request(Owner::Caller(alice.clone()), "ci", session_of(Role::User));
+    let written = put_token(&db, &ask, &wanted, &secret).unwrap();
+    assert_eq!(written.result, WriteChange::Created);
+    assert!(!written.dry_run);
+    assert_eq!(written.secret, Some(secret.expose()));
+    let resource = written.resource.unwrap();
+    assert_eq!(resource.body.scopes, ["sites:write", "tokens:read"]);
+    assert_eq!(
+        resource.body.expires_at.as_deref(),
+        Some("2027-02-01T00:00:00Z")
+    );
+    assert_eq!(resource.meta.owner, "alice");
+    assert_eq!(resource.meta.name, "ci");
+    assert_eq!(resource.meta.prefix, secret.visible_prefix());
+    assert_eq!(resource.meta.last_used_at, None);
+    assert_eq!(
+        written
+            .diff
+            .iter()
+            .map(|change| change.pointer.as_str())
+            .collect::<Vec<_>>(),
+        ["/scopes", "/expires_at"]
+    );
+    // The same again: unchanged, no secret, and the new secret is not stored.
+    let other = secret_from([2; 32]);
+    let again = put_token(&db, &ask, &wanted, &other).unwrap();
+    assert_eq!(again.result, WriteChange::Unchanged);
+    assert_eq!(again.secret, None);
+    assert!(again.diff.is_empty());
+    assert_eq!(
+        db.find_token(&token_hash(other.token()), NOW).unwrap(),
+        TokenLookup::Unknown
+    );
+    // A change: updated, no secret.
+    let narrower = spec(&["tokens:read"], Some("2027-02-01T00:00:00Z"));
+    let changed = put_token(&db, &ask, &narrower, &other).unwrap();
+    assert_eq!(changed.result, WriteChange::Updated);
+    assert_eq!(changed.secret, None);
+    assert_eq!(changed.diff.len(), 1);
+    // A dry run of a create shows no secret and stores nothing.
+    let dry = TokenRequest {
+        ctx: ctx(true),
+        ..request(Owner::Caller(alice.clone()), "dry", session_of(Role::User))
+    };
+    let would = put_token(&db, &dry, &wanted, &secret_from([3; 32])).unwrap();
+    assert_eq!(would.result, WriteChange::Created);
+    assert!(would.dry_run);
+    assert_eq!(would.secret, None);
+    assert_eq!(db.token(alice.id, "dry", NOW).unwrap(), None);
+    // Reads.
+    let read = read_token(&db, &Owner::Caller(alice.clone()), "ci", NOW).unwrap();
+    assert_eq!(read.body, narrower);
+    assert_eq!(
+        list_tokens(&db, Some(&Owner::Login("alice".to_owned())), NOW)
+            .unwrap()
+            .tokens,
+        std::slice::from_ref(&read)
+    );
+    assert_eq!(list_tokens(&db, None, NOW).unwrap().tokens, [read]);
+}
+
+#[test]
+fn names_are_checked() {
+    let (_dir, db) = database();
+    let alice = person(&db, "alice", Role::User);
+    let ask = request(
+        Owner::Caller(alice.clone()),
+        "Bad Name",
+        session_of(Role::User),
+    );
+    assert_eq!(
+        problem_of(put_token(
+            &db,
+            &ask,
+            &spec(&[], None),
+            &secret_from([1; 32])
+        )),
+        (
+            ProblemKind::BadRequest,
+            format!(
+                "\"Bad Name\" is not a token name: {}",
+                TokenName::parse("Bad Name").unwrap_err()
+            )
+        )
+    );
+    for result in [
+        rotate_token(&db, &ask, &secret_from([1; 32])).map(|_rotated| ()),
+        revoke_token(&db, &ask).map(|_written| ()),
+        read_token(&db, &Owner::Caller(alice), "Bad Name", NOW).map(|_document| ()),
+    ] {
+        assert_eq!(
+            problem_of(result),
+            (
+                ProblemKind::NotFound,
+                "token \"Bad Name\" does not exist".to_owned()
+            )
+        );
+    }
+}
+
+#[test]
+fn a_token_grants_only_what_it_has() {
+    let (_dir, db) = database();
+    let admin = person(&db, "root", Role::Admin);
+    let has: BTreeSet<Permission> = Scopes::parse(["tokens:write", "sites:read"])
+        .unwrap()
+        .iter()
+        .collect();
+    let grantor = Grantor::Token {
+        has,
+        expires_at: Some(NOW + DAY_MS),
+    };
+    let ask = request(Owner::Caller(admin.clone()), "child", grantor);
+    // Wider: 403, before any field rule.
+    assert_eq!(
+        problem_of(put_token(
+            &db,
+            &ask,
+            &spec(&["sites:write"], None),
+            &secret_from([1; 32])
+        )),
+        (
+            ProblemKind::Forbidden,
+            "the issuer does not have sites:write itself; a token can only grant scopes it has"
+                .to_owned()
+        )
+    );
+    // Within its scopes but outliving it: 422.
+    let problem = put_token(
+        &db,
+        &ask,
+        &spec(&["sites:read"], None),
+        &secret_from([1; 32]),
+    )
+    .unwrap_err();
+    assert_eq!(problem.kind(), ProblemKind::ValidationFailed);
+    assert_eq!(problem.body().errors.len(), 1);
+    // Within both: created.
+    let child = spec(&["sites:read"], Some("2027-02-01T00:00:00Z"));
+    let at = stuffcloud_core::api_token::parse_timestamp("2027-02-01T00:00:00Z").unwrap();
+    let ask = TokenRequest {
+        grantor: Grantor::Token {
+            has: Scopes::parse(["tokens:write", "sites:read"])
+                .unwrap()
+                .iter()
+                .collect(),
+            expires_at: Some(at),
+        },
+        ..ask
+    };
+    assert_eq!(
+        put_token(&db, &ask, &child, &secret_from([1; 32]))
+            .unwrap()
+            .result,
+        WriteChange::Created
+    );
+    // A rotation by a narrower token than the one rotated is refused.
+    let wide = request(
+        Owner::Caller(admin.clone()),
+        "wide",
+        session_of(Role::Admin),
+    );
+    let _ = put_token(
+        &db,
+        &wide,
+        &spec(&["sites:write"], None),
+        &secret_from([2; 32]),
+    )
+    .unwrap();
+    let narrow = TokenRequest {
+        name: "wide".to_owned(),
+        ..ask.clone()
+    };
+    assert_eq!(
+        problem_of(rotate_token(&db, &narrow, &secret_from([3; 32]))).0,
+        ProblemKind::Forbidden
+    );
+    assert!(matches!(
+        db.find_token(&token_hash(secret_from([2; 32]).token()), NOW)
+            .unwrap(),
+        TokenLookup::Active(_)
+    ));
+    // Revoking it is allowed: that takes nothing.
+    assert_eq!(
+        revoke_token(&db, &narrow).unwrap().result,
+        WriteChange::Deleted
+    );
+}
+
+#[test]
+fn admin_scopes_follow_the_settings_group() {
+    let (_dir, db) = database();
+    let admin = person(&db, "root", Role::Admin);
+    let ask = request(Owner::Caller(admin), "ops", session_of(Role::Admin));
+    let in_days =
+        |days: i64| format_timestamp(NOW.saturating_add(days.saturating_mul(DAY_MS))).unwrap();
+    let wanted = |days: i64| spec(&["admin:zones:write"], Some(&in_days(days)));
+    assert_eq!(
+        problem_of(put_token(
+            &db,
+            &ask,
+            &spec(&["admin:zones:write"], None),
+            &secret_from([1; 32])
+        ))
+        .0,
+        ProblemKind::ValidationFailed
+    );
+    assert_eq!(
+        problem_of(put_token(&db, &ask, &wanted(91), &secret_from([1; 32]))).0,
+        ProblemKind::ValidationFailed
+    );
+    assert_eq!(token_limits(&db).unwrap(), TokenLimits::default());
+    let _ = db
+        .put(
+            SETTINGS_KIND,
+            TokenLimits::GROUP,
+            "{\"admin_max_days\":120}",
+            &Preconditions::default(),
+            &ctx(false),
+        )
+        .unwrap();
+    assert_eq!(token_limits(&db).unwrap().admin_max_days, 120);
+    assert_eq!(
+        put_token(&db, &ask, &wanted(91), &secret_from([1; 32]))
+            .unwrap()
+            .result,
+        WriteChange::Created
+    );
+    // A lower maximum later: the token keeps working, but a rotation asks to change it first.
+    let _ = db
+        .put(
+            SETTINGS_KIND,
+            TokenLimits::GROUP,
+            "{\"admin_max_days\":30}",
+            &Preconditions::default(),
+            &ctx(false),
+        )
+        .unwrap();
+    let ops = TokenRequest {
+        name: "ops".to_owned(),
+        ..ask
+    };
+    assert_eq!(
+        problem_of(rotate_token(&db, &ops, &secret_from([2; 32]))).0,
+        ProblemKind::ValidationFailed
+    );
+    // A broken stored group is an internal error, not a silent default.
+    let _ = db
+        .put(
+            SETTINGS_KIND,
+            TokenLimits::GROUP,
+            "{\"admin_max_days\":\"x\"}",
+            &Preconditions::default(),
+            &ctx(false),
+        )
+        .unwrap();
+    assert_eq!(token_limits(&db).unwrap_err().kind(), ProblemKind::Internal);
+}
+
+#[test]
+fn a_rotation_gives_a_new_secret_once() {
+    let (_dir, db) = database();
+    let alice = person(&db, "alice", Role::User);
+    let ask = request(Owner::Caller(alice.clone()), "ci", session_of(Role::User));
+    let old = secret_from([1; 32]);
+    let created = put_token(&db, &ask, &spec(&["sites:read"], None), &old)
+        .unwrap()
+        .resource
+        .unwrap();
+    let new = secret_from([2; 32]);
+    let dry = TokenRequest {
+        ctx: ctx(true),
+        ..ask.clone()
+    };
+    let would = rotate_token(&db, &dry, &new).unwrap();
+    assert!(would.dry_run);
+    assert_eq!(would.secret, None);
+    assert!(matches!(
+        db.find_token(&token_hash(old.token()), NOW).unwrap(),
+        TokenLookup::Active(_)
+    ));
+    let rotated = rotate_token(&db, &ask, &new).unwrap();
+    assert!(!rotated.dry_run);
+    assert_eq!(rotated.secret, Some(new.expose()));
+    assert_eq!(rotated.resource.meta.prefix, new.visible_prefix());
+    assert_eq!(rotated.resource.meta.etag, created.meta.etag);
+    assert_eq!(
+        db.find_token(&token_hash(old.token()), NOW).unwrap(),
+        TokenLookup::Unknown
+    );
+    // If-Match: a stale tag fails, the current one passes.
+    let stale = TokenRequest {
+        preconditions: Preconditions {
+            if_match: Some(Condition::parse("\"0123\"").unwrap()),
+            if_none_match: None,
+        },
+        ..ask.clone()
+    };
+    assert_eq!(
+        problem_of(rotate_token(&db, &stale, &secret_from([3; 32]))).0,
+        ProblemKind::PreconditionFailed
+    );
+    assert_eq!(
+        problem_of(revoke_token(&db, &stale)).0,
+        ProblemKind::PreconditionFailed
+    );
+    assert_eq!(
+        problem_of(put_token(
+            &db,
+            &stale,
+            &spec(&[], None),
+            &secret_from([3; 32])
+        ))
+        .0,
+        ProblemKind::PreconditionFailed
+    );
+    let current = TokenRequest {
+        preconditions: Preconditions {
+            if_match: Some(Condition::parse(&created.meta.etag).unwrap()),
+            if_none_match: None,
+        },
+        ..ask.clone()
+    };
+    assert!(rotate_token(&db, &current, &secret_from([4; 32])).is_ok());
+    let missing = TokenRequest {
+        name: "nope".to_owned(),
+        ..ask
+    };
+    assert_eq!(
+        problem_of(rotate_token(&db, &missing, &secret_from([5; 32]))),
+        (
+            ProblemKind::NotFound,
+            "token \"nope\" does not exist".to_owned()
+        )
+    );
+    assert_eq!(
+        problem_of(revoke_token(&db, &missing)).0,
+        ProblemKind::NotFound
+    );
+}
+
+#[test]
+fn admins_issue_tokens_for_service_accounts_only() {
+    let (_dir, db) = database();
+    let _alice = person(&db, "alice", Role::User);
+    let _robot = service(&db, "robot", Role::User);
+    let admin = session_of(Role::Admin);
+    let for_alice = request(Owner::Login("alice".to_owned()), "ci", admin.clone());
+    assert_eq!(
+        problem_of(put_token(&db, &for_alice, &spec(&[], None), &secret_from([1; 32]))),
+        (
+            ProblemKind::Forbidden,
+            "an admin issues tokens for service accounts only; a person's tokens are made by the person"
+                .to_owned()
+        )
+    );
+    assert_eq!(
+        problem_of(rotate_token(&db, &for_alice, &secret_from([1; 32]))).0,
+        ProblemKind::Forbidden
+    );
+    // The operator may.
+    let by_operator = TokenRequest {
+        grantor: Grantor::Operator,
+        ..for_alice.clone()
+    };
+    assert_eq!(
+        put_token(
+            &db,
+            &by_operator,
+            &spec(&["sites:read"], None),
+            &secret_from([1; 32])
+        )
+        .unwrap()
+        .result,
+        WriteChange::Created
+    );
+    // An admin reads and revokes a person's token.
+    assert!(read_token(&db, &Owner::Login("alice".to_owned()), "ci", NOW).is_ok());
+    assert_eq!(
+        revoke_token(&db, &for_alice).unwrap().result,
+        WriteChange::Deleted
+    );
+    // A service account's token: the scopes stay within its role.
+    let for_robot = request(Owner::Login("robot".to_owned()), "deploy", admin);
+    let problem = put_token(
+        &db,
+        &for_robot,
+        &spec(&["admin:zones:read"], Some("2027-02-01T00:00:00Z")),
+        &secret_from([2; 32]),
+    )
+    .unwrap_err();
+    assert_eq!(problem.kind(), ProblemKind::ValidationFailed);
+    assert_eq!(
+        put_token(
+            &db,
+            &for_robot,
+            &spec(&["sites:write"], None),
+            &secret_from([2; 32])
+        )
+        .unwrap()
+        .result,
+        WriteChange::Created
+    );
+    assert!(rotate_token(&db, &for_robot, &secret_from([3; 32])).is_ok());
+    // Unknown or impossible logins.
+    for login in ["nobody", "Not A Login"] {
+        let ask = request(Owner::Login(login.to_owned()), "ci", Grantor::Operator);
+        assert_eq!(
+            problem_of(put_token(
+                &db,
+                &ask,
+                &spec(&[], None),
+                &secret_from([4; 32])
+            )),
+            (
+                ProblemKind::NotFound,
+                format!("account {login:?} does not exist")
+            )
+        );
+        assert_eq!(
+            problem_of(list_tokens(&db, Some(&ask.owner), NOW)).0,
+            ProblemKind::NotFound
+        );
+    }
+}
+
+#[test]
+fn an_account_holds_a_bounded_number_of_tokens() {
+    let (_dir, db) = database();
+    let alice = person(&db, "alice", Role::User);
+    for index in 0..MAX_TOKENS_PER_ACCOUNT {
+        let ask = request(
+            Owner::Caller(alice.clone()),
+            &format!("t{index}"),
+            session_of(Role::User),
+        );
+        let _ = put_token(&db, &ask, &spec(&[], None), &new_secret().unwrap()).unwrap();
+    }
+    let ask = request(Owner::Caller(alice), "one-more", session_of(Role::User));
+    assert_eq!(
+        problem_of(put_token(
+            &db,
+            &ask,
+            &spec(&[], None),
+            &new_secret().unwrap()
+        )),
+        (
+            ProblemKind::LimitReached,
+            "an account holds at most 100 tokens; revoke one first".to_owned()
+        )
+    );
+}
+
+#[test]
+fn an_owner_that_vanished_is_not_found() {
+    let (_dir, db) = database();
+    let ghost = User {
+        id: 999,
+        login: "ghost".to_owned(),
+        kind: UserKind::Person,
+        role: Role::User,
+        created_at: 0,
+    };
+    let ask = request(Owner::Caller(ghost), "ci", session_of(Role::User));
+    assert_eq!(
+        problem_of(put_token(
+            &db,
+            &ask,
+            &spec(&[], None),
+            &secret_from([1; 32])
+        )),
+        (
+            ProblemKind::NotFound,
+            "account \"ghost\" does not exist".to_owned()
+        )
+    );
+}
+
+#[test]
+fn service_accounts_through_the_shared_operations() {
+    let (_dir, db) = database();
+    let none = Preconditions::default();
+    let written = put_service_account(
+        &db,
+        "robot",
+        ServiceAccountSpec { role: Role::User },
+        &none,
+        &ctx(false),
+    )
+    .unwrap();
+    assert_eq!(written.result, WriteChange::Created);
+    assert_eq!(written.diff.len(), 1);
+    let document = written.resource.unwrap();
+    assert_eq!(document.body.role, Role::User);
+    assert_eq!(document.meta.login, "robot");
+    let account = read_service_account(&db, "robot").unwrap();
+    assert_eq!(service_document(&account).unwrap(), document);
+    assert_eq!(document.meta.etag, service_etag(&account));
+    // The tag is the store's tag of the account in quotes, as in the `ETag` header.
+    assert_eq!(
+        service_etag(&account),
+        format!("\"{}\"", service_account_etag(&account))
+    );
+    assert!(service_etag(&account).len() > 2);
+    assert_eq!(
+        list_service_accounts(&db).unwrap().service_accounts,
+        std::slice::from_ref(&document)
+    );
+    let same = put_service_account(
+        &db,
+        "robot",
+        ServiceAccountSpec { role: Role::User },
+        &none,
+        &ctx(false),
+    )
+    .unwrap();
+    assert_eq!(same.result, WriteChange::Unchanged);
+    assert!(same.diff.is_empty());
+    let stale = Preconditions {
+        if_match: Some(Condition::parse("\"0123\"").unwrap()),
+        if_none_match: None,
+    };
+    assert_eq!(
+        problem_of(put_service_account(
+            &db,
+            "robot",
+            ServiceAccountSpec { role: Role::Admin },
+            &stale,
+            &ctx(false)
+        ))
+        .0,
+        ProblemKind::PreconditionFailed
+    );
+    assert_eq!(
+        problem_of(delete_service_account(&db, "robot", &stale, &ctx(false))).0,
+        ProblemKind::PreconditionFailed
+    );
+}
+
+#[test]
+fn service_accounts_refuse_persons_and_unknown_logins() {
+    let (_dir, db) = database();
+    let none = Preconditions::default();
+    let _ = put_service_account(
+        &db,
+        "robot",
+        ServiceAccountSpec { role: Role::User },
+        &none,
+        &ctx(false),
+    )
+    .unwrap();
+    let _alice = person(&db, "alice", Role::User);
+    assert_eq!(
+        problem_of(put_service_account(
+            &db,
+            "alice",
+            ServiceAccountSpec { role: Role::User },
+            &none,
+            &ctx(false)
+        )),
+        (
+            ProblemKind::Conflict,
+            "\"alice\" is a person's account; a service account needs a login of its own"
+                .to_owned()
+        )
+    );
+    assert_eq!(
+        problem_of(put_service_account(
+            &db,
+            "Not A Login",
+            ServiceAccountSpec { role: Role::User },
+            &none,
+            &ctx(false)
+        )),
+        (
+            ProblemKind::BadRequest,
+            format!(
+                "\"Not A Login\" is not a login name: {}",
+                Login::parse("Not A Login").unwrap_err()
+            )
+        )
+    );
+    for login in ["alice", "nobody", "Not A Login"] {
+        assert_eq!(
+            problem_of(read_service_account(&db, login)),
+            (
+                ProblemKind::NotFound,
+                format!("service account {login:?} does not exist")
+            )
+        );
+        assert_eq!(
+            problem_of(delete_service_account(&db, login, &none, &ctx(false))).0,
+            ProblemKind::NotFound
+        );
+    }
+    let deleted = delete_service_account(&db, "robot", &none, &ctx(false)).unwrap();
+    assert_eq!(deleted.result, WriteChange::Deleted);
+    assert_eq!(deleted.resource, None);
+    assert_eq!(deleted.diff.len(), 1);
+    assert!(
+        list_service_accounts(&db)
+            .unwrap()
+            .service_accounts
+            .is_empty()
+    );
+}
+
+#[test]
+fn expiry_texts() {
+    assert_eq!(expiry_text(None), "never");
+    assert_eq!(expiry_text(Some(0)), "1970-01-01T00:00:00Z");
+    assert_eq!(expiry_text(Some(-1)), "never");
+}
+
+#[test]
+fn a_token_document_reports_the_last_use() {
+    let (_dir, db) = database();
+    let alice = person(&db, "alice", Role::User);
+    let secret = secret_from([1; 32]);
+    let ask = request(Owner::Caller(alice.clone()), "ci", session_of(Role::User));
+    let _ = put_token(&db, &ask, &spec(&[], None), &secret).unwrap();
+    let _ = db.find_token(&token_hash(secret.token()), NOW).unwrap();
+    let read = read_token(&db, &Owner::Caller(alice), "ci", NOW).unwrap();
+    assert_eq!(
+        read.meta.last_used_at.as_deref(),
+        Some(rfc3339(NOW).unwrap().as_str())
+    );
+}
+
+proptest::proptest! {
+    /// The pace table never holds more than its capacity, whatever the requests.
+    #[test]
+    fn the_pace_table_stays_bounded(
+        requests in proptest::collection::vec((0_i64..12, 0_i64..400), 0..200),
+        capacity in 1_usize..6,
+    ) {
+        let paces = TokenPaces::with_capacity(Pace { interval_ms: 100, burst: 3 }, capacity);
+        let mut now = 0_i64;
+        for (token, step) in requests {
+            now += step;
+            let _ = paces.admit(token, now);
+            proptest::prop_assert!(paces.len() <= capacity);
+        }
+    }
+
+    /// With room for every token, a token gets at most its burst plus one request per interval
+    /// of the time that passed, and a refusal names a positive wait.
+    #[test]
+    fn a_remembered_token_never_beats_its_pace(
+        requests in proptest::collection::vec((0_i64..4, 0_i64..250), 1..300),
+    ) {
+        let pace = Pace { interval_ms: 100, burst: 3 };
+        let paces = TokenPaces::with_capacity(pace, 4);
+        let mut now = 0_i64;
+        let mut admitted = [0_i64; 4];
+        for (token, step) in requests {
+            now += step;
+            match paces.admit(token, now) {
+                Ok(()) => admitted[usize::try_from(token).unwrap()] += 1,
+                Err(wait) => proptest::prop_assert!(wait > 0 && wait <= pace.interval_ms),
+            }
+        }
+        for count in admitted {
+            proptest::prop_assert!(count <= pace.burst + now / pace.interval_ms);
+        }
+    }
+}

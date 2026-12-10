@@ -1,0 +1,687 @@
+//! The routes of API tokens and service accounts (A-08, ADR 0023). The rules live in
+//! [`crate::tokens`]; who may call each route is declared with it in `crate::server`:
+//!
+//! - `/api/v1/tokens[/{name}]`: the caller's own tokens. Reading needs `tokens:read`, revoking
+//!   `tokens:write`; creating, changing and rotating need `tokens:write` and, for a browser
+//!   session, a fresh step-up (`Requirement::Issue`, ADR 0020); a token passes with the scope.
+//! - `/api/v1/admin/tokens` and `/api/v1/admin/users/{login}/tokens[/{name}]`: every account's
+//!   tokens with `admin:tokens:read` / `admin:tokens:write`; issuing only for service accounts.
+//! - `/api/v1/admin/service-accounts[/{login}]`: service accounts with `admin:users:read` /
+//!   `admin:users:write`.
+//!
+//! Every write follows the resource conventions: `If-Match` / `If-None-Match`, `?dry_run=true`,
+//! RFC 9457 problems. The secret appears only in the answer that created or rotated a token.
+
+use axum::Json;
+use axum::body::Body;
+use axum::extract::{Path, State};
+use axum::http::header::ETAG;
+use axum::http::request::Parts;
+use axum::http::{HeaderValue, Request, StatusCode};
+use axum::response::{IntoResponse, Response};
+use stuffcloud_core::api_token::{ServiceAccountSpec, TokenSpec};
+use stuffcloud_db::auth::actor;
+use stuffcloud_db::{User, WriteContext};
+
+use crate::auth::Authentication;
+use crate::problem::{Problem, ProblemBody, ProblemKind};
+use crate::resource::{parse_document, preconditions, read_body, require_json, write_query};
+use crate::state::AppState;
+use crate::tokens::{
+    self, Grantor, Owner, ServiceAccountDocument, ServiceAccountList, ServiceAccountWritten,
+    TokenDocument, TokenList, TokenRequest, TokenRotated, TokenWritten, new_secret,
+};
+
+/// The caller's tokens below `/api/v1`.
+pub const TOKENS_PATH: &str = "/tokens";
+/// One of the caller's tokens below `/api/v1`.
+pub const TOKEN_PATH: &str = "/tokens/{name}";
+/// The rotation of one of the caller's tokens below `/api/v1`.
+pub const TOKEN_ROTATE_PATH: &str = "/tokens/{name}/rotate";
+/// Every account's tokens below `/api/v1`.
+pub const ADMIN_TOKENS_PATH: &str = "/admin/tokens";
+/// The tokens of one account below `/api/v1`.
+pub const USER_TOKENS_PATH: &str = "/admin/users/{login}/tokens";
+/// One token of one account below `/api/v1`.
+pub const USER_TOKEN_PATH: &str = "/admin/users/{login}/tokens/{name}";
+/// The rotation of one token of one account below `/api/v1`.
+pub const USER_TOKEN_ROTATE_PATH: &str = "/admin/users/{login}/tokens/{name}/rotate";
+/// The service accounts below `/api/v1`.
+pub const SERVICE_ACCOUNTS_PATH: &str = "/admin/service-accounts";
+/// One service account below `/api/v1`.
+pub const SERVICE_ACCOUNT_PATH: &str = "/admin/service-accounts/{login}";
+
+/// The account behind a request (the guard admits only requests with one).
+fn caller(parts: &Parts) -> Result<User, Problem> {
+    Authentication::of(parts).user().cloned().ok_or_else(|| {
+        Problem::with_detail(
+            ProblemKind::Unauthenticated,
+            "this needs a login or an API token",
+        )
+    })
+}
+
+/// A JSON answer with an `ETag` header.
+fn with_etag(status: StatusCode, body: impl serde::Serialize, etag: &str) -> Response {
+    let mut response = (status, Json(body)).into_response();
+    if let Ok(value) = HeaderValue::from_str(etag) {
+        let _previous = response.headers_mut().insert(ETAG, value);
+    }
+    response
+}
+
+/// The answer to a token write: 201 for a real create, 200 otherwise, with the `ETag` of the
+/// token after the write.
+fn written_response(written: TokenWritten) -> Response {
+    let created = written.result == crate::resource::WriteChange::Created && !written.dry_run;
+    let status = if created {
+        StatusCode::CREATED
+    } else {
+        StatusCode::OK
+    };
+    match written
+        .resource
+        .as_ref()
+        .map(|resource| resource.meta.etag.clone())
+    {
+        Some(etag) => with_etag(status, written, &etag),
+        None => (status, Json(written)).into_response(),
+    }
+}
+
+/// The context of a write by the caller of `parts`.
+fn write_context(state: &AppState, parts: &Parts, user: &User) -> Result<WriteContext, Problem> {
+    Ok(WriteContext {
+        now: state.now_millis(),
+        actor: Some(actor(user.id)),
+        dry_run: write_query(parts)?.dry_run,
+    })
+}
+
+/// Runs a token operation on the blocking pool.
+async fn run<T, F>(state: &AppState, operation: F) -> Result<T, Problem>
+where
+    T: Send + 'static,
+    F: FnOnce(&stuffcloud_db::Database) -> Result<T, Problem> + Send + 'static,
+{
+    state.db(move |db| Ok(operation(db))).await?
+}
+
+fn reply<T: serde::Serialize>(result: Result<T, Problem>) -> Response {
+    match result {
+        Ok(body) => Json(body).into_response(),
+        Err(problem) => problem.into_response(),
+    }
+}
+
+async fn list_inner(state: &AppState, owner: Option<Owner>) -> Result<TokenList, Problem> {
+    let now = state.now_millis();
+    run(state, move |db| {
+        tokens::list_tokens(db, owner.as_ref(), now)
+    })
+    .await
+}
+
+async fn get_inner(state: &AppState, owner: Owner, name: String) -> Result<Response, Problem> {
+    let now = state.now_millis();
+    let document: TokenDocument =
+        run(state, move |db| tokens::read_token(db, &owner, &name, now)).await?;
+    let etag = document.meta.etag.clone();
+    Ok(with_etag(StatusCode::OK, document, &etag))
+}
+
+async fn put_inner(
+    state: &AppState,
+    owner: Option<String>,
+    name: String,
+    request: Request<Body>,
+) -> Result<Response, Problem> {
+    let (parts, body) = request.into_parts();
+    let user = caller(&parts)?;
+    let ctx = write_context(state, &parts, &user)?;
+    let preconditions = preconditions(&parts.headers)?;
+    require_json(&parts.headers)?;
+    let bytes = read_body(body, state.limits().max_body_bytes).await?;
+    let spec: TokenSpec = parse_document(&bytes)?;
+    let request = TokenRequest {
+        grantor: Grantor::of(&Authentication::of(&parts), ctx.now),
+        owner: owner.map_or(Owner::Caller(user), Owner::Login),
+        name,
+        preconditions,
+        ctx,
+    };
+    let secret = new_secret()?;
+    let written = run(state, move |db| {
+        tokens::put_token(db, &request, &spec, &secret)
+    })
+    .await?;
+    Ok(written_response(written))
+}
+
+async fn rotate_inner(
+    state: &AppState,
+    owner: Option<String>,
+    name: String,
+    request: Request<Body>,
+) -> Result<Response, Problem> {
+    let (parts, _body) = request.into_parts();
+    let user = caller(&parts)?;
+    let ctx = write_context(state, &parts, &user)?;
+    let request = TokenRequest {
+        grantor: Grantor::of(&Authentication::of(&parts), ctx.now),
+        owner: owner.map_or(Owner::Caller(user), Owner::Login),
+        name,
+        preconditions: preconditions(&parts.headers)?,
+        ctx,
+    };
+    let secret = new_secret()?;
+    let rotated: TokenRotated =
+        run(state, move |db| tokens::rotate_token(db, &request, &secret)).await?;
+    let etag = rotated.resource.meta.etag.clone();
+    Ok(with_etag(StatusCode::OK, rotated, &etag))
+}
+
+async fn revoke_inner(
+    state: &AppState,
+    owner: Option<String>,
+    name: String,
+    request: Request<Body>,
+) -> Result<Response, Problem> {
+    let (parts, _body) = request.into_parts();
+    let user = caller(&parts)?;
+    let ctx = write_context(state, &parts, &user)?;
+    let request = TokenRequest {
+        grantor: Grantor::of(&Authentication::of(&parts), ctx.now),
+        owner: owner.map_or(Owner::Caller(user), Owner::Login),
+        name,
+        preconditions: preconditions(&parts.headers)?,
+        ctx,
+    };
+    let written = run(state, move |db| tokens::revoke_token(db, &request)).await?;
+    Ok(written_response(written))
+}
+
+/// `GET /api/v1/tokens`.
+#[utoipa::path(
+    get,
+    path = "/api/v1/tokens",
+    tag = "tokens",
+    operation_id = "listTokens",
+    responses(
+        (status = 200, description = "The caller's live tokens (never their secrets)", body = TokenList),
+        (status = 401, description = "Not authenticated", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 403, description = "The account or token lacks the permission tokens:read", body = ProblemBody, content_type = "application/problem+json"),
+    ),
+)]
+pub async fn list_own_tokens(State(state): State<AppState>, request: Request<Body>) -> Response {
+    let (parts, _body) = request.into_parts();
+    match caller(&parts) {
+        Ok(user) => reply(list_inner(&state, Some(Owner::Caller(user))).await),
+        Err(problem) => problem.into_response(),
+    }
+}
+
+/// `GET /api/v1/tokens/{name}`.
+#[utoipa::path(
+    get,
+    path = "/api/v1/tokens/{name}",
+    tag = "tokens",
+    operation_id = "getToken",
+    params(("name" = String, Path, description = "The token's name")),
+    responses(
+        (status = 200, description = "The token (never its secret)", body = TokenDocument,
+            headers(("ETag" = String, description = "Strong entity tag, for If-Match"))),
+        (status = 401, description = "Not authenticated", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 403, description = "The account or token lacks the permission tokens:read", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 404, description = "No live token has this name", body = ProblemBody, content_type = "application/problem+json"),
+    ),
+)]
+pub async fn get_own_token(
+    State(state): State<AppState>,
+    Path(name): Path<String>,
+    request: Request<Body>,
+) -> Response {
+    let (parts, _body) = request.into_parts();
+    let result = match caller(&parts) {
+        Ok(user) => get_inner(&state, Owner::Caller(user), name).await,
+        Err(problem) => Err(problem),
+    };
+    result.unwrap_or_else(IntoResponse::into_response)
+}
+
+/// `PUT /api/v1/tokens/{name}`.
+#[utoipa::path(
+    put,
+    path = "/api/v1/tokens/{name}",
+    tag = "tokens",
+    operation_id = "putToken",
+    params(
+        ("name" = String, Path, description = "The token's name: 1 to 64 of a-z, 0-9, '.', '_', '-', starting with a letter or digit"),
+        ("dry_run" = Option<bool>, Query, description = "Validate and report the diff, change nothing (no secret is made)"),
+        ("If-Match" = Option<String>, Header, description = "Write only if the current ETag matches"),
+        ("If-None-Match" = Option<String>, Header, description = "`*`: create only"),
+        ("X-CSRF-Token" = Option<String>, Header, description = "The CSRF token from GET /api/v1/auth/session (required for browser sessions)"),
+    ),
+    request_body(content = TokenSpec, description = "The full writable shape; a `meta` member is ignored"),
+    responses(
+        (status = 200, description = "Updated or unchanged (or a dry run); no secret", body = TokenWritten),
+        (status = 201, description = "Created; the secret is shown only now", body = TokenWritten),
+        (status = 400, description = "Malformed body, header, query or name", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 401, description = "Not authenticated", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 403, description = "The account or token lacks tokens:write, asks for scopes it does not have itself, the session needs a fresh step-up (step-up-required), or the Origin or CSRF check failed", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 409, description = "The account holds the most tokens it may (limit-reached)", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 412, description = "If-Match / If-None-Match failed", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 413, description = "Body too large", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 415, description = "Body is not JSON", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 422, description = "Invalid fields, all of them listed (unknown scopes, a scope beyond the owner's role, an expiry in the past, an admin scope without an expiry or beyond the maximum, a later expiry than the issuing token's)", body = ProblemBody, content_type = "application/problem+json"),
+    ),
+)]
+pub async fn put_own_token(
+    State(state): State<AppState>,
+    Path(name): Path<String>,
+    request: Request<Body>,
+) -> Response {
+    put_inner(&state, None, name, request)
+        .await
+        .unwrap_or_else(IntoResponse::into_response)
+}
+
+/// `DELETE /api/v1/tokens/{name}`.
+#[utoipa::path(
+    delete,
+    path = "/api/v1/tokens/{name}",
+    tag = "tokens",
+    operation_id = "revokeToken",
+    params(
+        ("name" = String, Path, description = "The token's name"),
+        ("dry_run" = Option<bool>, Query, description = "Report what would be revoked, change nothing"),
+        ("If-Match" = Option<String>, Header, description = "Revoke only if the current ETag matches"),
+        ("X-CSRF-Token" = Option<String>, Header, description = "The CSRF token from GET /api/v1/auth/session (required for browser sessions)"),
+    ),
+    responses(
+        (status = 200, description = "Revoked (or a dry run); the secret is refused from the next request on", body = TokenWritten),
+        (status = 400, description = "Malformed header or query", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 401, description = "Not authenticated", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 403, description = "The account or token lacks the permission tokens:write, or the Origin or CSRF check failed", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 404, description = "No live token has this name", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 412, description = "If-Match failed", body = ProblemBody, content_type = "application/problem+json"),
+    ),
+)]
+pub async fn revoke_own_token(
+    State(state): State<AppState>,
+    Path(name): Path<String>,
+    request: Request<Body>,
+) -> Response {
+    revoke_inner(&state, None, name, request)
+        .await
+        .unwrap_or_else(IntoResponse::into_response)
+}
+
+/// `POST /api/v1/tokens/{name}/rotate`.
+#[utoipa::path(
+    post,
+    path = "/api/v1/tokens/{name}/rotate",
+    tag = "tokens",
+    operation_id = "rotateToken",
+    params(
+        ("name" = String, Path, description = "The token's name"),
+        ("dry_run" = Option<bool>, Query, description = "Check and report, change nothing (no secret is made)"),
+        ("If-Match" = Option<String>, Header, description = "Rotate only if the current ETag matches"),
+        ("X-CSRF-Token" = Option<String>, Header, description = "The CSRF token from GET /api/v1/auth/session (required for browser sessions)"),
+    ),
+    responses(
+        (status = 200, description = "Rotated: the new secret is shown only now, the old one stopped working", body = TokenRotated,
+            headers(("ETag" = String, description = "Strong entity tag (a rotation keeps it)"))),
+        (status = 400, description = "Malformed header or query", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 401, description = "Not authenticated", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 403, description = "The account or token lacks tokens:write or a scope of the token, the session needs a fresh step-up (step-up-required), or the Origin or CSRF check failed", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 404, description = "No live token has this name", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 412, description = "If-Match failed, or the token changed during the rotation", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 422, description = "The token no longer meets the rules (for example a lower maximum for admin scopes): change it first", body = ProblemBody, content_type = "application/problem+json"),
+    ),
+)]
+pub async fn rotate_own_token(
+    State(state): State<AppState>,
+    Path(name): Path<String>,
+    request: Request<Body>,
+) -> Response {
+    rotate_inner(&state, None, name, request)
+        .await
+        .unwrap_or_else(IntoResponse::into_response)
+}
+
+/// `GET /api/v1/admin/tokens`.
+#[utoipa::path(
+    get,
+    path = "/api/v1/admin/tokens",
+    tag = "admin",
+    operation_id = "listAllTokens",
+    responses(
+        (status = 200, description = "Every account's live tokens (never their secrets)", body = TokenList),
+        (status = 401, description = "Not authenticated", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 403, description = "The account or token lacks the permission admin:tokens:read", body = ProblemBody, content_type = "application/problem+json"),
+    ),
+)]
+pub async fn list_all_tokens(State(state): State<AppState>) -> Response {
+    reply(list_inner(&state, None).await)
+}
+
+/// `GET /api/v1/admin/users/{login}/tokens`.
+#[utoipa::path(
+    get,
+    path = "/api/v1/admin/users/{login}/tokens",
+    tag = "admin",
+    operation_id = "listUserTokens",
+    params(("login" = String, Path, description = "The account's login name")),
+    responses(
+        (status = 200, description = "The account's live tokens (never their secrets)", body = TokenList),
+        (status = 401, description = "Not authenticated", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 403, description = "The account or token lacks the permission admin:tokens:read", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 404, description = "No account has this login name", body = ProblemBody, content_type = "application/problem+json"),
+    ),
+)]
+pub async fn list_user_tokens(
+    State(state): State<AppState>,
+    Path(login): Path<String>,
+) -> Response {
+    reply(list_inner(&state, Some(Owner::Login(login))).await)
+}
+
+/// `GET /api/v1/admin/users/{login}/tokens/{name}`.
+#[utoipa::path(
+    get,
+    path = "/api/v1/admin/users/{login}/tokens/{name}",
+    tag = "admin",
+    operation_id = "getUserToken",
+    params(
+        ("login" = String, Path, description = "The account's login name"),
+        ("name" = String, Path, description = "The token's name"),
+    ),
+    responses(
+        (status = 200, description = "The token (never its secret)", body = TokenDocument,
+            headers(("ETag" = String, description = "Strong entity tag, for If-Match"))),
+        (status = 401, description = "Not authenticated", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 403, description = "The account or token lacks the permission admin:tokens:read", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 404, description = "No such account or live token", body = ProblemBody, content_type = "application/problem+json"),
+    ),
+)]
+pub async fn get_user_token(
+    State(state): State<AppState>,
+    Path((login, name)): Path<(String, String)>,
+) -> Response {
+    get_inner(&state, Owner::Login(login), name)
+        .await
+        .unwrap_or_else(IntoResponse::into_response)
+}
+
+/// `PUT /api/v1/admin/users/{login}/tokens/{name}`.
+#[utoipa::path(
+    put,
+    path = "/api/v1/admin/users/{login}/tokens/{name}",
+    tag = "admin",
+    operation_id = "putUserToken",
+    params(
+        ("login" = String, Path, description = "The login name of a service account"),
+        ("name" = String, Path, description = "The token's name: 1 to 64 of a-z, 0-9, '.', '_', '-', starting with a letter or digit"),
+        ("dry_run" = Option<bool>, Query, description = "Validate and report the diff, change nothing (no secret is made)"),
+        ("If-Match" = Option<String>, Header, description = "Write only if the current ETag matches"),
+        ("If-None-Match" = Option<String>, Header, description = "`*`: create only"),
+        ("X-CSRF-Token" = Option<String>, Header, description = "The CSRF token from GET /api/v1/auth/session (required for browser sessions)"),
+    ),
+    request_body(content = TokenSpec, description = "The full writable shape; a `meta` member is ignored"),
+    responses(
+        (status = 200, description = "Updated or unchanged (or a dry run); no secret", body = TokenWritten),
+        (status = 201, description = "Created; the secret is shown only now", body = TokenWritten),
+        (status = 400, description = "Malformed body, header, query or name", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 401, description = "Not authenticated", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 403, description = "The account or token lacks admin:tokens:write, asks for scopes it does not have itself, the account is a person's, the session needs a fresh step-up (step-up-required), or the Origin or CSRF check failed", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 404, description = "No account has this login name", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 409, description = "The account holds the most tokens it may (limit-reached)", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 412, description = "If-Match / If-None-Match failed", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 413, description = "Body too large", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 415, description = "Body is not JSON", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 422, description = "Invalid fields, all of them listed", body = ProblemBody, content_type = "application/problem+json"),
+    ),
+)]
+pub async fn put_user_token(
+    State(state): State<AppState>,
+    Path((login, name)): Path<(String, String)>,
+    request: Request<Body>,
+) -> Response {
+    put_inner(&state, Some(login), name, request)
+        .await
+        .unwrap_or_else(IntoResponse::into_response)
+}
+
+/// `DELETE /api/v1/admin/users/{login}/tokens/{name}`.
+#[utoipa::path(
+    delete,
+    path = "/api/v1/admin/users/{login}/tokens/{name}",
+    tag = "admin",
+    operation_id = "revokeUserToken",
+    params(
+        ("login" = String, Path, description = "The account's login name"),
+        ("name" = String, Path, description = "The token's name"),
+        ("dry_run" = Option<bool>, Query, description = "Report what would be revoked, change nothing"),
+        ("If-Match" = Option<String>, Header, description = "Revoke only if the current ETag matches"),
+        ("X-CSRF-Token" = Option<String>, Header, description = "The CSRF token from GET /api/v1/auth/session (required for browser sessions)"),
+    ),
+    responses(
+        (status = 200, description = "Revoked (or a dry run)", body = TokenWritten),
+        (status = 400, description = "Malformed header or query", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 401, description = "Not authenticated", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 403, description = "The account or token lacks the permission admin:tokens:write, or the Origin or CSRF check failed", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 404, description = "No such account or live token", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 412, description = "If-Match failed", body = ProblemBody, content_type = "application/problem+json"),
+    ),
+)]
+pub async fn revoke_user_token(
+    State(state): State<AppState>,
+    Path((login, name)): Path<(String, String)>,
+    request: Request<Body>,
+) -> Response {
+    revoke_inner(&state, Some(login), name, request)
+        .await
+        .unwrap_or_else(IntoResponse::into_response)
+}
+
+/// `POST /api/v1/admin/users/{login}/tokens/{name}/rotate`.
+#[utoipa::path(
+    post,
+    path = "/api/v1/admin/users/{login}/tokens/{name}/rotate",
+    tag = "admin",
+    operation_id = "rotateUserToken",
+    params(
+        ("login" = String, Path, description = "The login name of a service account"),
+        ("name" = String, Path, description = "The token's name"),
+        ("dry_run" = Option<bool>, Query, description = "Check and report, change nothing (no secret is made)"),
+        ("If-Match" = Option<String>, Header, description = "Rotate only if the current ETag matches"),
+        ("X-CSRF-Token" = Option<String>, Header, description = "The CSRF token from GET /api/v1/auth/session (required for browser sessions)"),
+    ),
+    responses(
+        (status = 200, description = "Rotated: the new secret is shown only now", body = TokenRotated,
+            headers(("ETag" = String, description = "Strong entity tag (a rotation keeps it)"))),
+        (status = 400, description = "Malformed header or query", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 401, description = "Not authenticated", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 403, description = "The account or token lacks admin:tokens:write or a scope of the token, the account is a person's, the session needs a fresh step-up (step-up-required), or the Origin or CSRF check failed", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 404, description = "No such account or live token", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 412, description = "If-Match failed, or the token changed during the rotation", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 422, description = "The token no longer meets the rules: change it first", body = ProblemBody, content_type = "application/problem+json"),
+    ),
+)]
+pub async fn rotate_user_token(
+    State(state): State<AppState>,
+    Path((login, name)): Path<(String, String)>,
+    request: Request<Body>,
+) -> Response {
+    rotate_inner(&state, Some(login), name, request)
+        .await
+        .unwrap_or_else(IntoResponse::into_response)
+}
+
+/// `GET /api/v1/admin/service-accounts`.
+#[utoipa::path(
+    get,
+    path = "/api/v1/admin/service-accounts",
+    tag = "admin",
+    operation_id = "listServiceAccounts",
+    responses(
+        (status = 200, description = "Every service account", body = ServiceAccountList),
+        (status = 401, description = "Not authenticated", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 403, description = "The account or token lacks the permission admin:users:read", body = ProblemBody, content_type = "application/problem+json"),
+    ),
+)]
+pub async fn list_service_accounts(State(state): State<AppState>) -> Response {
+    reply(run(&state, tokens::list_service_accounts).await)
+}
+
+/// `GET /api/v1/admin/service-accounts/{login}`.
+#[utoipa::path(
+    get,
+    path = "/api/v1/admin/service-accounts/{login}",
+    tag = "admin",
+    operation_id = "getServiceAccount",
+    params(("login" = String, Path, description = "The service account's login name")),
+    responses(
+        (status = 200, description = "The service account", body = ServiceAccountDocument,
+            headers(("ETag" = String, description = "Strong entity tag, for If-Match"))),
+        (status = 401, description = "Not authenticated", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 403, description = "The account or token lacks the permission admin:users:read", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 404, description = "No service account has this login name", body = ProblemBody, content_type = "application/problem+json"),
+    ),
+)]
+pub async fn get_service_account(
+    State(state): State<AppState>,
+    Path(login): Path<String>,
+) -> Response {
+    let result = run(&state, move |db| {
+        tokens::read_service_account(db, &login)
+            .and_then(|account| tokens::service_document(&account))
+    })
+    .await;
+    match result {
+        Ok(document) => {
+            let etag = document.meta.etag.clone();
+            with_etag(StatusCode::OK, document, &etag)
+        }
+        Err(problem) => problem.into_response(),
+    }
+}
+
+async fn put_service_inner(
+    state: &AppState,
+    login: String,
+    request: Request<Body>,
+) -> Result<Response, Problem> {
+    let (parts, body) = request.into_parts();
+    let user = caller(&parts)?;
+    let ctx = write_context(state, &parts, &user)?;
+    let preconditions = preconditions(&parts.headers)?;
+    require_json(&parts.headers)?;
+    let bytes = read_body(body, state.limits().max_body_bytes).await?;
+    let spec: ServiceAccountSpec = parse_document(&bytes)?;
+    let written: ServiceAccountWritten = run(state, move |db| {
+        tokens::put_service_account(db, &login, spec, &preconditions, &ctx)
+    })
+    .await?;
+    let created = written.result == crate::resource::WriteChange::Created && !written.dry_run;
+    let status = if created {
+        StatusCode::CREATED
+    } else {
+        StatusCode::OK
+    };
+    Ok(
+        match written
+            .resource
+            .as_ref()
+            .map(|resource| resource.meta.etag.clone())
+        {
+            Some(etag) => with_etag(status, written, &etag),
+            None => (status, Json(written)).into_response(),
+        },
+    )
+}
+
+/// `PUT /api/v1/admin/service-accounts/{login}`.
+#[utoipa::path(
+    put,
+    path = "/api/v1/admin/service-accounts/{login}",
+    tag = "admin",
+    operation_id = "putServiceAccount",
+    params(
+        ("login" = String, Path, description = "The service account's login name"),
+        ("dry_run" = Option<bool>, Query, description = "Validate and report the diff, change nothing"),
+        ("If-Match" = Option<String>, Header, description = "Write only if the current ETag matches"),
+        ("If-None-Match" = Option<String>, Header, description = "`*`: create only"),
+        ("X-CSRF-Token" = Option<String>, Header, description = "The CSRF token from GET /api/v1/auth/session (required for browser sessions)"),
+    ),
+    request_body(content = ServiceAccountSpec, description = "The full writable shape; a `meta` member is ignored"),
+    responses(
+        (status = 200, description = "Updated or unchanged (or a dry run)", body = ServiceAccountWritten),
+        (status = 201, description = "Created", body = ServiceAccountWritten),
+        (status = 400, description = "Malformed body, header, query or login name", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 401, description = "Not authenticated", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 403, description = "The account or token lacks the permission admin:users:write, or the Origin or CSRF check failed", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 409, description = "A person's account has this login name (conflict)", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 412, description = "If-Match / If-None-Match failed", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 413, description = "Body too large", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 415, description = "Body is not JSON", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 422, description = "Invalid fields", body = ProblemBody, content_type = "application/problem+json"),
+    ),
+)]
+pub async fn put_service_account(
+    State(state): State<AppState>,
+    Path(login): Path<String>,
+    request: Request<Body>,
+) -> Response {
+    put_service_inner(&state, login, request)
+        .await
+        .unwrap_or_else(IntoResponse::into_response)
+}
+
+async fn delete_service_inner(
+    state: &AppState,
+    login: String,
+    request: Request<Body>,
+) -> Result<Response, Problem> {
+    let (parts, _body) = request.into_parts();
+    let user = caller(&parts)?;
+    let ctx = write_context(state, &parts, &user)?;
+    let preconditions = preconditions(&parts.headers)?;
+    let written: ServiceAccountWritten = run(state, move |db| {
+        tokens::delete_service_account(db, &login, &preconditions, &ctx)
+    })
+    .await?;
+    Ok(Json(written).into_response())
+}
+
+/// `DELETE /api/v1/admin/service-accounts/{login}`.
+#[utoipa::path(
+    delete,
+    path = "/api/v1/admin/service-accounts/{login}",
+    tag = "admin",
+    operation_id = "deleteServiceAccount",
+    params(
+        ("login" = String, Path, description = "The service account's login name"),
+        ("dry_run" = Option<bool>, Query, description = "Report what would be deleted, change nothing"),
+        ("If-Match" = Option<String>, Header, description = "Delete only if the current ETag matches"),
+        ("X-CSRF-Token" = Option<String>, Header, description = "The CSRF token from GET /api/v1/auth/session (required for browser sessions)"),
+    ),
+    responses(
+        (status = 200, description = "Deleted with every token of the account (or a dry run)", body = ServiceAccountWritten),
+        (status = 400, description = "Malformed header or query", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 401, description = "Not authenticated", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 403, description = "The account or token lacks the permission admin:users:write, or the Origin or CSRF check failed", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 404, description = "No service account has this login name", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 412, description = "If-Match failed", body = ProblemBody, content_type = "application/problem+json"),
+    ),
+)]
+pub async fn delete_service_account(
+    State(state): State<AppState>,
+    Path(login): Path<String>,
+    request: Request<Body>,
+) -> Response {
+    delete_service_inner(&state, login, request)
+        .await
+        .unwrap_or_else(IntoResponse::into_response)
+}

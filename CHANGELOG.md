@@ -24,6 +24,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   (`api_tokens`: the SHA-256 of the secret, never the secret), create/update/rotate/revoke with preconditions and dry runs, a lookup
   without a cache that records the last use at most once a minute, the purge of expired tokens, service accounts and the bootstrap token
   in the database. A new `api_token` fuzz target. The routes and the CLI follow in part 2. (#296)
+- API tokens, part 2 (A-08, #38, [ADR 0023](docs/adr/0023-api-tokens.md)): `Authorization: Bearer` with an API token, looked up on every
+  request (a revoked, rotated or expired token fails at once with 401, no fallback to the cookie) and paced per token (10 a second, 300 at
+  once, then 429). Routes for the caller's tokens (`/api/v1/tokens`), every account's tokens (`/api/v1/admin/tokens`,
+  `/api/v1/admin/users/{login}/tokens`; admins issue only service accounts' tokens), service accounts
+  (`/api/v1/admin/service-accounts`) and the settings group `tokens`, all with ETag, If-Match, dry runs and problem details; the secret
+  only in the answer that created or rotated it. Creating, changing and rotating need a fresh step-up from a session, a token passes with
+  the scope and grants only what it has. The bootstrap token from `STUFFCLOUD_BOOTSTRAP_TOKEN_FILE` (`_LOGIN`, `_SCOPES`, `_DAYS`), stored
+  hashed. Host commands `stuffcloud-app token ...` and `service-account ...` for every operation, with a parity test against the OpenAPI
+  document. (#297)
 - Image converter: convert, compress, strip metadata (T-15, #20, [ADR 0021](docs/adr/0021-image-convert-compress.md)), fully in the browser, in workers. PNG,
   JPEG, WebP, AVIF, GIF and BMP in; PNG, JPG, WebP and AVIF out, with a quality; the size before and after, the percentage, and a switch between the
   original, the result and a difference picture with the PSNR, for a real conversion of the picture being looked at; several pictures with a status

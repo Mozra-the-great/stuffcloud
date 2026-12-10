@@ -20,7 +20,7 @@ use stuffcloud_core::token::Token;
 use stuffcloud_db::{SessionLookup, token_hash};
 
 use crate::common::{
-    APP_ORIGIN, Browser, CSRF, Policy, Reply, SITE_ORIGIN, TIMEOUTS, TestApp, csrf_headers,
+    APP_ORIGIN, Browser, CSRF, Policy, Reply, SITE_ORIGIN, TIMEOUTS, TestApp, bearer, csrf_headers,
 };
 
 const SETTINGS: &str = "/api/v1/settings/reserved-names";
@@ -741,8 +741,9 @@ async fn a_role_change_logs_the_account_out() {
 async fn an_authorization_header_turns_cookies_off() {
     let app = TestApp::new(Policy::AllowAll);
     let admin = app.login("admin", Role::Admin);
+    let secret = app.service_token("robot", Role::Admin, &["admin:settings:write"]);
     let mut headers = admin.read_headers();
-    headers.push(header("authorization", "Bearer x"));
+    headers.push(bearer(&secret));
     let (_, state) = session_state(&app, &headers).await;
     assert_eq!(state["authenticated"], false, "the cookie is ignored");
     // API clients send no Origin; the access policy decides (here: allow all).
@@ -750,11 +751,42 @@ async fn an_authorization_header_turns_cookies_off() {
         .call(
             Method::PUT,
             SETTINGS,
-            &[header("authorization", "Bearer x")],
+            &[bearer(&secret)],
             Some(&json!({"names": ["intranet"]})),
         )
         .await;
     assert_eq!(reply.status.as_u16(), 201, "{}", reply.text());
+}
+
+#[tokio::test]
+async fn an_unknown_bearer_token_is_refused_and_never_falls_back() {
+    let app = TestApp::new(Policy::AllowAll);
+    let admin = app.login("admin", Role::Admin);
+    let unknown = stuffcloud_core::api_token::secret_from([3; 32]).expose();
+    // A well-formed Bearer value that is no API token, and a secret nobody issued.
+    for value in ["Bearer x".to_owned(), format!("Bearer {unknown}")] {
+        for (method, path) in operations() {
+            let mut headers = admin.write_headers();
+            headers.push(header("authorization", &value));
+            let reply = app
+                .call(
+                    method.clone(),
+                    &path,
+                    &headers,
+                    body_for(&method, &path).as_ref(),
+                )
+                .await;
+            let problem = reply.problem(401, "unauthenticated");
+            assert_eq!(
+                problem["detail"],
+                "the bearer token is not a valid API token (unknown, revoked or expired)",
+                "{value} {method} {path}"
+            );
+            assert!(reply.set_cookies().is_empty(), "{method} {path}");
+            assert!(!reply.text().contains(&unknown), "{method} {path}");
+        }
+    }
+    assert_eq!(app.db.session_count(admin.session.user.id).unwrap(), 1);
 }
 
 #[tokio::test]
@@ -966,18 +998,17 @@ async fn a_broken_bearer_header_is_refused_and_never_falls_back() {
 async fn a_bearer_token_needs_no_origin_and_uses_no_cookies() {
     let app = TestApp::new(Policy::AllowAll);
     let admin = app.login("admin", Role::Admin);
-    for value in [
-        "Bearer abc",
-        "bearer abc",
-        "BEARER sfc_0123.4-5~6+7/8==",
-        "Bearer a",
-    ] {
+    let secret = app
+        .service_token("robot", Role::Admin, &["admin:settings:write"])
+        .expose();
+    for scheme in ["Bearer", "bearer", "BEARER"] {
+        let value = &format!("{scheme} {secret}");
         let mut headers = admin.read_headers();
         headers.push(header("authorization", value));
         let (reply, state) = session_state(&app, &headers).await;
         assert_eq!(
             state["authenticated"], false,
-            "{value}: the cookie is ignored"
+            "{scheme}: the cookie is ignored"
         );
         // The session cookie is neither used nor cleared for an API client.
         assert!(
@@ -985,7 +1016,7 @@ async fn a_bearer_token_needs_no_origin_and_uses_no_cookies() {
                 .set_cookies()
                 .iter()
                 .all(|cookie| !cookie.starts_with("__Host-stuffcloud-session=")),
-            "{value}"
+            "{scheme}"
         );
         let write = app
             .call(
@@ -995,7 +1026,7 @@ async fn a_bearer_token_needs_no_origin_and_uses_no_cookies() {
                 Some(&json!({"names": ["intranet"]})),
             )
             .await;
-        assert!(write.status.is_success(), "{value}: {}", write.text());
+        assert!(write.status.is_success(), "{scheme}: {}", write.text());
     }
 }
 

@@ -425,7 +425,9 @@ pub fn permissions_markdown(declared: &[Declared]) -> String {
          permission from the matrix. `with step-up` means a browser session that has confirmed its\n\
          password (and second factor) in the last five minutes, by logging in or by\n\
          `POST /api/v1/auth/step-up`; an older session gets 403 `step-up-required`, a token never\n\
-         passes (A-05, ADR 0020).\n\
+         passes (A-05, ADR 0020). `with step-up for a session` (creating, changing and rotating\n\
+         API tokens) asks the same of a browser session, while an API token passes with the\n\
+         permission; it grants only what it has itself (A-08, ADR 0023).\n\
          \n\
          | Method | Path | Requirement |\n\
          |---|---|---|\n",

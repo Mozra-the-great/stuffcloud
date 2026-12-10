@@ -239,6 +239,8 @@ fn authentication(caller: &Caller, id: i64, now: i64) -> Authentication {
         Caller::Token { role, kind, scopes } => Authentication::Token(ApiCaller {
             owner: user(id, *role, *kind),
             scopes: Scopes::parse(scopes.iter().copied()).unwrap(),
+            token_id: id,
+            expires_at: None,
         }),
     }
 }
@@ -289,6 +291,125 @@ fn every_operation_of_the_document_has_a_declared_policy() {
     }
 }
 
+/// Every declared route with the label of its requirement.
+const REQUIREMENTS: [(&str, &str, &str); 55] = [
+    ("/api/v1/account", "GET", "account:read"),
+    (
+        "/api/v1/account/password",
+        "POST",
+        "account:write (step-up)",
+    ),
+    (
+        "/api/v1/account/recovery-codes",
+        "POST",
+        "account:write (step-up)",
+    ),
+    ("/api/v1/account/second-factor", "GET", "account:read"),
+    ("/api/v1/account/totp", "DELETE", "account:write (step-up)"),
+    ("/api/v1/account/totp", "POST", "account:write (step-up)"),
+    ("/api/v1/account/totp/confirm", "POST", "session"),
+    ("/api/v1/admin/invitations", "GET", "admin:users:read"),
+    ("/api/v1/admin/invitations", "POST", "admin:users:write"),
+    (
+        "/api/v1/admin/invitations/{id}",
+        "DELETE",
+        "admin:users:write",
+    ),
+    (
+        "/api/v1/admin/users/{login}/password-reset",
+        "POST",
+        "admin:users:write",
+    ),
+    ("/api/v1/admin/service-accounts", "GET", "admin:users:read"),
+    (
+        "/api/v1/admin/service-accounts/{login}",
+        "DELETE",
+        "admin:users:write",
+    ),
+    (
+        "/api/v1/admin/service-accounts/{login}",
+        "GET",
+        "admin:users:read",
+    ),
+    (
+        "/api/v1/admin/service-accounts/{login}",
+        "PUT",
+        "admin:users:write",
+    ),
+    ("/api/v1/admin/tokens", "GET", "admin:tokens:read"),
+    (
+        "/api/v1/admin/users/{login}/tokens",
+        "GET",
+        "admin:tokens:read",
+    ),
+    (
+        "/api/v1/admin/users/{login}/tokens/{name}",
+        "DELETE",
+        "admin:tokens:write",
+    ),
+    (
+        "/api/v1/admin/users/{login}/tokens/{name}",
+        "GET",
+        "admin:tokens:read",
+    ),
+    (
+        "/api/v1/admin/users/{login}/tokens/{name}",
+        "PUT",
+        "admin:tokens:write (step-up for a session)",
+    ),
+    (
+        "/api/v1/admin/users/{login}/tokens/{name}/rotate",
+        "POST",
+        "admin:tokens:write (step-up for a session)",
+    ),
+    ("/api/v1/settings/tokens", "DELETE", "admin:settings:write"),
+    ("/api/v1/settings/tokens", "GET", "public"),
+    ("/api/v1/settings/tokens", "PUT", "admin:settings:write"),
+    ("/api/v1/tokens", "GET", "tokens:read"),
+    ("/api/v1/tokens/{name}", "DELETE", "tokens:write"),
+    ("/api/v1/tokens/{name}", "GET", "tokens:read"),
+    (
+        "/api/v1/tokens/{name}",
+        "PUT",
+        "tokens:write (step-up for a session)",
+    ),
+    (
+        "/api/v1/tokens/{name}/rotate",
+        "POST",
+        "tokens:write (step-up for a session)",
+    ),
+    ("/api/v1/auth/login", "POST", "public"),
+    ("/api/v1/auth/login/second-factor", "POST", "public"),
+    ("/api/v1/auth/password-reset", "POST", "public"),
+    ("/api/v1/auth/password-reset/request", "POST", "public"),
+    ("/api/v1/auth/register", "POST", "public"),
+    ("/api/v1/auth/session", "DELETE", "session"),
+    ("/api/v1/auth/session", "GET", "public"),
+    ("/api/v1/auth/sessions", "DELETE", "session"),
+    ("/api/v1/auth/step-up", "POST", "session"),
+    ("/api/v1/features", "GET", "public"),
+    ("/api/v1/openapi.json", "GET", "public"),
+    (
+        "/api/v1/settings/appearance",
+        "DELETE",
+        "admin:settings:write",
+    ),
+    ("/api/v1/settings/appearance", "GET", "public"),
+    ("/api/v1/settings/appearance", "PUT", "admin:settings:write"),
+    (SETTINGS, "DELETE", "admin:settings:write"),
+    (SETTINGS, "GET", "public"),
+    (SETTINGS, "PUT", "admin:settings:write"),
+    ("/api/v1/settings/signup", "DELETE", "admin:settings:write"),
+    ("/api/v1/settings/signup", "GET", "public"),
+    ("/api/v1/settings/signup", "PUT", "admin:settings:write"),
+    ("/api/v1/settings/smtp", "DELETE", "admin:settings:write"),
+    ("/api/v1/settings/smtp", "GET", "admin:settings:read"),
+    ("/api/v1/settings/smtp", "PUT", "admin:settings:write"),
+    ("/healthz", "GET", "public"),
+    ("/metrics", "GET", "public"),
+    ("/readyz", "GET", "public"),
+];
+
 #[test]
 fn the_requirements_of_the_routes_are_the_documented_ones() {
     let listed: Vec<(String, String, String)> = declared_routes()
@@ -301,68 +422,10 @@ fn the_requirements_of_the_routes_are_the_documented_ones() {
             )
         })
         .collect();
-    let expected = [
-        ("/api/v1/account", "GET", "account:read"),
-        (
-            "/api/v1/account/password",
-            "POST",
-            "account:write (step-up)",
-        ),
-        (
-            "/api/v1/account/recovery-codes",
-            "POST",
-            "account:write (step-up)",
-        ),
-        ("/api/v1/account/second-factor", "GET", "account:read"),
-        ("/api/v1/account/totp", "DELETE", "account:write (step-up)"),
-        ("/api/v1/account/totp", "POST", "account:write (step-up)"),
-        ("/api/v1/account/totp/confirm", "POST", "session"),
-        ("/api/v1/admin/invitations", "GET", "admin:users:read"),
-        ("/api/v1/admin/invitations", "POST", "admin:users:write"),
-        (
-            "/api/v1/admin/invitations/{id}",
-            "DELETE",
-            "admin:users:write",
-        ),
-        (
-            "/api/v1/admin/users/{login}/password-reset",
-            "POST",
-            "admin:users:write",
-        ),
-        ("/api/v1/auth/login", "POST", "public"),
-        ("/api/v1/auth/login/second-factor", "POST", "public"),
-        ("/api/v1/auth/password-reset", "POST", "public"),
-        ("/api/v1/auth/password-reset/request", "POST", "public"),
-        ("/api/v1/auth/register", "POST", "public"),
-        ("/api/v1/auth/session", "DELETE", "session"),
-        ("/api/v1/auth/session", "GET", "public"),
-        ("/api/v1/auth/sessions", "DELETE", "session"),
-        ("/api/v1/auth/step-up", "POST", "session"),
-        ("/api/v1/features", "GET", "public"),
-        ("/api/v1/openapi.json", "GET", "public"),
-        (
-            "/api/v1/settings/appearance",
-            "DELETE",
-            "admin:settings:write",
-        ),
-        ("/api/v1/settings/appearance", "GET", "public"),
-        ("/api/v1/settings/appearance", "PUT", "admin:settings:write"),
-        (SETTINGS, "DELETE", "admin:settings:write"),
-        (SETTINGS, "GET", "public"),
-        (SETTINGS, "PUT", "admin:settings:write"),
-        ("/api/v1/settings/signup", "DELETE", "admin:settings:write"),
-        ("/api/v1/settings/signup", "GET", "public"),
-        ("/api/v1/settings/signup", "PUT", "admin:settings:write"),
-        ("/api/v1/settings/smtp", "DELETE", "admin:settings:write"),
-        ("/api/v1/settings/smtp", "GET", "admin:settings:read"),
-        ("/api/v1/settings/smtp", "PUT", "admin:settings:write"),
-        ("/healthz", "GET", "public"),
-        ("/metrics", "GET", "public"),
-        ("/readyz", "GET", "public"),
-    ];
+    let expected = REQUIREMENTS;
     let mut listed = listed;
     listed.sort();
-    let expected: Vec<(String, String, String)> = expected
+    let mut expected: Vec<(String, String, String)> = expected
         .iter()
         .map(|(path, method, requirement)| {
             (
@@ -372,6 +435,7 @@ fn the_requirements_of_the_routes_are_the_documented_ones() {
             )
         })
         .collect();
+    expected.sort();
     assert_eq!(listed, expected);
 }
 

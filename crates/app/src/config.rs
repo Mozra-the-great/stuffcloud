@@ -26,7 +26,10 @@
 //! | `STUFFCLOUD_TRUSTED_PROXIES` | unset | reverse proxies whose `X-Forwarded-For` is believed (addresses or CIDR blocks, comma-separated); set it whenever a proxy is in front (unset, every client shares the proxy's login throttle and the app warns) |
 //! | `STUFFCLOUD_BOOTSTRAP_CONFIG` | unset | configuration file applied on the first start |
 //! | `STUFFCLOUD_BOOTSTRAP_ADMIN_LOGIN`, `_EMAIL`, `_PASSWORD[_FILE]` | unset | the first admin, created on the first start (login and password required, e-mail optional; prefer `_PASSWORD_FILE` and remove the variables after the first start) |
-//! | `STUFFCLOUD_BOOTSTRAP_TOKEN_FILE` | unset | first service-account token (needs tokens, A-08) |
+//! | `STUFFCLOUD_BOOTSTRAP_TOKEN_FILE` | unset | the secret of the first API token (`sct_` and 64 hex digits of 32 random bytes; only as a file), created on the first start for a service account with the role `admin` (SPEC 10.7, ADR 0023) |
+//! | `STUFFCLOUD_BOOTSTRAP_TOKEN_LOGIN` | `automation` | login name of that service account |
+//! | `STUFFCLOUD_BOOTSTRAP_TOKEN_SCOPES` | every `<area>:write` | its scopes, space-separated |
+//! | `STUFFCLOUD_BOOTSTRAP_TOKEN_DAYS` | `90` | it expires this many days after the first start (1 to 365, at most the `tokens` group's maximum when it has an admin scope) |
 
 use std::fmt;
 use std::net::SocketAddr;
@@ -38,9 +41,12 @@ use stuffcloud_core::account::{
     DEFAULT_MIN_PASSWORD_CHARS, Email, Login, MAX_MIN_PASSWORD_CHARS, MIN_PASSWORD_FLOOR,
     PasswordContext, PasswordPolicy,
 };
+use stuffcloud_core::api_token::ApiSecret;
 use stuffcloud_core::client_ip::ProxyList;
 use stuffcloud_core::csrf::Origin;
+use stuffcloud_core::scope::{Level, Permission, Scopes};
 use stuffcloud_core::session::{HOUR_MS, MINUTE_MS, Timeouts};
+use stuffcloud_core::settings::{DEFAULT_ADMIN_TOKEN_DAYS, MAX_ADMIN_TOKEN_DAYS};
 
 use crate::password::{
     Argon2Settings, DEFAULT_ITERATIONS, DEFAULT_MEMORY_KIB, DEFAULT_PARALLELISM, MAX_ITERATIONS,
@@ -232,6 +238,26 @@ pub struct BootstrapAdmin {
     pub password: Secret,
 }
 
+/// Default login name of the bootstrap token's service account.
+pub const DEFAULT_BOOTSTRAP_TOKEN_LOGIN: &str = "automation";
+
+/// The name of the bootstrap token.
+pub const BOOTSTRAP_TOKEN_NAME: &str = "bootstrap";
+
+/// The bootstrap token (SPEC 10.7): a service account with the role `admin` and its token,
+/// whose secret the operator supplies in a file. `Debug` never shows the secret.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BootstrapToken {
+    /// Login name of the service account.
+    pub login: Login,
+    /// The token's scopes.
+    pub scopes: Scopes,
+    /// It expires this many days after the first start.
+    pub days: u32,
+    /// The secret.
+    pub secret: ApiSecret,
+}
+
 /// The settings of local accounts.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AccountSettings {
@@ -270,6 +296,8 @@ pub struct Config {
     pub bootstrap_config: Option<PathBuf>,
     /// Local accounts.
     pub accounts: AccountSettings,
+    /// The bootstrap token.
+    pub bootstrap_token: Option<BootstrapToken>,
 }
 
 impl Config {
@@ -550,6 +578,87 @@ fn bootstrap_admin<E: Environment + ?Sized>(
     })
 }
 
+/// The bootstrap token: the secret only from a file, checked to be one; login, scopes and
+/// lifetime with defaults. Every problem is reported, never the secret.
+fn bootstrap_token<E: Environment + ?Sized>(reader: &mut Reader<'_, E>) -> Option<BootstrapToken> {
+    const PLAIN: &str = "STUFFCLOUD_BOOTSTRAP_TOKEN";
+    const FILE: &str = "STUFFCLOUD_BOOTSTRAP_TOKEN_FILE";
+    const LOGIN: &str = "STUFFCLOUD_BOOTSTRAP_TOKEN_LOGIN";
+    const SCOPES: &str = "STUFFCLOUD_BOOTSTRAP_TOKEN_SCOPES";
+    const DAYS: &str = "STUFFCLOUD_BOOTSTRAP_TOKEN_DAYS";
+    if reader.var(PLAIN).is_some() {
+        reader.fail(
+            PLAIN,
+            format!("a token secret is read only from a file: set {FILE} instead"),
+        );
+        return None;
+    }
+    if reader.var(FILE).is_none() {
+        if [LOGIN, SCOPES, DAYS]
+            .iter()
+            .any(|name| reader.var(name).is_some())
+        {
+            reader.fail(
+                FILE,
+                format!("is required for {LOGIN}, {SCOPES} and {DAYS}"),
+            );
+        }
+        return None;
+    }
+    let secret = match reader
+        .secret(PLAIN)
+        .map(|text| ApiSecret::parse(text.expose().as_bytes()))
+    {
+        // The file could not be read: already reported.
+        None => None,
+        Some(Err(error)) => {
+            reader.fail(FILE, format!("the file holds no API token secret: {error}"));
+            None
+        }
+        Some(Ok(secret)) if !secret.looks_random() => {
+            reader.fail(
+                FILE,
+                "the secret does not look random; make it from 32 random bytes",
+            );
+            None
+        }
+        Some(Ok(secret)) => Some(secret),
+    };
+    let login_text = reader
+        .var(LOGIN)
+        .unwrap_or_else(|| DEFAULT_BOOTSTRAP_TOKEN_LOGIN.to_owned());
+    let login = match Login::parse(&login_text) {
+        Ok(login) => Some(login),
+        Err(error) => {
+            reader.fail(LOGIN, error.to_string());
+            None
+        }
+    };
+    let scopes = match reader.var(SCOPES) {
+        None => Some(Scopes::of(
+            Permission::all().filter(|permission| permission.level == Level::Write),
+        )),
+        Some(text) => match Scopes::parse(text.split_whitespace()) {
+            Ok(scopes) if scopes.is_empty() => {
+                reader.fail(SCOPES, "names no scope");
+                None
+            }
+            Ok(scopes) => Some(scopes),
+            Err(error) => {
+                reader.fail(SCOPES, error.to_string());
+                None
+            }
+        },
+    };
+    let days = reader.number(DAYS, DEFAULT_ADMIN_TOKEN_DAYS, 1, MAX_ADMIN_TOKEN_DAYS);
+    Some(BootstrapToken {
+        login: login?,
+        scopes: scopes?,
+        days,
+        secret: secret?,
+    })
+}
+
 /// The settings of local accounts.
 fn account_settings<E: Environment + ?Sized>(reader: &mut Reader<'_, E>) -> AccountSettings {
     let argon2 = argon2_settings(reader);
@@ -662,14 +771,7 @@ pub fn from_env<E: Environment + ?Sized>(env: &E) -> Result<Config, ConfigErrors
     let bootstrap_config = reader.var("STUFFCLOUD_BOOTSTRAP_CONFIG").map(PathBuf::from);
 
     let accounts = account_settings(&mut reader);
-    // The first token needs API tokens (A-08, #38), which this version does not have. Refusing
-    // to start is safer than ignoring it: an operator who sets it expects a token to exist.
-    if reader.var("STUFFCLOUD_BOOTSTRAP_TOKEN_FILE").is_some() {
-        reader.fail(
-            "STUFFCLOUD_BOOTSTRAP_TOKEN_FILE",
-            "a bootstrap token needs API tokens (A-08, #38), which this version does not have yet; unset it",
-        );
-    }
+    let bootstrap_token = bootstrap_token(&mut reader);
 
     match (listen, app_url, data_dir) {
         (Ok(listen), Some(Ok(app_url)), Some(data_dir)) if reader.errors.is_empty() => Ok(Config {
@@ -682,6 +784,7 @@ pub fn from_env<E: Environment + ?Sized>(env: &E) -> Result<Config, ConfigErrors
             session,
             bootstrap_config,
             accounts,
+            bootstrap_token,
         }),
         _ => Err(ConfigErrors(reader.errors)),
     }
@@ -1218,16 +1321,131 @@ mod tests {
         );
     }
 
+    /// A secret of 32 bytes that looks random.
+    const BOOT_SECRET: &str =
+        "sct_000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f";
+
     #[test]
-    fn bootstrap_token_is_refused() {
+    fn the_bootstrap_token_comes_from_a_file() {
         let dir = tempfile::tempdir().unwrap();
-        let env = base(dir.path()).with("STUFFCLOUD_BOOTSTRAP_TOKEN_FILE", "/run/secrets/token");
+        let with_file = |contents: &str| {
+            base(dir.path())
+                .with("STUFFCLOUD_BOOTSTRAP_TOKEN_FILE", "/run/secrets/token")
+                .with_file("/run/secrets/token", contents)
+        };
+        let config = from_env(&with_file(&format!("{BOOT_SECRET}\n"))).unwrap();
+        let token = config.bootstrap_token.unwrap();
+        assert_eq!(token.login.as_str(), DEFAULT_BOOTSTRAP_TOKEN_LOGIN);
+        assert_eq!(token.days, DEFAULT_ADMIN_TOKEN_DAYS);
+        assert_eq!(token.secret.expose(), BOOT_SECRET);
+        assert_eq!(token.scopes.len(), 9);
+        assert!(token.scopes.iter().all(|scope| scope.level == Level::Write));
+        assert!(!format!("{token:?}").contains(BOOT_SECRET.strip_prefix("sct_").unwrap()));
+        // Without the file there is none.
+        assert_eq!(from_env(&base(dir.path())).unwrap().bootstrap_token, None);
+        // Login, scopes and lifetime.
+        let config = from_env(
+            &with_file(BOOT_SECRET)
+                .with("STUFFCLOUD_BOOTSTRAP_TOKEN_LOGIN", "deployer")
+                .with(
+                    "STUFFCLOUD_BOOTSTRAP_TOKEN_SCOPES",
+                    "sites:write  admin:zones:read",
+                )
+                .with("STUFFCLOUD_BOOTSTRAP_TOKEN_DAYS", "365"),
+        )
+        .unwrap();
+        let token = config.bootstrap_token.unwrap();
+        assert_eq!(token.login.as_str(), "deployer");
+        assert_eq!(token.days, 365);
         assert_eq!(
-            errors(&env),
+            token.scopes,
+            Scopes::parse(["sites:write", "admin:zones:read"]).unwrap()
+        );
+    }
+
+    #[test]
+    fn a_bad_bootstrap_token_is_refused_without_its_value() {
+        let dir = tempfile::tempdir().unwrap();
+        let with_file = |contents: &str| {
+            base(dir.path())
+                .with("STUFFCLOUD_BOOTSTRAP_TOKEN_FILE", "/run/secrets/token")
+                .with_file("/run/secrets/token", contents)
+        };
+        assert_eq!(
+            errors(&base(dir.path()).with("STUFFCLOUD_BOOTSTRAP_TOKEN", BOOT_SECRET)),
             vec![
-                "STUFFCLOUD_BOOTSTRAP_TOKEN_FILE: a bootstrap token needs API tokens (A-08, #38), which this version does not have yet; unset it"
+                "STUFFCLOUD_BOOTSTRAP_TOKEN: a token secret is read only from a file: set STUFFCLOUD_BOOTSTRAP_TOKEN_FILE instead"
             ]
         );
+        assert_eq!(
+            errors(&base(dir.path()).with("STUFFCLOUD_BOOTSTRAP_TOKEN_DAYS", "30")),
+            vec![
+                "STUFFCLOUD_BOOTSTRAP_TOKEN_FILE: is required for STUFFCLOUD_BOOTSTRAP_TOKEN_LOGIN, STUFFCLOUD_BOOTSTRAP_TOKEN_SCOPES and STUFFCLOUD_BOOTSTRAP_TOKEN_DAYS"
+            ]
+        );
+        for variable in [
+            "STUFFCLOUD_BOOTSTRAP_TOKEN_LOGIN",
+            "STUFFCLOUD_BOOTSTRAP_TOKEN_SCOPES",
+        ] {
+            assert_eq!(
+                errors(&base(dir.path()).with(variable, "x")).len(),
+                1,
+                "{variable}"
+            );
+        }
+        let not_a_secret = "sct_not-a-secret-at-all";
+        assert_eq!(
+            errors(&with_file(not_a_secret)),
+            vec![
+                "STUFFCLOUD_BOOTSTRAP_TOKEN_FILE: the file holds no API token secret: a token secret has 68 characters, not 23"
+            ]
+        );
+        let zeros = format!("sct_{}", "0".repeat(64));
+        assert_eq!(
+            errors(&with_file(&zeros)),
+            vec![
+                "STUFFCLOUD_BOOTSTRAP_TOKEN_FILE: the secret does not look random; make it from 32 random bytes"
+            ]
+        );
+        assert_eq!(
+            errors(&base(dir.path()).with("STUFFCLOUD_BOOTSTRAP_TOKEN_FILE", "/missing")),
+            vec![
+                "STUFFCLOUD_BOOTSTRAP_TOKEN_FILE: cannot read the file \"/missing\": entity not found"
+            ]
+        );
+        assert_eq!(
+            errors(
+                &with_file(BOOT_SECRET)
+                    .with("STUFFCLOUD_BOOTSTRAP_TOKEN_LOGIN", "-bad")
+                    .with(
+                        "STUFFCLOUD_BOOTSTRAP_TOKEN_SCOPES",
+                        "sites:write root:write"
+                    )
+                    .with("STUFFCLOUD_BOOTSTRAP_TOKEN_DAYS", "366")
+            ),
+            vec![
+                format!(
+                    "STUFFCLOUD_BOOTSTRAP_TOKEN_LOGIN: {}",
+                    Login::parse("-bad").unwrap_err()
+                ),
+                "STUFFCLOUD_BOOTSTRAP_TOKEN_SCOPES: this scope names no area".to_owned(),
+                "STUFFCLOUD_BOOTSTRAP_TOKEN_DAYS: must be a whole number from 1 to 365".to_owned(),
+            ]
+        );
+        assert_eq!(
+            errors(&with_file(BOOT_SECRET).with("STUFFCLOUD_BOOTSTRAP_TOKEN_SCOPES", " ")),
+            vec!["STUFFCLOUD_BOOTSTRAP_TOKEN_SCOPES: names no scope"]
+        );
+        for days in ["0", "x"] {
+            assert_eq!(
+                errors(&with_file(BOOT_SECRET).with("STUFFCLOUD_BOOTSTRAP_TOKEN_DAYS", days)),
+                vec!["STUFFCLOUD_BOOTSTRAP_TOKEN_DAYS: must be a whole number from 1 to 365"]
+            );
+        }
+        // Every message above is free of the secret.
+        for message in errors(&with_file(&zeros).with("STUFFCLOUD_BOOTSTRAP_TOKEN_DAYS", "0")) {
+            assert!(!message.contains(&"0".repeat(64)), "{message}");
+        }
     }
 
     #[test]

@@ -22,9 +22,15 @@ use crate::second_factor::{
 };
 use crate::sessions::{self, EndedSessions, SessionState, SessionTimes, SessionUser};
 use crate::settings;
+use crate::token_api;
+use crate::tokens::{
+    ServiceAccountDocument, ServiceAccountList, ServiceAccountMeta, ServiceAccountWritten,
+    TokenDocument, TokenList, TokenMeta, TokenRotated, TokenWritten,
+};
 use stuffcloud_core::account::{
     InvitationRequest, LoginRequest, PasswordChangeRequest, PasswordResetRequest, RegisterRequest,
 };
+use stuffcloud_core::api_token::{ServiceAccountSpec, TokenSpec};
 use stuffcloud_core::mail::ResetMailRequest;
 use stuffcloud_core::second_factor::{SecondFactorLoginRequest, StepUpRequest, TotpConfirmRequest};
 
@@ -33,7 +39,7 @@ use stuffcloud_core::second_factor::{SecondFactorLoginRequest, StepUpRequest, To
 #[openapi(
     info(
         title = "stuffcloud API",
-        description = "LAN API of stuffcloud (ADR 0010). Errors are RFC 9457 problem details; resources follow the conventions of docs/adr/0010-api-first-and-configuration-as-code.md. Browser clients authenticate with the __Host-stuffcloud-session cookie; every write without an Authorization header needs an Origin header equal to the app address and the X-CSRF-Token header from GET /api/v1/auth/session (docs/api/problems.md#csrf-rejected).",
+        description = "LAN API of stuffcloud (ADR 0010). Errors are RFC 9457 problem details; resources follow the conventions of docs/adr/0010-api-first-and-configuration-as-code.md. Browser clients authenticate with the __Host-stuffcloud-session cookie; every write without an Authorization header needs an Origin header equal to the app address and the X-CSRF-Token header from GET /api/v1/auth/session (docs/api/problems.md#csrf-rejected). API clients send Authorization: Bearer <secret> of an API token (docs/adr/0023-api-tokens.md) and need neither.",
         license(name = "GPL-3.0-or-later", identifier = "GPL-3.0-or-later"),
     ),
     paths(
@@ -74,6 +80,24 @@ use stuffcloud_core::second_factor::{SecondFactorLoginRequest, StepUpRequest, To
         settings::get_appearance,
         settings::put_appearance,
         settings::delete_appearance,
+        settings::get_token_settings,
+        settings::put_token_settings,
+        settings::delete_token_settings,
+        token_api::list_own_tokens,
+        token_api::get_own_token,
+        token_api::put_own_token,
+        token_api::revoke_own_token,
+        token_api::rotate_own_token,
+        token_api::list_all_tokens,
+        token_api::list_user_tokens,
+        token_api::get_user_token,
+        token_api::put_user_token,
+        token_api::revoke_user_token,
+        token_api::rotate_user_token,
+        token_api::list_service_accounts,
+        token_api::get_service_account,
+        token_api::put_service_account,
+        token_api::delete_service_account,
     ),
     components(schemas(
         HealthStatus,
@@ -108,12 +132,24 @@ use stuffcloud_core::second_factor::{SecondFactorLoginRequest, StepUpRequest, To
         ResetLink,
         ResetMailRequest,
         Features,
+        TokenSpec,
+        TokenMeta,
+        TokenDocument,
+        TokenList,
+        TokenWritten,
+        TokenRotated,
+        ServiceAccountSpec,
+        ServiceAccountMeta,
+        ServiceAccountDocument,
+        ServiceAccountList,
+        ServiceAccountWritten,
     )),
     tags(
         (name = "operations", description = "Probes, metrics and the API description"),
         (name = "auth", description = "Sessions, the CSRF token, login with a second factor, step-up, registration and password reset (SPEC 5.5 and 6)"),
         (name = "account", description = "The caller's own account: profile, password, authenticator and recovery codes (SPEC 6)"),
-        (name = "admin", description = "Administration: invitations and reset links (SPEC 6)"),
+        (name = "tokens", description = "The caller's own API tokens (SPEC 10.4, ADR 0023)"),
+        (name = "admin", description = "Administration: invitations, reset links, every account's API tokens and service accounts (SPEC 6 and 10.4)"),
         (name = "settings", description = "Instance-wide settings groups (SPEC 10.3)"),
     ),
 )]

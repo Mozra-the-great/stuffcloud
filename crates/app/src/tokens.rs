@@ -1,0 +1,838 @@
+//! API tokens and service accounts (A-08, ADR 0023, SPEC 10.4): what the HTTP routes
+//! ([`crate::token_api`]) and the host command line ([`crate::cli`]) share.
+//!
+//! - **Secrets** are `sct_` and 64 hex digits of 32 bytes from the operating system
+//!   ([`new_secret`]). The database keeps the SHA-256 of the bytes and the visible prefix
+//!   ([`issued`]); the secret is shown once, in the answer that created or rotated it, and
+//!   nowhere else: not in a log line, an audit row, a problem detail, a metric or a `Debug`
+//!   output ([`TokenWritten`] and [`TokenRotated`] redact it).
+//! - **Who may issue what** is [`stuffcloud_core::api_token::check_grant`], asked by every
+//!   create, change and rotation ([`Grantor`]): a token grants only a subset of what it may do
+//!   itself and nothing that outlives it, a session (stepped up, ADR 0020) only what its account
+//!   may do, and a token with an admin scope expires within the maximum of the settings group
+//!   `tokens` ([`token_limits`]). A rotation is checked like issuing the same token anew, so a
+//!   narrow token cannot mint a new secret for a wider one; the check and the rotation are bound
+//!   by the entity tag the check saw, so a change in between fails with 412.
+//! - **Admins** read and revoke the tokens of every account and issue tokens for service
+//!   accounts only: a person's tokens are made by the person ([`Owner`]). The operator on the
+//!   host ([`Grantor::Operator`]) has no issuer limit.
+//! - **Rate limits** are kept per token ([`TokenPaces`], the pace [`TOKEN_PACE`]), in memory,
+//!   bounded; a restart forgets them.
+
+use std::collections::{BTreeSet, HashMap};
+use std::fmt;
+use std::sync::{Mutex, MutexGuard, PoisonError};
+
+use serde::Serialize;
+use serde_json::Value;
+use stuffcloud_core::account::Login;
+use stuffcloud_core::api_token::{
+    ApiSecret, GrantLimits, GrantRefusal, Issuer, ServiceAccountSpec, TokenName, TokenSpec,
+    check_grant, format_timestamp,
+};
+use stuffcloud_core::body::Writable;
+use stuffcloud_core::etag::Condition;
+use stuffcloud_core::policy::effective;
+use stuffcloud_core::scope::Permission;
+use stuffcloud_core::session::UserKind;
+use stuffcloud_core::settings::TokenLimits;
+use stuffcloud_core::throttle::Pace;
+use stuffcloud_db::tokens::service_account_etag;
+use stuffcloud_db::{
+    ApiToken, Change, Database, DbError, IssuedSecret, MAX_TOKENS_PER_ACCOUNT, Preconditions,
+    ServiceDelete, ServiceWrite, TokenFields, TokenRevoke, TokenRotate, TokenWrite, User,
+    WriteContext, token_hash,
+};
+use utoipa::ToSchema;
+
+use crate::auth::{Authentication, new_token};
+use crate::problem::{Problem, ProblemKind};
+use crate::resource::{FieldChange, WriteChange, diff, rfc3339};
+use crate::settings::KIND as SETTINGS_KIND;
+
+/// The pace of one token: 10 requests a second on average, up to 300 at once after a quiet
+/// time. A client beyond it gets 429 with `Retry-After`.
+pub const TOKEN_PACE: Pace = Pace {
+    interval_ms: 100,
+    burst: 300,
+};
+
+/// Most tokens whose pace is remembered at once. A full table first forgets the idle tokens; a
+/// token that still finds no room is admitted without being counted (the table never grows
+/// past this, and at most [`MAX_TOKENS_PER_ACCOUNT`] tokens per account exist).
+pub const PACE_CAPACITY: usize = 50_000;
+
+/// The per-token rate limits (the [`Pace`] rule of `stuffcloud_core::throttle` on a bounded
+/// table in memory).
+#[derive(Debug)]
+pub struct TokenPaces {
+    pace: Pace,
+    capacity: usize,
+    table: Mutex<HashMap<i64, i64>>,
+}
+
+impl TokenPaces {
+    /// An empty table for `pace` with room for [`PACE_CAPACITY`] tokens.
+    #[must_use]
+    pub fn new(pace: Pace) -> Self {
+        Self::with_capacity(pace, PACE_CAPACITY)
+    }
+
+    /// An empty table for `pace` with room for `capacity` tokens.
+    #[must_use]
+    pub fn with_capacity(pace: Pace, capacity: usize) -> Self {
+        Self {
+            pace,
+            capacity,
+            table: Mutex::new(HashMap::new()),
+        }
+    }
+
+    fn table(&self) -> MutexGuard<'_, HashMap<i64, i64>> {
+        // The table holds plain numbers; a panic elsewhere cannot leave it half written.
+        self.table.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Admits a request of the token `token_id` at `now`.
+    ///
+    /// # Errors
+    ///
+    /// The wait in milliseconds when the token is beyond its pace (nothing is counted then).
+    pub fn admit(&self, token_id: i64, now: i64) -> Result<(), i64> {
+        let pace = self.pace;
+        let mut table = self.table();
+        if table.len() >= self.capacity && !table.contains_key(&token_id) {
+            table.retain(|_id, tat| !pace.is_idle(*tat, now));
+        }
+        let tat = table.get(&token_id).copied().unwrap_or(0);
+        let next = pace.admit(tat, now)?;
+        if table.len() < self.capacity || table.contains_key(&token_id) {
+            let _previous = table.insert(token_id, next);
+        }
+        Ok(())
+    }
+
+    /// Forgets every token that is idle at `now` (it would start afresh anyway); returns how
+    /// many.
+    pub fn sweep(&self, now: i64) -> usize {
+        let pace = self.pace;
+        let mut table = self.table();
+        let before = table.len();
+        table.retain(|_id, tat| !pace.is_idle(*tat, now));
+        before.saturating_sub(table.len())
+    }
+
+    /// How many tokens are remembered.
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.table().len()
+    }
+
+    /// Whether no token is remembered.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.table().is_empty()
+    }
+}
+
+/// A new secret from the operating system's random source.
+///
+/// # Errors
+///
+/// An internal problem when the random source fails.
+pub fn new_secret() -> Result<ApiSecret, Problem> {
+    Ok(ApiSecret::new(new_token()?))
+}
+
+/// What the database stores of a secret: its hash and its visible prefix.
+#[must_use]
+pub fn issued(secret: &ApiSecret) -> IssuedSecret {
+    IssuedSecret {
+        hash: token_hash(secret.token()),
+        prefix: secret.visible_prefix(),
+    }
+}
+
+/// The read-only part of a token document.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
+pub struct TokenMeta {
+    /// Internal id; never needed to address the token.
+    pub id: i64,
+    /// The strong entity tag, exactly as in the `ETag` header (with quotes). A rotation keeps
+    /// it; a change of the scopes or the expiry changes it.
+    #[schema(example = "\"3f2a9c0b7d1e4a5f8b6c2d0e9f1a7b3c\"")]
+    pub etag: String,
+    /// The login name of the account the token belongs to.
+    pub owner: String,
+    /// The token's name (unique per account).
+    pub name: String,
+    /// The first twelve characters of the secret, to tell which token a secret is.
+    #[schema(example = "sct_3f2a9c0b")]
+    pub prefix: String,
+    /// Creation time (RFC 3339, UTC).
+    pub created_at: String,
+    /// Time of the last change of the scopes, the expiry or the secret (RFC 3339, UTC).
+    pub updated_at: String,
+    /// The last use (RFC 3339, UTC; recorded at most once a minute); `null`: never used since
+    /// it was created or rotated.
+    pub last_used_at: Option<String>,
+}
+
+/// A token as `GET` returns it: the writable shape plus `meta`. Never the secret.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
+pub struct TokenDocument {
+    /// The writable fields.
+    #[serde(flatten)]
+    pub body: TokenSpec,
+    /// Read-only facts; ignored when the document is sent back with `PUT`.
+    pub meta: TokenMeta,
+}
+
+/// A list of tokens.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
+pub struct TokenList {
+    /// The live tokens, by owner and name.
+    pub tokens: Vec<TokenDocument>,
+}
+
+/// The answer to a write of a token (`PUT`, `DELETE`).
+#[derive(Clone, PartialEq, Serialize, ToSchema)]
+pub struct TokenWritten {
+    /// What happened.
+    pub result: WriteChange,
+    /// Whether this was a dry run (then nothing was changed).
+    pub dry_run: bool,
+    /// Every field that changed (or would change).
+    pub diff: Vec<FieldChange>,
+    /// The token after the write; absent after a delete.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub resource: Option<TokenDocument>,
+    /// The secret, only in the answer that created the token (not in a dry run): store it now,
+    /// it is never shown again. Send it as `Authorization: Bearer <secret>`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(example = "sct_000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f")]
+    pub secret: Option<String>,
+}
+
+impl fmt::Debug for TokenWritten {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("TokenWritten")
+            .field("result", &self.result)
+            .field("dry_run", &self.dry_run)
+            .field("diff", &self.diff)
+            .field("resource", &self.resource)
+            .field("secret", &self.secret.as_ref().map(|_secret| "<redacted>"))
+            .finish()
+    }
+}
+
+/// The answer to a rotation.
+#[derive(Clone, PartialEq, Eq, Serialize, ToSchema)]
+pub struct TokenRotated {
+    /// Whether this was a dry run (then nothing was changed and there is no secret).
+    pub dry_run: bool,
+    /// The new secret (not in a dry run): store it now, it is never shown again. The old one
+    /// stopped working.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub secret: Option<String>,
+    /// The token with its new prefix.
+    pub resource: TokenDocument,
+}
+
+impl fmt::Debug for TokenRotated {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("TokenRotated")
+            .field("dry_run", &self.dry_run)
+            .field("secret", &self.secret.as_ref().map(|_secret| "<redacted>"))
+            .field("resource", &self.resource)
+            .finish()
+    }
+}
+
+/// The read-only part of a service account document.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
+pub struct ServiceAccountMeta {
+    /// Internal id.
+    pub id: i64,
+    /// The strong entity tag, exactly as in the `ETag` header (with quotes).
+    pub etag: String,
+    /// The login name (the key of the resource).
+    pub login: String,
+    /// Creation time (RFC 3339, UTC).
+    pub created_at: String,
+}
+
+/// A service account as `GET` returns it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
+pub struct ServiceAccountDocument {
+    /// The writable fields.
+    #[serde(flatten)]
+    pub body: ServiceAccountSpec,
+    /// Read-only facts; ignored when the document is sent back with `PUT`.
+    pub meta: ServiceAccountMeta,
+}
+
+/// The service accounts.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
+pub struct ServiceAccountList {
+    /// Every service account, by login name.
+    pub service_accounts: Vec<ServiceAccountDocument>,
+}
+
+/// The answer to a write of a service account.
+#[derive(Debug, Clone, PartialEq, Serialize, ToSchema)]
+pub struct ServiceAccountWritten {
+    /// What happened.
+    pub result: WriteChange,
+    /// Whether this was a dry run (then nothing was changed).
+    pub dry_run: bool,
+    /// Every field that changed (or would change).
+    pub diff: Vec<FieldChange>,
+    /// The account after the write; absent after a delete.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub resource: Option<ServiceAccountDocument>,
+}
+
+/// Who issues (creates, changes or rotates) a token.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Grantor {
+    /// A browser session: what its account may do.
+    Session(BTreeSet<Permission>),
+    /// An API token: what it may do itself, and its expiry.
+    Token {
+        /// Its scopes within its owner's role.
+        has: BTreeSet<Permission>,
+        /// When it expires (`None`: never).
+        expires_at: Option<i64>,
+    },
+    /// The operator on the host (command line, bootstrap): no issuer limit.
+    Operator,
+}
+
+impl Grantor {
+    /// The issuer of a request at `now`.
+    #[must_use]
+    pub fn of(authentication: &Authentication, now: i64) -> Self {
+        let has = effective(&authentication.subject(now));
+        match authentication {
+            Authentication::Token(caller) => Self::Token {
+                has,
+                expires_at: caller.expires_at,
+            },
+            Authentication::Anonymous | Authentication::Session(_) => Self::Session(has),
+        }
+    }
+
+    fn issuer(&self) -> Issuer<'_> {
+        match self {
+            Self::Session(has) => Issuer::Session { has },
+            Self::Token { has, expires_at } => Issuer::Token {
+                has,
+                expires_at: *expires_at,
+            },
+            Self::Operator => Issuer::Operator,
+        }
+    }
+}
+
+/// Whose token a request is about.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Owner {
+    /// The caller's own (`/api/v1/tokens`).
+    Caller(User),
+    /// An account named by its login (`/api/v1/admin/users/{login}/tokens`, the command line).
+    Login(String),
+}
+
+/// A write of one token.
+#[derive(Debug, Clone)]
+pub struct TokenRequest {
+    /// Whose token.
+    pub owner: Owner,
+    /// Its name (as given; checked by the operation).
+    pub name: String,
+    /// Who issues it.
+    pub grantor: Grantor,
+    /// `If-Match` / `If-None-Match`.
+    pub preconditions: Preconditions,
+    /// Time, audit actor, dry run.
+    pub ctx: WriteContext,
+}
+
+fn internal(error: &DbError) -> Problem {
+    Problem::internal(error)
+}
+
+/// The problem for a token that does not exist (or has expired).
+#[must_use]
+pub fn token_not_found(name: &str) -> Problem {
+    Problem::with_detail(
+        ProblemKind::NotFound,
+        format!("token {name:?} does not exist"),
+    )
+}
+
+fn account_not_found(login: &str) -> Problem {
+    Problem::with_detail(
+        ProblemKind::NotFound,
+        format!("account {login:?} does not exist"),
+    )
+}
+
+fn service_not_found(login: &str) -> Problem {
+    Problem::with_detail(
+        ProblemKind::NotFound,
+        format!("service account {login:?} does not exist"),
+    )
+}
+
+fn precondition_failed() -> Problem {
+    Problem::with_detail(
+        ProblemKind::PreconditionFailed,
+        "the resource does not match If-Match / If-None-Match; read it again and retry",
+    )
+}
+
+/// A token name for a write: 400 when it is none.
+fn name_for_write(name: &str) -> Result<TokenName, Problem> {
+    TokenName::parse(name).map_err(|error| {
+        Problem::with_detail(
+            ProblemKind::BadRequest,
+            format!("{name:?} is not a token name: {error}"),
+        )
+    })
+}
+
+/// A token name for a read, rotation or revocation: 404 when it is none (no token has it).
+fn name_for_lookup(name: &str) -> Result<TokenName, Problem> {
+    TokenName::parse(name).map_err(|_not_a_name| token_not_found(name))
+}
+
+/// The limits of the settings group `tokens` (the defaults when it was never written).
+///
+/// # Errors
+///
+/// An internal problem when the database fails or holds a broken document.
+pub fn token_limits(db: &Database) -> Result<TokenLimits, Problem> {
+    match db
+        .get(SETTINGS_KIND, TokenLimits::GROUP)
+        .map_err(|error| internal(&error))?
+    {
+        None => Ok(TokenLimits::default()),
+        Some(stored) => {
+            serde_json::from_str(&stored.body).map_err(|error| Problem::internal(&error))
+        }
+    }
+}
+
+/// The account a request is about. `issuing`: the request creates, changes or rotates a token;
+/// then an admin's request must name a service account (an admin never issues a person's
+/// token; the operator may).
+fn owner_of(
+    db: &Database,
+    owner: &Owner,
+    grantor: &Grantor,
+    issuing: bool,
+) -> Result<User, Problem> {
+    let user = match owner {
+        Owner::Caller(user) => return Ok(user.clone()),
+        Owner::Login(text) => {
+            let login = Login::parse(text).map_err(|_not_a_login| account_not_found(text))?;
+            db.user_by_login(&login)
+                .map_err(|error| internal(&error))?
+                .ok_or_else(|| account_not_found(text))?
+        }
+    };
+    if issuing && user.kind == UserKind::Person && *grantor != Grantor::Operator {
+        return Err(Problem::with_detail(
+            ProblemKind::Forbidden,
+            "an admin issues tokens for service accounts only; a person's tokens are made by the person",
+        ));
+    }
+    Ok(user)
+}
+
+/// Asks [`check_grant`] for a token of `owner` with `scopes` and `expires_at`.
+fn check(
+    grantor: &Grantor,
+    owner: &User,
+    scopes: &[Permission],
+    expires_at: Option<i64>,
+    limits: &TokenLimits,
+    now: i64,
+) -> Result<(), Problem> {
+    check_grant(
+        &grantor.issuer(),
+        owner.role,
+        scopes,
+        expires_at,
+        GrantLimits {
+            now,
+            admin_max_ms: limits.admin_max_ms(),
+        },
+    )
+    .map_err(|refusal| match refusal {
+        GrantRefusal::Wider(_) => Problem::with_detail(ProblemKind::Forbidden, refusal.to_string()),
+        GrantRefusal::Invalid(errors) => Problem::validation(errors),
+    })
+}
+
+/// The writable shape of a stored token.
+fn spec_of(token: &ApiToken) -> TokenSpec {
+    TokenSpec::of(&token.scopes, token.expires_at)
+}
+
+fn spec_value(token: &ApiToken) -> Value {
+    serde_json::to_value(spec_of(token)).unwrap_or(Value::Null)
+}
+
+/// The document of a stored token.
+///
+/// # Errors
+///
+/// An internal problem for a corrupt timestamp.
+pub fn document(token: &ApiToken) -> Result<TokenDocument, Problem> {
+    Ok(TokenDocument {
+        body: spec_of(token),
+        meta: TokenMeta {
+            id: token.id,
+            etag: format!("\"{}\"", token.etag()),
+            owner: token.owner.login.clone(),
+            name: token.name.clone(),
+            prefix: token.prefix.clone(),
+            created_at: rfc3339(token.created_at)?,
+            updated_at: rfc3339(token.updated_at)?,
+            last_used_at: token.last_used_at.map(rfc3339).transpose()?,
+        },
+    })
+}
+
+/// The documents of stored tokens.
+///
+/// # Errors
+///
+/// An internal problem for a corrupt timestamp.
+pub fn token_list(tokens: &[ApiToken]) -> Result<TokenList, Problem> {
+    Ok(TokenList {
+        tokens: tokens.iter().map(document).collect::<Result<_, _>>()?,
+    })
+}
+
+/// The live tokens of an account (`None`: of every account).
+///
+/// # Errors
+///
+/// 404 for an unknown account, 500 when the database fails.
+pub fn list_tokens(db: &Database, owner: Option<&Owner>, now: i64) -> Result<TokenList, Problem> {
+    let tokens = match owner {
+        None => db.all_tokens(now),
+        Some(owner) => {
+            let user = owner_of(db, owner, &Grantor::Operator, false)?;
+            db.tokens_of(user.id, now)
+        }
+    }
+    .map_err(|error| internal(&error))?;
+    token_list(&tokens)
+}
+
+/// One live token.
+///
+/// # Errors
+///
+/// 404 for an unknown account or token, 500 when the database fails.
+pub fn read_token(
+    db: &Database,
+    owner: &Owner,
+    name: &str,
+    now: i64,
+) -> Result<TokenDocument, Problem> {
+    let user = owner_of(db, owner, &Grantor::Operator, false)?;
+    let name = name_for_lookup(name)?;
+    let token = db
+        .token(user.id, name.as_str(), now)
+        .map_err(|error| internal(&error))?
+        .ok_or_else(|| token_not_found(name.as_str()))?;
+    document(&token)
+}
+
+/// Creates a token with `secret` or changes the scopes and expiry of the existing one.
+///
+/// # Errors
+///
+/// 400 (name), 403 (wider than the issuer, a person's token through the admin routes), 404
+/// (account), 409 (the account holds too many tokens), 412, 422 (every broken rule), 500.
+pub fn put_token(
+    db: &Database,
+    request: &TokenRequest,
+    spec: &TokenSpec,
+    secret: &ApiSecret,
+) -> Result<TokenWritten, Problem> {
+    let name = name_for_write(&request.name)?;
+    let owner = owner_of(db, &request.owner, &request.grantor, true)?;
+    let limits = token_limits(db)?;
+    let ctx = &request.ctx;
+    check(
+        &request.grantor,
+        &owner,
+        &spec.permissions(),
+        spec.expiry(),
+        &limits,
+        ctx.now,
+    )?;
+    let fields = TokenFields {
+        scopes: spec.scope_set(),
+        expires_at: spec.expiry(),
+    };
+    let outcome = db
+        .put_token(
+            owner.id,
+            name.as_str(),
+            &fields,
+            &issued(secret),
+            &request.preconditions,
+            ctx,
+        )
+        .map_err(|error| internal(&error))?;
+    let written = match outcome {
+        TokenWrite::Written(written) => written,
+        TokenWrite::PreconditionFailed => return Err(precondition_failed()),
+        TokenWrite::LimitReached => {
+            return Err(Problem::with_detail(
+                ProblemKind::LimitReached,
+                format!(
+                    "an account holds at most {MAX_TOKENS_PER_ACCOUNT} tokens; revoke one first"
+                ),
+            ));
+        }
+        TokenWrite::UnknownOwner => return Err(account_not_found(&owner.login)),
+    };
+    let before = written.previous.as_ref().map(spec_value);
+    let after = spec_value(&written.current);
+    let created = written.change == Change::Created;
+    Ok(TokenWritten {
+        result: written.change.into(),
+        dry_run: ctx.dry_run,
+        diff: diff(TokenSpec::FIELDS, before.as_ref(), Some(&after)),
+        resource: Some(document(&written.current)?),
+        secret: (created && !ctx.dry_run).then(|| secret.expose()),
+    })
+}
+
+/// Gives a token the new secret `secret`, after checking it like issuing the same token anew.
+///
+/// # Errors
+///
+/// 403, 404, 412, 422 (the token no longer meets the rules, e.g. a lower maximum for admin
+/// scopes), 500.
+pub fn rotate_token(
+    db: &Database,
+    request: &TokenRequest,
+    secret: &ApiSecret,
+) -> Result<TokenRotated, Problem> {
+    let name = name_for_lookup(&request.name)?;
+    let owner = owner_of(db, &request.owner, &request.grantor, true)?;
+    let ctx = &request.ctx;
+    let current = db
+        .token(owner.id, name.as_str(), ctx.now)
+        .map_err(|error| internal(&error))?
+        .ok_or_else(|| token_not_found(name.as_str()))?;
+    let tag = current
+        .entity_tag()
+        .ok_or_else(|| Problem::internal(&"a token has no entity tag"))?;
+    if !request.preconditions.allow(Some(&tag)) {
+        return Err(precondition_failed());
+    }
+    let limits = token_limits(db)?;
+    let scopes: Vec<Permission> = current.scopes.iter().collect();
+    check(
+        &request.grantor,
+        &owner,
+        &scopes,
+        current.expires_at,
+        &limits,
+        ctx.now,
+    )?;
+    // The rotation applies only to the token the check saw: a change in between fails it.
+    let seen = Preconditions {
+        if_match: Some(Condition::Tags(vec![tag])),
+        if_none_match: None,
+    };
+    match db
+        .rotate_token(owner.id, name.as_str(), &issued(secret), &seen, ctx)
+        .map_err(|error| internal(&error))?
+    {
+        TokenRotate::Rotated(token) => Ok(TokenRotated {
+            dry_run: ctx.dry_run,
+            secret: (!ctx.dry_run).then(|| secret.expose()),
+            resource: document(&token)?,
+        }),
+        TokenRotate::NotFound => Err(token_not_found(name.as_str())),
+        TokenRotate::PreconditionFailed => Err(precondition_failed()),
+    }
+}
+
+/// Revokes a token: its secret is refused from the next request on.
+///
+/// # Errors
+///
+/// 404, 412, 500.
+pub fn revoke_token(db: &Database, request: &TokenRequest) -> Result<TokenWritten, Problem> {
+    let name = name_for_lookup(&request.name)?;
+    let owner = owner_of(db, &request.owner, &request.grantor, false)?;
+    let ctx = &request.ctx;
+    match db
+        .revoke_token(owner.id, name.as_str(), &request.preconditions, ctx)
+        .map_err(|error| internal(&error))?
+    {
+        TokenRevoke::Revoked(token) => Ok(TokenWritten {
+            result: WriteChange::Deleted,
+            dry_run: ctx.dry_run,
+            diff: diff(TokenSpec::FIELDS, Some(&spec_value(&token)), None),
+            resource: None,
+            secret: None,
+        }),
+        TokenRevoke::NotFound => Err(token_not_found(name.as_str())),
+        TokenRevoke::PreconditionFailed => Err(precondition_failed()),
+    }
+}
+
+/// The entity tag of a service account, as in the `ETag` header.
+#[must_use]
+pub fn service_etag(account: &User) -> String {
+    format!("\"{}\"", service_account_etag(account))
+}
+
+/// The document of a service account.
+///
+/// # Errors
+///
+/// An internal problem for a corrupt timestamp.
+pub fn service_document(account: &User) -> Result<ServiceAccountDocument, Problem> {
+    Ok(ServiceAccountDocument {
+        body: ServiceAccountSpec { role: account.role },
+        meta: ServiceAccountMeta {
+            id: account.id,
+            etag: service_etag(account),
+            login: account.login.clone(),
+            created_at: rfc3339(account.created_at)?,
+        },
+    })
+}
+
+fn service_value(account: &User) -> Value {
+    serde_json::to_value(ServiceAccountSpec { role: account.role }).unwrap_or(Value::Null)
+}
+
+/// Every service account.
+///
+/// # Errors
+///
+/// 500 when the database fails.
+pub fn list_service_accounts(db: &Database) -> Result<ServiceAccountList, Problem> {
+    let accounts = db.service_accounts().map_err(|error| internal(&error))?;
+    Ok(ServiceAccountList {
+        service_accounts: accounts
+            .iter()
+            .map(service_document)
+            .collect::<Result<_, _>>()?,
+    })
+}
+
+/// One service account.
+///
+/// # Errors
+///
+/// 404, 500.
+pub fn read_service_account(db: &Database, login: &str) -> Result<User, Problem> {
+    let parsed = Login::parse(login).map_err(|_not_a_login| service_not_found(login))?;
+    db.service_account(&parsed)
+        .map_err(|error| internal(&error))?
+        .ok_or_else(|| service_not_found(login))
+}
+
+/// Creates a service account or changes its role.
+///
+/// # Errors
+///
+/// 400 (login), 409 (a person has the login), 412, 500.
+pub fn put_service_account(
+    db: &Database,
+    login: &str,
+    spec: ServiceAccountSpec,
+    preconditions: &Preconditions,
+    ctx: &WriteContext,
+) -> Result<ServiceAccountWritten, Problem> {
+    let parsed = Login::parse(login).map_err(|error| {
+        Problem::with_detail(
+            ProblemKind::BadRequest,
+            format!("{login:?} is not a login name: {error}"),
+        )
+    })?;
+    match db
+        .put_service_account(&parsed, spec.role, preconditions, ctx)
+        .map_err(|error| internal(&error))?
+    {
+        ServiceWrite::Written {
+            change,
+            previous,
+            current,
+        } => Ok(ServiceAccountWritten {
+            result: change.into(),
+            dry_run: ctx.dry_run,
+            diff: diff(
+                ServiceAccountSpec::FIELDS,
+                previous.as_ref().map(service_value).as_ref(),
+                Some(&service_value(&current)),
+            ),
+            resource: Some(service_document(&current)?),
+        }),
+        ServiceWrite::PreconditionFailed => Err(precondition_failed()),
+        ServiceWrite::PersonExists => Err(Problem::with_detail(
+            ProblemKind::Conflict,
+            format!("{login:?} is a person's account; a service account needs a login of its own"),
+        )),
+    }
+}
+
+/// Deletes a service account and revokes its tokens.
+///
+/// # Errors
+///
+/// 404, 412, 500.
+pub fn delete_service_account(
+    db: &Database,
+    login: &str,
+    preconditions: &Preconditions,
+    ctx: &WriteContext,
+) -> Result<ServiceAccountWritten, Problem> {
+    let parsed = Login::parse(login).map_err(|_not_a_login| service_not_found(login))?;
+    match db
+        .delete_service_account(&parsed, preconditions, ctx)
+        .map_err(|error| internal(&error))?
+    {
+        ServiceDelete::Deleted(account) => Ok(ServiceAccountWritten {
+            result: WriteChange::Deleted,
+            dry_run: ctx.dry_run,
+            diff: diff(
+                ServiceAccountSpec::FIELDS,
+                Some(&service_value(&account)),
+                None,
+            ),
+            resource: None,
+        }),
+        ServiceDelete::NotFound => Err(service_not_found(login)),
+        ServiceDelete::PreconditionFailed => Err(precondition_failed()),
+    }
+}
+
+/// The expiry of a token as the API spells it (for messages of the command line).
+#[must_use]
+pub fn expiry_text(expires_at: Option<i64>) -> String {
+    expires_at
+        .and_then(format_timestamp)
+        .unwrap_or_else(|| "never".to_owned())
+}
+
+#[cfg(test)]
+#[path = "tokens_tests.rs"]
+mod tests;

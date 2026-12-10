@@ -18,8 +18,27 @@
 //!                            switch the second factor of an account off, clear its count of
 //!                            wrong codes and end its sessions (break-glass: the person lost the
 //!                            app and the recovery codes, or the app is locked)
+//! stuffcloud-app token list [<login>]
+//! stuffcloud-app token get <login> <name>
+//! stuffcloud-app token put <login> <name> [--scope <scope>]... [--expires <time>] [--dry-run]
+//! stuffcloud-app token rotate <login> <name> [--dry-run]
+//! stuffcloud-app token revoke <login> <name> [--dry-run]
+//!                            API tokens of any account, as the operator (A-08): the same
+//!                            documents as the API, as JSON on stdout; the secret only in the
+//!                            answer of `put` (when it creates the token) and `rotate`. A secret
+//!                            is never an argument.
+//! stuffcloud-app service-account list
+//! stuffcloud-app service-account get <login>
+//! stuffcloud-app service-account put <login> <user|moderator|admin> [--dry-run]
+//! stuffcloud-app service-account delete <login> [--dry-run]
+//!                            service accounts (tokens only, no password)
 //! stuffcloud-app version     print the version
 //! ```
+//!
+//! These host commands are the command line of this phase (ADR 0020 point 12, ADR 0023): they
+//! work on the database of the host, so they need a shell on it, and they cover every token and
+//! service-account operation of the API (a test keeps them in step with the OpenAPI document).
+//! The `stuffcloud` client over the API (H-13, #57) takes them over.
 //!
 //! Exit codes: `0` success, `1` failure (configuration, database, bootstrap, server, not
 //! healthy), `2` usage error.
@@ -33,10 +52,12 @@ use std::time::Duration;
 use stuffcloud_db::Database;
 
 use stuffcloud_core::account::{Login, PasswordContext};
+use stuffcloud_core::api_token::{ServiceAccountSpec, TokenSpec};
+use stuffcloud_core::body::Writable;
 use stuffcloud_core::second_factor::{CAP_WRONG_CODES, Standing, Window, standing};
 use stuffcloud_core::session::Role;
 use stuffcloud_db::files::exposed_files;
-use stuffcloud_db::{NewAccount, TotpState};
+use stuffcloud_db::{NewAccount, Preconditions, TotpState, WriteContext};
 use stuffcloud_mail::SmtpTransport;
 
 use crate::access::{MatrixPolicy, permissions_markdown, verify};
@@ -47,7 +68,9 @@ use crate::invitations::{Issued, issue_reset_link};
 use crate::mail::{Delivery, Mailer, QUEUE_CAPACITY};
 use crate::maintenance::{PURGE_INTERVAL, spawn_purger};
 use crate::password::{Blocklist, Passwords};
+use crate::problem::Problem;
 use crate::state::{AppState, Clock, SystemClock};
+use crate::tokens::{self, Grantor, Owner, TokenRequest, new_secret};
 use crate::{bootstrap, openapi, server, telemetry};
 
 /// Success.
@@ -60,7 +83,7 @@ pub const EXIT_USAGE: u8 = 2;
 /// How long the health check waits for a connection and an answer.
 pub const HEALTHCHECK_TIMEOUT: Duration = Duration::from_secs(3);
 
-const USAGE: &str = "usage: stuffcloud-app [serve | healthcheck | openapi | permissions | reset-link <login> | 2fa-status <login> | 2fa-reset <login> | version]";
+const USAGE: &str = "usage: stuffcloud-app [serve | healthcheck | openapi | permissions | reset-link <login> | 2fa-status <login> | 2fa-reset <login> | token list [<login>] | token get <login> <name> | token put <login> <name> [--scope <scope>]... [--expires <time>] [--dry-run] | token rotate <login> <name> [--dry-run] | token revoke <login> <name> [--dry-run] | service-account list | service-account get <login> | service-account put <login> <role> [--dry-run] | service-account delete <login> [--dry-run] | version]";
 
 /// Runs the command given by `args` (without the program name).
 pub fn run<E: Environment + ?Sized>(
@@ -96,7 +119,223 @@ pub fn run<E: Environment + ?Sized>(
         [command, login] if command == "2fa-reset" => {
             second_factor_command(env, login, SecondFactorAction::Reset, out, err)
         }
+        [command, rest @ ..] if command == "token" => {
+            resource_command(env, rest, token_work, out, err)
+        }
+        [command, rest @ ..] if command == "service-account" => {
+            resource_command(env, rest, service_account_work, out, err)
+        }
         _ => usage(err),
+    }
+}
+
+/// Why a token or service-account command did not succeed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum CommandError {
+    /// The arguments are not a command: print the usage (exit 2).
+    Usage,
+    /// A sentence for the operator (exit 1).
+    Failed(String),
+}
+
+impl From<String> for CommandError {
+    fn from(message: String) -> Self {
+        Self::Failed(message)
+    }
+}
+
+/// The arguments of a token or service-account command: positional words and options.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+struct Arguments {
+    words: Vec<String>,
+    scopes: Vec<String>,
+    expires: Option<String>,
+    dry_run: bool,
+}
+
+/// Splits arguments into words and the options `--scope <scope>` (repeatable), `--expires
+/// <time>` and `--dry-run`; `None` for an unknown option or one without its value.
+fn arguments(args: &[String]) -> Option<Arguments> {
+    let mut parsed = Arguments::default();
+    let mut rest = args.iter();
+    while let Some(arg) = rest.next() {
+        match arg.as_str() {
+            "--dry-run" => parsed.dry_run = true,
+            "--scope" => parsed.scopes.push(rest.next()?.clone()),
+            "--expires" => parsed.expires = Some(rest.next()?.clone()),
+            option if option.starts_with("--") => return None,
+            word => parsed.words.push(word.to_owned()),
+        }
+    }
+    Some(parsed)
+}
+
+/// A problem as one sentence for the operator, with every invalid field.
+fn problem_text(problem: &Problem) -> String {
+    let body = problem.body();
+    let mut text = format!("{} ({})", body.title, body.status);
+    if let Some(detail) = body.detail {
+        text.push_str(": ");
+        text.push_str(&detail);
+    }
+    for error in body.errors {
+        text.push_str("\n  ");
+        text.push_str(&error.to_string());
+    }
+    text
+}
+
+/// Pretty JSON of an answer (the documents of the API).
+fn json<T: serde::Serialize>(value: &T) -> Result<String, CommandError> {
+    serde_json::to_string_pretty(value)
+        .map_err(|error| CommandError::Failed(format!("cannot render the answer: {error}")))
+}
+
+/// Opens the migrated database of the configuration.
+fn open_database<E: Environment + ?Sized>(env: &E) -> Result<Database, String> {
+    let config = config::from_env(env).map_err(|errors| errors.to_string())?;
+    let path = config.database_path();
+    let db = Database::open(&path)
+        .map_err(|error| format!("cannot open the database {}: {error}", path.display()))?;
+    db.check_schema()
+        .map_err(|error| format!("the database is not ready (start the app once): {error}"))?;
+    Ok(db)
+}
+
+/// The write context of a command: now, no account as the actor (the operator), the dry run.
+fn operator_context(dry_run: bool) -> WriteContext {
+    WriteContext {
+        now: SystemClock.now_millis(),
+        actor: None,
+        dry_run,
+    }
+}
+
+/// Opens the database when a command needs it (so a usage error never touches it).
+type Opener<'a> = dyn Fn() -> Result<Database, String> + 'a;
+
+/// The work of a token or service-account command: the answer as text.
+type Work = fn(&Opener<'_>, &Arguments) -> Result<String, CommandError>;
+
+/// Runs a token or service-account command and prints its answer.
+fn resource_command<E: Environment + ?Sized>(
+    env: &E,
+    args: &[String],
+    work: Work,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> u8 {
+    let Some(parsed) = arguments(args) else {
+        return usage(err);
+    };
+    let open = || open_database(env);
+    match work(&open, &parsed) {
+        Ok(text) => {
+            report(out, &text);
+            EXIT_OK
+        }
+        Err(CommandError::Usage) => usage(err),
+        Err(CommandError::Failed(message)) => {
+            report(err, &message);
+            EXIT_FAILURE
+        }
+    }
+}
+
+/// `stuffcloud-app token ...`.
+fn token_work(open: &Opener<'_>, args: &Arguments) -> Result<String, CommandError> {
+    let words: Vec<&str> = args.words.iter().map(String::as_str).collect();
+    let has_options = !args.scopes.is_empty() || args.expires.is_some();
+    let now = SystemClock.now_millis();
+    let request = |login: &str, name: &str| TokenRequest {
+        owner: Owner::Login(login.to_owned()),
+        name: name.to_owned(),
+        grantor: Grantor::Operator,
+        preconditions: Preconditions::default(),
+        ctx: operator_context(args.dry_run),
+    };
+    match *words.as_slice() {
+        ["list"] if !has_options && !args.dry_run => json(
+            &tokens::list_tokens(&open()?, None, now).map_err(|problem| problem_text(&problem))?,
+        ),
+        ["list", login] if !has_options && !args.dry_run => json(
+            &tokens::list_tokens(&open()?, Some(&Owner::Login(login.to_owned())), now)
+                .map_err(|problem| problem_text(&problem))?,
+        ),
+        ["get", login, name] if !has_options && !args.dry_run => json(
+            &tokens::read_token(&open()?, &Owner::Login(login.to_owned()), name, now)
+                .map_err(|problem| problem_text(&problem))?,
+        ),
+        ["put", login, name] => {
+            let spec = TokenSpec {
+                scopes: args.scopes.clone(),
+                expires_at: args.expires.clone().filter(|text| text != "never"),
+            };
+            let invalid = spec.validate();
+            if !invalid.is_empty() {
+                return Err(problem_text(&Problem::validation(invalid)).into());
+            }
+            let secret = new_secret().map_err(|problem| problem_text(&problem))?;
+            json(
+                &tokens::put_token(&open()?, &request(login, name), &spec, &secret)
+                    .map_err(|problem| problem_text(&problem))?,
+            )
+        }
+        ["rotate", login, name] if !has_options => {
+            let secret = new_secret().map_err(|problem| problem_text(&problem))?;
+            json(
+                &tokens::rotate_token(&open()?, &request(login, name), &secret)
+                    .map_err(|problem| problem_text(&problem))?,
+            )
+        }
+        ["revoke", login, name] if !has_options => json(
+            &tokens::revoke_token(&open()?, &request(login, name))
+                .map_err(|problem| problem_text(&problem))?,
+        ),
+        _ => Err(CommandError::Usage),
+    }
+}
+
+/// `stuffcloud-app service-account ...`.
+fn service_account_work(open: &Opener<'_>, args: &Arguments) -> Result<String, CommandError> {
+    if !args.scopes.is_empty() || args.expires.is_some() {
+        return Err(CommandError::Usage);
+    }
+    let words: Vec<&str> = args.words.iter().map(String::as_str).collect();
+    match *words.as_slice() {
+        ["list"] if !args.dry_run => json(
+            &tokens::list_service_accounts(&open()?).map_err(|problem| problem_text(&problem))?,
+        ),
+        ["get", login] if !args.dry_run => json(
+            &tokens::read_service_account(&open()?, login)
+                .and_then(|account| tokens::service_document(&account))
+                .map_err(|problem| problem_text(&problem))?,
+        ),
+        ["put", login, role] => {
+            let role = Role::parse(role).map_err(|_unknown| {
+                CommandError::Failed(format!("{role:?} is not a role (user, moderator or admin)"))
+            })?;
+            json(
+                &tokens::put_service_account(
+                    &open()?,
+                    login,
+                    ServiceAccountSpec { role },
+                    &Preconditions::default(),
+                    &operator_context(args.dry_run),
+                )
+                .map_err(|problem| problem_text(&problem))?,
+            )
+        }
+        ["delete", login] => json(
+            &tokens::delete_service_account(
+                &open()?,
+                login,
+                &Preconditions::default(),
+                &operator_context(args.dry_run),
+            )
+            .map_err(|problem| problem_text(&problem))?,
+        ),
+        _ => Err(CommandError::Usage),
     }
 }
 
@@ -485,10 +724,11 @@ pub fn start(config: &Config) -> Result<(), String> {
         }),
         _ => None,
     };
-    let _bootstrap = bootstrap::run(
+    let _bootstrap = bootstrap::run_with(
         &db,
         config.bootstrap_config.as_deref(),
         admin.as_ref(),
+        config.bootstrap_token.as_ref(),
         clock.now_millis(),
     )
     .map_err(|error| error.to_string())?;
@@ -539,6 +779,10 @@ pub fn start(config: &Config) -> Result<(), String> {
     tracing::info!(target: "stuffcloud::server", "stopped cleanly");
     Ok(())
 }
+
+#[cfg(test)]
+#[path = "cli_token_tests.rs"]
+mod token_tests;
 
 #[cfg(test)]
 mod tests {

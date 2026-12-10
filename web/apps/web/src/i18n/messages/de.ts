@@ -95,6 +95,11 @@ export const de: Readonly<Record<MessageKey, Message>> = {
     'Sieh, was ein PDF über sich selbst verrät: Titel, Autor, Programm, Datum, XMP-Block und private Daten. Bearbeite diese Angaben oder entferne sie alle. Die Datei wird nie hochgeladen.',
   'tool.pdf-metadata.keywords':
     'pdf metadaten eigenschaften titel autor betreff stichwörter xmp info entfernen löschen bereinigen datenschutz anonymisieren bearbeiten',
+  'tool.pdf-compress.name': 'PDF komprimieren',
+  'tool.pdf-compress.description':
+    'Ein PDF verkleinern: Die Bilder darin werden auf die Auflösung reduziert, in der sie angezeigt werden, und neu gespeichert, in drei Stärken von bester Qualität bis kleinster Datei. Die Datei wird nie hochgeladen.',
+  'tool.pdf-compress.keywords':
+    'pdf komprimieren verkleinern kleiner größe scan gescannt email anhang optimieren dpi jpeg',
   'tool.image-edit.name': 'Bilder skalieren, zuschneiden, drehen',
   'tool.image-edit.description':
     'Bilder verkleinern oder vergrößern, den gewünschten Ausschnitt wählen, drehen und spiegeln. Ein Bild oder viele auf einmal (viele kommen als ein ZIP). JPEG, PNG, WebP, GIF und BMP gehen hinein; PNG, JPG und WebP kommen heraus. Die Bilder werden in deinem Browser bearbeitet, und die gespeicherten Dateien tragen keine Metadaten wie Ort oder Kamera.',

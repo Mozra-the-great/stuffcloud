@@ -99,6 +99,11 @@ export const en = {
     'See what a PDF says about itself: title, author, program, dates, XMP block and private data. Edit these entries or remove all of them. The file is never uploaded.',
   'tool.pdf-metadata.keywords':
     'pdf metadata properties title author subject keywords xmp info strip remove clean privacy anonymise edit',
+  'tool.pdf-compress.name': 'Compress PDF',
+  'tool.pdf-compress.description':
+    'Make a PDF smaller: the pictures in it are reduced to the resolution they are shown at and saved again, with three strengths from best quality to smallest file. The file is never uploaded.',
+  'tool.pdf-compress.keywords':
+    'pdf compress reduce shrink smaller size scan scanned email attachment optimise optimize dpi jpeg',
   'tool.image-edit.name': 'Resize, crop, rotate images',
   'tool.image-edit.description':
     'Make pictures smaller or larger, cut out the part you want, turn and flip them. One image or many at once (many come as one ZIP). JPEG, PNG, WebP, GIF and BMP go in; PNG, JPG and WebP come out. The pictures are edited in your browser, and the saved files carry no metadata such as location or camera.',

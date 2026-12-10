@@ -1,5 +1,10 @@
 //! Tests of [`crate::tokens`].
 
+#![expect(
+    clippy::arithmetic_side_effects,
+    reason = "test code: the numbers are small test values and times, and an overflow would be a failed test"
+)]
+
 use serde_json::json;
 use stuffcloud_core::api_token::{DAY_MS, secret_from};
 use stuffcloud_core::policy::role_permissions;
@@ -860,4 +865,43 @@ fn a_token_document_reports_the_last_use() {
         read.meta.last_used_at.as_deref(),
         Some(crate::resource::rfc3339(NOW).unwrap().as_str())
     );
+}
+
+proptest::proptest! {
+    /// The pace table never holds more than its capacity, whatever the requests.
+    #[test]
+    fn the_pace_table_stays_bounded(
+        requests in proptest::collection::vec((0_i64..12, 0_i64..400), 0..200),
+        capacity in 1_usize..6,
+    ) {
+        let paces = TokenPaces::with_capacity(Pace { interval_ms: 100, burst: 3 }, capacity);
+        let mut now = 0_i64;
+        for (token, step) in requests {
+            now += step;
+            let _ = paces.admit(token, now);
+            proptest::prop_assert!(paces.len() <= capacity);
+        }
+    }
+
+    /// With room for every token, a token gets at most its burst plus one request per interval
+    /// of the time that passed, and a refusal names a positive wait.
+    #[test]
+    fn a_remembered_token_never_beats_its_pace(
+        requests in proptest::collection::vec((0_i64..4, 0_i64..250), 1..300),
+    ) {
+        let pace = Pace { interval_ms: 100, burst: 3 };
+        let paces = TokenPaces::with_capacity(pace, 4);
+        let mut now = 0_i64;
+        let mut admitted = [0_i64; 4];
+        for (token, step) in requests {
+            now += step;
+            match paces.admit(token, now) {
+                Ok(()) => admitted[usize::try_from(token).unwrap()] += 1,
+                Err(wait) => proptest::prop_assert!(wait > 0 && wait <= pace.interval_ms),
+            }
+        }
+        for count in admitted {
+            proptest::prop_assert!(count <= pace.burst + now / pace.interval_ms);
+        }
+    }
 }

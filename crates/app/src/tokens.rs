@@ -210,7 +210,7 @@ pub struct TokenWritten {
     /// The secret, only in the answer that created the token (not in a dry run): store it now,
     /// it is never shown again. Send it as `Authorization: Bearer <secret>`.
     #[serde(skip_serializing_if = "Option::is_none")]
-    #[schema(example = "sct_3f2a9c0b7d1e4a5f8b6c2d0e9f1a7b3c3f2a9c0b7d1e4a5f8b6c2d0e9f1a7b3c")]
+    #[schema(example = "sct_000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f")]
     pub secret: Option<String>,
 }
 

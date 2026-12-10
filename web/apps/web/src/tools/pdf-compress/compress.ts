@@ -6,7 +6,7 @@ import { hasSignature, keyOf, removeUnreachable } from '../../pdf/graph.ts';
 import { fitsInputLimit, MAX_TOTAL_PAGES } from '../../pdf/limits.ts';
 import type { PdfIssue } from '../../pdf/types.ts';
 import type { PictureCodec } from './codec.ts';
-import { candidateOf, rawRaster, type Candidate } from './images.ts';
+import { candidateOf, maskTargets, rawRaster, type Candidate } from './images.ts';
 import { placedSizes, type PlacedSize } from './placements.ts';
 import { PRESETS, SHRINK_MARGIN, type Preset, type PresetId } from './presets.ts';
 import { psnr } from './quality.ts';
@@ -79,13 +79,15 @@ function pictures(document: PDFDocument): {
   const { context } = document;
   let all = 0;
   const candidates: Candidate[] = [];
+  // A mask of another picture is a picture too (it counts), but it stays as it is.
+  const masks = maskTargets(context);
   for (const [ref, object] of context.enumerateIndirectObjects()) {
     if (
       object instanceof PDFRawStream &&
       object.dict.get(PDFName.of('Subtype')) === PDFName.of('Image')
     ) {
       all += 1;
-      const candidate = candidateOf(context, ref, object);
+      const candidate = masks.has(ref) ? undefined : candidateOf(context, ref, object);
       if (candidate !== undefined) {
         candidates.push(candidate);
       }

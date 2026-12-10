@@ -1,4 +1,12 @@
-import { PDFDocument, PDFName, PDFNumber, PDFRawStream, PDFStream, type PDFRef } from 'pdf-lib';
+import {
+  decodePDFRawStream,
+  PDFDocument,
+  PDFName,
+  PDFNumber,
+  PDFRawStream,
+  PDFStream,
+  type PDFRef,
+} from 'pdf-lib';
 import { describe, expect, it, vi } from 'vitest';
 import { resizeRaster } from '../../src/images/resample.ts';
 import type { Raster } from '../../src/images/raster.ts';
@@ -735,6 +743,57 @@ describe('compressPdf: what the file holds besides the pictures', () => {
     expect(Buffer.from(output.ok ? output.bytes : new Uint8Array()).toString('latin1')).toContain(
       '/ObjStm',
     );
+  });
+});
+
+describe('compressPdf: masks', () => {
+  const codec = nodeCodec;
+
+  /** A picture with a soft mask big enough to be taken on by itself: 8-bit grey samples in a Flate stream. */
+  async function withSoftMask(): Promise<{ bytes: Uint8Array<ArrayBuffer>; mask: Uint8Array }> {
+    const next = random(9);
+    const mask = Uint8Array.from({ length: 200 * 200 }, () => Math.floor(next() * 256));
+    const bytes = await pdfWith([{ flate: true }], (document, refs) => {
+      const { context } = document;
+      const target = context.register(
+        context.flateStream(mask, {
+          Type: 'XObject',
+          Subtype: 'Image',
+          Width: 200,
+          Height: 200,
+          ColorSpace: 'DeviceGray',
+          BitsPerComponent: 8,
+        }),
+      );
+      context.lookup(item(refs, 0), PDFStream).dict.set(PDFName.of('SMask'), target);
+    });
+    return { bytes, mask };
+  }
+
+  it('leaves the soft mask of a picture as it is: 8-bit grey, the same samples, and counts it as untouched', async () => {
+    const { bytes, mask } = await withSoftMask();
+    const survey = await surveyPdf(new Blob([bytes]));
+    expect(survey).toMatchObject({ ok: true, survey: { pictures: 2, readable: 1 } });
+    const output = await compressPdf(new Blob([bytes]), 'medium', { codec }, vi.fn());
+    expect(output).toMatchObject({
+      ok: true,
+      report: { pictures: 2, recompressed: 1, kept: 0, untouched: 1 },
+    });
+    if (!output.ok) {
+      return;
+    }
+    const document = await PDFDocument.load(output.bytes);
+    const masks = document.context
+      .enumerateIndirectObjects()
+      .flatMap(([, object]) =>
+        object instanceof PDFRawStream &&
+        object.dict.get(PDFName.of('ColorSpace')) === PDFName.of('DeviceGray')
+          ? [object]
+          : [],
+      );
+    expect(masks).toHaveLength(1);
+    expect(masks[0]?.dict.get(PDFName.of('Filter'))).toBe(PDFName.of('FlateDecode'));
+    expect(Uint8Array.from(decodePDFRawStream(item(masks, 0)).decode())).toEqual(mask);
   });
 });
 

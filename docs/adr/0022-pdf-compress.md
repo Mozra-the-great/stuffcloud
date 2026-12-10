@@ -119,7 +119,7 @@ What the numbers say:
    most tests (a generated description reads back exactly as written; every boundary of every limit).
 4. **What is taken on and what is left alone** (`images.ts`): JPEG (`DCTDecode`, no parameters) and raw 8-bit grey or RGB samples in
    one Flate stream, with or without a PNG or TIFF predictor, in `DeviceGray`, `DeviceRGB`, `CalGray`, `CalRGB` or an ICC profile of one
-   or three components, with the default `Decode`, no stencil mask, no `Mask`, no soft mask with a `Matte`, at least 16 KiB in the file,
+   or three components, with the default `Decode`, no stencil mask, no `Mask`, no soft mask with a `Matte`, and not itself the `SMask` or `Mask` of another picture (a mask stays 8-bit grey or a stencil, `maskTargets`), at least 16 KiB in the file,
    32 pixels a side, within the image limits of ADR 0019 (50 MP, 16384 px). Everything else (CCITT and JBIG2 black-and-white scans,
    JPEG 2000, indexed and CMYK colours, 16 bits, stencils) stays byte for byte, and the page counts them: "n pictures were left alone".
    A grey picture is saved as an RGB JPEG (the browser's encoder has no grey mode); the 90 % rule keeps it only if that is still

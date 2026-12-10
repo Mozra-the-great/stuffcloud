@@ -6,7 +6,7 @@ import {
   PDFName,
   PDFNumber,
   PDFRawStream,
-  type PDFRef,
+  PDFRef,
   type PDFObject,
 } from 'pdf-lib';
 import { fitsPixels } from '../../images/limits.ts';
@@ -86,6 +86,26 @@ function decodeIsDefault(context: PDFContext, dict: PDFDict, components: number)
     const number = context.lookup(item);
     return number instanceof PDFNumber && number.asNumber() === at % 2;
   });
+}
+
+/**
+ * The streams some other stream names as its `SMask` or its `Mask`: a soft mask must stay an 8-bit
+ * `DeviceGray` stream (ISO 32000-1, 11.6.5.3) and an explicit mask a 1-bit stencil, so a new JPEG in
+ * RGB would break them and, as lossy data, would put artefacts into the alpha.
+ */
+export function maskTargets(context: PDFContext): ReadonlySet<PDFRef> {
+  const found = new Set<PDFRef>();
+  for (const [, object] of context.enumerateIndirectObjects()) {
+    if (object instanceof PDFRawStream) {
+      for (const key of ['SMask', 'Mask']) {
+        const target = object.dict.get(PDFName.of(key));
+        if (target instanceof PDFRef) {
+          found.add(target);
+        }
+      }
+    }
+  }
+  return found;
 }
 
 /** Whether a soft mask of the picture has a `Matte` (its colours are premultiplied: a re-encode would break them). */

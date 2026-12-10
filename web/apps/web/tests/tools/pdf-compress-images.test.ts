@@ -14,6 +14,7 @@ import { MAX_PIXELS, MAX_SIDE } from '../../src/images/limits.ts';
 import type { Raster } from '../../src/images/raster.ts';
 import {
   candidateOf,
+  maskTargets,
   MIN_SIDE,
   MIN_STREAM_BYTES,
   rawRaster,
@@ -144,6 +145,31 @@ describe('candidateOf: what is taken on', () => {
       expect(found === undefined, `case ${String(index)}`).toBe(components === undefined);
       expect(found?.components, `case ${String(index)}`).toBe(components);
     }
+  });
+});
+
+describe('maskTargets', () => {
+  it('finds the streams that are the SMask or the Mask of a stream, and only those', async () => {
+    const document = await PDFDocument.create();
+    const { context } = document;
+    const soft = context.register(context.stream('soft'));
+    const hard = context.register(context.stream('hard'));
+    const other = context.register(context.stream('other'));
+    context.register(context.stream('a', { SMask: soft }));
+    context.register(context.stream('b', { Mask: hard }));
+    context.register(context.stream('c', { Other: other, SMaskInData: 1 }));
+    expect([...maskTargets(context)]).toEqual([soft, hard]);
+  });
+
+  it('takes no colour key mask (an array), no mask written in place and no mask of a dictionary that is no stream', async () => {
+    const document = await PDFDocument.create();
+    const { context } = document;
+    const direct = context.stream('direct');
+    context.register(context.stream('a', { Mask: context.obj([0, 1]), SMask: direct }));
+    const group = context.register(context.obj({ SMask: context.register(context.stream('x')) }));
+    expect(group).toBeDefined();
+    expect(maskTargets(context).size).toBe(0);
+    expect(maskTargets((await PDFDocument.create()).context).size).toBe(0);
   });
 });
 

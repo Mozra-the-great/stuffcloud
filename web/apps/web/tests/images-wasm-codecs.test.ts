@@ -369,18 +369,151 @@ describe('an instance of the optimiser module', () => {
     expect(a.length).toBeLessThan(png.length);
   });
 
-  it('gives the reason the module names when it refuses a file, and checks the exports of the module it is given', async () => {
+  it('gives the reason the module names when it refuses a file', async () => {
     const module = await compileFile(OXIPNG_WASM_PATH);
-    expect(() =>
-      instantiateOxipng(module).optimise(new Uint8Array([1, 2, 3]), 2, false, false),
-    ).toThrow(/\S/);
-    // A module with a memory and nothing else is not the optimiser.
-    const bytes = new Uint8Array([
-      0, 0x61, 0x73, 0x6d, 1, 0, 0, 0, 5, 3, 1, 0, 1, 7, 10, 1, 6, 0x6d, 0x65, 0x6d, 0x6f, 0x72,
-      0x79, 2, 0,
-    ]);
-    expect(() => instantiateOxipng(new WebAssembly.Module(bytes))).toThrow(OxipngModuleError);
+    for (const data of [new Uint8Array([1, 2, 3]), new Uint8Array(0)]) {
+      expect(() => instantiateOxipng(module).optimise(data, 2, false, false)).toThrow(
+        '`unwrap_throw` failed',
+      );
+    }
+  });
+
+  /** A module that exports a memory and a function without a body for each name: only the shape of the exports is real. */
+  function moduleWith(names: readonly string[], memoryName = 'memory'): WebAssembly.Module {
+    const text = (value: string): number[] => [
+      value.length,
+      ...Array.from(value, (c) => c.charCodeAt(0)),
+    ];
+    const section = (id: number, body: number[]): number[] => [id, body.length, ...body];
+    const exportsList = [
+      ...text(memoryName),
+      2,
+      0,
+      ...names.flatMap((name, at) => [...text(name), 0, at]),
+    ];
+    return new WebAssembly.Module(
+      new Uint8Array([
+        0,
+        0x61,
+        0x73,
+        0x6d,
+        1,
+        0,
+        0,
+        0,
+        ...section(1, [1, 0x60, 0, 0]),
+        ...section(3, [names.length, ...names.map(() => 0)]),
+        ...section(5, [1, 0, 1]),
+        ...section(7, [names.length + 1, ...exportsList]),
+        ...section(10, [names.length, ...names.flatMap(() => [2, 0, 0x0b])]),
+      ]),
+    );
+  }
+
+  it('checks the exports of the module it is given, each one', () => {
+    const all = [
+      '__wbindgen_add_to_stack_pointer',
+      '__wbindgen_malloc',
+      '__wbindgen_free',
+      'optimise',
+    ];
+    expect(() => instantiateOxipng(moduleWith(all))).not.toThrow();
+    for (const missing of all) {
+      expect(
+        () => instantiateOxipng(moduleWith(all.filter((name) => name !== missing))),
+        missing,
+      ).toThrow(OxipngModuleError);
+    }
+    // Without a memory under that name, or with a function under it.
+    expect(() => instantiateOxipng(moduleWith(all, 'mem'))).toThrow(OxipngModuleError);
+    expect(() => instantiateOxipng(moduleWith([...all, 'memory'], 'mem'))).toThrow(
+      OxipngModuleError,
+    );
+    expect(() => instantiateOxipng(moduleWith(all.slice(0, 3)))).toThrow(
+      'the PNG optimiser module does not have the expected exports',
+    );
     expect(new OxipngModuleError().name).toBe('OxipngModuleError');
+  });
+
+  describe('the call into the module, step by step (a module of JavaScript functions stands in)', () => {
+    const RealInstance = WebAssembly.Instance;
+    afterEach(() => {
+      Object.defineProperty(WebAssembly, 'Instance', { value: RealInstance, configurable: true });
+    });
+
+    /** Stands in for `WebAssembly.Instance`: the exports write down what they are called with. */
+    function fakeModule(options: { failOptimise?: boolean } = {}): {
+      log: string[];
+      memory: WebAssembly.Memory;
+    } {
+      const log: string[] = [];
+      const memory = new WebAssembly.Memory({ initial: 1 });
+      let stack = 1024;
+      class FakeInstance {
+        readonly exports = {
+          memory,
+          __wbindgen_add_to_stack_pointer: (by: number): number => {
+            stack += by;
+            log.push(`stack ${String(by)} -> ${String(stack)}`);
+            return stack;
+          },
+          __wbindgen_malloc: (size: number, align: number): number => {
+            log.push(`malloc ${String(size)} ${String(align)}`);
+            return 64;
+          },
+          __wbindgen_free: (pointer: number, size: number, align: number): void => {
+            log.push(`free ${String(pointer)} ${String(size)} ${String(align)}`);
+          },
+          optimise: (...args: number[]): void => {
+            log.push(`optimise ${args.join(' ')}`);
+            if (options.failOptimise === true) {
+              throw new Error('trap');
+            }
+            const [returnAt = 0] = args;
+            new Int32Array(memory.buffer, returnAt, 2).set([256, 3]);
+            new Uint8Array(memory.buffer).set([7, 8, 9], 256);
+          },
+        };
+      }
+      Object.defineProperty(WebAssembly, 'Instance', { value: FakeInstance, configurable: true });
+      return { log, memory };
+    }
+
+    it('moves the stack down for the answer, copies the picture in, asks, copies the answer out, frees it and moves the stack back', () => {
+      const { log, memory } = fakeModule();
+      const optimise = instantiateOxipng({}).optimise;
+      const out = optimise(new Uint8Array([1, 2, 3, 4]), 3, true, true);
+      expect(log).toEqual([
+        'stack -16 -> 1008',
+        'malloc 4 1',
+        'optimise 1008 64 4 3 1 1',
+        'free 256 3 1',
+        'stack 16 -> 1024',
+      ]);
+      expect(Array.from(out)).toEqual([7, 8, 9]);
+      expect(Array.from(new Uint8Array(memory.buffer, 64, 4))).toEqual([1, 2, 3, 4]);
+      // A copy: it does not live in the module's memory.
+      expect(out.buffer).not.toBe(memory.buffer);
+    });
+
+    it('passes the two switches as 0 and 1', () => {
+      const { log } = fakeModule();
+      instantiateOxipng({}).optimise(new Uint8Array(2), 2, false, false);
+      expect(log).toContain('optimise 1008 64 2 2 0 0');
+      instantiateOxipng({}).optimise(new Uint8Array(2), 2, true, false);
+      expect(log).toContain('optimise 1008 64 2 2 1 0');
+      instantiateOxipng({}).optimise(new Uint8Array(2), 2, false, true);
+      expect(log).toContain('optimise 1008 64 2 2 0 1');
+    });
+
+    it('puts the stack back when the module fails, and frees nothing it did not give out', () => {
+      const { log } = fakeModule({ failOptimise: true });
+      expect(() => instantiateOxipng({}).optimise(new Uint8Array(1), 2, false, false)).toThrow(
+        'trap',
+      );
+      expect(log.at(-1)).toBe('stack 16 -> 1024');
+      expect(log.some((line) => line.startsWith('free'))).toBe(false);
+    });
   });
 
   it('optimises pictures of different sizes on one instance', async () => {

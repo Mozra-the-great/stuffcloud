@@ -256,9 +256,9 @@ the one above (the larger build plus 140 B, rounded up to a whole KiB):
 
 | Part                  | Unit-test build | Production build (`pnpm perf:build`) | Budget before | Budget after                           |
 | --------------------- | --------------- | ------------------------------------ | ------------- | -------------------------------------- |
-| image-convert, script | 34841 B         | 31031 B (30.30 KiB)                  | (new)         | 35                                     |
-| image-convert, assets |                 | 1217018 B (1188.49 KiB)              | (new)         | 1189                                   |
-| shell, script         | 74816 B         | 65544 B (64.01 KiB)                  | 75            | 75 (the unit-test build grows by 17 B) |
+| image-convert, script | 34839 B         | 31025 B (30.30 KiB)                  | (new)         | 35                                     |
+| image-convert, assets |                 | 1216605 B (1188.09 KiB)              | (new)         | 1189                                   |
+| shell, script         | 74812 B         | 65535 B (64.00 KiB)                  | 75            | 75 (the unit-test build grows by 13 B) |
 
 The assets of the tool are its worker (the decoder and encoder seam, the comparison, the format filters and the two readers of
 headers), two WebAssembly files and their glue, each in a lazy chunk of the worker:

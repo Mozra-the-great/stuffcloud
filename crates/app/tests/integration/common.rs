@@ -13,11 +13,15 @@ use stuffcloud_app::config::{Limits, MapEnvironment};
 use stuffcloud_app::mail::{Delivery, Mailer, QUEUE_CAPACITY, Worker};
 use stuffcloud_app::server::router;
 use stuffcloud_app::state::{AppState, Clock};
+use stuffcloud_core::api_token::ApiSecret;
 use stuffcloud_core::csrf::Origin;
 use stuffcloud_core::policy::{Decision, Requirement, Subject};
+use stuffcloud_core::scope::Scopes;
 use stuffcloud_core::session::{Role, Timeouts, UserKind};
 use stuffcloud_core::token::Token;
-use stuffcloud_db::{Database, NewSession, Session, token_hash};
+use stuffcloud_db::{
+    Database, NewSession, Preconditions, Session, TokenFields, TokenWrite, WriteContext, token_hash,
+};
 use stuffcloud_mail::Recording;
 use tower::ServiceExt;
 
@@ -294,6 +298,47 @@ impl TestApp {
         self.session_for(user.id)
     }
 
+    /// An API token named `name` of the account `user_id` with `scopes`, expiring at
+    /// `expires_at`; returns its secret.
+    pub(crate) fn token_for(
+        &self,
+        user_id: i64,
+        name: &str,
+        scopes: &[&str],
+        expires_at: Option<i64>,
+    ) -> ApiSecret {
+        let secret = ApiSecret::new(Token::from_bytes(random_bytes()));
+        let written = self
+            .db
+            .put_token(
+                user_id,
+                name,
+                &TokenFields {
+                    scopes: Scopes::parse(scopes.iter().copied()).unwrap(),
+                    expires_at,
+                },
+                &stuffcloud_app::tokens::issued(&secret),
+                &Preconditions::default(),
+                &WriteContext {
+                    now: self.clock.now_millis(),
+                    actor: None,
+                    dry_run: false,
+                },
+            )
+            .unwrap();
+        assert!(matches!(written, TokenWrite::Written(_)), "{written:?}");
+        secret
+    }
+
+    /// A new service account `login` with `role` and one token with `scopes` (no expiry).
+    pub(crate) fn service_token(&self, login: &str, role: Role, scopes: &[&str]) -> ApiSecret {
+        let user = self
+            .db
+            .create_user(login, UserKind::Service, role, None, EPOCH)
+            .unwrap();
+        self.token_for(user.id, "test", scopes, None)
+    }
+
     /// A new session for an existing account.
     pub(crate) fn session_for(&self, user_id: i64) -> Browser {
         let token = Token::from_bytes(random_bytes());
@@ -394,6 +439,14 @@ impl TestApp {
             .map(|entry| entry.action)
             .collect()
     }
+}
+
+/// The `Authorization` header that presents `secret`.
+pub(crate) fn bearer(secret: &ApiSecret) -> (String, String) {
+    (
+        "authorization".to_owned(),
+        format!("Bearer {}", secret.expose()),
+    )
 }
 
 /// 32 bytes that differ on every call (tests need uniqueness, not secrecy).

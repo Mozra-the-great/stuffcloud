@@ -1,7 +1,8 @@
 //! Log redaction (acceptance criterion of A-01, SPEC 11): requests that carry tokens,
 //! cookies, forwarded client addresses and secrets in the query string go through a real
 //! TCP server, and none of it appears in the log, while the access lines are there (and the
-//! warning about an unlisted reverse proxy, which names no address).
+//! warning about an unlisted reverse proxy, which names no address). API tokens (A-08): a
+//! valid one, an unknown one and a secret the API just issued never appear either.
 //!
 //! A test binary of its own: it installs the process-wide subscriber, which a thread-local
 //! one in the shared integration binary cannot replace reliably (tests run on many threads
@@ -22,8 +23,11 @@ use stuffcloud_app::config::{Limits, LogLevel};
 use stuffcloud_app::server::{router, serve};
 use stuffcloud_app::state::{AppState, SystemClock};
 use stuffcloud_app::telemetry::targets;
+use stuffcloud_core::api_token::{ApiSecret, secret_from};
 use stuffcloud_core::policy::{Decision, Requirement, Subject};
-use stuffcloud_db::Database;
+use stuffcloud_core::scope::Scopes;
+use stuffcloud_core::session::{Role, UserKind};
+use stuffcloud_db::{Database, Preconditions, TokenFields, WriteContext};
 use tracing_subscriber::fmt::MakeWriter;
 use tracing_subscriber::layer::SubscriberExt;
 use tracing_subscriber::{Layer, Registry, fmt};
@@ -84,6 +88,82 @@ const QUERY_SECRET: &str = "query-secret-5a6b7c8d";
 const CSRF: &str = "c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5";
 const LOGIN_BODY: &str = r#"{"login":"nobody","password":"a wrong passphrase"}"#;
 
+/// A real API token of a service account, so its requests get past authentication into
+/// validation.
+fn api_token(db: &Database) -> ApiSecret {
+    let secret: ApiSecret = secret_from([
+        0x3c, 0x91, 0x0e, 0x5f, 0xa2, 0x47, 0xd8, 0x1b, 0x66, 0xc3, 0x2a, 0x9d, 0x70, 0xe4, 0x15,
+        0xb8, 0x4f, 0x02, 0xdb, 0x87, 0x39, 0xae, 0x51, 0xf6, 0x0c, 0x7b, 0xe9, 0x24, 0x93, 0x5d,
+        0xc0, 0x18,
+    ]);
+    let robot = db
+        .create_user("robot", UserKind::Service, Role::Admin, None, 1)
+        .unwrap();
+    let _ = db
+        .put_token(
+            robot.id,
+            "ci",
+            &TokenFields {
+                scopes: Scopes::parse(["admin:settings:write", "tokens:write"]).unwrap(),
+                expires_at: None,
+            },
+            &stuffcloud_app::tokens::issued(&secret),
+            &Preconditions::default(),
+            &WriteContext {
+                now: 1,
+                actor: None,
+                dry_run: false,
+            },
+        )
+        .unwrap();
+    secret
+}
+
+/// The app on `db`, letting every request through.
+fn app_state(db: Arc<Database>) -> AppState {
+    AppState::new(
+        db,
+        Arc::new(AllowAll),
+        Arc::new(SystemClock),
+        Limits::default(),
+        stuffcloud_app::auth::AuthSettings {
+            app_origin: stuffcloud_core::csrf::Origin::parse(b"https://app.example.com").unwrap(),
+            timeouts: stuffcloud_core::session::Timeouts::default(),
+            max_sessions: 10,
+        },
+        stuffcloud_app::accounts::Accounts::new(
+            stuffcloud_app::password::Passwords::new(
+                stuffcloud_app::password::Argon2Settings::CHEAPEST,
+                stuffcloud_core::account::PasswordPolicy::default(),
+                stuffcloud_app::password::Blocklist::default(),
+                2,
+            )
+            .unwrap(),
+            stuffcloud_core::client_ip::ProxyList::default(),
+        ),
+        stuffcloud_app::mail::Mailer::disabled(),
+    )
+}
+
+/// Creates a token through the API with the token `valid`; returns the new secret.
+async fn issue_token(address: SocketAddr, valid: &str) -> String {
+    let issue = format!(
+        "PUT /api/v1/tokens/laptop HTTP/1.1\r\nHost: stuff.localhost\r\nAuthorization: Bearer {valid}\r\nContent-Type: application/json\r\nContent-Length: 31\r\nConnection: close\r\n\r\n{{\"scopes\":[],\"expires_at\":null}}"
+    );
+    let answer = tokio::task::spawn_blocking(move || raw_http(address, &issue))
+        .await
+        .unwrap();
+    assert!(answer.starts_with("HTTP/1.1 201"), "{answer}");
+    let issued = answer
+        .split("\"secret\":\"")
+        .nth(1)
+        .and_then(|rest| rest.split('"').next())
+        .unwrap()
+        .to_owned();
+    assert!(ApiSecret::parse(issued.as_bytes()).is_ok());
+    issued
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn logs_contain_no_addresses_tokens_cookies_or_queries() {
     // Both formats of `telemetry`, with its filter, at the most verbose level.
@@ -108,28 +188,11 @@ async fn logs_contain_no_addresses_tokens_cookies_or_queries() {
     let dir = tempfile::tempdir().unwrap();
     let db = Arc::new(Database::open(&dir.path().join("log.sqlite3")).unwrap());
     let _ = db.migrate().unwrap();
-    let state = AppState::new(
-        db,
-        Arc::new(AllowAll),
-        Arc::new(SystemClock),
-        Limits::default(),
-        stuffcloud_app::auth::AuthSettings {
-            app_origin: stuffcloud_core::csrf::Origin::parse(b"https://app.example.com").unwrap(),
-            timeouts: stuffcloud_core::session::Timeouts::default(),
-            max_sessions: 10,
-        },
-        stuffcloud_app::accounts::Accounts::new(
-            stuffcloud_app::password::Passwords::new(
-                stuffcloud_app::password::Argon2Settings::CHEAPEST,
-                stuffcloud_core::account::PasswordPolicy::default(),
-                stuffcloud_app::password::Blocklist::default(),
-                2,
-            )
-            .unwrap(),
-            stuffcloud_core::client_ip::ProxyList::default(),
-        ),
-        stuffcloud_app::mail::Mailer::disabled(),
-    );
+    let secret = api_token(&db);
+    let valid = secret.expose();
+    let prefix = secret.visible_prefix();
+    let unknown = secret_from([0x42; 32]).expose();
+    let state = app_state(db);
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
     let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
@@ -142,7 +205,10 @@ async fn logs_contain_no_addresses_tokens_cookies_or_queries() {
             "GET /api/v1/settings/reserved-names?token={QUERY_SECRET} HTTP/1.1\r\nHost: stuff.localhost\r\nAuthorization: Bearer {TOKEN}\r\nCookie: session={COOKIE}\r\nX-Forwarded-For: {FORWARDED}\r\nX-Real-IP: {FORWARDED}\r\nConnection: close\r\n\r\n"
         ),
         format!(
-            "PUT /api/v1/settings/reserved-names HTTP/1.1\r\nHost: stuff.localhost\r\nAuthorization: Bearer {TOKEN}\r\nContent-Type: application/json\r\nContent-Length: 15\r\nConnection: close\r\n\r\n{{\"names\":[\"x\"]}}"
+            "PUT /api/v1/settings/reserved-names HTTP/1.1\r\nHost: stuff.localhost\r\nAuthorization: Bearer {valid}\r\nContent-Type: application/json\r\nContent-Length: 15\r\nConnection: close\r\n\r\n{{\"names\":[\"x\"]}}"
+        ),
+        format!(
+            "GET /api/v1/tokens HTTP/1.1\r\nHost: stuff.localhost\r\nAuthorization: Bearer {unknown}\r\nConnection: close\r\n\r\n"
         ),
         format!(
             "GET /nope/{QUERY_SECRET} HTTP/1.1\r\nHost: stuff.localhost\r\nForwarded: for={FORWARDED}\r\nConnection: close\r\n\r\n"
@@ -160,6 +226,8 @@ async fn logs_contain_no_addresses_tokens_cookies_or_queries() {
             .unwrap();
         assert!(answer.starts_with("HTTP/1.1 4"), "{answer}");
     }
+    // The API issues a token: its secret is in the answer and nowhere in the log.
+    let issued = issue_token(address, &valid).await;
     stop.send(()).unwrap();
     server.await.unwrap().unwrap();
 
@@ -174,9 +242,11 @@ async fn logs_contain_no_addresses_tokens_cookies_or_queries() {
             "{format}: {log}"
         );
         assert!(log.contains("422"), "{format}: {log}");
+        assert!(log.contains("401"), "{format}: {log}");
+        assert!(log.contains("201"), "{format}: {log}");
         assert!(log.contains("404"), "{format}: {log}");
         // Probes are named by position, so a failure message never repeats the value itself.
-        let forbidden = [
+        let forbidden: [&str; 15] = [
             TOKEN,
             COOKIE,
             FORWARDED,
@@ -184,6 +254,14 @@ async fn logs_contain_no_addresses_tokens_cookies_or_queries() {
             "127.0.0.1",
             "Bearer",
             "stuff.localhost",
+            &valid,
+            valid.strip_prefix("sct_").unwrap(),
+            &prefix,
+            &unknown,
+            unknown.strip_prefix("sct_").unwrap(),
+            &issued,
+            issued.strip_prefix("sct_").unwrap(),
+            "sct_",
         ];
         for (index, probe) in forbidden.iter().enumerate() {
             assert!(

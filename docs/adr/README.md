@@ -31,6 +31,7 @@ stuffcloud is, an ADR says *why* a core choice was made and what it costs.
 | [0020](0020-second-factor-and-step-up.md) | Second factor: TOTP, recovery codes and step-up re-authentication | Accepted | 2026-12-09 |
 | [0021](0021-image-convert-compress.md) | Image convert and compress: browser codecs first, AVIF and oxipng as WebAssembly, metadata removed by construction | Accepted | 2026-12-10 |
 | [0022](0022-pdf-compress.md) | PDF compression: pictures shrunk and saved again in the browser, pdf-lib packing; qpdf and Ghostscript measured, not shipped | Accepted | 2026-12-10 |
+| [0023](0023-api-tokens.md) | API tokens and service accounts: hashed `sct_` secrets without a cache, one grant rule, step-up for sessions, a bootstrap token from a file | Accepted | 2026-12-10 |
 
 ADRs 0001 to 0007 were written together (2026-11-16, issue
 [#8](https://github.com/Mozra-the-great/stuffcloud/issues/8)) from decisions that had already

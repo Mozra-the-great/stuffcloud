@@ -7,7 +7,7 @@ use axum::body::Body;
 use axum::extract::State;
 use axum::http::Request;
 use axum::response::{IntoResponse, Response};
-use stuffcloud_core::settings::{Appearance, ReservedNames, Signup};
+use stuffcloud_core::settings::{Appearance, ReservedNames, Signup, TokenLimits};
 use stuffcloud_core::smtp::Smtp;
 
 use crate::problem::ProblemBody;
@@ -28,6 +28,9 @@ pub const SMTP_PATH: &str = "/settings/smtp";
 
 /// Route of the `appearance` group below `/api/v1`.
 pub const APPEARANCE_PATH: &str = "/settings/appearance";
+
+/// Route of the `tokens` group below `/api/v1`.
+pub const TOKENS_SETTINGS_PATH: &str = "/settings/tokens";
 
 /// `GET /api/v1/settings/reserved-names`.
 #[utoipa::path(
@@ -326,6 +329,83 @@ pub async fn put_appearance(State(state): State<AppState>, request: Request<Body
 pub async fn delete_appearance(State(state): State<AppState>, request: Request<Body>) -> Response {
     let (parts, _body) = request.into_parts();
     resource::delete::<Appearance>(&state, &parts, KIND, Appearance::GROUP)
+        .await
+        .unwrap_or_else(IntoResponse::into_response)
+}
+
+/// `GET /api/v1/settings/tokens`.
+#[utoipa::path(
+    get,
+    path = "/api/v1/settings/tokens",
+    tag = "settings",
+    operation_id = "getTokenSettings",
+    responses(
+        (status = 200, description = "The limits of API tokens", body = Envelope<TokenLimits>,
+            headers(("ETag" = String, description = "Strong entity tag, for If-Match"))),
+        (status = 404, description = "Never written; the defaults apply (a token with an admin scope lives at most 90 days)", body = ProblemBody, content_type = "application/problem+json"),
+    ),
+)]
+pub async fn get_token_settings(State(state): State<AppState>) -> Response {
+    resource::get::<TokenLimits>(&state, KIND, TokenLimits::GROUP)
+        .await
+        .unwrap_or_else(IntoResponse::into_response)
+}
+
+/// `PUT /api/v1/settings/tokens`.
+#[utoipa::path(
+    put,
+    path = "/api/v1/settings/tokens",
+    tag = "settings",
+    operation_id = "putTokenSettings",
+    params(
+        ("dry_run" = Option<bool>, Query, description = "Validate and report the diff, change nothing"),
+        ("If-Match" = Option<String>, Header, description = "Write only if the current ETag matches"),
+        ("If-None-Match" = Option<String>, Header, description = "`*`: create only"),
+    ),
+    request_body(content = TokenLimits, description = "The full writable shape; a `meta` member is ignored"),
+    responses(
+        (status = 200, description = "Updated or unchanged (or a dry run)", body = WriteResult<TokenLimits>),
+        (status = 201, description = "Created", body = WriteResult<TokenLimits>),
+        (status = 400, description = "Malformed body, header or query", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 401, description = "Not authenticated", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 403, description = "Authenticated, but the account or token lacks the permission admin:settings:write (docs/api/permissions.md)", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 412, description = "If-Match / If-None-Match failed", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 413, description = "Body too large", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 415, description = "Body is not JSON", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 422, description = "Invalid fields, all of them listed", body = ProblemBody, content_type = "application/problem+json"),
+    ),
+)]
+pub async fn put_token_settings(State(state): State<AppState>, request: Request<Body>) -> Response {
+    resource::put::<TokenLimits>(&state, request, KIND, TokenLimits::GROUP)
+        .await
+        .unwrap_or_else(IntoResponse::into_response)
+}
+
+/// `DELETE /api/v1/settings/tokens` (reset to the defaults).
+#[utoipa::path(
+    delete,
+    path = "/api/v1/settings/tokens",
+    tag = "settings",
+    operation_id = "deleteTokenSettings",
+    params(
+        ("dry_run" = Option<bool>, Query, description = "Report what would be deleted, change nothing"),
+        ("If-Match" = Option<String>, Header, description = "Delete only if the current ETag matches"),
+    ),
+    responses(
+        (status = 200, description = "Deleted (or a dry run)", body = WriteResult<TokenLimits>),
+        (status = 400, description = "Malformed header or query", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 401, description = "Not authenticated", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 403, description = "Authenticated, but the account or token lacks the permission admin:settings:write (docs/api/permissions.md)", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 404, description = "Never written", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 412, description = "If-Match failed", body = ProblemBody, content_type = "application/problem+json"),
+    ),
+)]
+pub async fn delete_token_settings(
+    State(state): State<AppState>,
+    request: Request<Body>,
+) -> Response {
+    let (parts, _body) = request.into_parts();
+    resource::delete::<TokenLimits>(&state, &parts, KIND, TokenLimits::GROUP)
         .await
         .unwrap_or_else(IntoResponse::into_response)
 }

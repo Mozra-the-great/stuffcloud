@@ -37,7 +37,9 @@ log in), `session` (a browser session of a person; no token, no anonymous client
 permission from the matrix. `with step-up` means a browser session that has confirmed its
 password (and second factor) in the last five minutes, by logging in or by
 `POST /api/v1/auth/step-up`; an older session gets 403 `step-up-required`, a token never
-passes (A-05, ADR 0020).
+passes (A-05, ADR 0020). `with step-up for a session` (creating, changing and rotating
+API tokens) asks the same of a browser session, while an API token passes with the
+permission; it grants only what it has itself (A-08, ADR 0023).
 
 | Method | Path | Requirement |
 |---|---|---|
@@ -51,7 +53,17 @@ passes (A-05, ADR 0020).
 | GET | `/api/v1/admin/invitations` | `admin:users:read` |
 | POST | `/api/v1/admin/invitations` | `admin:users:write` |
 | DELETE | `/api/v1/admin/invitations/{id}` | `admin:users:write` |
+| GET | `/api/v1/admin/service-accounts` | `admin:users:read` |
+| DELETE | `/api/v1/admin/service-accounts/{login}` | `admin:users:write` |
+| GET | `/api/v1/admin/service-accounts/{login}` | `admin:users:read` |
+| PUT | `/api/v1/admin/service-accounts/{login}` | `admin:users:write` |
+| GET | `/api/v1/admin/tokens` | `admin:tokens:read` |
 | POST | `/api/v1/admin/users/{login}/password-reset` | `admin:users:write` |
+| GET | `/api/v1/admin/users/{login}/tokens` | `admin:tokens:read` |
+| DELETE | `/api/v1/admin/users/{login}/tokens/{name}` | `admin:tokens:write` |
+| GET | `/api/v1/admin/users/{login}/tokens/{name}` | `admin:tokens:read` |
+| PUT | `/api/v1/admin/users/{login}/tokens/{name}` | `admin:tokens:write`, with step-up for a session |
+| POST | `/api/v1/admin/users/{login}/tokens/{name}/rotate` | `admin:tokens:write`, with step-up for a session |
 | POST | `/api/v1/auth/login` | public |
 | POST | `/api/v1/auth/login/second-factor` | public |
 | POST | `/api/v1/auth/password-reset` | public |
@@ -75,6 +87,14 @@ passes (A-05, ADR 0020).
 | DELETE | `/api/v1/settings/smtp` | `admin:settings:write` |
 | GET | `/api/v1/settings/smtp` | `admin:settings:read` |
 | PUT | `/api/v1/settings/smtp` | `admin:settings:write` |
+| DELETE | `/api/v1/settings/tokens` | `admin:settings:write` |
+| GET | `/api/v1/settings/tokens` | public |
+| PUT | `/api/v1/settings/tokens` | `admin:settings:write` |
+| GET | `/api/v1/tokens` | `tokens:read` |
+| DELETE | `/api/v1/tokens/{name}` | `tokens:write` |
+| GET | `/api/v1/tokens/{name}` | `tokens:read` |
+| PUT | `/api/v1/tokens/{name}` | `tokens:write`, with step-up for a session |
+| POST | `/api/v1/tokens/{name}/rotate` | `tokens:write`, with step-up for a session |
 | GET | `/healthz` | public |
 | GET | `/metrics` | public |
 | GET | `/readyz` | public |

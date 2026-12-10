@@ -13,23 +13,31 @@
 //! ```
 //!
 //! Only the resources that exist so far are accepted (the settings groups `reserved-names`,
-//! `signup`, `smtp` and `appearance`); every problem in the file is reported at once with a JSON Pointer, and
+//! `signup`, `smtp`, `appearance` and `tokens`); every problem in the file is reported at once with a JSON Pointer, and
 //! the app refuses to start. The file never holds secrets (ADR 0010 decision 4). YAML
 //! arrives with the CLI's `validate`/`plan`/`apply` (H-13, #57), which shares this format.
 //! The first admin (`STUFFCLOUD_BOOTSTRAP_ADMIN_*`, the local break-glass admin) is created in
-//! the same transaction; the bootstrap token is refused in `config` until tokens exist (A-08).
+//! the same transaction, and so is the bootstrap token (`STUFFCLOUD_BOOTSTRAP_TOKEN_FILE`, A-08):
+//! a service account with the role `admin` and a token whose secret the operator supplied
+//! (stored as its hash). The token is checked like any other (an admin scope expires within the
+//! maximum of the `tokens` group, which the same file may set); a refusal stops the first start.
 
 use std::fmt;
 use std::path::Path;
 
 use serde_json::Value;
+use stuffcloud_core::api_token::{DAY_MS, GrantLimits, Issuer, check_grant};
 use stuffcloud_core::body::{Writable, canonical, parse_writable_value};
 use stuffcloud_core::field::{FieldError, FieldErrorCode, JsonPointer};
-use stuffcloud_core::settings::{Appearance, ReservedNames, Signup};
+use stuffcloud_core::scope::Permission;
+use stuffcloud_core::session::Role;
+use stuffcloud_core::settings::{Appearance, ReservedNames, Signup, TokenLimits};
 use stuffcloud_core::smtp::Smtp;
-use stuffcloud_db::{BootstrapOutcome, Change, Database, DbError, NewAccount};
+use stuffcloud_db::{BootstrapOutcome, Change, Database, DbError, NewAccount, TokenFields};
 
+use crate::config::{BOOTSTRAP_TOKEN_NAME, BootstrapToken};
 use crate::settings::KIND;
+use crate::tokens::issued;
 
 /// The only file format version so far.
 pub const FILE_VERSION: u64 = 1;
@@ -51,6 +59,8 @@ pub enum BootstrapError {
     Malformed(String),
     /// The file has invalid entries (all of them).
     Invalid(Vec<FieldError>),
+    /// The bootstrap token breaks a rule of tokens.
+    Token(String),
     /// The database failed.
     Database(DbError),
 }
@@ -78,6 +88,7 @@ impl fmt::Display for BootstrapError {
                 }
                 Ok(())
             }
+            Self::Token(reason) => write!(f, "the bootstrap token is refused: {reason}"),
             Self::Database(error) => write!(f, "bootstrap failed: {error}"),
         }
     }
@@ -172,6 +183,11 @@ pub fn parse_file(bytes: &[u8]) -> Result<Vec<BootstrapWrite>, BootstrapError> {
                             Appearance::GROUP,
                             parse_resource::<Appearance>(document, &group_at),
                         ))
+                    } else if group == TokenLimits::GROUP {
+                        Some((
+                            TokenLimits::GROUP,
+                            parse_resource::<TokenLimits>(document, &group_at),
+                        ))
                     } else {
                         None
                     };
@@ -203,6 +219,45 @@ pub fn parse_file(bytes: &[u8]) -> Result<Vec<BootstrapWrite>, BootstrapError> {
     }
 }
 
+/// The limits of tokens on the first start: the `tokens` group of the file, or the defaults.
+fn limits_of(writes: &[BootstrapWrite]) -> TokenLimits {
+    writes
+        .iter()
+        .find(|(kind, key, _body)| *kind == KIND && *key == TokenLimits::GROUP)
+        .and_then(|(_kind, _key, body)| serde_json::from_str(body).ok())
+        .unwrap_or_default()
+}
+
+/// What the database stores of the bootstrap token, after the rules of tokens.
+///
+/// # Errors
+///
+/// [`BootstrapError::Token`] with every broken rule.
+pub fn token_fields(
+    token: &BootstrapToken,
+    writes: &[BootstrapWrite],
+    now: i64,
+) -> Result<TokenFields, BootstrapError> {
+    let limits = limits_of(writes);
+    let expires_at = now.saturating_add(i64::from(token.days).saturating_mul(DAY_MS));
+    let scopes: Vec<Permission> = token.scopes.iter().collect();
+    check_grant(
+        &Issuer::Operator,
+        Role::Admin,
+        &scopes,
+        Some(expires_at),
+        GrantLimits {
+            now,
+            admin_max_ms: limits.admin_max_ms(),
+        },
+    )
+    .map_err(|refusal| BootstrapError::Token(refusal.to_string()))?;
+    Ok(TokenFields {
+        scopes: token.scopes.clone(),
+        expires_at: Some(expires_at),
+    })
+}
+
 /// Runs the bootstrap on startup (synchronously, before the server starts).
 ///
 /// # Errors
@@ -214,7 +269,29 @@ pub fn run(
     admin: Option<&NewAccount<'_>>,
     now: i64,
 ) -> Result<BootstrapReport, BootstrapError> {
+    run_with(db, file, admin, None, now)
+}
+
+/// [`run`], and also the bootstrap token.
+///
+/// # Errors
+///
+/// See [`BootstrapError`]; the app then refuses to start.
+pub fn run_with(
+    db: &Database,
+    file: Option<&Path>,
+    admin: Option<&NewAccount<'_>>,
+    token: Option<&BootstrapToken>,
+    now: i64,
+) -> Result<BootstrapReport, BootstrapError> {
     if let Some(at) = db.bootstrapped_at().map_err(BootstrapError::Database)? {
+        if token.is_some() {
+            tracing::info!(
+                target: "stuffcloud::bootstrap",
+                bootstrapped_at = at,
+                "the instance is already bootstrapped; STUFFCLOUD_BOOTSTRAP_TOKEN_FILE is ignored (the bootstrap token was created on the first start): remove the variable and the file from the deployment"
+            );
+        }
         if admin.is_some() {
             tracing::info!(
                 target: "stuffcloud::bootstrap",
@@ -243,13 +320,27 @@ pub fn run(
         }
         None => Vec::new(),
     };
+    let prepared = token
+        .map(|token| {
+            token_fields(token, &writes, now).map(|fields| (token, fields, issued(&token.secret)))
+        })
+        .transpose()?;
+    let stored = prepared
+        .as_ref()
+        .map(|(token, fields, secret)| stuffcloud_db::BootstrapToken {
+            login: &token.login,
+            name: BOOTSTRAP_TOKEN_NAME,
+            fields,
+            secret,
+        });
     let outcome = db
-        .bootstrap(
+        .bootstrap_with(
             &writes
                 .iter()
                 .map(|(kind, key, body)| (*kind, *key, body.clone()))
                 .collect::<Vec<_>>(),
             admin,
+            stored.as_ref(),
             now,
         )
         .map_err(BootstrapError::Database)?;
@@ -455,6 +546,10 @@ mod tests {
             "the bootstrap configuration is invalid:\n  /version: version must be 1"
         );
         assert_eq!(
+            BootstrapError::Token("x".to_owned()).to_string(),
+            "the bootstrap token is refused: x"
+        );
+        assert_eq!(
             BootstrapError::Database(DbError::Poisoned).to_string(),
             "bootstrap failed: the database connection is unusable after a panic"
         );
@@ -540,6 +635,115 @@ mod tests {
             Err(BootstrapError::Invalid(_))
         ));
         assert_eq!(db.bootstrapped_at().unwrap(), None, "nothing was recorded");
+    }
+
+    fn boot_token(days: u32, scopes: &[&str]) -> BootstrapToken {
+        BootstrapToken {
+            login: stuffcloud_core::account::Login::parse("automation").unwrap(),
+            scopes: stuffcloud_core::scope::Scopes::parse(scopes.iter().copied()).unwrap(),
+            days,
+            secret: stuffcloud_core::api_token::secret_from([
+                0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22,
+                23, 24, 25, 26, 27, 28, 29, 30, 31,
+            ]),
+        }
+    }
+
+    #[test]
+    fn the_bootstrap_token_is_created_once_with_its_hash() {
+        const NOW: i64 = 1_000_000;
+        let (_dir, db) = database();
+        let token = boot_token(30, &["admin:settings:write", "sites:write"]);
+        assert_eq!(
+            run_with(&db, None, None, Some(&token), NOW).unwrap(),
+            BootstrapReport::Applied(vec![])
+        );
+        let account = db.service_account(&token.login).unwrap().unwrap();
+        assert_eq!(account.role, Role::Admin);
+        let hash = stuffcloud_db::token_hash(token.secret.token());
+        let stuffcloud_db::TokenLookup::Active(found) = db.find_token(&hash, NOW).unwrap() else {
+            panic!("no bootstrap token")
+        };
+        assert_eq!(found.name, BOOTSTRAP_TOKEN_NAME);
+        assert_eq!(found.owner.id, account.id);
+        assert_eq!(found.scopes, token.scopes);
+        assert_eq!(found.expires_at, Some(NOW + 30 * DAY_MS));
+        assert_eq!(found.prefix, token.secret.visible_prefix());
+        // A later start ignores it, also with another secret.
+        let other = BootstrapToken {
+            secret: stuffcloud_core::api_token::secret_from([9; 32]),
+            ..token.clone()
+        };
+        assert_eq!(
+            run_with(&db, None, None, Some(&other), NOW + 1).unwrap(),
+            BootstrapReport::Ignored {
+                bootstrapped_at: NOW
+            }
+        );
+        let other_hash = stuffcloud_db::token_hash(other.secret.token());
+        assert_eq!(
+            db.find_token(&other_hash, NOW + 1).unwrap(),
+            stuffcloud_db::TokenLookup::Unknown
+        );
+    }
+
+    #[test]
+    fn the_bootstrap_token_follows_the_rules_of_tokens() {
+        const NOW: i64 = 5_000;
+        let admin = boot_token(91, &["admin:users:write"]);
+        let error = token_fields(&admin, &[], NOW).unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "the bootstrap token is refused: the token is invalid: /expires_at: a token with an admin scope (admin:users:write) may live at most 90 days (settings group tokens);"
+        );
+        // The file's `tokens` group raises the maximum for the same start.
+        let longer = vec![(
+            KIND,
+            TokenLimits::GROUP,
+            r#"{"admin_max_days":120}"#.to_owned(),
+        )];
+        assert_eq!(
+            token_fields(&admin, &longer, NOW).unwrap(),
+            TokenFields {
+                scopes: admin.scopes.clone(),
+                expires_at: Some(NOW + 91 * DAY_MS),
+            }
+        );
+        // Another group is not taken for it, and a broken body means the defaults.
+        let other = vec![(KIND, Signup::GROUP, r#"{"admin_max_days":120}"#.to_owned())];
+        assert!(token_fields(&admin, &other, NOW).is_err());
+        let broken = vec![(KIND, TokenLimits::GROUP, "{".to_owned())];
+        assert!(token_fields(&admin, &broken, NOW).is_err());
+        // A token without an admin scope may live longer than the maximum.
+        let plain = boot_token(365, &["sites:write"]);
+        assert!(token_fields(&plain, &[], NOW).is_ok());
+        // Nothing was written by a refused start.
+        let (_dir, db) = database();
+        assert!(matches!(
+            run_with(&db, None, None, Some(&admin), NOW),
+            Err(BootstrapError::Token(_))
+        ));
+        assert_eq!(db.bootstrapped_at().unwrap(), None);
+        assert_eq!(db.service_account(&admin.login).unwrap(), None);
+    }
+
+    #[test]
+    fn the_file_sets_the_tokens_group() {
+        let writes =
+            parse_file(br#"{"version":1,"settings":{"tokens":{"admin_max_days":30}}}"#).unwrap();
+        assert_eq!(
+            writes,
+            vec![(KIND, "tokens", "{\"admin_max_days\":30}".to_owned())]
+        );
+        assert_eq!(limits_of(&writes).admin_max_days, 30);
+        assert_eq!(limits_of(&[]), TokenLimits::default());
+        assert_eq!(
+            invalid(&json!({"version": 1, "settings": {"tokens": {"admin_max_days": 0}}})),
+            vec![(
+                "/settings/tokens/admin_max_days".to_owned(),
+                FieldErrorCode::InvalidValue
+            )]
+        );
     }
 
     #[test]

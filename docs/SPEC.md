@@ -363,8 +363,8 @@ Authentication
   not cookie authenticated and skip these checks, any other `Authorization` scheme is ignored
   (the request is handled as if it had none), and a malformed one is refused with 401 (ADR 0005,
   addenda A-02 and #134). API tokens for the CLI and automation (hashed at
-  rest, scoped incl. admin scopes, revocable) and service accounts without interactive login
-  (section 10.4).
+  rest, scoped incl. admin scopes, revocable; A-08, ADR 0023) and service accounts without
+  interactive login (section 10.4).
 - E-mail is **optional** infrastructure (SMTP configurable, A-10, ADR 0015). Without SMTP:
   no reminders, no self-service reset; an admin resets instead, and nothing else changes. The
   settings group `smtp` (`/api/v1/settings/smtp`) holds the host, port, security (`starttls`, `tls`,
@@ -598,6 +598,20 @@ configuration can be managed as code.
   expiry (maximum set by the admin).
 - **Service accounts** (user kind `service`) have no password, passkey or interactive login,
   only tokens; automation uses them. No automation path needs a browser login.
+- Since A-08 (ADR 0023): a secret is `sct_` and 64 hex digits of 32 random bytes; the database
+  keeps its SHA-256 and the visible prefix (`sct_` and 8 hex digits), never the secret, which is
+  shown once (create, rotate). Every request looks the token up (no cache), so a revoked,
+  rotated or expired token fails at once with 401; `last_used_at` is written at most once a
+  minute. Tokens are resources keyed by owner and name: `/api/v1/tokens/{name}` (own; `PUT`
+  creates or changes, `POST .../rotate`, `DELETE` revokes, at most 100 per account) and
+  `/api/v1/admin/users/{login}/tokens/{name}` plus `GET /api/v1/admin/tokens` (`admin:tokens:*`;
+  admins issue only service accounts' tokens). Creating, changing and rotating need a fresh
+  step-up from a browser session (`Requirement::Issue`); a token passes with the scope and
+  never satisfies a step-up. The admin maximum is the settings group `tokens`
+  (`/api/v1/settings/tokens`, `admin_max_days`, 1 to 365, default 90, public to read). Each
+  token has a pace of 10 requests a second, up to 300 at once (429 beyond). Service accounts are
+  `/api/v1/admin/service-accounts/{login}` (`admin:users:*`, the writable shape is the role);
+  deleting one revokes its tokens.
 
 ### 10.5 CLI
 - The `cli` crate: one static binary per platform, using the same `core` types (and the same
@@ -609,6 +623,11 @@ configuration can be managed as code.
   `STUFFCLOUD_TOKEN` or `STUFFCLOUD_TOKEN_FILE`, and an optional CA file.
 - Exit codes: `0` success, `1` error, `2` changes present (with `--detailed-exitcode`), `3`
   precondition failed (changed since read), `4` usage error.
+- Until the `cli` crate exists (H-13), the app binary has host commands that work on the
+  host's database as the operator: `stuffcloud-app token list|get|put|rotate|revoke` and
+  `service-account list|get|put|delete` (A-08) cover every token and service-account
+  operation with the API's JSON documents, and a test keeps them in step with the OpenAPI
+  document (the settings group `tokens` is a listed exception: API and bootstrap file).
 
 ### 10.6 Declarative configuration
 - A configuration file (`stuffcloud.yaml`, YAML or JSON, with a `version` field) lists the
@@ -644,8 +663,10 @@ zones:
   break-glass admin, section 6; since A-03) from `STUFFCLOUD_BOOTSTRAP_ADMIN_LOGIN`, `_EMAIL`
   (optional) and `_PASSWORD` or `_PASSWORD_FILE` (checked against the password policy), optionally a service
   account with an admin-scoped token whose secret the operator supplies in a file (stored
-  hashed), and applies an optional bootstrap configuration file once. Later starts ignore
-  these inputs with a log line.
+  hashed; `STUFFCLOUD_BOOTSTRAP_TOKEN_FILE`, with `_LOGIN` default `automation`, `_SCOPES`
+  default every `<area>:write`, `_DAYS` default 90; checked like any other token, ADR 0023),
+  and applies an optional bootstrap configuration file once (it may set the `tokens` group).
+  Later starts ignore these inputs with a log line.
 - The first-run setup in the UI uses the same API and is never the only path.
 
 ### 10.8 Ansible and OpenTofu

@@ -52,11 +52,13 @@ crates/app/     LAN API (axum): config (env + _FILE), resource conventions (reso
                 purge), mail.rs (the optional mailer: in-memory queue, worker, retries, secret references),
                 second_factor.rs (TOTP enrolment, recovery codes, the second login step, step-up),
                 mail_api.rs (`GET /features`, `POST /auth/password-reset/request`), sampler.rs (rate-limited log lines),
-                health/metrics, telemetry, bootstrap,
-                OpenAPI (utoipa), CLI (`serve`, `healthcheck`, `openapi`, `permissions`, `reset-link`, `2fa-status`, `2fa-reset`);
+                tokens.rs (API tokens and service accounts: secrets, the grant check, per-token pace; shared by
+                the routes and the CLI), token_api.rs (their routes), health/metrics, telemetry, bootstrap (+ the bootstrap token),
+                OpenAPI (utoipa), CLI (`serve`, `healthcheck`, `openapi`, `permissions`, `reset-link`, `2fa-status`, `2fa-reset`,
+                `token ...`, `service-account ...`; cli_token_tests.rs: their tests + the CLI/OpenAPI parity of tokens);
                 tests/integration (router, auth: cookies/CSRF of every route, authz: permission matrix of
                 every route x caller, accounts: enumeration, sign-up modes, throttles, reset, mail: the
-                reset mail end to end + the `smtp` group, log redaction, process)
+                reset mail end to end + the `smtp` group, tokens: API tokens end to end, log redaction, process)
 docker/app/     Dockerfile (distroless, non-root) + bootstrap.dev.json for the dev stack (reserved names, open sign-up, `smtp` group for Mailpit)
 web/            pnpm workspace (Node 24, own lockfile; the backend never depends on it)
   apps/web/     Svelte + Vite SPA (static build): src/styles (fonts.css, theme.css: base styles; every token is kern's `--k-*`, an app-local `--sc-*` token exists only while it waits for a kern issue),

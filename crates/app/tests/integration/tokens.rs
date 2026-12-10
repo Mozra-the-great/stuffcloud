@@ -26,6 +26,18 @@ async fn get_with(app: &TestApp, path: &str, secret: &ApiSecret) -> Reply {
 async fn a_person_issues_rotates_and_revokes_a_token() {
     let app = TestApp::new(Policy::Production);
     let alice = app.login("alice", Role::User);
+    // A dry run of the create: 200, no secret, nothing stored.
+    let dry = app
+        .call(
+            Method::PUT,
+            "/api/v1/tokens/laptop?dry_run=true",
+            &alice.write_headers(),
+            Some(&json!({"scopes": ["tokens:read"]})),
+        )
+        .await;
+    assert_eq!(dry.status.as_u16(), 200, "{}", dry.text());
+    assert_eq!(dry.json()["result"], "created");
+    assert!(dry.json().get("secret").is_none());
     let made = app
         .call(
             Method::PUT,
@@ -50,6 +62,18 @@ async fn a_person_issues_rotates_and_revokes_a_token() {
         made.header("etag"),
         document["resource"]["meta"]["etag"].as_str()
     );
+    // A change: 200, no secret, the same secret keeps working.
+    let changed = app
+        .call(
+            Method::PUT,
+            "/api/v1/tokens/laptop",
+            &alice.write_headers(),
+            Some(&json!({"scopes": ["tokens:read", "sites:read"]})),
+        )
+        .await;
+    assert_eq!(changed.status.as_u16(), 200, "{}", changed.text());
+    assert_eq!(changed.json()["result"], "updated");
+    assert!(changed.json().get("secret").is_none());
 
     // Reading never shows the secret, only its prefix.
     let read = app
@@ -433,6 +457,77 @@ async fn admins_manage_service_accounts_and_their_tokens() {
     get_with(&app, "/api/v1/admin/tokens", &secret)
         .await
         .assert_problem(403, "forbidden");
+    // Every account's tokens by login: list, read, rotate, revoke.
+    let of_account = app
+        .call(
+            Method::GET,
+            "/api/v1/admin/users/deployer/tokens",
+            &admin.read_headers(),
+            None,
+        )
+        .await;
+    assert_eq!(of_account.json()["tokens"][0]["meta"]["name"], "ci");
+    let one = app
+        .call(
+            Method::GET,
+            "/api/v1/admin/users/deployer/tokens/ci",
+            &admin.read_headers(),
+            None,
+        )
+        .await;
+    assert_eq!(one.status.as_u16(), 200, "{}", one.text());
+    assert_eq!(one.header("etag"), one.json()["meta"]["etag"].as_str());
+    let rotated = app
+        .call(
+            Method::POST,
+            "/api/v1/admin/users/deployer/tokens/ci/rotate",
+            &admin.write_headers(),
+            None,
+        )
+        .await;
+    assert_eq!(rotated.status.as_u16(), 200, "{}", rotated.text());
+    let secret = secret_in(&rotated);
+    assert_eq!(
+        get_with(&app, "/api/v1/settings/tokens", &secret)
+            .await
+            .status
+            .as_u16(),
+        200
+    );
+    let revoked = app
+        .call(
+            Method::DELETE,
+            "/api/v1/admin/users/deployer/tokens/ci",
+            &admin.write_headers(),
+            None,
+        )
+        .await;
+    assert_eq!(revoked.json()["result"], "deleted");
+    get_with(&app, "/api/v1/settings/tokens", &secret)
+        .await
+        .assert_problem(401, "unauthenticated");
+    let secret = secret_in(
+        &app.call(
+            Method::PUT,
+            "/api/v1/admin/users/deployer/tokens/ci",
+            &admin.write_headers(),
+            Some(&json!({"scopes": ["sites:write"]})),
+        )
+        .await,
+    );
+    let account = app
+        .call(
+            Method::GET,
+            "/api/v1/admin/service-accounts/deployer",
+            &admin.read_headers(),
+            None,
+        )
+        .await;
+    assert_eq!(account.json()["role"], "user");
+    assert_eq!(
+        account.header("etag"),
+        account.json()["meta"]["etag"].as_str()
+    );
 
     // Deleting the account revokes its tokens at once.
     let deleted = app
@@ -494,4 +589,10 @@ async fn the_tokens_settings_group_bounds_admin_scopes() {
         )
         .await;
     assert_eq!(within.status.as_u16(), 201, "{}", within.text());
+    // Removing the group brings back the default (a read finds no group then).
+    let removed = app
+        .call(Method::DELETE, SETTINGS, &admin.write_headers(), None)
+        .await;
+    assert!(removed.status.is_success(), "{}", removed.text());
+    app.get(SETTINGS).await.assert_problem(404, "not-found");
 }

@@ -32,6 +32,7 @@
     "dompurify": "^3.5.1",
     "jsqr": "^1.4.0",
     "marked": "^18.4.0",
+    "onnxruntime-web": "1.31.1",
     "pdf-lib": "1.17.1",
     "pdfjs-dist": "6.5.438",
     "svelte": "^5.60.0",

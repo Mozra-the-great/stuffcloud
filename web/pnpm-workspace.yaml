@@ -32,3 +32,9 @@ overrides:
   # parents move on; minimatch 5.x (before the affected range) is left alone. Remove them then.
   'minimatch@>=7.0.0 <11.0.10': '^11.0.10'
   'qs@<6.16.1': '^6.16.1'
+
+# No dependency runs an install script. `protobufjs` (a dependency of onnxruntime-web, ADR 0024) has a `postinstall` that
+# only prints a warning when a package asks for another version scheme; it is not run, so no install step executes
+# third-party code. A new package with an install script fails the install until it is decided here.
+allowBuilds:
+  protobufjs: false

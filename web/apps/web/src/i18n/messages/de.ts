@@ -244,4 +244,16 @@ export const de: Readonly<Record<MessageKey, Message>> = {
     'Eine MAC-Adresse in jeder Schreibweise lesen und in den anderen ausgeben, sehen ob sie Unicast oder Multicast und universell oder lokal verwaltet ist, und ihr OUI-Präfix erhalten. Herstellernamen kommen nur aus IEEE-Listen, die du selbst lädst.',
   'tool.mac.keywords':
     'mac adresse ethernet oui hersteller vendor lookup eui-48 eui-64 multicast unicast lokal verwaltet universell format doppelpunkt bindestrich cisco ieee',
+
+  'tool.image-background.name': 'Bildhintergrund entfernen',
+  'tool.image-background.description':
+    'Den Hintergrund eines Bildes ausschneiden und das Motiv als transparentes PNG speichern. Ein kleines KI-Modell arbeitet in deinem Browser; der erste Schnitt lädt es einmal herunter, und dein Bild wird nie hochgeladen.',
+  'tool.image-background.keywords':
+    'hintergrund entfernen freistellen freisteller transparent png motiv ki modell u2net onnx foto ausschneiden isolieren',
+
+  'tool.image-pixelate.name': 'Pixelart-Filter',
+  'tool.image-pixelate.description':
+    'Ein Bild in Pixelart verwandeln: Wähle, aus wie vielen Blöcken es besteht, begrenze die Farben, nimm auf Wunsch Dithering dazu und speichere das Ergebnis als PNG. Dasselbe Bild mit denselben Einstellungen gibt immer dasselbe Ergebnis.',
+  'tool.image-pixelate.keywords':
+    'pixelart pixel art pixelieren retro 8-bit sprite dithering palette farben begrenzen blöcke mosaik niedrige auflösung png floyd steinberg bayer',
 };

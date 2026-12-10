@@ -11,3 +11,6 @@
 
 # Fuzz seeds are exact bytes (some contain CR LF on purpose); never normalise them.
 fuzz/seeds/** binary
+
+# Model weights are exact bytes (ADR 0024); never normalise them.
+*.onnx binary

@@ -70,8 +70,8 @@ web/            pnpm workspace (Node 24, own lockfile; the backend never depends
                 tools.config.json (disabled tools), perf-budgets.json (shell budgets + Lighthouse minimums), scripts/ (check-tools, new-tool, perf-budget + check-budgets, lighthouse),
                 stryker.config.mjs + vitest.stryker.config.ts (mutation testing; shared options and the scope helper in web/stryker.shared.mjs),
                 src/i18n (shell catalogues messages/{de,en}.ts: app chrome, shared strings and `tool.<id>.name|description|keywords`; scope.ts `defineMessages`; tools/<id>.ts = the tool's own texts, de + en, typed keys, loaded with the tool's lazy chunk; shared/pdf.ts = what the PDF tools share; CI check), src/gallery (component gallery),
-                src/assets/fonts (self-hosted), bench/ (animation benchmark: `node bench/run.ts bench|verify|size`),
-                perf/ (large-file measurements: `pnpm e2e:build && node perf/pdf-large.ts` and `node perf/image-large.ts`),
+                src/assets/fonts (self-hosted), src/assets/models (the U²-Netp model of `image-background` with its Apache-2.0 text, ADR 0024; fetched by the worker at the first cut), bench/ (animation benchmark: `node bench/run.ts bench|verify|size`),
+                perf/ (large-file measurements: `pnpm e2e:build && node perf/pdf-large.ts` and `node perf/image-large.ts`; the background-removal spike: `node perf/background-models.ts --model <file> --kind u2netp|birefnet-lite` on the generated set `perf/background-set.ts`),
                 e2e/ (Playwright: specs/, support/ privacy check + axe gate + keyboard helpers, app/ test-only tools; README.md)
   packages/tools/       manifest schema + `defineTool`, capabilities, stickers, worker pool (`createWorkerPool`, `serveWorker`)
   packages/api-client/  typed client + OpenAPI generation script (generated file comes with app)

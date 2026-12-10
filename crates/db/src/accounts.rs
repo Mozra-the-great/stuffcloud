@@ -148,7 +148,7 @@ pub const MAX_MAILED_PER_HOUR: i64 = 3;
 const HOUR_MS: i64 = 3_600_000;
 
 /// Reads an account and its password by login name or e-mail address.
-fn read_record(
+pub(crate) fn read_record(
     conn: &Connection,
     identifier: &Identifier,
 ) -> Result<Option<PasswordRecord>, DbError> {

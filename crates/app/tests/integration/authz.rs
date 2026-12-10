@@ -96,19 +96,34 @@ fn scope_grants(scope: &str, permission: &str) -> bool {
     scope_area == area && (scope_level == "write" || level == "read")
 }
 
+/// How fresh a session must be for a route.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Fresh {
+    /// Any session (or token) with the permission.
+    Any,
+    /// A session that stepped up a short time ago; never a token.
+    StepUp,
+    /// A session that stepped up a short time ago, or a token with the permission (issuing
+    /// tokens).
+    Issue,
+}
+
 /// The requirement of a route in the words of the hand-written matrix.
-fn need(requirement: Requirement) -> Option<(bool, Option<String>, bool)> {
-    // (is a session route, permission, needs a fresh session)
+fn need(requirement: Requirement) -> Option<(bool, Option<String>, Fresh)> {
+    // (is a session route, permission, how fresh a session must be)
     match requirement {
         Requirement::Public => None,
-        Requirement::Session => Some((true, None, false)),
-        Requirement::Permit(permission) => Some((false, Some(permission.to_string()), false)),
-        Requirement::StepUp(permission) => Some((false, Some(permission.to_string()), true)),
+        Requirement::Session => Some((true, None, Fresh::Any)),
+        Requirement::Permit(permission) => Some((false, Some(permission.to_string()), Fresh::Any)),
+        Requirement::StepUp(permission) => {
+            Some((false, Some(permission.to_string()), Fresh::StepUp))
+        }
+        Requirement::Issue(permission) => Some((false, Some(permission.to_string()), Fresh::Issue)),
     }
 }
 
 fn expected(caller: &Caller, requirement: Requirement) -> Expected {
-    let Some((session_route, permission, step_up)) = need(requirement) else {
+    let Some((session_route, permission, fresh_needed)) = need(requirement) else {
         return Expected::Allowed;
     };
     if session_route {
@@ -139,14 +154,14 @@ fn expected(caller: &Caller, requirement: Requirement) -> Expected {
         // is checked before the age of the session, so a refusal never tells a stale session of
         // a role without the permission to step up.
         Caller::Session { role, fresh, .. } if *role >= lowest => {
-            if step_up && !fresh {
+            if fresh_needed != Fresh::Any && !fresh {
                 Expected::StepUp
             } else {
                 Expected::Allowed
             }
         }
         Caller::Session { .. } => Expected::Status(403),
-        Caller::Token { .. } if step_up => Expected::Status(403),
+        Caller::Token { .. } if fresh_needed == Fresh::StepUp => Expected::Status(403),
         Caller::Token { role, scopes, .. } => {
             if scopes.iter().any(|scope| scope_grants(scope, &permission)) && *role >= lowest {
                 Expected::Allowed

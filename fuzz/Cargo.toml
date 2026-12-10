@@ -119,3 +119,10 @@ path = "fuzz_targets/second_factor.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "api_token"
+path = "fuzz_targets/api_token.rs"
+test = false
+doc = false
+bench = false

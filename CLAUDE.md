@@ -28,11 +28,14 @@ crates/core/    domain types + validation (SafeRelPath, Subdomain), API building
                 mail building blocks (smtp: the `smtp` settings group + secret references, mail: DE/EN mail
                 texts, request document, retry schedule), second-factor building blocks (base32, totp: RFC 6238
                 codes, drift window, replay rule, otpauth URI, recovery: recovery codes, second_factor: login
-                challenge numbers, step-up window, request documents), no I/O
-  tests/        properties.rs, api_properties.rs, auth_properties.rs, policy_properties.rs, account_properties.rs, mail_properties.rs, second_factor_properties.rs (proptest), regression.rs (attack corpus)
+                challenge numbers, step-up window, request documents), API tokens (api_token: secret format +
+                visible prefix, token names, expiry timestamps, the `TokenSpec` shape, `check_grant`: subset +
+                expiry rules; throttle::Pace: per-token rate), no I/O
+  tests/        properties.rs, api_properties.rs, auth_properties.rs, policy_properties.rs, account_properties.rs, mail_properties.rs, second_factor_properties.rs, api_token_properties.rs (proptest), regression.rs (attack corpus)
 crates/db/      SQLite (rusqlite, WAL): migrations/ + runner, resource store, audit log, bootstrap,
                 auth.rs (users, hashed sessions, timeouts, rotation, session cap, security audit events),
-                accounts.rs (passwords, registration, invitations, reset tokens, reset tokens for mail)
+                accounts.rs (passwords, registration, invitations, reset tokens, reset tokens for mail),
+                tokens.rs (API tokens: hashed secrets, scopes, expiry, last use, rotation; service accounts)
                 second_factor.rs (TOTP credential with replay guard, per-code salted recovery codes, sign-in challenges,
                 step-up mark, pending enrolment bound to a session and expiring, wrong-code count),
                 files.rs (database files owner-only on Unix, `exposed_files` for the warning at `serve`)

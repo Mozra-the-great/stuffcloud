@@ -155,7 +155,8 @@ no decision above.
    resource writes of the settings, the token, service-account and invitation routes, the issue
    of a reset link, and the revocations above. A leaked token is thereby traceable to the token
    to revoke, and a person's own writes differ from those of a token of theirs. Security events
-   of the session itself (login, logout, refusals) keep `user:<id>`; the host command line and
+   of the session itself (login, logout, refusals) keep `user:<id>`, as do the revocations of a
+   password reset (the account has no session then); the host command line and
    the background jobs have no actor, as before.
 6. **A reset link is issued by a session that has just proved the password, never by a token.**
    `POST /api/v1/admin/users/{login}/password-reset` is `StepUp(admin:users:write)`: a link

@@ -11,7 +11,7 @@ use stuffcloud_core::api_token::{ApiSecret, DAY_MS, format_timestamp};
 use stuffcloud_core::session::{Role, UserKind};
 use stuffcloud_db::{AuditEntry, User};
 
-use crate::common::{Policy, Reply, TestApp, bearer};
+use crate::common::{Policy, Reply, TestApp, bearer, csrf_headers};
 
 const TOKENS: &str = "/api/v1/tokens";
 const SETTINGS: &str = "/api/v1/settings/tokens";
@@ -1117,7 +1117,7 @@ async fn a_token_may_revoke_all_tokens_of_its_account_itself() {
     app.call(Method::DELETE, TOKENS, &[bearer(&short)], None)
         .await
         .assert_problem(401, "unauthenticated");
-    app.call(Method::DELETE, TOKENS, &[], None)
+    app.call(Method::DELETE, TOKENS, &csrf_headers(), None)
         .await
         .assert_problem(401, "unauthenticated");
 }

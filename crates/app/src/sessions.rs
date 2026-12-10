@@ -25,7 +25,7 @@ use stuffcloud_core::query::SessionsQuery;
 use stuffcloud_core::second_factor::fresh_until;
 use stuffcloud_core::session::{Role, Timeouts, UserKind};
 use stuffcloud_core::token::Token;
-use stuffcloud_db::auth::actor;
+use stuffcloud_db::auth::{actor, session_actor};
 use stuffcloud_db::{Session, token_hash};
 use utoipa::ToSchema;
 
@@ -236,8 +236,9 @@ async fn end_all_sessions(state: &AppState, request: Request<Body>) -> Result<Re
     let (ended, revoked) = state
         .db(move |db| {
             let who = actor(user_id);
+            let token_who = session_actor(user_id);
             if query.revoke_tokens {
-                db.end_user_sessions_and_tokens(user_id, Some(&who), now)
+                db.end_user_sessions_and_tokens(user_id, Some(&who), Some(&token_who), now)
                     .map(|(ended, tokens)| (ended, tokens.len()))
             } else {
                 db.end_user_sessions(user_id, Some(&who), now)

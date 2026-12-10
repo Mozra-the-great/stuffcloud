@@ -171,7 +171,7 @@ pub enum TokenRotate {
     /// The token has the new secret now (or would, in a dry run); the old one is dead.
     Rotated {
         /// The token with its new prefix.
-        token: ApiToken,
+        token: Box<ApiToken>,
         /// The live tokens made by it, directly or through others: they are revoked with the
         /// rotation, because a rotation is what a leaked secret is answered with.
         revoked: Vec<ApiToken>,
@@ -188,7 +188,7 @@ pub enum TokenRevoke {
     /// The token is deleted (or would be, in a dry run), and the live tokens made by it with it.
     Revoked {
         /// The token.
-        token: ApiToken,
+        token: Box<ApiToken>,
         /// The live tokens made by it, directly or through others.
         descendants: Vec<ApiToken>,
     },
@@ -787,12 +787,12 @@ impl Database {
         delete_all(&tx, &descendants, actor, "token.revoked", ctx.now)?;
         finish(tx, ctx.dry_run)?;
         Ok(TokenRotate::Rotated {
-            token: ApiToken {
+            token: Box::new(ApiToken {
                 prefix: secret.prefix.clone(),
                 updated_at: ctx.now,
                 last_used_at: None,
                 ..token
-            },
+            }),
             revoked: live_of(descendants, ctx.now),
         })
     }
@@ -821,7 +821,10 @@ impl Database {
         }
         let descendants = revoke_tree(&tx, &token, ctx.actor.as_deref(), ctx.now)?;
         finish(tx, ctx.dry_run)?;
-        Ok(TokenRevoke::Revoked { token, descendants })
+        Ok(TokenRevoke::Revoked {
+            token: Box::new(token),
+            descendants,
+        })
     }
 
     /// Revokes every token of an account, and everything those made (which may belong to other
@@ -849,7 +852,8 @@ impl Database {
 
     /// Ends every session of an account and revokes every token of it (and what they made) in
     /// one transaction: "log out everywhere" that also cuts the tokens. Returns how many sessions
-    /// ended and the live tokens revoked.
+    /// ended and the live tokens revoked. `actor` is the audit actor of the session events and
+    /// `token_actor` the one of the revocations (the credential, #299).
     ///
     /// # Errors
     ///
@@ -858,12 +862,13 @@ impl Database {
         &self,
         user_id: i64,
         actor: Option<&str>,
+        token_actor: Option<&str>,
         now: i64,
     ) -> Result<(usize, Vec<ApiToken>), DbError> {
         let mut conn = self.lock()?;
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let ended = end_all(&tx, user_id, actor, "session.ended_all", now)?;
-        let revoked = revoke_account_tokens(&tx, user_id, actor, now)?;
+        let revoked = revoke_account_tokens(&tx, user_id, token_actor, now)?;
         tx.commit()?;
         Ok((ended, revoked))
     }

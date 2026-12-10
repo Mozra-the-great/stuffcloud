@@ -393,6 +393,36 @@ fn names_are_checked() {
     }
 }
 
+/// A real token `issuer` (`tokens:write`, `sites:read`) of `admin`, made by a session: what a
+/// token issues records it, and a revoked one issues nothing (`a_revoked_issuer_makes_no_token`).
+fn real_issuer(db: &Database, admin: &User) -> i64 {
+    let issuer = request(
+        Owner::Caller(admin.clone()),
+        "issuer",
+        session_of(Role::Admin),
+    );
+    let _ = put_token(
+        db,
+        &issuer,
+        &spec(&["tokens:write", "sites:read"], None),
+        &secret_from([9; 32]),
+    )
+    .unwrap();
+    db.token(admin.id, "issuer", NOW).unwrap().unwrap().id
+}
+
+/// The token `child` of `admin` records `issuer_id` as its issuer, and `issuer` has none.
+fn assert_issued_by(db: &Database, admin: &User, issuer_id: i64) {
+    let issued_by = |name: &str| {
+        read_token(db, &Owner::Caller(admin.clone()), name, NOW)
+            .unwrap()
+            .meta
+            .issued_by
+    };
+    assert_eq!(issued_by("child"), Some(issuer_id));
+    assert_eq!(issued_by("issuer"), None);
+}
+
 #[test]
 fn a_token_grants_only_what_it_has() {
     let (_dir, db) = database();
@@ -401,21 +431,7 @@ fn a_token_grants_only_what_it_has() {
         .unwrap()
         .iter()
         .collect();
-    // The token that issues is a real one: what it makes records it (and a revoked one issues
-    // nothing, see `a_revoked_issuer_makes_no_token`).
-    let issuer = request(
-        Owner::Caller(admin.clone()),
-        "issuer",
-        session_of(Role::Admin),
-    );
-    let _ = put_token(
-        &db,
-        &issuer,
-        &spec(&["tokens:write", "sites:read"], None),
-        &secret_from([9; 32]),
-    )
-    .unwrap();
-    let issuer_id = db.token(admin.id, "issuer", NOW).unwrap().unwrap().id;
+    let issuer_id = real_issuer(&db, &admin);
     let grantor = Grantor::Token {
         has,
         expires_at: Some(NOW + DAY_MS),
@@ -466,21 +482,7 @@ fn a_token_grants_only_what_it_has() {
             .result,
         WriteChange::Created
     );
-    // The child records its issuer, and the list shows it.
-    assert_eq!(
-        read_token(&db, &Owner::Caller(admin.clone()), "child", NOW)
-            .unwrap()
-            .meta
-            .issued_by,
-        Some(issuer_id)
-    );
-    assert_eq!(
-        read_token(&db, &Owner::Caller(admin.clone()), "issuer", NOW)
-            .unwrap()
-            .meta
-            .issued_by,
-        None
-    );
+    assert_issued_by(&db, &admin, issuer_id);
     // A rotation by a narrower token than the one rotated is refused.
     let wide = request(
         Owner::Caller(admin.clone()),

@@ -124,7 +124,8 @@ either record changes.
   `session.replaced`, `session.rotated`, `session.ended`, `session.ended_all`,
   `session.ended_by_role_change`, `session.expired`) carry internal ids only (`user:<id>` as
   the actor), never a login name, e-mail address, token, hash or IP address. Resource writes
-  record the acting account the same way.
+  record the acting account and the credential (`user:<id>/session` or `user:<id>/token:<id>`,
+  ADR 0023 addendum).
 - **Interim authorisation:** until the permission matrix of A-07
   ([#37](https://github.com/Mozra-the-great/stuffcloud/issues/37)), reads stay open and writes
   need an admin session (`AdminWritePolicy`). A-07 replaced this, see "Addendum: authorisation".

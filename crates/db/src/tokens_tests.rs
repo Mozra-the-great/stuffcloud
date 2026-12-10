@@ -285,7 +285,7 @@ fn a_dry_run_changes_nothing() {
     assert_eq!(
         revoked,
         TokenRevoke::Revoked {
-            token: created.clone(),
+            token: Box::new(created.clone()),
             descendants: vec![]
         }
     );
@@ -478,10 +478,10 @@ fn a_revoked_token_is_refused_at_once() {
         )
         .unwrap(),
         TokenRevoke::Revoked {
-            token: ApiToken {
+            token: Box::new(ApiToken {
                 last_used_at: Some(NOW),
                 ..created.clone()
-            },
+            }),
             descendants: vec![]
         }
     );
@@ -1771,7 +1771,7 @@ fn logging_out_everywhere_can_take_the_tokens_along() {
     let _ = put(&db, &alice, "ci", &fields(&["sites:read"], None), 1, NOW);
     let _ = put(&db, &bob, "bobs", &fields(&["sites:read"], None), 2, NOW);
     let (ended, revoked) = db
-        .end_user_sessions_and_tokens(alice.id, Some("user:1"), NOW + 1)
+        .end_user_sessions_and_tokens(alice.id, Some("user:1"), Some("user:1/session"), NOW + 1)
         .unwrap();
     assert_eq!(ended, 2);
     assert_eq!(names(&revoked), [pair("alice", "ci")]);
@@ -1790,12 +1790,15 @@ fn logging_out_everywhere_can_take_the_tokens_along() {
         rows,
         [
             (Some("user:1".to_owned()), "session.ended_all".to_owned()),
-            (Some("user:1".to_owned()), "token.revoked".to_owned()),
+            (
+                Some("user:1/session".to_owned()),
+                "token.revoked".to_owned()
+            ),
         ]
     );
     // Without sessions or tokens it still answers.
     assert_eq!(
-        db.end_user_sessions_and_tokens(alice.id, None, NOW + 2)
+        db.end_user_sessions_and_tokens(alice.id, None, None, NOW + 2)
             .unwrap(),
         (0, vec![])
     );
@@ -1944,7 +1947,8 @@ proptest::proptest! {
                 &ctx(NOW + 1, false),
             )
             .unwrap();
-        proptest::prop_assert!(matches!(revoked, TokenRevoke::Revoked { .. }));
+        let was_revoked = matches!(revoked, TokenRevoke::Revoked { .. });
+        proptest::prop_assert!(was_revoked);
         let alive: Vec<ApiToken> = db.tokens_of(alice.id, NOW + 1).unwrap();
         for (index, id) in ids.iter().enumerate() {
             let present = alive.iter().any(|token| token.id == *id);

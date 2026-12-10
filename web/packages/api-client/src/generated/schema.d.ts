@@ -1312,6 +1312,21 @@ export interface components {
              */
             readonly scopes: readonly string[];
         };
+        /** @description The answer to "revoke all tokens of an account". */
+        readonly TokensRevoked: {
+            /** @description Whether this was a dry run (then nothing was changed). */
+            readonly dry_run: boolean;
+            /**
+             * Format: int64
+             * @description How many live tokens were revoked (or would be, in a dry run): `tokens.len()`.
+             */
+            readonly revoked: number;
+            /**
+             * @description The live tokens revoked: every token of the account and everything they made, also for
+             *     other accounts, by owner and name. Never their secrets.
+             */
+            readonly tokens: readonly components["schemas"]["TokenDocument"][];
+        };
         /** @description The answer to a write of a token (`PUT`, `DELETE`). */
         readonly TokenWritten: {
             /**
@@ -1334,21 +1349,6 @@ export interface components {
              * @example sct_000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f
              */
             readonly secret?: string | null;
-        };
-        /** @description The answer to "revoke all tokens of an account". */
-        readonly TokensRevoked: {
-            /** @description Whether this was a dry run (then nothing was changed). */
-            readonly dry_run: boolean;
-            /**
-             * Format: int64
-             * @description How many live tokens were revoked (or would be, in a dry run): `tokens.len()`.
-             */
-            readonly revoked: number;
-            /**
-             * @description The live tokens revoked: every token of the account and everything they made, also for
-             *     other accounts, by owner and name. Never their secrets.
-             */
-            readonly tokens: readonly components["schemas"]["TokenDocument"][];
         };
         /**
          * @description `POST /api/v1/account/totp/confirm`: the one time the recovery codes are shown, and the new

@@ -19,12 +19,17 @@ export class FormatUnsupportedError extends Error {
 
 /**
  * Decodes an image the way the browser shows it: the EXIF turn applied, colours converted to sRGB,
- * an animation reduced to its first frame. Throws `ImageTooLargeError` when the picture is larger
- * than the memory guard says (the header was checked before; what the browser made of the file is
- * what counts) and an `Error` when the browser cannot read the file.
+ * an animation reduced to its first frame. `orientation: 'none'` leaves the EXIF turn alone: the
+ * picture as its pixels are stored, which is how a PDF reader shows an image inside a PDF (the PDF
+ * compressor, ADR 0022). Throws `ImageTooLargeError` when the picture is larger than the memory
+ * guard says (the header was checked before; what the browser made of the file is what counts)
+ * and an `Error` when the browser cannot read the file.
  */
-export async function decodeRaster(file: Blob): Promise<Raster> {
-  const bitmap = await createImageBitmap(file, { imageOrientation: 'from-image' });
+export async function decodeRaster(
+  file: Blob,
+  orientation: 'from-image' | 'none' = 'from-image',
+): Promise<Raster> {
+  const bitmap = await createImageBitmap(file, { imageOrientation: orientation });
   try {
     const { width, height } = bitmap;
     if (!fitsPixels(width, height)) {

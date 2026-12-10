@@ -8,6 +8,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- PDF compressor (T-13, #18, [ADR 0022](docs/adr/0022-pdf-compress.md)), fully in the browser, in a worker: the pictures of a PDF are shrunk to the
+  resolution they are drawn at and saved again as JPEG with the browser's own encoder, objects nothing reaches any more are dropped and the file is
+  written with object streams; pages, text, fonts, links and bookmarks are not touched. Three presets (low 220 dpi, medium 150 dpi, high 100 dpi); a
+  new picture is taken only if it is clearly smaller and above a PSNR floor of the preset, otherwise the old one stays. JPEG pictures and raw Flate
+  pictures (with PNG or TIFF predictor) in grey, RGB and ICC colour are read; CCITT, JBIG2, JPEG 2000, indexed and CMYK pictures stay as they are and the page
+  says so. The scan-heavy test file of the spike gets 71 % (low), 86 % (medium) and 94 % (high) smaller, in under a second, with a picture PSNR of 38, 34 and
+  30 dB; the test set, qpdf and Ghostscript WASM were measured and are in the ADR (qpdf adds under one point, Ghostscript is AGPL, 10.7 MiB gzip and rewrote fonts: neither is
+  shipped). No new file to download (budget 22 + 179 KiB, shell unchanged); `jpeg-js` (BSD-3-Clause) is a development dependency for the tests. `removeUnreachable` moved to
+  `src/pdf/graph.ts` and is shared with the metadata tool. (#292)
 - Image converter: convert, compress, strip metadata (T-15, #20, [ADR 0021](docs/adr/0021-image-convert-compress.md)), fully in the browser, in workers. PNG,
   JPEG, WebP, AVIF, GIF and BMP in; PNG, JPG, WebP and AVIF out, with a quality; the size before and after, the percentage, and a switch between the
   original, the result and a difference picture with the PSNR, for a real conversion of the picture being looked at; several pictures with a status

@@ -10,12 +10,12 @@ import {
   PDFName,
   PDFNumber,
   PDFRawStream,
-  PDFRef,
   PDFStream,
   PDFString,
   type PDFObject,
 } from 'pdf-lib';
 import { classify } from '../../pdf/engine.ts';
+import { dictionaries, hasSignature, removeUnreachable } from '../../pdf/graph.ts';
 import { fitsInputLimit } from '../../pdf/limits.ts';
 import { formatPdfDate } from './date.ts';
 import {
@@ -160,37 +160,8 @@ function xmpReport(document: PDFDocument): XmpReport | undefined {
   return bytes === undefined ? undefined : readXmp(bytes);
 }
 
-/**
- * The dictionaries of every object of the file, streams through their dictionary, and the
- * dictionaries written directly inside them (an annotation inside an `Annots` array has no number).
- */
-function dictionaries(context: PDFContext): PDFDict[] {
-  const found: PDFDict[] = [];
-  const pending: PDFObject[] = context.enumerateIndirectObjects().map(([, object]) => object);
-  while (pending.length > 0) {
-    const next = pending.pop();
-    if (next instanceof PDFStream) {
-      pending.push(next.dict);
-    } else if (next instanceof PDFDict) {
-      found.push(next);
-      for (const value of next.values()) {
-        pending.push(value);
-      }
-    } else if (next instanceof PDFArray) {
-      for (const item of next.asArray()) {
-        pending.push(item);
-      }
-    }
-  }
-  return found;
-}
-
 function countPrivateData(document: PDFDocument): number {
   return dictionaries(document.context).filter((dict) => dict.has(PDFName.of('PieceInfo'))).length;
-}
-
-function hasSignature(document: PDFDocument): boolean {
-  return dictionaries(document.context).some((dict) => dict.has(PDFName.of('ByteRange')));
 }
 
 async function loadDocument(file: Blob): Promise<PDFDocument> {
@@ -216,7 +187,7 @@ export async function readMetadata(file: Blob): Promise<ReadOutput> {
       xmp,
       privateData: countPrivateData(document),
       hasId: context.lookup(context.trailerInfo.ID) instanceof PDFArray,
-      signed: hasSignature(document),
+      signed: hasSignature(document.context),
     };
     return { kind: 'read', ok: true, report };
   } catch (error: unknown) {
@@ -283,53 +254,6 @@ export async function editMetadata(input: EditInput): Promise<WriteOutput> {
   } catch (error: unknown) {
     return { kind: 'edit', ok: false, issue: classify(error) };
   }
-}
-
-/** `12 0` for the reference `12 0 R`. */
-const keyOf = (ref: PDFRef): string =>
-  `${String(ref.objectNumber)} ${String(ref.generationNumber)}`;
-
-/**
- * Removes every object that the page tree, the catalog and the other roots of the file no longer
- * reach (what a stripped entry pointed at, and whatever older versions of a file left behind).
- * Returns how many objects went.
- */
-export function removeUnreachable(context: PDFContext): number {
-  const reached = new Set<string>();
-  // A root a file does not have (no `Encrypt`) is `undefined`: no branch below takes it.
-  const pending: (PDFObject | undefined)[] = [
-    context.trailerInfo.Root,
-    context.trailerInfo.Encrypt,
-    context.trailerInfo.Info,
-  ];
-  while (pending.length > 0) {
-    const next = pending.pop();
-    if (next instanceof PDFRef) {
-      const key = keyOf(next);
-      if (!reached.has(key)) {
-        reached.add(key);
-        pending.push(context.lookup(next));
-      }
-    } else if (next instanceof PDFDict) {
-      for (const value of next.values()) {
-        pending.push(value);
-      }
-    } else if (next instanceof PDFArray) {
-      for (const item of next.asArray()) {
-        pending.push(item);
-      }
-    } else if (next instanceof PDFStream) {
-      pending.push(next.dict);
-    }
-  }
-  const gone = context
-    .enumerateIndirectObjects()
-    .map(([ref]) => ref)
-    .filter((ref) => !reached.has(keyOf(ref)));
-  for (const ref of gone) {
-    context.delete(ref);
-  }
-  return gone.length;
 }
 
 /**

@@ -32,7 +32,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   only in the answer that created or rotated it. Creating, changing and rotating need a fresh step-up from a session, a token passes with
   the scope and grants only what it has. The bootstrap token from `STUFFCLOUD_BOOTSTRAP_TOKEN_FILE` (`_LOGIN`, `_SCOPES`, `_DAYS`), stored
   hashed. Host commands `stuffcloud-app token ...` and `service-account ...` for every operation, with a parity test against the OpenAPI
-  document. (#295)
+  document. (#297)
 - Image converter: convert, compress, strip metadata (T-15, #20, [ADR 0021](docs/adr/0021-image-convert-compress.md)), fully in the browser, in workers. PNG,
   JPEG, WebP, AVIF, GIF and BMP in; PNG, JPG, WebP and AVIF out, with a quality; the size before and after, the percentage, and a switch between the
   original, the result and a difference picture with the PSNR, for a real conversion of the picture being looked at; several pictures with a status

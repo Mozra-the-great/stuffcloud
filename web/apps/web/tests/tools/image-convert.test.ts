@@ -606,6 +606,40 @@ describe('image-convert', () => {
     expect(screen.queryByLabelText('Picture to compare')).toBeNull();
   });
 
+  it('gives a picture back what it had when its live conversion is aborted by choosing another one, and keeps a finished file', async () => {
+    const { user } = await open([image(png(30, 20), 'a.png'), image(png(10, 10), 'b.png')]);
+    await converted('a_compressed.png');
+    const runner = runners.pool as Runner;
+    // From here on a conversion only ends by being aborted.
+    vi.spyOn(runner, 'run').mockImplementation(
+      (_job, options) =>
+        new Promise<ConvertResult>((_resolve, reject) => {
+          options?.signal?.addEventListener('abort', () => {
+            reject(new DOMException('aborted', 'AbortError'));
+          });
+        }),
+    );
+    const converting = (): HTMLElement | null =>
+      screen.queryByText('Converting…', { selector: '.meta' });
+    await user.selectOptions(screen.getByLabelText('Picture to compare'), 'b.png');
+    await waitFor(() => {
+      expect(converting()).not.toBeNull();
+    });
+    // The finished file of a stays while b is being converted.
+    expect(screen.getByRole('link', { name: 'Download a_compressed.png' })).toBeDefined();
+    // Back to a: b's conversion is aborted, and b is not left "converting".
+    await user.selectOptions(screen.getByLabelText('Picture to compare'), 'a.png');
+    await waitFor(() => {
+      expect(converting()).toBeNull();
+    });
+    expect(screen.getByRole('link', { name: 'Download a_compressed.png' })).toBeDefined();
+    expect(screen.queryByRole('link', { name: 'Download b_compressed.png' })).toBeNull();
+    // And b can be compared again (nothing is stuck).
+    vi.mocked(runner.run).mockRestore();
+    await user.selectOptions(screen.getByLabelText('Picture to compare'), 'b.png');
+    await screen.findByRole('img', { name: /^Result for b\.png, 10 × 10 px/ }, LONG);
+  });
+
   it('moves the focus to the Remove button of the next picture when one is removed, and to the picker after the last', async () => {
     const { user } = await open([image(png(30, 20), 'a.png'), image(png(10, 10), 'b.png')]);
     await user.click(button('Remove a.png'));

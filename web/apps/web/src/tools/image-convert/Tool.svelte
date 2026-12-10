@@ -78,7 +78,7 @@
 
   type Outcome =
     | { readonly kind: 'none' }
-    | { readonly kind: 'working' }
+    | { readonly kind: 'working'; readonly live?: AbortController }
     | { readonly kind: 'done'; readonly done: Done }
     | { readonly kind: 'failed'; readonly issue: FileIssue };
 
@@ -401,15 +401,30 @@
     liveController = own;
     const snapshot = $state.snapshot(settings);
     compare = { state: 'loading', key };
-    update(key, { outcome: { kind: 'working' } });
+    // A finished file stays what it is (and keeps its link) while the comparison is made again; anything else says "converting".
+    const previous = entry.outcome;
+    if (previous.kind !== 'done') {
+      update(key, { outcome: { kind: 'working', live: own } });
+    }
+    // An aborted run gives the picture back what it had, unless a batch took the picture over meanwhile (its `working` has no `live`).
+    const release = (): void => {
+      const now = entries.find((candidate) => candidate.key === key)?.outcome;
+      if (now?.kind === 'working' && now.live === own) {
+        update(key, { outcome: previous });
+      }
+    };
     try {
       const output = await convertImageFile(pool(), entry.file, snapshot, PREVIEW_SIDE, {
         signal: own.signal,
       });
       if (own.signal.aborted || settingsKey !== settled) {
+        release();
         return;
       }
       if (!output.ok) {
+        if (previous.kind === 'done') {
+          URL.revokeObjectURL(previous.done.url);
+        }
         update(key, { outcome: { kind: 'failed', issue: output.issue } });
         compare = { state: 'failed', key };
         error = convertIssueText(output.issue, entry.file.name);
@@ -420,7 +435,11 @@
       compare = comparisonOf(key, output);
     } catch (failure: unknown) {
       if (isAbort(failure) || own.signal.aborted) {
+        release();
         return;
+      }
+      if (previous.kind === 'done') {
+        URL.revokeObjectURL(previous.done.url);
       }
       update(key, { outcome: { kind: 'failed', issue: 'failed' } });
       compare = { state: 'failed', key };

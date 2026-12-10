@@ -109,6 +109,8 @@ None. A WASM codec (wasm-vips, jSquash) is a later decision for the convert and 
 
 Addendum (2026-12-10): decided in [ADR 0021](0021-image-convert-compress.md): the browser stays the codec for PNG, JPEG and WebP;
 AVIF output and PNG optimisation come from two jSquash WebAssembly modules, loaded only when used.
+The resampling (`resample.ts`), described under decision 8 as tool-specific code of `src/tools/image-edit/`, now lives in
+`src/images/` with the other shared code, because the converter's comparison uses it too.
 
 ## Alternatives considered
 

@@ -940,3 +940,22 @@ fn slow_guessing_of_the_second_factor_ends_in_a_lock_that_time_does_not_lift() {
     assert_eq!(alert(19, 20), Some(FailureAlert::Locked));
     assert_eq!(alert(20, 20), None);
 }
+
+/// A-05, #284: an authenticator that was started and never confirmed does not wait for ever. A
+/// secret that nobody confirmed, in a session nobody watches any more, stops being confirmable
+/// 15 minutes after it was issued, to the millisecond, and a clock that goes back does not end
+/// it early.
+#[test]
+fn a_pending_authenticator_that_nobody_confirms_runs_out() {
+    use stuffcloud_core::second_factor::{
+        PENDING_TOTP_TTL_MS, pending_totp_expired, pending_totp_expires_at,
+    };
+    const AT: i64 = 1_763_510_400_000;
+    assert_eq!(PENDING_TOTP_TTL_MS, 15 * 60_000);
+    assert_eq!(pending_totp_expires_at(AT), AT + 900_000);
+    assert!(!pending_totp_expired(AT, AT));
+    assert!(!pending_totp_expired(AT, AT + 899_999));
+    assert!(pending_totp_expired(AT, AT + 900_000));
+    assert!(pending_totp_expired(AT, AT + 365 * 24 * 3_600_000));
+    assert!(!pending_totp_expired(AT, AT - 1));
+}

@@ -231,7 +231,7 @@
         "operationId": "getSecondFactor",
         "responses": {
           "200": {
-            "description": "The state of the authenticator and the recovery codes (never a secret or a code)",
+            "description": "The state of the authenticator, the recovery codes and the wrong second factors in a row (never a secret or a code); a pending authenticator that ran out counts as none",
             "content": {
               "application/json": {
                 "schema": {
@@ -283,7 +283,7 @@
         ],
         "responses": {
           "201": {
-            "description": "A new secret is stored as pending and shown now, once; confirm it with a code from the app (an earlier pending secret is replaced)",
+            "description": "A new secret is stored as pending and shown now, once; confirm it with a code from the app, from this session, before `expires_at` (15 minutes; an earlier pending secret is replaced)",
             "content": {
               "application/json": {
                 "schema": {
@@ -456,7 +456,7 @@
             }
           },
           "409": {
-            "description": "No authenticator is waiting for a code",
+            "description": "No authenticator is waiting for a code, it waited longer than 15 minutes, or another session started it",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -3602,7 +3602,8 @@
         "description": "`GET /api/v1/account/second-factor`.",
         "required": [
           "totp",
-          "recovery_codes_remaining"
+          "recovery_codes_remaining",
+          "failed_attempts"
         ],
         "properties": {
           "enabled_at": {
@@ -3611,6 +3612,19 @@
               "null"
             ],
             "description": "When it was activated (RFC 3339, UTC); only when active."
+          },
+          "failed_attempts": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Wrong codes in a row since the last right second factor: after 5 the authenticator app is paused, at 20 it is locked, and a recovery code is never held back.",
+            "minimum": 0
+          },
+          "last_failed_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "When the latest wrong code was given (RFC 3339, UTC); only while `failed_attempts` is above 0."
           },
           "recovery_codes_generated_at": {
             "type": [
@@ -3924,7 +3938,8 @@
           "issuer",
           "algorithm",
           "digits",
-          "period"
+          "period",
+          "expires_at"
         ],
         "properties": {
           "algorithm": {
@@ -3935,6 +3950,10 @@
             "type": "integer",
             "description": "Digits of a code.",
             "minimum": 0
+          },
+          "expires_at": {
+            "type": "string",
+            "description": "When the enrolment runs out (RFC 3339, UTC): the first code must be confirmed before, by this session."
           },
           "issuer": {
             "type": "string",

@@ -10,6 +10,8 @@
 //!   rotation, logout, the session cap, and the security events of the audit log.
 //! - [`accounts`] holds local accounts (A-03): passwords, registration, invitations and
 //!   password reset tokens.
+//! - [`files`] keeps the database files owner-only on Unix and reports the ones that stay
+//!   readable by others (#284).
 //! - [`second_factor`] holds the second factor (A-05): the TOTP credential and its replay
 //!   protection, recovery codes, sign-in challenges and step-up.
 //!
@@ -20,6 +22,7 @@
 
 pub mod accounts;
 pub mod auth;
+pub mod files;
 pub mod migrate;
 pub mod second_factor;
 pub mod store;
@@ -41,8 +44,9 @@ pub use auth::{
 pub use migrate::{MIGRATIONS, Migration, MigrationReport};
 pub use second_factor::{
     Blocked, ChallengeOutcome, Confirmation, Disabling, Enrolment, FactorOutcome, Failure,
-    LOGIN_SECOND_FACTOR_FAILED, RecoveryHash, SECOND_FACTOR_LOCKED, STEP_UP_SECOND_FACTOR_FAILED,
-    SecondFactorStatus, StepUpOutcome, TotpState, Used, recovery_hash,
+    LOGIN_SECOND_FACTOR_FAILED, RecoveryEntry, RecoveryHash, SECOND_FACTOR_LOCKED,
+    STEP_UP_SECOND_FACTOR_FAILED, SecondFactorStatus, StepUpOutcome, TotpState, Used,
+    recovery_entry,
 };
 pub use store::{
     AuditEntry, BootstrapOutcome, Change, DeleteOutcome, Preconditions, PutOutcome, Stored,
@@ -137,14 +141,19 @@ pub struct Database {
 }
 
 impl Database {
-    /// Opens or creates the database file at `path` and configures the connection.
-    /// Does not migrate; call [`Database::migrate`] next.
+    /// Opens or creates the database file at `path` and configures the connection. On Unix a
+    /// new file is created with mode 0600 and an existing one (with its `-wal` and `-shm`) is
+    /// set to 0600 when group or others can read it ([`files`]). Does not migrate; call
+    /// [`Database::migrate`] next.
     ///
     /// # Errors
     ///
     /// [`DbError::Sqlite`] when the file cannot be opened, [`DbError::NotWal`] when WAL
     /// cannot be enabled.
     pub fn open(path: &Path) -> Result<Self, DbError> {
+        // The secrets in this file are plain until #152: a new file is created owner-only, and an
+        // old one that others can read is tightened (see [`files`]).
+        files::create_private(path);
         let conn = Connection::open_with_flags(
             path,
             OpenFlags::SQLITE_OPEN_READ_WRITE
@@ -153,6 +162,7 @@ impl Database {
         )?;
         conn.busy_timeout(BUSY_TIMEOUT)?;
         enable_wal(&conn)?;
+        files::tighten(path);
         conn.execute_batch(
             "PRAGMA foreign_keys = ON;
              PRAGMA synchronous = NORMAL;
@@ -217,10 +227,10 @@ mod tests {
             db.check_schema(),
             Err(DbError::SchemaOutdated {
                 found: 0,
-                expected: 5
+                expected: 6
             })
         ));
-        assert_eq!(db.migrate().unwrap().applied, vec![1, 2, 3, 4, 5]);
+        assert_eq!(db.migrate().unwrap().applied, vec![1, 2, 3, 4, 5, 6]);
         db.check_schema().unwrap();
         assert_eq!(db.migrate().unwrap().applied, Vec::<u32>::new());
         let conn = db.lock().unwrap();

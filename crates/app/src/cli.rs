@@ -25,6 +25,7 @@
 
 use std::io::{Read, Write};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, TcpStream};
+use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -33,6 +34,7 @@ use stuffcloud_db::Database;
 use stuffcloud_core::account::{Login, PasswordContext};
 use stuffcloud_core::second_factor::{Standing, standing};
 use stuffcloud_core::session::Role;
+use stuffcloud_db::files::exposed_files;
 use stuffcloud_db::{NewAccount, TotpState};
 use stuffcloud_mail::SmtpTransport;
 
@@ -202,7 +204,7 @@ fn second_factor<E: Environment + ?Sized>(
     match action {
         SecondFactorAction::Status => {
             let status = db
-                .second_factor_status(user.id)
+                .second_factor_status(user.id, SystemClock.now_millis())
                 .map_err(|error| error.to_string())?;
             let totp = match status.totp {
                 TotpState::Off => "off",
@@ -390,6 +392,23 @@ fn healthcheck<E: Environment + ?Sized>(env: &E, err: &mut dyn Write) -> u8 {
     }
 }
 
+/// Logs a warning for every database file that group or others can read (the database holds
+/// password hashes and, until #152, the TOTP secrets in plain text). `Database::open` makes the
+/// files owner-only itself, so a file reported here is one whose mode could not be changed: a
+/// file of another owner, or a mount without Unix modes. Returns how many files were reported.
+fn warn_about_exposed_files(path: &Path) -> usize {
+    let exposed = exposed_files(path);
+    for file in &exposed {
+        tracing::warn!(
+            target: "stuffcloud::server",
+            file = %file.path.display(),
+            mode = format!("{:04o}", file.mode),
+            "database file is readable by group or others; it holds password hashes and TOTP secrets: make it owner-only (chmod 600) or fix the mount (docs/SPEC.md section 11)"
+        );
+    }
+    exposed.len()
+}
+
 fn serve<E: Environment + ?Sized>(env: &E, err: &mut dyn Write) -> u8 {
     let config = match config::from_env(env) {
         Ok(config) => config,
@@ -422,6 +441,7 @@ pub fn start(config: &Config) -> Result<(), String> {
     let report = db
         .migrate()
         .map_err(|error| format!("cannot migrate the database: {error}"))?;
+    let _reported = warn_about_exposed_files(&path);
     tracing::info!(
         target: "stuffcloud::server",
         schema_version = report.version,
@@ -587,6 +607,33 @@ mod tests {
             assert!(err.contains("STUFFCLOUD_APP_URL: is required"), "{err}");
             assert!(err.contains("STUFFCLOUD_DATA_DIR: is required"), "{err}");
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn exposed_database_files_are_counted_for_the_warning() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("app.sqlite3");
+        assert_eq!(
+            warn_about_exposed_files(&path),
+            0,
+            "no file, nothing to warn about"
+        );
+        std::fs::write(&path, b"").unwrap();
+        let log = |mode: u32| {
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(mode)).unwrap();
+            warn_about_exposed_files(&path)
+        };
+        assert_eq!(log(0o600), 0);
+        assert_eq!(log(0o644), 1);
+        assert_eq!(log(0o640), 1);
+        assert_eq!(log(0o604), 1);
+        let wal = dir.path().join("app.sqlite3-wal");
+        std::fs::write(&wal, b"").unwrap();
+        std::fs::set_permissions(&wal, std::fs::Permissions::from_mode(0o666)).unwrap();
+        assert_eq!(log(0o644), 2);
+        assert_eq!(log(0o600), 1, "the log file alone is still exposed");
     }
 
     #[test]
@@ -838,7 +885,7 @@ mod tests {
         // Enrol and confirm: the account has a second factor and ten codes.
         let secret = Secret::from_bytes([5; 20]);
         let now = SystemClock.now_millis();
-        let _ = db.begin_totp(alice.id, &secret, now).unwrap();
+        let _ = db.begin_totp(alice.id, &secret, None, now).unwrap();
         let (_, out, _) = call(&["2fa-status", "alice"], &env);
         assert!(out.starts_with("authenticator: pending ("), "{out}");
         let step = u64::try_from(step_at(now / 1000)).unwrap();
@@ -846,7 +893,10 @@ mod tests {
             [u8::try_from(index).unwrap(); CODE_BYTES]
         }))
         .iter()
-        .map(stuffcloud_db::recovery_hash)
+        .enumerate()
+        .map(|(index, code)| {
+            stuffcloud_db::recovery_entry(code, [u8::try_from(index).unwrap(); 16])
+        })
         .collect();
         let _ = db
             .confirm_totp(alice.id, &code_at(&secret, step), &hashes, None, None, now)

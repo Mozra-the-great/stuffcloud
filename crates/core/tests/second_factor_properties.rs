@@ -10,8 +10,9 @@ use proptest::prelude::*;
 use stuffcloud_core::base32;
 use stuffcloud_core::recovery::{CODE_BYTES, RecoveryCode};
 use stuffcloud_core::second_factor::{
-    FAILURE_WAIT_MAX_MS, FREE_FAILURES, FailureAlert, LOCK_AFTER_FAILURES, STEP_UP_MS,
-    SecondFactor, Standing, alert, next_failures, standing, step_up_active,
+    FAILURE_WAIT_MAX_MS, FREE_FAILURES, FailureAlert, LOCK_AFTER_FAILURES, PENDING_TOTP_TTL_MS,
+    STEP_UP_MS, SecondFactor, Standing, alert, next_failures, pending_totp_expired,
+    pending_totp_expires_at, standing, step_up_active,
 };
 use stuffcloud_core::totp::{
     Code, DIGITS, DRIFT_STEPS, SECRET_BYTES, SECRET_TEXT_LEN, Secret, code_at, provisioning_uri,
@@ -327,5 +328,26 @@ proptest! {
         prop_assert!(parameters[1].starts_with("issuer="));
         prop_assert_eq!(&parameters[2..], ["algorithm=SHA1", "digits=6", "period=30"]);
         prop_assert!(!query.contains(['#', ' ']));
+    }
+}
+
+proptest! {
+    /// A pending authenticator is good for exactly [`PENDING_TOTP_TTL_MS`] from its start: the
+    /// moment it expires is the first one that is too late, nothing before it is, and once it has
+    /// expired it stays expired (nothing but a clock that went back revives it).
+    #[test]
+    fn a_pending_authenticator_lives_exactly_fifteen_minutes(
+        started in 0_i64..4_000_000_000_000,
+        offset in 0_i64..2_000_000,
+    ) {
+        let ends = pending_totp_expires_at(started);
+        prop_assert_eq!(ends, started + PENDING_TOTP_TTL_MS);
+        prop_assert!(!pending_totp_expired(started, ends - 1));
+        prop_assert!(pending_totp_expired(started, ends));
+        prop_assert!(pending_totp_expired(started, ends + offset));
+        prop_assert_eq!(
+            pending_totp_expired(started, started + offset),
+            offset >= PENDING_TOTP_TTL_MS
+        );
     }
 }

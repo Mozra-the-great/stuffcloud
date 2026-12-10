@@ -238,3 +238,189 @@ recovery code); a person who is being guessed against is told. The counter makes
 cost one more column write per attempt, inside the transaction that already ran. The locks and
 waits of the two paths (login, step-up) are one count, so splitting guesses between them gains
 nothing.
+
+## Addendum: hardening after the review of #281 and #286 (2026-12-10, #284)
+
+The reviews of the first two versions found nothing exploitable on its own, but several places
+where a second mistake would have been enough. This addendum closes them, states a bound more
+exactly than the one above, and says what was decided *against*. No decision above changes except
+where a point says so (decision 6: how a recovery code is stored).
+
+### 1. Challenges end when the password or the role changes
+
+A sign-in challenge is the proof "the password was right". A code phished together with the
+password stayed usable for the 5 minutes of the challenge, also after the owner had changed the
+password or reset it. `set_password`, `redeem_password_reset` and `set_role` (only when the role
+really changes) now delete the account's open challenges in the transaction that makes the change
+(`forget_challenges` in `crates/db/src/second_factor.rs`, the same call that switching the second
+factor off already used). The next second step with such a challenge is the one `401`
+(`Unknown`): no code is checked, used up or counted.
+
+### 2. A pending enrolment expires and belongs to a session
+
+`POST /account/totp` stored a secret that stayed pending for ever and that any session of the
+account could confirm. Now
+
+- it **expires after 15 minutes** (`PENDING_TOTP_TTL_MS`, counted from `credentials.created_at`,
+  the first millisecond that is too late is `created_at + 15 minutes`). Longer than a challenge or
+  a step-up (a person has to find the phone, install an app and scan a code), short enough that a
+  secret nobody confirmed does not linger in a database that holds secrets in plain text. The
+  periodic purge deletes expired pending credentials, `GET /account/second-factor` reports one as
+  `off` from the moment it ran out, and the answer of `POST /account/totp` carries `expires_at`;
+- it is **bound to the session that started it** (`credentials.enrolment_session_id`, migration
+  `0006`; session ids are never reused). `confirm` is checked against it: another session of the
+  same account, or an enrolment from before the migration (no session on record), answers `409`
+  and changes nothing. Starting again from another session moves the binding to it.
+
+Both refusals are `409 conflict` with a detail that says what to do (start again; confirm in the
+session that started it). They are refunds in the throttle: nothing was guessed.
+
+### 3. The challenge is not bound to the client (decided against)
+
+The idea: store a hash of the pre-session CSRF cookie of the password step with the challenge and
+require the same cookie at the second step. Not implemented, because it is cheap to build but does
+not buy what it promises:
+
+- an attacker who relays the login (a phishing proxy) *is* the client of both steps and has a
+  cookie jar of its own, so the binding holds exactly where nobody attacks;
+- the API is first-class (ADR 0010): a client with a bearer header or without a cookie jar has no
+  such cookie. An optional binding is bypassed by leaving the cookie out, a mandatory one breaks
+  every non-browser client of the login;
+- what a phished challenge is worth is bounded elsewhere: 5 minutes, 5 tries, single use, ended by
+  a password change (point 1), and every wrong code is counted for good (addendum above).
+
+### 4. The database files are owner-only
+
+The TOTP secret is stored in plain text until #152 (decision 4), so the file permissions *are* its
+protection. SQLite creates the database, `-wal` and `-shm` with 0644 minus the umask, readable by
+every user of the host on a bind mount. `Database::open` (so `serve` and the host commands) now, on
+Unix:
+
+- creates a missing database file with mode 0600 itself (the `-wal` and `-shm` take the mode of
+  the database file), and sets 0600 on an existing one and on its `-wal` and `-shm` when group or
+  others can read it (`crates/db/src/files.rs`). The process umask is not touched: `unsafe` is
+  forbidden in this workspace, and a umask of the process would also change the files of the sites;
+- `serve` logs a warning per file that is still group or world readable after that (a file of
+  another owner, a file system without modes: network or FAT mounts), with its path and mode, so
+  the operator learns it at the start and not from a leak.
+
+A second process that reads the database (the `edge` of ADR 0006, which does not exist yet) has
+to run as the same user; widening the mode on purpose is the operator's choice and costs the
+warning at every start. On other platforms (Windows) nothing is changed or reported: the rights of a file there come from
+the ACL of its directory, which the operator sets; `docs/SPEC.md` section 11 says so. This is an
+interim measure: the encryption of #152 (decision 4) replaces the reliance on file modes.
+
+### 5. A renamed dependency cannot bypass the crypto gate
+
+`scripts/ci/check_crypto.py` finds `sha1` in manifests by the dependency's key. A dependency
+declared as `foo = { package = "sha1" }` has another key. `deny.toml` now bans `sha1` with
+`wrappers = ["stuffcloud-core"]` (only a direct dependency of the crate that computes TOTP may use
+it, whatever it is called) and the legacy hashes `sha-1`, `sha1_smol`, `md5`, `md-5`, `md4`
+outright, so the dependency graph, which knows the real names, checks what the text scan cannot.
+A test keeps the two lists in step. `hmac` is *not* banned: HMAC is no weak primitive and the
+gate does not restrict it, so a ban would only get in the way of a later key derivation or token
+format.
+
+### 6. What the bound of the lock really is
+
+The addendum of #283 says 20 guesses succeed with probability under 6 in 10^5. That is the
+probability **per cycle**, and a cycle ends with every *right* second factor of the owner:
+NIST SP 800-63B counts *consecutive* failed attempts (rev. 3 section 5.2.2, rev. 4 section 3.2.2),
+and so do we, so the owner's own login restarts the count. For an attacker who knows the password
+and waits out the schedule between two of the owner's logins, the worst case is an owner who logs
+in once a day: the schedule lets 17 guesses through in 24 hours (6 at once, the sixth being the
+one that starts the pause, then waits of 1, 2, 4, 8, 16, 32, 64, 128 and 256 minutes and of 6
+hours: the 18th guess comes after 26.5 hours). At 3 in 10^6
+per guess (three steps are valid) that is 5.1 in 10^5 a day and about **1.8 % a year**, for an
+attacker who keeps the password and the schedule up for a whole year *and* is never noticed: the
+owner gets a mail at the 6th wrong code of every cycle (when a mailer is set up), every wrong code
+is an unsampled audit event, and `GET /account/second-factor` now shows `failed_attempts` and
+`last_failed_at` (point 7); a password change ends the whole scenario. The recovery codes are no
+way around the bound for the attacker: they have 80 bits and every wrong one is counted too.
+
+**Not implemented: a slowly decaying long-term counter** that a right second factor does not reset
+(for example one failure forgiven per week). It would cut the yearly figure, but
+
+- it adds a second persistent state, a second rule and a second place where an owner locks
+  themselves out: a person with a clumsy thumb and a daily login would reach it by accident, and
+  the cost of a false lock (a recovery code, or the operator) is larger than the 1.8 % it removes
+  for an attacker who has to be undetected for a year;
+- the signal that is missing in that scenario is not a counter but the *notice*, and that exists
+  (the mail per cycle, the audit events, the state endpoint). An operator who wants more watches
+  `stuffcloud_auth_rejections_total{reason="second_factor_failed"}` and the audit log.
+
+If a deployment needs the bound to hold for years, the fix is the passkey (A-04), not a stricter
+counter on a six-digit code.
+
+The mail about wrong codes names the app address as plain text (so a person with several
+instances knows which one wrote). A mail client may turn it into a link; it is the operator's own
+origin, never a link that does something. "No link" in the text above means: **no action link,
+no token, no code and no secret**.
+
+### 7. The state shows the count
+
+`GET /account/second-factor` returns `failed_attempts` (0 without an authenticator) and
+`last_failed_at` (only while the count is above 0), so an owner without a mailer sees an attack
+when they look, and a client can tell why it gets a `429`. The command `2fa-status` showed both
+already; CLI and API stay in step. Because the owner's own right code resets the count, the audit
+events remain what shows an attack that was over before the owner looked.
+
+### 8. A code that was not checked costs the address a failure
+
+A second step or step-up with the app paused or locked is not checked, so it is no guess and
+the account's count stays; it was *refunded* in the throttle of the client address. With a valid
+challenge (or session) in hand, that made an unthrottled loop of `IMMEDIATE` transactions possible
+(the answer never wrote anything, but the transaction took the write lock). It now counts as one
+failure of the client address, never of the account (`Reservation::blocked`): 21 per address and
+then the doubling waits of the address rule (A-03). A person on a paused app waits a minute
+anyway; one on a shared address is limited by the same rule as for wrong passwords.
+
+### 9. Recovery codes are stored with a salt of their own
+
+Decision 6 stored a recovery code as an unsalted, domain-separated SHA-256. Now each code gets 16
+fresh random bytes from the operating system (`recovery_entry`, `crates/db/src/second_factor.rs`;
+the `app` crate draws them) and is stored as `SHA-256(domain, salt, code)` next to its salt
+(`recovery_codes.salt`, migration `0006`). A request checks the account's unused rows (at most
+ten), each with its own salt, in constant time per comparison, and uses up the row with one
+`UPDATE` that matches an unused row only.
+
+**Against NIST SP 800-63B (rev. 3 section 5.1.2.2).** For a look-up secret below 112 bits of
+entropy the standard asks for a salt of at least 32 bits, unique per secret, and a suitable key
+derivation function with a cost factor. This meets the salt (128 bits, per code) and the approved
+hash. It does **not** add a cost factor, deliberately:
+
+- the cost factor exists to make guessing a low-entropy secret expensive. 80 random bits are not
+  guessable: with the salt every code is a search of 2^80 hashes of its own, no table is shared
+  between codes or accounts, and an iteration count of 10^4 to 10^5 would add 13 to 17 bits to
+  that, which does not change what an attacker can do;
+- whoever can read the database to attack the hashes offline reads the TOTP secrets in plain text
+  next to them (decision 4) and needs no recovery code: the hash protects nothing the file does
+  not already give away. When #152 encrypts the secrets, the recovery codes are the weakest row
+  left, and stretching them (PBKDF2 or Argon2id) becomes the thing to decide in that change;
+- a cost factor is paid on the one request of a person without a phone (ten rows, each hashed).
+
+**Migration `0006`.** The rows that exist keep their unsalted hash and `salt` NULL, and keep
+working: the server never knows a code, so it cannot rehash them, and invalidating them would lock
+out an owner who lost the phone on the day of the upgrade. They are checked as the unsalted hash
+they were, until they are used up or the owner asks for a new set
+(`POST /account/recovery-codes` replaces all rows, old and new); only the salted form is written
+from now on. A pending enrolment that exists at the migration has no session on record and
+expires after 15 minutes: the person starts it again.
+
+### 10. The migrations are tested on an existing database
+
+`migrations_five_and_six_keep_the_rows_of_an_existing_database` (`second_factor_tests.rs`) builds
+a database at schema version 4 with a password, an active and a pending TOTP credential,
+unsalted recovery codes, a session and an open challenge, runs `0005` and then `0006`, and
+checks the rows, the defaults, the checksums, that the old codes still work once, that a new set
+replaces them and that the table refuses a salt of the wrong length.
+
+### What a reviewer should verify
+
+- Points 1, 2 and 8 are in `crates/db/src/second_factor.rs`, `accounts.rs`, `auth.rs`
+  (`forget_challenges`, `confirm_totp`, `purge_pending_totp`) and `crates/app/src/throttle.rs`
+  (`Reservation::blocked`); every boundary has a test on both sides.
+- Point 4: the files are 0600 after `Database::open` on Unix, and the warning names a file only
+  when its mode could not be changed.
+- Point 9: the one `Sha256::new()` of the recovery code (`recovery_digest`) is the gate's reviewed
+  call site; the legacy form is the same function with an empty salt.

@@ -8,8 +8,9 @@
 //!   server (login name, app address, link), never from the request.
 //! - [`FailureMail`]: the notice to the owner of an account whose second factor is being guessed
 //!   (wrong codes in a row, #283), in both languages in one mail because an account has no
-//!   language of its own. It holds no secret, no code, no link and no address of the sender of
-//!   the codes (the server stores none).
+//!   language of its own. It holds no secret, no code, no token, no action link and no address of
+//!   the sender of the codes (the server stores none). The app address stands in the text as plain
+//!   words, which a mail client may show as a link: it is the operator's own origin.
 //! - [`retry_delay`]: the back-off between delivery attempts. A mail carries a one-time reset
 //!   token, so the attempts stop well before the token expires.
 //!

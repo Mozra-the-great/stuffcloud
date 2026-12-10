@@ -33,7 +33,9 @@ crates/core/    domain types + validation (SafeRelPath, Subdomain), API building
 crates/db/      SQLite (rusqlite, WAL): migrations/ + runner, resource store, audit log, bootstrap,
                 auth.rs (users, hashed sessions, timeouts, rotation, session cap, security audit events),
                 accounts.rs (passwords, registration, invitations, reset tokens, reset tokens for mail)
-                second_factor.rs (TOTP credential with replay guard, hashed recovery codes, sign-in challenges, step-up mark)
+                second_factor.rs (TOTP credential with replay guard, per-code salted recovery codes, sign-in challenges,
+                step-up mark, pending enrolment bound to a session and expiring, wrong-code count),
+                files.rs (database files owner-only on Unix, `exposed_files` for the warning at `serve`)
 crates/mail/    optional mailer, delivery side (lettre): message.rs (the message, injection-proof), transport.rs
                 (`Transport` seam, errors without server text, `Recording` for tests), smtp.rs (STARTTLS/TLS with
                 rustls + ring, system roots; ring has no post-quantum key exchange and stays on purpose, ADR 0015

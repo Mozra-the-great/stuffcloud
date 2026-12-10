@@ -15,7 +15,7 @@ use stuffcloud_core::account::{Email, Identifier, Login};
 use stuffcloud_core::session::{Role, UserKind};
 
 use crate::auth::{USER_KIND, User, actor, audit, end_all, read_user, user_from};
-use crate::second_factor::purge_challenges;
+use crate::second_factor::{forget_challenges, purge_challenges, purge_pending_totp};
 use crate::{Database, DbError, TokenHash};
 
 /// Audit kind of invitation rows.
@@ -384,8 +384,9 @@ impl Database {
     }
 
     /// Sets the password of an account, deletes its open reset token (a link issued before the
-    /// change must not undo it) and ends its sessions except `keep` (the session the change was
-    /// made from). Returns how many sessions ended.
+    /// change must not undo it) and its open sign-in challenges (a code phished for the old
+    /// password must not finish a login), and ends its sessions except `keep` (the session the
+    /// change was made from). Returns how many sessions ended.
     ///
     /// # Errors
     ///
@@ -404,6 +405,8 @@ impl Database {
         }
         store_password(&tx, user_id, hash, now)?;
         let _resets = tx.execute("DELETE FROM password_resets WHERE user_id = ?1", [user_id])?;
+        // A challenge proves "the password was right": the old password's proof ends with it.
+        let _challenges = forget_challenges(&tx, user_id)?;
         let who = actor(user_id);
         audit(
             &tx,
@@ -683,8 +686,8 @@ impl Database {
     }
 
     /// Redeems a password reset token: when it is valid at `now`, sets the password, deletes the
-    /// token and ends every session of the account. `None` when the token is unknown, used or
-    /// expired.
+    /// token and the account's open sign-in challenges and ends every session of the account.
+    /// `None` when the token is unknown, used or expired.
     ///
     /// # Errors
     ///
@@ -710,6 +713,7 @@ impl Database {
         let user = read_user(&tx, user_id)?.ok_or(DbError::UnknownUser(user_id))?;
         let _rows = tx.execute("DELETE FROM password_resets WHERE id = ?1", [id])?;
         store_password(&tx, user_id, password_hash, now)?;
+        let _challenges = forget_challenges(&tx, user_id)?;
         let who = actor(user_id);
         audit(
             &tx,
@@ -730,8 +734,8 @@ impl Database {
         Ok(Some(user))
     }
 
-    /// Deletes the invitations, reset tokens and sign-in challenges that have expired at `now`;
-    /// returns how many.
+    /// Deletes the invitations, reset tokens, sign-in challenges and pending TOTP enrolments that
+    /// have expired at `now`; returns how many.
     ///
     /// # Errors
     ///
@@ -742,10 +746,12 @@ impl Database {
         let invitations = tx.execute("DELETE FROM invitations WHERE expires_at <= ?1", [now])?;
         let resets = tx.execute("DELETE FROM password_resets WHERE expires_at <= ?1", [now])?;
         let challenges = purge_challenges(&tx, now)?;
+        let pending = purge_pending_totp(&tx, now)?;
         tx.commit()?;
         Ok(invitations
             .saturating_add(resets)
-            .saturating_add(challenges))
+            .saturating_add(challenges)
+            .saturating_add(pending))
     }
 }
 

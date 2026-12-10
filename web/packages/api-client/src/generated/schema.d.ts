@@ -824,6 +824,13 @@ export interface components {
         readonly SecondFactorState: {
             /** @description When it was activated (RFC 3339, UTC); only when active. */
             readonly enabled_at?: string | null;
+            /**
+             * Format: int32
+             * @description Wrong codes in a row since the last right second factor: after 5 the authenticator app is paused, at 20 it is locked, and a recovery code is never held back.
+             */
+            readonly failed_attempts: number;
+            /** @description When the latest wrong code was given (RFC 3339, UTC); only while `failed_attempts` is above 0. */
+            readonly last_failed_at?: string | null;
             /** @description When the current set of recovery codes was made (RFC 3339, UTC). */
             readonly recovery_codes_generated_at?: string | null;
             /**
@@ -990,6 +997,8 @@ export interface components {
             readonly algorithm: string;
             /** @description Digits of a code. */
             readonly digits: number;
+            /** @description When the enrolment runs out (RFC 3339, UTC): the first code must be confirmed before, by this session. */
+            readonly expires_at: string;
             /** @description Who the app lists the account under (the host of the app address). */
             readonly issuer: string;
             /**
@@ -1248,7 +1257,7 @@ export interface operations {
         };
         readonly requestBody?: never;
         readonly responses: {
-            /** @description The state of the authenticator and the recovery codes (never a secret or a code) */
+            /** @description The state of the authenticator, the recovery codes and the wrong second factors in a row (never a secret or a code); a pending authenticator that ran out counts as none */
             readonly 200: {
                 headers: {
                     readonly [name: string]: unknown;
@@ -1289,7 +1298,7 @@ export interface operations {
         };
         readonly requestBody?: never;
         readonly responses: {
-            /** @description A new secret is stored as pending and shown now, once; confirm it with a code from the app (an earlier pending secret is replaced) */
+            /** @description A new secret is stored as pending and shown now, once; confirm it with a code from the app, from this session, before `expires_at` (15 minutes; an earlier pending secret is replaced) */
             readonly 201: {
                 headers: {
                     readonly [name: string]: unknown;
@@ -1430,7 +1439,7 @@ export interface operations {
                     readonly "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description No authenticator is waiting for a code */
+            /** @description No authenticator is waiting for a code, it waited longer than 15 minutes, or another session started it */
             readonly 409: {
                 headers: {
                     readonly [name: string]: unknown;

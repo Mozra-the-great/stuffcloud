@@ -91,8 +91,9 @@ ALLOWLIST: dict[tuple[str, str], Allowed] = {
     ),
     ("crates/db/src/second_factor.rs", "sha2"): Allowed(
         1,
-        "recovery_hash: a recovery code is 80 random bits, stored as a domain-separated SHA-256 "
-        "(no salt or stretching needed at that entropy)",
+        "recovery_digest: a recovery code is 80 random bits, stored as a SHA-256 over a domain, a "
+        "fresh random salt of its own and the code (ADR 0020 addendum, #284; no stretching "
+        "needed at that entropy)",
     ),
     ("crates/db/src/store.rs", "sha2"): Allowed(
         1, "etag_for: the strong entity tag of a resource, a content hash and not a secret"

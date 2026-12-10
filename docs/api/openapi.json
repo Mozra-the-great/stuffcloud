@@ -108,7 +108,7 @@
             }
           },
           "403": {
-            "description": "The token lacks the scope account:write, or the Origin or CSRF check failed",
+            "description": "The token lacks the scope account:write, a token was used (this operation needs a browser session with a recent step-up), the session has not confirmed its password recently (step-up-required), or the Origin or CSRF check failed",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -139,6 +139,347 @@
           },
           "429": {
             "description": "Too many wrong passwords; see Retry-After",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int64",
+                  "minimum": 0
+                },
+                "description": "Seconds until the next attempt is checked"
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/account/recovery-codes": {
+      "post": {
+        "tags": [
+          "account"
+        ],
+        "summary": "`POST /api/v1/account/recovery-codes`.",
+        "operationId": "regenerateRecoveryCodes",
+        "parameters": [
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "description": "The CSRF token from GET /api/v1/auth/session",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Ten new codes, shown now, once; every earlier code stopped working",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecoveryCodes"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A browser session is needed (not an API token), and it must have confirmed the password recently (step-up-required), or the Origin or CSRF check failed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The account has no active authenticator",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/account/second-factor": {
+      "get": {
+        "tags": [
+          "account"
+        ],
+        "summary": "`GET /api/v1/account/second-factor`.",
+        "operationId": "getSecondFactor",
+        "responses": {
+          "200": {
+            "description": "The state of the authenticator and the recovery codes (never a secret or a code)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SecondFactorState"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token lacks the scope account:read",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/account/totp": {
+      "post": {
+        "tags": [
+          "account"
+        ],
+        "summary": "`POST /api/v1/account/totp`.",
+        "operationId": "beginTotp",
+        "parameters": [
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "description": "The CSRF token from GET /api/v1/auth/session",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "A new secret is stored as pending and shown now, once; confirm it with a code from the app (an earlier pending secret is replaced)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TotpEnrolment"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A browser session is needed (not an API token), and it must have confirmed the password recently (step-up-required), or the Origin or CSRF check failed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The account has an active authenticator; remove it first",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "account"
+        ],
+        "summary": "`DELETE /api/v1/account/totp`.",
+        "operationId": "disableTotp",
+        "parameters": [
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "description": "The CSRF token from GET /api/v1/auth/session",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "The authenticator and the recovery codes are removed; every other session of the account has ended when it was active"
+          },
+          "401": {
+            "description": "Not authenticated",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A browser session is needed (not an API token), and it must have confirmed the password recently (step-up-required), or the Origin or CSRF check failed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The account has no authenticator",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/account/totp/confirm": {
+      "post": {
+        "tags": [
+          "account"
+        ],
+        "summary": "`POST /api/v1/account/totp/confirm`.",
+        "operationId": "confirmTotp",
+        "parameters": [
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "description": "The CSRF token from GET /api/v1/auth/session",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "description": "The six digits the new authenticator app shows",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TotpConfirmRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The authenticator is active. The ten recovery codes are shown now, once; every other session of the account has ended",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecoveryCodes"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Malformed body",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A browser session is needed (not an API token), or the Origin or CSRF check failed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "No authenticator is waiting for a code",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Body is not JSON",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid fields: not six digits, a wrong code",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many wrong codes; see Retry-After",
             "headers": {
               "Retry-After": {
                 "schema": {
@@ -486,6 +827,16 @@
               }
             }
           },
+          "202": {
+            "description": "The password is right and the account has a second factor: nothing is logged in yet. Send the challenge with a code to POST /api/v1/auth/login/second-factor",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SecondFactorChallenge"
+                }
+              }
+            }
+          },
           "400": {
             "description": "Malformed body",
             "content": {
@@ -528,6 +879,119 @@
           },
           "422": {
             "description": "Invalid fields (empty or too long)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many failed attempts; see Retry-After",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int64",
+                  "minimum": 0
+                },
+                "description": "Seconds until the next attempt is checked"
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/auth/login/second-factor": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "`POST /api/v1/auth/login/second-factor`.",
+        "operationId": "loginSecondFactor",
+        "parameters": [
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "description": "The CSRF token from GET /api/v1/auth/session",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "description": "The challenge of the password step, and a code of the authenticator app or a recovery code",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SecondFactorLoginRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Logged in: the new session and its CSRF token (sets both cookies; the previous session of the browser has ended)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionState"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Malformed body",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The code is wrong, or the challenge is unknown, used up (five wrong codes) or expired: the same answer for all of them",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Origin or CSRF check failed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Body is not JSON",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid fields: the challenge is not a token, the code is neither six digits nor a recovery code",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -975,6 +1439,119 @@
           },
           "403": {
             "description": "Origin or CSRF check failed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/auth/step-up": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "`POST /api/v1/auth/step-up`.",
+        "operationId": "stepUp",
+        "parameters": [
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "description": "The CSRF token from GET /api/v1/auth/session",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "description": "The password again, and a code of the authenticator app or a recovery code when the account has a second factor",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StepUpRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The session counts as freshly authenticated until `expires_at`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StepUpState"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Malformed body",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No session",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A browser session is needed (not an API token), or the Origin or CSRF check failed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Body is not JSON",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid fields: a wrong password, a missing or wrong code",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many wrong attempts; see Retry-After",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int64",
+                  "minimum": 0
+                },
+                "description": "Seconds until the next attempt is checked"
+              }
+            },
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -2759,6 +3336,27 @@
           }
         }
       },
+      "RecoveryCodes": {
+        "type": "object",
+        "description": "`POST /api/v1/account/totp/confirm` and `POST /api/v1/account/recovery-codes`: the one time\nthe codes are shown.",
+        "required": [
+          "codes",
+          "generated_at"
+        ],
+        "properties": {
+          "codes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Ten codes, each usable once, written `ABCD-EFGH-IJKL-MNOP`. Only their hashes are\nstored: nothing can show them again."
+          },
+          "generated_at": {
+            "type": "string",
+            "description": "When the set was made (RFC 3339, UTC)."
+          }
+        }
+      },
       "RegisterRequest": {
         "type": "object",
         "description": "`POST /api/v1/auth/register`. The password policy is checked after these rules, by the\nserver (its minimum length and the offline list are deployment configuration).",
@@ -2926,6 +3524,92 @@
           "christmas"
         ]
       },
+      "SecondFactorChallenge": {
+        "type": "object",
+        "description": "`POST /api/v1/auth/login` for an account with a second factor (202): the password was right,\nthe login is not complete.",
+        "required": [
+          "second_factor_required",
+          "challenge",
+          "expires_at",
+          "methods"
+        ],
+        "properties": {
+          "challenge": {
+            "type": "string",
+            "description": "Send it with the code to `POST /api/v1/auth/login/second-factor`.",
+            "example": "0f1e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c4b5a69788796a5b4c3d2e1f0"
+          },
+          "expires_at": {
+            "type": "string",
+            "description": "When the challenge ends (RFC 3339, UTC)."
+          },
+          "methods": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "What the person may give: `totp` (six digits) or `recovery_code`."
+          },
+          "second_factor_required": {
+            "type": "boolean",
+            "description": "Always `true`: tells this answer from a started session."
+          }
+        }
+      },
+      "SecondFactorLoginRequest": {
+        "type": "object",
+        "description": "`POST /api/v1/auth/login/second-factor`: the second step of a login.",
+        "required": [
+          "challenge",
+          "code"
+        ],
+        "properties": {
+          "challenge": {
+            "type": "string",
+            "description": "The challenge the password step answered with."
+          },
+          "code": {
+            "type": "string",
+            "description": "The six digits of the authenticator app, or a recovery code.",
+            "example": "123456"
+          }
+        },
+        "additionalProperties": false
+      },
+      "SecondFactorState": {
+        "type": "object",
+        "description": "`GET /api/v1/account/second-factor`.",
+        "required": [
+          "totp",
+          "recovery_codes_remaining"
+        ],
+        "properties": {
+          "enabled_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "When it was activated (RFC 3339, UTC); only when active."
+          },
+          "recovery_codes_generated_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "When the current set of recovery codes was made (RFC 3339, UTC)."
+          },
+          "recovery_codes_remaining": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many recovery codes are unused.",
+            "minimum": 0
+          },
+          "totp": {
+            "$ref": "#/components/schemas/TotpStatus",
+            "description": "The state of the authenticator."
+          }
+        }
+      },
       "SecretRef": {
         "type": "object",
         "description": "A reference to a secret of the deployment configuration (the SMTP password).",
@@ -3001,6 +3685,13 @@
           "idle_expires_at": {
             "type": "string",
             "description": "The session ends at this time if it is not used before (RFC 3339, UTC)."
+          },
+          "step_up_expires_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Until when the session counts as freshly authenticated (RFC 3339, UTC): operations that\nneed a step-up (`step-up-required`) work until then. Absent once it has passed; send\n`POST /api/v1/auth/step-up` to start it again."
           }
         }
       },
@@ -3118,6 +3809,106 @@
           "starttls",
           "tls",
           "none"
+        ]
+      },
+      "StepUpRequest": {
+        "type": "object",
+        "description": "`POST /api/v1/auth/step-up`: the password again, and the second factor when the account has\none.",
+        "required": [
+          "password"
+        ],
+        "properties": {
+          "code": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The six digits of the authenticator app, or a recovery code (required when the account\nhas a second factor).",
+            "example": "123456"
+          },
+          "password": {
+            "type": "string",
+            "description": "The password of the account."
+          }
+        },
+        "additionalProperties": false
+      },
+      "StepUpState": {
+        "type": "object",
+        "description": "`POST /api/v1/auth/step-up`.",
+        "required": [
+          "expires_at"
+        ],
+        "properties": {
+          "expires_at": {
+            "type": "string",
+            "description": "Until when the session counts as freshly authenticated (RFC 3339, UTC)."
+          }
+        }
+      },
+      "TotpConfirmRequest": {
+        "type": "object",
+        "description": "`POST /api/v1/account/totp/confirm`: the first code from the new authenticator app.",
+        "required": [
+          "code"
+        ],
+        "properties": {
+          "code": {
+            "type": "string",
+            "description": "The six digits the authenticator app shows now.",
+            "example": "123456"
+          }
+        },
+        "additionalProperties": false
+      },
+      "TotpEnrolment": {
+        "type": "object",
+        "description": "`POST /api/v1/account/totp`: the one time the secret is shown.",
+        "required": [
+          "secret",
+          "uri",
+          "issuer",
+          "algorithm",
+          "digits",
+          "period"
+        ],
+        "properties": {
+          "algorithm": {
+            "type": "string",
+            "description": "The HMAC algorithm the app must use."
+          },
+          "digits": {
+            "type": "integer",
+            "description": "Digits of a code.",
+            "minimum": 0
+          },
+          "issuer": {
+            "type": "string",
+            "description": "Who the app lists the account under (the host of the app address)."
+          },
+          "period": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Seconds a code is valid."
+          },
+          "secret": {
+            "type": "string",
+            "description": "The secret in base32 (20 random bytes), for apps that take it typed.",
+            "example": "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ"
+          },
+          "uri": {
+            "type": "string",
+            "description": "The `otpauth://` URI of the secret (the content of the QR code)."
+          }
+        }
+      },
+      "TotpStatus": {
+        "type": "string",
+        "description": "The state of the authenticator.",
+        "enum": [
+          "off",
+          "pending",
+          "active"
         ]
       },
       "UserKind": {
@@ -3295,11 +4086,11 @@
     },
     {
       "name": "auth",
-      "description": "Sessions, the CSRF token, login, registration and password reset (SPEC 5.5 and 6)"
+      "description": "Sessions, the CSRF token, login with a second factor, step-up, registration and password reset (SPEC 5.5 and 6)"
     },
     {
       "name": "account",
-      "description": "The caller's own account (SPEC 6)"
+      "description": "The caller's own account: profile, password, authenticator and recovery codes (SPEC 6)"
     },
     {
       "name": "admin",

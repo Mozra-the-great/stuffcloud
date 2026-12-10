@@ -376,6 +376,22 @@ impl Reservation<'_> {
         Ok(())
     }
 
+    /// Allows or forbids known addresses to skip the account rule for this attempt (not behind
+    /// an unlisted proxy; [`Throttles::reserve_login`] takes the flag directly).
+    pub const fn with_exemptions(mut self, exemptions: bool) -> Self {
+        self.exemptions = exemptions;
+        self
+    }
+
+    /// Adds an account key that took no place and was not checked: a success forgets its
+    /// failures and makes the address known for it (when exemptions are allowed). Call it only
+    /// when the attempt has succeeded: a failure would count on the key like on any other. The
+    /// second step of a login uses it for the names the person may type, which it does not
+    /// know from the request.
+    pub fn remember(&mut self, account: AccountKey) {
+        self.accounts.push((account, false));
+    }
+
     /// The attempt failed: one failure for the address and every account key.
     pub fn failed(mut self, now: i64) {
         self.settle(Outcome::Failed, Outcome::Failed, now);

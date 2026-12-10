@@ -112,3 +112,10 @@ path = "fuzz_targets/smtp_settings.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "second_factor"
+path = "fuzz_targets/second_factor.rs"
+test = false
+doc = false
+bench = false

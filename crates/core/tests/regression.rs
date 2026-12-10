@@ -712,3 +712,178 @@ fn a_secret_value_is_never_echoed_in_a_field_error() {
         }
     }
 }
+
+/// A-05: texts that must never pass for a code, a recovery code or a secret: look-alike digits
+/// (Arabic-Indic, full width), signs, separators that are not spaces, control characters, hex,
+/// padding, a long input.
+#[test]
+fn second_factor_look_alikes_stay_refused() {
+    use stuffcloud_core::recovery::RecoveryCode;
+    use stuffcloud_core::second_factor::SecondFactor;
+    use stuffcloud_core::totp::{Code, Secret};
+    let not_codes = [
+        "",
+        "12345",
+        "1234567",
+        "+12345",
+        "-12345",
+        "1e5000",
+        "0x1234",
+        "12.456",
+        "12\t456",
+        "12\n456",
+        "123456\n",
+        "123456\0",
+        "\u{0661}\u{0662}\u{0663}\u{0664}\u{0665}\u{0666}",
+        "\u{ff11}\u{ff12}\u{ff13}\u{ff14}\u{ff15}\u{ff16}",
+        "１２３４５６",
+        "12 34 56 78",
+        "123456789012345678901234567890",
+    ];
+    for text in not_codes {
+        assert!(Code::parse(text).is_err(), "{text:?}");
+    }
+    let not_recovery = [
+        "",
+        "AAAA-AAAA-AAAA-AAA",
+        "AAAA-AAAA-AAAA-AAAAA",
+        // The digits 0, 1, 8 and 9 are not in the alphabet.
+        "AAAA-AAAA-AAAA-AAA0",
+        "AAAA-AAAA-AAAA-AAA1",
+        "AAAA-AAAA-AAAA-AAA8",
+        "AAAA-AAAA-AAAA-AAA9",
+        "AAAA=AAAA=AAAA=AAAA",
+        "AAAA_AAAA_AAAA_AAAA",
+        "AAAA\tAAAA\tAAAA\tAAAA",
+        "AAAA-AAAA-AAAA-AAAA\n",
+        "ÀAAA-AAAA-AAAA-AAAA",
+        "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+    ];
+    for text in not_recovery {
+        assert!(RecoveryCode::parse(text).is_err(), "{text:?}");
+        assert!(SecondFactor::parse(text).is_err(), "{text:?}");
+    }
+    let not_secrets = [
+        "",
+        "gezdgnbvgy3tqojqgezdgnbvgy3tqojq",
+        "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJ",
+        "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQA",
+        "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJ=",
+        "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJ0",
+        "GEZDGNBVGY3TQOJQ GEZDGNBVGY3TQOJQ",
+    ];
+    for (index, text) in not_secrets.into_iter().enumerate() {
+        assert!(Secret::parse(text).is_err(), "look-alike number {index}");
+    }
+}
+
+/// A-05: an issuer or account name cannot add a parameter, end the label or break the URI
+/// (the provisioning URI is shown as a QR code and typed into authenticator apps).
+#[test]
+fn provisioning_uri_injection_attempts_stay_encoded() {
+    use stuffcloud_core::totp::{Secret, provisioning_uri};
+    let secret = Secret::from_bytes([1; 20]);
+    for name in [
+        "evil&secret=AAAAAAAAAAAAAAAA",
+        "evil#fragment",
+        "a b",
+        "a:b",
+        "a/b?c=d",
+        "line\r\nbreak",
+        "%0d%0a",
+        "\u{202e}rtl",
+        "\0",
+        "ünï",
+    ] {
+        for (issuer, account) in [(name, "alice"), ("app.example.com", name), (name, name)] {
+            let uri = provisioning_uri(issuer, account, &secret);
+            assert!(uri.is_ascii(), "{uri}");
+            assert!(!uri.contains([' ', '\r', '\n', '\0', '#']), "{uri}");
+            let (label, query) = uri.split_once('?').unwrap();
+            assert_eq!(label.matches(':').count(), 2, "{uri}");
+            assert_eq!(query.matches('?').count(), 0, "{uri}");
+            assert_eq!(query.split('&').count(), 5, "{uri}");
+            assert_eq!(query.matches("secret=").count(), 1, "{uri}");
+        }
+    }
+}
+
+/// A-05: a code is accepted once, for the step it was made for or the neighbours, never for the
+/// steps before the last accepted one (a replay in the same or an earlier window).
+#[test]
+fn a_totp_code_is_never_accepted_twice() {
+    use stuffcloud_core::totp::{Secret, code_at, step_at, verify};
+    let secret = Secret::from_bytes(*b"12345678901234567890");
+    let now = 1_763_510_400_i64;
+    let step = step_at(now);
+    let code = code_at(&secret, u64::try_from(step).unwrap());
+    let accepted = verify(&secret, now, code, None);
+    assert_eq!(accepted, Some(step));
+    // The same code, in the same window and in the next two: refused once the step is recorded.
+    for later in [now, now + 30, now + 60] {
+        assert_eq!(verify(&secret, later, code, accepted), None, "{later}");
+    }
+    // A code of an earlier step than the last accepted one is refused, though inside the window.
+    let earlier = code_at(&secret, u64::try_from(step - 1).unwrap());
+    assert_eq!(verify(&secret, now, earlier, accepted), None);
+}
+
+/// A-05: step-up is for browser sessions that are fresh; a token never passes, whatever its
+/// scopes, and a stale session is told so only when it had the permission anyway.
+#[test]
+fn step_up_never_admits_a_token_or_a_stale_session() {
+    use stuffcloud_core::policy::{Account, Decision, Denial, Requirement, Subject, decide};
+    use stuffcloud_core::scope::{Area, Level, Permission, Scopes};
+    use stuffcloud_core::session::{Role, UserKind};
+    let permission = Permission::new(Area::Account, Level::Write);
+    let requirement = Requirement::StepUp(permission);
+    let person = |role| Account {
+        login: "alice",
+        kind: UserKind::Person,
+        role,
+    };
+    let scopes = Scopes::parse(["account:write", "admin:users:write"]).unwrap();
+    assert_eq!(
+        decide(
+            &Subject::Token {
+                owner: person(Role::Admin),
+                scopes: &scopes
+            },
+            requirement
+        ),
+        Decision::Deny(Denial::SessionRequired)
+    );
+    assert_eq!(
+        decide(&Subject::Anonymous, requirement),
+        Decision::Deny(Denial::Unauthenticated)
+    );
+    assert_eq!(
+        decide(&Subject::Session(person(Role::User)), requirement),
+        Decision::Deny(Denial::StepUpRequired)
+    );
+    assert_eq!(
+        decide(&Subject::FreshSession(person(Role::User)), requirement),
+        Decision::Allow
+    );
+    // A role without the permission is refused as such, fresh or not.
+    let admin_only = Requirement::StepUp(Permission::new(Area::AdminUsers, Level::Write));
+    for subject in [
+        Subject::Session(person(Role::User)),
+        Subject::FreshSession(person(Role::User)),
+    ] {
+        assert_eq!(
+            decide(&subject, admin_only),
+            Decision::Deny(Denial::InsufficientRole)
+        );
+    }
+    // A service account has no session at all.
+    let service = Account {
+        login: "robot",
+        kind: UserKind::Service,
+        role: Role::Admin,
+    };
+    assert_eq!(
+        decide(&Subject::FreshSession(service), requirement),
+        Decision::Deny(Denial::ServiceSession)
+    );
+}

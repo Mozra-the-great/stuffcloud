@@ -342,6 +342,56 @@ fn without_exemptions_a_login_makes_nothing_known() {
 }
 
 #[test]
+fn a_reservation_of_the_client_alone_takes_exemptions_and_remembered_keys_on_success() {
+    let throttles = Throttles::default();
+    let home = client("192.0.2.7");
+    let typed = account_key("alice");
+    // Without exemptions (the default of `reserve_client`) nothing becomes known.
+    let mut reservation = throttles.reserve_client(home, 0).unwrap();
+    reservation.add_account(id_key(1), 0).unwrap();
+    reservation.remember(typed);
+    reservation.succeeded(0);
+    assert_eq!(throttles.sizes()[3], 0);
+    // With them the account and every remembered key become known for the address; the
+    // remembered key took no place and holds nothing afterwards.
+    let mut reservation = throttles
+        .reserve_client(home, 0)
+        .unwrap()
+        .with_exemptions(true);
+    reservation.add_account(id_key(1), 0).unwrap();
+    reservation.remember(typed);
+    assert!(account_entry(&throttles, typed).is_none());
+    reservation.succeeded(0);
+    assert_eq!(throttles.sizes()[3], 2);
+    assert!(throttles.is_known(id_key(1), home, 0));
+    assert!(throttles.is_known(typed, home, 0));
+    assert!(account_entry(&throttles, typed).is_none());
+    // The known address skips the account rule of the id key in a later attempt.
+    for n in 0..12 {
+        let _ = fail_login(
+            &throttles,
+            client(&format!("198.51.100.{n}")),
+            id_key(1),
+            100,
+        );
+    }
+    assert!(
+        throttles
+            .reserve_client(client("203.0.113.9"), 100)
+            .unwrap()
+            .with_exemptions(true)
+            .add_account(id_key(1), 100)
+            .is_err()
+    );
+    let mut again = throttles
+        .reserve_client(home, 100)
+        .unwrap()
+        .with_exemptions(true);
+    again.add_account(id_key(1), 100).unwrap();
+    again.refund();
+}
+
+#[test]
 fn known_addresses_are_capped_per_account_and_never_pushed_out_by_others() {
     let mut known = KnownTable::default();
     let alice = account_key("alice");

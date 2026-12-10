@@ -461,7 +461,7 @@ impl PasswordPolicy {
 }
 
 /// Field errors for a text that must be at most `max` bytes and not empty.
-fn bounded(text: &str, max: usize, field: &str, errors: &mut Vec<FieldError>) {
+pub(crate) fn bounded(text: &str, max: usize, field: &str, errors: &mut Vec<FieldError>) {
     if text.is_empty() || text.len() > max {
         errors.push(FieldError::new(
             JsonPointer::root().key(field),
@@ -472,7 +472,7 @@ fn bounded(text: &str, max: usize, field: &str, errors: &mut Vec<FieldError>) {
 }
 
 /// A field error for a secret token (invitation, password reset) that is not well-formed.
-fn token_field(text: &str, field: &str, errors: &mut Vec<FieldError>) {
+pub(crate) fn token_field(text: &str, field: &str, errors: &mut Vec<FieldError>) {
     if let Err(error) = Token::parse(text.as_bytes()) {
         errors.push(FieldError::new(
             JsonPointer::root().key(field),

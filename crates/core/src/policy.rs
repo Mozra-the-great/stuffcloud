@@ -14,6 +14,11 @@
 //!   `admin`), so a higher role has everything a lower one has (SPEC 6: "all of the above").
 //! - An account with a session has the permissions of its role. A **service account** never
 //!   has a session ([`Denial::ServiceSession`]): it has tokens only.
+//! - A route that changes how an account proves who it is (the second factor, A-05) declares
+//!   [`Requirement::StepUp`]: the permission **and** a session whose owner entered the password
+//!   (and the second factor) again a short time ago ([`Subject::FreshSession`], see
+//!   [`crate::second_factor::step_up_active`]). A token never qualifies: it has no session to
+//!   step up.
 //! - A **token** has what its scopes grant intersected with what its owner's role has
 //!   ([`effective`]). It never exceeds its owner, and an admin scope stops working the moment
 //!   the owner is no longer an admin, because the role is read at every request.
@@ -91,6 +96,9 @@ pub enum Subject<'a> {
     Anonymous,
     /// A browser session of an account.
     Session(Account<'a>),
+    /// A browser session whose step-up is valid now (A-05): the same account, which entered
+    /// its password again a short time ago.
+    FreshSession(Account<'a>),
     /// An API token: its owner and its scopes.
     Token {
         /// The account the token belongs to.
@@ -106,7 +114,9 @@ impl<'a> Subject<'a> {
     pub const fn account(&self) -> Option<&Account<'a>> {
         match self {
             Self::Anonymous => None,
-            Self::Session(account) | Self::Token { owner: account, .. } => Some(account),
+            Self::Session(account)
+            | Self::FreshSession(account)
+            | Self::Token { owner: account, .. } => Some(account),
         }
     }
 }
@@ -123,6 +133,10 @@ pub enum Requirement {
     Session,
     /// A permission: the role (or, for a token, the scope and the owner's role) must have it.
     Permit(Permission),
+    /// A permission, and a browser session that stepped up a short time ago (A-05): changing the
+    /// second factor and the other things that must not follow from a stolen session alone.
+    /// Tokens never qualify.
+    StepUp(Permission),
 }
 
 impl Requirement {
@@ -133,6 +147,7 @@ impl Requirement {
             Self::Public => "public".to_owned(),
             Self::Session => "session".to_owned(),
             Self::Permit(permission) => permission.to_string(),
+            Self::StepUp(permission) => format!("{permission} (step-up)"),
         }
     }
 }
@@ -150,6 +165,9 @@ pub enum Denial {
     ServiceSession,
     /// The route needs a browser session and the caller used a token: answer 403.
     SessionRequired,
+    /// The route needs a recent step-up and the session has none (A-05): answer 403, the client
+    /// steps up and repeats the request.
+    StepUpRequired,
 }
 
 impl Denial {
@@ -162,6 +180,7 @@ impl Denial {
             Self::MissingScope => "missing_scope",
             Self::ServiceSession => "service_session",
             Self::SessionRequired => "session_required",
+            Self::StepUpRequired => "step_up_required",
         }
     }
 
@@ -204,7 +223,7 @@ fn permit(subject: &Subject<'_>, permission: Permission) -> Decision {
                 Decision::Deny(Denial::Unauthenticated)
             }
         }
-        Subject::Session(account) => match account.kind {
+        Subject::Session(account) | Subject::FreshSession(account) => match account.kind {
             UserKind::Service => Decision::Deny(Denial::ServiceSession),
             UserKind::Person if role_has(account.role, permission) => Decision::Allow,
             UserKind::Person => Decision::Deny(Denial::InsufficientRole),
@@ -229,12 +248,23 @@ pub fn decide(subject: &Subject<'_>, requirement: Requirement) -> Decision {
         Requirement::Session => match subject {
             Subject::Anonymous => Decision::Deny(Denial::Unauthenticated),
             Subject::Token { .. } => Decision::Deny(Denial::SessionRequired),
-            Subject::Session(account) => match account.kind {
+            Subject::Session(account) | Subject::FreshSession(account) => match account.kind {
                 UserKind::Person => Decision::Allow,
                 UserKind::Service => Decision::Deny(Denial::ServiceSession),
             },
         },
         Requirement::Permit(permission) => permit(subject, permission),
+        Requirement::StepUp(permission) => match subject {
+            Subject::Anonymous => Decision::Deny(Denial::Unauthenticated),
+            Subject::Token { .. } => Decision::Deny(Denial::SessionRequired),
+            Subject::FreshSession(_) => permit(subject, permission),
+            // The role and the kind are checked first: a refusal that no step-up can fix is
+            // not answered with "step up".
+            Subject::Session(_) => match permit(subject, permission) {
+                Decision::Allow => Decision::Deny(Denial::StepUpRequired),
+                refused @ Decision::Deny(_) => refused,
+            },
+        },
     }
 }
 
@@ -363,6 +393,10 @@ mod tests {
             Requirement::Permit(p("admin:zones:write")).label(),
             "admin:zones:write"
         );
+        assert_eq!(
+            Requirement::StepUp(p("account:write")).label(),
+            "account:write (step-up)"
+        );
     }
 
     #[test]
@@ -373,6 +407,7 @@ mod tests {
             Subject::Anonymous,
             Subject::Session(person(Role::User)),
             Subject::Session(account(UserKind::Service, Role::Admin)),
+            Subject::FreshSession(person(Role::User)),
             Subject::Token {
                 owner: person(Role::User),
                 scopes: &nothing,
@@ -395,17 +430,21 @@ mod tests {
             Decision::Deny(Denial::Unauthenticated)
         );
         for role in Role::ALL {
-            assert_eq!(
-                decide(&Subject::Session(person(role)), Requirement::Session),
-                Decision::Allow
-            );
-            assert_eq!(
-                decide(
-                    &Subject::Session(account(UserKind::Service, role)),
-                    Requirement::Session
-                ),
-                Decision::Deny(Denial::ServiceSession)
-            );
+            for session in [
+                Subject::Session(person(role)),
+                Subject::FreshSession(person(role)),
+            ] {
+                assert_eq!(decide(&session, Requirement::Session), Decision::Allow);
+            }
+            for session in [
+                Subject::Session(account(UserKind::Service, role)),
+                Subject::FreshSession(account(UserKind::Service, role)),
+            ] {
+                assert_eq!(
+                    decide(&session, Requirement::Session),
+                    Decision::Deny(Denial::ServiceSession)
+                );
+            }
             assert_eq!(
                 decide(
                     &Subject::Token {
@@ -416,6 +455,90 @@ mod tests {
                 ),
                 Decision::Deny(Denial::SessionRequired)
             );
+        }
+    }
+
+    #[test]
+    fn a_fresh_session_has_the_permissions_of_its_role_too() {
+        for role in Role::ALL {
+            for (name, _, lowest) in MATRIX {
+                let decision = decide(
+                    &Subject::FreshSession(person(role)),
+                    Requirement::Permit(p(name)),
+                );
+                if role >= lowest {
+                    assert_eq!(decision, Decision::Allow, "{role:?} {name}");
+                } else {
+                    assert_eq!(decision, Decision::Deny(Denial::InsufficientRole));
+                }
+            }
+            assert_eq!(
+                effective(&Subject::FreshSession(person(role))),
+                role_permissions(role)
+            );
+            let service = Subject::FreshSession(account(UserKind::Service, role));
+            assert_eq!(
+                decide(&service, Requirement::Permit(p("sites:read"))),
+                Decision::Deny(Denial::ServiceSession)
+            );
+        }
+    }
+
+    #[test]
+    fn a_step_up_route_needs_the_permission_and_a_fresh_session() {
+        let scopes = Scopes::of(Permission::all());
+        for (name, _, lowest) in MATRIX {
+            let needed = Requirement::StepUp(p(name));
+            // Anonymous clients are never let in, not even where the permission is theirs.
+            assert_eq!(
+                decide(&Subject::Anonymous, needed),
+                Decision::Deny(Denial::Unauthenticated),
+                "{name}"
+            );
+            for role in Role::ALL {
+                let allowed = role >= lowest;
+                // Without a step-up: refused, with the reason that can be fixed by a step-up
+                // only when the role is not the problem.
+                assert_eq!(
+                    decide(&Subject::Session(person(role)), needed),
+                    if allowed {
+                        Decision::Deny(Denial::StepUpRequired)
+                    } else {
+                        Decision::Deny(Denial::InsufficientRole)
+                    },
+                    "{role:?} {name}"
+                );
+                assert_eq!(
+                    decide(&Subject::FreshSession(person(role)), needed),
+                    if allowed {
+                        Decision::Allow
+                    } else {
+                        Decision::Deny(Denial::InsufficientRole)
+                    },
+                    "{role:?} {name}"
+                );
+                // A token has no session to step up, whatever its scopes and its owner.
+                assert_eq!(
+                    decide(
+                        &Subject::Token {
+                            owner: person(role),
+                            scopes: &scopes
+                        },
+                        needed
+                    ),
+                    Decision::Deny(Denial::SessionRequired),
+                    "{role:?} {name}"
+                );
+                for session in [
+                    Subject::Session(account(UserKind::Service, role)),
+                    Subject::FreshSession(account(UserKind::Service, role)),
+                ] {
+                    assert_eq!(
+                        decide(&session, needed),
+                        Decision::Deny(Denial::ServiceSession)
+                    );
+                }
+            }
         }
     }
 
@@ -562,6 +685,7 @@ mod tests {
             (Denial::MissingScope, "missing_scope", false),
             (Denial::ServiceSession, "service_session", false),
             (Denial::SessionRequired, "session_required", false),
+            (Denial::StepUpRequired, "step_up_required", false),
         ];
         for (denial, code, unauthenticated) in all {
             assert_eq!(denial.code(), code);
@@ -578,6 +702,10 @@ mod tests {
         assert_eq!(
             Subject::Session(person(Role::User)).account(),
             Some(&person(Role::User))
+        );
+        assert_eq!(
+            Subject::FreshSession(person(Role::Moderator)).account(),
+            Some(&person(Role::Moderator))
         );
         assert_eq!(
             Subject::Token {

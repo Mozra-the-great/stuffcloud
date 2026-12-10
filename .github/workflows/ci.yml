@@ -77,7 +77,7 @@ jobs:
       # Crypto misuse gate (#148): compensates the repository-wide CodeQL excludes of
       # rust/hard-coded-cryptographic-value and rust/weak-sensitive-data-hashing. Salted
       # password hashes, keys from literal bytes and SHA-2 may appear in product code only at
-      # the reviewed call sites listed with their reasons; MD5, MD4 and SHA-1 never.
+      # the reviewed call sites listed with their reasons; MD5 and MD4 never; SHA-1 only as the HMAC-SHA1 of TOTP (ADR 0020).
       - name: No crypto misuse in product code
         run: python3 scripts/ci/check_crypto.py
 
@@ -264,7 +264,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        target: [safe_rel_path, subdomain, entity_tags, write_query, writable_body, cookie_header, origin, csrf_check, authorization, scope, account, forwarded_for, smtp_settings]
+        target: [safe_rel_path, subdomain, entity_tags, write_query, writable_body, cookie_header, origin, csrf_check, authorization, scope, account, forwarded_for, smtp_settings, second_factor]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

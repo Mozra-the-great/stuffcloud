@@ -10,6 +10,8 @@
 //!   rotation, logout, the session cap, and the security events of the audit log.
 //! - [`accounts`] holds local accounts (A-03): passwords, registration, invitations and
 //!   password reset tokens.
+//! - [`second_factor`] holds the second factor (A-05): the TOTP credential and its replay
+//!   protection, recovery codes, sign-in challenges and step-up.
 //!
 //! The crate is synchronous (`rusqlite`). One connection is shared behind a mutex: SQLite
 //! has a single writer anyway, and the `app` crate calls every method from
@@ -19,6 +21,7 @@
 pub mod accounts;
 pub mod auth;
 pub mod migrate;
+pub mod second_factor;
 pub mod store;
 
 use std::path::Path;
@@ -35,6 +38,10 @@ pub use auth::{
     NewSession, RoleChange, Session, SessionLookup, TOUCH_INTERVAL_MS, TokenHash, User, token_hash,
 };
 pub use migrate::{MIGRATIONS, Migration, MigrationReport};
+pub use second_factor::{
+    ChallengeOutcome, Confirmation, Enrolment, FactorOutcome, RecoveryHash, SecondFactorStatus,
+    StepUpOutcome, TotpState, Used, recovery_hash,
+};
 pub use store::{
     AuditEntry, BootstrapOutcome, Change, DeleteOutcome, Preconditions, PutOutcome, Stored,
     WriteContext, Written,
@@ -208,10 +215,10 @@ mod tests {
             db.check_schema(),
             Err(DbError::SchemaOutdated {
                 found: 0,
-                expected: 3
+                expected: 4
             })
         ));
-        assert_eq!(db.migrate().unwrap().applied, vec![1, 2, 3]);
+        assert_eq!(db.migrate().unwrap().applied, vec![1, 2, 3, 4]);
         db.check_schema().unwrap();
         assert_eq!(db.migrate().unwrap().applied, Vec::<u32>::new());
         let conn = db.lock().unwrap();

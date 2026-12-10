@@ -11,7 +11,7 @@ same gates but not listed. WASM modules, ML models, fonts and data files that
 come from neither package manager are in
 [`THIRD-PARTY-ASSETS.md`](THIRD-PARTY-ASSETS.md).
 
-## Rust (177)
+## Rust (179)
 
 | Name | Version | License | Source |
 |---|---|---|---|
@@ -57,6 +57,7 @@ come from neither package manager are in
 | getrandom | 0.4.3 | MIT OR Apache-2.0 | [crates.io](https://crates.io/crates/getrandom/0.4.3) |
 | hashbrown | 0.17.1 | MIT OR Apache-2.0 | [crates.io](https://crates.io/crates/hashbrown/0.17.1) |
 | hashlink | 0.12.2 | MIT OR Apache-2.0 | [crates.io](https://crates.io/crates/hashlink/0.12.2) |
+| hmac | 0.13.0 | MIT OR Apache-2.0 | [crates.io](https://crates.io/crates/hmac/0.13.0) |
 | http | 1.5.0 | MIT OR Apache-2.0 | [crates.io](https://crates.io/crates/http/1.5.0) |
 | http-body | 1.1.0 | MIT | [crates.io](https://crates.io/crates/http-body/1.1.0) |
 | http-body-util | 0.1.5 | MIT | [crates.io](https://crates.io/crates/http-body-util/0.1.5) |
@@ -124,6 +125,7 @@ come from neither package manager are in
 | serde_derive | 1.0.230 | MIT OR Apache-2.0 | [crates.io](https://crates.io/crates/serde_derive/1.0.230) |
 | serde_json | 1.0.157 | MIT OR Apache-2.0 | [crates.io](https://crates.io/crates/serde_json/1.0.157) |
 | serde_path_to_error | 0.1.20 | MIT OR Apache-2.0 | [crates.io](https://crates.io/crates/serde_path_to_error/0.1.20) |
+| sha1 | 0.11.0 | MIT OR Apache-2.0 | [crates.io](https://crates.io/crates/sha1/0.11.0) |
 | sha2 | 0.11.3 | MIT OR Apache-2.0 | [crates.io](https://crates.io/crates/sha2/0.11.3) |
 | sharded-slab | 0.1.7 | MIT | [crates.io](https://crates.io/crates/sharded-slab/0.1.7) |
 | shlex | 2.0.1 | MIT OR Apache-2.0 | [crates.io](https://crates.io/crates/shlex/2.0.1) |

@@ -16,12 +16,17 @@ use crate::mail_api::{self, Features};
 use crate::metrics;
 use crate::problem::ProblemBody;
 use crate::resource::{FieldChange, ResourceMeta, WriteChange};
+use crate::second_factor::{
+    self, RecoveryCodes, SecondFactorChallenge, SecondFactorState, StepUpState, TotpEnrolment,
+    TotpStatus,
+};
 use crate::sessions::{self, EndedSessions, SessionState, SessionTimes, SessionUser};
 use crate::settings;
 use stuffcloud_core::account::{
     InvitationRequest, LoginRequest, PasswordChangeRequest, PasswordResetRequest, RegisterRequest,
 };
 use stuffcloud_core::mail::ResetMailRequest;
+use stuffcloud_core::second_factor::{SecondFactorLoginRequest, StepUpRequest, TotpConfirmRequest};
 
 /// The API description.
 #[derive(Debug, OpenApi)]
@@ -46,6 +51,13 @@ use stuffcloud_core::mail::ResetMailRequest;
         mail_api::get_features,
         accounts::get_account,
         accounts::change_password,
+        second_factor::get_second_factor,
+        second_factor::begin_totp,
+        second_factor::confirm_totp,
+        second_factor::disable_totp,
+        second_factor::regenerate_recovery_codes,
+        second_factor::login_second_factor,
+        second_factor::step_up,
         invitations::create_invitation,
         invitations::list_invitations,
         invitations::revoke_invitation,
@@ -78,6 +90,15 @@ use stuffcloud_core::mail::ResetMailRequest;
         PasswordResetRequest,
         PasswordChangeRequest,
         AccountProfile,
+        SecondFactorLoginRequest,
+        TotpConfirmRequest,
+        StepUpRequest,
+        SecondFactorState,
+        TotpStatus,
+        TotpEnrolment,
+        RecoveryCodes,
+        SecondFactorChallenge,
+        StepUpState,
         InvitationRequest,
         InvitationCreated,
         InvitationView,
@@ -88,8 +109,8 @@ use stuffcloud_core::mail::ResetMailRequest;
     )),
     tags(
         (name = "operations", description = "Probes, metrics and the API description"),
-        (name = "auth", description = "Sessions, the CSRF token, login, registration and password reset (SPEC 5.5 and 6)"),
-        (name = "account", description = "The caller's own account (SPEC 6)"),
+        (name = "auth", description = "Sessions, the CSRF token, login with a second factor, step-up, registration and password reset (SPEC 5.5 and 6)"),
+        (name = "account", description = "The caller's own account: profile, password, authenticator and recovery codes (SPEC 6)"),
         (name = "admin", description = "Administration: invitations and reset links (SPEC 6)"),
         (name = "settings", description = "Instance-wide settings groups (SPEC 10.3)"),
     ),

@@ -1,0 +1,674 @@
+//! The second factor of an account (A-05, SPEC 6, ADR 0020): TOTP enrolment, recovery codes,
+//! the second step of a login and step-up re-authentication.
+//!
+//! All paths are below `/api/v1`:
+//!
+//! - `GET /account/second-factor` (`account:read`): the state of the authenticator and how many
+//!   recovery codes are left. Never a secret.
+//! - `POST /account/totp` (`account:write`, step-up): starts an enrolment and answers with the
+//!   new secret and its `otpauth://` URI **once**; the secret is stored pending and never
+//!   returned or logged again.
+//! - `POST /account/totp/confirm` (browser session): the first code of the new app activates
+//!   it, answers with the ten recovery codes **once**, and ends the account's other sessions.
+//! - `DELETE /account/totp` (`account:write`, step-up): switches the second factor off.
+//! - `POST /account/recovery-codes` (`account:write`, step-up): a new set of ten; the old
+//!   ones stop working.
+//! - `POST /auth/login/second-factor` (public): the second step of a login, with the challenge
+//!   the password step answered with (202) and a code or a recovery code.
+//! - `POST /auth/step-up` (browser session): the password (and a code) again; the session
+//!   counts as freshly authenticated for five minutes. Which routes need it is declared with
+//!   the route (`Requirement::StepUp`, [`crate::server`]); the guard answers `step-up-required`.
+//!
+//! Every attempt at a code or a password is throttled like the password step of a login
+//! ([`crate::throttle`]): by client address and by the account's id, a wrong one is a failure,
+//! and the account's count is shared with the password step. A challenge also ends after five
+//! wrong codes. Every wrong second step gets the same answer, whatever the reason.
+
+use axum::Json;
+use axum::body::Body;
+use axum::extract::State;
+use axum::http::request::Parts;
+use axum::http::{Request, StatusCode};
+use axum::response::{IntoResponse, Response};
+use serde::Serialize;
+use stuffcloud_core::account::{Identifier, Login};
+use stuffcloud_core::field::FieldErrorCode;
+use stuffcloud_core::recovery::{CODE_BYTES, COUNT, RecoveryCode, set_from};
+use stuffcloud_core::second_factor::{
+    SecondFactor, SecondFactorLoginRequest, StepUpRequest, TotpConfirmRequest, fresh_until,
+};
+use stuffcloud_core::token::Token;
+use stuffcloud_core::totp::{Code, Secret, provisioning_uri};
+use stuffcloud_db::{
+    ChallengeOutcome, Confirmation, Enrolment, RecoveryHash, SecondFactorStatus, StepUpOutcome,
+    TotpState, User, recovery_hash, token_hash,
+};
+use utoipa::ToSchema;
+
+use crate::accounts::{
+    REASON_LOGIN_FAILED, audit_failed_login, caller, client_of, field, parse_body,
+    session_response, throttled, verify_reserved,
+};
+use crate::auth::{new_token, note_rejection, start_session};
+use crate::problem::{Problem, ProblemBody, ProblemKind};
+use crate::resource::rfc3339;
+use crate::sessions::SessionState;
+use crate::state::AppState;
+use crate::throttle::{account_key, id_key};
+
+/// Route of the second-factor state below `/api/v1`.
+pub const SECOND_FACTOR_PATH: &str = "/account/second-factor";
+/// Route of the authenticator below `/api/v1`.
+pub const TOTP_PATH: &str = "/account/totp";
+/// Route of the confirmation of the authenticator below `/api/v1`.
+pub const TOTP_CONFIRM_PATH: &str = "/account/totp/confirm";
+/// Route of the recovery codes below `/api/v1`.
+pub const RECOVERY_CODES_PATH: &str = "/account/recovery-codes";
+/// Route of the second step of a login below `/api/v1`.
+pub const LOGIN_SECOND_FACTOR_PATH: &str = "/auth/login/second-factor";
+/// Route of the step-up below `/api/v1`.
+pub const STEP_UP_PATH: &str = "/auth/step-up";
+
+/// The detail of every failed second step of a login, whatever the reason (a wrong code, a used
+/// or unknown challenge, an expired one).
+pub const INVALID_SECOND_FACTOR: &str =
+    "the code is wrong or the sign-in has expired; log in again if it keeps failing";
+
+/// The ways a person can give a second factor, as the challenge lists them.
+pub const METHODS: [&str; 2] = ["totp", "recovery_code"];
+
+/// The state of the authenticator.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum TotpStatus {
+    /// None: logging in needs the password only.
+    Off,
+    /// A secret was issued and no code confirmed it: logging in needs the password only.
+    Pending,
+    /// Logging in needs a code of the app or a recovery code too.
+    Active,
+}
+
+/// `GET /api/v1/account/second-factor`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
+pub struct SecondFactorState {
+    /// The state of the authenticator.
+    pub totp: TotpStatus,
+    /// When it was activated (RFC 3339, UTC); only when active.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub enabled_at: Option<String>,
+    /// How many recovery codes are unused.
+    pub recovery_codes_remaining: u64,
+    /// When the current set of recovery codes was made (RFC 3339, UTC).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub recovery_codes_generated_at: Option<String>,
+}
+
+/// `POST /api/v1/account/totp`: the one time the secret is shown.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
+pub struct TotpEnrolment {
+    /// The secret in base32 (20 random bytes), for apps that take it typed.
+    #[schema(example = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ")]
+    pub secret: String,
+    /// The `otpauth://` URI of the secret (the content of the QR code).
+    pub uri: String,
+    /// Who the app lists the account under (the host of the app address).
+    pub issuer: String,
+    /// The HMAC algorithm the app must use.
+    pub algorithm: String,
+    /// Digits of a code.
+    pub digits: usize,
+    /// Seconds a code is valid.
+    pub period: i64,
+}
+
+/// `POST /api/v1/account/totp/confirm` and `POST /api/v1/account/recovery-codes`: the one time
+/// the codes are shown.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
+pub struct RecoveryCodes {
+    /// Ten codes, each usable once, written `ABCD-EFGH-IJKL-MNOP`. Only their hashes are
+    /// stored: nothing can show them again.
+    pub codes: Vec<String>,
+    /// When the set was made (RFC 3339, UTC).
+    pub generated_at: String,
+}
+
+/// `POST /api/v1/auth/login` for an account with a second factor (202): the password was right,
+/// the login is not complete.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
+pub struct SecondFactorChallenge {
+    /// Always `true`: tells this answer from a started session.
+    pub second_factor_required: bool,
+    /// Send it with the code to `POST /api/v1/auth/login/second-factor`.
+    #[schema(example = "0f1e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c4b5a69788796a5b4c3d2e1f0")]
+    pub challenge: String,
+    /// When the challenge ends (RFC 3339, UTC).
+    pub expires_at: String,
+    /// What the person may give: `totp` (six digits) or `recovery_code`.
+    pub methods: Vec<String>,
+}
+
+/// `POST /api/v1/auth/step-up`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
+pub struct StepUpState {
+    /// Until when the session counts as freshly authenticated (RFC 3339, UTC).
+    pub expires_at: String,
+}
+
+/// Fresh random bytes.
+fn random<const N: usize>() -> Result<[u8; N], Problem> {
+    let mut bytes = [0_u8; N];
+    getrandom::fill(&mut bytes).map_err(|error| Problem::internal(&error))?;
+    Ok(bytes)
+}
+
+/// A new set of recovery codes and their hashes.
+fn new_recovery_set() -> Result<(Vec<RecoveryCode>, Vec<RecoveryHash>), Problem> {
+    let mut random_codes = [[0_u8; CODE_BYTES]; COUNT];
+    for code in &mut random_codes {
+        *code = random::<CODE_BYTES>()?;
+    }
+    let codes = set_from(&random_codes);
+    let hashes = codes.iter().map(recovery_hash).collect();
+    Ok((codes, hashes))
+}
+
+/// The recovery codes as they are shown.
+fn show_codes(codes: &[RecoveryCode], generated_at: i64) -> Result<RecoveryCodes, Problem> {
+    Ok(RecoveryCodes {
+        codes: codes.iter().map(RecoveryCode::to_text).collect(),
+        generated_at: rfc3339(generated_at)?,
+    })
+}
+
+/// The account of the caller and the id of its session (none for a token).
+fn identity(parts: &Parts) -> Result<(User, Option<i64>), Problem> {
+    let authentication = caller(parts)?;
+    let user = authentication
+        .user()
+        .cloned()
+        .ok_or_else(|| Problem::internal(&"an authenticated caller without an account"))?;
+    Ok((user, authentication.session().map(|session| session.id)))
+}
+
+fn describe_state(status: SecondFactorStatus) -> Result<SecondFactorState, Problem> {
+    Ok(SecondFactorState {
+        totp: match status.totp {
+            TotpState::Off => TotpStatus::Off,
+            TotpState::Pending => TotpStatus::Pending,
+            TotpState::Active => TotpStatus::Active,
+        },
+        enabled_at: status.enabled_at.map(rfc3339).transpose()?,
+        recovery_codes_remaining: u64::try_from(status.recovery_codes_remaining)
+            .unwrap_or(u64::MAX),
+        recovery_codes_generated_at: status
+            .recovery_codes_generated_at
+            .map(rfc3339)
+            .transpose()?,
+    })
+}
+
+async fn state_inner(state: &AppState, request: Request<Body>) -> Result<Response, Problem> {
+    let (parts, _body) = request.into_parts();
+    let (user, _session) = identity(&parts)?;
+    let user_id = user.id;
+    let status = state.db(move |db| db.second_factor_status(user_id)).await?;
+    Ok(Json(describe_state(status)?).into_response())
+}
+
+/// `GET /api/v1/account/second-factor`.
+#[utoipa::path(
+    get,
+    path = "/api/v1/account/second-factor",
+    tag = "account",
+    operation_id = "getSecondFactor",
+    responses(
+        (status = 200, description = "The state of the authenticator and the recovery codes (never a secret or a code)", body = SecondFactorState),
+        (status = 401, description = "Not authenticated", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 403, description = "The token lacks the scope account:read", body = ProblemBody, content_type = "application/problem+json"),
+    ),
+)]
+pub async fn get_second_factor(State(state): State<AppState>, request: Request<Body>) -> Response {
+    state_inner(&state, request)
+        .await
+        .unwrap_or_else(IntoResponse::into_response)
+}
+
+async fn begin_inner(state: &AppState, request: Request<Body>) -> Result<Response, Problem> {
+    let (parts, _body) = request.into_parts();
+    let (user, _session) = identity(&parts)?;
+    let user_id = user.id;
+    let secret = Secret::from_bytes(random()?);
+    let issuer = state.auth().app_origin.host().to_owned();
+    let now = state.now_millis();
+    let stored = secret.clone();
+    match state
+        .db(move |db| db.begin_totp(user_id, &stored, now))
+        .await?
+    {
+        Enrolment::Started => {}
+        Enrolment::AlreadyActive => {
+            return Err(Problem::with_detail(
+                ProblemKind::Conflict,
+                "the account has an authenticator already; remove it with DELETE /api/v1/account/totp first",
+            ));
+        }
+    }
+    let uri = provisioning_uri(&issuer, &user.login, &secret);
+    Ok((
+        StatusCode::CREATED,
+        Json(TotpEnrolment {
+            secret: secret.to_base32(),
+            uri,
+            issuer,
+            algorithm: "SHA1".to_owned(),
+            digits: stuffcloud_core::totp::DIGITS,
+            period: stuffcloud_core::totp::PERIOD_SECS,
+        }),
+    )
+        .into_response())
+}
+
+/// `POST /api/v1/account/totp`.
+#[utoipa::path(
+    post,
+    path = "/api/v1/account/totp",
+    tag = "account",
+    operation_id = "beginTotp",
+    params(
+        ("X-CSRF-Token" = String, Header, description = "The CSRF token from GET /api/v1/auth/session"),
+    ),
+    responses(
+        (status = 201, description = "A new secret is stored as pending and shown now, once; confirm it with a code from the app (an earlier pending secret is replaced)", body = TotpEnrolment),
+        (status = 401, description = "Not authenticated", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 403, description = "A browser session is needed (not an API token), and it must have confirmed the password recently (step-up-required), or the Origin or CSRF check failed", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 409, description = "The account has an active authenticator; remove it first", body = ProblemBody, content_type = "application/problem+json"),
+    ),
+)]
+pub async fn begin_totp(State(state): State<AppState>, request: Request<Body>) -> Response {
+    begin_inner(&state, request)
+        .await
+        .unwrap_or_else(IntoResponse::into_response)
+}
+
+async fn confirm_inner(state: &AppState, request: Request<Body>) -> Result<Response, Problem> {
+    let (parts, body) = request.into_parts();
+    let (user, session) = identity(&parts)?;
+    let user_id = user.id;
+    let form: TotpConfirmRequest = parse_body(state, &parts, body).await?;
+    let code = Code::parse(&form.code).map_err(|error| Problem::internal(&error))?;
+    let client = client_of(state, &parts);
+    let method = parts.method.as_str();
+    let now = state.now_millis();
+    let reservation = state
+        .accounts()
+        .throttles()
+        .reserve_login(client.bucket, id_key(user_id), false, now)
+        .map_err(|wait| throttled(state, wait, method))?;
+    let (codes, hashes) = new_recovery_set()?;
+    let confirmation = state
+        .db(move |db| db.confirm_totp(user_id, &code, &hashes, session, now))
+        .await?;
+    match confirmation {
+        Confirmation::Confirmed { .. } => {
+            reservation.refund();
+            Ok(Json(show_codes(&codes, now)?).into_response())
+        }
+        Confirmation::NothingPending => {
+            reservation.refund();
+            Err(Problem::with_detail(
+                ProblemKind::Conflict,
+                "no authenticator is waiting for a code; start one with POST /api/v1/account/totp",
+            ))
+        }
+        Confirmation::WrongCode => {
+            reservation.failed(now);
+            note_rejection(state, REASON_LOGIN_FAILED, method);
+            Err(field(
+                "code",
+                FieldErrorCode::InvalidValue,
+                "the code is wrong or outside the time window; check the clock of the phone",
+            ))
+        }
+    }
+}
+
+/// `POST /api/v1/account/totp/confirm`.
+#[utoipa::path(
+    post,
+    path = "/api/v1/account/totp/confirm",
+    tag = "account",
+    operation_id = "confirmTotp",
+    params(
+        ("X-CSRF-Token" = String, Header, description = "The CSRF token from GET /api/v1/auth/session"),
+    ),
+    request_body(content = TotpConfirmRequest, description = "The six digits the new authenticator app shows"),
+    responses(
+        (status = 200, description = "The authenticator is active. The ten recovery codes are shown now, once; every other session of the account has ended", body = RecoveryCodes),
+        (status = 400, description = "Malformed body", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 401, description = "Not authenticated", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 403, description = "A browser session is needed (not an API token), or the Origin or CSRF check failed", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 409, description = "No authenticator is waiting for a code", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 415, description = "Body is not JSON", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 422, description = "Invalid fields: not six digits, a wrong code", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 429, description = "Too many wrong codes; see Retry-After", body = ProblemBody, content_type = "application/problem+json",
+            headers(("Retry-After" = u64, description = "Seconds until the next attempt is checked"))),
+    ),
+)]
+pub async fn confirm_totp(State(state): State<AppState>, request: Request<Body>) -> Response {
+    confirm_inner(&state, request)
+        .await
+        .unwrap_or_else(IntoResponse::into_response)
+}
+
+async fn disable_inner(state: &AppState, request: Request<Body>) -> Result<Response, Problem> {
+    let (parts, _body) = request.into_parts();
+    let (user, session) = identity(&parts)?;
+    let user_id = user.id;
+    let now = state.now_millis();
+    let removed = state
+        .db(move |db| db.disable_totp(user_id, session, now))
+        .await?;
+    if removed {
+        Ok(StatusCode::NO_CONTENT.into_response())
+    } else {
+        Err(Problem::with_detail(
+            ProblemKind::NotFound,
+            "the account has no authenticator",
+        ))
+    }
+}
+
+/// `DELETE /api/v1/account/totp`.
+#[utoipa::path(
+    delete,
+    path = "/api/v1/account/totp",
+    tag = "account",
+    operation_id = "disableTotp",
+    params(
+        ("X-CSRF-Token" = String, Header, description = "The CSRF token from GET /api/v1/auth/session"),
+    ),
+    responses(
+        (status = 204, description = "The authenticator and the recovery codes are removed; every other session of the account has ended when it was active"),
+        (status = 401, description = "Not authenticated", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 403, description = "A browser session is needed (not an API token), and it must have confirmed the password recently (step-up-required), or the Origin or CSRF check failed", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 404, description = "The account has no authenticator", body = ProblemBody, content_type = "application/problem+json"),
+    ),
+)]
+pub async fn disable_totp(State(state): State<AppState>, request: Request<Body>) -> Response {
+    disable_inner(&state, request)
+        .await
+        .unwrap_or_else(IntoResponse::into_response)
+}
+
+async fn regenerate_inner(state: &AppState, request: Request<Body>) -> Result<Response, Problem> {
+    let (parts, _body) = request.into_parts();
+    let (user, _session) = identity(&parts)?;
+    let user_id = user.id;
+    let (codes, hashes) = new_recovery_set()?;
+    let now = state.now_millis();
+    let replaced = state
+        .db(move |db| db.regenerate_recovery_codes(user_id, &hashes, now))
+        .await?;
+    if replaced {
+        Ok(Json(show_codes(&codes, now)?).into_response())
+    } else {
+        Err(Problem::with_detail(
+            ProblemKind::Conflict,
+            "the account has no active authenticator, so there is nothing to recover",
+        ))
+    }
+}
+
+/// `POST /api/v1/account/recovery-codes`.
+#[utoipa::path(
+    post,
+    path = "/api/v1/account/recovery-codes",
+    tag = "account",
+    operation_id = "regenerateRecoveryCodes",
+    params(
+        ("X-CSRF-Token" = String, Header, description = "The CSRF token from GET /api/v1/auth/session"),
+    ),
+    responses(
+        (status = 200, description = "Ten new codes, shown now, once; every earlier code stopped working", body = RecoveryCodes),
+        (status = 401, description = "Not authenticated", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 403, description = "A browser session is needed (not an API token), and it must have confirmed the password recently (step-up-required), or the Origin or CSRF check failed", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 409, description = "The account has no active authenticator", body = ProblemBody, content_type = "application/problem+json"),
+    ),
+)]
+pub async fn regenerate_recovery_codes(
+    State(state): State<AppState>,
+    request: Request<Body>,
+) -> Response {
+    regenerate_inner(&state, request)
+        .await
+        .unwrap_or_else(IntoResponse::into_response)
+}
+
+/// The answer of the password step for an account with a second factor: a challenge instead of
+/// a session.
+///
+/// # Errors
+///
+/// An internal problem when the random source or the database fails.
+pub async fn challenge_response(state: &AppState, user_id: i64) -> Result<Response, Problem> {
+    let token = new_token()?;
+    let hash = token_hash(&token);
+    let now = state.now_millis();
+    let expires_at = state
+        .db(move |db| db.create_challenge(user_id, &hash, now))
+        .await?;
+    let body = SecondFactorChallenge {
+        second_factor_required: true,
+        challenge: token.to_hex(),
+        expires_at: rfc3339(expires_at)?,
+        methods: METHODS.iter().map(|method| (*method).to_owned()).collect(),
+    };
+    Ok((StatusCode::ACCEPTED, Json(body)).into_response())
+}
+
+/// The refusal of a second step.
+fn invalid_second_factor() -> Problem {
+    Problem::with_detail(ProblemKind::InvalidCredentials, INVALID_SECOND_FACTOR)
+}
+
+async fn login_second_inner(state: &AppState, request: Request<Body>) -> Result<Response, Problem> {
+    let (parts, body) = request.into_parts();
+    let form: SecondFactorLoginRequest = parse_body(state, &parts, body).await?;
+    let method = parts.method.as_str();
+    let client = client_of(state, &parts);
+    let now = state.now_millis();
+    let mut reservation = state
+        .accounts()
+        .throttles()
+        .reserve_client(client.bucket, now)
+        .map_err(|wait| throttled(state, wait, method))?
+        .with_exemptions(client.exemptions);
+    let challenge = Token::parse(form.challenge.as_bytes())
+        .map(|token| token_hash(&token))
+        .map_err(|error| Problem::internal(&error))?;
+    let factor = SecondFactor::parse(&form.code).map_err(|error| Problem::internal(&error))?;
+    let Some(user_id) = state
+        .db(move |db| db.challenge_owner(&challenge, now))
+        .await?
+    else {
+        reservation.failed(now);
+        note_rejection(state, REASON_LOGIN_FAILED, method);
+        return Err(invalid_second_factor());
+    };
+    // The account's count is the one of the password step: guessing codes costs the same.
+    if let Err(wait) = reservation.add_account(id_key(user_id), now) {
+        reservation.refund();
+        return Err(throttled(state, wait, method));
+    }
+    let outcome = state
+        .db(move |db| db.complete_challenge(&challenge, &factor, now))
+        .await?;
+    let user_id = match outcome {
+        ChallengeOutcome::Accepted { user_id, .. } => user_id,
+        ChallengeOutcome::Rejected { .. } | ChallengeOutcome::Unknown => {
+            reservation.failed(now);
+            note_rejection(state, REASON_LOGIN_FAILED, method);
+            audit_failed_login(state, user_id);
+            return Err(invalid_second_factor());
+        }
+    };
+    // The login is complete: the address becomes known for every name the person may type in
+    // the password step (the login name and the e-mail address) and for the account itself, as
+    // after a login without a second factor.
+    if let Some(profile) = state.db(move |db| db.profile(user_id)).await? {
+        for typed in std::iter::once(&profile.user.login).chain(profile.email.as_ref()) {
+            reservation.remember(account_key(typed));
+        }
+    }
+    reservation.succeeded(now);
+    let (session, tokens) = start_session(state, &parts, user_id).await?;
+    session_response(state, StatusCode::OK, &session, &tokens)
+}
+
+/// `POST /api/v1/auth/login/second-factor`.
+#[utoipa::path(
+    post,
+    path = "/api/v1/auth/login/second-factor",
+    tag = "auth",
+    operation_id = "loginSecondFactor",
+    params(
+        ("X-CSRF-Token" = String, Header, description = "The CSRF token from GET /api/v1/auth/session"),
+    ),
+    request_body(content = SecondFactorLoginRequest, description = "The challenge of the password step, and a code of the authenticator app or a recovery code"),
+    responses(
+        (status = 200, description = "Logged in: the new session and its CSRF token (sets both cookies; the previous session of the browser has ended)", body = SessionState),
+        (status = 400, description = "Malformed body", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 401, description = "The code is wrong, or the challenge is unknown, used up (five wrong codes) or expired: the same answer for all of them", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 403, description = "Origin or CSRF check failed", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 415, description = "Body is not JSON", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 422, description = "Invalid fields: the challenge is not a token, the code is neither six digits nor a recovery code", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 429, description = "Too many failed attempts; see Retry-After", body = ProblemBody, content_type = "application/problem+json",
+            headers(("Retry-After" = u64, description = "Seconds until the next attempt is checked"))),
+    ),
+)]
+pub async fn login_second_factor(
+    State(state): State<AppState>,
+    request: Request<Body>,
+) -> Response {
+    login_second_inner(&state, request)
+        .await
+        .unwrap_or_else(IntoResponse::into_response)
+}
+
+async fn step_up_inner(state: &AppState, request: Request<Body>) -> Result<Response, Problem> {
+    let (parts, body) = request.into_parts();
+    let authentication = caller(&parts)?;
+    let Some(session) = authentication.session().cloned() else {
+        return Err(Problem::with_detail(
+            ProblemKind::Forbidden,
+            "this needs a browser session, not an API token",
+        ));
+    };
+    let form: StepUpRequest = parse_body(state, &parts, body).await?;
+    let factor = form
+        .code
+        .as_deref()
+        .map(SecondFactor::parse)
+        .transpose()
+        .map_err(|error| Problem::internal(&error))?;
+    let client = client_of(state, &parts);
+    let method = parts.method.as_str();
+    let user_id = session.user.id;
+    let reservation = state
+        .accounts()
+        .throttles()
+        .reserve_login(client.bucket, id_key(user_id), false, state.now_millis())
+        .map_err(|wait| throttled(state, wait, method))?;
+    let login = Login::parse(&session.user.login).map_err(|error| Problem::internal(&error))?;
+    let stored = state
+        .db(move |db| db.password_record(&Identifier::Login(login)))
+        .await?
+        .and_then(|record| record.hash);
+    let (reservation, verdict) = verify_reserved(
+        state,
+        reservation,
+        &form.password,
+        stored.as_deref(),
+        method,
+    )
+    .await?;
+    if !verdict.matches {
+        reservation.failed(state.now_millis());
+        note_rejection(state, REASON_LOGIN_FAILED, method);
+        return Err(field(
+            "password",
+            FieldErrorCode::InvalidValue,
+            "the password is wrong",
+        ));
+    }
+    let now = state.now_millis();
+    let session_id = session.id;
+    let outcome = state
+        .db(move |db| db.step_up(session_id, user_id, factor.as_ref(), now))
+        .await?;
+    match outcome {
+        StepUpOutcome::Granted => {
+            reservation.succeeded(now);
+            // The session as it is now: stepped up at `now`.
+            let until = fresh_until(session.created_at, Some(now), now)
+                .ok_or_else(|| Problem::internal(&"a step-up that is not fresh"))?;
+            Ok(Json(StepUpState {
+                expires_at: rfc3339(until)?,
+            })
+            .into_response())
+        }
+        StepUpOutcome::SecondFactorRequired => {
+            // The password was right; asking for the code is no guess.
+            reservation.refund();
+            Err(field(
+                "code",
+                FieldErrorCode::MissingField,
+                "the account has a second factor: give a code of the authenticator app or a recovery code",
+            ))
+        }
+        StepUpOutcome::Rejected => {
+            reservation.failed(now);
+            note_rejection(state, REASON_LOGIN_FAILED, method);
+            Err(field(
+                "code",
+                FieldErrorCode::InvalidValue,
+                "the code is wrong, used before or outside the time window",
+            ))
+        }
+        StepUpOutcome::NoSession => {
+            reservation.refund();
+            Err(Problem::with_detail(
+                ProblemKind::Unauthenticated,
+                "there is no session",
+            ))
+        }
+    }
+}
+
+/// `POST /api/v1/auth/step-up`.
+#[utoipa::path(
+    post,
+    path = "/api/v1/auth/step-up",
+    tag = "auth",
+    operation_id = "stepUp",
+    params(
+        ("X-CSRF-Token" = String, Header, description = "The CSRF token from GET /api/v1/auth/session"),
+    ),
+    request_body(content = StepUpRequest, description = "The password again, and a code of the authenticator app or a recovery code when the account has a second factor"),
+    responses(
+        (status = 200, description = "The session counts as freshly authenticated until `expires_at`", body = StepUpState),
+        (status = 400, description = "Malformed body", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 401, description = "No session", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 403, description = "A browser session is needed (not an API token), or the Origin or CSRF check failed", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 415, description = "Body is not JSON", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 422, description = "Invalid fields: a wrong password, a missing or wrong code", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 429, description = "Too many wrong attempts; see Retry-After", body = ProblemBody, content_type = "application/problem+json",
+            headers(("Retry-After" = u64, description = "Seconds until the next attempt is checked"))),
+    ),
+)]
+pub async fn step_up(State(state): State<AppState>, request: Request<Body>) -> Response {
+    step_up_inner(&state, request)
+        .await
+        .unwrap_or_else(IntoResponse::into_response)
+}

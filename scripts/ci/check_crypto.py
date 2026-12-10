@@ -18,9 +18,15 @@ Rust scanner of `check_cookies.py`):
   token or salt built from bytes written into the source.
 * `sha2`: `Sha224`/`Sha256`/`Sha384`/`Sha512` hashing (`::digest`, `::new`, `::default`,
   `::new_with_prefix`): fine for keys, checksums and lookups, never for passwords.
-* `weak-hash`: MD5, MD4 or SHA-1 in code (`md5::`, `Md5`, `sha1::`, `Sha1`, ...) and as a
-  dependency in any `Cargo.toml` (`md5`, `md-5`, `md4`, `sha1`, `sha-1`, `sha1_smol`): never
-  allowed, there is no allowlist for it.
+* `sha1`: SHA-1 in code (`sha1::`, `Sha1`, `Sha1Core`). The one legitimate use is HMAC-SHA1 of
+  the TOTP second factor (RFC 6238, A-05, ADR 0020): every authenticator app computes it, and
+  HMAC does not rely on the collision resistance that SHA-1 lacks. It may appear only at the
+  call sites listed in `ALLOWLIST`, and the `sha1` crate only in the manifests of
+  `SHA1_MANIFESTS` (a stale entry fails too). A bare SHA-1 hash for anything else is refused in
+  review of that entry.
+* `weak-hash`: MD5, MD4 or the legacy SHA-1 crates in code (`md5::`, `Md5`, `sha_1::`,
+  `sha1_smol::`, ...) and as a dependency in any `Cargo.toml` (`md5`, `md-5`, `md4`, `sha-1`,
+  `sha1_smol`): never allowed, there is no allowlist for it.
 
 Not product code, and not scanned: `crates/*/tests/`, `benches/`, `examples/`, `fuzz/`, files
 named `*_tests.rs` (unit test modules included with `#[path]`), and every item behind
@@ -56,9 +62,8 @@ PATTERNS: dict[str, re.Pattern[str]] = {
         r"\bfrom_bytes\s*\(\s*\[|\bSaltString\s*::\s*from_b64\s*\(|\bSalt\s*::\s*from\s*\("
     ),
     "sha2": re.compile(r"\bSha(?:224|256|384|512)\s*::\s*(?:digest|new|default|new_with_prefix)\b"),
-    "weak-hash": re.compile(
-        r"\b(?:md5|md_5|md4|sha1|sha_1|sha1_smol)\s*::|\b(?:Md5|Md4|Sha1|Sha1Core|Md5Core)\b"
-    ),
+    "sha1": re.compile(r"\bsha1\s*::|\bSha1(?:Core)?\b"),
+    "weak-hash": re.compile(r"\b(?:md5|md_5|md4|sha_1|sha1_smol)\s*::|\b(?:Md5|Md4|Md5Core)\b"),
 }
 
 # (file, pattern) -> the hits it may have, with the reason. Keep it exact.
@@ -74,10 +79,20 @@ ALLOWLIST: dict[tuple[str, str], Allowed] = {
     ("crates/app/src/throttle.rs", "sha2"): Allowed(
         1, "account_key: in-memory throttle key of the typed login name, so no name is held"
     ),
+    ("crates/core/src/totp.rs", "sha1"): Allowed(
+        2,
+        "HmacSha1: the HMAC-SHA1 of RFC 4226/6238 TOTP codes (type alias, one line); keyed with a "
+        "160-bit secret, never a bare hash, never for a password or a token",
+    ),
     ("crates/db/src/auth.rs", "sha2"): Allowed(
         1,
         "token_hash: session, CSRF, invitation and reset tokens are 256 random bits, stored as "
         "SHA-256 (no salt or stretching needed at that entropy)",
+    ),
+    ("crates/db/src/second_factor.rs", "sha2"): Allowed(
+        1,
+        "recovery_hash: a recovery code is 80 random bits, stored as a domain-separated SHA-256 "
+        "(no salt or stretching needed at that entropy)",
     ),
     ("crates/db/src/store.rs", "sha2"): Allowed(
         1, "etag_for: the strong entity tag of a resource, a content hash and not a secret"
@@ -87,12 +102,15 @@ ALLOWLIST: dict[tuple[str, str], Allowed] = {
     ),
 }
 
-WEAK_DEPENDENCIES = re.compile(
-    r"^[ \t]*(?:md5|md-5|md4|sha1|sha-1|sha1_smol)[ \t]*(?:=|\.)", re.IGNORECASE | re.MULTILINE
-)
-WEAK_DEPENDENCY_TABLE = re.compile(
-    r"^[ \t]*\[[^\]]*dependencies\.(?:md5|md-5|md4|sha1|sha-1|sha1_smol)\s*\]", re.IGNORECASE | re.MULTILINE
-)
+# The manifests that may depend on the `sha1` crate (HMAC-SHA1 of TOTP only), with the reason.
+# The workspace manifest declares the version, `crates/core` uses it. Keep it exact.
+SHA1_MANIFESTS: dict[str, str] = {
+    "Cargo.toml": "workspace.dependencies: the one version of sha1 behind the HMAC-SHA1 of TOTP (ADR 0020)",
+    "crates/core/Cargo.toml": "stuffcloud_core::totp computes the HMAC-SHA1 of RFC 6238 codes (ADR 0020)",
+}
+
+WEAK_NAMES = "md5|md-5|md4|sha-1|sha1_smol"
+SHA1_NAMES = "sha1"
 
 NOT_PRODUCT = re.compile(r"^(?:crates/[^/]+/(?:tests|benches|examples)/|fuzz/)|_tests\.rs$")
 CFG_TEST = re.compile(r"#\s*\[\s*cfg\s*\(\s*test\s*\)\s*\]")
@@ -164,20 +182,38 @@ def check_file(relative: str, source: str) -> list[str]:
     return findings
 
 
-def check_manifest(relative: str, text: str) -> list[str]:
-    """A weak hash crate as a dependency of any manifest."""
-    lines = [
+def dependency_lines(text: str, names: str) -> list[int]:
+    """The lines of a manifest that declare a dependency named like one of `names` (a `|` list)."""
+    inline = re.compile(rf"^[ \t]*(?:{names})[ \t]*(?:=|\.)", re.IGNORECASE | re.MULTILINE)
+    table = re.compile(
+        rf"^[ \t]*\[[^\]]*dependencies\.(?:{names})\s*\]", re.IGNORECASE | re.MULTILINE
+    )
+    return sorted(
         text[: match.start()].count("\n") + 1
-        for pattern in (WEAK_DEPENDENCIES, WEAK_DEPENDENCY_TABLE)
+        for pattern in (inline, table)
         for match in pattern.finditer(text)
+    )
+
+
+def check_manifest(relative: str, text: str) -> list[str]:
+    """A weak hash crate as a dependency of any manifest, and `sha1` outside `SHA1_MANIFESTS`."""
+    found = [
+        (line, "weak-hash dependency (MD5, MD4 or SHA-1)")
+        for line in dependency_lines(text, WEAK_NAMES)
     ]
-    return [f"{relative}:{line}: weak-hash dependency (MD5, MD4 or SHA-1)" for line in sorted(lines)]
+    if relative not in SHA1_MANIFESTS:
+        found.extend(
+            (line, "sha1 dependency outside SHA1_MANIFESTS of scripts/ci/check_crypto.py")
+            for line in dependency_lines(text, SHA1_NAMES)
+        )
+    return [f"{relative}:{line}: {message}" for line, message in sorted(found)]
 
 
 def check(root: Path) -> list[str]:
     """Every finding in the repository at `root`, and every allowlist entry that went stale."""
     findings: list[str] = []
     seen: set[tuple[str, str]] = set()
+    sha1_seen: set[str] = set()
     for path in walk(root):
         relative = path.relative_to(root).as_posix()
         if path.suffix == ".rs":
@@ -186,12 +222,21 @@ def check(root: Path) -> list[str]:
             if not NOT_PRODUCT.search(relative):
                 seen.update((relative, name) for name in hits(source))
         elif path.name == "Cargo.toml":
-            findings.extend(check_manifest(relative, path.read_text(encoding="utf-8")))
+            manifest = path.read_text(encoding="utf-8")
+            findings.extend(check_manifest(relative, manifest))
+            if dependency_lines(manifest, SHA1_NAMES):
+                sha1_seen.add(relative)
     findings.extend(
         f"{file}: ALLOWLIST lists {name} ({allowed.reason}), but the file has no such hit any "
         "more; remove the entry"
         for (file, name), allowed in sorted(ALLOWLIST.items())
         if (file, name) not in seen
+    )
+    findings.extend(
+        f"{file}: SHA1_MANIFESTS lists it ({reason}), but the manifest has no sha1 dependency any "
+        "more; remove the entry"
+        for file, reason in sorted(SHA1_MANIFESTS.items())
+        if file not in sha1_seen
     )
     return findings
 

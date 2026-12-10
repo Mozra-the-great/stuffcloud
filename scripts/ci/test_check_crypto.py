@@ -9,7 +9,8 @@ import io
 import sys
 import tempfile
 import unittest
-from contextlib import redirect_stdout
+from contextlib import contextmanager, redirect_stdout
+from collections.abc import Iterator
 from pathlib import Path
 from unittest import mock
 
@@ -19,7 +20,19 @@ import check_crypto  # noqa: E402
 
 PRODUCT = "crates/app/src/sessions.rs"
 PASSWORD = "crates/app/src/password.rs"
+TOTP = "crates/core/src/totp.rs"
 REPOSITORY = Path(__file__).resolve().parents[2]
+
+
+@contextmanager
+def only(allowlist: dict[tuple[str, str], check_crypto.Allowed]) -> Iterator[None]:
+    """The gate with this allowlist and no listed SHA-1 manifest (for a temporary tree)."""
+    with (
+        mock.patch.dict(check_crypto.ALLOWLIST, allowlist, clear=True),
+        mock.patch.dict(check_crypto.SHA1_MANIFESTS, {}, clear=True),
+    ):
+        yield
+
 
 # One fixture per pattern; each must be a finding in product code.
 FAILING = {
@@ -31,8 +44,14 @@ FAILING = {
     "sha2 ": "fn f() { let h = sha2::Sha512::new(); }",
     "sha2  ": "fn f() { let h = Sha384 :: default(); }",
     "weak-hash": "fn f() { let d = md5::compute(data); }",
-    "weak-hash ": "fn f() { let h = <Sha1 as Digest>::new(); }",
+    "sha1": "fn f() { let h = <Sha1 as Digest>::new(); }",
+    "sha1  ": "fn f() { let h = sha1 :: compute(data); }",
+    "sha1 ": "fn f() { let h = Sha1Core::default(); }",
+    "weak-hash ": "fn f() { let h = sha_1::compute(data); }",
     "weak-hash  ": "fn f() { let h = Md5::new(); }",
+    "weak-hash   ": "fn f() { let h = md_5::compute(data); }",
+    "weak-hash    ": "fn f() { let h = Md4::new(); }",
+    "weak-hash     ": "fn f() { let h = sha1_smol::compute(data); }",
 }
 
 
@@ -124,6 +143,17 @@ class AllowlistTest(unittest.TestCase):
         literal = one + "fn k() -> Token { Token::from_bytes([1; 32]) }\n"
         self.assertEqual(len(check_crypto.check_file(PASSWORD, literal)), 1)
 
+    def test_sha1_passes_only_at_the_listed_site_and_count(self) -> None:
+        alias = "type HmacSha1 = Hmac<sha1::Sha1>;\n"
+        self.assertEqual(check_crypto.check_file(TOTP, alias), [])
+        findings = check_crypto.check_file(TOTP, alias + "fn f() { let h = Sha1::new(); }\n")
+        self.assertEqual(len(findings), 1)
+        self.assertIn("sha1 has 3 hit(s), ALLOWLIST expects 2", findings[0])
+        # Another file gets one finding per hit.
+        elsewhere = check_crypto.check_file(PRODUCT, alias)
+        self.assertEqual(len(elsewhere), 2)
+        self.assertTrue(all("sha1 in product code" in finding for finding in elsewhere))
+
     def test_weak_hashes_are_never_allowed(self) -> None:
         listed = {(PASSWORD, "weak-hash"): check_crypto.Allowed(1, "a reason that is long enough")}
         with mock.patch.dict(check_crypto.ALLOWLIST, listed):
@@ -135,16 +165,54 @@ class ManifestTest(unittest.TestCase):
         for manifest in (
             '[dependencies]\nmd5 = "0.7"\n',
             '[dependencies]\nmd-5 = { version = "0.10" }\n',
-            '[dev-dependencies]\nsha1 = "0.10"\n',
+            '[dev-dependencies]\nsha-1 = "0.10"\n',
             "[dependencies]\nsha-1.workspace = true\n",
             '[workspace.dependencies]\nsha1_smol = "1"\n',
             '[dependencies.md4]\nversion = "0.10"\n',
-            '[target.\'cfg(unix)\'.dependencies.sha1]\nversion = "0.10"\n',
+            '[target.\'cfg(unix)\'.dependencies.sha-1]\nversion = "0.10"\n',
         ):
             with self.subTest(manifest):
                 findings = check_crypto.check_manifest("crates/x/Cargo.toml", manifest)
                 self.assertEqual(len(findings), 1, findings)
                 self.assertIn("weak-hash dependency", findings[0])
+
+    def test_a_weak_hash_is_refused_even_in_a_manifest_that_may_use_sha1(self) -> None:
+        for listed in check_crypto.SHA1_MANIFESTS:
+            with self.subTest(listed):
+                findings = check_crypto.check_manifest(listed, '[dependencies]\nsha1_smol = "1"\n')
+                self.assertEqual(
+                    findings, [f"{listed}:2: weak-hash dependency (MD5, MD4 or SHA-1)"]
+                )
+
+    def test_sha1_is_refused_outside_the_listed_manifests(self) -> None:
+        for manifest in (
+            '[dependencies]\nsha1 = "0.11"\n',
+            "[dependencies]\nsha1.workspace = true\n",
+            '[dev-dependencies]\nSHA1 = { version = "0.11" }\n',
+            '[target.\'cfg(unix)\'.dependencies.sha1]\nversion = "0.11"\n',
+        ):
+            with self.subTest(manifest):
+                findings = check_crypto.check_manifest("crates/x/Cargo.toml", manifest)
+                self.assertEqual(
+                    [finding.split(": ", 1)[1] for finding in findings],
+                    ["sha1 dependency outside SHA1_MANIFESTS of scripts/ci/check_crypto.py"],
+                )
+
+    def test_sha1_is_accepted_in_the_listed_manifests(self) -> None:
+        manifest = '[dependencies]\nsha1 = "0.11"\n[dependencies.sha1]\nversion = "0.11"\n'
+        for listed in check_crypto.SHA1_MANIFESTS:
+            with self.subTest(listed):
+                self.assertEqual(check_crypto.check_manifest(listed, manifest), [])
+
+    def test_the_listed_manifests_have_reasons(self) -> None:
+        self.assertEqual(sorted(check_crypto.SHA1_MANIFESTS), ["Cargo.toml", "crates/core/Cargo.toml"])
+        for file, reason in check_crypto.SHA1_MANIFESTS.items():
+            with self.subTest(file):
+                self.assertGreater(len(reason), 20)
+
+    def test_similar_names_are_not_sha1(self) -> None:
+        manifest = '[dependencies]\nsha1x = "1"\nxsha1 = "1"\nsha2 = "1"\n'
+        self.assertEqual(check_crypto.check_manifest("crates/x/Cargo.toml", manifest), [])
 
     def test_other_dependencies_pass(self) -> None:
         manifest = '[dependencies]\nsha2 = "0.11"\nmd5-lookalike-free = "1"\nargon2.workspace = true\n'
@@ -171,7 +239,7 @@ class RepositoryTest(unittest.TestCase):
                 (PASSWORD, "sha2"): check_crypto.Allowed(1, "the breached-list lookup key"),
                 ("crates/gone.rs", "sha2"): check_crypto.Allowed(1, "a site that was removed"),
             }
-            with mock.patch.dict(check_crypto.ALLOWLIST, listed, clear=True):
+            with only(listed):
                 findings = check_crypto.check(root)
                 with redirect_stdout(io.StringIO()) as out:
                     self.assertEqual(check_crypto.main(["check_crypto.py", str(root)]), 1)
@@ -181,11 +249,30 @@ class RepositoryTest(unittest.TestCase):
         self.assertTrue(findings[2].startswith("crates/gone.rs: ALLOWLIST lists sha2"), findings)
         self.assertIn("check_crypto: 3 finding(s)", out.getvalue())
 
+    def test_a_stale_sha1_manifest_and_an_unlisted_one_are_reported(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            self.write(root, "Cargo.toml", '[workspace.dependencies]\nsha1 = "0.11"\n')
+            self.write(root, "crates/core/Cargo.toml", "[dependencies]\n")
+            self.write(root, "crates/x/Cargo.toml", "[dependencies]\nsha1.workspace = true\n")
+            with mock.patch.dict(check_crypto.ALLOWLIST, {}, clear=True):
+                findings = check_crypto.check(root)
+        self.assertEqual(
+            findings,
+            [
+                "crates/x/Cargo.toml:2: sha1 dependency outside SHA1_MANIFESTS of "
+                "scripts/ci/check_crypto.py",
+                "crates/core/Cargo.toml: SHA1_MANIFESTS lists it "
+                f"({check_crypto.SHA1_MANIFESTS['crates/core/Cargo.toml']}), but the manifest has no "
+                "sha1 dependency any more; remove the entry",
+            ],
+        )
+
     def test_main_passes_on_a_clean_tree(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
             self.write(root, PRODUCT, "fn f() {}\n")
-            with mock.patch.dict(check_crypto.ALLOWLIST, {}, clear=True):
+            with only({}):
                 with redirect_stdout(io.StringIO()) as out:
                     self.assertEqual(check_crypto.main(["check_crypto.py", str(root)]), 0)
         self.assertIn("product code clean (0 reviewed call sites)", out.getvalue())
@@ -226,10 +313,11 @@ class LineNumberTest(unittest.TestCase):
     def test_every_hit_has_its_own_line(self) -> None:
         source = "fn a() { Sha256::new(); }\n\nfn b() { Md5::new(); }\nfn c() { Sha512::new(); }\n"
         self.assertEqual(check_crypto.hits(source), {"sha2": [1, 4], "weak-hash": [3]})
+        self.assertEqual(check_crypto.hits("fn a() {}\nfn b() { Sha1::new(); }\n"), {"sha1": [2]})
 
     def test_manifest_lines_are_counted_from_the_first_character(self) -> None:
         self.assertEqual(
-            check_crypto.check_manifest("c/Cargo.toml", '\nmd5 = "1"\n\n[dev-dependencies]\nsha1 = "1"\n'),
+            check_crypto.check_manifest("c/Cargo.toml", '\nmd5 = "1"\n\n[dev-dependencies]\nsha-1 = "1"\n'),
             [
                 "c/Cargo.toml:2: weak-hash dependency (MD5, MD4 or SHA-1)",
                 "c/Cargo.toml:5: weak-hash dependency (MD5, MD4 or SHA-1)",
@@ -238,7 +326,7 @@ class LineNumberTest(unittest.TestCase):
 
     def test_a_manifest_table_is_reported_on_its_header_line(self) -> None:
         self.assertEqual(
-            check_crypto.check_manifest("c/Cargo.toml", '\n\n[dependencies.md4]\nversion = "1"\n[dependencies]\nsha1 = "1"\n'),
+            check_crypto.check_manifest("c/Cargo.toml", '\n\n[dependencies.md4]\nversion = "1"\n[dependencies]\nsha-1 = "1"\n'),
             [
                 "c/Cargo.toml:3: weak-hash dependency (MD5, MD4 or SHA-1)",
                 "c/Cargo.toml:6: weak-hash dependency (MD5, MD4 or SHA-1)",
@@ -247,6 +335,12 @@ class LineNumberTest(unittest.TestCase):
 
 
 class MessageTest(unittest.TestCase):
+    def test_a_sha1_manifest_finding_is_complete(self) -> None:
+        self.assertEqual(
+            check_crypto.check_manifest("c/Cargo.toml", '\n[dependencies]\nsha1 = "1"\n'),
+            ["c/Cargo.toml:3: sha1 dependency outside SHA1_MANIFESTS of scripts/ci/check_crypto.py"],
+        )
+
     def test_an_unlisted_hit_is_reported_with_the_fix(self) -> None:
         self.assertEqual(
             check_crypto.check_file(PRODUCT, "\n" + FAILING["sha2"]),
@@ -271,7 +365,7 @@ class MessageTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
             listed = {("crates/gone.rs", "sha2"): check_crypto.Allowed(1, "a site that was removed")}
-            with mock.patch.dict(check_crypto.ALLOWLIST, listed, clear=True):
+            with only(listed):
                 findings = check_crypto.check(root)
         self.assertEqual(
             findings,
@@ -287,7 +381,7 @@ class MessageTest(unittest.TestCase):
             path = root / PRODUCT
             path.parent.mkdir(parents=True)
             path.write_text("fn f() { Md5::new(); }\n", encoding="utf-8")
-            with mock.patch.dict(check_crypto.ALLOWLIST, {}, clear=True):
+            with only({}):
                 with redirect_stdout(io.StringIO()) as out:
                     code = check_crypto.main(["check_crypto.py", str(root)])
         self.assertEqual(code, 1)
@@ -333,7 +427,7 @@ class EncodingTest(unittest.TestCase):
                 seen.append(kwargs.get("encoding"))
                 return real(path, *args, **kwargs)
 
-            with mock.patch.object(Path, "read_text", spy), mock.patch.dict(check_crypto.ALLOWLIST, {}, clear=True):
+            with mock.patch.object(Path, "read_text", spy), only({}):
                 self.assertEqual(check_crypto.check(root), [])
         self.assertEqual(seen, ["utf-8", "utf-8"])
 

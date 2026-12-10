@@ -16,6 +16,8 @@
 //!   links; [`password`]: Argon2id hashing, the dummy hash for unknown accounts and the offline
 //!   breached-password list; [`throttle`]: the login throttles per client address and account;
 //!   [`maintenance`]: the periodic purge of expired sessions and tokens.
+//! - [`second_factor`]: the TOTP second factor, its recovery codes, the second login step and the
+//!   step-up re-authentication (A-05).
 //! - [`mail`]: the optional mailer (A-10): a bounded queue in memory, a worker that issues the reset
 //!   token and delivers the mail with retries; [`mail_api`]: `GET /api/v1/features` and the request
 //!   for a reset link by e-mail.
@@ -25,7 +27,7 @@
 //!   without client addresses or tokens.
 //! - [`bootstrap`]: the one-time bootstrap from a configuration file.
 //! - [`openapi`]: the OpenAPI document generated from the handlers.
-//! - [`cli`]: the `stuffcloud-app` command line (`serve`, `healthcheck`, `openapi`, `permissions`, `reset-link`).
+//! - [`cli`]: the `stuffcloud-app` command line (`serve`, `healthcheck`, `openapi`, `permissions`, `reset-link`, `2fa-status`, `2fa-reset`).
 //!
 //! Database work runs on the blocking thread pool ([`state::AppState::db`]), never on an
 //! async worker.
@@ -48,6 +50,7 @@ pub mod password;
 pub mod problem;
 pub mod resource;
 pub mod sampler;
+pub mod second_factor;
 pub mod server;
 pub mod sessions;
 pub mod settings;

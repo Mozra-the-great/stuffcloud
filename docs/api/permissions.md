@@ -34,23 +34,33 @@ of the same area. A service account has tokens only, never a session.
 
 Every operation of the OpenAPI document declares one requirement: `public` (nobody has to
 log in), `session` (a browser session of a person; no token, no anonymous client) or a
-permission from the matrix.
+permission from the matrix. `with step-up` means a browser session that has confirmed its
+password (and second factor) in the last five minutes, by logging in or by
+`POST /api/v1/auth/step-up`; an older session gets 403 `step-up-required`, a token never
+passes (A-05, ADR 0020).
 
 | Method | Path | Requirement |
 |---|---|---|
 | GET | `/api/v1/account` | `account:read` |
-| POST | `/api/v1/account/password` | `account:write` |
+| POST | `/api/v1/account/password` | `account:write` with step-up |
+| POST | `/api/v1/account/recovery-codes` | `account:write` with step-up |
+| GET | `/api/v1/account/second-factor` | `account:read` |
+| DELETE | `/api/v1/account/totp` | `account:write` with step-up |
+| POST | `/api/v1/account/totp` | `account:write` with step-up |
+| POST | `/api/v1/account/totp/confirm` | session |
 | GET | `/api/v1/admin/invitations` | `admin:users:read` |
 | POST | `/api/v1/admin/invitations` | `admin:users:write` |
 | DELETE | `/api/v1/admin/invitations/{id}` | `admin:users:write` |
 | POST | `/api/v1/admin/users/{login}/password-reset` | `admin:users:write` |
 | POST | `/api/v1/auth/login` | public |
+| POST | `/api/v1/auth/login/second-factor` | public |
 | POST | `/api/v1/auth/password-reset` | public |
 | POST | `/api/v1/auth/password-reset/request` | public |
 | POST | `/api/v1/auth/register` | public |
 | DELETE | `/api/v1/auth/session` | session |
 | GET | `/api/v1/auth/session` | public |
 | DELETE | `/api/v1/auth/sessions` | session |
+| POST | `/api/v1/auth/step-up` | session |
 | GET | `/api/v1/features` | public |
 | GET | `/api/v1/openapi.json` | public |
 | DELETE | `/api/v1/settings/appearance` | `admin:settings:write` |

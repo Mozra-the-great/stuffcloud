@@ -217,10 +217,10 @@ mod tests {
             db.check_schema(),
             Err(DbError::SchemaOutdated {
                 found: 0,
-                expected: 4
+                expected: 5
             })
         ));
-        assert_eq!(db.migrate().unwrap().applied, vec![1, 2, 3, 4]);
+        assert_eq!(db.migrate().unwrap().applied, vec![1, 2, 3, 4, 5]);
         db.check_schema().unwrap();
         assert_eq!(db.migrate().unwrap().applied, Vec::<u32>::new());
         let conn = db.lock().unwrap();

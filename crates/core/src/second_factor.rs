@@ -106,11 +106,10 @@ pub fn standing(failures: u32, last_failed_at: i64, now: i64) -> Standing {
 /// The count after one more wrong second factor: it stops at [`LOCK_AFTER_FAILURES`].
 #[must_use]
 pub const fn next_failures(failures: u32) -> u32 {
-    let next = failures.saturating_add(1);
-    if next > LOCK_AFTER_FAILURES {
+    if failures >= LOCK_AFTER_FAILURES {
         LOCK_AFTER_FAILURES
     } else {
-        next
+        failures.saturating_add(1)
     }
 }
 

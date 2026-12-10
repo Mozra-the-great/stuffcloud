@@ -94,9 +94,14 @@ test.describe('image-pixelate', () => {
     await a11y.check(page, 'image-pixelate empty');
   });
 
-  test('can be used with the keyboard alone', async ({ page, net }) => {
+  // One walk to a page: Firefox visits the last link twice on a second round of Tab through the same document (pdf-merge and image-convert do it too), so each state gets a fresh page.
+  test('can be used with the keyboard alone', async ({ page }) => {
     await open(page);
     await expectKeyboardOnly(page, 'image-pixelate empty');
+  });
+
+  test('can be used with the keyboard alone with a picture', async ({ page, net }) => {
+    await open(page);
     const picture = await quarters(page);
     net.watch(picture);
     await upload(page, 'quarters.png', picture);

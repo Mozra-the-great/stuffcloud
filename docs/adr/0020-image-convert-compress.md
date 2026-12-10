@@ -27,7 +27,7 @@ that does not share code with the thing that removes it.
    `@jsquash` modules, then compared at equal quality: the size each encoder needs to reach the SSIM, and separately the PSNR, that
    the canvas encoder reaches at its quality 75 and 85 (smaller is better; the canvas file of that point is 100 %).
 
-   | Picture (quality 75 point, SSIM) | canvas JPEG | MozJPEG (default / q0 / q2) | canvas WebP | libwebp WASM (m6) | AVIF (libaom, speed 6) |
+   | Picture (quality 75 point, SSIM) | canvas JPEG | MozJPEG (default / q0 / q2) | canvas WebP | libwebp WASM (m6) | AVIF (libaom, speed 6), of the canvas WebP |
    | -------------------------------- | ----------- | --------------------------- | ----------- | ----------------- | ---------------------- |
    | grainy photo                     | 27831 B     | 134 % / 109 % / 132 %       | 21038 B     | 98 %              | 72 %                   |
    | clean photo                      | 9904 B      | 119 % / 85 % / 141 %        | 4776 B      | 89 %              | 72 %                   |
@@ -35,16 +35,18 @@ that does not share code with the thing that removes it.
    | text screenshot                  | 74396 B     | 89 % / 76 % / 73 %          | 44538 B     | 98 %              | n/a (SSIM not reached) |
    | logo with transparency           |             |                             | 4156 B      | 97 %              | 87 %                   |
 
-   (The PSNR points and the quality 85 points give the same picture: MozJPEG is larger than the canvas JPEG in most cells at the same
-   SSIM or PSNR and only smaller on text and flat pictures; libwebp WASM is 0 to 11 % smaller than the canvas WebP; AVIF is 13 to 66 %
-   smaller than the canvas JPEG and 10 to 60 % smaller than the canvas WebP.) PNG is where the browser is clearly weak: oxipng
+   (The AVIF column is the share of the canvas WebP of that row; the text screenshot did not reach the SSIM at any AVIF setting of the
+   run. Against the canvas JPEG the AVIF files of the photos and the graphic are 46 to 85 % smaller. The PSNR points and the quality 85
+   points give the same picture: MozJPEG is larger than the canvas JPEG in most cells at the same SSIM or PSNR and only smaller on text
+   and flat pictures; libwebp WASM is 2 to 11 % smaller than the canvas WebP; AVIF is 13 to 66 % smaller than the canvas WebP, the logo
+   with transparency at the low end.) PNG is where the browser is clearly weak: oxipng
    (level 2, lossless, the same pixels) rewrote the canvas PNGs to 77 % (grainy photo), 61 % (clean photo), 55 % (graphic), 8 % (text)
    and 51 % (logo) of their size in 46 to 285 ms for 640 x 480.
 
    Therefore: **AVIF** (`@jsquash/avif` 2.1.1: libavif and libaom) is added because no browser saves it and it is much smaller;
    **oxipng** (`@jsquash/oxipng` 2.3.0, MIT) is added as an option "smaller PNG files" (on by default) because it is lossless and
-   saves 40 to 90 %. **MozJPEG and libwebp are not added**: the gain is within the noise or negative, and the size of the download and
-   of the code is not worth it. A later release can revisit this against new numbers; the measurement script is described in this ADR.
+   saves 23 to 92 %. **MozJPEG and libwebp are not added**: the gain is within the noise or negative, and the size of the download and
+   of the code is not worth it. A later release can revisit this against new numbers; the set and the settings above are what a repeat needs.
 
 3. **How the two files are shipped.** Both are loaded as in ADR 0018: `?url` import of the `.wasm` (a file of the build in `/assets`,
    same origin), `loadAsset(url, { expectedBytes })` with the byte size pinned by a test against the installed package,
@@ -96,7 +98,7 @@ that does not share code with the thing that removes it.
 7. **No switch to keep the metadata.** The issue says "strip EXIF", the tool strips it, and there is no setting to leave it in:
    what the tool saves is what the visitor sees. Keeping chosen metadata (for example the copyright field) would need a way to rewrite
    it into the new file and a reader for each format that is correct for untrusted input; it is filed as a follow-up
-   ([issue #TBD](https://github.com/Mozra-the-great/stuffcloud/issues)), not half done here.
+   ([issue #285](https://github.com/Mozra-the-great/stuffcloud/issues/285)), not half done here.
 8. **Batch.** One pool of two workers (`inspect`, `convert`), up to 100 files, a per-file status ("before → after (n % smaller)", the
    reason when it failed, a spinner text while it works), a progress bar for the whole batch in steps (read, saved, compared), a cancel
    button, and one ZIP of the results (`images_converted.zip`, numbered names for equal ones; a result is named `<name>_compressed.<ext>`
@@ -122,7 +124,7 @@ that does not share code with the thing that removes it.
 
 ## Open points
 
-- Keeping chosen metadata (item 7): follow-up issue.
+- Keeping chosen metadata (item 7): follow-up issue [#285](https://github.com/Mozra-the-great/stuffcloud/issues/285).
 - JPEG XL (`@jsquash/jxl`) and lossy PNG quantisation are not offered; neither is asked for by the issue.
 
 ## Alternatives considered

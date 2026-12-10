@@ -1,8 +1,9 @@
-//! Periodic housekeeping (A-03): expired sessions, invitations and reset tokens are deleted
+//! Periodic housekeeping (A-03): expired sessions, invitations, reset tokens and API tokens are deleted
 //! every [`PURGE_INTERVAL`], not only when a login or a lookup happens to see them, so the
 //! tables do not grow with sessions nobody returns to. The same run sweeps the forgotten keys
 //! out of the login throttles ([`crate::throttle::Throttles::sweep`]), so a full throttle table
-//! rarely has to make room under its lock.
+//! rarely has to make room under its lock, and the idle keys out of the per-token rate limits
+//! ([`crate::tokens::TokenPaces::sweep`]).
 
 use std::time::Duration;
 
@@ -25,11 +26,13 @@ pub async fn purge_once(state: &AppState) -> usize {
     let timeouts = state.auth().timeouts;
     let now = state.now_millis();
     let _swept = state.accounts().throttles().sweep(now);
+    let _idle = state.token_paces().sweep(now);
     let purged = state
         .db(move |db| {
             let sessions = db.purge_expired_sessions(&timeouts, now)?;
             let tokens = db.purge_expired_tokens(now)?;
-            Ok(sessions.saturating_add(tokens))
+            let api_tokens = db.purge_expired_api_tokens(now)?;
+            Ok(sessions.saturating_add(tokens).saturating_add(api_tokens))
         })
         .await
         .unwrap_or(0);
@@ -112,7 +115,33 @@ mod tests {
             .unwrap()
             .failed(0);
         assert_eq!(state.accounts().throttles().sizes()[0], 1);
-        assert_eq!(purge_once(&state).await, 2);
+        // An API token that expired at 1 ms, and its rate-limit key.
+        let issued = stuffcloud_db::IssuedSecret {
+            hash: token_hash(&Token::from_bytes([4; 32])),
+            prefix: "sct_04040404".to_owned(),
+        };
+        let fields = stuffcloud_db::TokenFields {
+            scopes: stuffcloud_core::scope::Scopes::none(),
+            expires_at: Some(1),
+        };
+        let _ = state_db(&state)
+            .put_token(
+                user,
+                "ci",
+                &fields,
+                &issued,
+                &stuffcloud_db::Preconditions::default(),
+                &stuffcloud_db::WriteContext {
+                    now: 0,
+                    actor: None,
+                    dry_run: false,
+                },
+            )
+            .unwrap();
+        assert!(state.token_paces().admit(9, 0).is_ok());
+        assert_eq!(state.token_paces().len(), 1);
+        assert_eq!(purge_once(&state).await, 3);
+        assert_eq!(state.token_paces().len(), 0);
         assert_eq!(state_db(&state).session_count(user).unwrap(), 0);
         // The failure of 1970 is long forgotten: the sweep took it out.
         assert_eq!(state.accounts().throttles().sizes()[0], 0);

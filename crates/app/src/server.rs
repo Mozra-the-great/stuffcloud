@@ -31,11 +31,19 @@ use crate::second_factor::{
 };
 use crate::sessions::{SESSION_PATH, SESSIONS_PATH, delete_session, delete_sessions, get_session};
 use crate::settings::{
-    APPEARANCE_PATH, RESERVED_NAMES_PATH, SIGNUP_PATH, SMTP_PATH, delete_appearance,
-    delete_reserved_names, delete_signup, delete_smtp, get_appearance, get_reserved_names,
-    get_signup, get_smtp, put_appearance, put_reserved_names, put_signup, put_smtp,
+    APPEARANCE_PATH, RESERVED_NAMES_PATH, SIGNUP_PATH, SMTP_PATH, TOKENS_SETTINGS_PATH,
+    delete_appearance, delete_reserved_names, delete_signup, delete_smtp, delete_token_settings,
+    get_appearance, get_reserved_names, get_signup, get_smtp, get_token_settings, put_appearance,
+    put_reserved_names, put_signup, put_smtp, put_token_settings,
 };
 use crate::state::AppState;
+use crate::token_api::{
+    ADMIN_TOKENS_PATH, SERVICE_ACCOUNT_PATH, SERVICE_ACCOUNTS_PATH, TOKEN_PATH, TOKEN_ROTATE_PATH,
+    TOKENS_PATH, USER_TOKEN_PATH, USER_TOKEN_ROTATE_PATH, USER_TOKENS_PATH, delete_service_account,
+    get_own_token, get_service_account, get_user_token, list_all_tokens, list_own_tokens,
+    list_service_accounts, list_user_tokens, put_own_token, put_service_account, put_user_token,
+    revoke_own_token, revoke_user_token, rotate_own_token, rotate_user_token,
+};
 use crate::{auth, health, metrics, openapi};
 
 /// Answer for every path that is not a route.
@@ -65,6 +73,12 @@ fn v1(path: &str) -> String {
 /// (they are how a client gets an account or a session); they still pass the `Origin` and CSRF
 /// checks of every write. `GET /features` is `public`: it tells a client whether to offer
 /// "forgot your password?" and holds nothing about accounts.
+///
+/// API tokens (A-08): a route that makes a secret (creating, changing or rotating a token)
+/// declares `Requirement::Issue`: a browser session needs a fresh step-up (ADR 0020), a token
+/// the scope (and it grants only what it has itself, `crate::tokens`). Reading and revoking need
+/// only the permission. The `tokens` settings group is public to read (a client offers an
+/// expiry from it). Service accounts are administered with `admin:users:*`.
 fn table(endpoints: Endpoints) -> Endpoints {
     let read_settings = Requirement::Permit(Permission::new(Area::AdminSettings, Level::Read));
     let write_settings = Requirement::Permit(Permission::new(Area::AdminSettings, Level::Write));
@@ -73,6 +87,12 @@ fn table(endpoints: Endpoints) -> Endpoints {
     let step_up_account = Requirement::StepUp(Permission::new(Area::Account, Level::Write));
     let read_users = Requirement::Permit(Permission::new(Area::AdminUsers, Level::Read));
     let write_users = Requirement::Permit(Permission::new(Area::AdminUsers, Level::Write));
+    let read_tokens = Requirement::Permit(Permission::new(Area::Tokens, Level::Read));
+    let write_tokens = Requirement::Permit(Permission::new(Area::Tokens, Level::Write));
+    let issue_tokens = Requirement::Issue(Permission::new(Area::Tokens, Level::Write));
+    let read_all_tokens = Requirement::Permit(Permission::new(Area::AdminTokens, Level::Read));
+    let write_all_tokens = Requirement::Permit(Permission::new(Area::AdminTokens, Level::Write));
+    let issue_all_tokens = Requirement::Issue(Permission::new(Area::AdminTokens, Level::Write));
     endpoints
         .get("/healthz", Requirement::Public, health::live)
         .get("/readyz", Requirement::Public, health::ready)
@@ -135,6 +155,48 @@ fn table(endpoints: Endpoints) -> Endpoints {
         .get(&v1(APPEARANCE_PATH), Requirement::Public, get_appearance)
         .put(&v1(APPEARANCE_PATH), write_settings, put_appearance)
         .delete(&v1(APPEARANCE_PATH), write_settings, delete_appearance)
+        .get(
+            &v1(TOKENS_SETTINGS_PATH),
+            Requirement::Public,
+            get_token_settings,
+        )
+        .put(
+            &v1(TOKENS_SETTINGS_PATH),
+            write_settings,
+            put_token_settings,
+        )
+        .delete(
+            &v1(TOKENS_SETTINGS_PATH),
+            write_settings,
+            delete_token_settings,
+        )
+        .get(&v1(TOKENS_PATH), read_tokens, list_own_tokens)
+        .get(&v1(TOKEN_PATH), read_tokens, get_own_token)
+        .put(&v1(TOKEN_PATH), issue_tokens, put_own_token)
+        .delete(&v1(TOKEN_PATH), write_tokens, revoke_own_token)
+        .post(&v1(TOKEN_ROTATE_PATH), issue_tokens, rotate_own_token)
+        .get(&v1(ADMIN_TOKENS_PATH), read_all_tokens, list_all_tokens)
+        .get(&v1(USER_TOKENS_PATH), read_all_tokens, list_user_tokens)
+        .get(&v1(USER_TOKEN_PATH), read_all_tokens, get_user_token)
+        .put(&v1(USER_TOKEN_PATH), issue_all_tokens, put_user_token)
+        .delete(&v1(USER_TOKEN_PATH), write_all_tokens, revoke_user_token)
+        .post(
+            &v1(USER_TOKEN_ROTATE_PATH),
+            issue_all_tokens,
+            rotate_user_token,
+        )
+        .get(
+            &v1(SERVICE_ACCOUNTS_PATH),
+            read_users,
+            list_service_accounts,
+        )
+        .get(&v1(SERVICE_ACCOUNT_PATH), read_users, get_service_account)
+        .put(&v1(SERVICE_ACCOUNT_PATH), write_users, put_service_account)
+        .delete(
+            &v1(SERVICE_ACCOUNT_PATH),
+            write_users,
+            delete_service_account,
+        )
 }
 
 /// The routes with a guard in front of each (what [`router`] serves).

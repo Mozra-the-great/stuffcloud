@@ -6,7 +6,12 @@
 //! 1. The `Authorization` header is sorted by [`stuffcloud_core::authorization::classify`].
 //!    Exactly one well-formed `Bearer` credential is an API client (tokens, A-08 #38): cookies
 //!    are ignored completely and no CSRF check applies, because a browser cannot add that
-//!    header to a cross-site request without a CORS preflight, which the app never allows. Any
+//!    header to a cross-site request without a CORS preflight, which the app never allows. The
+//!    credential must be an API token secret ([`stuffcloud_core::api_token::ApiSecret`]) whose
+//!    hash names a live token in the database, read on every request (no cache, so a revoked or
+//!    expired token is refused at once); anything else is refused with 401, never read as
+//!    anonymous. A token that sends more than its pace allows ([`crate::tokens::TOKEN_PACE`]) is
+//!    answered 429 with `Retry-After`. The secret is never logged, audited or echoed. Any
 //!    other scheme (`Basic`, `Digest`, `Negotiate`, ...) is ignored and the request is handled
 //!    as if it had no `Authorization` header: browsers attach those credentials on their own,
 //!    also to cross-site form posts (a proxy in front of the app may ask for them), so they
@@ -37,6 +42,7 @@ use axum::http::request::Parts;
 use axum::http::{HeaderMap, HeaderName, HeaderValue};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
+use stuffcloud_core::api_token::ApiSecret;
 use stuffcloud_core::authorization::{Authorization, classify};
 use stuffcloud_core::cookie::{HostCookie, Lookup, SameSite, SetCookie, lookup};
 use stuffcloud_core::csrf::{
@@ -48,7 +54,9 @@ use stuffcloud_core::second_factor::fresh_until;
 use stuffcloud_core::session::Timeouts;
 use stuffcloud_core::token::{TOKEN_BYTES, Token, constant_time_eq};
 use stuffcloud_db::auth::{LOGIN_REFUSED, USER_KIND, actor};
-use stuffcloud_db::{DbError, NewSession, Rotation, Session, SessionLookup, User, token_hash};
+use stuffcloud_db::{
+    DbError, NewSession, Rotation, Session, SessionLookup, TokenLookup, User, token_hash,
+};
 
 use crate::problem::{Problem, ProblemKind};
 use crate::state::AppState;
@@ -71,6 +79,12 @@ pub const CSRF_COOKIE: HostCookie =
 /// The metric label of a request refused for its `Authorization` header.
 pub const INVALID_AUTHORIZATION: &str = "invalid_authorization";
 
+/// The metric label of a request whose bearer token is no live API token.
+pub const INVALID_TOKEN: &str = "invalid_token";
+
+/// The metric label of a request refused because its token exceeded its pace.
+pub const TOKEN_RATE: &str = "token_rate";
+
 /// The metric label of a login refused for a service account.
 pub const SERVICE_LOGIN: &str = "service_login";
 
@@ -89,13 +103,18 @@ pub struct AuthSettings {
 }
 
 /// An API token that was accepted: its owner (as stored now, so a role change takes effect at
-/// once) and the scopes it was created with (A-07, A-08 #38).
+/// once), the scopes it has now, its id and its expiry (A-07, A-08 #38). Never its secret.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ApiCaller {
     /// The account the token belongs to.
     pub owner: User,
-    /// What the token was created with.
+    /// What the token may do (within its owner's role).
     pub scopes: Scopes,
+    /// The token's internal id (its rate limit is kept per id).
+    pub token_id: i64,
+    /// When the token expires (Unix milliseconds; `None`: never). A token issues only tokens
+    /// that expire no later.
+    pub expires_at: Option<i64>,
 }
 
 /// Who sent a request. Every request that passed [`authenticate`] carries one as an
@@ -103,13 +122,12 @@ pub struct ApiCaller {
 /// into a [`Subject`] ([`Authentication::subject`]).
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub enum Authentication {
-    /// No valid session (and, until A-08, no token either).
+    /// No valid session and no token.
     #[default]
     Anonymous,
     /// A valid browser session.
     Session(Session),
-    /// A valid API token. Nothing produces this before the token store of A-08 (#38); the
-    /// policy and its tests already treat it, so A-08 only has to look the token up.
+    /// A valid API token (A-08).
     Token(ApiCaller),
 }
 
@@ -227,12 +245,13 @@ pub fn may_bind_csrf(headers: &HeaderMap) -> bool {
 }
 
 /// What the `Authorization` header of a request makes of it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 enum Presented {
     /// No header, or one for another scheme: handled as if there were none.
     Nothing,
-    /// A well-formed bearer token: an API client.
-    Token,
+    /// A well-formed bearer credential: an API client. `None` when it is no API token secret
+    /// (refused like an unknown token).
+    Token(Option<ApiSecret>),
     /// A broken bearer header or several headers: refused.
     Invalid,
 }
@@ -240,7 +259,7 @@ enum Presented {
 /// Reads the `Authorization` header.
 fn presented(headers: &HeaderMap) -> Presented {
     match classify(&values(headers, &AUTHORIZATION)) {
-        Authorization::Bearer(_credential) => Presented::Token,
+        Authorization::Bearer(credential) => Presented::Token(ApiSecret::parse(credential).ok()),
         Authorization::Malformed => Presented::Invalid,
         // Absent, another scheme, or a verdict added later: the cookie and CSRF rules apply.
         _ => Presented::Nothing,
@@ -319,6 +338,49 @@ fn refuse_authorization(state: &AppState, method: &str) -> Response {
     .into_response()
 }
 
+/// The answer to a bearer credential that is no live API token: unknown, revoked, rotated
+/// away, expired, or not a token secret at all. One answer for all of them, so it tells nothing
+/// about which tokens exist.
+fn refuse_token(state: &AppState, method: &str) -> Response {
+    note_rejection(state, INVALID_TOKEN, method);
+    Problem::with_detail(
+        ProblemKind::Unauthenticated,
+        "the bearer token is not a valid API token (unknown, revoked or expired)",
+    )
+    .into_response()
+}
+
+/// What the lookup of a bearer token found.
+#[derive(Debug)]
+enum TokenCheck {
+    /// A live token within its pace.
+    Accepted(ApiCaller),
+    /// No live token has this secret.
+    Refused,
+    /// A live token beyond its pace: wait this many milliseconds.
+    Paced(i64),
+}
+
+/// Looks an API token up by the hash of its secret (every request: no cache) and checks its
+/// pace.
+async fn resolve_token(state: &AppState, secret: &ApiSecret) -> Result<TokenCheck, Problem> {
+    let hash = token_hash(secret.token());
+    let now = state.now_millis();
+    let found = state.db(move |db| db.find_token(&hash, now)).await?;
+    let TokenLookup::Active(token) = found else {
+        return Ok(TokenCheck::Refused);
+    };
+    if let Err(wait_ms) = state.token_paces().admit(token.id, now) {
+        return Ok(TokenCheck::Paced(wait_ms));
+    }
+    Ok(TokenCheck::Accepted(ApiCaller {
+        owner: token.owner,
+        scopes: token.scopes,
+        token_id: token.id,
+        expires_at: token.expires_at,
+    }))
+}
+
 /// Whether a CSRF token is the one bound to a session.
 #[must_use]
 pub fn bound_to(token: &Token, session: &Session) -> bool {
@@ -351,8 +413,18 @@ async fn resolve(
 pub async fn authenticate(State(state): State<AppState>, request: Request, next: Next) -> Response {
     let (mut parts, body) = request.into_parts();
     match presented(&parts.headers) {
-        Presented::Token => {
-            let _previous = parts.extensions.insert(Authentication::Anonymous);
+        Presented::Token(None) => return refuse_token(&state, parts.method.as_str()),
+        Presented::Token(Some(secret)) => {
+            let caller = match resolve_token(&state, &secret).await {
+                Ok(TokenCheck::Accepted(caller)) => caller,
+                Ok(TokenCheck::Refused) => return refuse_token(&state, parts.method.as_str()),
+                Ok(TokenCheck::Paced(wait_ms)) => {
+                    note_rejection(&state, TOKEN_RATE, parts.method.as_str());
+                    return Problem::token_rate(wait_ms).into_response();
+                }
+                Err(problem) => return problem.into_response(),
+            };
+            let _previous = parts.extensions.insert(Authentication::Token(caller));
             return next.run(Request::from_parts(parts, body)).await;
         }
         Presented::Invalid => return refuse_authorization(&state, parts.method.as_str()),
@@ -638,8 +710,21 @@ mod tests {
             presented(&headers)
         };
         assert_eq!(of(&[]), Presented::Nothing);
-        assert_eq!(of(&["Bearer abc"]), Presented::Token);
-        assert_eq!(of(&["bearer abc=="]), Presented::Token);
+        assert_eq!(of(&["Bearer abc"]), Presented::Token(None));
+        assert_eq!(of(&["bearer abc=="]), Presented::Token(None));
+        let secret = stuffcloud_core::api_token::secret_from([7; 32]);
+        let text = secret.expose();
+        assert_eq!(
+            of(&[&format!("Bearer {text}")]),
+            Presented::Token(Some(secret.clone()))
+        );
+        assert_eq!(
+            of(&[&format!("bEaReR {text}")]),
+            Presented::Token(Some(secret))
+        );
+        // The hex of a session token is no API token secret.
+        let hex = Token::from_bytes([7; 32]).to_hex();
+        assert_eq!(of(&[&format!("Bearer {hex}")]), Presented::Token(None));
         for other in ["Basic dXNlcjpwYXNz", "Digest a=b", "Negotiate x", "NTLM x"] {
             assert_eq!(of(&[other]), Presented::Nothing, "{other}");
         }

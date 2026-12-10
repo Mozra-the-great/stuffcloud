@@ -1,4 +1,4 @@
--- API tokens (A-08, ADR 0022, SPEC 10.4). Applied once by the migration runner; never edit an
+-- API tokens (A-08, ADR 0023, SPEC 10.4). Applied once by the migration runner; never edit an
 -- applied migration, add a new file instead.
 --
 -- A token is a resource keyed by its owner and its name (SPEC 10.2). The secret the client

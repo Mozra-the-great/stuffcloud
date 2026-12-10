@@ -1,0 +1,386 @@
+//! Tests of the token and service-account commands of [`crate::cli`], and their parity with
+//! the OpenAPI document.
+
+use std::collections::BTreeSet;
+
+use serde_json::Value;
+use stuffcloud_core::api_token::ApiSecret;
+use stuffcloud_db::{TokenLookup, token_hash};
+
+use super::*;
+use crate::config::MapEnvironment;
+
+fn call(args: &[&str], env: &MapEnvironment) -> (u8, String, String) {
+    let args: Vec<String> = args.iter().map(|arg| (*arg).to_owned()).collect();
+    let mut out = Vec::new();
+    let mut err = Vec::new();
+    let code = run(&args, env, &mut out, &mut err);
+    (
+        code,
+        String::from_utf8(out).unwrap(),
+        String::from_utf8(err).unwrap(),
+    )
+}
+
+/// A configured, migrated instance.
+fn instance() -> (tempfile::TempDir, MapEnvironment, Database) {
+    let dir = tempfile::tempdir().unwrap();
+    let env = MapEnvironment::default()
+        .with("STUFFCLOUD_APP_URL", "https://app.example.com")
+        .with("STUFFCLOUD_DATA_DIR", dir.path().to_str().unwrap());
+    let db = Database::open(&config::from_env(&env).unwrap().database_path()).unwrap();
+    let _ = db.migrate().unwrap();
+    (dir, env, db)
+}
+
+/// Runs a command that must succeed and parses its JSON answer.
+fn ok(args: &[&str], env: &MapEnvironment) -> Value {
+    let (code, out, err) = call(args, env);
+    assert_eq!(code, EXIT_OK, "{args:?}: {err}");
+    assert_eq!(err, "");
+    serde_json::from_str(&out).unwrap()
+}
+
+/// Runs a command that must fail and returns its message.
+fn failed(args: &[&str], env: &MapEnvironment) -> String {
+    let (code, out, err) = call(args, env);
+    assert_eq!(code, EXIT_FAILURE, "{args:?}: {out}");
+    assert_eq!(out, "");
+    err.trim_end().to_owned()
+}
+
+fn secret_of(answer: &Value) -> ApiSecret {
+    ApiSecret::parse(answer["secret"].as_str().unwrap().as_bytes()).unwrap()
+}
+
+fn active(db: &Database, secret: &ApiSecret) -> bool {
+    matches!(
+        db.find_token(&token_hash(secret.token()), SystemClock.now_millis())
+            .unwrap(),
+        TokenLookup::Active(_)
+    )
+}
+
+#[test]
+fn the_operator_manages_service_accounts_and_tokens() {
+    let (_dir, env, db) = instance();
+    let created = ok(&["service-account", "put", "robot", "admin"], &env);
+    assert_eq!(created["result"], "created");
+    assert_eq!(created["resource"]["role"], "admin");
+    assert_eq!(created["resource"]["meta"]["login"], "robot");
+    let same = ok(&["service-account", "put", "robot", "admin"], &env);
+    assert_eq!(same["result"], "unchanged");
+    let dry = ok(
+        &["service-account", "put", "other", "user", "--dry-run"],
+        &env,
+    );
+    assert_eq!(dry["dry_run"], true);
+    assert_eq!(
+        failed(&["service-account", "get", "other"], &env),
+        "Not found (404): service account \"other\" does not exist"
+    );
+    assert_eq!(
+        ok(&["service-account", "get", "robot"], &env)["role"],
+        "admin"
+    );
+    let list = ok(&["service-account", "list"], &env);
+    assert_eq!(list["service_accounts"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        failed(&["service-account", "put", "robot", "root"], &env),
+        "\"root\" is not a role (user, moderator or admin)"
+    );
+
+    // A token: the secret once, as JSON on stdout. An admin scope expires within 90 days.
+    let in_30_days = stuffcloud_core::api_token::format_timestamp(
+        SystemClock
+            .now_millis()
+            .saturating_add(30_i64.saturating_mul(stuffcloud_core::api_token::DAY_MS)),
+    )
+    .unwrap();
+    let made = ok(
+        &[
+            "token",
+            "put",
+            "robot",
+            "deploy",
+            "--scope",
+            "sites:write",
+            "--scope",
+            "admin:settings:write",
+            "--expires",
+            &in_30_days,
+        ],
+        &env,
+    );
+    assert_eq!(made["result"], "created");
+    assert_eq!(
+        made["resource"]["scopes"],
+        serde_json::json!(["sites:write", "admin:settings:write"])
+    );
+    let first = secret_of(&made);
+    assert_eq!(made["resource"]["meta"]["prefix"], first.visible_prefix());
+    assert!(active(&db, &first));
+    // An admin scope needs an expiry.
+    let refused = failed(
+        &[
+            "token",
+            "put",
+            "robot",
+            "ops",
+            "--scope",
+            "admin:zones:write",
+            "--expires",
+            "never",
+        ],
+        &env,
+    );
+    assert!(
+        refused.starts_with("Validation failed (422): 1 invalid field\n  /expires_at: "),
+        "{refused}"
+    );
+    // A get, a list and a list of the account never show the secret.
+    let text = first.expose();
+    for args in [
+        &["token", "get", "robot", "deploy"][..],
+        &["token", "list"][..],
+        &["token", "list", "robot"][..],
+    ] {
+        let (code, out, _) = call(args, &env);
+        assert_eq!(code, EXIT_OK);
+        assert!(!out.contains(&text), "{args:?}");
+        assert!(out.contains(&first.visible_prefix()), "{args:?}");
+    }
+    // A dry run of a rotation makes no secret; a rotation does, and kills the old one.
+    let would = ok(&["token", "rotate", "robot", "deploy", "--dry-run"], &env);
+    assert_eq!(would["dry_run"], true);
+    assert!(would.get("secret").is_none());
+    assert!(active(&db, &first));
+    let rotated = ok(&["token", "rotate", "robot", "deploy"], &env);
+    let second = secret_of(&rotated);
+    assert!(active(&db, &second));
+    assert!(!active(&db, &first));
+    // Revoking: a dry run keeps it, the real one ends it.
+    let _ = ok(&["token", "revoke", "robot", "deploy", "--dry-run"], &env);
+    assert!(active(&db, &second));
+    assert_eq!(
+        ok(&["token", "revoke", "robot", "deploy"], &env)["result"],
+        "deleted"
+    );
+    assert!(!active(&db, &second));
+    assert_eq!(
+        failed(&["token", "revoke", "robot", "deploy"], &env),
+        "Not found (404): token \"deploy\" does not exist"
+    );
+    assert_eq!(
+        failed(&["token", "list", "nobody"], &env),
+        "Not found (404): account \"nobody\" does not exist"
+    );
+    assert_eq!(
+        failed(
+            &["token", "put", "robot", "x", "--scope", "root:write"],
+            &env
+        ),
+        "Validation failed (422): 1 invalid field\n  /scopes/0: \"root:write\" is not a scope: this scope names no area"
+    );
+    // Deleting the account revokes its tokens.
+    let third = secret_of(&ok(&["token", "put", "robot", "again"], &env));
+    assert!(active(&db, &third));
+    let _ = ok(&["service-account", "delete", "robot", "--dry-run"], &env);
+    assert!(active(&db, &third));
+    assert_eq!(
+        ok(&["service-account", "delete", "robot"], &env)["result"],
+        "deleted"
+    );
+    assert!(!active(&db, &third));
+    assert_eq!(
+        failed(&["service-account", "delete", "robot"], &env),
+        "Not found (404): service account \"robot\" does not exist"
+    );
+}
+
+#[test]
+fn the_operator_may_issue_a_persons_token() {
+    let (_dir, env, db) = instance();
+    let _ = db
+        .create_user(
+            "alice",
+            stuffcloud_core::session::UserKind::Person,
+            Role::User,
+            None,
+            1,
+        )
+        .unwrap();
+    let made = ok(
+        &["token", "put", "alice", "laptop", "--scope", "sites:read"],
+        &env,
+    );
+    assert!(active(&db, &secret_of(&made)));
+    let dry = ok(&["token", "put", "alice", "other", "--dry-run"], &env);
+    assert!(dry.get("secret").is_none());
+}
+
+#[test]
+fn token_commands_need_their_words_and_a_ready_database() {
+    let (_dir, env, _db) = instance();
+    for args in [
+        &["token"][..],
+        &["token", "frob"][..],
+        &["token", "list", "a", "b"][..],
+        &["token", "get", "a"][..],
+        &["token", "put", "a"][..],
+        &["token", "put", "a", "b", "--scope"][..],
+        &["token", "put", "a", "b", "--expires"][..],
+        &["token", "put", "a", "b", "--bogus"][..],
+        &["token", "list", "--scope", "sites:read"][..],
+        &["token", "list", "--dry-run"][..],
+        &["token", "get", "a", "b", "--dry-run"][..],
+        &["token", "rotate", "a", "b", "--scope", "sites:read"][..],
+        &["token", "revoke", "a", "b", "--expires", "never"][..],
+        &["service-account"][..],
+        &["service-account", "list", "--dry-run"][..],
+        &["service-account", "get", "a", "--dry-run"][..],
+        &["service-account", "put", "a"][..],
+        &["service-account", "delete"][..],
+        &["service-account", "list", "--scope", "x"][..],
+        &["service-account", "list", "--expires", "x"][..],
+    ] {
+        let (code, out, err) = call(args, &env);
+        assert_eq!(code, EXIT_USAGE, "{args:?}");
+        assert_eq!(out, "");
+        assert_eq!(err.trim_end(), USAGE, "{args:?}");
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let unready = MapEnvironment::default()
+        .with("STUFFCLOUD_APP_URL", "https://app.example.com")
+        .with("STUFFCLOUD_DATA_DIR", dir.path().to_str().unwrap());
+    assert!(
+        failed(&["token", "list"], &unready)
+            .starts_with("the database is not ready (start the app once): ")
+    );
+    assert!(
+        failed(&["service-account", "list"], &MapEnvironment::default())
+            .starts_with("invalid configuration:")
+    );
+    let blocked = tempfile::tempdir().unwrap();
+    std::fs::create_dir(blocked.path().join("stuffcloud.sqlite3")).unwrap();
+    let blocked_env = MapEnvironment::default()
+        .with("STUFFCLOUD_APP_URL", "https://app.example.com")
+        .with("STUFFCLOUD_DATA_DIR", blocked.path().to_str().unwrap());
+    assert!(failed(&["token", "list"], &blocked_env).starts_with("cannot open the database"));
+}
+
+#[test]
+fn arguments_split_words_and_options() {
+    let args =
+        |list: &[&str]| -> Vec<String> { list.iter().map(|arg| (*arg).to_owned()).collect() };
+    assert_eq!(
+        arguments(&args(&[
+            "put",
+            "a",
+            "--scope",
+            "x",
+            "b",
+            "--scope",
+            "y",
+            "--expires",
+            "t",
+            "--dry-run"
+        ])),
+        Some(Arguments {
+            words: vec!["put".to_owned(), "a".to_owned(), "b".to_owned()],
+            scopes: vec!["x".to_owned(), "y".to_owned()],
+            expires: Some("t".to_owned()),
+            dry_run: true,
+        })
+    );
+    assert_eq!(arguments(&[]), Some(Arguments::default()));
+    assert_eq!(arguments(&args(&["--scope"])), None);
+    assert_eq!(arguments(&args(&["--expires"])), None);
+    assert_eq!(arguments(&args(&["--other"])), None);
+    assert_eq!(
+        CommandError::from("x".to_owned()),
+        CommandError::Failed("x".to_owned())
+    );
+}
+
+#[test]
+fn a_problem_reads_as_one_message() {
+    assert_eq!(
+        problem_text(&Problem::with_detail(
+            crate::problem::ProblemKind::NotFound,
+            "gone"
+        )),
+        "Not found (404): gone"
+    );
+    let internal = Problem::internal(&"x");
+    assert_eq!(internal.body().detail, None);
+    assert_eq!(
+        problem_text(&internal),
+        format!("{} (500)", internal.body().title)
+    );
+}
+
+/// Every token and service-account operation of the API with its host command. The settings
+/// group `tokens` is set like every other settings group: through the API and the bootstrap
+/// file; its command arrives with the `stuffcloud` client (H-13, #57).
+const PARITY: [(&str, &str); 15] = [
+    ("listTokens", "token list <login>"),
+    ("getToken", "token get <login> <name>"),
+    ("putToken", "token put <login> <name>"),
+    ("revokeToken", "token revoke <login> <name>"),
+    ("rotateToken", "token rotate <login> <name>"),
+    ("listAllTokens", "token list"),
+    ("listUserTokens", "token list <login>"),
+    ("getUserToken", "token get <login> <name>"),
+    ("putUserToken", "token put <login> <name>"),
+    ("revokeUserToken", "token revoke <login> <name>"),
+    ("rotateUserToken", "token rotate <login> <name>"),
+    ("listServiceAccounts", "service-account list"),
+    ("getServiceAccount", "service-account get <login>"),
+    ("putServiceAccount", "service-account put <login>"),
+    ("deleteServiceAccount", "service-account delete <login>"),
+];
+
+/// Operations about tokens without a host command, each with its reason.
+const EXCEPTIONS: [(&str, &str); 3] = [
+    (
+        "getTokenSettings",
+        "a settings group: the API and the bootstrap file; the client command comes with H-13",
+    ),
+    (
+        "putTokenSettings",
+        "a settings group: the API and the bootstrap file; the client command comes with H-13",
+    ),
+    (
+        "deleteTokenSettings",
+        "a settings group: the API and the bootstrap file; the client command comes with H-13",
+    ),
+];
+
+#[test]
+fn every_token_operation_has_a_host_command() {
+    let document = serde_json::to_value(crate::openapi::document()).unwrap();
+    let mut documented = BTreeSet::new();
+    for (path, item) in document["paths"].as_object().unwrap() {
+        if !(path.contains("/tokens") || path.contains("/service-accounts")) {
+            continue;
+        }
+        for operation in item.as_object().unwrap().values() {
+            let _new = documented.insert(operation["operationId"].as_str().unwrap().to_owned());
+        }
+    }
+    let covered: BTreeSet<String> = PARITY
+        .iter()
+        .map(|(id, _)| (*id).to_owned())
+        .chain(EXCEPTIONS.iter().map(|(id, _)| (*id).to_owned()))
+        .collect();
+    assert_eq!(documented, covered);
+    assert_eq!(documented.len(), PARITY.len() + EXCEPTIONS.len());
+    // Every command is in the usage text, so `run` knows it.
+    for (id, command) in PARITY {
+        assert!(USAGE.contains(command), "{id}: {command}");
+    }
+    for (id, reason) in EXCEPTIONS {
+        assert!(!reason.is_empty(), "{id}");
+    }
+}

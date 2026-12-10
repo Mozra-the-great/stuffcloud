@@ -1,4 +1,4 @@
-//! API tokens for the CLI and automation (A-08, SPEC 10.4, ADR 0010 decision 5, ADR 0022).
+//! API tokens for the CLI and automation (A-08, SPEC 10.4, ADR 0010 decision 5, ADR 0023).
 //!
 //! - A token **secret** is [`SECRET_PREFIX`] followed by the 64 lowercase hex digits of 32
 //!   random bytes (256 bits, a [`Token`]): `sct_0f3a...`. The prefix makes a leaked secret easy
@@ -555,6 +555,21 @@ impl Writable for TokenSpec {
     const RULES: &'static [Rule<Self>] = &[Self::check_scopes, Self::check_expiry];
 }
 
+/// The writable shape of a service account (`PUT /api/v1/admin/service-accounts/{login}`): its
+/// role. A service account has no password, no session and no second factor; it acts through
+/// its tokens only, and a token never does more than the role allows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(deny_unknown_fields)]
+pub struct ServiceAccountSpec {
+    /// The role of the account (`user`, `moderator` or `admin`).
+    pub role: Role,
+}
+
+impl Writable for ServiceAccountSpec {
+    const FIELDS: &'static [&'static str] = &["role"];
+}
+
 /// Who issues a token, as far as the rules of [`check_grant`] care.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Issuer<'a> {
@@ -738,6 +753,40 @@ mod tests {
     use crate::session::UserKind;
 
     const HEX: &str = "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f";
+
+    #[test]
+    fn a_service_account_document_is_its_role() {
+        use crate::body::{BodyError, parse_writable};
+        let parsed: ServiceAccountSpec = parse_writable(br#"{"role":"moderator"}"#).unwrap();
+        assert_eq!(
+            parsed,
+            ServiceAccountSpec {
+                role: Role::Moderator
+            }
+        );
+        assert_eq!(
+            serde_json::to_string(&ServiceAccountSpec { role: Role::Admin }).unwrap(),
+            r#"{"role":"admin"}"#
+        );
+        assert!(matches!(
+            parse_writable::<ServiceAccountSpec>(br#"{"role":"root"}"#),
+            Err(BodyError::Invalid(_))
+        ));
+        assert!(matches!(
+            parse_writable::<ServiceAccountSpec>(br#"{"role":"user","x":1}"#),
+            Err(BodyError::Invalid(_))
+        ));
+        assert!(matches!(
+            parse_writable::<ServiceAccountSpec>(b"{}"),
+            Err(BodyError::Invalid(_))
+        ));
+        assert_eq!(ServiceAccountSpec::FIELDS, ["role"]);
+        assert!(
+            ServiceAccountSpec { role: Role::User }
+                .validate()
+                .is_empty()
+        );
+    }
 
     fn counting() -> ApiSecret {
         let mut bytes = [0_u8; TOKEN_BYTES];

@@ -290,6 +290,13 @@ impl Problem {
         Self::retry_later(wait_ms, "the server has too many mails waiting")
     }
 
+    /// One API token sent more requests than its pace allows (A-08): the same 429 with
+    /// `Retry-After`. The request was not handled.
+    #[must_use]
+    pub fn token_rate(wait_ms: i64) -> Self {
+        Self::retry_later(wait_ms, "this API token sent too many requests")
+    }
+
     fn retry_later(wait_ms: i64, reason: &str) -> Self {
         let seconds = u64::try_from(wait_ms).unwrap_or(0).div_ceil(1000).max(1);
         Self {
@@ -524,6 +531,13 @@ mod tests {
                 seconds.to_string().as_str()
             );
         }
+        let token = Problem::token_rate(1);
+        assert_eq!(token.kind(), ProblemKind::TooManyRequests);
+        assert_eq!(token.retry_after(), Some(1));
+        assert_eq!(
+            token.body().detail.as_deref(),
+            Some("this API token sent too many requests; try again in 1 second")
+        );
         let paused = Problem::second_factor_paused(61_000);
         assert_eq!(paused.kind(), ProblemKind::TooManyRequests);
         assert_eq!(paused.retry_after(), Some(61));

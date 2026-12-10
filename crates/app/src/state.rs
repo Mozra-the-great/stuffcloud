@@ -1,5 +1,6 @@
 //! Shared state of the handlers: database, access policy, clock, metrics, limits, the
-//! authentication settings and the account machinery (password hashing, throttles).
+//! authentication settings, the account machinery (password hashing, throttles) and the
+//! per-token rate limits of API clients.
 
 use std::fmt;
 use std::sync::Arc;
@@ -15,6 +16,7 @@ use crate::mail::Mailer;
 use crate::metrics::Metrics;
 use crate::problem::Problem;
 use crate::sampler::{KeyedLimiter, LogSampler};
+use crate::tokens::{TOKEN_PACE, TokenPaces};
 
 /// Source of the current time, replaceable in tests.
 pub trait Clock: Send + Sync + fmt::Debug {
@@ -66,6 +68,7 @@ struct Inner {
     denial_audit: KeyedLimiter<DenialKey>,
     accounts: Accounts,
     mailer: Mailer,
+    token_paces: TokenPaces,
 }
 
 impl AppState {
@@ -92,6 +95,7 @@ impl AppState {
                 denial_audit: KeyedLimiter::new(DENIAL_AUDIT_INTERVAL, DENIAL_AUDIT_CAPACITY),
                 accounts,
                 mailer,
+                token_paces: TokenPaces::new(TOKEN_PACE),
             }),
         }
     }
@@ -118,6 +122,12 @@ impl AppState {
     #[must_use]
     pub fn mailer(&self) -> &Mailer {
         &self.inner.mailer
+    }
+
+    /// The per-token rate limits of API clients (A-08).
+    #[must_use]
+    pub fn token_paces(&self) -> &TokenPaces {
+        &self.inner.token_paces
     }
 
     /// The rate limit of the log lines for refused requests.

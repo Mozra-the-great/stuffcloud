@@ -239,6 +239,8 @@ fn authentication(caller: &Caller, id: i64, now: i64) -> Authentication {
         Caller::Token { role, kind, scopes } => Authentication::Token(ApiCaller {
             owner: user(id, *role, *kind),
             scopes: Scopes::parse(scopes.iter().copied()).unwrap(),
+            token_id: id,
+            expires_at: None,
         }),
     }
 }
@@ -329,6 +331,64 @@ fn the_requirements_of_the_routes_are_the_documented_ones() {
             "POST",
             "admin:users:write",
         ),
+        ("/api/v1/admin/service-accounts", "GET", "admin:users:read"),
+        (
+            "/api/v1/admin/service-accounts/{login}",
+            "DELETE",
+            "admin:users:write",
+        ),
+        (
+            "/api/v1/admin/service-accounts/{login}",
+            "GET",
+            "admin:users:read",
+        ),
+        (
+            "/api/v1/admin/service-accounts/{login}",
+            "PUT",
+            "admin:users:write",
+        ),
+        ("/api/v1/admin/tokens", "GET", "admin:tokens:read"),
+        (
+            "/api/v1/admin/users/{login}/tokens",
+            "GET",
+            "admin:tokens:read",
+        ),
+        (
+            "/api/v1/admin/users/{login}/tokens/{name}",
+            "DELETE",
+            "admin:tokens:write",
+        ),
+        (
+            "/api/v1/admin/users/{login}/tokens/{name}",
+            "GET",
+            "admin:tokens:read",
+        ),
+        (
+            "/api/v1/admin/users/{login}/tokens/{name}",
+            "PUT",
+            "admin:tokens:write (step-up for a session)",
+        ),
+        (
+            "/api/v1/admin/users/{login}/tokens/{name}/rotate",
+            "POST",
+            "admin:tokens:write (step-up for a session)",
+        ),
+        ("/api/v1/settings/tokens", "DELETE", "admin:settings:write"),
+        ("/api/v1/settings/tokens", "GET", "public"),
+        ("/api/v1/settings/tokens", "PUT", "admin:settings:write"),
+        ("/api/v1/tokens", "GET", "tokens:read"),
+        ("/api/v1/tokens/{name}", "DELETE", "tokens:write"),
+        ("/api/v1/tokens/{name}", "GET", "tokens:read"),
+        (
+            "/api/v1/tokens/{name}",
+            "PUT",
+            "tokens:write (step-up for a session)",
+        ),
+        (
+            "/api/v1/tokens/{name}/rotate",
+            "POST",
+            "tokens:write (step-up for a session)",
+        ),
         ("/api/v1/auth/login", "POST", "public"),
         ("/api/v1/auth/login/second-factor", "POST", "public"),
         ("/api/v1/auth/password-reset", "POST", "public"),
@@ -362,7 +422,7 @@ fn the_requirements_of_the_routes_are_the_documented_ones() {
     ];
     let mut listed = listed;
     listed.sort();
-    let expected: Vec<(String, String, String)> = expected
+    let mut expected: Vec<(String, String, String)> = expected
         .iter()
         .map(|(path, method, requirement)| {
             (
@@ -372,6 +432,7 @@ fn the_requirements_of_the_routes_are_the_documented_ones() {
             )
         })
         .collect();
+    expected.sort();
     assert_eq!(listed, expected);
 }
 

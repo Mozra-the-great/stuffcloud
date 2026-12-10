@@ -18,6 +18,8 @@
 //!   [`maintenance`]: the periodic purge of expired sessions and tokens.
 //! - [`second_factor`]: the TOTP second factor, its recovery codes, the second login step and the
 //!   step-up re-authentication (A-05).
+//! - [`tokens`]: API tokens and service accounts (A-08): secrets, who may issue what, the
+//!   per-token rate limits; [`token_api`]: their routes.
 //! - [`mail`]: the optional mailer (A-10): a bounded queue in memory, a worker that issues the reset
 //!   token and delivers the mail with retries; [`mail_api`]: `GET /api/v1/features` and the request
 //!   for a reset link by e-mail.
@@ -27,7 +29,7 @@
 //!   without client addresses or tokens.
 //! - [`bootstrap`]: the one-time bootstrap from a configuration file.
 //! - [`openapi`]: the OpenAPI document generated from the handlers.
-//! - [`cli`]: the `stuffcloud-app` command line (`serve`, `healthcheck`, `openapi`, `permissions`, `reset-link`, `2fa-status`, `2fa-reset`).
+//! - [`cli`]: the `stuffcloud-app` command line (`serve`, `healthcheck`, `openapi`, `permissions`, `reset-link`, `2fa-status`, `2fa-reset`, `token`, `service-account`).
 //!
 //! Database work runs on the blocking thread pool ([`state::AppState::db`]), never on an
 //! async worker.
@@ -57,3 +59,5 @@ pub mod settings;
 pub mod state;
 pub mod telemetry;
 pub mod throttle;
+pub mod token_api;
+pub mod tokens;

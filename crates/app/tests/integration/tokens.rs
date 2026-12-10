@@ -316,13 +316,7 @@ async fn an_expiring_token_issues_only_tokens_that_expire_no_later() {
     let app = TestApp::new(Policy::Production);
     let robot = app
         .db
-        .create_user(
-            "robot",
-            UserKind::Service,
-            Role::User,
-            None,
-            1,
-        )
+        .create_user("robot", UserKind::Service, Role::User, None, 1)
         .unwrap();
     let ends = app.state.now_millis() + 2 * DAY_MS;
     let parent = app.token_for(

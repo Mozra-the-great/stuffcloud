@@ -2904,11 +2904,12 @@ fn run_migrations_five_and_six(db: &Database, users: [&User; 2]) {
             .unwrap();
         assert_eq!((failed, last), (0, None));
     }
-    // Migration 0006 on top.
-    let report = db.migrate().unwrap();
+    // Migration 0006 on top (the later ones are applied by their own test).
+    let report = migrate::migrate(&mut db.lock().unwrap(), &MIGRATIONS[..6]).unwrap();
     assert_eq!(report.applied, vec![6]);
     assert_eq!(report.version, 6);
-    assert_eq!(db.migrate().unwrap().applied, Vec::<u32>::new());
+    let again = migrate::migrate(&mut db.lock().unwrap(), &MIGRATIONS[..6]).unwrap();
+    assert_eq!(again.applied, Vec::<u32>::new());
     for version in [5_i64, 6] {
         let recorded: String = db
             .lock()
@@ -3113,4 +3114,658 @@ proptest! {
             1
         );
     }
+}
+
+// ---- the rolling cap on wrong codes (ADR 0020 addendum, #289) ----
+
+const HOUR: i64 = 3_600_000;
+const DAY: i64 = 24 * HOUR;
+
+/// How many wrong codes the windows of all credentials hold.
+fn window_rows(db: &Database) -> i64 {
+    count(db, "SELECT COUNT(*) FROM second_factor_failures")
+}
+
+fn window_of(db: &Database, user: &User, now: i64) -> Window {
+    db.wrong_codes_in_window(user.id, now).unwrap()
+}
+
+fn window(count: usize, wait_ms: Option<i64>) -> Window {
+    Window { count, wait_ms }
+}
+
+/// The answer to a code that was not checked because the cap is reached.
+fn capped(user: &User, wait_ms: i64) -> ChallengeOutcome {
+    blocked(user, Blocked::Capped { wait_ms })
+}
+
+/// The wrong codes `which` of a series that starts at `start`, two hours apart (so no wait of the
+/// count in a row gets in the way, and ten of them fit into 18 hours), each in a challenge of its
+/// own. Every one must be checked and counted.
+fn wrong_codes(db: &Database, user: &User, start: i64, which: std::ops::Range<i64>) {
+    for n in which {
+        let at = start + n * 2 * HOUR;
+        let token = 10 + u8::try_from(n).unwrap();
+        let outcome = attempt(db, user, token, &wrong_at(at), at);
+        assert!(
+            matches!(outcome, ChallengeOutcome::Rejected { .. }),
+            "{n}: {outcome:?}"
+        );
+    }
+}
+
+/// Window rows written straight to the table, for a credential of `user`.
+fn insert_window_rows(db: &Database, user: &User, times: &[i64]) {
+    let conn = db.lock().unwrap();
+    for at in times {
+        let _rows = conn
+            .execute(
+                "INSERT INTO second_factor_failures (credential_id, at)
+                 SELECT id, ?2 FROM credentials WHERE user_id = ?1 AND kind = 'totp'",
+                params![user.id, at],
+            )
+            .unwrap();
+    }
+}
+
+#[test]
+fn the_tenth_wrong_code_in_a_day_caps_the_authenticator_app_to_the_millisecond() {
+    let (_dir, db) = db();
+    let alice = person(&db, "alice");
+    enrolled(&db, &alice, &recovery_set(1));
+    let start = NOW + 100 * STEP_MS;
+    // Nine wrong codes are checked and written to the window.
+    wrong_codes(&db, &alice, start, 0..9);
+    let ninth = start + 8 * 2 * HOUR;
+    assert_eq!(window_of(&db, &alice, ninth), window(9, None));
+    assert_eq!(window_rows(&db), 9);
+    // The tenth is checked like the others, and is the last one that is.
+    wrong_codes(&db, &alice, start, 9..10);
+    let tenth = start + 9 * 2 * HOUR;
+    let wait = start + DAY - tenth;
+    assert_eq!(wait, 6 * HOUR);
+    assert_eq!(window_of(&db, &alice, tenth), window(10, Some(wait)));
+    assert_eq!(window_rows(&db), 10);
+    // Capped: a right code is not checked, nothing is counted, no row is written, the challenge
+    // stays; the answer counts down to the millisecond.
+    assert_eq!(
+        attempt(&db, &alice, 50, &totp(code(&secret(), tenth)), tenth),
+        capped(&alice, wait)
+    );
+    assert_eq!(
+        attempt(&db, &alice, 51, &wrong_at(tenth + 1), tenth + 1),
+        capped(&alice, wait - 1)
+    );
+    assert_eq!(standing_of(&db, &alice), (10, Some(tenth)));
+    assert_eq!(window_rows(&db), 10);
+    assert_eq!(actions(&db, LOGIN_SECOND_FACTOR_FAILED), 10);
+    // One millisecond before the first wrong code is a day old: still capped.
+    let edge = start + DAY;
+    assert_eq!(
+        attempt(&db, &alice, 52, &totp(code(&secret(), edge - 1)), edge - 1),
+        capped(&alice, 1)
+    );
+    // At the millisecond it is a day old it is forgotten: the right code is checked and accepted.
+    assert_eq!(
+        attempt(&db, &alice, 53, &totp(code(&secret(), edge)), edge),
+        ChallengeOutcome::Accepted {
+            user_id: alice.id,
+            used: Used::Totp
+        }
+    );
+    assert_eq!(window_of(&db, &alice, edge), window(9, None));
+    assert_eq!(standing_of(&db, &alice), (0, None));
+}
+
+#[test]
+fn a_right_second_factor_and_a_restart_do_not_clear_the_window() {
+    let (_dir, db) = db();
+    let alice = person(&db, "alice");
+    let codes = recovery_set(1);
+    enrolled(&db, &alice, &codes);
+    let start = NOW + 100 * STEP_MS;
+    // Six wrong codes an hour apart, then the owner's right code: the count in a row starts
+    // again, the window does not.
+    for n in 0..6 {
+        let at = start + n * HOUR;
+        assert_eq!(
+            attempt(
+                &db,
+                &alice,
+                10 + u8::try_from(n).unwrap(),
+                &wrong_at(at),
+                at
+            ),
+            rejected(alice.id, u32::try_from(n).unwrap() + 1)
+        );
+    }
+    let owner = start + 6 * HOUR;
+    assert_eq!(
+        attempt(&db, &alice, 20, &totp(code(&secret(), owner)), owner),
+        ChallengeOutcome::Accepted {
+            user_id: alice.id,
+            used: Used::Totp
+        }
+    );
+    assert_eq!(standing_of(&db, &alice), (0, None));
+    assert_eq!(window_of(&db, &alice, owner), window(6, None));
+    // Four more wrong codes: the tenth of the day although only four in a row.
+    for n in 1..=4 {
+        let at = owner + n * HOUR;
+        assert_eq!(
+            attempt(
+                &db,
+                &alice,
+                30 + u8::try_from(n).unwrap(),
+                &wrong_at(at),
+                at
+            ),
+            rejected(alice.id, u32::try_from(n).unwrap())
+        );
+    }
+    let tenth = owner + 4 * HOUR;
+    assert_eq!(standing_of(&db, &alice), (4, Some(tenth)));
+    let wait = start + DAY - tenth;
+    assert_eq!(window_of(&db, &alice, tenth), window(10, Some(wait)));
+    assert_eq!(
+        attempt(&db, &alice, 40, &totp(code(&secret(), tenth)), tenth),
+        capped(&alice, wait)
+    );
+    // A recovery code is the way out: it works, resets the count in a row, and the app stays
+    // capped.
+    assert_eq!(
+        attempt(&db, &alice, 41, &recovery(&codes[3]), tenth),
+        ChallengeOutcome::Accepted {
+            user_id: alice.id,
+            used: Used::RecoveryCode { remaining: 9 }
+        }
+    );
+    assert_eq!(standing_of(&db, &alice), (0, None));
+    let later = tenth + STEP_MS;
+    assert_eq!(
+        attempt(&db, &alice, 42, &totp(code(&secret(), later)), later),
+        capped(&alice, wait - STEP_MS)
+    );
+    // A restart is a new connection to the same file: nothing is forgotten.
+    let path = db.lock().unwrap().path().map(std::path::PathBuf::from);
+    drop(db);
+    let reopened = Database::open(&path.unwrap()).unwrap();
+    assert_eq!(
+        window_of(&reopened, &alice, later),
+        window(10, Some(wait - STEP_MS))
+    );
+    assert_eq!(
+        attempt(&reopened, &alice, 43, &totp(code(&secret(), later)), later),
+        capped(&alice, wait - STEP_MS)
+    );
+    // And a day after the first wrong code the app is open again.
+    let open = start + DAY;
+    assert!(matches!(
+        attempt(&reopened, &alice, 44, &totp(code(&secret(), open)), open),
+        ChallengeOutcome::Accepted { .. }
+    ));
+}
+
+#[test]
+fn wrong_recovery_codes_are_never_held_back_and_do_not_fill_the_window() {
+    let (_dir, db) = db();
+    let alice = person(&db, "alice");
+    let codes = recovery_set(1);
+    enrolled(&db, &alice, &codes);
+    let start = NOW + 100 * STEP_MS;
+    // A wrong recovery code is counted in a row, and writes no row to the window.
+    assert_eq!(
+        attempt(&db, &alice, 9, &stranger(), start - HOUR),
+        rejected(alice.id, 1)
+    );
+    assert_eq!(window_rows(&db), 0);
+    assert_eq!(window_of(&db, &alice, start), window(0, None));
+    // At the cap, wrong recovery codes are still checked (and counted in a row up to the lock),
+    // and the window keeps its ten rows and its wait.
+    wrong_codes(&db, &alice, start, 0..10);
+    let tenth = start + 9 * 2 * HOUR;
+    for n in 0..15 {
+        let outcome = attempt(&db, &alice, 100 + n, &stranger(), tenth + i64::from(n));
+        assert!(
+            matches!(outcome, ChallengeOutcome::Rejected { .. }),
+            "{n}: {outcome:?}"
+        );
+    }
+    assert_eq!(window_rows(&db), 10);
+    let now = tenth + 15;
+    assert_eq!(
+        window_of(&db, &alice, now),
+        window(10, Some(start + DAY - now))
+    );
+    // A right recovery code is accepted at the cap.
+    assert!(matches!(
+        attempt(&db, &alice, 120, &recovery(&codes[0]), now),
+        ChallengeOutcome::Accepted { .. }
+    ));
+}
+
+#[test]
+fn the_window_belongs_to_the_credential() {
+    let (_dir, db) = db();
+    let alice = person(&db, "alice");
+    let bob = person(&db, "bob");
+    enrolled(&db, &alice, &recovery_set(1));
+    enrolled(&db, &bob, &recovery_set(50));
+    let start = NOW + 100 * STEP_MS;
+    wrong_codes(&db, &alice, start, 0..10);
+    let tenth = start + 9 * 2 * HOUR;
+    // Bob has not been guessed at: his window is empty and his code is checked.
+    assert_eq!(window_of(&db, &bob, tenth), window(0, None));
+    assert!(matches!(
+        attempt(&db, &bob, 60, &totp(code(&secret(), tenth)), tenth),
+        ChallengeOutcome::Accepted { .. }
+    ));
+    // Switching the second factor off removes the window with the credential, and a new
+    // credential starts with an empty one.
+    assert_eq!(window_rows(&db), 10);
+    assert_eq!(
+        db.disable_totp(alice.id, None, None, tenth).unwrap(),
+        Disabling::Disabled
+    );
+    assert_eq!(window_rows(&db), 0);
+    assert_eq!(window_of(&db, &alice, tenth), window(0, None));
+    enrolled(&db, &alice, &recovery_set(1));
+    assert_eq!(window_of(&db, &alice, tenth), window(0, None));
+    // The operator's reset removes it too.
+    wrong_codes(&db, &alice, start + DAY, 0..10);
+    assert_eq!(window_rows(&db), 10);
+    assert!(db.reset_second_factor(alice.id, tenth + DAY).unwrap());
+    assert_eq!(window_rows(&db), 0);
+    // Nothing to show without an active authenticator: none, a pending one, or no such account.
+    assert_eq!(window_of(&db, &alice, tenth), Window::default());
+    assert_eq!(
+        db.begin_totp(alice.id, &secret(), None, tenth).unwrap(),
+        Enrolment::Started
+    );
+    assert_eq!(window_of(&db, &alice, tenth), Window::default());
+    assert_eq!(
+        db.wrong_codes_in_window(9999, tenth).unwrap(),
+        Window::default()
+    );
+}
+
+#[test]
+fn the_login_and_the_step_up_share_one_window() {
+    let (_dir, db) = db();
+    let alice = person(&db, "alice");
+    let codes = recovery_set(1);
+    enrolled(&db, &alice, &codes);
+    let id = session(&db, &alice, 1);
+    let start = NOW + 100 * STEP_MS;
+    // Five wrong codes at a step-up and five at a login are ten in the window.
+    for n in 0..5 {
+        let at = start + n * 2 * HOUR;
+        assert_eq!(
+            db.step_up(id, alice.id, Some(&wrong_at(at)), None, at)
+                .unwrap(),
+            StepUpOutcome::Rejected(failure(u32::try_from(n).unwrap() + 1))
+        );
+    }
+    for n in 5..10 {
+        let at = start + n * 2 * HOUR;
+        assert_eq!(
+            attempt(
+                &db,
+                &alice,
+                10 + u8::try_from(n).unwrap(),
+                &wrong_at(at),
+                at
+            ),
+            rejected(alice.id, u32::try_from(n).unwrap() + 1)
+        );
+    }
+    let tenth = start + 9 * 2 * HOUR;
+    let wait = start + DAY - tenth;
+    // Capped at a step-up too: the right code is not checked and the session is not marked.
+    assert_eq!(
+        db.step_up(
+            id,
+            alice.id,
+            Some(&totp(code(&secret(), tenth))),
+            None,
+            tenth
+        )
+        .unwrap(),
+        StepUpOutcome::Blocked(Blocked::Capped { wait_ms: wait })
+    );
+    assert_eq!(
+        count(
+            &db,
+            "SELECT COUNT(*) FROM sessions WHERE stepped_up_at IS NOT NULL"
+        ),
+        0
+    );
+    assert_eq!(window_rows(&db), 10);
+    // A recovery code steps up.
+    assert_eq!(
+        db.step_up(id, alice.id, Some(&recovery(&codes[0])), None, tenth)
+            .unwrap(),
+        StepUpOutcome::Granted
+    );
+}
+
+#[test]
+fn the_lock_wins_over_the_cap_and_the_cap_over_the_pause() {
+    let (_dir, db) = db();
+    let alice = person(&db, "alice");
+    enrolled(&db, &alice, &recovery_set(1));
+    let start = NOW + 100 * STEP_MS;
+    // Twelve rows in the window (more than the cap, as after a clock that went back): the wait
+    // is the one of the tenth newest, which is nine seconds before the newest.
+    let times: Vec<i64> = (0..12).map(|n| start - n * 1000).collect();
+    insert_window_rows(&db, &alice, &times);
+    assert_eq!(window_of(&db, &alice, start), window(10, Some(DAY - 9000)));
+    // Eight wrong ones in a row would pause the app for four minutes; the cap answers first.
+    let set_count = |failures: u32| {
+        let _rows = db
+            .lock()
+            .unwrap()
+            .execute(
+                "UPDATE credentials SET failed_attempts = ?1, last_failed_at = ?2 WHERE kind = 'totp'",
+                params![failures, start],
+            )
+            .unwrap();
+    };
+    set_count(8);
+    assert_eq!(
+        attempt(&db, &alice, 10, &totp(code(&secret(), start)), start),
+        capped(&alice, DAY - 9000)
+    );
+    // Twenty in a row lock it, and the lock answers before the cap does.
+    set_count(20);
+    assert_eq!(
+        attempt(&db, &alice, 11, &totp(code(&secret(), start)), start),
+        blocked(&alice, Blocked::Locked)
+    );
+    // Without the cap the same eight in a row are the pause.
+    let _rows = db
+        .lock()
+        .unwrap()
+        .execute("DELETE FROM second_factor_failures", [])
+        .unwrap();
+    set_count(8);
+    assert_eq!(
+        attempt(&db, &alice, 12, &totp(code(&secret(), start)), start),
+        blocked(
+            &alice,
+            Blocked::Paused {
+                wait_ms: 4 * 60_000
+            }
+        )
+    );
+}
+
+#[test]
+fn the_window_holds_at_most_ten_rows_and_forgets_a_row_that_is_a_day_old() {
+    let (_dir, db) = db();
+    let alice = person(&db, "alice");
+    enrolled(&db, &alice, &recovery_set(1));
+    let start = NOW + 100 * STEP_MS;
+    // Wrong codes 25 hours apart: every write first deletes the row that is more than a day
+    // old, so there is one row at a time.
+    for n in 0..15 {
+        let at = start + n * (DAY + HOUR);
+        let outcome = attempt(
+            &db,
+            &alice,
+            10 + u8::try_from(n).unwrap(),
+            &wrong_at(at),
+            at,
+        );
+        assert!(
+            matches!(outcome, ChallengeOutcome::Rejected { .. }),
+            "{n}: {outcome:?}"
+        );
+        assert_eq!(window_rows(&db), 1, "{n}");
+        assert_eq!(window_of(&db, &alice, at), window(1, None));
+    }
+    // A write deletes the rows a day old to the millisecond: one that is a day old is gone, one
+    // that is a millisecond younger stays.
+    let last = start + 14 * (DAY + HOUR);
+    let _rows = db
+        .lock()
+        .unwrap()
+        .execute("DELETE FROM second_factor_failures", [])
+        .unwrap();
+    let write = last + DAY + 5 * HOUR;
+    insert_window_rows(&db, &alice, &[write - DAY, write - DAY + 1]);
+    assert_eq!(
+        attempt(&db, &alice, 40, &wrong_at(write), write),
+        rejected(alice.id, 16)
+    );
+    let aged: i64 = db
+        .lock()
+        .unwrap()
+        .query_row(
+            "SELECT COUNT(*) FROM second_factor_failures WHERE at = ?1",
+            [write - DAY],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(aged, 0);
+    assert_eq!(window_rows(&db), 2);
+    // The periodic purge does the same for credentials nobody guesses at any more: a row a day
+    // old goes, a younger one stays.
+    let _rows = db
+        .lock()
+        .unwrap()
+        .execute("DELETE FROM second_factor_challenges", [])
+        .unwrap();
+    assert_eq!(db.purge_expired_tokens(write + DAY - 1).unwrap(), 1);
+    assert_eq!(window_rows(&db), 1);
+    assert_eq!(db.purge_expired_tokens(write + DAY).unwrap(), 1);
+    assert_eq!(window_rows(&db), 0);
+}
+
+#[test]
+fn a_recovery_code_whose_row_cannot_be_used_up_is_not_accepted() {
+    let (_dir, db) = db();
+    let alice = person(&db, "alice");
+    let codes = recovery_set(1);
+    enrolled(&db, &alice, &codes);
+    let now = NOW + 100 * STEP_MS;
+    // A trigger that skips the update stands in for a row that somebody else used up between
+    // the look-up and the update: the statement changes no row.
+    db.lock()
+        .unwrap()
+        .execute_batch(
+            "CREATE TEMP TRIGGER keep_unused BEFORE UPDATE ON recovery_codes
+             BEGIN SELECT RAISE(IGNORE); END;",
+        )
+        .unwrap();
+    assert_eq!(
+        attempt(&db, &alice, 10, &recovery(&codes[0]), now),
+        rejected(alice.id, 1)
+    );
+    assert_eq!(actions(&db, "recovery_code.used"), 0);
+    assert_eq!(
+        count(
+            &db,
+            "SELECT COUNT(*) FROM recovery_codes WHERE used_at IS NULL"
+        ),
+        10
+    );
+    // Without the trigger the same code is accepted once.
+    db.lock()
+        .unwrap()
+        .execute_batch("DROP TRIGGER keep_unused")
+        .unwrap();
+    assert_eq!(
+        attempt(&db, &alice, 11, &recovery(&codes[0]), now),
+        ChallengeOutcome::Accepted {
+            user_id: alice.id,
+            used: Used::RecoveryCode { remaining: 9 }
+        }
+    );
+    assert_eq!(actions(&db, "recovery_code.used"), 1);
+}
+
+/// What an owner or an attacker does to the authenticator app, for the property test.
+#[derive(Debug, Clone, Copy)]
+enum Move {
+    RightCode,
+    WrongCode,
+    WrongRecoveryCode,
+    RightRecoveryCode,
+}
+
+fn a_move() -> impl Strategy<Value = (Move, i64)> {
+    (
+        prop_oneof![
+            4 => Just(Move::WrongCode),
+            2 => Just(Move::RightCode),
+            2 => Just(Move::WrongRecoveryCode),
+            1 => Just(Move::RightRecoveryCode),
+        ],
+        // From a second to about 14 hours later than the move before.
+        1_000_i64..50_000_000,
+    )
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(24))]
+
+    /// Whatever the owner and the attacker do and whenever, no 24 hours hold more than
+    /// `CAP_WRONG_CODES` checked wrong codes of the app; the stored window is exactly the wrong
+    /// codes that were checked; a capped app answers `Capped` (or `Locked`, which comes first)
+    /// and an app below the cap never does; a right second factor clears nothing of it.
+    #[test]
+    fn no_day_holds_more_than_the_cap_whatever_is_done_in_between(
+        plan in proptest::collection::vec(a_move(), 0..40),
+    ) {
+        let (_dir, db) = db();
+        let alice = person(&db, "alice");
+        let codes = recovery_set(1);
+        enrolled(&db, &alice, &codes);
+        let mut unused = codes.iter();
+        let mut now = NOW + 100 * STEP_MS;
+        let mut checked_wrong: Vec<i64> = Vec::new();
+        for (index, (step, advance)) in plan.into_iter().enumerate() {
+            now += advance;
+            let token = 10 + u8::try_from(index).unwrap();
+            let before = in_window(&checked_wrong, now);
+            let factor = match step {
+                Move::RightCode => Some(totp(code(&secret(), now))),
+                Move::WrongCode => Some(wrong_at(now)),
+                Move::WrongRecoveryCode => Some(stranger()),
+                Move::RightRecoveryCode => unused.next().map(recovery),
+            };
+            let Some(factor) = factor else { continue };
+            let outcome = attempt(&db, &alice, token, &factor, now);
+            if matches!(factor, SecondFactor::Totp(_)) {
+                match outcome {
+                    ChallengeOutcome::Rejected { .. } => {
+                        prop_assert!(before.wait_ms.is_none(), "{outcome:?}");
+                        checked_wrong.push(now);
+                    }
+                    ChallengeOutcome::Blocked { blocked: Blocked::Capped { wait_ms }, .. } => {
+                        prop_assert_eq!(Some(wait_ms), before.wait_ms);
+                    }
+                    ChallengeOutcome::Blocked { blocked: Blocked::Locked, .. } => {}
+                    _ => {
+                        // Accepted or paused: not capped.
+                        prop_assert!(before.wait_ms.is_none(), "{outcome:?}");
+                    }
+                }
+            } else {
+                // A recovery code is always checked, and never writes to the window.
+                prop_assert!(!matches!(outcome, ChallengeOutcome::Blocked { .. }), "{outcome:?}");
+            }
+            // The stored window is the checked wrong codes of the last day, never more rows
+            // than the cap.
+            prop_assert_eq!(window_of(&db, &alice, now), in_window(&checked_wrong, now));
+            prop_assert!(window_rows(&db) <= i64::try_from(CAP_WRONG_CODES).unwrap());
+        }
+        for start in &checked_wrong {
+            let in_a_day = checked_wrong
+                .iter()
+                .filter(|at| **at >= *start && **at < *start + CAP_WINDOW_MS)
+                .count();
+            prop_assert!(in_a_day <= CAP_WRONG_CODES, "{in_a_day} from {start}");
+        }
+    }
+}
+
+/// A database at schema version 6 with an active authenticator whose count in a row is 3.
+fn version_six_database() -> (tempfile::TempDir, Database, User) {
+    let dir = tempfile::tempdir().unwrap();
+    let db = Database::open(&dir.path().join("window.sqlite3")).unwrap();
+    let report = migrate::migrate(&mut db.lock().unwrap(), &MIGRATIONS[..6]).unwrap();
+    assert_eq!(report.applied, vec![1, 2, 3, 4, 5, 6]);
+    let alice = person(&db, "alice");
+    let _rows = db
+        .lock()
+        .unwrap()
+        .execute(
+            "INSERT INTO credentials
+                 (user_id, kind, data, created_at, confirmed_at, last_step, last_used_at,
+                  failed_attempts, last_failed_at)
+             VALUES (?1, 'totp', ?2, ?3, ?3, ?4, ?3, 3, ?3)",
+            params![alice.id, secret().to_base32(), NOW, step_at(NOW / 1000)],
+        )
+        .unwrap();
+    (dir, db, alice)
+}
+
+#[test]
+fn migration_seven_adds_the_window_to_an_existing_database() {
+    let (_dir, db, alice) = version_six_database();
+    assert_eq!(
+        count(
+            &db,
+            "SELECT COUNT(*) FROM sqlite_schema WHERE name = 'second_factor_failures'"
+        ),
+        0
+    );
+    let report = migrate::migrate(&mut db.lock().unwrap(), MIGRATIONS).unwrap();
+    assert_eq!(report.applied, vec![7]);
+    assert_eq!(report.version, 7);
+    assert_eq!(db.migrate().unwrap().applied, Vec::<u32>::new());
+    let recorded: String = db
+        .lock()
+        .unwrap()
+        .query_row(
+            "SELECT checksum FROM schema_migrations WHERE version = 7",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(recorded, checksum(MIGRATIONS[6].sql));
+    // The table is empty, the credential and its count in a row are what they were, and the
+    // window of the old credential starts empty.
+    assert_eq!(window_rows(&db), 0);
+    assert_eq!(standing_of(&db, &alice), (3, Some(NOW)));
+    assert_eq!(window_of(&db, &alice, NOW), window(0, None));
+    // The old credential works with the window: a wrong code is the fourth in a row and the first
+    // in the window; a cascade removes it with the credential.
+    let at = NOW + 100 * STEP_MS;
+    assert_eq!(
+        attempt(&db, &alice, 10, &wrong_at(at), at),
+        rejected(alice.id, 4)
+    );
+    assert_eq!(window_of(&db, &alice, at), window(1, None));
+    assert_eq!(window_rows(&db), 1);
+    assert!(db.reset_second_factor(alice.id, at).unwrap());
+    assert_eq!(window_rows(&db), 0);
+}
+
+#[test]
+fn the_window_table_refuses_a_row_without_a_credential() {
+    let (_dir, db, _alice) = version_six_database();
+    let _report = db.migrate().unwrap();
+    let refused = db.lock().unwrap().execute(
+        "INSERT INTO second_factor_failures (credential_id, at) VALUES (9999, ?1)",
+        [NOW],
+    );
+    assert!(refused.is_err());
+    let missing = db.lock().unwrap().execute(
+        "INSERT INTO second_factor_failures (credential_id) VALUES (1)",
+        [],
+    );
+    assert!(missing.is_err());
 }

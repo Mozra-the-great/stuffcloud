@@ -20,6 +20,9 @@
 //!   started it confirms it, a password change ends the open challenges, the state shows the
 //!   wrong codes in a row, and a code that was not checked (paused, locked) costs the client
 //!   address a failure;
+//! - a rolling cap (#289): at most ten wrong codes of the authenticator app in any 24 hours,
+//!   whatever the owner's right codes in between did to the count in a row, `429` with the
+//!   seconds until the oldest is a day old, a recovery code is never held back;
 //! - the audit log and the answers hold no secret, code or hash.
 
 use axum::http::Method;
@@ -1687,4 +1690,154 @@ async fn unchecked_second_steps_are_throttled_by_client_address() {
     let elsewhere = second_from(&app, [198, 51, 100, 7], &challenge, &right).await;
     elsewhere.assert_problem(429, "too-many-requests");
     assert_eq!(elsewhere.header("retry-after"), Some("60"));
+}
+
+// ---- the rolling cap (ADR 0020 addendum, #289) ----
+
+/// A code that is wrong now: the one of a step ten steps away.
+fn wrong_now(app: &TestApp, secret: &Secret) -> String {
+    digits(secret, app.state.now_millis() + 10 * STEP_MS)
+}
+
+/// One wrong code at the second step of a fresh login, answered with the one `401`.
+async fn wrong_second_step(app: &TestApp, secret: &Secret) {
+    let challenge = challenge_of(app, "alice").await;
+    second(app, &challenge, &wrong_now(app, secret))
+        .await
+        .assert_problem(401, "invalid-credentials");
+}
+
+/// A right code of the app at the second step of a fresh login, answered with the cap.
+async fn assert_capped(app: &TestApp, alice: &Enrolled, seconds: u32) {
+    let challenge = challenge_of(app, "alice").await;
+    let capped = second(app, &challenge, &now_digits(app, &alice.secret)).await;
+    let problem = capped.problem(429, "too-many-requests");
+    assert_eq!(
+        capped.header("retry-after"),
+        Some(seconds.to_string().as_str())
+    );
+    let plural = if seconds == 1 { "" } else { "s" };
+    assert_eq!(
+        problem["detail"],
+        format!(
+            "too many wrong codes in the last 24 hours, so the authenticator app is paused (a recovery code still works); try again in {seconds} second{plural}"
+        )
+    );
+    assert!(capped.set_cookies().is_empty());
+}
+
+#[tokio::test]
+async fn ten_wrong_codes_a_day_cap_the_app_whatever_the_owner_does_in_between() {
+    let app = TestApp::frozen(Policy::Production);
+    let alice = enrol(&app, "alice").await;
+    let hours = |n: i64| n * 3_600_000;
+    // Five wrong codes, two hours apart.
+    for _ in 0..5 {
+        app.clock.advance(hours(2));
+        wrong_second_step(&app, &alice.secret).await;
+    }
+    assert_eq!(failed_attempts(&app, alice.user.id), 5);
+    // The owner logs in with a right code: the count in a row starts again (as the throttles and
+    // the rule of #283 want it) ...
+    app.clock.advance(hours(2));
+    let challenge = challenge_of(&app, "alice").await;
+    let done = second(&app, &challenge, &now_digits(&app, &alice.secret)).await;
+    assert_eq!(done.status.as_u16(), 200, "{}", done.text());
+    assert_eq!(failed_attempts(&app, alice.user.id), 0);
+    // ... but not the window: five more wrong codes are the tenth in 20 hours.
+    for _ in 0..5 {
+        app.clock.advance(hours(2));
+        wrong_second_step(&app, &alice.secret).await;
+    }
+    assert_eq!(failed_attempts(&app, alice.user.id), 5);
+    assert_eq!(audited(&app, "login.second_factor_failed"), 10);
+    // The first wrong code was 20 hours ago: the app is capped for four more hours, with the one
+    // problem type of a pause, whatever the right code says.
+    assert_capped(&app, &alice, 14_400).await;
+    // The count in a row did not move (nothing was checked), and no lock was written.
+    assert_eq!(failed_attempts(&app, alice.user.id), 5);
+    assert_eq!(audited(&app, "second_factor.locked"), 0);
+    // A recovery code is never held back: it logs in, and resets the count in a row only.
+    let challenge = challenge_of(&app, "alice").await;
+    let by_recovery = second(&app, &challenge, &alice.codes[0]).await;
+    assert_eq!(by_recovery.status.as_u16(), 200, "{}", by_recovery.text());
+    assert_eq!(failed_attempts(&app, alice.user.id), 0);
+    assert_capped(&app, &alice, 14_400).await;
+    // The wait counts down to the second and ends when the first wrong code is a day old.
+    app.clock.advance(14_399_000);
+    assert_capped(&app, &alice, 1).await;
+    app.clock.advance(1000);
+    let challenge = challenge_of(&app, "alice").await;
+    let open = second(&app, &challenge, &now_digits(&app, &alice.secret)).await;
+    assert_eq!(open.status.as_u16(), 200, "{}", open.text());
+    // The metrics tell the guesses and the unchecked codes apart; no code is in the audit log.
+    let metrics = app.get("/metrics").await.text();
+    assert!(
+        metrics.contains("stuffcloud_auth_rejections_total{reason=\"second_factor_failed\"} 10"),
+        "{metrics}"
+    );
+    assert!(
+        metrics.contains("stuffcloud_auth_rejections_total{reason=\"second_factor_blocked\"} 3"),
+        "{metrics}"
+    );
+}
+
+#[tokio::test]
+async fn the_cap_holds_for_a_step_up_and_a_recovery_code_is_the_way_out() {
+    let app = TestApp::frozen(Policy::Production);
+    let alice = enrol(&app, "alice").await;
+    app.clock.advance(STEP_UP_MS);
+    let now = app.state.now_millis();
+    let hours = |n: i64| n * 3_600_000;
+    // Ten wrong codes in the last 20 hours, two hours apart, written the way the second step
+    // writes them (the throttles of the endpoints are tested elsewhere).
+    for n in 0..10_u8 {
+        let at = now - hours(20) + i64::from(n) * hours(2);
+        let token = token_hash(&Token::from_bytes([n + 40; 32]));
+        let _expires = app.db.create_challenge(alice.user.id, &token, at).unwrap();
+        let wrong = SecondFactor::parse(&digits(&alice.secret, at + 10 * STEP_MS)).unwrap();
+        let _outcome = app.db.complete_challenge(&token, &wrong, at).unwrap();
+    }
+    assert_eq!(failed_attempts(&app, alice.user.id), 10);
+    // A step-up with the right code is not checked: the first wrong code is 20 hours old.
+    let mut browser = alice.browser.clone();
+    let right = now_digits(&app, &alice.secret);
+    let capped = post(
+        &app,
+        STEP_UP,
+        &browser.write_headers(),
+        Some(&json!({"password": PASSPHRASE, "code": right})),
+    )
+    .await;
+    let problem = capped.problem(429, "too-many-requests");
+    assert_eq!(capped.header("retry-after"), Some("14400"));
+    assert!(
+        problem["detail"]
+            .as_str()
+            .unwrap()
+            .starts_with("too many wrong codes in the last 24 hours, "),
+        "{problem}"
+    );
+    assert!(capped.set_cookies().is_empty());
+    assert_eq!(failed_attempts(&app, alice.user.id), 10);
+    // A recovery code steps up at once.
+    let by_recovery = post(
+        &app,
+        STEP_UP,
+        &browser.write_headers(),
+        Some(&json!({"password": PASSPHRASE, "code": alice.codes[0]})),
+    )
+    .await;
+    browser = rotated(&browser, &by_recovery);
+    assert_eq!(failed_attempts(&app, alice.user.id), 0);
+    // The window is still full: the app stays capped for the same four hours.
+    let again = post(
+        &app,
+        STEP_UP,
+        &browser.write_headers(),
+        Some(&json!({"password": PASSPHRASE, "code": now_digits(&app, &alice.secret)})),
+    )
+    .await;
+    again.assert_problem(429, "too-many-requests");
+    assert_eq!(again.header("retry-after"), Some("14400"));
 }

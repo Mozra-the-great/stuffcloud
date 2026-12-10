@@ -29,6 +29,12 @@
 //!   ([`stuffcloud_core::second_factor::standing`]) pauses and then locks the *authenticator
 //!   app*; a recovery code is never held back by it. A blocked code is not checked and not
 //!   counted. Every wrong one is an unsampled audit row, the lock one more.
+//! - **A rolling cap** on wrong codes of the authenticator app (ADR 0020 addendum, #289): every
+//!   wrong *code* (not a recovery code) is written to `second_factor_failures` with its time, and
+//!   once [`CAP_WRONG_CODES`] of them are younger than [`CAP_WINDOW_MS`] no code is checked until
+//!   the oldest of those is a day old ([`Blocked::Capped`]). A right second factor does not clear
+//!   it, a restart does not forget it, and a recovery code is never held back by it. The rows go
+//!   with the credential.
 //! - **Rotation**: confirming, switching off and stepping up change what a session may do, so
 //!   they store new tokens for it ([`Rotation`]) in their own transaction: the old token and
 //!   the old CSRF token stop working with the commit that changes the privilege.
@@ -39,9 +45,9 @@ use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, 
 use sha2::{Digest, Sha256};
 use stuffcloud_core::recovery::{RecoveryCode, SALT_BYTES};
 use stuffcloud_core::second_factor::{
-    CHALLENGE_TTL_MS, FailureAlert, MAX_CHALLENGE_FAILURES, MAX_CHALLENGES_PER_USER,
-    PENDING_TOTP_TTL_MS, SecondFactor, Standing, alert as alert_after, next_failures,
-    pending_totp_expired, standing,
+    CAP_WINDOW_MS, CAP_WRONG_CODES, CHALLENGE_TTL_MS, FailureAlert, MAX_CHALLENGE_FAILURES,
+    MAX_CHALLENGES_PER_USER, PENDING_TOTP_TTL_MS, SecondFactor, Standing, Window,
+    alert as alert_after, in_window, next_failures, pending_totp_expired, standing,
 };
 use stuffcloud_core::token::constant_time_eq;
 use stuffcloud_core::totp::{Code, Secret, verify};
@@ -207,6 +213,13 @@ pub enum Blocked {
     },
     /// The authenticator app is locked: only a recovery code (or the operator) helps.
     Locked,
+    /// [`CAP_WRONG_CODES`] wrong codes were given within [`CAP_WINDOW_MS`], whatever the right
+    /// second factors in between did to the count in a row: no code is checked for this many more
+    /// milliseconds (at least 1), until the oldest of them is a day old. A recovery code works.
+    Capped {
+        /// Milliseconds until the next code is checked.
+        wait_ms: i64,
+    },
 }
 
 /// Result of checking a second factor of an account that has one.
@@ -307,7 +320,8 @@ fn store_recovery_codes(
 /// Uses up the unused recovery code of an account that `code` is, if there is one: `Some` with
 /// how many are left. Every unused row is checked with its own salt (a row without one is the
 /// unsalted hash of before migration `0006`); the row is then set to used in one statement that
-/// matches only an unused row, so two requests with one code cannot both pass.
+/// matches only an unused row (and must change exactly one, else `None`), so two requests with one
+/// code cannot both pass.
 fn redeem_recovery(
     tx: &Transaction<'_>,
     user_id: i64,
@@ -335,11 +349,15 @@ fn redeem_recovery(
         return Ok(None);
     };
     // The caller holds the write lock of an IMMEDIATE transaction, so the row found above is
-    // still unused here.
-    let _rows = tx.execute(
+    // still unused here and the statement changes exactly one row. Anything else means somebody
+    // else got there first (or the row is gone): the code is not accepted (defence in depth).
+    let rows = tx.execute(
         "UPDATE recovery_codes SET used_at = ?1 WHERE id = ?2 AND used_at IS NULL",
         params![now, id],
     )?;
+    if rows != 1 {
+        return Ok(None);
+    }
     audit(
         tx,
         now,
@@ -379,6 +397,7 @@ fn end_other_sessions(
 
 /// The TOTP credential of an account as the check of a second factor needs it.
 struct Credential {
+    id: i64,
     data: String,
     last_step: Option<i64>,
     failures: u32,
@@ -387,16 +406,25 @@ struct Credential {
 
 /// The active TOTP credential of an account, `None` when it has none (or only a pending one).
 fn load_credential(conn: &Connection, user_id: i64) -> Result<Option<Credential>, DbError> {
-    let row: Option<(String, Option<i64>, i64, Option<i64>)> = conn
+    let row: Option<(i64, String, Option<i64>, i64, Option<i64>)> = conn
         .query_row(
-            "SELECT data, last_step, failed_attempts, last_failed_at FROM credentials
+            "SELECT id, data, last_step, failed_attempts, last_failed_at FROM credentials
              WHERE user_id = ?1 AND kind = 'totp' AND confirmed_at IS NOT NULL",
             [user_id],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+            |row| {
+                Ok((
+                    row.get(0)?,
+                    row.get(1)?,
+                    row.get(2)?,
+                    row.get(3)?,
+                    row.get(4)?,
+                ))
+            },
         )
         .optional()?;
-    row.map(|(data, last_step, failures, last_failed_at)| {
+    row.map(|(id, data, last_step, failures, last_failed_at)| {
         Ok(Credential {
+            id,
             data,
             last_step,
             failures: u32::try_from(failures)
@@ -442,11 +470,66 @@ fn reset_failures(tx: &Transaction<'_>, user_id: i64) -> Result<(), DbError> {
     Ok(())
 }
 
+/// The times of the newest wrong codes of the authenticator app of a credential (at most
+/// [`CAP_WRONG_CODES`], newest first), as [`in_window`] takes them.
+fn window_failures(conn: &Connection, credential_id: i64) -> Result<Vec<i64>, DbError> {
+    let newest = i64::try_from(CAP_WRONG_CODES).unwrap_or(i64::MAX);
+    let mut statement = conn.prepare(
+        "SELECT at FROM second_factor_failures WHERE credential_id = ?1
+         ORDER BY at DESC LIMIT ?2",
+    )?;
+    let times = statement
+        .query_map(params![credential_id, newest], |row| row.get::<_, i64>(0))?
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(times)
+}
+
+/// Writes a wrong code of the authenticator app to the window. The rows a day old or older are
+/// deleted first (they count for nothing any more), so with the cap, which refuses to check a
+/// code while ten rows are younger than a day, a credential never holds more than ten.
+fn note_window_failure(tx: &Transaction<'_>, credential_id: i64, now: i64) -> Result<(), DbError> {
+    let _rows = tx.execute(
+        "DELETE FROM second_factor_failures WHERE credential_id = ?1 AND at <= ?2",
+        params![credential_id, now.saturating_sub(CAP_WINDOW_MS)],
+    )?;
+    let _rows = tx.execute(
+        "INSERT INTO second_factor_failures (credential_id, at) VALUES (?1, ?2)",
+        params![credential_id, now],
+    )?;
+    Ok(())
+}
+
+/// Why a code of the authenticator app is not checked at `now`, if it is not: locked (the count
+/// in a row), then capped (the rolling window), then paused (the wait after the latest wrong
+/// code). The most final answer wins, so the way out it names is the one that works.
+fn blocked_totp(
+    conn: &Connection,
+    credential: &Credential,
+    now: i64,
+) -> Result<Option<Blocked>, DbError> {
+    let held = standing(
+        credential.failures,
+        credential.last_failed_at.unwrap_or(0),
+        now,
+    );
+    if held == Standing::Locked {
+        return Ok(Some(Blocked::Locked));
+    }
+    if let Some(wait_ms) = in_window(&window_failures(conn, credential.id)?, now).wait_ms {
+        return Ok(Some(Blocked::Capped { wait_ms }));
+    }
+    Ok(match held {
+        Standing::Paused { wait_ms } => Some(Blocked::Paused { wait_ms }),
+        Standing::Open | Standing::Locked => None,
+    })
+}
+
 /// Checks a second factor against the credential of an account and uses it up when it is right.
-/// A wrong one is counted under the audit action `event`; a TOTP code of an account whose
-/// authenticator app is paused or locked is neither checked nor counted, a recovery code is
-/// always checked. Must run in a write transaction: the check, the use and the count are one
-/// step, and the caller commits after a wrong one too.
+/// A wrong one is counted under the audit action `event` (a wrong code also in the rolling
+/// window); a TOTP code of an account whose authenticator app is paused, capped or locked is
+/// neither checked nor counted, a recovery code is always checked. Must run in a write
+/// transaction: the check, the use and the count are one step, and the caller commits after a
+/// wrong one too.
 fn consume_factor(
     tx: &Transaction<'_>,
     user_id: i64,
@@ -457,16 +540,8 @@ fn consume_factor(
 ) -> Result<FactorOutcome, DbError> {
     let accepted = match factor {
         SecondFactor::Totp(code) => {
-            match standing(
-                credential.failures,
-                credential.last_failed_at.unwrap_or(0),
-                now,
-            ) {
-                Standing::Open => {}
-                Standing::Paused { wait_ms } => {
-                    return Ok(FactorOutcome::Blocked(Blocked::Paused { wait_ms }));
-                }
-                Standing::Locked => return Ok(FactorOutcome::Blocked(Blocked::Locked)),
+            if let Some(blocked) = blocked_totp(tx, credential, now)? {
+                return Ok(FactorOutcome::Blocked(blocked));
             }
             let secret = Secret::parse(&credential.data)
                 .map_err(|_bad| DbError::Corrupt("a stored TOTP secret is not valid"))?;
@@ -490,9 +565,15 @@ fn consume_factor(
             reset_failures(tx, user_id)?;
             Ok(FactorOutcome::Accepted(used))
         }
-        None => Ok(FactorOutcome::Rejected(record_failure(
-            tx, user_id, credential, event, now,
-        )?)),
+        None => {
+            let failure = record_failure(tx, user_id, credential, event, now)?;
+            // Only a checked wrong *code* is a guess at the six digits; a wrong recovery code is
+            // counted in a row but never held back (80 random bits).
+            if matches!(factor, SecondFactor::Totp(_)) {
+                note_window_failure(tx, credential.id, now)?;
+            }
+            Ok(FactorOutcome::Rejected(failure))
+        }
     }
 }
 
@@ -512,6 +593,15 @@ pub(crate) fn purge_pending_totp(conn: &Connection, now: i64) -> Result<usize, D
         "DELETE FROM credentials
          WHERE kind = 'totp' AND confirmed_at IS NULL AND created_at <= ?1",
         [now.saturating_sub(PENDING_TOTP_TTL_MS)],
+    )?)
+}
+
+/// Deletes the wrong codes of the rolling window that are a day old or older at `now` (they
+/// count for nothing); returns how many.
+pub(crate) fn purge_window_failures(conn: &Connection, now: i64) -> Result<usize, DbError> {
+    Ok(conn.execute(
+        "DELETE FROM second_factor_failures WHERE at <= ?1",
+        [now.saturating_sub(CAP_WINDOW_MS)],
     )?)
 }
 
@@ -578,6 +668,21 @@ impl Database {
                 .map_err(|_range| DbError::Corrupt("a stored failure count is out of range"))?,
             last_failed_at,
         })
+    }
+
+    /// The wrong codes of the authenticator app of the account in the rolling window at `now`
+    /// (ADR 0020 addendum, #289): how many, and when the cap is reached, how long no code is
+    /// checked. An empty window for an account without an active authenticator.
+    ///
+    /// # Errors
+    ///
+    /// [`DbError::Sqlite`], [`DbError::Corrupt`] or [`DbError::Poisoned`].
+    pub fn wrong_codes_in_window(&self, user_id: i64, now: i64) -> Result<Window, DbError> {
+        let conn = self.lock()?;
+        let Some(credential) = load_credential(&conn, user_id)? else {
+            return Ok(Window::default());
+        };
+        Ok(in_window(&window_failures(&conn, credential.id)?, now))
     }
 
     /// Whether the account has an active second factor (a login needs it).

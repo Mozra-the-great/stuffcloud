@@ -11,8 +11,9 @@
 //!                            the environment, the database must be migrated)
 //! stuffcloud-app 2fa-status <login>
 //!                            print the second factor of an account (the authenticator, the
-//!                            recovery codes left, the wrong codes in a row and whether the
-//!                            authenticator app is paused or locked; never a secret)
+//!                            recovery codes left, the wrong codes in a row and in the last 24
+//!                            hours and whether the authenticator app is paused, capped or
+//!                            locked; never a secret)
 //! stuffcloud-app 2fa-reset <login>
 //!                            switch the second factor of an account off, clear its count of
 //!                            wrong codes and end its sessions (break-glass: the person lost the
@@ -32,7 +33,7 @@ use std::time::Duration;
 use stuffcloud_db::Database;
 
 use stuffcloud_core::account::{Login, PasswordContext};
-use stuffcloud_core::second_factor::{Standing, standing};
+use stuffcloud_core::second_factor::{CAP_WRONG_CODES, Standing, Window, standing};
 use stuffcloud_core::session::Role;
 use stuffcloud_db::files::exposed_files;
 use stuffcloud_db::{NewAccount, TotpState};
@@ -218,9 +219,13 @@ fn second_factor<E: Environment + ?Sized>(
                 status.last_failed_at,
                 SystemClock.now_millis(),
             );
+            let window = db
+                .wrong_codes_in_window(user.id, SystemClock.now_millis())
+                .map_err(|error| error.to_string())?;
             Ok(format!(
-                "authenticator: {totp}\nrecovery codes left: {}\n{wrong}",
-                status.recovery_codes_remaining
+                "authenticator: {totp}\nrecovery codes left: {}\n{wrong}{}",
+                status.recovery_codes_remaining,
+                window_line(window).map_or_else(String::new, |line| format!("\n{line}"))
             ))
         }
         SecondFactorAction::Reset => {
@@ -254,6 +259,26 @@ fn wrong_codes_line(failed: u32, last_failed_at: Option<i64>, now: i64) -> Strin
         Standing::Locked => "the authenticator app is locked; a recovery code unlocks it, or reset the second factor with 2fa-reset".to_owned(),
     };
     format!("wrong codes in a row: {failed} ({state})")
+}
+
+/// The line of `2fa-status` about the rolling window of wrong codes of the authenticator app (ADR
+/// 0020 addendum, #289): there is none while the window is empty; otherwise how many of the cap
+/// lie in the last 24 hours and, at the cap, how long no code is checked.
+fn window_line(window: Window) -> Option<String> {
+    if window.count == 0 {
+        return None;
+    }
+    let state = match window.wait_ms {
+        None => "the authenticator app is checked".to_owned(),
+        Some(wait_ms) => format!(
+            "no code is checked for {} more seconds; a recovery code still works",
+            u64::try_from(wait_ms).unwrap_or(0).div_ceil(1000)
+        ),
+    };
+    Some(format!(
+        "wrong codes of the authenticator app in the last 24 hours: {} of {CAP_WRONG_CODES} ({state})",
+        window.count
+    ))
 }
 
 /// Builds password hashing from the configuration: reads the offline list and makes the dummy
@@ -809,6 +834,36 @@ mod tests {
         assert_eq!(wrong_codes_line(3, None, LAST), checked(3));
     }
 
+    #[test]
+    fn the_window_line_is_there_only_when_wrong_codes_were_given() {
+        let line = |count: usize, wait_ms: Option<i64>| window_line(Window { count, wait_ms });
+        assert_eq!(line(0, None), None);
+        assert_eq!(
+            line(1, None).as_deref(),
+            Some(
+                "wrong codes of the authenticator app in the last 24 hours: 1 of 10 (the authenticator app is checked)"
+            )
+        );
+        assert_eq!(
+            line(9, None).as_deref(),
+            Some(
+                "wrong codes of the authenticator app in the last 24 hours: 9 of 10 (the authenticator app is checked)"
+            )
+        );
+        // At the cap the seconds left round up, to the millisecond.
+        let capped = |seconds: u64| {
+            format!(
+                "wrong codes of the authenticator app in the last 24 hours: 10 of 10 (no code is checked for {seconds} more seconds; a recovery code still works)"
+            )
+        };
+        assert_eq!(line(10, Some(1)), Some(capped(1)));
+        assert_eq!(line(10, Some(1000)), Some(capped(1)));
+        assert_eq!(line(10, Some(1001)), Some(capped(2)));
+        assert_eq!(line(10, Some(86_400_000)), Some(capped(86_400)));
+        // A negative wait (cannot happen) shows as no seconds, not as an overflow.
+        assert_eq!(line(10, Some(-5)), Some(capped(0)));
+    }
+
     /// `2fa-status` after wrong codes in a row: a few are free, then the app is paused, then
     /// locked. Wrong recovery codes are always checked, so they are the way to raise the count.
     fn show_wrong_codes(db: &Database, user_id: i64, now: i64, env: &MapEnvironment) {
@@ -840,6 +895,64 @@ mod tests {
         );
         assert!(
             wrong_until(20).ends_with("wrong codes in a row: 20 (the authenticator app is locked; a recovery code unlocks it, or reset the second factor with 2fa-reset)\n")
+        );
+    }
+
+    /// `2fa-status` after wrong codes of the authenticator app: the rolling window of 24 hours
+    /// shows only once there are any, and says when the cap is reached. The wrong codes are given
+    /// two hours apart, ending two hours ago, so the waits of the count in a row never get in the
+    /// way and the window of the real clock still holds all of them.
+    fn show_window(db: &Database, env: &MapEnvironment) {
+        use stuffcloud_core::second_factor::SecondFactor;
+        use stuffcloud_core::token::Token;
+        use stuffcloud_core::totp::{Secret, code_at, step_at};
+        use stuffcloud_db::token_hash;
+        const HOUR: i64 = 3_600_000;
+        let carol = db
+            .create_user(
+                "carol",
+                stuffcloud_core::session::UserKind::Person,
+                Role::User,
+                None,
+                1,
+            )
+            .unwrap();
+        let secret = Secret::from_bytes([6; 20]);
+        let now = SystemClock.now_millis();
+        let _ = db.begin_totp(carol.id, &secret, None, now).unwrap();
+        let step = u64::try_from(step_at(now / 1000)).unwrap();
+        let _ = db
+            .confirm_totp(carol.id, &code_at(&secret, step), &[], None, None, now)
+            .unwrap();
+        // No wrong code: no line.
+        let (_, out, _) = call(&["2fa-status", "carol"], env);
+        assert!(!out.contains("in the last 24 hours"), "{out}");
+        let wrong = SecondFactor::Totp(code_at(&secret, step.saturating_add(1000)));
+        let mut given = 0_u8;
+        let mut wrong_until = |count: u8| {
+            while given < count {
+                let at = now
+                    .saturating_sub(20 * HOUR)
+                    .saturating_add(i64::from(given).saturating_mul(2 * HOUR));
+                let token = token_hash(&Token::from_bytes([given.saturating_add(100); 32]));
+                let _id = db.create_challenge(carol.id, &token, at).unwrap();
+                let _outcome = db.complete_challenge(&token, &wrong, at).unwrap();
+                given = given.saturating_add(1);
+            }
+            call(&["2fa-status", "carol"], env).1
+        };
+        assert!(
+            wrong_until(4).ends_with(
+                "wrong codes of the authenticator app in the last 24 hours: 4 of 10 (the authenticator app is checked)\n"
+            ),
+            "below the cap"
+        );
+        let capped = wrong_until(10);
+        assert!(
+            capped.contains(
+                "wrong codes of the authenticator app in the last 24 hours: 10 of 10 (no code is checked for "
+            ) && capped.ends_with(" more seconds; a recovery code still works)\n"),
+            "{capped}"
         );
     }
 
@@ -908,6 +1021,7 @@ mod tests {
             format!("authenticator: active\nrecovery codes left: 10\n{OPEN}")
         );
         show_wrong_codes(&db, alice.id, now, &env);
+        show_window(&db, &env);
         let (code, out, err) = call(&["2fa-reset", "alice"], &env);
         assert_eq!(code, EXIT_OK, "{err}");
         assert_eq!(

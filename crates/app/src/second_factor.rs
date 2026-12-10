@@ -50,6 +50,17 @@
 //! paused or locked is no guess, so it does not count against the account, but it counts as a
 //! light failure for the client address (no refund): nobody can make the server open write
 //! transactions at will with a valid challenge in hand ([`crate::throttle::Reservation::blocked`]).
+//!
+//! **A rolling cap** (ADR 0020 addendum, #289) bounds what the count in a row cannot: it is
+//! reset by every right second factor, so an owner who logs in often would give a guesser who
+//! holds the password a new budget with each login. Every wrong *code* of the authenticator app
+//! (not a recovery code) is also written to a window of 24 hours that a right second factor does
+//! not clear and a restart does not forget; at ten of them no code is checked until the oldest
+//! is a day old: `429` with `Retry-After` and the detail "too many wrong codes in the last 24
+//! hours" (the same problem type, the metric `second_factor_blocked` and the address failure as
+//! for a pause). A recovery code is never held back, so it is the owner's way out; only the
+//! holder of the password can raise the count (the second step needs a challenge, a step-up the
+//! password), so it tells a stranger nothing.
 
 use axum::Json;
 use axum::body::Body;
@@ -280,11 +291,13 @@ fn browser_identity(parts: &Parts) -> Result<(User, Session), Problem> {
 }
 
 /// The answer to a second factor that was not checked: the authenticator app is paused (429
-/// with `Retry-After`) or locked (403). Counted as `second_factor_blocked`.
+/// with `Retry-After`, after wrong codes in a row or at the cap of 24 hours) or locked (403).
+/// Counted as `second_factor_blocked`.
 fn blocked_problem(state: &AppState, blocked: Blocked, method: &str) -> Problem {
     note_rejection(state, REASON_SECOND_FACTOR_BLOCKED, method);
     match blocked {
         Blocked::Paused { wait_ms } => Problem::second_factor_paused(wait_ms),
+        Blocked::Capped { wait_ms } => Problem::second_factor_capped(wait_ms),
         Blocked::Locked => Problem::second_factor_locked(),
     }
 }

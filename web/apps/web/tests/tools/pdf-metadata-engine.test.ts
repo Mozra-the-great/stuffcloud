@@ -12,13 +12,13 @@ import {
   PDFString,
 } from 'pdf-lib';
 import { describe, expect, it, vi } from 'vitest';
+import { removeUnreachable } from '../../src/pdf/graph.ts';
 import { MAX_TOTAL_INPUT_BYTES } from '../../src/pdf/limits.ts';
 import {
   editMetadata,
   MAX_OTHER_ENTRIES,
   MAX_VALUE_CHARS,
   readMetadata,
-  removeUnreachable,
   stripMetadata,
   textOf,
 } from '../../src/tools/pdf-metadata/metadata.ts';

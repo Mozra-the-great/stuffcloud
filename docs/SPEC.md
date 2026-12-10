@@ -392,7 +392,7 @@ Library candidates (license must be verified per version before adoption):
 | PDF | images to PDF, PDF to images | pdf-lib (JPEG as it is, other formats decoded by the browser), pdf.js; the browser's own encoders for PNG/JPEG/WebP (no new dependency; ADR 0013 addendum, T-11) |
 | PDF | set/remove password | qpdf 12.2 as WASM (`@neslinesli93/qpdf-wasm`, Apache-2.0 inside an ISC wrapper): AES-256, owner password and rights, read-back check of every file written; loads lazily with progress (ADR 0018, T-12) |
 | PDF | view/edit/strip metadata | pdf-lib in place (Info dictionary, XMP rewritten to match, strip removes every unreachable object); XMP read with the converter's XML reader (ADR 0018, T-12) |
-| PDF | compress | **light method first**: re-encode embedded images via pdf.js + pdf-lib, object-stream optimisation via qpdf. Ghostscript WASM (AGPL, very large) only as an optional, lazily loaded extra if the light method falls short; measured in spike T-13 |
+| PDF | compress | **light method, measured in spike T-13 (ADR 0022)**: in a worker, every JPEG or raw RGB/grey picture is shrunk to the preset's resolution (low 220, medium 150, high 100 dpi, found from the page descriptions) and saved again as a JPEG with the browser's encoder, only when clearly smaller and above a PSNR floor; the file is written with pdf-lib object streams; no download. qpdf adds under one point, Ghostscript WASM (AGPL, 10.7 MiB gzip) is measured and not shipped |
 | Image | resize, crop, rotate | the browser decodes (`createImageBitmap`) and saves (`OffscreenCanvas`) in a worker; own pixel code for turn, flip, crop and the resize (area average down, Catmull-Rom up); no dependency (ADR 0019, T-14). Convert and compress: see the next row (ADR 0021); wasm-vips was not adopted |
 | Image | convert PNG/JPG/WebP/AVIF, compress, strip EXIF | the browser decodes and saves PNG, JPEG and WebP in a worker; **AVIF output** (`@jsquash/avif`, libaom, lazily loaded) and **lossless PNG optimisation** (`@jsquash/oxipng`) as WebAssembly because measurement showed a clear gain; MozJPEG and libwebp not adopted (no gain on the test set). Metadata is removed by construction (pixels only) plus a filter per format for what the browsers' encoders add, proven by an independent reader in tests (ADR 0021, T-15) |
 | Image | background removal, pixel-art filter | **U²-Netp** (Apache-2.0 weights, about 5 MB) through ONNX Runtime Web (MIT) as default; **BiRefNet-lite** (MIT, about 114 MB) as an opt-in higher-quality download; own pixelate filter. Not used: `@imgly/background-removal` (GPL/AGPL, commercial dual license), MODNet (conflicting license statements). Exact weights are re-checked at adoption |
@@ -918,7 +918,8 @@ Hosting ships after auth and quotas on purpose: it is the security-critical part
    Changed 2026-11-16 (SF5, ADR 0009): visibility is per site, zones carry their own
    hosting policy, and the app may share a domain with zones (section 5).
 3. **PDF compression:** light method first, Ghostscript only as optional extra
-   (section 7).
+   (section 7). Decided in spike T-13 (ADR 0022): the light method alone; Ghostscript is
+   measured and not shipped.
 4. **Background removal:** U²-Netp by default, BiRefNet-lite opt-in (section 7).
 5. **CLI distribution:** standalone binaries (Linux, Windows, macOS) attached to
    releases; no npm package (changed in draft 0.3, the CLI is Rust now).

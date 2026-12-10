@@ -88,31 +88,9 @@ const QUERY_SECRET: &str = "query-secret-5a6b7c8d";
 const CSRF: &str = "c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5";
 const LOGIN_BODY: &str = r#"{"login":"nobody","password":"a wrong passphrase"}"#;
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn logs_contain_no_addresses_tokens_cookies_or_queries() {
-    // Both formats of `telemetry`, with its filter, at the most verbose level.
-    let json = Buffer::default();
-    let text = Buffer::default();
-    let subscriber = Registry::default()
-        .with(
-            fmt::layer()
-                .json()
-                .with_current_span(false)
-                .with_span_list(false)
-                .with_writer(json.clone())
-                .with_filter(targets(LogLevel::Trace)),
-        )
-        .with(
-            fmt::layer()
-                .with_writer(text.clone())
-                .with_filter(targets(LogLevel::Trace)),
-        );
-    tracing::subscriber::set_global_default(subscriber).unwrap();
-
-    let dir = tempfile::tempdir().unwrap();
-    let db = Arc::new(Database::open(&dir.path().join("log.sqlite3")).unwrap());
-    let _ = db.migrate().unwrap();
-    // A real API token, so its requests get past authentication into validation.
+/// A real API token of a service account, so its requests get past authentication into
+/// validation.
+fn api_token(db: &Database) -> ApiSecret {
     let secret: ApiSecret = secret_from([
         0x3c, 0x91, 0x0e, 0x5f, 0xa2, 0x47, 0xd8, 0x1b, 0x66, 0xc3, 0x2a, 0x9d, 0x70, 0xe4, 0x15,
         0xb8, 0x4f, 0x02, 0xdb, 0x87, 0x39, 0xae, 0x51, 0xf6, 0x0c, 0x7b, 0xe9, 0x24, 0x93, 0x5d,
@@ -138,10 +116,12 @@ async fn logs_contain_no_addresses_tokens_cookies_or_queries() {
             },
         )
         .unwrap();
-    let valid = secret.expose();
-    let prefix = secret.visible_prefix();
-    let unknown = secret_from([0x42; 32]).expose();
-    let state = AppState::new(
+    secret
+}
+
+/// The app on `db`, letting every request through.
+fn app_state(db: Arc<Database>) -> AppState {
+    AppState::new(
         db,
         Arc::new(AllowAll),
         Arc::new(SystemClock),
@@ -162,7 +142,57 @@ async fn logs_contain_no_addresses_tokens_cookies_or_queries() {
             stuffcloud_core::client_ip::ProxyList::default(),
         ),
         stuffcloud_app::mail::Mailer::disabled(),
+    )
+}
+
+/// Creates a token through the API with the token `valid`; returns the new secret.
+async fn issue_token(address: SocketAddr, valid: &str) -> String {
+    let issue = format!(
+        "PUT /api/v1/tokens/laptop HTTP/1.1\r\nHost: stuff.localhost\r\nAuthorization: Bearer {valid}\r\nContent-Type: application/json\r\nContent-Length: 31\r\nConnection: close\r\n\r\n{{\"scopes\":[],\"expires_at\":null}}"
     );
+    let answer = tokio::task::spawn_blocking(move || raw_http(address, &issue))
+        .await
+        .unwrap();
+    assert!(answer.starts_with("HTTP/1.1 201"), "{answer}");
+    let issued = answer
+        .split("\"secret\":\"")
+        .nth(1)
+        .and_then(|rest| rest.split('"').next())
+        .unwrap()
+        .to_owned();
+    assert!(ApiSecret::parse(issued.as_bytes()).is_ok());
+    issued
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn logs_contain_no_addresses_tokens_cookies_or_queries() {
+    // Both formats of `telemetry`, with its filter, at the most verbose level.
+    let json = Buffer::default();
+    let text = Buffer::default();
+    let subscriber = Registry::default()
+        .with(
+            fmt::layer()
+                .json()
+                .with_current_span(false)
+                .with_span_list(false)
+                .with_writer(json.clone())
+                .with_filter(targets(LogLevel::Trace)),
+        )
+        .with(
+            fmt::layer()
+                .with_writer(text.clone())
+                .with_filter(targets(LogLevel::Trace)),
+        );
+    tracing::subscriber::set_global_default(subscriber).unwrap();
+
+    let dir = tempfile::tempdir().unwrap();
+    let db = Arc::new(Database::open(&dir.path().join("log.sqlite3")).unwrap());
+    let _ = db.migrate().unwrap();
+    let secret = api_token(&db);
+    let valid = secret.expose();
+    let prefix = secret.visible_prefix();
+    let unknown = secret_from([0x42; 32]).expose();
+    let state = app_state(db);
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
     let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
@@ -197,20 +227,7 @@ async fn logs_contain_no_addresses_tokens_cookies_or_queries() {
         assert!(answer.starts_with("HTTP/1.1 4"), "{answer}");
     }
     // The API issues a token: its secret is in the answer and nowhere in the log.
-    let issue = format!(
-        "PUT /api/v1/tokens/laptop HTTP/1.1\r\nHost: stuff.localhost\r\nAuthorization: Bearer {valid}\r\nContent-Type: application/json\r\nContent-Length: 13\r\nConnection: close\r\n\r\n{{\"scopes\":[]}}"
-    );
-    let answer = tokio::task::spawn_blocking(move || raw_http(address, &issue))
-        .await
-        .unwrap();
-    assert!(answer.starts_with("HTTP/1.1 201"), "{answer}");
-    let issued = answer
-        .split("\"secret\":\"")
-        .nth(1)
-        .and_then(|rest| rest.split('"').next())
-        .unwrap()
-        .to_owned();
-    assert!(ApiSecret::parse(issued.as_bytes()).is_ok());
+    let issued = issue_token(address, &valid).await;
     stop.send(()).unwrap();
     server.await.unwrap().unwrap();
 

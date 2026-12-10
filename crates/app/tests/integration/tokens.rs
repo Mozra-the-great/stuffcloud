@@ -23,7 +23,7 @@ async fn get_with(app: &TestApp, path: &str, secret: &ApiSecret) -> Reply {
 }
 
 #[tokio::test]
-async fn a_person_issues_rotates_and_revokes_a_token() {
+async fn a_person_issues_and_uses_a_token() {
     let app = TestApp::new(Policy::Production);
     let alice = app.login("alice", Role::User);
     // A dry run of the create: 200, no secret, nothing stored.
@@ -32,7 +32,7 @@ async fn a_person_issues_rotates_and_revokes_a_token() {
             Method::PUT,
             "/api/v1/tokens/laptop?dry_run=true",
             &alice.write_headers(),
-            Some(&json!({"scopes": ["tokens:read"]})),
+            Some(&json!({"scopes": ["tokens:read"], "expires_at": null})),
         )
         .await;
     assert_eq!(dry.status.as_u16(), 200, "{}", dry.text());
@@ -43,7 +43,7 @@ async fn a_person_issues_rotates_and_revokes_a_token() {
             Method::PUT,
             "/api/v1/tokens/laptop",
             &alice.write_headers(),
-            Some(&json!({"scopes": ["tokens:read", "sites:write"]})),
+            Some(&json!({"scopes": ["tokens:read", "sites:write"], "expires_at": null})),
         )
         .await;
     assert_eq!(made.status.as_u16(), 201, "{}", made.text());
@@ -68,7 +68,7 @@ async fn a_person_issues_rotates_and_revokes_a_token() {
             Method::PUT,
             "/api/v1/tokens/laptop",
             &alice.write_headers(),
-            Some(&json!({"scopes": ["tokens:read", "sites:read"]})),
+            Some(&json!({"scopes": ["tokens:read", "sites:read"], "expires_at": null})),
         )
         .await;
     assert_eq!(changed.status.as_u16(), 200, "{}", changed.text());
@@ -108,11 +108,26 @@ async fn a_person_issues_rotates_and_revokes_a_token() {
         Method::PUT,
         "/api/v1/tokens/other",
         &[bearer(&first)],
-        Some(&json!({"scopes": []})),
+        Some(&json!({"scopes": [], "expires_at": null})),
     )
     .await
     .assert_problem(403, "forbidden");
+}
 
+#[tokio::test]
+async fn a_rotation_and_a_revocation_end_the_old_secret_at_once() {
+    let app = TestApp::new(Policy::Production);
+    let alice = app.login("alice", Role::User);
+    let made = app
+        .call(
+            Method::PUT,
+            "/api/v1/tokens/laptop",
+            &alice.write_headers(),
+            Some(&json!({"scopes": ["tokens:read"], "expires_at": null})),
+        )
+        .await;
+    assert_eq!(made.status.as_u16(), 201, "{}", made.text());
+    let first = secret_in(&made);
     // A dry run of a rotation makes no secret; a rotation ends the old one at once.
     let dry = app
         .call(
@@ -188,7 +203,7 @@ async fn a_session_steps_up_to_issue_but_not_to_read_or_revoke() {
         Method::PUT,
         "/api/v1/tokens/new",
         &alice.write_headers(),
-        Some(&json!({"scopes": []})),
+        Some(&json!({"scopes": [], "expires_at": null})),
     )
     .await
     .assert_problem(403, "step-up-required");
@@ -227,7 +242,7 @@ async fn a_token_issues_only_a_subset_of_itself() {
             Method::PUT,
             "/api/v1/tokens/child",
             &[bearer(&parent)],
-            Some(&json!({"scopes": ["sites:write"]})),
+            Some(&json!({"scopes": ["sites:write"], "expires_at": null})),
         )
         .await
         .problem(403, "forbidden");
@@ -241,7 +256,7 @@ async fn a_token_issues_only_a_subset_of_itself() {
             Method::PUT,
             "/api/v1/tokens/child",
             &[bearer(&parent)],
-            Some(&json!({"scopes": ["admin:users:read"]})),
+            Some(&json!({"scopes": ["admin:users:read"], "expires_at": null})),
         )
         .await;
     assert_eq!(admin_scope.status.as_u16(), 403, "{}", admin_scope.text());
@@ -250,7 +265,7 @@ async fn a_token_issues_only_a_subset_of_itself() {
             Method::PUT,
             "/api/v1/tokens/child",
             &[bearer(&parent)],
-            Some(&json!({"scopes": ["sites:read"]})),
+            Some(&json!({"scopes": ["sites:read"], "expires_at": null})),
         )
         .await;
     assert_eq!(child.status.as_u16(), 201, "{}", child.text());
@@ -276,7 +291,7 @@ async fn a_token_issues_only_a_subset_of_itself() {
         Method::PUT,
         "/api/v1/tokens/again",
         &[bearer(&parent)],
-        Some(&json!({"scopes": []})),
+        Some(&json!({"scopes": [], "expires_at": null})),
     )
     .await
     .assert_problem(401, "unauthenticated");
@@ -318,7 +333,7 @@ async fn an_expiring_token_issues_only_tokens_that_expire_no_later() {
             Method::PUT,
             "/api/v1/tokens/forever",
             &[bearer(&parent)],
-            Some(&json!({"scopes": ["sites:read"]})),
+            Some(&json!({"scopes": ["sites:read"], "expires_at": null})),
         )
         .await;
     let problem = reply.problem(422, "validation-failed");
@@ -418,6 +433,19 @@ async fn admins_manage_service_accounts_and_their_tokens() {
         )
         .await;
     assert_eq!(listed.json()["service_accounts"][0]["role"], "user");
+    let account = app
+        .call(
+            Method::GET,
+            "/api/v1/admin/service-accounts/deployer",
+            &admin.read_headers(),
+            None,
+        )
+        .await;
+    assert_eq!(account.json()["role"], "user");
+    assert_eq!(
+        account.header("etag"),
+        account.json()["meta"]["etag"].as_str()
+    );
 
     // The admin issues the service account's token; a person's token is the person's.
     let issued = app
@@ -425,7 +453,7 @@ async fn admins_manage_service_accounts_and_their_tokens() {
             Method::PUT,
             "/api/v1/admin/users/deployer/tokens/ci",
             &admin.write_headers(),
-            Some(&json!({"scopes": ["sites:write"]})),
+            Some(&json!({"scopes": ["sites:write"], "expires_at": null})),
         )
         .await;
     assert_eq!(issued.status.as_u16(), 201, "{}", issued.text());
@@ -435,7 +463,7 @@ async fn admins_manage_service_accounts_and_their_tokens() {
             Method::PUT,
             "/api/v1/admin/users/alice/tokens/ci",
             &admin.write_headers(),
-            Some(&json!({"scopes": []})),
+            Some(&json!({"scopes": [], "expires_at": null})),
         )
         .await
         .problem(403, "forbidden");
@@ -457,6 +485,30 @@ async fn admins_manage_service_accounts_and_their_tokens() {
     get_with(&app, "/api/v1/admin/tokens", &secret)
         .await
         .assert_problem(403, "forbidden");
+}
+
+#[tokio::test]
+async fn admins_read_rotate_and_revoke_any_accounts_tokens() {
+    let app = TestApp::new(Policy::Production);
+    let admin = app.login("root", Role::Admin);
+    let created = app
+        .call(
+            Method::PUT,
+            "/api/v1/admin/service-accounts/deployer",
+            &admin.write_headers(),
+            Some(&json!({"role": "user"})),
+        )
+        .await;
+    assert_eq!(created.status.as_u16(), 201, "{}", created.text());
+    let issued = app
+        .call(
+            Method::PUT,
+            "/api/v1/admin/users/deployer/tokens/ci",
+            &admin.write_headers(),
+            Some(&json!({"scopes": ["sites:write"], "expires_at": null})),
+        )
+        .await;
+    assert_eq!(issued.status.as_u16(), 201, "{}", issued.text());
     // Every account's tokens by login: list, read, rotate, revoke.
     let of_account = app
         .call(
@@ -511,22 +563,9 @@ async fn admins_manage_service_accounts_and_their_tokens() {
             Method::PUT,
             "/api/v1/admin/users/deployer/tokens/ci",
             &admin.write_headers(),
-            Some(&json!({"scopes": ["sites:write"]})),
+            Some(&json!({"scopes": ["sites:write"], "expires_at": null})),
         )
         .await,
-    );
-    let account = app
-        .call(
-            Method::GET,
-            "/api/v1/admin/service-accounts/deployer",
-            &admin.read_headers(),
-            None,
-        )
-        .await;
-    assert_eq!(account.json()["role"], "user");
-    assert_eq!(
-        account.header("etag"),
-        account.json()["meta"]["etag"].as_str()
     );
 
     // Deleting the account revokes its tokens at once.

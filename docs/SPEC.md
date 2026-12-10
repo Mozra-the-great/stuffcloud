@@ -288,7 +288,7 @@ Authentication
   and is in no log or audit row), so protect the database and every backup of it; encryption
   with the secrets key comes with #152. Login: a right password for an account with a second factor
   answers `202` with a challenge (5 minutes, 5 wrong codes, single use) and starts no session;
-  `POST /api/v1/auth/login/second-factor` completes it (one `401` for every failure). Wrong codes
+  `POST /api/v1/auth/login/second-factor` completes it (a wrong code, or an unknown, used-up or expired challenge, is one `401 invalid-credentials`; a paused app is `429` with `Retry-After`, a locked one `403 second-factor-locked`). Wrong codes
   are throttled with the password throttles (same account count) and counted per account for good
   (a persistent count of wrong codes in a row, reset only by a right code or recovery code: after 5
   the authenticator app is paused for a wait that doubles from 1 minute to 6 hours, at 20 it is

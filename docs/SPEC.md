@@ -341,7 +341,7 @@ Authentication
 - Password reset: a reset token is single use, valid for 60 minutes, stored as a hash, and ends
   every session **and every API token** of the account (with what they made) when redeemed.
   Without SMTP an admin issues the link (`POST /api/v1/admin/users/{login}/password-reset`, only
-  from a browser session with a fresh step-up, never with an API token: #299) or the operator
+  from a browser session with a fresh step-up, never with an API token: #299, ADR 0025) or the operator
   does on the host
   (`stuffcloud-app reset-link <login>`; for an admin account only the host command issues one);
   with SMTP (A-10, ADR 0015) the account asks for it itself: `POST

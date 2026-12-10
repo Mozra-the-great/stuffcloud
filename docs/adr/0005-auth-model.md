@@ -452,6 +452,8 @@ throttling paragraph of the A-03 addendum is made precise as follows.
   `stuffcloud-app reset-link <login>` on the host still issues one. A re-authentication step was
   considered and rejected: an API token has no password to repeat, and the host command is the
   break-glass path anyway.
+  *Superseded in part by ADR 0025 (#299): the reset link is now a step-up route and an API token
+  never issues one. An admin account still gets no reset link through the API.*
 - **Bootstrap secrets.** The docs recommend `STUFFCLOUD_BOOTSTRAP_ADMIN_PASSWORD_FILE`, and the
   log line of every later start asks to remove the variables and the file from the deployment.
 

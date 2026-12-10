@@ -28,11 +28,12 @@ stuffcloud is, an ADR says *why* a core choice was made and what it costs.
 | [0017](0017-offline-service-worker.md) | Offline service worker at `/sw.js`, covered by the privacy check | Accepted | 2026-11-27 |
 | [0018](0018-pdf-password-and-metadata.md) | PDF passwords and metadata: qpdf as WebAssembly, pdf-lib for metadata | Accepted (decision 6, removing a password lifts the restrictions too: addendum 2026-12-08) | 2026-12-04 |
 | [0019](0019-image-editing.md) | Image editing: the browser decodes and saves, own code changes the pixels | Accepted | 2026-12-09 |
-| [0020](0020-second-factor-and-step-up.md) | Second factor: TOTP, recovery codes and step-up re-authentication | Accepted | 2026-12-09 |
+| [0020](0020-second-factor-and-step-up.md) | Second factor: TOTP, recovery codes and step-up re-authentication | Partly superseded by ADR 0025 (decision 10, the reset link without step-up) | 2026-12-09 |
 | [0021](0021-image-convert-compress.md) | Image convert and compress: browser codecs first, AVIF and oxipng as WebAssembly, metadata removed by construction | Accepted | 2026-12-10 |
 | [0022](0022-pdf-compress.md) | PDF compression: pictures shrunk and saved again in the browser, pdf-lib packing; qpdf and Ghostscript measured, not shipped | Accepted | 2026-12-10 |
 | [0023](0023-api-tokens.md) | API tokens and service accounts: hashed `sct_` secrets without a cache, one grant rule, step-up for sessions, a bootstrap token from a file | Accepted | 2026-12-10 |
 | [0024](0024-background-removal-and-pixel-art.md) | Background removal and pixel-art filter: U²-Netp on ONNX Runtime Web (one thread), fetched on first use from our own origin; BiRefNet-lite measured, not shipped | Accepted | 2026-12-10 |
+| [0025](0025-step-up-for-admin-reset-links.md) | Step-up for admin reset links: a session that just proved the password, never an API token | Accepted | 2026-12-10 |
 
 ADRs 0001 to 0007 were written together (2026-11-16, issue
 [#8](https://github.com/Mozra-the-great/stuffcloud/issues/8)) from decisions that had already

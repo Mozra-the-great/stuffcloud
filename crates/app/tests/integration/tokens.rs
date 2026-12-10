@@ -318,7 +318,7 @@ async fn an_expiring_token_issues_only_tokens_that_expire_no_later() {
         .db
         .create_user(
             "robot",
-            stuffcloud_core::session::UserKind::Service,
+            UserKind::Service,
             Role::User,
             None,
             1,

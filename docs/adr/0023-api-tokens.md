@@ -166,7 +166,9 @@ no decision above.
    turns whoever holds it into an interactive session of the person, which a token limited in
    scope and time must not be able to ask for (a stolen admin token would be a path to every
    person's account). The route for a link of an admin account stays refused on the API (the
-   host command line only). The permissions document and the matrix test state it.
+   host command line only). The decision is [ADR 0025](0025-step-up-for-admin-reset-links.md),
+   which supersedes decision 10 of ADR 0020 in part; the permissions document and the matrix
+   test state it.
 7. **Alternatives rejected**: revoking only the issuer and leaving the children (the leak then
    survives through them); tracking provenance only in the audit log (it cannot be queried by a
    revocation); revoking all tokens on a password change (breaks automation on a routine change,

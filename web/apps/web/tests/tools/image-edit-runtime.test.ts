@@ -17,9 +17,9 @@ import {
 } from '../../src/tools/image-edit/client.ts';
 import { createEditTask, isEditJob, transferOf } from '../../src/tools/image-edit/task.ts';
 import { editedName, ZIP_NAME } from '../../src/tools/image-edit/names.ts';
-import { createEditPool, POOL_SIZE } from '../../src/tools/image-edit/pool.ts';
+import { createEditPool, POOL_CAPACITY, POOL_SIZE } from '../../src/tools/image-edit/pool.ts';
 import type { EditJob, EditResult, EditSettings } from '../../src/tools/image-edit/types.ts';
-import { MAX_SIDE } from '../../src/images/limits.ts';
+import { MAX_PIXELS, MAX_SIDE } from '../../src/images/limits.ts';
 import { png } from '../image-fixtures.ts';
 import { flat, item } from '../raster-helpers.ts';
 import { talkToWorkerDetailed } from '../worker-entry.ts';
@@ -235,6 +235,13 @@ describe('client', () => {
     edit: { kind: 'edit', ok: false, issue: 'failed' },
   };
 
+  /** The weight each call of the runner passed on. */
+  function weights(run: ReturnType<typeof vi.fn>): (number | undefined)[] {
+    return (run.mock.calls as [EditJob, { weight?: number } | undefined][]).map(
+      ([, options]) => options?.weight,
+    );
+  }
+
   function runnerAnswering(kind: Kind): {
     runner: EditRunner;
     run: ReturnType<typeof vi.fn>;
@@ -271,6 +278,22 @@ describe('client', () => {
     expect(progress).toHaveBeenCalledWith(2, 3);
     // No progress callback: nothing breaks.
     await editImageFile(runner, blob, settings);
+  });
+
+  it('weighs the jobs for the pool: nothing for a header, what the caller says for the others', async () => {
+    const inspect = runnerAnswering('inspect');
+    await inspectImageFile(inspect.runner, blob);
+    await inspectImageFile(inspect.runner, blob, { weight: 99 });
+    expect(weights(inspect.run)).toEqual([0, 0]);
+
+    const preview = runnerAnswering('preview');
+    await previewImageFile(preview.runner, blob, 512, { weight: 600 });
+    expect(weights(preview.run)).toEqual([600]);
+
+    const edit = runnerAnswering('edit');
+    await editImageFile(edit.runner, blob, settings, { weight: 2400 });
+    await editImageFile(edit.runner, blob, settings);
+    expect(weights(edit.run)).toEqual([2400, undefined]);
   });
 
   it('refuses an answer of another kind than the job', async () => {
@@ -433,6 +456,58 @@ describe('worker.ts', () => {
 });
 
 describe('createEditPool', () => {
+  /** Workers that are started and never answer: what the pool does with the jobs is what the test looks at. */
+  function silentWorkers(): number[] {
+    const started: number[] = [];
+    vi.stubGlobal(
+      'Worker',
+      class FakeWorker {
+        readonly postMessage = vi.fn();
+        readonly terminate = vi.fn();
+        readonly addEventListener = vi.fn();
+        constructor() {
+          started.push(started.length);
+        }
+      },
+    );
+    return started;
+  }
+
+  it('takes as much as the largest picture holds, so the pictures of two jobs together may not be larger than one', () => {
+    expect(POOL_CAPACITY).toBe(MAX_PIXELS);
+    expect(createEditPool().capacity).toBe(MAX_PIXELS);
+  });
+
+  it('runs two edits of 50 MP one after the other, and two of 25 MP side by side', () => {
+    const started = silentWorkers();
+    const large = createEditPool();
+    for (let job = 0; job < 2; job += 1) {
+      void large
+        .run({ kind: 'inspect', file: blob }, { weight: MAX_PIXELS })
+        .catch(() => undefined);
+    }
+    expect(large.running).toBe(1);
+    expect(large.queued).toBe(1);
+    expect(started).toHaveLength(1);
+    large.terminate();
+
+    const half = createEditPool();
+    for (let job = 0; job < 2; job += 1) {
+      void half
+        .run({ kind: 'inspect', file: blob }, { weight: MAX_PIXELS / 2 })
+        .catch(() => undefined);
+    }
+    expect(half.running).toBe(2);
+    expect(half.queued).toBe(0);
+    // A header costs nothing: it is read next to a picture of 50 MP.
+    const big = createEditPool();
+    void big.run({ kind: 'inspect', file: blob }, { weight: MAX_PIXELS }).catch(() => undefined);
+    void big.run({ kind: 'inspect', file: blob }, { weight: 0 }).catch(() => undefined);
+    expect(big.running).toBe(2);
+    half.terminate();
+    big.terminate();
+  });
+
   it('starts its workers from worker.ts as modules, as many as POOL_SIZE', () => {
     const created: { url: URL; options: WorkerOptions | undefined }[] = [];
     vi.stubGlobal(

@@ -55,6 +55,10 @@ export const en = {
   'imgedit.flipped.h': 'Flipped left to right.',
   'imgedit.flipped.v': 'Flipped top to bottom.',
   'imgedit.turned.reset': 'Turning and flipping undone.',
+  'imgedit.state.original': 'Now in its original position.',
+  'imgedit.state.turned': 'Now turned {angle}° clockwise.',
+  'imgedit.state.mirrored': 'Now mirrored.',
+  'imgedit.state.mirroredTurned': 'Now mirrored and turned {angle}° clockwise.',
   'imgedit.crop': 'Crop',
   'imgedit.crop.preset': 'Crop to',
   'imgedit.crop.free': 'Free',
@@ -64,6 +68,9 @@ export const en = {
   'imgedit.crop.r3x2': '3:2',
   'imgedit.crop.r16x9': '16:9',
   'imgedit.crop.hint': 'Drag the frame on the preview or type the numbers below.',
+  'imgedit.crop.touch': 'Move the frame by touch',
+  'imgedit.crop.touchHint':
+    'Off: a swipe over the preview scrolls the page, and you set the frame with the numbers below. On: a swipe moves the frame instead of scrolling.',
   'imgedit.crop.batchHint':
     'With several images the crop is centred on each of them, so a free crop is for one image.',
   'imgedit.crop.area': 'Crop area in pixels',
@@ -172,6 +179,10 @@ export const de: Readonly<Record<keyof typeof en, Message>> = {
   'imgedit.flipped.h': 'Links-rechts gespiegelt.',
   'imgedit.flipped.v': 'Oben-unten gespiegelt.',
   'imgedit.turned.reset': 'Drehen und Spiegeln zurückgesetzt.',
+  'imgedit.state.original': 'Jetzt in der ursprünglichen Lage.',
+  'imgedit.state.turned': 'Jetzt um {angle}° im Uhrzeigersinn gedreht.',
+  'imgedit.state.mirrored': 'Jetzt gespiegelt.',
+  'imgedit.state.mirroredTurned': 'Jetzt gespiegelt und um {angle}° im Uhrzeigersinn gedreht.',
   'imgedit.crop': 'Zuschneiden',
   'imgedit.crop.preset': 'Zuschneiden auf',
   'imgedit.crop.free': 'Frei',
@@ -181,6 +192,9 @@ export const de: Readonly<Record<keyof typeof en, Message>> = {
   'imgedit.crop.r3x2': '3:2',
   'imgedit.crop.r16x9': '16:9',
   'imgedit.crop.hint': 'Ziehe den Rahmen in der Vorschau oder gib unten die Zahlen ein.',
+  'imgedit.crop.touch': 'Rahmen per Touch verschieben',
+  'imgedit.crop.touchHint':
+    'Aus: Wischen über die Vorschau scrollt die Seite, den Rahmen stellst du mit den Zahlen darunter ein. An: Wischen verschiebt den Rahmen, statt zu scrollen.',
   'imgedit.crop.batchHint':
     'Bei mehreren Bildern wird der Zuschnitt auf jedem Bild zentriert, ein freier Zuschnitt gilt deshalb nur für ein Bild.',
   'imgedit.crop.area': 'Zuschnitt in Pixeln',

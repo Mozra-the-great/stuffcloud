@@ -203,23 +203,69 @@ describe('image-edit', () => {
     const { user } = await open();
     await screen.findByRole('img', { name: /Preview of/ });
     await user.click(button('Rotate right'));
-    expect(status().textContent).toBe('Rotated right.');
+    expect(status().textContent).toBe('Rotated right. Now turned 90° clockwise.');
     expect(result()).toBe('Result: 20 × 30 px');
     expect(screen.getByRole('img', { name: /Preview of/ }).getAttribute('aria-label')).toBe(
       'Preview of a.png, 20 × 30 px',
     );
     await user.click(button('Rotate left'));
-    expect(status().textContent).toBe('Rotated left.');
+    expect(status().textContent).toBe('Rotated left. Now in its original position.');
     expect(result()).toBe('Result: 30 × 20 px');
     await user.click(button('Flip left to right'));
-    expect(status().textContent).toBe('Flipped left to right.');
+    expect(status().textContent).toBe('Flipped left to right. Now mirrored.');
     await user.click(button('Flip top to bottom'));
-    expect(status().textContent).toBe('Flipped top to bottom.');
+    // Both flips together are a half turn.
+    expect(status().textContent).toBe('Flipped top to bottom. Now turned 180° clockwise.');
     await user.click(button('Undo turning and flipping'));
     expect(status().textContent).toBe('Turning and flipping undone.');
     // Nothing left to undo: the button does nothing.
     await user.click(button('Undo turning and flipping'));
     expect(status().textContent).toBe('Turning and flipping undone.');
+  });
+
+  it('says something different at every press of one button, so a screen reader reads each one out', async () => {
+    const { user } = await open();
+    await screen.findByRole('img', { name: /Preview of/ });
+    const said: string[] = [];
+    for (const name of ['Rotate right', 'Rotate right', 'Rotate right', 'Rotate right']) {
+      await user.click(button(name));
+      said.push(status().textContent);
+    }
+    expect(said).toEqual([
+      'Rotated right. Now turned 90° clockwise.',
+      'Rotated right. Now turned 180° clockwise.',
+      'Rotated right. Now turned 270° clockwise.',
+      'Rotated right. Now in its original position.',
+    ]);
+    for (const name of ['Flip left to right', 'Flip left to right']) {
+      await user.click(button(name));
+      said.push(status().textContent);
+    }
+    expect(said.slice(4)).toEqual([
+      'Flipped left to right. Now mirrored.',
+      'Flipped left to right. Now in its original position.',
+    ]);
+  });
+
+  it('weighs every job by the pixels it holds, so the pool can keep two large pictures from being in memory at once', async () => {
+    const pool = runners.pool as Runner;
+    const run = vi.spyOn(pool, 'run');
+    const { user } = await open([image(png(30, 20), 'a.png')]);
+    await screen.findByRole('img', { name: /Preview of/ });
+    await user.selectOptions(screen.getByLabelText('Resize'), 'percent');
+    await user.clear(field('Percent'));
+    await user.type(field('Percent'), '200');
+    await user.click(button('Apply changes'));
+    await waitFor(() => {
+      expect(button('Apply changes').disabled).toBe(false);
+    });
+    const weights = run.mock.calls.map(([job, options]) => [job.kind, options?.weight]);
+    // A header is free, the preview decodes the picture (30 x 20), the edit makes 60 x 40 out of it.
+    expect(weights).toEqual([
+      ['inspect', 0],
+      ['preview', 600],
+      ['edit', 2400],
+    ]);
   });
 
   it('crops to a ratio: the frame is the largest one in the middle, and the fields can change it', async () => {
@@ -262,6 +308,102 @@ describe('image-edit', () => {
     await user.selectOptions(screen.getByLabelText('Crop to'), 'original');
     expect(screen.queryByLabelText('Left')).toBeNull();
     expect(result()).toBe('Result: 30 × 20 px');
+  });
+
+  describe('on a touch screen', () => {
+    /** The frame the visitor sees over the preview; `.box.editable` is the part that takes a finger (and its swipe). */
+    const box = (): Element | null => document.querySelector('.k-selection-frame .box');
+    const corners = (): number =>
+      document.querySelectorAll('.k-selection-frame [data-corner]').length;
+
+    function pointer(coarse: boolean): void {
+      vi.stubGlobal('matchMedia', (query: string) => ({
+        matches: coarse && query === '(pointer: coarse)',
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+      }));
+    }
+
+    it('lets a swipe over the preview scroll the page: the frame lies still until the visitor moves it', async () => {
+      pointer(true);
+      const { user } = await open();
+      await screen.findByRole('img', { name: /Preview of/ });
+      // No crop, no frame, nothing to choose.
+      expect(box()).toBeNull();
+      expect(screen.queryByLabelText('Move the frame by touch')).toBeNull();
+      await user.selectOptions(screen.getByLabelText('Crop to'), 'free');
+      expect(box()).not.toBeNull();
+      expect(box()?.classList.contains('editable')).toBe(false);
+      expect(corners()).toBe(0);
+      const choice = screen.getByLabelText('Move the frame by touch');
+      expect((choice as HTMLInputElement).checked).toBe(false);
+      expect(screen.getByText(/a swipe over the preview scrolls the page/)).toBeDefined();
+      expect(
+        screen.queryByText('Drag the frame on the preview or type the numbers below.'),
+      ).toBeNull();
+      // The numbers are the way to set the frame without a drag.
+      await type(user, 'Width', '10');
+      expect(field('Width').value).toBe('10');
+      // On: the frame takes the finger; off again: it lies still.
+      await user.click(choice);
+      expect(box()?.classList.contains('editable')).toBe(true);
+      expect(corners()).toBe(4);
+      await user.click(choice);
+      expect(box()?.classList.contains('editable')).toBe(false);
+      expect(corners()).toBe(0);
+    });
+
+    it('offers the choice with a ratio too, and not for a batch, where the frame is only shown', async () => {
+      pointer(true);
+      const { user } = await open([image(png(30, 20), 'a.png'), image(png(30, 20), 'b.png')]);
+      await screen.findByRole('img', { name: /Preview of/ });
+      await user.selectOptions(screen.getByLabelText('Crop to'), '1:1');
+      expect(screen.queryByLabelText('Move the frame by touch')).toBeNull();
+      expect(box()?.classList.contains('editable')).toBe(false);
+    });
+
+    it('keeps the choice off while an edit runs', async () => {
+      pointer(true);
+      const { user } = await open();
+      await screen.findByRole('img', { name: /Preview of/ });
+      await user.selectOptions(screen.getByLabelText('Crop to'), '4:3');
+      const pool = runners.pool as Runner;
+      const run = pool.run.bind(pool);
+      let release: () => void = () => undefined;
+      const held = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      vi.spyOn(pool, 'run').mockImplementation(async (job, options) => {
+        if (job.kind === 'edit') {
+          await held;
+        }
+        return run(job, options);
+      });
+      await user.click(button('Apply changes'));
+      expect(screen.getByLabelText<HTMLInputElement>('Move the frame by touch').disabled).toBe(
+        true,
+      );
+      release();
+      await waitFor(() => {
+        expect(button('Apply changes').disabled).toBe(false);
+      });
+      expect(screen.getByLabelText<HTMLInputElement>('Move the frame by touch').disabled).toBe(
+        false,
+      );
+    });
+
+    it('drags the frame at once with a mouse or a pen: no choice, the hint of the drag', async () => {
+      pointer(false);
+      const { user } = await open();
+      await screen.findByRole('img', { name: /Preview of/ });
+      await user.selectOptions(screen.getByLabelText('Crop to'), 'free');
+      expect(box()?.classList.contains('editable')).toBe(true);
+      expect(corners()).toBe(4);
+      expect(screen.queryByLabelText('Move the frame by touch')).toBeNull();
+      expect(
+        screen.getByText('Drag the frame on the preview or type the numbers below.'),
+      ).toBeDefined();
+    });
   });
 
   it('keeps the old rectangle when a field is emptied', async () => {

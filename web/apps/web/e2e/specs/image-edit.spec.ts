@@ -166,7 +166,7 @@ test.describe('image-edit', () => {
 
     // Turn right: the picture is 80 wide and 120 high, and the quarters moved a corner on.
     await press(page, 'Rotate right');
-    await expect(status(page)).toHaveText('Rotated right.');
+    await expect(status(page)).toHaveText('Rotated right. Now turned 90° clockwise.');
     await expect(page.getByText('Result: 80 × 120 px')).toBeVisible();
     await a11y.check(page, 'image-edit turned');
 
@@ -215,6 +215,41 @@ test.describe('image-edit', () => {
     );
   });
 
+  test('says something different at every press of Rotate, so a screen reader reads each one out', async ({
+    page,
+    net,
+    a11y,
+  }) => {
+    await open(page);
+    const picture = await makePicture(page, 'image/png', 120, 80, QUARTERS);
+    net.watch(picture);
+    await upload(page, imageSample('quarters.png', 'image/png', picture));
+    await expect(page.getByRole('img', { name: /^Preview of quarters.png/ })).toBeVisible();
+    await expect(status(page)).toHaveText('1 image added.');
+    const said: string[] = [];
+    const steps: readonly [string, string][] = [
+      ['Rotate right', 'Rotated right. Now turned 90° clockwise.'],
+      ['Rotate right', 'Rotated right. Now turned 180° clockwise.'],
+      ['Rotate right', 'Rotated right. Now turned 270° clockwise.'],
+      ['Rotate right', 'Rotated right. Now in its original position.'],
+      ['Rotate left', 'Rotated left. Now turned 270° clockwise.'],
+      ['Rotate left', 'Rotated left. Now turned 180° clockwise.'],
+      ['Flip left to right', 'Flipped left to right. Now mirrored and turned 180° clockwise.'],
+      ['Flip left to right', 'Flipped left to right. Now turned 180° clockwise.'],
+    ];
+    for (const [name, text] of steps) {
+      // The keyboard route: the button is focused and pressed with Enter.
+      await press(page, name);
+      await expect(status(page)).toHaveText(text);
+      said.push(text);
+      await a11y.check(page, `image-edit after "${text}"`);
+    }
+    // No two presses of the same button in a row gave the same words.
+    for (let at = 1; at < said.length; at += 1) {
+      expect(said[at]).not.toBe(said[at - 1]);
+    }
+  });
+
   test('flips and saves as a JPG that has no transparency', async ({ page, net, a11y }) => {
     await open(page);
     const picture = await page.evaluate(async () => {
@@ -242,7 +277,7 @@ test.describe('image-edit', () => {
     await upload(page, imageSample('half.png', 'image/png', file));
     await expect(page.getByText(/^40 × 20 px · /).first()).toBeVisible();
     await press(page, 'Flip left to right');
-    await expect(status(page)).toHaveText('Flipped left to right.');
+    await expect(status(page)).toHaveText('Flipped left to right. Now mirrored.');
     await page.getByLabel('Save as', { exact: true }).selectOption('jpeg');
     await expect(
       page.getByText('A JPG cannot be transparent: transparent parts become white.'),
@@ -376,6 +411,25 @@ test.describe('image-edit', () => {
     }
   });
 
+  test('differs at every press in German too', async ({ page, net }) => {
+    await page.addInitScript(() => {
+      window.localStorage.setItem('stuffcloud.locale', 'de');
+    });
+    await page.goto('/tools/image-edit');
+    const picture = await makePicture(page, 'image/png', 40, 30, QUARTERS);
+    net.watch(picture);
+    await upload(page, imageSample('foto.png', 'image/png', picture));
+    await expect(page.getByRole('img', { name: /^Vorschau von foto.png/ })).toBeVisible();
+    await press(page, 'Nach rechts drehen');
+    await expect(status(page)).toHaveText(
+      'Nach rechts gedreht. Jetzt um 90° im Uhrzeigersinn gedreht.',
+    );
+    await press(page, 'Nach rechts drehen');
+    await expect(status(page)).toHaveText(
+      'Nach rechts gedreht. Jetzt um 180° im Uhrzeigersinn gedreht.',
+    );
+  });
+
   test('works in German', async ({ page, net }) => {
     await page.addInitScript(() => {
       window.localStorage.setItem('stuffcloud.locale', 'de');
@@ -412,5 +466,134 @@ test.describe('image-edit with prefers-reduced-motion: reduce', () => {
     await a11y.check(page, 'image-edit reduced motion');
     await save(page, 'a_edited.png');
     await expect(status(page)).toContainText('Done: 1 image edited, ');
+  });
+});
+
+/** A finger on the page, as Chromium reports it: touch down, a few moves, touch up (Playwright has no swipe). */
+async function swipe(
+  page: Page,
+  from: { readonly x: number; readonly y: number },
+  by: { readonly x: number; readonly y: number },
+): Promise<void> {
+  const session = await page.context().newCDPSession(page);
+  const at = (step: number): { x: number; y: number }[] => [
+    { x: from.x + (by.x * step) / 10, y: from.y + (by.y * step) / 10 },
+  ];
+  await session.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: at(0) });
+  for (let step = 1; step <= 10; step += 1) {
+    await session.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: at(step) });
+  }
+  await session.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  await session.detach();
+}
+
+test.describe('image-edit on a touch screen', () => {
+  // A phone: the main pointer is a finger (`(pointer: coarse)`), and the preview fills the width.
+  test.use({ hasTouch: true, viewport: { width: 390, height: 844 } });
+
+  /** Opens a tall picture, so that the preview and the page both have room to scroll, and crops it to a square. */
+  async function openSquare(
+    page: Page,
+    net: { watch: (buffer: Buffer) => void },
+  ): Promise<ReturnType<Page['locator']>> {
+    await open(page);
+    const picture = await makePicture(page, 'image/png', 300, 600, QUARTERS);
+    net.watch(picture);
+    await upload(page, imageSample('tall.png', 'image/png', picture));
+    const preview = page.getByRole('img', { name: 'Preview of tall.png, 300 × 600 px' });
+    await expect(preview).toBeVisible();
+    await page.getByLabel('Crop to', { exact: true }).selectOption('1:1');
+    await expect(page.getByLabel('Top', { exact: true })).toHaveValue('150');
+    return page.locator('.k-selection-frame .box');
+  }
+
+  /** Whether a finger put down in the middle of the frame lands on the frame (and so would be held by it). */
+  async function frameTakesFinger(page: Page): Promise<boolean> {
+    return page.evaluate(() => {
+      const box = document.querySelector('.k-selection-frame .box');
+      if (box === null) {
+        throw new Error('no frame');
+      }
+      const area = box.getBoundingClientRect();
+      const hit = document.elementFromPoint(area.x + area.width / 2, area.y + area.height / 2);
+      return hit !== null && box.contains(hit);
+    });
+  }
+
+  test('a swipe over the preview scrolls the page; the frame moves by touch only when the visitor asks', async ({
+    page,
+    net,
+    a11y,
+    browserName,
+  }) => {
+    const frame = await openSquare(page, net);
+    const choice = page.getByRole('checkbox', { name: 'Move the frame by touch' });
+    await expect(choice).not.toBeChecked();
+    await expect(page.getByText(/a swipe over the preview scrolls the page/)).toBeVisible();
+    await expect(
+      page.getByText('Drag the frame on the preview or type the numbers below.'),
+    ).toHaveCount(0);
+    await frame.scrollIntoViewIfNeeded();
+    // At rest the frame does not take the finger: what lies under it is the picture, and the page scrolls.
+    expect(await frameTakesFinger(page)).toBe(false);
+    await a11y.check(page, 'image-edit touch, frame at rest');
+
+    if (browserName === 'chromium') {
+      // Playwright can only swipe through Chromium's protocol; Firefox gets the hit test above and below.
+      const area = await frame.boundingBox();
+      if (area === null) {
+        throw new Error('the frame has no box');
+      }
+      const before = await page.evaluate(() => window.scrollY);
+      await swipe(
+        page,
+        { x: area.x + area.width / 2, y: area.y + area.height / 2 },
+        { x: 0, y: -120 },
+      );
+      await expect.poll(() => page.evaluate(() => window.scrollY)).toBeGreaterThan(before);
+      await expect(page.getByLabel('Top', { exact: true })).toHaveValue('150');
+    }
+
+    // Ask for the frame by touch with the keyboard: Space on the checkbox.
+    await choice.focus();
+    await page.keyboard.press('Space');
+    await expect(choice).toBeChecked();
+    await frame.scrollIntoViewIfNeeded();
+    expect(await frameTakesFinger(page)).toBe(true);
+    await a11y.check(page, 'image-edit touch, frame by touch');
+
+    if (browserName === 'chromium') {
+      const area = await frame.boundingBox();
+      if (area === null) {
+        throw new Error('the frame has no box');
+      }
+      const before = await page.evaluate(() => window.scrollY);
+      await swipe(
+        page,
+        { x: area.x + area.width / 2, y: area.y + area.height / 2 },
+        { x: 0, y: -50 },
+      );
+      // The frame moved up with the finger and the page stayed where it was.
+      await expect
+        .poll(async () => Number(await page.getByLabel('Top', { exact: true }).inputValue()))
+        .toBeLessThan(150);
+      expect(await page.evaluate(() => window.scrollY)).toBe(before);
+      await expect(status(page)).toContainText('Crop area: 300 × 300 px, 0 from the left, ');
+    }
+
+    // Off again: the page can be scrolled from the preview once more.
+    await choice.focus();
+    await page.keyboard.press('Space');
+    await expect(choice).not.toBeChecked();
+    expect(await frameTakesFinger(page)).toBe(false);
+  });
+
+  test('can be used with the keyboard alone, with the touch choice in the walk', async ({
+    page,
+    net,
+  }) => {
+    await openSquare(page, net);
+    await expect(page.getByRole('checkbox', { name: 'Move the frame by touch' })).toBeVisible();
+    await expectKeyboardOnly(page, 'image-edit touch');
   });
 });

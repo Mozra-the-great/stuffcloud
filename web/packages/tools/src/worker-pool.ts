@@ -30,6 +30,13 @@ export interface WorkerPoolOptions {
   readonly create: () => WorkerLike;
   /** Most workers running at once; defaults to {@link defaultPoolSize} for this machine. */
   readonly size?: number;
+  /**
+   * Most {@link RunOptions.weight} the running jobs may add up to. A job that would take the sum past it waits for
+   * others to finish, and a job heavier than the capacity runs alone. Lets a pool of several workers keep
+   * its memory in bounds when the jobs differ in size (a 50 MP picture, a thumbnail), which a count of jobs cannot.
+   * Defaults to no limit: only `size` limits how many jobs run.
+   */
+  readonly capacity?: number;
 }
 
 export interface RunOptions {
@@ -38,6 +45,11 @@ export interface RunOptions {
   readonly onProgress?: ((progress: Progress) => void) | undefined;
   /** Buffers of the input that are moved to the worker instead of copied. */
   readonly transfer?: object[] | undefined;
+  /**
+   * What the job costs against the pool's {@link WorkerPoolOptions.capacity}, in a unit the tool picks (pixels, bytes);
+   * 0 or more, default 1. A job of weight 0 never waits for capacity.
+   */
+  readonly weight?: number | undefined;
 }
 
 /** The worker finished the job with an error (its handler threw). */
@@ -82,6 +94,7 @@ interface Job<O> {
   readonly id: number;
   readonly input: unknown;
   readonly options: RunOptions;
+  readonly weight: number;
   readonly resolve: (output: O) => void;
   readonly reject: (error: unknown) => void;
   detach: () => void;
@@ -100,6 +113,7 @@ interface Slot<O> {
 export class WorkerPool<I = unknown, O = unknown> {
   readonly #create: () => WorkerLike;
   readonly #size: number;
+  readonly #capacity: number;
   readonly #queue: Job<O>[] = [];
   readonly #slots: Slot<O>[] = [];
   #nextId = 0;
@@ -117,13 +131,28 @@ export class WorkerPool<I = unknown, O = unknown> {
         `the pool size must be a whole number of at least 1, got ${String(size)}`,
       );
     }
+    const capacity = options.capacity ?? Number.POSITIVE_INFINITY;
+    if (Number.isNaN(capacity) || capacity <= 0) {
+      throw new RangeError(`the pool capacity must be more than 0, got ${String(capacity)}`);
+    }
     this.#create = options.create;
     this.#size = size;
+    this.#capacity = capacity;
   }
 
   /** Maximum number of workers. */
   get size(): number {
     return this.#size;
+  }
+
+  /** Most weight the running jobs may add up to (infinity: no limit). */
+  get capacity(): number {
+    return this.#capacity;
+  }
+
+  /** The weight of the jobs running right now. */
+  get load(): number {
+    return this.#load();
   }
 
   /** Workers started so far and not yet gone. */
@@ -155,11 +184,18 @@ export class WorkerPool<I = unknown, O = unknown> {
     if (signal?.aborted === true) {
       return Promise.reject(abortError(signal.reason));
     }
+    const weight = options.weight ?? 1;
+    if (!Number.isFinite(weight) || weight < 0) {
+      return Promise.reject(
+        new RangeError(`the job weight must be a number of at least 0, got ${String(weight)}`),
+      );
+    }
     return new Promise<O>((resolve, reject) => {
       const job: Job<O> = {
         id: this.#nextId,
         input,
         options,
+        weight,
         resolve,
         reject,
         detach: (): void => undefined,
@@ -199,9 +235,21 @@ export class WorkerPool<I = unknown, O = unknown> {
     action();
   }
 
+  #load(): number {
+    return this.#slots.reduce((sum, slot) => sum + (slot.job?.weight ?? 0), 0);
+  }
+
+  /** Whether `job` may start next to the ones that run: it fits the capacity, weighs nothing, or nothing weighs. */
+  #fits(job: Job<O>): boolean {
+    const load = this.#load();
+    return load === 0 || job.weight === 0 || load + job.weight <= this.#capacity;
+  }
+
+  /** Starts the oldest waiting job that has a worker and capacity for it; a job that must wait does not hold back one that need not. */
   #pump(): void {
     for (;;) {
-      const job = this.#queue[0];
+      const at = this.#queue.findIndex((candidate) => this.#fits(candidate));
+      const job = this.#queue[at];
       if (job === undefined) {
         return;
       }
@@ -214,14 +262,14 @@ export class WorkerPool<I = unknown, O = unknown> {
           slot = this.#spawn();
         } catch (error: unknown) {
           // The worker could not be started (blocked script, bad URL): that job cannot run.
-          this.#queue.shift();
+          this.#queue.splice(at, 1);
           this.#settle(job, () => {
             job.reject(new WorkerCrashError(`could not start a worker: ${describe(error)}`));
           });
           continue;
         }
       }
-      this.#queue.shift();
+      this.#queue.splice(at, 1);
       this.#assign(slot, job);
     }
   }

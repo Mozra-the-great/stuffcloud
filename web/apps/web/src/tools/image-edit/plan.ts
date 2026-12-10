@@ -61,6 +61,19 @@ export function resultSize(
   return resolveSize(settings.resize, kept.width, kept.height);
 }
 
+/**
+ * The pixels an edit of a `width` x `height` picture holds at its largest: the picture as decoded or
+ * the result, whichever has more. What the pool weighs the job by (`pool.ts`): memory follows pixels.
+ */
+export function editPixels(
+  settings: Pick<EditSettings, 'orientation' | 'crop' | 'resize'>,
+  width: number,
+  height: number,
+): number {
+  const size = resultSize(settings, width, height);
+  return Math.max(width * height, size.width * size.height);
+}
+
 /** Whether the result of a picture of this size is within the memory guard. */
 export function fitsResult(size: { readonly width: number; readonly height: number }): boolean {
   return fitsPixels(size.width, size.height);

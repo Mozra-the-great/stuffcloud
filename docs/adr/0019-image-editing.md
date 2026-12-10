@@ -112,6 +112,24 @@ AVIF output and PNG optimisation come from two jSquash WebAssembly modules, load
 The resampling (`resample.ts`), described under decision 8 as tool-specific code of `src/tools/image-edit/`, now lives in
 `src/images/` with the other shared code, because the converter's comparison uses it too.
 
+Addendum (2026-12-10, issue #279): three follow-ups of the first review, none of which changes a decision above.
+
+- **The frame and the finger (decision 7).** The frame uses `touch-action: none` on its whole box, so with a free crop (the whole
+  picture) a swipe over the preview could not scroll the page. Starting without a frame was already so (no crop is the default), and a
+  swipe outside the corner handles cannot scroll without a change in kern. So on a touch screen (`(pointer: coarse)`) the frame
+  is shown but does not take the pointer until the visitor ticks "Move the frame by touch" (a checkbox with a hint, a tab stop,
+  off by default); the number fields stay the way to set it without dragging. A mouse or a pen drags it at once, as before. A batch
+  never drags it.
+- **The status of a turn (decision 7).** The live region said the same words at every press of "Rotate right", and some screen
+  readers do not read an unchanged text again. Every turn and flip now says where the picture stands as well ("Rotated right. Now turned
+  90° clockwise." / "... Now mirrored and turned 180° clockwise."); one button pressed twice always changes the orientation, so two
+  presses never give the same text (a unit test goes through all eight orientations and all four buttons).
+- **Memory (decision 5).** The measurement is in `docs/PERFORMANCE.md` ("Memory of two large edits", `perf/image-memory.ts`):
+  an edit of 50 MP needs about 0.45 to 0.5 GiB, two at once about 1.1 GiB. The pool therefore has a capacity of 50 megapixels
+  (`createWorkerPool({ capacity })`, jobs weighed by pixels with `run(input, { weight })`, ADR 0012 addendum): two pictures
+  together no larger than the largest one run at the same time, larger ones one after the other. The workers are still two, so a header
+  or a preview of a small picture does not wait behind a large edit.
+
 ## Alternatives considered
 
 - **wasm-vips** (the second candidate of the issue): one library for decode, resize and encode with

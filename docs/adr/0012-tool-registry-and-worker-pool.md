@@ -162,6 +162,15 @@ The loader that the addendum of 2026-11-19 left open is `web/apps/web/src/wasm/l
 ([ADR 0018](0018-pdf-password-and-metadata.md)): it fetches a WASM file from the own origin and reports progress. It lies
 outside the directories the network scan reads (`src/tools` and `packages/tools/src`), so the scan needs no exemption. Decision 3 stands as accepted.
 
+## Addendum: a capacity by weight (2026-12-10, #279)
+
+Decision 8 limits the jobs that run at once by their number (`size`). A tool whose jobs differ a lot in what they hold in memory (the image
+editor: a header, a preview, an edit of 50 megapixels) needs a limit by weight: `createWorkerPool({ create, size, capacity })` and
+`pool.run(input, { weight })`, in a unit the tool picks (pixels). A job starts when a worker is free and the weight of the running
+jobs plus its own is at most the capacity; a job heavier than the capacity runs alone; a job of weight 0 never waits for the capacity; the
+oldest waiting job that fits goes first, so a small job is not held back by a large one that has to wait. Without a `capacity` nothing
+changes (a weight of 1 for every job and no limit). The first user is the image editor ([ADR 0019](0019-image-editing.md), addendum).
+
 ## Addendum: a tool's own texts (2026-12-09, #264)
 
 Decisions 1 and 9 keep the three texts of a manifest (`tool.<id>.name|description|keywords`) in the shell catalogues, because the

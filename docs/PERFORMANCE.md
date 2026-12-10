@@ -264,6 +264,36 @@ The page stays responsive in every job (the work is in the worker). The acceptan
 is met for shrinking and for the transform pass; enlarging by half to 45 MP, the largest result the limit allows, is slow
 because every output pixel takes a four-by-four neighbourhood in plain JavaScript and the PNG encoder then writes 45 MP.
 
+**Memory of two large edits** (issue #279; `pnpm e2e:build && node perf/image-memory.ts [--width 5000 --height 5000]`, Chromium 159 on the same
+Windows 11 laptop). One or two JPEG pictures of 7071 x 7071 px = 50.0 MP (13.6 MB each) are added, "Rotate right" and "Save as PNG" are set,
+"Apply changes" is clicked, and the resident memory of every browser process (page, workers, GPU, network, browser; summed) is read from the
+operating system about every 100 ms until the downloads are offered. The baseline is taken with the pictures loaded and the previews drawn, before
+the click; "edit" is the highest sum minus that baseline. Three runs each, every run in a fresh browser; the table gives the range of the three.
+The method sees what the operating system counts as resident (shared pages included) and can miss a spike shorter than its sampling, so the numbers
+are a floor, and they are not the numbers of a phone; they are for comparing the two ways of running the same work.
+
+| Work                                              | Edit memory (MiB)   | Time    | Browser total at the peak (MiB) |
+| ------------------------------------------------- | ------------------- | ------- | ------------------------------- |
+| One 50 MP picture                                 | 429 to 495          | 4.3 s   | 1019 to 1031                    |
+| Two 50 MP pictures, both at once (before)         | 1076 to 1101        | 4.8 s   | 1770                            |
+| Two 50 MP pictures, one after the other (after)   | 571 to 798          | 8.4 s   | 1339                            |
+| One 25 MP picture                                 | 217 to 226          | 2.3 s   | 657                             |
+| Two 25 MP pictures, both at once (after)          | 523 to 528          | 2.3 s   | 965                             |
+
+An edit needs about 9 to 10 bytes a pixel on top of the baseline (the decoded picture, the turned copy and the encoder's copy; the ADR's guess of 600 MB
+for 50 MP was too high by a fifth). Two of them at the same time took 2.2 to 2.6 times as much as one, which is more than two pictures of the largest
+size are worth on a phone (a tab that goes over its limit is killed, not given an error the tool could say a sentence about). So the pool of the editor
+now limits what runs at once by pixels, not by jobs: `createWorkerPool({ capacity })` and `run(input, { weight })` in `@stuffcloud/tools`, with the
+capacity of the editor at 50 megapixels, the weight of an edit the larger of the picture and the result, of a preview the picture, of a header read zero.
+Two pictures that together are no larger than one of 50 MP still run side by side (the 25 MP line: 2.3 s for two, the time of one); two of 50 MP go one after the other,
+and the second edit costs time (8.4 s instead of 4.8 s); the memory is that of one edit plus what stays behind from the first (its finished PNG waits to be saved, and
+the browser has not collected everything of it); the spread of the three runs, 571 to 798 MiB, was not traced further.
+
+The follow-ups of #279 grow the script of `image-edit`: the texts of the touch choice and of the new status (German and English), the code that
+says them and watches the pointer, and the capacity in the pool (the page's chunk holds the pool). The unit-test build is 40650 B gzip
+(40650 + 140 B = 39.83 KiB), the production build 36339 B (35.49 KiB); by the rule the budget goes from 39 to 40 KiB. The assets (the worker, 5.16 KiB)
+and the shell do not change, and the other tools' budgets are untouched.
+
 
 Added with the image converter of T-15 (#20, [ADR 0021](adr/0021-image-convert-compress.md)). The tool's texts are its own scope
 (`src/i18n/tools/image-convert.ts`), so they travel with its chunk; the shell only gains the name, description and keywords. The rule is

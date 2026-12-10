@@ -64,7 +64,7 @@ Their texts are in `e2e/app/messages.ts`.
 - Files for uploads are generated (`support/files.ts`, deterministic noise), not committed. PDFs for
   the PDF tools come from `support/pdf.ts` (built with pdf-lib: page `n` is `100 + n` points wide, so
   the order of a saved file can be read from its page widths; `drawnPages` checks that a picture was
-  really drawn). `pdf-compress` needs pictures, so its spec uses `tests/pdf-compress-fixtures.ts` (the scan of ADR 0022: a 300 dpi JPEG page with text and a photograph, the same bytes every run) and has the browser decode the picture of the saved copy and compare it with the original's. The measurement with a 100 MB PDF is not a test but a script: `node perf/pdf-large.ts` (and `node perf/image-large.ts` for a 20-megapixel picture in the image editor).
+  really drawn). `pdf-compress` needs pictures, so its spec uses `tests/pdf-compress-fixtures.ts` (the scan of ADR 0022: a 300 dpi JPEG page with text and a photograph, the same bytes every run) and has the browser decode the picture of the saved copy and compare it with the original's. The measurement with a 100 MB PDF is not a test but a script: `node perf/pdf-large.ts` (`node perf/image-large.ts` for a 20-megapixel picture in the image editor, `node perf/image-memory.ts` for the memory of one and of two 50-megapixel edits).
 
 ## Firefox, axe and the download link
 

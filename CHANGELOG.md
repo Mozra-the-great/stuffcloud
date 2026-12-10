@@ -23,7 +23,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   default 90 days), `Requirement::Issue` (a fresh step-up for a session, the scope for a token), a per-token pace; migration 0008
   (`api_tokens`: the SHA-256 of the secret, never the secret), create/update/rotate/revoke with preconditions and dry runs, a lookup
   without a cache that records the last use at most once a minute, the purge of expired tokens, service accounts and the bootstrap token
-  in the database. A new `api_token` fuzz target. The routes and the CLI follow in part 2. (#293)
+  in the database. A new `api_token` fuzz target. The routes and the CLI follow in part 2. (#296)
 - Image converter: convert, compress, strip metadata (T-15, #20, [ADR 0021](docs/adr/0021-image-convert-compress.md)), fully in the browser, in workers. PNG,
   JPEG, WebP, AVIF, GIF and BMP in; PNG, JPG, WebP and AVIF out, with a quality; the size before and after, the percentage, and a switch between the
   original, the result and a difference picture with the PSNR, for a real conversion of the picture being looked at; several pictures with a status

@@ -106,6 +106,8 @@ the first question cannot lean on it.
     `StepUp` when they arrive. Admin reset links keep their A-03 rule (an admin account gets
     none through the API): step-up would not help against a stolen admin token, which can never
     pass it anyway.
+    *Superseded by the addendum "The reset link is a step-up route" below (#299): the route is
+    `StepUp(admin:users:write)` now.*
 11. **The break-glass path is the host.** `stuffcloud-app 2fa-reset <login>` removes the
     credential, the recovery codes and the challenges of an account, ends all its sessions and
     audits `totp.reset_by_operator` without an actor, like `reset-link`; `2fa-status <login>`
@@ -587,3 +589,16 @@ that must not match, and a test that the count of the reviewed site catches a ri
   and `crates/db/src/second_factor.rs`.
 - Migration `0007`: the rows go with the credential and hold no code, secret or address.
 - The numbers of sections 1 and 2 (the schedule, 3 in 10^6 per guess, 365 days).
+
+## Addendum: the reset link is a step-up route (#299, ADR 0023 addendum)
+
+Decision 10 left the admin reset link (`POST /api/v1/admin/users/{login}/password-reset`) without
+step-up, on the argument that step-up would not help against a stolen admin token. That argument
+was about the session; API tokens (A-08, ADR 0023) made it incomplete: a time-limited token with
+`admin:users:write` could ask for a link, and a link turns whoever holds it into a lasting
+interactive session of a person. The route is now `StepUp(admin:users:write)`: only a browser
+session that has just confirmed its password (and second factor) may ask; a token is refused,
+whatever its scopes, like every other step-up route; a stale session gets 403 `step-up-required`.
+The A-03 rule stays: an admin account still gets no reset link through the API (only
+`stuffcloud-app reset-link <login>` on the host), and a service account none at all. The
+permissions document and the matrix test state it.

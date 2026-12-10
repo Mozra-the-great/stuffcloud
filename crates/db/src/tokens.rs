@@ -426,11 +426,15 @@ fn live_of(tokens: Vec<ApiToken>, now: i64) -> Vec<ApiToken> {
         .collect()
 }
 
-/// Deletes an expired token and everything made by it, and audits each one.
-fn drop_expired(conn: &Connection, token: &ApiToken, now: i64) -> Result<(), DbError> {
+/// Deletes an expired token and everything made by it, and audits each one as `token.expired`
+/// (a child lies within its issuer, so it expires no later: one that does not, because its
+/// expiry was lifted by a change the issuer's limit did not bind, goes with it, audited, rather
+/// than by the foreign key's cascade without a trace). Returns how many tokens were deleted.
+fn drop_expired(conn: &Connection, token: &ApiToken, now: i64) -> Result<usize, DbError> {
     let mut tree = vec![token.clone()];
     tree.extend(read_live_tokens(conn, DESCENDANTS, [token.id])?);
-    delete_all(conn, &tree, None, "token.expired", now)
+    delete_all(conn, &tree, None, "token.expired", now)?;
+    Ok(tree.len())
 }
 
 /// Revokes `root` and every token made by it, directly or through others, and audits each as
@@ -517,7 +521,7 @@ fn live_named(
 ) -> Result<Option<ApiToken>, DbError> {
     match read_named(conn, owner_id, name)? {
         Some(token) if token.is_expired(now) => {
-            drop_expired(conn, &token, now)?;
+            let _dropped = drop_expired(conn, &token, now)?;
             Ok(None)
         }
         other => Ok(other),
@@ -901,8 +905,9 @@ impl Database {
         }))
     }
 
-    /// Deletes every token that has expired at `now`, one `token.expired` row each; returns how
-    /// many. Runs with the periodic purge.
+    /// Deletes every token that has expired at `now` and what it made (a child that outlives its
+    /// issuer goes with it), one `token.expired` row each; returns how many tokens were deleted.
+    /// Runs with the periodic purge.
     ///
     /// # Errors
     ///
@@ -918,12 +923,15 @@ impl Database {
             let rows = statement.query_map([now], |row| row.get(0))?;
             rows.collect::<Result<_, _>>()?
         };
+        let mut deleted = 0_usize;
         for id in &expired {
-            let _rows = tx.execute("DELETE FROM api_tokens WHERE id = ?1", [id])?;
-            audit(&tx, now, None, "token.expired", TOKEN_KIND, &id.to_string())?;
+            // An expired token that went with an earlier one (its issuer) is gone already.
+            if let Some(token) = read_token(&tx, "t.id = ?1", [id])? {
+                deleted = deleted.saturating_add(drop_expired(&tx, &token, now)?);
+            }
         }
         tx.commit()?;
-        Ok(expired.len())
+        Ok(deleted)
     }
 
     /// A service account by login name (`None`: no account, or a person).

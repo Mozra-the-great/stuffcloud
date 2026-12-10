@@ -1370,7 +1370,7 @@ fn an_expired_descendant_goes_too_but_is_not_listed() {
     else {
         panic!("not revoked")
     };
-    assert_eq!(descendants, [long.clone()]);
+    assert_eq!(descendants, std::slice::from_ref(&long));
     assert!(
         db.all_tokens(i64::MIN).unwrap().is_empty(),
         "every row is gone"
@@ -1878,6 +1878,92 @@ fn an_expired_token_takes_what_it_made_when_it_is_dropped() {
             row(None, "token.expired", parent.id),
             row(None, "token.expired", child.id)
         ]
+    );
+}
+
+#[test]
+fn purging_an_expired_token_takes_what_it_made_each_audited() {
+    let (_dir, db) = db();
+    let alice = person(&db, "alice", Role::User);
+    let (_, _, parent) = put(
+        &db,
+        &alice,
+        "p",
+        &fields(&["sites:write"], Some(NOW + 10)),
+        1,
+        NOW,
+    );
+    // Expired with its issuer: it is listed by the purge itself and must not be counted twice.
+    let (_, _, early) = put(
+        &db,
+        &alice,
+        "early",
+        &fields_by(&["sites:read"], Some(NOW + 5), parent.id),
+        2,
+        NOW,
+    );
+    // Its expiry was lifted after it was made (a change the issuer's limit did not bind): it
+    // outlives its issuer on paper, but not in the database, whose cascade would delete it
+    // without a trace. It goes with the issuer, audited, and so does what it made.
+    let (_, _, lifted) = put(
+        &db,
+        &alice,
+        "lifted",
+        &fields_by(&["sites:read"], Some(NOW + 5), parent.id),
+        3,
+        NOW,
+    );
+    let (_, _, _) = put(
+        &db,
+        &alice,
+        "lifted",
+        &fields_by(&["sites:read"], None, parent.id),
+        3,
+        NOW + 1,
+    );
+    let (_, _, grandchild) = put(
+        &db,
+        &alice,
+        "grandchild",
+        &fields_by(&["sites:read"], None, lifted.id),
+        4,
+        NOW + 1,
+    );
+    let (_, _, unrelated) = put(
+        &db,
+        &alice,
+        "unrelated",
+        &fields(&["sites:read"], None),
+        5,
+        NOW,
+    );
+    // Before the issuer's expiry nothing goes but what has expired itself.
+    assert_eq!(db.purge_expired_api_tokens(NOW + 9).unwrap(), 1);
+    assert_eq!(db.purge_expired_api_tokens(NOW + 10).unwrap(), 3);
+    assert_eq!(db.purge_expired_api_tokens(NOW + 10).unwrap(), 0);
+    assert_eq!(
+        db.tokens_of(alice.id, NOW + 10)
+            .unwrap()
+            .iter()
+            .map(|token| token.id)
+            .collect::<Vec<_>>(),
+        [unrelated.id]
+    );
+    let mut expired: Vec<_> = security(&db)
+        .into_iter()
+        .filter(|entry| entry.1 == "token.expired")
+        .collect();
+    expired.sort();
+    let mut wanted = vec![
+        row(None, "token.expired", parent.id),
+        row(None, "token.expired", early.id),
+        row(None, "token.expired", lifted.id),
+        row(None, "token.expired", grandchild.id),
+    ];
+    wanted.sort();
+    assert_eq!(
+        expired, wanted,
+        "each token once, none by the cascade alone"
     );
 }
 

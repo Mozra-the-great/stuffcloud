@@ -125,8 +125,11 @@ no decision above.
    the token; a change that narrows it (fewer scopes or an earlier expiry) revokes exactly the
    children that no longer lie within it, with their descendants, and leaves the others alone;
    a change that does not narrow it revokes nothing. Expiry works the same way: an expired token
-   is dropped on its next lookup or purge with what it made (children expire no later, so they
-   are expired already or are dropped with it, as `token.expired`). Each token that goes is
+   is dropped on its next lookup or purge with what it made, as `token.expired`, one row each.
+   A child normally expires no later than its issuer; one whose expiry was lifted afterwards
+   (a change by its owner's session, which the issuer's limit does not bind) is a live token
+   whose issuer is gone, and it goes with the issuer, audited, rather than by the foreign key's
+   cascade without a row: a token never outlives the token that made it. Each token that goes is
    deleted explicitly and audited as `token.revoked` (a recursive query lists them, the foreign
    key's cascade is only the safety net), and the answer lists them as `cascaded` (absent when
    there are none; expired ones are not listed). A dry run lists them and revokes none. A rotation

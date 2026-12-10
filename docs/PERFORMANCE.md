@@ -250,6 +250,38 @@ is met for shrinking and for the transform pass; enlarging by half to 45 MP, the
 because every output pixel takes a four-by-four neighbourhood in plain JavaScript and the PNG encoder then writes 45 MP.
 
 
+Added with the image converter of T-15 (#20, [ADR 0021](adr/0021-image-convert-compress.md)). The tool's texts are its own scope
+(`src/i18n/tools/image-convert.ts`), so they travel with its chunk; the shell only gains the name, description and keywords. The rule is
+the one above (the larger build plus 140 B, rounded up to a whole KiB):
+
+| Part                  | Unit-test build | Production build (`pnpm perf:build`) | Budget before | Budget after                           |
+| --------------------- | --------------- | ------------------------------------ | ------------- | -------------------------------------- |
+| image-convert, script | 34839 B         | 31025 B (30.30 KiB)                  | (new)         | 35                                     |
+| image-convert, assets |                 | 1216605 B (1188.09 KiB)              | (new)         | 1189                                   |
+| shell, script         | 74812 B         | 65535 B (64.00 KiB)                  | 75            | 75 (the unit-test build grows by 13 B) |
+
+The assets of the tool are its worker (the decoder and encoder seam, the comparison, the format filters and the two readers of
+headers), two WebAssembly files and their glue, each in a lazy chunk of the worker:
+
+| Part (gzip level 9)                                              | Size                 | When it is fetched                                              |
+| ---------------------------------------------------------------- | -------------------- | --------------------------------------------------------------- |
+| worker (`worker.ts` with the filters and the AVIF header reader) | about 22 KiB         | when the first picture is added                                 |
+| `avif_enc.wasm` (libavif with libaom, single thread)             | 1125519 B (1099 KiB) | when a picture is saved as AVIF for the first time              |
+| `squoosh_oxipng_bg.wasm` (oxipng)                                | 76133 B (74 KiB)     | when a PNG is saved with "Smaller PNG files" for the first time |
+
+A visitor who only saves JPEG, WebP or PNG without the optimiser never downloads either file. The page says what the first AVIF costs
+(1.1 MiB) and what the optimiser costs (76 KiB) next to the setting. The offline service worker
+([ADR 0017](adr/0017-offline-service-worker.md)) keeps same-origin assets after their first use, so both files are stored after they
+were used once and the second visit needs no download; the 1.1 MiB is part of what a visitor who used AVIF stores (decoded 3.3 MiB).
+`image-edit` grows from 5.11 to 5.16 KiB of assets because the two image tools now share a chunk of the decoder seam in a different way
+(its budgets stay 39 and 6 KiB); `pdf-to-images` and `images-to-pdf` stay within theirs. No budget was raised beyond the rule.
+
+**Measured with the real codecs** (Node 24, the files of the installed packages, one thread; the worker in the browser runs the same
+code at about the same speed): 25 MP is the limit of both (`MAX_AVIF_PIXELS`, `MAX_OPTIMISE_PIXELS`): saving 25 MP as AVIF took
+about 10 s and 0.7 GB of memory, optimising 25 MP of PNG about 11 s and 1.4 GB, which is why the tool refuses larger pictures for
+these two with a sentence (the other formats go up to the 50 MP of the image editor). A 640 x 480 test picture (the set of ADR 0021)
+took 46 to 285 ms through oxipng.
+
 ## Changing a budget
 
 A budget goes up only in a reviewed change: the `budget` of the tool manifest, or `perf-budgets.json` for the

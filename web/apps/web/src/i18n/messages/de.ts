@@ -100,6 +100,11 @@ export const de: Readonly<Record<MessageKey, Message>> = {
     'Bilder verkleinern oder vergrößern, den gewünschten Ausschnitt wählen, drehen und spiegeln. Ein Bild oder viele auf einmal (viele kommen als ein ZIP). JPEG, PNG, WebP, GIF und BMP gehen hinein; PNG, JPG und WebP kommen heraus. Die Bilder werden in deinem Browser bearbeitet, und die gespeicherten Dateien tragen keine Metadaten wie Ort oder Kamera.',
   'tool.image-edit.keywords':
     'bild foto skalieren größe ändern zuschneiden ausschnitt drehen spiegeln verkleinern vergrößern jpg jpeg png webp gif bmp stapel zip',
+  'tool.image-convert.name': 'Bilder konvertieren und komprimieren',
+  'tool.image-convert.description':
+    'Bilder als PNG, JPG, WebP oder AVIF speichern, die Dateien verkleinern und alles entfernen, was Kamera oder Handy hineingeschrieben haben: Ort, Gerät, Zeit und Farbprofil. Ein Bild oder viele auf einmal (viele kommen als ein ZIP), mit der Größe vorher und nachher und einem Bild davon, was sich geändert hat. Alles geschieht in deinem Browser.',
+  'tool.image-convert.keywords':
+    'bild foto konvertieren umwandeln komprimieren verkleinern dateigröße optimieren png jpg jpeg webp avif exif gps metadaten entfernen löschen datenschutz bereinigen anonymisieren stapel zip',
   'tool.color.name': 'Farbwähler',
   'tool.color.description':
     'Farbe wählen und als HEX, RGB, HSL, OKLCH oder CMYK kopieren. Kontrast zweier Farben prüfen und eine Palette aus einem Bild ziehen.',

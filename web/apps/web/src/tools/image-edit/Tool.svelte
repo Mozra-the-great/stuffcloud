@@ -25,7 +25,18 @@
     sameFormat,
   } from '../../images/formats.ts';
   import type { ImageFormat } from '../../images/sniff.ts';
-  import { MAX_PIXELS, MAX_SIDE } from '../../images/limits.ts';
+  import {
+    fitsTotalBytes,
+    MAX_FILE_BYTES,
+    MAX_FILES,
+    MAX_OUTPUT_BYTES,
+    MAX_PIXELS,
+    MAX_SIDE,
+    MAX_TOTAL_BYTES,
+    PREVIEW_SIDE,
+  } from '../../images/limits.ts';
+  import { uniqueNames } from '../../images/names.ts';
+  import { paintRaster } from '../../images/paint.ts';
   import type { Raster } from '../../images/raster.ts';
   import { CANCEL, focusFirst, PICK, START } from '../../pdf/focus.ts';
 
@@ -48,17 +59,8 @@
     type Orientation,
   } from './geometry.ts';
   import { editIssueText } from './issues.ts';
-  import {
-    fitsTotalBytes,
-    MAX_FILE_BYTES,
-    MAX_FILES,
-    MAX_OUTPUT_BYTES,
-    MAX_PERCENT,
-    MAX_TOTAL_BYTES,
-    PREVIEW_SIDE,
-  } from './limits.ts';
-  import { editedName, uniqueNames, ZIP_NAME } from './names.ts';
-  import { paintRaster } from './paint.ts';
+  import { MAX_PERCENT } from './limits.ts';
+  import { editedName, ZIP_NAME } from './names.ts';
   import { fitsResult, isResizeReady, resultSize } from './plan.ts';
   import { createEditPool } from './pool.ts';
   import { transformRaster } from './transform.ts';

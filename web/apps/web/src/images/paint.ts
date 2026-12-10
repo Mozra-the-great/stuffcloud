@@ -1,4 +1,4 @@
-import type { Raster } from '../../images/raster.ts';
+import type { Raster } from './raster.ts';
 
 /**
  * Paints `raster` on `canvas`, which gets the size of the picture. Does nothing when the browser

@@ -195,7 +195,7 @@ come from neither package manager are in
 | zerovec-derive | 0.11.7 | Unicode-3.0 | [crates.io](https://crates.io/crates/zerovec-derive/0.11.7) |
 | zmij | 1.0.23 | MIT | [crates.io](https://crates.io/crates/zmij/1.0.23) |
 
-## npm (37)
+## npm (40)
 
 | Name | Version | License | Source |
 |---|---|---|---|
@@ -204,6 +204,8 @@ come from neither package manager are in
 | @jridgewell/resolve-uri | 3.1.3 | MIT | [npm](https://www.npmjs.com/package/@jridgewell/resolve-uri/v/3.1.3) |
 | @jridgewell/sourcemap-codec | 1.6.0 | MIT | [npm](https://www.npmjs.com/package/@jridgewell/sourcemap-codec/v/1.6.0) |
 | @jridgewell/trace-mapping | 0.3.31 | MIT | [npm](https://www.npmjs.com/package/@jridgewell/trace-mapping/v/0.3.31) |
+| @jsquash/avif | 2.1.1 | Apache-2.0 | [npm](https://www.npmjs.com/package/@jsquash/avif/v/2.1.1) |
+| @jsquash/oxipng | 2.3.0 | Apache-2.0 | [npm](https://www.npmjs.com/package/@jsquash/oxipng/v/2.3.0) |
 | @mozra-the-great/kern | 0.18.0 | GPL-3.0-or-later | [release](https://github.com/Mozra-the-great/kern/releases/download/v0.18.0/mozra-the-great-kern-0.18.0.tgz) |
 | @neslinesli93/qpdf-wasm | 0.3.1 | ISC | [npm](https://www.npmjs.com/package/@neslinesli93/qpdf-wasm/v/0.3.1) |
 | @pdf-lib/standard-fonts | 1.0.0 | MIT | [npm](https://www.npmjs.com/package/@pdf-lib/standard-fonts/v/1.0.0) |
@@ -234,5 +236,6 @@ come from neither package manager are in
 | svelte | 5.60.0 | MIT | [npm](https://www.npmjs.com/package/svelte/v/5.60.0) |
 | tslib | 1.14.1 | 0BSD | [npm](https://www.npmjs.com/package/tslib/v/1.14.1) |
 | uqr | 0.1.3 | MIT | [npm](https://www.npmjs.com/package/uqr/v/0.1.3) |
+| wasm-feature-detect | 1.10.1 | Apache-2.0 | [npm](https://www.npmjs.com/package/wasm-feature-detect/v/1.10.1) |
 | yaml | 2.9.1 | ISC | [npm](https://www.npmjs.com/package/yaml/v/2.9.1) |
 | zimmerframe | 1.1.5 | MIT | [npm](https://www.npmjs.com/package/zimmerframe/v/1.1.5) |

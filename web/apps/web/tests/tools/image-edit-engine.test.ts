@@ -2,7 +2,14 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { i18n } from '../../src/i18n/index.ts';
 import { FormatUnsupportedError } from '../../src/images/codec.ts';
 import { sameFormat } from '../../src/images/formats.ts';
-import { ImageTooLargeError, MAX_PIXELS, MAX_SIDE } from '../../src/images/limits.ts';
+import { previewSize } from '../../src/images/header.ts';
+import {
+  HEADER_BYTES,
+  ImageTooLargeError,
+  MAX_FILE_BYTES,
+  MAX_PIXELS,
+  MAX_SIDE,
+} from '../../src/images/limits.ts';
 import type { Raster } from '../../src/images/raster.ts';
 import {
   editFile,
@@ -10,12 +17,10 @@ import {
   issueOf,
   OutputTooLargeError,
   previewFile,
-  previewSize,
   shape,
   type EditDeps,
 } from '../../src/tools/image-edit/edit.ts';
 import { editIssueText } from '../../src/tools/image-edit/issues.ts';
-import { HEADER_BYTES, MAX_FILE_BYTES } from '../../src/tools/image-edit/limits.ts';
 import type { EditIssue, EditSettings } from '../../src/tools/image-edit/types.ts';
 import { bmp, gif, jpeg, jpegTurned, png, webp } from '../image-fixtures.ts';
 import { flat, numbered, pixelAt } from '../raster-helpers.ts';

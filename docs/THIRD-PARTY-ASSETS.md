@@ -37,6 +37,8 @@ recorded here by hand, with the license checked at adoption (`docs/SPEC.md`, sec
 | `silkscreen-latin-400-normal.woff2` (Silkscreen Regular, Latin) | font | 5.3.0 | `e6c72ea4702249202bcdd79d3343057e4e25ef1f04e3fcffd8602ab53b40b4cc` | OFL-1.1 (Copyright 2001 The Silkscreen Project Authors; text in `web/apps/web/src/assets/fonts/OFL-*.txt`) | npm tarball of `@fontsource/silkscreen`, unmodified woff2 | wordmark and console headings; `web/apps/web/src/styles/fonts.css` |
 | `silkscreen-latin-700-normal.woff2` (Silkscreen Bold, Latin) | font | 5.3.0 | `5741b7f01a127f40ed70281fa2f686e8fc2cfe241930a120e4d1a1cebe78f995` | OFL-1.1 (Copyright 2001 The Silkscreen Project Authors; text in `web/apps/web/src/assets/fonts/OFL-*.txt`) | npm tarball of `@fontsource/silkscreen`, unmodified woff2 | wordmark and console headings; `web/apps/web/src/styles/fonts.css` |
 | `qpdf.wasm` (qpdf 12.2.0 with zlib and libjpeg-turbo, built with Emscripten 3.1.74; the file of `@neslinesli93/qpdf-wasm` 0.3.1, 1 334 286 bytes, 439 KiB gzip) | WASM | package 0.3.1, qpdf 12.2.0 | `69a17eecb26ef73e6b853487500802b18523c7b453382de0063bb2d387edb6bd` | qpdf: Apache-2.0; zlib: Zlib; libjpeg-turbo: BSD-3-Clause, IJG and Zlib; the npm wrapper `@neslinesli93/qpdf-wasm` (glue `qpdf.js`): ISC (all on the allow list; the wrapper is in `THIRD-PARTY.md` as an npm package) | npm `@neslinesli93/qpdf-wasm@0.3.1` (SLSA provenance attestation on the registry), built by https://github.com/neslinesli93/qpdf-wasm (its `Dockerfile` pins the commits of qpdf, zlib and libjpeg-turbo); the file is taken unmodified from the package by Vite (`?url`) into `/assets` | Protect PDF (`pdf-protect`, ADR 0018): password and permissions, AES-256; random bytes from `/dev/random` = `crypto.getRandomValues` |
+| `avif_enc.wasm` (libavif with libaom, single-threaded build, the file of `@jsquash/avif` 2.1.1, 3 485 872 bytes, 1 090 KiB gzip) | WASM | package 2.1.1 | `d9f2a95164362af48558d176e619becfd49dd97b50b86c679b47100860522b3d` | npm wrapper `@jsquash/avif` (glue `avif_enc.js`): Apache-2.0 (on the allow list; in `THIRD-PARTY.md` as an npm package); libavif: BSD-2-Clause; libaom: BSD-2-Clause with the AOMedia Patent License 1.0 (a royalty-free patent grant, no copyleft) | npm `@jsquash/avif@2.1.1`, built by https://github.com/jamsinclair/jSquash from the Squoosh codec sources; the file is taken unmodified from the package by Vite (`?url`) into `/assets`; the glue is reached through a deep import of `codec/enc/avif_enc.js` (the single-threaded build: the `_mt` files need cross-origin isolation and are not shipped) | Convert and compress images (`image-convert`, ADR 0021): saving AVIF; loaded in the worker only when AVIF is chosen |
+| `squoosh_oxipng_bg.wasm` (oxipng with its lossless deflate back ends, the file of `@jsquash/oxipng` 2.3.0, 164 172 bytes, 75 KiB gzip) | WASM | package 2.3.0 | `5ea3e53c0b4fc1b4e8d1511d35b89329d9376bec75a9c4d3c054774487e5f9a3` | npm package `@jsquash/oxipng`: Apache-2.0 (on the allow list; in `THIRD-PARTY.md`; only its `.wasm` file is used, the binding is `src/images/oxipng-instance.ts`); oxipng: MIT; its Rust dependencies as compiled in (libdeflater/libdeflate: MIT, zopfli: Apache-2.0, and the other crates of the Squoosh build: MIT or Apache-2.0, all on the allow list) | npm `@jsquash/oxipng@2.3.0`, built by https://github.com/jamsinclair/jSquash; the file is taken unmodified from the package by Vite (`?url`) into `/assets` | Convert and compress images (`image-convert`, ADR 0021): the option "smaller PNG files"; loaded in the worker only when a PNG is saved with it on |
 
 The fonts are the Google Fonts builds of the three families the design chose
 (`docs/design/README.md`), taken unmodified from the Fontsource npm tarballs (Latin and Latin
@@ -50,7 +52,8 @@ bundling and redistribution with software; the fonts are not sold on their own a
 renamed, and none of the three declares a Reserved Font Name. A unit
 test (`web/apps/web/tests/fonts.test.ts`) fails when a file's SHA-256 differs from its row or
 a font file has no row. The qpdf row is checked the same way by `web/apps/web/tests/tools/pdf-protect-load.test.ts`
-(the SHA-256 of the installed file, the version and the size).
+(the SHA-256 of the installed file, the version and the size); the two jSquash rows by `web/apps/web/tests/images-wasm-codecs.test.ts`
+(the SHA-256, the size and the package version of each installed file).
 
 ## Candidates (not adopted, license not yet verified)
 
@@ -59,7 +62,7 @@ license check of the exact artifact before use.
 
 | Candidate | Kind | What to verify | Planned for |
 |---|---|---|---|
-| wasm-vips / jSquash codecs | WASM | libvips is LGPL: linking terms of the WASM build; codec licenses (libwebp, libavif, mozjpeg) | image tools |
+| wasm-vips | WASM | libvips is LGPL: linking terms of the WASM build; codec licenses (libwebp, libavif, mozjpeg); not adopted (ADR 0019, ADR 0021); the jSquash AVIF and oxipng files are in the register above | image tools |
 | Ghostscript (WASM) | WASM | AGPL-3.0: only as an optional extra, decided in spike T-13 | PDF compression |
 | U²-Netp | model weights | Apache-2.0 per SPEC; confirm for the exact weights file | background removal |
 | BiRefNet-lite | model weights | MIT per SPEC; confirm for the exact weights file | background removal (opt-in) |

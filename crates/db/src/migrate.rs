@@ -404,6 +404,7 @@ mod tests {
                 "resources",
                 "schema_migrations",
                 "second_factor_challenges",
+                "second_factor_failures",
                 "sessions",
                 "sqlite_sequence",
                 "users"

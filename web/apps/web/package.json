@@ -31,11 +31,11 @@
     "diff": "^9.0.0",
     "dompurify": "^3.5.1",
     "jsqr": "^1.4.0",
-    "marked": "^18.4.0",
+    "marked": "^18.4.1",
     "onnxruntime-web": "1.31.1",
     "pdf-lib": "1.17.1",
     "pdfjs-dist": "6.5.438",
-    "svelte": "^5.60.0",
+    "svelte": "^5.60.2",
     "uqr": "^0.1.3",
     "yaml": "^2.9.1"
   },
@@ -44,7 +44,7 @@
     "@playwright/test": "^1.65.2",
     "@stryker-mutator/core": "^10.1.1",
     "@stryker-mutator/vitest-runner": "^10.1.1",
-    "@sveltejs/vite-plugin-svelte": "^7.3.2",
+    "@sveltejs/vite-plugin-svelte": "^7.3.3",
     "@testing-library/dom": "^10.4.2",
     "@testing-library/svelte": "^5.4.2",
     "@testing-library/user-event": "^14.6.14",
@@ -53,9 +53,9 @@
     "chrome-launcher": "1.2.3",
     "jpeg-js": "0.4.4",
     "jsdom": "^31.0.1",
-    "lighthouse": "13.6.0",
+    "lighthouse": "13.7.0",
     "svelte-check": "^4.7.9",
-    "vite": "^8.4.0",
+    "vite": "^8.4.2",
     "vitest": "^5.1.2"
   }
 }

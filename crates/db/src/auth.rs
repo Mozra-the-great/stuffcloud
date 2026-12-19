@@ -25,6 +25,7 @@ use stuffcloud_core::session::{Role, SessionAge, Timeouts, UserKind};
 use stuffcloud_core::token::Token;
 
 use crate::second_factor::forget_challenges;
+use crate::tokens::narrow_account_tokens;
 use crate::{Database, DbError};
 
 /// SHA-256 of a token, the only form in which tokens are stored.
@@ -569,7 +570,9 @@ impl Database {
     /// not created with; the account logs in again. A promotion to admin also deletes the
     /// account's open reset link unless the operator's command line issued it: only such a link
     /// may reach an admin account (#147), and one issued before the promotion must not (#307).
-    /// Setting the same role changes nothing and writes no audit row.
+    /// A lower role also revokes every token that a token of the account made beyond what that
+    /// token may do now, with what it made, also for other accounts (#320). Setting the same
+    /// role changes nothing and writes no audit row.
     ///
     /// # Errors
     ///
@@ -613,6 +616,9 @@ impl Database {
                 [user_id],
             )?;
         }
+        // What the account's tokens made beyond what they may do under the new role goes, also
+        // for other accounts (#320).
+        let _revoked = narrow_account_tokens(&tx, user_id, actor, now)?;
         tx.commit()?;
         Ok(RoleChange {
             previous: user.role,

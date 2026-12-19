@@ -4034,7 +4034,7 @@ export interface operations {
                     readonly "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description Authenticated, but the account or token lacks the permission admin:settings:write (docs/api/permissions.md) */
+            /** @description Authenticated, but the account lacks the permission admin:settings:write, the request is an API token's (only a browser session may change this group, ADR 0026), or the session has not confirmed its password recently (step-up-required) (docs/api/permissions.md) */
             readonly 403: {
                 headers: {
                     readonly [name: string]: unknown;
@@ -4123,7 +4123,7 @@ export interface operations {
                     readonly "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description Authenticated, but the account or token lacks the permission admin:settings:write (docs/api/permissions.md) */
+            /** @description Authenticated, but the account lacks the permission admin:settings:write, the request is an API token's (only a browser session may change this group, ADR 0026), or the session has not confirmed its password recently (step-up-required) (docs/api/permissions.md) */
             readonly 403: {
                 headers: {
                     readonly [name: string]: unknown;
@@ -4259,7 +4259,7 @@ export interface operations {
                     readonly "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description Authenticated, but the account or token lacks the permission admin:settings:write (docs/api/permissions.md) */
+            /** @description Authenticated, but the account lacks the permission admin:settings:write, the request is an API token's (only a browser session may change this group, ADR 0026), or the session has not confirmed its password recently (step-up-required) (docs/api/permissions.md) */
             readonly 403: {
                 headers: {
                     readonly [name: string]: unknown;
@@ -4348,7 +4348,7 @@ export interface operations {
                     readonly "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description Authenticated, but the account or token lacks the permission admin:settings:write (docs/api/permissions.md) */
+            /** @description Authenticated, but the account lacks the permission admin:settings:write, the request is an API token's (only a browser session may change this group, ADR 0026), or the session has not confirmed its password recently (step-up-required) (docs/api/permissions.md) */
             readonly 403: {
                 headers: {
                     readonly [name: string]: unknown;

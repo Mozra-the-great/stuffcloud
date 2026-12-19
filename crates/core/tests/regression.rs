@@ -1293,3 +1293,73 @@ fn lying_within_a_token_does_not_make_a_token_its_descendant() {
     // Only the other way round does "within" refuse.
     assert!(!within_issuer(&narrower, None, &same, None));
 }
+
+/// #320: a token with `admin:settings:write` pointed the `smtp` settings group at a server of
+/// its own and received the reset mail of a person: a lasting session from a token. The writes
+/// of the `smtp` and `signup` groups are declared `StepUp` (`crates/app/src/server.rs`, the
+/// matrix test of `authz.rs`, ADR 0026): the scope passes `Permit`, never `StepUp`, whatever
+/// the token holds, while a session that just proved the password passes both.
+#[test]
+fn a_token_never_passes_a_step_up_on_settings() {
+    use stuffcloud_core::policy::{Account, Decision, Denial, Requirement, Subject, decide};
+    use stuffcloud_core::scope::{Area, Level, Permission, Scopes};
+    use stuffcloud_core::session::{Role, UserKind};
+    let write = Permission::new(Area::AdminSettings, Level::Write);
+    let admin = Account {
+        login: "admin",
+        kind: UserKind::Person,
+        role: Role::Admin,
+    };
+    let scopes = Scopes::of(Permission::all());
+    let token = Subject::Token {
+        owner: admin,
+        scopes: &scopes,
+    };
+    assert_eq!(decide(&token, Requirement::Permit(write)), Decision::Allow);
+    assert_eq!(
+        decide(&token, Requirement::StepUp(write)),
+        Decision::Deny(Denial::SessionRequired)
+    );
+    assert_eq!(
+        decide(&Subject::FreshSession(admin), Requirement::StepUp(write)),
+        Decision::Allow
+    );
+    assert_eq!(
+        decide(&Subject::Session(admin), Requirement::StepUp(write)),
+        Decision::Deny(Denial::StepUpRequired)
+    );
+}
+
+/// #320: the role was taken when a request was authenticated and the store checked only the
+/// stored scopes of the acting token, so a role lowered meanwhile still granted an admin scope.
+/// What a token may grant is its scopes within its owner's role now (`effective`); the store
+/// reads the role with the token's row (`crates/db/src/tokens.rs`, `effective_scopes`, tested
+/// there with a property test of the cascade a lower role starts).
+#[test]
+fn a_token_grants_nothing_beyond_its_owners_role_now() {
+    use stuffcloud_core::api_token::within_issuer;
+    use stuffcloud_core::policy::{Account, Subject, effective};
+    use stuffcloud_core::scope::Scopes;
+    use stuffcloud_core::session::{Role, UserKind};
+    let stored = Scopes::parse(["admin:users:write", "tokens:write"]).unwrap();
+    let child = Scopes::parse(["admin:users:read"]).unwrap();
+    let may = |role: Role| {
+        Scopes::of(effective(&Subject::Token {
+            owner: Account {
+                login: "robot",
+                kind: UserKind::Service,
+                role,
+            },
+            scopes: &stored,
+        }))
+    };
+    // The stored scopes alone grant the child; under the owner's admin role too.
+    assert!(within_issuer(&stored, None, &child, None));
+    assert!(within_issuer(&may(Role::Admin), None, &child, None));
+    // Once the owner is a moderator or a user, they do not.
+    assert!(!within_issuer(&may(Role::Moderator), None, &child, None));
+    assert!(!within_issuer(&may(Role::User), None, &child, None));
+    // What the role still has is granted.
+    let tokens = Scopes::parse(["tokens:read"]).unwrap();
+    assert!(within_issuer(&may(Role::User), None, &tokens, None));
+}

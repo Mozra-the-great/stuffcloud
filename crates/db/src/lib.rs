@@ -240,7 +240,7 @@ mod tests {
         ));
         assert_eq!(
             db.migrate().unwrap().applied,
-            vec![1, 2, 3, 4, 5, 6, 7, 8, 9]
+            vec![1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
         );
         db.check_schema().unwrap();
         assert_eq!(db.migrate().unwrap().applied, Vec::<u32>::new());

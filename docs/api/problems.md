@@ -80,7 +80,8 @@ no longer holds what the token asks for ...").
 <a id="step-up-required"></a>
 ## step-up-required (403)
 
-The operation changes how the account is protected (the second factor, its recovery codes, the password) and
+The operation changes how the account is protected (the second factor, its recovery codes, the password),
+issues a reset link for an account (ADR 0025) or writes the `smtp` or `signup` settings group (ADR 0026), and
 the session has not confirmed the password recently (A-05, ADR 0020). A session counts as
 confirmed for five minutes after the login and after each `POST /api/v1/auth/step-up`. Send
 that request with the password (and a code of the second factor, if the account has one), then
@@ -157,7 +158,7 @@ The operation sends mail (`POST /api/v1/auth/password-reset/request`), but the i
 `smtp` settings group, so it has no mail. `GET /api/v1/features` tells beforehand (`mail`). Ask
 an admin for a reset link instead (`POST /api/v1/admin/users/{login}/password-reset`, or on the
 host `stuffcloud-app reset-link <login>`), or have an admin set up mail
-(`PUT /api/v1/settings/smtp`). The answer does not depend on the account that was asked about.
+(`PUT /api/v1/settings/smtp`, from a browser session with a fresh step-up). The answer does not depend on the account that was asked about.
 
 <a id="method-not-allowed"></a>
 ## method-not-allowed (405)

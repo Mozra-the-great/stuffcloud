@@ -26,9 +26,10 @@ use stuffcloud_core::session::{Role, UserKind};
 use stuffcloud_db::{Session, User};
 use tower::ServiceExt;
 
-use crate::common::{EPOCH, Policy, TestApp, csrf_headers};
+use crate::common::{EPOCH, Policy, TestApp, bearer, csrf_headers};
 
 const SETTINGS: &str = "/api/v1/settings/reserved-names";
+const SIGNUP: &str = "/api/v1/settings/signup";
 
 /// Who may use what, written out by hand: the permission, whether anonymous clients have it and
 /// the lowest role that does.
@@ -406,12 +407,30 @@ const REQUIREMENTS: [(&str, &str, &str); 57] = [
     (SETTINGS, "DELETE", "admin:settings:write"),
     (SETTINGS, "GET", "public"),
     (SETTINGS, "PUT", "admin:settings:write"),
-    ("/api/v1/settings/signup", "DELETE", "admin:settings:write"),
+    // Who may change where the reset mail goes, or open registration, is a session that just
+    // proved the password: never a token (#320, ADR 0026).
+    (
+        "/api/v1/settings/signup",
+        "DELETE",
+        "admin:settings:write (step-up)",
+    ),
     ("/api/v1/settings/signup", "GET", "public"),
-    ("/api/v1/settings/signup", "PUT", "admin:settings:write"),
-    ("/api/v1/settings/smtp", "DELETE", "admin:settings:write"),
+    (
+        "/api/v1/settings/signup",
+        "PUT",
+        "admin:settings:write (step-up)",
+    ),
+    (
+        "/api/v1/settings/smtp",
+        "DELETE",
+        "admin:settings:write (step-up)",
+    ),
     ("/api/v1/settings/smtp", "GET", "admin:settings:read"),
-    ("/api/v1/settings/smtp", "PUT", "admin:settings:write"),
+    (
+        "/api/v1/settings/smtp",
+        "PUT",
+        "admin:settings:write (step-up)",
+    ),
     ("/healthz", "GET", "public"),
     ("/metrics", "GET", "public"),
     ("/readyz", "GET", "public"),
@@ -747,6 +766,51 @@ async fn a_role_change_ends_the_sessions_and_the_new_role_applies() {
         actions.contains(&"session.ended_by_role_change".to_owned()),
         "{actions:?}"
     );
+}
+
+/// #320: a token cannot open registration (a lasting account from a token) or change the
+/// sign-up mode at all; a browser session that just proved the password can (ADR 0026). The
+/// settings groups that make nobody an account stay open to a token with the scope.
+#[tokio::test]
+async fn a_token_cannot_open_registration() {
+    let app = TestApp::new(Policy::Production);
+    let admin = app.login("admin", Role::Admin);
+    let leaked = app.token_for(
+        admin.session.user.id,
+        "ops",
+        &["admin:settings:write"],
+        None,
+    );
+    let token = [bearer(&leaked)];
+    let open = json!({"mode": "open"});
+    app.call(Method::PUT, SIGNUP, &token, Some(&open))
+        .await
+        .assert_problem(403, "forbidden");
+    app.call(Method::DELETE, SIGNUP, &token, None)
+        .await
+        .assert_problem(403, "forbidden");
+    app.get(SIGNUP).await.assert_problem(404, "not-found");
+    // The admin's session is fresh at login.
+    let opened = app
+        .call(Method::PUT, SIGNUP, &admin.write_headers(), Some(&open))
+        .await;
+    assert_eq!(opened.status.as_u16(), 201, "{}", opened.text());
+    // Six minutes on it steps up first, and the mode stays.
+    app.clock.advance(6 * 60_000);
+    app.call(Method::DELETE, SIGNUP, &admin.write_headers(), None)
+        .await
+        .assert_problem(403, "step-up-required");
+    assert_eq!(app.get(SIGNUP).await.json()["mode"], "open");
+    // The same token still writes a group that makes nobody an account.
+    let names = app
+        .call(
+            Method::PUT,
+            SETTINGS,
+            &token,
+            Some(&json!({"names": ["intranet"]})),
+        )
+        .await;
+    assert_eq!(names.status.as_u16(), 201, "{}", names.text());
 }
 
 #[test]

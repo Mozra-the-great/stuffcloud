@@ -916,10 +916,13 @@ pub fn put_service_account(
         .put_service_account(&parsed, spec.role, preconditions, ctx)
         .map_err(|error| internal(&error))?
     {
+        // The tokens a lower role revoked are audited one by one in the store (#320); the
+        // answer describes the account.
         ServiceWrite::Written {
             change,
             previous,
             current,
+            revoked: _,
         } => Ok(ServiceAccountWritten {
             result: change.into(),
             dry_run: ctx.dry_run,

@@ -87,7 +87,8 @@ group points at Mailpit, so a reset mail can be tried end to end: register an ac
 in the dev stack), `POST /api/v1/auth/password-reset/request` with `{"login": "<name or address>",
 "language": "de"}` (with the CSRF headers of every anonymous write), open Mailpit, copy the link; the
 smoke test does exactly this. For a real server write the group with `PUT /api/v1/settings/smtp`
-(`security` `starttls` or `tls`; the password only as `{"ref": "STUFFCLOUD_SECRET_SMTP"}`, the name of a
+from a browser session that confirmed its password in the last five minutes (never with an API token,
+ADR 0026; or in the bootstrap file) (`security` `starttls` or `tls`; the password only as `{"ref": "STUFFCLOUD_SECRET_SMTP"}`, the name of a
 variable or, with `_FILE`, a file in the app's environment; a private CA goes into `SSL_CERT_FILE`).
 Mail waits in memory and is retried after 15 seconds, 1, 5 and 15 minutes; a restart drops what waits.
 The bootstrap file is applied once: run `docker compose -f compose.dev.yml down --volumes` to see a

@@ -1357,3 +1357,60 @@ async fn an_admin_token_rotates_only_the_service_tokens_it_made() {
         .await;
     assert_eq!(changed.json()["result"], "updated", "{}", changed.text());
 }
+
+/// #320: an invitation that a token created goes with the token when the token is revoked,
+/// while nobody has redeemed it; the invitation a session created stays. The actor that the app
+/// writes for the token's request is the one the store looks for.
+#[tokio::test]
+async fn revoking_a_token_revokes_the_invitations_it_created() {
+    let app = TestApp::new(Policy::Production);
+    let admin = app.login("root", Role::Admin);
+    let ops = app.token_for(admin.session.user.id, "ops", &["admin:users:write"], None);
+    let invite = |headers: Vec<(String, String)>| {
+        let app = &app;
+        async move {
+            let made = app
+                .call(
+                    Method::POST,
+                    "/api/v1/admin/invitations",
+                    &headers,
+                    Some(&json!({})),
+                )
+                .await;
+            assert_eq!(made.status.as_u16(), 201, "{}", made.text());
+            // The invitation's fields are at the top level of the answer.
+            made.json()["id"].as_i64().unwrap()
+        }
+    };
+    let _by_token = invite(vec![bearer(&ops)]).await;
+    let by_session = invite(admin.write_headers()).await;
+    let revoked = app
+        .call(
+            Method::DELETE,
+            &format!("{TOKENS}/ops"),
+            &admin.write_headers(),
+            None,
+        )
+        .await;
+    assert_eq!(revoked.status.as_u16(), 200, "{}", revoked.text());
+    let pending = app
+        .call(
+            Method::GET,
+            "/api/v1/admin/invitations",
+            &admin.read_headers(),
+            None,
+        )
+        .await
+        .json();
+    let ids: Vec<i64> = pending["invitations"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|invitation| invitation["id"].as_i64().unwrap())
+        .collect();
+    assert_eq!(ids, [by_session]);
+    assert!(
+        app.audit_actions()
+            .contains(&"invitation.revoked".to_owned())
+    );
+}

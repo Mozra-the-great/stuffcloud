@@ -53,7 +53,7 @@ use stuffcloud_core::scope::Scopes;
 use stuffcloud_core::second_factor::fresh_until;
 use stuffcloud_core::session::Timeouts;
 use stuffcloud_core::token::{TOKEN_BYTES, Token, constant_time_eq};
-use stuffcloud_db::auth::{LOGIN_REFUSED, USER_KIND, actor};
+use stuffcloud_db::auth::{LOGIN_REFUSED, USER_KIND, actor, session_actor, token_actor};
 use stuffcloud_db::{
     DbError, NewSession, Rotation, Session, SessionLookup, TokenLookup, User, token_hash,
 };
@@ -164,6 +164,19 @@ impl Authentication {
             Self::Anonymous => None,
             Self::Session(session) => Some(&session.user),
             Self::Token(caller) => Some(&caller.owner),
+        }
+    }
+
+    /// The audit actor of a write by this request: the account and the credential it used,
+    /// `user:<id>/session` for a browser session and `user:<id>/token:<token id>` for an API
+    /// token (internal ids only), so a write of a leaked token can be told from the person's
+    /// own and traced to the token to revoke (#299). `None` for an anonymous request.
+    #[must_use]
+    pub fn actor(&self) -> Option<String> {
+        match self {
+            Self::Anonymous => None,
+            Self::Session(session) => Some(session_actor(session.user.id)),
+            Self::Token(caller) => Some(token_actor(caller.owner.id, caller.token_id)),
         }
     }
 
@@ -785,6 +798,35 @@ mod tests {
             csrf_verdict(&no_cookie, &app),
             Err(CsrfRefusal::MissingToken)
         );
+    }
+
+    #[test]
+    fn the_audit_actor_names_the_credential() {
+        let user = User {
+            id: 3,
+            login: "alice".to_owned(),
+            kind: stuffcloud_core::session::UserKind::Person,
+            role: stuffcloud_core::session::Role::User,
+            created_at: 0,
+        };
+        assert_eq!(Authentication::Anonymous.actor(), None);
+        let session = Authentication::Session(Session {
+            id: 8,
+            user: user.clone(),
+            csrf_hash: [0; 32],
+            created_at: 0,
+            last_seen_at: 0,
+            stepped_up_at: None,
+        });
+        // The session's id is not part of it: the account and the kind of credential are.
+        assert_eq!(session.actor().as_deref(), Some("user:3/session"));
+        let token = Authentication::Token(ApiCaller {
+            owner: user,
+            scopes: Scopes::none(),
+            token_id: 8,
+            expires_at: None,
+        });
+        assert_eq!(token.actor().as_deref(), Some("user:3/token:8"));
     }
 
     #[test]

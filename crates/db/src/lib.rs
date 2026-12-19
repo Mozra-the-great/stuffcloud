@@ -57,7 +57,7 @@ pub use store::{
 };
 pub use tokens::{
     ApiToken, BootstrapToken, IssuedSecret, MAX_TOKENS_PER_ACCOUNT, ServiceDelete, ServiceWrite,
-    TokenFields, TokenLookup, TokenRevoke, TokenRotate, TokenWrite, WrittenToken,
+    TokenFields, TokenLookup, TokenRevoke, TokenRevokeAll, TokenRotate, TokenWrite, WrittenToken,
 };
 
 /// How long a statement waits for a lock held by another connection (for example `edge`)
@@ -234,10 +234,13 @@ mod tests {
             db.check_schema(),
             Err(DbError::SchemaOutdated {
                 found: 0,
-                expected: 8
+                expected: 9
             })
         ));
-        assert_eq!(db.migrate().unwrap().applied, vec![1, 2, 3, 4, 5, 6, 7, 8]);
+        assert_eq!(
+            db.migrate().unwrap().applied,
+            vec![1, 2, 3, 4, 5, 6, 7, 8, 9]
+        );
         db.check_schema().unwrap();
         assert_eq!(db.migrate().unwrap().applied, Vec::<u32>::new());
         let conn = db.lock().unwrap();

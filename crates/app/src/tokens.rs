@@ -16,6 +16,11 @@
 //! - **Admins** read and revoke the tokens of every account and issue tokens for service
 //!   accounts only: a person's tokens are made by the person ([`Owner`]). The operator on the
 //!   host ([`Grantor::Operator`]) has no issuer limit.
+//! - **Provenance** (ADR 0023 addendum, #299): a token made by a token records it
+//!   ([`TokenMeta::issued_by`]); revoking or rotating the parent, or narrowing it, revokes the
+//!   children that no longer lie within it and what they made (listed in the answer as
+//!   `cascaded`), and "revoke all tokens of an account" ([`revoke_all_tokens`]) takes the
+//!   descendants with it.
 //! - **Rate limits** are kept per token ([`TokenPaces`], the pace [`TOKEN_PACE`]), in memory,
 //!   bounded; a restart forgets them.
 
@@ -40,8 +45,8 @@ use stuffcloud_core::throttle::Pace;
 use stuffcloud_db::tokens::service_account_etag;
 use stuffcloud_db::{
     ApiToken, Change, Database, DbError, IssuedSecret, MAX_TOKENS_PER_ACCOUNT, Preconditions,
-    ServiceDelete, ServiceWrite, TokenFields, TokenRevoke, TokenRotate, TokenWrite, User,
-    WriteContext, token_hash,
+    ServiceDelete, ServiceWrite, TokenFields, TokenRevoke, TokenRevokeAll, TokenRotate, TokenWrite,
+    User, WriteContext, token_hash,
 };
 use utoipa::ToSchema;
 
@@ -176,6 +181,11 @@ pub struct TokenMeta {
     /// The last use (RFC 3339, UTC; recorded at most once a minute); `null`: never used since
     /// it was created or rotated.
     pub last_used_at: Option<String>,
+    /// The id (`meta.id`) of the API token that made this one; `null` when a browser session,
+    /// the host's command line or the bootstrap did, or when it was made before this was
+    /// recorded. Revoking or rotating that token revokes this one, and so does narrowing it
+    /// below what this one holds.
+    pub issued_by: Option<i64>,
 }
 
 /// A token as `GET` returns it: the writable shape plus `meta`. Never the secret.
@@ -212,6 +222,12 @@ pub struct TokenWritten {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(example = "sct_000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f")]
     pub secret: Option<String>,
+    /// The other live tokens this write revoked (or would, in a dry run): after a revocation
+    /// the tokens the revoked one made, directly or through others; after a change that
+    /// narrows the token, the children that no longer lie within it and what they made.
+    /// Absent when there are none.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub cascaded: Vec<TokenDocument>,
 }
 
 impl fmt::Debug for TokenWritten {
@@ -222,6 +238,7 @@ impl fmt::Debug for TokenWritten {
             .field("diff", &self.diff)
             .field("resource", &self.resource)
             .field("secret", &self.secret.as_ref().map(|_secret| "<redacted>"))
+            .field("cascaded", &self.cascaded)
             .finish()
     }
 }
@@ -237,6 +254,22 @@ pub struct TokenRotated {
     pub secret: Option<String>,
     /// The token with its new prefix.
     pub resource: TokenDocument,
+    /// The live tokens it made, directly or through others: a rotation revokes them (the
+    /// secret may have been leaked, and so may what it made). Absent when there are none.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub cascaded: Vec<TokenDocument>,
+}
+
+/// The answer to "revoke all tokens of an account".
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
+pub struct TokensRevoked {
+    /// Whether this was a dry run (then nothing was changed).
+    pub dry_run: bool,
+    /// How many live tokens were revoked (or would be, in a dry run): `tokens.len()`.
+    pub revoked: u64,
+    /// The live tokens revoked: every token of the account and everything they made, also for
+    /// other accounts, by owner and name. Never their secrets.
+    pub tokens: Vec<TokenDocument>,
 }
 
 impl fmt::Debug for TokenRotated {
@@ -245,6 +278,7 @@ impl fmt::Debug for TokenRotated {
             .field("dry_run", &self.dry_run)
             .field("secret", &self.secret.as_ref().map(|_secret| "<redacted>"))
             .field("resource", &self.resource)
+            .field("cascaded", &self.cascaded)
             .finish()
     }
 }
@@ -304,6 +338,8 @@ pub enum Grantor {
         has: BTreeSet<Permission>,
         /// When it expires (`None`: never).
         expires_at: Option<i64>,
+        /// Its internal id: the tokens it makes record it as their issuer.
+        token_id: i64,
     },
     /// The operator on the host (command line, bootstrap): no issuer limit.
     Operator,
@@ -318,6 +354,7 @@ impl Grantor {
             Authentication::Token(caller) => Self::Token {
                 has,
                 expires_at: caller.expires_at,
+                token_id: caller.token_id,
             },
             Authentication::Anonymous | Authentication::Session(_) => Self::Session(has),
         }
@@ -326,11 +363,22 @@ impl Grantor {
     fn issuer(&self) -> Issuer<'_> {
         match self {
             Self::Session(has) => Issuer::Session { has },
-            Self::Token { has, expires_at } => Issuer::Token {
+            Self::Token {
+                has, expires_at, ..
+            } => Issuer::Token {
                 has,
                 expires_at: *expires_at,
             },
             Self::Operator => Issuer::Operator,
+        }
+    }
+
+    /// The token that makes what this grantor makes (`None`: a session or the operator).
+    #[must_use]
+    pub const fn issued_by(&self) -> Option<i64> {
+        match self {
+            Self::Token { token_id, .. } => Some(*token_id),
+            Self::Session(_) | Self::Operator => None,
         }
     }
 }
@@ -503,6 +551,7 @@ pub fn document(token: &ApiToken) -> Result<TokenDocument, Problem> {
             created_at: rfc3339(token.created_at)?,
             updated_at: rfc3339(token.updated_at)?,
             last_used_at: token.last_used_at.map(rfc3339).transpose()?,
+            issued_by: token.issued_by,
         },
     })
 }
@@ -516,6 +565,11 @@ pub fn token_list(tokens: &[ApiToken]) -> Result<TokenList, Problem> {
     Ok(TokenList {
         tokens: tokens.iter().map(document).collect::<Result<_, _>>()?,
     })
+}
+
+/// The documents of the tokens a write revoked besides the one it was about.
+fn cascaded(tokens: &[ApiToken]) -> Result<Vec<TokenDocument>, Problem> {
+    tokens.iter().map(document).collect()
 }
 
 /// The live tokens of an account (`None`: of every account).
@@ -559,8 +613,9 @@ pub fn read_token(
 ///
 /// # Errors
 ///
-/// 400 (name), 403 (wider than the issuer, a person's token through the admin routes), 404
-/// (account), 409 (the account holds too many tokens), 412, 422 (every broken rule), 500.
+/// 400 (name), 401 (the issuing token was revoked while the request ran), 403 (wider than the
+/// issuer, a person's token through the admin routes), 404 (account), 409 (the account holds too
+/// many tokens), 412, 422 (every broken rule), 500.
 pub fn put_token(
     db: &Database,
     request: &TokenRequest,
@@ -582,6 +637,7 @@ pub fn put_token(
     let fields = TokenFields {
         scopes: spec.scope_set(),
         expires_at: spec.expiry(),
+        issued_by: request.grantor.issued_by(),
     };
     let outcome = db
         .put_token(
@@ -605,6 +661,12 @@ pub fn put_token(
             ));
         }
         TokenWrite::UnknownOwner => return Err(account_not_found(&owner.login)),
+        TokenWrite::IssuerGone => {
+            return Err(Problem::with_detail(
+                ProblemKind::Unauthenticated,
+                "the API token of this request was revoked while it ran",
+            ));
+        }
     };
     let before = written.previous.as_ref().map(spec_value);
     let after = spec_value(&written.current);
@@ -615,6 +677,7 @@ pub fn put_token(
         diff: diff(TokenSpec::FIELDS, before.as_ref(), Some(&after)),
         resource: Some(document(&written.current)?),
         secret: (created && !ctx.dry_run).then(|| secret.expose()),
+        cascaded: cascaded(&written.revoked)?,
     })
 }
 
@@ -661,10 +724,11 @@ pub fn rotate_token(
         .rotate_token(owner.id, name.as_str(), &issued(secret), &seen, ctx)
         .map_err(|error| internal(&error))?
     {
-        TokenRotate::Rotated(token) => Ok(TokenRotated {
+        TokenRotate::Rotated { token, revoked } => Ok(TokenRotated {
             dry_run: ctx.dry_run,
             secret: (!ctx.dry_run).then(|| secret.expose()),
             resource: document(&token)?,
+            cascaded: cascaded(&revoked)?,
         }),
         TokenRotate::NotFound => Err(token_not_found(name.as_str())),
         TokenRotate::PreconditionFailed => Err(precondition_failed()),
@@ -684,15 +748,43 @@ pub fn revoke_token(db: &Database, request: &TokenRequest) -> Result<TokenWritte
         .revoke_token(owner.id, name.as_str(), &request.preconditions, ctx)
         .map_err(|error| internal(&error))?
     {
-        TokenRevoke::Revoked(token) => Ok(TokenWritten {
+        TokenRevoke::Revoked { token, descendants } => Ok(TokenWritten {
             result: WriteChange::Deleted,
             dry_run: ctx.dry_run,
             diff: diff(TokenSpec::FIELDS, Some(&spec_value(&token)), None),
             resource: None,
             secret: None,
+            cascaded: cascaded(&descendants)?,
         }),
         TokenRevoke::NotFound => Err(token_not_found(name.as_str())),
         TokenRevoke::PreconditionFailed => Err(precondition_failed()),
+    }
+}
+
+/// Revokes every token of an account (the caller's own, or the one named by an admin or the
+/// operator) and everything those made, also for other accounts: the answer for a person who
+/// thinks a credential leaked, and for an admin who cuts an account off. Idempotent: an account
+/// without tokens answers an empty list.
+///
+/// # Errors
+///
+/// 404 for an unknown account, 500 when the database fails.
+pub fn revoke_all_tokens(
+    db: &Database,
+    owner: &Owner,
+    ctx: &WriteContext,
+) -> Result<TokensRevoked, Problem> {
+    let user = owner_of(db, owner, &Grantor::Operator, false)?;
+    match db
+        .revoke_all_tokens(user.id, ctx)
+        .map_err(|error| internal(&error))?
+    {
+        TokenRevokeAll::Revoked(tokens) => Ok(TokensRevoked {
+            dry_run: ctx.dry_run,
+            revoked: u64::try_from(tokens.len()).unwrap_or(u64::MAX),
+            tokens: cascaded(&tokens)?,
+        }),
+        TokenRevokeAll::UnknownOwner => Err(account_not_found(&user.login)),
     }
 }
 

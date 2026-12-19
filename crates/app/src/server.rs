@@ -42,7 +42,8 @@ use crate::token_api::{
     TOKENS_PATH, USER_TOKEN_PATH, USER_TOKEN_ROTATE_PATH, USER_TOKENS_PATH, delete_service_account,
     get_own_token, get_service_account, get_user_token, list_all_tokens, list_own_tokens,
     list_service_accounts, list_user_tokens, put_own_token, put_service_account, put_user_token,
-    revoke_own_token, revoke_user_token, rotate_own_token, rotate_user_token,
+    revoke_all_own_tokens, revoke_all_user_tokens, revoke_own_token, revoke_user_token,
+    rotate_own_token, rotate_user_token,
 };
 use crate::{auth, health, metrics, openapi};
 
@@ -79,6 +80,10 @@ fn v1(path: &str) -> String {
 /// the scope (and it grants only what it has itself, `crate::tokens`). Reading and revoking need
 /// only the permission. The `tokens` settings group is public to read (a client offers an
 /// expiry from it). Service accounts are administered with `admin:users:*`.
+///
+/// A password reset link for an account is `Requirement::StepUp(admin:users:write)` (#299): it
+/// turns whoever holds it into a lasting interactive session of a person, so only a browser
+/// session that entered its password a moment ago may ask, never a time-limited API token.
 fn table(endpoints: Endpoints) -> Endpoints {
     let read_settings = Requirement::Permit(Permission::new(Area::AdminSettings, Level::Read));
     let write_settings = Requirement::Permit(Permission::new(Area::AdminSettings, Level::Write));
@@ -87,6 +92,7 @@ fn table(endpoints: Endpoints) -> Endpoints {
     let step_up_account = Requirement::StepUp(Permission::new(Area::Account, Level::Write));
     let read_users = Requirement::Permit(Permission::new(Area::AdminUsers, Level::Read));
     let write_users = Requirement::Permit(Permission::new(Area::AdminUsers, Level::Write));
+    let step_up_users = Requirement::StepUp(Permission::new(Area::AdminUsers, Level::Write));
     let endpoints = endpoints
         .get("/healthz", Requirement::Public, health::live)
         .get("/readyz", Requirement::Public, health::ready)
@@ -128,7 +134,7 @@ fn table(endpoints: Endpoints) -> Endpoints {
         .post(&v1(INVITATIONS_PATH), write_users, create_invitation)
         .get(&v1(INVITATIONS_PATH), read_users, list_invitations)
         .delete(&v1(INVITATION_PATH), write_users, revoke_invitation)
-        .post(&v1(RESET_LINK_PATH), write_users, create_reset_link)
+        .post(&v1(RESET_LINK_PATH), step_up_users, create_reset_link)
         .get(
             &v1(RESERVED_NAMES_PATH),
             Requirement::Public,
@@ -182,12 +188,18 @@ fn token_table(endpoints: Endpoints) -> Endpoints {
             delete_token_settings,
         )
         .get(&v1(TOKENS_PATH), read_tokens, list_own_tokens)
+        .delete(&v1(TOKENS_PATH), write_tokens, revoke_all_own_tokens)
         .get(&v1(TOKEN_PATH), read_tokens, get_own_token)
         .put(&v1(TOKEN_PATH), issue_tokens, put_own_token)
         .delete(&v1(TOKEN_PATH), write_tokens, revoke_own_token)
         .post(&v1(TOKEN_ROTATE_PATH), issue_tokens, rotate_own_token)
         .get(&v1(ADMIN_TOKENS_PATH), read_all_tokens, list_all_tokens)
         .get(&v1(USER_TOKENS_PATH), read_all_tokens, list_user_tokens)
+        .delete(
+            &v1(USER_TOKENS_PATH),
+            write_all_tokens,
+            revoke_all_user_tokens,
+        )
         .get(&v1(USER_TOKEN_PATH), read_all_tokens, get_user_token)
         .put(&v1(USER_TOKEN_PATH), issue_all_tokens, put_user_token)
         .delete(&v1(USER_TOKEN_PATH), write_all_tokens, revoke_user_token)

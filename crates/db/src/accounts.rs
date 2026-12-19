@@ -14,10 +14,11 @@ use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, 
 use stuffcloud_core::account::{Email, Identifier, Login};
 use stuffcloud_core::session::{Role, UserKind};
 
-use crate::auth::{USER_KIND, User, actor, audit, end_all, read_user, user_from};
+use crate::auth::{USER_KIND, User, actor, audit, end_all, read_user, session_actor, user_from};
 use crate::second_factor::{
     forget_challenges, purge_challenges, purge_pending_totp, purge_window_failures,
 };
+use crate::tokens::revoke_account_tokens;
 use crate::{Database, DbError, TokenHash};
 
 /// Audit kind of invitation rows.
@@ -436,7 +437,9 @@ impl Database {
         Ok(ended)
     }
 
-    /// Stores an invitation. `actor` is the admin's internal id.
+    /// Stores an invitation. `actor_id` is the admin's internal id; `actor` the audit actor, the
+    /// admin and the credential they used (`stuffcloud_db::auth::session_actor` or
+    /// `token_actor`).
     ///
     /// # Errors
     ///
@@ -446,6 +449,7 @@ impl Database {
         hash: &TokenHash,
         email: Option<&Email>,
         actor_id: i64,
+        actor: &str,
         expires_at: i64,
         now: i64,
     ) -> Result<InvitationOutcome, DbError> {
@@ -474,7 +478,7 @@ impl Database {
         audit(
             &tx,
             now,
-            Some(&actor(actor_id)),
+            Some(actor),
             "invitation.created",
             INVITATION_KIND,
             &id.to_string(),
@@ -510,12 +514,13 @@ impl Database {
         Ok(rows.collect::<Result<_, _>>()?)
     }
 
-    /// Revokes an invitation; `false` when there is none with this id.
+    /// Revokes an invitation as `actor` (the admin and the credential they used); `false` when
+    /// there is none with this id.
     ///
     /// # Errors
     ///
     /// [`DbError::Sqlite`] or [`DbError::Poisoned`].
-    pub fn revoke_invitation(&self, id: i64, actor_id: i64, now: i64) -> Result<bool, DbError> {
+    pub fn revoke_invitation(&self, id: i64, actor: &str, now: i64) -> Result<bool, DbError> {
         let mut conn = self.lock()?;
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let deleted = tx.execute("DELETE FROM invitations WHERE id = ?1", [id])?;
@@ -523,7 +528,7 @@ impl Database {
             audit(
                 &tx,
                 now,
-                Some(&actor(actor_id)),
+                Some(actor),
                 "invitation.revoked",
                 INVITATION_KIND,
                 &id.to_string(),
@@ -533,9 +538,11 @@ impl Database {
         Ok(deleted > 0)
     }
 
-    /// Stores a password reset token for an account (replacing an older one). `actor` is the
+    /// Stores a password reset token for an account (replacing an older one). `actor_id` is the
     /// admin who asked for it, `None` for the operator's command line; only the command line
-    /// may issue one for an admin account ([`ResetIssue::AdminAccount`]).
+    /// may issue one for an admin account ([`ResetIssue::AdminAccount`]). Only a browser session
+    /// may ask through the API (a token is refused, #299), so the audit row names the admin's
+    /// session (`user:<id>/session`).
     ///
     /// # Errors
     ///
@@ -571,7 +578,7 @@ impl Database {
         audit(
             &tx,
             now,
-            actor_id.map(actor).as_deref(),
+            actor_id.map(session_actor).as_deref(),
             "password.reset_issued",
             USER_KIND,
             &user.id.to_string(),
@@ -688,8 +695,10 @@ impl Database {
     }
 
     /// Redeems a password reset token: when it is valid at `now`, sets the password, deletes the
-    /// token and the account's open sign-in challenges and ends every session of the account.
-    /// `None` when the token is unknown, used or expired.
+    /// token and the account's open sign-in challenges, ends every session of the account and
+    /// revokes every API token of it and what they made (a reset is what a person does when a
+    /// credential may be lost, and a thief's token would outlive it). `None` when the token is
+    /// unknown, used or expired.
     ///
     /// # Errors
     ///
@@ -732,6 +741,7 @@ impl Database {
             "session.ended_by_password_reset",
             now,
         )?;
+        let _revoked = revoke_account_tokens(&tx, user_id, Some(&who), now)?;
         tx.commit()?;
         Ok(Some(user))
     }

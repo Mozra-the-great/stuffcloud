@@ -292,7 +292,7 @@ fn every_operation_of_the_document_has_a_declared_policy() {
 }
 
 /// Every declared route with the label of its requirement.
-const REQUIREMENTS: [(&str, &str, &str); 55] = [
+const REQUIREMENTS: [(&str, &str, &str); 57] = [
     ("/api/v1/account", "GET", "account:read"),
     (
         "/api/v1/account/password",
@@ -318,7 +318,7 @@ const REQUIREMENTS: [(&str, &str, &str); 55] = [
     (
         "/api/v1/admin/users/{login}/password-reset",
         "POST",
-        "admin:users:write",
+        "admin:users:write (step-up)",
     ),
     ("/api/v1/admin/service-accounts", "GET", "admin:users:read"),
     (
@@ -337,6 +337,11 @@ const REQUIREMENTS: [(&str, &str, &str); 55] = [
         "admin:users:write",
     ),
     ("/api/v1/admin/tokens", "GET", "admin:tokens:read"),
+    (
+        "/api/v1/admin/users/{login}/tokens",
+        "DELETE",
+        "admin:tokens:write",
+    ),
     (
         "/api/v1/admin/users/{login}/tokens",
         "GET",
@@ -365,6 +370,7 @@ const REQUIREMENTS: [(&str, &str, &str); 55] = [
     ("/api/v1/settings/tokens", "DELETE", "admin:settings:write"),
     ("/api/v1/settings/tokens", "GET", "public"),
     ("/api/v1/settings/tokens", "PUT", "admin:settings:write"),
+    ("/api/v1/tokens", "DELETE", "tokens:write"),
     ("/api/v1/tokens", "GET", "tokens:read"),
     ("/api/v1/tokens/{name}", "DELETE", "tokens:write"),
     ("/api/v1/tokens/{name}", "GET", "tokens:read"),
@@ -549,7 +555,7 @@ async fn a_token_with_admin_scopes_owned_by_a_non_admin_is_refused() {
     let reply = router.oneshot(request_for(&put)).await.unwrap();
     assert_eq!(reply.status().as_u16(), 201);
     // The refusals of the owners are audited by account, and the write of the admin's token is
-    // attributed to its owner.
+    // attributed to its owner and to the token (#299).
     let log = app.db.audit_log().unwrap();
     let denied: Vec<(Option<&str>, &str)> = log
         .iter()
@@ -564,7 +570,7 @@ async fn a_token_with_admin_scopes_owned_by_a_non_admin_is_refused() {
         ]
     );
     let written = log.iter().find(|entry| entry.action == "created").unwrap();
-    assert_eq!(written.actor.as_deref(), Some("user:2"));
+    assert_eq!(written.actor.as_deref(), Some("user:2/token:2"));
 }
 
 #[tokio::test]

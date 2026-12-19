@@ -101,6 +101,7 @@ mod tests {
                 &token_hash(&Token::from_bytes([3; 32])),
                 None,
                 admin.id,
+                &stuffcloud_db::auth::session_actor(admin.id),
                 1,
                 0,
             )
@@ -123,6 +124,7 @@ mod tests {
         let fields = stuffcloud_db::TokenFields {
             scopes: stuffcloud_core::scope::Scopes::none(),
             expires_at: Some(1),
+            issued_by: None,
         };
         let _ = state_db(&state)
             .put_token(

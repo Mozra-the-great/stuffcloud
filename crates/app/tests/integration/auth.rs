@@ -576,7 +576,7 @@ async fn logout_everywhere_ends_every_session_of_the_account() {
         .call(Method::DELETE, SESSIONS, &phone.write_headers(), None)
         .await;
     assert_eq!(reply.status.as_u16(), 200, "{}", reply.text());
-    assert_eq!(reply.json(), json!({"ended": 3}));
+    assert_eq!(reply.json(), json!({"ended": 3, "revoked_tokens": 0}));
     assert_eq!(reply.set_cookies().len(), 2);
     for browser in [&alice, &laptop, &phone] {
         let (_, state) = session_state(&app, &browser.read_headers()).await;
@@ -584,6 +584,122 @@ async fn logout_everywhere_ends_every_session_of_the_account() {
     }
     let (_, state) = session_state(&app, &bob.read_headers()).await;
     assert_eq!(state["authenticated"], true);
+}
+
+/// Whether `secret` is accepted: `/features` is public, so only the credential is judged.
+async fn usable(app: &TestApp, secret: &stuffcloud_core::api_token::ApiSecret) -> bool {
+    app.call(Method::GET, "/api/v1/features", &[bearer(secret)], None)
+        .await
+        .status
+        .as_u16()
+        == 200
+}
+
+#[tokio::test]
+async fn logout_everywhere_keeps_the_tokens_unless_asked_to_revoke_them() {
+    let app = TestApp::new(Policy::Production);
+    let alice = app.login("alice", Role::User);
+    let id = alice.session.user.id;
+    let kept = app.token_for(id, "kept", &["tokens:write", "sites:read"], None);
+    // By default the tokens stay: they are the account's automation.
+    let plain = app
+        .call(Method::DELETE, SESSIONS, &alice.write_headers(), None)
+        .await;
+    assert_eq!(plain.json(), json!({"ended": 1, "revoked_tokens": 0}));
+    let explicit = app.session_for(id);
+    let no = app
+        .call(
+            Method::DELETE,
+            &format!("{SESSIONS}?revoke_tokens=false"),
+            &explicit.write_headers(),
+            None,
+        )
+        .await;
+    assert_eq!(no.json(), json!({"ended": 1, "revoked_tokens": 0}));
+    assert!(usable(&app, &kept).await);
+    // A flag that is not `true` or `false` is refused, and nothing is ended.
+    let phone = app.session_for(id);
+    for query in [
+        "revoke_tokens=1",
+        "revoke_token=true",
+        "dry_run=true",
+        "revoke_tokens",
+    ] {
+        app.call(
+            Method::DELETE,
+            &format!("{SESSIONS}?{query}"),
+            &phone.write_headers(),
+            None,
+        )
+        .await
+        .assert_problem(400, "bad-request");
+    }
+    let (_, state) = session_state(&app, &phone.read_headers()).await;
+    assert_eq!(state["authenticated"], true);
+    assert!(usable(&app, &kept).await);
+}
+
+#[tokio::test]
+async fn logout_everywhere_revokes_the_tokens_and_what_they_made_when_asked() {
+    let app = TestApp::new(Policy::Production);
+    let alice = app.login("alice", Role::User);
+    let id = alice.session.user.id;
+    let kept = app.token_for(id, "kept", &["tokens:write", "sites:read"], None);
+    let phone = app.session_for(id);
+    // Asked to, it revokes every token of the account with what they made, and counts them.
+    let child = app
+        .call(
+            Method::PUT,
+            "/api/v1/tokens/child",
+            &[bearer(&kept)],
+            Some(&json!({"scopes": ["sites:read"], "expires_at": null})),
+        )
+        .await;
+    assert_eq!(child.status.as_u16(), 201, "{}", child.text());
+    let child = stuffcloud_core::api_token::ApiSecret::parse(
+        child.json()["secret"].as_str().unwrap().as_bytes(),
+    )
+    .unwrap();
+    let bob = app.login("bob", Role::User);
+    let bobs = app.token_for(bob.session.user.id, "bobs", &["sites:read"], None);
+    let all = app
+        .call(
+            Method::DELETE,
+            &format!("{SESSIONS}?revoke_tokens=true"),
+            &phone.write_headers(),
+            None,
+        )
+        .await;
+    assert_eq!(all.status.as_u16(), 200, "{}", all.text());
+    assert_eq!(all.json(), json!({"ended": 2, "revoked_tokens": 2}));
+    assert!(!usable(&app, &kept).await);
+    assert!(!usable(&app, &child).await);
+    assert!(usable(&app, &bobs).await);
+    let revoked: Vec<_> = app
+        .db
+        .audit_log()
+        .unwrap()
+        .into_iter()
+        .filter(|entry| entry.action == "token.revoked")
+        .collect();
+    assert_eq!(revoked.len(), 2);
+    // The revocations name the credential: the session that asked.
+    let actor = Some(format!("user:{id}/session"));
+    assert!(
+        revoked.iter().all(|entry| entry.actor == actor),
+        "{revoked:?}"
+    );
+    // Nothing to revoke is a zero, not an error.
+    let again = app.session_for(id);
+    let none = app
+        .call(
+            Method::DELETE,
+            &format!("{SESSIONS}?revoke_tokens=true"),
+            &again.write_headers(),
+            None,
+        )
+        .await;
+    assert_eq!(none.json(), json!({"ended": 1, "revoked_tokens": 0}));
 }
 
 #[tokio::test]
@@ -865,7 +981,8 @@ async fn the_audit_log_holds_no_personal_data() {
             assert!(!text.contains(secret.as_str()), "{text}");
         }
     }
-    let actor = format!("user:{}", alice.session.user.id);
+    // A write names the account and the credential it used (#299).
+    let actor = format!("user:{}/session", alice.session.user.id);
     assert_eq!(log[2].actor.as_deref(), Some(actor.as_str()));
 }
 

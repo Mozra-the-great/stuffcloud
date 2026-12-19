@@ -30,19 +30,33 @@
 //!   The write selects it by its id and the hash of the secret the request authenticated with,
 //!   inside the write's transaction: a token revoked, rotated or expired while its request ran
 //!   does nothing, and one narrowed meanwhile grants nothing beyond what it holds now.
+//! - What a token may do is its scopes within its owner's role as stored now (#320): the row of
+//!   the token that sends a write is read with its owner's role in the same query, so a role
+//!   lowered while the request ran grants nothing beyond the new role. Lowering an account's
+//!   role ([`Database::put_service_account`], [`Database::set_role`]) narrows every token of it
+//!   at once: what its tokens made beyond what they may do now is revoked, with everything that
+//!   made, also for other accounts.
+//! - A token that is revoked or rotated takes the invitations it created and nobody redeemed
+//!   with it (#320): the creator is the actor of the invitation's `invitation.created` audit
+//!   row, written in the same transaction and never purged.
 //! - Every change is a security event in the audit log with internal ids only (`user:<id>`,
 //!   followed by `/session` or `/token:<id>` when the credential is known, or `bootstrap` as the
 //!   actor, the token's or account's id as the key): no name, no prefix, no secret, no hash.
+
+use std::collections::BTreeSet;
 
 use rusqlite::{Connection, OptionalExtension, Params, Row, TransactionBehavior, params};
 use stuffcloud_core::account::{Identifier, Login};
 use stuffcloud_core::api_token::within_issuer;
 use stuffcloud_core::etag::EntityTag;
+use stuffcloud_core::policy::{Account, Subject, effective};
 use stuffcloud_core::scope::Scopes;
 use stuffcloud_core::session::{Role, UserKind};
 
-use crate::accounts::read_record;
-use crate::auth::{TOUCH_INTERVAL_MS, USER_KIND, User, audit, end_all, read_user, user_from};
+use crate::accounts::{INVITATION_KIND, read_record};
+use crate::auth::{
+    TOUCH_INTERVAL_MS, USER_KIND, User, audit, end_all, read_user, token_actor, user_from,
+};
 use crate::store::{Change, Preconditions, WriteContext, etag_for, finish};
 use crate::{Database, DbError, TokenHash};
 
@@ -254,6 +268,9 @@ pub enum ServiceWrite {
         previous: Option<User>,
         /// The account after the write.
         current: User,
+        /// The live tokens that a lower role revoked: made by a token of the account beyond
+        /// what that token may do now, and everything they made (#320).
+        revoked: Vec<ApiToken>,
     },
     /// A precondition failed; nothing was written.
     PreconditionFailed,
@@ -490,6 +507,7 @@ fn revoke_tree(
         now,
     )?;
     delete_all(conn, &descendants, actor, "token.revoked", now)?;
+    revoke_invitations_by(conn, std::iter::once(root).chain(&descendants), actor, now)?;
     Ok(live_of(descendants, now))
 }
 
@@ -505,27 +523,110 @@ pub(crate) fn revoke_account_tokens(
 ) -> Result<Vec<ApiToken>, DbError> {
     let tree = read_live_tokens(conn, OF_ACCOUNT, [user_id])?;
     delete_all(conn, &tree, actor, "token.revoked", now)?;
+    revoke_invitations_by(conn, &tree, actor, now)?;
     Ok(live_of(tree, now))
 }
 
-/// Revokes the children of `token` that no longer lie within it after it was narrowed to
-/// `fields` (fewer scopes, an earlier expiry), with everything those made. Returns the live
-/// tokens that went, each child before its own descendants.
-fn revoke_beyond(
+/// Revokes the invitations that one of `tokens` created and that nobody has redeemed (#320), so
+/// a token that is revoked or rotated leaves no way in behind it. The token that created an
+/// invitation is the actor of the invitation's `invitation.created` audit row
+/// (`user:<id>/token:<id>`, [`token_actor`]), which is written in the transaction that stores
+/// the invitation and never purged. Each revocation is audited as `invitation.revoked` by
+/// `actor`.
+fn revoke_invitations_by<'a, I>(
     conn: &Connection,
-    token: &ApiToken,
-    fields: &TokenFields,
+    tokens: I,
+    actor: Option<&str>,
+    now: i64,
+) -> Result<(), DbError>
+where
+    I: IntoIterator<Item = &'a ApiToken>,
+{
+    let creators: BTreeSet<String> = tokens
+        .into_iter()
+        .map(|token| token_actor(token.owner.id, token.id))
+        .collect();
+    let created: Vec<(i64, Option<String>)> = {
+        let mut statement = conn.prepare(
+            "SELECT i.id, a.actor FROM invitations i
+             JOIN audit_log a ON a.kind = ?1 AND a.key = CAST(i.id AS TEXT)
+             WHERE a.action = 'invitation.created'
+             ORDER BY i.id",
+        )?;
+        let rows = statement.query_map([INVITATION_KIND], |row| Ok((row.get(0)?, row.get(1)?)))?;
+        rows.collect::<Result<_, _>>()?
+    };
+    for (id, creator) in created {
+        if creator.is_some_and(|creator| creators.contains(&creator)) {
+            let _rows = conn.execute("DELETE FROM invitations WHERE id = ?1", [id])?;
+            audit(
+                conn,
+                now,
+                actor,
+                "invitation.revoked",
+                INVITATION_KIND,
+                &id.to_string(),
+            )?;
+        }
+    }
+    Ok(())
+}
+
+/// What a token with `scopes` of `owner` may do: its scopes within the owner's role as given
+/// (the role as stored now, read in the same query as the token, #320). A `write` scope brings
+/// the `read` of its area, as everywhere.
+fn effective_scopes(owner: &User, scopes: &Scopes) -> Scopes {
+    Scopes::of(effective(&Subject::Token {
+        owner: Account {
+            login: &owner.login,
+            kind: owner.kind,
+            role: owner.role,
+        },
+        scopes,
+    }))
+}
+
+/// After a change of the role of the account `user_id` (#320): what each of its tokens may do
+/// is its scopes within the new role, so every token one of them made that no longer lies
+/// within that is revoked, with everything it made, also for other accounts, as if the token
+/// had been narrowed ([`revoke_beyond`]). A higher role revokes nothing. Returns the live
+/// tokens that went.
+pub(crate) fn narrow_account_tokens(
+    conn: &Connection,
+    user_id: i64,
     actor: Option<&str>,
     now: i64,
 ) -> Result<Vec<ApiToken>, DbError> {
     let mut revoked = Vec::new();
-    for child in read_live_tokens(conn, "t.issued_by_token_id = ?1", [token.id])? {
-        if within_issuer(
-            &fields.scopes,
-            fields.expires_at,
-            &child.scopes,
-            child.expires_at,
-        ) {
+    for token in read_live_tokens(conn, "t.user_id = ?1", [user_id])? {
+        let may = effective_scopes(&token.owner, &token.scopes);
+        revoked.extend(revoke_beyond(
+            conn,
+            token.id,
+            &may,
+            token.expires_at,
+            actor,
+            now,
+        )?);
+    }
+    Ok(revoked)
+}
+
+/// Revokes the children of the token `token_id` that no longer lie within what it may do now,
+/// `scopes` and `expires_at` (after it was narrowed: fewer scopes, an earlier expiry, or a lower
+/// role of its owner), with everything those made. Returns the live tokens that went, each child
+/// before its own descendants.
+fn revoke_beyond(
+    conn: &Connection,
+    token_id: i64,
+    scopes: &Scopes,
+    expires_at: Option<i64>,
+    actor: Option<&str>,
+    now: i64,
+) -> Result<Vec<ApiToken>, DbError> {
+    let mut revoked = Vec::new();
+    for child in read_live_tokens(conn, "t.issued_by_token_id = ?1", [token_id])? {
+        if within_issuer(scopes, expires_at, &child.scopes, child.expires_at) {
             continue;
         }
         let descendants = revoke_tree(conn, &child, actor, now)?;
@@ -539,7 +640,7 @@ fn revoke_beyond(
 
 /// The live row of the token that sends a write, selected by its id and the hash of the secret
 /// the request authenticated with: `None` when it was revoked, rotated or has expired since
-/// (#317).
+/// (#317). The same query reads its owner's role as stored now ([`within_acting`], #320).
 fn acting_row(
     conn: &Connection,
     acting: &ActingToken,
@@ -566,10 +667,19 @@ fn in_subtree(conn: &Connection, acting: i64, target: i64) -> Result<bool, DbErr
     )?)
 }
 
-/// Whether a token with `scopes` and `expires_at` lies within the acting token's row `issuer`
-/// (no row: no token sends the write, nothing to bound).
+/// Whether a token with `scopes` and `expires_at` lies within the acting token's row `issuer`:
+/// within what it may do now, its scopes within its owner's role as read with the row, so a role
+/// lowered after the request was authenticated grants nothing beyond it (#320). No row: no
+/// token sends the write, nothing to bound.
 fn within_acting(issuer: Option<&ApiToken>, scopes: &Scopes, expires_at: Option<i64>) -> bool {
-    issuer.is_none_or(|row| within_issuer(&row.scopes, row.expires_at, scopes, expires_at))
+    issuer.is_none_or(|row| {
+        within_issuer(
+            &effective_scopes(&row.owner, &row.scopes),
+            row.expires_at,
+            scopes,
+            expires_at,
+        )
+    })
 }
 
 /// The live token of an owner with this name; an expired one is deleted on the way (inside the
@@ -794,7 +904,15 @@ impl Database {
                     TOKEN_KIND,
                     &old.id.to_string(),
                 )?;
-                revoked = revoke_beyond(&tx, old, fields, actor, ctx.now)?;
+                // What the token may do now is its new scopes within its owner's role.
+                revoked = revoke_beyond(
+                    &tx,
+                    old.id,
+                    &effective_scopes(&owner, &fields.scopes),
+                    fields.expires_at,
+                    actor,
+                    ctx.now,
+                )?;
                 (
                     Change::Updated,
                     ApiToken {
@@ -825,7 +943,8 @@ impl Database {
     /// Gives a live token a new secret: the old one stops working with the commit. Its scopes,
     /// expiry and entity tag stay; its last use is forgotten (the new secret was never used).
     /// The tokens it made, and what those made, are revoked with the rotation: a rotation is
-    /// what a leaked secret is answered with, and a thief's children would outlive it.
+    /// what a leaked secret is answered with, and a thief's children would outlive it. So are
+    /// the invitations they created and nobody redeemed (#320).
     /// `acting`: the API token that sends the rotation, if one does; it rotates only itself and
     /// the tokens it made, and only while it still has the secret the request authenticated
     /// with and the token lies within it (#317).
@@ -884,6 +1003,13 @@ impl Database {
         )?;
         let descendants = read_live_tokens(&tx, DESCENDANTS, [token.id])?;
         delete_all(&tx, &descendants, actor, "token.revoked", ctx.now)?;
+        // A rotation answers a leaked secret: what the old secret invited goes too (#320).
+        revoke_invitations_by(
+            &tx,
+            std::iter::once(&token).chain(&descendants),
+            actor,
+            ctx.now,
+        )?;
         finish(tx, ctx.dry_run)?;
         Ok(TokenRotate::Rotated {
             token: Box::new(ApiToken {
@@ -897,7 +1023,8 @@ impl Database {
     }
 
     /// Revokes a live token: its row is deleted, so its secret is refused from the next request
-    /// on. The tokens it made, and what those made, are revoked with it.
+    /// on. The tokens it made, and what those made, are revoked with it, and the invitations
+    /// they created and nobody redeemed (#320).
     ///
     /// # Errors
     ///
@@ -1068,7 +1195,10 @@ impl Database {
 
     /// Creates a service account with `role`, or changes the role of the existing one,
     /// idempotently. A lower role takes effect at the next request of each of its tokens (a
-    /// token never exceeds its owner's role). A person's login name is refused.
+    /// token never exceeds its owner's role), and in the same transaction every token one of
+    /// them made beyond what it may do now is revoked, with what that made, also for other
+    /// accounts (listed in `revoked` of [`ServiceWrite::Written`], #320). A person's login name
+    /// is refused.
     ///
     /// # Errors
     ///
@@ -1097,6 +1227,7 @@ impl Database {
             return Ok(ServiceWrite::PreconditionFailed);
         }
         let actor = ctx.actor.as_deref();
+        let mut revoked = Vec::new();
         let (change, current) = match &existing {
             Some(old) if old.role == role => (Change::Unchanged, old.clone()),
             Some(old) => {
@@ -1112,6 +1243,7 @@ impl Database {
                     USER_KIND,
                     &old.id.to_string(),
                 )?;
+                revoked = narrow_account_tokens(&tx, old.id, actor, ctx.now)?;
                 (
                     Change::Updated,
                     User {
@@ -1130,6 +1262,7 @@ impl Database {
             change,
             previous: existing,
             current,
+            revoked,
         })
     }
 

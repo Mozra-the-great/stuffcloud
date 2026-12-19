@@ -23,7 +23,7 @@ stuffcloud is, an ADR says *why* a core choice was made and what it costs.
 | [0012](0012-tool-registry-and-worker-pool.md) | Tool registry, manifest schema and worker pool | Accepted (a tool's own texts: addendum 2026-12-09) | 2026-11-19 |
 | [0013](0013-pdf-tools.md) | PDF tools: engines, workers, what a new file keeps, limits | Accepted | 2026-11-19 |
 | [0014](0014-frontend-components-from-shared-design-kit.md) | Frontend components from the shared design kit kern | Partly superseded by ADR 0016 (decision 4, the design source, and the generated `tokens.css` of decision 3) | 2026-11-26 |
-| [0015](0015-optional-mailer.md) | The optional mailer: the `smtp` settings group, TLS, an in-memory queue, reset by e-mail | Accepted (the `ring` provider stays, post-quantum as a residual risk: addendum 2026-12-09) | 2026-11-26 |
+| [0015](0015-optional-mailer.md) | The optional mailer: the `smtp` settings group, TLS, an in-memory queue, reset by e-mail | Partly superseded by ADR 0026 (decision 1 in part, who writes the `smtp` group; the "no escalation" reasoning). The `ring` provider stays, post-quantum as a residual risk: addendum 2026-12-09 | 2026-11-26 |
 | [0016](0016-kern-is-the-design-source.md) | kern is the design source; `docs/design` is a frozen reference | Accepted | 2026-11-26 |
 | [0017](0017-offline-service-worker.md) | Offline service worker at `/sw.js`, covered by the privacy check | Accepted | 2026-11-27 |
 | [0018](0018-pdf-password-and-metadata.md) | PDF passwords and metadata: qpdf as WebAssembly, pdf-lib for metadata | Accepted (decision 6, removing a password lifts the restrictions too: addendum 2026-12-08) | 2026-12-04 |
@@ -33,7 +33,8 @@ stuffcloud is, an ADR says *why* a core choice was made and what it costs.
 | [0022](0022-pdf-compress.md) | PDF compression: pictures shrunk and saved again in the browser, pdf-lib packing; qpdf and Ghostscript measured, not shipped | Accepted | 2026-12-10 |
 | [0023](0023-api-tokens.md) | API tokens and service accounts: hashed `sct_` secrets without a cache, one grant rule, step-up for sessions, a bootstrap token from a file | Accepted | 2026-12-10 |
 | [0024](0024-background-removal-and-pixel-art.md) | Background removal and pixel-art filter: U²-Netp on ONNX Runtime Web (one thread), fetched on first use from our own origin; BiRefNet-lite measured, not shipped | Accepted | 2026-12-10 |
-| [0025](0025-step-up-for-admin-reset-links.md) | Step-up for admin reset links: a session that just proved the password, never an API token | Accepted (a token reaches only its own subtree, the issuer as it is now, invitations by token: addendum 2026-12-19) | 2026-12-10 |
+| [0025](0025-step-up-for-admin-reset-links.md) | Step-up for admin reset links: a session that just proved the password, never an API token | Accepted (a token reaches only its own subtree, the issuer as it is now, invitations by token: addendum 2026-12-19; the owner's role as it is now, a lower role narrows the tree, invitations go with their token: addendum 2026-12-19, #320) | 2026-12-10 |
+| [0026](0026-step-up-for-mail-and-sign-up-settings.md) | Step-up for the mail and sign-up settings: writing the `smtp` and `signup` groups needs a session that just proved the password, never an API token | Accepted | 2026-12-19 |
 
 ADRs 0001 to 0007 were written together (2026-11-16, issue
 [#8](https://github.com/Mozra-the-great/stuffcloud/issues/8)) from decisions that had already

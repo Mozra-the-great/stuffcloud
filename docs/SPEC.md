@@ -304,7 +304,8 @@ Authentication
   paused costs the client address one failure; ADR 0020 addenda). A step-up, the confirmation
   of an authenticator and switching it off give the session new tokens (the old ones are dead, the
   new CSRF token is in the answer). **Step-up**: a route declared
-  with `StepUp` (managing the second factor, changing the password) needs a session that logged in
+  with `StepUp` (managing the second factor, changing the password, an admin's reset link, writing
+  the `smtp` and `signup` settings groups) needs a session that logged in
   or confirmed its password (and code) with `POST /api/v1/auth/step-up` in the last 5 minutes;
   otherwise `403 step-up-required`; a token never passes. The operator's way back in is `stuffcloud-app
   2fa-reset <login>` (and `2fa-status <login>`, which shows the counts of wrong codes) on the host.
@@ -314,7 +315,10 @@ Authentication
   available; one local break-glass admin is required.
 - Sign-up mode (settings group `signup`, default `invite-only`): `open`, `invite-only` (an admin
   invitation, single use, 1 to 720 hours, optionally for one e-mail address), or `oidc-only` (no
-  local registration). A registration logs the new account in.
+  local registration). A registration logs the new account in. Changing the mode needs a browser
+  session with a fresh step-up, never an API token (#320, ADR 0026). An invitation that an API
+  token created is revoked with the token (revoked, rotated, or in a cascade) while nobody has
+  redeemed it (#320, ADR 0025 addendum).
 - Local accounts (A-03, ADR 0005 addendum "local accounts"): the login name (3 to 32 of
   `a-z 0-9 . _ -`, lowercase only) is the natural key; the e-mail address is optional for
   admin-created accounts, required for a registration, stored in lowercase and unique. Login with
@@ -374,7 +378,9 @@ Authentication
   settings group `smtp` (`/api/v1/settings/smtp`) holds the host, port, security (`starttls`, `tls`,
   or `none` for a local mail catcher, never with a login), the username, the password as a
   reference to deployment configuration (`{"ref": "STUFFCLOUD_SECRET_SMTP"}`; write-only values
-  come with [#152](https://github.com/Mozra-the-great/stuffcloud/issues/152)) and the sender. Mail
+  come with [#152](https://github.com/Mozra-the-great/stuffcloud/issues/152)) and the sender. Writing
+  the group (`PUT`, `DELETE`) needs a browser session with a fresh step-up, never an API token: it
+  decides where every reset link goes (#320, ADR 0026). Mail
   is plain text in German or English, with no remote image and no tracking, queued in memory (never
   stored with a token in it), retried after 15 seconds, 1, 5 and 15 minutes, and logged without any
   address, name or token. The dev stack's Mailpit catches it.
@@ -598,7 +604,10 @@ configuration can be managed as code.
   `moderation`.
 - What a token may do is the intersection of its scopes and its owner's role; it never
   exceeds the owner, and admin scopes stop working when the owner loses the admin role. A
-  token can create tokens only with a subset of its own scopes. Admin-scoped tokens have an
+  token can create tokens only with a subset of its own scopes. The role is the one stored when
+  the token's write runs, read in the same transaction; lowering an account's role revokes every
+  token its tokens made beyond what they may do under the new role, with what those made, also
+  for other accounts (#320, ADR 0025 addendum). Admin-scoped tokens have an
   expiry (maximum set by the admin).
 - **Service accounts** (user kind `service`) have no password, passkey or interactive login,
   only tokens; automation uses them. No automation path needs a browser login.

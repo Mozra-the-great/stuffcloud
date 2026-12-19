@@ -9,8 +9,14 @@
 //! - `/api/v1/admin/service-accounts[/{login}]`: service accounts with `admin:users:read` /
 //!   `admin:users:write`.
 //!
+//! - `DELETE /api/v1/tokens` and `DELETE /api/v1/admin/users/{login}/tokens`: revoke every
+//!   token of the caller's account, or of the named account (`tokens:write`,
+//!   `admin:tokens:write`), with everything those tokens made (ADR 0023 addendum, #299).
+//!
 //! Every write follows the resource conventions: `If-Match` / `If-None-Match`, `?dry_run=true`,
 //! RFC 9457 problems. The secret appears only in the answer that created or rotated a token.
+//! Every write records its credential in the audit log: `user:<id>/session` or
+//! `user:<id>/token:<token id>` ([`Authentication::actor`]).
 
 use axum::Json;
 use axum::body::Body;
@@ -20,7 +26,6 @@ use axum::http::request::Parts;
 use axum::http::{HeaderValue, Request, StatusCode};
 use axum::response::{IntoResponse, Response};
 use stuffcloud_core::api_token::{ServiceAccountSpec, TokenSpec};
-use stuffcloud_db::auth::actor;
 use stuffcloud_db::{User, WriteContext};
 
 use crate::auth::Authentication;
@@ -29,7 +34,7 @@ use crate::resource::{parse_document, preconditions, read_body, require_json, wr
 use crate::state::AppState;
 use crate::tokens::{
     self, Grantor, Owner, ServiceAccountDocument, ServiceAccountList, ServiceAccountWritten,
-    TokenDocument, TokenList, TokenRequest, TokenRotated, TokenWritten, new_secret,
+    TokenDocument, TokenList, TokenRequest, TokenRotated, TokenWritten, TokensRevoked, new_secret,
 };
 
 /// The caller's tokens below `/api/v1`.
@@ -89,11 +94,18 @@ fn written_response(written: TokenWritten) -> Response {
     }
 }
 
-/// The context of a write by the caller of `parts`.
-fn write_context(state: &AppState, parts: &Parts, user: &User) -> Result<WriteContext, Problem> {
+/// The context of a write by the caller of `parts`: the audit actor names the account and the
+/// credential it used (a session or an API token, #299).
+fn write_context(state: &AppState, parts: &Parts) -> Result<WriteContext, Problem> {
+    let actor = Authentication::of(parts).actor().ok_or_else(|| {
+        Problem::with_detail(
+            ProblemKind::Unauthenticated,
+            "this needs a login or an API token",
+        )
+    })?;
     Ok(WriteContext {
         now: state.now_millis(),
-        actor: Some(actor(user.id)),
+        actor: Some(actor),
         dry_run: write_query(parts)?.dry_run,
     })
 }
@@ -138,7 +150,7 @@ async fn put_inner(
 ) -> Result<Response, Problem> {
     let (parts, body) = request.into_parts();
     let user = caller(&parts)?;
-    let ctx = write_context(state, &parts, &user)?;
+    let ctx = write_context(state, &parts)?;
     let preconditions = preconditions(&parts.headers)?;
     require_json(&parts.headers)?;
     let bytes = read_body(body, state.limits().max_body_bytes).await?;
@@ -166,7 +178,7 @@ async fn rotate_inner(
 ) -> Result<Response, Problem> {
     let (parts, _body) = request.into_parts();
     let user = caller(&parts)?;
-    let ctx = write_context(state, &parts, &user)?;
+    let ctx = write_context(state, &parts)?;
     let request = TokenRequest {
         grantor: Grantor::of(&Authentication::of(&parts), ctx.now),
         owner: owner.map_or(Owner::Caller(user), Owner::Login),
@@ -189,7 +201,7 @@ async fn revoke_inner(
 ) -> Result<Response, Problem> {
     let (parts, _body) = request.into_parts();
     let user = caller(&parts)?;
-    let ctx = write_context(state, &parts, &user)?;
+    let ctx = write_context(state, &parts)?;
     let request = TokenRequest {
         grantor: Grantor::of(&Authentication::of(&parts), ctx.now),
         owner: owner.map_or(Owner::Caller(user), Owner::Login),
@@ -199,6 +211,20 @@ async fn revoke_inner(
     };
     let written = run(state, move |db| tokens::revoke_token(db, &request)).await?;
     Ok(written_response(written))
+}
+
+async fn revoke_all_inner(
+    state: &AppState,
+    owner: Option<String>,
+    request: Request<Body>,
+) -> Result<Response, Problem> {
+    let (parts, _body) = request.into_parts();
+    let user = caller(&parts)?;
+    let ctx = write_context(state, &parts)?;
+    let owner = owner.map_or(Owner::Caller(user), Owner::Login);
+    let revoked: TokensRevoked =
+        run(state, move |db| tokens::revoke_all_tokens(db, &owner, &ctx)).await?;
+    Ok(Json(revoked).into_response())
 }
 
 /// `GET /api/v1/tokens`.
@@ -219,6 +245,32 @@ pub async fn list_own_tokens(State(state): State<AppState>, request: Request<Bod
         Ok(user) => reply(list_inner(&state, Some(Owner::Caller(user))).await),
         Err(problem) => problem.into_response(),
     }
+}
+
+/// `DELETE /api/v1/tokens`.
+#[utoipa::path(
+    delete,
+    path = "/api/v1/tokens",
+    tag = "tokens",
+    operation_id = "revokeAllTokens",
+    params(
+        ("dry_run" = Option<bool>, Query, description = "Report what would be revoked, change nothing"),
+        ("X-CSRF-Token" = Option<String>, Header, description = "The CSRF token from GET /api/v1/auth/session (required for browser sessions)"),
+    ),
+    responses(
+        (status = 200, description = "Every token of the caller's account is revoked, with everything those tokens made (or a dry run); none is fine, the list is then empty. The token that made the request is among them: its secret is refused from the next request on", body = TokensRevoked),
+        (status = 400, description = "Malformed query", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 401, description = "Not authenticated", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 403, description = "The account or token lacks the permission tokens:write, or the Origin or CSRF check failed", body = ProblemBody, content_type = "application/problem+json"),
+    ),
+)]
+pub async fn revoke_all_own_tokens(
+    State(state): State<AppState>,
+    request: Request<Body>,
+) -> Response {
+    revoke_all_inner(&state, None, request)
+        .await
+        .unwrap_or_else(IntoResponse::into_response)
 }
 
 /// `GET /api/v1/tokens/{name}`.
@@ -264,7 +316,7 @@ pub async fn get_own_token(
     ),
     request_body(content = TokenSpec, description = "The full writable shape; a `meta` member is ignored"),
     responses(
-        (status = 200, description = "Updated or unchanged (or a dry run); no secret", body = TokenWritten),
+        (status = 200, description = "Updated or unchanged (or a dry run); no secret. A change that narrows the token revokes the children it no longer covers and what they made (`cascaded`)", body = TokenWritten),
         (status = 201, description = "Created; the secret is shown only now", body = TokenWritten),
         (status = 400, description = "Malformed body, header, query or name", body = ProblemBody, content_type = "application/problem+json"),
         (status = 401, description = "Not authenticated", body = ProblemBody, content_type = "application/problem+json"),
@@ -299,7 +351,7 @@ pub async fn put_own_token(
         ("X-CSRF-Token" = Option<String>, Header, description = "The CSRF token from GET /api/v1/auth/session (required for browser sessions)"),
     ),
     responses(
-        (status = 200, description = "Revoked (or a dry run); the secret is refused from the next request on", body = TokenWritten),
+        (status = 200, description = "Revoked (or a dry run); the secret is refused from the next request on, and so are the tokens it made (`cascaded`)", body = TokenWritten),
         (status = 400, description = "Malformed header or query", body = ProblemBody, content_type = "application/problem+json"),
         (status = 401, description = "Not authenticated", body = ProblemBody, content_type = "application/problem+json"),
         (status = 403, description = "The account or token lacks the permission tokens:write, or the Origin or CSRF check failed", body = ProblemBody, content_type = "application/problem+json"),
@@ -330,7 +382,7 @@ pub async fn revoke_own_token(
         ("X-CSRF-Token" = Option<String>, Header, description = "The CSRF token from GET /api/v1/auth/session (required for browser sessions)"),
     ),
     responses(
-        (status = 200, description = "Rotated: the new secret is shown only now, the old one stopped working", body = TokenRotated,
+        (status = 200, description = "Rotated: the new secret is shown only now, the old one stopped working, and the tokens it made are revoked (`cascaded`)", body = TokenRotated,
             headers(("ETag" = String, description = "Strong entity tag (a rotation keeps it)"))),
         (status = 400, description = "Malformed header or query", body = ProblemBody, content_type = "application/problem+json"),
         (status = 401, description = "Not authenticated", body = ProblemBody, content_type = "application/problem+json"),
@@ -387,6 +439,35 @@ pub async fn list_user_tokens(
     reply(list_inner(&state, Some(Owner::Login(login))).await)
 }
 
+/// `DELETE /api/v1/admin/users/{login}/tokens`.
+#[utoipa::path(
+    delete,
+    path = "/api/v1/admin/users/{login}/tokens",
+    tag = "admin",
+    operation_id = "revokeAllUserTokens",
+    params(
+        ("login" = String, Path, description = "The account's login name"),
+        ("dry_run" = Option<bool>, Query, description = "Report what would be revoked, change nothing"),
+        ("X-CSRF-Token" = Option<String>, Header, description = "The CSRF token from GET /api/v1/auth/session (required for browser sessions)"),
+    ),
+    responses(
+        (status = 200, description = "Every token of the account is revoked, with everything those tokens made, also for other accounts (or a dry run); none is fine, the list is then empty", body = TokensRevoked),
+        (status = 400, description = "Malformed query", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 401, description = "Not authenticated", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 403, description = "The account or token lacks the permission admin:tokens:write, or the Origin or CSRF check failed", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 404, description = "No account has this login name", body = ProblemBody, content_type = "application/problem+json"),
+    ),
+)]
+pub async fn revoke_all_user_tokens(
+    State(state): State<AppState>,
+    Path(login): Path<String>,
+    request: Request<Body>,
+) -> Response {
+    revoke_all_inner(&state, Some(login), request)
+        .await
+        .unwrap_or_else(IntoResponse::into_response)
+}
+
 /// `GET /api/v1/admin/users/{login}/tokens/{name}`.
 #[utoipa::path(
     get,
@@ -430,7 +511,7 @@ pub async fn get_user_token(
     ),
     request_body(content = TokenSpec, description = "The full writable shape; a `meta` member is ignored"),
     responses(
-        (status = 200, description = "Updated or unchanged (or a dry run); no secret", body = TokenWritten),
+        (status = 200, description = "Updated or unchanged (or a dry run); no secret. A change that narrows the token revokes the children it no longer covers and what they made (`cascaded`)", body = TokenWritten),
         (status = 201, description = "Created; the secret is shown only now", body = TokenWritten),
         (status = 400, description = "Malformed body, header, query or name", body = ProblemBody, content_type = "application/problem+json"),
         (status = 401, description = "Not authenticated", body = ProblemBody, content_type = "application/problem+json"),
@@ -467,7 +548,7 @@ pub async fn put_user_token(
         ("X-CSRF-Token" = Option<String>, Header, description = "The CSRF token from GET /api/v1/auth/session (required for browser sessions)"),
     ),
     responses(
-        (status = 200, description = "Revoked (or a dry run)", body = TokenWritten),
+        (status = 200, description = "Revoked (or a dry run), with the tokens it made (`cascaded`)", body = TokenWritten),
         (status = 400, description = "Malformed header or query", body = ProblemBody, content_type = "application/problem+json"),
         (status = 401, description = "Not authenticated", body = ProblemBody, content_type = "application/problem+json"),
         (status = 403, description = "The account or token lacks the permission admin:tokens:write, or the Origin or CSRF check failed", body = ProblemBody, content_type = "application/problem+json"),
@@ -499,7 +580,7 @@ pub async fn revoke_user_token(
         ("X-CSRF-Token" = Option<String>, Header, description = "The CSRF token from GET /api/v1/auth/session (required for browser sessions)"),
     ),
     responses(
-        (status = 200, description = "Rotated: the new secret is shown only now", body = TokenRotated,
+        (status = 200, description = "Rotated: the new secret is shown only now, and the tokens it made are revoked (`cascaded`)", body = TokenRotated,
             headers(("ETag" = String, description = "Strong entity tag (a rotation keeps it)"))),
         (status = 400, description = "Malformed header or query", body = ProblemBody, content_type = "application/problem+json"),
         (status = 401, description = "Not authenticated", body = ProblemBody, content_type = "application/problem+json"),
@@ -574,8 +655,7 @@ async fn put_service_inner(
     request: Request<Body>,
 ) -> Result<Response, Problem> {
     let (parts, body) = request.into_parts();
-    let user = caller(&parts)?;
-    let ctx = write_context(state, &parts, &user)?;
+    let ctx = write_context(state, &parts)?;
     let preconditions = preconditions(&parts.headers)?;
     require_json(&parts.headers)?;
     let bytes = read_body(body, state.limits().max_body_bytes).await?;
@@ -645,8 +725,7 @@ async fn delete_service_inner(
     request: Request<Body>,
 ) -> Result<Response, Problem> {
     let (parts, _body) = request.into_parts();
-    let user = caller(&parts)?;
-    let ctx = write_context(state, &parts, &user)?;
+    let ctx = write_context(state, &parts)?;
     let preconditions = preconditions(&parts.headers)?;
     let written: ServiceAccountWritten = run(state, move |db| {
         tokens::delete_service_account(db, &login, &preconditions, &ctx)

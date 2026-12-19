@@ -1213,7 +1213,7 @@
             }
           },
           "403": {
-            "description": "The account or token lacks the permission admin:users:write, the account is a service account or an admin account (their links come only from `stuffcloud-app reset-link`), or the Origin or CSRF check failed",
+            "description": "The account lacks the permission admin:users:write, the request is an API token's (only a browser session may ask), the session needs a fresh step-up (step-up-required), the account is a service account or an admin account (their links come only from `stuffcloud-app reset-link`), or the Origin or CSRF check failed",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -1276,6 +1276,97 @@
           },
           "403": {
             "description": "The account or token lacks the permission admin:tokens:read",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No account has this login name",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "`DELETE /api/v1/admin/users/{login}/tokens`.",
+        "operationId": "revokeAllUserTokens",
+        "parameters": [
+          {
+            "name": "login",
+            "in": "path",
+            "description": "The account's login name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "dry_run",
+            "in": "query",
+            "description": "Report what would be revoked, change nothing",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "description": "The CSRF token from GET /api/v1/auth/session (required for browser sessions)",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Every token of the account is revoked, with everything those tokens made, also for other accounts (or a dry run); none is fine, the list is then empty",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TokensRevoked"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Malformed query",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The account or token lacks the permission admin:tokens:write, or the Origin or CSRF check failed",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -1459,7 +1550,7 @@
         },
         "responses": {
           "200": {
-            "description": "Updated or unchanged (or a dry run); no secret",
+            "description": "Updated or unchanged (or a dry run); no secret. A change that narrows the token revokes the children it no longer covers and what they made (`cascaded`)",
             "content": {
               "application/json": {
                 "schema": {
@@ -1631,7 +1722,7 @@
         ],
         "responses": {
           "200": {
-            "description": "Revoked (or a dry run)",
+            "description": "Revoked (or a dry run), with the tokens it made (`cascaded`)",
             "content": {
               "application/json": {
                 "schema": {
@@ -1755,7 +1846,7 @@
         ],
         "responses": {
           "200": {
-            "description": "Rotated: the new secret is shown only now",
+            "description": "Rotated: the new secret is shown only now, and the tokens it made are revoked (`cascaded`)",
             "headers": {
               "ETag": {
                 "schema": {
@@ -2452,6 +2543,15 @@
         "operationId": "deleteSessions",
         "parameters": [
           {
+            "name": "revoke_tokens",
+            "in": "query",
+            "description": "`true`: also revoke every API token of the account and what they made (default: the tokens stay)",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
             "name": "X-CSRF-Token",
             "in": "header",
             "description": "The CSRF token from GET /api/v1/auth/session (required for browser sessions; the generated client adds it when given `csrfToken`)",
@@ -2466,11 +2566,21 @@
         ],
         "responses": {
           "200": {
-            "description": "Every session of the account has ended; both cookies are deleted",
+            "description": "Every session of the account has ended (and with `revoke_tokens=true` every API token is revoked); both cookies are deleted",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/EndedSessions"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Malformed or unknown query parameter",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
                 }
               }
             }
@@ -4092,6 +4202,78 @@
             }
           }
         }
+      },
+      "delete": {
+        "tags": [
+          "tokens"
+        ],
+        "summary": "`DELETE /api/v1/tokens`.",
+        "operationId": "revokeAllTokens",
+        "parameters": [
+          {
+            "name": "dry_run",
+            "in": "query",
+            "description": "Report what would be revoked, change nothing",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "description": "The CSRF token from GET /api/v1/auth/session (required for browser sessions)",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Every token of the caller's account is revoked, with everything those tokens made (or a dry run); none is fine, the list is then empty. The token that made the request is among them: its secret is refused from the next request on",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TokensRevoked"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Malformed query",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The account or token lacks the permission tokens:write, or the Origin or CSRF check failed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
       }
     },
     "/api/v1/tokens/{name}": {
@@ -4238,7 +4420,7 @@
         },
         "responses": {
           "200": {
-            "description": "Updated or unchanged (or a dry run); no secret",
+            "description": "Updated or unchanged (or a dry run); no secret. A change that narrows the token revokes the children it no longer covers and what they made (`cascaded`)",
             "content": {
               "application/json": {
                 "schema": {
@@ -4391,7 +4573,7 @@
         ],
         "responses": {
           "200": {
-            "description": "Revoked (or a dry run); the secret is refused from the next request on",
+            "description": "Revoked (or a dry run); the secret is refused from the next request on, and so are the tokens it made (`cascaded`)",
             "content": {
               "application/json": {
                 "schema": {
@@ -4506,7 +4688,7 @@
         ],
         "responses": {
           "200": {
-            "description": "Rotated: the new secret is shown only now, the old one stopped working",
+            "description": "Rotated: the new secret is shown only now, the old one stopped working, and the tokens it made are revoked (`cascaded`)",
             "headers": {
               "ETag": {
                 "schema": {
@@ -4720,13 +4902,20 @@
         "type": "object",
         "description": "`DELETE /api/v1/auth/sessions`.",
         "required": [
-          "ended"
+          "ended",
+          "revoked_tokens"
         ],
         "properties": {
           "ended": {
             "type": "integer",
             "format": "int64",
             "description": "How many sessions were ended (the current one included).",
+            "minimum": 0
+          },
+          "revoked_tokens": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many API tokens were revoked with them, with what they made (`revoke_tokens=true`;\notherwise 0: the tokens stay).",
             "minimum": 0
           }
         }
@@ -5971,6 +6160,14 @@
             "format": "int64",
             "description": "Internal id; never needed to address the token."
           },
+          "issued_by": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The id (`meta.id`) of the API token that made this one; `null` when a browser session,\nthe host's command line or the bootstrap did, or when it was made before this was\nrecorded. Revoking or rotating that token revokes this one, and so does narrowing it\nbelow what this one holds."
+          },
           "last_used_at": {
             "type": [
               "string",
@@ -6005,6 +6202,13 @@
           "resource"
         ],
         "properties": {
+          "cascaded": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TokenDocument"
+            },
+            "description": "The live tokens it made, directly or through others: a rotation revokes them (the\nsecret may have been leaked, and so may what it made). Absent when there are none."
+          },
           "dry_run": {
             "type": "boolean",
             "description": "Whether this was a dry run (then nothing was changed and there is no secret)."
@@ -6060,6 +6264,13 @@
           "diff"
         ],
         "properties": {
+          "cascaded": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TokenDocument"
+            },
+            "description": "The other live tokens this write revoked (or would, in a dry run): after a revocation\nthe tokens the revoked one made, directly or through others; after a change that\nnarrows the token, the children that no longer lie within it and what they made.\nAbsent when there are none."
+          },
           "diff": {
             "type": "array",
             "items": {
@@ -6093,6 +6304,34 @@
             ],
             "description": "The secret, only in the answer that created the token (not in a dry run): store it now,\nit is never shown again. Send it as `Authorization: Bearer <secret>`.",
             "example": "sct_000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
+          }
+        }
+      },
+      "TokensRevoked": {
+        "type": "object",
+        "description": "The answer to \"revoke all tokens of an account\".",
+        "required": [
+          "dry_run",
+          "revoked",
+          "tokens"
+        ],
+        "properties": {
+          "dry_run": {
+            "type": "boolean",
+            "description": "Whether this was a dry run (then nothing was changed)."
+          },
+          "revoked": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many live tokens were revoked (or would be, in a dry run): `tokens.len()`.",
+            "minimum": 0
+          },
+          "tokens": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TokenDocument"
+            },
+            "description": "The live tokens revoked: every token of the account and everything they made, also for\nother accounts, by owner and name. Never their secrets."
           }
         }
       },

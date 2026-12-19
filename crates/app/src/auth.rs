@@ -815,7 +815,7 @@ mod tests {
         // A stale cookie and a response that sets none: cleared.
         let mut headers = HeaderMap::new();
         clear_stale_cookie(&mut headers, true);
-        assert_eq!(set_cookie_values(&headers), [clear.clone()]);
+        assert_eq!(set_cookie_values(&headers), std::slice::from_ref(&clear));
         // A response that sets only the CSRF cookie still clears the session cookie after it.
         let mut headers = HeaderMap::new();
         append_raw(&mut headers, &csrf);

@@ -232,7 +232,12 @@ describe('the segmenter around it', () => {
       }),
     );
     await segmenter.load(() => undefined);
-    expect(wasm).toEqual({ numThreads: 1, proxy: false, wasmBinary: runtime });
+    // The very bytes it was given, compared by identity: a deep `toEqual` walks the runtime's megabytes
+    // one element at a time and took seconds on a loaded runner (#304).
+    expect(Object.keys(wasm).sort()).toEqual(['numThreads', 'proxy', 'wasmBinary']);
+    expect(wasm['numThreads']).toBe(1);
+    expect(wasm['proxy']).toBe(false);
+    expect(wasm['wasmBinary']).toBe(runtime);
     expect(options).toEqual({ executionProviders: ['wasm'], graphOptimizationLevel: 'all' });
   });
 });

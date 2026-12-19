@@ -235,7 +235,7 @@ mod tests {
             db.check_schema(),
             Err(DbError::SchemaOutdated {
                 found: 0,
-                expected: 9
+                expected: 10
             })
         ));
         assert_eq!(

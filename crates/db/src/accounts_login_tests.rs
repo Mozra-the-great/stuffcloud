@@ -57,7 +57,7 @@ fn person(db: &Database, name: &str, role: Role) -> User {
         .unwrap()
     {
         Registration::Created(user) => user,
-        other => panic!("{other:?}"),
+        _ => panic!("the account was not created"),
     }
 }
 
@@ -140,7 +140,7 @@ fn a_login_records_the_use_and_a_new_hash() {
             assert_eq!(session.created_at, 150);
             assert_eq!(session.csrf_hash, hash(101));
         }
-        other => panic!("{other:?}"),
+        _ => panic!("the login started no session"),
     }
     assert_eq!(used_at(&db, alice.id), Some(150));
     assert_eq!(stored(&db, alice.id).as_deref(), Some(FIRST));
@@ -325,7 +325,10 @@ proptest! {
                         now,
                     );
                     if verified == current {
-                        prop_assert!(matches!(outcome, PasswordLogin::Session(_)), "{outcome:?}");
+                        prop_assert!(
+                            matches!(outcome, PasswordLogin::Session(_)),
+                            "the login with the current password started no session"
+                        );
                         sessions += 1;
                         if rehash {
                             current = new_hash;

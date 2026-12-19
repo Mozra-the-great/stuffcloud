@@ -347,7 +347,7 @@ fn login_replaces_the_presented_session_and_purges_its_expired_ones() {
     let user = person(&db, "alice", Role::User);
     let other = person(&db, "bob", Role::User);
     let stale = login(&db, &other, 9, 0);
-    let fresh_other = login(&db, &other, 8, T.idle_ms);
+    let fresh_other = login(&db, &other, 8, T.idle_ms - 1);
     let old = login(&db, &user, 1, T.idle_ms);
     let new = db
         .create_session(

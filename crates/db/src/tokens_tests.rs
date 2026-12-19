@@ -825,6 +825,7 @@ fn service_written(outcome: ServiceWrite) -> (Change, Option<User>, User) {
             change,
             previous,
             current,
+            ..
         } => (change, previous, current),
         _ => panic!("the service account was not written"),
     }
@@ -2647,4 +2648,496 @@ proptest::proptest! {
             proptest::prop_assert_eq!(rotated, TokenRotate::ForeignToken);
         }
     }
+}
+
+// ----- What a token may do is its scopes within its owner's role now (#320) -----
+
+/// Lowers the role of `user` in the stored row only, as a role change that lands between the
+/// authentication of a request and its write looks to the write (without the cascade of
+/// `set_role`, which would already have revoked what lies beyond).
+fn lower_role_behind_the_back(db: &Database, user: &User, role: Role) {
+    let _rows = db
+        .lock()
+        .unwrap()
+        .execute(
+            "UPDATE users SET role = ?1 WHERE id = ?2",
+            params![role.as_str(), user.id],
+        )
+        .unwrap();
+}
+
+/// #320: `Grantor::of` takes the role at authentication; the write reads the acting token's
+/// row with its owner's role in the same query, so a role lowered meanwhile grants nothing
+/// beyond the new role, to a new token, a change or a rotation.
+#[test]
+fn a_token_grants_only_what_its_owner_may_do_now() {
+    let (_dir, db) = db();
+    let alice = person(&db, "alice", Role::Admin);
+    let (_, _, parent) = put(
+        &db,
+        &alice,
+        "p",
+        &fields(&["admin:users:write", "tokens:write"], None),
+        1,
+        NOW,
+    );
+    let by = |scopes: &[&str]| fields_by(&db, scopes, None, parent.id);
+    // While alice is an admin, the parent grants an admin scope.
+    assert!(matches!(
+        put_by(&db, &alice, "admin", &by(&["admin:users:read"]), 2, NOW),
+        TokenWrite::Written(_)
+    ));
+    assert!(matches!(
+        put_by(&db, &alice, "plain", &by(&["tokens:read"]), 3, NOW),
+        TokenWrite::Written(_)
+    ));
+    lower_role_behind_the_back(&db, &alice, Role::User);
+    // A new token, a change and a rotation beyond the role are refused, and nothing changes.
+    assert_eq!(
+        put_by(&db, &alice, "new", &by(&["admin:users:read"]), 4, NOW + 1),
+        TokenWrite::BeyondIssuer
+    );
+    assert_eq!(db.token(alice.id, "new", NOW + 1).unwrap(), None);
+    assert_eq!(
+        put_by(
+            &db,
+            &alice,
+            "plain",
+            &by(&["tokens:read", "admin:users:read"]),
+            3,
+            NOW + 1
+        ),
+        TokenWrite::BeyondIssuer
+    );
+    assert_eq!(
+        rotate_by(&db, &alice, "admin", Some(parent.id), 5, NOW + 1),
+        TokenRotate::BeyondIssuer
+    );
+    assert!(live(&db, 2, NOW + 1) && !live(&db, 5, NOW + 1));
+    // What lies within the role and the scopes still goes ahead (`write` brings `read`).
+    assert!(matches!(
+        put_by(&db, &alice, "new", &by(&["tokens:read"]), 4, NOW + 1),
+        TokenWrite::Written(_)
+    ));
+    assert!(matches!(
+        rotate_by(&db, &alice, "plain", Some(parent.id), 6, NOW + 1),
+        TokenRotate::Rotated { .. }
+    ));
+    // A session (no acting token) is bound by the grant check before, not here.
+    assert!(matches!(
+        put(
+            &db,
+            &alice,
+            "session-made",
+            &fields(&["tokens:read"], None),
+            7,
+            NOW + 1
+        ),
+        (Change::Created, None, _)
+    ));
+}
+
+/// A service account `robot` (admin) whose token `t` made `own` (robot, an admin scope),
+/// `kept` (robot, no admin scope) and `foreign` (bob, an admin scope), which made `grand` (bob);
+/// `loner` (bob) was made by a session. Secrets 1 to 6.
+struct RobotTree {
+    robot: User,
+    bob: User,
+    t: ApiToken,
+    foreign: ApiToken,
+}
+
+fn robot_tree(db: &Database) -> RobotTree {
+    let (_, _, robot) = service_written(
+        db.put_service_account(
+            &login("robot"),
+            Role::Admin,
+            &Preconditions::default(),
+            &ctx(NOW, false),
+        )
+        .unwrap(),
+    );
+    let bob = person(db, "bob", Role::Admin);
+    let wide = fields(&["admin:tokens:write", "tokens:write", "sites:write"], None);
+    let (_, _, t) = put(db, &robot, "t", &wide, 1, NOW);
+    let admin_read = fields_by(db, &["admin:tokens:read"], None, t.id);
+    let _ = put(db, &robot, "own", &admin_read, 2, NOW);
+    let _ = put(
+        db,
+        &robot,
+        "kept",
+        &fields_by(db, &["sites:write"], None, t.id),
+        3,
+        NOW,
+    );
+    let (_, _, foreign) = put(db, &bob, "foreign", &admin_read, 4, NOW);
+    let _ = put(
+        db,
+        &bob,
+        "grand",
+        &fields_by(db, &["admin:tokens:read"], None, foreign.id),
+        5,
+        NOW,
+    );
+    let _ = put(
+        db,
+        &bob,
+        "loner",
+        &fields(&["admin:tokens:write"], None),
+        6,
+        NOW,
+    );
+    RobotTree {
+        robot,
+        bob,
+        t,
+        foreign,
+    }
+}
+
+fn service_revoked(outcome: ServiceWrite) -> (Change, Vec<ApiToken>) {
+    match outcome {
+        ServiceWrite::Written {
+            change, revoked, ..
+        } => (change, revoked),
+        other => panic!("{other:?}"),
+    }
+}
+
+/// #320: lowering a service account's role narrows every token of it: what they made beyond
+/// what they may do under the new role goes, with what that made, also for other accounts, in
+/// the same transaction, one audit row each. What lies within stays.
+#[test]
+fn lowering_a_service_accounts_role_narrows_what_its_tokens_made() {
+    let (_dir, db) = db();
+    let tree = robot_tree(&db);
+    let gone = [
+        pair("bob", "foreign"),
+        pair("bob", "grand"),
+        pair("robot", "own"),
+    ];
+    let none = Preconditions::default();
+    // A dry run lists what would go and changes nothing.
+    let (change, would) = service_revoked(
+        db.put_service_account(
+            &login("robot"),
+            Role::User,
+            &none,
+            &ctx_as(NOW + 1, "user:9/session", true),
+        )
+        .unwrap(),
+    );
+    assert_eq!(change, Change::Updated);
+    assert_eq!(names(&would), gone);
+    assert!((1..=6).all(|byte| live(&db, byte, NOW + 1)));
+    let rows_before = security(&db).len();
+    let (change, revoked) = service_revoked(
+        db.put_service_account(
+            &login("robot"),
+            Role::User,
+            &none,
+            &ctx_as(NOW + 2, "user:9/session", false),
+        )
+        .unwrap(),
+    );
+    assert_eq!(change, Change::Updated);
+    assert_eq!(names(&revoked), gone);
+    // The token itself, the child within the new role and bob's own token stay.
+    assert_eq!(
+        (1..=6)
+            .map(|byte| live(&db, byte, NOW + 2))
+            .collect::<Vec<_>>(),
+        [true, false, true, false, false, true]
+    );
+    assert_eq!(
+        db.token(tree.robot.id, "t", NOW + 2)
+            .unwrap()
+            .unwrap()
+            .scopes,
+        tree.t.scopes,
+        "the stored scopes stay; the role bounds them"
+    );
+    let rows: Vec<_> = security(&db).into_iter().skip(rows_before).collect();
+    assert_eq!(rows.len(), 3, "{rows:?}");
+    assert!(rows.iter().all(|entry| entry.0.as_deref() == Some("user:9/session")
+        && entry.1 == "token.revoked"));
+    assert!(rows.contains(&row(
+        Some("user:9/session"),
+        "token.revoked",
+        tree.foreign.id
+    )));
+    // The same role again, and a higher one, revoke nothing.
+    let (change, revoked) = service_revoked(
+        db.put_service_account(&login("robot"), Role::User, &none, &ctx(NOW + 3, false))
+            .unwrap(),
+    );
+    assert_eq!((change, revoked), (Change::Unchanged, vec![]));
+    let (change, revoked) = service_revoked(
+        db.put_service_account(&login("robot"), Role::Admin, &none, &ctx(NOW + 4, false))
+            .unwrap(),
+    );
+    assert_eq!((change, revoked), (Change::Updated, vec![]));
+    assert_eq!(token_names(&db, &tree.bob, NOW + 4), ["loner"]);
+}
+
+/// #320: the same holds for a person's role change (`set_role`), which also ends the sessions.
+#[test]
+fn lowering_a_persons_role_narrows_what_its_tokens_made() {
+    let (_dir, db) = db();
+    let alice = person(&db, "alice", Role::Admin);
+    let bob = person(&db, "bob", Role::Admin);
+    let (_, _, t) = put(
+        &db,
+        &alice,
+        "t",
+        &fields(&["admin:users:write", "tokens:write"], None),
+        1,
+        NOW,
+    );
+    let _ = put(
+        &db,
+        &bob,
+        "admin",
+        &fields_by(&db, &["admin:users:read"], None, t.id),
+        2,
+        NOW,
+    );
+    let _ = put(
+        &db,
+        &bob,
+        "plain",
+        &fields_by(&db, &["tokens:read"], None, t.id),
+        3,
+        NOW,
+    );
+    // The same role changes nothing.
+    let _ = db.set_role(alice.id, Role::Admin, None, NOW).unwrap();
+    assert!(live(&db, 2, NOW));
+    let change = db
+        .set_role(alice.id, Role::Moderator, Some("user:9/session"), NOW + 1)
+        .unwrap();
+    assert_eq!(change.previous, Role::Admin);
+    assert!(live(&db, 1, NOW + 1) && !live(&db, 2, NOW + 1) && live(&db, 3, NOW + 1));
+    assert_eq!(token_names(&db, &bob, NOW + 1), ["plain"]);
+    let revoked: Vec<_> = security(&db)
+        .into_iter()
+        .filter(|entry| entry.1 == "token.revoked")
+        .collect();
+    assert_eq!(revoked.len(), 1);
+    assert_eq!(revoked[0].0.as_deref(), Some("user:9/session"));
+}
+
+proptest::proptest! {
+    #![proptest_config(proptest::prelude::ProptestConfig::with_cases(24))]
+
+    /// Whatever the shape of the forest across two accounts and whatever lower role the
+    /// service account gets, a token survives exactly when no token on its chain of issuers
+    /// was made by a token of the service account beyond what that token may do under the new
+    /// role (#320): every live token lies within what its issuer may do now.
+    #[test]
+    fn a_lower_role_leaves_only_tokens_within_what_their_issuers_may_do(
+        shape in proptest::collection::vec(
+            (
+                proptest::prelude::any::<proptest::sample::Index>(),
+                proptest::prelude::any::<bool>(),
+                proptest::prelude::any::<bool>(),
+                0_u8..16,
+            ),
+            1..10,
+        ),
+        moderator in proptest::prelude::any::<bool>(),
+    ) {
+        const POOL: [&str; 4] =
+            ["admin:tokens:write", "admin:users:read", "sites:write", "tokens:write"];
+        let (_dir, db) = db();
+        let (_, _, robot) = service_written(
+            db.put_service_account(
+                &login("robot"),
+                Role::Admin,
+                &Preconditions::default(),
+                &ctx(NOW, false),
+            )
+            .unwrap(),
+        );
+        let bob = person(&db, "bob", Role::Admin);
+        let mut ids: Vec<i64> = Vec::new();
+        let mut parents: Vec<Option<usize>> = Vec::new();
+        let mut of_robot: Vec<bool> = Vec::new();
+        let mut scopes: Vec<Vec<&str>> = Vec::new();
+        for (index, (pick, root, robots, mask)) in shape.iter().enumerate() {
+            let parent = if index == 0 || *root { None } else { Some(pick.index(index)) };
+            // A child gets a subset of its parent's scopes, a root one of the pool.
+            let from: Vec<&str> = parent.map_or_else(|| POOL.to_vec(), |at| scopes[at].clone());
+            let bits = [1_u8, 2, 4, 8];
+            let mine: Vec<&str> = from
+                .iter()
+                .enumerate()
+                .filter(|(bit, _)| (mask & bits[*bit]) != 0)
+                .map(|(_, scope)| *scope)
+                .collect();
+            let with = TokenFields {
+                issued_by: parent.map(|at| acting(&db, ids[at])),
+                ..fields(&mine, None)
+            };
+            let owner = if *robots { &robot } else { &bob };
+            let byte = u8::try_from(index).unwrap().saturating_add(1);
+            let (_, _, created) = put(&db, owner, &format!("t{index}"), &with, byte, NOW);
+            ids.push(created.id);
+            parents.push(parent);
+            of_robot.push(*robots);
+            scopes.push(mine);
+        }
+        let role = if moderator { Role::Moderator } else { Role::User };
+        let _ = db
+            .put_service_account(&login("robot"), role, &Preconditions::default(), &ctx(NOW + 1, false))
+            .unwrap();
+        // The model, written without the store's helpers: a scope is allowed to an issuer of
+        // the service account when the issuer's scopes cover it and the new role has it.
+        let allowed = stuffcloud_core::policy::role_permissions(role);
+        let mut gone: Vec<bool> = Vec::new();
+        for (index, parent) in parents.iter().copied().enumerate() {
+            let lost = parent.is_some_and(|at| {
+                let issuer = Scopes::parse(scopes[at].iter().copied()).unwrap();
+                gone[at]
+                    || (of_robot[at]
+                        && !scopes[index].iter().all(|scope| {
+                            let wanted = stuffcloud_core::scope::Permission::parse(scope).unwrap();
+                            issuer.covers(wanted) && allowed.contains(&wanted)
+                        }))
+            });
+            gone.push(lost);
+        }
+        let alive = db.all_tokens(NOW + 1).unwrap();
+        for (index, id) in ids.iter().enumerate() {
+            let present = alive.iter().any(|token| token.id == *id);
+            proptest::prop_assert_eq!(present, !gone[index], "t{}", index);
+        }
+    }
+}
+
+// ----- A revoked or rotated token takes its unredeemed invitations along (#320) -----
+
+/// An invitation created by `actor` (the admin `admin_id` and the credential), the `n`th.
+fn invite(db: &Database, admin_id: i64, actor: &str, n: u8) -> i64 {
+    let hash = token_hash(&Token::from_bytes([n.saturating_add(100); 32]));
+    match db
+        .create_invitation(&hash, None, admin_id, actor, NOW + 3_600_000, NOW)
+        .unwrap()
+    {
+        crate::accounts::InvitationOutcome::Created(invitation) => invitation.id,
+        crate::accounts::InvitationOutcome::TooMany => panic!("too many invitations"),
+    }
+}
+
+fn pending(db: &Database) -> Vec<i64> {
+    db.pending_invitations(NOW)
+        .unwrap()
+        .into_iter()
+        .map(|invitation| invitation.id)
+        .collect()
+}
+
+fn invitation_rows(db: &Database, action: &str) -> Vec<(Option<String>, String)> {
+    db.audit_log()
+        .unwrap()
+        .into_iter()
+        .filter(|entry| entry.kind == "invitation" && entry.action == action)
+        .map(|entry| (entry.actor, entry.key))
+        .collect()
+}
+
+/// #320: revoking a token (with what it made), rotating it, revoking every token of an account,
+/// and a lower role that revokes a child each revoke the invitations the gone tokens created
+/// and nobody redeemed; invitations of a session and of other tokens stay. A dry run keeps
+/// them.
+#[test]
+fn a_revoked_or_rotated_token_takes_its_invitations_along() {
+    let (_dir, db) = db();
+    let alice = person(&db, "alice", Role::Admin);
+    let wide = fields(&["admin:users:write", "tokens:write"], None);
+    let (_, _, a) = put(&db, &alice, "a", &wide, 1, NOW);
+    let (_, _, b) = put(&db, &alice, "b", &wide, 2, NOW);
+    let (_, _, child) = put(
+        &db,
+        &alice,
+        "child",
+        &fields_by(&db, &["admin:users:write"], None, a.id),
+        3,
+        NOW,
+    );
+    let (_, _, d) = put(&db, &alice, "d", &wide, 4, NOW);
+    let by_a = invite(&db, alice.id, &token_actor(alice.id, a.id), 1);
+    let by_child = invite(&db, alice.id, &token_actor(alice.id, child.id), 2);
+    let by_b = invite(&db, alice.id, &token_actor(alice.id, b.id), 3);
+    let by_session = invite(&db, alice.id, &crate::auth::session_actor(alice.id), 4);
+    let by_d = invite(&db, alice.id, &token_actor(alice.id, d.id), 5);
+    // An actor that names the same token id with another owner is not the token.
+    let by_stranger = invite(
+        &db,
+        alice.id,
+        &token_actor(alice.id.saturating_add(50), a.id),
+        6,
+    );
+    let all = [by_a, by_child, by_b, by_session, by_d, by_stranger];
+    assert_eq!(pending(&db), all);
+    // A dry run of the revocation keeps everything.
+    assert!(matches!(
+        revoke(&db, &alice, "a", NOW + 1, true),
+        TokenRevoke::Revoked { .. }
+    ));
+    assert_eq!(pending(&db), all);
+    // Revoking `a` takes its invitation and its child's.
+    assert!(matches!(
+        revoke(&db, &alice, "a", NOW + 1, false),
+        TokenRevoke::Revoked { .. }
+    ));
+    assert_eq!(pending(&db), [by_b, by_session, by_d, by_stranger]);
+    assert_eq!(
+        invitation_rows(&db, "invitation.revoked"),
+        [
+            (Some("user:1/token:99".to_owned()), by_a.to_string()),
+            (Some("user:1/token:99".to_owned()), by_child.to_string()),
+        ]
+    );
+    // Rotating `b` takes its invitation.
+    assert!(matches!(
+        rotate_by(&db, &alice, "b", None, 12, NOW + 2),
+        TokenRotate::Rotated { .. }
+    ));
+    assert_eq!(pending(&db), [by_session, by_d, by_stranger]);
+    // Revoking every token of the account takes `d`'s; the session's and the look-alike stay.
+    let _ = db
+        .revoke_all_tokens(alice.id, &ctx(NOW + 3, false))
+        .unwrap();
+    assert_eq!(pending(&db), [by_session, by_stranger]);
+    assert_eq!(invitation_rows(&db, "invitation.revoked").len(), 4);
+}
+
+/// #320: a token revoked by the cascade of a lower role takes its invitations too.
+#[test]
+fn a_lower_role_takes_the_invitations_of_what_it_revokes() {
+    let (_dir, db) = db();
+    let tree = robot_tree(&db);
+    let by_foreign = invite(
+        &db,
+        tree.bob.id,
+        &token_actor(tree.bob.id, tree.foreign.id),
+        1,
+    );
+    let by_t = invite(
+        &db,
+        tree.robot.id,
+        &token_actor(tree.robot.id, tree.t.id),
+        2,
+    );
+    let _ = db
+        .put_service_account(
+            &login("robot"),
+            Role::User,
+            &Preconditions::default(),
+            &ctx(NOW + 1, false),
+        )
+        .unwrap();
+    assert_eq!(pending(&db), [by_t]);
+    assert!(!pending(&db).contains(&by_foreign));
 }

@@ -22,6 +22,7 @@ use stuffcloud_core::session::{Role, SessionAge, Timeouts, UserKind};
 use stuffcloud_core::token::Token;
 
 use crate::second_factor::forget_challenges;
+use crate::tokens::narrow_account_tokens;
 use crate::{Database, DbError};
 
 /// SHA-256 of a token, the only form in which tokens are stored.
@@ -488,8 +489,10 @@ impl Database {
 
     /// Changes the role of an account. A change of privilege ends every session of the
     /// account, and its open sign-in challenges too, so a session never carries a role it was
-    /// not created with; the account logs in again. Setting the same role changes nothing and
-    /// writes no audit row.
+    /// not created with; the account logs in again. A lower role also revokes every token that
+    /// a token of the account made beyond what that token may do now, with what it made, also
+    /// for other accounts (#320). Setting the same role changes nothing and writes no audit
+    /// row.
     ///
     /// # Errors
     ///
@@ -527,6 +530,9 @@ impl Database {
         // A login that the password step started under the old role finishes under the new one
         // only after the password is given again.
         let _challenges = forget_challenges(&tx, user_id)?;
+        // What the account's tokens made beyond what they may do under the new role goes, also
+        // for other accounts (#320).
+        let _revoked = narrow_account_tokens(&tx, user_id, actor, now)?;
         tx.commit()?;
         Ok(RoleChange {
             previous: user.role,

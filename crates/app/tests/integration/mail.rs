@@ -208,6 +208,62 @@ async fn the_features_follow_the_settings() {
     assert_eq!(app.get(FEATURES).await.json(), json!({"mail": false}));
 }
 
+/// Regression of #320: a leaked token with `admin:settings:write` pointed the `smtp` group at a
+/// server of its own, asked for the reset mail of a person and redeemed the link: a lasting
+/// session of a person from a token. Every write of the group needs a browser session that just
+/// proved the password (ADR 0026), so the mail still goes to the operator's server.
+#[tokio::test]
+async fn a_token_cannot_redirect_reset_mail() {
+    let app = TestApp::with_mail(Policy::Production);
+    let admin = admin(&app).await;
+    let _alice = account(&app, "alice", Some("alice@example.org"), Role::User).await;
+    configure(&app, &admin).await;
+    let leaked = app.token_for(
+        admin.session.user.id,
+        "ops",
+        &["admin:settings:write", "admin:settings:read"],
+        None,
+    );
+    let token = [crate::common::bearer(&leaked)];
+    let mut rogue = smtp_body();
+    rogue["host"] = json!("mail.attacker.test");
+    rogue["port"] = json!(25);
+    rogue["security"] = json!("none");
+    rogue["username"] = Value::Null;
+    rogue["password"] = Value::Null;
+    // Neither a change nor a removal, not even as a dry run, whatever the token's scopes.
+    for path in [SMTP.to_owned(), format!("{SMTP}?dry_run=true")] {
+        app.call(Method::PUT, &path, &token, Some(&rogue))
+            .await
+            .assert_problem(403, "forbidden");
+        app.call(Method::DELETE, &path, &token, None)
+            .await
+            .assert_problem(403, "forbidden");
+    }
+    // The token still reads the group: reading turns nobody into a session.
+    let read = app.call(Method::GET, SMTP, &token, None).await;
+    assert_eq!(read.status, 200, "{}", read.text());
+    assert_eq!(read.json()["host"], "smtp.example.com");
+    // Six minutes after its login the admin's session steps up first, and changes nothing.
+    app.clock.advance(6 * 60_000);
+    app.call(Method::PUT, SMTP, &admin.write_headers(), Some(&rogue))
+        .await
+        .assert_problem(403, "step-up-required");
+    app.call(Method::DELETE, SMTP, &admin.write_headers(), None)
+        .await
+        .assert_problem(403, "step-up-required");
+    let stored = app.db.get("settings", "smtp").unwrap().unwrap().body;
+    assert!(stored.contains("smtp.example.com"), "{stored}");
+    assert!(!stored.contains("attacker"), "{stored}");
+    // The reset mail goes to the operator's server, as configured by the session.
+    assert_eq!(ask(&app, "alice").await.status, 202);
+    until(|| app.mail.sent().len() == 1).await;
+    let servers = app.mail.servers();
+    assert_eq!(servers.len(), 1);
+    assert_eq!(servers[0].host, "smtp.example.com");
+    assert_eq!(app.mail.sent()[0].to.as_str(), "alice@example.org");
+}
+
 #[tokio::test]
 async fn a_reset_mail_arrives_with_a_link_that_works_once() {
     let app = TestApp::with_mail(Policy::Production);

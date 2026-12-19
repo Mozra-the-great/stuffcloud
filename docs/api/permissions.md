@@ -82,12 +82,12 @@ permission; it grants only what it has itself (A-08, ADR 0023).
 | DELETE | `/api/v1/settings/reserved-names` | `admin:settings:write` |
 | GET | `/api/v1/settings/reserved-names` | public |
 | PUT | `/api/v1/settings/reserved-names` | `admin:settings:write` |
-| DELETE | `/api/v1/settings/signup` | `admin:settings:write` |
+| DELETE | `/api/v1/settings/signup` | `admin:settings:write` with step-up |
 | GET | `/api/v1/settings/signup` | public |
-| PUT | `/api/v1/settings/signup` | `admin:settings:write` |
-| DELETE | `/api/v1/settings/smtp` | `admin:settings:write` |
+| PUT | `/api/v1/settings/signup` | `admin:settings:write` with step-up |
+| DELETE | `/api/v1/settings/smtp` | `admin:settings:write` with step-up |
 | GET | `/api/v1/settings/smtp` | `admin:settings:read` |
-| PUT | `/api/v1/settings/smtp` | `admin:settings:write` |
+| PUT | `/api/v1/settings/smtp` | `admin:settings:write` with step-up |
 | DELETE | `/api/v1/settings/tokens` | `admin:settings:write` |
 | GET | `/api/v1/settings/tokens` | public |
 | PUT | `/api/v1/settings/tokens` | `admin:settings:write` |

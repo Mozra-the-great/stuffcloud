@@ -96,3 +96,46 @@ The tests: `crates/db/src/tokens_tests.rs` (subtree, issuer gone and narrowed, a
 that no token rotates or changes a token outside its subtree), `crates/app/src/tokens_tests.rs`,
 `crates/app/tests/integration/tokens.rs` (person and admin routes) and the regression entry in
 `crates/core/tests/regression.rs`.
+
+## Addendum: the owner's role as it is now, a lower role narrows the tree, invitations go with their token (#320, 2026-12-19)
+
+The security review of #317 found the last path by which a token became a person's session (the
+`smtp` settings group; decided in [ADR 0026](0026-step-up-for-mail-and-sign-up-settings.md)) and
+two gaps around this record's cascade. This addendum fills them; it changes no decision above or
+of ADR 0023.
+
+1. **What a token may grant is its scopes within its owner's role now.** The issuer of a request
+   (`Grantor::of`) takes the owner's role when the request is authenticated, and the store
+   checked the acting token's stored scopes only. A role lowered while the request ran therefore
+   still let the token grant, change to or rotate a token with a scope the role no longer has.
+   The write's transaction now reads the acting token's row with its owner's role in the same
+   query and bounds the write by the token's effective scopes (its scopes within that role,
+   `stuffcloud_core::policy::effective`); beyond them the answer is 403 and nothing changes, as
+   for a token narrowed meanwhile (decision 2 of the #317 addendum). Narrowing a token with a
+   `PUT` revokes the children beyond its new scopes within its owner's role in the same way.
+2. **A lower role narrows every token of the account at once.** Lowering the role of a service
+   account (`PUT /api/v1/admin/service-accounts/{login}`) or of a person (`set_role`) revokes, in
+   the same transaction, every token that a token of the account made beyond what that token may
+   do under the new role, with everything it made, also tokens of other accounts (a token with
+   `admin:tokens:write` makes tokens for service accounts); each revocation is audited as
+   `token.revoked` by the actor of the change. The account's own tokens are not changed: their
+   stored scopes stay and the role bounds them at every request, so raising the role again gives
+   them back; what they made beyond the lower role does not come back. A higher role revokes
+   nothing. After the change every live token lies within what its issuer may do now.
+3. **A revoked or rotated token takes its unredeemed invitations along.** Revoking a token (with
+   its descendants), rotating it (with its descendants), revoking every token of an account,
+   deleting a service account, redeeming a password reset, logging out everywhere with the
+   tokens, and the cascades of decisions 2 and of the ADR 0023 addendum revoke the invitations
+   that one of the revoked or rotated tokens created and nobody has redeemed, each audited as
+   `invitation.revoked` by the actor of the revocation. The token that created an invitation is
+   the actor of its `invitation.created` audit row (`user:<id>/token:<id>`), written in the
+   transaction that stores the invitation and never purged, so no migration is needed. An
+   invitation that a session created, and one whose token merely expired, stays: an expiry is
+   not a sign of a leak. Decision 4 of the #317 addendum (invitations by token are accepted)
+   stays; this bounds what such an invitation outlives.
+
+The tests: `crates/db/src/tokens_tests.rs` (a role lowered behind a request, the cascade of a
+lower role for a service account and a person, a property test that after any lower role
+exactly the tokens on a chain with a token beyond its issuer's effective scopes are gone, the
+invitations of revoked, rotated and cascaded tokens) and the regression entries in
+`crates/core/tests/regression.rs`.

@@ -84,9 +84,16 @@ fn v1(path: &str) -> String {
 /// A password reset link for an account is `Requirement::StepUp(admin:users:write)` (#299): it
 /// turns whoever holds it into a lasting interactive session of a person, so only a browser
 /// session that entered its password a moment ago may ask, never a time-limited API token.
+///
+/// For the same reason every write of the settings groups `smtp` and `signup` is
+/// `Requirement::StepUp(admin:settings:write)` (#320, ADR 0026): the `smtp` group decides where
+/// the reset mail goes (a server of one's own receives every reset link), the `signup` group
+/// whether anyone may register a lasting account. The other settings groups turn nobody into a
+/// session or an account and stay `admin:settings:write`.
 fn table(endpoints: Endpoints) -> Endpoints {
     let read_settings = Requirement::Permit(Permission::new(Area::AdminSettings, Level::Read));
     let write_settings = Requirement::Permit(Permission::new(Area::AdminSettings, Level::Write));
+    let step_up_settings = Requirement::StepUp(Permission::new(Area::AdminSettings, Level::Write));
     let read_account = Requirement::Permit(Permission::new(Area::Account, Level::Read));
     // A change of how the account is protected needs the password again (A-05, ADR 0020).
     let step_up_account = Requirement::StepUp(Permission::new(Area::Account, Level::Write));
@@ -147,11 +154,11 @@ fn table(endpoints: Endpoints) -> Endpoints {
             delete_reserved_names,
         )
         .get(&v1(SIGNUP_PATH), Requirement::Public, get_signup)
-        .put(&v1(SIGNUP_PATH), write_settings, put_signup)
-        .delete(&v1(SIGNUP_PATH), write_settings, delete_signup)
+        .put(&v1(SIGNUP_PATH), step_up_settings, put_signup)
+        .delete(&v1(SIGNUP_PATH), step_up_settings, delete_signup)
         .get(&v1(SMTP_PATH), read_settings, get_smtp)
-        .put(&v1(SMTP_PATH), write_settings, put_smtp)
-        .delete(&v1(SMTP_PATH), write_settings, delete_smtp)
+        .put(&v1(SMTP_PATH), step_up_settings, put_smtp)
+        .delete(&v1(SMTP_PATH), step_up_settings, delete_smtp)
         .get(&v1(APPEARANCE_PATH), Requirement::Public, get_appearance)
         .put(&v1(APPEARANCE_PATH), write_settings, put_appearance)
         .delete(&v1(APPEARANCE_PATH), write_settings, delete_appearance);

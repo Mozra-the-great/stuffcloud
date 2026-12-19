@@ -1197,3 +1197,163 @@ async fn an_admin_revokes_all_tokens_of_an_account() {
     .await
     .assert_problem(400, "bad-request");
 }
+
+// ----- A token changes and rotates only itself and what it made (#317) -----
+
+const FOREIGN: &str = "a token changes or rotates only itself and the tokens it made";
+
+/// Regression of #317: a token rotated a token of its account that it did not make, and its own
+/// parent, got their secrets and so escaped the cascade; and it changed them through `PUT`.
+#[tokio::test]
+async fn a_token_rotates_and_changes_only_itself_and_what_it_made() {
+    let app = TestApp::new(Policy::Production);
+    let (robot, parent, _parent_id) = robot_with_parent(&app);
+    // A token of the same account that the session made, within the parent.
+    let peer = app.token_for(robot.id, "peer", &["sites:read"], None);
+    let child = make_child(&app, &parent, "child").await;
+    // The child may make tokens too: it then rotates its own parent, which it did not make.
+    let wide = app
+        .call(
+            Method::PUT,
+            &format!("{TOKENS}/wide"),
+            &[bearer(&parent)],
+            Some(&json!({"scopes": ["tokens:write", "sites:read"], "expires_at": null})),
+        )
+        .await;
+    assert_eq!(wide.status.as_u16(), 201, "{}", wide.text());
+    let wide = secret_in(&wide);
+    for (secret, name) in [
+        (&parent, "peer"),
+        (&wide, "test"),
+        (&wide, "peer"),
+        (&wide, "child"),
+    ] {
+        let rotate = app
+            .call(
+                Method::POST,
+                &format!("{TOKENS}/{name}/rotate"),
+                &[bearer(secret)],
+                None,
+            )
+            .await
+            .problem(403, "forbidden");
+        assert_eq!(rotate["detail"], FOREIGN, "{name}");
+        let change = app
+            .call(
+                Method::PUT,
+                &format!("{TOKENS}/{name}"),
+                &[bearer(secret)],
+                Some(&json!({"scopes": ["sites:read"], "expires_at": null})),
+            )
+            .await
+            .problem(403, "forbidden");
+        assert_eq!(change["detail"], FOREIGN, "{name}");
+    }
+    // Every secret still works; nothing was rotated or changed.
+    for secret in [&parent, &peer, &child, &wide] {
+        assert!(alive(&app, secret).await);
+    }
+    assert!(audit_rows(&app, "token.rotated").is_empty());
+    assert!(audit_rows(&app, "token.updated").is_empty());
+    // What it made it rotates and changes; its own new secret ends the child's old one.
+    let rotated = app
+        .call(
+            Method::POST,
+            &format!("{TOKENS}/child/rotate"),
+            &[bearer(&parent)],
+            None,
+        )
+        .await;
+    assert_eq!(rotated.status.as_u16(), 200, "{}", rotated.text());
+    assert!(!alive(&app, &child).await);
+    let narrowed = app
+        .call(
+            Method::PUT,
+            &format!("{TOKENS}/child"),
+            &[bearer(&parent)],
+            Some(&json!({"scopes": [], "expires_at": null})),
+        )
+        .await;
+    assert_eq!(narrowed.json()["result"], "updated", "{}", narrowed.text());
+    // Revoking the parent takes everything it made, the rotated child included.
+    let fresh = secret_in(&rotated);
+    let revoked = app
+        .call(
+            Method::DELETE,
+            &format!("{TOKENS}/test"),
+            &[bearer(&parent)],
+            None,
+        )
+        .await;
+    assert_eq!(revoked.status.as_u16(), 200, "{}", revoked.text());
+    assert!(!alive(&app, &fresh).await);
+    assert!(!alive(&app, &wide).await);
+    assert!(alive(&app, &peer).await);
+}
+
+/// Regression of #317, the admin route: a token with `admin:tokens:write` rotated and changed a
+/// service account's token that it did not make.
+#[tokio::test]
+async fn an_admin_token_rotates_only_the_service_tokens_it_made() {
+    let app = TestApp::new(Policy::Production);
+    let robot = app
+        .db
+        .create_user("robot", UserKind::Service, Role::User, None, 1)
+        .unwrap();
+    let deploy = app.token_for(robot.id, "deploy", &["sites:read"], None);
+    let ops = app.service_token("ops", Role::Admin, &["admin:tokens:write", "sites:read"]);
+    let path = format!("{ADMIN_TOKENS}/robot/tokens/deploy");
+    let rotate = app
+        .call(
+            Method::POST,
+            &format!("{path}/rotate"),
+            &[bearer(&ops)],
+            None,
+        )
+        .await
+        .problem(403, "forbidden");
+    assert_eq!(rotate["detail"], FOREIGN);
+    let change = app
+        .call(
+            Method::PUT,
+            &path,
+            &[bearer(&ops)],
+            Some(&json!({"scopes": [], "expires_at": null})),
+        )
+        .await
+        .problem(403, "forbidden");
+    assert_eq!(change["detail"], FOREIGN);
+    assert!(alive(&app, &deploy).await);
+    // A token it makes for the service account it may rotate and change.
+    let made_path = format!("{ADMIN_TOKENS}/robot/tokens/made");
+    let made = app
+        .call(
+            Method::PUT,
+            &made_path,
+            &[bearer(&ops)],
+            Some(&json!({"scopes": ["sites:read"], "expires_at": null})),
+        )
+        .await;
+    assert_eq!(made.status.as_u16(), 201, "{}", made.text());
+    let made = secret_in(&made);
+    let rotated = app
+        .call(
+            Method::POST,
+            &format!("{made_path}/rotate"),
+            &[bearer(&ops)],
+            None,
+        )
+        .await;
+    assert_eq!(rotated.status.as_u16(), 200, "{}", rotated.text());
+    assert!(!alive(&app, &made).await);
+    assert!(alive(&app, &secret_in(&rotated)).await);
+    let changed = app
+        .call(
+            Method::PUT,
+            &made_path,
+            &[bearer(&ops)],
+            Some(&json!({"scopes": [], "expires_at": null})),
+        )
+        .await;
+    assert_eq!(changed.json()["result"], "updated", "{}", changed.text());
+}

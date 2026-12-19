@@ -20,7 +20,10 @@
 //!   ([`TokenMeta::issued_by`]); revoking or rotating the parent, or narrowing it, revokes the
 //!   children that no longer lie within it and what they made (listed in the answer as
 //!   `cascaded`), and "revoke all tokens of an account" ([`revoke_all_tokens`]) takes the
-//!   descendants with it.
+//!   descendants with it. A token changes or rotates only itself and the tokens it made
+//!   (#317, ADR 0025 addendum): nothing it can reach escapes that cascade. The store checks it
+//!   in the write's transaction against the token as it is then, selected by id and the hash of
+//!   the secret the request authenticated with ([`Grantor::acting`]).
 //! - **Rate limits** are kept per token ([`TokenPaces`], the pace [`TOKEN_PACE`]), in memory,
 //!   bounded; a restart forgets them.
 
@@ -44,9 +47,9 @@ use stuffcloud_core::settings::TokenLimits;
 use stuffcloud_core::throttle::Pace;
 use stuffcloud_db::tokens::service_account_etag;
 use stuffcloud_db::{
-    ApiToken, Change, Database, DbError, IssuedSecret, MAX_TOKENS_PER_ACCOUNT, Preconditions,
-    ServiceDelete, ServiceWrite, TokenFields, TokenRevoke, TokenRevokeAll, TokenRotate, TokenWrite,
-    User, WriteContext, token_hash,
+    ActingToken, ApiToken, Change, Database, DbError, IssuedSecret, MAX_TOKENS_PER_ACCOUNT,
+    Preconditions, ServiceDelete, ServiceWrite, TokenFields, TokenHash, TokenRevoke,
+    TokenRevokeAll, TokenRotate, TokenWrite, User, WriteContext, token_hash,
 };
 use utoipa::ToSchema;
 
@@ -340,6 +343,8 @@ pub enum Grantor {
         expires_at: Option<i64>,
         /// Its internal id: the tokens it makes record it as their issuer.
         token_id: i64,
+        /// The hash of the secret the request authenticated with (#317).
+        token_hash: TokenHash,
     },
     /// The operator on the host (command line, bootstrap): no issuer limit.
     Operator,
@@ -355,6 +360,7 @@ impl Grantor {
                 has,
                 expires_at: caller.expires_at,
                 token_id: caller.token_id,
+                token_hash: caller.token_hash,
             },
             Authentication::Anonymous | Authentication::Session(_) => Self::Session(has),
         }
@@ -373,11 +379,20 @@ impl Grantor {
         }
     }
 
-    /// The token that makes what this grantor makes (`None`: a session or the operator).
+    /// The API token that sends the request (`None`: a session or the operator): what it
+    /// makes records it as the issuer, and it changes or rotates only itself and what it made,
+    /// while it still has the secret the request authenticated with (#317).
     #[must_use]
-    pub const fn issued_by(&self) -> Option<i64> {
+    pub const fn acting(&self) -> Option<ActingToken> {
         match self {
-            Self::Token { token_id, .. } => Some(*token_id),
+            Self::Token {
+                token_id,
+                token_hash,
+                ..
+            } => Some(ActingToken {
+                id: *token_id,
+                hash: *token_hash,
+            }),
             Self::Session(_) | Self::Operator => None,
         }
     }
@@ -433,6 +448,16 @@ fn service_not_found(login: &str) -> Problem {
         format!("service account {login:?} does not exist"),
     )
 }
+
+/// The detail of the 403 for a token that changes or rotates a token outside its subtree.
+const FOREIGN_TOKEN: &str = "a token changes or rotates only itself and the tokens it made";
+
+/// The detail of the 401 for a request whose token lost its secret while it ran.
+const ISSUER_GONE: &str =
+    "the API token of this request was revoked, rotated or has expired while it ran";
+
+/// The detail of the 403 for a write beyond the requesting token as it is now.
+const BEYOND_ISSUER: &str = "the API token of this request no longer holds what the token asks for (it was narrowed while the request ran); read both again and retry";
 
 fn precondition_failed() -> Problem {
     Problem::with_detail(
@@ -613,9 +638,10 @@ pub fn read_token(
 ///
 /// # Errors
 ///
-/// 400 (name), 401 (the issuing token was revoked while the request ran), 403 (wider than the
-/// issuer, a person's token through the admin routes), 404 (account), 409 (the account holds too
-/// many tokens), 412, 422 (every broken rule), 500.
+/// 400 (name), 401 (the issuing token was revoked, rotated or expired while the request ran),
+/// 403 (wider than the issuer, also as the issuer is now; a token changes only itself and the
+/// tokens it made; a person's token through the admin routes), 404 (account), 409 (the account
+/// holds too many tokens), 412, 422 (every broken rule), 500.
 pub fn put_token(
     db: &Database,
     request: &TokenRequest,
@@ -637,7 +663,7 @@ pub fn put_token(
     let fields = TokenFields {
         scopes: spec.scope_set(),
         expires_at: spec.expiry(),
-        issued_by: request.grantor.issued_by(),
+        issued_by: request.grantor.acting(),
     };
     let outcome = db
         .put_token(
@@ -664,8 +690,14 @@ pub fn put_token(
         TokenWrite::IssuerGone => {
             return Err(Problem::with_detail(
                 ProblemKind::Unauthenticated,
-                "the API token of this request was revoked while it ran",
+                ISSUER_GONE,
             ));
+        }
+        TokenWrite::ForeignToken => {
+            return Err(Problem::with_detail(ProblemKind::Forbidden, FOREIGN_TOKEN));
+        }
+        TokenWrite::BeyondIssuer => {
+            return Err(Problem::with_detail(ProblemKind::Forbidden, BEYOND_ISSUER));
         }
     };
     let before = written.previous.as_ref().map(spec_value);
@@ -682,11 +714,13 @@ pub fn put_token(
 }
 
 /// Gives a token the new secret `secret`, after checking it like issuing the same token anew.
+/// A token rotates only itself and the tokens it made (#317).
 ///
 /// # Errors
 ///
-/// 403, 404, 412, 422 (the token no longer meets the rules, e.g. a lower maximum for admin
-/// scopes), 500.
+/// 401 (the requesting token was revoked, rotated or expired while the request ran), 403
+/// (wider than the requesting token, or not made by it), 404, 412, 422 (the token no longer
+/// meets the rules, e.g. a lower maximum for admin scopes), 500.
 pub fn rotate_token(
     db: &Database,
     request: &TokenRequest,
@@ -720,8 +754,16 @@ pub fn rotate_token(
         if_match: Some(Condition::Tags(vec![tag])),
         if_none_match: None,
     };
+    let acting = request.grantor.acting();
     match db
-        .rotate_token(owner.id, name.as_str(), &issued(secret), &seen, ctx)
+        .rotate_token(
+            owner.id,
+            name.as_str(),
+            &issued(secret),
+            acting.as_ref(),
+            &seen,
+            ctx,
+        )
         .map_err(|error| internal(&error))?
     {
         TokenRotate::Rotated { token, revoked } => Ok(TokenRotated {
@@ -732,6 +774,16 @@ pub fn rotate_token(
         }),
         TokenRotate::NotFound => Err(token_not_found(name.as_str())),
         TokenRotate::PreconditionFailed => Err(precondition_failed()),
+        TokenRotate::IssuerGone => Err(Problem::with_detail(
+            ProblemKind::Unauthenticated,
+            ISSUER_GONE,
+        )),
+        TokenRotate::ForeignToken => {
+            Err(Problem::with_detail(ProblemKind::Forbidden, FOREIGN_TOKEN))
+        }
+        TokenRotate::BeyondIssuer => {
+            Err(Problem::with_detail(ProblemKind::Forbidden, BEYOND_ISSUER))
+        }
     }
 }
 

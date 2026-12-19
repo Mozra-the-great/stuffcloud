@@ -241,6 +241,7 @@ fn authentication(caller: &Caller, id: i64, now: i64) -> Authentication {
             scopes: Scopes::parse(scopes.iter().copied()).unwrap(),
             token_id: id,
             expires_at: None,
+            token_hash: [0; 32],
         }),
     }
 }

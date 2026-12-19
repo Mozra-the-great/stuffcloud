@@ -55,7 +55,7 @@ use stuffcloud_core::session::Timeouts;
 use stuffcloud_core::token::{TOKEN_BYTES, Token, constant_time_eq};
 use stuffcloud_db::auth::{LOGIN_REFUSED, USER_KIND, actor, session_actor, token_actor};
 use stuffcloud_db::{
-    DbError, NewSession, Rotation, Session, SessionLookup, TokenLookup, User, token_hash,
+    DbError, NewSession, Rotation, Session, SessionLookup, TokenHash, TokenLookup, User, token_hash,
 };
 
 use crate::problem::{Problem, ProblemKind};
@@ -115,6 +115,10 @@ pub struct ApiCaller {
     /// When the token expires (Unix milliseconds; `None`: never). A token issues only tokens
     /// that expire no later.
     pub expires_at: Option<i64>,
+    /// The hash of the secret the request authenticated with: a write of a token selects the
+    /// token by id and this hash in its transaction, so a token rotated, revoked or expired
+    /// while the request ran does nothing (#317).
+    pub token_hash: TokenHash,
 }
 
 /// Who sent a request. Every request that passed [`authenticate`] carries one as an
@@ -391,6 +395,7 @@ async fn resolve_token(state: &AppState, secret: &ApiSecret) -> Result<TokenChec
         scopes: token.scopes,
         token_id: token.id,
         expires_at: token.expires_at,
+        token_hash: hash,
     }))
 }
 
@@ -825,6 +830,7 @@ mod tests {
             scopes: Scopes::none(),
             token_id: 8,
             expires_at: None,
+            token_hash: [0; 32],
         });
         assert_eq!(token.actor().as_deref(), Some("user:3/token:8"));
     }

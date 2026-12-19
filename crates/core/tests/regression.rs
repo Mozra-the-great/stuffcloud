@@ -1243,3 +1243,23 @@ fn a_child_does_not_keep_what_its_issuer_lost() {
         Some(1_800_000_000_000)
     ));
 }
+
+/// #317: a token rotated and changed tokens it did not make, its own parent among them, because
+/// the only question asked was whether the target lies within the token. A parent with the same
+/// scopes and expiry lies within its child just as the child lies within it, so "within" cannot
+/// tell a descendant from an ancestor or a stranger: the store also asks whether the target
+/// descends from the acting token (`crates/db/src/tokens.rs`, `in_subtree`; tested there and in
+/// the `app` tests of the same name).
+#[test]
+fn lying_within_a_token_does_not_make_a_token_its_descendant() {
+    use stuffcloud_core::api_token::within_issuer;
+    use stuffcloud_core::scope::Scopes;
+    let same = Scopes::parse(["tokens:write", "sites:read"]).unwrap();
+    let narrower = Scopes::parse(["sites:read"]).unwrap();
+    // Parent and child alike: each lies within the other.
+    assert!(within_issuer(&same, None, &same, None));
+    // A stranger narrower than the token lies within it too.
+    assert!(within_issuer(&same, None, &narrower, None));
+    // Only the other way round does "within" refuse.
+    assert!(!within_issuer(&narrower, None, &same, None));
+}

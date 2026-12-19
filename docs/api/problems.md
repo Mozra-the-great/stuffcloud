@@ -46,7 +46,10 @@ treated as anonymous. Other schemes (`Basic`, ...) are ignored. A well-formed `B
 that is no live API token (A-08, ADR 0023: not a secret at all, never issued, revoked, rotated
 away or expired) gets the detail "the bearer token is not a valid API token (unknown, revoked or
 expired)"; the request never falls back to the session cookie, and every request looks the
-token up again, so a revoked token fails at its next request.
+token up again, so a revoked token fails at its next request. A token that creates, changes or
+rotates a token and is revoked, rotated or expires while that request runs gets "the API token of
+this request was revoked, rotated or has expired while it ran" (#317): the write selects the token
+by its id and the secret the request carried, in the same transaction, and does nothing.
 
 <a id="invalid-credentials"></a>
 ## invalid-credentials (401)
@@ -68,7 +71,11 @@ refusal of an authenticated account is written to the audit log. API tokens (ADR
 refusals of the handler: a token asked for scopes it does not have itself ("the issuer does not
 have ... itself; a token can only grant scopes it has"; a session may grant only what its account
 may do), and an admin asked to issue or rotate a person's token (an admin issues tokens for
-service accounts only).
+service accounts only). A token changes (`PUT` on an existing token) or rotates only itself and
+the tokens it made, directly or through others, also through the admin routes ("a token changes
+or rotates only itself and the tokens it made", #317, ADR 0025 addendum); and a token narrowed
+while its request ran grants nothing beyond what it holds then ("the API token of this request
+no longer holds what the token asks for ...").
 
 <a id="step-up-required"></a>
 ## step-up-required (403)

@@ -290,9 +290,9 @@ pub enum Issued {
     AdminAccount,
 }
 
-/// Issues a password reset link for `login` (`actor`: the admin whose browser session asked
-/// for it, `None` for the operator's command line). Shared by the API and `stuffcloud-app
-/// reset-link`.
+/// Issues a password reset link for `login` (`requested_by`: the admin who asked for it and the
+/// audit actor of the request, [`Authentication::actor`] (#317); `None` for the operator's
+/// command line). Shared by the API and `stuffcloud-app reset-link`.
 ///
 /// # Errors
 ///
@@ -301,7 +301,7 @@ pub fn issue_reset_link(
     db: &stuffcloud_db::Database,
     app: &Origin,
     login: &Login,
-    actor: Option<i64>,
+    requested_by: Option<(i64, &str)>,
     now: i64,
 ) -> Result<Issued, String> {
     let mut bytes = [0_u8; stuffcloud_core::token::TOKEN_BYTES];
@@ -309,7 +309,7 @@ pub fn issue_reset_link(
     let token = Token::from_bytes(bytes);
     let expires_at = now.saturating_add(RESET_TTL_MS);
     let issued = db
-        .issue_password_reset(login, &token_hash(&token), actor, expires_at, now)
+        .issue_password_reset(login, &token_hash(&token), requested_by, expires_at, now)
         .map_err(|error| error.to_string())?;
     Ok(match issued {
         ResetIssue::Issued(_user) => Issued::Link(ResetLink {
@@ -330,7 +330,7 @@ async fn reset_inner(
     request: Request<Body>,
 ) -> Result<Response, Problem> {
     let (parts, _body) = request.into_parts();
-    let (admin, _actor) = admin_actor(&parts)?;
+    let (admin, actor) = admin_actor(&parts)?;
     let missing = || {
         Problem::with_detail(
             ProblemKind::NotFound,
@@ -342,7 +342,13 @@ async fn reset_inner(
     let now = state.now_millis();
     let issued = state
         .db_outcome(move |db| {
-            Ok::<_, stuffcloud_db::DbError>(issue_reset_link(db, &app, &login, Some(admin), now))
+            Ok::<_, stuffcloud_db::DbError>(issue_reset_link(
+                db,
+                &app,
+                &login,
+                Some((admin, actor.as_str())),
+                now,
+            ))
         })
         .await?
         .map_err(|error| Problem::internal(&error))?
@@ -407,6 +413,40 @@ mod tests {
         );
     }
 
+    /// #317: the audit row of a reset link names the actor of the request (the account and the
+    /// credential), not a session the hard-wired way; the command line has none.
+    #[test]
+    fn the_reset_audit_row_names_the_actor_of_the_request() {
+        use stuffcloud_core::session::{Role, UserKind};
+
+        let dir = tempfile::tempdir().unwrap();
+        let db = stuffcloud_db::Database::open(&dir.path().join("r.sqlite3")).unwrap();
+        let _ = db.migrate().unwrap();
+        let admin = db
+            .create_user("admin", UserKind::Person, Role::Admin, None, 1)
+            .unwrap();
+        let _alice = db
+            .create_user("alice", UserKind::Person, Role::User, None, 1)
+            .unwrap();
+        let app = Origin::parse(b"https://app.example.com").unwrap();
+        let alice = Login::parse("alice").unwrap();
+        let as_token = format!("user:{}/token:9", admin.id);
+        for requested_by in [Some((admin.id, as_token.as_str())), None] {
+            assert!(matches!(
+                issue_reset_link(&db, &app, &alice, requested_by, 1_000).unwrap(),
+                Issued::Link(_)
+            ));
+        }
+        let actors: Vec<Option<String>> = db
+            .audit_log()
+            .unwrap()
+            .into_iter()
+            .filter(|entry| entry.action == "password.reset_issued")
+            .map(|entry| entry.actor)
+            .collect();
+        assert_eq!(actors, [Some(as_token), None]);
+    }
+
     #[test]
     fn handlers_refuse_a_request_without_an_account() {
         let parts = Request::new(()).into_parts().0;
@@ -449,6 +489,7 @@ mod tests {
             scopes: Scopes::none(),
             token_id: 9,
             expires_at: None,
+            token_hash: [0; 32],
         }));
         assert_eq!(
             admin_actor(&parts).unwrap(),

@@ -25,6 +25,11 @@
 //!   account ([`Database::revoke_all_tokens`]) takes their descendants with them, and so do
 //!   deleting a service account, redeeming a password reset and ending every session with
 //!   the tokens ([`Database::end_user_sessions_and_tokens`]).
+//! - A token that sends a write ([`ActingToken`], #317) changes or rotates only itself and the
+//!   tokens it made, directly or through others, so nothing it can reach escapes the cascade.
+//!   The write selects it by its id and the hash of the secret the request authenticated with,
+//!   inside the write's transaction: a token revoked, rotated or expired while its request ran
+//!   does nothing, and one narrowed meanwhile grants nothing beyond what it holds now.
 //! - Every change is a security event in the audit log with internal ids only (`user:<id>`,
 //!   followed by `/session` or `/token:<id>` when the credential is known, or `bootstrap` as the
 //!   actor, the token's or account's id as the key): no name, no prefix, no secret, no hash.
@@ -101,6 +106,18 @@ impl ApiToken {
     }
 }
 
+/// The API token that sends a write of a token (#317): its id and the hash of the secret the
+/// request authenticated with. The write selects the token by both inside its transaction, so a
+/// token that was revoked, rotated or has expired since the request was authenticated does
+/// nothing ([`TokenWrite::IssuerGone`], [`TokenRotate::IssuerGone`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ActingToken {
+    /// Internal id of the token.
+    pub id: i64,
+    /// SHA-256 of the secret the request authenticated with ([`crate::token_hash`]).
+    pub hash: TokenHash,
+}
+
 /// What a token may do: what [`Database::put_token`] writes.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TokenFields {
@@ -108,10 +125,12 @@ pub struct TokenFields {
     pub scopes: Scopes,
     /// The expiry (Unix milliseconds); `None`: never.
     pub expires_at: Option<i64>,
-    /// The token that makes it, when a token does. Used only when the write creates the token
-    /// (the provenance of an existing token never changes, and it is not part of its entity
-    /// tag).
-    pub issued_by: Option<i64>,
+    /// The API token that sends the write, when one does (`None`: a browser session, the
+    /// command line or the bootstrap). A create records it as the new token's issuer (the
+    /// provenance of an existing token never changes, and it is not part of its entity tag);
+    /// a change is allowed only for the token itself and the tokens it made, and every write
+    /// must lie within it as it is now (#317).
+    pub issued_by: Option<ActingToken>,
 }
 
 /// The stored form of a new secret: its hash and its visible prefix.
@@ -160,9 +179,16 @@ pub enum TokenWrite {
     LimitReached,
     /// The owner does not exist (any more).
     UnknownOwner,
-    /// The token that was to make the new one no longer exists (it was revoked while the
-    /// request ran); nothing was written.
+    /// The token that sends the write no longer has the secret the request authenticated with
+    /// (it was revoked, rotated or has expired while the request ran); nothing was written.
     IssuerGone,
+    /// The token written exists and is neither the token that sends the write nor one it made,
+    /// directly or through others: a token changes only itself and its descendants (#317);
+    /// nothing was written.
+    ForeignToken,
+    /// The fields do not lie within the token that sends the write as it is now (it was
+    /// narrowed while the request ran); nothing was written.
+    BeyondIssuer,
 }
 
 /// Result of [`Database::rotate_token`].
@@ -180,6 +206,15 @@ pub enum TokenRotate {
     NotFound,
     /// A precondition failed; nothing changed.
     PreconditionFailed,
+    /// The token that sends the rotation no longer has the secret the request authenticated
+    /// with (it was revoked, rotated or has expired while the request ran); nothing changed.
+    IssuerGone,
+    /// The token is neither the one that sends the rotation nor one it made, directly or
+    /// through others: a token rotates only itself and its descendants (#317); nothing changed.
+    ForeignToken,
+    /// The token does not lie within the one that sends the rotation as it is now; nothing
+    /// changed.
+    BeyondIssuer,
 }
 
 /// Result of [`Database::revoke_token`].
@@ -502,13 +537,39 @@ fn revoke_beyond(
     Ok(revoked)
 }
 
-/// Whether a token with this id exists.
-fn token_exists(conn: &Connection, id: i64) -> Result<bool, DbError> {
+/// The live row of the token that sends a write, selected by its id and the hash of the secret
+/// the request authenticated with: `None` when it was revoked, rotated or has expired since
+/// (#317).
+fn acting_row(
+    conn: &Connection,
+    acting: &ActingToken,
+    now: i64,
+) -> Result<Option<ApiToken>, DbError> {
+    Ok(read_token(
+        conn,
+        "t.id = ?1 AND t.token_hash = ?2",
+        params![acting.id, &acting.hash[..]],
+    )?
+    .filter(|token| !token.is_expired(now)))
+}
+
+/// Whether the token `target` is the token `acting` itself or one it made, directly or through
+/// others (#317).
+fn in_subtree(conn: &Connection, acting: i64, target: i64) -> Result<bool, DbError> {
     Ok(conn.query_row(
-        "SELECT EXISTS (SELECT 1 FROM api_tokens WHERE id = ?1)",
-        [id],
+        &format!(
+            "SELECT EXISTS (SELECT 1 FROM api_tokens t
+                            WHERE t.id = ?2 AND (t.id = ?1 OR {DESCENDANTS}))"
+        ),
+        params![acting, target],
         |row| row.get(0),
     )?)
+}
+
+/// Whether a token with `scopes` and `expires_at` lies within the acting token's row `issuer`
+/// (no row: no token sends the write, nothing to bound).
+fn within_acting(issuer: Option<&ApiToken>, scopes: &Scopes, expires_at: Option<i64>) -> bool {
+    issuer.is_none_or(|row| within_issuer(&row.scopes, row.expires_at, scopes, expires_at))
 }
 
 /// The live token of an owner with this name; an expired one is deleted on the way (inside the
@@ -560,7 +621,7 @@ fn insert_token(
             scope_text(&fields.scopes),
             fields.expires_at,
             now,
-            fields.issued_by
+            fields.issued_by.map(|by| by.id)
         ],
     )?;
     let id = conn.last_insert_rowid();
@@ -582,7 +643,7 @@ fn insert_token(
         created_at: now,
         updated_at: now,
         last_used_at: None,
-        issued_by: fields.issued_by,
+        issued_by: fields.issued_by.map(|by| by.id),
     })
 }
 
@@ -664,11 +725,16 @@ impl Database {
     /// one. Who may issue what is decided before (`stuffcloud_core::api_token::check_grant`).
     /// A create records [`TokenFields::issued_by`]; a change that narrows the token revokes the
     /// children that exceed it (and what they made), listed in [`WrittenToken::revoked`].
+    /// When a token sends the write, the transaction selects it by id and secret hash
+    /// ([`TokenWrite::IssuerGone`]), changes an existing token only when it is that token or one
+    /// it made ([`TokenWrite::ForeignToken`]) and writes only fields within it as it is now
+    /// ([`TokenWrite::BeyondIssuer`]) (#317).
     ///
     /// # Errors
     ///
     /// [`DbError::Sqlite`], [`DbError::Corrupt`] or [`DbError::Poisoned`]. A failed
-    /// precondition, a full account and an unknown owner are outcomes.
+    /// precondition, a full account, an unknown owner and a refused issuing token are
+    /// outcomes.
     pub fn put_token(
         &self,
         owner_id: i64,
@@ -683,7 +749,22 @@ impl Database {
         let Some(owner) = read_user(&tx, owner_id)? else {
             return Ok(TokenWrite::UnknownOwner);
         };
+        let issuer = match &fields.issued_by {
+            None => None,
+            Some(acting) => match acting_row(&tx, acting, ctx.now)? {
+                None => return Ok(TokenWrite::IssuerGone),
+                found => found,
+            },
+        };
         let previous = live_named(&tx, owner_id, name, ctx.now)?;
+        if let (Some(row), Some(old)) = (&issuer, &previous)
+            && !in_subtree(&tx, row.id, old.id)?
+        {
+            return Ok(TokenWrite::ForeignToken);
+        }
+        if !within_acting(issuer.as_ref(), &fields.scopes, fields.expires_at) {
+            return Ok(TokenWrite::BeyondIssuer);
+        }
         let current_tag = previous.as_ref().and_then(ApiToken::entity_tag);
         if !preconditions.allow(current_tag.as_ref()) {
             return Ok(TokenWrite::PreconditionFailed);
@@ -728,11 +809,6 @@ impl Database {
                 if count_tokens(&tx, owner_id)? >= MAX_TOKENS_PER_ACCOUNT {
                     return Ok(TokenWrite::LimitReached);
                 }
-                if let Some(issuer) = fields.issued_by
-                    && !token_exists(&tx, issuer)?
-                {
-                    return Ok(TokenWrite::IssuerGone);
-                }
                 let created = insert_token(&tx, &owner, name, fields, secret, actor, ctx.now)?;
                 (Change::Created, created)
             }
@@ -750,6 +826,9 @@ impl Database {
     /// expiry and entity tag stay; its last use is forgotten (the new secret was never used).
     /// The tokens it made, and what those made, are revoked with the rotation: a rotation is
     /// what a leaked secret is answered with, and a thief's children would outlive it.
+    /// `acting`: the API token that sends the rotation, if one does; it rotates only itself and
+    /// the tokens it made, and only while it still has the secret the request authenticated
+    /// with and the token lies within it (#317).
     ///
     /// # Errors
     ///
@@ -759,16 +838,32 @@ impl Database {
         owner_id: i64,
         name: &str,
         secret: &IssuedSecret,
+        acting: Option<&ActingToken>,
         preconditions: &Preconditions,
         ctx: &WriteContext,
     ) -> Result<TokenRotate, DbError> {
         let mut conn = self.lock()?;
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let issuer = match acting {
+            None => None,
+            Some(acting) => match acting_row(&tx, acting, ctx.now)? {
+                None => return Ok(TokenRotate::IssuerGone),
+                found => found,
+            },
+        };
         let Some(token) = live_named(&tx, owner_id, name, ctx.now)? else {
             // An expired token found on the way is deleted (not in a dry run).
             finish(tx, ctx.dry_run)?;
             return Ok(TokenRotate::NotFound);
         };
+        if let Some(row) = &issuer
+            && !in_subtree(&tx, row.id, token.id)?
+        {
+            return Ok(TokenRotate::ForeignToken);
+        }
+        if !within_acting(issuer.as_ref(), &token.scopes, token.expires_at) {
+            return Ok(TokenRotate::BeyondIssuer);
+        }
         if !preconditions.allow(token.entity_tag().as_ref()) {
             return Ok(TokenRotate::PreconditionFailed);
         }

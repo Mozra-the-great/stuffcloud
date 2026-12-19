@@ -623,6 +623,10 @@ configuration can be managed as code.
   revoke every token of an account with what they made (`tokens:write`, `admin:tokens:write`;
   `stuffcloud-app token revoke-all <login>`). Every write of the token and admin areas is
   audited with the account and the credential: `user:<id>/session` or `user:<id>/token:<id>`.
+  A token changes or rotates only itself and the tokens it made (403 otherwise, also through the
+  admin routes), and only while it still has the secret its request carried and the write lies
+  within it as it is then (401 when it was revoked, rotated or expired meanwhile; #317, ADR 0025
+  addendum).
 
 ### 10.5 CLI
 - The `cli` crate: one static binary per platform, using the same `core` types (and the same

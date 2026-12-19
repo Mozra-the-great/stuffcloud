@@ -1267,11 +1267,14 @@ async fn session_lookups_of_unknown_cookies_write_nothing() {
         );
         let (reply, state) = session_state(&app, &[header("cookie", &cookie)]).await;
         assert_eq!(state["authenticated"], false);
+        // Not cleared either: a well-formed token that names no session is what a request in
+        // flight presents after a rotation, and its clear would delete the new cookie (#308).
+        // The only cookie is the CSRF cookie of the anonymous answer.
+        let cookies = reply.set_cookies();
+        assert_eq!(cookies.len(), 1, "{cookies:?}");
         assert!(
-            reply
-                .set_cookies()
-                .iter()
-                .any(|cookie| cookie.starts_with("__Host-stuffcloud-session=;"))
+            cookies[0].starts_with("__Host-stuffcloud-csrf="),
+            "{cookies:?}"
         );
     }
     assert_eq!(app.db.audit_log().unwrap(), audit_before);

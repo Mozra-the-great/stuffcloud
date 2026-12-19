@@ -468,3 +468,26 @@ throttling paragraph of the A-03 addendum is made precise as follows.
   devices become first-class.
 - **Throttles are per process and forgotten on restart**, as before: an attacker who can restart
   the app has other options.
+
+## Addendum: which answers clear the session cookie (2026-12-19, #308)
+
+No decision above changes; the clearing rule of the A-02 addendum is made precise.
+
+- **An answer that sets the session cookie is never followed by a clear.** A browser applies
+  `Set-Cookie` headers in order, and the middleware added its clear after the handler ran, so a
+  login, a registration or the second login step with an expired, unknown or malformed cookie
+  answered `authenticated: true` and deleted the new session at once. The middleware now looks
+  at the answer first and adds no clear when it sets (or clears) the session cookie itself.
+- **A well-formed token that names no session is not cleared.** A browser deletes a cookie by
+  name, not by value. After a rotation (step-up, confirming or switching off the authenticator
+  app) or a new login, a request still in flight with the old token finds no session, and its
+  clear deleted the new cookie that the browser had stored in the meantime. Such a token
+  authenticates nothing (tokens are 256-bit random and never reused); the browser keeps it
+  until its `Max-Age` (the absolute timeout) or the next login or logout replaces it.
+- **Still cleared when nothing replaces it:** a malformed or ambiguous cookie (the residual risk
+  of cookie tossing above is unchanged) and a cookie whose session has just expired. An expired
+  session is reported once, by the lookup that deletes it, and never by a rotation or a login
+  that replaces a live session, which leave the old token unknown. The only way that clear can
+  meet a newer cookie is a login from the same browser that completes while the one request
+  that saw the expiry (an anonymous request by then) is still running; the effect is the old
+  symptom (log in again), not a security loss, and is accepted.

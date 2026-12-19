@@ -24,8 +24,15 @@
 //! 3. The session cookie `__Host-stuffcloud-session` (only that exact name; see
 //!    [`stuffcloud_core::cookie`]) is looked up by the hash of its token. A valid session
 //!    becomes [`Authentication::Session`]; for a state-changing request its stored CSRF hash
-//!    must match the token of step 2. A malformed, ambiguous, unknown or expired session
-//!    cookie is cleared in the response.
+//!    must match the token of step 2. A malformed or ambiguous session cookie, and one whose
+//!    session has just expired, is cleared in the response (`clear_stale_cookie`), unless the
+//!    response sets the session cookie itself (a login, a registration, the second login step,
+//!    a rotation): a browser applies `Set-Cookie` headers in order, so a clear after the new
+//!    cookie would delete the session the response just started (#308). A well-formed token that
+//!    names no session is not cleared: that is what a request still in flight with the old token
+//!    presents after a rotation or a new login, and a browser deletes a cookie by name, so its
+//!    clear would delete the replacement cookie the browser stored in the meantime (#308). Such a
+//!    token authenticates nothing; the browser drops it at its `Max-Age` or on the next clear.
 //!
 //! Every `Set-Cookie` of the app is built here from [`SESSION_COOKIE`] and [`CSRF_COOKIE`]
 //! (`__Host-`, `Secure`, `Path=/`, `HttpOnly`, never `Domain`) and is a
@@ -405,7 +412,16 @@ pub fn bound_to(token: &Token, session: &Session) -> bool {
     constant_time_eq(&token_hash(token), &session.csrf_hash)
 }
 
-/// Looks the session cookie up. The flag says whether the response must clear the cookie.
+/// Looks the session cookie up. The flag says whether the response must clear the cookie
+/// ([`clear_stale_cookie`]): for a malformed or ambiguous cookie and for a session that has
+/// expired, never for a valid session or a well-formed token that names no session.
+///
+/// An expired session is reported once: [`stuffcloud_db::Database::find_session`] deletes it in
+/// the same write transaction, so every later request with that token finds no session. A token
+/// that names no session is what a request still in flight presents after its session was
+/// rotated (step-up, confirming or switching off the authenticator app) or replaced by a new
+/// login, so it is never cleared: a browser deletes a cookie by name, and the clear would delete
+/// the new cookie the browser has stored in the meantime (#308).
 async fn resolve(
     state: &AppState,
     cookie: SessionCookie,
@@ -423,8 +439,31 @@ async fn resolve(
         .await?;
     Ok(match found {
         SessionLookup::Active(session) => (Authentication::Session(session), false),
-        SessionLookup::Expired(_) | SessionLookup::Unknown => (Authentication::Anonymous, true),
+        SessionLookup::Expired(_) => (Authentication::Anonymous, true),
+        SessionLookup::Unknown => (Authentication::Anonymous, false),
     })
+}
+
+/// Whether the response headers set (or clear) `cookie`: a `Set-Cookie` whose name is exactly
+/// the cookie's name.
+fn sets_cookie(headers: &HeaderMap, cookie: &HostCookie) -> bool {
+    let name = cookie.name().as_bytes();
+    headers.get_all(SET_COOKIE).iter().any(|value| {
+        value
+            .as_bytes()
+            .strip_prefix(name)
+            .is_some_and(|rest| rest.first() == Some(&b'='))
+    })
+}
+
+/// Clears the session cookie in a response when `clear` says so ([`resolve`]) and the response
+/// does not set the session cookie itself: a login, a registration, the second login step and a
+/// rotation set the new cookie, and a browser applies `Set-Cookie` headers in order, so a clear
+/// after it would delete the session the response just started (#308).
+fn clear_stale_cookie(headers: &mut HeaderMap, clear: bool) {
+    if clear && !sets_cookie(headers, &SESSION_COOKIE) {
+        append_cookie(headers, &SESSION_COOKIE.clear());
+    }
 }
 
 /// The middleware: see the module documentation.
@@ -464,9 +503,7 @@ pub async fn authenticate(State(state): State<AppState>, request: Request, next:
     }
     let _previous = parts.extensions.insert(authentication);
     let mut response = next.run(Request::<Body>::from_parts(parts, body)).await;
-    if clear {
-        append_cookie(response.headers_mut(), &SESSION_COOKIE.clear());
-    }
+    clear_stale_cookie(response.headers_mut(), clear);
     response
 }
 
@@ -716,6 +753,96 @@ mod tests {
             headers.get(SET_COOKIE).unwrap().to_str().unwrap(),
             SESSION_COOKIE.clear().as_str()
         );
+    }
+
+    /// Every `Set-Cookie` value of `headers`, in order.
+    fn set_cookie_values(headers: &HeaderMap) -> Vec<String> {
+        headers
+            .get_all(SET_COOKIE)
+            .iter()
+            .map(|value| value.to_str().unwrap().to_owned())
+            .collect()
+    }
+
+    #[test]
+    fn a_set_cookie_is_found_by_its_exact_name() {
+        let with = |values: &[&str]| {
+            let mut headers = HeaderMap::new();
+            for value in values {
+                append_raw(&mut headers, value);
+            }
+            headers
+        };
+        let session = SESSION_COOKIE.set(&Token::from_bytes([4; 32]), Some(60));
+        let csrf = CSRF_COOKIE.set(&Token::from_bytes([5; 32]), None);
+        assert!(!sets_cookie(&HeaderMap::new(), &SESSION_COOKIE));
+        assert!(sets_cookie(&with(&[session.as_str()]), &SESSION_COOKIE));
+        assert!(!sets_cookie(&with(&[session.as_str()]), &CSRF_COOKIE));
+        assert!(sets_cookie(&with(&[csrf.as_str()]), &CSRF_COOKIE));
+        assert!(!sets_cookie(&with(&[csrf.as_str()]), &SESSION_COOKIE));
+        // A clear sets the cookie too (to nothing).
+        assert!(sets_cookie(
+            &with(&[SESSION_COOKIE.clear().as_str()]),
+            &SESSION_COOKIE
+        ));
+        // Found in any position, not only the first.
+        assert!(sets_cookie(
+            &with(&[csrf.as_str(), session.as_str()]),
+            &SESSION_COOKIE
+        ));
+        // Only the exact name counts: a longer name, a shorter one, a name in another case and
+        // the name without its `=` are other cookies.
+        for other in [
+            "__Host-stuffcloud-sessionx=1; Path=/",
+            "__Host-stuffcloud-sessio=1; Path=/",
+            "__host-stuffcloud-session=1; Path=/",
+            "__Host-stuffcloud-session",
+            "x__Host-stuffcloud-session=1",
+            "stuffcloud-session=1",
+        ] {
+            assert!(!sets_cookie(&with(&[other]), &SESSION_COOKIE), "{other}");
+        }
+    }
+
+    #[test]
+    fn a_stale_cookie_is_cleared_only_when_nothing_replaces_it() {
+        let clear = SESSION_COOKIE.clear().to_string();
+        let session = SESSION_COOKIE
+            .set(&Token::from_bytes([6; 32]), Some(60))
+            .to_string();
+        let csrf = CSRF_COOKIE
+            .set(&Token::from_bytes([7; 32]), None)
+            .to_string();
+        // Nothing to clear: the response is left as it is.
+        let mut headers = HeaderMap::new();
+        clear_stale_cookie(&mut headers, false);
+        assert!(set_cookie_values(&headers).is_empty());
+        // A stale cookie and a response that sets none: cleared.
+        let mut headers = HeaderMap::new();
+        clear_stale_cookie(&mut headers, true);
+        assert_eq!(set_cookie_values(&headers), std::slice::from_ref(&clear));
+        // A response that sets only the CSRF cookie still clears the session cookie after it.
+        let mut headers = HeaderMap::new();
+        append_raw(&mut headers, &csrf);
+        clear_stale_cookie(&mut headers, true);
+        assert_eq!(set_cookie_values(&headers), [csrf.clone(), clear.clone()]);
+        // A response that sets the session cookie (a login, a rotation) keeps it as the last word.
+        for wanted in [true, false] {
+            let mut headers = HeaderMap::new();
+            append_raw(&mut headers, &session);
+            append_raw(&mut headers, &csrf);
+            clear_stale_cookie(&mut headers, wanted);
+            assert_eq!(
+                set_cookie_values(&headers),
+                [session.clone(), csrf.clone()],
+                "{wanted}"
+            );
+        }
+        // A response that clears the cookie itself (a logout) gets no second clear.
+        let mut headers = HeaderMap::new();
+        append_raw(&mut headers, &clear);
+        clear_stale_cookie(&mut headers, true);
+        assert_eq!(set_cookie_values(&headers), [clear]);
     }
 
     #[test]

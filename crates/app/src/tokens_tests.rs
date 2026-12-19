@@ -729,7 +729,8 @@ fn a_token_narrowed_mid_request_grants_nothing_beyond_it() {
     )
     .unwrap();
     let issuer_id = db.token(admin.id, "issuer", NOW).unwrap().unwrap().id;
-    let current = || token_grantor(&["tokens:write", "sites:read"], issuer_id, 3);
+    // What it held when the request was checked (as `effective` spells it: write implies read).
+    let current = || token_grantor(&["tokens:write", "tokens:read", "sites:read"], issuer_id, 3);
     let _ = put_token(
         &db,
         &mine("child", current()),

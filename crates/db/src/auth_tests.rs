@@ -416,7 +416,7 @@ fn a_login_purges_only_its_own_accounts_expired_sessions() {
     assert_eq!(db.session_count(alice.id).unwrap(), 2);
     assert_eq!(db.session_count(bob.id).unwrap(), 1);
     // The absolute timeout counts the same way.
-    let long = Timeouts {
+    let absolute_only = Timeouts {
         idle_ms: T.absolute_ms * 2,
         absolute_ms: T.absolute_ms,
     };
@@ -430,7 +430,7 @@ fn a_login_purges_only_its_own_accounts_expired_sessions() {
                 replaces: None,
                 max_per_user: None,
             },
-            &long,
+            &absolute_only,
             0,
         )
         .unwrap();
@@ -443,7 +443,7 @@ fn a_login_purges_only_its_own_accounts_expired_sessions() {
                 replaces: None,
                 max_per_user: None,
             },
-            &long,
+            &absolute_only,
             1,
         )
         .unwrap();
@@ -456,7 +456,7 @@ fn a_login_purges_only_its_own_accounts_expired_sessions() {
                 replaces: None,
                 max_per_user: None,
             },
-            &long,
+            &absolute_only,
             T.absolute_ms,
         )
         .unwrap();

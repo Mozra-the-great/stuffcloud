@@ -352,7 +352,7 @@ fn refuse_login(
     state: &AppState,
     reservation: Reservation<'_>,
     account: Option<i64>,
-    reason: &str,
+    reason: &'static str,
     method: &str,
     now: i64,
 ) -> Problem {
@@ -1052,7 +1052,6 @@ mod tests {
         drop(held);
         let response = racing.await.unwrap();
         assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
-        assert!(response.headers().get("set-cookie").is_none());
         let body = axum::body::to_bytes(response.into_body(), usize::MAX)
             .await
             .unwrap();

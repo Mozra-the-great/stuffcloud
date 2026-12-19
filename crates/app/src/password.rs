@@ -750,14 +750,14 @@ mod tests {
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn the_queue_for_a_slot_is_bounded() {
-        let passwords = std::sync::Arc::new(cheap().with_queue(1, Duration::from_secs(5)));
+        let passwords = Arc::new(cheap().with_queue(1, Duration::from_secs(5)));
         assert_eq!(passwords.queue(), 1);
         assert_eq!(cheap().queue(), 2 * QUEUE_PER_SLOT);
         let first = passwords.permits.try_acquire().unwrap();
         let second = passwords.permits.try_acquire().unwrap();
         // One request may wait...
         let waiter = {
-            let passwords = std::sync::Arc::clone(&passwords);
+            let passwords = Arc::clone(&passwords);
             tokio::spawn(async move { passwords.verify("anything", None).await })
         };
         queued(&passwords, 1).await;
@@ -804,11 +804,11 @@ mod tests {
 
     #[tokio::test]
     async fn closed_slots_are_an_internal_error_also_while_waiting() {
-        let passwords = std::sync::Arc::new(cheap().with_queue(4, Duration::from_secs(5)));
+        let passwords = Arc::new(cheap().with_queue(4, Duration::from_secs(5)));
         let first = passwords.permits.try_acquire().unwrap();
         let _second = passwords.permits.try_acquire().unwrap();
         let waiter = {
-            let passwords = std::sync::Arc::clone(&passwords);
+            let passwords = Arc::clone(&passwords);
             tokio::spawn(async move { passwords.hash("anything").await })
         };
         queued(&passwords, 1).await;
@@ -825,12 +825,12 @@ mod tests {
     /// is done, so the bound holds against requests that are cancelled on purpose.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn a_dropped_request_keeps_its_slot_until_the_hash_is_done() {
-        let passwords = std::sync::Arc::new(cheap());
+        let passwords = Arc::new(cheap());
         assert_eq!(passwords.permits.available_permits(), 2);
         let (started_tx, started_rx) = std::sync::mpsc::channel::<()>();
         let (release_tx, release_rx) = std::sync::mpsc::channel::<()>();
         let request = {
-            let passwords = std::sync::Arc::clone(&passwords);
+            let passwords = Arc::clone(&passwords);
             tokio::spawn(async move {
                 let slot = passwords.slot().await?;
                 Passwords::blocking(slot, move || {
@@ -867,7 +867,7 @@ mod tests {
     /// are done, and a caller that stops waiting for a slot takes none.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn hashing_and_checking_give_their_slot_back_when_done() {
-        let passwords = std::sync::Arc::new(cheap().with_queue(4, Duration::from_secs(5)));
+        let passwords = Arc::new(cheap().with_queue(4, Duration::from_secs(5)));
         let hash = passwords.hash("correct horse").await.unwrap();
         assert!(
             passwords
@@ -880,7 +880,7 @@ mod tests {
         let _all = passwords.hold_slots();
         assert_eq!(passwords.permits.available_permits(), 0);
         let waiter = {
-            let passwords = std::sync::Arc::clone(&passwords);
+            let passwords = Arc::clone(&passwords);
             tokio::spawn(async move { passwords.verify("anything", None).await })
         };
         queued(&passwords, 1).await;

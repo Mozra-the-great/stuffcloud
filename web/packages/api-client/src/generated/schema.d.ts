@@ -2656,7 +2656,7 @@ export interface operations {
                     readonly "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description The account or token lacks admin:tokens:write, asks for scopes it does not have itself, the account is a person's, the session needs a fresh step-up (step-up-required), or the Origin or CSRF check failed */
+            /** @description The account or token lacks admin:tokens:write, asks for scopes it does not have itself, changes a token it did not make (a token changes only itself and the tokens it made), the account is a person's, the session needs a fresh step-up (step-up-required), or the Origin or CSRF check failed */
             readonly 403: {
                 headers: {
                     readonly [name: string]: unknown;
@@ -2850,7 +2850,7 @@ export interface operations {
                     readonly "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description The account or token lacks admin:tokens:write or a scope of the token, the account is a person's, the session needs a fresh step-up (step-up-required), or the Origin or CSRF check failed */
+            /** @description The account or token lacks admin:tokens:write or a scope of the token, rotates a token it did not make (a token rotates only itself and the tokens it made), the account is a person's, the session needs a fresh step-up (step-up-required), or the Origin or CSRF check failed */
             readonly 403: {
                 headers: {
                     readonly [name: string]: unknown;
@@ -4790,7 +4790,7 @@ export interface operations {
                     readonly "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description The account or token lacks tokens:write, asks for scopes it does not have itself, the session needs a fresh step-up (step-up-required), or the Origin or CSRF check failed */
+            /** @description The account or token lacks tokens:write, asks for scopes it does not have itself, changes a token it did not make (a token changes only itself and the tokens it made), the session needs a fresh step-up (step-up-required), or the Origin or CSRF check failed */
             readonly 403: {
                 headers: {
                     readonly [name: string]: unknown;
@@ -4971,7 +4971,7 @@ export interface operations {
                     readonly "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description The account or token lacks tokens:write or a scope of the token, the session needs a fresh step-up (step-up-required), or the Origin or CSRF check failed */
+            /** @description The account or token lacks tokens:write or a scope of the token, rotates a token it did not make (a token rotates only itself and the tokens it made), the session needs a fresh step-up (step-up-required), or the Origin or CSRF check failed */
             readonly 403: {
                 headers: {
                     readonly [name: string]: unknown;

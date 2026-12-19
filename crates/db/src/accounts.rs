@@ -24,7 +24,7 @@ use stuffcloud_core::session::{HOUR_MS, Role, Timeouts, UserKind};
 
 use crate::auth::{
     NewSession, Session, USER_KIND, User, actor, audit, end_all, insert_session, read_user,
-    session_actor, user_from,
+    user_from,
 };
 use crate::second_factor::{
     forget_challenges, insert_challenge, is_active, purge_challenges, purge_pending_totp,
@@ -725,12 +725,12 @@ impl Database {
         Ok(deleted > 0)
     }
 
-    /// Stores a password reset token for an account (replacing an older one). `actor_id` is the
-    /// admin who asked for it, `None` for the operator's command line; only the command line
-    /// may issue one for an admin account ([`ResetIssue::AdminAccount`]). The link records its
-    /// origin ([`ResetOrigin::Operator`] or [`ResetOrigin::Admin`]). Only a browser session
-    /// may ask through the API (a token is refused, #299), so the audit row names the admin's
-    /// session (`user:<id>/session`).
+    /// Stores a password reset token for an account (replacing an older one). `requested_by` is
+    /// the admin who asked for it and the audit actor of the request (the account and the
+    /// credential it used, `user:<id>/session` or `user:<id>/token:<id>`, #299, #317), `None`
+    /// for the operator's command line; only the command line may issue one for an admin
+    /// account ([`ResetIssue::AdminAccount`]). The link records its origin
+    /// ([`ResetOrigin::Operator`] or [`ResetOrigin::Admin`], #307).
     ///
     /// # Errors
     ///
@@ -739,7 +739,7 @@ impl Database {
         &self,
         login: &Login,
         hash: &TokenHash,
-        actor_id: Option<i64>,
+        requested_by: Option<(i64, &str)>,
         expires_at: i64,
         now: i64,
     ) -> Result<ResetIssue, DbError> {
@@ -752,9 +752,10 @@ impl Database {
         if user.kind != UserKind::Person {
             return Ok(ResetIssue::ServiceAccount);
         }
-        if user.role == Role::Admin && actor_id.is_some() {
+        if user.role == Role::Admin && requested_by.is_some() {
             return Ok(ResetIssue::AdminAccount);
         }
+        let created_by = requested_by.map(|(admin_id, _actor)| admin_id);
         let _rows = tx.execute(
             "INSERT INTO password_resets
                  (token_hash, user_id, created_by, created_at, expires_at, origin)
@@ -763,12 +764,12 @@ impl Database {
                  origin = excluded.origin,
                  created_by = excluded.created_by, created_at = excluded.created_at,
                  expires_at = excluded.expires_at",
-            params![&hash[..], user.id, actor_id, now, expires_at],
+            params![&hash[..], user.id, created_by, now, expires_at],
         )?;
         audit(
             &tx,
             now,
-            actor_id.map(session_actor).as_deref(),
+            requested_by.map(|(_admin_id, actor)| actor),
             "password.reset_issued",
             USER_KIND,
             &user.id.to_string(),

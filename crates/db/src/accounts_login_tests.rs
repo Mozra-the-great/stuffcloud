@@ -349,7 +349,7 @@ fn admin_link(db: &Database, target: &str, token: u8, admin: &User, now: i64) ->
     db.issue_password_reset(
         &login(target),
         &hash(token),
-        Some(admin.id),
+        Some((admin.id, crate::auth::session_actor(admin.id).as_str())),
         now + 3_600_000,
         now,
     )

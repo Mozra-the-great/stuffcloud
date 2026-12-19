@@ -5,6 +5,7 @@ use stuffcloud_core::session::{Role, Timeouts, UserKind};
 use stuffcloud_core::token::Token;
 
 use super::*;
+use crate::auth::session_actor;
 use crate::{BootstrapOutcome, NewSession, SessionLookup, token_hash};
 
 const T: Timeouts = Timeouts {
@@ -413,8 +414,14 @@ fn reset_tokens_are_single_use_short_lived_and_end_every_session() {
     let _s1 = session(&db, alice.id, 1);
     let _s2 = session(&db, alice.id, 2);
     assert_eq!(
-        db.issue_password_reset(&login("alice"), &hash(10), Some(admin.id), 500, 100)
-            .unwrap(),
+        db.issue_password_reset(
+            &login("alice"),
+            &hash(10),
+            Some((admin.id, session_actor(admin.id).as_str())),
+            500,
+            100
+        )
+        .unwrap(),
         ResetIssue::Issued(alice.clone())
     );
     // A second reset replaces the first.
@@ -488,8 +495,14 @@ fn only_the_command_line_issues_reset_links_for_admins() {
         .unwrap();
     for target in ["admin", "other"] {
         assert_eq!(
-            db.issue_password_reset(&login(target), &hash(20), Some(admin.id), 900, 100)
-                .unwrap(),
+            db.issue_password_reset(
+                &login(target),
+                &hash(20),
+                Some((admin.id, "user:1/session")),
+                900,
+                100
+            )
+            .unwrap(),
             ResetIssue::AdminAccount,
             "{target}"
         );
@@ -712,7 +725,7 @@ fn the_cooldown_is_exact_and_covers_tokens_of_any_origin() {
         db.issue_password_reset(
             &login("alice"),
             &hash(4),
-            Some(admin.id),
+            Some((admin.id, "user:1/session")),
             9_000_000,
             5_000_000
         )
@@ -793,7 +806,7 @@ fn an_admins_link_that_is_still_valid_is_never_replaced_by_a_mail() {
         db.issue_password_reset(
             &login("alice"),
             &hash(1),
-            Some(admin.id),
+            Some((admin.id, "user:1/session")),
             9_000_000,
             1_000_000
         )
@@ -866,8 +879,15 @@ fn an_account_is_mailed_at_most_three_times_an_hour() {
     ));
 }
 
-/// A token of `owner` made by `issued_by` (secret byte `byte`), through the store.
-fn token_of(db: &Database, owner: &User, name: &str, byte: u8, issued_by: Option<i64>) -> i64 {
+/// A token of `owner` made by `issued_by` (its id and secret byte; the new token's secret byte is
+/// `byte`), through the store.
+fn token_of(
+    db: &Database,
+    owner: &User,
+    name: &str,
+    byte: u8,
+    issued_by: Option<(i64, u8)>,
+) -> i64 {
     let written = db
         .put_token(
             owner.id,
@@ -875,7 +895,7 @@ fn token_of(db: &Database, owner: &User, name: &str, byte: u8, issued_by: Option
             &crate::TokenFields {
                 scopes: stuffcloud_core::scope::Scopes::parse(["sites:read"]).unwrap(),
                 expires_at: None,
-                issued_by,
+                issued_by: issued_by.map(|(id, by)| crate::ActingToken { id, hash: hash(by) }),
             },
             &crate::IssuedSecret {
                 hash: hash(byte),
@@ -909,7 +929,7 @@ fn redeeming_a_reset_revokes_every_token_of_the_account() {
     let bob = created(register(&db, "bob", "bob@example.com", None));
     let ci = token_of(&db, &alice, "ci", 1, None);
     let _own = token_of(&db, &bob, "own", 2, None);
-    let minted = token_of(&db, &bob, "minted", 3, Some(ci));
+    let minted = token_of(&db, &bob, "minted", 3, Some((ci, 1)));
     let _second = token_of(&db, &alice, "second", 4, None);
     assert_eq!(
         db.issue_password_reset(&login("alice"), &hash(10), None, 500, 100)
@@ -968,8 +988,15 @@ fn invitation_and_reset_rows_name_the_credential() {
     };
     assert!(db.revoke_invitation(invitation.id, &as_token, 20).unwrap());
     let alice = created(register(&db, "alice", "alice@example.com", None));
+    // The reset row names the actor the request had (#317), not a hard-wired session.
     let _ = db
-        .issue_password_reset(&login("alice"), &hash(2), Some(admin.id), 500, 30)
+        .issue_password_reset(
+            &login("alice"),
+            &hash(2),
+            Some((admin.id, as_token.as_str())),
+            500,
+            30,
+        )
         .unwrap();
     let rows: Vec<(Option<String>, String)> = actions(&db)
         .into_iter()
@@ -980,11 +1007,8 @@ fn invitation_and_reset_rows_name_the_credential() {
         rows,
         [
             (Some(as_token.clone()), "invitation.created".to_owned()),
-            (Some(as_token), "invitation.revoked".to_owned()),
-            (
-                Some(format!("user:{}/session", admin.id)),
-                "password.reset_issued".to_owned()
-            ),
+            (Some(as_token.clone()), "invitation.revoked".to_owned()),
+            (Some(as_token), "password.reset_issued".to_owned()),
         ]
     );
     assert_eq!(alice.login, "alice");

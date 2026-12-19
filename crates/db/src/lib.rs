@@ -56,8 +56,9 @@ pub use store::{
     WriteContext, Written,
 };
 pub use tokens::{
-    ApiToken, BootstrapToken, IssuedSecret, MAX_TOKENS_PER_ACCOUNT, ServiceDelete, ServiceWrite,
-    TokenFields, TokenLookup, TokenRevoke, TokenRevokeAll, TokenRotate, TokenWrite, WrittenToken,
+    ActingToken, ApiToken, BootstrapToken, IssuedSecret, MAX_TOKENS_PER_ACCOUNT, ServiceDelete,
+    ServiceWrite, TokenFields, TokenLookup, TokenRevoke, TokenRevokeAll, TokenRotate, TokenWrite,
+    WrittenToken,
 };
 
 /// How long a statement waits for a lock held by another connection (for example `edge`)

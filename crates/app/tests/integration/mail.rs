@@ -7,7 +7,8 @@
 //!   once, in German or English, to the address stored for the account and no other, after an
 //!   answer that is the same for every login name or address;
 //! - the throttles (per client address, one token per account and cool-down) and the full queue
-//!   answer 429; retries and the end of the schedule are counted;
+//!   answer 429; retries and the end of the schedule are counted; a request never voids a valid
+//!   link of an admin or of the operator's command line (#307);
 //! - the `smtp` settings group follows the conventions of every settings group, takes the
 //!   password only as a reference and refuses what could leak or inject.
 
@@ -441,6 +442,41 @@ async fn an_account_gets_one_token_per_cooldown() {
     assert_ne!(first, second);
     assert!(!valid_token(&app, &first));
     assert!(valid_token(&app, &second));
+}
+
+/// #307: the link the operator issued on the host has no issuing admin either, and a request
+/// by anybody who names the login replaced it once the cool-down was over. It stands until it
+/// expires, like an admin's; then the owner may ask again.
+#[tokio::test]
+async fn the_operators_link_is_not_voided_by_a_request() {
+    let app = TestApp::with_mail(Policy::Production);
+    let admin = admin(&app).await;
+    let _alice = account(&app, "alice", Some("alice@example.org"), Role::User).await;
+    configure(&app, &admin).await;
+    let operator = Token::from_bytes([9; 32]);
+    let now = app.clock.now_millis();
+    let _ = app
+        .db
+        .issue_password_reset(
+            &Login::parse("alice").unwrap(),
+            &token_hash(&operator),
+            None,
+            now + 60 * 60_000,
+            now,
+        )
+        .unwrap();
+    // Long after the cool-down: the answer is the usual 202, and nothing is mailed or replaced.
+    app.clock.advance(30 * 60_000);
+    assert_eq!(ask(&app, "alice").await.status, 202);
+    settle().await;
+    assert!(app.mail.sent().is_empty());
+    assert!(valid_token(&app, &operator.to_hex()));
+    // Once it has expired the owner gets a link of their own.
+    app.clock.advance(31 * 60_000);
+    assert!(!valid_token(&app, &operator.to_hex()));
+    assert_eq!(ask(&app, "alice").await.status, 202);
+    until(|| app.mail.sent().len() == 1).await;
+    assert!(valid_token(&app, &token_of(&app.mail.sent()[0].text)));
 }
 
 /// Whether the reset token (as in a link) is the account's valid one now.

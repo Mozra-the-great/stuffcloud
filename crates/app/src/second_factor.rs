@@ -69,7 +69,6 @@ use axum::http::request::Parts;
 use axum::http::{Request, StatusCode};
 use axum::response::{IntoResponse, Response};
 use serde::Serialize;
-use stuffcloud_core::account::{Identifier, Login};
 use stuffcloud_core::field::FieldErrorCode;
 use stuffcloud_core::recovery::{CODE_BYTES, COUNT, RecoveryCode, SALT_BYTES, set_from};
 use stuffcloud_core::second_factor::{
@@ -86,9 +85,9 @@ use utoipa::ToSchema;
 
 use crate::accounts::{
     REASON_LOGIN_FAILED, audit_failed_login, caller, client_of, field, parse_body,
-    session_response, throttled, verify_reserved,
+    session_response, stored_password, throttled, verify_reserved,
 };
-use crate::auth::{IssuedTokens, new_token, note_rejection, set_rotated_cookies, start_session};
+use crate::auth::{IssuedTokens, note_rejection, set_rotated_cookies, start_session_for_password};
 use crate::mail::FailureJob;
 use crate::problem::{Problem, ProblemBody, ProblemKind};
 use crate::resource::rfc3339;
@@ -627,19 +626,13 @@ pub async fn regenerate_recovery_codes(
         .unwrap_or_else(IntoResponse::into_response)
 }
 
-/// The answer of the password step for an account with a second factor: a challenge instead of
-/// a session.
+/// The answer of the password step for an account with a second factor: the challenge `token`
+/// (opened by the database until `expires_at`) instead of a session.
 ///
 /// # Errors
 ///
-/// An internal problem when the random source or the database fails.
-pub async fn challenge_response(state: &AppState, user_id: i64) -> Result<Response, Problem> {
-    let token = new_token()?;
-    let hash = token_hash(&token);
-    let now = state.now_millis();
-    let expires_at = state
-        .db(move |db| db.create_challenge(user_id, &hash, now))
-        .await?;
+/// An internal problem when the expiry is out of range.
+pub fn challenge_response(token: &Token, expires_at: i64) -> Result<Response, Problem> {
     let body = SecondFactorChallenge {
         second_factor_required: true,
         challenge: token.to_hex(),
@@ -683,6 +676,9 @@ async fn login_second_inner(state: &AppState, request: Request<Body>) -> Result<
         reservation.refund();
         return Err(throttled(state, wait, method));
     }
+    // The password as it is before the code is checked: the session starts only while it is
+    // unchanged (#307). A reset or change before the check has ended the challenge already.
+    let password = stored_password(state, user_id).await?.unwrap_or_default();
     let outcome = state
         .db(move |db| db.complete_challenge(&challenge, &factor, now))
         .await?;
@@ -708,6 +704,15 @@ async fn login_second_inner(state: &AppState, request: Request<Body>) -> Result<
             return Err(invalid_second_factor());
         }
     };
+    let Some((session, tokens)) =
+        start_session_for_password(state, &parts, user_id, password).await?
+    else {
+        // The password changed after the code was checked: the login fails like one whose
+        // challenge a reset ended.
+        reservation.failed(now);
+        note_rejection(state, REASON_LOGIN_FAILED, method);
+        return Err(invalid_second_factor());
+    };
     // The login is complete: the address becomes known for every name the person may type in
     // the password step (the login name and the e-mail address) and for the account itself, as
     // after a login without a second factor.
@@ -717,7 +722,6 @@ async fn login_second_inner(state: &AppState, request: Request<Body>) -> Result<
         }
     }
     reservation.succeeded(now);
-    let (session, tokens) = start_session(state, &parts, user_id).await?;
     session_response(state, StatusCode::OK, &session, &tokens)
 }
 
@@ -769,11 +773,7 @@ async fn step_up_inner(state: &AppState, request: Request<Body>) -> Result<Respo
         .throttles()
         .reserve_login(client.bucket, id_key(user_id), false, state.now_millis())
         .map_err(|wait| throttled(state, wait, method))?;
-    let login = Login::parse(&session.user.login).map_err(|error| Problem::internal(&error))?;
-    let stored = state
-        .db(move |db| db.password_record(&Identifier::Login(login)))
-        .await?
-        .and_then(|record| record.hash);
+    let stored = stored_password(state, user_id).await?;
     let (reservation, verdict) = verify_reserved(
         state,
         reservation,

@@ -5,7 +5,10 @@
 //!   database does not contain a usable session. The same holds for the CSRF token bound to
 //!   the session.
 //! - Lookups apply the idle and absolute timeouts of the deployment ([`Timeouts`]); an expired
-//!   session is deleted on sight, and [`Database::create_session`] purges every expired one.
+//!   session is deleted on sight, [`Database::create_session`] purges the expired sessions of the
+//!   account that logs in (through the account's index, so a login never scans every session
+//!   under the write lock, #307), and the periodic purge ([`Database::purge_expired_sessions`])
+//!   those of every account.
 //! - A new session never reuses a presented one (session fixation): login replaces it
 //!   ([`NewSession::replaces`]), [`Database::rotate_session`] gives an existing session a new
 //!   token, and a role change ends every session of the account ([`Database::set_role`]).
@@ -368,20 +371,40 @@ fn settle_session(
     Ok(SessionLookup::Active(session))
 }
 
-/// Deletes the sessions that have expired at `now`, one audit row each.
-fn purge_expired(conn: &Connection, timeouts: &Timeouts, now: i64) -> Result<usize, DbError> {
-    let expired: Vec<i64> = {
-        let mut statement = conn.prepare(
+/// The ids a query of session ids returns, in its order.
+fn session_ids(
+    conn: &Connection,
+    sql: &str,
+    values: impl rusqlite::Params,
+) -> Result<Vec<i64>, DbError> {
+    let mut statement = conn.prepare(sql)?;
+    let rows = statement.query_map(values, |row| row.get(0))?;
+    Ok(rows.collect::<Result<_, _>>()?)
+}
+
+/// Deletes the sessions that have expired at `now`, one audit row each: those of every account
+/// (`None`, the periodic purge), or only those of one account (a login: the account's index
+/// finds them, so the write lock is not held for a scan of every session, #307).
+fn purge_expired(
+    conn: &Connection,
+    timeouts: &Timeouts,
+    now: i64,
+    user_id: Option<i64>,
+) -> Result<usize, DbError> {
+    let created_before = now.saturating_sub(timeouts.absolute_ms);
+    let seen_before = now.saturating_sub(timeouts.idle_ms);
+    let expired = match user_id {
+        None => session_ids(
+            conn,
             "SELECT id FROM sessions WHERE created_at <= ?1 OR last_seen_at <= ?2 ORDER BY id",
-        )?;
-        let rows = statement.query_map(
-            params![
-                now.saturating_sub(timeouts.absolute_ms),
-                now.saturating_sub(timeouts.idle_ms)
-            ],
-            |row| row.get(0),
-        )?;
-        rows.collect::<Result<_, _>>()?
+            params![created_before, seen_before],
+        )?,
+        Some(user_id) => session_ids(
+            conn,
+            "SELECT id FROM sessions
+             WHERE user_id = ?3 AND (created_at <= ?1 OR last_seen_at <= ?2) ORDER BY id",
+            params![created_before, seen_before, user_id],
+        )?,
     };
     for id in &expired {
         let _rows = conn.execute("DELETE FROM sessions WHERE id = ?1", [id])?;
@@ -444,6 +467,61 @@ pub(crate) fn end_all(
     Ok(ended)
 }
 
+/// Stores a new session inside the caller's transaction ([`Database::create_session`]): ends
+/// the presented session, purges the account's expired sessions and ends its oldest beyond the
+/// cap.
+pub(crate) fn insert_session(
+    tx: &Transaction<'_>,
+    new: &NewSession,
+    timeouts: &Timeouts,
+    now: i64,
+) -> Result<Session, DbError> {
+    let user = read_user(tx, new.user_id)?.ok_or(DbError::UnknownUser(new.user_id))?;
+    if user.kind != UserKind::Person {
+        return Err(DbError::NoInteractiveLogin(user.id));
+    }
+    let actor = actor(user.id);
+    let _purged = purge_expired(tx, timeouts, now, Some(user.id))?;
+    if let Some(old) = new.replaces {
+        let ended = tx.execute("DELETE FROM sessions WHERE id = ?1", [old])?;
+        if ended > 0 {
+            audit(
+                tx,
+                now,
+                Some(&actor),
+                "session.replaced",
+                SESSION_KIND,
+                &old.to_string(),
+            )?;
+        }
+    }
+    let _rows = tx.execute(
+        "INSERT INTO sessions (token_hash, csrf_hash, user_id, created_at, last_seen_at)
+         VALUES (?1, ?2, ?3, ?4, ?4)",
+        params![&new.token_hash[..], &new.csrf_hash[..], user.id, now],
+    )?;
+    let id = tx.last_insert_rowid();
+    audit(
+        tx,
+        now,
+        Some(&actor),
+        "session.created",
+        SESSION_KIND,
+        &id.to_string(),
+    )?;
+    if let Some(max) = new.max_per_user {
+        let _evicted = evict_oldest(tx, user.id, max, &actor, now)?;
+    }
+    Ok(Session {
+        id,
+        user,
+        csrf_hash: new.csrf_hash,
+        created_at: now,
+        last_seen_at: now,
+        stepped_up_at: None,
+    })
+}
+
 impl Database {
     /// Creates an account. The login rules and the flows that call this arrive with A-03
     /// (#33); the database only enforces that the login is unique.
@@ -488,8 +566,10 @@ impl Database {
 
     /// Changes the role of an account. A change of privilege ends every session of the
     /// account, and its open sign-in challenges too, so a session never carries a role it was
-    /// not created with; the account logs in again. Setting the same role changes nothing and
-    /// writes no audit row.
+    /// not created with; the account logs in again. A promotion to admin also deletes the
+    /// account's open reset link unless the operator's command line issued it: only such a link
+    /// may reach an admin account (#147), and one issued before the promotion must not (#307).
+    /// Setting the same role changes nothing and writes no audit row.
     ///
     /// # Errors
     ///
@@ -527,6 +607,12 @@ impl Database {
         // A login that the password step started under the old role finishes under the new one
         // only after the password is given again.
         let _challenges = forget_challenges(&tx, user_id)?;
+        if role == Role::Admin {
+            let _links = tx.execute(
+                "DELETE FROM password_resets WHERE user_id = ?1 AND origin <> 'operator'",
+                [user_id],
+            )?;
+        }
         tx.commit()?;
         Ok(RoleChange {
             previous: user.role,
@@ -535,8 +621,8 @@ impl Database {
     }
 
     /// Stores a new session after a successful login and ends the session the request
-    /// presented ([`NewSession::replaces`]). Expired sessions of every account are purged on
-    /// the way, and the oldest sessions of the account beyond [`NewSession::max_per_user`] end.
+    /// presented ([`NewSession::replaces`]). The account's expired sessions are purged on the
+    /// way, and its oldest sessions beyond [`NewSession::max_per_user`] end.
     ///
     /// # Errors
     ///
@@ -551,51 +637,9 @@ impl Database {
     ) -> Result<Session, DbError> {
         let mut conn = self.lock()?;
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let user = read_user(&tx, new.user_id)?.ok_or(DbError::UnknownUser(new.user_id))?;
-        if user.kind != UserKind::Person {
-            return Err(DbError::NoInteractiveLogin(user.id));
-        }
-        let actor = actor(user.id);
-        let _purged = purge_expired(&tx, timeouts, now)?;
-        if let Some(old) = new.replaces {
-            let ended = tx.execute("DELETE FROM sessions WHERE id = ?1", [old])?;
-            if ended > 0 {
-                audit(
-                    &tx,
-                    now,
-                    Some(&actor),
-                    "session.replaced",
-                    SESSION_KIND,
-                    &old.to_string(),
-                )?;
-            }
-        }
-        let _rows = tx.execute(
-            "INSERT INTO sessions (token_hash, csrf_hash, user_id, created_at, last_seen_at)
-             VALUES (?1, ?2, ?3, ?4, ?4)",
-            params![&new.token_hash[..], &new.csrf_hash[..], user.id, now],
-        )?;
-        let id = tx.last_insert_rowid();
-        audit(
-            &tx,
-            now,
-            Some(&actor),
-            "session.created",
-            SESSION_KIND,
-            &id.to_string(),
-        )?;
-        if let Some(max) = new.max_per_user {
-            let _evicted = evict_oldest(&tx, user.id, max, &actor, now)?;
-        }
+        let session = insert_session(&tx, new, timeouts, now)?;
         tx.commit()?;
-        Ok(Session {
-            id,
-            user,
-            csrf_hash: new.csrf_hash,
-            created_at: now,
-            last_seen_at: now,
-            stepped_up_at: None,
-        })
+        Ok(session)
     }
 
     /// Looks up the session of a token hash at `now`. A valid session's use is recorded
@@ -726,7 +770,8 @@ impl Database {
         Ok(ended)
     }
 
-    /// Deletes every session that has expired at `now` (run at startup; logins do it too).
+    /// Deletes every session that has expired at `now` (at start-up and every
+    /// `PURGE_INTERVAL` of the app; a login purges only its own account's).
     ///
     /// # Errors
     ///
@@ -734,7 +779,7 @@ impl Database {
     pub fn purge_expired_sessions(&self, timeouts: &Timeouts, now: i64) -> Result<usize, DbError> {
         let mut conn = self.lock()?;
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let purged = purge_expired(&tx, timeouts, now)?;
+        let purged = purge_expired(&tx, timeouts, now, None)?;
         tx.commit()?;
         Ok(purged)
     }

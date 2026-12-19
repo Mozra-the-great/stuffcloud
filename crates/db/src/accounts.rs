@@ -9,14 +9,26 @@
 //!   same time (each redemption runs in one write transaction).
 //! - Every change is a security event in the audit log with internal ids only (`user:<id>`
 //!   as the actor, an id as the key): no login name, e-mail address, token or address.
+//! - A login checks the password outside any transaction (Argon2 is slow), so what it writes
+//!   afterwards is conditional: [`Database::complete_password_login`] and
+//!   [`Database::create_session_for_password`] act only while the stored hash is still the one
+//!   the password was checked against. A reset or change that committed in between wins; the
+//!   login starts nothing and never writes a new hash of the old password (#307).
+//! - A reset link records where it came from ([`ResetOrigin`]): only the operator's command line
+//!   reaches an admin account, and only a link the owner asked for is replaced by the owner's
+//!   next request (#307).
 
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 use stuffcloud_core::account::{Email, Identifier, Login};
-use stuffcloud_core::session::{Role, UserKind};
+use stuffcloud_core::session::{HOUR_MS, Role, Timeouts, UserKind};
 
-use crate::auth::{USER_KIND, User, actor, audit, end_all, read_user, session_actor, user_from};
+use crate::auth::{
+    NewSession, Session, USER_KIND, User, actor, audit, end_all, insert_session, read_user,
+    session_actor, user_from,
+};
 use crate::second_factor::{
-    forget_challenges, purge_challenges, purge_pending_totp, purge_window_failures,
+    forget_challenges, insert_challenge, is_active, purge_challenges, purge_pending_totp,
+    purge_window_failures,
 };
 use crate::tokens::revoke_account_tokens;
 use crate::{Database, DbError, TokenHash};
@@ -137,7 +149,8 @@ pub enum MailedReset {
     NoAddress,
     /// The account gets no mail now, and nothing is changed: a token was issued for it less than
     /// the cool-down ago, or [`MAX_MAILED_PER_HOUR`] mails were requested for it in the last hour,
-    /// or an admin's link for it is still valid (a request must not void it). Nobody can void the
+    /// or a link of an admin or the operator for it is still valid (a request must not void it,
+    /// [`ResetOrigin`]). Nobody can void the
     /// link in a person's inbox by asking again and again, nor flood the mailbox.
     Cooldown,
 }
@@ -145,8 +158,80 @@ pub enum MailedReset {
 /// Most reset mails one account is sent in an hour (however many clients ask).
 pub const MAX_MAILED_PER_HOUR: i64 = 3;
 
-/// One hour in milliseconds.
-const HOUR_MS: i64 = 3_600_000;
+/// Where a password reset link came from (`password_resets.origin`, migration 0010, #307).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ResetOrigin {
+    /// The operator's command line on the host: the only origin that reaches an admin account.
+    Operator,
+    /// An admin through the API.
+    Admin,
+    /// The account's owner asked for it by e-mail: the only origin the owner's next request may
+    /// replace.
+    SelfService,
+}
+
+impl ResetOrigin {
+    /// The stored name.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Operator => "operator",
+            Self::Admin => "admin",
+            Self::SelfService => "self",
+        }
+    }
+
+    /// The origin of a stored name.
+    ///
+    /// # Errors
+    ///
+    /// [`DbError::Corrupt`] for a name the table's CHECK constraint does not allow.
+    pub fn parse(name: &str) -> Result<Self, DbError> {
+        match name {
+            "operator" => Ok(Self::Operator),
+            "admin" => Ok(Self::Admin),
+            "self" => Ok(Self::SelfService),
+            _ => Err(DbError::Corrupt("unknown reset link origin")),
+        }
+    }
+
+    /// Whether a link of this origin may set the password of an account with `role`: an admin
+    /// account only by the operator's link (#147, #307).
+    #[must_use]
+    pub fn reaches(self, role: Role) -> bool {
+        role != Role::Admin || self == Self::Operator
+    }
+}
+
+/// What a login does once the password matched ([`Database::complete_password_login`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CheckedLogin<'a> {
+    /// The session to start when the account has no second factor.
+    pub session: &'a NewSession,
+    /// The hash of the challenge token to open when it has one.
+    pub challenge: &'a TokenHash,
+    /// The stored hash the password was checked against.
+    pub verified: &'a str,
+    /// A new hash of the password with the current parameters, when the stored one was made
+    /// with other ones.
+    pub rehash: Option<&'a str>,
+}
+
+/// Result of [`Database::complete_password_login`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PasswordLogin {
+    /// The account has no second factor: the session is started.
+    Session(Session),
+    /// The account has a second factor: the challenge is open until `expires_at` (Unix
+    /// milliseconds); nothing is logged in yet.
+    Challenge {
+        /// When the challenge expires.
+        expires_at: i64,
+    },
+    /// The password changed after it was checked (a reset or a change committed in between):
+    /// nothing was written, the login failed.
+    PasswordChanged,
+}
 
 /// Reads an account and its password by login name or e-mail address.
 pub(crate) fn read_record(
@@ -248,6 +333,47 @@ fn valid_invitation(
         .optional()?)
 }
 
+/// Whether the stored password of an account is exactly `expected` (a PHC string: every hash
+/// has its own salt, so an equal string is the same password set by the same write).
+pub(crate) fn password_is(
+    conn: &Connection,
+    user_id: i64,
+    expected: &str,
+) -> Result<bool, DbError> {
+    let stored: Option<String> = conn
+        .query_row(
+            "SELECT data FROM credentials WHERE user_id = ?1 AND kind = 'password'",
+            [user_id],
+            |row| row.get(0),
+        )
+        .optional()?;
+    Ok(stored.as_deref() == Some(expected))
+}
+
+/// The reset link of a token hash and its account, when it is valid at `now` and its origin
+/// reaches the account ([`ResetOrigin::reaches`]).
+fn valid_reset(
+    conn: &Connection,
+    hash: &TokenHash,
+    now: i64,
+) -> Result<Option<(i64, User)>, DbError> {
+    let found: Option<(i64, i64, String)> = conn
+        .query_row(
+            "SELECT id, user_id, origin FROM password_resets
+             WHERE token_hash = ?1 AND expires_at > ?2",
+            params![&hash[..], now],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )
+        .optional()?;
+    let Some((id, user_id, origin)) = found else {
+        return Ok(None);
+    };
+    let user = read_user(conn, user_id)?.ok_or(DbError::UnknownUser(user_id))?;
+    Ok(ResetOrigin::parse(&origin)?
+        .reaches(user.role)
+        .then_some((id, user)))
+}
+
 /// Replaces the password of an account (or adds one).
 fn store_password(conn: &Connection, user_id: i64, hash: &str, now: i64) -> Result<(), DbError> {
     let _rows = conn.execute(
@@ -274,6 +400,23 @@ impl Database {
         identifier: &Identifier,
     ) -> Result<Option<PasswordRecord>, DbError> {
         read_record(&*self.lock()?, identifier)
+    }
+
+    /// The stored password (its PHC string) of an account by its internal id; `None` when the
+    /// account has none or does not exist.
+    ///
+    /// # Errors
+    ///
+    /// [`DbError::Sqlite`] or [`DbError::Poisoned`].
+    pub fn password_hash(&self, user_id: i64) -> Result<Option<String>, DbError> {
+        Ok(self
+            .lock()?
+            .query_row(
+                "SELECT data FROM credentials WHERE user_id = ?1 AND kind = 'password'",
+                [user_id],
+                |row| row.get(0),
+            )
+            .optional()?)
     }
 
     /// An account by login name.
@@ -365,25 +508,69 @@ impl Database {
         Ok(Registration::Created(created))
     }
 
-    /// Records a successful password login: the time of use and, when the stored hash was made
-    /// with other parameters than the current ones, the new hash (`rehash`).
+    /// Completes a login whose password matched, in one write transaction, but only while the
+    /// stored hash is still `login.verified`: records the time of use and the new hash
+    /// (`login.rehash`), then opens the challenge when the account has a second factor, or starts
+    /// the session when it has none. When the password changed after it was checked (a reset or
+    /// a change committed during the slow check), nothing is written and the login fails
+    /// ([`PasswordLogin::PasswordChanged`]): it neither starts a session for the old password nor
+    /// overwrites the new password with a hash of the old one (#307).
     ///
     /// # Errors
     ///
-    /// [`DbError::Sqlite`] or [`DbError::Poisoned`].
-    pub fn record_password_use(
+    /// [`DbError::UnknownUser`], [`DbError::NoInteractiveLogin`], [`DbError::Sqlite`],
+    /// [`DbError::Corrupt`] or [`DbError::Poisoned`].
+    pub fn complete_password_login(
         &self,
-        user_id: i64,
-        rehash: Option<&str>,
+        login: &CheckedLogin<'_>,
+        timeouts: &Timeouts,
         now: i64,
-    ) -> Result<(), DbError> {
-        let conn = self.lock()?;
-        let _rows = conn.execute(
+    ) -> Result<PasswordLogin, DbError> {
+        let mut conn = self.lock()?;
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let user_id = login.session.user_id;
+        if !password_is(&tx, user_id, login.verified)? {
+            return Ok(PasswordLogin::PasswordChanged);
+        }
+        let _rows = tx.execute(
             "UPDATE credentials SET last_used_at = ?1, data = coalesce(?2, data)
              WHERE user_id = ?3 AND kind = 'password'",
-            params![now, rehash, user_id],
+            params![now, login.rehash, user_id],
         )?;
-        Ok(())
+        let outcome = if is_active(&tx, user_id)? {
+            PasswordLogin::Challenge {
+                expires_at: insert_challenge(&tx, user_id, login.challenge, now)?,
+            }
+        } else {
+            PasswordLogin::Session(insert_session(&tx, login.session, timeouts, now)?)
+        };
+        tx.commit()?;
+        Ok(outcome)
+    }
+
+    /// Starts a session after the second step of a login, but only while the stored password
+    /// is still `password` (read before the step checked the code): a reset or change that
+    /// committed in between ends the login (`None`, nothing written), as in
+    /// [`Database::complete_password_login`] (#307).
+    ///
+    /// # Errors
+    ///
+    /// As [`Database::create_session`].
+    pub fn create_session_for_password(
+        &self,
+        new: &NewSession,
+        password: &str,
+        timeouts: &Timeouts,
+        now: i64,
+    ) -> Result<Option<Session>, DbError> {
+        let mut conn = self.lock()?;
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        if !password_is(&tx, new.user_id, password)? {
+            return Ok(None);
+        }
+        let session = insert_session(&tx, new, timeouts, now)?;
+        tx.commit()?;
+        Ok(Some(session))
     }
 
     /// Sets the password of an account, deletes its open reset token (a link issued before the
@@ -540,7 +727,8 @@ impl Database {
 
     /// Stores a password reset token for an account (replacing an older one). `actor_id` is the
     /// admin who asked for it, `None` for the operator's command line; only the command line
-    /// may issue one for an admin account ([`ResetIssue::AdminAccount`]). Only a browser session
+    /// may issue one for an admin account ([`ResetIssue::AdminAccount`]). The link records its
+    /// origin ([`ResetOrigin::Operator`] or [`ResetOrigin::Admin`]). Only a browser session
     /// may ask through the API (a token is refused, #299), so the audit row names the admin's
     /// session (`user:<id>/session`).
     ///
@@ -568,9 +756,11 @@ impl Database {
             return Ok(ResetIssue::AdminAccount);
         }
         let _rows = tx.execute(
-            "INSERT INTO password_resets (token_hash, user_id, created_by, created_at, expires_at)
-             VALUES (?1, ?2, ?3, ?4, ?5)
+            "INSERT INTO password_resets
+                 (token_hash, user_id, created_by, created_at, expires_at, origin)
+             VALUES (?1, ?2, ?3, ?4, ?5, CASE WHEN ?3 IS NULL THEN 'operator' ELSE 'admin' END)
              ON CONFLICT (user_id) DO UPDATE SET token_hash = excluded.token_hash,
+                 origin = excluded.origin,
                  created_by = excluded.created_by, created_at = excluded.created_at,
                  expires_at = excluded.expires_at",
             params![&hash[..], user.id, actor_id, now, expires_at],
@@ -631,13 +821,15 @@ impl Database {
         if recent {
             return Ok(MailedReset::Cooldown);
         }
-        let admins_link: bool = tx.query_row(
+        // A valid link of the operator or an admin is never voided by a request (#307: the
+        // operator's link has no `created_by` either, so the origin decides).
+        let issued_link: bool = tx.query_row(
             "SELECT EXISTS (SELECT 1 FROM password_resets
-                            WHERE user_id = ?1 AND created_by IS NOT NULL AND expires_at > ?2)",
+                            WHERE user_id = ?1 AND origin <> 'self' AND expires_at > ?2)",
             params![user.id, now],
             |row| row.get(0),
         )?;
-        if admins_link {
+        if issued_link {
             return Ok(MailedReset::Cooldown);
         }
         let asked: i64 = tx.query_row(
@@ -650,11 +842,12 @@ impl Database {
             return Ok(MailedReset::Cooldown);
         }
         let _rows = tx.execute(
-            "INSERT INTO password_resets (token_hash, user_id, created_by, created_at, expires_at)
-             VALUES (?1, ?2, NULL, ?3, ?4)
+            "INSERT INTO password_resets
+                 (token_hash, user_id, created_by, created_at, expires_at, origin)
+             VALUES (?1, ?2, NULL, ?3, ?4, 'self')
              ON CONFLICT (user_id) DO UPDATE SET token_hash = excluded.token_hash,
                  created_by = NULL, created_at = excluded.created_at,
-                 expires_at = excluded.expires_at",
+                 expires_at = excluded.expires_at, origin = 'self'",
             params![&hash[..], user.id, now, expires_at],
         )?;
         audit(
@@ -669,8 +862,9 @@ impl Database {
         Ok(MailedReset::Issued { user, email })
     }
 
-    /// The account a password reset token is for, when the token is valid at `now` (to check
-    /// the new password against the account before it is redeemed).
+    /// The account a password reset token is for, when the token is valid at `now` and its
+    /// origin reaches the account ([`ResetOrigin::reaches`]: an admin account only by the
+    /// operator's link), to check the new password against the account before it is redeemed.
     ///
     /// # Errors
     ///
@@ -680,21 +874,16 @@ impl Database {
         hash: &TokenHash,
         now: i64,
     ) -> Result<Option<Profile>, DbError> {
-        let user_id: Option<i64> = self
-            .lock()?
-            .query_row(
-                "SELECT user_id FROM password_resets WHERE token_hash = ?1 AND expires_at > ?2",
-                params![&hash[..], now],
-                |row| row.get(0),
-            )
-            .optional()?;
-        match user_id {
-            Some(id) => self.profile(id),
+        let found = valid_reset(&*self.lock()?, hash, now)?;
+        match found {
+            Some((_id, user)) => self.profile(user.id),
             None => Ok(None),
         }
     }
 
-    /// Redeems a password reset token: when it is valid at `now`, sets the password, deletes the
+    /// Redeems a password reset token: when it is valid at `now` and its origin reaches the
+    /// account ([`ResetOrigin::reaches`]: a link of an admin or the owner issued before a
+    /// promotion to admin does not, #307), sets the password, deletes the
     /// token and the account's open sign-in challenges, ends every session of the account and
     /// revokes every API token of it and what they made (a reset is what a person does when a
     /// credential may be lost, and a thief's token would outlive it). `None` when the token is
@@ -711,17 +900,10 @@ impl Database {
     ) -> Result<Option<User>, DbError> {
         let mut conn = self.lock()?;
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let found: Option<(i64, i64)> = tx
-            .query_row(
-                "SELECT id, user_id FROM password_resets WHERE token_hash = ?1 AND expires_at > ?2",
-                params![&hash[..], now],
-                |row| Ok((row.get(0)?, row.get(1)?)),
-            )
-            .optional()?;
-        let Some((id, user_id)) = found else {
+        let Some((id, user)) = valid_reset(&tx, hash, now)? else {
             return Ok(None);
         };
-        let user = read_user(&tx, user_id)?.ok_or(DbError::UnknownUser(user_id))?;
+        let user_id = user.id;
         let _rows = tx.execute("DELETE FROM password_resets WHERE id = ?1", [id])?;
         store_password(&tx, user_id, password_hash, now)?;
         let _challenges = forget_challenges(&tx, user_id)?;
@@ -772,3 +954,7 @@ impl Database {
 #[cfg(test)]
 #[path = "accounts_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "accounts_login_tests.rs"]
+mod login_tests;

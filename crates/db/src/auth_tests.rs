@@ -342,7 +342,7 @@ fn idle_and_absolute_expiry_delete_the_session() {
 }
 
 #[test]
-fn login_replaces_the_presented_session_and_purges_expired_ones() {
+fn login_replaces_the_presented_session_and_purges_its_expired_ones() {
     let (_dir, db) = db();
     let user = person(&db, "alice", Role::User);
     let other = person(&db, "bob", Role::User);
@@ -369,7 +369,8 @@ fn login_replaces_the_presented_session_and_purges_expired_ones() {
     );
     let _ = active(db.find_session(&hash(8), &T, T.idle_ms + 2).unwrap());
     let log = security(&db);
-    assert!(log.contains(&row(None, "session.expired", SESSION_KIND, stale.id)));
+    // Another account's expired session is left to the periodic purge (#307).
+    assert!(!log.contains(&row(None, "session.expired", SESSION_KIND, stale.id)));
     assert!(!log.contains(&row(None, "session.expired", SESSION_KIND, fresh_other.id)));
     assert!(log.contains(&row(
         Some(&actor(user.id)),
@@ -393,6 +394,82 @@ fn login_replaces_the_presented_session_and_purges_expired_ones() {
         )
         .unwrap();
     assert_eq!(security(&db).len(), before + 1, "only session.created");
+}
+
+/// #307: a login purges the expired sessions of its own account only, through the account's
+/// index; the other accounts' wait for the periodic purge, so a login never scans every session
+/// under the write lock.
+#[test]
+fn a_login_purges_only_its_own_accounts_expired_sessions() {
+    let (_dir, db) = db();
+    let alice = person(&db, "alice", Role::User);
+    let bob = person(&db, "bob", Role::User);
+    let expired = login(&db, &alice, 1, 0);
+    let edge = login(&db, &alice, 2, 1);
+    let others = login(&db, &bob, 3, 0);
+    // Last seen at 0 is idle at `idle_ms`; last seen at 1 is not yet.
+    let _ = login(&db, &alice, 4, T.idle_ms);
+    let log = security(&db);
+    assert!(log.contains(&row(None, "session.expired", SESSION_KIND, expired.id)));
+    assert!(!log.contains(&row(None, "session.expired", SESSION_KIND, edge.id)));
+    assert!(!log.contains(&row(None, "session.expired", SESSION_KIND, others.id)));
+    assert_eq!(db.session_count(alice.id).unwrap(), 2);
+    assert_eq!(db.session_count(bob.id).unwrap(), 1);
+    // The absolute timeout counts the same way.
+    let long = Timeouts {
+        idle_ms: T.absolute_ms * 2,
+        absolute_ms: T.absolute_ms,
+    };
+    let carol = person(&db, "carol", Role::User);
+    let old = db
+        .create_session(
+            &NewSession {
+                user_id: carol.id,
+                token_hash: hash(5),
+                csrf_hash: hash(6),
+                replaces: None,
+                max_per_user: None,
+            },
+            &long,
+            0,
+        )
+        .unwrap();
+    let young = db
+        .create_session(
+            &NewSession {
+                user_id: carol.id,
+                token_hash: hash(7),
+                csrf_hash: hash(8),
+                replaces: None,
+                max_per_user: None,
+            },
+            &long,
+            1,
+        )
+        .unwrap();
+    let _ = db
+        .create_session(
+            &NewSession {
+                user_id: carol.id,
+                token_hash: hash(9),
+                csrf_hash: hash(10),
+                replaces: None,
+                max_per_user: None,
+            },
+            &long,
+            T.absolute_ms,
+        )
+        .unwrap();
+    let log = security(&db);
+    assert!(log.contains(&row(None, "session.expired", SESSION_KIND, old.id)));
+    assert!(!log.contains(&row(None, "session.expired", SESSION_KIND, young.id)));
+    // The periodic purge takes what the logins left: bob's session, and alice's and carol's that
+    // have idled since (last seen at 1).
+    assert_eq!(db.purge_expired_sessions(&T, T.idle_ms + 1).unwrap(), 3);
+    let log = security(&db);
+    assert!(log.contains(&row(None, "session.expired", SESSION_KIND, others.id)));
+    assert!(log.contains(&row(None, "session.expired", SESSION_KIND, edge.id)));
+    assert!(log.contains(&row(None, "session.expired", SESSION_KIND, young.id)));
 }
 
 #[test]

@@ -73,6 +73,11 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "token_provenance",
         sql: include_str!("../migrations/0009_token_provenance.sql"),
     },
+    Migration {
+        version: 10,
+        name: "login_review",
+        sql: include_str!("../migrations/0010_login_review.sql"),
+    },
 ];
 
 /// What [`migrate`] did.
@@ -487,6 +492,67 @@ mod tests {
         assert_eq!(
             recorded_checksum(&conn, 9).unwrap(),
             Some(checksum(MIGRATIONS[8].sql))
+        );
+    }
+
+    /// Migration 10 on a database with open reset links (#307): a link with an issuing admin is
+    /// `admin`, one without is `self` (the operator's and the owner's cannot be told apart, and
+    /// `self` is the narrower), new rows must name a known origin.
+    #[test]
+    fn the_login_review_migration_gives_every_open_link_an_origin() {
+        let mut conn = memory();
+        let known = &MIGRATIONS[..9];
+        assert_eq!(migrate(&mut conn, known).unwrap().version, 9);
+        for login in ["admin", "alice", "bob"] {
+            let _ = conn
+                .execute(
+                    "INSERT INTO users (login, kind, role, created_at, updated_at)
+                     VALUES (?1, 'person', 'user', 1, 1)",
+                    [login],
+                )
+                .unwrap();
+        }
+        let link = "INSERT INTO password_resets (token_hash, user_id, created_by, created_at,
+                                                expires_at)
+                    VALUES (randomblob(32), ?1, ?2, 1, 2)";
+        let _ = conn.execute(link, params![2, 1]).unwrap();
+        let _ = conn.execute(link, params![3, None::<i64>]).unwrap();
+        let report = migrate(&mut conn, MIGRATIONS).unwrap();
+        assert_eq!(report.applied, vec![10]);
+        let origins: Vec<(i64, String)> = {
+            let mut statement = conn
+                .prepare("SELECT user_id, origin FROM password_resets ORDER BY user_id")
+                .unwrap();
+            statement
+                .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+                .unwrap()
+                .collect::<Result<_, _>>()
+                .unwrap()
+        };
+        assert_eq!(origins, [(2, "admin".to_owned()), (3, "self".to_owned())]);
+        // A row that names no origin is the narrowest; an unknown name is refused.
+        let _ = conn
+            .execute(
+                "INSERT INTO password_resets (token_hash, user_id, created_at, expires_at)
+                 VALUES (randomblob(32), 1, 1, 2)",
+                [],
+            )
+            .unwrap();
+        let fresh: String = conn
+            .query_row(
+                "SELECT origin FROM password_resets WHERE user_id = 1",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(fresh, "self");
+        assert!(
+            conn.execute("UPDATE password_resets SET origin = 'cli'", [])
+                .is_err()
+        );
+        assert_eq!(
+            recorded_checksum(&conn, 10).unwrap(),
+            Some(checksum(MIGRATIONS[9].sql))
         );
     }
 }

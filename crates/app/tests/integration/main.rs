@@ -20,4 +20,5 @@ mod mail;
 mod operations;
 mod process;
 mod second_factor;
+mod session_cookies;
 mod tokens;

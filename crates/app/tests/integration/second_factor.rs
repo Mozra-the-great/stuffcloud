@@ -46,8 +46,8 @@ const STEP_UP: &str = "/api/v1/auth/step-up";
 const PASSWORD: &str = "/api/v1/account/password";
 const SESSION: &str = "/api/v1/auth/session";
 
-const PASSPHRASE: &str = "alice's long passphrase";
-const STEP_MS: i64 = 30_000;
+pub(crate) const PASSPHRASE: &str = "alice's long passphrase";
+pub(crate) const STEP_MS: i64 = 30_000;
 
 /// The six digits the authenticator app shows at `at` (Unix milliseconds).
 fn digits(secret: &Secret, at: i64) -> String {
@@ -56,7 +56,7 @@ fn digits(secret: &Secret, at: i64) -> String {
 }
 
 /// The code of the clock's current time.
-fn now_digits(app: &TestApp, secret: &Secret) -> String {
+pub(crate) fn now_digits(app: &TestApp, secret: &Secret) -> String {
     digits(secret, app.state.now_millis())
 }
 
@@ -71,14 +71,14 @@ async fn post(
 
 /// An account with a password, a fresh session of it, and the second factor enrolled: the
 /// secret and the recovery codes that were shown. The code of the confirmation is used up.
-struct Enrolled {
-    user: User,
-    browser: Browser,
-    secret: Secret,
-    codes: Vec<String>,
+pub(crate) struct Enrolled {
+    pub(crate) user: User,
+    pub(crate) browser: Browser,
+    pub(crate) secret: Secret,
+    pub(crate) codes: Vec<String>,
 }
 
-async fn enrol(app: &TestApp, name: &str) -> Enrolled {
+pub(crate) async fn enrol(app: &TestApp, name: &str) -> Enrolled {
     let user = account(
         app,
         name,
@@ -207,7 +207,7 @@ fn wrong_codes_in_a_row(app: &TestApp, user_id: i64, times: u32) {
 }
 
 /// The password step of an account: the challenge it answers with.
-async fn challenge_of(app: &TestApp, name: &str) -> String {
+pub(crate) async fn challenge_of(app: &TestApp, name: &str) -> String {
     let reply = login(app, name, PASSPHRASE).await;
     assert_eq!(reply.status.as_u16(), 202, "{}", reply.text());
     reply.json()["challenge"].as_str().unwrap().to_owned()

@@ -722,20 +722,15 @@ async fn a_role_change_ends_the_sessions_and_the_new_role_applies() {
         .unwrap();
     assert_eq!(change.previous, Role::Admin);
     assert_eq!(change.ended_sessions, 2);
-    // Both old sessions are gone: the request is anonymous now, the cookies are cleared.
+    // Both old sessions are gone: the request is anonymous now. A token that names no session is
+    // not cleared (a browser deletes by name, so the clear could hit a newer cookie, #308); it
+    // authenticates nothing.
     for browser in [&admin, &second] {
         let reply = app
             .call(Method::PUT, SETTINGS, &browser.write_headers(), Some(&body))
             .await;
         reply.assert_problem(401, "unauthenticated");
-        assert!(
-            reply
-                .set_cookies()
-                .iter()
-                .any(|cookie| cookie.starts_with("__Host-stuffcloud-session=;")),
-            "{:?}",
-            reply.set_cookies()
-        );
+        assert_eq!(reply.set_cookies(), Vec::<String>::new());
     }
     // A new login carries the new role: no longer allowed to write.
     let again = app.session_for(id);

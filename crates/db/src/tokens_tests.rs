@@ -2800,7 +2800,9 @@ fn service_revoked(outcome: ServiceWrite) -> (Change, Vec<ApiToken>) {
         ServiceWrite::Written {
             change, revoked, ..
         } => (change, revoked),
-        other => panic!("{other:?}"),
+        // No value of the outcome in the message: it holds account data (CodeQL
+        // rust/cleartext-logging).
+        _ => panic!("the service account was not written"),
     }
 }
 

@@ -1378,7 +1378,8 @@ async fn revoking_a_token_revokes_the_invitations_it_created() {
                 )
                 .await;
             assert_eq!(made.status.as_u16(), 201, "{}", made.text());
-            made.json()["invitation"]["id"].as_i64().unwrap()
+            // The invitation's fields are at the top level of the answer.
+            made.json()["id"].as_i64().unwrap()
         }
     };
     let _by_token = invite(vec![bearer(&ops)]).await;

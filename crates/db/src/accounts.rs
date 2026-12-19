@@ -780,9 +780,10 @@ impl Database {
 
     /// Stores a password reset token for the account a person named when they asked for a link
     /// by e-mail (self-service, A-10): `identifier` is the typed login name or address. Only a
-    /// person's account that is not an admin, has an address and got no token within
-    /// `cooldown_ms` gets one ([`MailedReset`]); an older token of the account is replaced. The
-    /// audit row names the account by id and no actor (nobody is logged in).
+    /// person's account that is not an admin, has an address, got no token within `cooldown_ms`
+    /// and has no valid link of origin `operator` or `admin` gets one ([`MailedReset`]; such a
+    /// link answers like the cool-down); an older token of origin `self` is replaced. The audit
+    /// row names the account by id and no actor (nobody is logged in).
     ///
     /// # Errors
     ///

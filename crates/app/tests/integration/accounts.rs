@@ -12,7 +12,10 @@
 //!   account under all its names; a burst of parallel attempts gets exactly the free failures
 //!   plus one password check (#145);
 //! - password change and admin-issued reset links (single use, 60 minutes) end sessions; a
-//!   password change voids an open link; no link for an admin account through the API;
+//!   password change voids an open link; no link for an admin account through the API, and a
+//!   link issued before a promotion to admin no longer works (#307);
+//! - a local peer that forwards but is missing from a non-empty proxy list gets no exemption
+//!   (#307); the password change and the step-up read the password by id (#307);
 //! - the audit log holds no login names, addresses or tokens.
 
 use std::net::SocketAddr;
@@ -554,6 +557,194 @@ async fn behind_an_unlisted_proxy_no_address_is_exempt() {
         .await
         .assert_problem(429, "too-many-requests");
     assert_eq!(app.state.accounts().throttles().sizes()[3], 0);
+}
+
+/// A login from a local peer that forwards for `client`.
+async fn login_forwarded(
+    app: &TestApp,
+    peer: [u8; 4],
+    client: &str,
+    login: &str,
+    password: &str,
+) -> Reply {
+    let mut headers = csrf_headers();
+    headers.push(("x-forwarded-for".to_owned(), client.to_owned()));
+    app.send(request_from(
+        Some(peer),
+        LOGIN,
+        &headers,
+        &json!({"login": login, "password": password}),
+    ))
+    .await
+}
+
+/// #307: a proxy list that misses the proxy's current address (its container got a new one) is
+/// no better than none: a local peer off the list that forwards is an unlisted proxy and no
+/// address behind it is exempt, while the listed proxy still forwards its known clients.
+#[tokio::test]
+async fn behind_a_proxy_missing_from_the_list_no_address_is_exempt() {
+    let app = TestApp::frozen_behind(Policy::Production, "172.18.0.2");
+    let _alice = account(
+        &app,
+        "alice",
+        "alice@example.com",
+        Role::User,
+        ALICE_PASSWORD,
+    )
+    .await;
+    let listed = [172, 18, 0, 2];
+    let moved = [172, 18, 0, 3];
+    for peer in [listed, moved] {
+        let reply = login_forwarded(&app, peer, "203.0.113.9", "alice", ALICE_PASSWORD).await;
+        assert_eq!(reply.status.as_u16(), 200, "{}", reply.text());
+    }
+    for n in 0..11 {
+        login_from(&app, [198, 51, 100, n], "alice", "guess")
+            .await
+            .assert_problem(401, "invalid-credentials");
+    }
+    // The moved proxy stands for everyone behind it: its earlier login exempts nobody.
+    login_forwarded(&app, moved, "203.0.113.9", "alice", ALICE_PASSWORD)
+        .await
+        .assert_problem(429, "too-many-requests");
+    // Through the listed proxy the client that logged in before is still spared.
+    let reply = login_forwarded(&app, listed, "203.0.113.9", "alice", ALICE_PASSWORD).await;
+    assert_eq!(reply.status.as_u16(), 200, "{}", reply.text());
+}
+
+/// #307: a reset link an admin issued while the account was a user does not reach it once it is
+/// an admin (the promotion deletes it); only the operator's link from the host does.
+#[tokio::test]
+async fn a_reset_link_issued_before_a_promotion_to_admin_no_longer_works() {
+    let app = TestApp::new(Policy::Production);
+    let admin = admin(&app).await;
+    let alice = account(
+        &app,
+        "alice",
+        "alice@example.com",
+        Role::User,
+        ALICE_PASSWORD,
+    )
+    .await;
+    let reply = app
+        .call(
+            Method::POST,
+            "/api/v1/admin/users/alice/password-reset",
+            &admin.write_headers(),
+            None,
+        )
+        .await;
+    assert_eq!(reply.status.as_u16(), 201, "{}", reply.text());
+    let token = reply.json()["token"].as_str().unwrap().to_owned();
+    let _ = app
+        .db
+        .set_role(
+            alice.id,
+            Role::Admin,
+            Some("user:1"),
+            app.state.now_millis(),
+        )
+        .unwrap();
+    let redeem = |token: String| {
+        let app = &app;
+        async move {
+            app.call(
+                Method::POST,
+                RESET,
+                &csrf_headers(),
+                Some(&json!({"token": token, "password": NEW_PASSWORD})),
+            )
+            .await
+        }
+    };
+    assert_eq!(
+        redeem(token).await.problem(422, "validation-failed")["errors"][0]["detail"],
+        "the reset link is unknown, used or expired"
+    );
+    assert_eq!(
+        login(&app, "alice", ALICE_PASSWORD).await.status.as_u16(),
+        200
+    );
+    // The operator's link from the host works for the admin account.
+    let operator = stuffcloud_core::token::Token::from_bytes([7; 32]);
+    let _ = app
+        .db
+        .issue_password_reset(
+            &Login::parse("alice").unwrap(),
+            &stuffcloud_db::token_hash(&operator),
+            None,
+            app.state.now_millis() + 3_600_000,
+            app.state.now_millis(),
+        )
+        .unwrap();
+    assert_eq!(redeem(operator.to_hex()).await.status.as_u16(), 204);
+    assert_eq!(
+        login(&app, "alice", NEW_PASSWORD).await.status.as_u16(),
+        200
+    );
+}
+
+/// #307: the password change and the step-up read the caller's password by its id. A login name
+/// stored under older rules (here with capitals, which `Login::parse` refuses today) made both a
+/// 500.
+#[tokio::test]
+async fn the_password_change_and_the_step_up_work_for_a_login_name_of_older_rules() {
+    let app = TestApp::new(Policy::Production);
+    let legacy = app
+        .db
+        .create_user("Legacy.Name", UserKind::Person, Role::User, None, EPOCH)
+        .unwrap();
+    let hash = app
+        .state
+        .accounts()
+        .passwords()
+        .hash(ALICE_PASSWORD)
+        .await
+        .unwrap();
+    let _ = app.db.set_password(legacy.id, &hash, None, EPOCH).unwrap();
+    let browser = app.session_for(legacy.id);
+    let stepped = app
+        .call(
+            Method::POST,
+            "/api/v1/auth/step-up",
+            &browser.write_headers(),
+            Some(&json!({"password": ALICE_PASSWORD})),
+        )
+        .await;
+    assert_eq!(stepped.status.as_u16(), 200, "{}", stepped.text());
+    // The step-up rotated the session: carry on with its new tokens.
+    let csrf = stepped.json()["csrf_token"].as_str().unwrap().to_owned();
+    let session = cookie(&stepped, "__Host-stuffcloud-session").unwrap();
+    let headers = vec![
+        ("origin".to_owned(), APP_ORIGIN.to_owned()),
+        ("x-csrf-token".to_owned(), csrf.clone()),
+        (
+            "cookie".to_owned(),
+            format!("__Host-stuffcloud-session={session}; __Host-stuffcloud-csrf={csrf}"),
+        ),
+    ];
+    let wrong = app
+        .call(
+            Method::POST,
+            PASSWORD,
+            &headers,
+            Some(&json!({"current_password": "nope", "new_password": NEW_PASSWORD})),
+        )
+        .await;
+    assert_eq!(
+        wrong.problem(422, "validation-failed")["errors"][0]["pointer"],
+        "/current_password"
+    );
+    let changed = app
+        .call(
+            Method::POST,
+            PASSWORD,
+            &headers,
+            Some(&json!({"current_password": ALICE_PASSWORD, "new_password": NEW_PASSWORD})),
+        )
+        .await;
+    assert_eq!(changed.status.as_u16(), 204, "{}", changed.text());
+    assert_ne!(app.db.password_hash(legacy.id).unwrap(), Some(hash));
 }
 
 async fn register(app: &TestApp, body: &Value) -> Reply {

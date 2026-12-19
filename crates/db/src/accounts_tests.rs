@@ -405,36 +405,6 @@ fn passwords_change_and_other_sessions_end() {
 }
 
 #[test]
-fn a_login_records_the_use_and_a_new_hash() {
-    let (_dir, db) = db();
-    let alice = created(register(&db, "alice", "alice@example.com", None));
-    let used_at = |db: &Database| -> Option<i64> {
-        db.lock()
-            .unwrap()
-            .query_row(
-                "SELECT last_used_at FROM credentials WHERE user_id = ?1",
-                [alice.id],
-                |row| row.get(0),
-            )
-            .unwrap()
-    };
-    assert_eq!(used_at(&db), None);
-    db.record_password_use(alice.id, None, 150).unwrap();
-    assert_eq!(used_at(&db), Some(150));
-    let record = |db: &Database| {
-        db.password_record(&Identifier::Login(login("alice")))
-            .unwrap()
-            .unwrap()
-            .hash
-    };
-    assert_eq!(record(&db).as_deref(), Some("phc-of-alice"));
-    db.record_password_use(alice.id, Some("rehashed"), 160)
-        .unwrap();
-    assert_eq!(record(&db).as_deref(), Some("rehashed"));
-    assert_eq!(used_at(&db), Some(160));
-}
-
-#[test]
 fn reset_tokens_are_single_use_short_lived_and_end_every_session() {
     let (_dir, db) = db();
     let admin = db

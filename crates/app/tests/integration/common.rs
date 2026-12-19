@@ -40,6 +40,11 @@ impl AccessPolicy for AllowAll {
 /// The hashing queue is long enough for every burst a test sends, so a count of password
 /// checks never depends on how the requests interleave (the bound itself has unit tests).
 pub(crate) fn cheap_accounts() -> stuffcloud_app::accounts::Accounts {
+    cheap_accounts_behind("")
+}
+
+/// [`cheap_accounts`] behind the trusted proxies `proxies` (`STUFFCLOUD_TRUSTED_PROXIES`).
+pub(crate) fn cheap_accounts_behind(proxies: &str) -> stuffcloud_app::accounts::Accounts {
     stuffcloud_app::accounts::Accounts::new(
         stuffcloud_app::password::Passwords::new(
             stuffcloud_app::password::Argon2Settings::CHEAPEST,
@@ -49,7 +54,7 @@ pub(crate) fn cheap_accounts() -> stuffcloud_app::accounts::Accounts {
         )
         .unwrap()
         .with_queue(1024, std::time::Duration::from_mins(1)),
-        stuffcloud_core::client_ip::ProxyList::default(),
+        stuffcloud_core::client_ip::ProxyList::parse(proxies).unwrap(),
     )
 }
 
@@ -187,13 +192,20 @@ impl TestApp {
 
     /// A test app whose clock stands still between `advance` calls.
     pub(crate) fn frozen(policy: Policy) -> Self {
-        Self::build(
+        Self::frozen_behind(policy, "")
+    }
+
+    /// [`TestApp::frozen`] behind the trusted proxies `proxies`.
+    pub(crate) fn frozen_behind(policy: Policy, proxies: &str) -> Self {
+        Self::build_with(
             policy,
             Limits::default(),
             SteppingClock {
                 offset: AtomicI64::new(0),
                 step: 0,
             },
+            MailMode::Off,
+            proxies,
         )
     }
 
@@ -211,6 +223,7 @@ impl TestApp {
             MailMode::Working(
                 MapEnvironment::default().with("STUFFCLOUD_SECRET_SMTP", SMTP_PASSWORD),
             ),
+            "",
         )
     }
 
@@ -221,11 +234,12 @@ impl TestApp {
             Limits::default(),
             SteppingClock::default(),
             MailMode::Stalled(capacity),
+            "",
         )
     }
 
     fn build(policy: Policy, limits: Limits, clock: SteppingClock) -> Self {
-        Self::build_with(policy, limits, clock, MailMode::Off)
+        Self::build_with(policy, limits, clock, MailMode::Off, "")
     }
 
     fn build_with(
@@ -233,6 +247,7 @@ impl TestApp {
         limits: Limits,
         clock: SteppingClock,
         mail_mode: MailMode,
+        proxies: &str,
     ) -> Self {
         let dir = tempfile::tempdir().unwrap();
         let db = Arc::new(Database::open(&dir.path().join("test.sqlite3")).unwrap());
@@ -265,7 +280,7 @@ impl TestApp {
                 timeouts: TIMEOUTS,
                 max_sessions: 10,
             },
-            cheap_accounts(),
+            cheap_accounts_behind(proxies),
             mailer,
         );
         if let Some((worker, env)) = worker {

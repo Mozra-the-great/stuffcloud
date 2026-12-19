@@ -239,7 +239,7 @@ async fn logs_contain_no_addresses_tokens_cookies_or_queries() {
         );
         assert!(log.contains("unmatched"), "{format}: {log}");
         assert!(
-            log.contains("STUFFCLOUD_TRUSTED_PROXIES is empty"),
+            log.contains("STUFFCLOUD_TRUSTED_PROXIES does not list"),
             "{format}: {log}"
         );
         assert!(log.contains("422"), "{format}: {log}");

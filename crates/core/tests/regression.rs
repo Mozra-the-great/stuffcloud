@@ -608,13 +608,43 @@ fn proxy_peers_without_a_list_are_recognised() {
         "fd00::2",
     ] {
         assert!(
-            unlisted_proxy(peer.parse::<IpAddr>().unwrap(), &none),
+            unlisted_proxy(peer.parse::<IpAddr>().unwrap(), &none, true),
             "{peer}"
         );
     }
-    assert!(!unlisted_proxy("203.0.113.5".parse().unwrap(), &none));
+    assert!(!unlisted_proxy("203.0.113.5".parse().unwrap(), &none, true));
     let listed = ProxyList::parse("172.18.0.0/16").unwrap();
-    assert!(!unlisted_proxy("172.18.0.3".parse().unwrap(), &listed));
+    assert!(!unlisted_proxy(
+        "172.18.0.3".parse().unwrap(),
+        &listed,
+        true
+    ));
+}
+
+/// #307: with a list that misses the proxy's current address (the container got another
+/// address, a request came over IPv6, a second proxy) every client shared one bucket with
+/// exemptions on and nothing was logged. A local peer off the list that forwards is an unlisted
+/// proxy too; without forwarding headers it is a local client.
+#[test]
+fn a_proxy_missing_from_a_non_empty_list_is_recognised() {
+    use std::net::IpAddr;
+    use stuffcloud_core::client_ip::{ProxyList, unlisted_proxy};
+    let listed = ProxyList::parse("172.18.0.2").unwrap();
+    for moved in ["172.18.0.3", "172.19.0.2", "fd00::2", "::1", "10.88.0.5"] {
+        let peer = moved.parse::<IpAddr>().unwrap();
+        assert!(unlisted_proxy(peer, &listed, true), "{moved}");
+        assert!(!unlisted_proxy(peer, &listed, false), "{moved}");
+    }
+    assert!(!unlisted_proxy(
+        "172.18.0.2".parse().unwrap(),
+        &listed,
+        true
+    ));
+    assert!(!unlisted_proxy(
+        "203.0.113.5".parse().unwrap(),
+        &listed,
+        true
+    ));
 }
 
 /// A-10: header and protocol injection through the `smtp` settings. Every entry must stay

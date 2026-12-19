@@ -13,7 +13,7 @@ use stuffcloud_core::account::{
     Email, Identifier, Login, MAX_LOGIN_LEN, MIN_LOGIN_LEN, PasswordContext, PasswordPolicy,
     PasswordProblem, normalize_identifier, normalize_password,
 };
-use stuffcloud_core::client_ip::{Bucket, ProxyList, client_address};
+use stuffcloud_core::client_ip::{Bucket, ProxyList, client_address, is_internal, unlisted_proxy};
 use stuffcloud_core::throttle::{Failures, Rule};
 
 const RULE: Rule = Rule {
@@ -138,6 +138,33 @@ proptest! {
         if !proxies.contains(peer) {
             prop_assert_eq!(Bucket::of(client), Bucket::of(peer));
         }
+    }
+
+    /// #146, #307: only a local peer is ever suspected to be an unlisted proxy; a listed peer
+    /// never is; without a list every local peer is; with one, a local peer off it is exactly
+    /// when it forwards.
+    #[test]
+    fn an_unlisted_proxy_is_a_local_peer_off_the_list(
+        peer in ip(),
+        listed in proptest::collection::vec(ip(), 0..3),
+        forwarding in any::<bool>(),
+    ) {
+        let text = listed.iter().map(ToString::to_string).collect::<Vec<_>>().join(", ");
+        let proxies = ProxyList::parse(&text).unwrap();
+        let unlisted = unlisted_proxy(peer, &proxies, forwarding);
+        if unlisted {
+            prop_assert!(is_internal(peer));
+            prop_assert!(!proxies.contains(peer));
+        }
+        if proxies.is_empty() {
+            prop_assert_eq!(unlisted, is_internal(peer));
+        } else if is_internal(peer) && !proxies.contains(peer) {
+            prop_assert_eq!(unlisted, forwarding);
+        } else {
+            prop_assert!(!unlisted);
+        }
+        // A listed local peer is a listed proxy, whatever it sends.
+        prop_assert!(!unlisted_proxy(peer, &ProxyList::parse(&peer.to_string()).unwrap(), forwarding));
     }
 
     #[test]

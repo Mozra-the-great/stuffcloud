@@ -1,6 +1,6 @@
 # ADR 0021: Image convert and compress: browser codecs first, AVIF and oxipng as WebAssembly, metadata removed by construction
 
-- Status: Accepted
+- Status: Partly superseded by [ADR 0028](0028-keep-author-and-copyright.md) (decision 7, no switch to keep metadata; the default stays)
 - Date: 2026-12-10
 - Decided in: issue [#20](https://github.com/Mozra-the-great/stuffcloud/issues/20) (T-15),
   [SPEC 7](../SPEC.md#7-toolbox)

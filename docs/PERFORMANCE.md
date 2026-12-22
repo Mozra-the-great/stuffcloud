@@ -330,6 +330,18 @@ about 10 s and 0.7 GB of memory, optimising 25 MP of PNG about 11 s and 1.4 GB, 
 these two with a sentence (the other formats go up to the 50 MP of the image editor). A 640 x 480 test picture (the set of ADR 0021)
 took 46 to 285 ms through oxipng.
 
+Raised with the choice to keep author and copyright notice (#285, [ADR 0028](adr/0028-keep-author-and-copyright.md)), by the same rule (the
+larger build plus 140 B, rounded up to a whole KiB):
+
+| Part                  | Unit-test build | Production build (`pnpm perf:build`) | Budget before | Budget after |
+| --------------------- | --------------- | ------------------------------------ | ------------- | ------------ |
+| image-convert, script | 37012 B         | 33101 B (32.33 KiB)                  | 35            | 37           |
+| image-convert, assets | 1221834 B       | 1221834 B (1193.20 KiB)              | 1189          | 1194         |
+
+The script grows by the two checkboxes, their texts and the sentences about what was kept in both languages, the place kept for the comparison and the
+press gate. The assets grow by about 5 KiB in the worker: the readers for EXIF, XMP, IPTC and PNG text, the XML reader of the JSON, YAML and XML
+converter that the XMP reader uses, and the writers for four formats. No dependency and no file to download was added.
+
 Added with the background remover and the pixel-art filter of T-16 (#21, [ADR 0024](adr/0024-background-removal-and-pixel-art.md)). Each tool's
 texts are its own scope (`src/i18n/tools/image-background.ts`, `image-pixelate.ts`), so they travel with its chunk; the shell only gains the names,
 descriptions and keywords (production shell script 65.12 KiB, budget 75 KiB, unchanged). The rule is the one above (the larger of the two builds plus

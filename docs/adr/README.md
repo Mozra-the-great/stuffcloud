@@ -29,13 +29,14 @@ stuffcloud is, an ADR says *why* a core choice was made and what it costs.
 | [0018](0018-pdf-password-and-metadata.md) | PDF passwords and metadata: qpdf as WebAssembly, pdf-lib for metadata | Accepted (decision 6, removing a password lifts the restrictions too: addendum 2026-12-08) | 2026-12-04 |
 | [0019](0019-image-editing.md) | Image editing: the browser decodes and saves, own code changes the pixels | Accepted | 2026-12-09 |
 | [0020](0020-second-factor-and-step-up.md) | Second factor: TOTP, recovery codes and step-up re-authentication | Partly superseded by ADR 0025 (decision 10, the reset link without step-up) and ADR 0027 (decision 9, the count of a step-up); one transaction for code and session: addendum 2026-12-22 | 2026-12-09 |
-| [0021](0021-image-convert-compress.md) | Image convert and compress: browser codecs first, AVIF and oxipng as WebAssembly, metadata removed by construction | Accepted | 2026-12-10 |
+| [0021](0021-image-convert-compress.md) | Image convert and compress: browser codecs first, AVIF and oxipng as WebAssembly, metadata removed by construction | Partly superseded by ADR 0028 (decision 7, no switch to keep metadata; the default stays) | 2026-12-10 |
 | [0022](0022-pdf-compress.md) | PDF compression: pictures shrunk and saved again in the browser, pdf-lib packing; qpdf and Ghostscript measured, not shipped | Accepted | 2026-12-10 |
 | [0023](0023-api-tokens.md) | API tokens and service accounts: hashed `sct_` secrets without a cache, one grant rule, step-up for sessions, a bootstrap token from a file | Accepted | 2026-12-10 |
 | [0024](0024-background-removal-and-pixel-art.md) | Background removal and pixel-art filter: U²-Netp on ONNX Runtime Web (one thread), fetched on first use from our own origin; BiRefNet-lite measured, not shipped | Accepted | 2026-12-10 |
 | [0025](0025-step-up-for-admin-reset-links.md) | Step-up for admin reset links: a session that just proved the password, never an API token | Accepted (a token reaches only its own subtree, the issuer as it is now, invitations by token: addendum 2026-12-19; the owner's role as it is now, a lower role narrows the tree, invitations go with their token: addendum 2026-12-19, #320) | 2026-12-10 |
 | [0026](0026-step-up-for-mail-and-sign-up-settings.md) | Step-up for the mail and sign-up settings: writing the `smtp` and `signup` groups needs a session that just proved the password, never an API token | Accepted | 2026-12-19 |
 | [0027](0027-throttle-count-of-a-session.md) | Attempts from a session (step-up, authenticator confirmation, password change) have a throttle count of their own, which strangers cannot raise | Accepted | 2026-12-22 |
+| [0028](0028-keep-author-and-copyright.md) | The image converter keeps author and copyright notice when asked, in a block of its own, and no colour profile | Accepted | 2026-12-23 |
 
 ADRs 0001 to 0007 were written together (2026-11-16, issue
 [#8](https://github.com/Mozra-the-great/stuffcloud/issues/8)) from decisions that had already

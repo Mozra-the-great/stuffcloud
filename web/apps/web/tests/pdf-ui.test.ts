@@ -261,16 +261,32 @@ describe('drawThumb and PageThumb', () => {
     }).not.toThrow();
   });
 
-  it('shows a blank frame until the picture is there, then a hidden canvas that follows the turn', async () => {
+  it('shows a blank frame until the picture is there, then the picture, which follows the turn', async () => {
     const { container, rerender } = render(PageThumb, { props: { bitmap: undefined } });
-    expect(container.querySelector('canvas')).toBeNull();
-    expect(container.querySelector('.blank')?.getAttribute('aria-hidden')).toBe('true');
-    await rerender({ bitmap: fakeBitmap(20, 30), turn: 0 });
     const element = container.querySelector('canvas');
     expect(element?.getAttribute('aria-hidden')).toBe('true');
+    expect(element?.classList.contains('blank')).toBe(true);
+    expect([element?.width, element?.height]).toEqual([0, 0]);
+    expect(canvas.calls).toEqual([]);
+    await rerender({ bitmap: fakeBitmap(20, 30), turn: 0 });
+    expect(element?.classList.contains('blank')).toBe(false);
     expect([element?.width, element?.height]).toEqual([20, 30]);
     await rerender({ bitmap: fakeBitmap(20, 30), turn: 90 });
     expect([element?.width, element?.height]).toEqual([30, 20]);
+    // A released picture leaves nothing of itself behind.
+    await rerender({ bitmap: undefined, turn: 90 });
+    expect(element?.classList.contains('blank')).toBe(true);
+    expect([element?.width, element?.height]).toEqual([0, 0]);
+  });
+
+  it('keeps the element under the pointer when the picture arrives, so a click is not lost (#325)', async () => {
+    const { container, rerender } = render(PageThumb, { props: { bitmap: undefined } });
+    const pressed = container.firstElementChild;
+    expect(pressed).not.toBeNull();
+    await rerender({ bitmap: fakeBitmap(20, 30), turn: 0 });
+    expect(container.firstElementChild).toBe(pressed);
+    await rerender({ bitmap: undefined, turn: 0 });
+    expect(container.firstElementChild).toBe(pressed);
   });
 });
 
@@ -333,7 +349,7 @@ describe('PageGrid', () => {
     ]);
     expect(options.map((option) => option.tabIndex)).toEqual([0, -1, -1, -1, -1]);
     // Pictures are decorative; the page without a picture shows a blank frame.
-    expect(grid.querySelectorAll('canvas')).toHaveLength(4);
+    expect(grid.querySelectorAll('canvas:not(.blank)')).toHaveLength(4);
     expect(grid.querySelectorAll('.blank')).toHaveLength(1);
   });
 

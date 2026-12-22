@@ -2,9 +2,11 @@ import type { Locator, Page } from '@playwright/test';
 import { expect, test } from '../support/fixtures.ts';
 import { expectKeyboardOnly } from '../support/keyboard.ts';
 import {
+  clickWhilePictureArrives,
   downloaded,
   drawnPages,
   expectReflow,
+  holdPictures,
   makeEncryptedPdf,
   makePdf,
   pageWidths,
@@ -199,5 +201,22 @@ test.describe('pdf-split', () => {
     await page.getByRole('button', { name: 'Teilen', exact: true }).click();
     await expect(status(page)).toHaveText('1 PDF erstellt.');
     await a11y.check(page, 'pdf-split German done');
+  });
+});
+
+test.describe('pdf-split while the pictures arrive', () => {
+  // `holdPictures` can only hold the request of the picture worker when no service worker serves it first.
+  test.use({ serviceWorkers: 'block' });
+
+  test('a click selects the page although its picture arrives between press and release', async ({
+    page,
+    net,
+  }) => {
+    const release = await holdPictures(page);
+    await openPdf(page, net, 4);
+    await page.getByLabel('Split by').selectOption('selection');
+    await clickWhilePictureArrives(page, pages(page).nth(3), release);
+    await expect(pages(page).nth(3)).toHaveAttribute('aria-selected', 'true');
+    await expect(page.locator('.hint', { hasText: '1 page selected' })).toBeVisible();
   });
 });

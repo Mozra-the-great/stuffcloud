@@ -63,7 +63,7 @@ export function resultSize(
 
 /**
  * The pixels an edit of a `width` x `height` picture holds at its largest: the picture as decoded or
- * the result, whichever has more. What the pool weighs the job by (`pool.ts`): memory follows pixels.
+ * the result, whichever has more. What the gate weighs the edit by (`gate.ts`): memory follows pixels.
  */
 export function editPixels(
   settings: Pick<EditSettings, 'orientation' | 'crop' | 'resize'>,

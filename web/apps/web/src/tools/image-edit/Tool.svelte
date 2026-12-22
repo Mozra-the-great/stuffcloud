@@ -60,6 +60,7 @@
     type Orientation,
   } from './geometry.ts';
   import { turnStatus } from './announce.ts';
+  import { createGate, PIXELS_AT_ONCE } from './gate.ts';
   import { editIssueText } from './issues.ts';
   import { MAX_PERCENT } from './limits.ts';
   import { editedName, ZIP_NAME } from './names.ts';
@@ -128,6 +129,7 @@
   /** The settings and pictures the results on the page were made from. */
   let resultKey = '';
 
+  const gate = createGate(PIXELS_AT_ONCE);
   let entries = $state<Entry[]>([]);
   let preview = $state<Preview>({ kind: 'none' });
   // `bind:this` gives `null` again when the canvas goes away (a picture removed).
@@ -399,9 +401,9 @@
     }
     preview = { kind: 'loading', key: entry.key };
     try {
-      const output = await previewImageFile(pool(), entry.file, PREVIEW_SIDE, {
-        weight: entry.width * entry.height,
-      });
+      const output = await gate.run(entry.width * entry.height, () =>
+        previewImageFile(pool(), entry.file, PREVIEW_SIDE),
+      );
       if (currentKey === entry.key) {
         preview = output.ok
           ? { kind: 'ready', key: entry.key, raster: output.raster }
@@ -566,15 +568,16 @@
     try {
       const finished = await Promise.all(
         jobs.map(async (entry, at) => {
-          const output = await editImageFile(pool(), entry.file, chosen, {
-            signal,
-            // Pictures that are large together are edited one after the other (the pool's capacity, `pool.ts`).
-            weight: editPixels(chosen, entry.width, entry.height),
-            onProgress: (done) => {
-              steps[at] = done;
-              completed = steps.reduce((sum, step) => sum + step, 0);
-            },
-          });
+          // Pictures that are large together are edited one after the other (`gate.ts`).
+          const output = await gate.run(editPixels(chosen, entry.width, entry.height), () =>
+            editImageFile(pool(), entry.file, chosen, {
+              signal,
+              onProgress: (done) => {
+                steps[at] = done;
+                completed = steps.reduce((sum, step) => sum + step, 0);
+              },
+            }),
+          );
           if (stopped === undefined && !output.ok) {
             stopped = { name: entry.file.name, issue: output.issue };
             own.abort();

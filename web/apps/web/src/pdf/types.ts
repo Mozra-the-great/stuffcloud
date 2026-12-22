@@ -82,8 +82,6 @@ export interface PdfRunner<I, O> {
       readonly signal?: AbortSignal | undefined;
       readonly onProgress?: ((progress: { completed: number; total: number }) => void) | undefined;
       readonly transfer?: object[] | undefined;
-      /** What the job costs against the pool's capacity (`WorkerPool`); a runner without a capacity ignores it. */
-      readonly weight?: number | undefined;
     },
   ) => Promise<O>;
   readonly terminate: () => void;

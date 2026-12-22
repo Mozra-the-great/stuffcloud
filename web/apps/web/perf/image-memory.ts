@@ -1,6 +1,6 @@
 // Memory peak of the image editor with 50-megapixel pictures (issue #279, ADR 0019): a batch of one picture and
-// a batch of two. How many of the two run at once is up to the pool (`POOL_CAPACITY` in
-// `src/tools/image-edit/pool.ts`; build with `Number.POSITIVE_INFINITY` there to measure it without the limit).
+// a batch of two. How many of the two run at once is up to the gate (`PIXELS_AT_ONCE` in
+// `src/tools/image-edit/gate.ts`; build with `Number.POSITIVE_INFINITY` there to measure it without the limit).
 // A real Chromium opens the built app, the pictures are added, "Apply changes" is clicked, and the memory of
 // every browser process (page, workers, GPU, network, browser: resident set, summed) is sampled until the
 // results are offered. Prints one JSON object; nothing is asserted here, the numbers go into

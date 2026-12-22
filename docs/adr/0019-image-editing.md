@@ -129,10 +129,11 @@ Addendum (2026-12-22, issue #279): follow-ups of the first review, none of which
   button that was being pressed at that moment moved away from the pointer and lost its click (reproduced in Chromium and Firefox; the
   same symptom as #325 in the PDF tools). The size is known from the header, so the place is kept from the start.
 - **Memory (decision 5).** The measurement is in `docs/PERFORMANCE.md` ("Memory of two large edits", `perf/image-memory.ts`):
-  @@MEM@@ The pool therefore has a capacity of 50 megapixels
-  (`createWorkerPool({ capacity })`, jobs weighed by pixels with `run(input, { weight })`, ADR 0012 addendum): pictures that
-  together are no larger than the largest one run at the same time, larger ones one after the other. The workers are still two, so
-  small pictures go through side by side and a header, which weighs nothing, never waits for the capacity.
+  an edit of 50 MP needs about 0.45 to 0.5 GiB, two at once 1.1 GiB. So previews and edits pass a gate in front of the pool
+  (`gate.ts`): pictures that together have at most 50 megapixels, the size of the largest one, are worked on at the same time,
+  larger ones one after the other. The pool still has two workers, so small pictures go through side by side, and a header, which
+  holds no pixels, does not pass the gate. The gate is the editor's own and not an option of the shared `WorkerPool`: that was tried
+  and cost every tool with a pool 100 to 160 B, which took `hash` and `pdf-merge` past their budgets.
 
 ## Alternatives considered
 

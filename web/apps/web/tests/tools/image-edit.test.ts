@@ -278,25 +278,47 @@ describe('image-edit', () => {
     ]);
   });
 
-  it('weighs every job by the pixels it holds, so the pool can keep two large pictures from being in memory at once', async () => {
+  it.each([
+    {
+      side: 5000,
+      atOnce: 2,
+      what: 'side by side when they are together no larger than the largest picture',
+    },
+    { side: 5001, atOnce: 1, what: 'one after the other when they are' },
+  ])('edits two pictures of $side pixels a side $what', async ({ side, atOnce }) => {
     const pool = runners.pool as Runner;
-    const run = vi.spyOn(pool, 'run');
-    const { user } = await open([image(png(30, 20), 'a.png')]);
+    const run = pool.run.bind(pool);
+    const finish: (() => void)[] = [];
+    vi.spyOn(pool, 'run').mockImplementation((job, options) => {
+      if (job.kind === 'preview') {
+        const raster = flat(10, 10, [1, 2, 3, 255]);
+        return Promise.resolve({ kind: 'preview', ok: true, raster, width: side, height: side });
+      }
+      if (job.kind === 'inspect') {
+        return run(job, options);
+      }
+      return new Promise((resolve) => {
+        finish.push(() => {
+          resolve({ kind: 'edit', ok: false, issue: 'failed' });
+        });
+      });
+    });
+    const { user } = await open([image(png(side, side), 'a.png'), image(png(side, side), 'b.png')]);
     await screen.findByRole('img', { name: /Preview of/ });
-    await user.selectOptions(screen.getByLabelText('Resize'), 'percent');
-    await user.clear(field('Percent'));
-    await user.type(field('Percent'), '200');
     await user.click(button('Apply changes'));
+    await waitFor(() => {
+      expect(finish).toHaveLength(atOnce);
+    });
+    await new Promise((done) => setTimeout(done, 20));
+    expect(finish).toHaveLength(atOnce);
+    finish[0]?.();
+    await waitFor(() => {
+      expect(finish).toHaveLength(2);
+    });
+    finish[1]?.();
     await waitFor(() => {
       expect(button('Apply changes').disabled).toBe(false);
     });
-    const weights = run.mock.calls.map(([job, options]) => [job.kind, options?.weight]);
-    // A header is free, the preview decodes the picture (30 x 20), the edit makes 60 x 40 out of it.
-    expect(weights).toEqual([
-      ['inspect', 0],
-      ['preview', 600],
-      ['edit', 2400],
-    ]);
   });
 
   it('crops to a ratio: the frame is the largest one in the middle, and the fields can change it', async () => {

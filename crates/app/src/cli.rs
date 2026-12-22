@@ -23,10 +23,13 @@
 //! stuffcloud-app token put <login> <name> [--scope <scope>]... [--expires <time>] [--dry-run]
 //! stuffcloud-app token rotate <login> <name> [--dry-run]
 //! stuffcloud-app token revoke <login> <name> [--dry-run]
+//! stuffcloud-app token revoke-all <login> [--dry-run]
 //!                            API tokens of any account, as the operator (A-08): the same
 //!                            documents as the API, as JSON on stdout; the secret only in the
 //!                            answer of `put` (when it creates the token) and `rotate`. A secret
-//!                            is never an argument.
+//!                            is never an argument. `revoke` and `rotate` also revoke the tokens
+//!                            the token made, and `revoke-all` every token of the account and
+//!                            what they made (#299).
 //! stuffcloud-app service-account list
 //! stuffcloud-app service-account get <login>
 //! stuffcloud-app service-account put <login> <user|moderator|admin> [--dry-run]
@@ -83,7 +86,7 @@ pub const EXIT_USAGE: u8 = 2;
 /// How long the health check waits for a connection and an answer.
 pub const HEALTHCHECK_TIMEOUT: Duration = Duration::from_secs(3);
 
-const USAGE: &str = "usage: stuffcloud-app [serve | healthcheck | openapi | permissions | reset-link <login> | 2fa-status <login> | 2fa-reset <login> | token list [<login>] | token get <login> <name> | token put <login> <name> [--scope <scope>]... [--expires <time>] [--dry-run] | token rotate <login> <name> [--dry-run] | token revoke <login> <name> [--dry-run] | service-account list | service-account get <login> | service-account put <login> <role> [--dry-run] | service-account delete <login> [--dry-run] | version]";
+const USAGE: &str = "usage: stuffcloud-app [serve | healthcheck | openapi | permissions | reset-link <login> | 2fa-status <login> | 2fa-reset <login> | token list [<login>] | token get <login> <name> | token put <login> <name> [--scope <scope>]... [--expires <time>] [--dry-run] | token rotate <login> <name> [--dry-run] | token revoke <login> <name> [--dry-run] | token revoke-all <login> [--dry-run] | service-account list | service-account get <login> | service-account put <login> <role> [--dry-run] | service-account delete <login> [--dry-run] | version]";
 
 /// Runs the command given by `args` (without the program name).
 pub fn run<E: Environment + ?Sized>(
@@ -291,6 +294,14 @@ fn token_work(open: &Opener<'_>, args: &Arguments) -> Result<String, CommandErro
         ["revoke", login, name] if !has_options => json(
             &tokens::revoke_token(&open()?, &request(login, name))
                 .map_err(|problem| problem_text(&problem))?,
+        ),
+        ["revoke-all", login] if !has_options => json(
+            &tokens::revoke_all_tokens(
+                &open()?,
+                &Owner::Login(login.to_owned()),
+                &operator_context(args.dry_run),
+            )
+            .map_err(|problem| problem_text(&problem))?,
         ),
         _ => Err(CommandError::Usage),
     }

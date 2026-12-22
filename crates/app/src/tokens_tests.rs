@@ -63,6 +63,24 @@ fn service(db: &Database, login: &str, role: Role) -> User {
         .unwrap()
 }
 
+/// The hash of the test secret of 32 bytes `byte`: what a request with it carries.
+fn hash_of(byte: u8) -> TokenHash {
+    token_hash(secret_from([byte; 32]).token())
+}
+
+/// A token grantor with `scopes`, no expiry, the id `token_id` and the secret of byte `byte`.
+fn token_grantor(scopes: &[&str], token_id: i64, byte: u8) -> Grantor {
+    Grantor::Token {
+        has: Scopes::parse(scopes.iter().copied())
+            .unwrap()
+            .iter()
+            .collect(),
+        expires_at: None,
+        token_id,
+        token_hash: hash_of(byte),
+    }
+}
+
 fn problem_of<T: fmt::Debug>(result: Result<T, Problem>) -> (ProblemKind, String) {
     let problem = result.unwrap_err();
     (problem.kind(), problem.body().detail.unwrap_or_default())
@@ -173,6 +191,7 @@ fn answers_with_a_secret_hide_it_from_debug() {
             created_at: "c".to_owned(),
             updated_at: "u".to_owned(),
             last_used_at: None,
+            issued_by: None,
         },
     };
     let written = TokenWritten {
@@ -181,11 +200,13 @@ fn answers_with_a_secret_hide_it_from_debug() {
         diff: Vec::new(),
         resource: Some(document.clone()),
         secret: Some(secret.clone()),
+        cascaded: Vec::new(),
     };
     let rotated = TokenRotated {
         dry_run: false,
         secret: Some(secret.clone()),
         resource: document,
+        cascaded: Vec::new(),
     };
     for debug in [format!("{written:?}"), format!("{rotated:?}")] {
         assert!(!debug.contains(&secret), "{debug}");
@@ -250,11 +271,28 @@ fn the_grantor_of_a_request() {
         scopes,
         token_id: 9,
         expires_at: Some(NOW + 5),
+        token_hash: [7; 32],
     });
-    let Grantor::Token { has, expires_at } = Grantor::of(&token, NOW) else {
+    let grantor = Grantor::of(&token, NOW);
+    assert_eq!(
+        grantor.acting(),
+        Some(ActingToken {
+            id: 9,
+            hash: [7; 32]
+        })
+    );
+    let Grantor::Token {
+        has,
+        expires_at,
+        token_id,
+        token_hash,
+    } = grantor
+    else {
         panic!("not a token")
     };
     assert_eq!(expires_at, Some(NOW + 5));
+    assert_eq!(token_id, 9);
+    assert_eq!(token_hash, [7; 32]);
     // Within the owner's role: the admin scope of a user's token grants nothing.
     assert_eq!(
         has,
@@ -268,6 +306,9 @@ fn the_grantor_of_a_request() {
         Grantor::Session(stuffcloud_core::policy::anonymous_permissions())
     );
     assert_eq!(Grantor::Operator.issuer(), Issuer::Operator);
+    // Only a token is recorded as the issuer of what it makes.
+    assert_eq!(Grantor::Operator.acting(), None);
+    assert_eq!(session_of(Role::User).acting(), None);
 }
 
 #[test]
@@ -379,6 +420,36 @@ fn names_are_checked() {
     }
 }
 
+/// A real token `issuer` (`tokens:write`, `sites:read`) of `admin`, made by a session: what a
+/// token issues records it, and a revoked one issues nothing (`a_revoked_issuer_makes_no_token`).
+fn real_issuer(db: &Database, admin: &User) -> i64 {
+    let issuer = request(
+        Owner::Caller(admin.clone()),
+        "issuer",
+        session_of(Role::Admin),
+    );
+    let _ = put_token(
+        db,
+        &issuer,
+        &spec(&["tokens:write", "sites:read"], None),
+        &secret_from([9; 32]),
+    )
+    .unwrap();
+    db.token(admin.id, "issuer", NOW).unwrap().unwrap().id
+}
+
+/// The token `child` of `admin` records `issuer_id` as its issuer, and `issuer` has none.
+fn assert_issued_by(db: &Database, admin: &User, issuer_id: i64) {
+    let issued_by = |name: &str| {
+        read_token(db, &Owner::Caller(admin.clone()), name, NOW)
+            .unwrap()
+            .meta
+            .issued_by
+    };
+    assert_eq!(issued_by("child"), Some(issuer_id));
+    assert_eq!(issued_by("issuer"), None);
+}
+
 #[test]
 fn a_token_grants_only_what_it_has() {
     let (_dir, db) = database();
@@ -387,9 +458,12 @@ fn a_token_grants_only_what_it_has() {
         .unwrap()
         .iter()
         .collect();
+    let issuer_id = real_issuer(&db, &admin);
     let grantor = Grantor::Token {
         has,
         expires_at: Some(NOW + DAY_MS),
+        token_id: issuer_id,
+        token_hash: hash_of(9),
     };
     let ask = request(Owner::Caller(admin.clone()), "child", grantor);
     // Wider: 403, before any field rule.
@@ -426,6 +500,8 @@ fn a_token_grants_only_what_it_has() {
                 .iter()
                 .collect(),
             expires_at: Some(at),
+            token_id: issuer_id,
+            token_hash: hash_of(9),
         },
         ..ask
     };
@@ -435,6 +511,7 @@ fn a_token_grants_only_what_it_has() {
             .result,
         WriteChange::Created
     );
+    assert_issued_by(&db, &admin, issuer_id);
     // A rotation by a narrower token than the one rotated is refused.
     let wide = request(
         Owner::Caller(admin.clone()),
@@ -466,6 +543,401 @@ fn a_token_grants_only_what_it_has() {
         revoke_token(&db, &narrow).unwrap().result,
         WriteChange::Deleted
     );
+}
+
+#[test]
+fn a_revoked_issuer_makes_no_token() {
+    let (_dir, db) = database();
+    let admin = person(&db, "root", Role::Admin);
+    let issuer = request(
+        Owner::Caller(admin.clone()),
+        "issuer",
+        session_of(Role::Admin),
+    );
+    let _ = put_token(
+        &db,
+        &issuer,
+        &spec(&["tokens:write", "sites:read"], None),
+        &secret_from([1; 32]),
+    )
+    .unwrap();
+    let issuer_id = db.token(admin.id, "issuer", NOW).unwrap().unwrap().id;
+    let grantor = token_grantor(&["tokens:write", "sites:read"], issuer_id, 1);
+    // The issuing token is revoked while its request is still running.
+    let _ = revoke_token(&db, &issuer).unwrap();
+    let ask = request(Owner::Caller(admin.clone()), "late", grantor);
+    assert_eq!(
+        problem_of(put_token(
+            &db,
+            &ask,
+            &spec(&["sites:read"], None),
+            &secret_from([2; 32])
+        )),
+        (ProblemKind::Unauthenticated, ISSUER_GONE.to_owned())
+    );
+    assert_eq!(db.token(admin.id, "late", NOW).unwrap(), None);
+}
+
+/// Whether the test secret of byte `byte` is a live token.
+fn alive(db: &Database, byte: u8) -> bool {
+    matches!(
+        db.find_token(&hash_of(byte), NOW).unwrap(),
+        TokenLookup::Active(_)
+    )
+}
+
+/// Regression of #317: a token rotated (and so got the secret of) or changed tokens it did not
+/// make, its own parent among them, through the person routes and the admin routes alike.
+#[test]
+fn a_token_rotates_and_changes_only_itself_and_what_it_made() {
+    let (_dir, db) = database();
+    let admin = person(&db, "root", Role::Admin);
+    let _robot = service(&db, "robot", Role::User);
+    let session = || session_of(Role::Admin);
+    let mine = |name: &str, grantor: Grantor| request(Owner::Caller(admin.clone()), name, grantor);
+    let robots =
+        |name: &str, grantor: Grantor| request(Owner::Login("robot".to_owned()), name, grantor);
+    // The parent expires (it has an admin scope); what it makes expires no later.
+    let until = Some("2027-02-01T00:00:00Z");
+    let read = spec(&["sites:read"], until);
+    let _ = put_token(
+        &db,
+        &mine("parent", session()),
+        &spec(&["tokens:write", "sites:read", "admin:tokens:write"], until),
+        &secret_from([1; 32]),
+    )
+    .unwrap();
+    let parent = db.token(admin.id, "parent", NOW).unwrap().unwrap();
+    let _ = put_token(&db, &mine("peer", session()), &read, &secret_from([2; 32])).unwrap();
+    let _ = put_token(
+        &db,
+        &robots("deploy", session()),
+        &read,
+        &secret_from([3; 32]),
+    )
+    .unwrap();
+    let token = || {
+        token_grantor(
+            &["tokens:write", "sites:read", "admin:tokens:write"],
+            parent.id,
+            1,
+        )
+    };
+    let foreign = (ProblemKind::Forbidden, FOREIGN_TOKEN.to_owned());
+    // A token of the same account and a service account's token that it did not make: neither
+    // rotated nor changed, even to what they hold already.
+    for ask in [mine("peer", token()), robots("deploy", token())] {
+        assert_eq!(
+            problem_of(rotate_token(&db, &ask, &secret_from([9; 32]))),
+            foreign
+        );
+        assert_eq!(
+            problem_of(put_token(&db, &ask, &read, &secret_from([9; 32]))),
+            foreign
+        );
+    }
+    assert!(alive(&db, 2) && alive(&db, 3) && !alive(&db, 9));
+    // What it made, through either route: created, changed and rotated.
+    for (ask, byte) in [(mine("child", token()), 4_u8), (robots("made", token()), 5)] {
+        let created = put_token(&db, &ask, &read, &secret_from([byte; 32])).unwrap();
+        assert_eq!(created.result, WriteChange::Created);
+        assert_eq!(created.resource.unwrap().meta.issued_by, Some(parent.id));
+        let changed = put_token(&db, &ask, &spec(&[], until), &secret_from([9; 32])).unwrap();
+        assert_eq!(changed.result, WriteChange::Updated);
+        let fresh = byte.saturating_add(10);
+        let rotated = rotate_token(&db, &ask, &secret_from([fresh; 32])).unwrap();
+        assert_eq!(rotated.secret, Some(secret_from([fresh; 32]).expose()));
+        assert!(alive(&db, fresh) && !alive(&db, byte));
+    }
+    // And itself.
+    let rotated = rotate_token(&db, &mine("parent", token()), &secret_from([20; 32])).unwrap();
+    assert_eq!(
+        rotated.cascaded.len(),
+        2,
+        "what it made goes with the rotation"
+    );
+}
+
+/// #317: a token that a session rotates while the token's own request runs: the request does
+/// nothing (the pattern of `a_revoked_issuer_makes_no_token`).
+#[test]
+fn a_token_rotated_mid_request_does_nothing() {
+    let (_dir, db) = database();
+    let admin = person(&db, "root", Role::Admin);
+    let mine = |name: &str, grantor: Grantor| request(Owner::Caller(admin.clone()), name, grantor);
+    let wide = spec(&["tokens:write", "sites:read"], None);
+    let _ = put_token(
+        &db,
+        &mine("issuer", session_of(Role::Admin)),
+        &wide,
+        &secret_from([1; 32]),
+    )
+    .unwrap();
+    let issuer_id = db.token(admin.id, "issuer", NOW).unwrap().unwrap().id;
+    let _ = put_token(
+        &db,
+        &mine(
+            "child",
+            token_grantor(&["tokens:write", "sites:read"], issuer_id, 1),
+        ),
+        &spec(&["sites:read"], None),
+        &secret_from([2; 32]),
+    )
+    .unwrap();
+    // Authenticated with the secret of byte 1; the owner rotates the token meanwhile.
+    let stale = || token_grantor(&["tokens:write", "sites:read"], issuer_id, 1);
+    let _ = rotate_token(
+        &db,
+        &mine("issuer", session_of(Role::Admin)),
+        &secret_from([3; 32]),
+    )
+    .unwrap();
+    let gone = (ProblemKind::Unauthenticated, ISSUER_GONE.to_owned());
+    assert_eq!(
+        problem_of(put_token(
+            &db,
+            &mine("late", stale()),
+            &spec(&["sites:read"], None),
+            &secret_from([4; 32])
+        )),
+        gone
+    );
+    assert_eq!(
+        problem_of(rotate_token(
+            &db,
+            &mine("issuer", stale()),
+            &secret_from([4; 32])
+        )),
+        gone
+    );
+    assert_eq!(db.token(admin.id, "late", NOW).unwrap(), None);
+    assert!(alive(&db, 3) && !alive(&db, 4));
+}
+
+/// #317: the owner narrows a token while a request of it runs that was checked against what it
+/// held before: the request grants nothing beyond what it holds now.
+#[test]
+fn a_token_narrowed_mid_request_grants_nothing_beyond_it() {
+    let (_dir, db) = database();
+    let admin = person(&db, "root", Role::Admin);
+    let mine = |name: &str, grantor: Grantor| request(Owner::Caller(admin.clone()), name, grantor);
+    let _ = put_token(
+        &db,
+        &mine("issuer", session_of(Role::Admin)),
+        &spec(&["tokens:write", "sites:read"], None),
+        &secret_from([3; 32]),
+    )
+    .unwrap();
+    let issuer_id = db.token(admin.id, "issuer", NOW).unwrap().unwrap().id;
+    // What it held when the request was checked (as `effective` spells it: write implies read).
+    let current = || token_grantor(&["tokens:write", "tokens:read", "sites:read"], issuer_id, 3);
+    let _ = put_token(
+        &db,
+        &mine("child", current()),
+        &spec(&["sites:read"], None),
+        &secret_from([5; 32]),
+    )
+    .unwrap();
+    let _ = put_token(
+        &db,
+        &mine("issuer", session_of(Role::Admin)),
+        &spec(&["tokens:write"], None),
+        &secret_from([6; 32]),
+    )
+    .unwrap();
+    let beyond = (ProblemKind::Forbidden, BEYOND_ISSUER.to_owned());
+    assert_eq!(
+        problem_of(put_token(
+            &db,
+            &mine("late", current()),
+            &spec(&["sites:read"], None),
+            &secret_from([7; 32])
+        )),
+        beyond
+    );
+    assert_eq!(db.token(admin.id, "late", NOW).unwrap(), None);
+    // A child that a session widened beyond the token meanwhile: the token, checked against
+    // what it held before, may not rotate it.
+    let _ = put_token(
+        &db,
+        &mine("child", current()),
+        &spec(&["tokens:read"], None),
+        &secret_from([8; 32]),
+    )
+    .unwrap();
+    let _ = put_token(
+        &db,
+        &mine("child", session_of(Role::Admin)),
+        &spec(&["tokens:read", "sites:read"], None),
+        &secret_from([9; 32]),
+    )
+    .unwrap();
+    assert_eq!(
+        problem_of(rotate_token(
+            &db,
+            &mine("child", current()),
+            &secret_from([10; 32])
+        )),
+        beyond
+    );
+    assert!(alive(&db, 8) && !alive(&db, 10));
+}
+
+#[test]
+fn a_token_that_made_tokens_takes_them_when_revoked_or_rotated() {
+    let (_dir, db) = database();
+    let admin = person(&db, "root", Role::Admin);
+    let robot = service(&db, "robot", Role::User);
+    let make = |owner: &User, name: &str, grantor: Grantor, byte: u8| {
+        let ask = request(Owner::Caller(owner.clone()), name, grantor);
+        let _ = put_token(
+            &db,
+            &ask,
+            &spec(&["sites:read"], None),
+            &secret_from([byte; 32]),
+        )
+        .unwrap();
+        db.token(owner.id, name, NOW).unwrap().unwrap().id
+    };
+    let by = |id: i64, byte: u8| token_grantor(&["tokens:write", "sites:read"], id, byte);
+    let session = || session_of(Role::Admin);
+    let parent = make(&admin, "parent", session(), 1);
+    let child = make(&robot, "child", by(parent, 1), 2);
+    let _grandchild = make(&admin, "grandchild", by(child, 2), 3);
+    // A dry run lists the family and revokes nothing.
+    let dry = TokenRequest {
+        ctx: ctx(true),
+        ..request(Owner::Caller(admin.clone()), "parent", session())
+    };
+    let would = revoke_token(&db, &dry).unwrap();
+    assert!(would.dry_run);
+    let mut names: Vec<&str> = would
+        .cascaded
+        .iter()
+        .map(|document| document.meta.name.as_str())
+        .collect();
+    names.sort_unstable();
+    assert_eq!(names, ["child", "grandchild"]);
+    assert_eq!(live_names(&db), ["child", "grandchild", "parent"]);
+    // A rotation keeps the token and revokes what it made, and says so.
+    let rotated = rotate_token(
+        &db,
+        &request(Owner::Caller(admin.clone()), "parent", session()),
+        &secret_from([4; 32]),
+    )
+    .unwrap();
+    assert_eq!(rotated.cascaded.len(), 2);
+    assert_eq!(live_names(&db), ["parent"]);
+    let serialized = serde_json::to_value(&rotated).unwrap();
+    assert_eq!(serialized["cascaded"].as_array().unwrap().len(), 2);
+    // Nothing made: the field is absent, not an empty list.
+    let plain = rotate_token(
+        &db,
+        &request(Owner::Caller(admin.clone()), "parent", session()),
+        &secret_from([5; 32]),
+    )
+    .unwrap();
+    assert!(plain.cascaded.is_empty());
+    assert!(
+        serde_json::to_value(&plain)
+            .unwrap()
+            .get("cascaded")
+            .is_none()
+    );
+    // A revocation names the tokens it took too (the parent's secret is the last rotation's).
+    let child = make(&robot, "child", by(parent, 5), 6);
+    let _ = make(&admin, "grandchild", by(child, 6), 7);
+    let revoked = revoke_token(
+        &db,
+        &request(Owner::Caller(admin.clone()), "parent", session()),
+    )
+    .unwrap();
+    assert_eq!(revoked.cascaded.len(), 2);
+    assert!(live_names(&db).is_empty());
+    let none = TokenWritten {
+        cascaded: Vec::new(),
+        ..revoked
+    };
+    assert!(
+        serde_json::to_value(&none)
+            .unwrap()
+            .get("cascaded")
+            .is_none()
+    );
+}
+
+/// The names of the live tokens, sorted.
+fn live_names(db: &Database) -> Vec<String> {
+    let mut names: Vec<String> = list_tokens(db, None, NOW)
+        .unwrap()
+        .tokens
+        .into_iter()
+        .map(|document| document.meta.name)
+        .collect();
+    names.sort();
+    names
+}
+
+#[test]
+fn every_token_of_an_account_goes_with_what_it_made() {
+    let (_dir, db) = database();
+    let admin = person(&db, "root", Role::Admin);
+    let alice = person(&db, "alice", Role::User);
+    let robot = service(&db, "robot", Role::User);
+    let make = |owner: &User, name: &str, issued_by: Option<(i64, u8)>, byte: u8| {
+        let grantor = issued_by.map_or_else(
+            || session_of(Role::Admin),
+            |(token_id, by)| token_grantor(&["tokens:write", "sites:read"], token_id, by),
+        );
+        let ask = request(Owner::Caller(owner.clone()), name, grantor);
+        let _ = put_token(
+            &db,
+            &ask,
+            &spec(&["sites:read"], None),
+            &secret_from([byte; 32]),
+        )
+        .unwrap();
+        db.token(owner.id, name, NOW).unwrap().unwrap().id
+    };
+    let mine = make(&alice, "mine", None, 1);
+    let _made_for_robot = make(&robot, "made", Some((mine, 1)), 2);
+    let _other = make(&admin, "unrelated", None, 3);
+    // A dry run reports and keeps.
+    let dry = revoke_all_tokens(&db, &Owner::Caller(alice.clone()), &ctx(true)).unwrap();
+    assert!(dry.dry_run);
+    assert_eq!(dry.revoked, 2);
+    assert_eq!(dry.tokens.len(), 2);
+    assert_eq!(live_names(&db), ["made", "mine", "unrelated"]);
+    // The real one takes the account's tokens and what they made for others, nothing else.
+    let done = revoke_all_tokens(&db, &Owner::Caller(alice), &ctx(false)).unwrap();
+    assert!(!done.dry_run);
+    assert_eq!(done.revoked, 2);
+    assert_eq!(live_names(&db), ["unrelated"]);
+    // By login, as an admin or the operator does; none left is an empty answer.
+    let again = revoke_all_tokens(&db, &Owner::Login("alice".to_owned()), &ctx(false)).unwrap();
+    assert_eq!((again.revoked, again.tokens.len()), (0, 0));
+    assert_eq!(
+        problem_of(revoke_all_tokens(
+            &db,
+            &Owner::Login("nobody".to_owned()),
+            &ctx(false)
+        )),
+        (
+            ProblemKind::NotFound,
+            "account \"nobody\" does not exist".to_owned()
+        )
+    );
+    assert_eq!(
+        problem_of(revoke_all_tokens(
+            &db,
+            &Owner::Login("Not A Login".to_owned()),
+            &ctx(false)
+        ))
+        .0,
+        ProblemKind::NotFound
+    );
+    let _ = revoke_all_tokens(&db, &Owner::Login("root".to_owned()), &ctx(false)).unwrap();
+    assert!(live_names(&db).is_empty());
 }
 
 #[test]

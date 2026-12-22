@@ -7,14 +7,17 @@
 //! - `GET /api/v1/admin/invitations` (`admin:users:read`): the pending invitations, without
 //!   tokens.
 //! - `DELETE /api/v1/admin/invitations/{id}` (`admin:users:write`): revokes one.
-//! - `POST /api/v1/admin/users/{login}/password-reset` (`admin:users:write`): a reset token for
-//!   the account, valid for 60 minutes and once; an older one of the account stops working. The
-//!   admin hands the link over; the account sets its own password with
-//!   `POST /api/v1/auth/password-reset`. The operator's command line does the same without an
-//!   admin session (`stuffcloud-app reset-link <login>`), for the case that no admin can log in.
-//!   A link for an admin account comes only from the command line: through the API a stolen
-//!   admin session (or admin token) could otherwise take over every other admin account, and a
-//!   re-authentication step would not help an API token (#147).
+//! - `POST /api/v1/admin/users/{login}/password-reset` (`admin:users:write` **with step-up**, so
+//!   a browser session that entered its password in the last five minutes: never an API token,
+//!   #299): a reset token for the account, valid for 60 minutes and once; an older one of the
+//!   account stops working. The admin hands the link over; the account sets its own password
+//!   with `POST /api/v1/auth/password-reset`, which also revokes every API token of the account.
+//!   A link turns the access of whoever holds it into a lasting interactive session of the
+//!   person, so a time-limited token must not be able to ask for one. The operator's command
+//!   line does the same without an admin session (`stuffcloud-app reset-link <login>`), for the
+//!   case that no admin can log in. A link for an admin account comes only from the command
+//!   line: through the API a stolen admin session could otherwise take over every other admin
+//!   account (#147).
 //!   With an SMTP server (A-10, [`crate::mail_api`]) the account asks for the link itself and gets
 //!   it by e-mail; never for an admin account.
 //!
@@ -118,22 +121,22 @@ pub struct ResetLink {
     pub expires_at: String,
 }
 
-/// The admin behind a request (the guard admits only requests with an account).
-fn admin_id(request_parts: &axum::http::request::Parts) -> Result<i64, Problem> {
-    Authentication::of(request_parts)
-        .user()
-        .map(|user| user.id)
-        .ok_or_else(|| {
-            Problem::with_detail(
-                ProblemKind::Unauthenticated,
-                "this needs a login or an API token",
-            )
-        })
+/// The admin behind a request and their audit actor (`user:<id>/session` or
+/// `user:<id>/token:<id>`, #299); the guard admits only requests with an account.
+fn admin_actor(request_parts: &axum::http::request::Parts) -> Result<(i64, String), Problem> {
+    let authentication = Authentication::of(request_parts);
+    match (authentication.user(), authentication.actor()) {
+        (Some(user), Some(actor)) => Ok((user.id, actor)),
+        _ => Err(Problem::with_detail(
+            ProblemKind::Unauthenticated,
+            "this needs a login or an API token",
+        )),
+    }
 }
 
 async fn create_inner(state: &AppState, request: Request<Body>) -> Result<Response, Problem> {
     let (parts, body) = request.into_parts();
-    let actor = admin_id(&parts)?;
+    let (admin, actor) = admin_actor(&parts)?;
     let form: InvitationRequest = parse_body(state, &parts, body).await?;
     let email = form
         .email
@@ -146,7 +149,7 @@ async fn create_inner(state: &AppState, request: Request<Body>) -> Result<Respon
     let now = state.now_millis();
     let expires_at = now.saturating_add(i64::from(form.hours()).saturating_mul(HOUR_MS));
     let outcome = state
-        .db(move |db| db.create_invitation(&hash, email.as_ref(), actor, expires_at, now))
+        .db(move |db| db.create_invitation(&hash, email.as_ref(), admin, &actor, expires_at, now))
         .await?;
     let invitation = match outcome {
         InvitationOutcome::Created(invitation) => invitation,
@@ -228,7 +231,7 @@ async fn revoke_inner(
     request: Request<Body>,
 ) -> Result<Response, Problem> {
     let (parts, _body) = request.into_parts();
-    let actor = admin_id(&parts)?;
+    let (_admin, actor) = admin_actor(&parts)?;
     let missing = || {
         Problem::with_detail(
             ProblemKind::NotFound,
@@ -238,7 +241,7 @@ async fn revoke_inner(
     let id: i64 = id.parse().map_err(|_not_a_number| missing())?;
     let now = state.now_millis();
     if state
-        .db(move |db| db.revoke_invitation(id, actor, now))
+        .db(move |db| db.revoke_invitation(id, &actor, now))
         .await?
     {
         Ok(StatusCode::NO_CONTENT.into_response())
@@ -287,7 +290,8 @@ pub enum Issued {
     AdminAccount,
 }
 
-/// Issues a password reset link for `login` (`actor`: the admin, `None` for the operator's
+/// Issues a password reset link for `login` (`requested_by`: the admin who asked for it and the
+/// audit actor of the request, [`Authentication::actor`] (#317); `None` for the operator's
 /// command line). Shared by the API and `stuffcloud-app reset-link`.
 ///
 /// # Errors
@@ -297,7 +301,7 @@ pub fn issue_reset_link(
     db: &stuffcloud_db::Database,
     app: &Origin,
     login: &Login,
-    actor: Option<i64>,
+    requested_by: Option<(i64, &str)>,
     now: i64,
 ) -> Result<Issued, String> {
     let mut bytes = [0_u8; stuffcloud_core::token::TOKEN_BYTES];
@@ -305,7 +309,7 @@ pub fn issue_reset_link(
     let token = Token::from_bytes(bytes);
     let expires_at = now.saturating_add(RESET_TTL_MS);
     let issued = db
-        .issue_password_reset(login, &token_hash(&token), actor, expires_at, now)
+        .issue_password_reset(login, &token_hash(&token), requested_by, expires_at, now)
         .map_err(|error| error.to_string())?;
     Ok(match issued {
         ResetIssue::Issued(_user) => Issued::Link(ResetLink {
@@ -326,7 +330,7 @@ async fn reset_inner(
     request: Request<Body>,
 ) -> Result<Response, Problem> {
     let (parts, _body) = request.into_parts();
-    let actor = admin_id(&parts)?;
+    let (admin, actor) = admin_actor(&parts)?;
     let missing = || {
         Problem::with_detail(
             ProblemKind::NotFound,
@@ -338,7 +342,13 @@ async fn reset_inner(
     let now = state.now_millis();
     let issued = state
         .db_outcome(move |db| {
-            Ok::<_, stuffcloud_db::DbError>(issue_reset_link(db, &app, &login, Some(actor), now))
+            Ok::<_, stuffcloud_db::DbError>(issue_reset_link(
+                db,
+                &app,
+                &login,
+                Some((admin, actor.as_str())),
+                now,
+            ))
         })
         .await?
         .map_err(|error| Problem::internal(&error))?
@@ -370,7 +380,7 @@ async fn reset_inner(
     responses(
         (status = 201, description = "The reset link; the token is shown only now and works once within 60 minutes", body = ResetLink),
         (status = 401, description = "Not authenticated", body = ProblemBody, content_type = "application/problem+json"),
-        (status = 403, description = "The account or token lacks the permission admin:users:write, the account is a service account or an admin account (their links come only from `stuffcloud-app reset-link`), or the Origin or CSRF check failed", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 403, description = "The account lacks the permission admin:users:write, the request is an API token's (only a browser session may ask), the session needs a fresh step-up (step-up-required), the account is a service account or an admin account (their links come only from `stuffcloud-app reset-link`), or the Origin or CSRF check failed", body = ProblemBody, content_type = "application/problem+json"),
         (status = 404, description = "No account has this login name", body = ProblemBody, content_type = "application/problem+json"),
     ),
 )]
@@ -403,12 +413,87 @@ mod tests {
         );
     }
 
+    /// #317: the audit row of a reset link names the actor of the request (the account and the
+    /// credential), not a session the hard-wired way; the command line has none.
+    #[test]
+    fn the_reset_audit_row_names_the_actor_of_the_request() {
+        use stuffcloud_core::session::{Role, UserKind};
+
+        let dir = tempfile::tempdir().unwrap();
+        let db = stuffcloud_db::Database::open(&dir.path().join("r.sqlite3")).unwrap();
+        let _ = db.migrate().unwrap();
+        let admin = db
+            .create_user("admin", UserKind::Person, Role::Admin, None, 1)
+            .unwrap();
+        let _alice = db
+            .create_user("alice", UserKind::Person, Role::User, None, 1)
+            .unwrap();
+        let app = Origin::parse(b"https://app.example.com").unwrap();
+        let alice = Login::parse("alice").unwrap();
+        let as_token = format!("user:{}/token:9", admin.id);
+        for requested_by in [Some((admin.id, as_token.as_str())), None] {
+            assert!(matches!(
+                issue_reset_link(&db, &app, &alice, requested_by, 1_000).unwrap(),
+                Issued::Link(_)
+            ));
+        }
+        let actors: Vec<Option<String>> = db
+            .audit_log()
+            .unwrap()
+            .into_iter()
+            .filter(|entry| entry.action == "password.reset_issued")
+            .map(|entry| entry.actor)
+            .collect();
+        assert_eq!(actors, [Some(as_token), None]);
+    }
+
     #[test]
     fn handlers_refuse_a_request_without_an_account() {
         let parts = Request::new(()).into_parts().0;
         assert_eq!(
-            admin_id(&parts).unwrap_err().kind(),
+            admin_actor(&parts).unwrap_err().kind(),
             ProblemKind::Unauthenticated
+        );
+    }
+
+    #[test]
+    fn the_admin_and_the_credential_come_from_the_authentication() {
+        use stuffcloud_core::scope::Scopes;
+        use stuffcloud_core::session::{Role, UserKind};
+        use stuffcloud_db::{Session, User};
+
+        use crate::auth::ApiCaller;
+
+        let admin = User {
+            id: 4,
+            login: "admin".to_owned(),
+            kind: UserKind::Person,
+            role: Role::Admin,
+            created_at: 0,
+        };
+        let mut parts = Request::new(()).into_parts().0;
+        let _previous = parts.extensions.insert(Authentication::Session(Session {
+            id: 1,
+            user: admin.clone(),
+            csrf_hash: [0; 32],
+            created_at: 0,
+            last_seen_at: 0,
+            stepped_up_at: None,
+        }));
+        assert_eq!(
+            admin_actor(&parts).unwrap(),
+            (4, "user:4/session".to_owned())
+        );
+        let _previous = parts.extensions.insert(Authentication::Token(ApiCaller {
+            owner: admin,
+            scopes: Scopes::none(),
+            token_id: 9,
+            expires_at: None,
+            token_hash: [0; 32],
+        }));
+        assert_eq!(
+            admin_actor(&parts).unwrap(),
+            (4, "user:4/token:9".to_owned())
         );
     }
 }

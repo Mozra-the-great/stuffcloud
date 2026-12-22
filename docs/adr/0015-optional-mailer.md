@@ -1,6 +1,9 @@
 # ADR 0015: The optional mailer
 
-- Status: Accepted
+- Status: Partly superseded by [ADR 0026](0026-step-up-for-mail-and-sign-up-settings.md)
+  (decision 1 in part: writing the `smtp` group needs a fresh step-up of a browser session, never
+  a token; and the "no escalation" reasoning of the first negative consequence; the rest stays
+  accepted)
 - Date: 2026-11-26
 - Decided in: issue [#40](https://github.com/Mozra-the-great/stuffcloud/issues/40) (A-10),
   [SPEC 6](../SPEC.md#6-users-roles-and-authentication) ("E-mail is optional infrastructure",

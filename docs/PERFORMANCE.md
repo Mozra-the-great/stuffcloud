@@ -121,6 +121,11 @@ CSS gzip (the new wrapper, the size variants and the new text), loaded after the
 
 Not raised for kern 0.17.1 (SC-K1, only the Pop and Line themes change): the shell script measures 107557 B (105.04 KiB, budget 115 KiB) and the built app differs from 0.17.0 by one byte in the `mount-app` chunk (330269 B to 330270 B, e2e build); all 57 budgets of `pnpm check-budgets` are met.
 
+Raised with the npm minor/patch group of #324 (marked 18.4.1, svelte 5.60.2 and eleven more): `markdown` from 43 to 50 KiB. The tool grows by 686 B gzip in
+`pnpm perf:build` (41919 to 42605 B) while the other tools stay level or shrink by a few bytes, except `image-edit`, whose own code changed since that `main` build;
+so the growth comes with `marked`, which only this tool loads. The unit-test build, the larger one, measures 44470 B (43.43 KiB) in CI, 438 B over the old budget;
+the rule (plus 15 %) applied to it gives 49.94 KiB, rounded up to 50. The parser is what the tool is for and cannot be loaded later.
+
 Added with the two converters of T-11 (#16, [ADR 0013](adr/0013-pdf-tools.md) addendum), measured on the production build of the
 branch (the unit-test build, the larger of the two, plus the 140 B a Linux CI build adds, rounded up to a whole KiB):
 

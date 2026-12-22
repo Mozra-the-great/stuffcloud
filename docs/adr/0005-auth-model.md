@@ -124,7 +124,8 @@ either record changes.
   `session.replaced`, `session.rotated`, `session.ended`, `session.ended_all`,
   `session.ended_by_role_change`, `session.expired`) carry internal ids only (`user:<id>` as
   the actor), never a login name, e-mail address, token, hash or IP address. Resource writes
-  record the acting account the same way.
+  record the acting account and the credential (`user:<id>/session` or `user:<id>/token:<id>`,
+  ADR 0023 addendum).
 - **Interim authorisation:** until the permission matrix of A-07
   ([#37](https://github.com/Mozra-the-great/stuffcloud/issues/37)), reads stay open and writes
   need an admin session (`AdminWritePolicy`). A-07 replaced this, see "Addendum: authorisation".
@@ -451,6 +452,8 @@ throttling paragraph of the A-03 addendum is made precise as follows.
   `stuffcloud-app reset-link <login>` on the host still issues one. A re-authentication step was
   considered and rejected: an API token has no password to repeat, and the host command is the
   break-glass path anyway.
+  *Superseded in part by ADR 0025 (#299): the reset link is now a step-up route and an API token
+  never issues one. An admin account still gets no reset link through the API.*
 - **Bootstrap secrets.** The docs recommend `STUFFCLOUD_BOOTSTRAP_ADMIN_PASSWORD_FILE`, and the
   log line of every later start asks to remove the variables and the file from the deployment.
 
@@ -465,3 +468,104 @@ throttling paragraph of the A-03 addendum is made precise as follows.
   devices become first-class.
 - **Throttles are per process and forgotten on restart**, as before: an attacker who can restart
   the app has other options.
+
+## Addendum: which answers clear the session cookie (2026-12-19, #308)
+
+No decision above changes; the clearing rule of the A-02 addendum is made precise.
+
+- **An answer that sets the session cookie is never followed by a clear.** A browser applies
+  `Set-Cookie` headers in order, and the middleware added its clear after the handler ran, so a
+  login, a registration or the second login step with an expired, unknown or malformed cookie
+  answered `authenticated: true` and deleted the new session at once. The middleware now looks
+  at the answer first and adds no clear when it sets (or clears) the session cookie itself.
+- **A well-formed token that names no session is not cleared.** A browser deletes a cookie by
+  name, not by value. After a rotation (step-up, confirming or switching off the authenticator
+  app) or a new login, a request still in flight with the old token finds no session, and its
+  clear deleted the new cookie that the browser had stored in the meantime. Such a token
+  authenticates nothing (tokens are 256-bit random and never reused); the browser keeps it
+  until its `Max-Age` (the absolute timeout) or the next login, or a logout of a live session,
+  replaces it (`DELETE /api/v1/auth/session` with a token that names no session answers 401
+  without a cookie).
+- **Still cleared when nothing replaces it:** a malformed or ambiguous cookie (the residual risk
+  of cookie tossing above is unchanged) and a cookie whose session has just expired. An expired
+  session is reported once, by the lookup that deletes it, and never by a rotation or a login
+  that replaces a live session, which leave the old token unknown. Only a lookup before the
+  periodic purge (every 10 minutes) finds it expired; once the purge has deleted the row the
+  token names no session (`Unknown`), is not cleared and stays until its `Max-Age`, which is
+  harmless for the same reason (it authenticates nothing). The only way that clear can
+  meet a newer cookie is a login from the same browser that completes while the one request
+  that saw the expiry (an anonymous request by then) is still running; the effect is the old
+  symptom (log in again), not a security loss, and is accepted.
+
+## Addendum: login and accounts after the ultrareview (2026-12-19, #307)
+
+An independent multi-agent review of the login, session, account and password code found four
+gaps and four nits. No decision above changes; the A-03 addenda are made precise as follows.
+
+- **A login that overlaps a reset or a change starts nothing.** The login reads the stored hash,
+  runs the slow Argon2 check outside any transaction, and then writes. A reset or change that
+  committed during the check ended every session, and the login then started a new one for the
+  old password; with outdated Argon2 parameters it even wrote a new hash of the old password
+  over the new one. Now the login's write is one immediate transaction
+  (`Database::complete_password_login`) that first compares the stored PHC string with the one
+  the password was checked against and only then records the use, stores the new hash, and
+  opens the challenge (second factor) or starts the session. A different string means the
+  password changed: nothing is written and the answer is the 401 `invalid-credentials` of a
+  wrong password, booked as a failure. The second login step reads the stored hash before it
+  checks the code and starts the session only while it is unchanged
+  (`Database::create_session_for_password`); a change before the check has ended the challenge
+  already. *Why the PHC string and not a version counter:* every hash has its own random salt,
+  so an equal string is the same write; a counter would need a migration and a second source of
+  truth. The cost is that two logins overlapping right after a parameter change race for the
+  rehash, and the slower one gets a 401 and logs in again.
+- **The Argon2 bound holds against cancelled requests.** The hashing slot was held by the
+  request's future, so a client that hung up (or an HTTP/2 stream reset, or the time limit)
+  returned the slot while its hash kept running on the blocking pool: up to 512 runs instead of
+  16. The slot is now an owned permit that moves into the blocking job and is returned when the
+  hash ends.
+- **A reset link records its origin** (migration 0010, `password_resets.origin`: `operator` for
+  the command line on the host, `admin` for an admin through the API, `self` for the owner's
+  request by e-mail). `created_by` could not tell the operator's link from the owner's (both
+  NULL; it also turns NULL when the issuing admin is deleted). Two rules use it:
+  - *Only the operator's link reaches an admin account* (decision of #147, now also at
+    redemption). A promotion to admin deletes the account's link unless it is the operator's
+    (`set_role`), and redeeming a link whose account is an admin by now, however it became one,
+    is refused unless the operator issued it (the same 422 as an unknown link). Both lines are
+    kept: the deletion closes the gap, the check at redemption holds if a role ever changes
+    another way. *Chosen over deleting every link at a promotion:* the operator's link is the
+    break-glass path, and it is the one origin that may reach an admin anyway.
+  - *A request never voids an issued link.* The self-service request already left a valid
+    admin's link alone; it replaced the operator's after the cool-down, so anybody who named the
+    login could void the link the operator had just handed over. Now only a link of origin `self`
+    is replaced by a request; a valid `operator` or `admin` link answers like the cool-down.
+  Links open at the upgrade become `admin` when they name an admin and `self` otherwise (the two
+  NULL origins cannot be told apart, and `self` is the narrower: it reaches no admin account and
+  a request replaces it, as before). A link lives at most an hour.
+- **Unlisted proxies behind a list (refines #146).** The guard fired only with an empty
+  `STUFFCLOUD_TRUSTED_PROXIES`. With a list that misses the proxy's current address (a new
+  container address, an IPv6 path, a second proxy) every client again shared one bucket, the
+  exemption was on and nothing was logged. A local peer that is not on a non-empty list and sends
+  `X-Forwarded-For` or `Forwarded` is now an unlisted proxy too: no exemption, and the warning
+  (once an hour, no address), whose text now says the list "does not list" the peer. Without
+  forwarding headers such a peer stays a local client taken at its word, because next to a list
+  a LAN client without a proxy is plausible.
+- **A login purges only its own account's expired sessions.** `create_session` ran the purge of
+  every expired session inside its write transaction, on columns without an index: a scan of
+  every session under the write lock on every login. It now purges the account's expired
+  sessions through the account's index (so the session cap counts no dead ones); the other
+  accounts' are left to the periodic purge (every 10 minutes) and to lookups. *Chosen over two
+  new indexes:* the purge orders by id and ORs two ranges, so without statistics SQLite may well
+  keep scanning; the per-account query is bounded by the session cap.
+- **The password change and the step-up read the password by id.** They looked the account up
+  by its stored login name after parsing it again, so a name stored under older rules made both
+  answer 500, and the change read the account twice. Both now read the stored hash by the
+  account's id (`Database::password_hash`).
+- `crates/db/src/accounts.rs` uses `stuffcloud_core::session::HOUR_MS` instead of its own copy.
+
+The tests: `crates/db/src/accounts_login_tests.rs` (the race in both orders, the origin, the
+promotion, redemption for admins, a property test over changes and logins),
+`crates/db/src/auth_tests.rs` (the per-account purge), the race through the handler with a held
+hashing slot in `crates/app/src/accounts.rs`, the cancelled request in `crates/app/src/password.rs`,
+`crates/app/tests/integration/accounts.rs` and `mail.rs`, the migration test in
+`crates/db/src/migrate.rs`, and for the proxy rule a unit, property and regression test, the fuzz
+target `forwarded_for` and two seeds.

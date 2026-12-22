@@ -7,7 +7,7 @@ use proptest::prelude::*;
 use stuffcloud_core::api_token::{
     ApiSecret, DAY_MS, GrantLimits, GrantRefusal, Issuer, MAX_TIMESTAMP_MS, SECRET_PREFIX,
     TokenName, TokenSpec, VISIBLE_LEN, check_grant, format_timestamp, is_visible_prefix,
-    parse_timestamp, secret_from,
+    parse_timestamp, secret_from, within_issuer,
 };
 use stuffcloud_core::body::Writable;
 use stuffcloud_core::policy::{Account, Subject, effective, role_permissions};
@@ -167,6 +167,69 @@ proptest! {
         let expires_at = if forever { None } else { Some(NOW + DAY_MS) };
         if check_grant(&issuer, owner, &requested, expires_at, limits).is_ok() && forever {
             prop_assert!(requested.iter().all(|scope| !scope.area.is_admin()));
+        }
+    }
+
+    /// The rule that ties a child to its issuer, written out: every scope of the child is
+    /// covered by the parent's and the child does not outlive the parent.
+    #[test]
+    fn a_child_is_within_its_issuer_by_scopes_and_expiry(
+        parent in permissions(),
+        child in permissions(),
+        parent_expiry in prop::option::of(0_i64..1000),
+        child_expiry in prop::option::of(0_i64..1000),
+    ) {
+        let parent = Scopes::of(parent);
+        let child = Scopes::of(child);
+        let scopes_within = child.iter().all(|scope| parent.covers(scope));
+        let expiry_within = match (parent_expiry, child_expiry) {
+            (None, _) => true,
+            (Some(_), None) => false,
+            (Some(parent_at), Some(child_at)) => child_at <= parent_at,
+        };
+        prop_assert_eq!(
+            within_issuer(&parent, parent_expiry, &child, child_expiry),
+            scopes_within && expiry_within
+        );
+        // Reflexive: a token is within itself.
+        prop_assert!(within_issuer(&parent, parent_expiry, &parent, parent_expiry));
+    }
+
+    /// Transitive: a grandchild within its parent, which is within the grandparent, is within
+    /// the grandparent, so narrowing one token only has to look at its direct children.
+    #[test]
+    fn being_within_an_issuer_is_transitive(
+        a in permissions(),
+        b in permissions(),
+        c in permissions(),
+        a_expiry in prop::option::of(0_i64..1000),
+        b_expiry in prop::option::of(0_i64..1000),
+        c_expiry in prop::option::of(0_i64..1000),
+    ) {
+        let (a, b, c) = (Scopes::of(a), Scopes::of(b), Scopes::of(c));
+        if within_issuer(&b, b_expiry, &a, a_expiry) && within_issuer(&c, c_expiry, &b, b_expiry) {
+            prop_assert!(within_issuer(&c, c_expiry, &a, a_expiry));
+        }
+    }
+
+    /// Whatever `check_grant` lets a token issue lies within that token.
+    #[test]
+    fn what_a_token_may_issue_lies_within_it(
+        owner in role(),
+        own in permissions(),
+        requested in permissions(),
+        target in role(),
+        own_expiry in prop::option::of(1_i64..1000),
+        requested_expiry in prop::option::of(1_i64..1000),
+    ) {
+        let scopes = Scopes::of(own);
+        let has = effective(&Subject::Token { owner: person(owner), scopes: &scopes });
+        let expires_at = own_expiry.map(|offset| NOW.saturating_add(offset.saturating_mul(DAY_MS)));
+        let issuer = Issuer::Token { has: &has, expires_at };
+        let limits = GrantLimits { now: NOW, admin_max_ms: 2000 * DAY_MS };
+        let requested_at = requested_expiry.map(|offset| NOW.saturating_add(offset.saturating_mul(DAY_MS)));
+        if check_grant(&issuer, target, &requested, requested_at, limits).is_ok() {
+            prop_assert!(within_issuer(&scopes, expires_at, &Scopes::of(requested.iter().copied()), requested_at));
         }
     }
 }

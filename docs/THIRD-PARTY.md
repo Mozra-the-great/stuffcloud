@@ -54,7 +54,7 @@ come from neither package manager are in
 | futures-task | 0.3.34 | MIT OR Apache-2.0 | [crates.io](https://crates.io/crates/futures-task/0.3.34) |
 | futures-util | 0.3.34 | MIT OR Apache-2.0 | [crates.io](https://crates.io/crates/futures-util/0.3.34) |
 | getrandom | 0.2.17 | MIT OR Apache-2.0 | [crates.io](https://crates.io/crates/getrandom/0.2.17) |
-| getrandom | 0.4.3 | MIT OR Apache-2.0 | [crates.io](https://crates.io/crates/getrandom/0.4.3) |
+| getrandom | 0.4.4 | MIT OR Apache-2.0 | [crates.io](https://crates.io/crates/getrandom/0.4.4) |
 | hashbrown | 0.17.1 | MIT OR Apache-2.0 | [crates.io](https://crates.io/crates/hashbrown/0.17.1) |
 | hashlink | 0.12.2 | MIT OR Apache-2.0 | [crates.io](https://crates.io/crates/hashlink/0.12.2) |
 | hmac | 0.13.0 | MIT OR Apache-2.0 | [crates.io](https://crates.io/crates/hmac/0.13.0) |
@@ -106,7 +106,7 @@ come from neither package manager are in
 | prometheus-client-derive-encode | 0.5.1 | Apache-2.0 OR MIT | [crates.io](https://crates.io/crates/prometheus-client-derive-encode/0.5.1) |
 | quote | 1.0.47 | MIT OR Apache-2.0 | [crates.io](https://crates.io/crates/quote/1.0.47) |
 | quoted_printable | 0.5.2 | 0BSD | [crates.io](https://crates.io/crates/quoted_printable/0.5.2) |
-| r-efi | 6.0.0 | MIT OR Apache-2.0 OR LGPL-2.1-or-later | [crates.io](https://crates.io/crates/r-efi/6.0.0) |
+| r-efi | 7.2.0 | MIT OR Apache-2.0 OR LGPL-2.1-or-later | [crates.io](https://crates.io/crates/r-efi/7.2.0) |
 | rand_core | 0.10.1 | MIT OR Apache-2.0 | [crates.io](https://crates.io/crates/rand_core/0.10.1) |
 | redox_syscall | 0.5.18 | MIT | [crates.io](https://crates.io/crates/redox_syscall/0.5.18) |
 | ring | 0.17.14 | Apache-2.0 AND ISC | [crates.io](https://crates.io/crates/ring/0.17.14) |
@@ -221,9 +221,9 @@ come from neither package manager are in
 | @protobufjs/utf8 | 1.1.2 | BSD-3-Clause | [npm](https://www.npmjs.com/package/@protobufjs/utf8/v/1.1.2) |
 | @sveltejs/acorn-typescript | 1.0.13 | MIT | [npm](https://www.npmjs.com/package/@sveltejs/acorn-typescript/v/1.0.13) |
 | @types/estree | 1.0.10 | MIT | [npm](https://www.npmjs.com/package/@types/estree/v/1.0.10) |
-| @types/node | 24.19.4 | MIT | [npm](https://www.npmjs.com/package/@types/node/v/24.19.4) |
+| @types/node | 24.19.5 | MIT | [npm](https://www.npmjs.com/package/@types/node/v/24.19.5) |
 | @types/trusted-types | 2.0.7 | MIT | [npm](https://www.npmjs.com/package/@types/trusted-types/v/2.0.7) |
-| @typescript-eslint/types | 8.74.0 | MIT | [npm](https://www.npmjs.com/package/@typescript-eslint/types/v/8.74.0) |
+| @typescript-eslint/types | 8.75.0 | MIT | [npm](https://www.npmjs.com/package/@typescript-eslint/types/v/8.75.0) |
 | acorn | 8.19.0 | MIT | [npm](https://www.npmjs.com/package/acorn/v/8.19.0) |
 | aria-query | 5.3.1 | Apache-2.0 | [npm](https://www.npmjs.com/package/aria-query/v/5.3.1) |
 | axobject-query | 4.1.0 | Apache-2.0 | [npm](https://www.npmjs.com/package/axobject-query/v/4.1.0) |
@@ -240,7 +240,7 @@ come from neither package manager are in
 | locate-character | 3.0.0 | MIT | [npm](https://www.npmjs.com/package/locate-character/v/3.0.0) |
 | long | 5.3.2 | Apache-2.0 | [npm](https://www.npmjs.com/package/long/v/5.3.2) |
 | magic-string | 0.30.21 | MIT | [npm](https://www.npmjs.com/package/magic-string/v/0.30.21) |
-| marked | 18.4.0 | MIT | [npm](https://www.npmjs.com/package/marked/v/18.4.0) |
+| marked | 18.4.1 | MIT | [npm](https://www.npmjs.com/package/marked/v/18.4.1) |
 | onnxruntime-common | 1.31.1 | MIT | [npm](https://www.npmjs.com/package/onnxruntime-common/v/1.31.1) |
 | onnxruntime-web | 1.31.1 | MIT | [npm](https://www.npmjs.com/package/onnxruntime-web/v/1.31.1) |
 | openapi-fetch | 0.17.0 | MIT | [npm](https://www.npmjs.com/package/openapi-fetch/v/0.17.0) |
@@ -250,7 +250,7 @@ come from neither package manager are in
 | pdfjs-dist | 6.5.438 | Apache-2.0 | [npm](https://www.npmjs.com/package/pdfjs-dist/v/6.5.438) |
 | platform | 1.3.6 | MIT | [npm](https://www.npmjs.com/package/platform/v/1.3.6) |
 | protobufjs | 7.6.6 | BSD-3-Clause | [npm](https://www.npmjs.com/package/protobufjs/v/7.6.6) |
-| svelte | 5.60.0 | MIT | [npm](https://www.npmjs.com/package/svelte/v/5.60.0) |
+| svelte | 5.60.2 | MIT | [npm](https://www.npmjs.com/package/svelte/v/5.60.2) |
 | tslib | 1.14.1 | 0BSD | [npm](https://www.npmjs.com/package/tslib/v/1.14.1) |
 | undici-types | 7.24.6 | MIT | [npm](https://www.npmjs.com/package/undici-types/v/7.24.6) |
 | uqr | 0.1.3 | MIT | [npm](https://www.npmjs.com/package/uqr/v/0.1.3) |

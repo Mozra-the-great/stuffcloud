@@ -12,11 +12,13 @@
 //!   more); the configuration refuses weaker pairs.
 //! - Hashing is CPU and memory heavy, so it runs on the blocking pool, never on an async worker,
 //!   and at most [`Passwords::concurrency`] hashes run at once, so login traffic cannot exhaust
-//!   the memory of the host. Further requests queue for a slot, but the queue is bounded
-//!   ([`QUEUE_PER_SLOT`] waiting requests per slot, each for at most [`MAX_QUEUE_WAIT`]): beyond
-//!   it a request is answered at once with 429 and `Retry-After` ([`Problem::busy`]) instead of
-//!   waiting into the request time limit, so a flood cannot make every legitimate login time
-//!   out (#145). Such a request was not checked and does not count as a failed login.
+//!   the memory of the host. The slot is owned by the blocking job, not by the request: a request
+//!   that is dropped while its hash runs (the client went away, the stream was reset, the time
+//!   limit struck) frees the slot only when the hash is done (#307). Further requests queue for
+//!   a slot, but the queue is bounded ([`QUEUE_PER_SLOT`] waiting requests per slot, each for
+//!   at most [`MAX_QUEUE_WAIT`]): beyond it a request is answered at once with 429 and
+//!   `Retry-After` ([`Problem::busy`]) instead of waiting into the request time limit, so a
+//!   flood cannot make every legitimate login time out (#145). Such a request was not checked and does not count as a failed login.
 //! - An unknown account is checked against a dummy hash made at start-up with the same
 //!   parameters ([`Passwords::verify`] with `None`), so the answer takes as long as for a known
 //!   account: the timing does not tell whether an account exists. [`Passwords::verifications`]
@@ -26,6 +28,7 @@
 //!   breached-password corpus); no request ever leaves the host. It is kept in memory as the
 //!   first 8 bytes of the SHA-256 of each normalised line, sorted.
 
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
@@ -37,7 +40,7 @@ use argon2::{
 use sha2::{Digest, Sha256};
 use stuffcloud_core::account::{PasswordPolicy, normalize_password};
 use stuffcloud_core::token::Token;
-use tokio::sync::{Semaphore, SemaphorePermit, TryAcquireError};
+use tokio::sync::{OwnedSemaphorePermit, Semaphore, TryAcquireError};
 
 use crate::problem::Problem;
 
@@ -184,7 +187,7 @@ pub struct Passwords {
     dummy: String,
     policy: PasswordPolicy,
     blocklist: Blocklist,
-    permits: Semaphore,
+    permits: Arc<Semaphore>,
     concurrency: usize,
     queue: usize,
     max_wait: Duration,
@@ -285,7 +288,7 @@ impl Passwords {
             dummy,
             policy,
             blocklist,
-            permits: Semaphore::new(concurrency),
+            permits: Arc::new(Semaphore::new(concurrency)),
             concurrency,
             queue: concurrency.saturating_mul(QUEUE_PER_SLOT),
             max_wait: MAX_QUEUE_WAIT,
@@ -343,15 +346,22 @@ impl Passwords {
 
     /// Takes every hashing slot, so the next request has to queue (tests of the callers).
     #[cfg(test)]
-    pub(crate) fn hold_slots(&self) -> SemaphorePermit<'_> {
-        self.permits
-            .try_acquire_many(u32::try_from(self.concurrency).unwrap())
+    pub(crate) fn hold_slots(&self) -> OwnedSemaphorePermit {
+        Arc::clone(&self.permits)
+            .try_acquire_many_owned(u32::try_from(self.concurrency).unwrap())
             .unwrap()
     }
 
-    /// A hashing slot: a free one at once, or one waited for in the bounded queue.
-    async fn slot(&self) -> Result<SemaphorePermit<'_>, Problem> {
-        match self.permits.try_acquire() {
+    /// How many requests wait for a hashing slot now (tests of the callers).
+    #[cfg(test)]
+    pub(crate) fn waiting(&self) -> usize {
+        self.waiting.load(Ordering::Acquire)
+    }
+
+    /// A hashing slot: a free one at once, or one waited for in the bounded queue. The permit is
+    /// owned, so it can move into the blocking job that uses it.
+    async fn slot(&self) -> Result<OwnedSemaphorePermit, Problem> {
+        match Arc::clone(&self.permits).try_acquire_owned() {
             Ok(permit) => return Ok(permit),
             Err(TryAcquireError::Closed) => {
                 return Err(Problem::internal(&"the hashing slots are closed"));
@@ -369,21 +379,27 @@ impl Passwords {
             return Err(Problem::busy(BUSY_RETRY_MS));
         }
         let _waiting = Waiting(&self.waiting);
-        match tokio::time::timeout(self.max_wait, self.permits.acquire()).await {
+        match tokio::time::timeout(self.max_wait, Arc::clone(&self.permits).acquire_owned()).await {
             Ok(Ok(permit)) => Ok(permit),
             Ok(Err(closed)) => Err(Problem::internal(&closed)),
             Err(_elapsed) => Err(Problem::busy(BUSY_RETRY_MS)),
         }
     }
 
-    /// Runs `work` on the blocking pool (the caller holds a slot).
+    /// Runs `work` on the blocking pool with the hashing slot `slot`. The slot moves into the
+    /// job and is given back when the job ends, not when the caller stops waiting: a dropped
+    /// request cannot free it while its hash still runs (#307).
     async fn blocking<T: Send + 'static>(
+        slot: OwnedSemaphorePermit,
         work: impl FnOnce() -> Result<T, String> + Send + 'static,
     ) -> Result<T, Problem> {
-        tokio::task::spawn_blocking(work)
-            .await
-            .map_err(|error| Problem::internal(&error))?
-            .map_err(|error| Problem::internal(&error))
+        tokio::task::spawn_blocking(move || {
+            let _slot = slot;
+            work()
+        })
+        .await
+        .map_err(|error| Problem::internal(&error))?
+        .map_err(|error| Problem::internal(&error))
     }
 
     /// The PHC string of a new password.
@@ -394,8 +410,8 @@ impl Passwords {
     pub async fn hash(&self, password: &str) -> Result<String, Problem> {
         let params = self.params.clone();
         let password = password.to_owned();
-        let _slot = self.slot().await?;
-        Self::blocking(move || hash_blocking(&params, &password)).await
+        let slot = self.slot().await?;
+        Self::blocking(slot, move || hash_blocking(&params, &password)).await
     }
 
     /// [`Passwords::hash`] on the calling thread, outside the runtime (the first admin at
@@ -418,13 +434,16 @@ impl Passwords {
     /// [`Problem::busy`] (429) when no slot is free and the queue is full, or the wait for a
     /// slot took too long: then nothing was checked.
     pub async fn verify(&self, password: &str, stored: Option<&str>) -> Result<Verified, Problem> {
-        let _slot = self.slot().await?;
+        let slot = self.slot().await?;
         let _counted = self.verifications.fetch_add(1, Ordering::Relaxed);
         let params = self.params.clone();
         let password = password.to_owned();
         let real = stored.is_some();
         let stored = stored.unwrap_or(&self.dummy).to_owned();
-        Self::blocking(move || verify_blocking(&params, &password, &stored, real)).await
+        Self::blocking(slot, move || {
+            verify_blocking(&params, &password, &stored, real)
+        })
+        .await
     }
 }
 
@@ -731,14 +750,14 @@ mod tests {
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn the_queue_for_a_slot_is_bounded() {
-        let passwords = std::sync::Arc::new(cheap().with_queue(1, Duration::from_secs(5)));
+        let passwords = Arc::new(cheap().with_queue(1, Duration::from_secs(5)));
         assert_eq!(passwords.queue(), 1);
         assert_eq!(cheap().queue(), 2 * QUEUE_PER_SLOT);
         let first = passwords.permits.try_acquire().unwrap();
         let second = passwords.permits.try_acquire().unwrap();
         // One request may wait...
         let waiter = {
-            let passwords = std::sync::Arc::clone(&passwords);
+            let passwords = Arc::clone(&passwords);
             tokio::spawn(async move { passwords.verify("anything", None).await })
         };
         queued(&passwords, 1).await;
@@ -785,11 +804,11 @@ mod tests {
 
     #[tokio::test]
     async fn closed_slots_are_an_internal_error_also_while_waiting() {
-        let passwords = std::sync::Arc::new(cheap().with_queue(4, Duration::from_secs(5)));
+        let passwords = Arc::new(cheap().with_queue(4, Duration::from_secs(5)));
         let first = passwords.permits.try_acquire().unwrap();
         let _second = passwords.permits.try_acquire().unwrap();
         let waiter = {
-            let passwords = std::sync::Arc::clone(&passwords);
+            let passwords = Arc::clone(&passwords);
             tokio::spawn(async move { passwords.hash("anything").await })
         };
         queued(&passwords, 1).await;
@@ -799,6 +818,77 @@ mod tests {
             crate::problem::ProblemKind::Internal
         );
         drop(first);
+    }
+
+    /// #307: the slot belongs to the blocking job, not to the request. A request dropped while
+    /// its hash runs (client gone, stream reset, time limit) leaves the slot taken until the hash
+    /// is done, so the bound holds against requests that are cancelled on purpose.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_dropped_request_keeps_its_slot_until_the_hash_is_done() {
+        let passwords = Arc::new(cheap());
+        assert_eq!(passwords.permits.available_permits(), 2);
+        let (started_tx, started_rx) = std::sync::mpsc::channel::<()>();
+        let (release_tx, release_rx) = std::sync::mpsc::channel::<()>();
+        let request = {
+            let passwords = Arc::clone(&passwords);
+            tokio::spawn(async move {
+                let slot = passwords.slot().await?;
+                Passwords::blocking(slot, move || {
+                    started_tx.send(()).map_err(|error| error.to_string())?;
+                    release_rx.recv().map_err(|error| error.to_string())
+                })
+                .await
+            })
+        };
+        tokio::task::spawn_blocking(move || started_rx.recv_timeout(Duration::from_secs(2)))
+            .await
+            .unwrap()
+            .expect("the hash never started");
+        // The request is dropped while its hash runs...
+        request.abort();
+        assert!(request.await.unwrap_err().is_cancelled());
+        // ...and its slot is still taken: the next requests get only the other one.
+        assert_eq!(passwords.permits.available_permits(), 1);
+        let held = passwords.permits.try_acquire().unwrap();
+        assert!(passwords.permits.try_acquire().is_err());
+        drop(held);
+        // The slot comes back when the hash is done.
+        release_tx.send(()).unwrap();
+        tokio::time::timeout(Duration::from_secs(2), async {
+            while passwords.permits.available_permits() != 2 {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("the slot never came back");
+    }
+
+    /// The same through the real entry points: a hash and a check give their slot back when they
+    /// are done, and a caller that stops waiting for a slot takes none.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn hashing_and_checking_give_their_slot_back_when_done() {
+        let passwords = Arc::new(cheap().with_queue(4, Duration::from_secs(5)));
+        let hash = passwords.hash("correct horse").await.unwrap();
+        assert!(
+            passwords
+                .verify("correct horse", Some(&hash))
+                .await
+                .unwrap()
+                .matches
+        );
+        assert_eq!(passwords.permits.available_permits(), 2);
+        let _all = passwords.hold_slots();
+        assert_eq!(passwords.permits.available_permits(), 0);
+        let waiter = {
+            let passwords = Arc::clone(&passwords);
+            tokio::spawn(async move { passwords.verify("anything", None).await })
+        };
+        queued(&passwords, 1).await;
+        assert_eq!(passwords.waiting(), 1);
+        waiter.abort();
+        assert!(waiter.await.unwrap_err().is_cancelled());
+        assert_eq!(passwords.waiting(), 0);
+        assert_eq!(passwords.verifications(), 1);
     }
 
     #[test]

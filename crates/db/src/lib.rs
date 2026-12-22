@@ -37,8 +37,8 @@ use std::time::Duration;
 use rusqlite::{Connection, OpenFlags};
 
 pub use accounts::{
-    Invitation, InvitationOutcome, MAX_MAILED_PER_HOUR, MailedReset, NewAccount, PasswordRecord,
-    Profile, Registration, ResetIssue,
+    CheckedLogin, Invitation, InvitationOutcome, MAX_MAILED_PER_HOUR, MailedReset, NewAccount,
+    PasswordLogin, PasswordRecord, Profile, Registration, ResetIssue, ResetOrigin,
 };
 pub use auth::{
     NewSession, RoleChange, Rotation, Session, SessionLookup, TOUCH_INTERVAL_MS, TokenHash, User,
@@ -56,8 +56,9 @@ pub use store::{
     WriteContext, Written,
 };
 pub use tokens::{
-    ApiToken, BootstrapToken, IssuedSecret, MAX_TOKENS_PER_ACCOUNT, ServiceDelete, ServiceWrite,
-    TokenFields, TokenLookup, TokenRevoke, TokenRotate, TokenWrite, WrittenToken,
+    ActingToken, ApiToken, BootstrapToken, IssuedSecret, MAX_TOKENS_PER_ACCOUNT, ServiceDelete,
+    ServiceWrite, TokenFields, TokenLookup, TokenRevoke, TokenRevokeAll, TokenRotate, TokenWrite,
+    WrittenToken,
 };
 
 /// How long a statement waits for a lock held by another connection (for example `edge`)
@@ -234,10 +235,13 @@ mod tests {
             db.check_schema(),
             Err(DbError::SchemaOutdated {
                 found: 0,
-                expected: 8
+                expected: 10
             })
         ));
-        assert_eq!(db.migrate().unwrap().applied, vec![1, 2, 3, 4, 5, 6, 7, 8]);
+        assert_eq!(
+            db.migrate().unwrap().applied,
+            vec![1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+        );
         db.check_schema().unwrap();
         assert_eq!(db.migrate().unwrap().applied, Vec::<u32>::new());
         let conn = db.lock().unwrap();

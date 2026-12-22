@@ -87,7 +87,8 @@ group points at Mailpit, so a reset mail can be tried end to end: register an ac
 in the dev stack), `POST /api/v1/auth/password-reset/request` with `{"login": "<name or address>",
 "language": "de"}` (with the CSRF headers of every anonymous write), open Mailpit, copy the link; the
 smoke test does exactly this. For a real server write the group with `PUT /api/v1/settings/smtp`
-(`security` `starttls` or `tls`; the password only as `{"ref": "STUFFCLOUD_SECRET_SMTP"}`, the name of a
+from a browser session that confirmed its password in the last five minutes (never with an API token,
+ADR 0026; or in the bootstrap file) (`security` `starttls` or `tls`; the password only as `{"ref": "STUFFCLOUD_SECRET_SMTP"}`, the name of a
 variable or, with `_FILE`, a file in the app's environment; a private CA goes into `SSL_CERT_FILE`).
 Mail waits in memory and is retried after 15 seconds, 1, 5 and 15 minutes; a restart drops what waits.
 The bootstrap file is applied once: run `docker compose -f compose.dev.yml down --volumes` to see a
@@ -98,9 +99,10 @@ throttles would count every client as one: 20 failed logins by anyone would slow
 Set `STUFFCLOUD_TRUSTED_PROXIES` to the proxy's address or network in every such deployment;
 then the app reads the client from `X-Forwarded-For` (the right-most untrusted entry) and trusts
 nothing else. `compose.dev.yml` gives the stack network the fixed subnet `198.51.100.0/24` and
-lists it. Without the variable a private or loopback peer is taken for an unlisted proxy: no
-address is exempt from the per-account rule, and a request with forwarding headers logs the
-warning "STUFFCLOUD_TRUSTED_PROXIES is empty" (once an hour). The smoke test proves that a client
+lists it. Without the variable a private or loopback peer is taken for an unlisted proxy, and
+so is one that sends forwarding headers but is not on the list (the proxy got a new address):
+no address is exempt from the per-account rule, and a request with forwarding headers logs the
+warning "STUFFCLOUD_TRUSTED_PROXIES does not list" the peer (once an hour). The smoke test proves that a client
 inside the Caddy container is still checked while the host is throttled.
 
 **The first admin.** `STUFFCLOUD_BOOTSTRAP_ADMIN_LOGIN` and `STUFFCLOUD_BOOTSTRAP_ADMIN_PASSWORD_FILE`

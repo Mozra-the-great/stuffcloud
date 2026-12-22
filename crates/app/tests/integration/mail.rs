@@ -7,7 +7,8 @@
 //!   once, in German or English, to the address stored for the account and no other, after an
 //!   answer that is the same for every login name or address;
 //! - the throttles (per client address, one token per account and cool-down) and the full queue
-//!   answer 429; retries and the end of the schedule are counted;
+//!   answer 429; retries and the end of the schedule are counted; a request never voids a valid
+//!   link of an admin or of the operator's command line (#307);
 //! - the `smtp` settings group follows the conventions of every settings group, takes the
 //!   password only as a reference and refuses what could leak or inject.
 
@@ -206,6 +207,62 @@ async fn the_features_follow_the_settings() {
         .await;
     assert_eq!(deleted.status, 200, "{}", deleted.text());
     assert_eq!(app.get(FEATURES).await.json(), json!({"mail": false}));
+}
+
+/// Regression of #320: a leaked token with `admin:settings:write` pointed the `smtp` group at a
+/// server of its own, asked for the reset mail of a person and redeemed the link: a lasting
+/// session of a person from a token. Every write of the group needs a browser session that just
+/// proved the password (ADR 0026), so the mail still goes to the operator's server.
+#[tokio::test]
+async fn a_token_cannot_redirect_reset_mail() {
+    let app = TestApp::with_mail(Policy::Production);
+    let admin = admin(&app).await;
+    let _alice = account(&app, "alice", Some("alice@example.org"), Role::User).await;
+    configure(&app, &admin).await;
+    let leaked = app.token_for(
+        admin.session.user.id,
+        "ops",
+        &["admin:settings:write", "admin:settings:read"],
+        None,
+    );
+    let token = [crate::common::bearer(&leaked)];
+    let mut rogue = smtp_body();
+    rogue["host"] = json!("mail.attacker.test");
+    rogue["port"] = json!(25);
+    rogue["security"] = json!("none");
+    rogue["username"] = Value::Null;
+    rogue["password"] = Value::Null;
+    // Neither a change nor a removal, not even as a dry run, whatever the token's scopes.
+    for path in [SMTP.to_owned(), format!("{SMTP}?dry_run=true")] {
+        app.call(Method::PUT, &path, &token, Some(&rogue))
+            .await
+            .assert_problem(403, "forbidden");
+        app.call(Method::DELETE, &path, &token, None)
+            .await
+            .assert_problem(403, "forbidden");
+    }
+    // The token still reads the group: reading turns nobody into a session.
+    let read = app.call(Method::GET, SMTP, &token, None).await;
+    assert_eq!(read.status, 200, "{}", read.text());
+    assert_eq!(read.json()["host"], "smtp.example.com");
+    // Six minutes after its login the admin's session steps up first, and changes nothing.
+    app.clock.advance(6 * 60_000);
+    app.call(Method::PUT, SMTP, &admin.write_headers(), Some(&rogue))
+        .await
+        .assert_problem(403, "step-up-required");
+    app.call(Method::DELETE, SMTP, &admin.write_headers(), None)
+        .await
+        .assert_problem(403, "step-up-required");
+    let stored = app.db.get("settings", "smtp").unwrap().unwrap().body;
+    assert!(stored.contains("smtp.example.com"), "{stored}");
+    assert!(!stored.contains("attacker"), "{stored}");
+    // The reset mail goes to the operator's server, as configured by the session.
+    assert_eq!(ask(&app, "alice").await.status, 202);
+    until(|| app.mail.sent().len() == 1).await;
+    let servers = app.mail.servers();
+    assert_eq!(servers.len(), 1);
+    assert_eq!(servers[0].host, "smtp.example.com");
+    assert_eq!(app.mail.sent()[0].to.as_str(), "alice@example.org");
 }
 
 #[tokio::test]
@@ -441,6 +498,41 @@ async fn an_account_gets_one_token_per_cooldown() {
     assert_ne!(first, second);
     assert!(!valid_token(&app, &first));
     assert!(valid_token(&app, &second));
+}
+
+/// #307: the link the operator issued on the host has no issuing admin either, and a request
+/// by anybody who names the login replaced it once the cool-down was over. It stands until it
+/// expires, like an admin's; then the owner may ask again.
+#[tokio::test]
+async fn the_operators_link_is_not_voided_by_a_request() {
+    let app = TestApp::with_mail(Policy::Production);
+    let admin = admin(&app).await;
+    let _alice = account(&app, "alice", Some("alice@example.org"), Role::User).await;
+    configure(&app, &admin).await;
+    let operator = Token::from_bytes([9; 32]);
+    let now = app.clock.now_millis();
+    let _ = app
+        .db
+        .issue_password_reset(
+            &Login::parse("alice").unwrap(),
+            &token_hash(&operator),
+            None,
+            now + 60 * 60_000,
+            now,
+        )
+        .unwrap();
+    // Long after the cool-down: the answer is the usual 202, and nothing is mailed or replaced.
+    app.clock.advance(30 * 60_000);
+    assert_eq!(ask(&app, "alice").await.status, 202);
+    settle().await;
+    assert!(app.mail.sent().is_empty());
+    assert!(valid_token(&app, &operator.to_hex()));
+    // Once it has expired the owner gets a link of their own.
+    app.clock.advance(31 * 60_000);
+    assert!(!valid_token(&app, &operator.to_hex()));
+    assert_eq!(ask(&app, "alice").await.status, 202);
+    until(|| app.mail.sent().len() == 1).await;
+    assert!(valid_token(&app, &token_of(&app.mail.sent()[0].text)));
 }
 
 /// Whether the reset token (as in a link) is the account's valid one now.

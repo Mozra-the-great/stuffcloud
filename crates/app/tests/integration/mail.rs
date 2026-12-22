@@ -844,8 +844,7 @@ fn wrong_in_db(app: &TestApp, user: &User, from: u8, to: u8) {
     for n in from..=to {
         let hash = token_hash(&Token::from_bytes([n; 32]));
         let now = app.state.now_millis();
-        let _id = app.db.create_challenge(user.id, &hash, now).unwrap();
-        let _outcome = app.db.complete_challenge(&hash, &stranger, now).unwrap();
+        let _outcome = app.second_step_in_db(user.id, &hash, &stranger, now);
     }
 }
 

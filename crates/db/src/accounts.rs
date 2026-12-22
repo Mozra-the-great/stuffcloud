@@ -10,10 +10,11 @@
 //! - Every change is a security event in the audit log with internal ids only (`user:<id>`
 //!   as the actor, an id as the key): no login name, e-mail address, token or address.
 //! - A login checks the password outside any transaction (Argon2 is slow), so what it writes
-//!   afterwards is conditional: [`Database::complete_password_login`] and
-//!   [`Database::create_session_for_password`] act only while the stored hash is still the one
-//!   the password was checked against. A reset or change that committed in between wins; the
-//!   login starts nothing and never writes a new hash of the old password (#307).
+//!   afterwards is conditional: [`Database::complete_password_login`] acts only while the stored
+//!   hash is still the one the password was checked against. A reset or change that committed in
+//!   between wins; the login starts nothing and never writes a new hash of the old password
+//!   (#307). The second step ([`Database::complete_second_step`]) rests on the same rule: a reset
+//!   or change ends the open challenges of the account in its own transaction.
 //! - A reset link records where it came from ([`ResetOrigin`]): only the operator's command line
 //!   reaches an admin account, and only a link the owner asked for is replaced by the owner's
 //!   next request (#307).
@@ -546,31 +547,6 @@ impl Database {
         };
         tx.commit()?;
         Ok(outcome)
-    }
-
-    /// Starts a session after the second step of a login, but only while the stored password
-    /// is still `password` (read before the step checked the code): a reset or change that
-    /// committed in between ends the login (`None`, nothing written), as in
-    /// [`Database::complete_password_login`] (#307).
-    ///
-    /// # Errors
-    ///
-    /// As [`Database::create_session`].
-    pub fn create_session_for_password(
-        &self,
-        new: &NewSession,
-        password: &str,
-        timeouts: &Timeouts,
-        now: i64,
-    ) -> Result<Option<Session>, DbError> {
-        let mut conn = self.lock()?;
-        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        if !password_is(&tx, new.user_id, password)? {
-            return Ok(None);
-        }
-        let session = insert_session(&tx, new, timeouts, now)?;
-        tx.commit()?;
-        Ok(Some(session))
     }
 
     /// Sets the password of an account, deletes its open reset token (a link issued before the

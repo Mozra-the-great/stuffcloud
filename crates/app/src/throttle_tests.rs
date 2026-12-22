@@ -63,6 +63,8 @@ fn account_keys_ignore_case_and_whitespace_and_ids_are_their_own() {
     assert_ne!(account_key("alice"), account_key("bob"));
     assert_eq!(id_key(7), AccountKey::Id(7));
     assert_ne!(id_key(7), id_key(8));
+    assert_eq!(in_session_key(7), AccountKey::InSession(7));
+    assert_ne!(in_session_key(7), id_key(7));
     assert!(matches!(account_key("7"), AccountKey::Typed(_)));
 }
 
@@ -716,4 +718,104 @@ fn a_full_reset_request_table_stays_bounded() {
     assert_eq!(RESET_REQUEST_RULE.base_ms, MINUTE_MS);
     assert_eq!(RESET_REQUEST_RULE.max_ms, HOUR_MS);
     assert_eq!(RESET_REQUEST_RULE.window_ms, 6 * HOUR_MS);
+}
+
+/// #305: whoever knows a login name can keep the account's count at its wait, from as many
+/// addresses as it takes; an attempt from a session of the account is checked all the same.
+#[test]
+fn failed_logins_of_strangers_never_hold_back_a_session_of_the_account() {
+    let throttles = Throttles::default();
+    let owner = client("192.0.2.1");
+    for n in 0..11 {
+        fail_login(&throttles, client(&format!("198.51.100.{n}")), id_key(7), 0).unwrap();
+    }
+    // The login of the account waits ...
+    assert_eq!(
+        throttles.reserve_login(owner, id_key(7), true, 0).err(),
+        Some(1000)
+    );
+    // ... the session does not, however long the strangers go on.
+    throttles.reserve_in_session(owner, 7, 0).unwrap().refund();
+    for n in 11..40 {
+        fail_login(
+            &throttles,
+            client(&format!("198.51.100.{n}")),
+            id_key(7),
+            i64::from(n) * 900_000,
+        )
+        .unwrap();
+    }
+    let later = 39 * 900_000;
+    assert_eq!(
+        throttles.reserve_login(owner, id_key(7), true, later).err(),
+        Some(900_000)
+    );
+    let attempt = throttles.reserve_in_session(owner, 7, later).unwrap();
+    // A success forgets the failures of both counts and makes no address known.
+    attempt.succeeded(later);
+    assert_eq!(account_entry(&throttles, id_key(7)), None);
+    assert_eq!(account_entry(&throttles, in_session_key(7)), None);
+    assert_eq!(throttles.sizes()[3], 0);
+}
+
+/// #305, the other side: a session is no way around the account rule. It gets the free
+/// failures and one more, then waits, from whatever address, known ones included, and other
+/// accounts are not affected.
+#[test]
+fn guesses_from_a_session_are_bounded_whatever_the_address() {
+    let throttles = Throttles::default();
+    let home = client("192.0.2.1");
+    // The address is known for the account under every key a login records.
+    let mut login = throttles.reserve_login(home, id_key(7), true, 0).unwrap();
+    login.remember(in_session_key(7));
+    login.succeeded(0);
+    for n in 0..11 {
+        throttles
+            .reserve_in_session(client(&format!("198.51.100.{n}")), 7, 0)
+            .unwrap()
+            .failed(0);
+    }
+    for from in [home, client("198.51.100.200")] {
+        assert_eq!(throttles.reserve_in_session(from, 7, 999).err(), Some(1));
+    }
+    // The refused ones gave the place of their address back.
+    assert_eq!(entry(&throttles.clients, home), None);
+    // The failures count for the login of the account too (a stranger's address waits).
+    assert_eq!(
+        throttles
+            .reserve_login(client("198.51.100.200"), id_key(7), true, 999)
+            .err(),
+        Some(1)
+    );
+    throttles.reserve_in_session(home, 8, 999).unwrap().refund();
+    // After the wait one more is checked, and the next wait is twice as long.
+    throttles
+        .reserve_in_session(home, 7, 1000)
+        .unwrap()
+        .failed(1000);
+    assert_eq!(
+        throttles.reserve_in_session(home, 7, 1000).err(),
+        Some(2000)
+    );
+    // Parallel attempts are counted while they run.
+    let mut running = Vec::new();
+    for n in 0..20 {
+        let from = client(&format!("203.0.113.{n}"));
+        running.extend(throttles.reserve_in_session(from, 9, 0).ok());
+    }
+    assert_eq!(running.len(), 11);
+}
+
+/// #305: a code that was not checked costs the address a failure and neither count of the
+/// account, and the address rule holds for sessions too.
+#[test]
+fn a_blocked_attempt_from_a_session_costs_only_the_address() {
+    let throttles = Throttles::default();
+    let from = client("192.0.2.1");
+    for _ in 0..21 {
+        throttles.reserve_in_session(from, 7, 0).unwrap().blocked(0);
+    }
+    assert_eq!(account_entry(&throttles, id_key(7)), None);
+    assert_eq!(account_entry(&throttles, in_session_key(7)), None);
+    assert_eq!(throttles.reserve_in_session(from, 7, 0).err(), Some(1000));
 }

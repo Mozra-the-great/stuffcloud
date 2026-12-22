@@ -17,6 +17,16 @@
 //!   of a reverse proxy nobody listed (`stuffcloud_core::client_ip::unlisted_proxy`): it would
 //!   then exempt every client behind the proxy (#146). The typed-text keys are SHA-256 hashes,
 //!   so the table holds no login names or addresses.
+//! - **Per account, from its own sessions** ([`AccountKey::InSession`], the same numbers as
+//!   [`ACCOUNT_RULE`]): the password and code checks of a request that already carries a session
+//!   of the account (a step-up, the confirmation of an authenticator, a password change;
+//!   [`Throttles::reserve_in_session`]). They have a count of their own, because everybody who
+//!   knows a login name can raise the account's count, and keep it raised, from any number of
+//!   addresses: that must not hold back the person who is logged in (#305, ADR 0027). Only a
+//!   holder of a session raises this one, no address is exempt from it, and whoever stole a
+//!   session gets the guesses of the account rule and no more, whatever addresses they use. A
+//!   failure still counts on the account's id as well, so guesses made with a session
+//!   slow the login down as before; only the opposite direction is gone.
 //! - **Registrations per client address** ([`REGISTER_RULE`]): every registration attempt
 //!   counts; 5 are free, then waits from one minute up to an hour.
 //! - **Requests for a reset link by e-mail per client address** ([`RESET_REQUEST_RULE`]): the
@@ -107,6 +117,8 @@ pub enum AccountKey {
     Typed([u8; 32]),
     /// The internal id of an existing account.
     Id(i64),
+    /// The internal id of an existing account, for the attempts made from its own sessions.
+    InSession(i64),
 }
 
 /// The throttle key of a typed account name: SHA-256 of the normalised text.
@@ -119,6 +131,12 @@ pub fn account_key(typed: &str) -> AccountKey {
 #[must_use]
 pub const fn id_key(user_id: i64) -> AccountKey {
     AccountKey::Id(user_id)
+}
+
+/// The throttle key of the attempts made from the sessions of an account.
+#[must_use]
+pub const fn in_session_key(user_id: i64) -> AccountKey {
+    AccountKey::InSession(user_id)
 }
 
 /// What one key has done: its failures and the attempts being checked right now.
@@ -493,6 +511,28 @@ impl Throttles {
             reservation.refund();
             return Err(wait);
         }
+        Ok(reservation)
+    }
+
+    /// Reserves a check of the password or a code of the account `user_id` that a request with a
+    /// session of that account asks for, from `client` at `now`. What may refuse it is the
+    /// address rule and the count of the account's own sessions, never the failures of
+    /// anonymous logins ([`AccountKey::Id`]), which strangers can raise at will (#305). The
+    /// outcome is booked on both: a failure from a session slows logins down too, and a success
+    /// forgets the failures of the account. No address becomes known by it.
+    ///
+    /// # Errors
+    ///
+    /// The wait in milliseconds when a rule refuses the attempt; nothing is counted then.
+    pub fn reserve_in_session(
+        &self,
+        client: Bucket,
+        user_id: i64,
+        now: i64,
+    ) -> Result<Reservation<'_>, i64> {
+        let mut reservation = self.reserve_login(client, in_session_key(user_id), false, now)?;
+        // Takes no place and is not checked: only the outcome is booked on it.
+        reservation.accounts.push((id_key(user_id), false));
         Ok(reservation)
     }
 

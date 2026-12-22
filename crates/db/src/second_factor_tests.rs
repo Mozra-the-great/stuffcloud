@@ -11,7 +11,7 @@ use stuffcloud_core::token::Token;
 use stuffcloud_core::totp::{code_at, step_at};
 
 use super::*;
-use crate::{NewSession, SessionLookup, User, token_hash};
+use crate::{SessionLookup, User, token_hash};
 
 const T: Timeouts = Timeouts {
     idle_ms: 100_000_000,
@@ -148,6 +148,48 @@ fn count(db: &Database, sql: &str) -> i64 {
         .unwrap()
         .query_row(sql, [], |row| row.get(0))
         .unwrap()
+}
+
+/// What the check of a challenge did, with its account: [`SecondStep`] without the session, so
+/// that the tests of the factor rules do not depend on sessions.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ChallengeOutcome {
+    Accepted { user_id: i64, used: Used },
+    Rejected { user_id: i64, failure: Failure },
+    Blocked { user_id: i64, blocked: Blocked },
+    Unknown,
+}
+
+impl Database {
+    /// The part of [`Database::complete_second_step`] that checks the factor, committed without
+    /// a session, for whichever account the challenge belongs to.
+    fn complete_challenge(
+        &self,
+        token_hash: &TokenHash,
+        factor: &SecondFactor,
+        now: i64,
+    ) -> Result<ChallengeOutcome, DbError> {
+        let mut conn = self.lock()?;
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let user_id = tx
+            .query_row(
+                "SELECT user_id FROM second_factor_challenges WHERE token_hash = ?1",
+                [&token_hash[..]],
+                |row| row.get(0),
+            )
+            .optional()?
+            .unwrap_or(0);
+        let outcome = settle_challenge(&tx, user_id, token_hash, factor, now)?;
+        tx.commit()?;
+        Ok(match outcome {
+            Some(FactorOutcome::Accepted(used)) => ChallengeOutcome::Accepted { user_id, used },
+            Some(FactorOutcome::Rejected(failure)) => {
+                ChallengeOutcome::Rejected { user_id, failure }
+            }
+            Some(FactorOutcome::Blocked(blocked)) => ChallengeOutcome::Blocked { user_id, blocked },
+            None => ChallengeOutcome::Unknown,
+        })
+    }
 }
 
 fn totp(code: Code) -> SecondFactor {
@@ -926,7 +968,7 @@ fn step_up_without_a_second_factor_needs_nothing_more() {
     let id = session(&db, &alice, 1);
     assert_eq!(
         db.step_up(id, alice.id, None, None, NOW + 1000).unwrap(),
-        StepUpOutcome::Granted
+        StepUpOutcome::Granted { used: None }
     );
     let SessionLookup::Active(found) = db.find_session(&hash(1), &T, NOW + 2000).unwrap() else {
         panic!("the session is gone");
@@ -939,7 +981,7 @@ fn step_up_without_a_second_factor_needs_nothing_more() {
     );
     assert_eq!(
         db.step_up(id, alice.id, None, None, NOW + 5000).unwrap(),
-        StepUpOutcome::Granted
+        StepUpOutcome::Granted { used: None }
     );
     assert_eq!(
         security(&db).last().unwrap(),
@@ -980,7 +1022,9 @@ fn step_up_with_a_second_factor_needs_a_good_code() {
     let good = totp(code(&secret(), now));
     assert_eq!(
         db.step_up(id, alice.id, Some(&good), None, now).unwrap(),
-        StepUpOutcome::Granted
+        StepUpOutcome::Granted {
+            used: Some(Used::Totp)
+        }
     );
     assert_eq!(stepped(&db), Some(now));
     // The same code does not step up again; a recovery code does, once.
@@ -992,7 +1036,9 @@ fn step_up_with_a_second_factor_needs_a_good_code() {
     assert_eq!(
         db.step_up(id, alice.id, Some(&recovery(&codes[0])), None, now + 2)
             .unwrap(),
-        StepUpOutcome::Granted
+        StepUpOutcome::Granted {
+            used: Some(Used::RecoveryCode { remaining: 9 })
+        }
     );
     assert_eq!(stepped(&db), Some(now + 2));
     assert_eq!(
@@ -1021,7 +1067,7 @@ fn step_up_marks_only_the_session_of_the_account() {
     );
     assert_eq!(
         db.step_up(alices, alice.id, None, None, NOW).unwrap(),
-        StepUpOutcome::Granted
+        StepUpOutcome::Granted { used: None }
     );
     assert_eq!(
         count(
@@ -1695,7 +1741,9 @@ fn the_step_up_shares_the_count_and_its_rule() {
     assert_eq!(
         db.step_up(id, alice.id, Some(&recovery(&codes[0])), None, start + 1)
             .unwrap(),
-        StepUpOutcome::Granted
+        StepUpOutcome::Granted {
+            used: Some(Used::RecoveryCode { remaining: 9 })
+        }
     );
     assert_eq!(standing_of(&db, &alice), (0, None));
     let later = start + 2 * STEP_MS;
@@ -1708,7 +1756,9 @@ fn the_step_up_shares_the_count_and_its_rule() {
             later
         )
         .unwrap(),
-        StepUpOutcome::Granted
+        StepUpOutcome::Granted {
+            used: Some(Used::Totp)
+        }
     );
     // Locked: the step-up says so too, and asking without a code counts nothing.
     let _rows = db
@@ -1916,7 +1966,7 @@ fn rotation(byte: u8) -> Rotation {
     }
 }
 
-fn active_session(db: &Database, token: u8, now: i64) -> crate::Session {
+fn active_session(db: &Database, token: u8, now: i64) -> Session {
     match db.find_session(&hash(token), &T, now).unwrap() {
         SessionLookup::Active(found) => found,
         other => panic!("{other:?}"),
@@ -2104,7 +2154,7 @@ fn a_step_up_rotates_the_session_it_marks() {
     assert_eq!(
         db.step_up(id, alice.id, None, Some(&rotation(7)), NOW + 1000)
             .unwrap(),
-        StepUpOutcome::Granted
+        StepUpOutcome::Granted { used: None }
     );
     // The old token is dead; the new one is the stepped-up session; the other is not touched.
     assert_eq!(
@@ -3445,7 +3495,9 @@ fn the_login_and_the_step_up_share_one_window() {
     assert_eq!(
         db.step_up(id, alice.id, Some(&recovery(&codes[0])), None, tenth)
             .unwrap(),
-        StepUpOutcome::Granted
+        StepUpOutcome::Granted {
+            used: Some(Used::RecoveryCode { remaining: 9 })
+        }
     );
 }
 
@@ -3773,4 +3825,268 @@ fn the_window_table_refuses_a_row_without_a_credential() {
         [],
     );
     assert!(missing.is_err());
+}
+
+// ---- the second step and its session are one transaction (ADR 0020 addendum, #305) ----
+
+/// The session a login of `user` asks for, with the token `token`.
+fn wanted(user: &User, token: u8) -> NewSession {
+    NewSession {
+        user_id: user.id,
+        token_hash: hash(token),
+        csrf_hash: hash(token.wrapping_add(100)),
+        replaces: None,
+        max_per_user: None,
+    }
+}
+
+/// The second step of a login with the open challenge `challenge`; the session gets `token`.
+fn second_step(
+    db: &Database,
+    user: &User,
+    challenge: u8,
+    factor: &SecondFactor,
+    token: u8,
+    now: i64,
+) -> Result<SecondStep, DbError> {
+    db.complete_second_step(&hash(challenge), factor, &wanted(user, token), &T, now)
+}
+
+/// Makes every statement of the kind `event` (for example `INSERT ON sessions`) fail from now on.
+fn break_statement(db: &Database, event: &str) {
+    db.lock()
+        .unwrap()
+        .execute_batch(&format!(
+            "CREATE TEMP TRIGGER injected BEFORE {event}
+             BEGIN SELECT RAISE(ABORT, 'injected failure'); END;"
+        ))
+        .unwrap();
+}
+
+fn repair(db: &Database) {
+    db.lock()
+        .unwrap()
+        .execute_batch("DROP TRIGGER injected")
+        .unwrap();
+}
+
+/// Everything a second factor changes: the state of the account, the last accepted step, the
+/// open challenges and their wrong codes, the window, the sessions and the audit log.
+type Snapshot = (SecondFactorStatus, Option<i64>, [i64; 4], usize);
+
+fn snapshot(db: &Database, user: &User) -> Snapshot {
+    (
+        db.second_factor_status(user.id, NOW).unwrap(),
+        last_step_of(db, user),
+        [
+            challenges_of(db, user),
+            count(
+                db,
+                "SELECT coalesce(sum(failures), 0) FROM second_factor_challenges",
+            ),
+            window_rows(db),
+            count(db, "SELECT COUNT(*) FROM sessions"),
+        ],
+        db.audit_log().unwrap().len(),
+    )
+}
+
+#[test]
+fn a_right_second_factor_starts_the_session_and_says_what_was_used() {
+    let (_dir, db) = db();
+    let alice = person(&db, "alice");
+    let codes = recovery_set(1);
+    enrolled(&db, &alice, &codes);
+    let now = NOW + 10 * STEP_MS;
+    let _ = db.create_challenge(alice.id, &hash(10), now).unwrap();
+    let _ = db.create_challenge(alice.id, &hash(11), now).unwrap();
+    let by_code = second_step(&db, &alice, 10, &totp(code(&secret(), now)), 1, now).unwrap();
+    let SecondStep::LoggedIn { session, used } = by_code else {
+        panic!("the right code was refused");
+    };
+    assert_eq!(used, Used::Totp);
+    assert_eq!(used.recovery_codes_remaining(), None);
+    assert_eq!(session.user, alice);
+    assert_eq!(session.created_at, now);
+    assert_eq!(active_session(&db, 1, now), session);
+    // The challenge is used up: a right recovery code starts nothing with it.
+    assert_eq!(
+        second_step(&db, &alice, 10, &recovery(&codes[0]), 2, now).unwrap(),
+        SecondStep::Unknown
+    );
+    let by_recovery = second_step(&db, &alice, 11, &recovery(&codes[0]), 2, now).unwrap();
+    let SecondStep::LoggedIn { used, .. } = by_recovery else {
+        panic!("the recovery code was refused");
+    };
+    assert_eq!(used, Used::RecoveryCode { remaining: 9 });
+    assert_eq!(used.recovery_codes_remaining(), Some(9));
+    assert_eq!(db.session_count(alice.id).unwrap(), 2);
+    assert_eq!(challenges_of(&db, &alice), 0);
+}
+
+#[test]
+fn a_refused_second_step_starts_no_session() {
+    let (_dir, db) = db();
+    let alice = person(&db, "alice");
+    let bob = person(&db, "bob");
+    let codes = recovery_set(1);
+    enrolled(&db, &alice, &codes);
+    enrolled(&db, &bob, &recovery_set(50));
+    let now = NOW + 10 * STEP_MS;
+    let _ = db.create_challenge(alice.id, &hash(10), now).unwrap();
+    assert_eq!(
+        second_step(&db, &alice, 10, &stranger(), 1, now).unwrap(),
+        SecondStep::Rejected(failure(1))
+    );
+    // The challenge of one account never starts a session of another, and nothing is used up.
+    let before = snapshot(&db, &alice);
+    assert_eq!(
+        second_step(&db, &bob, 10, &recovery(&codes[0]), 1, now).unwrap(),
+        SecondStep::Unknown
+    );
+    assert_eq!(snapshot(&db, &alice), before);
+    // Paused after the sixth wrong one: not checked.
+    for n in 2..=5 {
+        assert_eq!(
+            attempt(&db, &alice, 20 + u8::try_from(n).unwrap(), &stranger(), now),
+            rejected(alice.id, n)
+        );
+    }
+    assert_eq!(
+        attempt(&db, &alice, 30, &stranger(), now),
+        rejected(alice.id, 6)
+    );
+    let _ = db.create_challenge(alice.id, &hash(31), now).unwrap();
+    assert_eq!(
+        second_step(&db, &alice, 31, &totp(code(&secret(), now)), 1, now).unwrap(),
+        SecondStep::Blocked(Blocked::Paused { wait_ms: 60_000 })
+    );
+    assert_eq!(count(&db, "SELECT COUNT(*) FROM sessions"), 0);
+}
+
+/// #305: when the session cannot be stored, the right code (of either kind) and the challenge
+/// stay as they were, nothing is counted, and the same request works afterwards.
+#[test]
+fn a_session_that_cannot_be_stored_uses_nothing_up_and_counts_nothing() {
+    let (_dir, db) = db();
+    let alice = person(&db, "alice");
+    let codes = recovery_set(1);
+    enrolled(&db, &alice, &codes);
+    let now = NOW + 10 * STEP_MS;
+    let _ = db.create_challenge(alice.id, &hash(10), now).unwrap();
+    let _ = db.create_challenge(alice.id, &hash(11), now).unwrap();
+    // A wrong code before, so that a reset of the count would show.
+    assert_eq!(
+        second_step(&db, &alice, 10, &wrong_at(now), 1, now).unwrap(),
+        SecondStep::Rejected(failure(1))
+    );
+    let before = snapshot(&db, &alice);
+    let factors = [(10, totp(code(&secret(), now))), (11, recovery(&codes[3]))];
+    // The session row, and the audit row that is written after it.
+    for event in [
+        "INSERT ON sessions",
+        "INSERT ON audit_log WHEN NEW.action = 'session.created'",
+    ] {
+        break_statement(&db, event);
+        for (challenge, factor) in &factors {
+            assert!(
+                matches!(
+                    second_step(&db, &alice, *challenge, factor, 1, now),
+                    Err(DbError::Sqlite(_))
+                ),
+                "{event}"
+            );
+            assert_eq!(snapshot(&db, &alice), before, "{event}");
+        }
+        repair(&db);
+    }
+    for (token, (challenge, factor)) in (1..).zip(&factors) {
+        assert!(matches!(
+            second_step(&db, &alice, *challenge, factor, token, now).unwrap(),
+            SecondStep::LoggedIn { .. }
+        ));
+    }
+    assert_eq!(db.session_count(alice.id).unwrap(), 2);
+}
+
+/// #305: the same for a step-up whose mark, rotation or audit row cannot be stored.
+#[test]
+fn a_step_up_that_cannot_be_stored_uses_nothing_up_and_rotates_nothing() {
+    let (_dir, db) = db();
+    let alice = person(&db, "alice");
+    let codes = recovery_set(1);
+    enrolled(&db, &alice, &codes);
+    let id = session(&db, &alice, 1);
+    let now = NOW + 10 * STEP_MS;
+    let before = snapshot(&db, &alice);
+    let factors = [totp(code(&secret(), now)), recovery(&codes[3])];
+    for event in [
+        "UPDATE OF stepped_up_at ON sessions",
+        "UPDATE OF token_hash ON sessions",
+        "INSERT ON audit_log WHEN NEW.action = 'step_up.granted'",
+    ] {
+        break_statement(&db, event);
+        for factor in &factors {
+            assert!(
+                matches!(
+                    db.step_up(id, alice.id, Some(factor), Some(&rotation(7)), now),
+                    Err(DbError::Sqlite(_))
+                ),
+                "{event}"
+            );
+            assert_eq!(snapshot(&db, &alice), before, "{event}");
+            assert_eq!(active_session(&db, 1, NOW).stepped_up_at, None, "{event}");
+        }
+        repair(&db);
+    }
+    assert_eq!(
+        db.step_up(id, alice.id, Some(&factors[0]), Some(&rotation(7)), now)
+            .unwrap(),
+        StepUpOutcome::Granted {
+            used: Some(Used::Totp)
+        }
+    );
+    assert_eq!(active_session(&db, 7, now).stepped_up_at, Some(now));
+}
+
+/// #307: a login whose password was changed or reset after its password step starts no session.
+/// The change ends the challenge in its own transaction, so the second step, which is one
+/// transaction too, finds either the old password with its challenge or neither.
+#[test]
+fn the_second_step_starts_a_session_only_for_the_unchanged_password() {
+    let (_dir, db) = db();
+    let alice = person(&db, "alice");
+    let codes = recovery_set(1);
+    let _ended = db.set_password(alice.id, "first", None, NOW).unwrap();
+    enrolled(&db, &alice, &codes);
+    let now = NOW + 10 * STEP_MS;
+    let link = hash(60);
+    for (token, change) in [(10, "change"), (11, "reset")] {
+        let _ = db.create_challenge(alice.id, &hash(token), now).unwrap();
+        if change == "change" {
+            let _ended = db.set_password(alice.id, "second", None, now).unwrap();
+        } else {
+            let login = Login::parse("alice").unwrap();
+            let _ = db
+                .issue_password_reset(&login, &link, None, now + 1000, now)
+                .unwrap();
+            assert!(
+                db.redeem_password_reset(&link, "third", now)
+                    .unwrap()
+                    .is_some()
+            );
+        }
+        assert_eq!(
+            second_step(&db, &alice, token, &recovery(&codes[0]), 1, now).unwrap(),
+            SecondStep::Unknown,
+            "{change}"
+        );
+    }
+    assert_eq!(db.session_count(alice.id).unwrap(), 0);
+    // The recovery code was not used up, and it finishes a login with the new password.
+    let _ = db.create_challenge(alice.id, &hash(12), now).unwrap();
+    assert!(matches!(
+        second_step(&db, &alice, 12, &recovery(&codes[0]), 1, now).unwrap(),
+        SecondStep::LoggedIn { .. }
+    ));
 }

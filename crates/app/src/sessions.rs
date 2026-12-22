@@ -13,8 +13,8 @@
 //!
 //! Logging in is not here: it is part of the login flows (`crate::accounts` for passwords,
 //! A-04 to A-06 for the others), which start the session through [`crate::auth::start_session`]
-//! (for a password login: `Database::complete_password_login` and `start_session_for_password`)
-//! and answer with [`describe`].
+//! (a password login: `Database::complete_password_login`, its second step:
+//! `Database::complete_second_step`) and answer with [`describe`].
 
 use axum::Json;
 use axum::body::Body;
@@ -72,7 +72,7 @@ pub struct SessionTimes {
 }
 
 /// `GET /api/v1/auth/session`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
+#[derive(Clone, PartialEq, Eq, Serialize, ToSchema)]
 pub struct SessionState {
     /// Whether the request carried a valid session.
     pub authenticated: bool,
@@ -86,6 +86,21 @@ pub struct SessionState {
     /// The lifetime (only with a session).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub session: Option<SessionTimes>,
+    /// How many recovery codes are left; only in the answer to a login that a recovery code completed (`GET /api/v1/account/second-factor` always says it).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub recovery_codes_remaining: Option<u64>,
+}
+
+/// Leaves the CSRF token out.
+impl std::fmt::Debug for SessionState {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SessionState")
+            .field("authenticated", &self.authenticated)
+            .field("user", &self.user)
+            .field("session", &self.session)
+            .field("recovery_codes_remaining", &self.recovery_codes_remaining)
+            .finish_non_exhaustive()
+    }
 }
 
 /// `DELETE /api/v1/auth/sessions`.
@@ -132,6 +147,7 @@ pub fn describe(
                 .map(rfc3339)
                 .transpose()?,
         }),
+        recovery_codes_remaining: None,
     })
 }
 
@@ -164,6 +180,7 @@ async fn session_state(state: &AppState, request: Request<Body>) -> Result<Respo
             csrf_token: token.to_hex(),
             user: None,
             session: None,
+            recovery_codes_remaining: None,
         },
         Some(session) => describe(session, &token, state.auth().timeouts, state.now_millis())?,
     };
@@ -282,6 +299,21 @@ pub async fn delete_sessions(State(state): State<AppState>, request: Request<Bod
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_debug_output_of_a_session_state_has_no_csrf_token() {
+        let state = SessionState {
+            authenticated: true,
+            csrf_token: "5".repeat(64),
+            user: None,
+            session: None,
+            recovery_codes_remaining: Some(9),
+        };
+        assert_eq!(
+            format!("{state:?}"),
+            "SessionState { authenticated: true, user: None, session: None, recovery_codes_remaining: Some(9), .. }"
+        );
+    }
 
     #[tokio::test]
     async fn the_handlers_still_refuse_a_request_without_a_session() {

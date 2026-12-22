@@ -292,7 +292,7 @@ Authentication
   with the secrets key comes with #152. Login: a right password for an account with a second factor
   answers `202` with a challenge (5 minutes, 5 wrong codes, single use; a password change, a
   password reset or a change of role ends it) and starts no session;
-  `POST /api/v1/auth/login/second-factor` completes it (a wrong code, or an unknown, used-up or expired challenge, is one `401 invalid-credentials`; a paused app is `429` with `Retry-After`, a locked one `403 second-factor-locked`). Wrong codes
+  `POST /api/v1/auth/login/second-factor` completes it (the use of the code and the new session are one transaction, and an error of the server costs neither the code nor a try, #305; the answer says how many recovery codes are left when one was used, a step-up's too; a wrong code, or an unknown, used-up or expired challenge, is one `401 invalid-credentials`; a paused app is `429` with `Retry-After`, a locked one `403 second-factor-locked`). Wrong codes
   are throttled with the password throttles (same account count) and counted per account for good
   (a persistent count of wrong codes in a row, reset only by a right code or recovery code: after 5
   the authenticator app is paused for a wait that doubles from 1 minute to 6 hours, at 20 it is
@@ -337,7 +337,10 @@ Authentication
   itself, so its name and address share them), then waits that double up to 15 minutes; an
   address that logged in to the account within 30 days is not slowed down by the per-account
   rule, except behind an unlisted proxy (a private or loopback peer and no proxy list, or one
-  that sends forwarding headers and is not on the list, #307; it also logs a warning). Attempts are reserved before the check, so parallel requests get no more
+  that sends forwarding headers and is not on the list, #307; it also logs a warning). A step-up, the
+  confirmation of an authenticator and a password change come from a session and have a count of
+  their own per account with the same numbers and no exempt address, which failed logins do not
+  raise (#305, ADR 0027). Attempts are reserved before the check, so parallel requests get no more
   checks than sequential ones (`free + 1` per key), and the password-hashing queue is bounded
   (beyond it 429 at once). It is a backoff, never a lockout; the trade-off is in the ADR
   addendum. Registrations: 5 per address, then waits up to an hour. Argon2id parameters below

@@ -1363,3 +1363,21 @@ fn a_token_grants_nothing_beyond_its_owners_role_now() {
     let tokens = Scopes::parse(["tokens:read"]).unwrap();
     assert!(within_issuer(&may(Role::User), None, &tokens, None));
 }
+
+/// #305: a step-up is committed with the time of the clock, and the end of its window was
+/// computed from the later of that time and the login. After the clock was set back the mark lay
+/// before the login, the step-up counted for nothing and the answer was a 500 after the session
+/// tokens had been changed. The mark alone decides now.
+#[test]
+fn a_step_up_after_the_clock_was_set_back_is_fresh() {
+    use stuffcloud_core::second_factor::{STEP_UP_MS, fresh_until, step_up_expires_at};
+    let login = 1_700_000_000_000;
+    let now = login - 600_000;
+    let until = step_up_expires_at(now);
+    assert_eq!(until, now + STEP_UP_MS);
+    assert_eq!(fresh_until(login, Some(now), now), Some(until));
+    assert_eq!(fresh_until(login, Some(now), until - 1), Some(until));
+    assert_eq!(fresh_until(login, Some(now), until), None);
+    // The login itself, "in the future" now, still proves nothing.
+    assert_eq!(fresh_until(login, None, now), None);
+}

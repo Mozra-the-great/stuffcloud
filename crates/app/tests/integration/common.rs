@@ -17,10 +17,12 @@ use stuffcloud_core::api_token::ApiSecret;
 use stuffcloud_core::csrf::Origin;
 use stuffcloud_core::policy::{Decision, Requirement, Subject};
 use stuffcloud_core::scope::Scopes;
+use stuffcloud_core::second_factor::SecondFactor;
 use stuffcloud_core::session::{Role, Timeouts, UserKind};
 use stuffcloud_core::token::Token;
 use stuffcloud_db::{
-    Database, NewSession, Preconditions, Session, TokenFields, TokenWrite, WriteContext, token_hash,
+    Database, NewSession, Preconditions, SecondStep, Session, TokenFields, TokenHash, TokenWrite,
+    WriteContext, token_hash,
 };
 use stuffcloud_mail::Recording;
 use tower::ServiceExt;
@@ -378,6 +380,37 @@ impl TestApp {
             token,
             csrf,
         }
+    }
+
+    /// A second step of a login of `user_id` at `at`, straight through the database: a new
+    /// challenge with the token hash `challenge`, and `factor` for it.
+    pub(crate) fn second_step_in_db(
+        &self,
+        user_id: i64,
+        challenge: &TokenHash,
+        factor: &SecondFactor,
+        at: i64,
+    ) -> SecondStep {
+        let _expires_at = self.db.create_challenge(user_id, challenge, at).unwrap();
+        let session = NewSession {
+            user_id,
+            token_hash: token_hash(&Token::from_bytes(random_bytes())),
+            csrf_hash: token_hash(&Token::from_bytes(random_bytes())),
+            replaces: None,
+            max_per_user: None,
+        };
+        self.db
+            .complete_second_step(challenge, factor, &session, &TIMEOUTS, at)
+            .unwrap()
+    }
+
+    /// Runs SQL on the app's database from a connection of its own: how a test makes a write of
+    /// the app fail (a trigger that raises).
+    pub(crate) fn sql(&self, batch: &str) {
+        rusqlite::Connection::open(self.dir.path().join("test.sqlite3"))
+            .unwrap()
+            .execute_batch(batch)
+            .unwrap();
     }
 
     /// Sends `method path` with `headers` and an optional JSON body.

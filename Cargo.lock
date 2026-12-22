@@ -1455,6 +1455,7 @@ dependencies = [
  "getrandom 0.4.4",
  "prometheus-client",
  "proptest",
+ "rusqlite",
  "serde",
  "serde_json",
  "sha2",

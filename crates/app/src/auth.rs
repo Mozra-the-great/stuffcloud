@@ -618,29 +618,6 @@ pub(crate) fn new_session(
     }
 }
 
-/// [`start_session`] for the second step of a login: the session starts only while the stored
-/// password is still `password`, the hash read before the step checked the code. `None` when a
-/// reset or change committed in between (#307): nothing was started.
-///
-/// # Errors
-///
-/// An internal problem when the random source or the database fails.
-pub(crate) async fn start_session_for_password(
-    state: &AppState,
-    parts: &Parts,
-    user_id: i64,
-    password: String,
-) -> Result<Option<(Session, IssuedTokens)>, Problem> {
-    let tokens = IssuedTokens::generate()?;
-    let new = new_session(state, parts, user_id, &tokens);
-    let timeouts = state.auth().timeouts;
-    let now = state.now_millis();
-    let created = state
-        .db(move |db| db.create_session_for_password(&new, &password, &timeouts, now))
-        .await?;
-    Ok(created.map(|session| (session, tokens)))
-}
-
 /// Counts and audits a login that was refused because the account is a service account.
 async fn refuse_service_login(state: &AppState, user_id: i64) {
     state.metrics().record_rejection(SERVICE_LOGIN);
@@ -657,6 +634,12 @@ async fn refuse_service_login(state: &AppState, user_id: i64) {
             )
         })
         .await;
+}
+
+/// The answer to a request whose session ended while it was being handled (a logout in
+/// parallel): nothing was changed. The one text of this case.
+pub(crate) fn session_ended() -> Problem {
+    Problem::with_detail(ProblemKind::Unauthenticated, "the session has ended")
 }
 
 /// Gives a session new tokens after a change of its privilege (a second factor, A-05),
@@ -677,10 +660,7 @@ pub async fn rotate_session(state: &AppState, session: &Session) -> Result<Issue
     {
         Ok(tokens)
     } else {
-        Err(Problem::with_detail(
-            ProblemKind::Unauthenticated,
-            "the session has ended",
-        ))
+        Err(session_ended())
     }
 }
 

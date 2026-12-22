@@ -234,44 +234,6 @@ fn a_login_that_checked_a_password_changed_since_starts_nothing() {
     assert_eq!(db.session_count(carol.id).unwrap(), 0);
 }
 
-#[test]
-fn the_second_step_starts_a_session_only_for_the_unchanged_password() {
-    let (_dir, db) = db();
-    let alice = person(&db, "alice", Role::User);
-    let read = stored(&db, alice.id).unwrap();
-    assert_eq!(read, FIRST);
-    let session = db
-        .create_session_for_password(&new_session(alice.id, 1), &read, &T, 150)
-        .unwrap()
-        .unwrap();
-    assert_eq!(session.user, alice);
-    assert_eq!(session.created_at, 150);
-    // A change between the read and the session: nothing starts.
-    assert_eq!(db.set_password(alice.id, "changed", None, 200).unwrap(), 1);
-    assert_eq!(
-        db.create_session_for_password(&new_session(alice.id, 2), &read, &T, 210)
-            .unwrap(),
-        None
-    );
-    assert_eq!(db.session_count(alice.id).unwrap(), 0);
-    assert!(
-        db.create_session_for_password(&new_session(alice.id, 3), "changed", &T, 220)
-            .unwrap()
-            .is_some()
-    );
-    // No password: nothing to match.
-    let carol = db
-        .create_user("carol", UserKind::Person, Role::User, None, 1)
-        .unwrap();
-    assert_eq!(stored(&db, carol.id), None);
-    assert_eq!(stored(&db, carol.id + 100), None);
-    assert_eq!(
-        db.create_session_for_password(&new_session(carol.id, 4), "", &T, 220)
-            .unwrap(),
-        None
-    );
-}
-
 #[derive(Debug, Clone)]
 enum Step {
     /// A reset or change stores a new password.

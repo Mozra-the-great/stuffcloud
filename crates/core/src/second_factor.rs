@@ -223,11 +223,14 @@ pub const fn step_up_active(stepped_up_at: Option<i64>, now: i64) -> bool {
 
 /// Until when a session counts as freshly authenticated at `now` (Unix milliseconds), or `None`
 /// when it does not any more. The person proved who they are when the session was created (the
-/// password, and the second factor if the account has one) and at every step-up, so the later of
-/// the two starts the window of [`STEP_UP_MS`].
+/// password, and the second factor if the account has one) and at every step-up, so the latest of
+/// these proofs starts the window of [`STEP_UP_MS`]. A step-up always comes after the login, so
+/// its mark counts whenever there is one, also when the clock was set back in between and the
+/// mark is the smaller number (#305): right after a step-up the session is fresh until
+/// [`step_up_expires_at`], whatever the clock said at the login.
 #[must_use]
 pub fn fresh_until(created_at: i64, stepped_up_at: Option<i64>, now: i64) -> Option<i64> {
-    let proof = stepped_up_at.map_or(created_at, |at| at.max(created_at));
+    let proof = stepped_up_at.unwrap_or(created_at);
     step_up_active(Some(proof), now).then(|| step_up_expires_at(proof))
 }
 
@@ -289,7 +292,7 @@ fn code_field(text: &str, field: &str, errors: &mut Vec<FieldError>) {
 }
 
 /// `POST /api/v1/auth/login/second-factor`: the second step of a login.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(deny_unknown_fields)]
 pub struct SecondFactorLoginRequest {
@@ -298,6 +301,14 @@ pub struct SecondFactorLoginRequest {
     /// The six digits of the authenticator app, or a recovery code.
     #[cfg_attr(feature = "openapi", schema(example = "123456"))]
     pub code: String,
+}
+
+/// Shows no field: the challenge and the code complete a login.
+impl fmt::Debug for SecondFactorLoginRequest {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("SecondFactorLoginRequest")
+            .finish_non_exhaustive()
+    }
 }
 
 impl Action for SecondFactorLoginRequest {
@@ -313,13 +324,20 @@ impl Action for SecondFactorLoginRequest {
 }
 
 /// `POST /api/v1/account/totp/confirm`: the first code from the new authenticator app.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(deny_unknown_fields)]
 pub struct TotpConfirmRequest {
     /// The six digits the authenticator app shows now.
     #[cfg_attr(feature = "openapi", schema(example = "123456"))]
     pub code: String,
+}
+
+/// Shows no field: the code is a live one of the authenticator app.
+impl fmt::Debug for TotpConfirmRequest {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("TotpConfirmRequest").finish_non_exhaustive()
+    }
 }
 
 impl Action for TotpConfirmRequest {
@@ -341,7 +359,7 @@ impl Action for TotpConfirmRequest {
 
 /// `POST /api/v1/auth/step-up`: the password again, and the second factor when the account has
 /// one.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(deny_unknown_fields)]
 pub struct StepUpRequest {
@@ -352,6 +370,13 @@ pub struct StepUpRequest {
     #[serde(default)]
     #[cfg_attr(feature = "openapi", schema(example = "123456"))]
     pub code: Option<String>,
+}
+
+/// Shows no field: the password and the code are secrets.
+impl fmt::Debug for StepUpRequest {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("StepUpRequest").finish_non_exhaustive()
+    }
 }
 
 impl Action for StepUpRequest {
@@ -382,6 +407,28 @@ mod tests {
         assert_eq!(MAX_CHALLENGE_FAILURES, 5);
         assert_eq!(MAX_CHALLENGES_PER_USER, 5);
         assert_eq!(MAX_CODE_BYTES, 64);
+    }
+
+    /// #305: a request printed with `{:?}` shows neither the password nor a code or challenge.
+    #[test]
+    fn the_debug_output_of_the_requests_shows_no_secret() {
+        let login = SecondFactorLoginRequest {
+            challenge: TOKEN.to_owned(),
+            code: "123456".to_owned(),
+        };
+        assert_eq!(format!("{login:?}"), "SecondFactorLoginRequest { .. }");
+        let confirm = TotpConfirmRequest {
+            code: "123456".to_owned(),
+        };
+        assert_eq!(format!("{confirm:?}"), "TotpConfirmRequest { .. }");
+        let step_up = StepUpRequest {
+            password: "a long passphrase".to_owned(),
+            code: Some("123456".to_owned()),
+        };
+        assert_eq!(format!("{step_up:?}"), "StepUpRequest { .. }");
+        // The parsed code is redacted by its own type.
+        let factor = SecondFactor::parse("123456").unwrap();
+        assert!(!format!("{factor:?}").contains("123456"));
     }
 
     #[test]
@@ -642,7 +689,7 @@ mod tests {
             Some(created + STEP_UP_MS)
         );
         assert_eq!(fresh_until(created, None, created + STEP_UP_MS), None);
-        // A step-up later restarts it; the later of the two counts.
+        // A step-up later restarts it.
         let stepped = created + 10 * STEP_UP_MS;
         assert_eq!(
             fresh_until(created, Some(stepped), stepped + 5),
@@ -653,11 +700,20 @@ mod tests {
             None
         );
         assert_eq!(fresh_until(created, Some(stepped), created + 1), None);
-        // A step-up mark older than the session (cannot happen) does not shorten the login's.
+        // The clock was set back before the step-up (#305): the step-up is still the latest
+        // proof, fresh from its own moment to the millisecond its window ends, and not beyond
+        // it when the clock is put right again.
+        let back = created - 3 * STEP_UP_MS;
         assert_eq!(
-            fresh_until(created, Some(created - 5), created + 1),
-            Some(created + STEP_UP_MS)
+            fresh_until(created, Some(back), back),
+            Some(step_up_expires_at(back))
         );
+        assert_eq!(
+            fresh_until(created, Some(back), back + STEP_UP_MS - 1),
+            Some(step_up_expires_at(back))
+        );
+        assert_eq!(fresh_until(created, Some(back), back + STEP_UP_MS), None);
+        assert_eq!(fresh_until(created, Some(back), created + 1), None);
         // A clock before the login is not fresh.
         assert_eq!(fresh_until(created, None, created - 1), None);
     }

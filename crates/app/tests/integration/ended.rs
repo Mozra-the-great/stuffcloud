@@ -425,8 +425,9 @@ async fn a_credential_that_ends_before_the_write_gets_its_turn_is_refused() {
         (vec![bearer(&secret)], "DELETE FROM api_tokens", TOKEN_ENDED),
     ] {
         // The first use of a token is written down by the authentication; that is over with here.
+        // The credential passes, and nothing is stored under that name yet.
         let read = app.call(Method::GET, path, &headers, None).await;
-        assert_eq!(read.status.as_u16(), 200, "{}", read.text());
+        assert_eq!(read.status.as_u16(), 404, "{}", read.text());
         let request = json_request(Method::PUT, path, &headers, &body);
         let (status, text) = while_waiting_to_write(&app, request, change).await;
         assert_eq!(status, 401, "{text}");

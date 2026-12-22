@@ -281,6 +281,11 @@ pub fn run(
     run_with(db, file, admin, None, None, now)
 }
 
+/// Whether the deployment still names a bootstrap token: its file was read, or is gone.
+const fn names_a_token(token: Option<&BootstrapToken>, missing_token_file: Option<&Path>) -> bool {
+    token.is_some() || missing_token_file.is_some()
+}
+
 /// [`run`], and also the bootstrap token. `missing_token_file`: the file named for its secret when
 /// it does not exist ([`crate::config::Config::missing_bootstrap_token_file`]); only the first
 /// start fails for it.
@@ -297,7 +302,7 @@ pub fn run_with(
     now: i64,
 ) -> Result<BootstrapReport, BootstrapError> {
     if let Some(at) = db.bootstrapped_at().map_err(BootstrapError::Database)? {
-        if token.is_some() || missing_token_file.is_some() {
+        if names_a_token(token, missing_token_file) {
             tracing::info!(
                 target: "stuffcloud::bootstrap",
                 bootstrapped_at = at,
@@ -700,6 +705,17 @@ mod tests {
             db.find_token(&other_hash, NOW + 1).unwrap(),
             stuffcloud_db::TokenLookup::Unknown
         );
+    }
+
+    /// A later start points out the leftover variable whether or not its file is still there.
+    #[test]
+    fn a_token_file_is_named_when_it_was_read_or_is_missing() {
+        let token = boot_token(30, &["sites:write"]);
+        let missing = Path::new("/run/secrets/token");
+        assert!(!names_a_token(None, None));
+        assert!(names_a_token(Some(&token), None));
+        assert!(names_a_token(None, Some(missing)));
+        assert!(names_a_token(Some(&token), Some(missing)));
     }
 
     #[test]

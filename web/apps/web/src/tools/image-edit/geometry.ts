@@ -42,6 +42,11 @@ export function isUnchanged(orientation: Orientation): boolean {
   return orientation.turns === 0 && !orientation.mirrored;
 }
 
+/** Degrees clockwise the picture is turned by (after the mirroring): 0, 90, 180 or 270. */
+export function turnAngle(orientation: Orientation): 0 | 90 | 180 | 270 {
+  return (orientation.turns * 90) as 0 | 90 | 180 | 270;
+}
+
 /** The picture turned a quarter further, clockwise or anticlockwise, as the visitor sees it. */
 export function rotate(
   orientation: Orientation,

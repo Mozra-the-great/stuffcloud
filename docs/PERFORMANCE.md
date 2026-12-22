@@ -121,7 +121,7 @@ CSS gzip (the new wrapper, the size variants and the new text), loaded after the
 
 Not raised for kern 0.17.1 (SC-K1, only the Pop and Line themes change): the shell script measures 107557 B (105.04 KiB, budget 115 KiB) and the built app differs from 0.17.0 by one byte in the `mount-app` chunk (330269 B to 330270 B, e2e build); all 57 budgets of `pnpm check-budgets` are met.
 
-Raised with the account pages of #141 ([ADR 0028](adr/0028-session-in-the-browser.md)): 16 tool budgets by 1 KiB each, the shell not. The
+Raised with the account pages of #141 ([ADR 0028](adr/0028-session-in-the-browser.md)): 15 tool budgets by 1 KiB each, the shell not. The
 account pages are lazy chunks of their own (Login, Account, the session store and the API client), so no tool downloads them. They
 use two small pieces that only tool pages used before, kern's `StatusMessage` and its toast store. The bundler had merged each into a
 chunk that all its users share (`ToolFrame`, `CopyButton`); with a user outside the tools each becomes a chunk of its own, and every tool
@@ -135,7 +135,6 @@ build, plus 140 B, rounded up to a whole KiB):
 | diff, script             | 20047 B                | 20487 B | 17504 B (17.09 KiB)    | 20            | 21           |
 | hash, script             | 22308 B                | 22869 B | 19772 B (19.31 KiB)    | 22            | 23           |
 | image-background, script | 23240 B                | 23705 B | 21243 B (20.75 KiB)    | 23            | 24           |
-| image-edit, script       | 39800 B                | 40274 B | 35939 B (35.10 KiB)    | 39            | 40           |
 | image-pixelate, script   | 26109 B                | 26533 B | 23642 B (23.09 KiB)    | 26            | 27           |
 | jwt, script              | 23119 B                | 23685 B | 20585 B (20.10 KiB)    | 23            | 24           |
 | mac, script              | 28040 B                | 28685 B | 25415 B (24.82 KiB)    | 28            | 29           |
@@ -150,7 +149,8 @@ build, plus 140 B, rounded up to a whole KiB):
 
 Tried and rejected: keeping the pieces together with `output.codeSplitting.groups` in `vite.config.ts`. Any group makes the shell script
 grow by 4 to 7.4 KiB gzip (production, 67114 B to between 71146 and 74545 B), which every visitor pays on the first page. The shell itself
-grows by 492 B (the header entry in two languages, two routes and the check of the login target) and has 169 B left under the rule.
+grows by 492 B (the header entry in two languages, two routes and the check of the login target) and has about 0.2 KiB left under the rule. `image-edit`
+needs no raise of its own: the 41 KiB of the #279 follow-ups cover it (41367 B in the unit-test build with both changes).
 
 Raised with the npm minor/patch group of #324 (marked 18.4.1, svelte 5.60.2 and eleven more): `markdown` from 43 to 50 KiB. The tool grows by 686 B gzip in
 `pnpm perf:build` (41919 to 42605 B) while the other tools stay level or shrink by a few bytes, except `image-edit`, whose own code changed since that `main` build;
@@ -300,6 +300,34 @@ The page stays responsive in every job (the work is in the worker). The acceptan
 is met for shrinking and for the transform pass; enlarging by half to 45 MP, the largest result the limit allows, is slow
 because every output pixel takes a four-by-four neighbourhood in plain JavaScript and the PNG encoder then writes 45 MP.
 
+**Memory of two large edits** (issue #279; `pnpm e2e:build && node perf/image-memory.ts [--width 5000 --height 5000]`, one to two minutes, Chromium 160
+on the same Windows 11 laptop, 2026-12-22). One or two JPEG pictures of 7071 x 7071 px = 50.0 MP (13.6 MB each) are added, "Rotate right" and "Save as PNG" are
+set, "Apply changes" is clicked, and the resident memory of every browser process (page, workers, GPU, network, browser; summed) is read from the
+operating system about every 100 ms until the downloads are offered. The baseline is taken with the pictures loaded and the preview drawn, before
+the click; "edit" is the highest sum minus that baseline. Every run is in a fresh browser; the table gives the range of three runs (of six for one 50 MP picture).
+The method counts what the operating system counts as resident (shared pages included) and can miss a spike shorter than its sampling. The numbers
+are for comparing two ways of doing the same work; a phone was not measured.
+
+| Work                                            | Edit memory (MiB) | Time         | Highest browser total (MiB) |
+| ----------------------------------------------- | ----------------- | ------------ | --------------------------- |
+| One 50 MP picture                               | 441 to 491        | 4.4 to 4.9 s | 1082                        |
+| Two 50 MP pictures, both at once (before)       | 1085 to 1125      | 4.9 to 5.4 s | 1719                        |
+| Two 50 MP pictures, one after the other (after) | 552 to 778        | 8.9 to 9.4 s | 1371                        |
+| One 25 MP picture                               | 221 to 281        | 2.4 s        | 756                         |
+| Two 25 MP pictures, both at once (after)        | 428 to 547        | 2.9 s        | 1058                        |
+
+An edit needs about 9 to 10 bytes a pixel on top of the baseline (the decoded picture, the turned copy and the encoder's copy). Two of the largest pictures
+at the same time took 1.1 GiB, more than twice as much as one, and a tab that goes over its limit is killed without an error the tool could put into a
+sentence. So the editor limits what it works on at once by pixels, not by jobs (`src/tools/image-edit/gate.ts`): 50 megapixels, the weight of an edit
+the larger of the picture and the result, of a preview the picture; reading a header holds no pixels and is not limited. Two pictures of 25 MP
+still run side by side; two of 50 MP go one after the other, which takes 350 MiB off the highest total and costs time (about 9 s instead of 5 s).
+The second edit does not come down to the memory of one, because something of the first stays behind (its finished PNG waits to be
+saved, and the browser frees the rest when it likes); this was not traced further.
+
+The follow-ups of #279 grow the script of `image-edit`: the texts of the touch choice and of the new status (German and English), the code that
+says them and follows the pointer, the gate, and the place kept for the preview. The unit-test build is 40896 B gzip
+(40896 + 140 B = 40.07 KiB), the production build 36560 B (35.70 KiB); by the rule the budget goes from 39 to 41 KiB. The assets (the worker, 5.16 KiB),
+the shell and the other tools do not change.
 
 Added with the image converter of T-15 (#20, [ADR 0021](adr/0021-image-convert-compress.md)). The tool's texts are its own scope
 (`src/i18n/tools/image-convert.ts`), so they travel with its chunk; the shell only gains the name, description and keywords. The rule is

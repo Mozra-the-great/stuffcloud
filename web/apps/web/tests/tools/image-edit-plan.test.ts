@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { MAX_PIXELS, MAX_SIDE } from '../../src/images/limits.ts';
 import {
+  editPixels,
   fitsResult,
   isResizeReady,
   resolveCrop,
@@ -157,6 +158,62 @@ describe('fitsResult', () => {
     expect(fitsResult({ width: MAX_SIDE, height: 1 })).toBe(true);
     expect(fitsResult({ width: MAX_SIDE + 1, height: 1 })).toBe(false);
     expect(fitsResult({ width: 1, height: MAX_SIDE + 1 })).toBe(false);
+  });
+});
+
+describe('editPixels', () => {
+  const same = {
+    orientation: { turns: 0 as const, mirrored: false },
+    crop: { kind: 'none' as const },
+  };
+
+  it('is the pixels of the picture when it is edited without a change of size', () => {
+    expect(editPixels({ ...same, resize: { mode: 'none' } }, 300, 200)).toBe(60_000);
+    expect(
+      editPixels(
+        {
+          orientation: { turns: 1, mirrored: true },
+          crop: { kind: 'none' },
+          resize: { mode: 'none' },
+        },
+        300,
+        200,
+      ),
+    ).toBe(60_000);
+  });
+
+  it('is the pixels of the picture when the result is smaller, because the picture is decoded whole', () => {
+    expect(editPixels({ ...same, resize: { mode: 'percent', percent: 50 } }, 300, 200)).toBe(
+      60_000,
+    );
+    expect(
+      editPixels(
+        {
+          ...same,
+          crop: { kind: 'rect', rect: { x: 0, y: 0, width: 10, height: 10 } },
+          resize: { mode: 'none' },
+        },
+        300,
+        200,
+      ),
+    ).toBe(60_000);
+  });
+
+  it('is the pixels of the result when that is larger', () => {
+    expect(editPixels({ ...same, resize: { mode: 'percent', percent: 200 } }, 300, 200)).toBe(
+      240_000,
+    );
+    expect(
+      editPixels(
+        { ...same, resize: { mode: 'pixels', width: 1000, height: null, lock: true } },
+        300,
+        200,
+      ),
+    ).toBe(1000 * 667);
+  });
+
+  it('is exactly the limit for a picture of the largest size', () => {
+    expect(editPixels({ ...same, resize: { mode: 'none' } }, 10_000, 5000)).toBe(MAX_PIXELS);
   });
 });
 

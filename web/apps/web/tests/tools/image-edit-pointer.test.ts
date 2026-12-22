@@ -1,5 +1,10 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { COARSE_POINTER, watchCoarsePointer } from '../../src/tools/image-edit/pointer.ts';
+import {
+  frameTakesPointer,
+  hovers,
+  TOUCH_SCREEN,
+  watchTouchScreen,
+} from '../../src/tools/image-edit/pointer.ts';
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -35,8 +40,8 @@ function fakeQuery(matches: boolean): {
   };
 }
 
-describe('watchCoarsePointer', () => {
-  it('asks the browser whether the main pointer is a finger and says so at once', () => {
+describe('watchTouchScreen', () => {
+  it('asks the browser whether the device can be touched at all and says so at once', () => {
     const asked: string[] = [];
     const query = fakeQuery(true);
     vi.stubGlobal('matchMedia', (text: string) => {
@@ -44,17 +49,17 @@ describe('watchCoarsePointer', () => {
       return query.list;
     });
     const seen: boolean[] = [];
-    watchCoarsePointer((coarse) => seen.push(coarse));
-    expect(asked).toEqual(['(pointer: coarse)']);
-    expect(COARSE_POINTER).toBe('(pointer: coarse)');
+    watchTouchScreen((touch) => seen.push(touch));
+    expect(asked).toEqual(['(any-pointer: coarse)']);
+    expect(TOUCH_SCREEN).toBe('(any-pointer: coarse)');
     expect(seen).toEqual([true]);
     expect(query.list.addEventListener).toHaveBeenCalledWith('change', expect.any(Function));
   });
 
-  it('says no for a mouse', () => {
+  it('says no for a device without a touch screen', () => {
     vi.stubGlobal('matchMedia', () => fakeQuery(false).list);
     const seen: boolean[] = [];
-    watchCoarsePointer((coarse) => seen.push(coarse));
+    watchTouchScreen((touch) => seen.push(touch));
     expect(seen).toEqual([false]);
   });
 
@@ -62,7 +67,7 @@ describe('watchCoarsePointer', () => {
     const query = fakeQuery(false);
     vi.stubGlobal('matchMedia', () => query.list);
     const seen: boolean[] = [];
-    const stop = watchCoarsePointer((coarse) => seen.push(coarse));
+    const stop = watchTouchScreen((touch) => seen.push(touch));
     query.change(true);
     query.change(false);
     expect(seen).toEqual([false, true, false]);
@@ -76,8 +81,33 @@ describe('watchCoarsePointer', () => {
   it('says no where the browser cannot tell, and has nothing to stop', () => {
     vi.stubGlobal('matchMedia', undefined);
     const seen: boolean[] = [];
-    const stop = watchCoarsePointer((coarse) => seen.push(coarse));
+    const stop = watchTouchScreen((touch) => seen.push(touch));
     expect(seen).toEqual([false]);
-    expect(stop()).toBeUndefined();
+    expect(stop).not.toThrow();
+  });
+});
+
+describe('frameTakesPointer', () => {
+  it.each([
+    // Without a touch screen there is no swipe to lose.
+    { touchScreen: false, hovering: false, byTouch: false, takes: true },
+    { touchScreen: false, hovering: true, byTouch: true, takes: true },
+    // With one the frame lies still, until a mouse or a pen is over it or the visitor asked for it.
+    { touchScreen: true, hovering: false, byTouch: false, takes: false },
+    { touchScreen: true, hovering: true, byTouch: false, takes: true },
+    { touchScreen: true, hovering: false, byTouch: true, takes: true },
+  ])(
+    'touch screen $touchScreen, hovering $hovering, by touch $byTouch: $takes',
+    ({ takes, ...state }) => {
+      expect(frameTakesPointer(state)).toBe(takes);
+    },
+  );
+});
+
+describe('hovers', () => {
+  it('is true for a mouse and a pen, false for a finger', () => {
+    expect(hovers({ pointerType: 'mouse' })).toBe(true);
+    expect(hovers({ pointerType: 'pen' })).toBe(true);
+    expect(hovers({ pointerType: 'touch' })).toBe(false);
   });
 });

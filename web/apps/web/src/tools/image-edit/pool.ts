@@ -2,7 +2,7 @@ import { createWorkerPool, type WorkerPool } from '@stuffcloud/tools';
 import { MAX_PIXELS } from '../../images/limits.ts';
 import type { EditJob, EditResult } from './types.ts';
 
-/** Workers for reading headers, drawing the preview and editing. Two: a preview must not wait behind a big edit, and every worker holds the picture it works on. */
+/** Workers for reading headers, drawing the preview and editing. Two: a header never waits behind a large picture and small pictures go through side by side; every worker holds the picture it works on. */
 export const POOL_SIZE = 2;
 
 /**

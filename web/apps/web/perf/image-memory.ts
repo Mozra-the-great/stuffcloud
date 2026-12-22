@@ -1,11 +1,12 @@
-// Memory peak of the image editor with 50-megapixel pictures (issue #279, ADR 0019): one edit alone, and
-// two edits at the same time (the pool has two workers, so a batch of two pictures runs both at once).
+// Memory peak of the image editor with 50-megapixel pictures (issue #279, ADR 0019): a batch of one picture and
+// a batch of two. How many of the two run at once is up to the pool (`POOL_CAPACITY` in
+// `src/tools/image-edit/pool.ts`; build with `Number.POSITIVE_INFINITY` there to measure it without the limit).
 // A real Chromium opens the built app, the pictures are added, "Apply changes" is clicked, and the memory of
 // every browser process (page, workers, GPU, network, browser: resident set, summed) is sampled until the
 // results are offered. Prints one JSON object; nothing is asserted here, the numbers go into
 // docs/PERFORMANCE.md.
 //
-//   pnpm e2e:build && node perf/image-memory.ts [--width 7071] [--height 7071] [--format png|jpeg]
+//   pnpm e2e:build && node perf/image-memory.ts [--width 7071] [--height 7071] [--format png|jpeg|webp] [--repeats 3]
 //
 // The resident set is read from the operating system (Linux: /proc, macOS: ps, Windows: tasklist) every
 // 100 ms or as fast as the system answers; the peak is the highest sum seen, so it can miss a spike
@@ -197,13 +198,17 @@ async function repeated(
   count: number,
   paths: readonly string[],
   format: string,
-): Promise<Peak & { readonly editMiBOfEveryRun: number[] }> {
+): Promise<Peak & { readonly editMiBOfEveryRun: number[]; readonly secondsOfEveryRun: number[] }> {
   const runs: Peak[] = [];
   for (let at = 0; at < count; at += 1) {
     runs.push(await scenario(paths, format));
   }
   const worst = runs.reduce((most, run) => (run.editMiB > most.editMiB ? run : most));
-  return { ...worst, editMiBOfEveryRun: runs.map((run) => run.editMiB) };
+  return {
+    ...worst,
+    editMiBOfEveryRun: runs.map((run) => run.editMiB),
+    secondsOfEveryRun: runs.map((run) => run.seconds),
+  };
 }
 
 async function main(): Promise<void> {
@@ -238,7 +243,7 @@ async function main(): Promise<void> {
     };
     const repeats = argument('repeats', 3);
     result['oneEdit'] = await repeated(repeats, [first], format);
-    result['twoEditsAtOnce'] = await repeated(repeats, [first, second], format);
+    result['twoEdits'] = await repeated(repeats, [first, second], format);
     process.stdout.write(`${JSON.stringify(result, undefined, 2)}\n`);
   } finally {
     await server.close();

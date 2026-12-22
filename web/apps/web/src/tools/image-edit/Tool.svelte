@@ -35,6 +35,7 @@
     MAX_TOTAL_BYTES,
     PREVIEW_SIDE,
   } from '../../images/limits.ts';
+  import { previewSize } from '../../images/header.ts';
   import { uniqueNames } from '../../images/names.ts';
   import { paintRaster } from '../../images/paint.ts';
   import type { Raster } from '../../images/raster.ts';
@@ -64,7 +65,7 @@
   import { editedName, ZIP_NAME } from './names.ts';
   import { editPixels, fitsResult, isResizeReady, resultSize } from './plan.ts';
   import { createEditPool } from './pool.ts';
-  import { watchCoarsePointer } from './pointer.ts';
+  import { frameTakesPointer, hovers, watchTouchScreen } from './pointer.ts';
   import { transformRaster } from './transform.ts';
   import type { CropSetting, EditIssue, EditOutput, EditSettings, ResizeSetting } from './types.ts';
 
@@ -149,8 +150,9 @@
   let completed = $state(0);
   let total = $state(1);
   // On a touch screen the frame lies still until the visitor asks to move it, so a swipe over the preview scrolls the page.
-  let coarse = $state(false);
-  let touchEdit = $state(false);
+  let touchScreen = $state(false);
+  let hovering = $state(false);
+  let byTouch = $state(false);
   let results = $state<Result[]>([]);
   let zip = $state<{ url: string; name: string; size: number } | undefined>();
   let status = $state('');
@@ -166,7 +168,7 @@
   );
   const ratio = $derived(ratioOf(preset));
   // A mouse or a pen drags the frame at once; a finger only after the visitor chose it (a dragged frame captures the swipe).
-  const frameEditable = $derived(!batch && (!coarse || touchEdit));
+  const frameEditable = $derived(!batch && frameTakesPointer({ touchScreen, hovering, byTouch }));
   // The quality counts for a lossy format: the chosen one, or for "same" the one of a picture that is a JPEG or a WebP.
   const lossy = $derived(
     format === 'same'
@@ -263,8 +265,18 @@
     return transformRaster(preview.raster, orientation, wholeRect(width, height));
   });
 
-  /** The preview is never shown larger than it is drawn. */
-  const stageWidth = $derived(shown === undefined ? undefined : `${String(shown.width)}px`);
+  /**
+   * The size the preview is drawn at (never shown larger), known from the header: its place is kept while the
+   * picture is drawn, so nothing below moves when it arrives and a button that is being pressed keeps its click.
+   */
+  const stage = $derived.by(() => {
+    if (current === undefined) {
+      return undefined;
+    }
+    const small = previewSize(current.width, current.height, PREVIEW_SIDE);
+    return orientedSize(orientation, small.width, small.height);
+  });
+  const stageWidth = $derived(stage === undefined ? undefined : `${String(stage.width)}px`);
 
   $effect(() => {
     if (canvas instanceof HTMLCanvasElement && shown !== undefined) {
@@ -273,8 +285,8 @@
   });
 
   $effect(() =>
-    watchCoarsePointer((value) => {
-      coarse = value;
+    watchTouchScreen((value) => {
+      touchScreen = value;
     }),
   );
 
@@ -321,6 +333,11 @@
     fieldY = rect?.y ?? null;
     fieldWidth = rect?.width ?? null;
     fieldHeight = rect?.height ?? null;
+  }
+
+  /** Follows what is over the preview: the frame is ready before a mouse or a pen presses, and lies still for a finger. */
+  function follow(event: PointerEvent): void {
+    hovering = hovers(event);
   }
 
   function pool(): EditRunner {
@@ -702,7 +719,12 @@
 
   {#if current !== undefined && frame !== undefined}
     <section class="group">
-      <h2 class="sub">{t('imgedit.preview')}</h2>
+      <div class="head">
+        <h2 class="sub">{t('imgedit.preview')}</h2>
+        {#if preview.kind === 'loading'}
+          <p class="hint">{t('imgedit.preview.drawing')}</p>
+        {/if}
+      </div>
       {#if batch}
         <p class="hint">
           {t('imgedit.preview.batch', { name: current.file.name, count: readyEntries.length })}
@@ -718,6 +740,11 @@
             width: frame.width,
             height: frame.height,
           })}
+          onpointerenter={follow}
+          onpointermove={follow}
+          onpointerleave={() => {
+            hovering = false;
+          }}
         >
           <canvas bind:this={canvas} class="picture"></canvas>
           {#if area !== undefined}
@@ -741,8 +768,12 @@
         </div>
       {:else if preview.kind === 'failed'}
         <p class="problem">{t('imgedit.preview.failed')}</p>
-      {:else}
-        <p class="hint">{t('imgedit.preview.drawing')}</p>
+      {:else if stage !== undefined}
+        <div
+          class="stage"
+          style:max-width={stageWidth}
+          style:aspect-ratio="{stage.width} / {stage.height}"
+        ></div>
       {/if}
     </section>
 
@@ -813,12 +844,12 @@
         {#if batch}
           <p class="hint">{t('imgedit.crop.batchHint')}</p>
         {:else if preset !== 'original'}
-          {#if coarse}
+          {#if touchScreen}
             <Checkbox
               label={t('imgedit.crop.touch')}
               hint={t('imgedit.crop.touchHint')}
               disabled={working}
-              bind:checked={touchEdit}
+              bind:checked={byTouch}
             />
           {:else}
             <p class="hint">{t('imgedit.crop.hint')}</p>
@@ -1046,6 +1077,12 @@
   .group {
     display: flex;
     flex-direction: column;
+    gap: var(--k-space-3);
+  }
+
+  .head {
+    display: flex;
+    align-items: baseline;
     gap: var(--k-space-3);
   }
 

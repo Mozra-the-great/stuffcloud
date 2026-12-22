@@ -1,4 +1,4 @@
-import { screen, waitFor, within } from '@testing-library/svelte';
+import { fireEvent, screen, waitFor, within } from '@testing-library/svelte';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MAX_FILE_BYTES, MAX_FILES, MAX_TOTAL_BYTES } from '../../src/images/limits.ts';
@@ -223,6 +223,37 @@ describe('image-edit', () => {
     expect(status().textContent).toBe('Turning and flipping undone.');
   });
 
+  it('keeps the place of the preview while it is drawn, so nothing below moves when it arrives', async () => {
+    const pool = runners.pool as Runner;
+    const run = pool.run.bind(pool);
+    let release: () => void = () => undefined;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    vi.spyOn(pool, 'run').mockImplementation(async (job, options) => {
+      if (job.kind === 'preview') {
+        await held;
+      }
+      return run(job, options);
+    });
+    // Larger than a preview: 1280 x 40 is drawn at 1024 x 32.
+    const { user } = await open([image(png(1280, 40), 'wide.png')]);
+    expect(screen.getByText('Drawing the preview…')).toBeDefined();
+    const place = (): (string | undefined)[] => {
+      const stage = document.querySelector<HTMLElement>('.stage');
+      return [stage?.style.maxWidth, stage?.style.aspectRatio];
+    };
+    expect(place()).toEqual(['1024px', '1024 / 32']);
+    await user.click(button('Rotate right'));
+    expect(place()).toEqual(['32px', '32 / 1024']);
+    release();
+    const preview = await screen.findByRole('img', { name: 'Preview of wide.png, 40 × 1,280 px' });
+    expect(preview.style.maxWidth).toBe('32px');
+    const canvas = preview.querySelector('canvas');
+    expect([canvas?.width, canvas?.height]).toEqual([32, 1024]);
+    expect(screen.queryByText('Drawing the preview…')).toBeNull();
+  });
+
   it('says something different at every press of one button, so a screen reader reads each one out', async () => {
     const { user } = await open();
     await screen.findByRole('img', { name: /Preview of/ });
@@ -316,16 +347,16 @@ describe('image-edit', () => {
     const corners = (): number =>
       document.querySelectorAll('.k-selection-frame [data-corner]').length;
 
-    function pointer(coarse: boolean): void {
+    function touchScreen(present: boolean): void {
       vi.stubGlobal('matchMedia', (query: string) => ({
-        matches: coarse && query === '(pointer: coarse)',
+        matches: present && query === '(any-pointer: coarse)',
         addEventListener: vi.fn(),
         removeEventListener: vi.fn(),
       }));
     }
 
     it('lets a swipe over the preview scroll the page: the frame lies still until the visitor moves it', async () => {
-      pointer(true);
+      touchScreen(true);
       const { user } = await open();
       await screen.findByRole('img', { name: /Preview of/ });
       // No crop, no frame, nothing to choose.
@@ -354,7 +385,7 @@ describe('image-edit', () => {
     });
 
     it('offers the choice with a ratio too, and not for a batch, where the frame is only shown', async () => {
-      pointer(true);
+      touchScreen(true);
       const { user } = await open([image(png(30, 20), 'a.png'), image(png(30, 20), 'b.png')]);
       await screen.findByRole('img', { name: /Preview of/ });
       await user.selectOptions(screen.getByLabelText('Crop to'), '1:1');
@@ -363,7 +394,7 @@ describe('image-edit', () => {
     });
 
     it('keeps the choice off while an edit runs', async () => {
-      pointer(true);
+      touchScreen(true);
       const { user } = await open();
       await screen.findByRole('img', { name: /Preview of/ });
       await user.selectOptions(screen.getByLabelText('Crop to'), '4:3');
@@ -392,8 +423,26 @@ describe('image-edit', () => {
       );
     });
 
-    it('drags the frame at once with a mouse or a pen: no choice, the hint of the drag', async () => {
-      pointer(false);
+    it('gives the frame to a mouse or a pen that comes over the preview, next to a touch screen', async () => {
+      touchScreen(true);
+      const { user } = await open();
+      const preview = await screen.findByRole('img', { name: /Preview of/ });
+      await user.selectOptions(screen.getByLabelText('Crop to'), 'free');
+      const over = async (type: string, pointerType: string): Promise<boolean | undefined> => {
+        await fireEvent(preview, new PointerEvent(type, { pointerType, bubbles: true }));
+        return box()?.classList.contains('editable');
+      };
+      expect(await over('pointerenter', 'mouse')).toBe(true);
+      expect(await over('pointerleave', 'mouse')).toBe(false);
+      expect(await over('pointerenter', 'pen')).toBe(true);
+      // A finger that lands while the mouse is still there: the next swipe scrolls again, a mouse that moves gets it back.
+      expect(await over('pointerenter', 'touch')).toBe(false);
+      expect(await over('pointermove', 'touch')).toBe(false);
+      expect(await over('pointermove', 'mouse')).toBe(true);
+    });
+
+    it('drags the frame at once without a touch screen: no choice, the hint of the drag', async () => {
+      touchScreen(false);
       const { user } = await open();
       await screen.findByRole('img', { name: /Preview of/ });
       await user.selectOptions(screen.getByLabelText('Crop to'), 'free');

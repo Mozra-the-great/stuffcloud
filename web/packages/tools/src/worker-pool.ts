@@ -152,7 +152,7 @@ export class WorkerPool<I = unknown, O = unknown> {
 
   /** The weight of the jobs running right now. */
   get load(): number {
-    return this.#load();
+    return this.#slots.reduce((sum, slot) => sum + (slot.job?.weight ?? 0), 0);
   }
 
   /** Workers started so far and not yet gone. */
@@ -235,13 +235,9 @@ export class WorkerPool<I = unknown, O = unknown> {
     action();
   }
 
-  #load(): number {
-    return this.#slots.reduce((sum, slot) => sum + (slot.job?.weight ?? 0), 0);
-  }
-
   /** Whether `job` may start next to the ones that run: it fits the capacity, weighs nothing, or nothing weighs. */
   #fits(job: Job<O>): boolean {
-    const load = this.#load();
+    const { load } = this;
     return load === 0 || job.weight === 0 || load + job.weight <= this.#capacity;
   }
 

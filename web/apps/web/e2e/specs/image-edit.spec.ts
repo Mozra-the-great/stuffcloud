@@ -215,6 +215,61 @@ test.describe('image-edit', () => {
     );
   });
 
+  test('keeps a click on a button when the preview arrives while it is pressed', async ({
+    page,
+    net,
+    a11y,
+  }) => {
+    // The answer of the preview job is held back until the test lets it in.
+    await page.addInitScript(() => {
+      const waiting: (() => void)[] = [];
+      let released = false;
+      window.addEventListener('test-release-preview', () => {
+        released = true;
+        for (const deliver of waiting) {
+          deliver();
+        }
+      });
+      window.Worker = class extends Worker {
+        override addEventListener(
+          type: string,
+          listener: EventListenerOrEventListenerObject,
+        ): void {
+          super.addEventListener(type, (event: Event) => {
+            const deliver = (): void => {
+              if (typeof listener === 'function') {
+                listener.call(this, event);
+              } else {
+                listener.handleEvent(event);
+              }
+            };
+            const data = (event as MessageEvent<{ output?: { kind?: string } } | undefined>).data;
+            if (!released && data?.output?.kind === 'preview') {
+              waiting.push(deliver);
+            } else {
+              deliver();
+            }
+          });
+        }
+      };
+    });
+    await open(page);
+    const picture = await makePicture(page, 'image/png', 600, 400, QUARTERS);
+    net.watch(picture);
+    await upload(page, imageSample('late.png', 'image/png', picture));
+    await expect(page.getByText('Drawing the preview…')).toBeVisible();
+    await a11y.check(page, 'image-edit preview being drawn');
+    const rotate = page.getByRole('button', { name: 'Rotate right', exact: true });
+    await rotate.hover();
+    const before = await rotate.boundingBox();
+    await page.mouse.down();
+    await page.evaluate(() => window.dispatchEvent(new Event('test-release-preview')));
+    await expect(page.getByRole('img', { name: /^Preview of late.png/ })).toBeVisible();
+    expect(await rotate.boundingBox()).toEqual(before);
+    await page.mouse.up();
+    await expect(status(page)).toHaveText('Rotated right. Now turned 90° clockwise.');
+  });
+
   test('says something different at every press of Rotate, so a screen reader reads each one out', async ({
     page,
     net,
@@ -488,7 +543,7 @@ async function swipe(
 }
 
 test.describe('image-edit on a touch screen', () => {
-  // A phone: the main pointer is a finger (`(pointer: coarse)`), and the preview fills the width.
+  // A phone-sized window on a device with a touch screen (`(any-pointer: coarse)`); the preview fills the width.
   test.use({ hasTouch: true, viewport: { width: 390, height: 844 } });
 
   /** Opens a tall picture, so that the preview and the page both have room to scroll, and crops it to a square. */
@@ -585,6 +640,31 @@ test.describe('image-edit on a touch screen', () => {
     await choice.focus();
     await page.keyboard.press('Space');
     await expect(choice).not.toBeChecked();
+    expect(await frameTakesFinger(page)).toBe(false);
+  });
+
+  test('a mouse next to the touch screen drags the frame at once, and leaves it to the page when it goes', async ({
+    page,
+    net,
+  }) => {
+    const frame = await openSquare(page, net);
+    await expect(page.getByRole('checkbox', { name: 'Move the frame by touch' })).not.toBeChecked();
+    await frame.scrollIntoViewIfNeeded();
+    expect(await frameTakesFinger(page)).toBe(false);
+    const area = await frame.boundingBox();
+    if (area === null) {
+      throw new Error('the frame has no box');
+    }
+    const x = area.x + area.width / 2;
+    const y = area.y + area.height / 2;
+    await page.mouse.move(x, y);
+    await expect(page.locator('.k-selection-frame .box.editable')).toBeVisible();
+    await page.mouse.down();
+    await page.mouse.move(x, y - 50, { steps: 5 });
+    await page.mouse.up();
+    await expect(status(page)).toContainText('Crop area: 300 × 300 px, 0 from the left, ');
+    expect(Number(await page.getByLabel('Top', { exact: true }).inputValue())).toBeLessThan(150);
+    await page.mouse.move(0, 0);
     expect(await frameTakesFinger(page)).toBe(false);
   });
 

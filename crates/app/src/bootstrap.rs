@@ -20,7 +20,9 @@
 //! the same transaction, and so is the bootstrap token (`STUFFCLOUD_BOOTSTRAP_TOKEN_FILE`, A-08):
 //! a service account with the role `admin` and a token whose secret the operator supplied
 //! (stored as its hash). The token is checked like any other (an admin scope expires within the
-//! maximum of the `tokens` group, which the same file may set); a refusal stops the first start.
+//! maximum of the `tokens` group, which the same file may set); a refusal stops the first start, and
+//! so does a missing file. After the first start the file is not needed any more, so a missing one is
+//! fine: the secret of a live admin token does not have to stay on the disk (#300).
 
 use std::fmt;
 use std::path::Path;
@@ -59,6 +61,8 @@ pub enum BootstrapError {
     Malformed(String),
     /// The file has invalid entries (all of them).
     Invalid(Vec<FieldError>),
+    /// The file with the secret of the bootstrap token does not exist.
+    MissingTokenFile(String),
     /// The bootstrap token breaks a rule of tokens.
     Token(String),
     /// The database failed.
@@ -88,6 +92,10 @@ impl fmt::Display for BootstrapError {
                 }
                 Ok(())
             }
+            Self::MissingTokenFile(path) => write!(
+                f,
+                "STUFFCLOUD_BOOTSTRAP_TOKEN_FILE: the file {path:?} does not exist, and the first start needs it"
+            ),
             Self::Token(reason) => write!(f, "the bootstrap token is refused: {reason}"),
             Self::Database(error) => write!(f, "bootstrap failed: {error}"),
         }
@@ -270,10 +278,12 @@ pub fn run(
     admin: Option<&NewAccount<'_>>,
     now: i64,
 ) -> Result<BootstrapReport, BootstrapError> {
-    run_with(db, file, admin, None, now)
+    run_with(db, file, admin, None, None, now)
 }
 
-/// [`run`], and also the bootstrap token.
+/// [`run`], and also the bootstrap token. `missing_token_file`: the file named for its secret when
+/// it does not exist ([`crate::config::Config::missing_bootstrap_token_file`]); only the first
+/// start fails for it.
 ///
 /// # Errors
 ///
@@ -283,10 +293,11 @@ pub fn run_with(
     file: Option<&Path>,
     admin: Option<&NewAccount<'_>>,
     token: Option<&BootstrapToken>,
+    missing_token_file: Option<&Path>,
     now: i64,
 ) -> Result<BootstrapReport, BootstrapError> {
     if let Some(at) = db.bootstrapped_at().map_err(BootstrapError::Database)? {
-        if token.is_some() {
+        if token.is_some() || missing_token_file.is_some() {
             tracing::info!(
                 target: "stuffcloud::bootstrap",
                 bootstrapped_at = at,
@@ -310,6 +321,9 @@ pub fn run_with(
         return Ok(BootstrapReport::Ignored {
             bootstrapped_at: at,
         });
+    }
+    if let Some(path) = missing_token_file {
+        return Err(BootstrapError::MissingTokenFile(path.display().to_string()));
     }
     let writes = match file {
         Some(path) => {
@@ -656,7 +670,7 @@ mod tests {
         let (_dir, db) = database();
         let token = boot_token(30, &["admin:settings:write", "sites:write"]);
         assert_eq!(
-            run_with(&db, None, None, Some(&token), NOW).unwrap(),
+            run_with(&db, None, None, Some(&token), None, NOW).unwrap(),
             BootstrapReport::Applied(vec![])
         );
         let account = db.service_account(&token.login).unwrap().unwrap();
@@ -676,7 +690,7 @@ mod tests {
             ..token.clone()
         };
         assert_eq!(
-            run_with(&db, None, None, Some(&other), NOW + 1).unwrap(),
+            run_with(&db, None, None, Some(&other), None, NOW + 1).unwrap(),
             BootstrapReport::Ignored {
                 bootstrapped_at: NOW
             }
@@ -685,6 +699,24 @@ mod tests {
         assert_eq!(
             db.find_token(&other_hash, NOW + 1).unwrap(),
             stuffcloud_db::TokenLookup::Unknown
+        );
+    }
+
+    #[test]
+    fn a_missing_token_file_stops_only_the_first_start() {
+        let (_dir, db) = database();
+        let missing = Path::new("/run/secrets/token");
+        let error = run_with(&db, None, None, None, Some(missing), 5).unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "STUFFCLOUD_BOOTSTRAP_TOKEN_FILE: the file \"/run/secrets/token\" does not exist, and the first start needs it"
+        );
+        assert_eq!(db.bootstrapped_at().unwrap(), None, "nothing was recorded");
+        let token = boot_token(30, &["sites:write"]);
+        assert!(run_with(&db, None, None, Some(&token), None, 6).is_ok());
+        assert_eq!(
+            run_with(&db, None, None, None, Some(missing), 7).unwrap(),
+            BootstrapReport::Ignored { bootstrapped_at: 6 }
         );
     }
 
@@ -722,7 +754,7 @@ mod tests {
         // Nothing was written by a refused start.
         let (_dir, db) = database();
         assert!(matches!(
-            run_with(&db, None, None, Some(&admin), NOW),
+            run_with(&db, None, None, Some(&admin), None, NOW),
             Err(BootstrapError::Token(_))
         ));
         assert_eq!(db.bootstrapped_at().unwrap(), None);

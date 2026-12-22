@@ -225,7 +225,12 @@ busy checking other passwords", answers a request that found the password-hashin
 it was not checked or counted, and `Retry-After` is one second. An API token has a pace of its
 own (ADR 0023): 10 requests a second on average, up to 300 at once after a quiet time; beyond it
 the detail is "this API token sent too many requests" and `Retry-After` the seconds until the
-next request passes. Other tokens of the same account have their own pace.
+next request passes. Other tokens of the same account have their own pace (while the server
+remembers 50 000 of them, further ones share one). A client address that sent
+more than 20 API tokens that are unknown, revoked or expired waits too, 1 second doubling up to 1
+minute: the detail is "too many requests with unknown, revoked or expired API tokens from this
+address". A valid token from the same address is not held back; only one made less than a second ago
+may have to try again.
 
 <a id="internal"></a>
 ## internal (500)

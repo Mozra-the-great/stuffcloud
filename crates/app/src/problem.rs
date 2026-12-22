@@ -300,6 +300,16 @@ impl Problem {
         Self::retry_later(wait_ms, "this API token sent too many requests")
     }
 
+    /// The client address sent too many API tokens that do not exist (#300): the same 429 with
+    /// `Retry-After`. The token of this request was not looked up; it is none of the live ones.
+    #[must_use]
+    pub fn token_guesses(wait_ms: i64) -> Self {
+        Self::retry_later(
+            wait_ms,
+            "too many requests with unknown, revoked or expired API tokens from this address",
+        )
+    }
+
     fn retry_later(wait_ms: i64, reason: &str) -> Self {
         let seconds = u64::try_from(wait_ms).unwrap_or(0).div_ceil(1000).max(1);
         Self {
@@ -552,6 +562,15 @@ mod tests {
         assert_eq!(
             token.body().detail.as_deref(),
             Some("this API token sent too many requests; try again in 1 second")
+        );
+        let guesses = Problem::token_guesses(1001);
+        assert_eq!(guesses.kind(), ProblemKind::TooManyRequests);
+        assert_eq!(guesses.retry_after(), Some(2));
+        assert_eq!(
+            guesses.body().detail.as_deref(),
+            Some(
+                "too many requests with unknown, revoked or expired API tokens from this address; try again in 2 seconds"
+            )
         );
         let paused = Problem::second_factor_paused(61_000);
         assert_eq!(paused.kind(), ProblemKind::TooManyRequests);

@@ -11,7 +11,10 @@
 //!    hash names a live token in the database, read on every request (no cache, so a revoked or
 //!    expired token is refused at once); anything else is refused with 401, never read as
 //!    anonymous. A token that sends more than its pace allows ([`crate::tokens::TOKEN_PACE`]) is
-//!    answered 429 with `Retry-After`. The secret is never logged, audited or echoed. Any
+//!    answered 429 with `Retry-After`. An address that sent too many tokens that are none
+//!    ([`crate::throttle::TOKEN_GUESS_RULE`]) gets a 429 without a lookup too, unless the token is
+//!    one of the live ones ([`crate::tokens::LiveTokens`]): a stranger behind the same address
+//!    never locks a valid token out (#300). The secret is never logged, audited or echoed. Any
 //!    other scheme (`Basic`, `Digest`, `Negotiate`, ...) is ignored and the request is handled
 //!    as if it had no `Authorization` header: browsers attach those credentials on their own,
 //!    also to cross-site form posts (a proxy in front of the app may ask for them), so they
@@ -54,6 +57,7 @@ use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use stuffcloud_core::api_token::ApiSecret;
 use stuffcloud_core::authorization::{Authorization, classify};
+use stuffcloud_core::client_ip::Bucket;
 use stuffcloud_core::cookie::{HostCookie, Lookup, SameSite, SetCookie, lookup};
 use stuffcloud_core::csrf::{
     CSRF_HEADER, CsrfPass, CsrfRefusal, CsrfRequest, Origin, check, may_bind_token,
@@ -69,6 +73,7 @@ use stuffcloud_db::{
     TokenHash, TokenLookup, User, token_hash,
 };
 
+use crate::accounts::client_of;
 use crate::problem::{Problem, ProblemKind};
 use crate::state::AppState;
 
@@ -95,6 +100,9 @@ pub const INVALID_TOKEN: &str = "invalid_token";
 
 /// The metric label of a request refused because its token exceeded its pace.
 pub const TOKEN_RATE: &str = "token_rate";
+
+/// The metric label of a request refused because its address sent too many unknown tokens.
+pub const TOKEN_GUESSES: &str = "token_guesses";
 
 /// The metric label of a login refused for a service account.
 pub const SERVICE_LOGIN: &str = "service_login";
@@ -405,15 +413,61 @@ enum TokenCheck {
     Refused,
     /// A live token beyond its pace: wait this many milliseconds.
     Paced(i64),
+    /// No live token, from an address that sent too many of them: wait this many milliseconds.
+    Guessing(i64),
+}
+
+/// Looks an API token up in the database and logs, rate limited, when its use could not be
+/// written down (it is valid all the same, #306).
+async fn find_token(state: &AppState, hash: TokenHash, now: i64) -> Result<TokenLookup, Problem> {
+    let logger = state.clone();
+    state
+        .db(move |db| {
+            db.find_token_noting(&hash, now, |error| {
+                if let Some(suppressed) = logger.token_use_log().admit() {
+                    tracing::warn!(
+                        target: "stuffcloud::server",
+                        %error,
+                        suppressed,
+                        "the last use of an API token could not be recorded; the token was accepted"
+                    );
+                }
+            })
+        })
+        .await
 }
 
 /// Looks an API token up by the hash of its secret (every request: no cache) and checks its
-/// pace.
-async fn resolve_token(state: &AppState, secret: &ApiSecret) -> Result<TokenCheck, Problem> {
+/// pace. The lookup has a place in the count of the client address `client`; when that has none
+/// left, only a token that is one of the live ones is looked up.
+async fn resolve_token(
+    state: &AppState,
+    client: Bucket,
+    secret: &ApiSecret,
+) -> Result<TokenCheck, Problem> {
     let hash = token_hash(secret.token());
     let now = state.now_millis();
-    let found = state.db(move |db| db.find_token(&hash, now)).await?;
-    let TokenLookup::Active(token) = found else {
+    let place = match state
+        .accounts()
+        .throttles()
+        .reserve_token_lookup(client, now)
+    {
+        Ok(place) => Some(place),
+        Err(wait_ms) => {
+            if !state.live_tokens().contain(state, &hash).await? {
+                return Ok(TokenCheck::Guessing(wait_ms));
+            }
+            None
+        }
+    };
+    let found = find_token(state, hash, now).await;
+    // Every other outcome is a token that is none: the place counts it when it is dropped.
+    if matches!(found, Ok(TokenLookup::Active(_)) | Err(_))
+        && let Some(place) = place
+    {
+        place.refund();
+    }
+    let TokenLookup::Active(token) = found? else {
         return Ok(TokenCheck::Refused);
     };
     if let Err(wait_ms) = state.token_paces().admit(token.id, now) {
@@ -494,12 +548,17 @@ pub async fn authenticate(State(state): State<AppState>, request: Request, next:
     match presented(&parts.headers) {
         Presented::Token(None) => return refuse_token(&state, parts.method.as_str()),
         Presented::Token(Some(secret)) => {
-            let caller = match resolve_token(&state, &secret).await {
+            let client = client_of(&state, &parts).bucket;
+            let caller = match resolve_token(&state, client, &secret).await {
                 Ok(TokenCheck::Accepted(caller)) => caller,
                 Ok(TokenCheck::Refused) => return refuse_token(&state, parts.method.as_str()),
                 Ok(TokenCheck::Paced(wait_ms)) => {
                     note_rejection(&state, TOKEN_RATE, parts.method.as_str());
                     return Problem::token_rate(wait_ms).into_response();
+                }
+                Ok(TokenCheck::Guessing(wait_ms)) => {
+                    note_rejection(&state, TOKEN_GUESSES, parts.method.as_str());
+                    return Problem::token_guesses(wait_ms).into_response();
                 }
                 Err(problem) => return problem.into_response(),
             };

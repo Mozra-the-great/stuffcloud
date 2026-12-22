@@ -32,7 +32,9 @@ use stuffcloud_db::{User, WriteContext};
 
 use crate::auth::Authentication;
 use crate::problem::{Problem, ProblemBody, ProblemKind};
-use crate::resource::{parse_document, preconditions, read_body, require_json, write_query};
+use crate::resource::{
+    WriteChange, parse_document, preconditions, read_body, require_json, write_query,
+};
 use crate::state::AppState;
 use crate::tokens::{
     self, Grantor, Owner, ServiceAccountDocument, ServiceAccountList, ServiceAccountWritten,
@@ -77,23 +79,42 @@ fn with_etag(status: StatusCode, body: impl serde::Serialize, etag: &str) -> Res
     response
 }
 
-/// The answer to a token write: 201 for a real create, 200 otherwise, with the `ETag` of the
-/// token after the write.
-fn written_response(written: TokenWritten) -> Response {
-    let created = written.result == crate::resource::WriteChange::Created && !written.dry_run;
-    let status = if created {
+/// The answer to a write of a token or a service account: `result` and `dry_run` of the document
+/// `written` decide between 201 (a real create) and 200, and `etag` is the entity tag of the
+/// resource after the write (`None`: it is gone).
+fn written_response(
+    result: WriteChange,
+    dry_run: bool,
+    etag: Option<String>,
+    written: impl serde::Serialize,
+) -> Response {
+    let status = if result == WriteChange::Created && !dry_run {
         StatusCode::CREATED
     } else {
         StatusCode::OK
     };
-    match written
-        .resource
-        .as_ref()
-        .map(|resource| resource.meta.etag.clone())
-    {
+    match etag {
         Some(etag) => with_etag(status, written, &etag),
         None => (status, Json(written)).into_response(),
     }
+}
+
+/// [`written_response`] for a token.
+fn token_response(written: TokenWritten) -> Response {
+    let etag = written
+        .resource
+        .as_ref()
+        .map(|token| token.meta.etag.clone());
+    written_response(written.result, written.dry_run, etag, written)
+}
+
+/// [`written_response`] for a service account.
+fn service_response(written: ServiceAccountWritten) -> Response {
+    let etag = written
+        .resource
+        .as_ref()
+        .map(|account| account.meta.etag.clone());
+    written_response(written.result, written.dry_run, etag, written)
 }
 
 /// The context of a write by the caller of `parts`: the audit actor names the account and the
@@ -181,7 +202,7 @@ async fn put_inner(
         tokens::put_token(db, &request, &spec, &secret)
     })
     .await?;
-    Ok(written_response(written))
+    Ok(token_response(written))
 }
 
 async fn rotate_inner(
@@ -226,7 +247,7 @@ async fn revoke_inner(
         ctx,
     };
     let written = write(state, &parts, move |db| tokens::revoke_token(db, &request)).await?;
-    Ok(written_response(written))
+    Ok(token_response(written))
 }
 
 async fn revoke_all_inner(
@@ -682,22 +703,7 @@ async fn put_service_inner(
         tokens::put_service_account(db, &login, spec, &preconditions, &ctx)
     })
     .await?;
-    let created = written.result == crate::resource::WriteChange::Created && !written.dry_run;
-    let status = if created {
-        StatusCode::CREATED
-    } else {
-        StatusCode::OK
-    };
-    Ok(
-        match written
-            .resource
-            .as_ref()
-            .map(|resource| resource.meta.etag.clone())
-        {
-            Some(etag) => with_etag(status, written, &etag),
-            None => (status, Json(written)).into_response(),
-        },
-    )
+    Ok(service_response(written))
 }
 
 /// `PUT /api/v1/admin/service-accounts/{login}`.
@@ -749,7 +755,7 @@ async fn delete_service_inner(
         tokens::delete_service_account(db, &login, &preconditions, &ctx)
     })
     .await?;
-    Ok(Json(written).into_response())
+    Ok(service_response(written))
 }
 
 /// `DELETE /api/v1/admin/service-accounts/{login}`.

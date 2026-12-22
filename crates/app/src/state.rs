@@ -16,7 +16,7 @@ use crate::mail::Mailer;
 use crate::metrics::Metrics;
 use crate::problem::Problem;
 use crate::sampler::{KeyedLimiter, LogSampler};
-use crate::tokens::{TOKEN_PACE, TokenPaces};
+use crate::tokens::{LiveTokens, TOKEN_PACE, TokenPaces};
 
 /// Source of the current time, replaceable in tests.
 pub trait Clock: Send + Sync + fmt::Debug {
@@ -46,6 +46,10 @@ pub const REJECTION_LOG_INTERVAL: Duration = Duration::from_secs(10);
 /// this interval per rule (A-07); the exact count is in the metrics.
 pub const DENIAL_AUDIT_INTERVAL: Duration = Duration::from_mins(1);
 
+/// At most one log line per this interval says that the last use of an API token could not be
+/// written down (#306): it can fail for every request.
+pub const TOKEN_USE_LOG_INTERVAL: Duration = Duration::from_mins(1);
+
 /// How many (account, rule) pairs the denial audit remembers; beyond it, new pairs are not
 /// audited until old ones age out.
 pub const DENIAL_AUDIT_CAPACITY: usize = 4096;
@@ -69,6 +73,8 @@ struct Inner {
     accounts: Accounts,
     mailer: Mailer,
     token_paces: TokenPaces,
+    live_tokens: LiveTokens,
+    token_use_log: LogSampler,
 }
 
 impl AppState {
@@ -96,6 +102,8 @@ impl AppState {
                 accounts,
                 mailer,
                 token_paces: TokenPaces::new(TOKEN_PACE),
+                live_tokens: LiveTokens::default(),
+                token_use_log: LogSampler::new(TOKEN_USE_LOG_INTERVAL),
             }),
         }
     }
@@ -128,6 +136,18 @@ impl AppState {
     #[must_use]
     pub fn token_paces(&self) -> &TokenPaces {
         &self.inner.token_paces
+    }
+
+    /// The hashes of the live tokens, asked for an address that guesses tokens (#300).
+    #[must_use]
+    pub fn live_tokens(&self) -> &LiveTokens {
+        &self.inner.live_tokens
+    }
+
+    /// The rate limit of the log line for a token use that could not be recorded.
+    #[must_use]
+    pub fn token_use_log(&self) -> &LogSampler {
+        &self.inner.token_use_log
     }
 
     /// The rate limit of the log lines for refused requests.

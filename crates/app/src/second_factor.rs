@@ -97,7 +97,9 @@ use crate::accounts::{
     REASON_LOGIN_FAILED, audit_failed_login, caller, client_of, field, logged_in_response,
     or_refund, parse_body, stored_password, throttled, verify_reserved,
 };
-use crate::auth::{IssuedTokens, new_session, note_rejection, session_ended, set_rotated_cookies};
+use crate::auth::{
+    Authentication, IssuedTokens, new_session, note_rejection, session_ended, set_rotated_cookies,
+};
 use crate::mail::FailureJob;
 use crate::problem::{Problem, ProblemBody, ProblemKind};
 use crate::resource::rfc3339;
@@ -451,7 +453,9 @@ async fn begin_inner(state: &AppState, request: Request<Body>) -> Result<Respons
     let expires_at = rfc3339(pending_totp_expires_at(now))?;
     let stored = secret.clone();
     match state
-        .db(move |db| db.begin_totp(user_id, &stored, Some(session_id), now))
+        .db_as(&Authentication::of(&parts), move |db| {
+            db.begin_totp(user_id, &stored, Some(session_id), now)
+        })
         .await?
     {
         Enrolment::Started => {}
@@ -522,7 +526,7 @@ async fn confirm_inner(state: &AppState, request: Request<Body>) -> Result<Respo
         .reserve_in_session(client.bucket, user_id, now)
         .map_err(|wait| throttled(state, wait, method))?;
     let confirmed = state
-        .db(move |db| {
+        .db_as(&Authentication::of(&parts), move |db| {
             db.confirm_totp(
                 user_id,
                 &code,
@@ -620,7 +624,9 @@ async fn disable_inner(state: &AppState, request: Request<Body>) -> Result<Respo
     let rotation = tokens.rotation();
     let session_id = session.id;
     let outcome = state
-        .db(move |db| db.disable_totp(user_id, Some(session_id), Some(&rotation), now))
+        .db_as(&Authentication::of(&parts), move |db| {
+            db.disable_totp(user_id, Some(session_id), Some(&rotation), now)
+        })
         .await?;
     match outcome {
         Disabling::Disabled => {
@@ -669,7 +675,9 @@ async fn regenerate_inner(state: &AppState, request: Request<Body>) -> Result<Re
     let now = state.now_millis();
     let shown = show_codes(&codes, now)?;
     let replaced = state
-        .db(move |db| db.regenerate_recovery_codes(user_id, &entries, now))
+        .db_as(&Authentication::of(&parts), move |db| {
+            db.regenerate_recovery_codes(user_id, &entries, now)
+        })
         .await?;
     if replaced {
         Ok(Json(shown).into_response())
@@ -835,6 +843,15 @@ pub async fn login_second_factor(
         .unwrap_or_else(IntoResponse::into_response)
 }
 
+/// The answer of a step-up to a password that is not the account's.
+fn wrong_password() -> Problem {
+    field(
+        "password",
+        FieldErrorCode::InvalidValue,
+        "the password is wrong",
+    )
+}
+
 async fn step_up_inner(state: &AppState, request: Request<Body>) -> Result<Response, Problem> {
     let (parts, body) = request.into_parts();
     let (_user, session) = browser_identity(&parts)?;
@@ -866,11 +883,7 @@ async fn step_up_inner(state: &AppState, request: Request<Body>) -> Result<Respo
     if !verdict.matches {
         reservation.failed(state.now_millis());
         note_rejection(state, REASON_LOGIN_FAILED, method);
-        return Err(field(
-            "password",
-            FieldErrorCode::InvalidValue,
-            "the password is wrong",
-        ));
+        return Err(wrong_password());
     }
     let now = state.now_millis();
     let session_id = session.id;
@@ -880,7 +893,16 @@ async fn step_up_inner(state: &AppState, request: Request<Body>) -> Result<Respo
     let (reservation, tokens) = or_refund(reservation, IssuedTokens::generate())?;
     let rotation = tokens.rotation();
     let outcome = state
-        .db(move |db| db.step_up(session_id, user_id, factor.as_ref(), Some(&rotation), now))
+        .db_as(&Authentication::of(&parts), move |db| {
+            db.step_up(
+                session_id,
+                user_id,
+                stored.as_deref(),
+                factor.as_ref(),
+                Some(&rotation),
+                now,
+            )
+        })
         .await;
     let (reservation, outcome) = or_refund(reservation, outcome)?;
     match outcome {
@@ -918,6 +940,13 @@ async fn step_up_inner(state: &AppState, request: Request<Body>) -> Result<Respo
             // the account, but the address pays one for the work it caused.
             reservation.blocked(now);
             Err(blocked_problem(state, blocked, method))
+        }
+        // A change from this session committed while the password was checked: the password given
+        // is no longer the account's (#327).
+        StepUpOutcome::PasswordChanged => {
+            reservation.failed(now);
+            note_rejection(state, REASON_LOGIN_FAILED, method);
+            Err(wrong_password())
         }
         StepUpOutcome::NoSession => {
             reservation.refund();

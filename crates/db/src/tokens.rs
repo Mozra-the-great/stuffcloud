@@ -45,7 +45,7 @@
 
 use std::collections::BTreeSet;
 
-use rusqlite::{Connection, OptionalExtension, Params, Row, TransactionBehavior, params};
+use rusqlite::{Connection, OptionalExtension, Params, Row, params};
 use stuffcloud_core::account::{Identifier, Login};
 use stuffcloud_core::api_token::within_issuer;
 use stuffcloud_core::etag::EntityTag;
@@ -641,7 +641,7 @@ fn revoke_beyond(
 /// The live row of the token that sends a write, selected by its id and the hash of the secret
 /// the request authenticated with: `None` when it was revoked, rotated or has expired since
 /// (#317). The same query reads its owner's role as stored now ([`within_acting`], #320).
-fn acting_row(
+pub(crate) fn acting_row(
     conn: &Connection,
     acting: &ActingToken,
     now: i64,
@@ -855,7 +855,7 @@ impl Database {
         ctx: &WriteContext,
     ) -> Result<TokenWrite, DbError> {
         let mut conn = self.lock()?;
-        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let tx = self.begin(&mut conn)?;
         let Some(owner) = read_user(&tx, owner_id)? else {
             return Ok(TokenWrite::UnknownOwner);
         };
@@ -962,7 +962,7 @@ impl Database {
         ctx: &WriteContext,
     ) -> Result<TokenRotate, DbError> {
         let mut conn = self.lock()?;
-        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let tx = self.begin(&mut conn)?;
         let issuer = match acting {
             None => None,
             Some(acting) => match acting_row(&tx, acting, ctx.now)? {
@@ -1037,7 +1037,7 @@ impl Database {
         ctx: &WriteContext,
     ) -> Result<TokenRevoke, DbError> {
         let mut conn = self.lock()?;
-        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let tx = self.begin(&mut conn)?;
         let Some(token) = live_named(&tx, owner_id, name, ctx.now)? else {
             finish(tx, ctx.dry_run)?;
             return Ok(TokenRevoke::NotFound);
@@ -1067,7 +1067,7 @@ impl Database {
         ctx: &WriteContext,
     ) -> Result<TokenRevokeAll, DbError> {
         let mut conn = self.lock()?;
-        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let tx = self.begin(&mut conn)?;
         if read_user(&tx, owner_id)?.is_none() {
             return Ok(TokenRevokeAll::UnknownOwner);
         }
@@ -1092,7 +1092,7 @@ impl Database {
         now: i64,
     ) -> Result<(usize, Vec<ApiToken>), DbError> {
         let mut conn = self.lock()?;
-        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let tx = self.begin(&mut conn)?;
         let ended = end_all(&tx, user_id, actor, "session.ended_all", now)?;
         let revoked = revoke_account_tokens(&tx, user_id, token_actor, now)?;
         tx.commit()?;
@@ -1136,7 +1136,7 @@ impl Database {
     /// [`DbError::Sqlite`] or [`DbError::Poisoned`].
     pub fn purge_expired_api_tokens(&self, now: i64) -> Result<usize, DbError> {
         let mut conn = self.lock()?;
-        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let tx = self.begin(&mut conn)?;
         let expired: Vec<i64> = {
             let mut statement = tx.prepare(
                 "SELECT id FROM api_tokens WHERE expires_at IS NOT NULL AND expires_at <= ?1
@@ -1211,7 +1211,7 @@ impl Database {
         ctx: &WriteContext,
     ) -> Result<ServiceWrite, DbError> {
         let mut conn = self.lock()?;
-        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let tx = self.begin(&mut conn)?;
         let existing =
             read_record(&tx, &Identifier::Login(login.clone()))?.map(|record| record.user);
         if existing
@@ -1278,7 +1278,7 @@ impl Database {
         ctx: &WriteContext,
     ) -> Result<ServiceDelete, DbError> {
         let mut conn = self.lock()?;
-        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let tx = self.begin(&mut conn)?;
         let Some(account) = read_service(&tx, login)? else {
             return Ok(ServiceDelete::NotFound);
         };

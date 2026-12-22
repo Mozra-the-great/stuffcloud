@@ -483,7 +483,7 @@ pub(crate) fn token_field(text: &str, field: &str, errors: &mut Vec<FieldError>)
 }
 
 /// `POST /api/v1/auth/login`.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(deny_unknown_fields)]
 pub struct LoginRequest {
@@ -492,6 +492,15 @@ pub struct LoginRequest {
     pub login: String,
     /// The password.
     pub password: String,
+}
+
+/// Leaves the password out.
+impl fmt::Debug for LoginRequest {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("LoginRequest")
+            .field("login", &self.login)
+            .finish_non_exhaustive()
+    }
 }
 
 impl Action for LoginRequest {
@@ -508,7 +517,7 @@ impl Action for LoginRequest {
 
 /// `POST /api/v1/auth/register`. The password policy is checked after these rules, by the
 /// server (its minimum length and the offline list are deployment configuration).
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(deny_unknown_fields)]
 pub struct RegisterRequest {
@@ -523,6 +532,16 @@ pub struct RegisterRequest {
     /// The invitation token (required in the sign-up mode `invite-only`).
     #[serde(default)]
     pub invitation: Option<String>,
+}
+
+/// Leaves the password and the invitation out.
+impl fmt::Debug for RegisterRequest {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("RegisterRequest")
+            .field("login", &self.login)
+            .field("email", &self.email)
+            .finish_non_exhaustive()
+    }
 }
 
 impl Action for RegisterRequest {
@@ -554,7 +573,7 @@ impl Action for RegisterRequest {
 }
 
 /// `POST /api/v1/account/password`.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(deny_unknown_fields)]
 pub struct PasswordChangeRequest {
@@ -562,6 +581,14 @@ pub struct PasswordChangeRequest {
     pub current_password: String,
     /// The new password.
     pub new_password: String,
+}
+
+/// Leaves both passwords out.
+impl fmt::Debug for PasswordChangeRequest {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("PasswordChangeRequest")
+            .finish_non_exhaustive()
+    }
 }
 
 impl Action for PasswordChangeRequest {
@@ -587,7 +614,7 @@ impl Action for PasswordChangeRequest {
 }
 
 /// `POST /api/v1/auth/password-reset`: redeem a reset token.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(deny_unknown_fields)]
 pub struct PasswordResetRequest {
@@ -595,6 +622,14 @@ pub struct PasswordResetRequest {
     pub token: String,
     /// The new password.
     pub password: String,
+}
+
+/// Leaves the token and the new password out.
+impl fmt::Debug for PasswordResetRequest {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("PasswordResetRequest")
+            .finish_non_exhaustive()
+    }
 }
 
 impl Action for PasswordResetRequest {
@@ -659,6 +694,39 @@ impl Action for InvitationRequest {
 mod tests {
     use super::*;
     use crate::body::{BodyError, parse_action};
+
+    #[test]
+    fn the_debug_output_of_the_requests_shows_no_secret() {
+        let hidden = "x".repeat(20);
+        let login = LoginRequest {
+            login: "alice".to_owned(),
+            password: hidden.clone(),
+        };
+        assert_eq!(
+            format!("{login:?}"),
+            "LoginRequest { login: \"alice\", .. }"
+        );
+        let register = RegisterRequest {
+            login: "alice".to_owned(),
+            email: "alice@example.com".to_owned(),
+            password: hidden.clone(),
+            invitation: Some(hidden.clone()),
+        };
+        assert_eq!(
+            format!("{register:?}"),
+            "RegisterRequest { login: \"alice\", email: \"alice@example.com\", .. }"
+        );
+        let change = PasswordChangeRequest {
+            current_password: hidden.clone(),
+            new_password: hidden.clone(),
+        };
+        assert_eq!(format!("{change:?}"), "PasswordChangeRequest { .. }");
+        let reset = PasswordResetRequest {
+            token: hidden.clone(),
+            password: hidden,
+        };
+        assert_eq!(format!("{reset:?}"), "PasswordResetRequest { .. }");
+    }
 
     #[test]
     fn login_boundaries() {

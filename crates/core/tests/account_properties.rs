@@ -140,31 +140,55 @@ proptest! {
         }
     }
 
-    /// #146, #307: only a local peer is ever suspected to be an unlisted proxy; a listed peer
-    /// never is; without a list every local peer is; with one, a local peer off it is exactly
-    /// when it forwards.
+    /// #146, #307, #327: without a list exactly the local peers are suspected; with one, a peer off
+    /// it exactly when it forwards; a listed peer exactly when the first unlisted hop from the
+    /// right is missing, broken, or followed by further hops.
     #[test]
-    fn an_unlisted_proxy_is_a_local_peer_off_the_list(
+    fn the_unlisted_proxies_are_the_peers_that_name_no_client(
         peer in ip(),
         listed in proptest::collection::vec(ip(), 0..3),
-        forwarding in any::<bool>(),
+        peer_is_listed in any::<bool>(),
+        // `None`: an entry that is no address; the number picks a listed proxy or the address.
+        hops in proptest::collection::vec(proptest::option::weighted(0.9, (ip(), 0..4_usize)), 0..5),
+        forwarded in any::<bool>(),
     ) {
+        let mut listed = listed;
+        if peer_is_listed {
+            listed.push(peer);
+        }
         let text = listed.iter().map(ToString::to_string).collect::<Vec<_>>().join(", ");
         let proxies = ProxyList::parse(&text).unwrap();
-        let unlisted = unlisted_proxy(peer, &proxies, forwarding);
-        if unlisted {
-            prop_assert!(is_internal(peer));
-            prop_assert!(!proxies.contains(peer));
-        }
+        let hops: Vec<Option<IpAddr>> = hops
+            .into_iter()
+            .map(|hop| hop.map(|(address, pick)| listed.get(pick).copied().unwrap_or(address)))
+            .collect();
+        let fields: Vec<String> = hops
+            .iter()
+            .map(|hop| hop.map_or_else(|| "unknown".to_owned(), |address| address.to_string()))
+            .collect();
+        let fields: Vec<&[u8]> = fields.iter().map(String::as_bytes).collect();
+        let forwarding = forwarded || !fields.is_empty();
+        let unlisted = unlisted_proxy(peer, &fields, &proxies, forwarding);
         if proxies.is_empty() {
             prop_assert_eq!(unlisted, is_internal(peer));
-        } else if is_internal(peer) && !proxies.contains(peer) {
+        } else if !proxies.contains(peer) {
             prop_assert_eq!(unlisted, forwarding);
         } else {
-            prop_assert!(!unlisted);
+            let from_the_right = hops
+                .iter()
+                .rposition(|hop| hop.is_none_or(|address| !proxies.contains(address)));
+            let names_a_client = from_the_right == Some(0) && hops.first().is_some_and(Option::is_some);
+            prop_assert_eq!(unlisted, !names_a_client);
         }
-        // A listed local peer is a listed proxy, whatever it sends.
-        prop_assert!(!unlisted_proxy(peer, &ProxyList::parse(&peer.to_string()).unwrap(), forwarding));
+        // One field with commas says the same as one field per hop.
+        if !fields.is_empty() {
+            let joined = fields.join(&b", "[..]);
+            prop_assert_eq!(unlisted_proxy(peer, &[&joined], &proxies, forwarding), unlisted);
+        }
+        // Whoever is not suspected behind a list is no listed proxy.
+        if !proxies.is_empty() && !unlisted {
+            prop_assert!(!proxies.contains(client_address(peer, &fields, &proxies)));
+        }
     }
 
     #[test]

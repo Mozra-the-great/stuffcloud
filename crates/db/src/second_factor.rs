@@ -43,7 +43,7 @@
 //! - Every change is a security event in the audit log with internal ids only: never a secret, a
 //!   code, a hash, a login name or an address.
 
-use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
+use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use sha2::{Digest, Sha256};
 use stuffcloud_core::recovery::{RecoveryCode, SALT_BYTES};
 use stuffcloud_core::second_factor::{
@@ -55,6 +55,7 @@ use stuffcloud_core::session::Timeouts;
 use stuffcloud_core::token::constant_time_eq;
 use stuffcloud_core::totp::{Code, Secret, verify};
 
+use crate::accounts::stored_password;
 use crate::auth::{SESSION_KIND, USER_KIND, actor, audit, insert_session, rotate_in};
 use crate::{Database, DbError, NewSession, Rotation, Session, TokenHash};
 
@@ -283,6 +284,8 @@ pub enum StepUpOutcome {
     /// A TOTP code of an account whose authenticator app is paused or locked: not checked, not
     /// counted.
     Blocked(Blocked),
+    /// The stored password is no longer the one that was checked; nothing was checked or changed.
+    PasswordChanged,
     /// The session does not exist any more.
     NoSession,
 }
@@ -803,7 +806,7 @@ impl Database {
         now: i64,
     ) -> Result<Enrolment, DbError> {
         let mut conn = self.lock()?;
-        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let tx = self.begin(&mut conn)?;
         if is_active(&tx, user_id)? {
             return Ok(Enrolment::AlreadyActive);
         }
@@ -853,7 +856,7 @@ impl Database {
         now: i64,
     ) -> Result<Confirmation, DbError> {
         let mut conn = self.lock()?;
-        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let tx = self.begin(&mut conn)?;
         let pending: Option<(String, i64, Option<i64>)> = tx
             .query_row(
                 "SELECT data, created_at, enrolment_session_id FROM credentials
@@ -917,7 +920,7 @@ impl Database {
         now: i64,
     ) -> Result<Disabling, DbError> {
         let mut conn = self.lock()?;
-        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let tx = self.begin(&mut conn)?;
         let Some(was_active) = remove_second_factor(&tx, user_id)? else {
             return Ok(Disabling::NothingToDisable);
         };
@@ -952,7 +955,7 @@ impl Database {
     /// [`DbError::Sqlite`] or [`DbError::Poisoned`].
     pub fn reset_second_factor(&self, user_id: i64, now: i64) -> Result<bool, DbError> {
         let mut conn = self.lock()?;
-        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let tx = self.begin(&mut conn)?;
         if remove_second_factor(&tx, user_id)?.is_none() {
             return Ok(false);
         }
@@ -982,7 +985,7 @@ impl Database {
         now: i64,
     ) -> Result<bool, DbError> {
         let mut conn = self.lock()?;
-        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let tx = self.begin(&mut conn)?;
         if !is_active(&tx, user_id)? {
             return Ok(false);
         }
@@ -1013,7 +1016,7 @@ impl Database {
         now: i64,
     ) -> Result<i64, DbError> {
         let mut conn = self.lock()?;
-        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let tx = self.begin(&mut conn)?;
         let expires_at = insert_challenge(&tx, user_id, token_hash, now)?;
         tx.commit()?;
         Ok(expires_at)
@@ -1064,7 +1067,7 @@ impl Database {
         now: i64,
     ) -> Result<SecondStep, DbError> {
         let mut conn = self.lock()?;
-        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let tx = self.begin(&mut conn)?;
         let result = match settle_challenge(&tx, new.user_id, challenge, factor, now)? {
             Some(FactorOutcome::Accepted(used)) => SecondStep::LoggedIn {
                 session: insert_session(&tx, new, timeouts, now)?,
@@ -1085,6 +1088,11 @@ impl Database {
     /// its old token never counts as stepped up ([`StepUpOutcome::NoSession`] when the session
     /// is gone, and then nothing changed).
     ///
+    /// `verified` is the stored hash the password was checked against (`None`: the account has no
+    /// password). When it is no longer the stored one, a change or a reset committed since the
+    /// check: no code is checked or used up and the session stays as it was
+    /// ([`StepUpOutcome::PasswordChanged`], #327).
+    ///
     /// # Errors
     ///
     /// [`DbError::Sqlite`], [`DbError::Corrupt`] or [`DbError::Poisoned`].
@@ -1092,12 +1100,16 @@ impl Database {
         &self,
         session_id: i64,
         user_id: i64,
+        verified: Option<&str>,
         factor: Option<&SecondFactor>,
         rotation: Option<&Rotation>,
         now: i64,
     ) -> Result<StepUpOutcome, DbError> {
         let mut conn = self.lock()?;
-        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let tx = self.begin(&mut conn)?;
+        if stored_password(&tx, user_id)?.as_deref() != verified {
+            return Ok(StepUpOutcome::PasswordChanged);
+        }
         let mut accepted = None;
         if let Some(credential) = load_credential(&tx, user_id)? {
             let Some(factor) = factor else {

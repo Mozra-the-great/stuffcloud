@@ -11,7 +11,7 @@
 //! exactly the same statements and rolls the transaction back, so it reports precisely what
 //! the real write would do.
 
-use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
+use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use sha2::{Digest, Sha256};
 use stuffcloud_core::etag::{Condition, EntityTag};
 
@@ -338,7 +338,7 @@ impl Database {
         ctx: &WriteContext,
     ) -> Result<PutOutcome, DbError> {
         let mut conn = self.lock()?;
-        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let tx = self.begin(&mut conn)?;
         let outcome = put_in(&tx, kind, key, body, preconditions, ctx)?;
         finish(tx, ctx.dry_run)?;
         Ok(outcome)
@@ -358,7 +358,7 @@ impl Database {
         ctx: &WriteContext,
     ) -> Result<DeleteOutcome, DbError> {
         let mut conn = self.lock()?;
-        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let tx = self.begin(&mut conn)?;
         let Some(previous) = read(&tx, kind, key)? else {
             return Ok(DeleteOutcome::NotFound);
         };
@@ -436,7 +436,7 @@ impl Database {
         now: i64,
     ) -> Result<BootstrapOutcome, DbError> {
         let mut conn = self.lock()?;
-        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let tx = self.begin(&mut conn)?;
         if let Some(at) = marker(&tx)? {
             return Ok(BootstrapOutcome::AlreadyDone { at });
         }

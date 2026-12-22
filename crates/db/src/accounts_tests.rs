@@ -1013,3 +1013,93 @@ fn invitation_and_reset_rows_name_the_credential() {
     );
     assert_eq!(alice.login, "alice");
 }
+
+/// #327: a change replaces only the password it was checked against. A reset or another change
+/// that committed in between stays, and the late one writes nothing at all.
+#[test]
+fn a_password_change_replaces_only_the_password_it_was_checked_against() {
+    let (_dir, db) = db();
+    let alice = created(register(&db, "alice", "alice@example.com", None));
+    let kept = session(&db, alice.id, 1);
+    let _other = session(&db, alice.id, 2);
+    let first = db.password_hash(alice.id).unwrap().unwrap();
+    assert_eq!(
+        db.change_password(alice.id, &first, "second", Some(kept), 200)
+            .unwrap(),
+        PasswordChange::Changed { ended_sessions: 1 }
+    );
+    let _third = session(&db, alice.id, 3);
+    let link = hash(60);
+    let _issued = db
+        .issue_password_reset(&login("alice"), &link, None, 9_000, 201)
+        .unwrap();
+    let before = actions(&db);
+    // Checked against the first password, which is no longer the stored one; so is a prefix of it.
+    for stale in [first.as_str(), "secon", ""] {
+        assert_eq!(
+            db.change_password(alice.id, stale, "late", Some(kept), 202)
+                .unwrap(),
+            PasswordChange::PasswordChanged,
+            "{stale}"
+        );
+    }
+    assert_eq!(
+        db.password_hash(alice.id).unwrap().as_deref(),
+        Some("second")
+    );
+    assert_eq!(db.session_count(alice.id).unwrap(), 2);
+    assert_eq!(actions(&db), before);
+    // The open reset link is still there, because the late change deleted nothing.
+    assert!(db.password_reset_target(&link, 203).unwrap().is_some());
+    // An account without a password has none to change.
+    let bob = db
+        .create_user("bob", UserKind::Person, Role::User, None, 1)
+        .unwrap();
+    assert_eq!(
+        db.change_password(bob.id, "", "new", None, 204).unwrap(),
+        PasswordChange::PasswordChanged
+    );
+    assert_eq!(db.password_hash(bob.id).unwrap(), None);
+}
+
+/// #327: hashes, however useless to most readers, stay out of logs and panic messages.
+#[test]
+fn the_debug_output_shows_no_hash() {
+    let (_dir, db) = db();
+    let alice = created(register(&db, "alice", "alice@example.com", None));
+    let phc = "x".repeat(20);
+    let record = PasswordRecord {
+        user: alice.clone(),
+        hash: Some(phc.clone()),
+    };
+    assert_eq!(
+        format!("{record:?}"),
+        format!("PasswordRecord {{ user: {alice:?}, .. }}")
+    );
+    let name = login("bob");
+    let address = email("bob@example.com");
+    let new = NewAccount {
+        login: &name,
+        email: Some(&address),
+        password_hash: &phc,
+        role: Role::User,
+    };
+    assert_eq!(
+        format!("{new:?}"),
+        format!("NewAccount {{ login: {name:?}, email: Some({address:?}), role: User, .. }}")
+    );
+    let session = NewSession {
+        user_id: 7,
+        token_hash: hash(1),
+        csrf_hash: hash(2),
+        replaces: None,
+        max_per_user: None,
+    };
+    let checked = CheckedLogin {
+        session: &session,
+        challenge: &hash(3),
+        verified: &phc,
+        rehash: Some(&phc),
+    };
+    assert_eq!(format!("{checked:?}"), "CheckedLogin { user_id: 7, .. }");
+}

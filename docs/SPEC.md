@@ -336,8 +336,9 @@ Authentication
   failures, per account 10 (counted by the typed login name and, once found, by the account
   itself, so its name and address share them), then waits that double up to 15 minutes; an
   address that logged in to the account within 30 days is not slowed down by the per-account
-  rule, except behind an unlisted proxy (a private or loopback peer and no proxy list, or one
-  that sends forwarding headers and is not on the list, #307; it also logs a warning). A step-up, the
+  rule, except behind an unlisted proxy (a private or loopback peer and no proxy list; with a list,
+  a peer off it that sends forwarding headers, or a listed one whose `X-Forwarded-For` names no
+  client or names hops beyond it, #307, #327; it also logs a warning). A step-up, the
   confirmation of an authenticator and a password change come from a session and have a count of
   their own per account with the same numbers and no exempt address, which failed logins do not
   raise (#305, ADR 0027). Attempts are reserved before the check, so parallel requests get no more
@@ -364,7 +365,11 @@ Authentication
   mail-not-configured` and `GET /api/v1/features` says `{"mail": false}`. A password change needs the
   current password, ends the account's other sessions and voids an open reset link; it leaves
   the account's API tokens alone. A login whose password check overlaps a reset or a change
-  starts nothing once the new password is stored (#307).
+  starts nothing once the new password is stored (#307); a password change or a step-up that
+  overlaps one writes nothing either (#327).
+- A request writes only while its session or API token still holds: the write transaction looks it
+  up again, and one that was ended, revoked, rotated or expired while the request ran (its body
+  arrived slowly, say) gets 401 and changes nothing, an idempotent write or a dry run included (#327).
 - Sessions: `__Host-` prefixed, HttpOnly, Secure, SameSite=Lax cookies, host-only on the
   app address (no `Domain=` attribute); `Origin` check and CSRF token on every
   state-changing request (section 5.5). Session tokens are random, stored only as hashes,

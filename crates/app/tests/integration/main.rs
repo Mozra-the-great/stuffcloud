@@ -16,6 +16,7 @@ mod auth;
 mod authz;
 mod common;
 mod conventions;
+mod ended;
 mod mail;
 mod operations;
 mod process;

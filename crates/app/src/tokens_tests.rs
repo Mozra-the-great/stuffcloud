@@ -256,6 +256,7 @@ fn the_grantor_of_a_request() {
     let session = Authentication::Session(Session {
         id: 1,
         user: user.clone(),
+        token_hash: [0; 32],
         csrf_hash: [0; 32],
         created_at: NOW,
         last_seen_at: NOW,
@@ -573,7 +574,11 @@ fn a_revoked_issuer_makes_no_token() {
             &spec(&["sites:read"], None),
             &secret_from([2; 32])
         )),
-        (ProblemKind::Unauthenticated, ISSUER_GONE.to_owned())
+        (
+            ProblemKind::Unauthenticated,
+            "the API token of this request was revoked, rotated or has expired while it ran"
+                .to_owned(),
+        )
     );
     assert_eq!(db.token(admin.id, "late", NOW).unwrap(), None);
 }
@@ -692,7 +697,10 @@ fn a_token_rotated_mid_request_does_nothing() {
         &secret_from([3; 32]),
     )
     .unwrap();
-    let gone = (ProblemKind::Unauthenticated, ISSUER_GONE.to_owned());
+    let gone = (
+        ProblemKind::Unauthenticated,
+        "the API token of this request was revoked, rotated or has expired while it ran".to_owned(),
+    );
     assert_eq!(
         problem_of(put_token(
             &db,

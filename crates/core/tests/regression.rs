@@ -592,12 +592,14 @@ fn a_burst_of_parallel_attempts_is_not_checked_beyond_the_free_failures() {
 
 /// #146: behind Caddy without a proxy list every client had the proxy's address. Such peers
 /// (the addresses Docker, Podman and LXC bridges hand out, and loopback) are recognised as
-/// unlisted proxies; a public peer and any peer with a list are taken at their word.
+/// unlisted proxies; a public peer without a list and a listed one that names its client are
+/// taken at their word.
 #[test]
 fn proxy_peers_without_a_list_are_recognised() {
     use std::net::IpAddr;
     use stuffcloud_core::client_ip::{ProxyList, unlisted_proxy};
     let none = ProxyList::default();
+    let client: [&[u8]; 1] = [b"203.0.113.9"];
     for peer in [
         "172.17.0.2",
         "172.18.0.3",
@@ -608,14 +610,20 @@ fn proxy_peers_without_a_list_are_recognised() {
         "fd00::2",
     ] {
         assert!(
-            unlisted_proxy(peer.parse::<IpAddr>().unwrap(), &none, true),
+            unlisted_proxy(peer.parse::<IpAddr>().unwrap(), &client, &none, true),
             "{peer}"
         );
     }
-    assert!(!unlisted_proxy("203.0.113.5".parse().unwrap(), &none, true));
+    assert!(!unlisted_proxy(
+        "203.0.113.5".parse().unwrap(),
+        &client,
+        &none,
+        true
+    ));
     let listed = ProxyList::parse("172.18.0.0/16").unwrap();
     assert!(!unlisted_proxy(
         "172.18.0.3".parse().unwrap(),
+        &client,
         &listed,
         true
     ));
@@ -623,25 +631,64 @@ fn proxy_peers_without_a_list_are_recognised() {
 
 /// #307: with a list that misses the proxy's current address (the container got another
 /// address, a request came over IPv6, a second proxy) every client shared one bucket with
-/// exemptions on and nothing was logged. A local peer off the list that forwards is an unlisted
-/// proxy too; without forwarding headers it is a local client.
+/// exemptions on and nothing was logged. A peer off the list that forwards is an unlisted proxy
+/// too; without forwarding headers it is a client. #327: also when its address is a public one.
 #[test]
 fn a_proxy_missing_from_a_non_empty_list_is_recognised() {
     use std::net::IpAddr;
     use stuffcloud_core::client_ip::{ProxyList, unlisted_proxy};
     let listed = ProxyList::parse("172.18.0.2").unwrap();
-    for moved in ["172.18.0.3", "172.19.0.2", "fd00::2", "::1", "10.88.0.5"] {
+    let client: [&[u8]; 1] = [b"203.0.113.9"];
+    for moved in [
+        "172.18.0.3",
+        "172.19.0.2",
+        "fd00::2",
+        "::1",
+        "10.88.0.5",
+        "203.0.113.5",
+        "2001:db8::5",
+    ] {
         let peer = moved.parse::<IpAddr>().unwrap();
-        assert!(unlisted_proxy(peer, &listed, true), "{moved}");
-        assert!(!unlisted_proxy(peer, &listed, false), "{moved}");
+        assert!(unlisted_proxy(peer, &client, &listed, true), "{moved}");
+        assert!(!unlisted_proxy(peer, &[], &listed, false), "{moved}");
     }
     assert!(!unlisted_proxy(
         "172.18.0.2".parse().unwrap(),
+        &client,
         &listed,
         true
     ));
+}
+
+/// #327: two set-ups in which a *listed* peer still stood for every client: it sends no usable
+/// `X-Forwarded-For`, or an unlisted proxy sits in front of it. Both kept the exemption on and
+/// logged nothing.
+#[test]
+fn a_listed_proxy_that_names_no_client_is_recognised() {
+    use std::net::IpAddr;
+    use stuffcloud_core::client_ip::{ProxyList, client_address, unlisted_proxy};
+    let listed = ProxyList::parse("172.18.0.2, 192.0.2.10").unwrap();
+    let peer = "172.18.0.2".parse::<IpAddr>().unwrap();
+    let cases: [(&[&[u8]], &str); 5] = [
+        (&[], "172.18.0.2"),
+        (&[b"unknown"], "172.18.0.2"),
+        (&[b"192.0.2.10"], "192.0.2.10"),
+        (&[b"203.0.113.9, 198.51.100.7"], "198.51.100.7"),
+        (
+            &[b"203.0.113.9", b"198.51.100.7, 192.0.2.10"],
+            "198.51.100.7",
+        ),
+    ];
+    for (fields, shared) in cases {
+        assert_eq!(
+            client_address(peer, fields, &listed),
+            shared.parse::<IpAddr>().unwrap()
+        );
+        assert!(unlisted_proxy(peer, fields, &listed, true), "{fields:?}");
+    }
     assert!(!unlisted_proxy(
-        "203.0.113.5".parse().unwrap(),
+        peer,
+        &[b"203.0.113.9, 192.0.2.10"],
         &listed,
         true
     ));

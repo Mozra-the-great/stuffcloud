@@ -10,7 +10,10 @@ use axum::http::{HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use serde::Serialize;
 use stuffcloud_core::field::FieldError;
+use stuffcloud_db::{CredentialKind, DbError};
 use utoipa::ToSchema;
+
+use crate::auth::{session_ended, token_ended};
 
 /// Media type of problem documents.
 pub const PROBLEM_JSON: &str = "application/problem+json";
@@ -323,6 +326,18 @@ impl Problem {
         Self::new(ProblemKind::Internal)
     }
 
+    /// The answer to an error of the database: 401 when the credential of the request ended while it
+    /// ran ([`DbError::CredentialEnded`], the one place that maps it, #327), otherwise an internal
+    /// error.
+    #[must_use]
+    pub fn database(error: &DbError) -> Self {
+        match error {
+            DbError::CredentialEnded(CredentialKind::Session) => session_ended(),
+            DbError::CredentialEnded(CredentialKind::Token) => token_ended(),
+            other => Self::internal(other),
+        }
+    }
+
     /// The kind.
     #[must_use]
     pub const fn kind(&self) -> ProblemKind {
@@ -588,6 +603,24 @@ mod tests {
         assert_eq!(response.status(), StatusCode::FORBIDDEN);
         assert!(response.headers().get(RETRY_AFTER).is_none());
         assert_eq!(response.headers()[CONTENT_TYPE], PROBLEM_JSON);
+    }
+
+    #[test]
+    fn a_credential_that_ended_is_unauthenticated_and_every_other_database_error_internal() {
+        for (kind, detail) in [
+            (CredentialKind::Session, "the session has ended"),
+            (
+                CredentialKind::Token,
+                "the API token of this request was revoked, rotated or has expired while it ran",
+            ),
+        ] {
+            let problem = Problem::database(&DbError::CredentialEnded(kind));
+            assert_eq!(problem.kind(), ProblemKind::Unauthenticated);
+            assert_eq!(problem.body().detail.as_deref(), Some(detail));
+        }
+        let other = Problem::database(&DbError::UnknownUser(3));
+        assert_eq!(other.kind(), ProblemKind::Internal);
+        assert_eq!(other.body().detail, None);
     }
 
     #[test]

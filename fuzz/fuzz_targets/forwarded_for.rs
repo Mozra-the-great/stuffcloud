@@ -2,9 +2,10 @@
 //! line) to `stuffcloud_core::client_ip`. Fails on a panic and when the client address breaks a
 //! rule: an untrusted peer is always the client whatever the header says; behind a trusted peer
 //! the client is the peer or one of the header's entries; every listed block contains its own
-//! address; an unlisted proxy is only ever a local peer, suspected without a list or when it
-//! forwards without being listed (#307), and an address is internal exactly when its canonical
-//! form is.
+//! address; an address is internal exactly when its canonical form is; and a request is taken for
+//! one through an unlisted proxy exactly by the rules restated here: without a list a local peer,
+//! with one a peer off it that forwards (#307), or a listed peer whose header names no client or
+//! names hops beyond it (#327).
 #![no_main]
 
 use std::net::IpAddr;
@@ -39,9 +40,23 @@ fuzz_target!(|data: &[u8]| {
         .iter()
         .flat_map(|field| field.split(|byte| *byte == b','))
         .filter_map(|entry| std::str::from_utf8(entry).ok())
-        .filter_map(|entry| entry.trim_matches([' ', '\t']).parse::<IpAddr>().ok())
+        .filter_map(|entry| entry.trim_ascii().parse::<IpAddr>().ok())
         .map(canonical)
         .collect();
+    // The hops as text, empty list elements included; a client is named when the first hop from
+    // the right that is no listed proxy is an address with nothing but empty elements before it.
+    let hops: Vec<&[u8]> = fields
+        .iter()
+        .flat_map(|field| field.split(|byte| *byte == b','))
+        .map(<[u8]>::trim_ascii)
+        .collect();
+    let address = |hop: &[u8]| std::str::from_utf8(hop).ok()?.parse::<IpAddr>().ok();
+    let names_a_client = hops
+        .iter()
+        .rposition(|hop| address(hop).is_none_or(|found| !proxies.contains(found)))
+        .is_some_and(|at| {
+            address(hops[at]).is_some() && hops[..at].iter().all(|hop| hop.is_empty())
+        });
     let peers: [IpAddr; 3] = [
         "203.0.113.5".parse().unwrap(),
         "2001:db8::5".parse().unwrap(),
@@ -52,18 +67,17 @@ fuzz_target!(|data: &[u8]| {
     }
     for peer in peers {
         for forwarding in [false, true] {
-            assert_eq!(
-                unlisted_proxy(peer, &proxies, forwarding),
+            let expected = if proxies.is_empty() {
                 is_internal(peer)
-                    && (proxies.is_empty() || (forwarding && !proxies.contains(peer)))
+            } else if proxies.contains(peer) {
+                !names_a_client
+            } else {
+                forwarding
+            };
+            assert_eq!(
+                unlisted_proxy(peer, &fields, &proxies, forwarding),
+                expected
             );
-        }
-        // A listed peer is never suspected, a local one without a list always.
-        if proxies.contains(peer) {
-            assert!(!unlisted_proxy(peer, &proxies, true));
-        }
-        if proxies.is_empty() {
-            assert_eq!(unlisted_proxy(peer, &proxies, false), is_internal(peer));
         }
         let client = canonical(client_address(peer, &fields, &proxies));
         if !proxies.contains(peer) {
@@ -72,5 +86,8 @@ fuzz_target!(|data: &[u8]| {
         }
         assert!(client == canonical(peer) || entries.contains(&client));
         assert_eq!(Bucket::of(client), Bucket::of(canonical(client)));
+        if names_a_client {
+            assert!(!proxies.contains(client));
+        }
     }
 });

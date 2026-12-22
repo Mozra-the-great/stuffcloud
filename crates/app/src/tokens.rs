@@ -53,7 +53,7 @@ use stuffcloud_db::{
 };
 use utoipa::ToSchema;
 
-use crate::auth::{Authentication, new_token};
+use crate::auth::{Authentication, new_token, token_ended};
 use crate::problem::{Problem, ProblemKind};
 use crate::resource::{FieldChange, WriteChange, diff, rfc3339};
 use crate::settings::KIND as SETTINGS_KIND;
@@ -423,7 +423,7 @@ pub struct TokenRequest {
 }
 
 fn internal(error: &DbError) -> Problem {
-    Problem::internal(error)
+    Problem::database(error)
 }
 
 /// The problem for a token that does not exist (or has expired).
@@ -451,10 +451,6 @@ fn service_not_found(login: &str) -> Problem {
 
 /// The detail of the 403 for a token that changes or rotates a token outside its subtree.
 const FOREIGN_TOKEN: &str = "a token changes or rotates only itself and the tokens it made";
-
-/// The detail of the 401 for a request whose token lost its secret while it ran.
-const ISSUER_GONE: &str =
-    "the API token of this request was revoked, rotated or has expired while it ran";
 
 /// The detail of the 403 for a write beyond the requesting token as it is now.
 const BEYOND_ISSUER: &str = "the API token of this request no longer holds what the token asks for (it was narrowed while the request ran); read both again and retry";
@@ -688,10 +684,7 @@ pub fn put_token(
         }
         TokenWrite::UnknownOwner => return Err(account_not_found(&owner.login)),
         TokenWrite::IssuerGone => {
-            return Err(Problem::with_detail(
-                ProblemKind::Unauthenticated,
-                ISSUER_GONE,
-            ));
+            return Err(token_ended());
         }
         TokenWrite::ForeignToken => {
             return Err(Problem::with_detail(ProblemKind::Forbidden, FOREIGN_TOKEN));
@@ -774,10 +767,7 @@ pub fn rotate_token(
         }),
         TokenRotate::NotFound => Err(token_not_found(name.as_str())),
         TokenRotate::PreconditionFailed => Err(precondition_failed()),
-        TokenRotate::IssuerGone => Err(Problem::with_detail(
-            ProblemKind::Unauthenticated,
-            ISSUER_GONE,
-        )),
+        TokenRotate::IssuerGone => Err(token_ended()),
         TokenRotate::ForeignToken => {
             Err(Problem::with_detail(ProblemKind::Forbidden, FOREIGN_TOKEN))
         }

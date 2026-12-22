@@ -33,7 +33,8 @@ crates/core/    domain types + validation (SafeRelPath, Subdomain), API building
                 expiry rules; throttle::Pace: per-token rate), no I/O
   tests/        properties.rs, api_properties.rs, auth_properties.rs, policy_properties.rs, account_properties.rs, mail_properties.rs, second_factor_properties.rs, api_token_properties.rs (proptest), regression.rs (attack corpus)
 crates/db/      SQLite (rusqlite, WAL): migrations/ + runner, resource store, audit log, bootstrap,
-                auth.rs (users, hashed sessions, timeouts, rotation, session cap, security audit events),
+                caller.rs (`acting_as`: every write transaction checks the caller's session or token first; the
+                one place that opens them), auth.rs (users, hashed sessions, timeouts, rotation, session cap, security audit events),
                 accounts.rs (passwords, registration, invitations, reset tokens, reset tokens for mail),
                 tokens.rs (API tokens: hashed secrets, scopes, expiry, last use, rotation; service accounts)
                 second_factor.rs (TOTP credential with replay guard, per-code salted recovery codes, sign-in challenges,

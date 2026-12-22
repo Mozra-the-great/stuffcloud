@@ -359,6 +359,11 @@ impl TestApp {
 
     /// A new session for an existing account.
     pub(crate) fn session_for(&self, user_id: i64) -> Browser {
+        self.session_created_at(user_id, self.clock.now_millis())
+    }
+
+    /// [`TestApp::session_for`] with the time of its login.
+    pub(crate) fn session_created_at(&self, user_id: i64, now: i64) -> Browser {
         let token = Token::from_bytes(random_bytes());
         let csrf = Token::from_bytes(random_bytes());
         let session = self
@@ -372,7 +377,7 @@ impl TestApp {
                     max_per_user: None,
                 },
                 &TIMEOUTS,
-                self.clock.now_millis(),
+                now,
             )
             .unwrap();
         Browser {

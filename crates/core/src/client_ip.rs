@@ -12,12 +12,16 @@
 //!   client. An entry that is not an IP address stops the walk: the last trusted hop before it
 //!   counts as the client (a proxy that wrote garbage is not believed further left).
 //!
-//! A private or loopback peer with an empty proxy list is most likely a reverse proxy nobody
-//! listed ([`unlisted_proxy`]): then every client shares the proxy's address. The app warns
-//! about it and grants no per-address exemption from the account rule (#146). The same holds
-//! for a private or loopback peer that sends forwarding headers but is not on a non-empty list:
-//! the list misses the proxy's current address (a new container address, an IPv6 path, a second
-//! proxy), with the same effect (#307).
+//! When a proxy is missing from the list, its address stands for every client behind it. The app
+//! warns about that and grants no per-address exemption from the account rule. [`unlisted_proxy`]
+//! recognises it (#146, #307, #327):
+//!
+//! - no list: the peer is on a local network;
+//! - the peer is not on the list and forwards, whatever its address;
+//! - the peer is on the list, but no client came out of the header (it is missing, broken or names
+//!   only listed proxies), so the address that counts as the client is a proxy;
+//! - the peer is on the list and the header names further hops beyond the client: the "client"
+//!   forwarded for them, so it is a proxy itself.
 //!
 //! The address is only used as a throttle key in memory ([`Bucket`]: an IPv6 client is keyed
 //! by its /64, which one subscriber usually holds entirely); it is never stored or logged.
@@ -142,33 +146,56 @@ impl ProxyList {
     }
 }
 
-/// The client address of a request from `peer` with these `X-Forwarded-For` field values; see
-/// the module documentation.
-#[must_use]
-pub fn client_address(peer: IpAddr, forwarded_for: &[&[u8]], trusted: &ProxyList) -> IpAddr {
+/// What the forwarding hops of a request say about its client.
+struct Hops {
+    /// The client address, see the module documentation.
+    client: IpAddr,
+    /// Whether the header names anything beyond (left of) the client.
+    beyond: bool,
+}
+
+/// Walks from `peer` through the `X-Forwarded-For` entries, right to left, to the client.
+fn walk(peer: IpAddr, forwarded_for: &[&[u8]], trusted: &ProxyList) -> Hops {
     let mut client = canonical(peer);
     if !trusted.contains(client) {
-        return client;
+        return Hops {
+            client,
+            beyond: false,
+        };
     }
     let entries: Vec<&[u8]> = forwarded_for
         .iter()
         .flat_map(|field| field.split(|byte| *byte == b','))
+        .map(<[u8]>::trim_ascii)
         .collect();
-    for entry in entries.iter().rev() {
+    let mut rest = entries.iter().rev();
+    while let Some(entry) = rest.next() {
         let Some(address) = std::str::from_utf8(entry)
             .ok()
-            .map(|text| text.trim_matches(|c: char| c == ' ' || c == '\t'))
             .and_then(|text| text.parse::<IpAddr>().ok())
             .map(canonical)
         else {
-            return client;
+            break;
         };
         client = address;
         if !trusted.contains(address) {
-            return address;
+            return Hops {
+                client,
+                beyond: rest.any(|entry| !entry.is_empty()),
+            };
         }
     }
-    client
+    Hops {
+        client,
+        beyond: false,
+    }
+}
+
+/// The client address of a request from `peer` with these `X-Forwarded-For` field values; see
+/// the module documentation.
+#[must_use]
+pub fn client_address(peer: IpAddr, forwarded_for: &[&[u8]], trusted: &ProxyList) -> IpAddr {
+    walk(peer, forwarded_for, trusted).client
 }
 
 /// Whether an address belongs to a local network rather than to the internet: loopback,
@@ -189,15 +216,29 @@ pub fn is_internal(address: IpAddr) -> bool {
     }
 }
 
-/// Whether a request from `peer` probably came through a reverse proxy that is not listed: the
-/// peer is on a local network ([`is_internal`]) and either the list is empty, or the request
-/// carries forwarding headers (`forwarding`: `X-Forwarded-For` or `Forwarded`) and the peer is
-/// not on the list (#307). In the deployments stuffcloud supports the app is only reachable
-/// through its proxy, so its address then stands for every client. A local peer without
-/// forwarding headers next to a list is a client on the local network, taken at its word.
+/// Whether the client address of a request ([`client_address`]) probably stands for every client
+/// behind a reverse proxy that is missing from the list; the rules are in the module documentation.
+/// `forwarding` says whether the request carries forwarding headers at all (`X-Forwarded-For` or
+/// `Forwarded`).
+///
+/// A peer off a non-empty list without forwarding headers is a client that reached the app directly,
+/// taken at its word. A client behind a listed proxy that appends to the header it received can name
+/// hops of its own; it then only loses its own exemption.
 #[must_use]
-pub fn unlisted_proxy(peer: IpAddr, trusted: &ProxyList, forwarding: bool) -> bool {
-    is_internal(peer) && (trusted.is_empty() || (forwarding && !trusted.contains(peer)))
+pub fn unlisted_proxy(
+    peer: IpAddr,
+    forwarded_for: &[&[u8]],
+    trusted: &ProxyList,
+    forwarding: bool,
+) -> bool {
+    if trusted.is_empty() {
+        return is_internal(peer);
+    }
+    if !trusted.contains(peer) {
+        return forwarding;
+    }
+    let hops = walk(peer, forwarded_for, trusted);
+    hops.beyond || trusted.contains(hops.client)
 }
 
 /// The throttle key of a client address: IPv4 as it is, IPv6 by its /64.
@@ -435,35 +476,72 @@ mod tests {
     }
 
     #[test]
-    fn an_unlisted_proxy_is_a_local_peer_without_a_list() {
+    fn without_a_list_an_unlisted_proxy_is_a_local_peer() {
         let none = ProxyList::default();
         for forwarding in [false, true] {
-            assert!(unlisted_proxy(ip("172.18.0.3"), &none, forwarding));
-            assert!(unlisted_proxy(ip("::1"), &none, forwarding));
-            assert!(!unlisted_proxy(ip("203.0.113.5"), &none, forwarding));
+            assert!(unlisted_proxy(ip("172.18.0.3"), &[], &none, forwarding));
+            assert!(unlisted_proxy(ip("::1"), &[], &none, forwarding));
+            assert!(!unlisted_proxy(ip("203.0.113.5"), &[], &none, forwarding));
         }
     }
 
-    /// #307: a list that misses the proxy's current address is no better than none, when the
-    /// local peer forwards for someone else.
+    /// #307, #327: a list that misses the proxy's current address is no better than none when the
+    /// peer forwards for someone else, whatever network the peer is in.
     #[test]
-    fn a_local_peer_that_forwards_but_is_not_listed_is_an_unlisted_proxy() {
+    fn a_peer_that_forwards_but_is_not_listed_is_an_unlisted_proxy() {
         let listed = list("192.0.2.10, 172.18.0.0/16");
-        // Off the list, local, with forwarding headers: unlisted.
-        assert!(unlisted_proxy(ip("172.19.0.3"), &listed, true));
-        assert!(unlisted_proxy(ip("fd00::2"), &listed, true));
-        assert!(unlisted_proxy(ip("::ffff:10.0.0.2"), &listed, true));
-        // Without forwarding headers it is a local client, taken at its word.
-        assert!(!unlisted_proxy(ip("172.19.0.3"), &listed, false));
-        assert!(!unlisted_proxy(ip("fd00::2"), &listed, false));
-        // On the list it is a listed proxy, with or without the headers.
-        for forwarding in [false, true] {
-            assert!(!unlisted_proxy(ip("172.18.0.3"), &listed, forwarding));
-            assert!(!unlisted_proxy(ip("192.0.2.10"), &listed, forwarding));
-            // A public peer is never suspected.
-            assert!(!unlisted_proxy(ip("203.0.113.5"), &listed, forwarding));
-            assert!(!unlisted_proxy(ip("2001:db8::5"), &listed, forwarding));
+        for peer in [
+            "172.19.0.3",
+            "fd00::2",
+            "::ffff:10.0.0.2",
+            "203.0.113.5",
+            "2001:db8::5",
+        ] {
+            let fields: [&[u8]; 1] = [b"198.51.100.1"];
+            assert!(unlisted_proxy(ip(peer), &fields, &listed, true), "{peer}");
+            // The `Forwarded` header alone.
+            assert!(unlisted_proxy(ip(peer), &[], &listed, true), "{peer}");
+            // Without forwarding headers it is a client, taken at its word.
+            assert!(!unlisted_proxy(ip(peer), &[], &listed, false), "{peer}");
         }
+    }
+
+    /// #327: a listed proxy is one only as long as it names a client.
+    #[test]
+    fn a_listed_peer_that_names_no_client_counts_as_unlisted() {
+        let listed = list("192.0.2.10, 172.18.0.0/16");
+        let peer = ip("172.18.0.3");
+        let named = |fields: &[&[u8]]| !unlisted_proxy(peer, fields, &listed, true);
+        assert!(named(&[b"203.0.113.9"]));
+        assert!(named(&[b"203.0.113.9, 192.0.2.10"]));
+        assert!(named(&[b"203.0.113.9", b"172.18.0.4"]));
+        // A client on the local network is a client.
+        assert!(named(&[b"10.1.2.3"]));
+        // No header, only listed hops, garbage in place of the client.
+        assert!(!named(&[]));
+        assert!(unlisted_proxy(peer, &[], &listed, false));
+        assert!(!named(&[b""]));
+        assert!(!named(&[b"192.0.2.10"]));
+        assert!(!named(&[b"203.0.113.9, unknown"]));
+        assert!(!named(&[b"203.0.113.9, \xff, 192.0.2.10"]));
+    }
+
+    /// #327: client, unlisted proxy, listed proxy, app: the hop that came out as the client
+    /// forwarded for someone, so it is no client.
+    #[test]
+    fn a_hop_beyond_the_client_makes_it_an_unlisted_proxy() {
+        let listed = list("192.0.2.10");
+        let peer = ip("192.0.2.10");
+        let unlisted = |fields: &[&[u8]]| unlisted_proxy(peer, fields, &listed, true);
+        assert!(unlisted(&[b"203.0.113.9, 198.51.100.7"]));
+        assert!(unlisted(&[b"203.0.113.9", b"198.51.100.7"]));
+        assert!(unlisted(&[b"203.0.113.9, 198.51.100.7, 192.0.2.10"]));
+        // Whatever the hop beyond is called.
+        assert!(unlisted(&[b"unknown, 198.51.100.7"]));
+        assert!(unlisted(&[b"\xff,, 198.51.100.7"]));
+        // Empty list elements are no hops.
+        assert!(!unlisted(&[b", \t, 198.51.100.7"]));
+        assert!(!unlisted(&[b"", b"198.51.100.7"]));
     }
 
     #[test]

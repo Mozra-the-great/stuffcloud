@@ -386,7 +386,9 @@ fn reset_link<E: Environment + ?Sized>(env: &E, login: &str) -> Result<String, S
         &login,
         None,
         SystemClock.now_millis(),
-    )? {
+    )
+    .map_err(|error| error.to_string())?
+    {
         Issued::Link(link) => Ok(format!(
             "{}\nvalid once until {} (an older link of the account no longer works)",
             link.link, link.expires_at

@@ -27,9 +27,9 @@
 //! - **Rate limits** are kept per token ([`TokenPaces`], the pace [`TOKEN_PACE`]), in memory,
 //!   bounded; a restart forgets them.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fmt;
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use serde::Serialize;
 use serde_json::Value;
@@ -51,12 +51,14 @@ use stuffcloud_db::{
     Preconditions, ServiceDelete, ServiceWrite, TokenFields, TokenHash, TokenRevoke,
     TokenRevokeAll, TokenRotate, TokenWrite, User, WriteContext, token_hash,
 };
+use tokio::sync::Mutex as AsyncMutex;
 use utoipa::ToSchema;
 
 use crate::auth::{Authentication, new_token, token_ended};
 use crate::problem::{Problem, ProblemKind};
 use crate::resource::{FieldChange, WriteChange, diff, rfc3339};
 use crate::settings::KIND as SETTINGS_KIND;
+use crate::state::AppState;
 
 /// The pace of one token: 10 requests a second on average, up to 300 at once after a quiet
 /// time. A client beyond it gets 429 with `Retry-After`.
@@ -65,10 +67,14 @@ pub const TOKEN_PACE: Pace = Pace {
     burst: 300,
 };
 
-/// Most tokens whose pace is remembered at once. A full table first forgets the idle tokens; a
-/// token that still finds no room is admitted without being counted (the table never grows
-/// past this, and at most [`MAX_TOKENS_PER_ACCOUNT`] tokens per account exist).
+/// Most tokens whose pace is remembered at once (the table never grows past this, and at most
+/// [`MAX_TOKENS_PER_ACCOUNT`] tokens per account exist). In a full table the tokens without a
+/// place share one pace ([`TokenPaces::admit`]).
 pub const PACE_CAPACITY: usize = 50_000;
+
+/// A full table is searched for idle tokens at most this often (milliseconds), so a request
+/// that finds it full does not walk through all of it under the lock (#306).
+pub const PACE_SWEEP_MS: u64 = 1000;
 
 /// The per-token rate limits (the [`Pace`] rule of `stuffcloud_core::throttle` on a bounded
 /// table in memory).
@@ -76,7 +82,35 @@ pub const PACE_CAPACITY: usize = 50_000;
 pub struct TokenPaces {
     pace: Pace,
     capacity: usize,
-    table: Mutex<HashMap<i64, i64>>,
+    table: Mutex<PaceTable>,
+}
+
+/// The state of [`TokenPaces`].
+#[derive(Debug, Default)]
+struct PaceTable {
+    /// The theoretical arrival time of each remembered token.
+    tokens: HashMap<i64, i64>,
+    /// The one of all tokens together that found no place.
+    others: i64,
+    /// When the table was last searched for idle tokens.
+    swept_at: Option<i64>,
+}
+
+impl PaceTable {
+    /// Forgets the tokens that are idle at `now`; returns how many.
+    fn sweep(&mut self, pace: Pace, now: i64) -> usize {
+        self.swept_at = Some(now);
+        let before = self.tokens.len();
+        self.tokens.retain(|_id, tat| !pace.is_idle(*tat, now));
+        before.saturating_sub(self.tokens.len())
+    }
+}
+
+/// Whether something was done at `at` within the last `interval` milliseconds before `now`. A
+/// request that waited for a lock may come with a `now` shortly before `at`, which is recent too;
+/// a time further ahead comes from a clock that was set back since, and is not.
+fn is_recent(at: Option<i64>, now: i64, interval: u64) -> bool {
+    at.is_some_and(|at| now.abs_diff(at) < interval)
 }
 
 impl TokenPaces {
@@ -92,54 +126,107 @@ impl TokenPaces {
         Self {
             pace,
             capacity,
-            table: Mutex::new(HashMap::new()),
+            table: Mutex::new(PaceTable::default()),
         }
     }
 
-    fn table(&self) -> MutexGuard<'_, HashMap<i64, i64>> {
+    fn table(&self) -> MutexGuard<'_, PaceTable> {
         // The table holds plain numbers; a panic elsewhere cannot leave it half written.
         self.table.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Admits a request of the token `token_id` at `now`.
+    /// Admits a request of the token `token_id` at `now`. A token that is not remembered yet needs
+    /// a place in the table; when there is none, not even after the idle tokens were forgotten
+    /// (at most once per [`PACE_SWEEP_MS`]), its request counts against one pace that all such
+    /// tokens share. So no request is admitted without being counted (#300).
     ///
     /// # Errors
     ///
     /// The wait in milliseconds when the token is beyond its pace (nothing is counted then).
     pub fn admit(&self, token_id: i64, now: i64) -> Result<(), i64> {
-        let pace = self.pace;
         let mut table = self.table();
-        if table.len() >= self.capacity && !table.contains_key(&token_id) {
-            table.retain(|_id, tat| !pace.is_idle(*tat, now));
+        if let Some(tat) = table.tokens.get_mut(&token_id) {
+            *tat = self.pace.admit(*tat, now)?;
+            return Ok(());
         }
-        let tat = table.get(&token_id).copied().unwrap_or(0);
-        let next = pace.admit(tat, now)?;
-        if table.len() < self.capacity || table.contains_key(&token_id) {
-            let _previous = table.insert(token_id, next);
+        if table.tokens.len() >= self.capacity && !is_recent(table.swept_at, now, PACE_SWEEP_MS) {
+            let _idle = table.sweep(self.pace, now);
         }
+        if table.tokens.len() >= self.capacity {
+            table.others = self.pace.admit(table.others, now)?;
+            return Ok(());
+        }
+        let next = self.pace.admit(0, now)?;
+        let _none = table.tokens.insert(token_id, next);
         Ok(())
     }
 
     /// Forgets every token that is idle at `now` (it would start afresh anyway); returns how
     /// many.
     pub fn sweep(&self, now: i64) -> usize {
-        let pace = self.pace;
-        let mut table = self.table();
-        let before = table.len();
-        table.retain(|_id, tat| !pace.is_idle(*tat, now));
-        before.saturating_sub(table.len())
+        self.table().sweep(self.pace, now)
     }
 
     /// How many tokens are remembered.
     #[must_use]
     pub fn len(&self) -> usize {
-        self.table().len()
+        self.table().tokens.len()
     }
 
     /// Whether no token is remembered.
     #[must_use]
     pub fn is_empty(&self) -> bool {
-        self.table().is_empty()
+        self.table().tokens.is_empty()
+    }
+}
+
+/// How long the hashes of [`LiveTokens`] are used before they are read again (milliseconds).
+pub const LIVE_TOKENS_MS: u64 = 1000;
+
+/// The hashes of the live tokens, for one question only: is a token presented from an address
+/// that is over its guesses ([`crate::throttle::TOKEN_GUESS_RULE`]) worth a lookup? (#300)
+///
+/// A throttle by address alone would lock out every valid token behind the address (a NAT, a
+/// proxy) as soon as a stranger there guesses. With the hashes in memory the guesses are refused
+/// without a lookup each, and the valid tokens go on. It is no cache of valid tokens (ADR 0023,
+/// decision 3): a token found here is still looked up in the database, so one that was revoked
+/// is refused at once; and a token made within the last [`LIVE_TOKENS_MS`] may have to wait that
+/// long at such an address. The hashes are read only when the question is asked, at most once
+/// per [`LIVE_TOKENS_MS`] however many requests ask it.
+#[derive(Debug, Default)]
+pub struct LiveTokens {
+    snapshot: Arc<AsyncMutex<LiveSnapshot>>,
+}
+
+/// The hashes as read at one time.
+#[derive(Debug, Default)]
+struct LiveSnapshot {
+    read_at: Option<i64>,
+    hashes: HashSet<TokenHash>,
+}
+
+impl LiveTokens {
+    /// Whether a live token has the hash `hash`, as of at most [`LIVE_TOKENS_MS`] ago.
+    ///
+    /// # Errors
+    ///
+    /// An internal problem when the database fails.
+    pub async fn contain(&self, state: &AppState, hash: &TokenHash) -> Result<bool, Problem> {
+        // The lock is held while the hashes are read, so requests that arrive meanwhile wait for
+        // that read instead of starting their own. It moves into the job: a client that hangs up
+        // does not release it before the read has ended.
+        let mut snapshot = Arc::clone(&self.snapshot).lock_owned().await;
+        let now = state.now_millis();
+        if !is_recent(snapshot.read_at, now, LIVE_TOKENS_MS) {
+            snapshot = state
+                .db(move |db| {
+                    snapshot.hashes = db.live_token_hashes(now)?;
+                    snapshot.read_at = Some(now);
+                    Ok(snapshot)
+                })
+                .await?;
+        }
+        Ok(snapshot.hashes.contains(hash))
     }
 }
 

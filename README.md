@@ -117,7 +117,9 @@ reset link for an admin account comes only from the host: `stuffcloud-app reset-
 a secret you made (`sct_` and 64 hex digits of 32 random bytes, for example
 `printf 'sct_%s' "$(openssl rand -hex 32)"`); the first start creates the service account
 `automation` (role `admin`) with that token, stored as its hash, expiring after 90 days
-(`_LOGIN`, `_SCOPES`, `_DAYS` change that). Clients send `Authorization: Bearer <secret>`. Tokens
+(`_LOGIN`, `_SCOPES`, `_DAYS` change that). Make the file readable only for the user the app runs as
+(`chmod 600`; the app warns otherwise) and remove it after the first start, which is the only one
+that needs it. A secret file is at most 4096 bytes. Clients send `Authorization: Bearer <secret>`. Tokens
 and service accounts are managed through the API (`/api/v1/tokens`, `/api/v1/admin/...`) or on the
 host: `stuffcloud-app token list|get|put|rotate|revoke ...` and `stuffcloud-app service-account
 list|get|put|delete ...` print the same JSON documents; a secret is shown once, never passed as

@@ -189,6 +189,26 @@ impl fmt::Display for Permission {
     }
 }
 
+/// Whether one of the permissions `held` grants `needed`.
+fn grants(held: &BTreeSet<Permission>, needed: Permission) -> bool {
+    held.iter().any(|scope| scope.covers(needed))
+}
+
+/// The permissions of `requested` that somebody who holds `held` does not have: the subset rule
+/// of tokens (SPEC 10.4, "a subset of its own scopes"), in this one place. A `write` holds the
+/// `read` of its area. [`crate::api_token::check_grant`] asks it for every grant and
+/// [`crate::api_token::within_issuer`] for every child of a token.
+#[must_use]
+pub fn beyond<I>(held: &BTreeSet<Permission>, requested: I) -> BTreeSet<Permission>
+where
+    I: IntoIterator<Item = Permission>,
+{
+    requested
+        .into_iter()
+        .filter(|needed| !grants(held, *needed))
+        .collect()
+}
+
 /// The scopes of one token: a set, so a repeated scope counts once.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Scopes(BTreeSet<Permission>);
@@ -216,6 +236,28 @@ impl Scopes {
             .map(Self)
     }
 
+    /// The scopes of a stored list, and whether the list also names something this build does not
+    /// know as a scope (written by a newer release before a rollback). An unknown entry grants
+    /// nothing, and the known ones keep working; only stored lists are read like this, a request
+    /// with an unknown scope is refused ([`Scopes::parse`]).
+    #[must_use]
+    pub fn parse_stored<'a, I>(items: I) -> (Self, bool)
+    where
+        I: IntoIterator<Item = &'a str>,
+    {
+        let mut known = BTreeSet::new();
+        let mut unknown = false;
+        for item in items {
+            match Permission::parse(item) {
+                Ok(permission) => {
+                    let _new = known.insert(permission);
+                }
+                Err(_unknown) => unknown = true,
+            }
+        }
+        (Self(known), unknown)
+    }
+
     /// The scopes that grant these permissions.
     pub fn of<I>(permissions: I) -> Self
     where
@@ -228,14 +270,13 @@ impl Scopes {
     /// area).
     #[must_use]
     pub fn covers(&self, needed: Permission) -> bool {
-        self.0.iter().any(|scope| scope.covers(needed))
+        grants(&self.0, needed)
     }
 
-    /// Whether a token with these scopes may create a token with `requested`: every requested
-    /// scope must already be granted here (SPEC 10.4, "a subset of its own scopes").
+    /// The scopes as a set of permissions.
     #[must_use]
-    pub fn may_grant(&self, requested: &Self) -> bool {
-        requested.0.iter().all(|scope| self.covers(*scope))
+    pub const fn as_set(&self) -> &BTreeSet<Permission> {
+        &self.0
     }
 
     /// The scopes in their fixed order.
@@ -428,21 +469,53 @@ mod tests {
     }
 
     #[test]
-    fn a_token_creates_tokens_only_within_its_own_scopes() {
-        let parent = Scopes::parse(["sites:write", "tokens:read", "admin:zones:read"]).unwrap();
-        let may = |requested: &[&str]| {
-            parent.may_grant(&Scopes::parse(requested.iter().copied()).unwrap())
+    fn what_lies_beyond_the_scopes_held() {
+        let held = Scopes::parse(["sites:write", "tokens:read", "admin:zones:read"]).unwrap();
+        let missing = |requested: &[&str]| -> Vec<String> {
+            beyond(held.as_set(), requested.iter().map(|text| permission(text)))
+                .iter()
+                .map(ToString::to_string)
+                .collect()
         };
-        assert!(may(&[]));
-        assert!(may(&["sites:write"]));
-        assert!(may(&["sites:read"]));
-        assert!(may(&["sites:read", "tokens:read", "admin:zones:read"]));
-        assert!(!may(&["tokens:write"]));
-        assert!(!may(&["admin:zones:write"]));
-        assert!(!may(&["sites:write", "account:read"]));
-        assert!(!may(&["admin:users:read"]));
-        assert!(!Scopes::none().may_grant(&Scopes::of([permission("sites:read")])));
-        assert!(Scopes::none().may_grant(&Scopes::none()));
+        let none: Vec<String> = Vec::new();
+        assert_eq!(missing(&[]), none);
+        assert_eq!(missing(&["sites:write"]), none);
+        assert_eq!(missing(&["sites:read"]), none);
+        assert_eq!(
+            missing(&["sites:read", "tokens:read", "admin:zones:read"]),
+            none
+        );
+        assert_eq!(missing(&["tokens:write"]), ["tokens:write"]);
+        assert_eq!(missing(&["admin:zones:write"]), ["admin:zones:write"]);
+        // Only what is missing is named, once.
+        assert_eq!(
+            missing(&["sites:write", "account:read", "account:read"]),
+            ["account:read"]
+        );
+        assert_eq!(missing(&["admin:users:read"]), ["admin:users:read"]);
+        let nothing = Scopes::none();
+        assert_eq!(
+            beyond(nothing.as_set(), [permission("sites:read")]).len(),
+            1
+        );
+        assert!(beyond(nothing.as_set(), []).is_empty());
+    }
+
+    #[test]
+    fn a_stored_list_keeps_what_is_known() {
+        let parse = |text: &str| Scopes::parse_stored(text.split_whitespace());
+        assert_eq!(parse(""), (Scopes::none(), false));
+        let known = Scopes::parse(["sites:read", "tokens:write"]).unwrap();
+        assert_eq!(parse("sites:read tokens:write"), (known.clone(), false));
+        // Wherever the unknown entry stands, the others stay, and it is reported.
+        for text in [
+            "future:read sites:read tokens:write",
+            "sites:read future:write tokens:write",
+            "sites:read tokens:write sites:admin",
+        ] {
+            assert_eq!(parse(text), (known.clone(), true), "{text}");
+        }
+        assert_eq!(parse("future:write"), (Scopes::none(), true));
     }
 
     #[test]

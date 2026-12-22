@@ -723,24 +723,281 @@ fn an_account_holds_a_bounded_number_of_tokens() {
     );
 }
 
+/// #306: an expired token that the purge has not deleted yet took a place of the limit, although
+/// no list showed it: nobody could find what to revoke.
+#[test]
+fn an_expired_token_takes_no_place_of_the_limit() {
+    let (_dir, db) = db();
+    let alice = person(&db, "alice", Role::User);
+    let bob = person(&db, "bob", Role::User);
+    let end = NOW + 1000;
+    for index in 0..MAX_TOKENS_PER_ACCOUNT {
+        let byte = u8::try_from(index).unwrap();
+        // The first two expire.
+        let expires_at = (index < 2).then_some(end);
+        let with = fields(&[], expires_at);
+        let _ = put(&db, &alice, &format!("t{index}"), &with, byte, NOW);
+    }
+    let _ = put(&db, &bob, "his", &fields(&[], Some(end)), 150, NOW);
+    let try_put = |name: &str, byte: u8, now: i64, dry_run: bool| {
+        db.put_token(
+            alice.id,
+            name,
+            &fields(&[], None),
+            &secret(byte),
+            &Preconditions::default(),
+            &ctx(now, dry_run),
+        )
+        .unwrap()
+    };
+    // One millisecond before the expiry all hundred are live.
+    assert_eq!(db.tokens_of(alice.id, end - 1).unwrap().len(), 100);
+    assert_eq!(
+        try_put("new", 200, end - 1, false),
+        TokenWrite::LimitReached
+    );
+    assert_eq!(try_put("new", 200, end - 1, true), TokenWrite::LimitReached);
+    // At the expiry two places are free, exactly two, without a purge in between.
+    assert_eq!(db.tokens_of(alice.id, end).unwrap().len(), 98);
+    assert!(matches!(
+        try_put("new", 200, end, true),
+        TokenWrite::Written(_)
+    ));
+    assert_eq!(written(try_put("new", 200, end, false)).0, Change::Created);
+    assert_eq!(
+        written(try_put("newer", 201, end, false)).0,
+        Change::Created
+    );
+    assert_eq!(db.tokens_of(alice.id, end).unwrap().len(), 100);
+    assert_eq!(try_put("newest", 202, end, false), TokenWrite::LimitReached);
+    // The expired rows are still the purge's: alice's two and bob's.
+    assert_eq!(db.purge_expired_api_tokens(end).unwrap(), 3);
+    assert_eq!(db.tokens_of(alice.id, end).unwrap().len(), 100);
+}
+
+/// Writes the stored scopes of the token `id` behind the back of the store, as a newer release
+/// would have.
+fn store_scopes(db: &Database, id: i64, scopes: &str) {
+    let rows = db
+        .lock()
+        .unwrap()
+        .execute(
+            "UPDATE api_tokens SET scopes = ?1 WHERE id = ?2",
+            params![scopes, id],
+        )
+        .unwrap();
+    assert_eq!(rows, 1);
+}
+
+fn stored_scopes(db: &Database, id: i64) -> String {
+    db.lock()
+        .unwrap()
+        .query_row("SELECT scopes FROM api_tokens WHERE id = ?1", [id], |row| {
+            row.get(0)
+        })
+        .unwrap()
+}
+
+/// #306: one scope of a newer release (after a rollback) made every list fail, so the token could
+/// not be found to revoke it. It grants nothing now, and everything else goes on.
+#[test]
+fn a_stored_scope_this_build_does_not_know_grants_nothing_and_breaks_nothing() {
+    let (_dir, db) = db();
+    let alice = person(&db, "alice", Role::Admin);
+    let (_, _, ci) = put(&db, &alice, "ci", &fields(&["sites:read"], None), 1, NOW);
+    let (_, _, other) = put(&db, &alice, "other", &fields(&["sites:read"], None), 2, NOW);
+    assert!(!ci.unknown_scopes);
+    store_scopes(&db, ci.id, "future:write sites:read");
+    let read = db.token(alice.id, "ci", NOW).unwrap().unwrap();
+    assert_eq!(read.scopes, Scopes::parse(["sites:read"]).unwrap());
+    assert!(read.unknown_scopes);
+    assert_eq!(read.etag(), ci.etag());
+    assert_eq!(db.tokens_of(alice.id, NOW).unwrap(), [read.clone(), other]);
+    assert_eq!(db.all_tokens(NOW).unwrap().len(), 2);
+    let TokenLookup::Active(found) = db.find_token(&secret(1).hash, NOW).unwrap() else {
+        panic!("not active")
+    };
+    assert_eq!(found.scopes, read.scopes);
+    // A token with nothing but unknown scopes can do nothing, and is listed too.
+    store_scopes(&db, ci.id, "future:write");
+    let read = db.token(alice.id, "ci", NOW).unwrap().unwrap();
+    assert_eq!(read.scopes, Scopes::none());
+    assert!(read.unknown_scopes);
+    assert!(matches!(
+        revoke(&db, &alice, "ci", NOW + 1, false),
+        TokenRevoke::Revoked { .. }
+    ));
+    assert_eq!(
+        db.find_token(&secret(1).hash, NOW).unwrap(),
+        TokenLookup::Unknown
+    );
+}
+
+/// The scope nobody could see must not come back with the next upgrade: every write of the token
+/// drops it, also one that asks for exactly what was shown.
+#[test]
+fn a_write_of_a_token_drops_the_scopes_this_build_does_not_know() {
+    let (_dir, db) = db();
+    let alice = person(&db, "alice", Role::Admin);
+    let shown = fields(&["sites:read"], None);
+    let (_, _, ci) = put(&db, &alice, "ci", &shown, 1, NOW);
+    store_scopes(&db, ci.id, "future:write sites:read");
+    // A dry run says so and keeps the row.
+    let would = db
+        .put_token(
+            alice.id,
+            "ci",
+            &shown,
+            &secret(9),
+            &Preconditions::default(),
+            &ctx(NOW + 1, true),
+        )
+        .unwrap();
+    assert_eq!(written(would).0, Change::Updated);
+    assert_eq!(stored_scopes(&db, ci.id), "future:write sites:read");
+    let (change, previous, current) = put(&db, &alice, "ci", &shown, 9, NOW + 1);
+    assert_eq!(change, Change::Updated);
+    assert!(previous.unwrap().unknown_scopes);
+    assert!(!current.unknown_scopes);
+    assert_eq!(stored_scopes(&db, ci.id), "sites:read");
+    assert_eq!(db.token(alice.id, "ci", NOW + 1).unwrap(), Some(current));
+    assert_eq!(
+        put(&db, &alice, "ci", &shown, 9, NOW + 2).0,
+        Change::Unchanged
+    );
+    // A rotation: the new secret holds what the check of the rotation saw.
+    store_scopes(&db, ci.id, "future:write sites:read");
+    let TokenRotate::Rotated { token, .. } = rotate_by(&db, &alice, "ci", None, 3, NOW + 3) else {
+        panic!("not rotated")
+    };
+    assert!(!token.unknown_scopes);
+    assert_eq!(stored_scopes(&db, ci.id), "sites:read");
+    assert_eq!(db.token(alice.id, "ci", NOW + 3).unwrap(), Some(*token));
+}
+
+/// A child with an unknown scope may hold what its issuer has just lost, so narrowing the issuer
+/// revokes it; a change that touches no child with one keeps the children.
+#[test]
+fn narrowing_a_token_revokes_a_child_with_an_unknown_scope() {
+    let (_dir, db) = db();
+    let family = family(&db);
+    store_scopes(&db, family.child.id, "future:write sites:write");
+    let with = fields(&["sites:write"], None);
+    let TokenWrite::Written(written) = put_by(&db, &family.alice, "root", &with, 40, NOW + 1)
+    else {
+        panic!("not written")
+    };
+    // The child and the grandchild go; the other child lies within the narrowed root.
+    assert_eq!(
+        names(&written.revoked),
+        [pair("alice", "child"), pair("alice", "grandchild")]
+    );
+    assert_eq!(live_names(&db), ["loner", "root", "other"]);
+}
+
+/// The names of every live token, by owner and name.
+fn live_names(db: &Database) -> Vec<String> {
+    db.all_tokens(NOW + 5)
+        .unwrap()
+        .into_iter()
+        .map(|token| token.name)
+        .collect()
+}
+
+/// #306: a use that could not be written down (a full disk, a lock of the host's command line)
+/// refused a valid token, and every later request with it too.
+#[test]
+fn a_token_is_valid_when_its_use_cannot_be_recorded() {
+    let (_dir, db) = db();
+    let alice = person(&db, "alice", Role::User);
+    let _ = put(&db, &alice, "ci", &fields(&["sites:read"], None), 1, NOW);
+    db.lock()
+        .unwrap()
+        .execute_batch(
+            "CREATE TRIGGER injected BEFORE UPDATE OF last_used_at ON api_tokens
+             BEGIN SELECT RAISE(ABORT, 'injected failure'); END;",
+        )
+        .unwrap();
+    let lookup = |now: i64| {
+        let mut noted = Vec::new();
+        let found = db
+            .find_token_noting(&secret(1).hash, now, |error| noted.push(error.to_string()))
+            .unwrap();
+        let TokenLookup::Active(token) = found else {
+            panic!("not active")
+        };
+        (token.last_used_at, noted)
+    };
+    // Every lookup accepts it, says why the use is missing, and claims no use.
+    for now in [NOW, NOW + 1] {
+        let (last_used_at, noted) = lookup(now);
+        assert_eq!(last_used_at, None);
+        assert_eq!(noted, ["sqlite: injected failure"]);
+    }
+    assert!(live(&db, 1, NOW + 2));
+    // An unknown token stays unknown, and there is no use to note.
+    let unknown = db
+        .find_token_noting(&secret(2).hash, NOW, |_error| panic!("nothing was written"))
+        .unwrap();
+    assert_eq!(unknown, TokenLookup::Unknown);
+    db.lock()
+        .unwrap()
+        .execute_batch("DROP TRIGGER injected")
+        .unwrap();
+    // Once it works again the next use is recorded, and nothing is noted.
+    assert_eq!(lookup(NOW + 3), (Some(NOW + 3), Vec::new()));
+    assert_eq!(lookup(NOW + 4), (Some(NOW + 3), Vec::new()));
+}
+
+/// #300: the hashes that tell a live token from a guess.
+#[test]
+fn the_hashes_of_the_live_tokens() {
+    let (_dir, db) = db();
+    assert!(db.live_token_hashes(NOW).unwrap().is_empty());
+    let alice = person(&db, "alice", Role::User);
+    let bob = person(&db, "bob", Role::User);
+    let _ = put(&db, &alice, "ever", &fields(&[], None), 1, NOW);
+    let _ = put(&db, &bob, "short", &fields(&[], Some(NOW + 10)), 2, NOW);
+    let hashes = |now: i64| db.live_token_hashes(now).unwrap();
+    assert_eq!(
+        hashes(NOW + 9),
+        HashSet::from([secret(1).hash, secret(2).hash])
+    );
+    assert_eq!(hashes(NOW + 10), HashSet::from([secret(1).hash]));
+    let _ = rotate_by(&db, &alice, "ever", None, 3, NOW + 10);
+    assert_eq!(hashes(NOW + 10), HashSet::from([secret(3).hash]));
+    let _ = revoke(&db, &alice, "ever", NOW + 11, false);
+    assert!(hashes(NOW + 11).is_empty());
+}
+
+/// A token whose expired issuer still waits for the purge writes over that issuer's name: the
+/// expired one goes with everything it made, the sender included, so the write is refused as
+/// one of a token that is gone, and not with an error of the database.
+#[test]
+fn a_token_that_replaces_its_expired_issuer_is_gone_with_it() {
+    let (_dir, db) = db();
+    let alice = person(&db, "alice", Role::User);
+    let wide = &["sites:read", "tokens:write"];
+    let (_, _, root) = put(&db, &alice, "root", &fields(wide, Some(NOW + 10)), 1, NOW);
+    let made = fields_by(&db, wide, Some(NOW + 10), root.id);
+    let (_, _, child) = put(&db, &alice, "child", &made, 2, NOW);
+    // Its owner's session lifts the expiry of the child.
+    let _ = put(&db, &alice, "child", &fields(wide, None), 3, NOW + 1);
+    let with = fields_by(&db, &["sites:read"], None, child.id);
+    let refused = put_by(&db, &alice, "root", &with, 4, NOW + 10);
+    assert_eq!(refused, TokenWrite::IssuerGone);
+    // Another name is free for it until the purge.
+    assert!(matches!(
+        put_by(&db, &alice, "fresh", &with, 5, NOW + 10),
+        TokenWrite::Written(_)
+    ));
+}
+
 #[test]
 fn stored_values_are_checked() {
     let (_dir, db) = db();
     let alice = person(&db, "alice", Role::User);
     let _ = put(&db, &alice, "ci", &fields(&["sites:read"], None), 1, NOW);
-    let _rows = db
-        .lock()
-        .unwrap()
-        .execute("UPDATE api_tokens SET scopes = 'sites:read root:write'", [])
-        .unwrap();
-    assert!(matches!(
-        db.token(alice.id, "ci", NOW),
-        Err(DbError::Corrupt("a stored token scope is unknown"))
-    ));
-    assert!(matches!(
-        db.find_token(&secret(1).hash, NOW),
-        Err(DbError::Corrupt(_))
-    ));
     // An empty list is no scope at all.
     let _rows = db
         .lock()
@@ -797,6 +1054,7 @@ fn scope_text_and_tags() {
         name: "ci".to_owned(),
         prefix: "sct_00000000".to_owned(),
         scopes,
+        unknown_scopes: false,
         expires_at: Some(10),
         created_at: 0,
         updated_at: 0,
@@ -3073,6 +3331,13 @@ fn a_revoked_or_rotated_token_takes_its_invitations_along() {
     let by_b = invite(&db, alice.id, &token_actor(alice.id, b.id), 3);
     let by_session = invite(&db, alice.id, &crate::auth::session_actor(alice.id), 4);
     let by_d = invite(&db, alice.id, &token_actor(alice.id, d.id), 5);
+    // #323: actors are compared as a whole. The ids of `a` and `b` are the beginning of these.
+    let longer = [a.id, b.id].map(|id| {
+        let n = u8::try_from(id).unwrap() + 10;
+        let actor = format!("{}0", token_actor(alice.id, id));
+        assert_eq!(actor, token_actor(alice.id, id * 10));
+        invite(&db, alice.id, &actor, n)
+    });
     // An actor that names the same token id with another owner is not the token.
     let by_stranger = invite(
         &db,
@@ -3080,7 +3345,16 @@ fn a_revoked_or_rotated_token_takes_its_invitations_along() {
         &token_actor(alice.id.saturating_add(50), a.id),
         6,
     );
-    let all = [by_a, by_child, by_b, by_session, by_d, by_stranger];
+    let all = [
+        by_a,
+        by_child,
+        by_b,
+        by_session,
+        by_d,
+        longer[0],
+        longer[1],
+        by_stranger,
+    ];
     assert_eq!(pending(&db), all);
     // A dry run of the revocation keeps everything.
     assert!(matches!(
@@ -3093,7 +3367,10 @@ fn a_revoked_or_rotated_token_takes_its_invitations_along() {
         revoke(&db, &alice, "a", NOW + 1, false),
         TokenRevoke::Revoked { .. }
     ));
-    assert_eq!(pending(&db), [by_b, by_session, by_d, by_stranger]);
+    assert_eq!(
+        pending(&db),
+        [by_b, by_session, by_d, longer[0], longer[1], by_stranger]
+    );
     assert_eq!(
         invitation_rows(&db, "invitation.revoked"),
         [
@@ -3106,12 +3383,18 @@ fn a_revoked_or_rotated_token_takes_its_invitations_along() {
         rotate_by(&db, &alice, "b", None, 12, NOW + 2),
         TokenRotate::Rotated { .. }
     ));
-    assert_eq!(pending(&db), [by_session, by_d, by_stranger]);
+    assert_eq!(
+        pending(&db),
+        [by_session, by_d, longer[0], longer[1], by_stranger]
+    );
     // Revoking every token of the account takes `d`'s; the session's and the look-alike stay.
     let _ = db
         .revoke_all_tokens(alice.id, &ctx(NOW + 3, false))
         .unwrap();
-    assert_eq!(pending(&db), [by_session, by_stranger]);
+    assert_eq!(
+        pending(&db),
+        [by_session, longer[0], longer[1], by_stranger]
+    );
     assert_eq!(invitation_rows(&db, "invitation.revoked").len(), 4);
 }
 

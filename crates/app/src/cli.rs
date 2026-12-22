@@ -59,7 +59,7 @@ use stuffcloud_core::api_token::{ServiceAccountSpec, TokenSpec};
 use stuffcloud_core::body::Writable;
 use stuffcloud_core::second_factor::{CAP_WRONG_CODES, Standing, Window, standing};
 use stuffcloud_core::session::Role;
-use stuffcloud_db::files::exposed_files;
+use stuffcloud_db::files::{exposed_file, exposed_files};
 use stuffcloud_db::{NewAccount, Preconditions, TotpState, WriteContext};
 use stuffcloud_mail::SmtpTransport;
 
@@ -686,6 +686,22 @@ fn warn_about_exposed_files(path: &Path) -> usize {
     exposed.len()
 }
 
+/// Logs a warning when group or others can access the file with the secret of the bootstrap token,
+/// before and after the first start: the secret is that of a live admin token (#300). Returns
+/// whether it did. A missing file, and a platform without permission bits, give none.
+fn warn_about_exposed_token_file(path: Option<&Path>) -> bool {
+    let Some(file) = path.and_then(exposed_file) else {
+        return false;
+    };
+    tracing::warn!(
+        target: "stuffcloud::server",
+        file = %file.path.display(),
+        mode = format!("{:04o}", file.mode),
+        "the file of STUFFCLOUD_BOOTSTRAP_TOKEN_FILE is accessible to group or others; it holds the secret of an admin token: make it readable only for the user the app runs as (chmod 600), and remove it after the first start"
+    );
+    true
+}
+
 fn serve<E: Environment + ?Sized>(env: &E, err: &mut dyn Write) -> u8 {
     let config = match config::from_env(env) {
         Ok(config) => config,
@@ -719,6 +735,7 @@ pub fn start(config: &Config) -> Result<(), String> {
         .migrate()
         .map_err(|error| format!("cannot migrate the database: {error}"))?;
     let _reported = warn_about_exposed_files(&path);
+    let _exposed = warn_about_exposed_token_file(config.bootstrap_token_file.as_deref());
     tracing::info!(
         target: "stuffcloud::server",
         schema_version = report.version,
@@ -742,6 +759,7 @@ pub fn start(config: &Config) -> Result<(), String> {
         config.bootstrap_config.as_deref(),
         admin.as_ref(),
         config.bootstrap_token.as_ref(),
+        config.missing_bootstrap_token_file(),
         clock.now_millis(),
     )
     .map_err(|error| error.to_string())?;
@@ -888,6 +906,37 @@ mod tests {
             assert!(err.starts_with("invalid configuration:"), "{err}");
             assert!(err.contains("STUFFCLOUD_APP_URL: is required"), "{err}");
             assert!(err.contains("STUFFCLOUD_DATA_DIR: is required"), "{err}");
+        }
+    }
+
+    #[test]
+    fn no_token_file_gives_no_warning() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(!warn_about_exposed_token_file(None));
+        let missing = dir.path().join("missing");
+        assert!(!warn_about_exposed_token_file(Some(&missing)));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_token_file_that_others_can_read_gives_a_warning() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("token");
+        std::fs::write(&path, b"").unwrap();
+        for (mode, warned) in [
+            (0o600, false),
+            (0o400, false),
+            (0o640, true),
+            (0o604, true),
+            (0o644, true),
+        ] {
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(mode)).unwrap();
+            assert_eq!(
+                warn_about_exposed_token_file(Some(&path)),
+                warned,
+                "{mode:o}"
+            );
         }
     }
 

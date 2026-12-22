@@ -4,10 +4,11 @@
 //! case-folded), is `<area>:<read|write>` with a known area; a refused scope says the truth
 //! about why (no `:`, an unknown level after the last `:`, an unknown area before it); a list
 //! is accepted only when every line is, and then covers exactly the permissions its lines grant.
+//! The same lines read as a stored list keep exactly the known ones and say whether one was not.
 #![no_main]
 
 use libfuzzer_sys::fuzz_target;
-use stuffcloud_core::scope::{Area, Level, Permission, ScopeError, Scopes};
+use stuffcloud_core::scope::{Area, Level, Permission, ScopeError, Scopes, beyond};
 
 fuzz_target!(|data: &[u8]| {
     let Ok(text) = std::str::from_utf8(data) else {
@@ -35,14 +36,23 @@ fuzz_target!(|data: &[u8]| {
         }
     }
     let lines: Vec<&str> = text.split('\n').collect();
+    let (stored, unknown) = Scopes::parse_stored(lines.iter().copied());
+    let known: Vec<Permission> = lines
+        .iter()
+        .filter_map(|line| Permission::parse(line).ok())
+        .collect();
+    assert_eq!(unknown, known.len() < lines.len());
+    assert_eq!(stored, Scopes::of(known));
     match Scopes::parse(lines.iter().copied()) {
         Ok(scopes) => {
+            assert!(!unknown);
+            assert_eq!(scopes, stored);
             assert!(scopes.len() <= Permission::all().count());
             for line in &lines {
                 let permission = Permission::parse(line).expect("every line of a list is a scope");
                 assert!(scopes.covers(permission));
             }
-            assert!(scopes.may_grant(&scopes));
+            assert!(beyond(scopes.as_set(), scopes.iter()).is_empty());
         }
         Err(_error) => assert!(lines.iter().any(|line| Permission::parse(line).is_err())),
     }

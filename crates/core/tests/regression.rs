@@ -457,8 +457,13 @@ fn only_exactly_area_and_level_is_a_scope() {
 /// spelled: a `write` scope covers the `read` of its own area and nothing of another area.
 #[test]
 fn a_token_cannot_mint_more_than_it_holds() {
+    use stuffcloud_core::api_token::within_issuer;
     use stuffcloud_core::scope::Scopes;
     let parent = Scopes::parse(["sites:read", "admin:zones:write"]).unwrap();
+    let may = |requested: &[&str]| {
+        let child = Scopes::parse(requested.iter().copied()).unwrap();
+        within_issuer(&parent, None, &child, None)
+    };
     for wider in [
         &["sites:write"][..],
         &["admin:users:read"],
@@ -466,12 +471,9 @@ fn a_token_cannot_mint_more_than_it_holds() {
         &["tokens:read"],
         &["admin:tokens:write"],
     ] {
-        assert!(
-            !parent.may_grant(&Scopes::parse(wider.iter().copied()).unwrap()),
-            "{wider:?}"
-        );
+        assert!(!may(wider), "{wider:?}");
     }
-    assert!(parent.may_grant(&Scopes::parse(["admin:zones:read", "sites:read"]).unwrap()));
+    assert!(may(&["admin:zones:read", "sites:read"]));
 }
 
 /// An admin scope on a token whose owner is no admin (any more) grants nothing: the role is
@@ -1409,6 +1411,38 @@ fn a_token_grants_nothing_beyond_its_owners_role_now() {
     // What the role still has is granted.
     let tokens = Scopes::parse(["tokens:read"]).unwrap();
     assert!(within_issuer(&may(Role::User), None, &tokens, None));
+}
+
+/// #300: the example secret of the API documentation has sixteen distinct digits, so it passed
+/// for a random one, and an operator who copied it into the bootstrap file had an admin token
+/// that everybody knows.
+#[test]
+fn the_documented_example_secret_does_not_look_random() {
+    use stuffcloud_core::api_token::ApiSecret;
+    // The first of the texts above is its digits without the prefix.
+    let example = NOT_A_TOKEN_SECRET
+        .iter()
+        .find(|text| text.len() == 64)
+        .map(|hex| format!("sct_{hex}"))
+        .unwrap();
+    let secret = ApiSecret::parse(example.as_bytes()).unwrap();
+    assert!(!secret.looks_random());
+}
+
+/// #306: one stored scope of a newer release made every list of tokens fail after a rollback, so
+/// nobody could find the token to revoke. It grants nothing, and the others keep working.
+#[test]
+fn a_stored_scope_of_a_newer_release_grants_nothing() {
+    use stuffcloud_core::scope::{Permission, Scopes};
+    for text in NOT_A_SCOPE {
+        let (scopes, unknown) = Scopes::parse_stored(["sites:read", text, "tokens:read"]);
+        assert!(unknown, "{text:?}");
+        let granted: Vec<String> = Permission::all()
+            .filter(|needed| scopes.covers(*needed))
+            .map(|permission| permission.to_string())
+            .collect();
+        assert_eq!(granted, ["sites:read", "tokens:read"], "{text:?}");
+    }
 }
 
 /// #305: a step-up is committed with the time of the clock, and the end of its window was

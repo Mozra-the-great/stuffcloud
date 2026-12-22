@@ -2,15 +2,21 @@
 //! sessions, the subset rule, immediate refusal of revoked and expired tokens, the per-token
 //! rate limit, service accounts and the `tokens` settings group. The provenance of a token and
 //! the cascade of a revocation, a rotation and a narrowing, "revoke all tokens of an account"
-//! and the credential in the audit log are at the end (#299). The matrix of every route and
+//! and the credential in the audit log follow (#299); unknown tokens per client address and what
+//! a failed write of the last use does are at the end (#300, #306). The matrix of every route and
 //! caller is in `authz.rs`; the log redaction in `tests/logging.rs`.
 
-use axum::http::Method;
+use std::net::SocketAddr;
+
+use axum::body::Body;
+use axum::extract::ConnectInfo;
+use axum::http::{Method, Request};
 use serde_json::{Value, json};
 use stuffcloud_core::api_token::{ApiSecret, DAY_MS, format_timestamp};
 use stuffcloud_core::session::{Role, UserKind};
 use stuffcloud_db::{AuditEntry, User};
 
+use crate::accounts::burst;
 use crate::common::{Policy, Reply, TestApp, bearer, csrf_headers};
 
 const TOKENS: &str = "/api/v1/tokens";
@@ -1413,4 +1419,201 @@ async fn revoking_a_token_revokes_the_invitations_it_created() {
         app.audit_actions()
             .contains(&"invitation.revoked".to_owned())
     );
+}
+
+/// The request `GET /api/v1/tokens` with `secret` from the client address `from`.
+fn request_from(from: [u8; 4], secret: &ApiSecret) -> Request<Body> {
+    let (name, value) = bearer(secret);
+    let mut request = Request::builder()
+        .uri(TOKENS)
+        .header(name.as_str(), value.as_str())
+        .body(Body::empty())
+        .unwrap();
+    let _none = request
+        .extensions_mut()
+        .insert(ConnectInfo(SocketAddr::from((from, 40000))));
+    request
+}
+
+async fn get_from(app: &TestApp, from: [u8; 4], secret: &ApiSecret) -> Reply {
+    app.send(request_from(from, secret)).await
+}
+
+/// A secret nobody issued.
+fn unknown_secret() -> ApiSecret {
+    stuffcloud_core::api_token::secret_from([3; 32])
+}
+
+/// Sends unknown tokens from `from` until the address has to wait.
+async fn flood(app: &TestApp, from: [u8; 4]) {
+    for _ in 0..=stuffcloud_app::throttle::TOKEN_GUESS_RULE.free {
+        get_from(app, from, &unknown_secret())
+            .await
+            .assert_problem(401, "unauthenticated");
+    }
+}
+
+const SHARED: [u8; 4] = [198, 51, 100, 7];
+
+/// #300: guesses of API tokens had no limit. They have one per address, and it holds back the
+/// guesses only: a valid token behind the same address (a NAT, a proxy) is never locked out.
+#[tokio::test]
+async fn an_address_that_guesses_tokens_waits_and_the_valid_tokens_behind_it_do_not() {
+    let app = TestApp::frozen(Policy::Production);
+    let robot = app.service_token("robot", Role::User, &["tokens:read"]);
+    let revoked = app.service_token("gone", Role::User, &["tokens:read"]);
+    flood(&app, SHARED).await;
+    let refused = get_from(&app, SHARED, &unknown_secret()).await;
+    let problem = refused.problem(429, "too-many-requests");
+    assert_eq!(
+        problem["detail"],
+        "too many requests with unknown, revoked or expired API tokens from this address; try again in 1 second"
+    );
+    assert_eq!(refused.header("retry-after"), Some("1"));
+    // The valid tokens of the same address go on, however often.
+    for _ in 0..30 {
+        assert_eq!(get_from(&app, SHARED, &robot).await.status.as_u16(), 200);
+    }
+    // One that is revoked now is refused at once, though its hash was read as live before.
+    assert_eq!(get_from(&app, SHARED, &revoked).await.status.as_u16(), 200);
+    app.sql("DELETE FROM api_tokens WHERE user_id = (SELECT id FROM users WHERE login = 'gone')");
+    get_from(&app, SHARED, &revoked)
+        .await
+        .assert_problem(401, "unauthenticated");
+    // Another address is not held back, and neither is a login or a request without a token.
+    get_from(&app, [198, 51, 100, 8], &unknown_secret())
+        .await
+        .assert_problem(401, "unauthenticated");
+    assert_eq!(app.state.accounts().throttles().sizes(), [0, 0, 0, 0, 0]);
+    // After the wait one more guess is looked up, then the wait is longer.
+    app.clock.advance(1000);
+    get_from(&app, SHARED, &unknown_secret())
+        .await
+        .assert_problem(401, "unauthenticated");
+    let longer = get_from(&app, SHARED, &unknown_secret()).await;
+    longer.assert_problem(429, "too-many-requests");
+    assert_eq!(longer.header("retry-after"), Some("2"));
+    let metrics = app.get("/metrics").await.text();
+    let line = "stuffcloud_auth_rejections_total{reason=\"token_guesses\"} 2";
+    assert!(metrics.contains(line), "{metrics}");
+}
+
+/// The hashes of the live tokens are read at most once a second, so a flood costs no lookup
+/// each; a token made meanwhile waits for the next read at such an address, and nowhere else.
+#[tokio::test]
+async fn a_token_made_during_a_flood_is_known_after_a_second() {
+    let app = TestApp::frozen(Policy::Production);
+    flood(&app, SHARED).await;
+    get_from(&app, SHARED, &unknown_secret())
+        .await
+        .assert_problem(429, "too-many-requests");
+    let fresh = app.service_token("robot", Role::User, &["tokens:read"]);
+    let elsewhere = get_from(&app, [198, 51, 100, 8], &fresh).await;
+    assert_eq!(elsewhere.status.as_u16(), 200);
+    let age = i64::try_from(stuffcloud_app::tokens::LIVE_TOKENS_MS).unwrap();
+    app.clock.advance(age - 1);
+    get_from(&app, SHARED, &fresh)
+        .await
+        .assert_problem(429, "too-many-requests");
+    app.clock.advance(1);
+    // The wait of the address has passed too, so spend it on a guess first.
+    get_from(&app, SHARED, &unknown_secret())
+        .await
+        .assert_problem(401, "unauthenticated");
+    assert_eq!(get_from(&app, SHARED, &fresh).await.status.as_u16(), 200);
+}
+
+/// A burst of parallel guesses gets no more lookups than the same guesses one after another.
+#[tokio::test]
+async fn parallel_guesses_are_bounded_and_parallel_valid_requests_are_not() {
+    let app = TestApp::frozen(Policy::Production);
+    let robot = app.service_token("robot", Role::User, &["tokens:read"]);
+    let valid = || (0..60).map(|_| request_from(SHARED, &robot)).collect();
+    assert_eq!(burst(&app, valid()).await, [200; 60]);
+    let guesses = (0..60)
+        .map(|_| request_from(SHARED, &unknown_secret()))
+        .collect();
+    let mut expected = vec![401; 21];
+    expected.extend([429; 39]);
+    assert_eq!(burst(&app, guesses).await, expected);
+    assert_eq!(burst(&app, valid()).await, [200; 60]);
+}
+
+/// A malformed credential costs no lookup, and a failure of the database is not the client's.
+#[tokio::test]
+async fn only_a_lookup_that_finds_no_live_token_counts() {
+    let app = TestApp::frozen(Policy::Production);
+    for _ in 0..30 {
+        app.call(
+            Method::GET,
+            TOKENS,
+            &[("authorization".to_owned(), "Bearer x".to_owned())],
+            None,
+        )
+        .await
+        .assert_problem(401, "unauthenticated");
+    }
+    app.sql("ALTER TABLE api_tokens RENAME TO api_tokens_away");
+    for _ in 0..30 {
+        get_from(&app, SHARED, &unknown_secret())
+            .await
+            .assert_problem(500, "internal");
+    }
+    assert_eq!(app.state.accounts().throttles().token_guess_clients(), 0);
+}
+
+/// #306: a valid token was answered 500 when its last use could not be written down.
+#[tokio::test]
+async fn a_failed_write_of_the_last_use_refuses_nobody() {
+    let app = TestApp::frozen(Policy::Production);
+    let robot = app.service_token("robot", Role::User, &["tokens:read"]);
+    app.sql(
+        "CREATE TRIGGER injected BEFORE UPDATE OF last_used_at ON api_tokens
+         BEGIN SELECT RAISE(ABORT, 'injected failure'); END;",
+    );
+    for _ in 0..3 {
+        let reply = get_with(&app, TOKENS, &robot).await;
+        assert_eq!(reply.status.as_u16(), 200, "{}", reply.text());
+        assert_eq!(
+            reply.json()["tokens"][0]["meta"]["last_used_at"],
+            Value::Null
+        );
+    }
+    // The line of the log is used up: it was written once, and two were held back.
+    assert_eq!(app.state.token_use_log().admit(), None);
+}
+
+/// #300: a token with `tokens:write` may revoke any token of its account, also one that can do
+/// more than itself: that takes access away and gives none (ADR 0023 addendum). It can neither
+/// change nor rotate it.
+#[tokio::test]
+async fn a_token_revokes_a_broader_sibling_but_never_changes_it() {
+    let app = TestApp::frozen(Policy::Production);
+    let robot = app.service_token("robot", Role::User, &["tokens:write"]);
+    let owner = user_id(&app, "robot");
+    let broad = app.token_for(owner, "broad", &["sites:write", "tokens:write"], None);
+    let path = "/api/v1/tokens/broad";
+    app.call(
+        Method::PUT,
+        path,
+        &[bearer(&robot)],
+        Some(&json!({"scopes": ["tokens:read"], "expires_at": null})),
+    )
+    .await
+    .assert_problem(403, "forbidden");
+    app.call(
+        Method::POST,
+        &format!("{path}/rotate"),
+        &[bearer(&robot)],
+        None,
+    )
+    .await
+    .assert_problem(403, "forbidden");
+    assert!(alive(&app, &broad).await);
+    let revoked = app
+        .call(Method::DELETE, path, &[bearer(&robot)], None)
+        .await;
+    assert_eq!(revoked.status.as_u16(), 200, "{}", revoked.text());
+    assert!(!alive(&app, &broad).await);
+    assert!(alive(&app, &robot).await);
 }

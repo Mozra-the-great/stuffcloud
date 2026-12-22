@@ -54,7 +54,7 @@ come from neither package manager are in
 | futures-task | 0.3.34 | MIT OR Apache-2.0 | [crates.io](https://crates.io/crates/futures-task/0.3.34) |
 | futures-util | 0.3.34 | MIT OR Apache-2.0 | [crates.io](https://crates.io/crates/futures-util/0.3.34) |
 | getrandom | 0.2.17 | MIT OR Apache-2.0 | [crates.io](https://crates.io/crates/getrandom/0.2.17) |
-| getrandom | 0.4.3 | MIT OR Apache-2.0 | [crates.io](https://crates.io/crates/getrandom/0.4.3) |
+| getrandom | 0.4.4 | MIT OR Apache-2.0 | [crates.io](https://crates.io/crates/getrandom/0.4.4) |
 | hashbrown | 0.17.1 | MIT OR Apache-2.0 | [crates.io](https://crates.io/crates/hashbrown/0.17.1) |
 | hashlink | 0.12.2 | MIT OR Apache-2.0 | [crates.io](https://crates.io/crates/hashlink/0.12.2) |
 | hmac | 0.13.0 | MIT OR Apache-2.0 | [crates.io](https://crates.io/crates/hmac/0.13.0) |
@@ -106,7 +106,7 @@ come from neither package manager are in
 | prometheus-client-derive-encode | 0.5.1 | Apache-2.0 OR MIT | [crates.io](https://crates.io/crates/prometheus-client-derive-encode/0.5.1) |
 | quote | 1.0.47 | MIT OR Apache-2.0 | [crates.io](https://crates.io/crates/quote/1.0.47) |
 | quoted_printable | 0.5.2 | 0BSD | [crates.io](https://crates.io/crates/quoted_printable/0.5.2) |
-| r-efi | 6.0.0 | MIT OR Apache-2.0 OR LGPL-2.1-or-later | [crates.io](https://crates.io/crates/r-efi/6.0.0) |
+| r-efi | 7.2.0 | MIT OR Apache-2.0 OR LGPL-2.1-or-later | [crates.io](https://crates.io/crates/r-efi/7.2.0) |
 | rand_core | 0.10.1 | MIT OR Apache-2.0 | [crates.io](https://crates.io/crates/rand_core/0.10.1) |
 | redox_syscall | 0.5.18 | MIT | [crates.io](https://crates.io/crates/redox_syscall/0.5.18) |
 | ring | 0.17.14 | Apache-2.0 AND ISC | [crates.io](https://crates.io/crates/ring/0.17.14) |

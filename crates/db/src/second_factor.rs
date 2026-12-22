@@ -19,7 +19,9 @@
 //! - A **sign-in challenge** ([`Database::create_challenge`]) is what a password step hands out
 //!   when the account has an active second factor. It holds the SHA-256 of an opaque token; a
 //!   wrong code counts against it and the [`MAX_CHALLENGE_FAILURES`]th ends it, a right one ends
-//!   it too (single use).
+//!   it too (single use). [`Database::complete_second_step`] uses up the challenge and the code
+//!   and starts the session in one transaction: when the session cannot be started, the code is
+//!   still good and nothing is counted (#305).
 //! - **Step-up** ([`Database::step_up`]) marks a session after the password (checked by `app`)
 //!   and the second factor were entered again.
 //! - **Wrong codes in a row** are counted on the credential (`failed_attempts`,
@@ -49,11 +51,12 @@ use stuffcloud_core::second_factor::{
     MAX_CHALLENGES_PER_USER, PENDING_TOTP_TTL_MS, SecondFactor, Standing, Window,
     alert as alert_after, in_window, next_failures, pending_totp_expired, standing,
 };
+use stuffcloud_core::session::Timeouts;
 use stuffcloud_core::token::constant_time_eq;
 use stuffcloud_core::totp::{Code, Secret, verify};
 
-use crate::auth::{SESSION_KIND, USER_KIND, actor, audit, rotate_in};
-use crate::{Database, DbError, Rotation, TokenHash};
+use crate::auth::{SESSION_KIND, USER_KIND, actor, audit, insert_session, rotate_in};
+use crate::{Database, DbError, NewSession, Rotation, Session, TokenHash};
 
 /// Audit action of a wrong second factor in the second step of a login (the row's key is the
 /// account's internal id). Never sampled: it is the signal "password right, code wrong".
@@ -192,6 +195,18 @@ pub enum Used {
     },
 }
 
+impl Used {
+    /// How many recovery codes are left, when a recovery code was used: what the answer to a
+    /// login and to a step-up tells the person (ADR 0020, decision 6).
+    #[must_use]
+    pub const fn recovery_codes_remaining(self) -> Option<usize> {
+        match self {
+            Self::Totp => None,
+            Self::RecoveryCode { remaining } => Some(remaining),
+        }
+    }
+}
+
 /// A wrong second factor, as it was counted.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Failure {
@@ -233,33 +248,23 @@ pub enum FactorOutcome {
     Blocked(Blocked),
 }
 
-/// Result of [`Database::complete_challenge`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ChallengeOutcome {
-    /// The second factor was accepted and the challenge is used up: log this account in.
-    Accepted {
-        /// The account.
-        user_id: i64,
+/// Result of [`Database::complete_second_step`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SecondStep {
+    /// The second factor was accepted, the challenge is used up and the session is started.
+    LoggedIn {
+        /// The new session.
+        session: Session,
         /// What was accepted.
         used: Used,
     },
     /// The code was wrong and is counted; the challenge stays (unless this was its last try).
-    Rejected {
-        /// The account.
-        user_id: i64,
-        /// How it was counted.
-        failure: Failure,
-    },
+    Rejected(Failure),
     /// A TOTP code of an account whose authenticator app is paused or locked: not checked, not
     /// counted; the challenge stays as it was.
-    Blocked {
-        /// The account.
-        user_id: i64,
-        /// Why.
-        blocked: Blocked,
-    },
-    /// There is no such challenge, it expired, ran out of tries, or the account has no second
-    /// factor any more.
+    Blocked(Blocked),
+    /// The account has no such challenge, it expired, ran out of tries or was ended by a change
+    /// of the password or the role, or the account has no second factor any more.
     Unknown,
 }
 
@@ -267,7 +272,10 @@ pub enum ChallengeOutcome {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StepUpOutcome {
     /// The session is marked now.
-    Granted,
+    Granted {
+        /// The second factor that was accepted; `None` for an account without one.
+        used: Option<Used>,
+    },
     /// The account has an active second factor and none was given.
     SecondFactorRequired,
     /// The second factor was wrong; counted.
@@ -642,6 +650,64 @@ pub(crate) fn forget_challenges(conn: &Connection, user_id: i64) -> Result<usize
     )?)
 }
 
+/// Checks `factor` against the open challenge of `user_id` with this token hash, inside the
+/// caller's transaction ([`Database::complete_second_step`]): a right factor is used up and ends
+/// the challenge, a wrong one counts against both. `None` when there is nothing to check: no such
+/// challenge of this account, an expired one, or no second factor any more (such a challenge is
+/// deleted). The caller commits, whatever the outcome.
+fn settle_challenge(
+    tx: &Transaction<'_>,
+    user_id: i64,
+    challenge: &TokenHash,
+    factor: &SecondFactor,
+    now: i64,
+) -> Result<Option<FactorOutcome>, DbError> {
+    let row: Option<(i64, i64, u32)> = tx
+        .query_row(
+            "SELECT id, expires_at, failures FROM second_factor_challenges
+             WHERE token_hash = ?1 AND user_id = ?2",
+            params![&challenge[..], user_id],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )
+        .optional()?;
+    let Some((id, expires_at, failures)) = row else {
+        return Ok(None);
+    };
+    // Expired, or the account switched its second factor off since: nothing to check.
+    let credential = if now >= expires_at {
+        None
+    } else {
+        load_credential(tx, user_id)?
+    };
+    let outcome = credential
+        .map(|credential| {
+            consume_factor(
+                tx,
+                user_id,
+                &credential,
+                factor,
+                LOGIN_SECOND_FACTOR_FAILED,
+                now,
+            )
+        })
+        .transpose()?;
+    let failures = failures.saturating_add(1);
+    match outcome {
+        Some(FactorOutcome::Blocked(_)) => {}
+        Some(FactorOutcome::Rejected(_)) if failures < MAX_CHALLENGE_FAILURES => {
+            let _rows = tx.execute(
+                "UPDATE second_factor_challenges SET failures = ?1 WHERE id = ?2",
+                params![failures, id],
+            )?;
+        }
+        // Used up: by a right factor, by the last wrong one, or because it cannot work any more.
+        Some(FactorOutcome::Accepted(_) | FactorOutcome::Rejected(_)) | None => {
+            let _rows = tx.execute("DELETE FROM second_factor_challenges WHERE id = ?1", [id])?;
+        }
+    }
+    Ok(outcome)
+}
+
 impl Database {
     /// What the account shows about its second factor at `now`. A pending authenticator that
     /// waited longer than [`PENDING_TOTP_TTL_MS`] counts as none: it can no longer be confirmed.
@@ -975,76 +1041,38 @@ impl Database {
             .optional()?)
     }
 
-    /// The second step of a login: checks `factor` against the challenge of a token hash. A right
-    /// factor ends the challenge; a wrong one counts against it, and the
-    /// [`MAX_CHALLENGE_FAILURES`]th ends it. The check, the use of a code and the count are one
-    /// write transaction.
+    /// The second step of a login: checks `factor` against the challenge of a token hash and, when
+    /// it is right, starts the session `new`. A right factor ends the challenge; a wrong one counts
+    /// against it, and the [`MAX_CHALLENGE_FAILURES`]th ends it. The challenge has to be one of the
+    /// account of `new`.
+    ///
+    /// The check, the use of the code, the count and the session are **one** write transaction
+    /// (#305): when the session cannot be stored, the code and the challenge are as they were. The
+    /// transaction also makes a check of the password superfluous here (#307): every change and
+    /// reset of the password ends the account's challenges in its own transaction, so a
+    /// challenge that is still there proves the password it was opened for.
     ///
     /// # Errors
     ///
-    /// [`DbError::Sqlite`], [`DbError::Corrupt`] or [`DbError::Poisoned`].
-    pub fn complete_challenge(
+    /// As [`Database::create_session`]; nothing was changed then.
+    pub fn complete_second_step(
         &self,
-        token_hash: &TokenHash,
+        challenge: &TokenHash,
         factor: &SecondFactor,
+        new: &NewSession,
+        timeouts: &Timeouts,
         now: i64,
-    ) -> Result<ChallengeOutcome, DbError> {
+    ) -> Result<SecondStep, DbError> {
         let mut conn = self.lock()?;
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let row: Option<(i64, i64, i64, u32)> = tx
-            .query_row(
-                "SELECT id, user_id, expires_at, failures FROM second_factor_challenges
-                 WHERE token_hash = ?1",
-                [&token_hash[..]],
-                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
-            )
-            .optional()?;
-        let Some((id, user_id, expires_at, failures)) = row else {
-            return Ok(ChallengeOutcome::Unknown);
-        };
-        // Expired, or the account switched its second factor off since: nothing to check.
-        let credential = if now >= expires_at {
-            None
-        } else {
-            load_credential(&tx, user_id)?
-        };
-        let outcome = credential
-            .map(|credential| {
-                consume_factor(
-                    &tx,
-                    user_id,
-                    &credential,
-                    factor,
-                    LOGIN_SECOND_FACTOR_FAILED,
-                    now,
-                )
-            })
-            .transpose()?;
-        let result = match outcome {
-            Some(FactorOutcome::Accepted(used)) => {
-                let _rows =
-                    tx.execute("DELETE FROM second_factor_challenges WHERE id = ?1", [id])?;
-                ChallengeOutcome::Accepted { user_id, used }
-            }
-            Some(FactorOutcome::Blocked(blocked)) => ChallengeOutcome::Blocked { user_id, blocked },
-            Some(FactorOutcome::Rejected(failure)) => {
-                let failures = failures.saturating_add(1);
-                if failures >= MAX_CHALLENGE_FAILURES {
-                    let _rows =
-                        tx.execute("DELETE FROM second_factor_challenges WHERE id = ?1", [id])?;
-                } else {
-                    let _rows = tx.execute(
-                        "UPDATE second_factor_challenges SET failures = ?1 WHERE id = ?2",
-                        params![failures, id],
-                    )?;
-                }
-                ChallengeOutcome::Rejected { user_id, failure }
-            }
-            None => {
-                let _rows =
-                    tx.execute("DELETE FROM second_factor_challenges WHERE id = ?1", [id])?;
-                ChallengeOutcome::Unknown
-            }
+        let result = match settle_challenge(&tx, new.user_id, challenge, factor, now)? {
+            Some(FactorOutcome::Accepted(used)) => SecondStep::LoggedIn {
+                session: insert_session(&tx, new, timeouts, now)?,
+                used,
+            },
+            Some(FactorOutcome::Rejected(failure)) => SecondStep::Rejected(failure),
+            Some(FactorOutcome::Blocked(blocked)) => SecondStep::Blocked(blocked),
+            None => SecondStep::Unknown,
         };
         tx.commit()?;
         Ok(result)
@@ -1070,6 +1098,7 @@ impl Database {
     ) -> Result<StepUpOutcome, DbError> {
         let mut conn = self.lock()?;
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let mut accepted = None;
         if let Some(credential) = load_credential(&tx, user_id)? {
             let Some(factor) = factor else {
                 return Ok(StepUpOutcome::SecondFactorRequired);
@@ -1082,7 +1111,7 @@ impl Database {
                 STEP_UP_SECOND_FACTOR_FAILED,
                 now,
             )? {
-                FactorOutcome::Accepted(_used) => {}
+                FactorOutcome::Accepted(used) => accepted = Some(used),
                 FactorOutcome::Rejected(failure) => {
                     // The count and its audit row are the result of this attempt: keep them.
                     tx.commit()?;
@@ -1112,7 +1141,7 @@ impl Database {
             &session_id.to_string(),
         )?;
         tx.commit()?;
-        Ok(StepUpOutcome::Granted)
+        Ok(StepUpOutcome::Granted { used: accepted })
     }
 }
 

@@ -211,6 +211,8 @@ Too many failed attempts: logins per client address and per login name, wrong re
 registrations per client address (SPEC 6). The attempt was not checked. The `Retry-After` header
 gives the seconds until the next attempt is checked; the wait doubles with every further
 failure, up to 15 minutes (registrations: one hour). It is a backoff, never a lockout.
+Attempts from a session (a step-up, the confirmation of an authenticator, a password change) have a
+count of their own per account, which failed logins do not raise (ADR 0027).
 Wrong second-factor codes have an own, persistent rule (ADR 0020 addendum): after five in a row
 the authenticator app is paused for 1 minute, doubling with every further wrong code up to 6
 hours, and locked at 20 ([second-factor-locked](#second-factor-locked)); the answer says that a

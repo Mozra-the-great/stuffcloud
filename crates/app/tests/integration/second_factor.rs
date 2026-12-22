@@ -23,6 +23,10 @@
 //! - a rolling cap (#289): at most ten wrong codes of the authenticator app in any 24 hours,
 //!   whatever the owner's right codes in between did to the count in a row, `429` with the
 //!   seconds until the oldest is a day old, a recovery code is never held back;
+//! - the review of #305: failed logins of strangers never hold back a step-up, a confirmation or a
+//!   password change of a session, which has the guesses of the account rule and no more; an
+//!   error of the server uses no code up and counts nothing; a clock that was set back does not
+//!   break a step-up; a used recovery code tells how many are left;
 //! - the audit log and the answers hold no secret, code or hash.
 
 use axum::http::Method;
@@ -201,8 +205,7 @@ fn wrong_codes_in_a_row(app: &TestApp, user_id: i64, times: u32) {
         bytes[31] = 77;
         let hash = token_hash(&Token::from_bytes(bytes));
         let now = app.state.now_millis();
-        let _id = app.db.create_challenge(user_id, &hash, now).unwrap();
-        let _outcome = app.db.complete_challenge(&hash, &stranger, now).unwrap();
+        let _outcome = app.second_step_in_db(user_id, &hash, &stranger, now);
     }
 }
 
@@ -467,6 +470,8 @@ async fn a_code_completes_the_login_once() {
     assert_eq!(done.status.as_u16(), 200, "{}", done.text());
     assert_eq!(done.json()["authenticated"], true);
     assert_eq!(done.json()["user"]["login"], "alice");
+    // No recovery code was used, so the answer says nothing about them.
+    assert!(done.json().get("recovery_codes_remaining").is_none());
     assert!(cookie(&done, "__Host-stuffcloud-session").is_some());
     assert!(cookie(&done, "__Host-stuffcloud-csrf").is_some());
     let browser = browser_of(&done);
@@ -611,6 +616,8 @@ async fn a_recovery_code_logs_in_once() {
     let spelled = alice.codes[2].to_lowercase().replace('-', " ");
     let done = second(&app, &challenge, &spelled).await;
     assert_eq!(done.status.as_u16(), 200, "{}", done.text());
+    // The answer says how many are left (ADR 0020, decision 6), like the state.
+    assert_eq!(done.json()["recovery_codes_remaining"], 9);
     let browser = browser_of(&done);
     let state = app.call(Method::GET, STATE, &browser, None).await;
     assert_eq!(state.json()["recovery_codes_remaining"], 9);
@@ -961,6 +968,7 @@ async fn the_step_up_of_an_account_with_a_second_factor_needs_a_code() {
         Some(&json!({"password": PASSPHRASE, "code": right})),
     )
     .await;
+    assert!(granted.json().get("recovery_codes_remaining").is_none());
     browser = rotated(&browser, &granted);
     let replay = post(
         &app,
@@ -980,6 +988,7 @@ async fn the_step_up_of_an_account_with_a_second_factor_needs_a_code() {
         Some(&json!({"password": PASSPHRASE, "code": alice.codes[0]})),
     )
     .await;
+    assert_eq!(by_recovery.json()["recovery_codes_remaining"], 9);
     browser = rotated(&browser, &by_recovery);
     app.clock.advance(STEP_UP_MS);
     let used_up = post(
@@ -1794,9 +1803,8 @@ async fn the_cap_holds_for_a_step_up_and_a_recovery_code_is_the_way_out() {
     for n in 0..10_u8 {
         let at = now - hours(20) + i64::from(n) * hours(2);
         let token = token_hash(&Token::from_bytes([n + 40; 32]));
-        let _expires = app.db.create_challenge(alice.user.id, &token, at).unwrap();
         let wrong = SecondFactor::parse(&digits(&alice.secret, at + 10 * STEP_MS)).unwrap();
-        let _outcome = app.db.complete_challenge(&token, &wrong, at).unwrap();
+        let _outcome = app.second_step_in_db(alice.user.id, &token, &wrong, at);
     }
     assert_eq!(failed_attempts(&app, alice.user.id), 10);
     // A step-up with the right code is not checked: the first wrong code is 20 hours old.
@@ -1840,4 +1848,238 @@ async fn the_cap_holds_for_a_step_up_and_a_recovery_code_is_the_way_out() {
     .await;
     again.assert_problem(429, "too-many-requests");
     assert_eq!(again.header("retry-after"), Some("14400"));
+}
+
+// ---- the review of the second factor (#305, ADR 0020 addendum, ADR 0027) ----
+
+/// A write of `browser` from a client address.
+async fn write_from(
+    app: &TestApp,
+    from: [u8; 4],
+    browser: &Browser,
+    path: &str,
+    body: &Value,
+) -> Reply {
+    app.send(request_from(
+        Some(from),
+        path,
+        &browser.write_headers(),
+        body,
+    ))
+    .await
+}
+
+/// Eleven failed logins for alice from eleven addresses, after which her account waits for
+/// everybody who is not logged in. `typed` is a name of hers that nobody has failed with yet (the
+/// typed names have counts of their own).
+async fn strangers_trip_the_account_rule(app: &TestApp, typed: &str) {
+    for n in 0..11 {
+        let _refused = login_from(app, [203, 0, 113, n], typed, "guess").await;
+    }
+    login_from(app, [203, 0, 113, 200], typed, PASSPHRASE)
+        .await
+        .assert_problem(429, "too-many-requests");
+}
+
+#[tokio::test]
+async fn failed_logins_of_strangers_never_hold_back_the_owners_session() {
+    let app = TestApp::frozen(Policy::Production);
+    let user = account(&app, "alice", "alice@example.com", Role::User, PASSPHRASE).await;
+    let browser = app.session_for(user.id);
+    // The owner is on the move: no address of hers is known for the account.
+    let begun = write_from(&app, [192, 0, 2, 1], &browser, TOTP, &json!({})).await;
+    assert_eq!(begun.status.as_u16(), 201, "{}", begun.text());
+    let secret = Secret::parse(begun.json()["secret"].as_str().unwrap()).unwrap();
+    strangers_trip_the_account_rule(&app, "alice").await;
+    let code = json!({"code": now_digits(&app, &secret)});
+    let confirmed = write_from(&app, [192, 0, 2, 2], &browser, CONFIRM, &code).await;
+    assert_eq!(confirmed.status.as_u16(), 200, "{}", confirmed.text());
+    let recovery = confirmed.json()["codes"][0].clone();
+    let browser = rotated(&browser, &confirmed);
+    // The confirmation is no login and forgets nothing: the account still waits, the step-up
+    // does not.
+    let body = json!({"password": PASSPHRASE, "code": recovery});
+    let stepped = write_from(&app, [192, 0, 2, 3], &browser, STEP_UP, &body).await;
+    let browser = rotated(&browser, &stepped);
+    // The same for the password change.
+    strangers_trip_the_account_rule(&app, "alice@example.com").await;
+    let body = json!({"current_password": PASSPHRASE, "new_password": "a brand new passphrase"});
+    let changed = write_from(&app, [192, 0, 2, 4], &browser, PASSWORD, &body).await;
+    assert_eq!(changed.status.as_u16(), 204, "{}", changed.text());
+}
+
+/// The other side: whoever holds a stolen session cannot guess the password without end, from
+/// however many addresses, and the three routes share the one count.
+#[tokio::test]
+async fn a_stolen_session_gets_the_guesses_of_the_account_rule_and_no_more() {
+    let app = TestApp::frozen(Policy::Production);
+    let user = account(&app, "alice", "alice@example.com", Role::User, PASSPHRASE).await;
+    let home = [192, 0, 2, 1];
+    // The owner's address is known for the account.
+    assert_eq!(
+        login_from(&app, home, "alice", PASSPHRASE)
+            .await
+            .status
+            .as_u16(),
+        200
+    );
+    let stolen = app.session_for(user.id);
+    let begun = post(&app, TOTP, &stolen.write_headers(), None).await;
+    assert_eq!(begun.status.as_u16(), 201);
+    let secret = Secret::parse(begun.json()["secret"].as_str().unwrap()).unwrap();
+    for n in 0..5 {
+        let body = json!({"password": format!("guess number {n}")});
+        write_from(&app, [203, 0, 113, n], &stolen, STEP_UP, &body)
+            .await
+            .assert_problem(422, "validation-failed");
+        let body = json!({"current_password": format!("guess number {n}"), "new_password": "a brand new passphrase"});
+        write_from(&app, [198, 51, 100, n], &stolen, PASSWORD, &body)
+            .await
+            .assert_problem(422, "validation-failed");
+    }
+    let wrong = json!({"code": wrong_now(&app, &secret)});
+    write_from(&app, [203, 0, 113, 50], &stolen, CONFIRM, &wrong)
+        .await
+        .assert_problem(422, "validation-failed");
+    // Eleven were checked. The next one waits on every route and from every address, the known
+    // one of the owner included, right or wrong.
+    let password = json!({"password": PASSPHRASE});
+    let change = json!({"current_password": PASSPHRASE, "new_password": "a brand new passphrase"});
+    let code = json!({"code": now_digits(&app, &secret)});
+    for from in [[203, 0, 113, 99], home] {
+        for (path, body) in [(STEP_UP, &password), (PASSWORD, &change), (CONFIRM, &code)] {
+            let waiting = write_from(&app, from, &stolen, path, body).await;
+            waiting.assert_problem(429, "too-many-requests");
+            assert_eq!(waiting.header("retry-after"), Some("1"), "{path}");
+        }
+    }
+    // A backoff, not a lockout: after the wait the right password is checked.
+    app.clock.advance(1000);
+    let stepped = write_from(&app, home, &stolen, STEP_UP, &password).await;
+    let _browser = rotated(&stolen, &stepped);
+}
+
+/// The rolling cap of #289 holds for a step-up from any number of sessions and addresses:
+/// ten wrong codes in a day, then no code is checked.
+#[tokio::test]
+async fn wrong_codes_from_sessions_still_end_at_the_rolling_cap() {
+    let app = TestApp::frozen(Policy::Production);
+    let alice = enrol(&app, "alice").await;
+    for n in 0..10 {
+        app.clock.advance(2 * 3_600_000);
+        let browser = app.session_for(alice.user.id);
+        let body = json!({"password": PASSPHRASE, "code": wrong_now(&app, &alice.secret)});
+        write_from(&app, [203, 0, 113, n], &browser, STEP_UP, &body)
+            .await
+            .assert_problem(422, "validation-failed");
+    }
+    let browser = app.session_for(alice.user.id);
+    let body = json!({"password": PASSPHRASE, "code": now_digits(&app, &alice.secret)});
+    let capped = write_from(&app, [203, 0, 113, 99], &browser, STEP_UP, &body).await;
+    let problem = capped.problem(429, "too-many-requests");
+    // The first wrong code is 18 hours old.
+    assert_eq!(capped.header("retry-after"), Some("21600"), "{problem}");
+}
+
+/// Makes the statements of the app that match `event` fail until [`repair`].
+fn break_statement(app: &TestApp, event: &str) {
+    app.sql(&format!(
+        "CREATE TRIGGER injected BEFORE {event} BEGIN SELECT RAISE(ABORT, 'injected failure'); END;"
+    ));
+}
+
+fn repair(app: &TestApp) {
+    app.sql("DROP TRIGGER injected;");
+}
+
+#[tokio::test]
+async fn a_login_that_fails_in_the_server_uses_no_code_up_and_counts_nothing() {
+    let app = TestApp::frozen(Policy::Production);
+    let alice = enrol(&app, "alice").await;
+    app.clock.advance(STEP_MS);
+    let by_code = challenge_of(&app, "alice").await;
+    let by_recovery = challenge_of(&app, "alice").await;
+    let attempts = [
+        (by_code, now_digits(&app, &alice.secret)),
+        (by_recovery, alice.codes[0].clone()),
+    ];
+    let before = app.state.accounts().throttles().sizes();
+    break_statement(&app, "INSERT ON sessions");
+    for (challenge, code) in &attempts {
+        let failed = second(&app, challenge, code).await;
+        assert_eq!(failed.status.as_u16(), 500, "{}", failed.text());
+        assert!(failed.set_cookies().is_empty());
+        assert!(!failed.text().contains("injected"), "{}", failed.text());
+    }
+    repair(&app);
+    assert_eq!(failed_attempts(&app, alice.user.id), 0);
+    assert_eq!(app.state.accounts().throttles().sizes(), before);
+    assert_eq!(app.db.session_count(alice.user.id).unwrap(), 1);
+    // The same requests, sent again, log in.
+    for (challenge, code) in &attempts {
+        let done = second(&app, challenge, code).await;
+        assert_eq!(done.status.as_u16(), 200, "{}", done.text());
+    }
+    assert_eq!(app.db.session_count(alice.user.id).unwrap(), 3);
+}
+
+#[tokio::test]
+async fn a_step_up_or_a_confirmation_that_fails_in_the_server_costs_nothing() {
+    let app = TestApp::frozen(Policy::Production);
+    let user = account(&app, "alice", "alice@example.com", Role::User, PASSPHRASE).await;
+    let browser = app.session_for(user.id);
+    let begun = post(&app, TOTP, &browser.write_headers(), None).await;
+    let secret = Secret::parse(begun.json()["secret"].as_str().unwrap()).unwrap();
+    let code = json!({"code": now_digits(&app, &secret)});
+    break_statement(&app, "UPDATE OF token_hash ON sessions");
+    let failed = post(&app, CONFIRM, &browser.write_headers(), Some(&code)).await;
+    assert_eq!(failed.status.as_u16(), 500, "{}", failed.text());
+    assert_eq!(state_of(&app, &browser).await["totp"], "pending");
+    repair(&app);
+    let confirmed = post(&app, CONFIRM, &browser.write_headers(), Some(&code)).await;
+    let recovery = confirmed.json()["codes"][0].clone();
+    let browser = rotated(&browser, &confirmed);
+    let body = json!({"password": PASSPHRASE, "code": recovery});
+    break_statement(&app, "UPDATE OF token_hash ON sessions");
+    let failed = post(&app, STEP_UP, &browser.write_headers(), Some(&body)).await;
+    assert_eq!(failed.status.as_u16(), 500, "{}", failed.text());
+    assert!(failed.set_cookies().is_empty());
+    repair(&app);
+    // The session lives with its old tokens, nothing was counted, and the code is still good.
+    let state = state_of(&app, &browser).await;
+    assert_eq!(state["recovery_codes_remaining"], 10);
+    assert_eq!(state["failed_attempts"], 0);
+    assert_eq!(app.state.accounts().throttles().sizes(), [0, 0, 0, 0, 0]);
+    let granted = post(&app, STEP_UP, &browser.write_headers(), Some(&body)).await;
+    assert_eq!(granted.json()["recovery_codes_remaining"], 9);
+    let _browser = rotated(&browser, &granted);
+}
+
+#[tokio::test]
+async fn a_step_up_after_the_clock_was_set_back_answers_and_counts() {
+    let app = TestApp::frozen(Policy::Production);
+    let alice = enrol(&app, "alice").await;
+    // Ten minutes back: before the login of the session.
+    app.clock.advance(-10 * 60_000);
+    post(&app, RECOVERY, &alice.browser.write_headers(), None)
+        .await
+        .assert_problem(403, "step-up-required");
+    let granted = post(
+        &app,
+        STEP_UP,
+        &alice.browser.write_headers(),
+        Some(&json!({"password": PASSPHRASE, "code": alice.codes[0]})),
+    )
+    .await;
+    // Not a 500 after the commit: the new tokens arrive, and the session is fresh as the answer
+    // says, to the millisecond.
+    let browser = rotated(&alice.browser, &granted);
+    assert_eq!(granted.json()["expires_at"], "2025-11-18T23:55:00Z");
+    app.clock.advance(STEP_UP_MS - 1);
+    let fresh = post(&app, RECOVERY, &browser.write_headers(), None).await;
+    assert_eq!(fresh.status.as_u16(), 200, "{}", fresh.text());
+    app.clock.advance(1);
+    post(&app, RECOVERY, &browser.write_headers(), None)
+        .await
+        .assert_problem(403, "step-up-required");
 }

@@ -34,9 +34,17 @@
 //! confirming ends them, switching off ends them when the authenticator was active.
 //!
 //! Every attempt at a code or a password is throttled like the password step of a login
-//! ([`crate::throttle`]): by client address and by the account's id, a wrong one is a failure,
-//! and the account's count is shared with the password step. A challenge also ends after five
-//! wrong codes. Every wrong second step gets the same answer, whatever the reason.
+//! ([`crate::throttle`]): by client address and by account, a wrong one is a failure. The second
+//! step of a login shares the account's count with the password step. A step-up and the
+//! confirmation of an authenticator come from a session of the account and are held back only
+//! by the count of the account's sessions, never by the failed logins of strangers (#305, ADR
+//! 0027). A challenge also ends after five wrong codes. Every wrong second step gets the same
+//! answer, whatever the reason.
+//!
+//! **An error of the server costs the person nothing** (#305): the code, the challenge and the
+//! session of a login (the mark and the new tokens of a step-up) are one transaction, everything
+//! else that can fail is done before it, and an attempt that ends in an error is refunded in the
+//! throttles (`or_refund` in `accounts.rs`).
 //!
 //! **Wrong codes in a row** are also counted for good, per account (ADR 0020 addendum, #283):
 //! only a holder of the password can raise the count (the second step needs a challenge, a
@@ -62,6 +70,8 @@
 //! holder of the password can raise the count (the second step needs a challenge, a step-up the
 //! password), so it tells a stranger nothing.
 
+use std::fmt;
+
 use axum::Json;
 use axum::body::Body;
 use axum::extract::State;
@@ -72,22 +82,22 @@ use serde::Serialize;
 use stuffcloud_core::field::FieldErrorCode;
 use stuffcloud_core::recovery::{CODE_BYTES, COUNT, RecoveryCode, SALT_BYTES, set_from};
 use stuffcloud_core::second_factor::{
-    SecondFactor, SecondFactorLoginRequest, StepUpRequest, TotpConfirmRequest, fresh_until,
-    pending_totp_expires_at,
+    SecondFactor, SecondFactorLoginRequest, StepUpRequest, TotpConfirmRequest,
+    pending_totp_expires_at, step_up_expires_at,
 };
 use stuffcloud_core::token::Token;
 use stuffcloud_core::totp::{Code, Secret, provisioning_uri};
 use stuffcloud_db::{
-    Blocked, ChallengeOutcome, Confirmation, Disabling, Enrolment, Failure, RecoveryEntry,
-    SecondFactorStatus, Session, StepUpOutcome, TotpState, User, recovery_entry, token_hash,
+    Blocked, Confirmation, Disabling, Enrolment, Failure, RecoveryEntry, SecondFactorStatus,
+    SecondStep, Session, StepUpOutcome, TotpState, Used, User, recovery_entry, token_hash,
 };
 use utoipa::ToSchema;
 
 use crate::accounts::{
-    REASON_LOGIN_FAILED, audit_failed_login, caller, client_of, field, parse_body,
-    session_response, stored_password, throttled, verify_reserved,
+    REASON_LOGIN_FAILED, audit_failed_login, caller, client_of, field, logged_in_response,
+    or_refund, parse_body, stored_password, throttled, verify_reserved,
 };
-use crate::auth::{IssuedTokens, note_rejection, set_rotated_cookies, start_session_for_password};
+use crate::auth::{IssuedTokens, new_session, note_rejection, session_ended, set_rotated_cookies};
 use crate::mail::FailureJob;
 use crate::problem::{Problem, ProblemBody, ProblemKind};
 use crate::resource::rfc3339;
@@ -156,7 +166,7 @@ pub struct SecondFactorState {
 }
 
 /// `POST /api/v1/account/totp`: the one time the secret is shown.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
+#[derive(Clone, PartialEq, Eq, Serialize, ToSchema)]
 pub struct TotpEnrolment {
     /// The secret in base32 (20 random bytes), for apps that take it typed.
     #[schema(example = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ")]
@@ -175,8 +185,21 @@ pub struct TotpEnrolment {
     pub expires_at: String,
 }
 
+/// Leaves the secret and the URI that contains it out.
+impl fmt::Debug for TotpEnrolment {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("TotpEnrolment")
+            .field("issuer", &self.issuer)
+            .field("algorithm", &self.algorithm)
+            .field("digits", &self.digits)
+            .field("period", &self.period)
+            .field("expires_at", &self.expires_at)
+            .finish_non_exhaustive()
+    }
+}
+
 /// `POST /api/v1/account/recovery-codes`: the one time the codes are shown.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
+#[derive(Clone, PartialEq, Eq, Serialize, ToSchema)]
 pub struct RecoveryCodes {
     /// Ten codes, each usable once, written `ABCD-EFGH-IJKL-MNOP`. Only their hashes are
     /// stored: nothing can show them again.
@@ -185,9 +208,18 @@ pub struct RecoveryCodes {
     pub generated_at: String,
 }
 
+/// Leaves the codes out.
+impl fmt::Debug for RecoveryCodes {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("RecoveryCodes")
+            .field("generated_at", &self.generated_at)
+            .finish_non_exhaustive()
+    }
+}
+
 /// `POST /api/v1/account/totp/confirm`: the one time the recovery codes are shown, and the new
 /// CSRF token of the session that confirmed (its tokens were rotated).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
+#[derive(Clone, PartialEq, Eq, Serialize, ToSchema)]
 pub struct TotpConfirmed {
     /// Ten codes, each usable once, written `ABCD-EFGH-IJKL-MNOP`. Only their hashes are
     /// stored: nothing can show them again.
@@ -200,9 +232,18 @@ pub struct TotpConfirmed {
     pub csrf_token: String,
 }
 
+/// Leaves the codes and the CSRF token out.
+impl fmt::Debug for TotpConfirmed {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("TotpConfirmed")
+            .field("generated_at", &self.generated_at)
+            .finish_non_exhaustive()
+    }
+}
+
 /// `DELETE /api/v1/account/totp`: the new CSRF token of the session that switched the
 /// authenticator off (its tokens were rotated).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
+#[derive(Clone, PartialEq, Eq, Serialize, ToSchema)]
 pub struct RotatedSession {
     /// Send this in the `X-CSRF-Token` header of every write from now on; the matching cookie
     /// is set by this answer. The CSRF token of the request no longer works.
@@ -210,9 +251,16 @@ pub struct RotatedSession {
     pub csrf_token: String,
 }
 
+/// Leaves the CSRF token out.
+impl fmt::Debug for RotatedSession {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("RotatedSession").finish_non_exhaustive()
+    }
+}
+
 /// `POST /api/v1/auth/login` for an account with a second factor (202): the password was right,
 /// the login is not complete.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
+#[derive(Clone, PartialEq, Eq, Serialize, ToSchema)]
 pub struct SecondFactorChallenge {
     /// Always `true`: tells this answer from a started session.
     pub second_factor_required: bool,
@@ -225,8 +273,19 @@ pub struct SecondFactorChallenge {
     pub methods: Vec<String>,
 }
 
+/// Leaves the challenge out.
+impl fmt::Debug for SecondFactorChallenge {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("SecondFactorChallenge")
+            .field("second_factor_required", &self.second_factor_required)
+            .field("expires_at", &self.expires_at)
+            .field("methods", &self.methods)
+            .finish_non_exhaustive()
+    }
+}
+
 /// `POST /api/v1/auth/step-up`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
+#[derive(Clone, PartialEq, Eq, Serialize, ToSchema)]
 pub struct StepUpState {
     /// Until when the session counts as freshly authenticated (RFC 3339, UTC).
     pub expires_at: String,
@@ -235,6 +294,19 @@ pub struct StepUpState {
     /// request no longer works.
     #[schema(example = "0f1e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c4b5a69788796a5b4c3d2e1f0")]
     pub csrf_token: String,
+    /// How many recovery codes are left; only when the step-up used one (`GET /api/v1/account/second-factor` always says it).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub recovery_codes_remaining: Option<u64>,
+}
+
+/// Leaves the CSRF token out.
+impl fmt::Debug for StepUpState {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("StepUpState")
+            .field("expires_at", &self.expires_at)
+            .field("recovery_codes_remaining", &self.recovery_codes_remaining)
+            .finish_non_exhaustive()
+    }
 }
 
 /// Fresh random bytes.
@@ -311,10 +383,14 @@ fn note_failure(state: &AppState, user_id: i64, failure: Failure, method: &str) 
     }
 }
 
-/// The answer to a request whose session ended while it was being handled (a logout in
-/// parallel): nothing was changed.
-fn session_ended() -> Problem {
-    Problem::with_detail(ProblemKind::Unauthenticated, "the session has ended")
+/// A count of recovery codes as the answers carry it.
+fn shown_count(count: usize) -> u64 {
+    u64::try_from(count).unwrap_or(u64::MAX)
+}
+
+/// How many recovery codes an answer says are left: only when `used` is one of them.
+fn codes_left(used: Used) -> Option<u64> {
+    used.recovery_codes_remaining().map(shown_count)
 }
 
 fn describe_state(status: SecondFactorStatus) -> Result<SecondFactorState, Problem> {
@@ -325,8 +401,7 @@ fn describe_state(status: SecondFactorStatus) -> Result<SecondFactorState, Probl
             TotpState::Active => TotpStatus::Active,
         },
         enabled_at: status.enabled_at.map(rfc3339).transpose()?,
-        recovery_codes_remaining: u64::try_from(status.recovery_codes_remaining)
-            .unwrap_or(u64::MAX),
+        recovery_codes_remaining: shown_count(status.recovery_codes_remaining),
         recovery_codes_generated_at: status
             .recovery_codes_generated_at
             .map(rfc3339)
@@ -373,6 +448,7 @@ async fn begin_inner(state: &AppState, request: Request<Body>) -> Result<Respons
     let secret = Secret::from_bytes(random()?);
     let issuer = state.auth().app_origin.host().to_owned();
     let now = state.now_millis();
+    let expires_at = rfc3339(pending_totp_expires_at(now))?;
     let stored = secret.clone();
     match state
         .db(move |db| db.begin_totp(user_id, &stored, Some(session_id), now))
@@ -396,7 +472,7 @@ async fn begin_inner(state: &AppState, request: Request<Body>) -> Result<Respons
             algorithm: "SHA1".to_owned(),
             digits: stuffcloud_core::totp::DIGITS,
             period: stuffcloud_core::totp::PERIOD_SECS,
-            expires_at: rfc3339(pending_totp_expires_at(now))?,
+            expires_at,
         }),
     )
         .into_response())
@@ -433,16 +509,19 @@ async fn confirm_inner(state: &AppState, request: Request<Body>) -> Result<Respo
     let client = client_of(state, &parts);
     let method = parts.method.as_str();
     let now = state.now_millis();
-    let reservation = state
-        .accounts()
-        .throttles()
-        .reserve_login(client.bucket, id_key(user_id), false, now)
-        .map_err(|wait| throttled(state, wait, method))?;
+    // Everything the answer shows is made before the authenticator is activated: an error after
+    // that would leave an account whose recovery codes nobody has seen.
     let (codes, entries) = new_recovery_set()?;
+    let shown = show_codes(&codes, now)?;
     let tokens = IssuedTokens::generate()?;
     let rotation = tokens.rotation();
     let session_id = session.id;
-    let confirmation = state
+    let reservation = state
+        .accounts()
+        .throttles()
+        .reserve_in_session(client.bucket, user_id, now)
+        .map_err(|wait| throttled(state, wait, method))?;
+    let confirmed = state
         .db(move |db| {
             db.confirm_totp(
                 user_id,
@@ -453,11 +532,11 @@ async fn confirm_inner(state: &AppState, request: Request<Body>) -> Result<Respo
                 now,
             )
         })
-        .await?;
+        .await;
+    let (reservation, confirmation) = or_refund(reservation, confirmed)?;
     match confirmation {
         Confirmation::Confirmed { .. } => {
             reservation.refund();
-            let shown = show_codes(&codes, now)?;
             let mut response = Json(TotpConfirmed {
                 codes: shown.codes,
                 generated_at: shown.generated_at,
@@ -588,11 +667,12 @@ async fn regenerate_inner(state: &AppState, request: Request<Body>) -> Result<Re
     let user_id = user.id;
     let (codes, entries) = new_recovery_set()?;
     let now = state.now_millis();
+    let shown = show_codes(&codes, now)?;
     let replaced = state
         .db(move |db| db.regenerate_recovery_codes(user_id, &entries, now))
         .await?;
     if replaced {
-        Ok(Json(show_codes(&codes, now)?).into_response())
+        Ok(Json(shown).into_response())
     } else {
         Err(Problem::with_detail(
             ProblemKind::Conflict,
@@ -653,20 +733,21 @@ async fn login_second_inner(state: &AppState, request: Request<Body>) -> Result<
     let method = parts.method.as_str();
     let client = client_of(state, &parts);
     let now = state.now_millis();
-    let mut reservation = state
+    let challenge = Token::parse(form.challenge.as_bytes())
+        .map(|token| token_hash(&token))
+        .map_err(|error| Problem::internal(&error))?;
+    let factor = SecondFactor::parse(&form.code).map_err(|error| Problem::internal(&error))?;
+    let reservation = state
         .accounts()
         .throttles()
         .reserve_client(client.bucket, now)
         .map_err(|wait| throttled(state, wait, method))?
         .with_exemptions(client.exemptions);
-    let challenge = Token::parse(form.challenge.as_bytes())
-        .map(|token| token_hash(&token))
-        .map_err(|error| Problem::internal(&error))?;
-    let factor = SecondFactor::parse(&form.code).map_err(|error| Problem::internal(&error))?;
-    let Some(user_id) = state
+    let owner = state
         .db(move |db| db.challenge_owner(&challenge, now))
-        .await?
-    else {
+        .await;
+    let (mut reservation, owner) = or_refund(reservation, owner)?;
+    let Some(user_id) = owner else {
         reservation.failed(now);
         note_rejection(state, REASON_LOGIN_FAILED, method);
         return Err(invalid_second_factor());
@@ -676,53 +757,52 @@ async fn login_second_inner(state: &AppState, request: Request<Body>) -> Result<
         reservation.refund();
         return Err(throttled(state, wait, method));
     }
-    // The password as it is before the code is checked: the session starts only while it is
-    // unchanged (#307). A reset or change before the check has ended the challenge already.
-    let password = stored_password(state, user_id).await?.unwrap_or_default();
+    // What the login needs besides its transaction is read and made before it, so that nothing
+    // is left to fail once the code is used up (#305).
+    let profile = state.db(move |db| db.profile(user_id)).await;
+    let (reservation, profile) = or_refund(reservation, profile)?;
+    let (reservation, tokens) = or_refund(reservation, IssuedTokens::generate())?;
+    let new = new_session(state, &parts, user_id, &tokens);
+    let timeouts = state.auth().timeouts;
     let outcome = state
-        .db(move |db| db.complete_challenge(&challenge, &factor, now))
-        .await?;
-    let user_id = match outcome {
-        ChallengeOutcome::Accepted { user_id, .. } => user_id,
-        ChallengeOutcome::Rejected { user_id, failure } => {
+        .db(move |db| db.complete_second_step(&challenge, &factor, &new, &timeouts, now))
+        .await;
+    let (mut reservation, outcome) = or_refund(reservation, outcome)?;
+    match outcome {
+        SecondStep::LoggedIn { session, used } => {
+            // The login is complete: the address becomes known for every name the person may
+            // type in the password step (the login name and the e-mail address) and for the
+            // account itself, as after a login without a second factor.
+            if let Some(profile) = profile {
+                for typed in std::iter::once(&profile.user.login).chain(profile.email.as_ref()) {
+                    reservation.remember(account_key(typed));
+                }
+            }
+            reservation.succeeded(now);
+            logged_in_response(state, StatusCode::OK, &session, &tokens, codes_left(used))
+        }
+        SecondStep::Rejected(failure) => {
             // Counted by the database (and audited there, unsampled) in the transaction that
             // checked the code: "password right, code wrong".
             reservation.failed(now);
             note_failure(state, user_id, failure, method);
-            return Err(invalid_second_factor());
+            Err(invalid_second_factor())
         }
-        ChallengeOutcome::Blocked { blocked, .. } => {
+        SecondStep::Blocked(blocked) => {
             // Nothing was checked, so nothing was guessed: the account's count is not raised.
             // The attempt still cost a write transaction, so the address pays a failure.
             reservation.blocked(now);
-            return Err(blocked_problem(state, blocked, method));
+            Err(blocked_problem(state, blocked, method))
         }
-        ChallengeOutcome::Unknown => {
+        // The challenge ended since it was looked up (used up, expired, or a change of the
+        // password took it along, #307).
+        SecondStep::Unknown => {
             reservation.failed(now);
             note_rejection(state, REASON_LOGIN_FAILED, method);
             audit_failed_login(state, user_id);
-            return Err(invalid_second_factor());
-        }
-    };
-    let Some((session, tokens)) =
-        start_session_for_password(state, &parts, user_id, password).await?
-    else {
-        // The password changed after the code was checked: the login fails like one whose
-        // challenge a reset ended.
-        reservation.failed(now);
-        note_rejection(state, REASON_LOGIN_FAILED, method);
-        return Err(invalid_second_factor());
-    };
-    // The login is complete: the address becomes known for every name the person may type in
-    // the password step (the login name and the e-mail address) and for the account itself, as
-    // after a login without a second factor.
-    if let Some(profile) = state.db(move |db| db.profile(user_id)).await? {
-        for typed in std::iter::once(&profile.user.login).chain(profile.email.as_ref()) {
-            reservation.remember(account_key(typed));
+            Err(invalid_second_factor())
         }
     }
-    reservation.succeeded(now);
-    session_response(state, StatusCode::OK, &session, &tokens)
 }
 
 /// `POST /api/v1/auth/login/second-factor`.
@@ -736,7 +816,7 @@ async fn login_second_inner(state: &AppState, request: Request<Body>) -> Result<
     ),
     request_body(content = SecondFactorLoginRequest, description = "The challenge of the password step, and a code of the authenticator app or a recovery code"),
     responses(
-        (status = 200, description = "Logged in: the new session and its CSRF token (sets both cookies; the previous session of the browser has ended)", body = SessionState),
+        (status = 200, description = "Logged in: the new session and its CSRF token (sets both cookies; the previous session of the browser has ended). `recovery_codes_remaining` says how many recovery codes are left when one was used", body = SessionState),
         (status = 400, description = "Malformed body", body = ProblemBody, content_type = "application/problem+json"),
         (status = 401, description = "The code is wrong, or the challenge is unknown, used up (five wrong codes) or expired: the same answer for all of them", body = ProblemBody, content_type = "application/problem+json"),
         (status = 403, description = "Origin or CSRF check failed, or the authenticator app is locked after 20 wrong codes in a row (second-factor-locked): a recovery code works, and so does the operator's reset", body = ProblemBody, content_type = "application/problem+json"),
@@ -771,9 +851,10 @@ async fn step_up_inner(state: &AppState, request: Request<Body>) -> Result<Respo
     let reservation = state
         .accounts()
         .throttles()
-        .reserve_login(client.bucket, id_key(user_id), false, state.now_millis())
+        .reserve_in_session(client.bucket, user_id, state.now_millis())
         .map_err(|wait| throttled(state, wait, method))?;
-    let stored = stored_password(state, user_id).await?;
+    let stored = stored_password(state, user_id).await;
+    let (reservation, stored) = or_refund(reservation, stored)?;
     let (reservation, verdict) = verify_reserved(
         state,
         reservation,
@@ -793,20 +874,22 @@ async fn step_up_inner(state: &AppState, request: Request<Body>) -> Result<Respo
     }
     let now = state.now_millis();
     let session_id = session.id;
-    let tokens = IssuedTokens::generate()?;
+    // Nothing may fail once the rotation is committed: the person would be logged out with the
+    // code spent. The step-up counts from `now`, whatever the clock said at the login (#305).
+    let (reservation, expires_at) = or_refund(reservation, rfc3339(step_up_expires_at(now)))?;
+    let (reservation, tokens) = or_refund(reservation, IssuedTokens::generate())?;
     let rotation = tokens.rotation();
     let outcome = state
         .db(move |db| db.step_up(session_id, user_id, factor.as_ref(), Some(&rotation), now))
-        .await?;
+        .await;
+    let (reservation, outcome) = or_refund(reservation, outcome)?;
     match outcome {
-        StepUpOutcome::Granted => {
+        StepUpOutcome::Granted { used } => {
             reservation.succeeded(now);
-            // The session as it is now: stepped up at `now`, with new tokens.
-            let until = fresh_until(session.created_at, Some(now), now)
-                .ok_or_else(|| Problem::internal(&"a step-up that is not fresh"))?;
             let mut response = Json(StepUpState {
-                expires_at: rfc3339(until)?,
+                expires_at,
                 csrf_token: tokens.csrf.to_hex(),
+                recovery_codes_remaining: used.and_then(codes_left),
             })
             .into_response();
             set_rotated_cookies(state, &mut response, &session, &tokens);
@@ -838,10 +921,7 @@ async fn step_up_inner(state: &AppState, request: Request<Body>) -> Result<Respo
         }
         StepUpOutcome::NoSession => {
             reservation.refund();
-            Err(Problem::with_detail(
-                ProblemKind::Unauthenticated,
-                "there is no session",
-            ))
+            Err(session_ended())
         }
     }
 }
@@ -857,9 +937,9 @@ async fn step_up_inner(state: &AppState, request: Request<Body>) -> Result<Respo
     ),
     request_body(content = StepUpRequest, description = "The password again, and a code of the authenticator app or a recovery code when the account has a second factor"),
     responses(
-        (status = 200, description = "The session counts as freshly authenticated until `expires_at`, and it got new tokens (both cookies are set, the new CSRF token is in the body; the old session token and CSRF token are dead)", body = StepUpState),
+        (status = 200, description = "The session counts as freshly authenticated until `expires_at`, and it got new tokens (both cookies are set, the new CSRF token is in the body; the old session token and CSRF token are dead). `recovery_codes_remaining` says how many recovery codes are left when one was used", body = StepUpState),
         (status = 400, description = "Malformed body", body = ProblemBody, content_type = "application/problem+json"),
-        (status = 401, description = "No session", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 401, description = "Not authenticated, or the session ended while the request was handled (nothing was changed)", body = ProblemBody, content_type = "application/problem+json"),
         (status = 403, description = "A browser session is needed (not an API token), the Origin or CSRF check failed, or the authenticator app is locked after 20 wrong codes in a row (second-factor-locked): a recovery code works", body = ProblemBody, content_type = "application/problem+json"),
         (status = 415, description = "Body is not JSON", body = ProblemBody, content_type = "application/problem+json"),
         (status = 422, description = "Invalid fields: a wrong password, a missing or wrong code", body = ProblemBody, content_type = "application/problem+json"),
@@ -876,6 +956,165 @@ pub async fn step_up(State(state): State<AppState>, request: Request<Body>) -> R
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    use axum::body::to_bytes;
+    use stuffcloud_core::session::{Role, UserKind};
+    use stuffcloud_core::totp::{code_at, step_at};
+
+    use crate::auth::{Authentication, new_token};
+
+    const PASSWORD: &str = "a long enough passphrase";
+
+    /// #305: what `{:?}` prints of the answers that carry a secret, one by one.
+    #[test]
+    fn the_debug_output_of_the_answers_shows_no_secret() {
+        let secret = "A".repeat(32);
+        let at = "2025-11-19T00:00:00Z";
+        let enrolment = TotpEnrolment {
+            secret: secret.clone(),
+            uri: format!("otpauth://totp/x?secret={secret}"),
+            issuer: "app.example.com".to_owned(),
+            algorithm: "SHA1".to_owned(),
+            digits: 6,
+            period: 30,
+            expires_at: at.to_owned(),
+        };
+        assert_eq!(
+            format!("{enrolment:?}"),
+            format!(
+                "TotpEnrolment {{ issuer: \"app.example.com\", algorithm: \"SHA1\", digits: 6, period: 30, expires_at: {at:?}, .. }}"
+            )
+        );
+        let codes = vec!["AAAA-BBBB-CCCC-DDDD".to_owned()];
+        let shown = RecoveryCodes {
+            codes: codes.clone(),
+            generated_at: at.to_owned(),
+        };
+        assert_eq!(
+            format!("{shown:?}"),
+            format!("RecoveryCodes {{ generated_at: {at:?}, .. }}")
+        );
+        let confirmed = TotpConfirmed {
+            codes,
+            generated_at: at.to_owned(),
+            csrf_token: "5".repeat(64),
+        };
+        assert_eq!(
+            format!("{confirmed:?}"),
+            format!("TotpConfirmed {{ generated_at: {at:?}, .. }}")
+        );
+        let rotated = RotatedSession {
+            csrf_token: "5".repeat(64),
+        };
+        assert_eq!(format!("{rotated:?}"), "RotatedSession { .. }");
+        let challenge = SecondFactorChallenge {
+            second_factor_required: true,
+            challenge: "5".repeat(64),
+            expires_at: at.to_owned(),
+            methods: vec!["totp".to_owned()],
+        };
+        assert_eq!(
+            format!("{challenge:?}"),
+            format!(
+                "SecondFactorChallenge {{ second_factor_required: true, expires_at: {at:?}, methods: [\"totp\"], .. }}"
+            )
+        );
+        let stepped = StepUpState {
+            expires_at: at.to_owned(),
+            csrf_token: "5".repeat(64),
+            recovery_codes_remaining: Some(9),
+        };
+        assert_eq!(
+            format!("{stepped:?}"),
+            format!("StepUpState {{ expires_at: {at:?}, recovery_codes_remaining: Some(9), .. }}")
+        );
+    }
+
+    #[test]
+    fn only_a_recovery_code_says_how_many_are_left() {
+        assert_eq!(codes_left(Used::Totp), None);
+        assert_eq!(codes_left(Used::RecoveryCode { remaining: 0 }), Some(0));
+        assert_eq!(codes_left(Used::RecoveryCode { remaining: 9 }), Some(9));
+    }
+
+    /// A request of `session` as it reaches a handler behind the guard.
+    fn request_of(session: &Session, body: &serde_json::Value) -> Request<Body> {
+        let mut request = Request::builder()
+            .method("POST")
+            .uri("/")
+            .header("content-type", "application/json")
+            .body(Body::from(body.to_string()))
+            .unwrap();
+        let _previous = request
+            .extensions_mut()
+            .insert(Authentication::Session(session.clone()));
+        request
+    }
+
+    /// #305: a session that ends while its request is handled gets one answer from every route
+    /// that rotates it, changes nothing, and is no failed attempt.
+    #[tokio::test]
+    async fn a_session_that_ended_meanwhile_gets_one_answer_everywhere() {
+        let state = crate::state::tests::state();
+        let db = state.database();
+        let now = state.now_millis();
+        let alice = db
+            .create_user("alice", UserKind::Person, Role::User, None, now)
+            .unwrap();
+        let hash = state.accounts().passwords().hash_now(PASSWORD).unwrap();
+        let _ended = db.set_password(alice.id, &hash, None, now).unwrap();
+        let session = db
+            .create_session(
+                &stuffcloud_db::NewSession {
+                    user_id: alice.id,
+                    token_hash: token_hash(&new_token().unwrap()),
+                    csrf_hash: token_hash(&new_token().unwrap()),
+                    replaces: None,
+                    max_per_user: None,
+                },
+                &state.auth().timeouts,
+                now,
+            )
+            .unwrap();
+        let secret = Secret::from_bytes(random().unwrap());
+        assert_eq!(
+            db.begin_totp(alice.id, &secret, Some(session.id), now)
+                .unwrap(),
+            Enrolment::Started
+        );
+        // The guard has let the requests through, and then the session ends.
+        assert!(db.end_session(session.id, now).unwrap());
+        let step = u64::try_from(step_at(state.now_millis().div_euclid(1000))).unwrap();
+        let code = format!("{:06}", code_at(&secret, step).value());
+        let replies = [
+            step_up(
+                State(state.clone()),
+                request_of(&session, &serde_json::json!({"password": PASSWORD})),
+            )
+            .await,
+            confirm_totp(
+                State(state.clone()),
+                request_of(&session, &serde_json::json!({"code": code})),
+            )
+            .await,
+            disable_totp(
+                State(state.clone()),
+                request_of(&session, &serde_json::json!({})),
+            )
+            .await,
+        ];
+        for reply in replies {
+            assert_eq!(reply.status(), StatusCode::UNAUTHORIZED);
+            let bytes = to_bytes(reply.into_body(), usize::MAX).await.unwrap();
+            let problem: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+            assert_eq!(problem["detail"], "the session has ended");
+        }
+        assert_eq!(
+            db.second_factor_status(alice.id, now).unwrap().totp,
+            TotpState::Pending
+        );
+        assert_eq!(state.accounts().throttles().sizes(), [0, 0, 0, 0, 0]);
+    }
 
     #[test]
     fn a_recovery_set_has_ten_codes_each_with_a_salt_of_its_own() {

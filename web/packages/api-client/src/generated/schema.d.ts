@@ -1104,6 +1104,11 @@ export interface components {
              * @example 0f1e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c4b5a69788796a5b4c3d2e1f0
              */
             readonly csrf_token: string;
+            /**
+             * Format: int64
+             * @description How many recovery codes are left; only in the answer to a login that a recovery code completed (`GET /api/v1/account/second-factor` always says it).
+             */
+            readonly recovery_codes_remaining?: number | null;
             readonly session?: components["schemas"]["SessionTimes"] | null;
             readonly user?: components["schemas"]["SessionUser"] | null;
         };
@@ -1206,6 +1211,11 @@ export interface components {
             readonly csrf_token: string;
             /** @description Until when the session counts as freshly authenticated (RFC 3339, UTC). */
             readonly expires_at: string;
+            /**
+             * Format: int64
+             * @description How many recovery codes are left; only when the step-up used one (`GET /api/v1/account/second-factor` always says it).
+             */
+            readonly recovery_codes_remaining?: number | null;
         };
         /** @description A token as `GET` returns it: the writable shape plus `meta`. Never the secret. */
         readonly TokenDocument: components["schemas"]["TokenSpec"] & {
@@ -2998,7 +3008,7 @@ export interface operations {
             };
         };
         readonly responses: {
-            /** @description Logged in: the new session and its CSRF token (sets both cookies; the previous session of the browser has ended) */
+            /** @description Logged in: the new session and its CSRF token (sets both cookies; the previous session of the browser has ended). `recovery_codes_remaining` says how many recovery codes are left when one was used */
             readonly 200: {
                 headers: {
                     readonly [name: string]: unknown;
@@ -3424,7 +3434,7 @@ export interface operations {
             };
         };
         readonly responses: {
-            /** @description The session counts as freshly authenticated until `expires_at`, and it got new tokens (both cookies are set, the new CSRF token is in the body; the old session token and CSRF token are dead) */
+            /** @description The session counts as freshly authenticated until `expires_at`, and it got new tokens (both cookies are set, the new CSRF token is in the body; the old session token and CSRF token are dead). `recovery_codes_remaining` says how many recovery codes are left when one was used */
             readonly 200: {
                 headers: {
                     readonly [name: string]: unknown;
@@ -3442,7 +3452,7 @@ export interface operations {
                     readonly "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description No session */
+            /** @description Not authenticated, or the session ended while the request was handled (nothing was changed) */
             readonly 401: {
                 headers: {
                     readonly [name: string]: unknown;

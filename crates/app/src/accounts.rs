@@ -247,6 +247,22 @@ pub(crate) fn throttled(state: &AppState, wait_ms: i64, method: &str) -> Problem
     Problem::too_many_requests(wait_ms)
 }
 
+/// Hands the value of a step of the server back with the reservation. An error of such a step
+/// (the database, the random source) is not the caller's: the reservation is refunded, so a
+/// right password or code never counts as a wrong attempt (#305).
+pub(crate) fn or_refund<T>(
+    reservation: Reservation<'_>,
+    result: Result<T, Problem>,
+) -> Result<(Reservation<'_>, T), Problem> {
+    match result {
+        Ok(value) => Ok((reservation, value)),
+        Err(problem) => {
+            reservation.refund();
+            Err(problem)
+        }
+    }
+}
+
 /// Checks a password with the reservation held: a refusal for a full hashing queue gives the
 /// reservation back (nothing was checked), any other error books it as a failure.
 pub(crate) async fn verify_reserved<'a>(
@@ -303,8 +319,23 @@ pub(crate) fn session_response(
     session: &Session,
     tokens: &IssuedTokens,
 ) -> Result<Response, Problem> {
+    logged_in_response(state, status, session, tokens, None)
+}
+
+/// [`session_response`] for a login that a recovery code may have completed: with how many
+/// recovery codes are left then.
+pub(crate) fn logged_in_response(
+    state: &AppState,
+    status: StatusCode,
+    session: &Session,
+    tokens: &IssuedTokens,
+    recovery_codes_remaining: Option<u64>,
+) -> Result<Response, Problem> {
     let timeouts = state.auth().timeouts;
-    let body: SessionState = describe(session, &tokens.csrf, timeouts, state.now_millis())?;
+    let body = SessionState {
+        recovery_codes_remaining,
+        ..describe(session, &tokens.csrf, timeouts, state.now_millis())?
+    };
     let mut response = (status, Json(body)).into_response();
     let max_age = timeouts.remaining_secs(session.created_at, state.now_millis());
     tokens.set_cookies(response.headers_mut(), max_age);
@@ -782,15 +813,12 @@ async fn change_inner(state: &AppState, request: Request<Body>) -> Result<Respon
     };
     let client = client_of(state, &parts);
     let method = parts.method.as_str();
+    // The route needs a session with a step-up, so the attempt counts with those of the
+    // account's sessions: strangers who fail logins cannot hold it back (#305).
     let reservation = state
         .accounts()
         .throttles()
-        .reserve_login(
-            client.bucket,
-            id_key(user.id),
-            client.exemptions,
-            state.now_millis(),
-        )
+        .reserve_in_session(client.bucket, user.id, state.now_millis())
         .map_err(|wait| throttled(state, wait, method))?;
     let user_id = user.id;
     let profile = state

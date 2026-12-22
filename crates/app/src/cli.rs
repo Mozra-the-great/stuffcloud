@@ -1119,6 +1119,27 @@ mod tests {
         assert_eq!(line(10, Some(-5)), Some(capped(0)));
     }
 
+    /// The second step of a login of `user_id` with the open challenge `challenge`.
+    fn give_second_factor(
+        db: &Database,
+        user_id: i64,
+        challenge: &stuffcloud_db::TokenHash,
+        factor: &stuffcloud_core::second_factor::SecondFactor,
+        at: i64,
+    ) {
+        let session = stuffcloud_db::NewSession {
+            user_id,
+            token_hash: *challenge,
+            csrf_hash: *challenge,
+            replaces: None,
+            max_per_user: None,
+        };
+        let timeouts = stuffcloud_core::session::Timeouts::default();
+        let _outcome = db
+            .complete_second_step(challenge, factor, &session, &timeouts, at)
+            .unwrap();
+    }
+
     /// `2fa-status` after wrong codes in a row: a few are free, then the app is paused, then
     /// locked. Wrong recovery codes are always checked, so they are the way to raise the count.
     fn show_wrong_codes(db: &Database, user_id: i64, now: i64, env: &MapEnvironment) {
@@ -1133,7 +1154,7 @@ mod tests {
                 let token = token_hash(&Token::from_bytes([given; 32]));
                 let _id = db.create_challenge(user_id, &token, now).unwrap();
                 let stranger = SecondFactor::Recovery(RecoveryCode::from_bytes([200; CODE_BYTES]));
-                let _outcome = db.complete_challenge(&token, &stranger, now).unwrap();
+                give_second_factor(db, user_id, &token, &stranger, now);
             }
             call(&["2fa-status", "alice"], env).1
         };
@@ -1191,7 +1212,7 @@ mod tests {
                     .saturating_add(i64::from(given).saturating_mul(2 * HOUR));
                 let token = token_hash(&Token::from_bytes([given.saturating_add(100); 32]));
                 let _id = db.create_challenge(carol.id, &token, at).unwrap();
-                let _outcome = db.complete_challenge(&token, &wrong, at).unwrap();
+                give_second_factor(db, carol.id, &token, &wrong, at);
                 given = given.saturating_add(1);
             }
             call(&["2fa-status", "carol"], env).1

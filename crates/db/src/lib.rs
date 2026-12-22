@@ -46,9 +46,9 @@ pub use auth::{
 };
 pub use migrate::{MIGRATIONS, Migration, MigrationReport};
 pub use second_factor::{
-    Blocked, ChallengeOutcome, Confirmation, Disabling, Enrolment, FactorOutcome, Failure,
+    Blocked, Confirmation, Disabling, Enrolment, FactorOutcome, Failure,
     LOGIN_SECOND_FACTOR_FAILED, RecoveryEntry, RecoveryHash, SECOND_FACTOR_LOCKED,
-    STEP_UP_SECOND_FACTOR_FAILED, SecondFactorStatus, StepUpOutcome, TotpState, Used,
+    STEP_UP_SECOND_FACTOR_FAILED, SecondFactorStatus, SecondStep, StepUpOutcome, TotpState, Used,
     recovery_entry,
 };
 pub use store::{

@@ -1,4 +1,5 @@
 import type { ImageIssue } from '../../images/issues.ts';
+import type { Credits, KeepCredits } from '../../images/credits.ts';
 import type { Raster } from '../../images/raster.ts';
 import type { ConvertFormat, InputFormat } from './formats.ts';
 
@@ -22,6 +23,8 @@ export interface ConvertSettings {
   readonly quality: number;
   /** Rewrite a PNG with the optimiser (the same pixels, a smaller file, slower). */
   readonly optimisePng: boolean;
+  /** The details of the original to write into the result (ADR 0028); nothing is the default. */
+  readonly keep: KeepCredits;
 }
 
 export interface InspectInput {
@@ -72,6 +75,8 @@ export type ConvertOutput =
       readonly height: number;
       /** The checksum the ZIP writer needs, computed where the bytes are. */
       readonly crc32: number;
+      /** What was kept of the original, as it stands in the file: empty unless the visitor asked for it and the original has it. */
+      readonly kept: Credits;
       /** Only when asked for, and `undefined` when the result could not be read back. */
       readonly comparison?: Comparison | undefined;
     }

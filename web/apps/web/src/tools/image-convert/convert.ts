@@ -1,8 +1,12 @@
 import type { TaskContext } from '@stuffcloud/tools';
 import { sniffAnyImage } from '../../images/avif.ts';
+import { attachExif } from '../../images/attach-exif.ts';
+import type { Credits } from '../../images/credits.ts';
+import { writeExifCredits } from '../../images/exif-credits.ts';
 import { checkHeader, shownSize } from '../../images/header.ts';
 import { imageIssueOf } from '../../images/issues.ts';
 import type { OutputFormat } from '../../images/formats.ts';
+import { readCredits } from '../../images/read-credits.ts';
 import { stripMetadata } from '../../images/strip.ts';
 import type { Raster } from '../../images/raster.ts';
 import { crc32 } from '../../pdf/crc32.ts';
@@ -30,10 +34,12 @@ import type {
  * the PNG optimiser) come in through `ConvertDeps`; everything between is code on a `Raster`, so
  * the jobs run in unit tests unchanged.
  *
- * Metadata never gets into the result: the file is decoded to pixels and the encoders are given
+ * Metadata never gets into the result by itself: the file is decoded to pixels and the encoders are given
  * pixels and nothing else. EXIF (camera, time, GPS position), XMP, comments and colour profiles
  * stay behind. The decoder has turned a picture that was stored sideways upright and converted its
- * colours to sRGB before that, so the result shows what the original showed (ADR 0021).
+ * colours to sRGB before that, so the result shows what the original showed (ADR 0021). When the visitor
+ * asked to keep the author or the copyright notice, these texts are read from the original and written into
+ * a new block of the finished file (ADR 0028); nothing else of the original is looked at.
  */
 
 export interface ConvertDeps {
@@ -81,16 +87,15 @@ function codecRefusal(
   return undefined;
 }
 
-/** The bytes of the result and the type to give them. */
+/** The bytes of the result, the picture and nothing else. */
 async function save(
   raster: Raster,
   format: ConvertFormat,
   settings: ConvertSettings,
   deps: ConvertDeps,
-): Promise<Blob> {
-  const { mime } = CONVERT_FORMAT_INFO[format];
+): Promise<Uint8Array<ArrayBuffer>> {
   if (format === 'avif') {
-    return new Blob([await deps.encodeAvif(raster, settings.quality)], { type: mime });
+    return deps.encodeAvif(raster, settings.quality);
   }
   const saved = await deps.encode(raster, format, settings.quality);
   const written = new Uint8Array(await saved.arrayBuffer());
@@ -99,7 +104,18 @@ async function save(
     format === 'png' && settings.optimisePng ? await deps.optimisePng(written) : written;
   const smaller = optimised.length < written.length ? optimised : written;
   // Whatever the browser's encoder or the optimiser wrote besides the pixels goes (ADR 0021).
-  return new Blob([stripMetadata(smaller, format)], { type: mime });
+  return stripMetadata(smaller, format);
+}
+
+/** What the visitor wants to keep of the original; its bytes are only read when there is something to look for. */
+async function creditsToKeep(
+  file: Blob,
+  format: InputFormat,
+  { keep }: ConvertSettings,
+): Promise<Credits> {
+  return keep.author || keep.copyright
+    ? readCredits(new Uint8Array(await file.arrayBuffer()), format, keep)
+    : {};
 }
 
 /** Reads the result back and compares it with what the encoder was given; a result that cannot be read back has no comparison. */
@@ -144,9 +160,13 @@ export async function convertFile(
       return { kind: 'convert', ok: false, issue: late };
     }
     progress(1, 3);
-    const blob = await save(raster, format, settings, deps);
+    const picture = await save(raster, format, settings, deps);
+    const kept = await creditsToKeep(input.file, checked.info.format, settings);
+    const exif = writeExifCredits(kept);
+    const bytes = exif === undefined ? picture : attachExif(picture, format, exif, raster);
+    const blob = new Blob([bytes], { type: CONVERT_FORMAT_INFO[format].mime });
     progress(2, 3);
-    const sum = crc32(new Uint8Array(await blob.arrayBuffer()));
+    const sum = crc32(bytes);
     const comparison =
       input.compare === null ? undefined : await compare(raster, blob, input.compare, deps);
     progress(3, 3);
@@ -158,6 +178,7 @@ export async function convertFile(
       width: raster.width,
       height: raster.height,
       crc32: sum,
+      kept,
       comparison,
     };
   } catch (error: unknown) {

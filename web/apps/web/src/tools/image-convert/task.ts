@@ -1,4 +1,5 @@
 import type { TaskContext } from '@stuffcloud/tools';
+import { CREDIT_FIELDS } from '../../images/credits.ts';
 import { MAX_SIDE } from '../../images/limits.ts';
 import { convertFile, inspectFile, type ConvertDeps } from './convert.ts';
 import { CONVERT_FORMATS } from './formats.ts';
@@ -17,11 +18,13 @@ function isSettings(value: unknown): value is ConvertSettings {
   if (!isRecord(value)) {
     return false;
   }
-  const { format, quality, optimisePng } = value;
+  const { format, quality, optimisePng, keep } = value;
   return (
     (format === 'same' || CONVERT_FORMATS.includes(format as ConvertFormat)) &&
     isWhole(quality, 1, 100) &&
-    typeof optimisePng === 'boolean'
+    typeof optimisePng === 'boolean' &&
+    isRecord(keep) &&
+    CREDIT_FIELDS.every((field) => typeof keep[field] === 'boolean')
   );
 }
 

@@ -20,6 +20,8 @@
     MAX_TOTAL_BYTES,
     PREVIEW_SIDE,
   } from '../../images/limits.ts';
+  import { MAX_CREDIT_CHARS, type Credits, type KeepCredits } from '../../images/credits.ts';
+  import { previewSize } from '../../images/header.ts';
   import { uniqueNames } from '../../images/names.ts';
   import { paintRaster } from '../../images/paint.ts';
   import { CANCEL, focusFirst, PICK, START } from '../../pdf/focus.ts';
@@ -38,6 +40,7 @@
     type InputFormat,
   } from './formats.ts';
   import { convertIssueText, type FileIssue } from './issues.ts';
+  import { keptText } from './kept.ts';
   import {
     AVIF_DOWNLOAD_BYTES,
     DIFFERENCE_GAIN,
@@ -47,6 +50,7 @@
   } from './limits.ts';
   import { convertedName, ZIP_NAME } from './names.ts';
   import { createConvertPool } from './pool.ts';
+  import { watchPresses } from './press.ts';
   import type { Comparison, ConvertOutput, ConvertSettings } from './types.ts';
 
   /** The Remove buttons of the list (`data-remove`). */
@@ -74,6 +78,7 @@
     readonly height: number;
     readonly crc32: number;
     readonly format: ConvertFormat;
+    readonly kept: Credits;
   }
 
   type Outcome =
@@ -108,6 +113,8 @@
   /** Stops the live conversion of the compared picture. */
   let liveController: AbortController | undefined;
   let nextKey = 0;
+  /** What a worker answers is shown only after a press that is under way: it can move what is being pressed. */
+  const presses = watchPresses(window);
 
   let entries = $state<Entry[]>([]);
   let compare = $state<Compare>({ state: 'none' });
@@ -118,6 +125,8 @@
   let format = $state<ConvertFormat | 'same'>('same');
   let quality = $state(defaultQualityFor('same'));
   let optimisePng = $state(true);
+  let keepAuthor = $state(false);
+  let keepCopyright = $state(false);
   let working = $state(false);
   let completed = $state(0);
   let total = $state(1);
@@ -125,7 +134,9 @@
   let status = $state('');
   let error = $state('');
 
-  const settings: ConvertSettings = $derived({ format, quality, optimisePng });
+  const keep: KeepCredits = $derived({ author: keepAuthor, copyright: keepCopyright });
+  const keeping = $derived(keepAuthor || keepCopyright);
+  const settings: ConvertSettings = $derived({ format, quality, optimisePng, keep });
   /** What a finished conversion was made from: results are valid for these settings only. */
   const settingsKey = $derived(JSON.stringify(settings));
   const readyEntries = $derived(entries.filter((entry) => entry.state === 'ready'));
@@ -188,8 +199,17 @@
       ? t('imgconv.compare.alt.original', base)
       : t('imgconv.compare.alt.result', { ...base, format: t(FORMAT_LABELS[focusDone.format]) });
   });
-  /** The picture is never shown larger than it is drawn. */
-  const stageWidth = $derived(shown === undefined ? undefined : `${String(shown.width)}px`);
+  function pixels(length: number): string {
+    return `${String(length)}px`;
+  }
+
+  /**
+   * The size the picture is drawn at (never shown larger), known from the header: its place is kept while
+   * it is converted, so the settings below do not move when it arrives.
+   */
+  const stage = $derived(
+    focus === undefined ? undefined : previewSize(focus.width, focus.height, PREVIEW_SIDE),
+  );
 
   $effect(() => {
     if (canvas instanceof HTMLCanvasElement && shown !== undefined) {
@@ -202,6 +222,7 @@
     liveController?.abort();
     forgetResults();
     runner?.terminate();
+    presses.stop();
   });
 
   // The quality starts where the chosen format has it: the scales of the formats differ.
@@ -327,6 +348,7 @@
   async function read(entry: Entry): Promise<void> {
     try {
       const output = await inspectImageFile(pool(), entry.file);
+      await presses.released();
       if (output.ok) {
         update(entry.key, {
           state: 'ready',
@@ -356,6 +378,7 @@
       height: output.height,
       crc32: output.crc32,
       format: output.format,
+      kept: output.kept,
     };
     update(key, { outcome: { kind: 'done', done } });
     return done;
@@ -417,6 +440,7 @@
       const output = await convertImageFile(pool(), entry.file, snapshot, PREVIEW_SIDE, {
         signal: own.signal,
       });
+      await presses.released();
       if (own.signal.aborted || settingsKey !== settled) {
         release();
         return;
@@ -431,7 +455,9 @@
         return;
       }
       error = '';
-      status = sizesText(entry, accept(key, output));
+      status = [sizesText(entry, accept(key, output)), keptText(keep, output.kept)]
+        .filter((text) => text !== '')
+        .join(' ');
       compare = comparisonOf(key, output);
     } catch (failure: unknown) {
       if (isAbort(failure) || own.signal.aborted) {
@@ -571,6 +597,7 @@
               },
             },
           );
+          await presses.released();
           if (own.signal.aborted || settingsKey !== key) {
             return;
           }
@@ -624,6 +651,10 @@
         ),
       }),
     ];
+    if (keeping && finished.length > 0) {
+      const count = finished.filter(({ done }) => Object.keys(done.kept).length > 0).length;
+      parts.push(count > 0 ? t('imgconv.done.kept', { count }) : t('imgconv.done.keptNone'));
+    }
     if (failed > 0) {
       parts.push(t('imgconv.done.failed', { count: failed }));
     }
@@ -702,6 +733,9 @@
           >
             {t('imgconv.remove')}
           </Button>
+          {#if entry.outcome.kind === 'done' && keeping}
+            <p class="kept">{keptText(keep, entry.outcome.done.kept)}</p>
+          {/if}
         </li>
       {/each}
     </ul>
@@ -728,30 +762,45 @@
           }}
         />
       {/if}
-      {#if compare.state === 'ready' && shown !== undefined && focusDone !== undefined}
-        <SegmentedControl label={t('imgconv.view')} options={viewOptions} bind:value={view} />
-        <div class="stage" style:max-width={stageWidth} role="img" aria-label={shownAlt}>
-          <canvas bind:this={canvas} class="picture"></canvas>
-        </div>
-        <p class="hint">{sizesText(focus, focusDone)}</p>
-        {#if focusDone.size > focus.file.size}
-          <p class="problem">{t('imgconv.compare.larger')}</p>
-        {/if}
-        <p class="hint">
-          {compare.comparison.psnr === null
-            ? t('imgconv.compare.identical')
-            : t('imgconv.compare.psnr', { value: compare.comparison.psnr.toFixed(1) })}
-        </p>
-        {#if view === 'difference'}
-          <p class="hint">{t('imgconv.compare.gain', { gain: DIFFERENCE_GAIN })}</p>
-        {/if}
-        <p class="hint">{t('imgconv.compare.live')}</p>
-      {:else if compare.state === 'failed'}
+      {#if compare.state === 'failed'}
         <p class="problem">{t('imgconv.compare.failed')}</p>
       {:else if compare.state === 'unavailable'}
         <p class="hint">{t('imgconv.compare.unavailable')}</p>
       {:else}
-        <p class="hint">{t('imgconv.compare.drawing')}</p>
+        <SegmentedControl label={t('imgconv.view')} options={viewOptions} bind:value={view} />
+        {#if compare.state === 'ready' && shown !== undefined && focusDone !== undefined}
+          <div
+            class="stage"
+            style:max-width={pixels(shown.width)}
+            style:aspect-ratio="{shown.width} / {shown.height}"
+            role="img"
+            aria-label={shownAlt}
+          >
+            <canvas bind:this={canvas} class="picture"></canvas>
+          </div>
+          <p class="hint">{sizesText(focus, focusDone)}</p>
+          <p class="hint">
+            {compare.comparison.psnr === null
+              ? t('imgconv.compare.identical')
+              : t('imgconv.compare.psnr', { value: compare.comparison.psnr.toFixed(1) })}
+          </p>
+        {:else if stage !== undefined}
+          <!-- The same boxes and lines as the finished comparison, so nothing below moves when it arrives. -->
+          <div
+            class="stage"
+            style:max-width={pixels(stage.width)}
+            style:aspect-ratio="{stage.width} / {stage.height}"
+          ></div>
+          <p class="hint">{t('imgconv.compare.drawing')}</p>
+          <p class="hint held" aria-hidden="true">{t('imgconv.compare.psnr', { value: '40.0' })}</p>
+        {/if}
+        {#if view === 'difference'}
+          <p class="hint">{t('imgconv.compare.gain', { gain: DIFFERENCE_GAIN })}</p>
+        {/if}
+        <p class="hint">{t('imgconv.compare.live')}</p>
+        {#if focusDone !== undefined && focusDone.size > focus.file.size}
+          <p class="problem">{t('imgconv.compare.larger')}</p>
+        {/if}
       {/if}
     </section>
   {/if}
@@ -805,6 +854,18 @@
     <h2 class="sub">{t('imgconv.privacy')}</h2>
     <div class="options">
       <p class="hint">{t('imgconv.privacy.text')}</p>
+      <fieldset class="keep" aria-describedby="imgconv-keep-hint">
+        <legend>{t('imgconv.keep')}</legend>
+        <Checkbox label={t('imgconv.keep.author')} disabled={working} bind:checked={keepAuthor} />
+        <Checkbox
+          label={t('imgconv.keep.copyright')}
+          disabled={working}
+          bind:checked={keepCopyright}
+        />
+      </fieldset>
+      <p class="hint" id="imgconv-keep-hint">
+        {t('imgconv.keep.hint', { max: MAX_CREDIT_CHARS })}
+      </p>
       <p class="hint">{t('imgconv.privacy.colour')}</p>
     </div>
   </section>
@@ -887,6 +948,30 @@
   .hint {
     margin: 0;
     color: var(--k-fg-muted);
+  }
+
+  .held {
+    visibility: hidden;
+  }
+
+  .kept {
+    flex: 1 0 100%;
+    margin: 0;
+    overflow-wrap: anywhere;
+    color: var(--k-fg-muted);
+  }
+
+  .keep {
+    display: flex;
+    flex-direction: column;
+    gap: var(--k-space-2);
+    margin: 0;
+    padding: 0;
+    border: 0;
+  }
+
+  .keep legend {
+    padding: 0;
   }
 
   .progress {

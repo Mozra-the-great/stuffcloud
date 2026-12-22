@@ -99,9 +99,10 @@ throttles would count every client as one: 20 failed logins by anyone would slow
 Set `STUFFCLOUD_TRUSTED_PROXIES` to the proxy's address or network in every such deployment;
 then the app reads the client from `X-Forwarded-For` (the right-most untrusted entry) and trusts
 nothing else. `compose.dev.yml` gives the stack network the fixed subnet `198.51.100.0/24` and
-lists it. Without the variable a private or loopback peer is taken for an unlisted proxy: no
-address is exempt from the per-account rule, and a request with forwarding headers logs the
-warning "STUFFCLOUD_TRUSTED_PROXIES is empty" (once an hour). The smoke test proves that a client
+lists it. Without the variable a private or loopback peer is taken for an unlisted proxy, and
+so is one that sends forwarding headers but is not on the list (the proxy got a new address):
+no address is exempt from the per-account rule, and a request with forwarding headers logs the
+warning "STUFFCLOUD_TRUSTED_PROXIES does not list" the peer (once an hour). The smoke test proves that a client
 inside the Caddy container is still checked while the host is throttled.
 
 **The first admin.** `STUFFCLOUD_BOOTSTRAP_ADMIN_LOGIN` and `STUFFCLOUD_BOOTSTRAP_ADMIN_PASSWORD_FILE`

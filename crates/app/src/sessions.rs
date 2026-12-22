@@ -12,8 +12,9 @@
 //!   ending the sessions does not say they leaked.
 //!
 //! Logging in is not here: it is part of the login flows (`crate::accounts` for passwords,
-//! A-04 to A-06 for the others), which call [`crate::auth::start_session`] and answer with
-//! [`describe`].
+//! A-04 to A-06 for the others), which start the session through [`crate::auth::start_session`]
+//! (for a password login: `Database::complete_password_login` and `start_session_for_password`)
+//! and answer with [`describe`].
 
 use axum::Json;
 use axum::body::Body;

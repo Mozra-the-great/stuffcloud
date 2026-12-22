@@ -14,7 +14,10 @@
 //!
 //! A private or loopback peer with an empty proxy list is most likely a reverse proxy nobody
 //! listed ([`unlisted_proxy`]): then every client shares the proxy's address. The app warns
-//! about it and grants no per-address exemption from the account rule (#146).
+//! about it and grants no per-address exemption from the account rule (#146). The same holds
+//! for a private or loopback peer that sends forwarding headers but is not on a non-empty list:
+//! the list misses the proxy's current address (a new container address, an IPv6 path, a second
+//! proxy), with the same effect (#307).
 //!
 //! The address is only used as a throttle key in memory ([`Bucket`]: an IPv6 client is keyed
 //! by its /64, which one subscriber usually holds entirely); it is never stored or logged.
@@ -186,13 +189,15 @@ pub fn is_internal(address: IpAddr) -> bool {
     }
 }
 
-/// Whether a request from `peer` probably came through a reverse proxy that is not listed:
-/// the list is empty and the peer is on a local network ([`is_internal`]). In the deployments
-/// stuffcloud supports the app is only reachable through its proxy, so its address then stands
-/// for every client.
+/// Whether a request from `peer` probably came through a reverse proxy that is not listed: the
+/// peer is on a local network ([`is_internal`]) and either the list is empty, or the request
+/// carries forwarding headers (`forwarding`: `X-Forwarded-For` or `Forwarded`) and the peer is
+/// not on the list (#307). In the deployments stuffcloud supports the app is only reachable
+/// through its proxy, so its address then stands for every client. A local peer without
+/// forwarding headers next to a list is a client on the local network, taken at its word.
 #[must_use]
-pub fn unlisted_proxy(peer: IpAddr, trusted: &ProxyList) -> bool {
-    trusted.is_empty() && is_internal(peer)
+pub fn unlisted_proxy(peer: IpAddr, trusted: &ProxyList, forwarding: bool) -> bool {
+    is_internal(peer) && (trusted.is_empty() || (forwarding && !trusted.contains(peer)))
 }
 
 /// The throttle key of a client address: IPv4 as it is, IPv6 by its /64.
@@ -432,13 +437,33 @@ mod tests {
     #[test]
     fn an_unlisted_proxy_is_a_local_peer_without_a_list() {
         let none = ProxyList::default();
-        assert!(unlisted_proxy(ip("172.18.0.3"), &none));
-        assert!(unlisted_proxy(ip("::1"), &none));
-        assert!(!unlisted_proxy(ip("203.0.113.5"), &none));
-        // Once the operator lists any proxy, the peer is taken at its word.
-        let listed = list("192.0.2.10");
-        assert!(!unlisted_proxy(ip("172.18.0.3"), &listed));
-        assert!(!unlisted_proxy(ip("203.0.113.5"), &listed));
+        for forwarding in [false, true] {
+            assert!(unlisted_proxy(ip("172.18.0.3"), &none, forwarding));
+            assert!(unlisted_proxy(ip("::1"), &none, forwarding));
+            assert!(!unlisted_proxy(ip("203.0.113.5"), &none, forwarding));
+        }
+    }
+
+    /// #307: a list that misses the proxy's current address is no better than none, when the
+    /// local peer forwards for someone else.
+    #[test]
+    fn a_local_peer_that_forwards_but_is_not_listed_is_an_unlisted_proxy() {
+        let listed = list("192.0.2.10, 172.18.0.0/16");
+        // Off the list, local, with forwarding headers: unlisted.
+        assert!(unlisted_proxy(ip("172.19.0.3"), &listed, true));
+        assert!(unlisted_proxy(ip("fd00::2"), &listed, true));
+        assert!(unlisted_proxy(ip("::ffff:10.0.0.2"), &listed, true));
+        // Without forwarding headers it is a local client, taken at its word.
+        assert!(!unlisted_proxy(ip("172.19.0.3"), &listed, false));
+        assert!(!unlisted_proxy(ip("fd00::2"), &listed, false));
+        // On the list it is a listed proxy, with or without the headers.
+        for forwarding in [false, true] {
+            assert!(!unlisted_proxy(ip("172.18.0.3"), &listed, forwarding));
+            assert!(!unlisted_proxy(ip("192.0.2.10"), &listed, forwarding));
+            // A public peer is never suspected.
+            assert!(!unlisted_proxy(ip("203.0.113.5"), &listed, forwarding));
+            assert!(!unlisted_proxy(ip("2001:db8::5"), &listed, forwarding));
+        }
     }
 
     #[test]

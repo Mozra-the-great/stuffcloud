@@ -33,6 +33,9 @@
 //!    presents after a rotation or a new login, and a browser deletes a cookie by name, so its
 //!    clear would delete the replacement cookie the browser stored in the meantime (#308). Such a
 //!    token authenticates nothing; the browser drops it at its `Max-Age` or on the next clear.
+//!    An expired session is cleared only by a lookup that finds it before the periodic purge
+//!    (every 10 minutes, [`crate::maintenance`]) deletes it; after that its token names no
+//!    session and stays until its `Max-Age`, which is harmless for the same reason.
 //!
 //! Every `Set-Cookie` of the app is built here from [`SESSION_COOKIE`] and [`CSRF_COOKIE`]
 //! (`__Host-`, `Secure`, `Path=/`, `HttpOnly`, never `Domain`) and is a
@@ -577,15 +580,7 @@ pub async fn start_session(
     user_id: i64,
 ) -> Result<(Session, IssuedTokens), Problem> {
     let tokens = IssuedTokens::generate()?;
-    let new = NewSession {
-        user_id,
-        token_hash: token_hash(&tokens.session),
-        csrf_hash: token_hash(&tokens.csrf),
-        replaces: Authentication::of(parts)
-            .session()
-            .map(|session| session.id),
-        max_per_user: Some(state.auth().max_sessions),
-    };
+    let new = new_session(state, parts, user_id, &tokens);
     let timeouts = state.auth().timeouts;
     let now = state.now_millis();
     let created = state
@@ -602,6 +597,48 @@ pub async fn start_session(
         }
         Err(error) => Err(Problem::internal(&error)),
     }
+}
+
+/// What the database stores for a new session of `user_id` with `tokens`: their hashes, the
+/// session the request presented (it ends: no fixation) and the cap of the deployment.
+pub(crate) fn new_session(
+    state: &AppState,
+    parts: &Parts,
+    user_id: i64,
+    tokens: &IssuedTokens,
+) -> NewSession {
+    NewSession {
+        user_id,
+        token_hash: token_hash(&tokens.session),
+        csrf_hash: token_hash(&tokens.csrf),
+        replaces: Authentication::of(parts)
+            .session()
+            .map(|session| session.id),
+        max_per_user: Some(state.auth().max_sessions),
+    }
+}
+
+/// [`start_session`] for the second step of a login: the session starts only while the stored
+/// password is still `password`, the hash read before the step checked the code. `None` when a
+/// reset or change committed in between (#307): nothing was started.
+///
+/// # Errors
+///
+/// An internal problem when the random source or the database fails.
+pub(crate) async fn start_session_for_password(
+    state: &AppState,
+    parts: &Parts,
+    user_id: i64,
+    password: String,
+) -> Result<Option<(Session, IssuedTokens)>, Problem> {
+    let tokens = IssuedTokens::generate()?;
+    let new = new_session(state, parts, user_id, &tokens);
+    let timeouts = state.auth().timeouts;
+    let now = state.now_millis();
+    let created = state
+        .db(move |db| db.create_session_for_password(&new, &password, &timeouts, now))
+        .await?;
+    Ok(created.map(|session| (session, tokens)))
 }
 
 /// Counts and audits a login that was refused because the account is a service account.

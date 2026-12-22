@@ -10,8 +10,11 @@
 //!   account, its id is counted as well. An account throttled by its id (failures under its
 //!   other name) gets the same 401 after a check against the dummy hash, so the password is not
 //!   tried and the answer does not tell that the two names belong together. A success starts a new session
-//!   through [`crate::auth::start_session`] (the presented session ends: no fixation) and
-//!   answers with the session state and its new CSRF token.
+//!   (the presented session ends: no fixation) and answers with the session state and its new
+//!   CSRF token. The check runs outside any transaction, so the session (or the challenge) is
+//!   started only while the stored hash is still the one the password was checked against
+//!   ([`stuffcloud_db::Database::complete_password_login`]): a reset or change that committed
+//!   during the check wins, and the login gets the 401 of a wrong password (#307).
 //!   An account with a second factor ([`crate::second_factor`]) gets 202 and a challenge after
 //!   the right password instead of a session; the second step completes the login.
 //! - `POST /api/v1/auth/register` (public): creates an account as the sign-up mode allows
@@ -46,10 +49,14 @@ use stuffcloud_core::session::{MINUTE_MS, Role, UserKind};
 use stuffcloud_core::settings::{Signup, SignupMode};
 use stuffcloud_core::token::Token;
 use stuffcloud_db::auth::{USER_KIND, actor};
-use stuffcloud_db::{NewAccount, Registration, Session, token_hash};
+use stuffcloud_db::{
+    CheckedLogin, NewAccount, PasswordLogin, Registration, Session, User, token_hash,
+};
 use utoipa::ToSchema;
 
-use crate::auth::{Authentication, IssuedTokens, note_rejection, start_session};
+use crate::auth::{
+    Authentication, IssuedTokens, new_session, new_token, note_rejection, start_session,
+};
 use crate::password::Passwords;
 use crate::problem::{Problem, ProblemBody, ProblemKind};
 use crate::resource::{read_body, require_json, rfc3339};
@@ -186,7 +193,8 @@ pub struct Client {
 
 /// The client of a request. Without connection information (a request handed to the router
 /// directly) the unspecified address stands in. A request from a private or loopback peer
-/// with forwarding headers and no `STUFFCLOUD_TRUSTED_PROXIES` logs a warning, at most once per
+/// with forwarding headers that `STUFFCLOUD_TRUSTED_PROXIES` does not list (the list is empty
+/// or misses the proxy's current address, #307) logs a warning, at most once per
 /// [`PROXY_WARNING_INTERVAL`] (it names no address).
 #[must_use]
 pub fn client_of(state: &AppState, parts: &Parts) -> Client {
@@ -201,15 +209,16 @@ pub fn client_of(state: &AppState, parts: &Parts) -> Client {
         .map(axum::http::HeaderValue::as_bytes)
         .collect();
     let accounts = state.accounts();
-    let unlisted = unlisted_proxy(peer, &accounts.trusted_proxies);
+    let forwarding = !forwarded.is_empty() || parts.headers.contains_key(FORWARDED);
+    let unlisted = unlisted_proxy(peer, &accounts.trusted_proxies, forwarding);
     if unlisted
-        && (!forwarded.is_empty() || parts.headers.contains_key(FORWARDED))
+        && forwarding
         && let Some(suppressed) = accounts.proxy_warning.admit()
     {
         tracing::warn!(
             target: "stuffcloud::security",
             suppressed,
-            "a request with forwarding headers came from a private or loopback peer, but STUFFCLOUD_TRUSTED_PROXIES is empty: every client behind the reverse proxy shares one login throttle and no address is exempt from the account rule; set it to the proxy's address or network"
+            "a request with forwarding headers came from a private or loopback peer that STUFFCLOUD_TRUSTED_PROXIES does not list (the list is empty or misses the proxy's current address): every client behind the reverse proxy shares one login throttle and no address is exempt from the account rule; set it to the proxy's address or network"
         );
     }
     Client {
@@ -327,6 +336,67 @@ pub(crate) fn audit_failed_login(state: &AppState, user_id: i64) {
     });
 }
 
+/// The stored password (PHC string) of an account by its internal id: what the password change
+/// and the step-up check the caller's own password against. By id, not by name, so a stored
+/// login name that today's rules would refuse cannot break them (#307).
+pub(crate) async fn stored_password(
+    state: &AppState,
+    user_id: i64,
+) -> Result<Option<String>, Problem> {
+    state.db(move |db| db.password_hash(user_id)).await
+}
+
+/// The answer to a failed login, whatever the reason: the attempt counts as a failure, and a
+/// known account's failure is audited.
+fn refuse_login(
+    state: &AppState,
+    reservation: Reservation<'_>,
+    account: Option<i64>,
+    reason: &'static str,
+    method: &str,
+    now: i64,
+) -> Problem {
+    reservation.failed(now);
+    note_rejection(state, reason, method);
+    if let Some(user_id) = account {
+        audit_failed_login(state, user_id);
+    }
+    Problem::with_detail(ProblemKind::InvalidCredentials, INVALID_CREDENTIALS)
+}
+
+/// The write of a login whose password matched `verified`: new session and challenge tokens,
+/// and one write transaction that uses one of them, only while the password is still the one
+/// just checked (#307).
+async fn complete_login(
+    state: &AppState,
+    parts: &Parts,
+    user_id: i64,
+    verified: String,
+    rehash: Option<String>,
+) -> Result<(PasswordLogin, IssuedTokens, Token), Problem> {
+    let tokens = IssuedTokens::generate()?;
+    let new = new_session(state, parts, user_id, &tokens);
+    let challenge = new_token()?;
+    let challenge_hash = token_hash(&challenge);
+    let timeouts = state.auth().timeouts;
+    let now = state.now_millis();
+    let outcome = state
+        .db(move |db| {
+            db.complete_password_login(
+                &CheckedLogin {
+                    session: &new,
+                    challenge: &challenge_hash,
+                    verified: &verified,
+                    rehash: rehash.as_deref(),
+                },
+                &timeouts,
+                now,
+            )
+        })
+        .await?;
+    Ok((outcome, tokens, challenge))
+}
+
 async fn login_inner(state: &AppState, request: Request<Body>) -> Result<Response, Problem> {
     let (parts, body) = request.into_parts();
     let login: LoginRequest = parse_body(state, &parts, body).await?;
@@ -365,40 +435,54 @@ async fn login_inner(state: &AppState, request: Request<Body>) -> Result<Respons
         method,
     )
     .await?;
-    let user = match record {
+    let user: User = match record {
         Some(record) if verdict.matches => record.user,
         other => {
-            reservation.failed(now);
             let reason = if id_throttled {
                 REASON_THROTTLED
             } else {
                 REASON_LOGIN_FAILED
             };
-            note_rejection(state, reason, method);
-            if let Some(record) = other {
-                audit_failed_login(state, record.user.id);
-            }
-            return Err(Problem::with_detail(
-                ProblemKind::InvalidCredentials,
-                INVALID_CREDENTIALS,
+            let account = other.map(|record| record.user.id);
+            return Err(refuse_login(
+                state,
+                reservation,
+                account,
+                reason,
+                method,
+                now,
             ));
         }
     };
     let user_id = user.id;
-    let rehash = verdict.rehash;
-    state
-        .db(move |db| db.record_password_use(user_id, rehash.as_deref(), now))
-        .await?;
-    // An account with a second factor is not logged in yet: the password was right, nothing
-    // more. No success is booked (the account's failures stay, the address does not become
-    // known); the second step books it.
-    if state.db(move |db| db.has_second_factor(user_id)).await? {
-        reservation.refund();
-        return challenge_response(state, user_id).await;
+    // A match needs a stored hash, so `verified` is never empty here; were it, no stored
+    // password equals it and the login fails below.
+    let verified = stored.unwrap_or_default();
+    let (outcome, tokens, challenge) =
+        complete_login(state, &parts, user_id, verified, verdict.rehash).await?;
+    match outcome {
+        PasswordLogin::Session(session) => {
+            reservation.succeeded(now);
+            session_response(state, StatusCode::OK, &session, &tokens)
+        }
+        // An account with a second factor is not logged in yet: the password was right, nothing
+        // more. No success is booked (the account's failures stay, the address does not become
+        // known); the second step books it.
+        PasswordLogin::Challenge { expires_at } => {
+            reservation.refund();
+            challenge_response(&challenge, expires_at)
+        }
+        // A reset or change committed while the password was checked: the password given is
+        // no longer the account's, so the login fails as with a wrong one.
+        PasswordLogin::PasswordChanged => Err(refuse_login(
+            state,
+            reservation,
+            Some(user_id),
+            REASON_LOGIN_FAILED,
+            method,
+            now,
+        )),
     }
-    reservation.succeeded(now);
-    let (session, tokens) = start_session(state, &parts, user_id).await?;
-    session_response(state, StatusCode::OK, &session, &tokens)
 }
 
 /// `POST /api/v1/auth/login`.
@@ -713,11 +797,7 @@ async fn change_inner(state: &AppState, request: Request<Body>) -> Result<Respon
         .db(move |db| db.profile(user_id))
         .await?
         .ok_or_else(|| Problem::with_detail(ProblemKind::NotFound, "the account does not exist"))?;
-    let login = Login::parse(&user.login).map_err(|error| Problem::internal(&error))?;
-    let stored = state
-        .db(move |db| db.password_record(&Identifier::Login(login)))
-        .await?
-        .and_then(|record| record.hash);
+    let stored = stored_password(state, user_id).await?;
     let (reservation, verdict) = verify_reserved(
         state,
         reservation,
@@ -885,6 +965,172 @@ mod tests {
         assert_eq!(state.accounts().throttles().sizes(), [1, 2, 0, 0, 0]);
     }
 
+    /// A state whose hashing has one slot and a queue, so a test can hold a login between
+    /// reading the account and checking its password.
+    fn one_slot_state() -> AppState {
+        let passwords = Passwords::new(
+            crate::password::Argon2Settings::CHEAPEST,
+            stuffcloud_core::account::PasswordPolicy::default(),
+            crate::password::Blocklist::default(),
+            1,
+        )
+        .unwrap()
+        .with_queue(4, Duration::from_secs(5));
+        crate::state::tests::state_with_accounts(Accounts::new(passwords, ProxyList::default()))
+    }
+
+    fn login_request(password: &str) -> Request<Body> {
+        Request::builder()
+            .method("POST")
+            .uri("/api/v1/auth/login")
+            .header("content-type", "application/json")
+            .body(Body::from(
+                serde_json::json!({"login": "alice", "password": password}).to_string(),
+            ))
+            .unwrap()
+    }
+
+    /// Waits until `count` requests wait for a hashing slot (two seconds at most).
+    async fn waiting_for_a_slot(state: &AppState, count: usize) {
+        tokio::time::timeout(Duration::from_secs(2), async {
+            while state.accounts().passwords().waiting() != count {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("the login never waited for a slot");
+    }
+
+    /// #307: a login that read the old hash and checks it while a reset commits starts no
+    /// session, and does not write a new hash of the old password over the new one (the old
+    /// hash here has other parameters, so the check makes a rehash).
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_login_racing_a_password_reset_starts_nothing() {
+        const OLD: &str = "the old long passphrase";
+        let state = one_slot_state();
+        let db = state.database();
+        let alice = db
+            .create_user("alice", UserKind::Person, Role::User, None, 0)
+            .unwrap();
+        let other_parameters = Passwords::new(
+            crate::password::Argon2Settings {
+                memory_kib: 16,
+                iterations: 1,
+                parallelism: 1,
+            },
+            stuffcloud_core::account::PasswordPolicy::default(),
+            crate::password::Blocklist::default(),
+            1,
+        )
+        .unwrap();
+        let old = other_parameters.hash_now(OLD).unwrap();
+        let _ended = db.set_password(alice.id, &old, None, 0).unwrap();
+        // The login reads the account and waits for the slot the test holds.
+        let held = state.accounts().passwords().hold_slots();
+        let racing = {
+            let state = state.clone();
+            tokio::spawn(async move { login(State(state), login_request(OLD)).await })
+        };
+        waiting_for_a_slot(&state, 1).await;
+        // Meanwhile a reset link is redeemed.
+        let link = token_hash(&Token::from_bytes([3; 32]));
+        let _ = db
+            .issue_password_reset(
+                &Login::parse("alice").unwrap(),
+                &link,
+                None,
+                10_000_000_000_000,
+                1,
+            )
+            .unwrap();
+        let new = state
+            .accounts()
+            .passwords()
+            .hash_now("the new long passphrase")
+            .unwrap();
+        assert!(db.redeem_password_reset(&link, &new, 2).unwrap().is_some());
+        drop(held);
+        let response = racing.await.unwrap();
+        assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+        let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let problem: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(problem["detail"], INVALID_CREDENTIALS);
+        // The password was checked once, nothing was started, the new password stands.
+        assert_eq!(state.accounts().passwords().verifications(), 1);
+        assert_eq!(db.session_count(alice.id).unwrap(), 0);
+        assert_eq!(db.password_hash(alice.id).unwrap(), Some(new));
+        // Counted like a wrong password: the address and both account keys.
+        assert_eq!(state.accounts().throttles().sizes(), [1, 2, 0, 0, 0]);
+        // Without a race the new password logs in, the old one does not.
+        let fresh = login(State(state.clone()), login_request(OLD)).await;
+        assert_eq!(fresh.status(), StatusCode::UNAUTHORIZED);
+        let fresh = login(
+            State(state.clone()),
+            login_request("the new long passphrase"),
+        )
+        .await;
+        assert_eq!(fresh.status(), StatusCode::OK);
+        assert_eq!(db.session_count(alice.id).unwrap(), 1);
+    }
+
+    /// The same for a password change and an account with a second factor: the old password
+    /// gets no challenge (the database test shows that none is stored).
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_login_racing_a_password_change_opens_no_challenge() {
+        const OLD: &str = "the old long passphrase";
+        let state = one_slot_state();
+        let db = state.database();
+        let alice = db
+            .create_user("alice", UserKind::Person, Role::User, None, 0)
+            .unwrap();
+        let old = state.accounts().passwords().hash_now(OLD).unwrap();
+        let _ended = db.set_password(alice.id, &old, None, 0).unwrap();
+        let secret = stuffcloud_core::totp::Secret::from_bytes(*b"12345678901234567890");
+        let at = 1_000_000_i64;
+        assert_eq!(
+            db.begin_totp(alice.id, &secret, None, at).unwrap(),
+            stuffcloud_db::Enrolment::Started
+        );
+        let code = stuffcloud_core::totp::code_at(
+            &secret,
+            // `at` is 1000 seconds.
+            u64::try_from(stuffcloud_core::totp::step_at(1_000)).unwrap(),
+        );
+        assert!(matches!(
+            db.confirm_totp(alice.id, &code, &[], None, None, at)
+                .unwrap(),
+            stuffcloud_db::Confirmation::Confirmed { .. }
+        ));
+        assert!(db.has_second_factor(alice.id).unwrap());
+        let held = state.accounts().passwords().hold_slots();
+        let racing = {
+            let state = state.clone();
+            tokio::spawn(async move { login(State(state), login_request(OLD)).await })
+        };
+        waiting_for_a_slot(&state, 1).await;
+        let _ended = db.set_password(alice.id, "changed-phc", None, 2).unwrap();
+        drop(held);
+        let response = racing.await.unwrap();
+        assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+        assert_eq!(
+            db.password_hash(alice.id).unwrap().as_deref(),
+            Some("changed-phc")
+        );
+        // With the password as it is now, the login gets its challenge.
+        let _ended = db
+            .set_password(
+                alice.id,
+                &state.accounts().passwords().hash_now(OLD).unwrap(),
+                None,
+                3,
+            )
+            .unwrap();
+        let again = login(State(state.clone()), login_request(OLD)).await;
+        assert_eq!(again.status(), StatusCode::ACCEPTED);
+    }
+
     #[test]
     fn handlers_refuse_a_request_without_an_account() {
         let parts = Request::new(()).into_parts().0;
@@ -975,6 +1221,37 @@ mod tests {
             client_of(&state, &forwarded),
             Client {
                 bucket: bucket([203, 0, 113, 9]),
+                exemptions: true
+            }
+        );
+        assert_eq!(state.accounts().proxy_warning.admit(), Some(0));
+    }
+
+    /// #307: a list that misses the proxy's current address: the local peer that forwards is an
+    /// unlisted proxy (no exemptions, a warning); a local peer without forwarding headers is a
+    /// client on the local network.
+    #[test]
+    fn a_proxy_missing_from_the_list_gets_no_exemptions_and_a_warning() {
+        let state = crate::state::tests::state_with_proxies("172.18.0.2");
+        let moved = parts_from([172, 18, 0, 3], &[("x-forwarded-for", "203.0.113.9")]);
+        assert_eq!(
+            client_of(&state, &moved),
+            Client {
+                bucket: bucket([172, 18, 0, 3]),
+                exemptions: false
+            }
+        );
+        assert_eq!(state.accounts().proxy_warning.admit(), None);
+        let state = crate::state::tests::state_with_proxies("172.18.0.2");
+        let rfc7239 = parts_from([172, 18, 0, 3], &[("forwarded", "for=203.0.113.9")]);
+        assert!(!client_of(&state, &rfc7239).exemptions);
+        assert_eq!(state.accounts().proxy_warning.admit(), None);
+        let state = crate::state::tests::state_with_proxies("172.18.0.2");
+        let local = parts_from([172, 18, 0, 3], &[]);
+        assert_eq!(
+            client_of(&state, &local),
+            Client {
+                bucket: bucket([172, 18, 0, 3]),
                 exemptions: true
             }
         );

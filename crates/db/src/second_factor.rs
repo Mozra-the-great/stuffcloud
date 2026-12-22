@@ -290,13 +290,39 @@ fn remaining_codes(conn: &Connection, user_id: i64) -> Result<usize, DbError> {
 }
 
 /// Whether the account has an active TOTP credential.
-fn is_active(conn: &Connection, user_id: i64) -> Result<bool, DbError> {
+pub(crate) fn is_active(conn: &Connection, user_id: i64) -> Result<bool, DbError> {
     Ok(conn.query_row(
         "SELECT EXISTS (SELECT 1 FROM credentials
                         WHERE user_id = ?1 AND kind = 'totp' AND confirmed_at IS NOT NULL)",
         [user_id],
         |row| row.get(0),
     )?)
+}
+
+/// Opens a sign-in challenge inside the caller's transaction ([`Database::create_challenge`]);
+/// returns when it expires.
+pub(crate) fn insert_challenge(
+    conn: &Connection,
+    user_id: i64,
+    token_hash: &TokenHash,
+    now: i64,
+) -> Result<i64, DbError> {
+    let _purged = purge_challenges(conn, now)?;
+    let expires_at = now.saturating_add(CHALLENGE_TTL_MS);
+    let _rows = conn.execute(
+        "INSERT INTO second_factor_challenges (token_hash, user_id, created_at, expires_at)
+         VALUES (?1, ?2, ?3, ?4)",
+        params![&token_hash[..], user_id, now, expires_at],
+    )?;
+    let keep = i64::try_from(MAX_CHALLENGES_PER_USER).unwrap_or(i64::MAX);
+    let _rows = conn.execute(
+        "DELETE FROM second_factor_challenges
+         WHERE user_id = ?1 AND id NOT IN (
+             SELECT id FROM second_factor_challenges WHERE user_id = ?1
+             ORDER BY id DESC LIMIT ?2)",
+        params![user_id, keep],
+    )?;
+    Ok(expires_at)
 }
 
 /// Replaces the recovery codes of an account.
@@ -922,21 +948,7 @@ impl Database {
     ) -> Result<i64, DbError> {
         let mut conn = self.lock()?;
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let _purged = purge_challenges(&tx, now)?;
-        let expires_at = now.saturating_add(CHALLENGE_TTL_MS);
-        let _rows = tx.execute(
-            "INSERT INTO second_factor_challenges (token_hash, user_id, created_at, expires_at)
-             VALUES (?1, ?2, ?3, ?4)",
-            params![&token_hash[..], user_id, now, expires_at],
-        )?;
-        let keep = i64::try_from(MAX_CHALLENGES_PER_USER).unwrap_or(i64::MAX);
-        let _rows = tx.execute(
-            "DELETE FROM second_factor_challenges
-             WHERE user_id = ?1 AND id NOT IN (
-                 SELECT id FROM second_factor_challenges WHERE user_id = ?1
-                 ORDER BY id DESC LIMIT ?2)",
-            params![user_id, keep],
-        )?;
+        let expires_at = insert_challenge(&tx, user_id, token_hash, now)?;
         tx.commit()?;
         Ok(expires_at)
     }

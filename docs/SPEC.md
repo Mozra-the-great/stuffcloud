@@ -336,8 +336,8 @@ Authentication
   failures, per account 10 (counted by the typed login name and, once found, by the account
   itself, so its name and address share them), then waits that double up to 15 minutes; an
   address that logged in to the account within 30 days is not slowed down by the per-account
-  rule, except behind an unlisted proxy (a private or loopback peer and no proxy list, which
-  also logs a warning). Attempts are reserved before the check, so parallel requests get no more
+  rule, except behind an unlisted proxy (a private or loopback peer and no proxy list, or one
+  that sends forwarding headers and is not on the list, #307; it also logs a warning). Attempts are reserved before the check, so parallel requests get no more
   checks than sequential ones (`free + 1` per key), and the password-hashing queue is bounded
   (beyond it 429 at once). It is a backoff, never a lockout; the trade-off is in the ADR
   addendum. Registrations: 5 per address, then waits up to an hour. Argon2id parameters below
@@ -347,17 +347,21 @@ Authentication
   Without SMTP an admin issues the link (`POST /api/v1/admin/users/{login}/password-reset`, only
   from a browser session with a fresh step-up, never with an API token: #299, ADR 0025) or the operator
   does on the host
-  (`stuffcloud-app reset-link <login>`; for an admin account only the host command issues one);
+  (`stuffcloud-app reset-link <login>`; for an admin account only the host command issues one,
+  and only a link of the host command is redeemed for an admin account: a promotion to admin
+  deletes the account's other link, #307);
   with SMTP (A-10, ADR 0015) the account asks for it itself: `POST
   /api/v1/auth/password-reset/request` (login name or address, language `de` or `en`) answers `202`
   with no body for every name, known or not, an admin, an account without an address or a service
   account, and mails the link, in plain text and only to the address stored for the account, after
   the answer. Per client address 5 requests are free, then waits up to an hour; an account is sent
-  at most one link per 5 minutes and three an hour, and a valid link of an admin is not replaced;
+  at most one link per 5 minutes and three an hour, and a valid link of an admin or of the host
+  command is not replaced;
   admin accounts get no link by mail. Without SMTP the request is `409
   mail-not-configured` and `GET /api/v1/features` says `{"mail": false}`. A password change needs the
   current password, ends the account's other sessions and voids an open reset link; it leaves
-  the account's API tokens alone.
+  the account's API tokens alone. A login whose password check overlaps a reset or a change
+  starts nothing once the new password is stored (#307).
 - Sessions: `__Host-` prefixed, HttpOnly, Secure, SameSite=Lax cookies, host-only on the
   app address (no `Domain=` attribute); `Origin` check and CSRF token on every
   state-changing request (section 5.5). Session tokens are random, stored only as hashes,

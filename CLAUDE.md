@@ -90,7 +90,8 @@ scripts/ci/     label script (opt-in via LABELS_ENABLED), npm license gate (lice
                 SHA-1 only for the HMAC of TOTP; no MD5), operator-domain gate (check_operator_domains.py: domains and e-mail addresses
                 from the Actions secret/variable STUFFCLOUD_FORBIDDEN_DOMAINS, reduced check without it), mutation
                 gate (mutation_gate.py + requirements-mutmut.txt/.in: mutmut over these scripts, config in
-                the root pyproject.toml), tests
+                the root pyproject.toml), changelog fragments (changelog.py: check + collect), tests
+changelog.d/    one changelog fragment per PR, collected into CHANGELOG.md at a release; README.md: format and rules
 compose.dev.yml local dev stack (Caddy, app, Mailpit; `edge` joins with H-19); docker/caddy/
                 Caddyfile.dev, placeholder site, Dockerfile (web build baked in); .env.example
 docs/           SPEC.md, ACCESSIBILITY.md (a11y gate, keyboard map), adr/ (architecture decision
@@ -116,6 +117,8 @@ mutmut run && mutmut export-cicd-stats && python scripts/ci/mutation_gate.py   #
 python scripts/ci/check_cookies.py            # no cookie with a Domain attribute, Set-Cookie only in app/src/auth.rs, no document.cookie
 python scripts/ci/check_crypto.py             # crypto in product code only at the reviewed call sites (ALLOWLIST with reasons)
 STUFFCLOUD_FORBIDDEN_DOMAINS=... python scripts/ci/check_operator_domains.py   # no operator domain or e-mail address in tracked files (list never in the repo; CONTRIBUTING.md)
+python scripts/ci/changelog.py check --base origin/main   # changelog fragments: format, and one per PR (commit first)
+python scripts/ci/changelog.py collect --dry-run   # what is unreleased; without --dry-run it writes CHANGELOG.md (release only)
 python scripts/ci/license_gate.py             # npm license gate (needs pnpm; installs into a temp dir)
 python scripts/ci/third_party.py --write      # regenerate docs/THIRD-PARTY.md after a lockfile change
 cargo run -q -p stuffcloud-app -- permissions > docs/api/permissions.md   # after a route or matrix change (a test fails when stale)
@@ -254,11 +257,14 @@ violation in review.
 
 ## Changelog
 
-Every PR with a visible change (code, docs, design, CI) adds an entry under
-`[Unreleased]` in `CHANGELOG.md` (Keep a Changelog: Added / Changed / Fixed /
-Removed), written in English, with the PR number in parentheses. Add it in the
-same PR, not afterwards. Pure typo fixes and dependency bumps by Dependabot are
-exempt. A release moves `[Unreleased]` under the new version heading.
+Every PR adds a fragment `changelog.d/<branch with / replaced by ->.md` and does **not** edit
+`CHANGELOG.md` (CI fails otherwise): headings `### Added` / `### Changed` / `### Removed` / `### Fixed`
+with bullets below, written in English, each naming its issue or PR (`#123`), continuation lines indented by
+two spaces. Add it in the same PR, not afterwards. A PR with nothing to record (a pure typo fix) has the
+single line `skip: <reason>`; Dependabot is exempt. Never edit a fragment that is already on `main`; a
+correction is a new fragment. The release collects the fragments on a branch `chore/release-*` and moves
+`[Unreleased]` under the new version heading (CONTRIBUTING.md, "Releasing"); until then `[Unreleased]` in the
+file is not complete, `python scripts/ci/changelog.py collect --dry-run` prints it. Rules: `changelog.d/README.md`.
 
 ## Design
 

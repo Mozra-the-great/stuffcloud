@@ -574,3 +574,62 @@ target `forwarded_for` and two seeds.
 counts with the attempts from the account's sessions, without the known-address exemption. The second login
 step needs no comparison of the password any more (`create_session_for_password` is gone): its code
 check and its session are one transaction ([ADR 0020](0020-second-factor-and-step-up.md) addendum).*
+
+*The unlisted proxies are recognised by wider rules since #327, see the next addendum.*
+
+## Addendum: a credential has to hold when its write runs (2026-12-22, #327)
+
+The verification of #307 found two races of the same kind as the login's, a gap in the proxy rule
+and smaller points. No decision above changes; the A-02, A-03 and #307 addenda are made precise.
+
+- **Every write of a caller checks its session or token inside the write transaction.** A request is
+  authenticated once, before its body is read. A client that held the last byte back until just
+  before the time limit therefore wrote after the session had been ended by a logout, a reset or
+  "log out everywhere"; only the token writes looked again (#317). Now a handler writes through
+  `AppState::db_as`, whose database handle (`Database::acting_as`) looks the credential up at the
+  start of every write transaction. If it is gone, the answer is 401 and nothing is written, for an
+  idempotent `PUT` and a dry run too. A session is found by its id **and** the hash of the token the
+  request presented, and must be younger than the absolute timeout, so a request made with a token
+  from before a rotation does nothing either. *Chosen over a check per operation:* all write
+  transactions of a caller are opened by one function, a test counts them, and another sends every
+  declared route that writes with a credential that has just ended; a new route has to be added there.
+  It covers invitations made by a token as well (the first point of #323). *Not checked again:* the
+  age of the step-up, the scopes of a token and the owner's role are those of the authentication
+  (a change of role ends the sessions of the account, and a token's own writes compare both, #320).
+  `GET /auth/session` binds a CSRF token to the session; when that has ended it answers as for a
+  client without one.
+- **A password change replaces only the password it was checked against.** It read the hash, ran two
+  Argon2 hashes and wrote unconditionally, so it could overwrite the password a reset or another
+  change had just set. The write now compares the stored hash first (`Database::change_password`);
+  when it differs the answer is 401 and nothing is written. After a reset the session is gone, so the
+  comparison matters for two changes from one session.
+- **A step-up counts only for the password it was checked against**, compared in its transaction
+  before the code is looked at: a code is not used up, and the answer and the count are those of a
+  wrong password.
+- **What a password change costs.** An error of the server while it reads or writes is refunded, like
+  in the second factor (#305). A request cancelled before the current password was compared counts as
+  a failure, so hanging up makes no guess free; one cancelled later does not, because the password
+  was right.
+- **Unlisted proxies (refines #146 and #307).** Three set-ups still put every client into one throttle
+  bucket with the exemption on and no warning. With a non-empty list a request now counts as one
+  through an unlisted proxy when
+  - the peer is not on the list and forwards, *whatever its address* (it had to be a local one);
+  - the peer is on the list but no client comes out of `X-Forwarded-For`: the header is missing or
+    broken, or names only listed proxies;
+  - the header names further hops beyond the address that came out as the client: that "client"
+    forwarded for them, so it is a proxy itself.
+
+  Accepted: a client can write hops of its own into the header when the listed proxy appends to it
+  instead of replacing it. It then loses its own exemption and may cause the hourly warning, nothing
+  more. A client whose own address is inside a listed network counts as a proxy, so list the proxies
+  and not the network of the clients. Without any list a peer with a public address is still taken for
+  a client, even if it forwards.
+- The requests, records and answers that carry a password, a hash of one or a link print none of it
+  in `Debug` (`LoginRequest`, `RegisterRequest`, `PasswordChangeRequest`, `PasswordResetRequest`,
+  `PasswordRecord`, `NewAccount`, `CheckedLogin`, `InvitationCreated`, `ResetLink`).
+
+The tests: `crates/db/src/caller_tests.rs`, `accounts_tests.rs` and `second_factor_tests.rs`; the races
+through the handlers with a held hashing slot in `crates/app/src/accounts.rs`; every route, and
+requests that wait for the write lock while their credential ends, in
+`crates/app/tests/integration/ended.rs`; for the proxy rule unit, property and regression tests, the
+fuzz target `forwarded_for` and five seeds.

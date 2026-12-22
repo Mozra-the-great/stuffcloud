@@ -14,12 +14,16 @@
 //!   hash is still the one the password was checked against. A reset or change that committed in
 //!   between wins; the login starts nothing and never writes a new hash of the old password
 //!   (#307). The second step ([`Database::complete_second_step`]) rests on the same rule: a reset
-//!   or change ends the open challenges of the account in its own transaction.
+//!   or change ends the open challenges of the account in its own transaction. So does a password
+//!   change ([`Database::change_password`], #327): it replaces only the password it was checked
+//!   against.
 //! - A reset link records where it came from ([`ResetOrigin`]): only the operator's command line
 //!   reaches an admin account, and only a link the owner asked for is replaced by the owner's
 //!   next request (#307).
 
-use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
+use std::fmt;
+
+use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use stuffcloud_core::account::{Email, Identifier, Login};
 use stuffcloud_core::session::{HOUR_MS, Role, Timeouts, UserKind};
 
@@ -42,13 +46,22 @@ pub const INVITATION_KIND: &str = "invitation";
 pub const MAX_PENDING_INVITATIONS: usize = 1000;
 
 /// An account with its stored password, as the login needs it.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct PasswordRecord {
     /// The account.
     pub user: User,
     /// The Argon2id PHC string; `None` when the account has no password (a service account or
     /// one that only logs in through the identity provider).
     pub hash: Option<String>,
+}
+
+/// Leaves the password hash out.
+impl fmt::Debug for PasswordRecord {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("PasswordRecord")
+            .field("user", &self.user)
+            .finish_non_exhaustive()
+    }
 }
 
 /// What an account shows about itself (`GET /api/v1/account`).
@@ -63,7 +76,7 @@ pub struct Profile {
 }
 
 /// An account to create.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub struct NewAccount<'a> {
     /// Login name.
     pub login: &'a Login,
@@ -73,6 +86,17 @@ pub struct NewAccount<'a> {
     pub role: Role,
     /// The Argon2id PHC string of the password.
     pub password_hash: &'a str,
+}
+
+/// Leaves the password hash out.
+impl fmt::Debug for NewAccount<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("NewAccount")
+            .field("login", &self.login)
+            .field("email", &self.email)
+            .field("role", &self.role)
+            .finish_non_exhaustive()
+    }
 }
 
 /// Result of [`Database::register`].
@@ -205,7 +229,7 @@ impl ResetOrigin {
 }
 
 /// What a login does once the password matched ([`Database::complete_password_login`]).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub struct CheckedLogin<'a> {
     /// The session to start when the account has no second factor.
     pub session: &'a NewSession,
@@ -216,6 +240,15 @@ pub struct CheckedLogin<'a> {
     /// A new hash of the password with the current parameters, when the stored one was made
     /// with other ones.
     pub rehash: Option<&'a str>,
+}
+
+/// Says whose login it is and leaves every hash out.
+impl fmt::Debug for CheckedLogin<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("CheckedLogin")
+            .field("user_id", &self.session.user_id)
+            .finish_non_exhaustive()
+    }
 }
 
 /// Result of [`Database::complete_password_login`].
@@ -231,6 +264,29 @@ pub enum PasswordLogin {
     },
     /// The password changed after it was checked (a reset or a change committed in between):
     /// nothing was written, the login failed.
+    PasswordChanged,
+}
+
+/// The stored password (its PHC string) of an account, if it has one.
+pub(crate) fn stored_password(conn: &Connection, user_id: i64) -> Result<Option<String>, DbError> {
+    Ok(conn
+        .query_row(
+            "SELECT data FROM credentials WHERE user_id = ?1 AND kind = 'password'",
+            [user_id],
+            |row| row.get(0),
+        )
+        .optional()?)
+}
+
+/// Result of [`Database::change_password`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PasswordChange {
+    /// The new password is stored.
+    Changed {
+        /// Other sessions of the account that ended.
+        ended_sessions: usize,
+    },
+    /// The stored password is no longer the one that was checked: nothing was written.
     PasswordChanged,
 }
 
@@ -341,14 +397,7 @@ pub(crate) fn password_is(
     user_id: i64,
     expected: &str,
 ) -> Result<bool, DbError> {
-    let stored: Option<String> = conn
-        .query_row(
-            "SELECT data FROM credentials WHERE user_id = ?1 AND kind = 'password'",
-            [user_id],
-            |row| row.get(0),
-        )
-        .optional()?;
-    Ok(stored.as_deref() == Some(expected))
+    Ok(stored_password(conn, user_id)?.as_deref() == Some(expected))
 }
 
 /// The reset link of a token hash and its account, when it is valid at `now` and its origin
@@ -390,6 +439,47 @@ fn store_password(conn: &Connection, user_id: i64, hash: &str, now: i64) -> Resu
     Ok(())
 }
 
+/// The write of a new password, in the caller's transaction ([`Database::set_password`]).
+fn replace_password(
+    tx: &Transaction<'_>,
+    user_id: i64,
+    hash: &str,
+    keep: Option<i64>,
+    now: i64,
+) -> Result<usize, DbError> {
+    if read_user(tx, user_id)?.is_none() {
+        return Err(DbError::UnknownUser(user_id));
+    }
+    store_password(tx, user_id, hash, now)?;
+    let _resets = tx.execute("DELETE FROM password_resets WHERE user_id = ?1", [user_id])?;
+    // A challenge proves "the password was right": the old password's proof ends with it.
+    let _challenges = forget_challenges(tx, user_id)?;
+    let who = actor(user_id);
+    audit(
+        tx,
+        now,
+        Some(&who),
+        "password.changed",
+        USER_KIND,
+        &user_id.to_string(),
+    )?;
+    let ended = tx.execute(
+        "DELETE FROM sessions WHERE user_id = ?1 AND id IS NOT ?2",
+        params![user_id, keep],
+    )?;
+    if ended > 0 {
+        audit(
+            tx,
+            now,
+            Some(&who),
+            "session.ended_by_password_change",
+            USER_KIND,
+            &user_id.to_string(),
+        )?;
+    }
+    Ok(ended)
+}
+
 impl Database {
     /// The account a login form names, with its password.
     ///
@@ -410,14 +500,7 @@ impl Database {
     ///
     /// [`DbError::Sqlite`] or [`DbError::Poisoned`].
     pub fn password_hash(&self, user_id: i64) -> Result<Option<String>, DbError> {
-        Ok(self
-            .lock()?
-            .query_row(
-                "SELECT data FROM credentials WHERE user_id = ?1 AND kind = 'password'",
-                [user_id],
-                |row| row.get(0),
-            )
-            .optional()?)
+        stored_password(&*self.lock()?, user_id)
     }
 
     /// An account by login name.
@@ -472,7 +555,7 @@ impl Database {
         now: i64,
     ) -> Result<Registration, DbError> {
         let mut conn = self.lock()?;
-        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let tx = self.begin(&mut conn)?;
         let used = match invitation {
             None => None,
             Some(hash) => match valid_invitation(&tx, hash, now)? {
@@ -528,7 +611,7 @@ impl Database {
         now: i64,
     ) -> Result<PasswordLogin, DbError> {
         let mut conn = self.lock()?;
-        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let tx = self.begin(&mut conn)?;
         let user_id = login.session.user_id;
         if !password_is(&tx, user_id, login.verified)? {
             return Ok(PasswordLogin::PasswordChanged);
@@ -549,10 +632,11 @@ impl Database {
         Ok(outcome)
     }
 
-    /// Sets the password of an account, deletes its open reset token (a link issued before the
-    /// change must not undo it) and its open sign-in challenges (a code phished for the old
-    /// password must not finish a login), and ends its sessions except `keep` (the session the
-    /// change was made from). Returns how many sessions ended.
+    /// Sets the password of an account, whatever it was: for set-up and tests. A person's change
+    /// is [`Database::change_password`]. Deletes the account's open reset token (a link issued
+    /// before the change must not undo it) and its open sign-in challenges (a code phished for the
+    /// old password must not finish a login), and ends its sessions except `keep`. Returns how
+    /// many sessions ended.
     ///
     /// # Errors
     ///
@@ -565,39 +649,37 @@ impl Database {
         now: i64,
     ) -> Result<usize, DbError> {
         let mut conn = self.lock()?;
-        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        if read_user(&tx, user_id)?.is_none() {
-            return Err(DbError::UnknownUser(user_id));
-        }
-        store_password(&tx, user_id, hash, now)?;
-        let _resets = tx.execute("DELETE FROM password_resets WHERE user_id = ?1", [user_id])?;
-        // A challenge proves "the password was right": the old password's proof ends with it.
-        let _challenges = forget_challenges(&tx, user_id)?;
-        let who = actor(user_id);
-        audit(
-            &tx,
-            now,
-            Some(&who),
-            "password.changed",
-            USER_KIND,
-            &user_id.to_string(),
-        )?;
-        let ended = tx.execute(
-            "DELETE FROM sessions WHERE user_id = ?1 AND id IS NOT ?2",
-            params![user_id, keep],
-        )?;
-        if ended > 0 {
-            audit(
-                &tx,
-                now,
-                Some(&who),
-                "session.ended_by_password_change",
-                USER_KIND,
-                &user_id.to_string(),
-            )?;
-        }
+        let tx = self.begin(&mut conn)?;
+        let ended = replace_password(&tx, user_id, hash, keep, now)?;
         tx.commit()?;
         Ok(ended)
+    }
+
+    /// Changes the password of an account from `verified`, the stored hash the current password
+    /// was checked against, to `hash`; the rest as [`Database::set_password`], with `keep` as the
+    /// session the change was made from. When another change or a reset committed since the check,
+    /// nothing is written ([`PasswordChange::PasswordChanged`]): the later password stays (#327).
+    ///
+    /// # Errors
+    ///
+    /// [`DbError::UnknownUser`], [`DbError::CredentialEnded`], [`DbError::Sqlite`] or
+    /// [`DbError::Poisoned`].
+    pub fn change_password(
+        &self,
+        user_id: i64,
+        verified: &str,
+        hash: &str,
+        keep: Option<i64>,
+        now: i64,
+    ) -> Result<PasswordChange, DbError> {
+        let mut conn = self.lock()?;
+        let tx = self.begin(&mut conn)?;
+        if !password_is(&tx, user_id, verified)? {
+            return Ok(PasswordChange::PasswordChanged);
+        }
+        let ended_sessions = replace_password(&tx, user_id, hash, keep, now)?;
+        tx.commit()?;
+        Ok(PasswordChange::Changed { ended_sessions })
     }
 
     /// Stores an invitation. `actor_id` is the admin's internal id; `actor` the audit actor, the
@@ -617,7 +699,7 @@ impl Database {
         now: i64,
     ) -> Result<InvitationOutcome, DbError> {
         let mut conn = self.lock()?;
-        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let tx = self.begin(&mut conn)?;
         let pending: i64 = tx.query_row(
             "SELECT COUNT(*) FROM invitations WHERE expires_at > ?1",
             [now],
@@ -685,7 +767,7 @@ impl Database {
     /// [`DbError::Sqlite`] or [`DbError::Poisoned`].
     pub fn revoke_invitation(&self, id: i64, actor: &str, now: i64) -> Result<bool, DbError> {
         let mut conn = self.lock()?;
-        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let tx = self.begin(&mut conn)?;
         let deleted = tx.execute("DELETE FROM invitations WHERE id = ?1", [id])?;
         if deleted > 0 {
             audit(
@@ -720,7 +802,7 @@ impl Database {
         now: i64,
     ) -> Result<ResetIssue, DbError> {
         let mut conn = self.lock()?;
-        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let tx = self.begin(&mut conn)?;
         let Some(record) = read_record(&tx, &Identifier::Login(login.clone()))? else {
             return Ok(ResetIssue::UnknownUser);
         };
@@ -773,7 +855,7 @@ impl Database {
         cooldown_ms: i64,
     ) -> Result<MailedReset, DbError> {
         let mut conn = self.lock()?;
-        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let tx = self.begin(&mut conn)?;
         let Some(record) = read_record(&tx, identifier)? else {
             return Ok(MailedReset::UnknownUser);
         };
@@ -877,7 +959,7 @@ impl Database {
         now: i64,
     ) -> Result<Option<User>, DbError> {
         let mut conn = self.lock()?;
-        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let tx = self.begin(&mut conn)?;
         let Some((id, user)) = valid_reset(&tx, hash, now)? else {
             return Ok(None);
         };
@@ -914,7 +996,7 @@ impl Database {
     /// [`DbError::Sqlite`] or [`DbError::Poisoned`].
     pub fn purge_expired_tokens(&self, now: i64) -> Result<usize, DbError> {
         let mut conn = self.lock()?;
-        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let tx = self.begin(&mut conn)?;
         let invitations = tx.execute("DELETE FROM invitations WHERE expires_at <= ?1", [now])?;
         let resets = tx.execute("DELETE FROM password_resets WHERE expires_at <= ?1", [now])?;
         let challenges = purge_challenges(&tx, now)?;

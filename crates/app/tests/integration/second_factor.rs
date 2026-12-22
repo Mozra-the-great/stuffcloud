@@ -1992,6 +1992,29 @@ fn repair(app: &TestApp) {
     app.sql("DROP TRIGGER injected;");
 }
 
+/// #327: the password change books an error of the server as little as the other checks of the own
+/// password do.
+#[tokio::test]
+async fn a_password_change_that_fails_in_the_server_counts_nothing() {
+    let app = TestApp::frozen(Policy::Production);
+    let user = account(&app, "alice", "alice@example.com", Role::User, PASSPHRASE).await;
+    let browser = app.session_for(user.id);
+    let body = json!({"current_password": PASSPHRASE, "new_password": "a brand new passphrase"});
+    app.sql("ALTER TABLE credentials RENAME TO hidden;");
+    let failed = post(&app, PASSWORD, &browser.write_headers(), Some(&body)).await;
+    assert_eq!(failed.status.as_u16(), 500, "{}", failed.text());
+    assert_eq!(app.state.accounts().throttles().sizes(), [0, 0, 0, 0, 0]);
+    app.sql("ALTER TABLE hidden RENAME TO credentials;");
+    // The write fails after the right password.
+    break_statement(&app, "UPDATE ON credentials");
+    let failed = post(&app, PASSWORD, &browser.write_headers(), Some(&body)).await;
+    assert_eq!(failed.status.as_u16(), 500, "{}", failed.text());
+    assert_eq!(app.state.accounts().throttles().sizes(), [0, 0, 0, 0, 0]);
+    repair(&app);
+    let changed = post(&app, PASSWORD, &browser.write_headers(), Some(&body)).await;
+    assert_eq!(changed.status.as_u16(), 204, "{}", changed.text());
+}
+
 #[tokio::test]
 async fn a_login_that_fails_in_the_server_uses_no_code_up_and_counts_nothing() {
     let app = TestApp::frozen(Policy::Production);

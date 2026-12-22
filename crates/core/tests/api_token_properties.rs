@@ -11,7 +11,7 @@ use stuffcloud_core::api_token::{
 };
 use stuffcloud_core::body::Writable;
 use stuffcloud_core::policy::{Account, Subject, effective, role_permissions};
-use stuffcloud_core::scope::{Permission, Scopes};
+use stuffcloud_core::scope::{Permission, Scopes, beyond};
 use stuffcloud_core::session::{Role, UserKind};
 
 fn role() -> impl Strategy<Value = Role> {
@@ -193,6 +193,70 @@ proptest! {
         );
         // Reflexive: a token is within itself.
         prop_assert!(within_issuer(&parent, parent_expiry, &parent, parent_expiry));
+    }
+
+    /// The subset rule by what the scopes really allow: something lies beyond exactly when the
+    /// child could do more than the parent. What is named is asked for and not held.
+    #[test]
+    fn beyond_names_what_the_parent_cannot_do(parent in permissions(), child in permissions()) {
+        let parent = Scopes::of(parent);
+        let child = Scopes::of(child);
+        let can = |scopes: &Scopes| -> BTreeSet<Permission> {
+            Permission::all().filter(|needed| scopes.covers(*needed)).collect()
+        };
+        let missing = beyond(parent.as_set(), child.iter());
+        prop_assert_eq!(missing.is_empty(), can(&child).is_subset(&can(&parent)));
+        for scope in &missing {
+            prop_assert!(child.as_set().contains(scope));
+            prop_assert!(!parent.covers(*scope));
+        }
+        prop_assert!(beyond(parent.as_set(), parent.iter()).is_empty());
+    }
+
+    /// The check of a grant and the check of a child are one rule: for the same scopes and an
+    /// expiry both accept, a token may issue exactly what lies within it.
+    #[test]
+    fn a_grant_and_a_child_are_judged_alike(own in permissions(), requested in permissions()) {
+        let scopes = Scopes::of(own);
+        let at = Some(NOW + DAY_MS);
+        let limits = GrantLimits { now: NOW, admin_max_ms: 90 * DAY_MS };
+        // `has` as the token stores it: a `write` brings its `read` here too.
+        let issuer = Issuer::Token { has: scopes.as_set(), expires_at: at };
+        prop_assert_eq!(
+            check_grant(&issuer, Role::Admin, &requested, at, limits).is_ok(),
+            within_issuer(&scopes, at, &Scopes::of(requested.iter().copied()), at)
+        );
+    }
+
+    /// Secrets that count or repeat a half are never taken for random ones.
+    #[test]
+    fn patterns_do_not_look_random(start in any::<u8>(), step in any::<u8>(), half in any::<[u8; 16]>()) {
+        let mut counting = [0_u8; 32];
+        let mut value = start;
+        for slot in &mut counting {
+            *slot = value;
+            value = value.wrapping_add(step);
+        }
+        prop_assert!(!secret_from(counting).looks_random());
+        let mut repeated = [0_u8; 32];
+        repeated[..16].copy_from_slice(&half);
+        repeated[16..].copy_from_slice(&half);
+        prop_assert!(!secret_from(repeated).looks_random());
+    }
+
+    /// A stored list with entries of a newer build grants exactly what its known entries grant.
+    #[test]
+    fn unknown_stored_scopes_grant_nothing(
+        known in permissions(),
+        unknown in prop::collection::vec("[a-z]{1,8}:(read|write|admin)", 0..4),
+    ) {
+        let unknown: Vec<String> = unknown.into_iter().filter(|text| Permission::parse(text).is_err()).collect();
+        let mut texts: Vec<String> = known.iter().map(ToString::to_string).collect();
+        texts.extend(unknown.iter().cloned());
+        texts.sort();
+        let (scopes, skipped) = Scopes::parse_stored(texts.iter().map(String::as_str));
+        prop_assert_eq!(scopes, Scopes::of(known));
+        prop_assert_eq!(skipped, !unknown.is_empty());
     }
 
     /// Transitive: a grandchild within its parent, which is within the grandparent, is within

@@ -208,24 +208,6 @@ proptest! {
     }
 
     #[test]
-    fn a_token_creates_tokens_only_within_its_scopes(parent in scopes(), child in scopes()) {
-        let may = parent.may_grant(&child);
-        let covered = child.iter().all(|scope| parent.covers(scope));
-        prop_assert_eq!(may, covered);
-        if may {
-            prop_assert!(granted_by(&child).is_subset(&granted_by(&parent)));
-        }
-        prop_assert!(parent.may_grant(&parent));
-    }
-
-    #[test]
-    fn may_grant_is_transitive(a in scopes(), b in scopes(), c in scopes()) {
-        if a.may_grant(&b) && b.may_grant(&c) {
-            prop_assert!(a.may_grant(&c));
-        }
-    }
-
-    #[test]
     fn anonymous_clients_never_host_public_permanent_or_scripted_sites(
         zone in zone(), visibility in visibility()
     ) {

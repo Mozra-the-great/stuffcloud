@@ -882,6 +882,9 @@ async fn an_unknown_bearer_token_is_refused_and_never_falls_back() {
     // A well-formed Bearer value that is no API token, and a secret nobody issued.
     for value in ["Bearer x".to_owned(), format!("Bearer {unknown}")] {
         for (method, path) in operations() {
+            // Past the longest wait of an address that sends unknown tokens (#300).
+            app.clock
+                .advance(stuffcloud_app::throttle::TOKEN_GUESS_RULE.max_ms);
             let mut headers = admin.write_headers();
             headers.push(header("authorization", &value));
             let reply = app

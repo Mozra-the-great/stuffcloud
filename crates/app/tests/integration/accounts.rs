@@ -139,7 +139,7 @@ pub(crate) async fn login_from(app: &TestApp, from: [u8; 4], login: &str, passwo
 }
 
 /// Sends every request at once, each on its own task, and returns the statuses sorted.
-async fn burst(app: &TestApp, requests: Vec<Request<Body>>) -> Vec<u16> {
+pub(crate) async fn burst(app: &TestApp, requests: Vec<Request<Body>>) -> Vec<u16> {
     let tasks: Vec<_> = requests
         .into_iter()
         .map(|request| {

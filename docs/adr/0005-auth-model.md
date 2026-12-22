@@ -252,7 +252,7 @@ the interim `AdminWritePolicy`. No decision above changes.
 - **Token = scopes intersected with the owner's role**, evaluated at every request with the
   owner's role as stored now. So a token never exceeds its owner, and an admin scope stops
   working when the owner loses the admin role without touching the token. A token may create
-  tokens only within its own scopes (`Scopes::may_grant`, used by A-08).
+  tokens only within its own scopes (`scope::beyond`, the one subset rule, used by A-08).
 - **Service accounts** have no session: a session of a service account is refused by the policy
   even if one existed (defence in depth), and `start_session` answers 403, counts the refusal
   and audits it (`login.refused`, internal id only).

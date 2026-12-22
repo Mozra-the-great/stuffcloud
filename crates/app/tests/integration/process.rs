@@ -162,6 +162,31 @@ fn bootstrap_secrets_never_reach_the_output_or_the_disk() {
     );
 }
 
+/// #300: only the first start needs the file with the bootstrap token's secret.
+#[test]
+fn a_first_start_without_its_token_file_fails() {
+    let dir = tempfile::tempdir().unwrap();
+    let missing = dir.path().join("token");
+    let output = run(
+        &["serve"],
+        &[
+            ("STUFFCLOUD_APP_URL", "http://stuff.localhost"),
+            ("STUFFCLOUD_DATA_DIR", dir.path().to_str().unwrap()),
+            ("STUFFCLOUD_BOOTSTRAP_TOKEN_FILE", missing.to_str().unwrap()),
+        ],
+    );
+    assert_eq!(output.status.code(), Some(1));
+    let printed = format!(
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(
+        printed.contains("does not exist, and the first start needs it"),
+        "{printed}"
+    );
+}
+
 #[test]
 fn the_dockerfile_builds_with_the_pinned_toolchain() {
     let toolchain = std::fs::read_to_string(repo_root().join("rust-toolchain.toml")).unwrap();

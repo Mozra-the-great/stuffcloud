@@ -5,6 +5,7 @@ use stuffcloud_core::session::{Role, Timeouts, UserKind};
 use stuffcloud_core::token::Token;
 
 use super::*;
+use crate::auth::session_actor;
 use crate::{BootstrapOutcome, NewSession, SessionLookup, token_hash};
 
 const T: Timeouts = Timeouts {
@@ -191,7 +192,7 @@ fn invitations_are_single_use_and_expire() {
         .create_user("admin", UserKind::Person, Role::Admin, None, 1)
         .unwrap();
     let invitation = match db
-        .create_invitation(&hash(1), None, admin.id, 200, 50)
+        .create_invitation(&hash(1), None, admin.id, &session_actor(admin.id), 200, 50)
         .unwrap()
     {
         InvitationOutcome::Created(invitation) => invitation,
@@ -236,14 +237,14 @@ fn invitations_are_single_use_and_expire() {
     );
     // Expired: refused at its expiry, valid one millisecond before.
     let _ = db
-        .create_invitation(&hash(2), None, admin.id, 100, 50)
+        .create_invitation(&hash(2), None, admin.id, &session_actor(admin.id), 100, 50)
         .unwrap();
     assert_eq!(
         register(&db, "bob", "bob@example.com", Some(&hash(2))),
         Registration::InvitationInvalid
     );
     let _ = db
-        .create_invitation(&hash(3), None, admin.id, 101, 50)
+        .create_invitation(&hash(3), None, admin.id, &session_actor(admin.id), 101, 50)
         .unwrap();
     assert!(matches!(
         register(&db, "bob", "bob@example.com", Some(&hash(3))),
@@ -260,7 +261,14 @@ fn an_invitation_for_an_address_checks_it_before_anything_else() {
     let _alice = created(register(&db, "alice", "alice@example.com", None));
     let bound = email("Bob@Example.com");
     let _ = db
-        .create_invitation(&hash(1), Some(&bound), admin.id, 1000, 50)
+        .create_invitation(
+            &hash(1),
+            Some(&bound),
+            admin.id,
+            &session_actor(admin.id),
+            1000,
+            50,
+        )
         .unwrap();
     assert_eq!(
         db.pending_invitations(60).unwrap()[0].email.as_deref(),
@@ -291,7 +299,7 @@ fn invitations_can_be_revoked_and_are_capped() {
         .create_user("admin", UserKind::Person, Role::Admin, None, 1)
         .unwrap();
     let InvitationOutcome::Created(first) = db
-        .create_invitation(&hash(1), None, admin.id, 500, 10)
+        .create_invitation(&hash(1), None, admin.id, &session_actor(admin.id), 500, 10)
         .unwrap()
     else {
         panic!("not created");
@@ -304,10 +312,16 @@ fn invitations_can_be_revoked_and_are_capped() {
             .map(|entry| (entry.at, entry.key))
             .collect()
     };
-    assert!(db.revoke_invitation(first.id, admin.id, 20).unwrap());
+    assert!(
+        db.revoke_invitation(first.id, &session_actor(admin.id), 20)
+            .unwrap()
+    );
     assert_eq!(revoked(&db), vec![(20, first.id.to_string())]);
     // Revoking it again changes nothing and leaves no second entry.
-    assert!(!db.revoke_invitation(first.id, admin.id, 21).unwrap());
+    assert!(
+        !db.revoke_invitation(first.id, &session_actor(admin.id), 21)
+            .unwrap()
+    );
     assert_eq!(revoked(&db), vec![(20, first.id.to_string())]);
     let rows: Vec<String> = actions(&db).into_iter().map(|row| row.1).collect();
     assert!(rows.contains(&"invitation.created".to_owned()));
@@ -320,6 +334,7 @@ fn invitations_can_be_revoked_and_are_capped() {
                 &token_hash(&Token::from_bytes(bytes)),
                 None,
                 admin.id,
+                &session_actor(admin.id),
                 500,
                 30,
             )
@@ -327,13 +342,13 @@ fn invitations_can_be_revoked_and_are_capped() {
         assert!(matches!(outcome, InvitationOutcome::Created(_)), "{index}");
     }
     assert_eq!(
-        db.create_invitation(&hash(2), None, admin.id, 500, 40)
+        db.create_invitation(&hash(2), None, admin.id, &session_actor(admin.id), 500, 40)
             .unwrap(),
         InvitationOutcome::TooMany
     );
     // Expired ones do not count.
     assert!(matches!(
-        db.create_invitation(&hash(2), None, admin.id, 900, 500)
+        db.create_invitation(&hash(2), None, admin.id, &session_actor(admin.id), 900, 500)
             .unwrap(),
         InvitationOutcome::Created(_)
     ));
@@ -429,8 +444,14 @@ fn reset_tokens_are_single_use_short_lived_and_end_every_session() {
     let _s1 = session(&db, alice.id, 1);
     let _s2 = session(&db, alice.id, 2);
     assert_eq!(
-        db.issue_password_reset(&login("alice"), &hash(10), Some(admin.id), 500, 100)
-            .unwrap(),
+        db.issue_password_reset(
+            &login("alice"),
+            &hash(10),
+            Some((admin.id, session_actor(admin.id).as_str())),
+            500,
+            100
+        )
+        .unwrap(),
         ResetIssue::Issued(alice.clone())
     );
     // A second reset replaces the first.
@@ -470,7 +491,7 @@ fn reset_tokens_are_single_use_short_lived_and_end_every_session() {
         .filter(|row| row.1 == "password.reset_issued")
         .map(|row| row.0.clone())
         .collect();
-    assert_eq!(issued, [Some(format!("user:{}", admin.id)), None]);
+    assert_eq!(issued, [Some(format!("user:{}/session", admin.id)), None]);
     let tail: Vec<&str> = rows
         .iter()
         .rev()
@@ -504,8 +525,14 @@ fn only_the_command_line_issues_reset_links_for_admins() {
         .unwrap();
     for target in ["admin", "other"] {
         assert_eq!(
-            db.issue_password_reset(&login(target), &hash(20), Some(admin.id), 900, 100)
-                .unwrap(),
+            db.issue_password_reset(
+                &login(target),
+                &hash(20),
+                Some((admin.id, "user:1/session")),
+                900,
+                100
+            )
+            .unwrap(),
             ResetIssue::AdminAccount,
             "{target}"
         );
@@ -557,10 +584,10 @@ fn expired_tokens_are_purged() {
         .create_user("admin", UserKind::Person, Role::Admin, None, 1)
         .unwrap();
     let _ = db
-        .create_invitation(&hash(1), None, admin.id, 100, 1)
+        .create_invitation(&hash(1), None, admin.id, &session_actor(admin.id), 100, 1)
         .unwrap();
     let _ = db
-        .create_invitation(&hash(2), None, admin.id, 101, 1)
+        .create_invitation(&hash(2), None, admin.id, &session_actor(admin.id), 101, 1)
         .unwrap();
     let _ = db
         .issue_password_reset(&login("admin"), &hash(3), None, 100, 1)
@@ -728,7 +755,7 @@ fn the_cooldown_is_exact_and_covers_tokens_of_any_origin() {
         db.issue_password_reset(
             &login("alice"),
             &hash(4),
-            Some(admin.id),
+            Some((admin.id, "user:1/session")),
             9_000_000,
             5_000_000
         )
@@ -809,7 +836,7 @@ fn an_admins_link_that_is_still_valid_is_never_replaced_by_a_mail() {
         db.issue_password_reset(
             &login("alice"),
             &hash(1),
-            Some(admin.id),
+            Some((admin.id, "user:1/session")),
             9_000_000,
             1_000_000
         )
@@ -880,4 +907,139 @@ fn an_account_is_mailed_at_most_three_times_an_hour() {
         ),
         MailedReset::Issued { .. }
     ));
+}
+
+/// A token of `owner` made by `issued_by` (its id and secret byte; the new token's secret byte is
+/// `byte`), through the store.
+fn token_of(
+    db: &Database,
+    owner: &User,
+    name: &str,
+    byte: u8,
+    issued_by: Option<(i64, u8)>,
+) -> i64 {
+    let written = db
+        .put_token(
+            owner.id,
+            name,
+            &crate::TokenFields {
+                scopes: stuffcloud_core::scope::Scopes::parse(["sites:read"]).unwrap(),
+                expires_at: None,
+                issued_by: issued_by.map(|(id, by)| crate::ActingToken { id, hash: hash(by) }),
+            },
+            &crate::IssuedSecret {
+                hash: hash(byte),
+                prefix: format!("sct_{:08x}", u32::from(byte)),
+            },
+            &crate::Preconditions::default(),
+            &crate::WriteContext {
+                now: 100,
+                actor: None,
+                dry_run: false,
+            },
+        )
+        .unwrap();
+    match written {
+        crate::TokenWrite::Written(written) => written.current.id,
+        other => panic!("{other:?}"),
+    }
+}
+
+fn token_is_live(db: &Database, byte: u8) -> bool {
+    matches!(
+        db.find_token(&hash(byte), 150).unwrap(),
+        crate::TokenLookup::Active(_)
+    )
+}
+
+#[test]
+fn redeeming_a_reset_revokes_every_token_of_the_account() {
+    let (_dir, db) = db();
+    let alice = created(register(&db, "alice", "alice@example.com", None));
+    let bob = created(register(&db, "bob", "bob@example.com", None));
+    let ci = token_of(&db, &alice, "ci", 1, None);
+    let _own = token_of(&db, &bob, "own", 2, None);
+    let minted = token_of(&db, &bob, "minted", 3, Some((ci, 1)));
+    let _second = token_of(&db, &alice, "second", 4, None);
+    assert_eq!(
+        db.issue_password_reset(&login("alice"), &hash(10), None, 500, 100)
+            .unwrap(),
+        ResetIssue::Issued(alice.clone())
+    );
+    // A token that is no reset (unknown, or expired) revokes nothing.
+    assert_eq!(db.redeem_password_reset(&hash(11), "x", 120).unwrap(), None);
+    assert_eq!(db.redeem_password_reset(&hash(10), "x", 500).unwrap(), None);
+    assert!(
+        [1, 2, 3, 4]
+            .into_iter()
+            .all(|byte| token_is_live(&db, byte))
+    );
+    // A password change of a logged-in person leaves the tokens (ADR 0023 addendum): it is
+    // their own, deliberate act; revoking them is a separate, explicit one.
+    assert_eq!(db.set_password(bob.id, "changed", None, 120).unwrap(), 0);
+    assert!(token_is_live(&db, 2) && token_is_live(&db, 3));
+    // The reset does revoke them, and what they made for other accounts, and no one else's.
+    assert_eq!(
+        db.redeem_password_reset(&hash(10), "reset-phc", 130)
+            .unwrap(),
+        Some(alice.clone())
+    );
+    assert!(!token_is_live(&db, 1));
+    assert!(!token_is_live(&db, 4));
+    assert!(!token_is_live(&db, 3), "what alice's token made for bob");
+    assert!(token_is_live(&db, 2), "bob's own token stays");
+    let who = Some(format!("user:{}", alice.id));
+    let revoked: Vec<(Option<String>, String)> = actions(&db)
+        .into_iter()
+        .filter(|row| row.1 == "token.revoked")
+        .map(|row| (row.0, row.3))
+        .collect();
+    // By owner login and name: alice's two, then bob's `minted` (alice < bob).
+    assert_eq!(revoked.len(), 3);
+    assert!(revoked.iter().all(|row| row.0 == who));
+    let keys: Vec<&str> = revoked.iter().map(|row| row.1.as_str()).collect();
+    for id in [ci, minted] {
+        assert!(keys.contains(&id.to_string().as_str()), "{id}");
+    }
+}
+
+#[test]
+fn invitation_and_reset_rows_name_the_credential() {
+    let (_dir, db) = db();
+    let admin = db
+        .create_user("admin", UserKind::Person, Role::Admin, None, 1)
+        .unwrap();
+    let as_token = format!("user:{}/token:7", admin.id);
+    let InvitationOutcome::Created(invitation) = db
+        .create_invitation(&hash(1), None, admin.id, &as_token, 500, 10)
+        .unwrap()
+    else {
+        panic!("too many")
+    };
+    assert!(db.revoke_invitation(invitation.id, &as_token, 20).unwrap());
+    let alice = created(register(&db, "alice", "alice@example.com", None));
+    // The reset row names the actor the request had (#317), not a hard-wired session.
+    let _ = db
+        .issue_password_reset(
+            &login("alice"),
+            &hash(2),
+            Some((admin.id, as_token.as_str())),
+            500,
+            30,
+        )
+        .unwrap();
+    let rows: Vec<(Option<String>, String)> = actions(&db)
+        .into_iter()
+        .filter(|row| row.1.starts_with("invitation.") || row.1 == "password.reset_issued")
+        .map(|row| (row.0, row.1))
+        .collect();
+    assert_eq!(
+        rows,
+        [
+            (Some(as_token.clone()), "invitation.created".to_owned()),
+            (Some(as_token.clone()), "invitation.revoked".to_owned()),
+            (Some(as_token), "password.reset_issued".to_owned()),
+        ]
+    );
+    assert_eq!(alice.login, "alice");
 }

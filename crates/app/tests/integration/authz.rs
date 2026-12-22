@@ -26,9 +26,10 @@ use stuffcloud_core::session::{Role, UserKind};
 use stuffcloud_db::{Session, User};
 use tower::ServiceExt;
 
-use crate::common::{EPOCH, Policy, TestApp, csrf_headers};
+use crate::common::{EPOCH, Policy, TestApp, bearer, csrf_headers};
 
 const SETTINGS: &str = "/api/v1/settings/reserved-names";
+const SIGNUP: &str = "/api/v1/settings/signup";
 
 /// Who may use what, written out by hand: the permission, whether anonymous clients have it and
 /// the lowest role that does.
@@ -241,6 +242,7 @@ fn authentication(caller: &Caller, id: i64, now: i64) -> Authentication {
             scopes: Scopes::parse(scopes.iter().copied()).unwrap(),
             token_id: id,
             expires_at: None,
+            token_hash: [0; 32],
         }),
     }
 }
@@ -292,7 +294,7 @@ fn every_operation_of_the_document_has_a_declared_policy() {
 }
 
 /// Every declared route with the label of its requirement.
-const REQUIREMENTS: [(&str, &str, &str); 55] = [
+const REQUIREMENTS: [(&str, &str, &str); 57] = [
     ("/api/v1/account", "GET", "account:read"),
     (
         "/api/v1/account/password",
@@ -318,7 +320,7 @@ const REQUIREMENTS: [(&str, &str, &str); 55] = [
     (
         "/api/v1/admin/users/{login}/password-reset",
         "POST",
-        "admin:users:write",
+        "admin:users:write (step-up)",
     ),
     ("/api/v1/admin/service-accounts", "GET", "admin:users:read"),
     (
@@ -337,6 +339,11 @@ const REQUIREMENTS: [(&str, &str, &str); 55] = [
         "admin:users:write",
     ),
     ("/api/v1/admin/tokens", "GET", "admin:tokens:read"),
+    (
+        "/api/v1/admin/users/{login}/tokens",
+        "DELETE",
+        "admin:tokens:write",
+    ),
     (
         "/api/v1/admin/users/{login}/tokens",
         "GET",
@@ -365,6 +372,7 @@ const REQUIREMENTS: [(&str, &str, &str); 55] = [
     ("/api/v1/settings/tokens", "DELETE", "admin:settings:write"),
     ("/api/v1/settings/tokens", "GET", "public"),
     ("/api/v1/settings/tokens", "PUT", "admin:settings:write"),
+    ("/api/v1/tokens", "DELETE", "tokens:write"),
     ("/api/v1/tokens", "GET", "tokens:read"),
     ("/api/v1/tokens/{name}", "DELETE", "tokens:write"),
     ("/api/v1/tokens/{name}", "GET", "tokens:read"),
@@ -399,12 +407,30 @@ const REQUIREMENTS: [(&str, &str, &str); 55] = [
     (SETTINGS, "DELETE", "admin:settings:write"),
     (SETTINGS, "GET", "public"),
     (SETTINGS, "PUT", "admin:settings:write"),
-    ("/api/v1/settings/signup", "DELETE", "admin:settings:write"),
+    // Who may change where the reset mail goes, or open registration, is a session that just
+    // proved the password: never a token (#320, ADR 0026).
+    (
+        "/api/v1/settings/signup",
+        "DELETE",
+        "admin:settings:write (step-up)",
+    ),
     ("/api/v1/settings/signup", "GET", "public"),
-    ("/api/v1/settings/signup", "PUT", "admin:settings:write"),
-    ("/api/v1/settings/smtp", "DELETE", "admin:settings:write"),
+    (
+        "/api/v1/settings/signup",
+        "PUT",
+        "admin:settings:write (step-up)",
+    ),
+    (
+        "/api/v1/settings/smtp",
+        "DELETE",
+        "admin:settings:write (step-up)",
+    ),
     ("/api/v1/settings/smtp", "GET", "admin:settings:read"),
-    ("/api/v1/settings/smtp", "PUT", "admin:settings:write"),
+    (
+        "/api/v1/settings/smtp",
+        "PUT",
+        "admin:settings:write (step-up)",
+    ),
     ("/healthz", "GET", "public"),
     ("/metrics", "GET", "public"),
     ("/readyz", "GET", "public"),
@@ -549,7 +575,7 @@ async fn a_token_with_admin_scopes_owned_by_a_non_admin_is_refused() {
     let reply = router.oneshot(request_for(&put)).await.unwrap();
     assert_eq!(reply.status().as_u16(), 201);
     // The refusals of the owners are audited by account, and the write of the admin's token is
-    // attributed to its owner.
+    // attributed to its owner and to the token (#299).
     let log = app.db.audit_log().unwrap();
     let denied: Vec<(Option<&str>, &str)> = log
         .iter()
@@ -564,7 +590,7 @@ async fn a_token_with_admin_scopes_owned_by_a_non_admin_is_refused() {
         ]
     );
     let written = log.iter().find(|entry| entry.action == "created").unwrap();
-    assert_eq!(written.actor.as_deref(), Some("user:2"));
+    assert_eq!(written.actor.as_deref(), Some("user:2/token:2"));
 }
 
 #[tokio::test]
@@ -716,20 +742,15 @@ async fn a_role_change_ends_the_sessions_and_the_new_role_applies() {
         .unwrap();
     assert_eq!(change.previous, Role::Admin);
     assert_eq!(change.ended_sessions, 2);
-    // Both old sessions are gone: the request is anonymous now, the cookies are cleared.
+    // Both old sessions are gone: the request is anonymous now. A token that names no session is
+    // not cleared (a browser deletes by name, so the clear could hit a newer cookie, #308); it
+    // authenticates nothing.
     for browser in [&admin, &second] {
         let reply = app
             .call(Method::PUT, SETTINGS, &browser.write_headers(), Some(&body))
             .await;
         reply.assert_problem(401, "unauthenticated");
-        assert!(
-            reply
-                .set_cookies()
-                .iter()
-                .any(|cookie| cookie.starts_with("__Host-stuffcloud-session=;")),
-            "{:?}",
-            reply.set_cookies()
-        );
+        assert_eq!(reply.set_cookies(), Vec::<String>::new());
     }
     // A new login carries the new role: no longer allowed to write.
     let again = app.session_for(id);
@@ -745,6 +766,51 @@ async fn a_role_change_ends_the_sessions_and_the_new_role_applies() {
         actions.contains(&"session.ended_by_role_change".to_owned()),
         "{actions:?}"
     );
+}
+
+/// #320: a token cannot open registration (a lasting account from a token) or change the
+/// sign-up mode at all; a browser session that just proved the password can (ADR 0026). The
+/// settings groups that make nobody an account stay open to a token with the scope.
+#[tokio::test]
+async fn a_token_cannot_open_registration() {
+    let app = TestApp::new(Policy::Production);
+    let admin = app.login("admin", Role::Admin);
+    let leaked = app.token_for(
+        admin.session.user.id,
+        "ops",
+        &["admin:settings:write"],
+        None,
+    );
+    let token = [bearer(&leaked)];
+    let open = json!({"mode": "open"});
+    app.call(Method::PUT, SIGNUP, &token, Some(&open))
+        .await
+        .assert_problem(403, "forbidden");
+    app.call(Method::DELETE, SIGNUP, &token, None)
+        .await
+        .assert_problem(403, "forbidden");
+    app.get(SIGNUP).await.assert_problem(404, "not-found");
+    // The admin's session is fresh at login.
+    let opened = app
+        .call(Method::PUT, SIGNUP, &admin.write_headers(), Some(&open))
+        .await;
+    assert_eq!(opened.status.as_u16(), 201, "{}", opened.text());
+    // Six minutes on it steps up first, and the mode stays.
+    app.clock.advance(6 * 60_000);
+    app.call(Method::DELETE, SIGNUP, &admin.write_headers(), None)
+        .await
+        .assert_problem(403, "step-up-required");
+    assert_eq!(app.get(SIGNUP).await.json()["mode"], "open");
+    // The same token still writes a group that makes nobody an account.
+    let names = app
+        .call(
+            Method::PUT,
+            SETTINGS,
+            &token,
+            Some(&json!({"names": ["intranet"]})),
+        )
+        .await;
+    assert_eq!(names.status.as_u16(), 201, "{}", names.text());
 }
 
 #[test]

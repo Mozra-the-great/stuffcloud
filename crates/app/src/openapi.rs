@@ -25,7 +25,7 @@ use crate::settings;
 use crate::token_api;
 use crate::tokens::{
     ServiceAccountDocument, ServiceAccountList, ServiceAccountMeta, ServiceAccountWritten,
-    TokenDocument, TokenList, TokenMeta, TokenRotated, TokenWritten,
+    TokenDocument, TokenList, TokenMeta, TokenRotated, TokenWritten, TokensRevoked,
 };
 use stuffcloud_core::account::{
     InvitationRequest, LoginRequest, PasswordChangeRequest, PasswordResetRequest, RegisterRequest,
@@ -84,12 +84,14 @@ use stuffcloud_core::second_factor::{SecondFactorLoginRequest, StepUpRequest, To
         settings::put_token_settings,
         settings::delete_token_settings,
         token_api::list_own_tokens,
+        token_api::revoke_all_own_tokens,
         token_api::get_own_token,
         token_api::put_own_token,
         token_api::revoke_own_token,
         token_api::rotate_own_token,
         token_api::list_all_tokens,
         token_api::list_user_tokens,
+        token_api::revoke_all_user_tokens,
         token_api::get_user_token,
         token_api::put_user_token,
         token_api::revoke_user_token,
@@ -138,6 +140,7 @@ use stuffcloud_core::second_factor::{SecondFactorLoginRequest, StepUpRequest, To
         TokenList,
         TokenWritten,
         TokenRotated,
+        TokensRevoked,
         ServiceAccountSpec,
         ServiceAccountMeta,
         ServiceAccountDocument,

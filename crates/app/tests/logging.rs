@@ -106,6 +106,7 @@ fn api_token(db: &Database) -> ApiSecret {
             &TokenFields {
                 scopes: Scopes::parse(["admin:settings:write", "tokens:write"]).unwrap(),
                 expires_at: None,
+                issued_by: None,
             },
             &stuffcloud_app::tokens::issued(&secret),
             &Preconditions::default(),

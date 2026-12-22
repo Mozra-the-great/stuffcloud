@@ -304,7 +304,8 @@ Authentication
   paused costs the client address one failure; ADR 0020 addenda). A step-up, the confirmation
   of an authenticator and switching it off give the session new tokens (the old ones are dead, the
   new CSRF token is in the answer). **Step-up**: a route declared
-  with `StepUp` (managing the second factor, changing the password) needs a session that logged in
+  with `StepUp` (managing the second factor, changing the password, an admin's reset link, writing
+  the `smtp` and `signup` settings groups) needs a session that logged in
   or confirmed its password (and code) with `POST /api/v1/auth/step-up` in the last 5 minutes;
   otherwise `403 step-up-required`; a token never passes. The operator's way back in is `stuffcloud-app
   2fa-reset <login>` (and `2fa-status <login>`, which shows the counts of wrong codes) on the host.
@@ -314,7 +315,10 @@ Authentication
   available; one local break-glass admin is required.
 - Sign-up mode (settings group `signup`, default `invite-only`): `open`, `invite-only` (an admin
   invitation, single use, 1 to 720 hours, optionally for one e-mail address), or `oidc-only` (no
-  local registration). A registration logs the new account in.
+  local registration). A registration logs the new account in. Changing the mode needs a browser
+  session with a fresh step-up, never an API token (#320, ADR 0026). An invitation that an API
+  token created is revoked with the token (revoked, rotated, or in a cascade) while nobody has
+  redeemed it (#320, ADR 0025 addendum).
 - Local accounts (A-03, ADR 0005 addendum "local accounts"): the login name (3 to 32 of
   `a-z 0-9 . _ -`, lowercase only) is the natural key; the e-mail address is optional for
   admin-created accounts, required for a registration, stored in lowercase and unique. Login with
@@ -339,8 +343,10 @@ Authentication
   addendum. Registrations: 5 per address, then waits up to an hour. Argon2id parameters below
   OWASP's minimum pairs are refused.
 - Password reset: a reset token is single use, valid for 60 minutes, stored as a hash, and ends
-  every session of the account when redeemed. Without SMTP an admin issues the link
-  (`POST /api/v1/admin/users/{login}/password-reset`) or the operator does on the host
+  every session **and every API token** of the account (with what they made) when redeemed.
+  Without SMTP an admin issues the link (`POST /api/v1/admin/users/{login}/password-reset`, only
+  from a browser session with a fresh step-up, never with an API token: #299, ADR 0025) or the operator
+  does on the host
   (`stuffcloud-app reset-link <login>`; for an admin account only the host command issues one);
   with SMTP (A-10, ADR 0015) the account asks for it itself: `POST
   /api/v1/auth/password-reset/request` (login name or address, language `de` or `en`) answers `202`
@@ -350,13 +356,15 @@ Authentication
   at most one link per 5 minutes and three an hour, and a valid link of an admin is not replaced;
   admin accounts get no link by mail. Without SMTP the request is `409
   mail-not-configured` and `GET /api/v1/features` says `{"mail": false}`. A password change needs the
-  current password, ends the account's other sessions and voids an open reset link.
+  current password, ends the account's other sessions and voids an open reset link; it leaves
+  the account's API tokens alone.
 - Sessions: `__Host-` prefixed, HttpOnly, Secure, SameSite=Lax cookies, host-only on the
   app address (no `Domain=` attribute); `Origin` check and CSRF token on every
   state-changing request (section 5.5). Session tokens are random, stored only as hashes,
   end after an idle and an absolute timeout (deployment configuration, defaults 8 hours and
   7 days), are never reused across a login (fixation) and end on logout, "logout everywhere"
-  and a role change. At most `STUFFCLOUD_SESSION_MAX_PER_USER` sessions per account (default 10):
+  (`DELETE /api/v1/auth/sessions`; with `?revoke_tokens=true` it revokes the account's API
+  tokens too) and a role change. At most `STUFFCLOUD_SESSION_MAX_PER_USER` sessions per account (default 10):
   a login beyond it ends the oldest. Expired sessions and tokens are purged every 10 minutes.
   The client gets the CSRF token from `GET /api/v1/auth/session` and sends
   it as `X-CSRF-Token`; requests with a well-formed `Authorization: Bearer` header (tokens) are
@@ -370,7 +378,9 @@ Authentication
   settings group `smtp` (`/api/v1/settings/smtp`) holds the host, port, security (`starttls`, `tls`,
   or `none` for a local mail catcher, never with a login), the username, the password as a
   reference to deployment configuration (`{"ref": "STUFFCLOUD_SECRET_SMTP"}`; write-only values
-  come with [#152](https://github.com/Mozra-the-great/stuffcloud/issues/152)) and the sender. Mail
+  come with [#152](https://github.com/Mozra-the-great/stuffcloud/issues/152)) and the sender. Writing
+  the group (`PUT`, `DELETE`) needs a browser session with a fresh step-up, never an API token: it
+  decides where every reset link goes (#320, ADR 0026). Mail
   is plain text in German or English, with no remote image and no tracking, queued in memory (never
   stored with a token in it), retried after 15 seconds, 1, 5 and 15 minutes, and logged without any
   address, name or token. The dev stack's Mailpit catches it.
@@ -594,7 +604,10 @@ configuration can be managed as code.
   `moderation`.
 - What a token may do is the intersection of its scopes and its owner's role; it never
   exceeds the owner, and admin scopes stop working when the owner loses the admin role. A
-  token can create tokens only with a subset of its own scopes. Admin-scoped tokens have an
+  token can create tokens only with a subset of its own scopes. The role is the one stored when
+  the token's write runs, read in the same transaction; lowering an account's role revokes every
+  token its tokens made beyond what they may do under the new role, with what those made, also
+  for other accounts (#320, ADR 0025 addendum). Admin-scoped tokens have an
   expiry (maximum set by the admin).
 - **Service accounts** (user kind `service`) have no password, passkey or interactive login,
   only tokens; automation uses them. No automation path needs a browser login.
@@ -612,6 +625,17 @@ configuration can be managed as code.
   token has a pace of 10 requests a second, up to 300 at once (429 beyond). Service accounts are
   `/api/v1/admin/service-accounts/{login}` (`admin:users:*`, the writable shape is the role);
   deleting one revokes its tokens.
+- Provenance (#299, ADR 0023 addendum): a token made by a token records it (`meta.issued_by`, the
+  issuer's `meta.id`); revoking or rotating the issuer, or narrowing it below what a child holds
+  (fewer scopes, an earlier expiry), revokes the children and what they made, and the answer
+  lists them (`cascaded`). `DELETE /api/v1/tokens` and `DELETE /api/v1/admin/users/{login}/tokens`
+  revoke every token of an account with what they made (`tokens:write`, `admin:tokens:write`;
+  `stuffcloud-app token revoke-all <login>`). Every write of the token and admin areas is
+  audited with the account and the credential: `user:<id>/session` or `user:<id>/token:<id>`.
+  A token changes or rotates only itself and the tokens it made (403 otherwise, also through the
+  admin routes), and only while it still has the secret its request carried and the write lies
+  within it as it is then (401 when it was revoked, rotated or expired meanwhile; #317, ADR 0025
+  addendum).
 
 ### 10.5 CLI
 - The `cli` crate: one static binary per platform, using the same `core` types (and the same
@@ -624,7 +648,7 @@ configuration can be managed as code.
 - Exit codes: `0` success, `1` error, `2` changes present (with `--detailed-exitcode`), `3`
   precondition failed (changed since read), `4` usage error.
 - Until the `cli` crate exists (H-13), the app binary has host commands that work on the
-  host's database as the operator: `stuffcloud-app token list|get|put|rotate|revoke` and
+  host's database as the operator: `stuffcloud-app token list|get|put|rotate|revoke|revoke-all` and
   `service-account list|get|put|delete` (A-08) cover every token and service-account
   operation with the API's JSON documents, and a test keeps them in step with the OpenAPI
   document (the settings group `tokens` is a listed exception: API and bootstrap file).

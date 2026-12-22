@@ -124,7 +124,8 @@ either record changes.
   `session.replaced`, `session.rotated`, `session.ended`, `session.ended_all`,
   `session.ended_by_role_change`, `session.expired`) carry internal ids only (`user:<id>` as
   the actor), never a login name, e-mail address, token, hash or IP address. Resource writes
-  record the acting account the same way.
+  record the acting account and the credential (`user:<id>/session` or `user:<id>/token:<id>`,
+  ADR 0023 addendum).
 - **Interim authorisation:** until the permission matrix of A-07
   ([#37](https://github.com/Mozra-the-great/stuffcloud/issues/37)), reads stay open and writes
   need an admin session (`AdminWritePolicy`). A-07 replaced this, see "Addendum: authorisation".
@@ -451,6 +452,8 @@ throttling paragraph of the A-03 addendum is made precise as follows.
   `stuffcloud-app reset-link <login>` on the host still issues one. A re-authentication step was
   considered and rejected: an API token has no password to repeat, and the host command is the
   break-glass path anyway.
+  *Superseded in part by ADR 0025 (#299): the reset link is now a step-up route and an API token
+  never issues one. An admin account still gets no reset link through the API.*
 - **Bootstrap secrets.** The docs recommend `STUFFCLOUD_BOOTSTRAP_ADMIN_PASSWORD_FILE`, and the
   log line of every later start asks to remove the variables and the file from the deployment.
 
@@ -465,3 +468,26 @@ throttling paragraph of the A-03 addendum is made precise as follows.
   devices become first-class.
 - **Throttles are per process and forgotten on restart**, as before: an attacker who can restart
   the app has other options.
+
+## Addendum: which answers clear the session cookie (2026-12-19, #308)
+
+No decision above changes; the clearing rule of the A-02 addendum is made precise.
+
+- **An answer that sets the session cookie is never followed by a clear.** A browser applies
+  `Set-Cookie` headers in order, and the middleware added its clear after the handler ran, so a
+  login, a registration or the second login step with an expired, unknown or malformed cookie
+  answered `authenticated: true` and deleted the new session at once. The middleware now looks
+  at the answer first and adds no clear when it sets (or clears) the session cookie itself.
+- **A well-formed token that names no session is not cleared.** A browser deletes a cookie by
+  name, not by value. After a rotation (step-up, confirming or switching off the authenticator
+  app) or a new login, a request still in flight with the old token finds no session, and its
+  clear deleted the new cookie that the browser had stored in the meantime. Such a token
+  authenticates nothing (tokens are 256-bit random and never reused); the browser keeps it
+  until its `Max-Age` (the absolute timeout) or the next login or logout replaces it.
+- **Still cleared when nothing replaces it:** a malformed or ambiguous cookie (the residual risk
+  of cookie tossing above is unchanged) and a cookie whose session has just expired. An expired
+  session is reported once, by the lookup that deletes it, and never by a rotation or a login
+  that replaces a live session, which leave the old token unknown. The only way that clear can
+  meet a newer cookie is a login from the same browser that completes while the one request
+  that saw the expiry (an anonymous request by then) is still running; the effect is the old
+  symptom (log in again), not a security loss, and is accepted.

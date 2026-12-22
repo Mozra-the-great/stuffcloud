@@ -10,7 +10,8 @@
 //!   ([`NewSession::replaces`]), [`Database::rotate_session`] gives an existing session a new
 //!   token, and a role change ends every session of the account ([`Database::set_role`]).
 //! - Every security event is a row in the audit log with category `security`. Rows hold
-//!   internal ids only (`user:<id>` as the actor, the session id as the key): no login name,
+//!   internal ids only (`user:<id>` as the actor, with `/session` or `/token:<id>` after it for a
+//!   write that names its credential; the session id as the key): no login name,
 //!   e-mail address, token, hash or IP address.
 //!
 //! As in the rest of the crate, every write takes the time as an argument.
@@ -21,6 +22,7 @@ use stuffcloud_core::session::{Role, SessionAge, Timeouts, UserKind};
 use stuffcloud_core::token::Token;
 
 use crate::second_factor::forget_challenges;
+use crate::tokens::narrow_account_tokens;
 use crate::{Database, DbError};
 
 /// SHA-256 of a token, the only form in which tokens are stored.
@@ -53,6 +55,22 @@ pub fn token_hash(token: &Token) -> TokenHash {
 #[must_use]
 pub fn actor(user_id: i64) -> String {
     format!("user:{user_id}")
+}
+
+/// The audit actor of a write that an account made through a browser session
+/// (`user:<id>/session`). The credential is part of the actor, so a write of the account's
+/// session can be told from one of a token of the account (ADR 0023 addendum, #299).
+#[must_use]
+pub fn session_actor(user_id: i64) -> String {
+    format!("{}/session", actor(user_id))
+}
+
+/// The audit actor of a write that an account made with an API token
+/// (`user:<id>/token:<token id>`): the id is the token's internal id, never its name, prefix or
+/// secret, and it names the token to revoke when the write was not the account's own.
+#[must_use]
+pub fn token_actor(user_id: i64, token_id: i64) -> String {
+    format!("{}/token:{token_id}", actor(user_id))
 }
 
 /// An account.
@@ -471,8 +489,10 @@ impl Database {
 
     /// Changes the role of an account. A change of privilege ends every session of the
     /// account, and its open sign-in challenges too, so a session never carries a role it was
-    /// not created with; the account logs in again. Setting the same role changes nothing and
-    /// writes no audit row.
+    /// not created with; the account logs in again. A lower role also revokes every token that
+    /// a token of the account made beyond what that token may do now, with what it made, also
+    /// for other accounts (#320). Setting the same role changes nothing and writes no audit
+    /// row.
     ///
     /// # Errors
     ///
@@ -510,6 +530,9 @@ impl Database {
         // A login that the password step started under the old role finishes under the new one
         // only after the password is given again.
         let _challenges = forget_challenges(&tx, user_id)?;
+        // What the account's tokens made beyond what they may do under the new role goes, also
+        // for other accounts (#320).
+        let _revoked = narrow_account_tokens(&tx, user_id, actor, now)?;
         tx.commit()?;
         Ok(RoleChange {
             previous: user.role,

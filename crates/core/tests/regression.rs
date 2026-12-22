@@ -201,6 +201,37 @@ fn write_query_attacks_are_rejected() {
     }
 }
 
+/// #299: the flag that makes "log out everywhere" revoke the API tokens too must never be read
+/// as set by a misspelling, an odd spelling or a repeat, and never as unset by one either: a
+/// caller that did not get exactly what it asked for gets an error instead.
+const SESSIONS_QUERY_ATTACKS: &[&str] = &[
+    "revoke_token=true",
+    "revoke-tokens=true",
+    "REVOKE_TOKENS=true",
+    "revoke_tokens=TRUE",
+    "revoke_tokens=1",
+    "revoke_tokens=yes",
+    "revoke_tokens=true&revoke_tokens=false",
+    "revoke_tokens=false&revoke_tokens=true",
+    "revoke_tokens=true;x=1",
+    "revoke_tokens=%74rue",
+    "revoke%5Ftokens=true",
+    "revoke_tokens[]=true",
+    "revoke_tokens",
+    "dry_run=true",
+    "revoke_tokens=true&dry_run=true",
+];
+
+#[test]
+fn sessions_query_attacks_are_rejected() {
+    for input in SESSIONS_QUERY_ATTACKS {
+        assert!(
+            stuffcloud_core::query::SessionsQuery::parse(Some(input)).is_err(),
+            "accepted attack query {input:?}"
+        );
+    }
+}
+
 /// Fuzz finding (`write_query`, 2026-11-19): a refused parameter made of control characters
 /// was escaped in the message after it had been clipped, so the message grew far beyond its
 /// bound. Seed: `fuzz/seeds/write_query/seed-07`.
@@ -1187,4 +1218,118 @@ fn a_token_cannot_widen_itself_or_outlive_itself() {
         ),
         Ok(())
     );
+}
+
+/// #299: a token that makes tokens left its children alive after it was revoked or narrowed.
+/// The rule the store applies to the children of a narrowed parent: a child that holds a scope
+/// the parent lost, or that never expires under a parent that now does, no longer lies within it.
+#[test]
+fn a_child_does_not_keep_what_its_issuer_lost() {
+    use stuffcloud_core::api_token::within_issuer;
+    use stuffcloud_core::scope::Scopes;
+    let wide = Scopes::parse(["tokens:write", "sites:write"]).unwrap();
+    let narrow = Scopes::parse(["tokens:write"]).unwrap();
+    let child = Scopes::parse(["sites:read"]).unwrap();
+    // The child was made while the parent was wide and never expired.
+    assert!(within_issuer(&wide, None, &child, None));
+    // The parent loses `sites:write`: the child's `sites:read` is no longer granted by it.
+    assert!(!within_issuer(&narrow, None, &child, None));
+    // The parent now expires: a child that never does outlives it.
+    assert!(!within_issuer(&wide, Some(1_800_000_000_000), &child, None));
+    assert!(within_issuer(
+        &wide,
+        Some(1_800_000_000_000),
+        &child,
+        Some(1_800_000_000_000)
+    ));
+}
+
+/// #317: a token rotated and changed tokens it did not make, its own parent among them, because
+/// the only question asked was whether the target lies within the token. A parent with the same
+/// scopes and expiry lies within its child just as the child lies within it, so "within" cannot
+/// tell a descendant from an ancestor or a stranger: the store also asks whether the target
+/// descends from the acting token (`crates/db/src/tokens.rs`, `in_subtree`; tested there and in
+/// the `app` tests of the same name).
+#[test]
+fn lying_within_a_token_does_not_make_a_token_its_descendant() {
+    use stuffcloud_core::api_token::within_issuer;
+    use stuffcloud_core::scope::Scopes;
+    let same = Scopes::parse(["tokens:write", "sites:read"]).unwrap();
+    let narrower = Scopes::parse(["sites:read"]).unwrap();
+    // Parent and child alike: each lies within the other.
+    assert!(within_issuer(&same, None, &same, None));
+    // A stranger narrower than the token lies within it too.
+    assert!(within_issuer(&same, None, &narrower, None));
+    // Only the other way round does "within" refuse.
+    assert!(!within_issuer(&narrower, None, &same, None));
+}
+
+/// #320: a token with `admin:settings:write` pointed the `smtp` settings group at a server of
+/// its own and received the reset mail of a person: a lasting session from a token. The writes
+/// of the `smtp` and `signup` groups are declared `StepUp` (`crates/app/src/server.rs`, the
+/// matrix test of `authz.rs`, ADR 0026): the scope passes `Permit`, never `StepUp`, whatever
+/// the token holds, while a session that just proved the password passes both.
+#[test]
+fn a_token_never_passes_a_step_up_on_settings() {
+    use stuffcloud_core::policy::{Account, Decision, Denial, Requirement, Subject, decide};
+    use stuffcloud_core::scope::{Area, Level, Permission, Scopes};
+    use stuffcloud_core::session::{Role, UserKind};
+    let write = Permission::new(Area::AdminSettings, Level::Write);
+    let admin = Account {
+        login: "admin",
+        kind: UserKind::Person,
+        role: Role::Admin,
+    };
+    let scopes = Scopes::of(Permission::all());
+    let token = Subject::Token {
+        owner: admin,
+        scopes: &scopes,
+    };
+    assert_eq!(decide(&token, Requirement::Permit(write)), Decision::Allow);
+    assert_eq!(
+        decide(&token, Requirement::StepUp(write)),
+        Decision::Deny(Denial::SessionRequired)
+    );
+    assert_eq!(
+        decide(&Subject::FreshSession(admin), Requirement::StepUp(write)),
+        Decision::Allow
+    );
+    assert_eq!(
+        decide(&Subject::Session(admin), Requirement::StepUp(write)),
+        Decision::Deny(Denial::StepUpRequired)
+    );
+}
+
+/// #320: the role was taken when a request was authenticated and the store checked only the
+/// stored scopes of the acting token, so a role lowered meanwhile still granted an admin scope.
+/// What a token may grant is its scopes within its owner's role now (`effective`); the store
+/// reads the role with the token's row (`crates/db/src/tokens.rs`, `effective_scopes`, tested
+/// there with a property test of the cascade a lower role starts).
+#[test]
+fn a_token_grants_nothing_beyond_its_owners_role_now() {
+    use stuffcloud_core::api_token::within_issuer;
+    use stuffcloud_core::policy::{Account, Subject, effective};
+    use stuffcloud_core::scope::Scopes;
+    use stuffcloud_core::session::{Role, UserKind};
+    let stored = Scopes::parse(["admin:users:write", "tokens:write"]).unwrap();
+    let child = Scopes::parse(["admin:users:read"]).unwrap();
+    let may = |role: Role| {
+        Scopes::of(effective(&Subject::Token {
+            owner: Account {
+                login: "robot",
+                kind: UserKind::Service,
+                role,
+            },
+            scopes: &stored,
+        }))
+    };
+    // The stored scopes alone grant the child; under the owner's admin role too.
+    assert!(within_issuer(&stored, None, &child, None));
+    assert!(within_issuer(&may(Role::Admin), None, &child, None));
+    // Once the owner is a moderator or a user, they do not.
+    assert!(!within_issuer(&may(Role::Moderator), None, &child, None));
+    assert!(!within_issuer(&may(Role::User), None, &child, None));
+    // What the role still has is granted.
+    let tokens = Scopes::parse(["tokens:read"]).unwrap();
+    assert!(within_issuer(&may(Role::User), None, &tokens, None));
 }

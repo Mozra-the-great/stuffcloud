@@ -1049,6 +1049,174 @@ async fn an_admin_reset_link_works_once_within_the_hour() {
         .assert_problem(422, "validation-failed");
 }
 
+/// Whether `secret` is accepted: `/features` is public, so only the credential is judged.
+async fn token_works(app: &TestApp, secret: &stuffcloud_core::api_token::ApiSecret) -> bool {
+    app.call(
+        Method::GET,
+        "/api/v1/features",
+        &[crate::common::bearer(secret)],
+        None,
+    )
+    .await
+    .status
+    .as_u16()
+        == 200
+}
+
+#[tokio::test]
+async fn a_reset_link_comes_only_from_a_session_that_just_proved_the_password() {
+    let app = TestApp::new(Policy::Production);
+    let admin = admin(&app).await;
+    let _alice = account(
+        &app,
+        "alice",
+        "alice@example.com",
+        Role::User,
+        ALICE_PASSWORD,
+    )
+    .await;
+    let path = "/api/v1/admin/users/alice/password-reset";
+    // A token never asks for one, with whatever scope, and an expired or revoked one is a 401.
+    let ops = app.token_for(admin.session.user.id, "ops", &["admin:users:write"], None);
+    let refused = app
+        .call(Method::POST, path, &[crate::common::bearer(&ops)], None)
+        .await;
+    refused.assert_problem(403, "forbidden");
+    let ends = app.state.now_millis() + 60_000;
+    let short = app.token_for(
+        admin.session.user.id,
+        "short",
+        &["admin:users:write"],
+        Some(ends),
+    );
+    // Nothing was issued, so nothing was audited.
+    assert!(
+        app.audit_actions()
+            .iter()
+            .all(|action| action != "password.reset_issued")
+    );
+    // A moderator and a user have no such permission.
+    let moderator = app.login("mod", Role::Moderator);
+    app.call(Method::POST, path, &moderator.write_headers(), None)
+        .await
+        .assert_problem(403, "forbidden");
+    // The admin's session is fresh at login: the link is issued, and audited with the
+    // credential (the session, not just the account).
+    let issued = app
+        .call(Method::POST, path, &admin.write_headers(), None)
+        .await;
+    assert_eq!(issued.status.as_u16(), 201, "{}", issued.text());
+    let rows: Vec<AuditEntry> = app
+        .db
+        .audit_log()
+        .unwrap()
+        .into_iter()
+        .filter(|entry| entry.action == "password.reset_issued")
+        .collect();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(
+        rows[0].actor,
+        Some(format!("user:{}/session", admin.session.user.id))
+    );
+    // Six minutes on, the session is no longer fresh: a step-up is asked for, nothing is issued.
+    app.clock.advance(6 * 60_000);
+    app.call(Method::POST, path, &admin.write_headers(), None)
+        .await
+        .assert_problem(403, "step-up-required");
+    // And the expired token is a 401, not a 403.
+    app.call(Method::POST, path, &[crate::common::bearer(&short)], None)
+        .await
+        .assert_problem(401, "unauthenticated");
+    let issued_rows = app
+        .audit_actions()
+        .iter()
+        .filter(|action| *action == "password.reset_issued")
+        .count();
+    assert_eq!(issued_rows, 1);
+}
+
+#[tokio::test]
+async fn redeeming_a_reset_link_revokes_every_token_of_the_account() {
+    let app = TestApp::new(Policy::Production);
+    let admin = admin(&app).await;
+    let alice = account(
+        &app,
+        "alice",
+        "alice@example.com",
+        Role::User,
+        ALICE_PASSWORD,
+    )
+    .await;
+    let bob = account(&app, "bob", "bob@example.com", Role::User, ALICE_PASSWORD).await;
+    let ci = app.token_for(alice.id, "ci", &["tokens:write", "sites:read"], None);
+    let kid = {
+        let made = app
+            .call(
+                Method::PUT,
+                "/api/v1/tokens/kid",
+                &[crate::common::bearer(&ci)],
+                Some(&json!({"scopes": ["sites:read"], "expires_at": null})),
+            )
+            .await;
+        assert_eq!(made.status.as_u16(), 201, "{}", made.text());
+        stuffcloud_core::api_token::ApiSecret::parse(
+            made.json()["secret"].as_str().unwrap().as_bytes(),
+        )
+        .unwrap()
+    };
+    let bobs = app.token_for(bob.id, "bobs", &["sites:read"], None);
+    // A password change by the person does not end the tokens: the person is the one who knows
+    // the password, and a token is their automation.
+    let changed = app
+        .call(
+            Method::POST,
+            PASSWORD,
+            &app.session_for(alice.id).write_headers(),
+            Some(&json!({"current_password": ALICE_PASSWORD, "new_password": NEW_PASSWORD})),
+        )
+        .await;
+    assert_eq!(changed.status.as_u16(), 204, "{}", changed.text());
+    assert!(token_works(&app, &ci).await);
+    // A reset says that the account may be in someone else's hands: every token goes, with what
+    // it made, and the account's sessions too.
+    let link = app
+        .call(
+            Method::POST,
+            "/api/v1/admin/users/alice/password-reset",
+            &admin.write_headers(),
+            None,
+        )
+        .await
+        .json();
+    let redeemed = app
+        .call(
+            Method::POST,
+            RESET,
+            &csrf_headers(),
+            Some(&json!({"token": link["token"], "password": "a passphrase after the reset"})),
+        )
+        .await;
+    assert_eq!(redeemed.status.as_u16(), 204, "{}", redeemed.text());
+    assert!(!token_works(&app, &ci).await);
+    assert!(!token_works(&app, &kid).await);
+    assert!(token_works(&app, &bobs).await);
+    assert_eq!(app.db.session_count(alice.id).unwrap(), 0);
+    let revoked: Vec<AuditEntry> = app
+        .db
+        .audit_log()
+        .unwrap()
+        .into_iter()
+        .filter(|entry| entry.action == "token.revoked")
+        .collect();
+    assert_eq!(revoked.len(), 2);
+    assert!(
+        revoked
+            .iter()
+            .all(|entry| entry.actor.as_deref() == Some(format!("user:{}", alice.id).as_str())),
+        "{revoked:?}"
+    );
+}
+
 /// The `login.failed` audit entries, polled until there are at least `wanted` of them (the
 /// audit write runs in the background).
 async fn failed_login_entries(app: &TestApp, wanted: usize) -> Vec<AuditEntry> {

@@ -18,6 +18,7 @@ use crate::auth::{USER_KIND, User, actor, audit, end_all, read_user, user_from};
 use crate::second_factor::{
     forget_challenges, purge_challenges, purge_pending_totp, purge_window_failures,
 };
+use crate::tokens::revoke_account_tokens;
 use crate::{Database, DbError, TokenHash};
 
 /// Audit kind of invitation rows.
@@ -436,7 +437,9 @@ impl Database {
         Ok(ended)
     }
 
-    /// Stores an invitation. `actor` is the admin's internal id.
+    /// Stores an invitation. `actor_id` is the admin's internal id; `actor` the audit actor, the
+    /// admin and the credential they used (`stuffcloud_db::auth::session_actor` or
+    /// `token_actor`).
     ///
     /// # Errors
     ///
@@ -446,6 +449,7 @@ impl Database {
         hash: &TokenHash,
         email: Option<&Email>,
         actor_id: i64,
+        actor: &str,
         expires_at: i64,
         now: i64,
     ) -> Result<InvitationOutcome, DbError> {
@@ -474,7 +478,7 @@ impl Database {
         audit(
             &tx,
             now,
-            Some(&actor(actor_id)),
+            Some(actor),
             "invitation.created",
             INVITATION_KIND,
             &id.to_string(),
@@ -510,12 +514,13 @@ impl Database {
         Ok(rows.collect::<Result<_, _>>()?)
     }
 
-    /// Revokes an invitation; `false` when there is none with this id.
+    /// Revokes an invitation as `actor` (the admin and the credential they used); `false` when
+    /// there is none with this id.
     ///
     /// # Errors
     ///
     /// [`DbError::Sqlite`] or [`DbError::Poisoned`].
-    pub fn revoke_invitation(&self, id: i64, actor_id: i64, now: i64) -> Result<bool, DbError> {
+    pub fn revoke_invitation(&self, id: i64, actor: &str, now: i64) -> Result<bool, DbError> {
         let mut conn = self.lock()?;
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let deleted = tx.execute("DELETE FROM invitations WHERE id = ?1", [id])?;
@@ -523,7 +528,7 @@ impl Database {
             audit(
                 &tx,
                 now,
-                Some(&actor(actor_id)),
+                Some(actor),
                 "invitation.revoked",
                 INVITATION_KIND,
                 &id.to_string(),
@@ -533,9 +538,11 @@ impl Database {
         Ok(deleted > 0)
     }
 
-    /// Stores a password reset token for an account (replacing an older one). `actor` is the
-    /// admin who asked for it, `None` for the operator's command line; only the command line
-    /// may issue one for an admin account ([`ResetIssue::AdminAccount`]).
+    /// Stores a password reset token for an account (replacing an older one). `requested_by` is
+    /// the admin who asked for it and the audit actor of the request (the account and the
+    /// credential it used, `user:<id>/session` or `user:<id>/token:<id>`, #299, #317), `None`
+    /// for the operator's command line; only the command line may issue one for an admin
+    /// account ([`ResetIssue::AdminAccount`]).
     ///
     /// # Errors
     ///
@@ -544,7 +551,7 @@ impl Database {
         &self,
         login: &Login,
         hash: &TokenHash,
-        actor_id: Option<i64>,
+        requested_by: Option<(i64, &str)>,
         expires_at: i64,
         now: i64,
     ) -> Result<ResetIssue, DbError> {
@@ -557,21 +564,22 @@ impl Database {
         if user.kind != UserKind::Person {
             return Ok(ResetIssue::ServiceAccount);
         }
-        if user.role == Role::Admin && actor_id.is_some() {
+        if user.role == Role::Admin && requested_by.is_some() {
             return Ok(ResetIssue::AdminAccount);
         }
+        let created_by = requested_by.map(|(admin_id, _actor)| admin_id);
         let _rows = tx.execute(
             "INSERT INTO password_resets (token_hash, user_id, created_by, created_at, expires_at)
              VALUES (?1, ?2, ?3, ?4, ?5)
              ON CONFLICT (user_id) DO UPDATE SET token_hash = excluded.token_hash,
                  created_by = excluded.created_by, created_at = excluded.created_at,
                  expires_at = excluded.expires_at",
-            params![&hash[..], user.id, actor_id, now, expires_at],
+            params![&hash[..], user.id, created_by, now, expires_at],
         )?;
         audit(
             &tx,
             now,
-            actor_id.map(actor).as_deref(),
+            requested_by.map(|(_admin_id, actor)| actor),
             "password.reset_issued",
             USER_KIND,
             &user.id.to_string(),
@@ -688,8 +696,10 @@ impl Database {
     }
 
     /// Redeems a password reset token: when it is valid at `now`, sets the password, deletes the
-    /// token and the account's open sign-in challenges and ends every session of the account.
-    /// `None` when the token is unknown, used or expired.
+    /// token and the account's open sign-in challenges, ends every session of the account and
+    /// revokes every API token of it and what they made (a reset is what a person does when a
+    /// credential may be lost, and a thief's token would outlive it). `None` when the token is
+    /// unknown, used or expired.
     ///
     /// # Errors
     ///
@@ -732,6 +742,7 @@ impl Database {
             "session.ended_by_password_reset",
             now,
         )?;
+        let _revoked = revoke_account_tokens(&tx, user_id, Some(&who), now)?;
         tx.commit()?;
         Ok(Some(user))
     }

@@ -35,6 +35,7 @@ fn fields(scopes: &[&str], expires_at: Option<i64>) -> TokenFields {
     TokenFields {
         scopes: Scopes::parse(scopes.iter().copied()).unwrap(),
         expires_at,
+        issued_by: None,
     }
 }
 
@@ -264,11 +265,12 @@ fn a_dry_run_changes_nothing() {
             alice.id,
             "ci",
             &secret(2),
+            None,
             &Preconditions::default(),
             &ctx(NOW + 2, true),
         )
         .unwrap();
-    assert!(matches!(rotated, TokenRotate::Rotated(_)));
+    assert!(matches!(rotated, TokenRotate::Rotated { .. }));
     assert_eq!(
         db.token(alice.id, "ci", NOW + 2).unwrap(),
         Some(created.clone())
@@ -281,7 +283,13 @@ fn a_dry_run_changes_nothing() {
             &ctx(NOW + 3, true),
         )
         .unwrap();
-    assert_eq!(revoked, TokenRevoke::Revoked(created.clone()));
+    assert_eq!(
+        revoked,
+        TokenRevoke::Revoked {
+            token: Box::new(created.clone()),
+            descendants: vec![]
+        }
+    );
     assert_eq!(
         db.token(alice.id, "ci", NOW + 3).unwrap(),
         Some(created.clone())
@@ -336,7 +344,7 @@ fn preconditions_guard_every_write() {
         TokenWrite::PreconditionFailed
     );
     assert_eq!(
-        db.rotate_token(alice.id, "ci", &secret(2), &stale, &ctx(NOW, false))
+        db.rotate_token(alice.id, "ci", &secret(2), None, &stale, &ctx(NOW, false))
             .unwrap(),
         TokenRotate::PreconditionFailed
     );
@@ -376,8 +384,8 @@ fn preconditions_guard_every_write() {
     );
     assert_eq!(change, Change::Updated);
     let tag = if_match(&updated.etag());
-    let TokenRotate::Rotated(rotated) = db
-        .rotate_token(alice.id, "ci", &secret(4), &tag, &ctx(NOW + 2, false))
+    let TokenRotate::Rotated { token: rotated, .. } = db
+        .rotate_token(alice.id, "ci", &secret(4), None, &tag, &ctx(NOW + 2, false))
         .unwrap()
     else {
         panic!("not rotated")
@@ -386,7 +394,10 @@ fn preconditions_guard_every_write() {
     assert_eq!(
         db.revoke_token(alice.id, "ci", &tag, &ctx(NOW + 3, false))
             .unwrap(),
-        TokenRevoke::Revoked(rotated)
+        TokenRevoke::Revoked {
+            token: rotated,
+            descendants: vec![]
+        }
     );
 }
 
@@ -405,11 +416,12 @@ fn a_rotation_kills_the_old_secret() {
             alice.id,
             "ci",
             &secret(2),
+            None,
             &Preconditions::default(),
             &ctx(NOW + 2 * TOUCH_INTERVAL_MS, false),
         )
         .unwrap();
-    let TokenRotate::Rotated(rotated) = rotated else {
+    let TokenRotate::Rotated { token: rotated, .. } = rotated else {
         panic!("{rotated:?}")
     };
     assert_eq!(rotated.prefix, "sct_02020202");
@@ -435,6 +447,7 @@ fn a_rotation_kills_the_old_secret() {
             alice.id,
             "nope",
             &secret(3),
+            None,
             &Preconditions::default(),
             &ctx(now, false)
         )
@@ -467,10 +480,13 @@ fn a_revoked_token_is_refused_at_once() {
             &ctx(NOW + 1, false)
         )
         .unwrap(),
-        TokenRevoke::Revoked(ApiToken {
-            last_used_at: Some(NOW),
-            ..created.clone()
-        })
+        TokenRevoke::Revoked {
+            token: Box::new(ApiToken {
+                last_used_at: Some(NOW),
+                ..created.clone()
+            }),
+            descendants: vec![]
+        }
     );
     assert_eq!(
         db.find_token(&secret(1).hash, NOW + 1).unwrap(),
@@ -540,6 +556,7 @@ fn an_expired_token_is_gone_everywhere() {
             alice.id,
             "ci",
             &secret(2),
+            None,
             &Preconditions::default(),
             &ctx(NOW + 200, true)
         )
@@ -784,6 +801,7 @@ fn scope_text_and_tags() {
         created_at: 0,
         updated_at: 0,
         last_used_at: None,
+        issued_by: None,
     };
     assert_eq!(token.entity_tag().unwrap().opaque(), token.etag());
     assert!(!token.is_expired(9));
@@ -807,6 +825,7 @@ fn service_written(outcome: ServiceWrite) -> (Change, Option<User>, User) {
             change,
             previous,
             current,
+            ..
         } => (change, previous, current),
         _ => panic!("the service account was not written"),
     }
@@ -1050,6 +1069,7 @@ fn no_audit_row_holds_a_name_a_prefix_or_a_hash() {
             alice.id,
             "secret-name",
             &secret(0xcd),
+            None,
             &Preconditions::default(),
             &ctx(NOW + 1, false),
         )
@@ -1068,4 +1088,2058 @@ fn no_audit_row_holds_a_name_a_prefix_or_a_hash() {
             assert!(!text.contains(forbidden), "{text}");
         }
     }
+}
+
+// ----- Provenance and cascading revocation (A-08 review, #299, ADR 0023 addendum) -----
+
+/// The token `id` as the sender of a write, with the hash of its current secret: what a
+/// request that authenticated with it carries.
+fn acting(db: &Database, id: i64) -> ActingToken {
+    let hash: Vec<u8> = db
+        .lock()
+        .unwrap()
+        .query_row(
+            "SELECT token_hash FROM api_tokens WHERE id = ?1",
+            [id],
+            |row| row.get(0),
+        )
+        .unwrap();
+    ActingToken {
+        id,
+        hash: hash.try_into().unwrap(),
+    }
+}
+
+/// Fields written by the token `issued_by` (with its current secret).
+fn fields_by(
+    db: &Database,
+    scopes: &[&str],
+    expires_at: Option<i64>,
+    issued_by: i64,
+) -> TokenFields {
+    TokenFields {
+        issued_by: Some(acting(db, issued_by)),
+        ..fields(scopes, expires_at)
+    }
+}
+
+fn ctx_as(now: i64, actor: &str, dry_run: bool) -> WriteContext {
+    WriteContext {
+        now,
+        actor: Some(actor.to_owned()),
+        dry_run,
+    }
+}
+
+fn names(tokens: &[ApiToken]) -> Vec<(String, String)> {
+    tokens
+        .iter()
+        .map(|token| (token.owner.login.clone(), token.name.clone()))
+        .collect()
+}
+
+fn pair(owner: &str, name: &str) -> (String, String) {
+    (owner.to_owned(), name.to_owned())
+}
+
+fn revoke(db: &Database, owner: &User, name: &str, now: i64, dry_run: bool) -> TokenRevoke {
+    db.revoke_token(
+        owner.id,
+        name,
+        &Preconditions::default(),
+        &ctx_as(now, "user:1/token:99", dry_run),
+    )
+    .unwrap()
+}
+
+fn live(db: &Database, secret_byte: u8, now: i64) -> bool {
+    matches!(
+        db.find_token(&secret(secret_byte).hash, now).unwrap(),
+        TokenLookup::Active(_)
+    )
+}
+
+/// A token and what it made: `root` (alice) made `child` (alice) and `other` (bob); `child`
+/// made `grandchild` (alice). `loner` (alice) was made by nobody. Secrets are 1 to 5.
+struct Family {
+    alice: User,
+    bob: User,
+    root: ApiToken,
+    child: ApiToken,
+    grandchild: ApiToken,
+    other: ApiToken,
+    loner: ApiToken,
+}
+
+fn family(db: &Database) -> Family {
+    let alice = person(db, "alice", Role::Admin);
+    let bob = person(db, "bob", Role::Admin);
+    let wide = fields(&["sites:write", "tokens:write"], None);
+    let (_, _, root) = put(db, &alice, "root", &wide, 1, NOW);
+    let made_by_root = fields_by(db, &["sites:write"], None, root.id);
+    let (_, _, child) = put(db, &alice, "child", &made_by_root, 2, NOW);
+    let (_, _, grandchild) = put(
+        db,
+        &alice,
+        "grandchild",
+        &fields_by(db, &["sites:read"], None, child.id),
+        3,
+        NOW,
+    );
+    let (_, _, other) = put(db, &bob, "other", &made_by_root, 4, NOW);
+    let (_, _, loner) = put(db, &alice, "loner", &wide, 5, NOW);
+    Family {
+        alice,
+        bob,
+        root,
+        child,
+        grandchild,
+        other,
+        loner,
+    }
+}
+
+#[test]
+fn a_token_records_the_token_that_made_it() {
+    let (_dir, db) = db();
+    let family = family(&db);
+    assert_eq!(family.root.issued_by, None);
+    assert_eq!(family.child.issued_by, Some(family.root.id));
+    assert_eq!(family.grandchild.issued_by, Some(family.child.id));
+    assert_eq!(family.other.issued_by, Some(family.root.id));
+    // Every read returns it: by name, by owner, by owner and name, by the secret.
+    assert_eq!(
+        db.token(family.alice.id, "child", NOW).unwrap(),
+        Some(family.child.clone())
+    );
+    let of_alice = db.tokens_of(family.alice.id, NOW).unwrap();
+    assert_eq!(
+        of_alice
+            .iter()
+            .map(|token| (token.name.as_str(), token.issued_by))
+            .collect::<Vec<_>>(),
+        [
+            ("child", Some(family.root.id)),
+            ("grandchild", Some(family.child.id)),
+            ("loner", None),
+            ("root", None),
+        ]
+    );
+    assert_eq!(db.all_tokens(NOW).unwrap().len(), 5);
+    let TokenLookup::Active(found) = db.find_token(&secret(3).hash, NOW).unwrap() else {
+        panic!("not active")
+    };
+    assert_eq!(found.issued_by, Some(family.child.id));
+    // The provenance is not part of the entity tag.
+    assert_eq!(
+        family.child.etag(),
+        token_etag(
+            family.alice.id,
+            "child",
+            &family.child.scopes,
+            family.child.expires_at
+        )
+    );
+}
+
+#[test]
+fn a_change_never_changes_who_made_a_token() {
+    let (_dir, db) = db();
+    let family = family(&db);
+    // A write by the token above it or by a session changes the scopes and keeps the
+    // provenance.
+    for (byte, issuer) in [(10_u8, Some(family.root.id)), (11, None)] {
+        let narrower = TokenFields {
+            issued_by: issuer.map(|id| acting(&db, id)),
+            ..fields(&["sites:read"], None)
+        };
+        let (change, _, current) = put(&db, &family.alice, "child", &narrower, byte, NOW + 1);
+        assert_eq!(change, Change::Updated);
+        assert_eq!(current.issued_by, Some(family.root.id));
+        let stored = db
+            .token(family.alice.id, "child", NOW + 1)
+            .unwrap()
+            .unwrap();
+        assert_eq!(stored.issued_by, Some(family.root.id));
+        let wider = fields(&["sites:write"], None);
+        let (change, _, _) = put(&db, &family.alice, "child", &wider, 12, NOW + 2);
+        assert_eq!(change, Change::Updated);
+    }
+    // A token changes itself too, and keeps its own provenance.
+    let itself = fields_by(&db, &["sites:read"], None, family.child.id);
+    let (change, _, current) = put(&db, &family.alice, "child", &itself, 13, NOW + 3);
+    assert_eq!(change, Change::Updated);
+    assert_eq!(current.issued_by, Some(family.root.id));
+}
+
+#[test]
+fn a_token_cannot_be_made_by_a_token_that_is_gone() {
+    let (_dir, db) = db();
+    let alice = person(&db, "alice", Role::User);
+    let gone = TokenFields {
+        issued_by: Some(ActingToken {
+            id: 999,
+            hash: secret(1).hash,
+        }),
+        ..fields(&["sites:read"], None)
+    };
+    for dry_run in [true, false] {
+        assert_eq!(
+            db.put_token(
+                alice.id,
+                "late",
+                &gone,
+                &secret(1),
+                &Preconditions::default(),
+                &ctx(NOW, dry_run)
+            )
+            .unwrap(),
+            TokenWrite::IssuerGone
+        );
+    }
+    assert_eq!(db.token(alice.id, "late", NOW).unwrap(), None);
+    assert!(security(&db).is_empty());
+    // A token that is gone changes nothing either, not even to the fields the token has
+    // (#317): the issuer is looked up for every write, not only for a create.
+    let _ = put(&db, &alice, "late", &fields(&["sites:read"], None), 2, NOW);
+    assert_eq!(
+        db.put_token(
+            alice.id,
+            "late",
+            &gone,
+            &secret(3),
+            &Preconditions::default(),
+            &ctx(NOW + 1, false)
+        )
+        .unwrap(),
+        TokenWrite::IssuerGone
+    );
+}
+
+#[test]
+fn revoking_a_token_revokes_everything_it_made() {
+    let (_dir, db) = db();
+    let family = family(&db);
+    let everything = [
+        pair("alice", "child"),
+        pair("alice", "grandchild"),
+        pair("bob", "other"),
+    ];
+    // A dry run lists what would go and changes nothing.
+    let TokenRevoke::Revoked { token, descendants } =
+        revoke(&db, &family.alice, "root", NOW + 1, true)
+    else {
+        panic!("not revoked")
+    };
+    assert_eq!(token.id, family.root.id);
+    assert_eq!(names(&descendants), everything);
+    for byte in 1..=5 {
+        assert!(live(&db, byte, NOW + 1), "{byte}");
+    }
+    assert_eq!(security(&db).len(), 5, "only the five creates");
+    // The real revocation.
+    let TokenRevoke::Revoked { descendants, .. } =
+        revoke(&db, &family.alice, "root", NOW + 2, false)
+    else {
+        panic!("not revoked")
+    };
+    assert_eq!(names(&descendants), everything);
+    for byte in 1..=4 {
+        assert_eq!(
+            db.find_token(&secret(byte).hash, NOW + 2).unwrap(),
+            TokenLookup::Unknown,
+            "{byte}"
+        );
+    }
+    // A token that none of them made is untouched.
+    assert!(live(&db, 5, NOW + 2));
+    assert_eq!(db.all_tokens(NOW + 2).unwrap().len(), 1);
+    // One audit row per token: the parent first, then what it made, all by the revoking actor.
+    let revoked: Vec<_> = security(&db).into_iter().skip(5).collect();
+    let by = Some("user:1/token:99");
+    assert_eq!(
+        revoked,
+        [
+            row(by, "token.revoked", family.root.id),
+            row(by, "token.revoked", family.child.id),
+            row(by, "token.revoked", family.grandchild.id),
+            row(by, "token.revoked", family.other.id),
+        ]
+    );
+    // A token that made nothing lists nothing; a second revocation finds nothing.
+    let TokenRevoke::Revoked { token, descendants } =
+        revoke(&db, &family.alice, "loner", NOW + 3, false)
+    else {
+        panic!("not revoked")
+    };
+    assert_eq!(token.id, family.loner.id);
+    assert!(descendants.is_empty());
+    assert_eq!(
+        revoke(&db, &family.alice, "loner", NOW + 4, false),
+        TokenRevoke::NotFound
+    );
+}
+
+#[test]
+fn revoking_a_middle_token_keeps_its_parent_and_siblings() {
+    let (_dir, db) = db();
+    let family = family(&db);
+    let TokenRevoke::Revoked { descendants, .. } =
+        revoke(&db, &family.alice, "child", NOW + 1, false)
+    else {
+        panic!("not revoked")
+    };
+    assert_eq!(names(&descendants), [pair("alice", "grandchild")]);
+    assert!(live(&db, 1, NOW + 1), "the parent stays");
+    assert!(live(&db, 4, NOW + 1), "a sibling stays");
+    assert!(live(&db, 5, NOW + 1));
+    assert!(!live(&db, 2, NOW + 1));
+    assert!(!live(&db, 3, NOW + 1));
+}
+
+#[test]
+fn an_expired_descendant_goes_too_but_is_not_listed() {
+    let (_dir, db) = db();
+    let alice = person(&db, "alice", Role::User);
+    let parent_fields = fields(&["sites:write"], None);
+    let (_, _, parent) = put(&db, &alice, "parent", &parent_fields, 1, NOW);
+    let (_, _, short) = put(
+        &db,
+        &alice,
+        "short",
+        &fields_by(&db, &["sites:read"], Some(NOW + 10), parent.id),
+        2,
+        NOW,
+    );
+    let (_, _, long) = put(
+        &db,
+        &alice,
+        "long",
+        &fields_by(&db, &["sites:read"], Some(NOW + 100), parent.id),
+        3,
+        NOW,
+    );
+    let TokenRevoke::Revoked { descendants, .. } = revoke(&db, &alice, "parent", NOW + 50, false)
+    else {
+        panic!("not revoked")
+    };
+    assert_eq!(descendants, std::slice::from_ref(&long));
+    assert!(
+        db.all_tokens(i64::MIN).unwrap().is_empty(),
+        "every row is gone"
+    );
+    let revoked: Vec<_> = security(&db).into_iter().skip(3).collect();
+    let by = Some("user:1/token:99");
+    assert_eq!(
+        revoked,
+        [
+            row(by, "token.revoked", parent.id),
+            row(by, "token.revoked", long.id),
+            row(by, "token.revoked", short.id),
+        ]
+    );
+}
+
+#[test]
+fn rotating_a_token_revokes_what_it_made_and_keeps_the_token() {
+    let (_dir, db) = db();
+    let family = family(&db);
+    // A dry run lists and changes nothing.
+    let dry = db
+        .rotate_token(
+            family.alice.id,
+            "root",
+            &secret(20),
+            None,
+            &Preconditions::default(),
+            &ctx(NOW + 1, true),
+        )
+        .unwrap();
+    let TokenRotate::Rotated { revoked, .. } = dry else {
+        panic!("{dry:?}")
+    };
+    assert_eq!(revoked.len(), 3);
+    assert!(live(&db, 2, NOW + 1) && live(&db, 3, NOW + 1) && live(&db, 4, NOW + 1));
+    let real = db
+        .rotate_token(
+            family.alice.id,
+            "root",
+            &secret(20),
+            None,
+            &Preconditions::default(),
+            &ctx_as(NOW + 2, "user:1/session", false),
+        )
+        .unwrap();
+    let TokenRotate::Rotated { token, revoked } = real else {
+        panic!("{real:?}")
+    };
+    assert_eq!(token.id, family.root.id);
+    assert_eq!(token.prefix, "sct_14141414");
+    assert_eq!(
+        names(&revoked),
+        [
+            pair("alice", "child"),
+            pair("alice", "grandchild"),
+            pair("bob", "other")
+        ]
+    );
+    // The token lives on with its new secret; the old secret and everything it made are dead.
+    assert!(live(&db, 20, NOW + 2));
+    assert!(live(&db, 5, NOW + 2), "an unrelated token stays");
+    for byte in 1..=4 {
+        assert!(!live(&db, byte, NOW + 2), "{byte}");
+    }
+    let rows: Vec<_> = security(&db).into_iter().skip(5).collect();
+    let by = Some("user:1/session");
+    assert_eq!(
+        rows,
+        [
+            row(by, "token.rotated", family.root.id),
+            row(by, "token.revoked", family.child.id),
+            row(by, "token.revoked", family.grandchild.id),
+            row(by, "token.revoked", family.other.id),
+        ]
+    );
+    // A token that made nothing rotates without revoking anything.
+    let TokenRotate::Rotated { revoked, .. } = db
+        .rotate_token(
+            family.alice.id,
+            "loner",
+            &secret(21),
+            None,
+            &Preconditions::default(),
+            &ctx(NOW + 3, false),
+        )
+        .unwrap()
+    else {
+        panic!("not rotated")
+    };
+    assert!(revoked.is_empty());
+}
+
+/// A parent `p` (alice, `sites:write tokens:write`) with the children `read` (`sites:read`),
+/// `write` (`sites:write`) and `tokens` (`tokens:read`), all ending at `expiry`, and a
+/// grandchild `<name>-child` of each. Secrets: `p` 1, the children 2 to 4, the grandchildren
+/// 12 to 14.
+fn parent_with_children(db: &Database, expiry: Option<i64>) -> (User, ApiToken) {
+    let alice = person(db, "alice", Role::Admin);
+    let own = fields(&["sites:write", "tokens:write"], expiry);
+    let (_, _, parent) = put(db, &alice, "p", &own, 1, NOW);
+    for (name, scope, byte) in [
+        ("read", "sites:read", 2_u8),
+        ("write", "sites:write", 3),
+        ("tokens", "tokens:read", 4),
+    ] {
+        let (_, _, child) = put(
+            db,
+            &alice,
+            name,
+            &fields_by(db, &[scope], expiry, parent.id),
+            byte,
+            NOW,
+        );
+        let _ = put(
+            db,
+            &alice,
+            &format!("{name}-child"),
+            &fields_by(db, &[scope], expiry, child.id),
+            byte.saturating_add(10),
+            NOW,
+        );
+    }
+    (alice, parent)
+}
+
+fn written_with(
+    db: &Database,
+    owner: &User,
+    name: &str,
+    with: &TokenFields,
+    now: i64,
+    dry_run: bool,
+) -> WrittenToken {
+    match db
+        .put_token(
+            owner.id,
+            name,
+            with,
+            &secret(99),
+            &Preconditions::default(),
+            &ctx_as(now, "user:1/session", dry_run),
+        )
+        .unwrap()
+    {
+        TokenWrite::Written(written) => *written,
+        other => panic!("{other:?}"),
+    }
+}
+
+fn token_names(db: &Database, owner: &User, now: i64) -> Vec<String> {
+    db.tokens_of(owner.id, now)
+        .unwrap()
+        .into_iter()
+        .map(|token| token.name)
+        .collect()
+}
+
+#[test]
+fn narrowing_a_token_revokes_the_children_that_exceed_it() {
+    let (_dir, db) = db();
+    let (alice, parent) = parent_with_children(&db, None);
+    let lost = [pair("alice", "tokens"), pair("alice", "tokens-child")];
+    // A dry run lists the children that would go and changes nothing.
+    let narrower = fields(&["sites:write"], None);
+    let would = written_with(&db, &alice, "p", &narrower, NOW + 1, true);
+    assert_eq!(would.change, Change::Updated);
+    assert_eq!(names(&would.revoked), lost);
+    assert_eq!(db.tokens_of(alice.id, NOW + 1).unwrap().len(), 7);
+    // The real write: `tokens:read` is no longer granted by the parent, `sites:*` still is.
+    let written = written_with(&db, &alice, "p", &narrower, NOW + 2, false);
+    assert_eq!(names(&written.revoked), lost);
+    assert_eq!(written.current.scopes, narrower.scopes);
+    assert_eq!(
+        token_names(&db, &alice, NOW + 2),
+        ["p", "read", "read-child", "write", "write-child"]
+    );
+    let rows: Vec<_> = security(&db).into_iter().skip(7).collect();
+    let by = Some("user:1/session");
+    assert_eq!(rows.len(), 3);
+    assert_eq!(rows[0], row(by, "token.updated", parent.id));
+    assert_eq!(rows[1].1, "token.revoked");
+    assert_eq!(rows[2].1, "token.revoked");
+    // Narrowing again: `read` (`sites:read`) is within `sites:read`, `write` is not.
+    let read_only = fields(&["sites:read"], None);
+    let written = written_with(&db, &alice, "p", &read_only, NOW + 3, false);
+    assert_eq!(
+        names(&written.revoked),
+        [pair("alice", "write"), pair("alice", "write-child")]
+    );
+    // Not a narrowing: the same fields, and a wider token, revoke nothing.
+    let same = written_with(&db, &alice, "p", &read_only, NOW + 4, false);
+    assert_eq!(same.change, Change::Unchanged);
+    assert!(same.revoked.is_empty());
+    let wider = fields(&["sites:write", "tokens:write", "account:read"], None);
+    let written = written_with(&db, &alice, "p", &wider, NOW + 5, false);
+    assert_eq!(written.change, Change::Updated);
+    assert!(written.revoked.is_empty());
+    assert_eq!(
+        token_names(&db, &alice, NOW + 5),
+        ["p", "read", "read-child"]
+    );
+}
+
+#[test]
+fn an_earlier_expiry_revokes_the_children_that_would_outlive_it() {
+    let (_dir, db) = db();
+    let alice = person(&db, "alice", Role::Admin);
+    let own = fields(&["sites:write"], None);
+    let (_, _, parent) = put(&db, &alice, "p", &own, 1, NOW);
+    for (name, expiry, byte) in [
+        ("never", None, 2_u8),
+        ("late", Some(NOW + 100), 3),
+        ("equal", Some(NOW + 60), 4),
+        ("early", Some(NOW + 40), 5),
+    ] {
+        let (_, _, child) = put(
+            &db,
+            &alice,
+            name,
+            &fields_by(&db, &["sites:read"], expiry, parent.id),
+            byte,
+            NOW,
+        );
+        let _ = put(
+            &db,
+            &alice,
+            &format!("{name}-child"),
+            &fields_by(&db, &["sites:read"], expiry, child.id),
+            byte.saturating_add(10),
+            NOW,
+        );
+    }
+    // The parent now ends at NOW + 60: the child that never ends and the one that ends later
+    // outlive it; the one that ends at the same moment and the earlier one do not.
+    let ends = fields(&["sites:write"], Some(NOW + 60));
+    let written = written_with(&db, &alice, "p", &ends, NOW + 1, false);
+    assert_eq!(
+        names(&written.revoked),
+        [
+            pair("alice", "late"),
+            pair("alice", "late-child"),
+            pair("alice", "never"),
+            pair("alice", "never-child"),
+        ]
+    );
+    assert_eq!(
+        token_names(&db, &alice, NOW + 1),
+        ["early", "early-child", "equal", "equal-child", "p"]
+    );
+}
+
+#[test]
+fn narrowing_never_lists_an_expired_child() {
+    let (_dir, db) = db();
+    let alice = person(&db, "alice", Role::Admin);
+    let own = fields(&["sites:write", "tokens:write"], None);
+    let (_, _, parent) = put(&db, &alice, "p", &own, 1, NOW);
+    let (_, _, old) = put(
+        &db,
+        &alice,
+        "old",
+        &fields_by(&db, &["tokens:read"], Some(NOW + 10), parent.id),
+        2,
+        NOW,
+    );
+    let (_, _, young) = put(
+        &db,
+        &alice,
+        "young",
+        &fields_by(&db, &["tokens:read"], Some(NOW + 1000), parent.id),
+        3,
+        NOW,
+    );
+    let narrower = fields(&["sites:write"], None);
+    let written = written_with(&db, &alice, "p", &narrower, NOW + 500, false);
+    // Both exceed the parent; the one that had expired is deleted without being listed.
+    assert_eq!(names(&written.revoked), [pair("alice", "young")]);
+    assert_eq!(token_names(&db, &alice, NOW + 500), ["p"]);
+    let rows: Vec<_> = security(&db).into_iter().skip(3).collect();
+    let by = Some("user:1/session");
+    assert_eq!(
+        rows,
+        [
+            row(by, "token.updated", parent.id),
+            row(by, "token.revoked", old.id),
+            row(by, "token.revoked", young.id),
+        ]
+    );
+}
+
+#[test]
+fn narrowing_leaves_the_grandchildren_of_a_surviving_child_alone() {
+    let (_dir, db) = db();
+    let (alice, _parent) = parent_with_children(&db, None);
+    // `p` loses `tokens:write` only: `read` and `write` (and their children) stay whole.
+    let narrower = fields(&["sites:write"], None);
+    let written = written_with(&db, &alice, "p", &narrower, NOW + 1, false);
+    assert_eq!(written.revoked.len(), 2);
+    assert!(live(&db, 12, NOW + 1) && live(&db, 13, NOW + 1));
+    assert!(!live(&db, 14, NOW + 1));
+}
+
+#[test]
+fn revoking_all_tokens_of_an_account_takes_what_they_made_for_others() {
+    let (_dir, db) = db();
+    let family = family(&db);
+    let _ = put(
+        &db,
+        &family.bob,
+        "bobs",
+        &fields(&["sites:read"], None),
+        6,
+        NOW,
+    );
+    let expiring = fields(&[], Some(NOW + 5));
+    let (_, _, short) = put(&db, &family.alice, "short", &expiring, 7, NOW);
+    // A dry run lists and changes nothing.
+    let dry = db
+        .revoke_all_tokens(family.alice.id, &ctx_as(NOW + 10, "user:1/session", true))
+        .unwrap();
+    let TokenRevokeAll::Revoked(would) = dry else {
+        panic!("{dry:?}")
+    };
+    assert_eq!(would.len(), 5);
+    assert_eq!(db.all_tokens(NOW + 10).unwrap().len(), 6);
+    let real = db
+        .revoke_all_tokens(family.alice.id, &ctx_as(NOW + 10, "user:1/session", false))
+        .unwrap();
+    let TokenRevokeAll::Revoked(revoked) = real else {
+        panic!("{real:?}")
+    };
+    // The live ones, by owner and name: alice's four (the expired one is not listed) and bob's
+    // token that alice's root made; bob's own token stays.
+    assert_eq!(
+        names(&revoked),
+        [
+            pair("alice", "child"),
+            pair("alice", "grandchild"),
+            pair("alice", "loner"),
+            pair("alice", "root"),
+            pair("bob", "other"),
+        ]
+    );
+    assert_eq!(
+        names(&db.all_tokens(NOW + 10).unwrap()),
+        [pair("bob", "bobs")]
+    );
+    assert!(db.tokens_of(family.alice.id, i64::MIN).unwrap().is_empty());
+    // Every row went, the expired one included, each with an audit row by the actor.
+    let rows = security(&db);
+    let revoked_rows: Vec<_> = rows
+        .iter()
+        .filter(|entry| entry.1 == "token.revoked")
+        .collect();
+    assert_eq!(revoked_rows.len(), 6);
+    assert!(
+        revoked_rows
+            .iter()
+            .all(|entry| entry.0.as_deref() == Some("user:1/session"))
+    );
+    assert!(
+        revoked_rows
+            .iter()
+            .any(|entry| entry.3 == short.id.to_string())
+    );
+    // Nothing left to revoke: an empty list, and an unknown account is an outcome.
+    assert_eq!(
+        db.revoke_all_tokens(family.alice.id, &ctx(NOW + 11, false))
+            .unwrap(),
+        TokenRevokeAll::Revoked(vec![])
+    );
+    assert_eq!(
+        db.revoke_all_tokens(9999, &ctx(NOW + 11, false)).unwrap(),
+        TokenRevokeAll::UnknownOwner
+    );
+}
+
+#[test]
+fn logging_out_everywhere_can_take_the_tokens_along() {
+    let (_dir, db) = db();
+    let alice = person(&db, "alice", Role::User);
+    let bob = person(&db, "bob", Role::User);
+    let session = |user: i64, byte: u8| crate::NewSession {
+        user_id: user,
+        token_hash: [byte; 32],
+        csrf_hash: [byte.saturating_add(1); 32],
+        replaces: None,
+        max_per_user: None,
+    };
+    let timeouts = stuffcloud_core::session::Timeouts::default();
+    let _ = db
+        .create_session(&session(alice.id, 50), &timeouts, NOW)
+        .unwrap();
+    let _ = db
+        .create_session(&session(alice.id, 60), &timeouts, NOW)
+        .unwrap();
+    let _ = db
+        .create_session(&session(bob.id, 70), &timeouts, NOW)
+        .unwrap();
+    let _ = put(&db, &alice, "ci", &fields(&["sites:read"], None), 1, NOW);
+    let _ = put(&db, &bob, "bobs", &fields(&["sites:read"], None), 2, NOW);
+    let (ended, revoked) = db
+        .end_user_sessions_and_tokens(alice.id, Some("user:1"), Some("user:1/session"), NOW + 1)
+        .unwrap();
+    assert_eq!(ended, 2);
+    assert_eq!(names(&revoked), [pair("alice", "ci")]);
+    assert_eq!(db.session_count(alice.id).unwrap(), 0);
+    assert_eq!(db.session_count(bob.id).unwrap(), 1);
+    assert!(!live(&db, 1, NOW + 1));
+    assert!(live(&db, 2, NOW + 1), "another account's token stays");
+    let rows: Vec<(Option<String>, String)> = db
+        .audit_log()
+        .unwrap()
+        .into_iter()
+        .filter(|entry| entry.action == "session.ended_all" || entry.action == "token.revoked")
+        .map(|entry| (entry.actor, entry.action))
+        .collect();
+    assert_eq!(
+        rows,
+        [
+            (Some("user:1".to_owned()), "session.ended_all".to_owned()),
+            (
+                Some("user:1/session".to_owned()),
+                "token.revoked".to_owned()
+            ),
+        ]
+    );
+    // Without sessions or tokens it still answers.
+    assert_eq!(
+        db.end_user_sessions_and_tokens(alice.id, None, None, NOW + 2)
+            .unwrap(),
+        (0, vec![])
+    );
+}
+
+#[test]
+fn deleting_a_service_account_takes_what_its_tokens_made_for_others() {
+    let (_dir, db) = db();
+    let robot = login("robot");
+    let none = Preconditions::default();
+    let (_, _, account) = service_written(
+        db.put_service_account(&robot, Role::Admin, &none, &ctx(NOW, false))
+            .unwrap(),
+    );
+    let alice = person(&db, "alice", Role::User);
+    let own = fields(&["sites:write"], None);
+    let (_, _, parent) = put(&db, &account, "deploy", &own, 1, NOW);
+    let (_, _, minted) = put(
+        &db,
+        &alice,
+        "minted",
+        &fields_by(&db, &["sites:read"], None, parent.id),
+        2,
+        NOW,
+    );
+    let _ = put(&db, &alice, "own", &fields(&["sites:read"], None), 3, NOW);
+    let _ = db
+        .delete_service_account(&robot, &none, &ctx_as(NOW + 1, "user:1/session", false))
+        .unwrap();
+    assert!(!live(&db, 1, NOW + 1));
+    assert!(
+        !live(&db, 2, NOW + 1),
+        "what the robot's token made is gone"
+    );
+    assert!(live(&db, 3, NOW + 1));
+    let revoked: Vec<_> = security(&db)
+        .into_iter()
+        .filter(|entry| entry.1 == "token.revoked")
+        .collect();
+    // By owner login and name: alice's token before the robot's.
+    let by = Some("user:1/session");
+    assert_eq!(
+        revoked,
+        [
+            row(by, "token.revoked", minted.id),
+            row(by, "token.revoked", parent.id),
+        ]
+    );
+}
+
+#[test]
+fn an_expired_token_takes_what_it_made_when_it_is_dropped() {
+    let (_dir, db) = db();
+    let alice = person(&db, "alice", Role::User);
+    let short = fields(&["sites:write"], Some(NOW + 10));
+    let (_, _, parent) = put(&db, &alice, "p", &short, 1, NOW);
+    let (_, _, child) = put(
+        &db,
+        &alice,
+        "c",
+        &fields_by(&db, &["sites:read"], Some(NOW + 10), parent.id),
+        2,
+        NOW,
+    );
+    // Writing the name of the expired parent drops it, and its child with it, each audited.
+    let renewed = fields(&["sites:write"], None);
+    let (change, previous, _) = put(&db, &alice, "p", &renewed, 3, NOW + 20);
+    assert_eq!((change, previous), (Change::Created, None));
+    assert_eq!(db.token(alice.id, "c", NOW + 20).unwrap(), None);
+    let expired: Vec<_> = security(&db)
+        .into_iter()
+        .filter(|entry| entry.1 == "token.expired")
+        .collect();
+    assert_eq!(
+        expired,
+        [
+            row(None, "token.expired", parent.id),
+            row(None, "token.expired", child.id)
+        ]
+    );
+}
+
+#[test]
+fn purging_an_expired_token_takes_what_it_made_each_audited() {
+    let (_dir, db) = db();
+    let alice = person(&db, "alice", Role::User);
+    let (_, _, parent) = put(
+        &db,
+        &alice,
+        "p",
+        &fields(&["sites:write"], Some(NOW + 10)),
+        1,
+        NOW,
+    );
+    // Expired with its issuer: it is listed by the purge itself and must not be counted twice.
+    let (_, _, early) = put(
+        &db,
+        &alice,
+        "early",
+        &fields_by(&db, &["sites:read"], Some(NOW + 5), parent.id),
+        2,
+        NOW,
+    );
+    // Its expiry was lifted after it was made (a session's change, which the issuer's limit
+    // does not bind): it outlives its issuer on paper, but not in the database, whose cascade
+    // would delete it without a trace. It goes with the issuer, audited, and so does what it
+    // made.
+    let (_, _, lifted) = put(
+        &db,
+        &alice,
+        "lifted",
+        &fields_by(&db, &["sites:read"], Some(NOW + 5), parent.id),
+        3,
+        NOW,
+    );
+    let (_, _, _) = put(
+        &db,
+        &alice,
+        "lifted",
+        &fields(&["sites:read"], None),
+        3,
+        NOW + 1,
+    );
+    let (_, _, grandchild) = put(
+        &db,
+        &alice,
+        "grandchild",
+        &fields_by(&db, &["sites:read"], None, lifted.id),
+        4,
+        NOW + 1,
+    );
+    let (_, _, unrelated) = put(
+        &db,
+        &alice,
+        "unrelated",
+        &fields(&["sites:read"], None),
+        5,
+        NOW,
+    );
+    // Before the issuer's expiry nothing goes but what has expired itself.
+    assert_eq!(db.purge_expired_api_tokens(NOW + 9).unwrap(), 1);
+    assert_eq!(db.purge_expired_api_tokens(NOW + 10).unwrap(), 3);
+    assert_eq!(db.purge_expired_api_tokens(NOW + 10).unwrap(), 0);
+    assert_eq!(
+        db.tokens_of(alice.id, NOW + 10)
+            .unwrap()
+            .iter()
+            .map(|token| token.id)
+            .collect::<Vec<_>>(),
+        [unrelated.id]
+    );
+    let mut expired: Vec<_> = security(&db)
+        .into_iter()
+        .filter(|entry| entry.1 == "token.expired")
+        .collect();
+    expired.sort();
+    let mut wanted = vec![
+        row(None, "token.expired", parent.id),
+        row(None, "token.expired", early.id),
+        row(None, "token.expired", lifted.id),
+        row(None, "token.expired", grandchild.id),
+    ];
+    wanted.sort();
+    assert_eq!(
+        expired, wanted,
+        "each token once, none by the cascade alone"
+    );
+}
+
+/// For each token: whether it survives revoking `target`, i.e. whether its chain of issuers
+/// does not reach `target`.
+fn survivors_after_revoking(issuers: &[Option<usize>], target: usize) -> Vec<bool> {
+    (0..issuers.len())
+        .map(|start| {
+            let mut at = Some(start);
+            let mut steps = 0_usize;
+            while let Some(index) = at {
+                if index == target {
+                    return false;
+                }
+                steps = steps.saturating_add(1);
+                if steps > issuers.len() {
+                    break;
+                }
+                at = issuers.get(index).copied().flatten();
+            }
+            true
+        })
+        .collect()
+}
+
+proptest::proptest! {
+    #![proptest_config(proptest::prelude::ProptestConfig::with_cases(24))]
+
+    /// Whatever the shape of the forest and whichever token is revoked, exactly the token and
+    /// its descendants go: no live token has a revoked ancestor, and every live token's issuer
+    /// is live.
+    #[test]
+    fn no_live_descendant_of_a_revoked_token_remains(
+        picks in proptest::collection::vec(proptest::prelude::any::<proptest::sample::Index>(), 1..12),
+        roots in proptest::collection::vec(proptest::prelude::any::<bool>(), 1..12),
+        target in proptest::prelude::any::<proptest::sample::Index>(),
+    ) {
+        let (_dir, db) = db();
+        let alice = person(&db, "alice", Role::Admin);
+        let count = picks.len();
+        let mut ids: Vec<i64> = Vec::new();
+        let mut issuers: Vec<Option<usize>> = Vec::new();
+        for (index, pick) in picks.iter().enumerate() {
+            // The first token has no issuer; later ones are made by an earlier token or by
+            // nobody.
+            let made_by = if index == 0 || roots.get(index).copied().unwrap_or(true) {
+                None
+            } else {
+                Some(pick.index(index))
+            };
+            let with = TokenFields {
+                issued_by: made_by
+                    .and_then(|parent| ids.get(parent).copied())
+                    .map(|id| acting(&db, id)),
+                ..fields(&["sites:read"], None)
+            };
+            let byte = u8::try_from(index).unwrap().saturating_add(1);
+            let (_, _, created) = put(&db, &alice, &format!("t{index}"), &with, byte, NOW);
+            ids.push(created.id);
+            issuers.push(made_by);
+        }
+        let target = target.index(count);
+        let survives = survivors_after_revoking(&issuers, target);
+        let revoked = db
+            .revoke_token(
+                alice.id,
+                &format!("t{target}"),
+                &Preconditions::default(),
+                &ctx(NOW + 1, false),
+            )
+            .unwrap();
+        let was_revoked = matches!(revoked, TokenRevoke::Revoked { .. });
+        proptest::prop_assert!(was_revoked);
+        let alive: Vec<ApiToken> = db.tokens_of(alice.id, NOW + 1).unwrap();
+        for (index, id) in ids.iter().enumerate() {
+            let present = alive.iter().any(|token| token.id == *id);
+            proptest::prop_assert_eq!(present, survives.get(index).copied().unwrap_or(false), "t{}", index);
+        }
+        for token in &alive {
+            if let Some(issuer) = token.issued_by {
+                proptest::prop_assert!(alive.iter().any(|other| other.id == issuer));
+            }
+        }
+    }
+}
+
+// ----- A token changes and rotates only itself and what it made (#317) -----
+
+/// A rotation of `owner`'s token `name` to the secret `byte`, sent by the token `by` (with its
+/// current secret) or by a session (`None`).
+fn rotate_by(
+    db: &Database,
+    owner: &User,
+    name: &str,
+    by: Option<i64>,
+    byte: u8,
+    now: i64,
+) -> TokenRotate {
+    let sender = by.map(|id| acting(db, id));
+    db.rotate_token(
+        owner.id,
+        name,
+        &secret(byte),
+        sender.as_ref(),
+        &Preconditions::default(),
+        &ctx_as(now, "user:1/token:1", false),
+    )
+    .unwrap()
+}
+
+/// A write of `owner`'s token `name` with `with`, sent by the token in `with`.
+fn put_by(
+    db: &Database,
+    owner: &User,
+    name: &str,
+    with: &TokenFields,
+    byte: u8,
+    now: i64,
+) -> TokenWrite {
+    db.put_token(
+        owner.id,
+        name,
+        with,
+        &secret(byte),
+        &Preconditions::default(),
+        &ctx_as(now, "user:1/token:1", false),
+    )
+    .unwrap()
+}
+
+/// The prefix of a live token by owner and name.
+fn prefix_of(db: &Database, owner: &User, name: &str, now: i64) -> String {
+    db.token(owner.id, name, now).unwrap().unwrap().prefix
+}
+
+/// Regression of #317: a token rotated its own parent and any token of its account that lay
+/// within it, got their secrets, and so escaped the cascading revocation of #299.
+#[test]
+fn a_token_rotates_only_itself_and_what_it_made() {
+    let (_dir, db) = db();
+    let family = family(&db);
+    // A token of alice that nobody made, within the child: the child may not rotate it.
+    let (_, _, peer) = put(
+        &db,
+        &family.alice,
+        "peer",
+        &fields(&["sites:read"], None),
+        6,
+        NOW,
+    );
+    let before = security(&db).len();
+    for (owner, name) in [
+        (&family.alice, "peer"),
+        (&family.alice, "root"),
+        (&family.alice, "loner"),
+        (&family.bob, "other"),
+    ] {
+        assert_eq!(
+            rotate_by(&db, owner, name, Some(family.child.id), 20, NOW + 1),
+            TokenRotate::ForeignToken,
+            "{name}"
+        );
+    }
+    // Nothing changed: every old secret works, no audit row was written.
+    for byte in 1..=6 {
+        assert!(live(&db, byte, NOW + 1), "{byte}");
+    }
+    assert!(!live(&db, 20, NOW + 1));
+    assert_eq!(security(&db).len(), before);
+    assert_eq!(peer.prefix, prefix_of(&db, &family.alice, "peer", NOW + 1));
+    // A token rotates what it made through others, also of another account.
+    let TokenRotate::Rotated { token, revoked } = rotate_by(
+        &db,
+        &family.alice,
+        "grandchild",
+        Some(family.root.id),
+        21,
+        NOW + 2,
+    ) else {
+        panic!("not rotated")
+    };
+    assert_eq!(token.id, family.grandchild.id);
+    assert!(revoked.is_empty());
+    assert!(live(&db, 21, NOW + 2) && !live(&db, 3, NOW + 2));
+    let TokenRotate::Rotated { token, .. } =
+        rotate_by(&db, &family.bob, "other", Some(family.root.id), 22, NOW + 3)
+    else {
+        panic!("not rotated")
+    };
+    assert_eq!(token.id, family.other.id);
+    // And itself, which takes what it made.
+    let TokenRotate::Rotated { token, revoked } = rotate_by(
+        &db,
+        &family.alice,
+        "child",
+        Some(family.child.id),
+        23,
+        NOW + 4,
+    ) else {
+        panic!("not rotated")
+    };
+    assert_eq!(token.id, family.child.id);
+    assert_eq!(names(&revoked), [pair("alice", "grandchild")]);
+    // A session is not bound by any of it.
+    assert!(matches!(
+        rotate_by(&db, &family.alice, "peer", None, 24, NOW + 5),
+        TokenRotate::Rotated { .. }
+    ));
+}
+
+/// Regression of #317: the update branch of `PUT` let a token change (even widen, up to its own
+/// rights) a token it did not make.
+#[test]
+fn a_token_changes_only_itself_and_what_it_made() {
+    let (_dir, db) = db();
+    let family = family(&db);
+    let (_, _, peer) = put(
+        &db,
+        &family.alice,
+        "peer",
+        &fields(&["sites:read"], None),
+        6,
+        NOW,
+    );
+    let before = security(&db).len();
+    // Wider, the same or narrower: a token outside its subtree is refused, whatever the change.
+    for scope in ["sites:write", "sites:read"] {
+        assert_eq!(
+            put_by(
+                &db,
+                &family.alice,
+                "peer",
+                &fields_by(&db, &[scope], None, family.child.id),
+                30,
+                NOW + 1
+            ),
+            TokenWrite::ForeignToken,
+            "{scope}"
+        );
+    }
+    assert_eq!(
+        put_by(
+            &db,
+            &family.alice,
+            "root",
+            &fields_by(&db, &["sites:read"], None, family.child.id),
+            30,
+            NOW + 1
+        ),
+        TokenWrite::ForeignToken
+    );
+    // A failed precondition does not tell a foreign token anything first.
+    assert_eq!(
+        db.put_token(
+            family.alice.id,
+            "peer",
+            &fields_by(&db, &["sites:read"], None, family.child.id),
+            &secret(30),
+            &if_match("0123"),
+            &ctx(NOW + 1, false)
+        )
+        .unwrap(),
+        TokenWrite::ForeignToken
+    );
+    assert_eq!(
+        db.token(family.alice.id, "peer", NOW + 1).unwrap(),
+        Some(peer)
+    );
+    assert_eq!(
+        db.token(family.alice.id, "root", NOW + 1).unwrap(),
+        Some(family.root.clone())
+    );
+    assert_eq!(security(&db).len(), before);
+    // Its descendants, also of another account, and itself: changed.
+    for (owner, name, scope, by) in [
+        (&family.alice, "grandchild", "sites:write", family.root.id),
+        (&family.bob, "other", "sites:read", family.root.id),
+        (&family.alice, "child", "sites:read", family.child.id),
+    ] {
+        let TokenWrite::Written(written) = put_by(
+            &db,
+            owner,
+            name,
+            &fields_by(&db, &[scope], None, by),
+            31,
+            NOW + 2,
+        ) else {
+            panic!("{name}")
+        };
+        assert_eq!(written.change, Change::Updated, "{name}");
+    }
+    // A new name is a create, whoever else holds tokens.
+    let TokenWrite::Written(written) = put_by(
+        &db,
+        &family.alice,
+        "fresh",
+        &fields_by(&db, &["sites:read"], None, family.child.id),
+        32,
+        NOW + 3,
+    ) else {
+        panic!("not written")
+    };
+    assert_eq!(written.change, Change::Created);
+    assert_eq!(written.current.issued_by, Some(family.child.id));
+}
+
+/// #317: a request whose token was rotated, revoked or has expired while it ran does nothing,
+/// even though the token's row (or its id) is still there.
+#[test]
+fn a_token_that_lost_its_secret_or_expired_writes_nothing() {
+    let (_dir, db) = db();
+    let alice = person(&db, "alice", Role::User);
+    let wide = fields(&["sites:write", "tokens:write"], Some(NOW + 10));
+    let (_, _, parent) = put(&db, &alice, "p", &wide, 1, NOW);
+    let (_, _, other) = put(&db, &alice, "o", &wide, 2, NOW);
+    let old = acting(&db, parent.id);
+    let as_old = TokenFields {
+        issued_by: Some(old),
+        ..fields(&["sites:read"], Some(NOW + 9))
+    };
+    // The secret of another token with the parent's id, or the id of another token with the
+    // parent's secret: neither is the parent.
+    for wrong in [
+        ActingToken {
+            id: parent.id,
+            hash: secret(2).hash,
+        },
+        ActingToken {
+            id: other.id,
+            hash: old.hash,
+        },
+    ] {
+        let with = TokenFields {
+            issued_by: Some(wrong),
+            ..as_old.clone()
+        };
+        assert_eq!(
+            put_by(&db, &alice, "c", &with, 3, NOW),
+            TokenWrite::IssuerGone
+        );
+        assert_eq!(
+            db.rotate_token(
+                alice.id,
+                "p",
+                &secret(3),
+                Some(&wrong),
+                &Preconditions::default(),
+                &ctx(NOW, false)
+            )
+            .unwrap(),
+            TokenRotate::IssuerGone
+        );
+    }
+    // Live until the millisecond before its expiry, gone from it on.
+    assert!(matches!(
+        put_by(&db, &alice, "c", &as_old, 3, NOW + 9),
+        TokenWrite::Written(_)
+    ));
+    assert_eq!(
+        put_by(&db, &alice, "c", &as_old, 3, NOW + 10),
+        TokenWrite::IssuerGone
+    );
+    assert_eq!(
+        db.rotate_token(
+            alice.id,
+            "c",
+            &secret(4),
+            Some(&old),
+            &Preconditions::default(),
+            &ctx(NOW + 10, false)
+        )
+        .unwrap(),
+        TokenRotate::IssuerGone
+    );
+}
+
+/// #317: a token rotated by a session while its request ran: the old secret neither makes,
+/// changes nor rotates anything; the new one does.
+#[test]
+fn a_rotated_token_writes_nothing_with_its_old_secret() {
+    let (_dir, db) = db();
+    let alice = person(&db, "alice", Role::User);
+    let wide = fields(&["sites:write", "tokens:write"], None);
+    let (_, _, parent) = put(&db, &alice, "p", &wide, 1, NOW);
+    let old = acting(&db, parent.id);
+    let TokenRotate::Rotated { .. } = rotate_by(&db, &alice, "p", None, 5, NOW + 2) else {
+        panic!("not rotated")
+    };
+    let stale = TokenFields {
+        issued_by: Some(old),
+        ..fields(&["sites:read"], None)
+    };
+    for name in ["late", "p"] {
+        assert_eq!(
+            put_by(&db, &alice, name, &stale, 6, NOW + 3),
+            TokenWrite::IssuerGone,
+            "{name}"
+        );
+    }
+    assert_eq!(
+        db.rotate_token(
+            alice.id,
+            "p",
+            &secret(6),
+            Some(&old),
+            &Preconditions::default(),
+            &ctx(NOW + 3, false)
+        )
+        .unwrap(),
+        TokenRotate::IssuerGone
+    );
+    assert!(live(&db, 5, NOW + 3));
+    assert_eq!(db.token(alice.id, "late", NOW + 3).unwrap(), None);
+    // The new secret works.
+    assert!(matches!(
+        rotate_by(&db, &alice, "p", Some(parent.id), 7, NOW + 4),
+        TokenRotate::Rotated { .. }
+    ));
+}
+
+/// #317: a token narrowed while its request ran grants only what it holds now, and rotates only
+/// what lies within it now.
+#[test]
+fn a_narrowed_token_writes_only_within_what_it_holds_now() {
+    let (_dir, db) = db();
+    let alice = person(&db, "alice", Role::User);
+    let (_, _, parent) = put(
+        &db,
+        &alice,
+        "p",
+        &fields(&["sites:write", "tokens:write"], Some(NOW + 100)),
+        1,
+        NOW,
+    );
+    let by =
+        |scopes: &[&str], expires_at: Option<i64>| fields_by(&db, scopes, expires_at, parent.id);
+    // Within it to the millisecond, then one beyond.
+    assert!(matches!(
+        put_by(
+            &db,
+            &alice,
+            "c",
+            &by(&["sites:read"], Some(NOW + 100)),
+            2,
+            NOW
+        ),
+        TokenWrite::Written(_)
+    ));
+    assert_eq!(
+        put_by(
+            &db,
+            &alice,
+            "c",
+            &by(&["sites:read"], Some(NOW + 101)),
+            2,
+            NOW
+        ),
+        TokenWrite::BeyondIssuer
+    );
+    assert_eq!(
+        put_by(&db, &alice, "c", &by(&["sites:read"], None), 2, NOW),
+        TokenWrite::BeyondIssuer
+    );
+    // A session narrows the parent to `tokens:write` while a request of it runs.
+    let (_, _, _) = put(
+        &db,
+        &alice,
+        "p",
+        &fields(&["tokens:write"], Some(NOW + 100)),
+        1,
+        NOW + 1,
+    );
+    assert_eq!(
+        db.token(alice.id, "c", NOW + 1).unwrap(),
+        None,
+        "the cascade of #299 took the child"
+    );
+    assert_eq!(
+        put_by(
+            &db,
+            &alice,
+            "d",
+            &by(&["sites:read"], Some(NOW + 50)),
+            3,
+            NOW + 1
+        ),
+        TokenWrite::BeyondIssuer
+    );
+    let TokenWrite::Written(written) = put_by(
+        &db,
+        &alice,
+        "d",
+        &by(&["tokens:read"], Some(NOW + 50)),
+        3,
+        NOW + 1,
+    ) else {
+        panic!("not written")
+    };
+    assert_eq!(written.change, Change::Created);
+    assert_eq!(
+        put_by(
+            &db,
+            &alice,
+            "d",
+            &by(&["tokens:write", "sites:read"], Some(NOW + 50)),
+            3,
+            NOW + 1
+        ),
+        TokenWrite::BeyondIssuer
+    );
+}
+
+/// #317: a token rotates only the tokens it made that lie within it as it is now: one that a
+/// session widened beyond it stays as it is.
+#[test]
+fn a_token_rotates_only_what_lies_within_it_now() {
+    let (_dir, db) = db();
+    let alice = person(&db, "alice", Role::User);
+    let (_, _, parent) = put(
+        &db,
+        &alice,
+        "p",
+        &fields(&["tokens:write"], Some(NOW + 100)),
+        1,
+        NOW,
+    );
+    let (_, _, _) = put(
+        &db,
+        &alice,
+        "d",
+        &fields_by(&db, &["tokens:read"], Some(NOW + 50), parent.id),
+        3,
+        NOW,
+    );
+    // A session widens the child beyond the parent: the parent may no longer rotate it.
+    let (_, _, _) = put(
+        &db,
+        &alice,
+        "d",
+        &fields(&["sites:write"], Some(NOW + 50)),
+        3,
+        NOW + 2,
+    );
+    assert_eq!(
+        rotate_by(&db, &alice, "d", Some(parent.id), 4, NOW + 3),
+        TokenRotate::BeyondIssuer
+    );
+    assert!(live(&db, 3, NOW + 3));
+    let (_, _, _) = put(
+        &db,
+        &alice,
+        "d",
+        &fields(&["tokens:read"], Some(NOW + 50)),
+        3,
+        NOW + 4,
+    );
+    assert!(matches!(
+        rotate_by(&db, &alice, "d", Some(parent.id), 4, NOW + 5),
+        TokenRotate::Rotated { .. }
+    ));
+    assert!(live(&db, 4, NOW + 5) && !live(&db, 3, NOW + 5));
+}
+
+proptest::proptest! {
+    #![proptest_config(proptest::prelude::ProptestConfig::with_cases(24))]
+
+    /// Whatever the shape of the forest, a token gets the secret of (rotates) or changes another
+    /// token exactly when that token is itself or descends from it (#317); otherwise nothing
+    /// changes.
+    #[test]
+    fn no_token_reaches_outside_its_own_subtree(
+        picks in proptest::collection::vec(proptest::prelude::any::<proptest::sample::Index>(), 1..12),
+        roots in proptest::collection::vec(proptest::prelude::any::<bool>(), 1..12),
+        sender in proptest::prelude::any::<proptest::sample::Index>(),
+        target in proptest::prelude::any::<proptest::sample::Index>(),
+    ) {
+        let (_dir, db) = db();
+        let alice = person(&db, "alice", Role::Admin);
+        let count = picks.len();
+        let mut ids: Vec<i64> = Vec::new();
+        let mut issuers: Vec<Option<usize>> = Vec::new();
+        for (index, pick) in picks.iter().enumerate() {
+            let made_by = if index == 0 || roots.get(index).copied().unwrap_or(true) {
+                None
+            } else {
+                Some(pick.index(index))
+            };
+            let with = TokenFields {
+                issued_by: made_by
+                    .and_then(|parent| ids.get(parent).copied())
+                    .map(|id| acting(&db, id)),
+                ..fields(&["tokens:write"], None)
+            };
+            let byte = u8::try_from(index).unwrap().saturating_add(1);
+            let (_, _, created) = put(&db, &alice, &format!("t{index}"), &with, byte, NOW);
+            ids.push(created.id);
+            issuers.push(made_by);
+        }
+        let sender = sender.index(count);
+        let target = target.index(count);
+        // The target descends from the sender when its chain of issuers reaches it.
+        let reaches = !survivors_after_revoking(&issuers, sender)
+            .get(target)
+            .copied()
+            .unwrap_or(true);
+        let name = format!("t{target}");
+        let target_byte = u8::try_from(target).unwrap().saturating_add(1);
+        let change = put_by(
+            &db,
+            &alice,
+            &name,
+            &fields_by(&db, &["tokens:read"], None, ids[sender]),
+            200,
+            NOW + 1,
+        );
+        proptest::prop_assert_eq!(matches!(change, TokenWrite::Written(_)), reaches);
+        if !reaches {
+            proptest::prop_assert_eq!(change, TokenWrite::ForeignToken);
+        }
+        let rotated = rotate_by(&db, &alice, &name, Some(ids[sender]), 201, NOW + 2);
+        proptest::prop_assert_eq!(matches!(rotated, TokenRotate::Rotated { .. }), reaches);
+        proptest::prop_assert_eq!(live(&db, 201, NOW + 2), reaches);
+        proptest::prop_assert_eq!(live(&db, target_byte, NOW + 2), !reaches);
+        if !reaches {
+            proptest::prop_assert_eq!(rotated, TokenRotate::ForeignToken);
+        }
+    }
+}
+
+// ----- What a token may do is its scopes within its owner's role now (#320) -----
+
+/// Lowers the role of `user` in the stored row only, as a role change that lands between the
+/// authentication of a request and its write looks to the write (without the cascade of
+/// `set_role`, which would already have revoked what lies beyond).
+fn lower_role_behind_the_back(db: &Database, user: &User, role: Role) {
+    let _rows = db
+        .lock()
+        .unwrap()
+        .execute(
+            "UPDATE users SET role = ?1 WHERE id = ?2",
+            params![role.as_str(), user.id],
+        )
+        .unwrap();
+}
+
+/// #320: `Grantor::of` takes the role at authentication; the write reads the acting token's
+/// row with its owner's role in the same query, so a role lowered meanwhile grants nothing
+/// beyond the new role, to a new token, a change or a rotation.
+#[test]
+fn a_token_grants_only_what_its_owner_may_do_now() {
+    let (_dir, db) = db();
+    let alice = person(&db, "alice", Role::Admin);
+    let (_, _, parent) = put(
+        &db,
+        &alice,
+        "p",
+        &fields(&["admin:users:write", "tokens:write"], None),
+        1,
+        NOW,
+    );
+    let by = |scopes: &[&str]| fields_by(&db, scopes, None, parent.id);
+    // While alice is an admin, the parent grants an admin scope.
+    assert!(matches!(
+        put_by(&db, &alice, "admin", &by(&["admin:users:read"]), 2, NOW),
+        TokenWrite::Written(_)
+    ));
+    assert!(matches!(
+        put_by(&db, &alice, "plain", &by(&["tokens:read"]), 3, NOW),
+        TokenWrite::Written(_)
+    ));
+    lower_role_behind_the_back(&db, &alice, Role::User);
+    // A new token, a change and a rotation beyond the role are refused, and nothing changes.
+    assert_eq!(
+        put_by(&db, &alice, "new", &by(&["admin:users:read"]), 4, NOW + 1),
+        TokenWrite::BeyondIssuer
+    );
+    assert_eq!(db.token(alice.id, "new", NOW + 1).unwrap(), None);
+    assert_eq!(
+        put_by(
+            &db,
+            &alice,
+            "plain",
+            &by(&["tokens:read", "admin:users:read"]),
+            3,
+            NOW + 1
+        ),
+        TokenWrite::BeyondIssuer
+    );
+    assert_eq!(
+        rotate_by(&db, &alice, "admin", Some(parent.id), 5, NOW + 1),
+        TokenRotate::BeyondIssuer
+    );
+    assert!(live(&db, 2, NOW + 1) && !live(&db, 5, NOW + 1));
+    // What lies within the role and the scopes still goes ahead (`write` brings `read`).
+    assert!(matches!(
+        put_by(&db, &alice, "new", &by(&["tokens:read"]), 4, NOW + 1),
+        TokenWrite::Written(_)
+    ));
+    assert!(matches!(
+        rotate_by(&db, &alice, "plain", Some(parent.id), 6, NOW + 1),
+        TokenRotate::Rotated { .. }
+    ));
+    // A session (no acting token) is bound by the grant check before, not here.
+    assert!(matches!(
+        put(
+            &db,
+            &alice,
+            "session-made",
+            &fields(&["tokens:read"], None),
+            7,
+            NOW + 1
+        ),
+        (Change::Created, None, _)
+    ));
+}
+
+/// A service account `robot` (admin) whose token `t` made `own` (robot, an admin scope),
+/// `kept` (robot, no admin scope) and `foreign` (bob, an admin scope), which made `grand` (bob);
+/// `loner` (bob) was made by a session. Secrets 1 to 6.
+struct RobotTree {
+    robot: User,
+    bob: User,
+    t: ApiToken,
+    foreign: ApiToken,
+}
+
+fn robot_tree(db: &Database) -> RobotTree {
+    let (_, _, robot) = service_written(
+        db.put_service_account(
+            &login("robot"),
+            Role::Admin,
+            &Preconditions::default(),
+            &ctx(NOW, false),
+        )
+        .unwrap(),
+    );
+    let bob = person(db, "bob", Role::Admin);
+    let wide = fields(&["admin:tokens:write", "tokens:write", "sites:write"], None);
+    let (_, _, t) = put(db, &robot, "t", &wide, 1, NOW);
+    let admin_read = fields_by(db, &["admin:tokens:read"], None, t.id);
+    let _ = put(db, &robot, "own", &admin_read, 2, NOW);
+    let _ = put(
+        db,
+        &robot,
+        "kept",
+        &fields_by(db, &["sites:write"], None, t.id),
+        3,
+        NOW,
+    );
+    let (_, _, foreign) = put(db, &bob, "foreign", &admin_read, 4, NOW);
+    let _ = put(
+        db,
+        &bob,
+        "grand",
+        &fields_by(db, &["admin:tokens:read"], None, foreign.id),
+        5,
+        NOW,
+    );
+    let _ = put(
+        db,
+        &bob,
+        "loner",
+        &fields(&["admin:tokens:write"], None),
+        6,
+        NOW,
+    );
+    RobotTree {
+        robot,
+        bob,
+        t,
+        foreign,
+    }
+}
+
+fn service_revoked(outcome: ServiceWrite) -> (Change, Vec<ApiToken>) {
+    match outcome {
+        ServiceWrite::Written {
+            change, revoked, ..
+        } => (change, revoked),
+        // No value of the outcome in the message: it holds account data (CodeQL
+        // rust/cleartext-logging).
+        _ => panic!("the service account was not written"),
+    }
+}
+
+/// #320: lowering a service account's role narrows every token of it: what they made beyond
+/// what they may do under the new role goes, with what that made, also for other accounts, in
+/// the same transaction, one audit row each. What lies within stays.
+#[test]
+fn lowering_a_service_accounts_role_narrows_what_its_tokens_made() {
+    let (_dir, db) = db();
+    let tree = robot_tree(&db);
+    let gone = [
+        pair("bob", "foreign"),
+        pair("bob", "grand"),
+        pair("robot", "own"),
+    ];
+    let none = Preconditions::default();
+    // A dry run lists what would go and changes nothing.
+    let (change, would) = service_revoked(
+        db.put_service_account(
+            &login("robot"),
+            Role::User,
+            &none,
+            &ctx_as(NOW + 1, "user:9/session", true),
+        )
+        .unwrap(),
+    );
+    assert_eq!(change, Change::Updated);
+    assert_eq!(names(&would), gone);
+    assert!((1..=6).all(|byte| live(&db, byte, NOW + 1)));
+    let rows_before = security(&db).len();
+    let (change, revoked) = service_revoked(
+        db.put_service_account(
+            &login("robot"),
+            Role::User,
+            &none,
+            &ctx_as(NOW + 2, "user:9/session", false),
+        )
+        .unwrap(),
+    );
+    assert_eq!(change, Change::Updated);
+    assert_eq!(names(&revoked), gone);
+    // The token itself, the child within the new role and bob's own token stay.
+    assert_eq!(
+        (1..=6)
+            .map(|byte| live(&db, byte, NOW + 2))
+            .collect::<Vec<_>>(),
+        [true, false, true, false, false, true]
+    );
+    assert_eq!(
+        db.token(tree.robot.id, "t", NOW + 2)
+            .unwrap()
+            .unwrap()
+            .scopes,
+        tree.t.scopes,
+        "the stored scopes stay; the role bounds them"
+    );
+    let rows: Vec<_> = security(&db).into_iter().skip(rows_before).collect();
+    assert_eq!(rows.len(), 3, "{rows:?}");
+    assert!(rows.iter().all(|entry| entry.0.as_deref() == Some("user:9/session")
+        && entry.1 == "token.revoked"));
+    assert!(rows.contains(&row(
+        Some("user:9/session"),
+        "token.revoked",
+        tree.foreign.id
+    )));
+    // The same role again, and a higher one, revoke nothing.
+    let (change, revoked) = service_revoked(
+        db.put_service_account(&login("robot"), Role::User, &none, &ctx(NOW + 3, false))
+            .unwrap(),
+    );
+    assert_eq!((change, revoked), (Change::Unchanged, vec![]));
+    let (change, revoked) = service_revoked(
+        db.put_service_account(&login("robot"), Role::Admin, &none, &ctx(NOW + 4, false))
+            .unwrap(),
+    );
+    assert_eq!((change, revoked), (Change::Updated, vec![]));
+    assert_eq!(token_names(&db, &tree.bob, NOW + 4), ["loner"]);
+}
+
+/// #320: the same holds for a person's role change (`set_role`), which also ends the sessions.
+#[test]
+fn lowering_a_persons_role_narrows_what_its_tokens_made() {
+    let (_dir, db) = db();
+    let alice = person(&db, "alice", Role::Admin);
+    let bob = person(&db, "bob", Role::Admin);
+    let (_, _, t) = put(
+        &db,
+        &alice,
+        "t",
+        &fields(&["admin:users:write", "tokens:write"], None),
+        1,
+        NOW,
+    );
+    let _ = put(
+        &db,
+        &bob,
+        "admin",
+        &fields_by(&db, &["admin:users:read"], None, t.id),
+        2,
+        NOW,
+    );
+    let _ = put(
+        &db,
+        &bob,
+        "plain",
+        &fields_by(&db, &["tokens:read"], None, t.id),
+        3,
+        NOW,
+    );
+    // The same role changes nothing.
+    let _ = db.set_role(alice.id, Role::Admin, None, NOW).unwrap();
+    assert!(live(&db, 2, NOW));
+    let change = db
+        .set_role(alice.id, Role::Moderator, Some("user:9/session"), NOW + 1)
+        .unwrap();
+    assert_eq!(change.previous, Role::Admin);
+    assert!(live(&db, 1, NOW + 1) && !live(&db, 2, NOW + 1) && live(&db, 3, NOW + 1));
+    assert_eq!(token_names(&db, &bob, NOW + 1), ["plain"]);
+    let revoked: Vec<_> = security(&db)
+        .into_iter()
+        .filter(|entry| entry.1 == "token.revoked")
+        .collect();
+    assert_eq!(revoked.len(), 1);
+    assert_eq!(revoked[0].0.as_deref(), Some("user:9/session"));
+}
+
+proptest::proptest! {
+    #![proptest_config(proptest::prelude::ProptestConfig::with_cases(24))]
+
+    /// Whatever the shape of the forest across two accounts and whatever lower role the
+    /// service account gets, a token survives exactly when no token on its chain of issuers
+    /// was made by a token of the service account beyond what that token may do under the new
+    /// role (#320): every live token lies within what its issuer may do now.
+    #[test]
+    fn a_lower_role_leaves_only_tokens_within_what_their_issuers_may_do(
+        shape in proptest::collection::vec(
+            (
+                proptest::prelude::any::<proptest::sample::Index>(),
+                proptest::prelude::any::<bool>(),
+                proptest::prelude::any::<bool>(),
+                0_u8..16,
+            ),
+            1..10,
+        ),
+        moderator in proptest::prelude::any::<bool>(),
+    ) {
+        const POOL: [&str; 4] =
+            ["admin:tokens:write", "admin:users:read", "sites:write", "tokens:write"];
+        let (_dir, db) = db();
+        let (_, _, robot) = service_written(
+            db.put_service_account(
+                &login("robot"),
+                Role::Admin,
+                &Preconditions::default(),
+                &ctx(NOW, false),
+            )
+            .unwrap(),
+        );
+        let bob = person(&db, "bob", Role::Admin);
+        let mut ids: Vec<i64> = Vec::new();
+        let mut parents: Vec<Option<usize>> = Vec::new();
+        let mut of_robot: Vec<bool> = Vec::new();
+        let mut scopes: Vec<Vec<&str>> = Vec::new();
+        for (index, (pick, root, robots, mask)) in shape.iter().enumerate() {
+            let parent = if index == 0 || *root { None } else { Some(pick.index(index)) };
+            // A child gets a subset of its parent's scopes, a root one of the pool.
+            let from: Vec<&str> = parent.map_or_else(|| POOL.to_vec(), |at| scopes[at].clone());
+            let bits = [1_u8, 2, 4, 8];
+            let mine: Vec<&str> = from
+                .iter()
+                .enumerate()
+                .filter(|(bit, _)| (mask & bits[*bit]) != 0)
+                .map(|(_, scope)| *scope)
+                .collect();
+            let with = TokenFields {
+                issued_by: parent.map(|at| acting(&db, ids[at])),
+                ..fields(&mine, None)
+            };
+            let owner = if *robots { &robot } else { &bob };
+            let byte = u8::try_from(index).unwrap().saturating_add(1);
+            let (_, _, created) = put(&db, owner, &format!("t{index}"), &with, byte, NOW);
+            ids.push(created.id);
+            parents.push(parent);
+            of_robot.push(*robots);
+            scopes.push(mine);
+        }
+        let role = if moderator { Role::Moderator } else { Role::User };
+        let _ = db
+            .put_service_account(&login("robot"), role, &Preconditions::default(), &ctx(NOW + 1, false))
+            .unwrap();
+        // The model, written without the store's helpers: a scope is allowed to an issuer of
+        // the service account when the issuer's scopes cover it and the new role has it.
+        let allowed = stuffcloud_core::policy::role_permissions(role);
+        let mut gone: Vec<bool> = Vec::new();
+        for (index, parent) in parents.iter().copied().enumerate() {
+            let lost = parent.is_some_and(|at| {
+                let issuer = Scopes::parse(scopes[at].iter().copied()).unwrap();
+                gone[at]
+                    || (of_robot[at]
+                        && !scopes[index].iter().all(|scope| {
+                            let wanted = stuffcloud_core::scope::Permission::parse(scope).unwrap();
+                            issuer.covers(wanted) && allowed.contains(&wanted)
+                        }))
+            });
+            gone.push(lost);
+        }
+        let alive = db.all_tokens(NOW + 1).unwrap();
+        for (index, id) in ids.iter().enumerate() {
+            let present = alive.iter().any(|token| token.id == *id);
+            proptest::prop_assert_eq!(present, !gone[index], "t{}", index);
+        }
+    }
+}
+
+// ----- A revoked or rotated token takes its unredeemed invitations along (#320) -----
+
+/// An invitation created by `actor` (the admin `admin_id` and the credential), the `n`th.
+fn invite(db: &Database, admin_id: i64, actor: &str, n: u8) -> i64 {
+    let hash = token_hash(&Token::from_bytes([n.saturating_add(100); 32]));
+    match db
+        .create_invitation(&hash, None, admin_id, actor, NOW + 3_600_000, NOW)
+        .unwrap()
+    {
+        crate::accounts::InvitationOutcome::Created(invitation) => invitation.id,
+        crate::accounts::InvitationOutcome::TooMany => panic!("too many invitations"),
+    }
+}
+
+fn pending(db: &Database) -> Vec<i64> {
+    db.pending_invitations(NOW)
+        .unwrap()
+        .into_iter()
+        .map(|invitation| invitation.id)
+        .collect()
+}
+
+fn invitation_rows(db: &Database, action: &str) -> Vec<(Option<String>, String)> {
+    db.audit_log()
+        .unwrap()
+        .into_iter()
+        .filter(|entry| entry.kind == "invitation" && entry.action == action)
+        .map(|entry| (entry.actor, entry.key))
+        .collect()
+}
+
+/// #320: revoking a token (with what it made), rotating it, revoking every token of an account,
+/// and a lower role that revokes a child each revoke the invitations the gone tokens created
+/// and nobody redeemed; invitations of a session and of other tokens stay. A dry run keeps
+/// them.
+#[test]
+fn a_revoked_or_rotated_token_takes_its_invitations_along() {
+    let (_dir, db) = db();
+    let alice = person(&db, "alice", Role::Admin);
+    let wide = fields(&["admin:users:write", "tokens:write"], None);
+    let (_, _, a) = put(&db, &alice, "a", &wide, 1, NOW);
+    let (_, _, b) = put(&db, &alice, "b", &wide, 2, NOW);
+    let (_, _, child) = put(
+        &db,
+        &alice,
+        "child",
+        &fields_by(&db, &["admin:users:write"], None, a.id),
+        3,
+        NOW,
+    );
+    let (_, _, d) = put(&db, &alice, "d", &wide, 4, NOW);
+    let by_a = invite(&db, alice.id, &token_actor(alice.id, a.id), 1);
+    let by_child = invite(&db, alice.id, &token_actor(alice.id, child.id), 2);
+    let by_b = invite(&db, alice.id, &token_actor(alice.id, b.id), 3);
+    let by_session = invite(&db, alice.id, &crate::auth::session_actor(alice.id), 4);
+    let by_d = invite(&db, alice.id, &token_actor(alice.id, d.id), 5);
+    // An actor that names the same token id with another owner is not the token.
+    let by_stranger = invite(
+        &db,
+        alice.id,
+        &token_actor(alice.id.saturating_add(50), a.id),
+        6,
+    );
+    let all = [by_a, by_child, by_b, by_session, by_d, by_stranger];
+    assert_eq!(pending(&db), all);
+    // A dry run of the revocation keeps everything.
+    assert!(matches!(
+        revoke(&db, &alice, "a", NOW + 1, true),
+        TokenRevoke::Revoked { .. }
+    ));
+    assert_eq!(pending(&db), all);
+    // Revoking `a` takes its invitation and its child's.
+    assert!(matches!(
+        revoke(&db, &alice, "a", NOW + 1, false),
+        TokenRevoke::Revoked { .. }
+    ));
+    assert_eq!(pending(&db), [by_b, by_session, by_d, by_stranger]);
+    assert_eq!(
+        invitation_rows(&db, "invitation.revoked"),
+        [
+            (Some("user:1/token:99".to_owned()), by_a.to_string()),
+            (Some("user:1/token:99".to_owned()), by_child.to_string()),
+        ]
+    );
+    // Rotating `b` takes its invitation.
+    assert!(matches!(
+        rotate_by(&db, &alice, "b", None, 12, NOW + 2),
+        TokenRotate::Rotated { .. }
+    ));
+    assert_eq!(pending(&db), [by_session, by_d, by_stranger]);
+    // Revoking every token of the account takes `d`'s; the session's and the look-alike stay.
+    let _ = db
+        .revoke_all_tokens(alice.id, &ctx(NOW + 3, false))
+        .unwrap();
+    assert_eq!(pending(&db), [by_session, by_stranger]);
+    assert_eq!(invitation_rows(&db, "invitation.revoked").len(), 4);
+}
+
+/// #320: a token revoked by the cascade of a lower role takes its invitations too.
+#[test]
+fn a_lower_role_takes_the_invitations_of_what_it_revokes() {
+    let (_dir, db) = db();
+    let tree = robot_tree(&db);
+    let by_foreign = invite(
+        &db,
+        tree.bob.id,
+        &token_actor(tree.bob.id, tree.foreign.id),
+        1,
+    );
+    let by_t = invite(
+        &db,
+        tree.robot.id,
+        &token_actor(tree.robot.id, tree.t.id),
+        2,
+    );
+    let _ = db
+        .put_service_account(
+            &login("robot"),
+            Role::User,
+            &Preconditions::default(),
+            &ctx(NOW + 1, false),
+        )
+        .unwrap();
+    assert_eq!(pending(&db), [by_t]);
+    assert!(!pending(&db).contains(&by_foreign));
 }

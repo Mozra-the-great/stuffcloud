@@ -197,7 +197,8 @@ changes.
 
 "What is mutated" above lists `apps/web/src/tools/*/**/*.ts`, `apps/web/src/pdf/**/*.ts` and `packages/tools/src/**/*.ts`. Since
 T-12 it also lists `apps/web/src/wasm/**/*.ts` (the shared asset loader, first used by `pdf-protect`), with the same gate and
-the same exclusions; the scope is in `web/apps/web/stryker.config.mjs`.
+the same exclusions; the scope is in `web/apps/web/stryker.config.mjs`. Since #141 (2026-12-23) it lists
+`apps/web/src/account/**/*.ts` too: the session store and the rules of the account pages (ADR 0028).
 
 ## Links
 

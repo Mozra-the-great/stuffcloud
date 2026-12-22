@@ -1,7 +1,7 @@
 <script lang="ts">
   import { LiveAnnouncer, OnlineStatus, SkipLink, Toaster } from '@mozra-the-great/kern';
   import { i18n, t } from '../i18n/index.ts';
-  import { provideTools } from './context.ts';
+  import { provideNavigate, provideTools } from './context.ts';
   import Footer from './Footer.svelte';
   import Header from './Header.svelte';
   import Outlet from './Outlet.svelte';
@@ -48,6 +48,7 @@
   });
 
   provideTools(() => tools);
+  provideNavigate(() => router);
 
   // Set after mount by kern's `OnlineStatus` (`bind:online`); the page is assumed online until then.
   let online = $state(true);

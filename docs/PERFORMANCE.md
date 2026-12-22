@@ -121,6 +121,37 @@ CSS gzip (the new wrapper, the size variants and the new text), loaded after the
 
 Not raised for kern 0.17.1 (SC-K1, only the Pop and Line themes change): the shell script measures 107557 B (105.04 KiB, budget 115 KiB) and the built app differs from 0.17.0 by one byte in the `mount-app` chunk (330269 B to 330270 B, e2e build); all 57 budgets of `pnpm check-budgets` are met.
 
+Raised with the account pages of #141 ([ADR 0028](adr/0028-session-in-the-browser.md)): 16 tool budgets by 1 KiB each, the shell not. The
+account pages are lazy chunks of their own (Login, Account, the session store and the API client), so no tool downloads them. They
+use two small pieces that only tool pages used before, kern's `StatusMessage` and its toast store. The bundler had merged each into a
+chunk that all its users share (`ToolFrame`, `CopyButton`); with a user outside the tools each becomes a chunk of its own, and every tool
+page pays 400 to 650 B gzip in the unit-test build for the extra files. The rule is the one above (the larger build, the unit-test
+build, plus 140 B, rounded up to a whole KiB):
+
+| Part                     | Unit-test build before | after   | Production build after | Budget before | Budget after |
+| ------------------------ | ---------------------- | ------- | ---------------------- | ------------- | ------------ |
+| shell, script            | 75999 B                | 76491 B | 67114 B (65.54 KiB)    | 75            | 75           |
+| base64, script           | 35105 B                | 35714 B | 31539 B (30.80 KiB)    | 35            | 36           |
+| diff, script             | 20047 B                | 20487 B | 17504 B (17.09 KiB)    | 20            | 21           |
+| hash, script             | 22308 B                | 22869 B | 19772 B (19.31 KiB)    | 22            | 23           |
+| image-background, script | 23240 B                | 23705 B | 21243 B (20.75 KiB)    | 23            | 24           |
+| image-edit, script       | 39800 B                | 40274 B | 35939 B (35.10 KiB)    | 39            | 40           |
+| image-pixelate, script   | 26109 B                | 26533 B | 23642 B (23.09 KiB)    | 26            | 27           |
+| jwt, script              | 23119 B                | 23685 B | 20585 B (20.10 KiB)    | 23            | 24           |
+| mac, script              | 28040 B                | 28685 B | 25415 B (24.82 KiB)    | 28            | 29           |
+| password, script         | 13991 B                | 14558 B | 12495 B (12.20 KiB)    | 14            | 15           |
+| pdf-merge, script        | 21307 B                | 21708 B | 19265 B (18.81 KiB)    | 21            | 22           |
+| pdf-metadata, script     | 23141 B                | 23539 B | 20868 B (20.38 KiB)    | 23            | 24           |
+| pdf-protect, script      | 28126 B                | 28533 B | 25189 B (24.60 KiB)    | 28            | 29           |
+| pdf-split, script        | 29295 B                | 29771 B | 26548 B (25.93 KiB)    | 29            | 30           |
+| textops, script          | 25268 B                | 25829 B | 22351 B (21.83 KiB)    | 25            | 26           |
+| unit-converter, script   | 20975 B                | 21568 B | 18781 B (18.34 KiB)    | 21            | 22           |
+| uuid, script             | 20870 B                | 21439 B | 18301 B (17.87 KiB)    | 21            | 22           |
+
+Tried and rejected: keeping the pieces together with `output.codeSplitting.groups` in `vite.config.ts`. Any group makes the shell script
+grow by 4 to 7.4 KiB gzip (production, 67114 B to between 71146 and 74545 B), which every visitor pays on the first page. The shell itself
+grows by 492 B (the header entry in two languages, two routes and the check of the login target) and has 169 B left under the rule.
+
 Raised with the npm minor/patch group of #324 (marked 18.4.1, svelte 5.60.2 and eleven more): `markdown` from 43 to 50 KiB. The tool grows by 686 B gzip in
 `pnpm perf:build` (41919 to 42605 B) while the other tools stay level or shrink by a few bytes, except `image-edit`, whose own code changed since that `main` build;
 so the growth comes with `marked`, which only this tool loads. The unit-test build, the larger one, measures 44470 B (43.43 KiB) in CI, 438 B over the old budget;

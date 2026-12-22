@@ -10,11 +10,18 @@
 //!   or a rotation ([`Database::rotate_token`]); revoking ([`Database::revoke_token`]) deletes the
 //!   row. Every lookup reads the database ([`Database::find_token`]), so a revoked or expired
 //!   token is refused at its next request; nothing is cached.
-//! - An expired token counts as gone everywhere: reads skip it, a `PUT` of its name creates a
+//! - An expired token counts as gone everywhere: reads skip it, it takes no place of the
+//!   account's limit ([`MAX_TOKENS_PER_ACCOUNT`], #306), a `PUT` of its name creates a
 //!   new token (with a new secret: an expired secret never comes back to life), and the periodic
 //!   purge deletes it ([`Database::purge_expired_api_tokens`]).
 //! - `last_used_at` is written at most every [`TOUCH_INTERVAL_MS`] per token, so a busy client
 //!   does not turn every request into a write, and an unknown or expired token never writes.
+//!   That write is best effort: when it fails (a full disk, a lock of another process) the token
+//!   is still accepted, and the caller is told ([`Database::find_token`], #306).
+//! - A stored scope that this build does not know (a newer release wrote it before a rollback)
+//!   grants nothing and fails nothing: the token stays in every list and can be revoked
+//!   ([`ApiToken::unknown_scopes`], #306). Every write of the token drops it, so it does not come
+//!   back with the next upgrade on a token whose owner was never shown it.
 //! - Service accounts are accounts of kind `service` ([`Database::put_service_account`]): no
 //!   password, no session, tokens only. They are a resource keyed by login name whose writable
 //!   shape is the role.
@@ -43,7 +50,7 @@
 //!   followed by `/session` or `/token:<id>` when the credential is known, or `bootstrap` as the
 //!   actor, the token's or account's id as the key): no name, no prefix, no secret, no hash.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashSet};
 
 use rusqlite::{Connection, OptionalExtension, Params, Row, params};
 use stuffcloud_core::account::{Identifier, Login};
@@ -83,6 +90,10 @@ pub struct ApiToken {
     pub prefix: String,
     /// What the token may do (within its owner's role).
     pub scopes: Scopes,
+    /// Whether the row also names something this build does not know as a scope. It grants
+    /// nothing; a change or a rotation of the token deletes it from the row, and a narrowed
+    /// issuer revokes the token, because nobody can say whether it still lies within it.
+    pub unknown_scopes: bool,
     /// When it stops working (Unix milliseconds); `None`: never.
     pub expires_at: Option<i64>,
     /// Unix milliseconds.
@@ -393,8 +404,7 @@ fn raw(row: &Row<'_>) -> rusqlite::Result<RawToken> {
 impl RawToken {
     /// The token, with its scopes and its owner checked.
     fn into_token(self) -> Result<ApiToken, DbError> {
-        let scopes = Scopes::parse(self.scopes.split_whitespace())
-            .map_err(|_unknown| DbError::Corrupt("a stored token scope is unknown"))?;
+        let (scopes, unknown_scopes) = Scopes::parse_stored(self.scopes.split_whitespace());
         Ok(ApiToken {
             id: self.id,
             owner: user_from(
@@ -407,6 +417,7 @@ impl RawToken {
             name: self.name,
             prefix: self.prefix,
             scopes,
+            unknown_scopes,
             expires_at: self.expires_at,
             created_at: self.created_at,
             updated_at: self.updated_at,
@@ -589,8 +600,8 @@ fn effective_scopes(owner: &User, scopes: &Scopes) -> Scopes {
 /// After a change of the role of the account `user_id` (#320): what each of its tokens may do
 /// is its scopes within the new role, so every token one of them made that no longer lies
 /// within that is revoked, with everything it made, also for other accounts, as if the token
-/// had been narrowed ([`revoke_beyond`]). A higher role revokes nothing. Returns the live
-/// tokens that went.
+/// had been narrowed ([`revoke_beyond`]). A higher role revokes nothing, except a child with a
+/// scope this build does not know. Returns the live tokens that went.
 pub(crate) fn narrow_account_tokens(
     conn: &Connection,
     user_id: i64,
@@ -614,7 +625,8 @@ pub(crate) fn narrow_account_tokens(
 
 /// Revokes the children of the token `token_id` that no longer lie within what it may do now,
 /// `scopes` and `expires_at` (after it was narrowed: fewer scopes, an earlier expiry, or a lower
-/// role of its owner), with everything those made. Returns the live tokens that went, each child
+/// role of its owner), with everything those made. A child with a scope this build does not know
+/// goes too: it may hold what its issuer has just lost. Returns the live tokens that went, each child
 /// before its own descendants.
 fn revoke_beyond(
     conn: &Connection,
@@ -626,7 +638,9 @@ fn revoke_beyond(
 ) -> Result<Vec<ApiToken>, DbError> {
     let mut revoked = Vec::new();
     for child in read_live_tokens(conn, "t.issued_by_token_id = ?1", [token_id])? {
-        if within_issuer(scopes, expires_at, &child.scopes, child.expires_at) {
+        if !child.unknown_scopes
+            && within_issuer(scopes, expires_at, &child.scopes, child.expires_at)
+        {
             continue;
         }
         let descendants = revoke_tree(conn, &child, actor, now)?;
@@ -699,11 +713,13 @@ fn live_named(
     }
 }
 
-/// How many tokens an account holds (expired ones until they are purged).
-fn count_tokens(conn: &Connection, owner_id: i64) -> Result<usize, DbError> {
+/// How many live tokens an account holds at `now`: the ones its list shows. An expired one that
+/// the purge has not deleted yet does not count (#306).
+fn count_tokens(conn: &Connection, owner_id: i64, now: i64) -> Result<usize, DbError> {
     let count: i64 = conn.query_row(
-        "SELECT COUNT(*) FROM api_tokens WHERE user_id = ?1",
-        [owner_id],
+        "SELECT COUNT(*) FROM api_tokens
+         WHERE user_id = ?1 AND (expires_at IS NULL OR expires_at > ?2)",
+        [owner_id, now],
         |row| row.get(0),
     )?;
     usize::try_from(count).map_err(|_negative| DbError::Corrupt("negative count"))
@@ -749,6 +765,7 @@ fn insert_token(
         name: name.to_owned(),
         prefix: secret.prefix.clone(),
         scopes: fields.scopes.clone(),
+        unknown_scopes: false,
         expires_at: fields.expires_at,
         created_at: now,
         updated_at: now,
@@ -831,8 +848,9 @@ impl Database {
 
     /// Creates a token with `secret`, or changes the scopes and expiry of the existing one (the
     /// secret is then not used), idempotently: the same fields change nothing, not even a
-    /// timestamp. An expired token of the name is deleted first, so the write creates a new
-    /// one. Who may issue what is decided before (`stuffcloud_core::api_token::check_grant`).
+    /// timestamp (unless the row holds a scope this build does not know: the write drops it and
+    /// counts as a change). An expired token of the name is deleted first, so the write creates a
+    /// new one. Who may issue what is decided before (`stuffcloud_core::api_token::check_grant`).
     /// A create records [`TokenFields::issued_by`]; a change that narrows the token revokes the
     /// children that exceed it (and what they made), listed in [`WrittenToken::revoked`].
     /// When a token sends the write, the transaction selects it by id and secret hash
@@ -859,6 +877,9 @@ impl Database {
         let Some(owner) = read_user(&tx, owner_id)? else {
             return Ok(TokenWrite::UnknownOwner);
         };
+        // Before the issuer is read: an expired token of the name takes everything it made with
+        // it, and the token that sends the write may be one of those.
+        let previous = live_named(&tx, owner_id, name, ctx.now)?;
         let issuer = match &fields.issued_by {
             None => None,
             Some(acting) => match acting_row(&tx, acting, ctx.now)? {
@@ -866,7 +887,6 @@ impl Database {
                 found => found,
             },
         };
-        let previous = live_named(&tx, owner_id, name, ctx.now)?;
         if let (Some(row), Some(old)) = (&issuer, &previous)
             && !in_subtree(&tx, row.id, old.id)?
         {
@@ -882,7 +902,11 @@ impl Database {
         let actor = ctx.actor.as_deref();
         let mut revoked = Vec::new();
         let (change, current) = match &previous {
-            Some(old) if old.scopes == fields.scopes && old.expires_at == fields.expires_at => {
+            Some(old)
+                if old.scopes == fields.scopes
+                    && old.expires_at == fields.expires_at
+                    && !old.unknown_scopes =>
+            {
                 (Change::Unchanged, old.clone())
             }
             Some(old) => {
@@ -917,6 +941,7 @@ impl Database {
                     Change::Updated,
                     ApiToken {
                         scopes: fields.scopes.clone(),
+                        unknown_scopes: false,
                         expires_at: fields.expires_at,
                         updated_at: ctx.now,
                         ..old.clone()
@@ -924,7 +949,7 @@ impl Database {
                 )
             }
             None => {
-                if count_tokens(&tx, owner_id)? >= MAX_TOKENS_PER_ACCOUNT {
+                if count_tokens(&tx, owner_id, ctx.now)? >= MAX_TOKENS_PER_ACCOUNT {
                     return Ok(TokenWrite::LimitReached);
                 }
                 let created = insert_token(&tx, &owner, name, fields, secret, actor, ctx.now)?;
@@ -942,6 +967,8 @@ impl Database {
 
     /// Gives a live token a new secret: the old one stops working with the commit. Its scopes,
     /// expiry and entity tag stay; its last use is forgotten (the new secret was never used).
+    /// A stored scope this build does not know goes: whoever gets the new secret was checked only
+    /// against the scopes that are known.
     /// The tokens it made, and what those made, are revoked with the rotation: a rotation is
     /// what a leaked secret is answered with, and a thief's children would outlive it. So are
     /// the invitations they created and nobody redeemed (#320).
@@ -988,9 +1015,15 @@ impl Database {
         }
         let _rows = tx.execute(
             "UPDATE api_tokens SET token_hash = ?1, prefix = ?2, updated_at = ?3,
-                                   last_used_at = NULL
-             WHERE id = ?4",
-            params![&secret.hash[..], secret.prefix, ctx.now, token.id],
+                                   last_used_at = NULL, scopes = ?4
+             WHERE id = ?5",
+            params![
+                &secret.hash[..],
+                secret.prefix,
+                ctx.now,
+                scope_text(&token.scopes),
+                token.id
+            ],
         )?;
         let actor = ctx.actor.as_deref();
         audit(
@@ -1014,6 +1047,7 @@ impl Database {
         Ok(TokenRotate::Rotated {
             token: Box::new(ApiToken {
                 prefix: secret.prefix.clone(),
+                unknown_scopes: false,
                 updated_at: ctx.now,
                 last_used_at: None,
                 ..token
@@ -1103,10 +1137,33 @@ impl Database {
     /// most every [`TOUCH_INTERVAL_MS`]; an unknown or expired one writes nothing, so a client
     /// that sends random or old tokens cannot make the server write.
     ///
+    /// Recording the use is best effort (#306): when that write fails, the token is valid all the
+    /// same, its `last_used_at` stays as it was and the next lookup tries again.
+    /// [`Database::find_token_noting`] says what went wrong.
+    ///
     /// # Errors
     ///
-    /// [`DbError::Sqlite`], [`DbError::Corrupt`] or [`DbError::Poisoned`].
+    /// [`DbError::Sqlite`], [`DbError::Corrupt`] or [`DbError::Poisoned`] when the token cannot be
+    /// read.
     pub fn find_token(&self, hash: &TokenHash, now: i64) -> Result<TokenLookup, DbError> {
+        self.find_token_noting(hash, now, |_unrecorded| {})
+    }
+
+    /// [`Database::find_token`], and `unrecorded` gets the error of a use that could not be
+    /// written down (this crate logs nothing itself).
+    ///
+    /// # Errors
+    ///
+    /// As [`Database::find_token`].
+    pub fn find_token_noting<F>(
+        &self,
+        hash: &TokenHash,
+        now: i64,
+        unrecorded: F,
+    ) -> Result<TokenLookup, DbError>
+    where
+        F: FnOnce(&DbError),
+    {
         let conn = self.lock()?;
         let Some(token) = read_token(&conn, "t.token_hash = ?1", [&hash[..]])? else {
             return Ok(TokenLookup::Unknown);
@@ -1117,14 +1174,34 @@ impl Database {
         if !use_due(token.last_used_at, now) {
             return Ok(TokenLookup::Active(token));
         }
-        let _rows = conn.execute(
+        let recorded = conn.execute(
             "UPDATE api_tokens SET last_used_at = ?1 WHERE id = ?2",
             params![now, token.id],
-        )?;
+        );
+        if let Err(error) = recorded {
+            unrecorded(&error.into());
+            return Ok(TokenLookup::Active(token));
+        }
         Ok(TokenLookup::Active(ApiToken {
             last_used_at: Some(now),
             ..token
         }))
+    }
+
+    /// The hashes of the secrets of every token that is live at `now`. The `app` crate asks it when
+    /// somebody guesses tokens from an address, to tell the live tokens behind the same address
+    /// from the guesses without a lookup for each (#300); it never decides that a token is valid.
+    ///
+    /// # Errors
+    ///
+    /// [`DbError::Sqlite`] or [`DbError::Poisoned`].
+    pub fn live_token_hashes(&self, now: i64) -> Result<HashSet<TokenHash>, DbError> {
+        let conn = self.lock()?;
+        let mut statement = conn.prepare(
+            "SELECT token_hash FROM api_tokens WHERE expires_at IS NULL OR expires_at > ?1",
+        )?;
+        let rows = statement.query_map([now], |row| row.get(0))?;
+        Ok(rows.collect::<Result<_, _>>()?)
     }
 
     /// Deletes every token that has expired at `now` and what it made (a child that outlives its

@@ -24,6 +24,7 @@
 
 pub mod accounts;
 pub mod auth;
+pub mod caller;
 pub mod files;
 pub mod migrate;
 pub mod second_factor;
@@ -31,19 +32,20 @@ pub mod store;
 pub mod tokens;
 
 use std::path::Path;
-use std::sync::{Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
 use rusqlite::{Connection, OpenFlags};
 
 pub use accounts::{
     CheckedLogin, Invitation, InvitationOutcome, MAX_MAILED_PER_HOUR, MailedReset, NewAccount,
-    PasswordLogin, PasswordRecord, Profile, Registration, ResetIssue, ResetOrigin,
+    PasswordChange, PasswordLogin, PasswordRecord, Profile, Registration, ResetIssue, ResetOrigin,
 };
 pub use auth::{
     NewSession, RoleChange, Rotation, Session, SessionLookup, TOUCH_INTERVAL_MS, TokenHash, User,
     token_hash,
 };
+pub use caller::{ActingSession, Credential, CredentialKind};
 pub use migrate::{MIGRATIONS, Migration, MigrationReport};
 pub use second_factor::{
     Blocked, Confirmation, Disabling, Enrolment, FactorOutcome, Failure,
@@ -127,6 +129,9 @@ pub enum DbError {
     /// A stored value is impossible for this build (the file was edited by hand).
     #[error("the database holds an invalid value: {0}")]
     Corrupt(&'static str),
+    /// The credential of the caller ended while the request ran ([`caller`]); nothing was written.
+    #[error("the {} of the request has ended", .0.as_str())]
+    CredentialEnded(CredentialKind),
     /// A thread panicked while it held the connection.
     #[error("the database connection is unusable after a panic")]
     Poisoned,
@@ -145,7 +150,9 @@ fn enable_wal(conn: &Connection) -> Result<(), DbError> {
 /// The database: one connection behind a mutex.
 #[derive(Debug)]
 pub struct Database {
-    conn: Mutex<Connection>,
+    conn: Arc<Mutex<Connection>>,
+    /// The caller whose credential every write transaction checks first ([`caller`]).
+    acting: Option<caller::Acting>,
 }
 
 impl Database {
@@ -177,7 +184,8 @@ impl Database {
              PRAGMA trusted_schema = OFF;",
         )?;
         Ok(Self {
-            conn: Mutex::new(conn),
+            conn: Arc::new(Mutex::new(conn)),
+            acting: None,
         })
     }
 
@@ -282,8 +290,8 @@ mod tests {
     #[test]
     fn a_poisoned_lock_is_an_error() {
         let dir = tempfile::tempdir().unwrap();
-        let db = std::sync::Arc::new(Database::open(&dir.path().join("p.sqlite3")).unwrap());
-        let clone = std::sync::Arc::clone(&db);
+        let db = Arc::new(Database::open(&dir.path().join("p.sqlite3")).unwrap());
+        let clone = Arc::clone(&db);
         let _ = std::thread::spawn(move || {
             let _guard = clone.lock().unwrap();
             panic!("poison the lock");
@@ -315,6 +323,14 @@ mod tests {
         assert_eq!(
             DbError::NoInteractiveLogin(5).to_string(),
             "account 5 is a service account and cannot log in interactively"
+        );
+        assert_eq!(
+            DbError::CredentialEnded(CredentialKind::Session).to_string(),
+            "the session of the request has ended"
+        );
+        assert_eq!(
+            DbError::CredentialEnded(CredentialKind::Token).to_string(),
+            "the API token of the request has ended"
         );
         assert_eq!(
             DbError::Corrupt("unknown role").to_string(),

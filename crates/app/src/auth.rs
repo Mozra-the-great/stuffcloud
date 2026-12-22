@@ -65,7 +65,8 @@ use stuffcloud_core::session::Timeouts;
 use stuffcloud_core::token::{TOKEN_BYTES, Token, constant_time_eq};
 use stuffcloud_db::auth::{LOGIN_REFUSED, USER_KIND, actor, session_actor, token_actor};
 use stuffcloud_db::{
-    DbError, NewSession, Rotation, Session, SessionLookup, TokenHash, TokenLookup, User, token_hash,
+    ActingSession, ActingToken, Credential, DbError, NewSession, Rotation, Session, SessionLookup,
+    TokenHash, TokenLookup, User, token_hash,
 };
 
 use crate::problem::{Problem, ProblemKind};
@@ -191,6 +192,24 @@ impl Authentication {
             Self::Anonymous => None,
             Self::Session(session) => Some(session_actor(session.user.id)),
             Self::Token(caller) => Some(token_actor(caller.owner.id, caller.token_id)),
+        }
+    }
+
+    /// What the store checks again inside every write of this request ([`AppState::db_as`], #327).
+    /// `None` for an anonymous request, which has nothing that could end.
+    #[must_use]
+    pub fn credential(&self, timeouts: &Timeouts) -> Option<Credential> {
+        match self {
+            Self::Anonymous => None,
+            Self::Session(session) => Some(Credential::Session(ActingSession {
+                id: session.id,
+                token_hash: session.token_hash,
+                expires_at: session.created_at.saturating_add(timeouts.absolute_ms),
+            })),
+            Self::Token(caller) => Some(Credential::Token(ActingToken {
+                id: caller.token_id,
+                hash: caller.token_hash,
+            })),
         }
     }
 
@@ -642,6 +661,15 @@ pub(crate) fn session_ended() -> Problem {
     Problem::with_detail(ProblemKind::Unauthenticated, "the session has ended")
 }
 
+/// The answer to a request whose API token lost its secret while the request ran: nothing was
+/// changed. The one text of this case.
+pub(crate) fn token_ended() -> Problem {
+    Problem::with_detail(
+        ProblemKind::Unauthenticated,
+        "the API token of this request was revoked, rotated or has expired while it ran",
+    )
+}
+
 /// Gives a session new tokens after a change of its privilege (a second factor, A-05),
 /// keeping its account and age.
 ///
@@ -962,6 +990,7 @@ mod tests {
         let session = Authentication::Session(Session {
             id: 8,
             user: user.clone(),
+            token_hash: [0; 32],
             csrf_hash: [0; 32],
             created_at: 0,
             last_seen_at: 0,

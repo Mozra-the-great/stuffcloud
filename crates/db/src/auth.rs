@@ -98,6 +98,9 @@ pub struct Session {
     pub id: i64,
     /// The account.
     pub user: User,
+    /// Hash of the session token it was found or created with: a write of the session selects it by
+    /// id and this hash ([`crate::caller`]).
+    pub token_hash: TokenHash,
     /// Hash of the CSRF token bound to the session.
     pub csrf_hash: TokenHash,
     /// Unix milliseconds.
@@ -318,12 +321,13 @@ fn session_needs_write(row: &SessionRow, timeouts: &Timeouts, now: i64) -> bool 
 }
 
 /// The session of a stored row.
-fn session_from(row: SessionRow) -> Result<Session, DbError> {
+fn session_from(row: SessionRow, hash: &TokenHash) -> Result<Session, DbError> {
     let (id, csrf, created_at, last_seen_at, user_id, login, kind, role, user_created, stepped_up) =
         row;
     Ok(Session {
         id,
         user: user_from(user_id, login, &kind, &role, user_created)?,
+        token_hash: *hash,
         csrf_hash: hash_from(&csrf)?,
         created_at,
         last_seen_at,
@@ -360,7 +364,7 @@ fn settle_session(
         tx.commit()?;
         return Ok(SessionLookup::Expired(age));
     }
-    let mut session = session_from(row)?;
+    let mut session = session_from(row, hash)?;
     if touch_due(last_seen_at, now) {
         let _rows = tx.execute(
             "UPDATE sessions SET last_seen_at = ?1 WHERE id = ?2",
@@ -516,6 +520,7 @@ pub(crate) fn insert_session(
     Ok(Session {
         id,
         user,
+        token_hash: new.token_hash,
         csrf_hash: new.csrf_hash,
         created_at: now,
         last_seen_at: now,
@@ -539,7 +544,7 @@ impl Database {
         now: i64,
     ) -> Result<User, DbError> {
         let mut conn = self.lock()?;
-        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let tx = self.begin(&mut conn)?;
         let _rows = tx.execute(
             "INSERT INTO users (login, kind, role, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?4)",
             params![login, kind.as_str(), role.as_str(), now],
@@ -586,7 +591,7 @@ impl Database {
         now: i64,
     ) -> Result<RoleChange, DbError> {
         let mut conn = self.lock()?;
-        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let tx = self.begin(&mut conn)?;
         let user = read_user(&tx, user_id)?.ok_or(DbError::UnknownUser(user_id))?;
         if user.role == role {
             return Ok(RoleChange {
@@ -642,7 +647,7 @@ impl Database {
         now: i64,
     ) -> Result<Session, DbError> {
         let mut conn = self.lock()?;
-        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let tx = self.begin(&mut conn)?;
         let session = insert_session(&tx, new, timeouts, now)?;
         tx.commit()?;
         Ok(session)
@@ -676,7 +681,7 @@ impl Database {
             return Ok(SessionLookup::Unknown);
         };
         if !session_needs_write(&row, timeouts, now) {
-            return Ok(SessionLookup::Active(session_from(row)?));
+            return Ok(SessionLookup::Active(session_from(row, hash)?));
         }
         settle_session(&mut conn, hash, timeouts, now)
     }
@@ -696,7 +701,7 @@ impl Database {
         now: i64,
     ) -> Result<bool, DbError> {
         let mut conn = self.lock()?;
-        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let tx = self.begin(&mut conn)?;
         let rotation = Rotation {
             token_hash: *token_hash,
             csrf_hash: *csrf_hash,
@@ -720,10 +725,13 @@ impl Database {
         session_id: i64,
         csrf_hash: &TokenHash,
     ) -> Result<bool, DbError> {
-        let changed = self.lock()?.execute(
+        let mut conn = self.lock()?;
+        let tx = self.begin(&mut conn)?;
+        let changed = tx.execute(
             "UPDATE sessions SET csrf_hash = ?1 WHERE id = ?2",
             params![&csrf_hash[..], session_id],
         )?;
+        tx.commit()?;
         Ok(changed > 0)
     }
 
@@ -734,7 +742,7 @@ impl Database {
     /// [`DbError::Sqlite`] or [`DbError::Poisoned`].
     pub fn end_session(&self, session_id: i64, now: i64) -> Result<bool, DbError> {
         let mut conn = self.lock()?;
-        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let tx = self.begin(&mut conn)?;
         let user_id: Option<i64> = tx
             .query_row(
                 "SELECT user_id FROM sessions WHERE id = ?1",
@@ -770,7 +778,7 @@ impl Database {
         now: i64,
     ) -> Result<usize, DbError> {
         let mut conn = self.lock()?;
-        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let tx = self.begin(&mut conn)?;
         let ended = end_all(&tx, user_id, actor, "session.ended_all", now)?;
         tx.commit()?;
         Ok(ended)
@@ -784,7 +792,7 @@ impl Database {
     /// [`DbError::Sqlite`] or [`DbError::Poisoned`].
     pub fn purge_expired_sessions(&self, timeouts: &Timeouts, now: i64) -> Result<usize, DbError> {
         let mut conn = self.lock()?;
-        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let tx = self.begin(&mut conn)?;
         let purged = purge_expired(&tx, timeouts, now, None)?;
         tx.commit()?;
         Ok(purged)

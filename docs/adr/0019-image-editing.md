@@ -112,6 +112,29 @@ AVIF output and PNG optimisation come from two jSquash WebAssembly modules, load
 The resampling (`resample.ts`), described under decision 8 as tool-specific code of `src/tools/image-edit/`, now lives in
 `src/images/` with the other shared code, because the converter's comparison uses it too.
 
+Addendum (2026-12-22, issue #279): follow-ups of the first review, none of which changes a decision above.
+
+- **The frame and the finger (decision 7).** The frame uses `touch-action: none` on its whole box, so with a free crop (the whole
+  picture) a swipe over the preview could not scroll the page. Starting without a frame was already so (no crop is the default), and
+  letting only the corner handles take the finger needs a change in kern. So on a device with a touch screen (`(any-pointer: coarse)`)
+  the frame is shown but does not take a finger until the visitor ticks "Move the frame by touch" (a checkbox with a hint, a tab stop,
+  off by default); the presets and the number fields stay the way to set it without dragging. A mouse or a pen drags it at once, as
+  before: while one hovers over the preview the frame takes the pointer (`pointer.ts`), so a laptop with both loses neither. A
+  batch never drags it.
+- **The status of a turn (decision 7).** The live region said the same words at every press of "Rotate right", and some screen
+  readers do not read an unchanged text again. Every turn and flip now says where the picture stands as well ("Rotated right. Now turned
+  90° clockwise." / "... Now mirrored and turned 180° clockwise."); one button pressed twice always changes the orientation, so two
+  presses never give the same text (a unit test goes through all eight orientations and all four buttons, in both languages).
+- **The place of the preview (decision 6).** The preview took no room until it was drawn and then pushed everything below it down. A
+  button that was being pressed at that moment moved away from the pointer and lost its click (reproduced in Chromium and Firefox; the
+  same symptom as #325 in the PDF tools). The size is known from the header, so the place is kept from the start.
+- **Memory (decision 5).** The measurement is in `docs/PERFORMANCE.md` ("Memory of two large edits", `perf/image-memory.ts`):
+  an edit of 50 MP needs about 0.45 to 0.5 GiB, two at once 1.1 GiB. So previews and edits pass a gate in front of the pool
+  (`gate.ts`): pictures that together have at most 50 megapixels, the size of the largest one, are worked on at the same time,
+  larger ones one after the other. The pool still has two workers, so small pictures go through side by side, and a header, which
+  holds no pixels, does not pass the gate. The gate is the editor's own and not an option of the shared `WorkerPool`: that was tried
+  and cost every tool with a pool 100 to 160 B, which took `hash` and `pdf-merge` past their budgets.
+
 ## Alternatives considered
 
 - **wasm-vips** (the second candidate of the issue): one library for decode, resize and encode with

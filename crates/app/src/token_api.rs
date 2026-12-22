@@ -15,6 +15,8 @@
 //!
 //! Every write follows the resource conventions: `If-Match` / `If-None-Match`, `?dry_run=true`,
 //! RFC 9457 problems. The secret appears only in the answer that created or rotated a token.
+//! Every write runs only while the session or token that sent it still holds
+//! ([`AppState::db_as`], 401 otherwise).
 //! Every write records its credential in the audit log: `user:<id>/session` or
 //! `user:<id>/token:<token id>` ([`Authentication::actor`]).
 
@@ -119,6 +121,18 @@ where
     state.db(move |db| Ok(operation(db))).await?
 }
 
+/// Runs a write of the request `parts` on the blocking pool, while its session or token still
+/// holds ([`AppState::db_as`]).
+async fn write<T, F>(state: &AppState, parts: &Parts, operation: F) -> Result<T, Problem>
+where
+    T: Send + 'static,
+    F: FnOnce(&stuffcloud_db::Database) -> Result<T, Problem> + Send + 'static,
+{
+    state
+        .db_as(&Authentication::of(parts), move |db| Ok(operation(db)))
+        .await?
+}
+
 fn reply<T: serde::Serialize>(result: Result<T, Problem>) -> Response {
     match result {
         Ok(body) => Json(body).into_response(),
@@ -163,7 +177,7 @@ async fn put_inner(
         ctx,
     };
     let secret = new_secret()?;
-    let written = run(state, move |db| {
+    let written = write(state, &parts, move |db| {
         tokens::put_token(db, &request, &spec, &secret)
     })
     .await?;
@@ -187,8 +201,10 @@ async fn rotate_inner(
         ctx,
     };
     let secret = new_secret()?;
-    let rotated: TokenRotated =
-        run(state, move |db| tokens::rotate_token(db, &request, &secret)).await?;
+    let rotated: TokenRotated = write(state, &parts, move |db| {
+        tokens::rotate_token(db, &request, &secret)
+    })
+    .await?;
     let etag = rotated.resource.meta.etag.clone();
     Ok(with_etag(StatusCode::OK, rotated, &etag))
 }
@@ -209,7 +225,7 @@ async fn revoke_inner(
         preconditions: preconditions(&parts.headers)?,
         ctx,
     };
-    let written = run(state, move |db| tokens::revoke_token(db, &request)).await?;
+    let written = write(state, &parts, move |db| tokens::revoke_token(db, &request)).await?;
     Ok(written_response(written))
 }
 
@@ -222,8 +238,10 @@ async fn revoke_all_inner(
     let user = caller(&parts)?;
     let ctx = write_context(state, &parts)?;
     let owner = owner.map_or(Owner::Caller(user), Owner::Login);
-    let revoked: TokensRevoked =
-        run(state, move |db| tokens::revoke_all_tokens(db, &owner, &ctx)).await?;
+    let revoked: TokensRevoked = write(state, &parts, move |db| {
+        tokens::revoke_all_tokens(db, &owner, &ctx)
+    })
+    .await?;
     Ok(Json(revoked).into_response())
 }
 
@@ -660,7 +678,7 @@ async fn put_service_inner(
     require_json(&parts.headers)?;
     let bytes = read_body(body, state.limits().max_body_bytes).await?;
     let spec: ServiceAccountSpec = parse_document(&bytes)?;
-    let written: ServiceAccountWritten = run(state, move |db| {
+    let written: ServiceAccountWritten = write(state, &parts, move |db| {
         tokens::put_service_account(db, &login, spec, &preconditions, &ctx)
     })
     .await?;
@@ -727,7 +745,7 @@ async fn delete_service_inner(
     let (parts, _body) = request.into_parts();
     let ctx = write_context(state, &parts)?;
     let preconditions = preconditions(&parts.headers)?;
-    let written: ServiceAccountWritten = run(state, move |db| {
+    let written: ServiceAccountWritten = write(state, &parts, move |db| {
         tokens::delete_service_account(db, &login, &preconditions, &ctx)
     })
     .await?;

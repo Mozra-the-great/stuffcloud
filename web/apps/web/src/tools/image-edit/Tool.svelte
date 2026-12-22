@@ -35,6 +35,7 @@
     MAX_TOTAL_BYTES,
     PREVIEW_SIDE,
   } from '../../images/limits.ts';
+  import { previewSize } from '../../images/header.ts';
   import { uniqueNames } from '../../images/names.ts';
   import { paintRaster } from '../../images/paint.ts';
   import type { Raster } from '../../images/raster.ts';
@@ -58,11 +59,14 @@
     type CropPreset,
     type Orientation,
   } from './geometry.ts';
+  import { turnStatus } from './announce.ts';
+  import { createGate, PIXELS_AT_ONCE } from './gate.ts';
   import { editIssueText } from './issues.ts';
   import { MAX_PERCENT } from './limits.ts';
   import { editedName, ZIP_NAME } from './names.ts';
-  import { fitsResult, isResizeReady, resultSize } from './plan.ts';
+  import { editPixels, fitsResult, isResizeReady, resultSize } from './plan.ts';
   import { createEditPool } from './pool.ts';
+  import { frameTakesPointer, hovers, watchTouchScreen } from './pointer.ts';
   import { transformRaster } from './transform.ts';
   import type { CropSetting, EditIssue, EditOutput, EditSettings, ResizeSetting } from './types.ts';
 
@@ -125,6 +129,7 @@
   /** The settings and pictures the results on the page were made from. */
   let resultKey = '';
 
+  const gate = createGate(PIXELS_AT_ONCE);
   let entries = $state<Entry[]>([]);
   let preview = $state<Preview>({ kind: 'none' });
   // `bind:this` gives `null` again when the canvas goes away (a picture removed).
@@ -146,6 +151,10 @@
   let working = $state(false);
   let completed = $state(0);
   let total = $state(1);
+  // On a touch screen the frame lies still until the visitor asks to move it, so a swipe over the preview scrolls the page.
+  let touchScreen = $state(false);
+  let hovering = $state(false);
+  let byTouch = $state(false);
   let results = $state<Result[]>([]);
   let zip = $state<{ url: string; name: string; size: number } | undefined>();
   let status = $state('');
@@ -160,6 +169,8 @@
     current === undefined ? undefined : orientedSize(orientation, current.width, current.height),
   );
   const ratio = $derived(ratioOf(preset));
+  // A mouse or a pen drags the frame at once; a finger only after the visitor chose it (a dragged frame captures the swipe).
+  const frameEditable = $derived(!batch && frameTakesPointer({ touchScreen, hovering, byTouch }));
   // The quality counts for a lossy format: the chosen one, or for "same" the one of a picture that is a JPEG or a WebP.
   const lossy = $derived(
     format === 'same'
@@ -256,14 +267,30 @@
     return transformRaster(preview.raster, orientation, wholeRect(width, height));
   });
 
-  /** The preview is never shown larger than it is drawn. */
-  const stageWidth = $derived(shown === undefined ? undefined : `${String(shown.width)}px`);
+  /**
+   * The size the preview is drawn at (never shown larger), known from the header: its place is kept while the
+   * picture is drawn, so nothing below moves when it arrives and a button that is being pressed keeps its click.
+   */
+  const stage = $derived.by(() => {
+    if (current === undefined) {
+      return undefined;
+    }
+    const small = previewSize(current.width, current.height, PREVIEW_SIDE);
+    return orientedSize(orientation, small.width, small.height);
+  });
+  const stageWidth = $derived(stage === undefined ? undefined : `${String(stage.width)}px`);
 
   $effect(() => {
     if (canvas instanceof HTMLCanvasElement && shown !== undefined) {
       paintRaster(canvas, shown);
     }
   });
+
+  $effect(() =>
+    watchTouchScreen((value) => {
+      touchScreen = value;
+    }),
+  );
 
   $effect(() => () => {
     controller?.abort();
@@ -308,6 +335,11 @@
     fieldY = rect?.y ?? null;
     fieldWidth = rect?.width ?? null;
     fieldHeight = rect?.height ?? null;
+  }
+
+  /** Follows what is over the preview: the frame is ready before a mouse or a pen presses, and lies still for a finger. */
+  function follow(event: PointerEvent): void {
+    hovering = hovers(event);
   }
 
   function pool(): EditRunner {
@@ -369,7 +401,9 @@
     }
     preview = { kind: 'loading', key: entry.key };
     try {
-      const output = await previewImageFile(pool(), entry.file, PREVIEW_SIDE);
+      const output = await gate.run(entry.width * entry.height, () =>
+        previewImageFile(pool(), entry.file, PREVIEW_SIDE),
+      );
       if (currentKey === entry.key) {
         preview = output.ok
           ? { kind: 'ready', key: entry.key, raster: output.raster }
@@ -475,10 +509,15 @@
     void focusFirst(PICK);
   }
 
-  function turn(next: Orientation, message: MessageKey): void {
+  function turn(next: Orientation, text: string): void {
     orientation = next;
     resetCrop();
-    status = t(message);
+    status = text;
+  }
+
+  /** A turn or a flip: the action and where the picture stands now, so that pressing a button twice sounds different. */
+  function move(next: Orientation, action: MessageKey): void {
+    turn(next, turnStatus(action, next));
   }
 
   /** A preset was chosen: the frame and the fields appear or go, which is said once. */
@@ -529,13 +568,16 @@
     try {
       const finished = await Promise.all(
         jobs.map(async (entry, at) => {
-          const output = await editImageFile(pool(), entry.file, chosen, {
-            signal,
-            onProgress: (done) => {
-              steps[at] = done;
-              completed = steps.reduce((sum, step) => sum + step, 0);
-            },
-          });
+          // Pictures that are large together are edited one after the other (`gate.ts`).
+          const output = await gate.run(editPixels(chosen, entry.width, entry.height), () =>
+            editImageFile(pool(), entry.file, chosen, {
+              signal,
+              onProgress: (done) => {
+                steps[at] = done;
+                completed = steps.reduce((sum, step) => sum + step, 0);
+              },
+            }),
+          );
           if (stopped === undefined && !output.ok) {
             stopped = { name: entry.file.name, issue: output.issue };
             own.abort();
@@ -680,7 +722,12 @@
 
   {#if current !== undefined && frame !== undefined}
     <section class="group">
-      <h2 class="sub">{t('imgedit.preview')}</h2>
+      <div class="head">
+        <h2 class="sub">{t('imgedit.preview')}</h2>
+        {#if preview.kind === 'loading'}
+          <p class="hint">{t('imgedit.preview.drawing')}</p>
+        {/if}
+      </div>
       {#if batch}
         <p class="hint">
           {t('imgedit.preview.batch', { name: current.file.name, count: readyEntries.length })}
@@ -696,6 +743,11 @@
             width: frame.width,
             height: frame.height,
           })}
+          onpointerenter={follow}
+          onpointermove={follow}
+          onpointerleave={() => {
+            hovering = false;
+          }}
         >
           <canvas bind:this={canvas} class="picture"></canvas>
           {#if area !== undefined}
@@ -705,7 +757,7 @@
               frameWidth={frame.width}
               frameHeight={frame.height}
               {ratio}
-              editable={!batch}
+              editable={frameEditable}
               decorative
               onchange={(next: SelectionRect) => {
                 rect = next;
@@ -719,8 +771,12 @@
         </div>
       {:else if preview.kind === 'failed'}
         <p class="problem">{t('imgedit.preview.failed')}</p>
-      {:else}
-        <p class="hint">{t('imgedit.preview.drawing')}</p>
+      {:else if stage !== undefined}
+        <div
+          class="stage"
+          style:max-width={stageWidth}
+          style:aspect-ratio="{stage.width} / {stage.height}"
+        ></div>
       {/if}
     </section>
 
@@ -731,7 +787,7 @@
           variant="secondary"
           disabled={working}
           onclick={() => {
-            turn(rotate(orientation, 'anticlockwise'), 'imgedit.turned.left');
+            move(rotate(orientation, 'anticlockwise'), 'imgedit.turned.left');
           }}
         >
           {t('imgedit.turnLeft')}
@@ -740,7 +796,7 @@
           variant="secondary"
           disabled={working}
           onclick={() => {
-            turn(rotate(orientation, 'clockwise'), 'imgedit.turned.right');
+            move(rotate(orientation, 'clockwise'), 'imgedit.turned.right');
           }}
         >
           {t('imgedit.turnRight')}
@@ -749,7 +805,7 @@
           variant="secondary"
           disabled={working}
           onclick={() => {
-            turn(flip(orientation, 'horizontal'), 'imgedit.flipped.h');
+            move(flip(orientation, 'horizontal'), 'imgedit.flipped.h');
           }}
         >
           {t('imgedit.flipH')}
@@ -758,7 +814,7 @@
           variant="secondary"
           disabled={working}
           onclick={() => {
-            turn(flip(orientation, 'vertical'), 'imgedit.flipped.v');
+            move(flip(orientation, 'vertical'), 'imgedit.flipped.v');
           }}
         >
           {t('imgedit.flipV')}
@@ -769,7 +825,7 @@
           disabled={working}
           onclick={() => {
             if (!isUnchanged(orientation)) {
-              turn(UNCHANGED, 'imgedit.turned.reset');
+              turn(UNCHANGED, t('imgedit.turned.reset'));
             }
           }}
         >
@@ -791,7 +847,16 @@
         {#if batch}
           <p class="hint">{t('imgedit.crop.batchHint')}</p>
         {:else if preset !== 'original'}
-          <p class="hint">{t('imgedit.crop.hint')}</p>
+          {#if touchScreen}
+            <Checkbox
+              label={t('imgedit.crop.touch')}
+              hint={t('imgedit.crop.touchHint')}
+              disabled={working}
+              bind:checked={byTouch}
+            />
+          {:else}
+            <p class="hint">{t('imgedit.crop.hint')}</p>
+          {/if}
         {/if}
         {#if !batch && rect !== undefined}
           <!-- A field left empty shows the rectangle again once the focus leaves the group. -->
@@ -1015,6 +1080,12 @@
   .group {
     display: flex;
     flex-direction: column;
+    gap: var(--k-space-3);
+  }
+
+  .head {
+    display: flex;
+    align-items: baseline;
     gap: var(--k-space-3);
   }
 

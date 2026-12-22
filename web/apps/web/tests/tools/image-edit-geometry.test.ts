@@ -8,6 +8,7 @@ import {
   ratioOf,
   rotate,
   sourcePoint,
+  turnAngle,
   UNCHANGED,
   type Orientation,
   type Turns,
@@ -229,6 +230,26 @@ describe('isOrientation', () => {
     ]) {
       expect(isOrientation(value), JSON.stringify(value)).toBe(false);
     }
+  });
+});
+
+describe('turnAngle', () => {
+  it('is a quarter turn clockwise for every turn, whatever the mirror', () => {
+    expect(
+      [0, 1, 2, 3].map((turns) => turnAngle({ turns: turns as Turns, mirrored: false })),
+    ).toEqual([0, 90, 180, 270]);
+    expect(turnAngle({ turns: 3, mirrored: true })).toBe(270);
+    expect(turnAngle({ turns: 0, mirrored: true })).toBe(0);
+  });
+
+  it('follows rotate: four quarter turns clockwise count 90, 180, 270 and 0 again', () => {
+    let at: Orientation = UNCHANGED;
+    const seen: number[] = [];
+    for (let n = 0; n < 4; n += 1) {
+      at = rotate(at, 'clockwise');
+      seen.push(turnAngle(at));
+    }
+    expect(seen).toEqual([90, 180, 270, 0]);
   });
 });
 

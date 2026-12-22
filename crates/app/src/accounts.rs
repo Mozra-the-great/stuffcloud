@@ -50,7 +50,8 @@ use stuffcloud_core::settings::{Signup, SignupMode};
 use stuffcloud_core::token::Token;
 use stuffcloud_db::auth::{USER_KIND, actor};
 use stuffcloud_db::{
-    CheckedLogin, NewAccount, PasswordLogin, Registration, Session, User, token_hash,
+    CheckedLogin, NewAccount, PasswordChange, PasswordLogin, Registration, Session, User,
+    token_hash,
 };
 use utoipa::ToSchema;
 
@@ -186,16 +187,17 @@ pub struct Client {
     /// The throttle key: the TCP peer, or behind a trusted proxy the address it forwarded
     /// ([`client_address`]).
     pub bucket: Bucket,
-    /// Whether a known address may skip the account rule: not when the peer is probably a
-    /// reverse proxy nobody listed ([`unlisted_proxy`]), whose address stands for every client.
+    /// Whether a known address may skip the account rule: not when that address is probably one of a
+    /// reverse proxy nobody listed ([`unlisted_proxy`]), which stands for every client.
     pub exemptions: bool,
 }
 
 /// The client of a request. Without connection information (a request handed to the router
-/// directly) the unspecified address stands in. A request from a private or loopback peer
-/// with forwarding headers that `STUFFCLOUD_TRUSTED_PROXIES` does not list (the list is empty
-/// or misses the proxy's current address, #307) logs a warning, at most once per
-/// [`PROXY_WARNING_INTERVAL`] (it names no address).
+/// directly) the unspecified address stands in. A request that came through a proxy missing from
+/// `STUFFCLOUD_TRUSTED_PROXIES`, or through a listed one that names no client ([`unlisted_proxy`],
+/// #307, #327), logs a warning, at most once per [`PROXY_WARNING_INTERVAL`] (it names no address).
+/// Without a list, a local peer that sends no forwarding headers is not worth one: it may be a
+/// person on the same machine.
 #[must_use]
 pub fn client_of(state: &AppState, parts: &Parts) -> Client {
     let peer = parts
@@ -210,15 +212,15 @@ pub fn client_of(state: &AppState, parts: &Parts) -> Client {
         .collect();
     let accounts = state.accounts();
     let forwarding = !forwarded.is_empty() || parts.headers.contains_key(FORWARDED);
-    let unlisted = unlisted_proxy(peer, &accounts.trusted_proxies, forwarding);
+    let unlisted = unlisted_proxy(peer, &forwarded, &accounts.trusted_proxies, forwarding);
     if unlisted
-        && forwarding
+        && (forwarding || !accounts.trusted_proxies.is_empty())
         && let Some(suppressed) = accounts.proxy_warning.admit()
     {
         tracing::warn!(
             target: "stuffcloud::security",
             suppressed,
-            "a request with forwarding headers came from a private or loopback peer that STUFFCLOUD_TRUSTED_PROXIES does not list (the list is empty or misses the proxy's current address): every client behind the reverse proxy shares one login throttle and no address is exempt from the account rule; set it to the proxy's address or network"
+            "the client address of a request is probably that of a reverse proxy: STUFFCLOUD_TRUSTED_PROXIES does not list every proxy in front of the app (it is empty or misses a proxy's current address), or a listed proxy sends no usable X-Forwarded-For. Every client behind it shares one login throttle and no address is exempt from the account rule; list the address or network of every proxy, and let each one set X-Forwarded-For"
         );
     }
     Client {
@@ -802,6 +804,11 @@ pub async fn get_account(State(state): State<AppState>, request: Request<Body>) 
         .unwrap_or_else(IntoResponse::into_response)
 }
 
+/// The detail of the 401 for a password change that another one overtook: the current password it
+/// gave is no longer the account's, and nothing was written (#327).
+pub const PASSWORD_CHANGED: &str =
+    "the password was changed while this request ran; log in with the new one";
+
 async fn change_inner(state: &AppState, request: Request<Body>) -> Result<Response, Problem> {
     let (parts, body) = request.into_parts();
     let authentication = caller(&parts)?;
@@ -821,11 +828,18 @@ async fn change_inner(state: &AppState, request: Request<Body>) -> Result<Respon
         .reserve_in_session(client.bucket, user.id, state.now_millis())
         .map_err(|wait| throttled(state, wait, method))?;
     let user_id = user.id;
+    // An error of the server is no wrong password: it is refunded, like in the second factor.
     let profile = state
         .db(move |db| db.profile(user_id))
-        .await?
-        .ok_or_else(|| Problem::with_detail(ProblemKind::NotFound, "the account does not exist"))?;
-    let stored = stored_password(state, user_id).await?;
+        .await
+        .and_then(|profile| {
+            profile.ok_or_else(|| {
+                Problem::with_detail(ProblemKind::NotFound, "the account does not exist")
+            })
+        });
+    let (reservation, profile) = or_refund(reservation, profile)?;
+    let stored = stored_password(state, user_id).await;
+    let (reservation, stored) = or_refund(reservation, stored)?;
     let (reservation, verdict) = verify_reserved(
         state,
         reservation,
@@ -843,6 +857,9 @@ async fn change_inner(state: &AppState, request: Request<Body>) -> Result<Respon
             "the current password is wrong",
         ));
     }
+    // The guess is over: the password was right. A request that is cancelled before this point
+    // drops the reservation, which books a failure, so cancelling makes no guess free; one
+    // cancelled after it has guessed nothing.
     reservation.refund();
     let passwords = state.accounts().passwords();
     policy_errors(
@@ -857,10 +874,21 @@ async fn change_inner(state: &AppState, request: Request<Body>) -> Result<Respon
     let hash = passwords.hash(&form.new_password).await?;
     let keep = authentication.session().map(|session| session.id);
     let now = state.now_millis();
-    let _ended = state
-        .db(move |db| db.set_password(user_id, &hash, keep, now))
+    // A match needs a stored hash, so `verified` is never empty here; were it, no stored
+    // password equals it and nothing is written.
+    let verified = stored.unwrap_or_default();
+    let outcome = state
+        .db_as(&authentication, move |db| {
+            db.change_password(user_id, &verified, &hash, keep, now)
+        })
         .await?;
-    Ok(StatusCode::NO_CONTENT.into_response())
+    match outcome {
+        PasswordChange::Changed { .. } => Ok(StatusCode::NO_CONTENT.into_response()),
+        PasswordChange::PasswordChanged => Err(Problem::with_detail(
+            ProblemKind::Unauthenticated,
+            PASSWORD_CHANGED,
+        )),
+    }
 }
 
 /// `POST /api/v1/account/password`.
@@ -1159,6 +1187,198 @@ mod tests {
         assert_eq!(again.status(), StatusCode::ACCEPTED);
     }
 
+    const CURRENT: &str = "the current long passphrase";
+    const NEXT: &str = "the next long passphrase";
+
+    /// A one-slot state with an account whose password is [`CURRENT`], and a session of it.
+    fn with_a_session() -> (AppState, Session) {
+        let state = one_slot_state();
+        let db = state.database();
+        let now = state.now_millis();
+        let alice = db
+            .create_user("alice", UserKind::Person, Role::User, None, now)
+            .unwrap();
+        let hash = state.accounts().passwords().hash_now(CURRENT).unwrap();
+        let _ended = db.set_password(alice.id, &hash, None, now).unwrap();
+        let session = db
+            .create_session(
+                &stuffcloud_db::NewSession {
+                    user_id: alice.id,
+                    token_hash: token_hash(&Token::from_bytes([1; 32])),
+                    csrf_hash: token_hash(&Token::from_bytes([2; 32])),
+                    replaces: None,
+                    max_per_user: None,
+                },
+                &state.auth().timeouts,
+                now,
+            )
+            .unwrap();
+        (state, session)
+    }
+
+    /// Sends a password change of `session`, already past the guard.
+    async fn change(state: AppState, session: Session, new: &str) -> Response {
+        let mut request = Request::builder()
+            .method("POST")
+            .uri("/api/v1/account/password")
+            .header("content-type", "application/json")
+            .body(Body::from(
+                serde_json::json!({"current_password": CURRENT, "new_password": new}).to_string(),
+            ))
+            .unwrap();
+        let _previous = request
+            .extensions_mut()
+            .insert(Authentication::Session(session));
+        change_password(State(state), request).await
+    }
+
+    async fn detail_of(response: Response) -> serde_json::Value {
+        let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        serde_json::from_slice::<serde_json::Value>(&bytes).unwrap()["detail"].clone()
+    }
+
+    /// #327: a password change that checks the old password while a reset commits does not write its
+    /// password over the one the owner just set. The reset ended the session, too.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_password_change_racing_a_reset_leaves_the_reset_password() {
+        let (state, session) = with_a_session();
+        let db = state.database();
+        let held = state.accounts().passwords().hold_slots();
+        let racing = tokio::spawn(change(state.clone(), session.clone(), NEXT));
+        waiting_for_a_slot(&state, 1).await;
+        let link = token_hash(&Token::from_bytes([3; 32]));
+        let now = state.now_millis();
+        let _issued = db
+            .issue_password_reset(
+                &Login::parse("alice").unwrap(),
+                &link,
+                None,
+                now + RESET_TTL_MS,
+                now,
+            )
+            .unwrap();
+        assert!(
+            db.redeem_password_reset(&link, "reset-phc", now)
+                .unwrap()
+                .is_some()
+        );
+        let audit = db.audit_log().unwrap();
+        drop(held);
+        let response = racing.await.unwrap();
+        assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+        assert_eq!(detail_of(response).await, "the session has ended");
+        assert_eq!(
+            db.password_hash(session.user.id).unwrap().as_deref(),
+            Some("reset-phc")
+        );
+        assert_eq!(db.audit_log().unwrap(), audit);
+        // The password it gave was right when it was checked: no failed attempt.
+        assert_eq!(state.accounts().throttles().sizes(), [0, 0, 0, 0, 0]);
+    }
+
+    /// #327: two changes from one session: the session survives the first, so only the comparison of
+    /// the password stops the second.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_password_change_racing_another_one_leaves_the_first() {
+        let (state, session) = with_a_session();
+        let db = state.database();
+        let user_id = session.user.id;
+        let held = state.accounts().passwords().hold_slots();
+        let racing = tokio::spawn(change(state.clone(), session.clone(), NEXT));
+        waiting_for_a_slot(&state, 1).await;
+        let _ended = db
+            .set_password(user_id, "first-phc", Some(session.id), state.now_millis())
+            .unwrap();
+        let audit = db.audit_log().unwrap();
+        drop(held);
+        let response = racing.await.unwrap();
+        assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+        assert_eq!(detail_of(response).await, PASSWORD_CHANGED);
+        assert_eq!(
+            db.password_hash(user_id).unwrap().as_deref(),
+            Some("first-phc")
+        );
+        assert_eq!(db.session_count(user_id).unwrap(), 1);
+        assert_eq!(db.audit_log().unwrap(), audit);
+        // Without a race the same request goes through.
+        let current = state.accounts().passwords().hash_now(CURRENT).unwrap();
+        let _ended = db
+            .set_password(user_id, &current, Some(session.id), state.now_millis())
+            .unwrap();
+        let response = change(state.clone(), session, NEXT).await;
+        assert_eq!(response.status(), StatusCode::NO_CONTENT);
+        assert_ne!(
+            db.password_hash(user_id).unwrap().as_deref(),
+            Some(current.as_str())
+        );
+    }
+
+    /// #327: a step-up counts only for the password it checked. After a change from the same session
+    /// it answers like to a wrong password, is booked like one, and rotates nothing.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_step_up_racing_a_password_change_is_a_wrong_password() {
+        let (state, session) = with_a_session();
+        let db = state.database();
+        let held = state.accounts().passwords().hold_slots();
+        let mut request = Request::builder()
+            .method("POST")
+            .uri("/api/v1/auth/step-up")
+            .header("content-type", "application/json")
+            .body(Body::from(
+                serde_json::json!({"password": CURRENT}).to_string(),
+            ))
+            .unwrap();
+        let _previous = request
+            .extensions_mut()
+            .insert(Authentication::Session(session.clone()));
+        let racing = tokio::spawn(crate::second_factor::step_up(State(state.clone()), request));
+        waiting_for_a_slot(&state, 1).await;
+        let now = state.now_millis();
+        let _ended = db
+            .set_password(session.user.id, "changed-phc", Some(session.id), now)
+            .unwrap();
+        drop(held);
+        let response = racing.await.unwrap();
+        assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
+        let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let problem: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(problem["errors"][0]["pointer"], "/password");
+        assert_eq!(problem["errors"][0]["detail"], "the password is wrong");
+        assert_eq!(state.accounts().throttles().sizes(), [1, 2, 0, 0, 0]);
+        // The session has its old token and no step-up.
+        let found = db
+            .find_session(&session.token_hash, &state.auth().timeouts, now)
+            .unwrap();
+        let stuffcloud_db::SessionLookup::Active(found) = found else {
+            panic!("{found:?}");
+        };
+        assert_eq!(found.stepped_up_at, None);
+    }
+
+    /// #327: a client that hangs up before the answer has used its guess up all the same; one
+    /// whose password was right has not guessed, whatever happens to the rest of the request.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_cancelled_password_change_is_no_free_guess() {
+        let (state, session) = with_a_session();
+        // The right password, and then a new one the policy refuses: refunded at the match.
+        let refused = change(state.clone(), session.clone(), "short").await;
+        assert_eq!(refused.status(), StatusCode::UNPROCESSABLE_ENTITY);
+        assert_eq!(state.accounts().throttles().sizes(), [0, 0, 0, 0, 0]);
+        // Cancelled while its password waits for the check.
+        let held = state.accounts().passwords().hold_slots();
+        let racing = tokio::spawn(change(state.clone(), session, NEXT));
+        waiting_for_a_slot(&state, 1).await;
+        racing.abort();
+        assert!(racing.await.unwrap_err().is_cancelled());
+        // The address, the account's sessions and the account.
+        assert_eq!(state.accounts().throttles().sizes(), [1, 2, 0, 0, 0]);
+        drop(held);
+    }
+
     #[test]
     fn handlers_refuse_a_request_without_an_account() {
         let parts = Request::new(()).into_parts().0;
@@ -1253,6 +1473,45 @@ mod tests {
             }
         );
         assert_eq!(state.accounts().proxy_warning.admit(), Some(0));
+    }
+
+    /// #327: a listed proxy that names no client, or has an unlisted one in front of it, stands for
+    /// everyone behind it: no exemptions and a warning, with or without forwarding headers.
+    #[test]
+    fn a_listed_proxy_that_names_no_client_gets_no_exemptions_and_a_warning() {
+        type Case = (&'static [(&'static str, &'static str)], [u8; 4]);
+        let cases: [Case; 4] = [
+            (&[], [172, 18, 0, 2]),
+            (&[("forwarded", "for=203.0.113.9")], [172, 18, 0, 2]),
+            (&[("x-forwarded-for", "unknown")], [172, 18, 0, 2]),
+            (
+                &[("x-forwarded-for", "203.0.113.9, 198.51.100.7")],
+                [198, 51, 100, 7],
+            ),
+        ];
+        for (headers, shared) in cases {
+            let state = crate::state::tests::state_with_proxies("172.18.0.2");
+            assert_eq!(
+                client_of(&state, &parts_from([172, 18, 0, 2], headers)),
+                Client {
+                    bucket: bucket(shared),
+                    exemptions: false
+                },
+                "{headers:?}"
+            );
+            assert_eq!(state.accounts().proxy_warning.admit(), None, "{headers:?}");
+        }
+        // A forwarding peer off the list, with a public address.
+        let state = crate::state::tests::state_with_proxies("172.18.0.2");
+        let public = parts_from([192, 0, 2, 4], &[("x-forwarded-for", "203.0.113.9")]);
+        assert_eq!(
+            client_of(&state, &public),
+            Client {
+                bucket: bucket([192, 0, 2, 4]),
+                exemptions: false
+            }
+        );
+        assert_eq!(state.accounts().proxy_warning.admit(), None);
     }
 
     /// #307: a list that misses the proxy's current address: the local peer that forwards is an

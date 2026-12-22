@@ -12,6 +12,7 @@ use stuffcloud_core::totp::{code_at, step_at};
 
 use super::*;
 use crate::{SessionLookup, User, token_hash};
+use rusqlite::TransactionBehavior;
 
 const T: Timeouts = Timeouts {
     idle_ms: 100_000_000,
@@ -967,7 +968,8 @@ fn step_up_without_a_second_factor_needs_nothing_more() {
     let alice = person(&db, "alice");
     let id = session(&db, &alice, 1);
     assert_eq!(
-        db.step_up(id, alice.id, None, None, NOW + 1000).unwrap(),
+        db.step_up(id, alice.id, None, None, None, NOW + 1000)
+            .unwrap(),
         StepUpOutcome::Granted { used: None }
     );
     let SessionLookup::Active(found) = db.find_session(&hash(1), &T, NOW + 2000).unwrap() else {
@@ -980,7 +982,8 @@ fn step_up_without_a_second_factor_needs_nothing_more() {
         Enrolment::Started
     );
     assert_eq!(
-        db.step_up(id, alice.id, None, None, NOW + 5000).unwrap(),
+        db.step_up(id, alice.id, None, None, None, NOW + 5000)
+            .unwrap(),
         StepUpOutcome::Granted { used: None }
     );
     assert_eq!(
@@ -1003,13 +1006,14 @@ fn step_up_with_a_second_factor_needs_a_good_code() {
     };
     // No code, a wrong code: refused, nothing marked.
     assert_eq!(
-        db.step_up(id, alice.id, None, None, now).unwrap(),
+        db.step_up(id, alice.id, None, None, None, now).unwrap(),
         StepUpOutcome::SecondFactorRequired
     );
     assert_eq!(
         db.step_up(
             id,
             alice.id,
+            None,
             Some(&totp(code_near(&secret(), now, 4))),
             None,
             now
@@ -1021,7 +1025,8 @@ fn step_up_with_a_second_factor_needs_a_good_code() {
     // The right code marks the session at `now`.
     let good = totp(code(&secret(), now));
     assert_eq!(
-        db.step_up(id, alice.id, Some(&good), None, now).unwrap(),
+        db.step_up(id, alice.id, None, Some(&good), None, now)
+            .unwrap(),
         StepUpOutcome::Granted {
             used: Some(Used::Totp)
         }
@@ -1029,21 +1034,35 @@ fn step_up_with_a_second_factor_needs_a_good_code() {
     assert_eq!(stepped(&db), Some(now));
     // The same code does not step up again; a recovery code does, once.
     assert_eq!(
-        db.step_up(id, alice.id, Some(&good), None, now + 1)
+        db.step_up(id, alice.id, None, Some(&good), None, now + 1)
             .unwrap(),
         StepUpOutcome::Rejected(failure(1))
     );
     assert_eq!(
-        db.step_up(id, alice.id, Some(&recovery(&codes[0])), None, now + 2)
-            .unwrap(),
+        db.step_up(
+            id,
+            alice.id,
+            None,
+            Some(&recovery(&codes[0])),
+            None,
+            now + 2
+        )
+        .unwrap(),
         StepUpOutcome::Granted {
             used: Some(Used::RecoveryCode { remaining: 9 })
         }
     );
     assert_eq!(stepped(&db), Some(now + 2));
     assert_eq!(
-        db.step_up(id, alice.id, Some(&recovery(&codes[0])), None, now + 3)
-            .unwrap(),
+        db.step_up(
+            id,
+            alice.id,
+            None,
+            Some(&recovery(&codes[0])),
+            None,
+            now + 3
+        )
+        .unwrap(),
         StepUpOutcome::Rejected(failure(1))
     );
     assert_eq!(stepped(&db), Some(now + 2));
@@ -1058,15 +1077,15 @@ fn step_up_marks_only_the_session_of_the_account() {
     let bobs = session(&db, &bob, 2);
     // Bob's id with Alice's account, and an id nobody has.
     assert_eq!(
-        db.step_up(bobs, alice.id, None, None, NOW).unwrap(),
+        db.step_up(bobs, alice.id, None, None, None, NOW).unwrap(),
         StepUpOutcome::NoSession
     );
     assert_eq!(
-        db.step_up(999, alice.id, None, None, NOW).unwrap(),
+        db.step_up(999, alice.id, None, None, None, NOW).unwrap(),
         StepUpOutcome::NoSession
     );
     assert_eq!(
-        db.step_up(alices, alice.id, None, None, NOW).unwrap(),
+        db.step_up(alices, alice.id, None, None, None, NOW).unwrap(),
         StepUpOutcome::Granted { used: None }
     );
     assert_eq!(
@@ -1245,6 +1264,7 @@ fn nothing_secret_reaches_the_audit_log() {
         .step_up(
             id,
             alice.id,
+            None,
             Some(&totp(code(&secret(), later))),
             None,
             later,
@@ -1710,7 +1730,7 @@ fn the_step_up_shares_the_count_and_its_rule() {
     // the step-up failed.
     for n in 1..=5 {
         assert_eq!(
-            db.step_up(id, alice.id, Some(&wrong_at(start)), None, start)
+            db.step_up(id, alice.id, None, Some(&wrong_at(start)), None, start)
                 .unwrap(),
             StepUpOutcome::Rejected(failure(n))
         );
@@ -1726,7 +1746,8 @@ fn the_step_up_shares_the_count_and_its_rule() {
     // Paused: the step-up refuses the right code without marking the session or counting.
     let right = totp(code(&secret(), start));
     assert_eq!(
-        db.step_up(id, alice.id, Some(&right), None, start).unwrap(),
+        db.step_up(id, alice.id, None, Some(&right), None, start)
+            .unwrap(),
         StepUpOutcome::Blocked(Blocked::Paused { wait_ms: 60_000 })
     );
     assert_eq!(
@@ -1739,8 +1760,15 @@ fn the_step_up_shares_the_count_and_its_rule() {
     assert_eq!(standing_of(&db, &alice), (6, Some(start)));
     // A recovery code steps up and resets the count; then the app works again.
     assert_eq!(
-        db.step_up(id, alice.id, Some(&recovery(&codes[0])), None, start + 1)
-            .unwrap(),
+        db.step_up(
+            id,
+            alice.id,
+            None,
+            Some(&recovery(&codes[0])),
+            None,
+            start + 1
+        )
+        .unwrap(),
         StepUpOutcome::Granted {
             used: Some(Used::RecoveryCode { remaining: 9 })
         }
@@ -1751,6 +1779,7 @@ fn the_step_up_shares_the_count_and_its_rule() {
         db.step_up(
             id,
             alice.id,
+            None,
             Some(&totp(code(&secret(), later))),
             None,
             later
@@ -1774,6 +1803,7 @@ fn the_step_up_shares_the_count_and_its_rule() {
         db.step_up(
             id,
             alice.id,
+            None,
             Some(&totp(code(&secret(), much_later))),
             None,
             much_later
@@ -1782,7 +1812,8 @@ fn the_step_up_shares_the_count_and_its_rule() {
         StepUpOutcome::Blocked(Blocked::Locked)
     );
     assert_eq!(
-        db.step_up(id, alice.id, None, None, much_later).unwrap(),
+        db.step_up(id, alice.id, None, None, None, much_later)
+            .unwrap(),
         StepUpOutcome::SecondFactorRequired
     );
     assert_eq!(standing_of(&db, &alice), (20, Some(later)));
@@ -1798,7 +1829,7 @@ fn a_failed_step_up_does_not_mark_the_session_and_counts_for_the_account_only() 
     let id = session(&db, &alice, 1);
     let start = NOW + 100 * STEP_MS;
     assert_eq!(
-        db.step_up(id, alice.id, Some(&wrong_at(start)), None, start)
+        db.step_up(id, alice.id, None, Some(&wrong_at(start)), None, start)
             .unwrap(),
         StepUpOutcome::Rejected(failure(1))
     );
@@ -2152,7 +2183,7 @@ fn a_step_up_rotates_the_session_it_marks() {
     let id = session(&db, &alice, 1);
     let other = session(&db, &alice, 2);
     assert_eq!(
-        db.step_up(id, alice.id, None, Some(&rotation(7)), NOW + 1000)
+        db.step_up(id, alice.id, None, None, Some(&rotation(7)), NOW + 1000)
             .unwrap(),
         StepUpOutcome::Granted { used: None }
     );
@@ -2182,7 +2213,7 @@ fn a_refused_step_up_rotates_nothing() {
     let start = NOW + 100 * STEP_MS;
     // No code, a wrong code, and a session that does not exist.
     assert_eq!(
-        db.step_up(id, alice.id, None, Some(&rotation(7)), start)
+        db.step_up(id, alice.id, None, None, Some(&rotation(7)), start)
             .unwrap(),
         StepUpOutcome::SecondFactorRequired
     );
@@ -2190,6 +2221,7 @@ fn a_refused_step_up_rotates_nothing() {
         db.step_up(
             id,
             alice.id,
+            None,
             Some(&wrong_at(start)),
             Some(&rotation(7)),
             start
@@ -2201,6 +2233,7 @@ fn a_refused_step_up_rotates_nothing() {
         db.step_up(
             999,
             alice.id,
+            None,
             Some(&recovery(&codes[0])),
             Some(&rotation(7)),
             start
@@ -3451,7 +3484,7 @@ fn the_login_and_the_step_up_share_one_window() {
     for n in 0..5 {
         let at = start + n * 2 * HOUR;
         assert_eq!(
-            db.step_up(id, alice.id, Some(&wrong_at(at)), None, at)
+            db.step_up(id, alice.id, None, Some(&wrong_at(at)), None, at)
                 .unwrap(),
             StepUpOutcome::Rejected(failure(u32::try_from(n).unwrap() + 1))
         );
@@ -3476,6 +3509,7 @@ fn the_login_and_the_step_up_share_one_window() {
         db.step_up(
             id,
             alice.id,
+            None,
             Some(&totp(code(&secret(), tenth))),
             None,
             tenth
@@ -3493,7 +3527,7 @@ fn the_login_and_the_step_up_share_one_window() {
     assert_eq!(window_rows(&db), 10);
     // A recovery code steps up.
     assert_eq!(
-        db.step_up(id, alice.id, Some(&recovery(&codes[0])), None, tenth)
+        db.step_up(id, alice.id, None, Some(&recovery(&codes[0])), None, tenth)
             .unwrap(),
         StepUpOutcome::Granted {
             used: Some(Used::RecoveryCode { remaining: 9 })
@@ -4029,7 +4063,7 @@ fn a_step_up_that_cannot_be_stored_uses_nothing_up_and_rotates_nothing() {
         for factor in &factors {
             assert!(
                 matches!(
-                    db.step_up(id, alice.id, Some(factor), Some(&rotation(7)), now),
+                    db.step_up(id, alice.id, None, Some(factor), Some(&rotation(7)), now),
                     Err(DbError::Sqlite(_))
                 ),
                 "{event}"
@@ -4040,8 +4074,15 @@ fn a_step_up_that_cannot_be_stored_uses_nothing_up_and_rotates_nothing() {
         repair(&db);
     }
     assert_eq!(
-        db.step_up(id, alice.id, Some(&factors[0]), Some(&rotation(7)), now)
-            .unwrap(),
+        db.step_up(
+            id,
+            alice.id,
+            None,
+            Some(&factors[0]),
+            Some(&rotation(7)),
+            now
+        )
+        .unwrap(),
         StepUpOutcome::Granted {
             used: Some(Used::Totp)
         }
@@ -4089,4 +4130,52 @@ fn the_second_step_starts_a_session_only_for_the_unchanged_password() {
         second_step(&db, &alice, 12, &recovery(&codes[0]), 1, now).unwrap(),
         SecondStep::LoggedIn { .. }
     ));
+}
+
+/// #327: a step-up counts only for the password it was checked against. After a change in
+/// between nothing is marked, rotated or counted, and the code is not used up.
+#[test]
+fn a_step_up_with_a_password_that_was_changed_meanwhile_does_nothing() {
+    let (_dir, db) = db();
+    let alice = person(&db, "alice");
+    let codes = recovery_set(1);
+    let _ended = db.set_password(alice.id, "first", None, NOW).unwrap();
+    enrolled(&db, &alice, &codes);
+    let id = session(&db, &alice, 1);
+    let now = NOW + 10 * STEP_MS;
+    assert_eq!(
+        db.change_password(alice.id, "first", "second", Some(id), now)
+            .unwrap(),
+        crate::PasswordChange::Changed { ended_sessions: 0 }
+    );
+    let before = security(&db);
+    let factor = totp(code(&secret(), now));
+    let rotation = Rotation {
+        token_hash: hash(50),
+        csrf_hash: hash(51),
+    };
+    // The old password, and "the account has none"; with a code, without one, with a wrong one.
+    let wrong = totp(code_near(&secret(), now, 4));
+    for verified in [Some("first"), None] {
+        for given in [Some(&factor), None, Some(&wrong)] {
+            assert_eq!(
+                db.step_up(id, alice.id, verified, given, Some(&rotation), now)
+                    .unwrap(),
+                StepUpOutcome::PasswordChanged
+            );
+        }
+    }
+    assert_eq!(security(&db), before);
+    let SessionLookup::Active(found) = db.find_session(&hash(1), &T, now).unwrap() else {
+        panic!("the session is gone or was rotated");
+    };
+    assert_eq!(found.stepped_up_at, None);
+    // The same code still counts with the password as it is now.
+    assert_eq!(
+        db.step_up(id, alice.id, Some("second"), Some(&factor), None, now)
+            .unwrap(),
+        StepUpOutcome::Granted {
+            used: Some(Used::Totp)
+        }
+    );
 }

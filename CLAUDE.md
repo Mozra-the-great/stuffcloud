@@ -33,7 +33,8 @@ crates/core/    domain types + validation (SafeRelPath, Subdomain), API building
                 expiry rules; throttle::Pace: per-token rate), no I/O
   tests/        properties.rs, api_properties.rs, auth_properties.rs, policy_properties.rs, account_properties.rs, mail_properties.rs, second_factor_properties.rs, api_token_properties.rs (proptest), regression.rs (attack corpus)
 crates/db/      SQLite (rusqlite, WAL): migrations/ + runner, resource store, audit log, bootstrap,
-                auth.rs (users, hashed sessions, timeouts, rotation, session cap, security audit events),
+                caller.rs (`acting_as`: every write transaction checks the caller's session or token first; the
+                one place that opens them), auth.rs (users, hashed sessions, timeouts, rotation, session cap, security audit events),
                 accounts.rs (passwords, registration, invitations, reset tokens, reset tokens for mail),
                 tokens.rs (API tokens: hashed secrets, scopes, expiry, last use, rotation; service accounts)
                 second_factor.rs (TOTP credential with replay guard, per-code salted recovery codes, sign-in challenges,
@@ -71,7 +72,7 @@ web/            pnpm workspace (Node 24, own lockfile; the backend never depends
                 stryker.config.mjs + vitest.stryker.config.ts (mutation testing; shared options and the scope helper in web/stryker.shared.mjs),
                 src/i18n (shell catalogues messages/{de,en}.ts: app chrome, shared strings and `tool.<id>.name|description|keywords`; scope.ts `defineMessages`; tools/<id>.ts = the tool's own texts, de + en, typed keys, loaded with the tool's lazy chunk; shared/pdf.ts = what the PDF tools share; CI check), src/gallery (component gallery),
                 src/assets/fonts (self-hosted), src/assets/models (the U²-Netp model of `image-background` with its Apache-2.0 text, ADR 0024; fetched by the worker at the first cut), bench/ (animation benchmark: `node bench/run.ts bench|verify|size`),
-                perf/ (large-file measurements: `pnpm e2e:build && node perf/pdf-large.ts` and `node perf/image-large.ts`; the background-removal spike: `node perf/background-models.ts --model <file> --kind u2netp|birefnet-lite` on the generated set `perf/background-set.ts`),
+                perf/ (large-file measurements: `pnpm e2e:build && node perf/pdf-large.ts` and `node perf/image-large.ts`; the memory of two 50-megapixel edits: `node perf/image-memory.ts`; the background-removal spike: `node perf/background-models.ts --model <file> --kind u2netp|birefnet-lite` on the generated set `perf/background-set.ts`),
                 e2e/ (Playwright: specs/, support/ privacy check + axe gate + keyboard helpers, app/ test-only tools; README.md)
   packages/tools/       manifest schema + `defineTool`, capabilities, stickers, worker pool (`createWorkerPool`, `serveWorker`)
   packages/api-client/  typed client + OpenAPI generation script (generated file comes with app)

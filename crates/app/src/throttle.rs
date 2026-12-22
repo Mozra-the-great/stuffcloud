@@ -33,6 +33,13 @@
 //!   same numbers, counted whether or not the account exists. What one account may be sent is
 //!   limited in the database (one token per cool-down).
 //!
+//! - **Unknown API tokens per client address** ([`TOKEN_GUESS_RULE`], #300): a Bearer token that is
+//!   no live token costs a lookup in the database; after 20 free ones the address has to wait, up
+//!   to a minute. A table of its own, so a script with an expired token does not hold back the
+//!   logins of the people behind the same address, nor they it. A refusal here is not the last
+//!   word: `crate::auth` still lets the live tokens behind that address through
+//!   ([`crate::tokens::LiveTokens`]), so a stranger cannot lock them out.
+//!
 //! **Attempts are reserved before they are checked** (#145). [`Throttles::reserve_login`]
 //! takes the attempt's place in the address and account counts under the same lock that reads
 //! them, so attempts that are still running count like failures ([`Rule::wait_in_flight`]): a
@@ -94,6 +101,16 @@ pub const RESET_REQUEST_RULE: Rule = Rule {
     base_ms: MINUTE_MS,
     max_ms: HOUR_MS,
     window_ms: 6 * HOUR_MS,
+};
+
+/// Requests with an API token that is no live one, per client address. Nobody guesses 256 bits;
+/// this bounds the lookups. The longest wait is short because the live tokens of the address are
+/// never held back, and a client with an expired token should soon hear so (401) again.
+pub const TOKEN_GUESS_RULE: Rule = Rule {
+    free: 20,
+    base_ms: 1000,
+    max_ms: MINUTE_MS,
+    window_ms: HOUR_MS,
 };
 
 /// A client address that logged in to an account is exempt from that account's rule for this
@@ -352,6 +369,7 @@ pub struct Throttles {
     accounts: Table<AccountKey>,
     registrations: Table<Bucket>,
     reset_requests: Table<Bucket>,
+    token_guesses: Table<Bucket>,
     known: Mutex<KnownTable>,
     capacity: usize,
 }
@@ -470,6 +488,33 @@ impl Drop for Reservation<'_> {
     }
 }
 
+/// The place of one API token lookup in the count of its client address. Dropped as it is, it
+/// counts as a request with an unknown token: a client that hangs up made the lookup too.
+#[derive(Debug)]
+#[must_use = "a lookup that is never settled counts as one of an unknown token"]
+pub struct TokenLookupPlace<'a> {
+    throttles: &'a Throttles,
+    client: Bucket,
+    at: i64,
+    outcome: Outcome,
+}
+
+impl TokenLookupPlace<'_> {
+    /// The token is a live one, or the lookup failed on the server's side: nothing is counted.
+    /// The address keeps what was counted before.
+    pub fn refund(mut self) {
+        self.outcome = Outcome::Refunded;
+    }
+}
+
+impl Drop for TokenLookupPlace<'_> {
+    fn drop(&mut self) {
+        self.throttles
+            .token_guesses
+            .settle(self.client, true, self.outcome, self.at);
+    }
+}
+
 impl Throttles {
     /// Throttles whose tables hold at most `capacity` keys each.
     #[must_use]
@@ -479,6 +524,7 @@ impl Throttles {
             accounts: Table::new(ACCOUNT_RULE, capacity),
             registrations: Table::new(REGISTER_RULE, capacity),
             reset_requests: Table::new(RESET_REQUEST_RULE, capacity),
+            token_guesses: Table::new(TOKEN_GUESS_RULE, capacity),
             known: Mutex::new(KnownTable::default()),
             capacity,
         }
@@ -566,6 +612,32 @@ impl Throttles {
         self.reset_requests.attempt(client, now)
     }
 
+    /// Reserves the lookup of an API token from `client` at `now`.
+    ///
+    /// # Errors
+    ///
+    /// The wait in milliseconds when the address sent too many unknown tokens (running lookups
+    /// count until they are decided); nothing is counted then.
+    pub fn reserve_token_lookup(
+        &self,
+        client: Bucket,
+        now: i64,
+    ) -> Result<TokenLookupPlace<'_>, i64> {
+        self.token_guesses.reserve(client, now)?;
+        Ok(TokenLookupPlace {
+            throttles: self,
+            client,
+            at: now,
+            outcome: Outcome::Failed,
+        })
+    }
+
+    /// How many client addresses the count of unknown API tokens remembers.
+    #[must_use]
+    pub fn token_guess_clients(&self) -> usize {
+        self.token_guesses.len()
+    }
+
     /// Drops every key whose window has passed and every known address older than
     /// [`KNOWN_FOR_MS`]; returns how many entries went. Runs with the periodic purge.
     pub fn sweep(&self, now: i64) -> usize {
@@ -579,6 +651,7 @@ impl Throttles {
             .saturating_add(self.accounts.sweep(now))
             .saturating_add(self.registrations.sweep(now))
             .saturating_add(self.reset_requests.sweep(now))
+            .saturating_add(self.token_guesses.sweep(now))
             .saturating_add(known)
     }
 

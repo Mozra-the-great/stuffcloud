@@ -174,3 +174,54 @@ no decision above.
    revocation); revoking all tokens on a password change (breaks automation on a routine change,
    and the person has the explicit routes); a `PUT` on the collection to make "revoke all" a
    resource (it is an action, not a shape).
+
+## Addendum: guesses, a full pace table, unknown scopes and the bootstrap file (#300, #306)
+
+The review of A-08 left gaps in how tokens behave under load, after a rollback and when a write
+fails. This addendum fills them; it changes no decision above.
+
+1. **Unknown tokens are throttled per client address** (`TOKEN_GUESS_RULE`). A Bearer value that
+   parses costs a database lookup. After 20 free ones that were no live token the address waits, 1
+   second doubling up to 1 minute, forgotten after an hour (429 with `Retry-After`, metric reason
+   `token_guesses`). Lookups that are running count until they are decided; one that finds a live
+   token, or fails on the server's side, counts nothing. The count is its own: a script with an
+   expired token does not hold back the logins behind the same address, nor the other way round.
+2. **A stranger cannot lock out a valid token with it.** Many clients can share one address (a NAT,
+   a proxy that is not listed). When the address has to wait, the app compares the hash of the
+   presented token with the hashes of all live tokens, which it reads from the database at most
+   once a second and only in this case. A token that is not among them gets the 429; one that is
+   goes on to the normal lookup. This is not the cache that decision 3 rejects: being in the set
+   accepts nothing, so a revoked token still fails at its next request. The price is that a token
+   made less than a second ago may get a 429 at an address that is over its limit.
+3. **A full pace table never admits uncounted requests** (decision 7). The tokens without a place
+   share one pace. A full table is searched for idle tokens at most once a second instead of on
+   every request.
+4. **The limit of 100 tokens counts live ones.** An expired token that waits for the purge is in no
+   list, so it takes no place either.
+5. **A stored scope that this build does not know grants nothing** and breaks nothing: after a
+   rollback from a newer release the token is still listed, can be revoked and keeps its known
+   scopes. Nobody is shown the unknown scope, so nothing may bring it back unseen: a `PUT` or a
+   rotation removes it from the row (a `PUT` of the same known scopes is therefore a change), and
+   narrowing the issuer revokes a child that has one. A request that names an unknown scope is
+   refused as before.
+6. **Recording the last use is best effort.** When the write of `last_used_at` fails, the token is
+   accepted, the time stays as it was, and the log says so at most once a minute.
+7. **One subset rule.** `scope::beyond` says which scopes a holder lacks; `check_grant` and
+   `within_issuer` (decision 5 and the addendum above) both ask it.
+8. **The bootstrap file** (decision 9). A secret file is read up to 4096 bytes; a larger one is an
+   error (this holds for the `_FILE` variant of every secret). A file that group or others can
+   access gets a warning at every start, not an error: some secret stores mount files with fixed
+   modes. A missing file stops only the first start, so the secret of a live admin token need not
+   stay on the disk. The check that the secret looks random (decision 1) also refuses bytes that
+   count up or down in equal steps, which is the example of the API documentation, and a second
+   half that repeats the first.
+9. **A token may revoke its siblings, also broader ones: intended.** With `tokens:write` a token
+   deletes any token of its account, as `DELETE /api/v1/tokens` does for all of them. That takes
+   access away and gives none, and an automation that finds a leak must be able to act on it. A
+   stolen token can thereby disturb the account's other automations; the audit log names it, and
+   whoever wants to exclude that leaves `tokens:write` out. Changing or rotating a sibling is
+   refused (#317, ADR 0025 addendum), because that could give access.
+10. **Alternatives rejected**: a throttle by address alone (a stranger locks out everybody behind
+    the address); none, because 256 bits cannot be guessed (the lookups still cost, and one
+    connection serves the whole database); a cache of valid tokens (decision 3); refusing tokens
+    without a place in a full pace table (whoever fills the table would lock out the others).

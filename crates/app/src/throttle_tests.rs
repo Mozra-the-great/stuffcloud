@@ -819,3 +819,81 @@ fn a_blocked_attempt_from_a_session_costs_only_the_address() {
     assert_eq!(account_entry(&throttles, in_session_key(7)), None);
     assert_eq!(throttles.reserve_in_session(from, 7, 0).err(), Some(1000));
 }
+
+/// A lookup of a token that is none.
+fn guess(throttles: &Throttles, from: Bucket, now: i64) -> Result<(), i64> {
+    throttles.reserve_token_lookup(from, now).map(drop)
+}
+
+/// #300: every Bearer value that parses cost a lookup, without any limit.
+#[test]
+fn unknown_tokens_are_counted_per_address_and_nowhere_else() {
+    assert_eq!(
+        TOKEN_GUESS_RULE,
+        Rule {
+            free: 20,
+            base_ms: 1000,
+            max_ms: 60_000,
+            window_ms: 3_600_000,
+        }
+    );
+    let throttles = Throttles::default();
+    let a = client("192.0.2.1");
+    for _ in 0..21 {
+        assert_eq!(guess(&throttles, a, 0), Ok(()));
+    }
+    assert_eq!(guess(&throttles, a, 0), Err(1000));
+    // A refused one does not count; the wait doubles with every counted one, up to a minute.
+    assert_eq!(guess(&throttles, a, 999), Err(1));
+    let mut now = 1000;
+    for wait in [2000, 4000, 8000, 16_000, 32_000, 60_000, 60_000] {
+        assert_eq!(guess(&throttles, a, now), Ok(()));
+        assert_eq!(guess(&throttles, a, now), Err(wait));
+        now += wait;
+    }
+    // Another address, and the logins and registrations of this one, are not held back.
+    assert_eq!(guess(&throttles, client("192.0.2.2"), 0), Ok(()));
+    assert_eq!(throttles.sizes(), [0, 0, 0, 0, 0]);
+    assert_eq!(throttles.token_guess_clients(), 2);
+    // The periodic sweep forgets an address an hour after its last one.
+    let last = now - 60_000;
+    assert_eq!(throttles.sweep(last + HOUR_MS - 1), 1);
+    assert_eq!(throttles.token_guess_clients(), 1);
+    assert_eq!(throttles.sweep(last + HOUR_MS), 1);
+    assert_eq!(throttles.token_guess_clients(), 0);
+}
+
+#[test]
+fn a_lookup_of_a_live_token_is_given_back_and_a_running_one_counts() {
+    let throttles = Throttles::default();
+    let a = client("192.0.2.1");
+    // Any number of live tokens leaves nothing behind.
+    for _ in 0..50 {
+        throttles.reserve_token_lookup(a, 0).unwrap().refund();
+    }
+    assert_eq!(throttles.token_guess_clients(), 0);
+    // Twenty-one lookups may run at once; the next one is not started.
+    let running: Vec<_> = (0..21)
+        .map(|_| throttles.reserve_token_lookup(a, 0).unwrap())
+        .collect();
+    assert_eq!(guess(&throttles, a, 0), Err(1000));
+    // They were live tokens: the address is free again.
+    running.into_iter().for_each(TokenLookupPlace::refund);
+    assert_eq!(throttles.token_guess_clients(), 0);
+    // A refund forgets nothing that was counted.
+    for _ in 0..20 {
+        assert_eq!(guess(&throttles, a, 0), Ok(()));
+    }
+    throttles.reserve_token_lookup(a, 0).unwrap().refund();
+    assert_eq!(guess(&throttles, a, 0), Ok(()));
+    assert_eq!(guess(&throttles, a, 0), Err(1000));
+}
+
+#[test]
+fn a_full_token_guess_table_stays_bounded() {
+    let throttles = Throttles::with_capacity(2);
+    for address in ["192.0.2.1", "192.0.2.2", "192.0.2.3", "192.0.2.4"] {
+        assert_eq!(guess(&throttles, client(address), 0), Ok(()));
+        assert!(throttles.token_guess_clients() <= 2);
+    }
+}

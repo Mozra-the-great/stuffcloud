@@ -1,0 +1,3 @@
+future:write
+sites:read
+admin:tokens:write

@@ -29,7 +29,7 @@ use serde::{Deserialize, Serialize};
 use crate::body::{Rule, Writable};
 use crate::field::{FieldError, FieldErrorCode, JsonPointer};
 use crate::policy::role_permissions;
-use crate::scope::{Permission, Scopes};
+use crate::scope::{Permission, Scopes, beyond};
 use crate::session::Role;
 use crate::token::{TOKEN_BYTES, TOKEN_HEX_LEN, Token, TokenError};
 
@@ -49,6 +49,9 @@ pub const VISIBLE_LEN: usize = SECRET_PREFIX.len() + VISIBLE_HEX;
 /// have. 64 random hex digits have fewer than 8 distinct ones with a probability below
 /// 10^-30, so only a hand-made value (`sct_000...`, `sct_abab...`) is refused.
 pub const MIN_DISTINCT_DIGITS: usize = 8;
+
+/// Half of a secret's bytes ([`ApiSecret::looks_random`] compares the halves).
+const HALF_BYTES: usize = TOKEN_BYTES / 2;
 
 /// A token secret: the prefix and the 256-bit token. `Debug` is redacted.
 #[derive(Clone, PartialEq, Eq)]
@@ -132,12 +135,23 @@ impl ApiSecret {
         format!("{SECRET_PREFIX}{shown}")
     }
 
-    /// Whether the secret plausibly came from a random source: at least
-    /// [`MIN_DISTINCT_DIGITS`] distinct hex digits. Only for secrets supplied from outside.
+    /// Whether the secret plausibly came from a random source. Only for secrets supplied from
+    /// outside. It needs at least [`MIN_DISTINCT_DIGITS`] distinct hex digits, and two patterns
+    /// with enough digits are refused as well: bytes with the same step between all neighbours
+    /// (counting up or down), which is the example secret of the API documentation that
+    /// everybody knows, and a second half that repeats the first (`0123456789abcdef` written
+    /// four times). Random bytes meet each of them with a probability below 2^-127.
     #[must_use]
     pub fn looks_random(&self) -> bool {
         let digits: BTreeSet<char> = self.0.to_hex().chars().collect();
-        digits.len() >= MIN_DISTINCT_DIGITS
+        let bytes = self.0.as_bytes();
+        let steps: BTreeSet<u8> = bytes
+            .iter()
+            .zip(bytes.iter().skip(1))
+            .map(|(byte, next)| next.wrapping_sub(*byte))
+            .collect();
+        let (first, second) = bytes.split_at(HALF_BYTES);
+        digits.len() >= MIN_DISTINCT_DIGITS && steps.len() > 1 && first != second
     }
 }
 
@@ -701,15 +715,9 @@ pub fn check_grant(
     limits: GrantLimits,
 ) -> Result<(), GrantRefusal> {
     if let Issuer::Session { has } | Issuer::Token { has, .. } = issuer {
-        let wider: Vec<Permission> = scopes
-            .iter()
-            .filter(|scope| !has.contains(scope))
-            .copied()
-            .collect::<BTreeSet<_>>()
-            .into_iter()
-            .collect();
+        let wider = beyond(has, scopes.iter().copied());
         if !wider.is_empty() {
-            return Err(GrantRefusal::Wider(wider));
+            return Err(GrantRefusal::Wider(wider.into_iter().collect()));
         }
     }
     let owner = role_permissions(owner_role);
@@ -739,7 +747,7 @@ pub fn check_grant(
 }
 
 /// Whether a token made by another token still lies within it: every scope of the child is
-/// granted by the parent's scopes, and the child ends no later than the parent (a parent that
+/// granted by the parent's scopes ([`beyond`], the rule [`check_grant`] asks too), and the child ends no later than the parent (a parent that
 /// never expires bounds nothing; a child that never expires outlives every parent that does).
 ///
 /// [`check_grant`] keeps this true when a child is made; the store asks it again when a parent
@@ -757,7 +765,7 @@ pub fn within_issuer(
         (Some(_), None) => false,
         (Some(parent), Some(child)) => child <= parent,
     };
-    ends_in_time && parent_scopes.may_grant(child_scopes)
+    ends_in_time && beyond(parent_scopes.as_set(), child_scopes.iter()).is_empty()
 }
 
 /// A fresh secret from 32 random bytes (the `app` crate fills them from the operating system).
@@ -893,7 +901,8 @@ mod tests {
 
     #[test]
     fn secrets_that_do_not_look_random() {
-        assert!(counting().looks_random());
+        // The published example: the bytes 0 to 31. It has all sixteen digits.
+        assert!(!counting().looks_random());
         assert!(!secret_from([0; 32]).looks_random());
         assert!(!secret_from([0xab; 32]).looks_random());
         // Exactly the minimum of distinct digits passes, one fewer does not.
@@ -903,10 +912,49 @@ mod tests {
                 let index = u8::try_from(index).unwrap();
                 *slot = (index % count) * 0x11;
             }
+            bytes[31] = 0x10;
             secret_from(bytes)
         };
         assert!(digits(8).looks_random());
         assert!(!digits(7).looks_random());
+    }
+
+    /// Bytes from `start` that grow by `step` each (modulo 256).
+    fn stepping(start: u8, step: u8) -> [u8; 32] {
+        let mut value = start;
+        [(); 32].map(|()| {
+            let byte = value;
+            value = value.wrapping_add(step);
+            byte
+        })
+    }
+
+    #[test]
+    fn counting_and_repeating_secrets_do_not_look_random() {
+        for (start, step) in [(0, 1), (1, 1), (0xe0, 1), (0xf8, 1), (31, 0xff), (3, 7)] {
+            let bytes = stepping(start, step);
+            assert!(!secret_from(bytes).looks_random(), "{start} {step}");
+            // One byte out of step, at either end or inside, and it is no such sequence.
+            for index in [0, 15, 31] {
+                let mut changed = bytes;
+                changed[index] ^= 0x80;
+                assert!(
+                    secret_from(changed).looks_random(),
+                    "{start} {step} {index}"
+                );
+            }
+        }
+        // `0123456789abcdef` four times, and any half written twice.
+        let digits = [0x01, 0x23, 0x45, 0x67, 0x89, 0xab, 0xcd, 0xef];
+        let mut bytes = [0_u8; 32];
+        for (index, slot) in bytes.iter_mut().enumerate() {
+            *slot = digits[index % 8];
+        }
+        assert!(!secret_from(bytes).looks_random());
+        bytes[3] = 0x42;
+        assert!(secret_from(bytes).looks_random());
+        bytes[19] = 0x42;
+        assert!(!secret_from(bytes).looks_random());
     }
 
     #[test]

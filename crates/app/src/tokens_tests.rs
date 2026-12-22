@@ -126,15 +126,86 @@ fn a_full_pace_table_forgets_idle_tokens_and_never_grows() {
     assert_eq!(paces.len(), 2);
     assert_eq!(paces.admit(3, 1000), Ok(()));
     assert_eq!(paces.admit(3, 1000), Err(100));
-    // Both are busy now: a new token is admitted, not counted.
+    // Both are busy now: a new token finds no place, and is counted all the same.
     assert_eq!(paces.admit(4, 1000), Ok(()));
     assert_eq!(paces.admit(4, 1000), Ok(()));
-    assert_eq!(paces.admit(4, 1000), Ok(()));
+    assert_eq!(paces.admit(4, 1000), Err(100));
     assert_eq!(paces.len(), 2);
     // A remembered token is still counted in a full table.
     assert_eq!(paces.admit(2, 1000), Ok(()));
     assert_eq!(paces.admit(2, 1000), Err(100));
     assert_eq!(TokenPaces::new(TOKEN_PACE).capacity, PACE_CAPACITY);
+}
+
+/// #300: a full table admitted the tokens without a place uncounted, so whoever filled it had
+/// no pace. They share one now.
+#[test]
+fn the_tokens_without_a_place_share_one_pace() {
+    let pace = Pace {
+        interval_ms: 100,
+        burst: 2,
+    };
+    let paces = TokenPaces::with_capacity(pace, 1);
+    // One token whose reserve is spent until 100 000, and so never idle here.
+    assert_eq!(paces.admit(1, 1000), Ok(()));
+    let _tat = paces.table().tokens.insert(1, 100_000);
+    assert_eq!(paces.admit(2, 1000), Ok(()));
+    assert_eq!(paces.admit(3, 1000), Ok(()));
+    for token in [2, 3, 4] {
+        assert_eq!(paces.admit(token, 1000), Err(100), "{token}");
+    }
+    // After an interval one of them passes, whichever comes first.
+    assert_eq!(paces.admit(4, 1100), Ok(()));
+    assert_eq!(paces.admit(2, 1100), Err(100));
+    assert_eq!(paces.len(), 1);
+    // A token that gets a place has its own pace.
+    paces.table().tokens.clear();
+    assert_eq!(paces.admit(2, 1100), Ok(()));
+    assert_eq!(paces.admit(2, 1100), Ok(()));
+    assert_eq!(paces.admit(2, 1100), Err(100));
+}
+
+/// #306: every request of a token without a place walked through the full table under the lock.
+#[test]
+fn a_full_table_is_searched_at_most_once_a_second() {
+    let pace = Pace {
+        interval_ms: 100,
+        burst: 2,
+    };
+    assert_eq!(PACE_SWEEP_MS, 1000);
+    let paces = TokenPaces::with_capacity(pace, 1);
+    assert_eq!(paces.admit(1, 5000), Ok(()));
+    // The table is full of a busy token: searched, in vain.
+    assert_eq!(paces.admit(2, 5000), Ok(()));
+    assert_eq!(paces.table().swept_at, Some(5000));
+    // Token 1 is idle from 5100 on, but the search is not repeated for 1000 ms.
+    assert_eq!(paces.admit(2, 5999), Ok(()));
+    assert_eq!(paces.table().swept_at, Some(5000));
+    assert!(paces.table().tokens.contains_key(&1));
+    assert_eq!(paces.admit(2, 6000), Ok(()));
+    assert_eq!(paces.table().swept_at, Some(6000));
+    assert!(paces.table().tokens.contains_key(&2));
+    assert_eq!(paces.len(), 1);
+    // The periodic sweep counts as a search too.
+    assert_eq!(paces.sweep(6050), 0);
+    assert_eq!(paces.admit(3, 7049), Ok(()));
+    assert_eq!(paces.table().swept_at, Some(6050));
+    assert_eq!(paces.admit(3, 7050), Ok(()));
+    assert_eq!(paces.table().swept_at, Some(7050));
+}
+
+#[test]
+fn recent_is_within_the_interval_on_both_sides() {
+    assert!(!is_recent(None, 0, 1000));
+    for (now, recent) in [
+        (4000, false),
+        (4001, true),
+        (5000, true),
+        (5999, true),
+        (6000, false),
+    ] {
+        assert_eq!(is_recent(Some(5000), now, 1000), recent, "{now}");
+    }
 }
 
 #[test]
@@ -1402,6 +1473,26 @@ proptest::proptest! {
             let _ = paces.admit(token, now);
             proptest::prop_assert!(paces.len() <= capacity);
         }
+    }
+
+    /// #300: whatever the capacity, no request is admitted without being counted: all tokens
+    /// together get at most one burst per place and one for those without a place, at the start
+    /// and then what the interval allows. (A place can be taken over by another token at most
+    /// when its old one was idle, that is, when its pace had caught up.)
+    #[test]
+    fn a_full_pace_table_admits_nothing_uncounted(
+        requests in proptest::collection::vec(0_i64..1000, 1..400),
+        capacity in 1_usize..6,
+    ) {
+        let pace = Pace { interval_ms: 100, burst: 3 };
+        let paces = TokenPaces::with_capacity(pace, capacity);
+        // All at one instant: nothing is idle, nothing catches up.
+        let admitted = requests
+            .iter()
+            .filter(|token| paces.admit(**token, 1000).is_ok())
+            .count();
+        proptest::prop_assert!(admitted <= (capacity + 1) * 3);
+        proptest::prop_assert!(paces.len() <= capacity);
     }
 
     /// With room for every token, a token gets at most its burst plus one request per interval

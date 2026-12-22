@@ -89,6 +89,26 @@ pub(crate) fn tighten(path: &Path) {
     let _ = path;
 }
 
+/// The file at `path` when it exists and group or others can access it; for files next to the
+/// database that hold a secret too. Always `None` where the platform has no permission bits.
+#[must_use]
+pub fn exposed_file(path: &Path) -> Option<ExposedFile> {
+    #[cfg(unix)]
+    {
+        mode_of(path)
+            .filter(|mode| mode & GROUP_AND_OTHERS != 0)
+            .map(|mode| ExposedFile {
+                path: path.to_path_buf(),
+                mode,
+            })
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = path;
+        None
+    }
+}
+
 /// The files of the database at `path` that exist and that group or others can read. Always empty
 /// where the platform has no permission bits (Windows).
 #[must_use]
@@ -96,12 +116,8 @@ pub fn exposed_files(path: &Path) -> Vec<ExposedFile> {
     #[cfg(unix)]
     {
         companions(path)
-            .into_iter()
-            .filter_map(|file| {
-                mode_of(&file)
-                    .filter(|mode| mode & GROUP_AND_OTHERS != 0)
-                    .map(|mode| ExposedFile { path: file, mode })
-            })
+            .iter()
+            .filter_map(|file| exposed_file(file))
             .collect()
     }
     #[cfg(not(unix))]
@@ -137,6 +153,26 @@ mod tests {
         assert_eq!(db, Path::new("/data/app.sqlite3"));
         assert_eq!(wal, Path::new("/data/app.sqlite3-wal"));
         assert_eq!(shm, Path::new("/data/app.sqlite3-shm"));
+    }
+
+    #[test]
+    fn a_file_is_exposed_when_group_or_others_have_any_access() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("secret");
+        assert_eq!(exposed_file(&path), None, "a missing file");
+        std::fs::write(&path, b"").unwrap();
+        for safe in [0o600, 0o400, 0o700] {
+            set_mode(&path, safe);
+            assert_eq!(exposed_file(&path), None, "{safe:o}");
+        }
+        for wide in [0o640, 0o620, 0o610, 0o604, 0o602, 0o601, 0o666] {
+            set_mode(&path, wide);
+            let expected = ExposedFile {
+                path: path.clone(),
+                mode: wide,
+            };
+            assert_eq!(exposed_file(&path), Some(expected), "{wide:o}");
+        }
     }
 
     #[test]

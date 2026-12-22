@@ -628,7 +628,7 @@ configuration can be managed as code.
   shown once (create, rotate). Every request looks the token up (no cache), so a revoked,
   rotated or expired token fails at once with 401; `last_used_at` is written at most once a
   minute. Tokens are resources keyed by owner and name: `/api/v1/tokens/{name}` (own; `PUT`
-  creates or changes, `POST .../rotate`, `DELETE` revokes, at most 100 per account) and
+  creates or changes, `POST .../rotate`, `DELETE` revokes, at most 100 live ones per account) and
   `/api/v1/admin/users/{login}/tokens/{name}` plus `GET /api/v1/admin/tokens` (`admin:tokens:*`;
   admins issue only service accounts' tokens). Creating, changing and rotating need a fresh
   step-up from a browser session (`Requirement::Issue`); a token passes with the scope and
@@ -647,7 +647,13 @@ configuration can be managed as code.
   A token changes or rotates only itself and the tokens it made (403 otherwise, also through the
   admin routes), and only while it still has the secret its request carried and the write lies
   within it as it is then (401 when it was revoked, rotated or expired meanwhile; #317, ADR 0025
-  addendum).
+  addendum). It may revoke every token of its account, also a broader one (it takes access away
+  and gives none).
+- Limits and failures (#300, #306, ADR 0023 addendum): a client address that sends more than 20
+  tokens that are no live ones waits (429, up to a minute), but never the live tokens behind the
+  same address; when the table of paces is full, the tokens without a place share one pace; a
+  stored scope the running version does not know grants nothing and does not break the list; a
+  failed write of `last_used_at` does not refuse the token.
 
 ### 10.5 CLI
 - The `cli` crate: one static binary per platform, using the same `core` types (and the same
@@ -700,7 +706,8 @@ zones:
   (optional) and `_PASSWORD` or `_PASSWORD_FILE` (checked against the password policy), optionally a service
   account with an admin-scoped token whose secret the operator supplies in a file (stored
   hashed; `STUFFCLOUD_BOOTSTRAP_TOKEN_FILE`, with `_LOGIN` default `automation`, `_SCOPES`
-  default every `<area>:write`, `_DAYS` default 90; checked like any other token, ADR 0023),
+  default every `<area>:write`, `_DAYS` default 90; checked like any other token, ADR 0023; the
+  file is needed only for the first start, and the app warns when group or others can access it),
   and applies an optional bootstrap configuration file once (it may set the `tokens` group).
   Later starts ignore these inputs with a log line.
 - The first-run setup in the UI uses the same API and is never the only path.

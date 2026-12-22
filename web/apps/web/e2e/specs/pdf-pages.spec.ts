@@ -2,9 +2,11 @@ import type { Locator, Page } from '@playwright/test';
 import { expect, test } from '../support/fixtures.ts';
 import { expectKeyboardOnly } from '../support/keyboard.ts';
 import {
+  clickWhilePictureArrives,
   downloaded,
   drawnPages,
   expectReflow,
+  holdPictures,
   makeEncryptedPdf,
   makePdf,
   pageRotations,
@@ -277,5 +279,21 @@ test.describe('pdf-pages', () => {
         ).length,
     );
     expect(stops).toBe(1);
+  });
+});
+
+test.describe('pdf-pages while the pictures arrive', () => {
+  // `holdPictures` can only hold the request of the picture worker when no service worker serves it first.
+  test.use({ serviceWorkers: 'block' });
+
+  test('a click selects the page although its picture arrives between press and release', async ({
+    page,
+    net,
+  }) => {
+    const release = await holdPictures(page);
+    await openPdf(page, net, 5);
+    await clickWhilePictureArrives(page, options(page).nth(4), release);
+    await expect(options(page).nth(4)).toHaveAttribute('aria-selected', 'true');
+    await expect(hint(page, '1 page selected')).toBeVisible();
   });
 });

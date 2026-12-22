@@ -1,5 +1,5 @@
 import { readFile } from 'node:fs/promises';
-import type { Download, Page } from '@playwright/test';
+import type { Download, Locator, Page } from '@playwright/test';
 import { expect } from '@playwright/test';
 import { PDFDocument } from 'pdf-lib';
 import type { Sample } from './files.ts';
@@ -78,6 +78,40 @@ export async function drawnPages(page: Page): Promise<number> {
       return false;
     }).length;
   });
+}
+
+/**
+ * Keeps the page pictures back until the returned function is called, so a test decides when they
+ * arrive. Call it before the page is opened; the test needs `serviceWorkers: 'block'`, because a
+ * request the offline service worker answers does not reach `page.route`.
+ */
+export async function holdPictures(page: Page): Promise<() => void> {
+  let release = (): void => undefined;
+  const released = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route(/\/assets\/thumbs-worker-[^/]*\.js$/, async (route) => {
+    await released;
+    await route.continue();
+  });
+  return release;
+}
+
+/**
+ * Presses the mouse on the middle of a page that has no picture yet, lets the picture arrive while the
+ * button is down, and releases: one click for the visitor, which must select the page (#325).
+ */
+export async function clickWhilePictureArrives(
+  page: Page,
+  option: Locator,
+  releasePictures: () => void,
+): Promise<void> {
+  await expect(option.locator('.blank')).toBeVisible();
+  await option.hover();
+  await page.mouse.down();
+  releasePictures();
+  await expect(option.locator('canvas:not(.blank)')).toBeVisible();
+  await page.mouse.up();
 }
 
 /** WCAG 1.4.10: at 320 CSS pixels (a 1280 px window at 400 % zoom) the page needs no horizontal scroll bar. */

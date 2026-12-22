@@ -10,7 +10,7 @@ use stuffcloud_db::{Database, DbError};
 
 use crate::access::{AccessPolicy, DenialKey};
 use crate::accounts::Accounts;
-use crate::auth::AuthSettings;
+use crate::auth::{AuthSettings, Authentication};
 use crate::config::Limits;
 use crate::mail::Mailer;
 use crate::metrics::Metrics;
@@ -195,7 +195,31 @@ impl AppState {
     {
         self.db_outcome(operation)
             .await?
-            .map_err(|error| Problem::internal(&error))
+            .map_err(|error| Problem::database(&error))
+    }
+
+    /// [`AppState::db`] for a write of the request that `caller` sent: the handle it gets checks,
+    /// inside every write transaction, that the session or API token still exists with the token
+    /// the request presented (`Database::acting_as`, #327). One that ended since the request was
+    /// authenticated (while its body arrived or its password was checked) writes nothing, not
+    /// even as a dry run. Every handler of a route that needs a session or a permission writes
+    /// through this; an anonymous caller gets the plain handle (its guard decided already).
+    ///
+    /// # Errors
+    ///
+    /// 401 when the credential ended, otherwise as [`AppState::db`].
+    pub async fn db_as<T, F>(&self, caller: &Authentication, operation: F) -> Result<T, Problem>
+    where
+        T: Send + 'static,
+        F: FnOnce(&Database) -> Result<T, DbError> + Send + 'static,
+    {
+        let credential = caller.credential(&self.auth().timeouts);
+        let now = self.now_millis();
+        self.db(move |db| match credential {
+            None => operation(db),
+            Some(credential) => operation(&db.acting_as(credential, now)),
+        })
+        .await
     }
 }
 
@@ -267,6 +291,54 @@ pub(crate) mod tests {
     fn system_clock_is_plausible() {
         // 2026-01-01T00:00:00Z in milliseconds; the clock must be past it.
         assert!(SystemClock.now_millis() > 1_767_225_600_000);
+    }
+
+    /// The one place where handlers write for a caller: the credential is looked up with the id, the
+    /// token hash and the absolute timeout of what was authenticated (#327).
+    #[tokio::test]
+    async fn a_write_for_a_caller_needs_its_credential() {
+        let state = state();
+        let db = state.database();
+        let now = state.now_millis();
+        let user = db
+            .create_user(
+                "alice",
+                stuffcloud_core::session::UserKind::Person,
+                stuffcloud_core::session::Role::User,
+                None,
+                now,
+            )
+            .unwrap();
+        let hash = stuffcloud_db::token_hash(&stuffcloud_core::token::Token::from_bytes([1; 32]));
+        let session = db
+            .create_session(
+                &stuffcloud_db::NewSession {
+                    user_id: user.id,
+                    token_hash: hash,
+                    csrf_hash: hash,
+                    replaces: None,
+                    max_per_user: None,
+                },
+                &state.auth().timeouts,
+                now,
+            )
+            .unwrap();
+        let caller = Authentication::Session(session.clone());
+        let id = session.id;
+        let bind = move |db: &Database| db.set_session_csrf(id, &hash);
+        assert!(state.db_as(&caller, bind).await.unwrap());
+        // Older than the absolute timeout by the clock at the write.
+        let old = Authentication::Session(stuffcloud_db::Session {
+            created_at: now - state.auth().timeouts.absolute_ms - 1,
+            ..session
+        });
+        let refused = state.db_as(&old, bind).await.unwrap_err();
+        assert_eq!(refused.kind(), ProblemKind::Unauthenticated);
+        assert!(db.end_session(id, now).unwrap());
+        let refused = state.db_as(&caller, bind).await.unwrap_err();
+        assert_eq!(refused.kind(), ProblemKind::Unauthenticated);
+        // Nothing ended for a caller without a credential; the operation says the row is gone.
+        assert!(!state.db_as(&Authentication::Anonymous, bind).await.unwrap());
     }
 
     #[tokio::test]

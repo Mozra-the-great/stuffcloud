@@ -24,6 +24,8 @@
 //! Links put the token after `#`, so it never reaches a server log or a `Referer` header; the
 //! web pages that read them come with the account UI.
 
+use std::fmt;
+
 use axum::Json;
 use axum::body::Body;
 use axum::extract::{Path, State};
@@ -99,7 +101,7 @@ pub struct InvitationList {
 }
 
 /// `POST /api/v1/admin/invitations`: the only time the token is shown.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
+#[derive(Clone, PartialEq, Eq, Serialize, ToSchema)]
 pub struct InvitationCreated {
     /// The invitation.
     #[serde(flatten)]
@@ -110,8 +112,17 @@ pub struct InvitationCreated {
     pub link: String,
 }
 
+/// Leaves the token and the link that contains it out.
+impl fmt::Debug for InvitationCreated {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("InvitationCreated")
+            .field("invitation", &self.invitation)
+            .finish_non_exhaustive()
+    }
+}
+
 /// A password reset link: the only time the token is shown.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
+#[derive(Clone, PartialEq, Eq, Serialize, ToSchema)]
 pub struct ResetLink {
     /// The token for `POST /api/v1/auth/password-reset`.
     pub token: String,
@@ -119,6 +130,15 @@ pub struct ResetLink {
     pub link: String,
     /// Expiry (RFC 3339, UTC).
     pub expires_at: String,
+}
+
+/// Leaves the token and the link that contains it out.
+impl fmt::Debug for ResetLink {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ResetLink")
+            .field("expires_at", &self.expires_at)
+            .finish_non_exhaustive()
+    }
 }
 
 /// The admin behind a request and their audit actor (`user:<id>/session` or
@@ -149,7 +169,9 @@ async fn create_inner(state: &AppState, request: Request<Body>) -> Result<Respon
     let now = state.now_millis();
     let expires_at = now.saturating_add(i64::from(form.hours()).saturating_mul(HOUR_MS));
     let outcome = state
-        .db(move |db| db.create_invitation(&hash, email.as_ref(), admin, &actor, expires_at, now))
+        .db_as(&Authentication::of(&parts), move |db| {
+            db.create_invitation(&hash, email.as_ref(), admin, &actor, expires_at, now)
+        })
         .await?;
     let invitation = match outcome {
         InvitationOutcome::Created(invitation) => invitation,
@@ -241,7 +263,9 @@ async fn revoke_inner(
     let id: i64 = id.parse().map_err(|_not_a_number| missing())?;
     let now = state.now_millis();
     if state
-        .db(move |db| db.revoke_invitation(id, &actor, now))
+        .db_as(&Authentication::of(&parts), move |db| {
+            db.revoke_invitation(id, &actor, now)
+        })
         .await?
     {
         Ok(StatusCode::NO_CONTENT.into_response())
@@ -290,33 +314,51 @@ pub enum Issued {
     AdminAccount,
 }
 
+/// Why no reset link could be issued ([`issue_reset_link`]).
+#[derive(Debug)]
+pub enum LinkError {
+    /// The database refused or failed.
+    Database(stuffcloud_db::DbError),
+    /// The random source failed, or the expiry cannot be written.
+    Other(String),
+}
+
+impl fmt::Display for LinkError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Database(error) => error.fmt(f),
+            Self::Other(text) => f.write_str(text),
+        }
+    }
+}
+
 /// Issues a password reset link for `login` (`requested_by`: the admin who asked for it and the
 /// audit actor of the request, [`Authentication::actor`] (#317); `None` for the operator's
 /// command line). Shared by the API and `stuffcloud-app reset-link`.
 ///
 /// # Errors
 ///
-/// A sentence when the random source or the database fails.
+/// [`LinkError`] when the random source or the database fails.
 pub fn issue_reset_link(
     db: &stuffcloud_db::Database,
     app: &Origin,
     login: &Login,
     requested_by: Option<(i64, &str)>,
     now: i64,
-) -> Result<Issued, String> {
+) -> Result<Issued, LinkError> {
     let mut bytes = [0_u8; stuffcloud_core::token::TOKEN_BYTES];
-    getrandom::fill(&mut bytes).map_err(|error| error.to_string())?;
+    getrandom::fill(&mut bytes).map_err(|error| LinkError::Other(error.to_string()))?;
     let token = Token::from_bytes(bytes);
     let expires_at = now.saturating_add(RESET_TTL_MS);
     let issued = db
         .issue_password_reset(login, &token_hash(&token), requested_by, expires_at, now)
-        .map_err(|error| error.to_string())?;
+        .map_err(LinkError::Database)?;
     Ok(match issued {
         ResetIssue::Issued(_user) => Issued::Link(ResetLink {
             link: reset_link(app, &token),
             token: token.to_hex(),
             expires_at: rfc3339(expires_at)
-                .map_err(|_bad| "the expiry is out of range".to_owned())?,
+                .map_err(|_bad| LinkError::Other("the expiry is out of range".to_owned()))?,
         }),
         ResetIssue::UnknownUser => Issued::UnknownUser,
         ResetIssue::ServiceAccount => Issued::ServiceAccount,
@@ -341,17 +383,15 @@ async fn reset_inner(
     let app = state.auth().app_origin.clone();
     let now = state.now_millis();
     let issued = state
-        .db_outcome(move |db| {
-            Ok::<_, stuffcloud_db::DbError>(issue_reset_link(
-                db,
-                &app,
-                &login,
-                Some((admin, actor.as_str())),
-                now,
-            ))
-        })
+        .db_as(
+            &Authentication::of(&parts),
+            move |db| match issue_reset_link(db, &app, &login, Some((admin, actor.as_str())), now) {
+                Ok(issued) => Ok(Ok(issued)),
+                Err(LinkError::Database(error)) => Err(error),
+                Err(other) => Ok(Err(other)),
+            },
+        )
         .await?
-        .map_err(|error| Problem::internal(&error))?
         .map_err(|error| Problem::internal(&error))?;
     match issued {
         Issued::Link(link) => Ok((StatusCode::CREATED, Json(link)).into_response()),
@@ -397,6 +437,47 @@ pub async fn create_reset_link(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_debug_output_of_a_link_shows_no_token() {
+        let app = Origin::parse(b"https://app.example.com").unwrap();
+        let token = Token::from_bytes([7; 32]);
+        let created = InvitationCreated {
+            invitation: InvitationView {
+                id: 3,
+                email: None,
+                created_at: "2025-11-19T00:00:00Z".to_owned(),
+                expires_at: "2025-11-20T00:00:00Z".to_owned(),
+            },
+            token: token.to_hex(),
+            link: invitation_link(&app, &token),
+        };
+        assert_eq!(
+            format!("{created:?}"),
+            "InvitationCreated { invitation: InvitationView { id: 3, email: None, created_at: \"2025-11-19T00:00:00Z\", expires_at: \"2025-11-20T00:00:00Z\" }, .. }"
+        );
+        let link = ResetLink {
+            token: token.to_hex(),
+            link: reset_link(&app, &token),
+            expires_at: "2025-11-19T01:00:00Z".to_owned(),
+        };
+        assert_eq!(
+            format!("{link:?}"),
+            "ResetLink { expires_at: \"2025-11-19T01:00:00Z\", .. }"
+        );
+    }
+
+    #[test]
+    fn a_link_error_says_what_failed() {
+        assert_eq!(
+            LinkError::Database(stuffcloud_db::DbError::Poisoned).to_string(),
+            "the database connection is unusable after a panic"
+        );
+        assert_eq!(
+            LinkError::Other("no entropy".to_owned()).to_string(),
+            "no entropy"
+        );
+    }
 
     #[test]
     fn links_carry_the_token_after_the_hash() {
@@ -475,6 +556,7 @@ mod tests {
         let _previous = parts.extensions.insert(Authentication::Session(Session {
             id: 1,
             user: admin.clone(),
+            token_hash: [0; 32],
             csrf_hash: [0; 32],
             created_at: 0,
             last_seen_at: 0,

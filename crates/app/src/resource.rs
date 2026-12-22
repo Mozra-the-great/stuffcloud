@@ -350,7 +350,9 @@ pub async fn put<T: Writable + ToSchema + Send + 'static>(
         dry_run: query.dry_run,
     };
     let outcome = state
-        .db(move |db| db.put(kind, key, &canonical, &preconditions, &ctx))
+        .db_as(&Authentication::of(&parts), move |db| {
+            db.put(kind, key, &canonical, &preconditions, &ctx)
+        })
         .await?;
     let written = match outcome {
         PutOutcome::Written(written) => written,
@@ -394,7 +396,9 @@ pub async fn delete<T: Writable + ToSchema + Send + 'static>(
         dry_run: query.dry_run,
     };
     let outcome = state
-        .db(move |db| db.delete(kind, key, &preconditions, &ctx))
+        .db_as(&Authentication::of(parts), move |db| {
+            db.delete(kind, key, &preconditions, &ctx)
+        })
         .await?;
     let previous = match outcome {
         DeleteOutcome::Deleted { previous } => previous,

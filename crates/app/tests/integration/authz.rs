@@ -20,10 +20,11 @@ use stuffcloud_app::access::{Declared, operations, verify};
 use stuffcloud_app::auth::{ApiCaller, Authentication, start_session};
 use stuffcloud_app::server::{declared_routes, endpoints};
 use stuffcloud_app::state::Clock;
+use stuffcloud_app::tokens::issued;
 use stuffcloud_core::policy::Requirement;
 use stuffcloud_core::scope::Scopes;
 use stuffcloud_core::session::{Role, UserKind};
-use stuffcloud_db::{Session, User};
+use stuffcloud_db::{Session, User, WriteContext};
 use tower::ServiceExt;
 
 use crate::common::{EPOCH, Policy, TestApp, bearer, csrf_headers};
@@ -226,12 +227,16 @@ fn user(id: i64, role: Role, kind: UserKind) -> User {
 
 /// The caller as `authenticate` would hand it over at `now`: a fresh session was created at
 /// `now`, a stale one long before.
+///
+/// Only the guard looks at it: a route that writes looks the credential up again, so a caller that
+/// is let through needs a real one ([`real_authentication`]).
 fn authentication(caller: &Caller, id: i64, now: i64) -> Authentication {
     match caller {
         Caller::Anonymous => Authentication::Anonymous,
         Caller::Session { role, kind, fresh } => Authentication::Session(Session {
             id,
             user: user(id, *role, *kind),
+            token_hash: [0; 32],
             csrf_hash: [0; 32],
             created_at: if *fresh { now } else { 0 },
             last_seen_at: 0,
@@ -247,9 +252,42 @@ fn authentication(caller: &Caller, id: i64, now: i64) -> Authentication {
     }
 }
 
+/// [`authentication`] with an account and a new session or token in the database. A service account
+/// has no session to create, and none of its writes is ever let through.
+fn real_authentication(app: &TestApp, caller: &Caller, user: &User) -> Authentication {
+    match caller {
+        Caller::Session {
+            kind: UserKind::Person,
+            fresh,
+            ..
+        } => {
+            let created_at = if *fresh { EPOCH } else { EPOCH - 30 * 60_000 };
+            Authentication::Session(app.session_created_at(user.id, created_at).session)
+        }
+        Caller::Token { scopes, .. } => {
+            let context = WriteContext {
+                now: EPOCH,
+                actor: None,
+                dry_run: false,
+            };
+            let _ = app.db.revoke_all_tokens(user.id, &context).unwrap();
+            let hash = issued(&app.token_for(user.id, "matrix", scopes, None)).hash;
+            let token = app.db.token(user.id, "matrix", EPOCH).unwrap().unwrap();
+            Authentication::Token(ApiCaller {
+                owner: user.clone(),
+                scopes: token.scopes,
+                token_id: token.id,
+                expires_at: None,
+                token_hash: hash,
+            })
+        }
+        other => authentication(other, user.id, EPOCH),
+    }
+}
+
 /// The real routes, each behind its guard, without the cookie and CSRF middleware: a layer in
 /// front of them puts the given caller into the request, as `authenticate` would.
-fn router_for(app: &TestApp, authentication: Authentication) -> Router {
+pub(crate) fn router_for(app: &TestApp, authentication: Authentication) -> Router {
     let (routes, _declared) = endpoints(app.state.clone()).into_parts();
     routes
         .layer(from_fn(move |mut request: Request, next: Next| {
@@ -473,9 +511,20 @@ async fn the_matrix_every_caller_against_every_route() {
     let mut checked = 0;
     let mut refused = 0;
     for (index, (name, caller)) in callers().into_iter().enumerate() {
-        let id = i64::try_from(index).unwrap() + 1;
-        let router = router_for(&app, authentication(&caller, id, EPOCH));
+        let (role, kind) = match &caller {
+            Caller::Anonymous => (Role::User, UserKind::Person),
+            Caller::Session { role, kind, .. } | Caller::Token { role, kind, .. } => (*role, *kind),
+        };
+        let user = app
+            .db
+            .create_user(&format!("caller{index}"), kind, role, None, EPOCH)
+            .unwrap();
+        let mut router = router_for(&app, real_authentication(&app, &caller, &user));
         for route in &declared {
+            // A write may end the credential it was sent with (a logout, a revocation).
+            if route.method != Method::GET {
+                router = router_for(&app, real_authentication(&app, &caller, &user));
+            }
             let reply = router.clone().oneshot(request_for(route)).await.unwrap();
             let status = reply.status().as_u16();
             match expected(&caller, route.requirement) {
@@ -566,7 +615,16 @@ async fn a_token_with_admin_scopes_owned_by_a_non_admin_is_refused() {
         kind: UserKind::Person,
         scopes: all_admin,
     };
-    let router = router_for(&app, authentication(&caller, 2, EPOCH));
+    let admin = app
+        .db
+        .create_user("admin", UserKind::Person, Role::Admin, None, EPOCH)
+        .unwrap();
+    let authentication = real_authentication(&app, &caller, &admin);
+    let Authentication::Token(ApiCaller { token_id, .. }) = &authentication else {
+        panic!("{authentication:?}");
+    };
+    let actor = format!("user:{}/token:{token_id}", admin.id);
+    let router = router_for(&app, authentication);
     let put = Declared {
         method: Method::PUT,
         path: SETTINGS.to_owned(),
@@ -589,8 +647,11 @@ async fn a_token_with_admin_scopes_owned_by_a_non_admin_is_refused() {
             (Some("user:3"), "write:insufficient_role")
         ]
     );
-    let written = log.iter().find(|entry| entry.action == "created").unwrap();
-    assert_eq!(written.actor.as_deref(), Some("user:2/token:2"));
+    let written = log
+        .iter()
+        .find(|entry| entry.action == "created" && entry.key == "reserved-names")
+        .unwrap();
+    assert_eq!(written.actor.as_deref(), Some(actor.as_str()));
 }
 
 #[tokio::test]

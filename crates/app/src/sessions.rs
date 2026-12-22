@@ -158,7 +158,7 @@ fn no_session() -> Problem {
 async fn session_state(state: &AppState, request: Request<Body>) -> Result<Response, Problem> {
     let (parts, _body) = request.into_parts();
     let authentication = Authentication::of(&parts);
-    let session = authentication.session();
+    let mut session = authentication.session();
     let reusable = csrf_cookie(&parts.headers)
         .filter(|token| session.is_none_or(|session| bound_to(token, session)));
     let (token, fresh) = match reusable {
@@ -169,10 +169,18 @@ async fn session_state(state: &AppState, request: Request<Body>) -> Result<Respo
     // bind one: a cross-site navigation carries the Lax session cookie but not the Strict CSRF
     // cookie, and must not be able to replace the token the user's open tabs use (#135).
     let keep = fresh && may_bind_csrf(&parts.headers);
-    if let (true, Some(session)) = (keep, session) {
-        let id = session.id;
+    if let (true, Some(bound)) = (keep, session) {
+        let id = bound.id;
         let hash = token_hash(&token);
-        let _bound = state.db(move |db| db.set_session_csrf(id, &hash)).await?;
+        match state
+            .db_as(&authentication, move |db| db.set_session_csrf(id, &hash))
+            .await
+        {
+            Ok(_bound) => {}
+            // The session ended since the request was authenticated: the client has none.
+            Err(ended) if ended.kind() == ProblemKind::Unauthenticated => session = None,
+            Err(other) => return Err(other),
+        }
     }
     let body = match session {
         None => SessionState {
@@ -209,12 +217,12 @@ pub async fn get_session(State(state): State<AppState>, request: Request<Body>) 
 
 async fn end_session(state: &AppState, request: Request<Body>) -> Result<Response, Problem> {
     let (parts, _body) = request.into_parts();
-    let session = Authentication::of(&parts)
-        .session()
-        .cloned()
-        .ok_or_else(no_session)?;
+    let caller = Authentication::of(&parts);
+    let session = caller.session().cloned().ok_or_else(no_session)?;
     let now = state.now_millis();
-    let _ended = state.db(move |db| db.end_session(session.id, now)).await?;
+    let _ended = state
+        .db_as(&caller, move |db| db.end_session(session.id, now))
+        .await?;
     let mut response = StatusCode::NO_CONTENT.into_response();
     clear_cookies(&mut response);
     Ok(response)
@@ -243,16 +251,14 @@ pub async fn delete_session(State(state): State<AppState>, request: Request<Body
 
 async fn end_all_sessions(state: &AppState, request: Request<Body>) -> Result<Response, Problem> {
     let (parts, _body) = request.into_parts();
-    let session = Authentication::of(&parts)
-        .session()
-        .cloned()
-        .ok_or_else(no_session)?;
+    let caller = Authentication::of(&parts);
+    let session = caller.session().cloned().ok_or_else(no_session)?;
     let query = SessionsQuery::parse(parts.uri.query())
         .map_err(|error| Problem::with_detail(ProblemKind::BadRequest, error.to_string()))?;
     let now = state.now_millis();
     let user_id = session.user.id;
     let (ended, revoked) = state
-        .db(move |db| {
+        .db_as(&caller, move |db| {
             let who = actor(user_id);
             let token_who = session_actor(user_id);
             if query.revoke_tokens {

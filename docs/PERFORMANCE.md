@@ -269,6 +269,34 @@ The page stays responsive in every job (the work is in the worker). The acceptan
 is met for shrinking and for the transform pass; enlarging by half to 45 MP, the largest result the limit allows, is slow
 because every output pixel takes a four-by-four neighbourhood in plain JavaScript and the PNG encoder then writes 45 MP.
 
+**Memory of two large edits** (issue #279; `pnpm e2e:build && node perf/image-memory.ts [--width 5000 --height 5000]`, one to two minutes, Chromium 160
+on the same Windows 11 laptop, 2026-12-22). One or two JPEG pictures of 7071 x 7071 px = 50.0 MP (13.6 MB each) are added, "Rotate right" and "Save as PNG" are
+set, "Apply changes" is clicked, and the resident memory of every browser process (page, workers, GPU, network, browser; summed) is read from the
+operating system about every 100 ms until the downloads are offered. The baseline is taken with the pictures loaded and the preview drawn, before
+the click; "edit" is the highest sum minus that baseline. Every run is in a fresh browser; the table gives the range of three runs (of six for one 50 MP picture).
+The method counts what the operating system counts as resident (shared pages included) and can miss a spike shorter than its sampling. The numbers
+are for comparing two ways of doing the same work; a phone was not measured.
+
+| Work                                            | Edit memory (MiB) | Time         | Highest browser total (MiB) |
+| ----------------------------------------------- | ----------------- | ------------ | --------------------------- |
+| One 50 MP picture                               | 441 to 491        | 4.4 to 4.9 s | 1082                        |
+| Two 50 MP pictures, both at once (before)       | 1085 to 1125      | 4.9 to 5.4 s | 1719                        |
+| Two 50 MP pictures, one after the other (after) | 552 to 778        | 8.9 to 9.4 s | 1371                        |
+| One 25 MP picture                               | 221 to 281        | 2.4 s        | 756                         |
+| Two 25 MP pictures, both at once (after)        | 428 to 547        | 2.9 s        | 1058                        |
+
+An edit needs about 9 to 10 bytes a pixel on top of the baseline (the decoded picture, the turned copy and the encoder's copy). Two of the largest pictures
+at the same time took 1.1 GiB, more than twice as much as one, and a tab that goes over its limit is killed without an error the tool could put into a
+sentence. So the editor limits what it works on at once by pixels, not by jobs (`src/tools/image-edit/gate.ts`): 50 megapixels, the weight of an edit
+the larger of the picture and the result, of a preview the picture; reading a header holds no pixels and is not limited. Two pictures of 25 MP
+still run side by side; two of 50 MP go one after the other, which takes 350 MiB off the highest total and costs time (about 9 s instead of 5 s).
+The second edit does not come down to the memory of one, because something of the first stays behind (its finished PNG waits to be
+saved, and the browser frees the rest when it likes); this was not traced further.
+
+The follow-ups of #279 grow the script of `image-edit`: the texts of the touch choice and of the new status (German and English), the code that
+says them and follows the pointer, the gate, and the place kept for the preview. The unit-test build is 40896 B gzip
+(40896 + 140 B = 40.07 KiB), the production build 36560 B (35.70 KiB); by the rule the budget goes from 39 to 41 KiB. The assets (the worker, 5.16 KiB),
+the shell and the other tools do not change.
 
 Added with the image converter of T-15 (#20, [ADR 0021](adr/0021-image-convert-compress.md)). The tool's texts are its own scope
 (`src/i18n/tools/image-convert.ts`), so they travel with its chunk; the shell only gains the name, description and keywords. The rule is

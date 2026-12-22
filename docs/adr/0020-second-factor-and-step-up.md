@@ -1,7 +1,8 @@
 # ADR 0020: Second factor: TOTP, recovery codes and step-up re-authentication
 
 - Status: Partly superseded by [ADR 0025](0025-step-up-for-admin-reset-links.md) (decision 10, the
-  reset link without step-up; the rest stays accepted)
+  reset link without step-up) and [ADR 0027](0027-throttle-count-of-a-session.md) (decision 9, the
+  throttle count of a step-up and of the enrolment confirmation); the rest stays accepted
 - Date: 2026-12-09
 - Decided in: issue [#35](https://github.com/Mozra-the-great/stuffcloud/issues/35) (A-05),
   [SPEC 6](../SPEC.md#6-users-roles-and-authentication)
@@ -588,3 +589,35 @@ that must not match, and a test that the count of the reviewed site catches a ri
   and `crates/db/src/second_factor.rs`.
 - Migration `0007`: the rows go with the credential and hold no code, secret or address.
 - The numbers of sections 1 and 2 (the schedule, 3 in 10^6 per guess, 365 days).
+
+## Addendum: one transaction, the count in the answers, and smaller findings (2026-12-22, #305)
+
+The security review of the second factor found six points. The first, the throttle count of a
+step-up, changes decision 9 and is [ADR 0027](0027-throttle-count-of-a-session.md). The others fill
+gaps and are recorded here.
+
+- **The code and the session are one transaction.** The second step of a login committed the use of
+  the code first and created the session afterwards. An error in between answered 500, spent the
+  code (a recovery code for good) and counted as a wrong attempt. `Database::complete_second_step`
+  now checks the factor, uses it up, ends the challenge and stores the session in one immediate
+  transaction. The step-up already was one transaction.
+- **What can fail is done first.** The names of the account, the new tokens, the recovery codes as
+  the answer shows them and every timestamp are made before the commit. An error of the server on
+  the way (database, random source) refunds the attempt in the throttles, because it says nothing
+  about the code. A refusal of the code is still a failure.
+- **The password check of #307 is part of it.** The second step compared the stored hash with the one
+  it had read before the code check. Every change and reset of the password ends the open
+  challenges in its own transaction (addendum #284), so a challenge that is still there inside the
+  second step's transaction proves the password it was opened for. The separate comparison and its
+  function are gone; its test runs against the new transaction. It also refused a login by
+  mistake when a parallel login stored the same password under new hashing parameters.
+- **The answers say how many recovery codes are left** (decision 6): `recovery_codes_remaining` in
+  the answer of the second login step and of a step-up, only when a recovery code was used. The
+  command line has no command for either step; `2fa-status` shows the number.
+- **A clock that was set back.** The end of the step-up window counted from the later of login and
+  step-up. With the clock behind the login a step-up counted for nothing, and the route
+  answered 500 after the rotation. The step-up mark alone decides once there is one. A login in the
+  future still proves nothing.
+- **No secret in `Debug`.** The requests and answers that carry a secret, a code, a challenge or a
+  CSRF token print their other fields only, with a test for each type.
+- **One answer for a session that ended meanwhile**: 401 "the session has ended" from the step-up too.

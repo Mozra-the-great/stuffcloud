@@ -2080,7 +2080,7 @@
         },
         "responses": {
           "200": {
-            "description": "Logged in: the new session and its CSRF token (sets both cookies; the previous session of the browser has ended)",
+            "description": "Logged in: the new session and its CSRF token (sets both cookies; the previous session of the browser has ended). `recovery_codes_remaining` says how many recovery codes are left when one was used",
             "content": {
               "application/json": {
                 "schema": {
@@ -2639,7 +2639,7 @@
         },
         "responses": {
           "200": {
-            "description": "The session counts as freshly authenticated until `expires_at`, and it got new tokens (both cookies are set, the new CSRF token is in the body; the old session token and CSRF token are dead)",
+            "description": "The session counts as freshly authenticated until `expires_at`, and it got new tokens (both cookies are set, the new CSRF token is in the body; the old session token and CSRF token are dead). `recovery_codes_remaining` says how many recovery codes are left when one was used",
             "content": {
               "application/json": {
                 "schema": {
@@ -2659,7 +2659,7 @@
             }
           },
           "401": {
-            "description": "No session",
+            "description": "Not authenticated, or the session ended while the request was handled (nothing was changed)",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -5867,6 +5867,15 @@
             "description": "Send this in the `X-CSRF-Token` header of every write (the browser keeps the matching\ncookie).",
             "example": "0f1e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c4b5a69788796a5b4c3d2e1f0"
           },
+          "recovery_codes_remaining": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "How many recovery codes are left; only in the answer to a login that a recovery code completed (`GET /api/v1/account/second-factor` always says it).",
+            "minimum": 0
+          },
           "session": {
             "oneOf": [
               {
@@ -6075,6 +6084,15 @@
           "expires_at": {
             "type": "string",
             "description": "Until when the session counts as freshly authenticated (RFC 3339, UTC)."
+          },
+          "recovery_codes_remaining": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "How many recovery codes are left; only when the step-up used one (`GET /api/v1/account/second-factor` always says it).",
+            "minimum": 0
           }
         }
       },

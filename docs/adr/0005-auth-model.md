@@ -569,3 +569,8 @@ hashing slot in `crates/app/src/accounts.rs`, the cancelled request in `crates/a
 `crates/app/tests/integration/accounts.rs` and `mail.rs`, the migration test in
 `crates/db/src/migrate.rs`, and for the proxy rule a unit, property and regression test, the fuzz
 target `forwarded_for` and two seeds.
+
+*Superseded in part by [ADR 0027](0027-throttle-count-of-a-session.md) (#305): a password change
+counts with the attempts from the account's sessions, without the known-address exemption. The second login
+step needs no comparison of the password any more (`create_session_for_password` is gone): its code
+check and its session are one transaction ([ADR 0020](0020-second-factor-and-step-up.md) addendum).*

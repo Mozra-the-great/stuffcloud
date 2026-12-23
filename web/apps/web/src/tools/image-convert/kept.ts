@@ -28,11 +28,10 @@ function sentence(keys: Sentences, about: (field: CreditField) => boolean): Mess
 
 /** What of the wanted details stands in a result, word for word, and what the original did not have; empty when nothing was wanted. */
 export function keptText(keep: KeepCredits, kept: Credits): string {
-  const params = { author: kept.author ?? '', copyright: kept.copyright ?? '' };
   return [
     sentence(KEPT, (field) => kept[field] !== undefined),
     sentence(MISSING, (field) => keep[field] && kept[field] === undefined),
   ]
-    .flatMap((key) => (key === undefined ? [] : [t(key, params)]))
+    .flatMap((key) => (key === undefined ? [] : [t(key, { ...kept })]))
     .join(' ');
 }

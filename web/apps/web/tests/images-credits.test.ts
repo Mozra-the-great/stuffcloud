@@ -41,9 +41,9 @@ describe('the byte helpers', () => {
     const joined = join(ascii('ab'), new Uint8Array([1]), []);
     expect(Array.from(joined)).toEqual([97, 98, 1]);
     const r = new Reader(joined, false);
-    expect(Array.from(take(r, 1, 2))).toEqual([98, 1]);
-    expect(take(r, 3, 0)).toHaveLength(0);
-    expect(() => take(r, 1, 3)).toThrow(ShortRead);
+    expect(Array.from(take(r.bytes, 1, 2))).toEqual([98, 1]);
+    expect(take(r.bytes, 3, 0)).toHaveLength(0);
+    expect(() => take(r.bytes, 1, 3)).toThrow(ShortRead);
   });
 });
 
@@ -85,8 +85,8 @@ describe('decodeText', () => {
 
 describe('creditsOf and pickCredits', () => {
   it('leave out what has no text', () => {
-    expect(creditsOf({ author: [' '], copyright: ['x'] })).toEqual({ copyright: 'x' });
-    expect(creditsOf({ author: ['a'], copyright: [] })).toEqual({ author: 'a' });
+    expect(creditsOf({ author: [' '], copyright: ['x'] })).toStrictEqual({ copyright: 'x' });
+    expect(creditsOf({ author: ['a'], copyright: [] })).toStrictEqual({ author: 'a' });
   });
 
   it('take each wanted field from the first source that has it, and no other field', () => {
@@ -171,6 +171,10 @@ describe('readExifCredits', () => {
     const more = new Uint8Array(block);
     more.set([0xff, 0xff], 8);
     expect(readExifCredits(more)).toEqual(NAMES);
+    // One that claims none has none, whatever stands behind the count.
+    const none = exifBlock([textEntry(0x013b, 'Jane Example')]);
+    none.set([0, 0], 8);
+    expect(readExifCredits(none)).toEqual({});
     expect(readExifCredits(block.subarray(0, 10 + 2 * 12))).toEqual({});
     // A directory outside the block, and one that starts at the header itself: no loop, no text.
     for (const start of [0xffffffff, 0]) {
@@ -205,8 +209,9 @@ describe('writeExifCredits', () => {
         ),
       ),
     );
-    expect(Array.from((writeExifCredits({ author: 'a' }) ?? []).slice(18, 22))).toEqual([
-      97, 0, 0, 0,
+    // A short value fills its place in the entry, and the end of the directory follows.
+    expect(Array.from((writeExifCredits({ author: 'a' }) ?? []).slice(18))).toEqual([
+      97, 0, 0, 0, 0, 0, 0, 0,
     ]);
   });
 

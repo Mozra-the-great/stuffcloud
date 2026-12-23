@@ -1,13 +1,13 @@
-import { ShortRead, type Reader } from './sniff.ts';
+import { ShortRead } from './sniff.ts';
 
 /** Small helpers to take blocks out of a file and to write new ones (ADR 0028). */
 
 /** `length` bytes from `at` on (a view, not a copy); throws `ShortRead` when they are not all there. */
-export function take(r: Reader, at: number, length: number): Uint8Array {
-  if (at + length > r.length) {
+export function take(bytes: Uint8Array, at: number, length: number): Uint8Array {
+  if (at + length > bytes.length) {
     throw new ShortRead();
   }
-  return r.bytes.subarray(at, at + length);
+  return bytes.subarray(at, at + length);
 }
 
 /** `value` as `size` bytes, the most significant first. */

@@ -107,6 +107,12 @@ describe('attachExif', () => {
       expect(made).toEqual(riff(header(0x08), file.subarray(12), riffChunk('EXIF', EXIF)));
     });
 
+    it('looks for that bit in a lossless picture only', () => {
+      const picture = riffChunk('VP8 ', bytes([1, 2, 3, 4, 0x10, 6]));
+      const made = attachExif(riff(picture), 'webp', EXIF, SIZE);
+      expect(made).toEqual(riff(header(0x08), picture, riffChunk('EXIF', EXIF)));
+    });
+
     it('says that a lossless picture is transparent when its own header does', () => {
       for (const [bit, flags] of [
         [0x10, 0x18],
@@ -152,6 +158,8 @@ describe('AVIF from the real encoder', () => {
       const before = tables(file);
       const after = tables(made);
       expect(after.items).toHaveLength(before.items.length + 1);
+      expect(before.count).toBe(before.items.length);
+      expect(after.count).toBe(after.items.length);
       before.items.forEach((item, at) => {
         expect(after.items[at]?.id).toBe(item.id);
         expect(Array.from(after.items[at]?.data ?? [])).toEqual(Array.from(item.data));
@@ -215,6 +223,8 @@ describe('AVIF from the real encoder', () => {
 /** The items of an AVIF file of libavif, read here with plain offsets (iloc version 0, one piece each). */
 function tables(file: Uint8Array): {
   items: { id: number; data: Uint8Array }[];
+  /** The number of items the other list (`iinf`) claims. */
+  count: number;
   links: Uint8Array;
   box: (type: string) => Uint8Array;
 } {
@@ -232,5 +242,7 @@ function tables(file: Uint8Array): {
       data: file.subarray(from, from + list.getUint32(4 + n * 14 + 10)),
     };
   });
-  return { items, links: find('iref').subarray(12), box: find };
+  const claimed = find('iinf').subarray(12, 14);
+  const count = (claimed[0] ?? 0) * 256 + (claimed[1] ?? 0);
+  return { items, count, links: find('iref').subarray(12), box: find };
 }

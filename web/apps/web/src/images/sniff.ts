@@ -80,7 +80,12 @@ export class Reader {
   }
 }
 
-function startsWith(bytes: Uint8Array, at: number, text: readonly number[] | string): boolean {
+/** Whether the bytes from `at` on are `text` (characters) or the given byte values. */
+export function startsWith(
+  bytes: Uint8Array,
+  at: number,
+  text: readonly number[] | string,
+): boolean {
   const expected = typeof text === 'string' ? Array.from(text, (char) => char.charCodeAt(0)) : text;
   return expected.every((byte, n) => bytes[at + n] === byte);
 }

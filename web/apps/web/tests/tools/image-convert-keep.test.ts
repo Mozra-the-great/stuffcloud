@@ -330,6 +330,14 @@ describe('watchPresses', () => {
     expect(passed).toBe(false);
   });
 
+  it('leaves no timer behind when it is stopped right after a release', () => {
+    fire('pointerdown');
+    fire('pointerup');
+    expect(vi.getTimerCount()).toBe(1);
+    gate.stop();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
   it('lets everything through and listens no more once it is stopped', async () => {
     fire('pointerdown');
     await ask();

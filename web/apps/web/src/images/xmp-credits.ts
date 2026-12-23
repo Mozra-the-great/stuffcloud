@@ -48,8 +48,8 @@ export function readXmpCredits(packet: Uint8Array): Credits {
           texts.author.push(author);
         }
         // The copyright is one text in several languages: the first one is the default.
-        const [rights = ''] = itemsOf(description['dc:rights'] ?? description['@_dc:rights']);
-        texts.copyright.push(rights);
+        const rights = itemsOf(description['dc:rights'] ?? description['@_dc:rights']);
+        texts.copyright.push(...rights.slice(0, 1));
       }
     }
   }

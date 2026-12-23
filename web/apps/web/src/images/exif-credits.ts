@@ -26,7 +26,7 @@ const FIRST_ENTRY = 10;
 function textsOf(r: Reader, entry: number, field: CreditField): string[] {
   const length = r.u32(entry + 4);
   // A value of up to four bytes stands in the entry, a longer one where the entry points to.
-  const value = take(r, length <= 4 ? entry + 8 : r.u32(entry + 8), length);
+  const value = take(r.bytes, length <= 4 ? entry + 8 : r.u32(entry + 8), length);
   return decodeText(value)
     .split('\0')
     .slice(0, field === 'copyright' ? 2 : 1);

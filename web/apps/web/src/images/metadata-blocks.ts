@@ -1,7 +1,7 @@
 import { boxes, child, typeAt, type AnyImageInfo, type Box } from './avif.ts';
 import { take } from './bytes.ts';
 import { HEADER_BYTES } from './limits.ts';
-import { attempt, Reader, ShortRead } from './sniff.ts';
+import { attempt, Reader, ShortRead, startsWith } from './sniff.ts';
 
 /**
  * Where a picture file keeps its metadata: finds the blocks that can name an author or a copyright
@@ -28,9 +28,7 @@ const XMP_HEADER = `${SCHEME}//ns.adobe.com/xap/1.0/\0`;
 
 /** An EXIF block without the `Exif\0\0` some formats (and some writers of the others) put in front of it. */
 function bare(block: Uint8Array): Uint8Array {
-  return new Reader(block, false).starts(0, EXIF_HEADER)
-    ? block.subarray(EXIF_HEADER.length)
-    : block;
+  return startsWith(block, 0, EXIF_HEADER) ? block.subarray(EXIF_HEADER.length) : block;
 }
 
 function jpegBlocks(bytes: Uint8Array, add: Add): void {
@@ -52,11 +50,10 @@ function jpegBlocks(bytes: Uint8Array, add: Add): void {
     if (length < 2) {
       return;
     }
-    const body = take(r, at + 4, length - 2);
-    const segment = new Reader(body, false);
-    if (marker === 0xe1 && segment.starts(0, EXIF_HEADER)) {
+    const body = take(r.bytes, at + 4, length - 2);
+    if (marker === 0xe1 && startsWith(body, 0, EXIF_HEADER)) {
       add('exif', bare(body));
-    } else if (marker === 0xe1 && segment.starts(0, XMP_HEADER)) {
+    } else if (marker === 0xe1 && startsWith(body, 0, XMP_HEADER)) {
       add('xmp', body.subarray(XMP_HEADER.length));
     } else if (marker === 0xed) {
       add('iptc', body);
@@ -106,7 +103,7 @@ function pngBlocks(bytes: Uint8Array, add: Add): void {
     if (type === 'IEND') {
       return;
     }
-    const data = take(r, at + 8, length);
+    const data = take(r.bytes, at + 8, length);
     if (type === 'eXIf') {
       add('exif', bare(data));
     } else if (type === 'tEXt' || type === 'iTXt') {
@@ -123,9 +120,9 @@ function webpBlocks(bytes: Uint8Array, add: Add): void {
     const type = typeAt(r, at);
     const length = r.u32(at + 4);
     if (type === 'EXIF') {
-      add('exif', bare(take(r, at + 8, length)));
+      add('exif', bare(take(r.bytes, at + 8, length)));
     } else if (type === 'XMP ') {
-      add('xmp', take(r, at + 8, length));
+      add('xmp', take(r.bytes, at + 8, length));
     }
     at += 8 + length + (length % 2);
   }
@@ -167,8 +164,9 @@ function itemData(r: Reader, file: Uint8Array, meta: Box, id: number): Uint8Arra
     const item = number(at);
     at += wide;
     // Where the offsets count from: 0 is this file, 1 the `idat` box, 2 another item.
-    const method = version === 0 ? 0 : r.u16(at) & 15;
-    at += version === 0 ? 0 : 2;
+    // Version 0 has no such field.
+    const [method, skip] = version === 0 ? [0, 0] : [r.u16(at) & 15, 2];
+    at += skip;
     const reference = r.u16(at);
     const base = sized(r, at + 2, baseSize);
     at += 2 + baseSize;
@@ -181,7 +179,7 @@ function itemData(r: Reader, file: Uint8Array, meta: Box, id: number): Uint8Arra
       }
       const offset = sized(r, at + indexSize, offsetSize);
       const length = sized(r, at + indexSize + offsetSize, lengthSize);
-      return take(new Reader(file, false), (idat?.start ?? 0) + base + offset, length);
+      return take(file, (idat?.start ?? 0) + base + offset, length);
     }
     at += pieces * (indexSize + offsetSize + lengthSize);
   }
@@ -203,8 +201,7 @@ function itemOf(r: Reader, infe: Box): { id: number; kind: 'exif' | 'xmp' } | un
   }
   // After the type: a name and the content type, each with a zero byte at its end.
   const rest = r.bytes.subarray(typeStart + 4, infe.end);
-  const mime = new Reader(rest.subarray(afterZero(rest, 0)), false);
-  return type === 'mime' && mime.starts(0, 'application/rdf+xml\0')
+  return type === 'mime' && startsWith(rest, afterZero(rest, 0), 'application/rdf+xml\0')
     ? { id, kind: 'xmp' }
     : undefined;
 }
@@ -213,16 +210,19 @@ function avifBlocks(bytes: Uint8Array, add: Add): void {
   // The lists of an AVIF file stand in the part that was read to find out what it is (`checkHeader`); only the data may be further back.
   const r = new Reader(bytes.subarray(0, HEADER_BYTES), false);
   const meta = boxes(r, 0, r.length).find((box) => box.type === 'meta');
-  const iinf = meta === undefined ? undefined : child(r, meta, 'iinf', 4);
-  if (meta === undefined || iinf === undefined) {
+  if (meta === undefined) {
+    return;
+  }
+  const iinf = child(r, meta, 'iinf', 4);
+  if (iinf === undefined) {
     return;
   }
   // A full box (4 bytes), then the number of items: 2 bytes in version 0, 4 in the others.
   const first = iinf.start + (r.u8(iinf.start) === 0 ? 6 : 8);
   // One item of each kind is looked up, so a list of thousands does not read the item table thousands of times.
-  const items = boxes(r, first, iinf.end).flatMap((infe) => itemOf(r, infe) ?? []);
+  const items = boxes(r, first, iinf.end).map((infe) => itemOf(r, infe));
   for (const kind of ['exif', 'xmp'] as const) {
-    const item = items.find((candidate) => candidate.kind === kind);
+    const item = items.find((candidate) => candidate?.kind === kind);
     const data = item === undefined ? undefined : attempt(() => itemData(r, bytes, meta, item.id));
     if (data === undefined) {
       continue;

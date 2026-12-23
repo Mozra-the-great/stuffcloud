@@ -34,7 +34,7 @@ function iptcOf(r: Reader): Uint8Array {
     const sizeAt = at + 6 + even(1 + r.u8(at + 6));
     const size = r.u32(sizeAt);
     if (type === IPTC) {
-      return take(r, sizeAt + 4, size);
+      return take(r.bytes, sizeAt + 4, size);
     }
     at = sizeAt + 4 + even(size);
   }
@@ -53,7 +53,7 @@ export function readIptcCredits(body: Uint8Array): Credits {
         if (length >= EXTENDED) {
           return;
         }
-        const value = take(r, at + 5, length);
+        const value = take(r.bytes, at + 5, length);
         const field = FIELDS.get(r.u16(at + 1));
         if (field !== undefined) {
           texts[field].push(decodeText(value));

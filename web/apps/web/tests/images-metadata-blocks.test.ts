@@ -109,6 +109,9 @@ describe('JPEG', () => {
     // A length of 1 would put the next marker on the length itself.
     expect(kinds(bytes(start, [0xff, 0xe5, 0, 1], exif), 'jpeg')).toEqual([]);
     expect(kinds(bytes(start, [0xff, 0xe5, 0, 0], exif), 'jpeg')).toEqual([]);
+    // Not even an empty IPTC block.
+    expect(kinds(bytes(start, [0xff, 0xed, 0, 1]), 'jpeg')).toEqual([]);
+    expect(kinds(bytes(start, [0xff, 0xed, 0, 2]), 'jpeg')).toEqual(['iptc']);
     expect(kinds(bytes(start, [0], exif), 'jpeg')).toEqual([]);
     const lie = bytes(start, segment(0xe5, bytes([0])), [0], exif);
     expect(kinds(lie, 'jpeg')).toEqual([]);
@@ -265,6 +268,51 @@ describe('AVIF', () => {
     expect(kinds(bytes(ftyp, fullBox('meta', 0, iloc)), 'avif')).toEqual([]);
     expect(kinds(bytes(ftyp, fullBox('meta', 0, iinf)), 'avif')).toEqual([]);
     expect(kinds(bytes(ftyp, fullBox('meta', 0, iinf, iloc)), 'avif')).toEqual([]);
+  });
+
+  /** A file with the given lists and an item table with entries of 14 bytes: number, this file, one piece, position, length. */
+  const listed = (infes: Uint8Array[], iloc: Uint8Array, ...more: Uint8Array[]): Uint8Array =>
+    bytes(
+      box('ftyp', 'avif', u32(0)),
+      fullBox('meta', 0, fullBox('iinf', 0, [0, infes.length], ...infes), iloc, ...more),
+    );
+  const place = (id: number, at: number, length: number): Uint8Array =>
+    bytes([0, id, 0, 0, 0, 1], u32(at), u32(length));
+  const exifItem = fullBox('infe', 2, [0, 1, 0, 0], 'Exif', [0]);
+  const xmpItem = fullBox('infe', 2, [0, 2, 0, 0], 'mime', [0], 'application/rdf+xml', [0]);
+
+  it('reads as many entries of the item table as it says, and no more', () => {
+    const table = (count: number): Uint8Array =>
+      fullBox('iloc', 0, [0x44, 0, 0, count], place(7, 0, 4), place(1, 0, 4));
+    expect(kinds(listed([exifItem], table(2)), 'avif')).toEqual(['exif']);
+    expect(kinds(listed([exifItem], table(1)), 'avif')).toEqual([]);
+    expect(kinds(listed([exifItem], table(0)), 'avif')).toEqual([]);
+  });
+
+  it('keeps the XMP item when the EXIF item is too short to have a start', () => {
+    const table = fullBox('iloc', 0, [0x44, 0, 0, 2], place(1, 0, 3), place(2, 0, 3));
+    expect(kinds(listed([exifItem, xmpItem], table), 'avif')).toEqual(['xmp']);
+  });
+
+  it('knows no item by a type or a content type that stands in another place', () => {
+    const table = fullBox('iloc', 0, [0x44, 0, 0, 1], place(1, 0, 4));
+    // Version 1 has a name here, not a type.
+    const named = fullBox('infe', 1, u32(1), [0, 0], 'Exif', [0]);
+    expect(kinds(listed([named], table), 'avif')).toEqual([]);
+    const other = fullBox('infe', 2, [0, 1, 0, 0], 'abcd', [0], 'application/rdf+xml', [0]);
+    expect(kinds(listed([other], table), 'avif')).toEqual([]);
+  });
+
+  it('counts from the start of the file when the item says so, also next to an "idat" box', () => {
+    const table = fullBox('iloc', 0, [0x44, 0, 0, 1], place(2, 4, 4));
+    const file = listed([xmpItem], table, box('idat', 'other data'));
+    expect(textOf(file, 'avif', 'xmp')).toBe('ftyp');
+  });
+
+  it('takes no number of two bytes for one of eight', () => {
+    // Read as eight bytes, the position would be zero and the size of the next box.
+    const table = fullBox('iloc', 0, [0x24, 0, 0, 1, 0, 2, 0, 0, 0, 1], [0, 0], u32(0));
+    expect(kinds(listed([xmpItem], table, box('free')), 'avif')).toEqual([]);
   });
 
   it('gives up quickly on an item table that claims more entries than it has', () => {

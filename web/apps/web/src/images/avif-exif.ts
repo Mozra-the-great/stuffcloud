@@ -38,7 +38,7 @@ function contentOf(r: Reader, found: Box | undefined): Uint8Array {
   if (found === undefined || r.u8(found.start) !== 0) {
     throw new AvifStructureError();
   }
-  return take(r, found.start + 4, found.end - found.start - 4);
+  return take(r.bytes, found.start + 4, found.end - found.start - 4);
 }
 
 function insert(r: Reader, exif: Uint8Array): Uint8Array<ArrayBuffer> {
@@ -86,7 +86,7 @@ function insert(r: Reader, exif: Uint8Array): Uint8Array<ArrayBuffer> {
       'meta',
       PLAIN,
       // `hdlr` comes first, as it has to; the order of the others is free.
-      ...others.map((found) => take(r, found.start - 8, found.end - found.start + 8)),
+      ...others.map((found) => take(r.bytes, found.start - 8, found.end - found.start + 8)),
       locations,
       iinf,
       iref,
@@ -94,9 +94,9 @@ function insert(r: Reader, exif: Uint8Array): Uint8Array<ArrayBuffer> {
   // The size does not depend on the numbers, so a first pass tells how far the picture data moves.
   const growth = metaWith(iloc(0, 0)).length - (meta.end - meta.start + 8);
   return join(
-    take(r, 0, meta.start - 8),
+    take(r.bytes, 0, meta.start - 8),
     metaWith(iloc(growth, r.length + growth + 8)),
-    take(r, meta.end, r.length - meta.end),
+    take(r.bytes, meta.end, r.length - meta.end),
     // The distance to the TIFF header (none), then the block.
     box('mdat', PLAIN, exif),
   );

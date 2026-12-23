@@ -293,7 +293,7 @@ describe('image-convert', () => {
   });
 
   it('keeps the place of the comparison while it is made, so the settings below do not move', async () => {
-    const { user } = await open([image(png(3000, 1500), 'wide.png')]);
+    const { user } = await open([image(png(1100, 550), 'wide.png')]);
     const place = (): string | undefined =>
       document.querySelector<HTMLElement>('.stage')?.getAttribute('style') ?? undefined;
     expect(screen.getByText('Converting for the preview…')).toBeDefined();

@@ -109,6 +109,9 @@ permission; it grants only what it has itself (A-08, ADR 0023).
 | DELETE | `/api/v1/settings/tokens` | `admin:settings:write` |
 | GET | `/api/v1/settings/tokens` | public |
 | PUT | `/api/v1/settings/tokens` | `admin:settings:write` |
+| DELETE | `/api/v1/settings/tools` | `admin:settings:write` |
+| GET | `/api/v1/settings/tools` | public |
+| PUT | `/api/v1/settings/tools` | `admin:settings:write` |
 | DELETE | `/api/v1/tokens` | `tokens:write` |
 | GET | `/api/v1/tokens` | `tokens:read` |
 | DELETE | `/api/v1/tokens/{name}` | `tokens:write` |

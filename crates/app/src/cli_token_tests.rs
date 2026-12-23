@@ -463,10 +463,8 @@ fn a_problem_reads_as_one_message() {
     );
 }
 
-/// Every token and service-account operation of the API with its host command. The settings
-/// group `tokens` is set like every other settings group: through the API and the bootstrap
-/// file; its command arrives with the `stuffcloud` client (H-13, #57).
-const PARITY: [(&str, &str); 17] = [
+/// Every token and service-account operation of the API with its host command.
+const PARITY: [(&str, &str); 20] = [
     ("listTokens", "token list [<login>]"),
     ("getToken", "token get <login> <name>"),
     ("putToken", "token put <login> <name>"),
@@ -484,22 +482,9 @@ const PARITY: [(&str, &str); 17] = [
     ("getServiceAccount", "service-account get <login>"),
     ("putServiceAccount", "service-account put <login>"),
     ("deleteServiceAccount", "service-account delete <login>"),
-];
-
-/// Operations about tokens without a host command, each with its reason.
-const EXCEPTIONS: [(&str, &str); 3] = [
-    (
-        "getTokenSettings",
-        "a settings group: the API and the bootstrap file; the client command comes with H-13",
-    ),
-    (
-        "putTokenSettings",
-        "a settings group: the API and the bootstrap file; the client command comes with H-13",
-    ),
-    (
-        "deleteTokenSettings",
-        "a settings group: the API and the bootstrap file; the client command comes with H-13",
-    ),
+    ("getTokenSettings", "settings get <group>"),
+    ("putTokenSettings", "settings put <group>"),
+    ("deleteTokenSettings", "settings delete <group>"),
 ];
 
 #[test]
@@ -514,18 +499,11 @@ fn every_token_operation_has_a_host_command() {
             let _new = documented.insert(operation["operationId"].as_str().unwrap().to_owned());
         }
     }
-    let covered: BTreeSet<String> = PARITY
-        .iter()
-        .map(|(id, _)| (*id).to_owned())
-        .chain(EXCEPTIONS.iter().map(|(id, _)| (*id).to_owned()))
-        .collect();
+    let covered: BTreeSet<String> = PARITY.iter().map(|(id, _)| (*id).to_owned()).collect();
     assert_eq!(documented, covered);
-    assert_eq!(documented.len(), PARITY.len() + EXCEPTIONS.len());
+    assert_eq!(documented.len(), PARITY.len());
     // Every command is in the usage text, so `run` knows it.
     for (id, command) in PARITY {
         assert!(USAGE.contains(command), "{id}: {command}");
-    }
-    for (id, reason) in EXCEPTIONS {
-        assert!(!reason.is_empty(), "{id}");
     }
 }

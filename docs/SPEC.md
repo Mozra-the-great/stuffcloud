@@ -472,8 +472,10 @@ Authentication
 Each tool is a **module with a manifest** (id, category, i18n keys for name, description
 and search keywords, sticker, lazy-loaded entry, `runsIn: client|server`, required browser
 capabilities, size budget; ADR 0012). The registry builds navigation, search and routes from the
-manifests, and a manifest that breaks the schema fails the build. Admins can disable tools (a
-configuration file until the admin toggle of A-09). All v1 tools run **client-side**; nothing is
+manifests, and a manifest that breaks the schema fails the build. Tools can be switched off,
+for a build in `tools.config.json` and by an admin in the settings group `tools` (`disabled`: a list of ids, public `GET`,
+`admin:settings:write` to change it; ADR 0038). Both only take tools away, and the app never waits for the setting (it does
+not read it yet). All v1 tools run **client-side**; nothing is
 uploaded: the schema requires `fileContent: "stays-in-browser"` and refuses `runsIn: "server"`.
 
 Library candidates (license must be verified per version before adoption):
@@ -755,8 +757,8 @@ configuration can be managed as code.
   host's database as the operator: `stuffcloud-app token list|get|put|rotate|revoke|revoke-all` and
   `service-account list|get|put|delete` (A-08) cover every token and service-account
   operation with the API's JSON documents, and a test keeps them in step with the OpenAPI
-  document (the settings group `tokens` is a listed exception: API and bootstrap file); so do
-  `user list|get|put` and `reset-link` for the accounts of persons (A-09).
+  document; so do `user list|get|put` and `reset-link` for the accounts of persons and
+  `settings get|put|delete <group>` for every settings group (A-09, ADR 0038).
 
 ### 10.6 Declarative configuration
 - A configuration file (`stuffcloud.yaml`, YAML or JSON, with a `version` field) lists the

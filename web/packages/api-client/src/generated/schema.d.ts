@@ -4866,7 +4866,7 @@ export interface operations {
                     readonly "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description The code is wrong, or the challenge is unknown, used up (five wrong codes) or expired: the same answer for all of them */
+            /** @description The code is wrong, or the challenge is unknown, used up (five wrong codes or passkeys) or expired: the same answer for all of them */
             readonly 401: {
                 headers: {
                     readonly [name: string]: unknown;

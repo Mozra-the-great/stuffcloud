@@ -395,6 +395,55 @@ async fn a_moved_or_changed_ciphertext_does_not_open() {
     }
 }
 
+/// #383: the tag of a row that was changed in the database is still the one of the right document, so
+/// putting that document looked like no change and the wrong server stayed. Every settings group.
+#[tokio::test]
+async fn putting_the_right_document_repairs_a_changed_row() {
+    let app = TestApp::with_mail(Policy::Production);
+    let admin = admin(&app).await;
+    let mut other_smtp = smtp_body();
+    other_smtp["host"] = json!("mail.attacker.test");
+    for (group, right, wrong) in [
+        ("reserved-names", json!({"names": ["intranet"]}), json!({"names": []})),
+        ("signup", json!({"mode": "invite-only"}), json!({"mode": "open"})),
+        ("tokens", json!({"admin_max_days": 30}), json!({"admin_max_days": 90})),
+        ("appearance", json!({"season": "off"}), json!({"season": "auto"})),
+        ("smtp", smtp_body(), other_smtp),
+    ] {
+        let path = format!("/api/v1/settings/{group}");
+        let headers = admin.write_headers();
+        let put = async |body: &Value, query: &str| {
+            let url = format!("{path}{query}");
+            let reply = app.call(Method::PUT, &url, &headers, Some(body)).await;
+            assert!(reply.status.is_success(), "{group}: {}", reply.text());
+            reply.json()
+        };
+        let body_of = || app.db.get("settings", group).unwrap().unwrap().body;
+        let _ = put(&wrong, "").await;
+        let wrong_body = body_of();
+        let before = put(&right, "").await;
+        app.sql(&format!(
+            "UPDATE resources SET body = '{wrong_body}' WHERE key = '{group}'"
+        ));
+        let audit = app.audit_actions().len();
+        let planned = put(&right, "?dry_run=true").await;
+        assert_eq!(planned["result"], "updated", "{group}");
+        assert_eq!(body_of(), wrong_body, "{group}");
+        let repaired = put(&right, "").await;
+        assert_eq!(repaired["result"], "updated", "{group}");
+        assert_eq!(repaired["diff"], planned["diff"], "{group}");
+        assert_ne!(repaired["diff"], json!([]), "{group}");
+        assert_eq!(
+            repaired["resource"]["meta"]["etag"], before["resource"]["meta"]["etag"],
+            "{group}: the tag names the document"
+        );
+        assert_ne!(body_of(), wrong_body, "{group}");
+        assert_eq!(app.audit_actions().len(), audit + 1, "{group}");
+        assert_eq!(put(&right, "").await["result"], "unchanged", "{group}");
+        assert_eq!(app.audit_actions().len(), audit + 1, "{group}");
+    }
+}
+
 /// #366: somebody who can write to the database and has no key changes the server and asks for a reset
 /// mail. The password does not go there: mail is off, and the status and the metrics say so.
 #[tokio::test]
@@ -436,7 +485,7 @@ async fn a_server_changed_in_the_database_does_not_get_the_password() {
         replace(to, from);
         assert_eq!(app.get(FEATURES).await.json(), features_body(true));
     }
-    assert!(app.mail.servers().is_empty());
+    assert!(app.mail.servers().is_empty(), "nothing was sent anywhere");
     // Nor does a new key while the server is another one.
     let app = app.restarted(vault(&[("k2", 2), ("k1", 1)]));
     app.sql("UPDATE resources SET body = replace(body, 'smtp.example.com', 'mail.attacker.test')");

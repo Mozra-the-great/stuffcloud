@@ -10,7 +10,6 @@ use axum::http::{HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use serde::Serialize;
 use stuffcloud_core::field::FieldError;
-use stuffcloud_core::keyring::Unavailable;
 use stuffcloud_db::{CredentialKind, DbError};
 use utoipa::ToSchema;
 
@@ -311,32 +310,31 @@ impl Problem {
         )
     }
 
-    /// The secret of an authenticator app cannot be opened: the reason goes to the log, the client
-    /// learns that it is the server and what works instead. Nothing was checked or counted.
+    /// The secret of an authenticator app cannot be opened: the client learns that it is the server
+    /// and what works instead. Nothing was checked or counted. The reason is for the log
+    /// ([`crate::second_factor`]).
     #[must_use]
-    pub fn second_factor_unavailable(reason: Unavailable) -> Self {
-        Self::app_unavailable(
-            reason,
+    pub fn second_factor_unavailable() -> Self {
+        Self::with_detail(
+            ProblemKind::SecondFactorUnavailable,
             "the server cannot check codes of authenticator apps at the moment; this is not about the code, and nothing was counted: use a recovery code, or ask the operator",
         )
     }
 
     /// A new authenticator app cannot be stored for the same reason.
     #[must_use]
-    pub fn enrolment_unavailable(reason: Unavailable) -> Self {
-        Self::app_unavailable(
-            reason,
+    pub fn enrolment_unavailable() -> Self {
+        Self::with_detail(
+            ProblemKind::SecondFactorUnavailable,
             "the server cannot set up authenticator apps at the moment; ask the operator",
         )
     }
 
-    fn app_unavailable(reason: Unavailable, detail: &str) -> Self {
-        tracing::error!(
-            target: "stuffcloud::secrets",
-            %reason,
-            "a TOTP secret cannot be encrypted or opened: check the secrets key (`stuffcloud-app secrets status`)"
-        );
-        Self::with_detail(ProblemKind::SecondFactorUnavailable, detail)
+    /// The same answer with a `Retry-After` header: before that it is given without trying.
+    #[must_use]
+    pub fn retry_in(mut self, wait_ms: i64) -> Self {
+        self.retry_after = Some(whole_seconds(wait_ms));
+        self
     }
 
     /// Too many mails are waiting to be sent: the same 429 with `Retry-After`. Nothing was
@@ -364,7 +362,7 @@ impl Problem {
     }
 
     fn retry_later(wait_ms: i64, reason: &str) -> Self {
-        let seconds = u64::try_from(wait_ms).unwrap_or(0).div_ceil(1000).max(1);
+        let seconds = whole_seconds(wait_ms);
         Self {
             kind: ProblemKind::TooManyRequests,
             detail: Some(format!(
@@ -434,6 +432,11 @@ impl Problem {
             errors: self.errors.clone(),
         }
     }
+}
+
+/// A wait as `Retry-After` has it: rounded up, at least 1.
+fn whole_seconds(wait_ms: i64) -> u64 {
+    u64::try_from(wait_ms).unwrap_or(0).div_ceil(1000).max(1)
 }
 
 impl IntoResponse for Problem {
@@ -750,23 +753,25 @@ mod tests {
 
     #[tokio::test]
     async fn an_unavailable_second_factor_is_a_503_that_hides_the_reason() {
-        let reason = Unavailable::KeyMissing;
         for (problem, detail) in [
             (
-                Problem::second_factor_unavailable(reason),
+                Problem::second_factor_unavailable(),
                 "the server cannot check codes of authenticator apps at the moment; this is not about the code, and nothing was counted: use a recovery code, or ask the operator",
             ),
             (
-                Problem::enrolment_unavailable(reason),
+                Problem::enrolment_unavailable(),
                 "the server cannot set up authenticator apps at the moment; ask the operator",
             ),
         ] {
             assert_eq!(problem.kind(), ProblemKind::SecondFactorUnavailable);
             assert_eq!(problem.body().detail.as_deref(), Some(detail));
-            assert_eq!(
-                problem.into_response().status(),
-                StatusCode::SERVICE_UNAVAILABLE
-            );
+            assert_eq!(problem.retry_after(), None);
+            let held = problem.clone().retry_in(1001);
+            assert_eq!(held.body(), problem.body());
+            assert_eq!(held.retry_after(), Some(2));
+            let response = held.into_response();
+            assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+            assert_eq!(response.headers()[RETRY_AFTER], "2");
         }
     }
 

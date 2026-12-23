@@ -265,15 +265,23 @@ fn refusals(app: &TestApp) -> Vec<(Option<String>, String, String)> {
         .collect()
 }
 
-/// The audit row of a write of `user_id` whose token lost a permission.
-fn reduced_row(user_id: i64) -> (Option<String>, String, String) {
-    refused_row(user_id, "permissions_reduced")
+/// The audit row of a write of `caller` whose token lost a permission.
+fn reduced_row(caller: &Authentication) -> (Option<String>, String, String) {
+    refused_row(caller, "permissions_reduced")
 }
 
-/// The audit row of a write of `user_id` that `rule` refused.
-fn refused_row(user_id: i64, rule: &str) -> (Option<String>, String, String) {
+/// The audit row of a write of `caller` that `rule` refused: it names the token, so that its owner
+/// can revoke the right one (#383).
+fn refused_row(caller: &Authentication, rule: &str) -> (Option<String>, String, String) {
+    let actor = match caller {
+        Authentication::Token(token) => {
+            format!("user:{}/token:{}", token.owner.id, token.token_id)
+        }
+        Authentication::Session(session) => format!("user:{}", session.user.id),
+        Authentication::Anonymous => panic!("nobody is refused by name"),
+    };
     (
-        Some(format!("user:{user_id}")),
+        Some(actor),
         "token".to_owned(),
         format!("use:{rule}"),
     )
@@ -318,7 +326,7 @@ async fn every_route_records_a_write_whose_token_lost_a_permission() {
             assert!(text.contains(TOKEN_REDUCED), "{name}");
             assert_eq!(
                 refusals(&scene.app),
-                [reduced_row(scene.admin.session.user.id)],
+                [reduced_row(&caller)],
                 "{name}"
             );
             assert_eq!(reduced_count(&scene.app).await, 1, "{name}");
@@ -332,7 +340,8 @@ async fn every_route_records_a_write_whose_token_lost_a_permission() {
 async fn a_refusal_is_recorded_for_a_client_that_hung_up() {
     let scene = scene().await;
     let app = &scene.app;
-    let router = router_for(app, token_caller(&scene));
+    let caller = token_caller(&scene);
+    let router = router_for(app, caller.clone());
     let blocker = rusqlite::Connection::open(app.dir.path().join("test.sqlite3")).unwrap();
     blocker.execute_batch("BEGIN IMMEDIATE").unwrap();
     let request = json_request(Method::DELETE, "/api/v1/tokens/own", &[], &json!({}));
@@ -348,7 +357,7 @@ async fn a_refusal_is_recorded_for_a_client_that_hung_up() {
         }
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
-    assert_eq!(refusals(app), [reduced_row(scene.admin.session.user.id)]);
+    assert_eq!(refusals(app), [reduced_row(&caller)]);
     assert_eq!(reduced_count(app).await, 1);
 }
 
@@ -481,7 +490,7 @@ async fn every_refused_attempt_to_issue_a_token_is_recorded() {
                 assert!(!text.contains(refused.rule), "{name}");
                 assert_eq!(
                     refusals(app),
-                    [refused_row(scene.admin.session.user.id, refused.rule)],
+                    [refused_row(&caller, refused.rule)],
                     "{name}"
                 );
                 assert_eq!(refused_count(app, refused.rule).await, 1, "{name}");
@@ -506,7 +515,7 @@ async fn a_session_that_asks_for_too_much_is_recorded() {
     let path = "/api/v1/tokens/new";
     let (status, _text) = ask(app, &caller, &Method::PUT, path, Some(&body), false).await;
     assert_eq!(status, 403);
-    assert_eq!(refusals(app), [refused_row(user_id, "beyond_issuer")]);
+    assert_eq!(refusals(app), [refused_row(&caller, "beyond_issuer")]);
     assert_eq!(refused_count(app, "beyond_issuer").await, 1);
 }
 
@@ -555,7 +564,6 @@ async fn a_mistake_and_a_success_are_not_recorded() {
 async fn refused_attempts_are_audited_once_a_minute_per_rule() {
     let scene = scene().await;
     let app = &scene.app;
-    let user_id = scene.admin.session.user.id;
     let caller = token_caller(&scene);
     for login in ["robot", "bob"] {
         for (method, path, body) in issuing_requests(login) {
@@ -566,8 +574,8 @@ async fn refused_attempts_are_audited_once_a_minute_per_rule() {
     assert_eq!(
         refusals(app),
         [
-            refused_row(user_id, "foreign_token"),
-            refused_row(user_id, "person_token")
+            refused_row(&caller, "foreign_token"),
+            refused_row(&caller, "person_token")
         ]
     );
     assert_eq!(refused_count(app, "foreign_token").await, 4);
@@ -579,7 +587,8 @@ async fn refused_attempts_are_audited_once_a_minute_per_rule() {
 async fn a_refused_attempt_is_recorded_for_a_client_that_hung_up() {
     let scene = scene().await;
     let app = &scene.app;
-    let router = router_for(app, token_caller(&scene));
+    let caller = token_caller(&scene);
+    let router = router_for(app, caller.clone());
     let blocker = rusqlite::Connection::open(app.dir.path().join("test.sqlite3")).unwrap();
     blocker.execute_batch("BEGIN IMMEDIATE").unwrap();
     let request = json_request(Method::POST, "/api/v1/tokens/own/rotate", &[], &json!({}));
@@ -594,8 +603,7 @@ async fn a_refused_attempt_is_recorded_for_a_client_that_hung_up() {
         }
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
-    let user_id = scene.admin.session.user.id;
-    assert_eq!(refusals(app), [refused_row(user_id, "foreign_token")]);
+    assert_eq!(refusals(app), [refused_row(&caller, "foreign_token")]);
     assert_eq!(refused_count(app, "foreign_token").await, 1);
 }
 
@@ -795,14 +803,13 @@ async fn no_route_writes_for_a_token_that_lost_a_permission_meanwhile() {
 async fn a_reduced_token_is_counted_and_audited_once_a_minute() {
     let scene = scene().await;
     let caller = token_caller(&scene);
-    let user_id = scene.admin.session.user.id;
     scene.app.sql(NARROW_ACTING);
     let routes = token_writes();
     for route in &routes {
         let (status, text) = send(&scene.app, &caller, route, false).await;
         assert_eq!(status, 403, "{text}");
     }
-    assert_eq!(refusals(&scene.app), [reduced_row(user_id)]);
+    assert_eq!(refusals(&scene.app), [reduced_row(&caller)]);
     assert_eq!(reduced_count(&scene.app).await, routes.len());
 }
 

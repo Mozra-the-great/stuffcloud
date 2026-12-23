@@ -51,6 +51,15 @@ fn the_rules_have_their_documented_values() {
             window_ms: 21_600_000,
         }
     );
+    assert_eq!(
+        UNOPENED_RULE,
+        Rule {
+            free: 5,
+            base_ms: 1000,
+            max_ms: 60_000,
+            window_ms: 3_600_000,
+        }
+    );
     assert_eq!(KNOWN_FOR_MS, 2_592_000_000);
     assert_eq!(CAPACITY, 50_000);
     assert_eq!(KNOWN_PER_ACCOUNT, 16);
@@ -1044,4 +1053,58 @@ fn a_full_token_guess_table_stays_bounded() {
         assert_eq!(guess(&throttles, client(address), 0), Ok(()));
         assert!(throttles.token_guess_clients() <= 2);
     }
+}
+
+/// #373: what no key can open is tried six times, then after a wait that doubles up to a minute, for
+/// each account and each of the two things on its own.
+#[test]
+fn what_no_key_opens_is_held_back_per_account() {
+    let throttles = Throttles::default();
+    let code = UnopenedKey::Code(1);
+    let others = [UnopenedKey::Code(2), UnopenedKey::Enrolment(1)];
+    for _ in 0..5 {
+        throttles.unopened(code, 1000);
+        assert_eq!(throttles.unopened_wait(code, 1000), None);
+    }
+    let mut now = 1000;
+    for wait in [1, 2, 4, 8, 16, 32, 60, 60] {
+        throttles.unopened(code, now);
+        assert_eq!(throttles.unopened_wait(code, now), Some(wait * 1000));
+        now += wait * 1000;
+        assert_eq!(throttles.unopened_wait(code, now - 1), Some(1));
+        assert_eq!(throttles.unopened_wait(code, now), None);
+    }
+    for other in others {
+        assert_eq!(throttles.unopened_wait(other, now), None);
+    }
+    // No place in the tables of the passwords and codes, which others share.
+    assert_eq!(throttles.sizes(), [0; 5]);
+    // A new secret that opens ends it for the codes of that account only.
+    throttles.unopened(code, now);
+    for key in others {
+        for _ in 0..6 {
+            throttles.unopened(key, now);
+        }
+    }
+    throttles.forget_unopened(1);
+    assert_eq!(throttles.unopened_wait(code, now), None);
+    for other in others {
+        assert_eq!(throttles.unopened_wait(other, now), Some(1000));
+    }
+    // An hour later both are forgotten.
+    assert_eq!(throttles.sweep(now + HOUR_MS - 1), 0);
+    assert_eq!(throttles.sweep(now + HOUR_MS), 2);
+}
+
+/// #331 for this table: a failure from before the clock was set back does not hold for ever.
+#[test]
+fn a_clock_that_was_set_back_does_not_prolong_the_wait_for_a_key() {
+    let throttles = Throttles::default();
+    let code = UnopenedKey::Code(1);
+    for _ in 0..6 {
+        throttles.unopened(code, HOUR_MS / 2);
+    }
+    assert_eq!(throttles.unopened_wait(code, 0), Some(1000));
+    assert_eq!(throttles.unopened_wait(code, 999), Some(1));
+    assert_eq!(throttles.unopened_wait(code, 1000), None);
 }

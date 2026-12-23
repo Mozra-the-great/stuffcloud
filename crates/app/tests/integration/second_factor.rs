@@ -46,10 +46,10 @@ use stuffcloud_core::session::Role;
 pub(crate) const TOTP: &str = "/api/v1/account/totp";
 pub(crate) const CONFIRM: &str = "/api/v1/account/totp/confirm";
 pub(crate) const STATE: &str = "/api/v1/account/second-factor";
-const RECOVERY: &str = "/api/v1/account/recovery-codes";
+pub(crate) const RECOVERY: &str = "/api/v1/account/recovery-codes";
 const SECOND: &str = "/api/v1/auth/login/second-factor";
 pub(crate) const STEP_UP: &str = "/api/v1/auth/step-up";
-const PASSWORD: &str = "/api/v1/account/password";
+pub(crate) const PASSWORD: &str = "/api/v1/account/password";
 const SESSION: &str = "/api/v1/auth/session";
 
 pub(crate) const PASSPHRASE: &str = "alice's long passphrase";
@@ -123,7 +123,7 @@ pub(crate) async fn enrol(app: &TestApp, name: &str) -> Enrolled {
 
 /// The browser that a reply which rotated the session leaves behind: the same session with the
 /// tokens of the new cookies, and the CSRF token of the body is the one of the cookie.
-fn rotated(old: &Browser, reply: &Reply) -> Browser {
+pub(crate) fn rotated(old: &Browser, reply: &Reply) -> Browser {
     assert_eq!(reply.status.as_u16(), 200, "{}", reply.text());
     let cookies = reply.set_cookies();
     assert_eq!(cookies.len(), 2, "{cookies:?}");

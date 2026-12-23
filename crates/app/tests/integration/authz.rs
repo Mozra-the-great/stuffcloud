@@ -639,8 +639,8 @@ async fn a_token_with_admin_scopes_owned_by_a_non_admin_is_refused() {
     };
     let reply = router.oneshot(request_for(&put)).await.unwrap();
     assert_eq!(reply.status().as_u16(), 201);
-    // The refusals of the owners are audited by account, and the write of the admin's token is
-    // attributed to its owner and to the token (#299).
+    // The refusals are attributed to the owner and to the token (#383), like the write of the admin's
+    // token (#299). The tokens of `authentication` have the id of their owner.
     let log = app.db.audit_log().unwrap();
     let denied: Vec<(Option<&str>, &str)> = log
         .iter()
@@ -650,8 +650,8 @@ async fn a_token_with_admin_scopes_owned_by_a_non_admin_is_refused() {
     assert_eq!(
         denied,
         [
-            (Some("user:1"), "write:insufficient_role"),
-            (Some("user:3"), "write:insufficient_role")
+            (Some("user:1/token:1"), "write:insufficient_role"),
+            (Some("user:3/token:3"), "write:insufficient_role")
         ]
     );
     let written = log

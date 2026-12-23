@@ -320,6 +320,10 @@ async fn logs_contain_no_addresses_tokens_cookies_or_queries() {
             log.contains("a stored secret is unavailable"),
             "{format}: {log}"
         );
+        assert!(
+            log.contains("First check these settings (for the SMTP password host, port and security)"),
+            "{format}: {log}"
+        );
         assert!(log.contains("422"), "{format}: {log}");
         assert!(log.contains("401"), "{format}: {log}");
         assert!(log.contains("201"), "{format}: {log}");

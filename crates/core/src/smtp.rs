@@ -920,9 +920,10 @@ mod tests {
             ["security"]
         );
         // The same server receives it, whatever the login and the sender are.
-        assert!(change(|smtp| smtp.username = Some("another".into())).is_empty());
-        assert!(change(|smtp| smtp.from = "other@example.com".into()).is_empty());
-        assert!(change(|smtp| smtp.from_name = Some("Another name".into())).is_empty());
+        let same = "the login and the sender are not bound";
+        assert!(change(|smtp| smtp.username = Some("another".into())).is_empty(), "{same}");
+        assert!(change(|smtp| smtp.from = "other@example.com".into()).is_empty(), "{same}");
+        assert!(change(|smtp| smtp.from_name = Some("Another name".into())).is_empty(), "{same}");
     }
 
     #[test]

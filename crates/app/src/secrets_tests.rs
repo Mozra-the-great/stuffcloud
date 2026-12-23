@@ -575,3 +575,49 @@ fn the_log_has_a_line_for_each_problem() {
     assert_eq!(log_problems(&broken, &stored), 2);
     assert_eq!(log_problems(&Vault::without_key(), &stored), 2);
 }
+
+/// #373: plain text that turns up later was not written by the app: it is named once, before it is
+/// encrypted, by the start and by a rewrap.
+#[test]
+fn plain_text_from_elsewhere_is_named_and_then_encrypted() {
+    let names: Vec<String> = (0..11).map(|n| format!("user{n}")).collect();
+    let logins: Vec<&str> = names.iter().map(String::as_str).collect();
+    let (dir, db) = accounts(Vault::without_key(), &logins);
+    let keys = vault(&[("k1", 1)]);
+    // From the time without a key: nothing to say.
+    assert!(!warn_about_foreign_plain_totp(&db).unwrap());
+    assert_eq!(protect_totp(&db, &keys, &ctx(false)).unwrap(), 11);
+    assert_eq!(foreign_plain_totp(&db).unwrap(), None);
+    let plant = |last: i64| {
+        let other = rusqlite::Connection::open(dir.path().join("s.sqlite3")).unwrap();
+        let text = totp::Secret::from_bytes([6; 20]).to_base32();
+        let _rows = other
+            .execute(
+                "UPDATE credentials SET data = ?1 WHERE user_id <= ?2",
+                rusqlite::params![text, last],
+            )
+            .unwrap();
+    };
+    for (last, count, ids) in [
+        (1, 1, "(accounts with the ids 1)."),
+        (10, 10, " 8, 9, 10)."),
+        (11, 11, " 8, 9, 10, ...)."),
+    ] {
+        plant(last);
+        let finding = foreign_plain_totp(&db).unwrap().unwrap();
+        assert!(
+            finding.starts_with(&format!("{count} TOTP secret(s) are in plain text although")),
+            "{finding}"
+        );
+        assert!(finding.contains(ids), "{finding}");
+        assert!(warn_about_foreign_plain_totp(&db).unwrap());
+        // They are encrypted all the same, and nobody can tell them apart any more.
+        if last == 10 {
+            assert_eq!(rewrap(&db, &keys, &ctx(false)).unwrap().rewrapped, 10);
+        } else {
+            let encrypted = protect_totp(&db, &keys, &ctx(false)).unwrap();
+            assert_eq!(encrypted, count);
+        }
+        assert_eq!(foreign_plain_totp(&db).unwrap(), None);
+    }
+}

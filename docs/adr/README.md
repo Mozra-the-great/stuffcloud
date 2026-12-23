@@ -42,6 +42,7 @@ stuffcloud is, an ADR says *why* a core choice was made and what it costs.
 | [0031](0031-passkeys.md) | Passkeys: `passkey-auth` behind one crate, user verification always, a passkey is a whole login and a whole step-up, the last way to log in stays | Accepted | 2026-12-23 |
 | [0032](0032-account-sites-load-anywhere-send-home.md) | Account sites load from anywhere and send only to themselves; no service workers on sites | Accepted | 2026-12-23 |
 | [0033](0033-account-administration.md) | Account administration: role and state as one resource, the last usable admin stays, disabling ends every way in | Accepted | 2026-12-23 |
+| [0035](0035-audit-log.md) | The audit log can be read by an admin with a permission of its own, and only its age removes a row; the retention is deployment configuration | Accepted | 2026-12-23 |
 
 ADRs 0001 to 0007 were written together (2026-11-16, issue
 [#8](https://github.com/Mozra-the-great/stuffcloud/issues/8)) from decisions that had already

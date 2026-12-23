@@ -296,7 +296,7 @@ proptest! {
             let category = if row.security { "security" } else { "resource" };
             add(&db, (row.at, row.actor, row.action, "user", row.key, category));
         }
-        let expected: Vec<i64> = (1..)
+        let mut expected: Vec<i64> = (1..)
             .zip(&rows)
             .filter(|(_id, row)| match actor {
                 None => true,
@@ -313,8 +313,8 @@ proptest! {
             .filter(|(_id, row)| from.is_none_or(|from| row.at >= from * 1000))
             .filter(|(_id, row)| until.is_none_or(|until| row.at < until * 1000))
             .map(|(id, _row)| id)
-            .rev()
             .collect();
+        expected.reverse();
         let mut query = AuditQuery {
             actor: actor.map(|name| match name {
                 None => AuditActor::Nobody,

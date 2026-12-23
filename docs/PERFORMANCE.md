@@ -157,6 +157,12 @@ to 76 KiB, no tool. The unit-test build measures 76463 B before and 76820 B afte
 67100 B before and 67466 B (65.88 KiB) after. The 0.35 KiB are the three routes, their paths and the names of the chunks and
 styles they load; the pages, their forms and all their texts are lazy chunks. The rule is the one above (76820 B plus 140 B, rounded up to a whole KiB).
 
+Raised for the picture kinds of #294 ([ADR 0022](adr/0022-pdf-compress.md), addendum): the assets of `pdf-compress` from 179 to 251 KiB. The
+tool reads JPEG 2000 now, which no browser but Safari does, with `openjpeg.wasm` of the installed `pdfjs-dist` (220817 B, 70345 B gzip); the rest is
+about 3 KiB of worker code (the readers for JPEG 2000 headers, indexed and CMYK pictures). `pnpm perf:build` measures 256401 B (250.39 KiB); plus the
+140 B a Linux CI build adds and rounded up to a whole KiB that is 251. The file is requested when a document has a picture of that kind and never
+otherwise, so for most visitors the download grows by the 3 KiB only. The script stays within its 22 KiB (19735 B, 19.27 KiB); shell and other tools do not move.
+
 Raised with the npm minor/patch group of #324 (marked 18.4.1, svelte 5.60.2 and eleven more): `markdown` from 43 to 50 KiB. The tool grows by 686 B gzip in
 `pnpm perf:build` (41919 to 42605 B) while the other tools stay level or shrink by a few bytes, except `image-edit`, whose own code changed since that `main` build;
 so the growth comes with `marked`, which only this tool loads. The unit-test build, the larger one, measures 44470 B (43.43 KiB) in CI, 438 B over the old budget;

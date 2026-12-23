@@ -17,9 +17,9 @@ import {
   maskTargets,
   MIN_SIDE,
   MIN_STREAM_BYTES,
-  rawRaster,
   type Candidate,
 } from '../../src/tools/pdf-compress/images.ts';
+import { rawRaster } from '../../src/tools/pdf-compress/samples.ts';
 import { random, whole } from '../raster-helpers.ts';
 
 /** What a test puts in the dictionary of a picture: names and numbers as plain values, anything else as an object of pdf-lib; `undefined` leaves the entry out. */

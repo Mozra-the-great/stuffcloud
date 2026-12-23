@@ -126,11 +126,14 @@ a secret you made (`sct_` and 64 hex digits of 32 random bytes, for example
 that needs it: a later start ignores the variable, whether the file is gone, empty or unreadable (the
 last two with a warning). A secret file is at most 4096 bytes. An instance that was started with the
 example secret of the API documentation revokes that token at its next start and logs an error; make
-a new one on the host with `stuffcloud-app token put`. Clients send `Authorization: Bearer <secret>`. Tokens
-and service accounts are managed through the API (`/api/v1/tokens`, `/api/v1/admin/...`) or on the
-host: `stuffcloud-app token list|get|put|rotate|revoke ...` and `stuffcloud-app service-account
-list|get|put|delete ...` print the same JSON documents; a secret is shown once, never passed as
-an argument.
+a new one on the host with `stuffcloud-app token put <account> <name> --scope <scope> --expires
+<YYYY-MM-DDTHH:MM:SSZ>` (a token with an admin scope needs `--expires`). Clients send
+`Authorization: Bearer <secret>`. Tokens and service accounts are managed through the API
+(`/api/v1/tokens`, `/api/v1/admin/...`) or on the host: `stuffcloud-app token
+list|get|put|rotate|revoke ...` and `stuffcloud-app service-account list|get|put|delete ...` print
+the same JSON documents; a secret is shown once, never passed as an argument. These commands
+write nothing before the first start has succeeded, because the first admin, the token and the
+settings of the bootstrap are only created in an empty database.
 
 Every variable is listed in `crates/app/src/config.rs`; secrets are also read from a file with
 the `_FILE` suffix. After a handler change regenerate the OpenAPI document and the client

@@ -82,6 +82,7 @@ async function pdfWith(
 function sizedCodec(length: number): PictureCodec {
   let made: { bytes: Uint8Array<ArrayBuffer>; raster: Raster } | undefined;
   return {
+    ...nodeCodec,
     decodeJpeg: (bytes) =>
       bytes === made?.bytes ? Promise.resolve(made.raster) : nodeCodec.decodeJpeg(bytes),
     encodeJpeg: (raster) => {

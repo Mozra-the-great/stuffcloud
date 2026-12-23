@@ -556,8 +556,8 @@ mod tests {
         let _previous = parts.extensions.insert(Authentication::Session(Session {
             id: 1,
             user: admin.clone(),
-            token_hash: [0; 32],
-            csrf_hash: [0; 32],
+            token_hash: [0; 32].into(),
+            csrf_hash: [0; 32].into(),
             created_at: 0,
             last_seen_at: 0,
             stepped_up_at: None,
@@ -571,7 +571,7 @@ mod tests {
             scopes: Scopes::none(),
             token_id: 9,
             expires_at: None,
-            token_hash: [0; 32],
+            token_hash: [0; 32].into(),
         }));
         assert_eq!(
             admin_actor(&parts).unwrap(),

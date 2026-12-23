@@ -8,6 +8,8 @@
 //! credential up, inside the transaction, and is refused with [`DbError::CredentialEnded`] when it
 //! is gone. A dry run opens the same transaction and is refused too. The check sits in the one
 //! function that opens write transactions (`Database::begin`), so a write that is added later has it.
+//! Helpers that write take a `Transaction` and not a `Connection`, so the compiler refuses a write
+//! that did not go through it (#342).
 //!
 //! A credential is selected by its id **and** the hash of the token the request presented, as a
 //! token's own writes are since #317: a request made with an old token does nothing after a rotation.
@@ -124,6 +126,21 @@ impl Database {
             conn: std::sync::Arc::clone(&self.conn),
             acting: Some(Acting { credential, now }),
         }
+    }
+
+    /// Checks the credential of [`Database::acting_as`] without a write, for a request that is about
+    /// to do something that is no write but must not happen for a caller who is gone, such as a
+    /// check of a password (#342). A handle without a caller has nothing to check.
+    ///
+    /// # Errors
+    ///
+    /// [`DbError::CredentialEnded`], [`DbError::PermissionsReduced`], [`DbError::Sqlite`],
+    /// [`DbError::Corrupt`] or [`DbError::Poisoned`].
+    pub fn check_caller(&self) -> Result<(), DbError> {
+        let conn = self.lock()?;
+        self.acting
+            .as_ref()
+            .map_or(Ok(()), |acting| acting.check(&conn))
     }
 
     /// Opens a write transaction: the only way the operations of this crate do it, because it is

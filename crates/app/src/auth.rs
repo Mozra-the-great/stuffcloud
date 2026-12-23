@@ -493,7 +493,7 @@ async fn resolve_token(
 /// Whether a CSRF token is the one bound to a session.
 #[must_use]
 pub fn bound_to(token: &Token, session: &Session) -> bool {
-    constant_time_eq(&token_hash(token), &session.csrf_hash)
+    constant_time_eq(&token_hash(token)[..], &session.csrf_hash[..])
 }
 
 /// Looks the session cookie up. The flag says whether the response must clear the cookie
@@ -501,15 +501,19 @@ pub fn bound_to(token: &Token, session: &Session) -> bool {
 /// expired, never for a valid session or a well-formed token that names no session.
 ///
 /// An expired session is reported once: [`stuffcloud_db::Database::find_session`] deletes it in
-/// the same write transaction, so every later request with that token finds no session. A token
+/// the same write transaction, so every later request with that token finds no session (or again
+/// an expired one, when the write failed). What the lookup could not write is logged, rate limited;
+/// the request goes on, because the lookup decides without that write (#348). A token
 /// that names no session is what a request still in flight presents after its session was
 /// rotated (step-up, confirming or switching off the authenticator app) or replaced by a new
 /// login, so it is never cleared: a browser deletes a cookie by name, and the clear would delete
 /// the new cookie the browser has stored in the meantime (#308).
 ///
-/// The lookup has no throttle, unlike that of an API token (#337, ADR 0023 addendum): for the same
-/// reason an unknown session token is nothing suspicious, so counting them would hold back
-/// honest browsers, and an anonymous request without a cookie costs as much.
+/// The lookup has no throttle, unlike that of an API token (ADR 0023, addendum #337): for the same
+/// reason an unknown session token is nothing suspicious, so counting them would hold back honest
+/// browsers. A random cookie costs one read by a unique index and no write, and the same read is
+/// free for anybody anyway: with a token (20 per address) or through the public routes that read
+/// the settings. A request without a cookie does not get here at all.
 async fn resolve(
     state: &AppState,
     cookie: SessionCookie,
@@ -522,8 +526,20 @@ async fn resolve(
     let hash = token_hash(&token);
     let timeouts = state.auth().timeouts;
     let now = state.now_millis();
+    let logger = state.clone();
     let found = state
-        .db(move |db| db.find_session(&hash, &timeouts, now))
+        .db(move |db| {
+            db.find_session_noting(&hash, &timeouts, now, |error| {
+                if let Some(suppressed) = logger.session_write_log().admit() {
+                    tracing::warn!(
+                        target: "stuffcloud::server",
+                        %error,
+                        suppressed,
+                        "the lookup of a session could not write (its last use, its end or the withdrawal of a login from the future); the request was decided without it"
+                    );
+                }
+            })
+        })
         .await?;
     Ok(match found {
         SessionLookup::Active(session) => (Authentication::Session(session), false),
@@ -751,28 +767,6 @@ pub(crate) fn token_reduced() -> Problem {
         ProblemKind::Forbidden,
         "the API token of this request lost permissions while it ran (its scopes were narrowed or the role of its account was lowered); nothing was changed",
     )
-}
-
-/// Gives a session new tokens after a change of its privilege (a second factor, A-05),
-/// keeping its account and age.
-///
-/// # Errors
-///
-/// An internal problem when the random source or the database fails; unauthenticated when
-/// the session no longer exists.
-pub async fn rotate_session(state: &AppState, session: &Session) -> Result<IssuedTokens, Problem> {
-    let tokens = IssuedTokens::generate()?;
-    let id = session.id;
-    let rotation = tokens.rotation();
-    let now = state.now_millis();
-    if state
-        .db(move |db| db.rotate_session(id, &rotation.token_hash, &rotation.csrf_hash, now))
-        .await?
-    {
-        Ok(tokens)
-    } else {
-        Err(session_ended())
-    }
 }
 
 #[cfg(test)]
@@ -1073,8 +1067,8 @@ mod tests {
         let session = Authentication::Session(Session {
             id: 8,
             user: user.clone(),
-            token_hash: [0; 32],
-            csrf_hash: [0; 32],
+            token_hash: [0; 32].into(),
+            csrf_hash: [0; 32].into(),
             created_at: 0,
             last_seen_at: 0,
             stepped_up_at: None,
@@ -1086,7 +1080,7 @@ mod tests {
             scopes: Scopes::none(),
             token_id: 8,
             expires_at: None,
-            token_hash: [0; 32],
+            token_hash: [0; 32].into(),
         });
         assert_eq!(token.actor().as_deref(), Some("user:3/token:8"));
     }
@@ -1113,14 +1107,14 @@ mod tests {
             scopes: Scopes::parse(["sites:write", "admin:users:write"]).unwrap(),
             token_id: 8,
             expires_at: None,
-            token_hash: [7; 32],
+            token_hash: [7; 32].into(),
         });
         assert_eq!(
             token.credential(&timeouts),
             Some(Credential::Token {
                 token: ActingToken {
                     id: 8,
-                    hash: [7; 32]
+                    hash: [7; 32].into()
                 },
                 permissions: Scopes::parse(["sites:read", "sites:write"]).unwrap(),
             })

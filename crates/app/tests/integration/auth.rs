@@ -13,11 +13,11 @@
 
 use axum::http::{Method, Request};
 use serde_json::{Value, json};
-use stuffcloud_app::auth::{Authentication, rotate_session, start_session};
+use stuffcloud_app::auth::{Authentication, start_session};
 use stuffcloud_app::state::Clock;
 use stuffcloud_core::session::Role;
 use stuffcloud_core::token::Token;
-use stuffcloud_db::{SessionLookup, token_hash};
+use stuffcloud_db::{SessionLookup, TOUCH_INTERVAL_MS, TokenHash, token_hash};
 
 use crate::common::{
     APP_ORIGIN, Browser, CSRF, Policy, Reply, SITE_ORIGIN, TIMEOUTS, TestApp, bearer, csrf_headers,
@@ -741,6 +741,32 @@ async fn idle_and_absolute_timeouts_end_sessions() {
     assert_eq!(expired, 2);
 }
 
+/// #348: a valid session was answered 500 when the time of its last use could not be written down,
+/// and an expired one when it could not be deleted.
+#[tokio::test]
+async fn a_failed_write_of_the_lookup_decides_nothing_about_a_session() {
+    let app = TestApp::frozen(Policy::Production);
+    let alice = app.login("alice", Role::User);
+    app.sql(
+        "CREATE TRIGGER touched BEFORE UPDATE OF last_seen_at ON sessions
+         BEGIN SELECT RAISE(ABORT, 'injected failure'); END;
+         CREATE TRIGGER ended BEFORE DELETE ON sessions
+         BEGIN SELECT RAISE(ABORT, 'injected failure'); END;",
+    );
+    app.clock.advance(TOUCH_INTERVAL_MS);
+    for _ in 0..3 {
+        let (reply, state) = session_state(&app, &alice.read_headers()).await;
+        assert_eq!(state["authenticated"], true, "{}", reply.text());
+    }
+    // The line of the log is used up: it was written once, and two were held back.
+    assert_eq!(app.state.session_write_log().admit(), None);
+    app.clock.advance(TIMEOUTS.idle_ms);
+    for _ in 0..2 {
+        let (reply, state) = session_state(&app, &alice.read_headers()).await;
+        assert_eq!(state["authenticated"], false, "{}", reply.text());
+    }
+}
+
 /// The request parts of a browser, with the authentication the middleware would attach.
 fn parts_of(app_session: Option<stuffcloud_db::Session>) -> axum::http::request::Parts {
     let (mut parts, ()) = Request::new(()).into_parts();
@@ -802,32 +828,6 @@ async fn login_never_keeps_a_presented_session() {
         start_session(&app.state, &parts_of(None), robot.id)
             .await
             .is_err()
-    );
-}
-
-#[tokio::test]
-async fn rotation_replaces_both_tokens() {
-    let app = TestApp::new(Policy::Production);
-    let alice = app.login("alice", Role::User);
-    let tokens = rotate_session(&app.state, &alice.session).await.unwrap();
-    let (_, state) = session_state(&app, &alice.read_headers()).await;
-    assert_eq!(state["authenticated"], false, "the old token is dead");
-    let rotated = Browser {
-        session: alice.session.clone(),
-        token: tokens.session,
-        csrf: tokens.csrf,
-    };
-    let (_, state) = session_state(&app, &rotated.read_headers()).await;
-    assert_eq!(state["authenticated"], true);
-    assert_eq!(state["csrf_token"], rotated.csrf.to_hex());
-    // A session that has ended cannot be rotated.
-    assert!(app.db.end_session(alice.session.id, 0).unwrap());
-    let problem = rotate_session(&app.state, &alice.session)
-        .await
-        .unwrap_err();
-    assert_eq!(
-        problem.kind(),
-        stuffcloud_app::problem::ProblemKind::Unauthenticated
     );
 }
 
@@ -1179,7 +1179,7 @@ async fn an_origin_port_with_a_leading_zero_is_refused() {
 }
 
 /// The CSRF hash stored for a session.
-fn stored_csrf_hash(app: &TestApp, browser: &Browser) -> [u8; 32] {
+fn stored_csrf_hash(app: &TestApp, browser: &Browser) -> TokenHash {
     match app
         .db
         .find_session(

@@ -56,9 +56,8 @@
 //!   actor, the token's or account's id as the key): no name, no prefix, no secret, no hash.
 
 use std::collections::{BTreeSet, HashSet};
-use std::time::Duration;
 
-use rusqlite::{Connection, OptionalExtension, Params, Row, params};
+use rusqlite::{Connection, OptionalExtension, Params, Row, Transaction, params};
 use stuffcloud_core::account::{Identifier, Login};
 use stuffcloud_core::api_token::within_issuer;
 use stuffcloud_core::etag::EntityTag;
@@ -71,7 +70,7 @@ use crate::auth::{
     TOUCH_INTERVAL_MS, USER_KIND, User, audit, end_all, read_user, token_actor, user_from,
 };
 use crate::store::{Change, Preconditions, WriteContext, etag_for, finish};
-use crate::{BUSY_TIMEOUT, Database, DbError, TokenHash};
+use crate::{Database, DbError, TokenHash, without_waiting};
 
 /// Audit kind of token rows (and the kind of their entity tags).
 pub const TOKEN_KIND: &str = "token";
@@ -196,9 +195,10 @@ pub struct WrittenToken {
     pub previous: Option<ApiToken>,
     /// The token after the write.
     pub current: ApiToken,
-    /// The live tokens that the write revoked because they no longer lie within the token
-    /// after it was narrowed (fewer scopes or an earlier expiry): its children that exceed it
-    /// and everything those made.
+    /// The live tokens that the write ended. After a change that narrowed the token (fewer
+    /// scopes or an earlier expiry): its children that exceed it and everything those made.
+    /// After a create: those that went with the account's expired tokens, because one of these had
+    /// made them (#348).
     pub revoked: Vec<ApiToken>,
 }
 
@@ -477,7 +477,7 @@ fn read_named(conn: &Connection, owner_id: i64, name: &str) -> Result<Option<Api
 
 /// Deletes every token of `tokens` and audits each one as `action` by `actor`.
 fn delete_all(
-    conn: &Connection,
+    conn: &Transaction<'_>,
     tokens: &[ApiToken],
     actor: Option<&str>,
     action: &str,
@@ -501,19 +501,23 @@ fn live_of(tokens: Vec<ApiToken>, now: i64) -> Vec<ApiToken> {
 /// Deletes an expired token and everything made by it, and audits each one as `token.expired`
 /// (a child lies within its issuer, so it expires no later: one that does not, because its
 /// expiry was lifted by a change the issuer's limit did not bind, goes with it, audited, rather
-/// than by the foreign key's cascade without a trace). Returns how many tokens were deleted.
-fn drop_expired(conn: &Connection, token: &ApiToken, now: i64) -> Result<usize, DbError> {
+/// than by the foreign key's cascade without a trace). Returns the tokens deleted.
+fn drop_expired(
+    conn: &Transaction<'_>,
+    token: &ApiToken,
+    now: i64,
+) -> Result<Vec<ApiToken>, DbError> {
     let mut tree = vec![token.clone()];
     tree.extend(read_live_tokens(conn, DESCENDANTS, [token.id])?);
     delete_all(conn, &tree, None, "token.expired", now)?;
-    Ok(tree.len())
+    Ok(tree)
 }
 
 /// Revokes `root` and every token made by it, directly or through others, and audits each as
 /// `token.revoked` by `actor` (the root first). Returns the live descendants: the ones an
 /// answer lists.
 fn revoke_tree(
-    conn: &Connection,
+    conn: &Transaction<'_>,
     root: &ApiToken,
     actor: Option<&str>,
     now: i64,
@@ -536,7 +540,7 @@ fn revoke_tree(
 /// owner and name. Used by revoking all tokens of an account, deleting a service account,
 /// redeeming a password reset and ending every session with the tokens.
 pub(crate) fn revoke_account_tokens(
-    conn: &Connection,
+    conn: &Transaction<'_>,
     user_id: i64,
     actor: Option<&str>,
     now: i64,
@@ -554,7 +558,7 @@ pub(crate) fn revoke_account_tokens(
 /// the invitation and never purged. Each revocation is audited as `invitation.revoked` by
 /// `actor`.
 fn revoke_invitations_by<'a, I>(
-    conn: &Connection,
+    conn: &Transaction<'_>,
     tokens: I,
     actor: Option<&str>,
     now: i64,
@@ -612,7 +616,7 @@ pub(crate) fn effective_scopes(owner: &User, scopes: &Scopes) -> Scopes {
 /// had been narrowed ([`revoke_beyond`]). A higher role revokes nothing, except a child with a
 /// scope this build does not know. Returns the live tokens that went.
 pub(crate) fn narrow_account_tokens(
-    conn: &Connection,
+    conn: &Transaction<'_>,
     user_id: i64,
     actor: Option<&str>,
     now: i64,
@@ -638,7 +642,7 @@ pub(crate) fn narrow_account_tokens(
 /// goes too: it may hold what its issuer has just lost. Returns the live tokens that went, each child
 /// before its own descendants.
 fn revoke_beyond(
-    conn: &Connection,
+    conn: &Transaction<'_>,
     token_id: i64,
     scopes: &Scopes,
     expires_at: Option<i64>,
@@ -706,16 +710,18 @@ fn within_acting(issuer: Option<&ApiToken>, scopes: &Scopes, expires_at: Option<
 }
 
 /// The live token of an owner with this name; an expired one is deleted on the way (inside the
-/// caller's write transaction) and counts as none.
+/// caller's write transaction) and counts as none. The live tokens that went with it are added to
+/// `lost`.
 fn live_named(
-    conn: &Connection,
+    conn: &Transaction<'_>,
     owner_id: i64,
     name: &str,
     now: i64,
+    lost: &mut Vec<ApiToken>,
 ) -> Result<Option<ApiToken>, DbError> {
     match read_named(conn, owner_id, name)? {
         Some(token) if token.is_expired(now) => {
-            let _dropped = drop_expired(conn, &token, now)?;
+            lost.extend(live_of(drop_expired(conn, &token, now)?, now));
             Ok(None)
         }
         other => Ok(other),
@@ -723,13 +729,17 @@ fn live_named(
 }
 
 /// Deletes the tokens `ids`, which have expired at `now`, each with what it made
-/// ([`drop_expired`]); one that went with an earlier one (its issuer) is gone already. Returns how
-/// many tokens were deleted.
-fn drop_all_expired(conn: &Connection, ids: &[i64], now: i64) -> Result<usize, DbError> {
-    let mut deleted = 0_usize;
+/// ([`drop_expired`]); one that went with an earlier one (its issuer) is gone already. Returns the
+/// tokens deleted.
+fn drop_all_expired(
+    conn: &Transaction<'_>,
+    ids: &[i64],
+    now: i64,
+) -> Result<Vec<ApiToken>, DbError> {
+    let mut deleted = Vec::new();
     for id in ids {
         if let Some(token) = read_token(conn, "t.id = ?1", [id])? {
-            deleted = deleted.saturating_add(drop_expired(conn, &token, now)?);
+            deleted.extend(drop_expired(conn, &token, now)?);
         }
     }
     Ok(deleted)
@@ -737,13 +747,15 @@ fn drop_all_expired(conn: &Connection, ids: &[i64], now: i64) -> Result<usize, D
 
 /// Deletes the expired tokens of an account before one is created (#337), except those that
 /// `sender`, the token that sends the write, descends from: a sender outlives its issuer when a
-/// session lifted its expiry, and it works until the purge finds the issuer.
+/// session lifted its expiry, and it works until the purge finds the issuer. Any other token that
+/// outlives its issuer that way goes with it; returns those, because the answer of the create has
+/// to name them (#348).
 fn make_room(
-    conn: &Connection,
+    conn: &Transaction<'_>,
     owner_id: i64,
     sender: Option<&ApiToken>,
     now: i64,
-) -> Result<(), DbError> {
+) -> Result<Vec<ApiToken>, DbError> {
     let expired: Vec<i64> = {
         let mut statement =
             conn.prepare("SELECT id FROM api_tokens WHERE user_id = ?1 AND expires_at <= ?2")?;
@@ -760,8 +772,7 @@ fn make_room(
             gone.push(id);
         }
     }
-    let _deleted = drop_all_expired(conn, &gone, now)?;
-    Ok(())
+    Ok(live_of(drop_all_expired(conn, &gone, now)?, now))
 }
 
 /// How many rows an account has, expired ones included ([`make_room`] ran before).
@@ -776,7 +787,7 @@ fn count_tokens(conn: &Connection, owner_id: i64) -> Result<usize, DbError> {
 
 /// Inserts a token and audits it as `token.created` by `actor`.
 fn insert_token(
-    conn: &Connection,
+    conn: &Transaction<'_>,
     owner: &User,
     name: &str,
     fields: &TokenFields,
@@ -832,7 +843,7 @@ fn read_service(conn: &Connection, login: &Login) -> Result<Option<User>, DbErro
 
 /// Inserts a service account and audits it as `user.created` by `actor`.
 fn insert_service(
-    conn: &Connection,
+    conn: &Transaction<'_>,
     login: &Login,
     role: Role,
     actor: Option<&str>,
@@ -928,7 +939,8 @@ impl Database {
         };
         // Before the issuer is read: an expired token of the name takes everything it made with
         // it, and the token that sends the write may be one of those.
-        let previous = live_named(&tx, owner_id, name, ctx.now)?;
+        let mut revoked = Vec::new();
+        let previous = live_named(&tx, owner_id, name, ctx.now, &mut revoked)?;
         let issuer = match &fields.issued_by {
             None => None,
             Some(acting) => match acting_row(&tx, acting, ctx.now)? {
@@ -949,7 +961,6 @@ impl Database {
             return Ok(TokenWrite::PreconditionFailed);
         }
         let actor = ctx.actor.as_deref();
-        let mut revoked = Vec::new();
         let (change, current) = match &previous {
             Some(old)
                 if old.scopes == fields.scopes
@@ -998,7 +1009,7 @@ impl Database {
                 )
             }
             None => {
-                make_room(&tx, owner_id, issuer.as_ref(), ctx.now)?;
+                revoked.extend(make_room(&tx, owner_id, issuer.as_ref(), ctx.now)?);
                 if count_tokens(&tx, owner_id)? >= MAX_TOKENS_PER_ACCOUNT {
                     return Ok(TokenWrite::LimitReached);
                 }
@@ -1047,7 +1058,8 @@ impl Database {
                 found => found,
             },
         };
-        let Some(token) = live_named(&tx, owner_id, name, ctx.now)? else {
+        // An expired token is not found; nothing is committed then, so nothing is lost either.
+        let Some(token) = live_named(&tx, owner_id, name, ctx.now, &mut Vec::new())? else {
             // An expired token found on the way is deleted (not in a dry run).
             finish(tx, ctx.dry_run)?;
             return Ok(TokenRotate::NotFound);
@@ -1122,7 +1134,8 @@ impl Database {
     ) -> Result<TokenRevoke, DbError> {
         let mut conn = self.lock()?;
         let tx = self.begin(&mut conn)?;
-        let Some(token) = live_named(&tx, owner_id, name, ctx.now)? else {
+        // An expired token is not found; nothing is committed then, so nothing is lost either.
+        let Some(token) = live_named(&tx, owner_id, name, ctx.now, &mut Vec::new())? else {
             finish(tx, ctx.dry_run)?;
             return Ok(TokenRevoke::NotFound);
         };
@@ -1190,7 +1203,7 @@ impl Database {
     /// Recording the use is best effort (#306): when that write fails, the token is valid all the
     /// same, its `last_used_at` stays as it was and the next lookup tries again. While another
     /// process holds the write lock it fails at once: every request needs this connection, and
-    /// each would wait up to [`crate::BUSY_TIMEOUT`] in turn (#337). All other writes wait.
+    /// each would wait up to [`crate::BUSY_TIMEOUT`] in turn (#337). Every write that has to happen waits.
     /// [`Database::find_token_noting`] says what went wrong.
     ///
     /// # Errors
@@ -1216,7 +1229,7 @@ impl Database {
     where
         F: FnOnce(&DbError),
     {
-        let conn = self.lock()?;
+        let mut conn = self.lock()?;
         let Some(token) = read_token(&conn, "t.token_hash = ?1", [&hash[..]])? else {
             return Ok(TokenLookup::Unknown);
         };
@@ -1226,14 +1239,14 @@ impl Database {
         if !use_due(token.last_used_at, now) {
             return Ok(TokenLookup::Active(token));
         }
-        conn.busy_timeout(Duration::ZERO)?;
-        let recorded = conn.execute(
-            "UPDATE api_tokens SET last_used_at = ?1 WHERE id = ?2",
-            params![now, token.id],
-        );
-        conn.busy_timeout(BUSY_TIMEOUT)?;
+        let recorded = without_waiting(&mut conn, |conn| {
+            Ok(conn.execute(
+                "UPDATE api_tokens SET last_used_at = ?1 WHERE id = ?2",
+                params![now, token.id],
+            )?)
+        })?;
         if let Err(error) = recorded {
-            unrecorded(&error.into());
+            unrecorded(&error);
             return Ok(TokenLookup::Active(token));
         }
         Ok(TokenLookup::Active(ApiToken {
@@ -1280,7 +1293,7 @@ impl Database {
         };
         let deleted = drop_all_expired(&tx, &expired, now)?;
         tx.commit()?;
-        Ok(deleted)
+        Ok(deleted.len())
     }
 
     /// Revokes the token whose secret has the hash `hash`, because that secret is publicly known
@@ -1465,7 +1478,7 @@ impl Database {
 /// Creates the bootstrap's service account (role `admin`) and its token inside the bootstrap's
 /// transaction (SPEC 10.7).
 pub(crate) fn insert_bootstrap_token(
-    conn: &Connection,
+    conn: &Transaction<'_>,
     token: &BootstrapToken<'_>,
     actor: &str,
     now: i64,

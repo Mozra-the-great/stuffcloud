@@ -19,6 +19,10 @@
 //!
 //! As in the rest of the crate, every write takes the time as an argument.
 
+use std::fmt;
+use std::ops::Deref;
+
+use rusqlite::types::{FromSql, FromSqlResult, ValueRef};
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 use sha2::{Digest, Sha256};
 use stuffcloud_core::second_factor::{NO_PROOF, proof_is_ahead};
@@ -27,10 +31,38 @@ use stuffcloud_core::token::Token;
 
 use crate::second_factor::forget_challenges;
 use crate::tokens::narrow_account_tokens;
-use crate::{Database, DbError};
+use crate::{Database, DbError, without_waiting};
 
-/// SHA-256 of a token, the only form in which tokens are stored.
-pub type TokenHash = [u8; 32];
+/// SHA-256 of a token, the only form in which tokens are stored. Its debug output does not show
+/// it, so nothing that holds one can bring the hash of a live credential into a log (#348).
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub struct TokenHash([u8; 32]);
+
+impl fmt::Debug for TokenHash {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("TokenHash(<redacted>)")
+    }
+}
+
+impl From<[u8; 32]> for TokenHash {
+    fn from(bytes: [u8; 32]) -> Self {
+        Self(bytes)
+    }
+}
+
+impl Deref for TokenHash {
+    type Target = [u8; 32];
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl FromSql for TokenHash {
+    fn column_result(value: ValueRef<'_>) -> FromSqlResult<Self> {
+        <[u8; 32]>::column_result(value).map(Self)
+    }
+}
 
 /// A session's `last_seen_at` is written at most this often (milliseconds), so a busy client
 /// does not turn every request into a database write. The idle timeout is therefore exact to
@@ -52,7 +84,7 @@ pub const LOGIN_REFUSED: &str = "login.refused";
 /// The hash under which a token is stored.
 #[must_use]
 pub fn token_hash(token: &Token) -> TokenHash {
-    Sha256::digest(token.as_bytes()).into()
+    TokenHash(Sha256::digest(token.as_bytes()).into())
 }
 
 /// The audit actor for an account: its internal id, never its login name.
@@ -118,9 +150,9 @@ pub struct Session {
 /// Result of [`Database::find_session`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SessionLookup {
-    /// The session is valid (its use was recorded).
+    /// The session is valid (its use was recorded when due and possible).
     Active(Session),
-    /// The session existed but had expired; it is deleted now.
+    /// The session existed but had expired; it is deleted now, or later when the write failed.
     Expired(SessionAge),
     /// No session has this token.
     Unknown,
@@ -192,7 +224,7 @@ type SessionRow = (
 /// (the absolute timeout still counts from the login): the old token and the old CSRF token
 /// stop working with the commit. `false` when the session does not exist.
 pub(crate) fn rotate_in(
-    conn: &Connection,
+    conn: &Transaction<'_>,
     session_id: i64,
     rotation: &Rotation,
     now: i64,
@@ -229,7 +261,7 @@ pub(crate) fn rotate_in(
 
 /// Adds a security event to the audit log.
 pub(crate) fn audit(
-    conn: &Connection,
+    conn: &Transaction<'_>,
     now: i64,
     actor: Option<&str>,
     action: &str,
@@ -247,7 +279,9 @@ pub(crate) fn audit(
 /// Converts a stored hash; the table's CHECK constraint makes a wrong length impossible
 /// unless the file was edited by hand.
 fn hash_from(bytes: &[u8]) -> Result<TokenHash, DbError> {
-    TokenHash::try_from(bytes).map_err(|_wrong| DbError::Corrupt("a stored hash is not 32 bytes"))
+    <[u8; 32]>::try_from(bytes)
+        .map(TokenHash)
+        .map_err(|_wrong| DbError::Corrupt("a stored hash is not 32 bytes"))
 }
 
 /// Builds a [`User`] from stored columns.
@@ -349,6 +383,26 @@ fn session_from(row: SessionRow, hash: &TokenHash) -> Result<Session, DbError> {
     })
 }
 
+/// What a lookup answers when its write half failed: what the read alone says (#348). An expired
+/// session is refused although its row is still there; a login or step-up in the future is worth
+/// nothing although it could not be withdrawn; only the time of the last use is given up.
+fn unsettled(
+    row: SessionRow,
+    hash: &TokenHash,
+    timeouts: &Timeouts,
+    now: i64,
+) -> Result<SessionLookup, DbError> {
+    let mut session = session_from(row, hash)?;
+    let age = timeouts.evaluate(session.created_at, session.last_seen_at, now);
+    if !age.is_active() {
+        return Ok(SessionLookup::Expired(age));
+    }
+    if proof_is_ahead(session.created_at, session.stepped_up_at, now) {
+        session.stepped_up_at = Some(NO_PROOF);
+    }
+    Ok(SessionLookup::Active(session))
+}
+
 /// The write half of [`Database::find_session`]: in a write transaction, looks the session up
 /// again (it may have ended since the read) and deletes it when it has expired or records its
 /// use when that is due. A login or step-up that lies in the future was made while the clock ran
@@ -414,7 +468,7 @@ fn session_ids(
 /// (`None`, the periodic purge), or only those of one account (a login: the account's index
 /// finds them, so the write lock is not held for a scan of every session, #307).
 fn purge_expired(
-    conn: &Connection,
+    conn: &Transaction<'_>,
     timeouts: &Timeouts,
     now: i64,
     user_id: Option<i64>,
@@ -449,9 +503,11 @@ fn purge_expired(
 }
 
 /// Ends the oldest sessions of an account beyond the newest `keep` (the session cap of A-03),
-/// one `session.evicted` row each; returns how many.
+/// one `session.evicted` row each; returns how many. The order is that of the ids, which is the one
+/// they were made in: after the clock was set back, `created_at` would take a session of the
+/// future for the newest and end the one that has just been made (#342).
 fn evict_oldest(
-    conn: &Connection,
+    conn: &Transaction<'_>,
     user_id: i64,
     keep: usize,
     actor: &str,
@@ -461,7 +517,7 @@ fn evict_oldest(
     let evicted: Vec<i64> = {
         let mut statement = conn.prepare(
             "SELECT id FROM sessions WHERE user_id = ?1
-             ORDER BY created_at DESC, id DESC LIMIT -1 OFFSET ?2",
+             ORDER BY id DESC LIMIT -1 OFFSET ?2",
         )?;
         let rows = statement.query_map(params![user_id, keep], |row| row.get(0))?;
         rows.collect::<Result<_, _>>()?
@@ -688,15 +744,42 @@ impl Database {
     /// cookies cannot queue up writers (also those of another process, such as `edge`). Only
     /// a touch, a withdrawal or a deletion opens a write transaction, which looks the row up again.
     ///
+    /// That transaction never waits for a lock (`without_waiting`, #348), and when it fails the
+    /// read decides: an expired session is refused, a login or step-up in the future counts for
+    /// nothing, and any other session is valid with its last use as it was. The next lookup tries
+    /// again. So a session in use can end by the idle timeout only when no lookup could write for
+    /// that long, less [`TOUCH_INTERVAL_MS`]: it ends too early then, never too late.
+    /// [`Database::find_session_noting`] says what went wrong.
+    ///
     /// # Errors
     ///
-    /// [`DbError::Sqlite`], [`DbError::Corrupt`] or [`DbError::Poisoned`].
+    /// [`DbError::Sqlite`], [`DbError::Corrupt`] or [`DbError::Poisoned`] when the session cannot
+    /// be read.
     pub fn find_session(
         &self,
         hash: &TokenHash,
         timeouts: &Timeouts,
         now: i64,
     ) -> Result<SessionLookup, DbError> {
+        self.find_session_noting(hash, timeouts, now, |_unsettled| {})
+    }
+
+    /// [`Database::find_session`], and `failed` gets the error of its write when that did not
+    /// succeed (this crate logs nothing itself).
+    ///
+    /// # Errors
+    ///
+    /// As [`Database::find_session`].
+    pub fn find_session_noting<F>(
+        &self,
+        hash: &TokenHash,
+        timeouts: &Timeouts,
+        now: i64,
+        failed: F,
+    ) -> Result<SessionLookup, DbError>
+    where
+        F: FnOnce(&DbError),
+    {
         let mut conn = self.lock()?;
         let peeked = {
             let tx = conn.transaction_with_behavior(TransactionBehavior::Deferred)?;
@@ -710,7 +793,13 @@ impl Database {
         if !session_needs_write(&row, timeouts, now) {
             return Ok(SessionLookup::Active(session_from(row, hash)?));
         }
-        settle_session(&mut conn, hash, timeouts, now)
+        match without_waiting(&mut conn, |conn| settle_session(conn, hash, timeouts, now))? {
+            Ok(found) => Ok(found),
+            Err(error) => {
+                failed(&error);
+                unsettled(row, hash, timeouts, now)
+            }
+        }
     }
 
     /// Gives a session a new token and a new CSRF token, keeping its account and its age
@@ -840,8 +929,10 @@ impl Database {
         key: &str,
         now: i64,
     ) -> Result<(), DbError> {
-        let conn = self.lock()?;
-        audit(&conn, now, actor, action, kind, key)
+        let mut conn = self.lock()?;
+        let tx = self.begin(&mut conn)?;
+        audit(&tx, now, actor, action, kind, key)?;
+        Ok(tx.commit()?)
     }
 
     /// The number of stored sessions of an account (all, expired ones included until they

@@ -904,8 +904,8 @@ Test layers and what each must cover:
   names, addresses, the password policy) and `forwarded_for` (trusted proxies and
   `X-Forwarded-For`).
 - **Mail tests** (A-10): the `smtp` group is tested at every boundary (host names and addresses,
-  ports, the login pair, `none` without credentials, the sender and its name, secret references,
-  and that a secret value is refused without being echoed), with property tests and the regression
+  ports, the login pair, `none` without credentials, the sender and its name, secret references
+  and write-only values: a well-formed one is accepted, a malformed one refused, neither is echoed), with property tests and the regression
   corpus of header and protocol injections and the fuzz target `smtp_settings`; the message builder
   is fed the same hostile values and may not grow a header or a recipient; the SMTP transport runs
   against fake servers in plain text, with TLS from the first byte and with `STARTTLS` (which is

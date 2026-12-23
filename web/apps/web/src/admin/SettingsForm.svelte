@@ -18,12 +18,23 @@
     group: SettingsGroup<Value, Draft>;
     /** What a reset does, asked before it. */
     resetWhat: AdminKey;
+    /** Told what is on the server, after reading, saving and resetting it. */
+    onversion?: (value: Value | undefined) => void;
     /** The fields. `edited` is called with the name of a field that changed. */
     fields: Snippet<[draft: Draft, errors: FieldErrors, edited: (name: string) => void]>;
   }
 
-  let { session, login, headingId, onsignedout, onforbidden, group, resetWhat, fields }: Props =
-    $props();
+  let {
+    session,
+    login,
+    headingId,
+    onsignedout,
+    onforbidden,
+    group,
+    resetWhat,
+    onversion,
+    fields,
+  }: Props = $props();
 
   /** What the visitor asked for. */
   type Intent = 'preview' | 'save' | 'reset';
@@ -74,6 +85,7 @@
   /** Takes a version of the server as the one the form is about. */
   function adopt(version: Version<Value>): void {
     base = version;
+    onversion?.(version.value);
     draft = group.toDraft(valueOf(version));
     errors = {};
   }

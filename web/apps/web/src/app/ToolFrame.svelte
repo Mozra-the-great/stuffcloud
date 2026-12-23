@@ -16,8 +16,10 @@
 
   let { id, children }: Props = $props();
 
+  // Of every tool: one that is switched off while it is open stays (ADR 0038).
+  const { every } = getTools();
   const entry = $derived.by(() => {
-    const found = getTools().find((tool) => tool.id === id);
+    const found = every.find((tool) => tool.id === id);
     if (found === undefined) {
       throw new Error(`ToolFrame: there is no tool "${id}" in the registry`);
     }

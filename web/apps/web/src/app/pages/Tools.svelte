@@ -17,7 +17,8 @@
 
   let { query }: RouteProps = $props();
 
-  const tools = getTools();
+  const shown = getTools();
+  const tools = $derived(shown.list);
   // An unknown `?category=` shows everything instead of an error.
   const requested = $derived(query.get('category') ?? '');
   const category = $derived(isToolCategory(requested) ? requested : undefined);

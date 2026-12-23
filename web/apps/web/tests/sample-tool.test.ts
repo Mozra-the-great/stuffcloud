@@ -5,7 +5,7 @@ import { buildRegistry } from '../src/app/registry.ts';
 import Shell from '../src/app/Shell.svelte';
 import { stickerUrl } from '../src/app/stickers.ts';
 import { i18n } from '../src/i18n/index.ts';
-import { createRouter, must, settle } from './app-helpers.ts';
+import { createRouter, must, settle, shown } from './app-helpers.ts';
 import sample from './fixtures/sample-tool/manifest.ts';
 import { SAMPLE_CATALOGS } from './fixtures/sample-tool/messages.ts';
 import { openTool } from './tool-helpers.ts';
@@ -24,7 +24,7 @@ function renderApp(
     { catalogs: SAMPLE_CATALOGS, ...(config === undefined ? {} : { config }) },
   );
   window.history.replaceState(null, '', path);
-  render(Shell, { router: createRouter(entries), tools: entries });
+  render(Shell, { router: createRouter(entries), tools: shown(entries) });
 }
 
 async function heading(name: string): Promise<HTMLElement> {

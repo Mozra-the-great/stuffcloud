@@ -24,9 +24,13 @@ const loadAdmin = (): Promise<RouteModule> => import('../admin/Admin.svelte');
 
 /**
  * Every page is a dynamic import (its own chunk). Each tool gets its own route
- * (`/tools/<id>`), so a deep link loads the shell and that one tool only.
+ * (`/tools/<id>`), so a deep link loads the shell and that one tool only. A tool that `shows` says no to
+ * (an admin switched it off, ADR 0038) has an unknown address.
  */
-export function buildRoutes(tools: readonly ToolEntry[]): RouteTable {
+export function buildRoutes(
+  tools: readonly ToolEntry[],
+  shows: (id: string) => boolean = () => true,
+): RouteTable {
   return {
     routes: [
       { id: 'home', path: HOME_PATH, load: () => import('./pages/Home.svelte') },
@@ -64,6 +68,7 @@ export function buildRoutes(tools: readonly ToolEntry[]): RouteTable {
         id: `tool:${tool.id}`,
         path: toolPath(tool.id),
         load: tool.load,
+        available: () => shows(tool.id),
       })),
     ],
     notFound: {

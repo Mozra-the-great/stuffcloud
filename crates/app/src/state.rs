@@ -117,13 +117,13 @@ impl AppState {
         }
     }
 
-    /// The same state with the keys of the write-only secrets (#152).
+    /// The same state with the keys of the write-only secrets (#152). The database gets them too, for
+    /// the TOTP secrets (#350).
     #[must_use]
     pub fn with_vault(self, vault: Vault) -> Self {
-        Self {
-            vault: Arc::new(vault),
-            ..self
-        }
+        let vault = Arc::new(vault);
+        self.inner.db.set_cipher(Arc::<Vault>::clone(&vault));
+        Self { vault, ..self }
     }
 
     /// The keys of the write-only secrets.

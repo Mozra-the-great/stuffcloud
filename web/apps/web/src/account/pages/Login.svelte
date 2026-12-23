@@ -96,6 +96,7 @@
       case 'invalid':
       case 'wait':
       case 'locked':
+      case 'app-unavailable':
       case 'unreachable':
       case 'refused':
         refusal = result;

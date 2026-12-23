@@ -43,12 +43,12 @@ use crate::accounts::{account, browser_of, cookie, login, login_from, request_fr
 use crate::common::{Browser, EPOCH, Policy, Reply, TestApp, csrf_headers};
 use stuffcloud_core::session::Role;
 
-const TOTP: &str = "/api/v1/account/totp";
-const CONFIRM: &str = "/api/v1/account/totp/confirm";
-const STATE: &str = "/api/v1/account/second-factor";
+pub(crate) const TOTP: &str = "/api/v1/account/totp";
+pub(crate) const CONFIRM: &str = "/api/v1/account/totp/confirm";
+pub(crate) const STATE: &str = "/api/v1/account/second-factor";
 const RECOVERY: &str = "/api/v1/account/recovery-codes";
 const SECOND: &str = "/api/v1/auth/login/second-factor";
-const STEP_UP: &str = "/api/v1/auth/step-up";
+pub(crate) const STEP_UP: &str = "/api/v1/auth/step-up";
 const PASSWORD: &str = "/api/v1/account/password";
 const SESSION: &str = "/api/v1/auth/session";
 
@@ -66,7 +66,7 @@ pub(crate) fn now_digits(app: &TestApp, secret: &Secret) -> String {
     digits(secret, app.state.now_millis())
 }
 
-async fn post(
+pub(crate) async fn post(
     app: &TestApp,
     path: &str,
     headers: &[(String, String)],
@@ -218,7 +218,7 @@ pub(crate) async fn challenge_of(app: &TestApp, name: &str) -> String {
     reply.json()["challenge"].as_str().unwrap().to_owned()
 }
 
-async fn second(app: &TestApp, challenge: &str, code: &str) -> Reply {
+pub(crate) async fn second(app: &TestApp, challenge: &str, code: &str) -> Reply {
     post(
         app,
         SECOND,
@@ -1190,7 +1190,7 @@ async fn behind_an_unlisted_proxy_the_second_factor_makes_no_address_known() {
 // ---- wrong codes in a row (ADR 0020 addendum, #283) ----
 
 /// The persistent count of wrong second factors of an account.
-fn failed_attempts(app: &TestApp, user_id: i64) -> u32 {
+pub(crate) fn failed_attempts(app: &TestApp, user_id: i64) -> u32 {
     app.db
         .second_factor_status(user_id, app.state.now_millis())
         .unwrap()

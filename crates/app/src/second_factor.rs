@@ -109,7 +109,7 @@ use crate::problem::{Problem, ProblemBody, ProblemKind};
 use crate::resource::rfc3339;
 use crate::sessions::SessionState;
 use crate::state::AppState;
-use crate::throttle::{account_key, id_key};
+use crate::throttle::{Reservation, account_key, id_key};
 
 /// Route of the second-factor state below `/api/v1`.
 pub const SECOND_FACTOR_PATH: &str = "/account/second-factor";
@@ -368,14 +368,30 @@ fn browser_identity(parts: &Parts) -> Result<(User, Session), Problem> {
 }
 
 /// The answer to a second factor that was not checked: the authenticator app is paused (429
-/// with `Retry-After`, after wrong codes in a row or at the cap of 24 hours) or locked (403).
+/// with `Retry-After`, after wrong codes in a row or at the cap of 24 hours) or locked (403), or its
+/// secret does not open (503, #350). No guess was made, so the account's count is not raised.
 /// Counted as `second_factor_blocked`.
-fn blocked_problem(state: &AppState, blocked: Blocked, method: &str) -> Problem {
+fn blocked_problem(
+    state: &AppState,
+    reservation: Reservation<'_>,
+    blocked: Blocked,
+    now: i64,
+    method: &str,
+) -> Problem {
+    if let Blocked::Unavailable(_) = blocked {
+        // The fault of the server, as any other of its errors: everybody behind the address may
+        // meet it, and their recovery codes must still get through.
+        reservation.refund();
+    } else {
+        // The attempt still cost a write transaction, so the address pays a failure.
+        reservation.blocked(now);
+    }
     note_rejection(state, REASON_SECOND_FACTOR_BLOCKED, method);
     match blocked {
         Blocked::Paused { wait_ms } => Problem::second_factor_paused(wait_ms),
         Blocked::Capped { wait_ms } => Problem::second_factor_capped(wait_ms),
         Blocked::Locked => Problem::second_factor_locked(),
+        Blocked::Unavailable(reason) => Problem::second_factor_unavailable(reason),
     }
 }
 
@@ -469,6 +485,7 @@ async fn begin_inner(state: &AppState, request: Request<Body>) -> Result<Respons
                 "the account has an authenticator already; remove it with DELETE /api/v1/account/totp first",
             ));
         }
+        Enrolment::Unavailable(reason) => return Err(Problem::enrolment_unavailable(reason)),
     }
     let uri = provisioning_uri(&issuer, &user.login, &secret);
     Ok((
@@ -500,6 +517,7 @@ async fn begin_inner(state: &AppState, request: Request<Body>) -> Result<Respons
         (status = 401, description = "Not authenticated", body = ProblemBody, content_type = "application/problem+json"),
         (status = 403, description = "A browser session is needed (not an API token), and it must have confirmed the password recently (step-up-required), or the Origin or CSRF check failed", body = ProblemBody, content_type = "application/problem+json"),
         (status = 409, description = "The account has an active authenticator; remove it first", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 503, description = "The server cannot encrypt the secret, because its secrets key is not usable (second-factor-unavailable); nothing was stored", body = ProblemBody, content_type = "application/problem+json"),
     ),
 )]
 pub async fn begin_totp(State(state): State<AppState>, request: Request<Body>) -> Response {
@@ -585,6 +603,10 @@ async fn confirm_inner(state: &AppState, request: Request<Body>) -> Result<Respo
                 "the authenticator was started in another session; confirm it there, or start a new one in this session with POST /api/v1/account/totp",
             ))
         }
+        Confirmation::Unavailable(reason) => {
+            reservation.refund();
+            Err(Problem::second_factor_unavailable(reason))
+        }
         Confirmation::WrongCode => {
             reservation.failed(now);
             note_rejection(state, REASON_LOGIN_FAILED, method);
@@ -615,6 +637,7 @@ async fn confirm_inner(state: &AppState, request: Request<Body>) -> Result<Respo
         (status = 409, description = "No authenticator is waiting for a code, it waited longer than 15 minutes, or another session started it", body = ProblemBody, content_type = "application/problem+json"),
         (status = 415, description = "Body is not JSON", body = ProblemBody, content_type = "application/problem+json"),
         (status = 422, description = "Invalid fields: not six digits, a wrong code", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 503, description = "The server cannot open the secret of the authenticator app, because its secrets key is missing or another one (second-factor-unavailable): the code was not checked, nothing was counted", body = ProblemBody, content_type = "application/problem+json"),
         (status = 429, description = "Too many wrong codes; see Retry-After", body = ProblemBody, content_type = "application/problem+json",
             headers(("Retry-After" = u64, description = "Seconds until the next attempt is checked"))),
     ),
@@ -807,10 +830,7 @@ async fn login_second_inner(state: &AppState, request: Request<Body>) -> Result<
             Err(invalid_second_factor())
         }
         SecondStep::Blocked(blocked) => {
-            // Nothing was checked, so nothing was guessed: the account's count is not raised.
-            // The attempt still cost a write transaction, so the address pays a failure.
-            reservation.blocked(now);
-            Err(blocked_problem(state, blocked, method))
+            Err(blocked_problem(state, reservation, blocked, now, method))
         }
         // The challenge ended since it was looked up (used up, expired, or a change of the
         // password took it along, #307).
@@ -840,6 +860,7 @@ async fn login_second_inner(state: &AppState, request: Request<Body>) -> Result<
         (status = 403, description = "Origin or CSRF check failed, or the authenticator app is locked after 20 wrong codes in a row (second-factor-locked): a recovery code works, and so does the operator's reset", body = ProblemBody, content_type = "application/problem+json"),
         (status = 415, description = "Body is not JSON", body = ProblemBody, content_type = "application/problem+json"),
         (status = 422, description = "Invalid fields: the challenge is not a token, the code is neither six digits nor a recovery code", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 503, description = "The server cannot open the secret of the authenticator app, because its secrets key is missing or another one (second-factor-unavailable): the code was not checked, nothing was counted; a recovery code works", body = ProblemBody, content_type = "application/problem+json"),
         (status = 429, description = "Too many failed attempts, the authenticator app is paused after wrong codes in a row, or ten wrong codes were given in the last 24 hours (a recovery code still works in both cases); see Retry-After, which is the longer wait when both hold", body = ProblemBody, content_type = "application/problem+json",
             headers(("Retry-After" = u64, description = "Seconds until the next attempt is checked"))),
     ),
@@ -949,10 +970,7 @@ async fn step_up_inner(state: &AppState, request: Request<Body>) -> Result<Respo
             ))
         }
         StepUpOutcome::Blocked(blocked) => {
-            // The password was right and the code was not checked: no guess, so no failure for
-            // the account, but the address pays one for the work it caused.
-            reservation.blocked(now);
-            Err(blocked_problem(state, blocked, method))
+            Err(blocked_problem(state, reservation, blocked, now, method))
         }
         // A change from this session committed while the password was checked: the password given
         // is no longer the account's (#327).
@@ -985,6 +1003,7 @@ async fn step_up_inner(state: &AppState, request: Request<Body>) -> Result<Respo
         (status = 403, description = "A browser session is needed (not an API token), the Origin or CSRF check failed, or the authenticator app is locked after 20 wrong codes in a row (second-factor-locked): a recovery code works", body = ProblemBody, content_type = "application/problem+json"),
         (status = 415, description = "Body is not JSON", body = ProblemBody, content_type = "application/problem+json"),
         (status = 422, description = "Invalid fields: a wrong password, a missing or wrong code", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 503, description = "The server cannot open the secret of the authenticator app, because its secrets key is missing or another one (second-factor-unavailable): the code was not checked, nothing was counted; a recovery code works", body = ProblemBody, content_type = "application/problem+json"),
         (status = 429, description = "Too many wrong attempts, the authenticator app is paused after wrong codes in a row, or ten wrong codes were given in the last 24 hours (a recovery code still works in both cases); see Retry-After, which is the longer wait when both hold", body = ProblemBody, content_type = "application/problem+json",
             headers(("Retry-After" = u64, description = "Seconds until the next attempt is checked"))),
     ),

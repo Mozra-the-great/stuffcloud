@@ -1,7 +1,8 @@
 //! The second factor of an account (A-05, SPEC 6, ADR 0020): the TOTP credential, recovery
 //! codes, sign-in challenges and step-up.
 //!
-//! - The **TOTP secret** is the `data` of the account's `totp` credential, in base32. It is read
+//! - The **TOTP secret** is the `data` of the account's `totp` credential, encrypted when the
+//!   instance has a secrets key ([`crate::totp_secrets`], #350). It is read
 //!   only to check a code and never leaves this crate: no function returns it after the
 //!   enrolment, and no audit row or error mentions it. A credential is *pending* from the
 //!   enrolment until a code of the app confirms it, *active* after.
@@ -45,6 +46,7 @@
 
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use sha2::{Digest, Sha256};
+use stuffcloud_core::keyring::Unavailable;
 use stuffcloud_core::recovery::{RecoveryCode, SALT_BYTES};
 use stuffcloud_core::second_factor::{
     CAP_WINDOW_MS, CAP_WRONG_CODES, CHALLENGE_TTL_MS, FailureAlert, MAX_CHALLENGE_FAILURES,
@@ -54,9 +56,11 @@ use stuffcloud_core::second_factor::{
 use stuffcloud_core::session::Timeouts;
 use stuffcloud_core::token::constant_time_eq;
 use stuffcloud_core::totp::{Code, Secret, verify};
+use zeroize::Zeroizing;
 
 use crate::accounts::stored_password;
 use crate::auth::{SESSION_KIND, USER_KIND, actor, audit, insert_session, rotate_in};
+use crate::totp_secrets;
 use crate::{Database, DbError, NewSession, Rotation, Session, TokenHash};
 
 /// Audit action of a wrong second factor in the second step of a login (the row's key is the
@@ -147,6 +151,8 @@ pub enum Enrolment {
     Started,
     /// The account has an active TOTP credential already: switch it off first.
     AlreadyActive,
+    /// The secret has to be encrypted and the key cannot be used: nothing was changed.
+    Unavailable(Unavailable),
 }
 
 /// Result of [`Database::confirm_totp`].
@@ -167,6 +173,8 @@ pub enum Confirmation {
     OtherSession,
     /// The code is wrong or outside the window.
     WrongCode,
+    /// The pending secret does not open, so no code could be checked: nothing was changed.
+    Unavailable(Unavailable),
     /// The session that confirms ended meanwhile, so it cannot be given new tokens: nothing
     /// was changed.
     NoSession,
@@ -237,6 +245,9 @@ pub enum Blocked {
         /// Milliseconds until the next code is checked.
         wait_ms: i64,
     },
+    /// The stored secret does not open (the secrets key is lost or another one): a problem of the
+    /// server, not of the code. A recovery code works.
+    Unavailable(Unavailable),
 }
 
 /// Result of checking a second factor of an account that has one.
@@ -436,7 +447,7 @@ fn end_other_sessions(
 /// The TOTP credential of an account as the check of a second factor needs it.
 struct Credential {
     id: i64,
-    data: String,
+    data: Zeroizing<String>,
     last_step: Option<i64>,
     failures: u32,
     last_failed_at: Option<i64>,
@@ -444,7 +455,7 @@ struct Credential {
 
 /// The columns of [`Credential`] as the database returns them: id, secret, last step, count of wrong
 /// ones in a row and the moment of the last one.
-type CredentialRow = (i64, String, Option<i64>, i64, Option<i64>);
+type CredentialRow = (i64, Zeroizing<String>, Option<i64>, i64, Option<i64>);
 
 /// The active TOTP credential of an account, `None` when it has none (or only a pending one).
 fn load_credential(conn: &Connection, user_id: i64) -> Result<Option<Credential>, DbError> {
@@ -456,7 +467,7 @@ fn load_credential(conn: &Connection, user_id: i64) -> Result<Option<Credential>
             |row| {
                 Ok((
                     row.get(0)?,
-                    row.get(1)?,
+                    Zeroizing::new(row.get(1)?),
                     row.get(2)?,
                     row.get(3)?,
                     row.get(4)?,
@@ -585,8 +596,10 @@ fn blocked_totp(
 /// window); a TOTP code of an account whose authenticator app is paused, capped or locked is
 /// neither checked nor counted, a recovery code is always checked. Must run in a write
 /// transaction: the check, the use and the count are one step, and the caller commits after a
-/// wrong one too.
+/// wrong one too. A code whose secret does not open with the keys of `db` is not checked either
+/// ([`Blocked::Unavailable`]).
 fn consume_factor(
+    db: &Database,
     tx: &Transaction<'_>,
     user_id: i64,
     credential: &Credential,
@@ -599,8 +612,18 @@ fn consume_factor(
             if let Some(blocked) = blocked_totp(tx, credential, now)? {
                 return Ok(FactorOutcome::Blocked(blocked));
             }
-            let secret = Secret::parse(&credential.data)
-                .map_err(|_bad| DbError::Corrupt("a stored TOTP secret is not valid"))?;
+            let cipher = db.cipher();
+            let secret = match totp_secrets::open(
+                cipher.as_deref(),
+                user_id,
+                credential.id,
+                &credential.data,
+            )? {
+                Ok(secret) => secret,
+                Err(reason) => {
+                    return Ok(FactorOutcome::Blocked(Blocked::Unavailable(reason)));
+                }
+            };
             match verify(&secret, now.div_euclid(1000), *code, credential.last_step) {
                 None => None,
                 Some(step) => {
@@ -674,6 +697,7 @@ pub(crate) fn forget_challenges(conn: &Transaction<'_>, user_id: i64) -> Result<
 /// challenge of this account, an expired one, or no second factor any more (such a challenge is
 /// deleted). The caller commits, whatever the outcome.
 fn settle_challenge(
+    db: &Database,
     tx: &Transaction<'_>,
     user_id: i64,
     challenge: &TokenHash,
@@ -700,6 +724,7 @@ fn settle_challenge(
     let outcome = credential
         .map(|credential| {
             consume_factor(
+                db,
                 tx,
                 user_id,
                 &credential,
@@ -808,11 +833,13 @@ impl Database {
     /// Stores a new TOTP secret as pending, bound to the `session` that started it (only that
     /// session can confirm it, and only within [`PENDING_TOTP_TTL_MS`]); an earlier pending secret
     /// is replaced. An account with an active credential must switch it off first
-    /// ([`Enrolment::AlreadyActive`]).
+    /// ([`Enrolment::AlreadyActive`]). The secret is encrypted when the instance has a secrets key,
+    /// and not stored at all when that key cannot be used ([`Enrolment::Unavailable`]).
     ///
     /// # Errors
     ///
-    /// [`DbError::Sqlite`] (also for an unknown account) or [`DbError::Poisoned`].
+    /// [`DbError::Sqlite`] (also for an unknown account), [`DbError::Cipher`] or
+    /// [`DbError::Poisoned`].
     pub fn begin_totp(
         &self,
         user_id: i64,
@@ -831,9 +858,15 @@ impl Database {
         )?;
         let _rows = tx.execute(
             "INSERT INTO credentials (user_id, kind, data, created_at, enrolment_session_id)
-             VALUES (?1, 'totp', ?2, ?3, ?4)",
-            params![user_id, secret.to_base32(), now, session],
+             VALUES (?1, 'totp', '', ?2, ?3)",
+            params![user_id, now, session],
         )?;
+        // The ciphertext is bound to the id the row just got.
+        let id = tx.last_insert_rowid();
+        let cipher = self.cipher();
+        if let Err(reason) = totp_secrets::store(&tx, cipher.as_deref(), user_id, id, secret)? {
+            return Ok(Enrolment::Unavailable(reason));
+        }
         audit(
             &tx,
             now,
@@ -872,15 +905,22 @@ impl Database {
     ) -> Result<Confirmation, DbError> {
         let mut conn = self.lock()?;
         let tx = self.begin(&mut conn)?;
-        let pending: Option<(String, i64, Option<i64>)> = tx
+        let pending: Option<(i64, Zeroizing<String>, i64, Option<i64>)> = tx
             .query_row(
-                "SELECT data, created_at, enrolment_session_id FROM credentials
+                "SELECT id, data, created_at, enrolment_session_id FROM credentials
                  WHERE user_id = ?1 AND kind = 'totp' AND confirmed_at IS NULL",
                 [user_id],
-                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+                |row| {
+                    Ok((
+                        row.get(0)?,
+                        Zeroizing::new(row.get(1)?),
+                        row.get(2)?,
+                        row.get(3)?,
+                    ))
+                },
             )
             .optional()?;
-        let Some((data, started, started_by)) = pending else {
+        let Some((id, data, started, started_by)) = pending else {
             return Ok(Confirmation::NothingPending);
         };
         if pending_totp_expired(started, now) {
@@ -889,8 +929,11 @@ impl Database {
         if started_by != keep {
             return Ok(Confirmation::OtherSession);
         }
-        let secret = Secret::parse(&data)
-            .map_err(|_bad| DbError::Corrupt("a stored TOTP secret is not valid"))?;
+        let cipher = self.cipher();
+        let secret = match totp_secrets::open(cipher.as_deref(), user_id, id, &data)? {
+            Ok(secret) => secret,
+            Err(reason) => return Ok(Confirmation::Unavailable(reason)),
+        };
         let Some(step) = verify(&secret, now.div_euclid(1000), *code, None) else {
             return Ok(Confirmation::WrongCode);
         };
@@ -1083,7 +1126,7 @@ impl Database {
     ) -> Result<SecondStep, DbError> {
         let mut conn = self.lock()?;
         let tx = self.begin(&mut conn)?;
-        let result = match settle_challenge(&tx, new.user_id, challenge, factor, now)? {
+        let result = match settle_challenge(self, &tx, new.user_id, challenge, factor, now)? {
             Some(FactorOutcome::Accepted(used)) => SecondStep::LoggedIn {
                 session: insert_session(&tx, new, timeouts, now)?,
                 used,
@@ -1131,6 +1174,7 @@ impl Database {
                 return Ok(StepUpOutcome::SecondFactorRequired);
             };
             match consume_factor(
+                self,
                 &tx,
                 user_id,
                 &credential,

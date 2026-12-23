@@ -84,7 +84,7 @@ use crate::mail::{Delivery, Mailer, QUEUE_CAPACITY};
 use crate::maintenance::{PURGE_INTERVAL, spawn_purger};
 use crate::password::{Blocklist, Passwords};
 use crate::problem::Problem;
-use crate::secrets::{KEY_FILE_VARIABLE, Vault, log_problems};
+use crate::secrets::{KEY_FILE_VARIABLE, Stored, Vault, log_problems, protect_totp};
 use crate::state::{AppState, Clock, SystemClock};
 use crate::tokens::issued;
 use crate::tokens::{self, Grantor, Owner, TokenRequest, new_secret};
@@ -713,8 +713,8 @@ fn healthcheck<E: Environment + ?Sized>(env: &E, err: &mut dyn Write) -> u8 {
 }
 
 /// Logs a warning for every database file that group or others can read (the database holds
-/// password hashes and the TOTP secrets in plain text; only the secrets of settings are encrypted, #152). `Database::open` makes the
-/// files owner-only itself, so a file reported here is one whose mode could not be changed: a
+/// password hashes and, without a secrets key, the TOTP secrets in plain text). `Database::open`
+/// makes the files owner-only itself, so a file reported here is one whose mode could not be changed: a
 /// file of another owner, or a mount without Unix modes. Returns how many files were reported.
 fn warn_about_exposed_files(path: &Path) -> usize {
     let exposed = exposed_files(path);
@@ -764,13 +764,14 @@ fn warn_about_exposed_key_file<E: Environment + ?Sized>(env: &E) -> bool {
 }
 
 /// The keys of the write-only secrets, with what is wrong with them and the stored secrets in the
-/// log. Nothing here stops the start: what needs an unavailable secret is off until it is fixed.
+/// log. TOTP secrets that are still in plain text are encrypted first when there is a key. Nothing here stops the start: what needs an unavailable secret is off until it is fixed.
 fn load_vault<E: Environment + ?Sized>(env: &E, db: &Database) -> Result<Vault, String> {
     let vault = Vault::from_env(env);
     let _exposed = warn_about_exposed_key_file(env);
-    let stored = db
-        .secrets()
-        .map_err(|error| format!("cannot read the stored secrets: {error}"))?;
+    let _encrypted = protect_totp(db, &vault, &operator_context(false))
+        .map_err(|error| format!("cannot encrypt the TOTP secrets: {error}"))?;
+    let stored =
+        Stored::read(db).map_err(|error| format!("cannot read the stored secrets: {error}"))?;
     let _lines = log_problems(&vault, &stored);
     Ok(vault)
 }

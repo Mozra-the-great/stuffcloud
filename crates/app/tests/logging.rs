@@ -20,7 +20,7 @@ use std::time::Duration;
 
 use stuffcloud_app::access::AccessPolicy;
 use stuffcloud_app::config::{Limits, LogLevel, MapEnvironment};
-use stuffcloud_app::secrets::{KEY_VARIABLE, Vault, log_problems};
+use stuffcloud_app::secrets::{KEY_VARIABLE, Stored, Vault, log_problems};
 use stuffcloud_app::server::{router, serve};
 use stuffcloud_app::state::{AppState, SystemClock};
 use stuffcloud_app::telemetry::targets;
@@ -155,7 +155,7 @@ fn lose_the_key(db: &Database) -> String {
     assert_eq!(stored.len(), 1);
     let key = key_line().split_once(':').unwrap().1.to_owned();
     let broken = Vault::from_env(&MapEnvironment::default().with(KEY_VARIABLE, &key));
-    assert_eq!(log_problems(&broken, &stored), 2);
+    assert_eq!(log_problems(&broken, &Stored::read(db).unwrap()), 2);
     key
 }
 

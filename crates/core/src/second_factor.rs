@@ -137,12 +137,17 @@ pub struct Window {
 /// milliseconds, in any order, for example only the newest [`CAP_WRONG_CODES`] of an account)
 /// mean at `now`. A wrong code counts from the millisecond it was given until
 /// [`CAP_WINDOW_MS`] later: it still counts at `at + CAP_WINDOW_MS - 1` and is forgotten at
-/// `at + CAP_WINDOW_MS`. A time after `now` (a clock that went back) counts too, so a clock
-/// that goes back does not give the budget back.
+/// `at + CAP_WINDOW_MS`. A time after `now` (a clock that went back) counts like `now`: such a clock
+/// does not give the budget back, and the wait is never longer than [`CAP_WINDOW_MS`] (#342).
 #[must_use]
 pub fn in_window(failed_at: &[i64], now: i64) -> Window {
     let since = now.saturating_sub(CAP_WINDOW_MS);
-    let mut inside: Vec<i64> = failed_at.iter().copied().filter(|at| *at > since).collect();
+    let mut inside: Vec<i64> = failed_at
+        .iter()
+        .copied()
+        .filter(|at| *at > since)
+        .map(|at| at.min(now))
+        .collect();
     inside.sort_unstable_by(|a, b| b.cmp(a));
     let wait_ms = inside
         .get(CAP_WRONG_CODES.saturating_sub(1))
@@ -694,16 +699,23 @@ mod tests {
 
     #[test]
     fn a_clock_that_went_back_does_not_give_the_budget_back() {
-        // Ten wrong codes in what is now the future: they all count, and the wait is longer
-        // than a day, never shorter.
+        // Ten wrong codes in what is now the future: they all count, and the wait is a day and
+        // not longer.
+        for ahead in [MINUTE, 365 * CAP_WINDOW_MS] {
+            assert_eq!(
+                in_window(&spread(CAP_WRONG_CODES, LAST + ahead), LAST),
+                window(10, Some(CAP_WINDOW_MS))
+            );
+        }
+        // Only the newest five lie in the future: the oldest of the ten keeps its time.
         assert_eq!(
-            in_window(&spread(CAP_WRONG_CODES, LAST + MINUTE), LAST),
-            window(10, Some(CAP_WINDOW_MS + MINUTE - NINE_SECONDS))
+            in_window(&spread(CAP_WRONG_CODES, LAST + 4500), LAST),
+            window(10, Some(CAP_WINDOW_MS + 4500 - NINE_SECONDS))
         );
         // The extremes saturate instead of overflowing.
         assert_eq!(
             in_window(&[i64::MAX; 10], i64::MIN),
-            window(10, Some(i64::MAX))
+            window(10, Some(CAP_WINDOW_MS))
         );
         assert_eq!(in_window(&[i64::MIN + 1], i64::MAX), window(0, None));
     }

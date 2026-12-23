@@ -425,7 +425,12 @@ fn valid_reset(
 }
 
 /// Replaces the password of an account (or adds one).
-fn store_password(conn: &Connection, user_id: i64, hash: &str, now: i64) -> Result<(), DbError> {
+fn store_password(
+    conn: &Transaction<'_>,
+    user_id: i64,
+    hash: &str,
+    now: i64,
+) -> Result<(), DbError> {
     let _rows = conn.execute(
         "INSERT INTO credentials (user_id, kind, data, created_at) VALUES (?1, 'password', ?2, ?3)
          ON CONFLICT (user_id) WHERE kind = 'password' DO UPDATE SET data = excluded.data,

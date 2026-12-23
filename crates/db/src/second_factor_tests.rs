@@ -3659,6 +3659,39 @@ fn a_pause_from_the_future_runs_down_from_the_next_attempt() {
     ));
 }
 
+/// #342: ten wrong codes booked while the clock ran a year ahead hold the app back for a day from
+/// the first attempt after the correction, and not for a year; another account's rows keep their
+/// times.
+#[test]
+fn a_cap_from_the_future_runs_down_from_the_next_attempt() {
+    let (_dir, db) = db();
+    let alice = person(&db, "alice");
+    let bob = person(&db, "bob");
+    enrolled(&db, &alice, &recovery_set(1));
+    enrolled(&db, &bob, &recovery_set(2));
+    let start = NOW + 100 * STEP_MS;
+    let ahead = start + 365 * DAY;
+    insert_window_rows(&db, &alice, &[ahead; 10]);
+    insert_window_rows(&db, &bob, &[ahead; 10]);
+    // Reading the state changes nothing, and never names a longer wait than the rule.
+    assert_eq!(window_of(&db, &alice, start), window(10, Some(DAY)));
+    assert_eq!(window_of(&db, &alice, start + 5), window(10, Some(DAY)));
+    let right = |at: i64| totp(code(&secret(), at));
+    assert_eq!(
+        attempt(&db, &alice, 10, &right(start), start),
+        capped(&alice, DAY)
+    );
+    assert_eq!(
+        attempt(&db, &alice, 11, &right(start + DAY - 1), start + DAY - 1),
+        capped(&alice, 1)
+    );
+    assert!(matches!(
+        attempt(&db, &alice, 12, &right(start + DAY), start + DAY),
+        ChallengeOutcome::Accepted { .. }
+    ));
+    assert_eq!(window_of(&db, &bob, start + DAY), window(10, Some(DAY)));
+}
+
 #[test]
 fn the_window_holds_at_most_ten_rows_and_forgets_a_row_that_is_a_day_old() {
     let (_dir, db) = db();

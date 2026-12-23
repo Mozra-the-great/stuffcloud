@@ -258,21 +258,24 @@ async fn end_all_sessions(state: &AppState, request: Request<Body>) -> Result<Re
         .map_err(|error| Problem::with_detail(ProblemKind::BadRequest, error.to_string()))?;
     let now = state.now_millis();
     let user_id = session.user.id;
+    let counts = state.clone();
     let (ended, revoked) = state
         .db_as(&caller, move |db| {
             let who = actor(user_id);
             let token_who = session_actor(user_id);
-            if query.revoke_tokens {
+            let done = if query.revoke_tokens {
                 db.end_user_sessions_and_tokens(user_id, Some(&who), Some(&token_who), now)
                     .map(|(ended, tokens)| (ended, tokens.len()))
             } else {
                 db.end_user_sessions(user_id, Some(&who), now)
                     .map(|ended| (ended, 0))
-            }
+            }?;
+            // Whoever made wrong attempts from one of them is out; the owner's next session starts
+            // clean. In here, because this runs to its end also when the client hangs up (#342).
+            counts.accounts().throttles().forget_sessions(user_id);
+            Ok(done)
         })
         .await?;
-    // Whoever made wrong attempts from one of them is out; the owner's next session starts clean.
-    state.accounts().throttles().forget_sessions(user_id);
     let mut response = Json(EndedSessions {
         ended: u64::try_from(ended).unwrap_or(u64::MAX),
         revoked_tokens: u64::try_from(revoked).unwrap_or(u64::MAX),

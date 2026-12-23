@@ -342,6 +342,33 @@ fn a_token_writes_while_it_may_do_everything_the_request_was_let_in_with() {
     assert_ended(&db, &held, NOW, CredentialKind::Token);
 }
 
+/// #342: the check without a write, for a request that is about to check a password.
+#[test]
+fn a_caller_can_be_checked_without_a_write() {
+    let (_dir, db) = db();
+    let alice = person(&db, "alice");
+    let first = session(&db, &alice, 1);
+    let held = of(&first);
+    db.check_caller().unwrap();
+    db.acting_as(held.clone(), NOW).check_caller().unwrap();
+    // Rotated: the same row with another token.
+    assert!(
+        db.rotate_session(first.id, &hash(3), &hash(4), NOW)
+            .unwrap()
+    );
+    assert!(matches!(
+        db.acting_as(held.clone(), NOW).check_caller(),
+        Err(DbError::CredentialEnded(CredentialKind::Session))
+    ));
+    assert_eq!(db.end_user_sessions(alice.id, None, NOW).unwrap(), 1);
+    assert!(matches!(
+        db.acting_as(held, NOW).check_caller(),
+        Err(DbError::CredentialEnded(CredentialKind::Session))
+    ));
+    // The plain handle has no caller to check.
+    db.check_caller().unwrap();
+}
+
 /// A session needs no list of permissions: the change of a role ends it.
 #[test]
 fn a_session_of_a_demoted_account_has_ended() {
@@ -382,11 +409,15 @@ fn sources() -> Vec<(String, String)> {
 fn functions(source: &str) -> Vec<(String, String)> {
     let mut found: Vec<(String, String)> = Vec::new();
     for line in source.lines() {
-        let start = line.trim_start();
-        let start = ["pub(crate) ", "pub ", "const "]
-            .iter()
-            .fold(start, |rest, word| rest.strip_prefix(word).unwrap_or(rest));
-        if let Some(signature) = start.strip_prefix("fn ") {
+        let signature = line.split_once("fn ").filter(|(before, _)| {
+            before.split_whitespace().all(|word| {
+                ["pub", "const", "async", "unsafe", "extern"].contains(&word)
+                    || word.starts_with("pub(")
+                    || word.starts_with('"')
+                    || word.ends_with(')')
+            })
+        });
+        if let Some((_before, signature)) = signature {
             let name = signature.split(['(', '<']).next().unwrap();
             found.push((name.to_owned(), String::new()));
         }
@@ -443,16 +474,32 @@ fn write_transactions_are_opened_in_one_place() {
     assert_eq!(auth.matches("TransactionBehavior::Immediate").count(), 1);
 }
 
-/// A function that takes the connection and writes goes through `Database::begin`. The two that do
-/// not are no writes of a caller: the use of a token, noted while it is authenticated, and the row
-/// about a refused request, which has no credential or one that must not matter.
+#[test]
+fn the_functions_of_a_source_are_told_apart() {
+    let source = "fn a() {\n    x\n}\npub(super) fn b<T>() {}\n    unsafe fn c() {}\n\
+        pub(in crate::d) const fn d() {}\nextern \"C\" fn e() {}\npub async fn f() {}\n\
+        // no fn g()\nlet h = |x: fn ()| x;\npub(crate) fn i() {}\n";
+    let found = functions(source);
+    let names: Vec<&str> = found.iter().map(|(name, _)| name.as_str()).collect();
+    assert_eq!(names, ["a", "b", "c", "d", "e", "f", "i"]);
+    assert_eq!(found[0].1, "fn a() {\n    x\n}\n");
+}
+
+/// A function that takes the connection and writes goes through `Database::begin`. The one that does
+/// not is no write of a caller: the use of a token, noted while it is authenticated. A helper
+/// that writes takes a `Transaction`, so the compiler keeps the plain connection away from it; that
+/// no helper writes on a `Connection` is checked here too.
 #[test]
 fn a_function_that_locks_and_writes_begins_a_checked_transaction() {
     let mut unchecked = Vec::new();
     let mut checked = 0;
     for (name, source) in &sources() {
         for (function, text) in functions(source) {
-            let locks = text.contains("self.lock()") || text.contains("self\n            .lock()");
+            let compact: String = text.split_whitespace().collect();
+            let locks = compact.contains(".lock()")
+                || compact
+                    .split_once('{')
+                    .is_some_and(|(signature, _)| signature.contains("&Connection"));
             let writes = [
                 "execute(",
                 "execute_batch(",
@@ -471,12 +518,6 @@ fn a_function_that_locks_and_writes_begins_a_checked_transaction() {
         }
     }
     unchecked.sort();
-    assert_eq!(
-        unchecked,
-        [
-            "auth.rs record_security_event",
-            "tokens.rs find_token_noting"
-        ]
-    );
+    assert_eq!(unchecked, ["tokens.rs find_token_noting"]);
     assert!(checked >= 25, "{checked}");
 }

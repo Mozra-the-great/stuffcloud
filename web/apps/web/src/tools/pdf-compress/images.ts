@@ -73,32 +73,41 @@ function profileComponents(context: PDFContext, space: PDFArray): number | undef
   return lookupAs(context, profile?.dict.get(PDFName.of('N')), isNumber)?.asNumber();
 }
 
-/** What a colour space is called: its name, or the first entry of its array. */
-function familyOf(context: PDFContext, space: PDFObject | undefined): string | undefined {
-  const name = space instanceof PDFArray ? space.get(0) : space;
-  return lookupAs(context, name, isName)?.decodeText();
+/** The kind of a colour space written as an array: its first entry. */
+function familyOf(context: PDFContext, space: PDFArray): string | undefined {
+  return lookupAs(context, space.get(0), isName)?.decodeText();
 }
 
-/** The number of samples a pixel of a colour space has when the compressor can read it: 1 for grey, 3 for red-green-blue, 4 for inks. */
-function componentsOf(context: PDFContext, space: PDFObject | undefined): 1 | 3 | 4 | undefined {
-  const family = familyOf(context, space);
-  if (!(space instanceof PDFArray)) {
-    return family === 'DeviceRGB'
-      ? 3
-      : family === 'DeviceGray'
-        ? 1
-        : family === 'DeviceCMYK'
-          ? 4
-          : undefined;
+/** A colour space the compressor can read, and the samples a pixel has in it: 1 for grey, 3 for red-green-blue, 4 for inks. */
+interface Space {
+  readonly components: 1 | 3 | 4;
+  readonly space: PDFObject;
+}
+
+const DEVICE_SPACES: ReadonlyMap<string | undefined, 1 | 3 | 4> = new Map([
+  ['DeviceGray', 1],
+  ['DeviceRGB', 3],
+  ['DeviceCMYK', 4],
+]);
+
+function spaceOf(context: PDFContext, entry: PDFObject | undefined): Space | undefined {
+  const space = context.lookup(entry);
+  if (space instanceof PDFName) {
+    const components = DEVICE_SPACES.get(space.decodeText());
+    return components && { components, space };
   }
+  if (!(space instanceof PDFArray)) {
+    return undefined;
+  }
+  const family = familyOf(context, space);
   if (family === 'CalRGB') {
-    return 3;
+    return { components: 3, space };
   }
   if (family === 'CalGray') {
-    return 1;
+    return { components: 1, space };
   }
   const count = family === 'ICCBased' ? profileComponents(context, space) : undefined;
-  return count === 1 || count === 3 || count === 4 ? count : undefined;
+  return count === 1 || count === 3 || count === 4 ? { components: count, space } : undefined;
 }
 
 /** How the samples of a picture become colours that a JPEG in RGB can hold. */
@@ -108,20 +117,19 @@ interface Base {
 }
 
 const RGB: Base = { components: 3, space: PDFName.of('DeviceRGB') };
-const GREY: Base = { components: 1, space: PDFName.of('DeviceRGB') };
+const GREY: Base = { components: 1, space: RGB.space };
 
 /**
  * The colour space a new RGB picture is given so that every colour stays what it was: a red-green-blue
  * space stays itself (with its profile), and a device grey is an equal part of device red, green and
  * blue. A grey with a profile or a curve of its own has no such space.
  */
-function baseOf(context: PDFContext, entry: PDFObject | undefined): Base | undefined {
-  const space = context.lookup(entry);
-  const components = componentsOf(context, space);
-  if (entry !== undefined && components === 3) {
-    return { components, space: entry };
+function baseOf(context: PDFContext, entry: PDFObject): Base | undefined {
+  const found = spaceOf(context, entry);
+  if (found?.components === 3) {
+    return { components: 3, space: found.space };
   }
-  return space === PDFName.of('DeviceGray') ? GREY : undefined;
+  return found?.space === PDFName.of('DeviceGray') ? GREY : undefined;
 }
 
 /** The base and the colours of an `Indexed` colour space; `undefined` for one that is not whole, or whose colours are not grey or RGB. */
@@ -268,9 +276,9 @@ export function candidateOf(
   if (only === 'JPXDecode') {
     return jpeg2000Of(context, picture);
   }
-  const space = context.lookup(dict.get(PDFName.of('ColorSpace')));
+  const entry = dict.get(PDFName.of('ColorSpace'));
   const depth = numberOf(context, dict, 'BitsPerComponent');
-  const indexed = indexedOf(context, space);
+  const indexed = indexedOf(context, context.lookup(entry));
   if (indexed !== undefined) {
     const bits = depth === 2 || depth === 4 || depth === 8 ? depth : undefined;
     return only === 'FlateDecode' &&
@@ -286,15 +294,11 @@ export function candidateOf(
         }
       : undefined;
   }
-  const components = componentsOf(context, space);
-  if (
-    depth !== 8 ||
-    space === undefined ||
-    components === undefined ||
-    !decodeIsDefault(context, dict, components)
-  ) {
+  const found = spaceOf(context, entry);
+  if (depth !== 8 || found === undefined || !decodeIsDefault(context, dict, found.components)) {
     return undefined;
   }
+  const { components, space } = found;
   if (only === 'FlateDecode') {
     return components === 4
       ? { ...picture, coding: 'cmyk', components, bits: 8, space }

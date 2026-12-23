@@ -8,7 +8,7 @@ use stuffcloud_core::token::Token;
 
 use super::*;
 use crate::store::BootstrapOutcome;
-use crate::{AuditEntry, BUSY_TIMEOUT, token_hash};
+use crate::{AuditEntry, BUSY_TIMEOUT, TOUCH_INTERVAL_MS, token_hash};
 
 const NOW: i64 = 1_800_000_000_000;
 
@@ -550,7 +550,7 @@ fn an_expired_token_is_gone_everywhere() {
     assert!(db.all_tokens(NOW + 100).unwrap().is_empty());
     assert_eq!(db.tokens_of(alice.id, NOW + 99).unwrap().len(), 1);
     assert_eq!(db.all_tokens(NOW + 99).unwrap().len(), 1);
-    // Rotating or revoking it finds nothing; a dry run leaves the row for the purge.
+    // Rotating or revoking it finds nothing and leaves the row for the purge.
     assert_eq!(
         db.rotate_token(
             alice.id,
@@ -579,8 +579,9 @@ fn an_expired_token_is_gone_everywhere() {
     );
     assert_eq!(
         db.find_token(&secret(1).hash, NOW + 200).unwrap(),
-        TokenLookup::Unknown
+        TokenLookup::Expired
     );
+    assert_eq!(db.purge_expired_api_tokens(NOW + 200).unwrap(), 1);
     // A PUT of an expired name makes a new token with the new secret, never the old one back.
     let (_, _, again) = put(&db, &alice, "again", &short, 3, NOW);
     let (change, previous, renewed) = put(
@@ -664,6 +665,8 @@ fn the_last_use_is_written_at_most_once_a_minute() {
     assert!(use_due(None, 0));
     assert!(use_due(Some(0), TOUCH_INTERVAL_MS));
     assert!(!use_due(Some(1), TOUCH_INTERVAL_MS));
+    assert!(!use_due(Some(TOUCH_INTERVAL_MS), 0));
+    assert!(use_due(Some(TOUCH_INTERVAL_MS + 1), 0));
     // The owner is read at every lookup: a new role is seen at once.
     let _ = db
         .set_role(alice.id, Role::Admin, None, NOW + 2 * TOUCH_INTERVAL_MS)
@@ -2438,6 +2441,85 @@ fn purging_an_expired_token_takes_what_it_made_each_audited() {
         expired, wanted,
         "each token once, none by the cascade alone"
     );
+}
+
+/// #357: "not found" deleted the expired token together with a child whose expiry was lifted, which
+/// still worked and was in no answer. Now it changes nothing, and the expired token is no more
+/// alive for that: refused, in no list, its name free, its place too.
+#[test]
+fn not_finding_an_expired_token_changes_nothing() {
+    let (_dir, db) = db();
+    let alice = person(&db, "alice", Role::User);
+    let (_, _, parent) = put(
+        &db,
+        &alice,
+        "p",
+        &fields(&["sites:read"], Some(NOW + 10)),
+        1,
+        NOW,
+    );
+    let _ = put(
+        &db,
+        &alice,
+        "c",
+        &fields_by(&db, &["sites:read"], Some(NOW + 5), parent.id),
+        2,
+        NOW,
+    );
+    let _ = put(&db, &alice, "c", &fields(&["sites:read"], None), 2, NOW + 1);
+    let now = NOW + 10;
+    assert!(live(&db, 2, now));
+    let before = security(&db);
+    for dry_run in [true, false] {
+        assert_eq!(
+            revoke(&db, &alice, "p", now, dry_run),
+            TokenRevoke::NotFound
+        );
+        let rotated = db
+            .rotate_token(
+                alice.id,
+                "p",
+                &secret(3),
+                None,
+                &Preconditions::default(),
+                &ctx(now, dry_run),
+            )
+            .unwrap();
+        assert!(matches!(rotated, TokenRotate::NotFound));
+        assert!(live(&db, 2, now), "dry run: {dry_run}");
+        assert_eq!(security(&db), before);
+    }
+    let found = |byte: u8| db.find_token(&secret(byte).hash, now).unwrap();
+    assert_eq!(found(1), TokenLookup::Expired);
+    assert_eq!(found(3), TokenLookup::Unknown);
+    assert_eq!(db.token(alice.id, "p", now).unwrap(), None);
+    assert_eq!(token_names(&db, &alice, now), ["c"]);
+    // The next create of the name takes it, and says what goes with the expired one.
+    let written = written_with(&db, &alice, "p", &fields(&["sites:read"], None), now, false);
+    assert_eq!(written.change, Change::Created);
+    assert_eq!(names(&written.revoked), [pair("alice", "c")]);
+    assert_eq!(token_names(&db, &alice, now), ["p"]);
+}
+
+/// #357: a use recorded while the clock ran ahead is put right at the next one, once.
+#[test]
+fn a_last_use_from_the_future_is_put_right_once() {
+    let (_dir, db) = db();
+    let alice = person(&db, "alice", Role::User);
+    let _ = put(&db, &alice, "ci", &fields(&[], None), 1, NOW);
+    let used = |now: i64| {
+        let TokenLookup::Active(token) = db.find_token(&secret(1).hash, now).unwrap() else {
+            panic!("not active")
+        };
+        token.last_used_at
+    };
+    let ahead = NOW + 1_000_000;
+    assert_eq!(used(ahead), Some(ahead));
+    // As far ahead as the interval: left alone.
+    assert_eq!(used(ahead - TOUCH_INTERVAL_MS), Some(ahead));
+    let corrected = ahead - TOUCH_INTERVAL_MS - 1;
+    assert_eq!(used(corrected), Some(corrected));
+    assert_eq!(used(corrected + 1), Some(corrected));
 }
 
 /// #348: a create deletes the account's expired tokens, and with each what it made. A child whose

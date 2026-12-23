@@ -274,7 +274,9 @@ async fn audit_denial(state: &AppState, user_id: i64, requirement: Requirement, 
     let key = format!("{level}:{}", denial.code());
     let who = actor(user_id);
     let now = state.now_millis();
-    // A failure is logged by `Problem::internal`; the refusal stands either way.
+    // It waits for the write lock like every write that must not get lost: a skipped row would be a
+    // refusal nobody finds later (ADR 0005, #357). A failure is logged by `Problem::internal`; the
+    // refusal stands either way.
     let _written = state
         .db(move |db| db.record_security_event(Some(&who), ACCESS_DENIED, kind, &key, now))
         .await;

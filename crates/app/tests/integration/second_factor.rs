@@ -2214,12 +2214,15 @@ async fn a_login_from_the_future_never_becomes_a_fresh_proof() {
     let state = app.call(Method::GET, SESSION, &headers, None).await.json();
     assert_eq!(state["authenticated"], true, "{state}");
     assert!(state["step_up_expires_at"].is_null(), "{state}");
+    // A use on the way: the idle timeout (10 minutes) counts from the corrected last use (#357).
+    app.clock.advance(5 * 60_000);
+    let state = app.call(Method::GET, SESSION, &headers, None).await.json();
+    assert_eq!(state["authenticated"], true, "{state}");
     // The time of the login, and a minute later.
-    for _ in 0..2 {
-        app.clock.advance(10 * 60_000);
+    for minutes in [5, 1] {
+        app.clock.advance(minutes * 60_000);
         post(&app, RECOVERY, &headers, None)
             .await
             .assert_problem(403, "step-up-required");
-        app.clock.advance(-9 * 60_000);
     }
 }

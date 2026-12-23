@@ -390,7 +390,7 @@
     display: flex;
     flex-direction: column;
     gap: var(--k-space-4);
-    max-width: 760px;
+    max-width: var(--k-width-content);
   }
 
   .heading {

@@ -32,8 +32,11 @@ describe('kern is the token source (ADR 0016)', () => {
     expect(kern.size).toBeGreaterThan(100);
   });
 
-  it("has two app-local tokens, the widths of forms and content (kern#250); the stage panel is kern's --k-bg-stage (kern#188)", () => {
-    expect([...local.keys()]).toEqual(['--sc-form-width', '--sc-content-width']);
+  it("has no app-local token: the widths (kern#250) and the stage panel (kern#188) are kern's", () => {
+    expect([...local.keys()]).toEqual([]);
+    expect(kern.get('--k-width-form')).toBe('420px');
+    expect(kern.get('--k-width-content')).toBe('760px');
+    expect(kern.get('--k-width-page')).toBe('1240px');
     expect(kern.get('--k-bg-stage')).toBe('#8b5cf6');
     expect(readAppFile('src/styles/theme.css')).not.toMatch(/--sc-stage/);
   });

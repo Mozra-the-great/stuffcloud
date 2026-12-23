@@ -127,6 +127,10 @@ fn write_request(route: &Declared) -> (String, Option<Value>) {
         ("/api/v1/admin/users/{login}/password-reset", "POST") => {
             (Some("/api/v1/admin/users/bob/password-reset"), None)
         }
+        ("/api/v1/admin/users/{login}", "PUT") => (
+            Some("/api/v1/admin/users/bob"),
+            Some(json!({"role": "moderator", "state": "active"})),
+        ),
         ("/api/v1/admin/service-accounts/{login}", "PUT") => (
             Some("/api/v1/admin/service-accounts/robot"),
             Some(json!({"role": "moderator"})),
@@ -287,6 +291,7 @@ fn commits(watcher: &rusqlite::Connection) -> i64 {
 /// Whether the route takes `?dry_run`: the routes of resources do, the actions do not.
 fn has_dry_run(route: &Declared) -> bool {
     route.path.starts_with("/api/v1/settings/")
+        || route.path == "/api/v1/admin/users/{login}"
         || route.path.contains("/service-accounts/")
         || route.path.contains("/tokens")
         || route.path.contains("/passkeys/{id}")
@@ -706,7 +711,7 @@ fn writes() -> Vec<Declared> {
 #[tokio::test]
 async fn no_route_writes_for_a_session_that_ended_meanwhile() {
     let routes = writes();
-    assert!(routes.len() >= 28, "{}", routes.len());
+    assert!(routes.len() >= 29, "{}", routes.len());
     for route in &routes {
         let name = format!("{} {}", route.method, route.path);
         let scene = scene().await;

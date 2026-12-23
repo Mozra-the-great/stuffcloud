@@ -86,5 +86,5 @@ filled:
   the area explains itself to everybody else instead of showing forms that cannot work. That is presentation, taken
   from `GET /account`. No request is held back or allowed by it: the server decides about each one, and a `403` that
   comes while a page is open leads to the same explanation.
-- **Decision 7, one query string.** A write of a settings group and `POST /admin/secrets/rewrap` may carry exactly
-  `?dry_run=true` (SPEC 10.2) when it comes from an admin page. Every other query stays a violation, there too.
+- **Decision 7, one query string.** A write of a settings group, `POST /admin/secrets/rewrap` and the revocation or
+  rotation of one API token (`/admin/users/{login}/tokens/{name}`) may carry exactly `?dry_run=true` (SPEC 10.2) when it comes from an admin page. Every other query stays a violation, there too.

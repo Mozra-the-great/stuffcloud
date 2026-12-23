@@ -193,10 +193,18 @@ test('the mail server with a password, with the keyboard alone', async ({
   await a11y.check(page, 'mail server, saved');
   await attachScreenshot(page, testInfo, 'admin-mail');
 
-  // The password belongs to the host it was entered for.
+  // The password belongs to the server and the encryption it was entered for: each change asks for it again.
+  const again = page.getByText('The stored password belongs to the host, port and encryption');
+  const encryption = page.getByRole('combobox', { name: 'Encryption' });
+  await encryption.selectOption('tls');
+  await hit(page, 'Save');
+  await expect(again).toBeVisible();
+  await expect(page.getByRole('radio', { name: /^Keep the stored password/ })).toBeFocused();
+  expect(api.setting('smtp')).toEqual(SMTP);
+  await encryption.selectOption('starttls');
   await page.getByRole('textbox', { name: 'Host' }).fill('mail.example.org');
   await hit(page, 'Save');
-  await expect(page.getByText('The stored password belongs to the host and port')).toBeVisible();
+  await expect(again).toBeVisible();
   await expect(page.getByRole('radio', { name: /^Keep the stored password/ })).toBeFocused();
   await a11y.check(page, 'mail server, password again');
   await page.getByRole('radio', { name: /^From a variable/ }).check();

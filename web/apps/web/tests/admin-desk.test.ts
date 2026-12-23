@@ -1,0 +1,156 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { Desk } from '../src/admin/desk.svelte.ts';
+import type { ListResult, Stop } from '../src/admin/resources.ts';
+import { i18n } from '../src/i18n/index.ts';
+
+// What an admin page with a list does with an answer (#39); the pages are in admin-access.test.ts.
+
+type Answer = ListResult<string>;
+
+const LOST: Answer = { kind: 'unreachable' };
+const read = (...items: string[]): Answer => ({ kind: 'read', items });
+
+interface Made {
+  readonly desk: Desk<string>;
+  readonly reads: ReturnType<typeof vi.fn<() => Promise<Answer>>>;
+  readonly left: string[];
+  readonly heading: HTMLElement;
+}
+
+function make(...answers: Answer[]): Made {
+  const reads = vi.fn<() => Promise<Answer>>(() => Promise.resolve(answers.shift() ?? LOST));
+  const left: string[] = [];
+  const desk = new Desk<string>(reads, () => ({
+    onsignedout: () => void left.push('signed-out'),
+    onforbidden: () => void left.push('forbidden'),
+  }));
+  const heading = document.createElement('h2');
+  heading.tabIndex = -1;
+  document.body.append(heading);
+  desk.heading = heading;
+  return { desk, reads, left, heading };
+}
+
+beforeEach(() => {
+  i18n.setLocale('en');
+});
+
+afterEach(() => {
+  document.body.replaceChildren();
+});
+
+describe('the list', () => {
+  it('is neither there nor missing before the first answer', () => {
+    const { desk } = make();
+    expect([desk.items, desk.silent, desk.working]).toEqual([undefined, false, false]);
+  });
+
+  it('takes the focus to the heading only when it goes away', async () => {
+    const { desk, heading } = make(LOST, read('a'), LOST);
+    expect(await desk.load()).toBe(false);
+    expect(desk.silent).toBe(true);
+    expect(document.activeElement).toBe(document.body);
+    expect(await desk.load()).toBe(true);
+    expect([desk.items, desk.silent]).toEqual([['a'], false]);
+    expect(await desk.load()).toBe(false);
+    expect(desk.items).toBeUndefined();
+    expect(document.activeElement).toBe(heading);
+  });
+
+  it('changes nothing on a page that is left', async () => {
+    const { desk, left } = make({ kind: 'signed-out' }, read('a'));
+    desk.close();
+    expect(await desk.load()).toBe(false);
+    expect(await desk.load()).toBe(false);
+    expect([desk.items, desk.silent, desk.notice, left]).toEqual([undefined, false, undefined, []]);
+  });
+});
+
+describe('a write that did not work', () => {
+  const REFUSED = 'The server refused the request. Reload the page and try again.';
+
+  const CASES: readonly (readonly [Stop, string | RegExp, readonly string[], number])[] = [
+    [{ kind: 'changed' }, /changed in the meantime/, [], 1],
+    [{ kind: 'gone' }, /not there any more/, [], 1],
+    [{ kind: 'conflict' }, REFUSED, [], 0],
+    [{ kind: 'limit' }, REFUSED, [], 0],
+    [{ kind: 'step-up-needed' }, REFUSED, [], 0],
+    [{ kind: 'fields', fields: new Map() }, REFUSED, [], 0],
+    [{ kind: 'refused' }, REFUSED, [], 0],
+    [{ kind: 'unreachable' }, /./, [], 0],
+    [{ kind: 'signed-out' }, '', ['signed-out'], 0],
+    [{ kind: 'forbidden' }, '', ['forbidden'], 0],
+  ];
+
+  it.each(CASES)('%j is said, or ends the page', async (stop, text, exits, count) => {
+    const { desk, reads, left } = make(read('a'));
+    await desk.stop(stop, {});
+    expect(desk.notice?.() ?? '').toMatch(text);
+    expect(left).toEqual(exits);
+    expect(reads).toHaveBeenCalledTimes(count);
+  });
+
+  it('is compared with the list before when the answer was lost', async () => {
+    const { desk } = make(read('a'), read('a', 'b'), LOST);
+    const lost = vi.fn(() => (): string => 'compared');
+    await desk.load();
+    await desk.stop({ kind: 'unreachable' }, {}, lost);
+    expect(lost).toHaveBeenCalledExactlyOnceWith(['a'], ['a', 'b']);
+    expect(desk.notice?.()).toBe('compared');
+    await desk.stop({ kind: 'unreachable' }, {}, lost);
+    expect(lost).toHaveBeenCalledTimes(1);
+    expect(desk.notice?.()).toMatch(/not certain that it was done/);
+  });
+
+  it('is compared with nothing when no list was there before', async () => {
+    const { desk } = make(read('a'));
+    const lost = vi.fn(() => (): string => 'compared');
+    await desk.stop({ kind: 'unreachable' }, {}, lost);
+    expect(lost).toHaveBeenCalledExactlyOnceWith([], ['a']);
+  });
+
+  it('is not said on a page that is left', async () => {
+    const { desk } = make(read('a'));
+    desk.close();
+    await desk.stop({ kind: 'unreachable' }, {}, () => (): string => 'compared');
+    expect(desk.notice).toBeUndefined();
+  });
+});
+
+describe('one thing at a time', () => {
+  it('does not start a second one', async () => {
+    const { desk } = make();
+    const second = vi.fn(() => Promise.resolve());
+    let end = (): void => undefined;
+    const first = desk.run(
+      () =>
+        new Promise<void>((resolve) => {
+          end = resolve;
+        }),
+    );
+    expect(desk.working).toBe(true);
+    await desk.run(second);
+    expect(second).not.toHaveBeenCalled();
+    end();
+    await first;
+    expect(desk.working).toBe(false);
+    await desk.run(second);
+    expect(second).toHaveBeenCalledTimes(1);
+  });
+
+  it('leaves the focus where the work has put it, and never lets it get lost', async () => {
+    const { desk, heading } = make();
+    const field = document.createElement('input');
+    document.body.append(field);
+    await desk.run(() => {
+      field.focus();
+      return Promise.resolve();
+    });
+    expect(document.activeElement).toBe(field);
+    await desk.run(() => {
+      field.remove();
+      return Promise.resolve();
+    });
+    expect(document.activeElement).toBe(heading);
+  });
+});

@@ -1,6 +1,7 @@
 # ADR 0023: API tokens and service accounts
 
-- Status: Accepted
+- Status: Partly superseded by [ADR 0036](0036-refusals-name-the-token.md) (the actor in the audit row of a
+  refusal: point 5 of the addendum for #299 and point 1 of the addendum for #367)
 - Date: 2026-12-10
 - Decided in: issue [#38](https://github.com/Mozra-the-great/stuffcloud/issues/38) (A-08),
   [SPEC 10.4](../SPEC.md#104-tokens-and-service-accounts), [10.7](../SPEC.md#107-bootstrap)
@@ -316,12 +317,3 @@ of the addendum before this one are made more exact.
 3. **Not recorded** is what is refused whoever asks: a rule of the token itself (an expiry in the past, an
    admin scope without one or beyond the maximum, a scope beyond the owner's role), 404, 409 and 412. These
    are mistakes, and they come before or instead of the question who made the token.
-
-## Addendum: the row of a refusal names the token (#383, 2026-12-23)
-
-**Replaces** the actor in point 1 of the addendum before, and the sentence of the addendum for #299 that
-refusals keep `user:<id>`. The row `access.denied` of a request with an API token has the actor
-`user:<id>/token:<token id>`, whether the guard or the write refused it: the owner of ten tokens has to know
-which one to revoke. A session stays `user:<id>`. The limit stays one row a minute per account and rule, so
-that many tokens do not make many rows: a second token of the account that is refused for the same rule in
-that minute is only counted.

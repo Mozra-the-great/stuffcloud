@@ -1463,6 +1463,71 @@ async fn sessions_end_and_passkeys_stay() {
     assert_eq!(session["user"]["role"], "moderator");
 }
 
+/// A disabled account (ADR 0033) answers a right passkey like a wrong one, whatever the ceremony was
+/// for and also when it was open already. The passkey stays for the day the account is enabled again.
+#[tokio::test]
+async fn a_disabled_account_has_no_way_in_with_a_passkey() {
+    let app = TestApp::frozen(Policy::Production);
+    let mut alice = holder(&app, "alice").await;
+    let root = account(&app, "root", "root@example.com", Role::Admin, PASSPHRASE).await;
+    let admin = app.session_for(root.id);
+    let path = "/api/v1/admin/users/alice";
+    let before = ok(
+        &app.call(Method::GET, path, &admin.read_headers(), None)
+            .await,
+        200,
+    );
+    assert_eq!(before["meta"]["second_factor"], true);
+
+    let step = challenge_of(&app, "alice").await;
+    let alone = login_options(&app, None).await;
+    let second = login_options(&app, Some(&step)).await;
+    let step_up = ok(
+        &post(&app, STEP_UP_OPTIONS, &alice.browser.write_headers(), None).await,
+        200,
+    );
+    let registration = ok(
+        &post(&app, NEW, &alice.browser.write_headers(), None).await,
+        200,
+    );
+    let off = json!({"role": "user", "state": "disabled"});
+    let written = app
+        .call(Method::PUT, path, &admin.write_headers(), Some(&off))
+        .await;
+    let _written = ok(&written, 200);
+
+    let refused = rejections(&app, "passkey_failed").await;
+    let logins = audited(&app, "passkey.login");
+    for (case, options) in [("alone", &alone), ("second step", &second)] {
+        let body = answer(options, &mut alice.key);
+        assert_refused(&post(&app, LOGIN, &csrf_headers(), Some(&body)).await, case);
+    }
+    assert_refused(&log_in(&app, &mut alice.key).await, "a new ceremony");
+    assert_eq!(rejections(&app, "passkey_failed").await, refused + 3);
+    assert_eq!(audited(&app, "passkey.login"), logins);
+    post(
+        &app,
+        STEP_UP,
+        &alice.browser.write_headers(),
+        Some(&answer(&step_up, &mut alice.key)),
+    )
+    .await
+    .assert_problem(401, "unauthenticated");
+    let mut stick = Authenticator::synced(APP_ORIGIN);
+    let credential = stick.create(&registration["public_key"]);
+    finish(&app, &alice.browser, &registration, &credential)
+        .await
+        .assert_problem(401, "unauthenticated");
+    assert_eq!(app.db.passkeys(alice.user.id).unwrap().len(), 1);
+
+    let on = json!({"role": "user", "state": "active"});
+    let written = app
+        .call(Method::PUT, path, &admin.write_headers(), Some(&on))
+        .await;
+    let _written = ok(&written, 200);
+    let _session = ok(&log_in(&app, &mut alice.key).await, 200);
+}
+
 /// The host of the app address changed: the passkeys of the old one do not work, do not count as a
 /// way to log in, and still ask for the second step.
 #[tokio::test]

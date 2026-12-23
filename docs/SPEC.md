@@ -276,6 +276,15 @@ Authorisation (A-07, ADR 0005 addendum "Authorisation")
   also written to the audit log (internal ids only, no login name or address, at most once a
   minute per account and rule). So is a request to issue a token that is refused because of who
   asks (ADR 0023). A role change ends every session of the account.
+- **Account administration** (A-09, ADR 0033): an admin lists the accounts of persons (search in the login
+  name and the address, role, state, pages by login name) and sets the role and the state of one,
+  `active` or `disabled`. Disabling ends its sessions, API tokens with what they made, sign-in
+  challenges, reset link and invitations in the same transaction; enabling gives none of them back. A
+  disabled account answers a login exactly like a wrong password, and no reset link, passkey or
+  second factor lets it in. The last usable admin (a person, active, with a password) can neither be
+  demoted nor disabled, by nobody and in no order of parallel requests; nobody changes their own role
+  or state through the API; both refusals are counted and audited. A change needs a session with a fresh
+  step-up, never an API token. Passkeys and the authenticator stay and work again after enabling.
 
 Authentication
 - Local accounts: e-mail + password (Argon2id), **passkeys (WebAuthn)**,
@@ -310,7 +319,7 @@ Authentication
   paused costs the client address one failure; ADR 0020 addenda). A step-up, the confirmation
   of an authenticator and switching it off give the session new tokens (the old ones are dead, the
   new CSRF token is in the answer). **Step-up**: a route declared
-  with `StepUp` (managing the second factor, changing the password, an admin's reset link, writing
+  with `StepUp` (managing the second factor, changing the password, an admin's reset link, a person's role and state, writing
   the `smtp` and `signup` settings groups) needs a session that logged in
   or confirmed its password (and code) with `POST /api/v1/auth/step-up`, or a passkey, in the last 5 minutes;
   otherwise `403 step-up-required`; a token never passes. The operator's way back in is `stuffcloud-app
@@ -350,7 +359,7 @@ Authentication
   configurable down to 8, at most 256), not the login name or the address, not one repeated
   character, and not on the operator's optional offline list of breached passwords
   (`STUFFCLOUD_PASSWORD_BLOCKLIST_FILE`; stuffcloud never sends a password or its hash anywhere).
-- Account enumeration: an unknown login name or address, a service account and a wrong password
+- Account enumeration: an unknown login name or address, a service account, a disabled account and a wrong password
   get the same answer after the same work (one Argon2id check against a dummy hash). Login
   attempts are throttled in memory (never stored or logged): per client address (behind the
   proxies named in `STUFFCLOUD_TRUSTED_PROXIES` the forwarded address, IPv6 by /64) 20 free
@@ -405,8 +414,14 @@ Authentication
   answer is looked up the same way. "Preview" is a dry run, "Reset to the default" is the `DELETE`, after a question. The
   password of the mail server is a reference, a new value, the stored one or none; only the time it was set is shown,
   what is typed is in the memory of the page only, and without a key for secrets the field is off and says why.
-  Invitations, reset links, API tokens of all accounts and service accounts follow; the user list and the audit log
-  need an API first.
+  The user list and the audit log need an API first.
+- Admin area, part 2 (#39): `/admin/invitations` (list, create, withdraw), `/admin/reset-link` (a link for one account, by its
+  login name), `/admin/service-accounts` (list, create, role, delete, and the tokens of one: create, rotate, revoke) and
+  `/admin/tokens` (the tokens of all accounts, which can only be revoked there). A link or secret is shown once, in the step
+  that made it, and leaves with it; it is in no address, storage or message. A write names the version it is about; when it
+  is another one (`412`) nothing is done and the list is read again. Before a token is revoked or rotated, a dry run says
+  which others go with it. After a lost answer the list says what became of it, and when a link or secret was made that
+  nobody has, the page says so.
 - A request writes only while its session or API token still holds: the write transaction looks it
   up again, and one that was ended, revoked, rotated or expired while the request ran (its body
   arrived slowly, say) gets 401 and changes nothing, an idempotent write or a dry run included (#327).
@@ -573,7 +588,7 @@ Rate limits per IP (in memory, not persisted) and per account.
 
 ## 9. Data model (sketch)
 
-`users` (login name, kind `person`/`service`, role), `credentials` (password/TOTP), `passkeys` (credential id, public key, counter, user handle, relying party id, name), `oidc_identities`,
+`users` (login name, kind `person`/`service`, role, when it was disabled), `credentials` (password/TOTP), `passkeys` (credential id, public key, counter, user handle, relying party id, name), `oidc_identities`,
 `recovery_codes` (hashes), `sessions` (token and CSRF token as hashes, timestamps),
 `invitations` and `password_resets` (token hashes, expiry, single use),
 `api_tokens` (owner, name, scopes, expiry), `sites` (id, owner?, zone, name, kind, expires_at, visibility,
@@ -582,8 +597,8 @@ password_hash?, burn_after_read, size_bytes, status), `site_files`, `pastes`
 sub-level?, enabled, hosting roles, anonymous allowed, public allowed, interstitial,
 DNS provider reference), `zone_reserved_names`, `zone_hosters` (allow-list of accounts),
 `settings`, `secrets` (write-only secret values, AEAD ciphertext only; section 10.2),
-`audit_log` (resource changes and security events, internal ids only, no IP
-addresses). Every configurable row has a natural key and an ETag (section
+`audit_log` (resource changes and security events, the value before and after a change of a role or
+state, internal ids only, no IP addresses). Every configurable row has a natural key and an ETag (section
 10.2). Versioned migrations; SQLite WAL; a `StorageBackend`
 interface (`put/get/delete/list/usage`).
 
@@ -690,7 +705,8 @@ configuration can be managed as code.
   (`/api/v1/settings/tokens`, `admin_max_days`, 1 to 365, default 90, public to read). Each
   token has a pace of 10 requests a second, up to 300 at once (429 beyond). Service accounts are
   `/api/v1/admin/service-accounts/{login}` (`admin:users:*`, the writable shape is the role);
-  deleting one revokes its tokens.
+  deleting one revokes its tokens. Persons are `/api/v1/admin/users/{login}` (ADR 0033; the writable
+  shape is the role and the state; `PUT` never creates one).
 - Provenance (#299, ADR 0023 addendum): a token made by a token records it (`meta.issued_by`, the
   issuer's `meta.id`); revoking or rotating the issuer, or narrowing it below what a child holds
   (fewer scopes, an earlier expiry), revokes the children and what they made, and the answer
@@ -726,7 +742,8 @@ configuration can be managed as code.
   host's database as the operator: `stuffcloud-app token list|get|put|rotate|revoke|revoke-all` and
   `service-account list|get|put|delete` (A-08) cover every token and service-account
   operation with the API's JSON documents, and a test keeps them in step with the OpenAPI
-  document (the settings group `tokens` is a listed exception: API and bootstrap file).
+  document (the settings group `tokens` is a listed exception: API and bootstrap file); so do
+  `user list|get|put` and `reset-link` for the accounts of persons (A-09).
 
 ### 10.6 Declarative configuration
 - A configuration file (`stuffcloud.yaml`, YAML or JSON, with a `version` field) lists the
@@ -955,6 +972,11 @@ Test layers and what each must cover:
   session; the audit log holds no login name, address or token. Fuzz targets `account` (login
   names, addresses, the password policy) and `forwarded_for` (trusted proxies and
   `X-Forwarded-For`).
+- **Account administration tests** (A-09): random orders of role changes, disabling, logins, tokens, links
+  and dry runs keep a usable admin and leave a disabled account no way in; two admins who remove each
+  other at once, over two connections, leave one; a disabled account gets the byte-identical answer
+  of a wrong password after the same single Argon2id check. Fuzz target `user_query` (the query of the
+  list).
 - **Mail tests** (A-10): the `smtp` group is tested at every boundary (host names and addresses,
   ports, the login pair, `none` without credentials, the sender and its name, secret references
   and write-only values: a well-formed one is accepted, a malformed one refused, neither is echoed), with property tests and the regression

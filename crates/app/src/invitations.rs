@@ -312,6 +312,8 @@ pub enum Issued {
     ServiceAccount,
     /// An admin account: only the operator's command line issues its links.
     AdminAccount,
+    /// The account is disabled.
+    Disabled,
 }
 
 /// Why no reset link could be issued ([`issue_reset_link`]).
@@ -363,6 +365,7 @@ pub fn issue_reset_link(
         ResetIssue::UnknownUser => Issued::UnknownUser,
         ResetIssue::ServiceAccount => Issued::ServiceAccount,
         ResetIssue::AdminAccount => Issued::AdminAccount,
+        ResetIssue::Disabled => Issued::Disabled,
     })
 }
 
@@ -403,6 +406,10 @@ async fn reset_inner(
         Issued::AdminAccount => Err(Problem::with_detail(
             ProblemKind::Forbidden,
             ADMIN_RESET_REFUSED,
+        )),
+        Issued::Disabled => Err(Problem::with_detail(
+            ProblemKind::Conflict,
+            "the account is disabled; enable it first",
         )),
     }
 }

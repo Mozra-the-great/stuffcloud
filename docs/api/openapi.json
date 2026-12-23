@@ -1880,6 +1880,340 @@
         }
       }
     },
+    "/api/v1/admin/users": {
+      "get": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "`GET /api/v1/admin/users`.",
+        "operationId": "listUsers",
+        "parameters": [
+          {
+            "name": "search",
+            "in": "query",
+            "description": "Only accounts whose login name or e-mail address contains this text (at most 254 bytes, case does not matter, no pattern characters)",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "role",
+            "in": "query",
+            "description": "Only accounts with this role: `user`, `moderator` or `admin`",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "state",
+            "in": "query",
+            "description": "Only accounts in this state: `active` or `disabled`",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Accounts on the page, 1 to 200 (default 50)",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "after",
+            "in": "query",
+            "description": "Continue after this login name (`next` of the page before)",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A page of the persons' accounts, by login name; service accounts are not among them",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminAccountList"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid query (an unknown or repeated parameter, a value that is not allowed)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The account or token lacks the permission admin:users:read",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/users/{login}": {
+      "get": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "`GET /api/v1/admin/users/{login}`.",
+        "operationId": "getUser",
+        "parameters": [
+          {
+            "name": "login",
+            "in": "path",
+            "description": "The person's login name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The account",
+            "headers": {
+              "ETag": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Strong entity tag, for If-Match"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminAccountDocument"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The account or token lacks the permission admin:users:read",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No person has this login name",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "`PUT /api/v1/admin/users/{login}`.",
+        "operationId": "putUser",
+        "parameters": [
+          {
+            "name": "login",
+            "in": "path",
+            "description": "The person's login name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "dry_run",
+            "in": "query",
+            "description": "Validate and report the diff and what would end, change nothing",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "description": "Write only if the current ETag matches",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "description": "The CSRF token from GET /api/v1/auth/session (required for browser sessions)",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "requestBody": {
+          "description": "The full writable shape; a `meta` member is ignored",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AdminAccountSpec"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Updated or unchanged (or a dry run). A new role ends the sessions of the account; disabling ends its sessions, API tokens, sign-in challenges, reset link and invitations",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminAccountWritten"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Malformed body, header or query",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The account lacks the permission admin:users:write, the session needs a step-up (step-up-required), the caller is an API token, or the Origin or CSRF check failed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No person has this login name (nothing is created)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The change would take the last usable admin (last-admin), or it is the caller's own account (own-account)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
+            "description": "If-Match failed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Body too large",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Body is not JSON",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid fields",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/admin/users/{login}/password-reset": {
       "post": {
         "tags": [
@@ -6084,6 +6418,200 @@
           }
         }
       },
+      "AccountState": {
+        "type": "string",
+        "description": "Whether an account may be used.",
+        "enum": [
+          "active",
+          "disabled"
+        ]
+      },
+      "AdminAccountDocument": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/AdminAccountSpec",
+            "description": "The writable fields."
+          },
+          {
+            "type": "object",
+            "required": [
+              "meta"
+            ],
+            "properties": {
+              "meta": {
+                "$ref": "#/components/schemas/AdminAccountMeta",
+                "description": "Read-only facts; ignored when the document is sent back with `PUT`."
+              }
+            }
+          }
+        ],
+        "description": "A person's account as `GET` returns it."
+      },
+      "AdminAccountEnded": {
+        "type": "object",
+        "description": "What a write ended (or would end).",
+        "required": [
+          "sessions",
+          "tokens",
+          "invitations"
+        ],
+        "properties": {
+          "invitations": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Pending invitations the account or one of those tokens made.",
+            "minimum": 0
+          },
+          "sessions": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Browser sessions of the account.",
+            "minimum": 0
+          },
+          "tokens": {
+            "type": "integer",
+            "format": "int64",
+            "description": "API tokens: those of the account and what they made, also for other accounts.",
+            "minimum": 0
+          }
+        }
+      },
+      "AdminAccountList": {
+        "type": "object",
+        "description": "A page of accounts.",
+        "required": [
+          "users"
+        ],
+        "properties": {
+          "next": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The value of `after` for the next page; absent on the last one."
+          },
+          "users": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AdminAccountDocument"
+            },
+            "description": "The accounts, by login name."
+          }
+        }
+      },
+      "AdminAccountMeta": {
+        "type": "object",
+        "description": "The read-only part of an account document. It holds no password, hash or secret, only whether\nthere is one.",
+        "required": [
+          "id",
+          "etag",
+          "login",
+          "created_at",
+          "updated_at",
+          "has_password",
+          "second_factor"
+        ],
+        "properties": {
+          "created_at": {
+            "type": "string",
+            "description": "Creation time (RFC 3339, UTC)."
+          },
+          "disabled_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "When it was disabled (RFC 3339, UTC); absent while it is active."
+          },
+          "email": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The e-mail address; absent when the account has none."
+          },
+          "etag": {
+            "type": "string",
+            "description": "The strong entity tag, exactly as in the `ETag` header (with quotes)."
+          },
+          "has_password": {
+            "type": "boolean",
+            "description": "Whether the account has a password."
+          },
+          "id": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Internal id: what the audit log names the account by."
+          },
+          "login": {
+            "type": "string",
+            "description": "The login name (the key of the resource)."
+          },
+          "second_factor": {
+            "type": "boolean",
+            "description": "Whether the account has a second factor: an active authenticator app or a passkey."
+          },
+          "updated_at": {
+            "type": "string",
+            "description": "When the account changed last (RFC 3339, UTC)."
+          }
+        }
+      },
+      "AdminAccountSpec": {
+        "type": "object",
+        "description": "The writable shape of a person's account (`PUT /api/v1/admin/users/{login}`).",
+        "required": [
+          "role",
+          "state"
+        ],
+        "properties": {
+          "role": {
+            "$ref": "#/components/schemas/Role",
+            "description": "The role of the account (`user`, `moderator` or `admin`)."
+          },
+          "state": {
+            "$ref": "#/components/schemas/AccountState",
+            "description": "Whether the account may be used (`active` or `disabled`)."
+          }
+        },
+        "additionalProperties": false
+      },
+      "AdminAccountWritten": {
+        "type": "object",
+        "description": "The answer to a write of an account.",
+        "required": [
+          "result",
+          "dry_run",
+          "diff",
+          "ended",
+          "resource"
+        ],
+        "properties": {
+          "diff": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FieldChange"
+            },
+            "description": "Every field that changed (or would change)."
+          },
+          "dry_run": {
+            "type": "boolean",
+            "description": "Whether this was a dry run (then nothing was changed)."
+          },
+          "ended": {
+            "$ref": "#/components/schemas/AdminAccountEnded",
+            "description": "What ended with the change (or would end)."
+          },
+          "resource": {
+            "$ref": "#/components/schemas/AdminAccountDocument",
+            "description": "The account after the write."
+          },
+          "result": {
+            "$ref": "#/components/schemas/WriteChange",
+            "description": "What happened: `updated` or `unchanged`."
+          }
+        }
+      },
       "Appearance": {
         "type": "object",
         "description": "Settings group `appearance`: how the web UI looks for every visitor. A group that was never\nwritten means the defaults (`season`: `auto`). Its `GET` is public: the web UI reads it before\nanyone logs in, and it holds nothing private.",
@@ -8822,7 +9350,7 @@
     },
     {
       "name": "admin",
-      "description": "Administration: invitations, reset links, every account's API tokens, service accounts and the state of the stored secrets (SPEC 6, 10.2 and 10.4)"
+      "description": "Administration: the accounts of persons, invitations, reset links, every account's API tokens, service accounts and the state of the stored secrets (SPEC 6, 10.2 and 10.4)"
     },
     {
       "name": "settings",

@@ -3,7 +3,9 @@
 - Status: Partly superseded by [ADR 0009](0009-zone-model-and-shared-domain-isolation.md)
   (the zone wording of decisions 1 and 6 and the second consequence: anonymous hosting is
   per site and per zone, session cookies are `__Host-` cookies with `Origin` and CSRF checks
-  because sites may share the app's registrable domain; the other decisions stay accepted).
+  because sites may share the app's registrable domain) and by
+  [ADR 0036](0036-refusals-name-the-token.md) (the actor of a refused API token in the audit log, addendum
+  "authorisation"); the other decisions stay accepted.
   Sessions, CSRF and the data model: see "Addendum: sessions, CSRF and the auth data model"; local
   accounts, sign-up modes and password reset: see "Addendum: local accounts"
 - Date: 2026-11-05 (SPEC draft 0.2; carried into draft 0.3 on 2026-11-14)
@@ -794,4 +796,3 @@ comparison, what a passkey proves and what happens to it are in [ADR 0031](0031-
   that the audit log has a gap and how many events at most it misses since the last such line. "At most",
   because the sampled count also holds refusals of an account whose row would not have been due. Who they
   were is not in the line; `stuffcloud_auth_rejections_total` counts them by reason.
-- **A refused API token is named in its row** (`user:<id>/token:<token id>`): ADR 0023, addendum #383.

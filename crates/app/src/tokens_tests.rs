@@ -708,6 +708,61 @@ fn a_token_grants_only_what_it_has() {
     );
 }
 
+/// #367: what is refused because of who asks is marked for the audit log, what is refused for
+/// everybody is not. A token may ask for an expiry up to its own.
+#[test]
+fn a_refusal_because_of_the_issuer_names_its_rule() {
+    let (_dir, db) = database();
+    let owner = person(&db, "alice", Role::User);
+    let token = |expires_at: Option<i64>| Grantor::Token {
+        has: Scopes::parse(["sites:read"]).unwrap().iter().collect(),
+        expires_at,
+        token_id: 1,
+        token_hash: hash_of(1),
+    };
+    let ask = |grantor: &Grantor, scope: &str, expires_at: Option<i64>| {
+        let scopes: Vec<Permission> = Scopes::parse([scope]).unwrap().iter().collect();
+        let limits = TokenLimits::default();
+        check(grantor, &owner, &scopes, expires_at, &limits, NOW)
+            .map_err(|problem| (problem.kind(), problem.refusal()))
+    };
+    let invalid = |rule| Err((ProblemKind::ValidationFailed, rule));
+    let beyond = Some("beyond_issuer");
+    let until = Some(NOW + 10);
+    let expiring = token(until);
+    let lasting = token(None);
+    let session = session_of(Role::User);
+    for grantor in [&expiring, &lasting, &session] {
+        assert_eq!(
+            ask(grantor, "admin:zones:read", until),
+            Err((ProblemKind::Forbidden, beyond)),
+            "{grantor:?}"
+        );
+        // An expiry in the past is nobody's.
+        assert_eq!(ask(grantor, "sites:read", Some(NOW)), invalid(None));
+        assert_eq!(ask(grantor, "sites:read", until), Ok(()));
+    }
+    assert_eq!(
+        ask(&expiring, "sites:read", Some(NOW + 11)),
+        invalid(beyond)
+    );
+    assert_eq!(ask(&expiring, "sites:read", None), invalid(beyond));
+    // As long as the issuer is not longer: this one is refused because the moment is over.
+    assert_eq!(
+        ask(&token(Some(NOW)), "sites:read", Some(NOW)),
+        invalid(None)
+    );
+    for grantor in [&lasting, &session, &Grantor::Operator] {
+        assert_eq!(ask(grantor, "sites:read", None), Ok(()), "{grantor:?}");
+        assert_eq!(ask(grantor, "sites:read", Some(NOW + 11)), Ok(()));
+    }
+    // The operator may, but the role of the owner may not.
+    assert_eq!(
+        ask(&Grantor::Operator, "admin:zones:read", None),
+        invalid(None)
+    );
+}
+
 #[test]
 fn a_revoked_issuer_makes_no_token() {
     let (_dir, db) = database();

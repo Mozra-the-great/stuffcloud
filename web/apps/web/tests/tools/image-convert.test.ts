@@ -293,13 +293,13 @@ describe('image-convert', () => {
   });
 
   it('keeps the place of the comparison while it is made, so the settings below do not move', async () => {
-    const { user } = await open([image(png(1100, 550), 'wide.png')]);
+    const { user } = await open([image(png(2048, 64), 'wide.png')]);
     const place = (): string | undefined =>
       document.querySelector<HTMLElement>('.stage')?.getAttribute('style') ?? undefined;
     expect(screen.getByText('Converting for the preview…')).toBeDefined();
     const before = place();
     expect(before).toContain('1024px');
-    expect(before).toContain('1024 / 512');
+    expect(before).toContain('1024 / 32');
     expect(document.querySelector('.stage canvas')).toBeNull();
     const lines = document.querySelectorAll('.group .hint').length;
     await converted('wide_compressed.png');

@@ -57,7 +57,11 @@ export function flat(
   height: number,
   color: readonly [number, number, number, number],
 ): Raster {
-  return rasterOf(width, height, () => color);
+  // In one go: a pixel at a time takes a second for a large picture.
+  const data = new Uint8ClampedArray(width * height * 4);
+  const [pixel = 0] = new Uint32Array(Uint8ClampedArray.from(color).buffer);
+  new Uint32Array(data.buffer).fill(pixel);
+  return { width, height, data };
 }
 
 /** Noise, from `next`; with `transparent` the opacity is noise as well. */

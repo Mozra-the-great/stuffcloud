@@ -1,0 +1,93 @@
+{
+ "source": "Ceremonies signed with keys made for this file and thrown away; \"stored\" is what passkey-auth 0.3.2 made of the registration, the library before webauthn-rs (ADR 0034); values in base64url",
+ "passkeys": [
+  {
+   "name": "ES256",
+   "stored": {
+    "id": "YU7VrONQI5V_Tiy3iiJ54uotN0ggCC_EJFiN0Oasut8",
+    "cose": "pQECAyYgASFYIOT-ptd8T4A8_DWfM2Fcn4IVWCcrwYSsW3ovUDasLOfIIlgghNInP1LYtlVUe13KBUc-d-wED3OFvz8GMO_lyrzBQDA",
+    "counter": 3,
+    "backup_eligible": true,
+    "backed_up": true,
+    "user_handle": "I_dDtb_LJK1wg5R8kWho7WLDxqKqXalX9DoU-vL9AYwGGNZaudziKWATXTK8Z6DzOylbUT4Rz47PGAi64kWsAw"
+   },
+   "registration": {
+    "challenge": "hicBuVkJ9Wy4xK0-F3fl1-GraZB9f5VHQ3yAbaonEEg",
+    "client": "eyJ0eXBlIjoid2ViYXV0aG4uY3JlYXRlIiwiY2hhbGxlbmdlIjoiaGljQnVWa0o5V3k0eEswLUYzZmwxLUdyYVpCOWY1VkhRM3lBYmFvbkVFZyIsIm9yaWdpbiI6Imh0dHBzOi8vYXBwLmV4YW1wbGUuY29tIiwiY3Jvc3NPcmlnaW4iOmZhbHNlfQ",
+    "object": "o2NmbXRkbm9uZWdhdHRTdG10oGhhdXRoRGF0YVikKAWYKbEFHwTvAxGQZ8DOCeBSd2EokPjgh08djs4a4DRdAAAAAwAAAAAAAAAAAAAAAAAAAAAAIGFO1azjUCOVf04st4oieeLqLTdIIAgvxCRYjdDmrLrfpQECAyYgASFYIOT-ptd8T4A8_DWfM2Fcn4IVWCcrwYSsW3ovUDasLOfIIlgghNInP1LYtlVUe13KBUc-d-wED3OFvz8GMO_lyrzBQDA"
+   },
+   "login": {
+    "challenge": "yLe3xsWKFh7ZLx-do9zZr-pdRdfIHNoda_TlQQCotpA",
+    "client": "eyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoieUxlM3hzV0tGaDdaTHgtZG85elpyLXBkUmRmSUhOb2RhX1RsUVFDb3RwQSIsIm9yaWdpbiI6Imh0dHBzOi8vYXBwLmV4YW1wbGUuY29tIiwiY3Jvc3NPcmlnaW4iOmZhbHNlfQ",
+    "data": "KAWYKbEFHwTvAxGQZ8DOCeBSd2EokPjgh08djs4a4DQdAAAABA",
+    "signature": "MEUCIQDXXsPLNCVtcH52u4xfBX7hOTUxYicGZ92oSDMLkP1scgIgYauC2hXaBjZ6-xeuc1mxv2J5zTzChRTZaFk-jmMpBlc"
+   }
+  },
+  {
+   "name": "RS256, 2048 bits",
+   "stored": {
+    "id": "Pg-Ns0o4al2UOLHWkl1lknBCYArRP50-sCbwSW5eC_Y",
+    "cose": "pAEDAzkBACBZAQDmsdbaWS3uu1WaI9JD4A40qQ9JwYrrv8xgz1PDfmiY2hvts71X1bKgXHhbw9T-k666o8T7jwzSXp8dA4k5gJi2TLNqVOYA8vikL2bVuerbp2y4yA8KHGa_ZAi3nnYkmNCJ2_JHcKpvICjA3P0HGmeBqPPAUlKSYYGfZqzit99opVcdWdEWafoVSHLzOaR3iOyCzIOZ3MOvV5-htxwIU0X0dDc7t7wEqxaeBIRuPrc9Slxjp6htVcCiA-I8SqERDoIQj-m5925sWo338lU1b5NMc-Q-9FXcx-Rc4od_P8zpUriFpEuEN-4VmVALisDNjRazhcH_2wf_v36f2K9gLquFIUMBAAE",
+    "counter": 3,
+    "backup_eligible": false,
+    "backed_up": false,
+    "user_handle": "fqwALEvxIW4qr5ptPj6Rvec-9celhEZWQbWp4acKWIKWvW8PNy4bOnceWfyEq2zPkDfgFpbXwIZQqV6jIgCLZw"
+   },
+   "registration": {
+    "challenge": "Y6K6NI1L9iix5tQ8dyC5RytgJN76a1HiyvSjmgL_Eso",
+    "client": "eyJ0eXBlIjoid2ViYXV0aG4uY3JlYXRlIiwiY2hhbGxlbmdlIjoiWTZLNk5JMUw5aWl4NXRROGR5QzVSeXRnSk43NmExSGl5dlNqbWdMX0VzbyIsIm9yaWdpbiI6Imh0dHBzOi8vYXBwLmV4YW1wbGUuY29tIiwiY3Jvc3NPcmlnaW4iOmZhbHNlfQ",
+    "object": "o2NmbXRkbm9uZWdhdHRTdG10oGhhdXRoRGF0YVkBZygFmCmxBR8E7wMRkGfAzgngUndhKJD44IdPHY7OGuA0RQAAAAMAAAAAAAAAAAAAAAAAAAAAACA-D42zSjhqXZQ4sdaSXWWScEJgCtE_nT6wJvBJbl4L9qQBAwM5AQAgWQEA5rHW2lkt7rtVmiPSQ-AONKkPScGK67_MYM9Tw35omNob7bO9V9WyoFx4W8PU_pOuuqPE-48M0l6fHQOJOYCYtkyzalTmAPL4pC9m1bnq26dsuMgPChxmv2QIt552JJjQidvyR3CqbyAowNz9BxpngajzwFJSkmGBn2as4rffaKVXHVnRFmn6FUhy8zmkd4jsgsyDmdzDr1efobccCFNF9HQ3O7e8BKsWngSEbj63PUpcY6eobVXAogPiPEqhEQ6CEI_pufdubFqN9_JVNW-TTHPkPvRV3MfkXOKHfz_M6VK4haRLhDfuFZlQC4rAzY0Ws4XB_9sH_79-n9ivYC6rhSFDAQAB"
+   },
+   "login": {
+    "challenge": "WvQLutCbuT-tKqhqhGeDT20-1RknTrAhX9oHGTK8gj4",
+    "client": "eyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoiV3ZRTHV0Q2J1VC10S3FocWhHZURUMjAtMVJrblRyQWhYOW9IR1RLOGdqNCIsIm9yaWdpbiI6Imh0dHBzOi8vYXBwLmV4YW1wbGUuY29tIiwiY3Jvc3NPcmlnaW4iOmZhbHNlfQ",
+    "data": "KAWYKbEFHwTvAxGQZ8DOCeBSd2EokPjgh08djs4a4DQFAAAABA",
+    "signature": "vDfr52RngxyAoDbiOoc7sOr7hD4Svi1qCg8h-g3tJmiQRUUEbvImGO3xER4TPfa0z2nIjTWWp9woPrRZGfez3u95Mzl54TnUfC26uwkG4zvvbqEkf4MBX40J3iBAwBcVwhNpvyHK0sEERHG0GqrerT9tjkmWvoW_EZ2w_Gs_6cFzMw4TqXMXLlGfED8i9BjOhXcxTrfvsdJNxSiracMRotloDCNV67aaCEKL5amss8RKGe_djnbC6tajOS-s--XKiULQs3t1ZciJO1IDRVn5CDOXGmr103hD5baklcELRYXA5qhNyzpTIPJ50UlA-ii101kF3jcs5D7ITT8bUbnyuw"
+   }
+  },
+  {
+   "name": "RS256, 3072 bits",
+   "stored": {
+    "id": "QLif0Qtld0gqFkziBs157DmyDarhD2F776qmzBans3A",
+    "cose": "pAEDAzkBACBZAYCp5Fhj9yri_5-1CWOnBK6ulr1Bhy7do9Nf91lf_yNpt5Tac35LYK6ctvKFRfeE5z0U2qYcwPY2WAWqeiY3Ommto0ZDD2Z7mqTvx3_XYtcKcsGKbqvIbhKB8rrd9qlWMsT0SUk7_uruoyhVQ5ARpyfx_QRYJtr3vIE771f8ee5JhMNng8H4U_g0WtOHpdUYRPh2MDL8sesfSRaMm5dEZEO2cJwDAn7Nx1J5pjvaMjQBLArIuQw0YKxC0bpf40KaQfv7N60HHrGYNSQ41FqHN_tSFNHAfvahAHzKqRxp3043b5XnAHiEkc_A43OlpmBzp12_EkOUTF1UFDJhT56hpKJ5_RxpE6GQtikg4wpK6z4DyT6R-KxYPmJDmjDSnaTSpF6cr7dRHtC88SoL48uQiMNAtNC-jIsA-0LWFQVwXJe3L8BfvAaIsOAbVDCN-pOZeUlbWfB_2WoWb2_L-mnRnZCMxs5xa2evnnb7tuWI2PXqdleuxARQohCWAg6EGQtil3khQwEAAQ",
+    "counter": 3,
+    "backup_eligible": false,
+    "backed_up": false,
+    "user_handle": "qIAjtij5-yx-DkeYNr9WyfxOgM8qJdFjjgSzpPSYvqHySVr0_mxMt7sFW4xDL28rX4rjdKVwSf3bizlzJZvLkg"
+   },
+   "registration": {
+    "challenge": "I_i5tjSUKvLe7UChLlm2KpTkTnasOn9IAJKZ6tbih60",
+    "client": "eyJ0eXBlIjoid2ViYXV0aG4uY3JlYXRlIiwiY2hhbGxlbmdlIjoiSV9pNXRqU1VLdkxlN1VDaExsbTJLcFRrVG5hc09uOUlBSktaNnRiaWg2MCIsIm9yaWdpbiI6Imh0dHBzOi8vYXBwLmV4YW1wbGUuY29tIiwiY3Jvc3NPcmlnaW4iOmZhbHNlfQ",
+    "object": "o2NmbXRkbm9uZWdhdHRTdG10oGhhdXRoRGF0YVkB5ygFmCmxBR8E7wMRkGfAzgngUndhKJD44IdPHY7OGuA0RQAAAAMAAAAAAAAAAAAAAAAAAAAAACBAuJ_RC2V3SCoWTOIGzXnsObINquEPYXvvqqbMFqezcKQBAwM5AQAgWQGAqeRYY_cq4v-ftQljpwSurpa9QYcu3aPTX_dZX_8jabeU2nN-S2CunLbyhUX3hOc9FNqmHMD2NlgFqnomNzppraNGQw9me5qk78d_12LXCnLBim6ryG4SgfK63fapVjLE9ElJO_7q7qMoVUOQEacn8f0EWCba97yBO-9X_HnuSYTDZ4PB-FP4NFrTh6XVGET4djAy_LHrH0kWjJuXRGRDtnCcAwJ-zcdSeaY72jI0ASwKyLkMNGCsQtG6X-NCmkH7-zetBx6xmDUkONRahzf7UhTRwH72oQB8yqkcad9ON2-V5wB4hJHPwONzpaZgc6ddvxJDlExdVBQyYU-eoaSief0caROhkLYpIOMKSus-A8k-kfisWD5iQ5ow0p2k0qRenK-3UR7QvPEqC-PLkIjDQLTQvoyLAPtC1hUFcFyXty_AX7wGiLDgG1QwjfqTmXlJW1nwf9lqFm9vy_pp0Z2QjMbOcWtnr552-7bliNj16nZXrsQEUKIQlgIOhBkLYpd5IUMBAAE"
+   },
+   "login": {
+    "challenge": "DBIchtBMfjA5UvPV9C1YPd4-DLMMYO-GWVwqtFaIM2U",
+    "client": "eyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoiREJJY2h0Qk1makE1VXZQVjlDMVlQZDQtRExNTVlPLUdXVndxdEZhSU0yVSIsIm9yaWdpbiI6Imh0dHBzOi8vYXBwLmV4YW1wbGUuY29tIiwiY3Jvc3NPcmlnaW4iOmZhbHNlfQ",
+    "data": "KAWYKbEFHwTvAxGQZ8DOCeBSd2EokPjgh08djs4a4DQFAAAABA",
+    "signature": "W5ExVGKkZAXO5qwQy5L5t4-pj2b64TLSjiETBS9VP9MlZHB7RqreGleFqPFfNYUzX7LNYjAtxPpd3ZQnHniyItW0lkCMYU8G87Y3zA2ffp9CKfGL7QmXDSa6HAgR3e4cseW3TynLdNOKMkx0935q_p_VmhlOTuiPQJHv37Pr08eBkGyl2q9oLIVaD9mxZXeXc0rtHKoj1V-aRlVcHp3EJ7swO0aj6caT3CjwVYVROBA_b_3-8OdLG0Qpzj01TlE2-pAOW8DlWnvC7dZL-KxuBTgewSyNTLDi6Lp7wPg2RGxihdMTsFELqteMVNFcog9pR8zOF6nbG-LyQhpu7iH4YN6jd_X6Ihb40Q5gzxOdoR7HcJHNYbEB0BARGmIpOPuSQtyG0nDFA8X2ADM0cSzZoQJZCU-ESxTCAdN6EDX2IEFMkCTE2y0yOjKrQFQPrgoyvDHaTRPa1o1sIf3Sq5fFxKVvbktMcVuTMSW-IPpw3M7vC1n8QBD0QJKUhLrdevY1"
+   }
+  },
+  {
+   "name": "Ed25519",
+   "stored": {
+    "id": "gO5KBWxFXfLrkRPECTnUoMFyW5XStdApzcJ6P12BOl4",
+    "cose": "pAEBAycgBiFYIARZmiiRc46OpkYW0jsLDCDi9kBVzySMjdC0mrnjrLwR",
+    "counter": 3,
+    "backup_eligible": false,
+    "backed_up": false,
+    "user_handle": "Ye_OLbz5QSnYpQHTHDrmrFLnMJg6z3xtx4WdKA1yHX2UTSPLqjvCh2KwomwDVRmGbQH-2adg4EgTU3roXY1TEA"
+   },
+   "registration": {
+    "challenge": "Rs4m0YsDw4-WJUrE96D740pfjAUqIykmRB3yegB1_RY",
+    "client": "eyJ0eXBlIjoid2ViYXV0aG4uY3JlYXRlIiwiY2hhbGxlbmdlIjoiUnM0bTBZc0R3NC1XSlVyRTk2RDc0MHBmakFVcUl5a21SQjN5ZWdCMV9SWSIsIm9yaWdpbiI6Imh0dHBzOi8vYXBwLmV4YW1wbGUuY29tIiwiY3Jvc3NPcmlnaW4iOmZhbHNlfQ",
+    "object": "o2NmbXRkbm9uZWdhdHRTdG10oGhhdXRoRGF0YViBKAWYKbEFHwTvAxGQZ8DOCeBSd2EokPjgh08djs4a4DRFAAAAAwAAAAAAAAAAAAAAAAAAAAAAIIDuSgVsRV3y65ETxAk51KDBcluV0rXQKc3Cej9dgTpepAEBAycgBiFYIARZmiiRc46OpkYW0jsLDCDi9kBVzySMjdC0mrnjrLwR"
+   },
+   "login": {
+    "challenge": "Nigf4VD7OT_lZw2ia9tn7h5SPVSBbuS9jDfX6kUaoi8",
+    "client": "eyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoiTmlnZjRWRDdPVF9sWncyaWE5dG43aDVTUFZTQmJ1UzlqRGZYNmtVYW9pOCIsIm9yaWdpbiI6Imh0dHBzOi8vYXBwLmV4YW1wbGUuY29tIiwiY3Jvc3NPcmlnaW4iOmZhbHNlfQ",
+    "data": "KAWYKbEFHwTvAxGQZ8DOCeBSd2EokPjgh08djs4a4DQFAAAABA",
+    "signature": "qJbSnN0a9hfxI6W7OOpEK6BsUYGr3Gmtm8NjmueUw8z-ULa4H9NTAP6HSZF-FFtMQgk0xbFiHSNiFRqMni4oBA"
+   }
+  }
+ ]
+}

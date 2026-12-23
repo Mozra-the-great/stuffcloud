@@ -60,10 +60,19 @@ deny = [
     # that pulls it in fails here, whatever it calls it. `hmac` is not banned: HMAC is no weak
     # primitive, the gate does not restrict it, and a ban would only break a later dependency
     # (a key derivation, a token format) that has every right to use it.
-    { crate = "sha1", wrappers = ["stuffcloud-core"], reason = "SHA-1 only inside the HMAC-SHA1 of TOTP (ADR 0020 decision 2; check_crypto.py SHA1_MANIFESTS)" },
+    #
+    # The one exception (ADR 0034, decided by the owner): `webauthn-rs-core` checks
+    # the passkeys and depends on `crypto-glue`, which re-exports `md5` and `sha1` for others. Neither is
+    # used for a passkey. `sha1` has two parents there, `crypto-glue` and its `x509-cert`; so those two crates
+    # may themselves come in only below the WebAuthn library, and every other path still fails.
+    { crate = "sha1", wrappers = ["stuffcloud-core", "crypto-glue", "x509-cert"], reason = "SHA-1 only inside the HMAC-SHA1 of TOTP (ADR 0020 decision 2; check_crypto.py SHA1_MANIFESTS) and, unused, below crypto-glue (ADR 0034)" },
     { crate = "sha-1", reason = "legacy SHA-1 crate: no allowlist (check_crypto.py weak-hash)" },
     { crate = "sha1_smol", reason = "legacy SHA-1 crate: no allowlist (check_crypto.py weak-hash)" },
-    { crate = "md5", reason = "MD5 is broken: no allowlist (check_crypto.py weak-hash)" },
+    { crate = "md5", wrappers = ["crypto-glue"], reason = "MD5 is broken: no allowlist (check_crypto.py weak-hash); unused below crypto-glue (ADR 0034)" },
+    { crate = "crypto-glue", wrappers = ["webauthn-rs-core", "webauthn-attestation-ca"], reason = "only as a part of webauthn-rs-core: it brings md5 and sha1 (ADR 0034)" },
+    { crate = "x509-cert", wrappers = ["crypto-glue"], reason = "only as a part of webauthn-rs-core: it brings sha1 (ADR 0034)" },
+    { crate = "webauthn-attestation-ca", wrappers = ["webauthn-rs-core"], reason = "only as a part of webauthn-rs-core (ADR 0034)" },
+    { crate = "webauthn-rs-core", wrappers = ["stuffcloud-passkey"], reason = "one crate checks passkeys (ADR 0034)" },
     { crate = "md-5", reason = "MD5 is broken: no allowlist (check_crypto.py weak-hash)" },
     { crate = "md4", reason = "MD4 is broken: no allowlist (check_crypto.py weak-hash)" },
 ]

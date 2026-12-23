@@ -39,11 +39,15 @@ tokio-rustls = { version = "0.26.4", default-features = false, features = ["ring
 # affected by SHA-1 collisions. RustCrypto crates (MIT OR Apache-2.0) on the digest 0.11 line of sha2.
 hmac = "0.13.0"
 sha1 = { version = "0.11.0", default-features = false }
-# Passkeys (A-04, ADR 0031): the WebAuthn ceremonies in pure Rust (RustCrypto, no OpenSSL). Pinned exactly: a
-# young library without an audit, so every update is read before it is taken. Used only by crates/passkey.
-passkey-auth = "=0.3.2"
+# Passkeys (A-04, ADR 0031 and 0034): the WebAuthn ceremonies of webauthn-rs, pure Rust (RustCrypto, no
+# OpenSSL). Pinned exactly: the constructor we use may change within a minor version, so every update is read before
+# it is taken. Used only by crates/passkey, like the two below it: the types of its interface (`Value` of a COSE
+# key, `Url` of an origin).
+webauthn-rs-core = "=0.6.3"
+serde_cbor_2 = "0.13.0"
+url = "2.5.7"
 base64 = "0.23.1"
-# Test-only: the keys of the software authenticator (the versions passkey-auth verifies with).
+# Test-only: the keys of the software authenticator (the versions webauthn-rs verifies with); Ed25519 is there to be refused.
 p256 = { version = "0.14.0", features = ["ecdsa"] }
 ed25519-dalek = "3.0.0"
 # Write-only secrets (#152, ADR 0010 addendum): XChaCha20-Poly1305 of RustCrypto (pure Rust, audited), without its own

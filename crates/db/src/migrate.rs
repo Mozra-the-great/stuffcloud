@@ -101,7 +101,7 @@ pub const MIGRATIONS: &[Migration] = &[
     Migration {
         version: 15,
         name: "audit_log_indexes",
-        sql: include_str!("../migrations/0015_audit_log_indexes.sql"),
+        sql: include_str!("../migrations/0015_audit_log_by_age.sql"),
     },
 ];
 

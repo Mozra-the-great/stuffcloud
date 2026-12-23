@@ -1,6 +1,6 @@
 //! The query of the audit log (`GET /api/v1/admin/audit`, A-09, ADR 0035).
 //!
-//! A row of the log holds internal ids and fixed names, nothing a person typed, so the filters are
+//! A row of the log holds internal ids and fixed names (and the id the operator gave a secrets key), so the filters are
 //! about those: who (`user:7`, which covers its sessions and tokens too), what, which object and when.
 //! They are compared as they are; nothing in them is a pattern.
 
@@ -14,7 +14,7 @@ use crate::list_query::{
 pub const DEFAULT_RETENTION_DAYS: i64 = 365;
 
 /// Shortest retention, in days. It is longer than an invitation can live, because the row of an
-/// invitation says which API token made it, and revoking the token needs that (ADR 0023); a
+/// invitation says which API token made it, and revoking the token needs that (ADR 0025); a
 /// test compares the two.
 pub const MIN_RETENTION_DAYS: i64 = 90;
 
@@ -24,8 +24,8 @@ pub const MAX_RETENTION_DAYS: i64 = 3650;
 /// Longest text of a filter, in bytes: longer than any name or key of a row.
 pub const MAX_FILTER_LEN: usize = 256;
 
-/// The `actor` that stands for rows without one: the operator on the host, and what the app did by
-/// itself.
+/// The `actor` that stands for rows without one: the operator on the host, the app itself, and
+/// a request nobody was signed in for (somebody asked for a reset link).
 pub const NO_ACTOR: &str = "none";
 
 /// The two kinds of rows.

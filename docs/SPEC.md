@@ -286,7 +286,8 @@ Authorisation (A-07, ADR 0005 addendum "Authorisation")
   or state through the API; both refusals are counted and audited. A change needs a session with a fresh
   step-up, never an API token. Passkeys and the authenticator stay and work again after enabling.
 - **Reading the audit log** (A-09, ADR 0035): `GET /api/v1/admin/audit` with `admin:audit:read`, newest first,
-  with filters for actor, action, object, category and time, and pages that continue after a row id. It shows
+  with filters for actor, action, object, category and time, and pages that continue after a row id; a request looks at
+  20,000 rows at most, so a page can be short and still have a `next`. It shows
   the internal ids the rows hold and adds no names. No route writes or deletes a row; rows older than 12
   months go with the periodic purge, all but the newest. The retention is deployment configuration
   (`STUFFCLOUD_AUDIT_RETENTION_DAYS`, 90 to 3650), so an admin session cannot shorten it.
@@ -983,7 +984,7 @@ Test layers and what each must cover:
   of a wrong password after the same single Argon2id check. Fuzz target `user_query` (the query of the
   list).
 - **Audit log tests** (A-09): the pages of any combination of filters are, put together, the rows that a plain
-  reading of the rules chooses; every selective filter uses an index; the purge works in batches, keeps the
+  reading of the rules chooses; no filter reads more than its stretch of ids; the purge works in batches, keeps the
   newest row and gives no id out twice. Fuzz target `audit_query` (the query of the list).
 - **Mail tests** (A-10): the `smtp` group is tested at every boundary (host names and addresses,
   ports, the login pair, `none` without credentials, the sender and its name, secret references

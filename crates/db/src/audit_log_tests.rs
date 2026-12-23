@@ -174,17 +174,21 @@ fn the_order_is_that_of_the_writes_not_of_the_clock() {
     assert_eq!(ids(&db, ""), [2, 1]);
 }
 
-/// A filter that matches little does not read the whole table.
+/// Whatever the filters, SQLite walks the ids of the stretch and sorts nothing.
 #[test]
-fn a_filter_uses_an_index() {
+fn every_filter_reads_only_the_stretch_of_ids() {
     let (_dir, db) = sample();
-    for (text, index) in [
-        ("actor=user:1", "audit_log_by_actor"),
-        ("actor=none", "audit_log_by_actor"),
-        ("action=updated", "audit_log_by_action"),
-        ("kind=settings&key=signup", "audit_log_by_object"),
+    for text in [
+        "",
+        "actor=user:1",
+        "actor=none",
+        "action=updated",
+        "kind=settings",
+        "key=signup",
+        "category=security",
+        "from=1970-01-01T00:00:01Z&until=1970-01-01T00:00:09Z",
     ] {
-        let (sql, values) = statement(&query(text));
+        let (sql, values) = statement(&query(text), 1, 9);
         let conn = db.lock().unwrap();
         let mut explain = conn.prepare(&format!("EXPLAIN QUERY PLAN {sql}")).unwrap();
         let plan: Vec<String> = explain
@@ -192,15 +196,45 @@ fn a_filter_uses_an_index() {
             .unwrap()
             .collect::<Result<_, _>>()
             .unwrap();
-        assert!(
-            plan.iter().any(|step| step.contains(index)),
-            "{text}: {plan:?}"
-        );
-        assert!(
-            !plan.iter().any(|step| step.starts_with("SCAN")),
-            "{text}: {plan:?}"
+        assert_eq!(
+            plan,
+            ["SEARCH audit_log USING INTEGER PRIMARY KEY (rowid>? AND rowid<?)"],
+            "{text}"
         );
     }
+}
+
+/// A page that found nothing in its stretch says where to go on; the last stretch ends exactly at
+/// the oldest row.
+#[test]
+fn a_page_looks_at_a_bounded_stretch_of_ids() {
+    let (_dir, db) = sample();
+    let page = |text: &str, span: i64| {
+        let page = db.audit_page_within(&query(text), span).unwrap();
+        let ids: Vec<i64> = page.entries.iter().map(|entry| entry.id).collect();
+        (ids, page.next)
+    };
+    assert_eq!(page("actor=bootstrap", 2), (vec![], Some(5)));
+    assert_eq!(page("actor=bootstrap&after=5", 2), (vec![], Some(3)));
+    assert_eq!(page("actor=bootstrap&after=3", 2), (vec![1], None));
+    assert_eq!(page("actor=bootstrap", 5), (vec![], Some(2)));
+    assert_eq!(page("actor=bootstrap", 6), (vec![1], None));
+    assert_eq!(
+        page("limit=1", 3),
+        (vec![6], Some(6)),
+        "a full page goes first"
+    );
+    assert_eq!(
+        page("after=99", 2),
+        (vec![6, 5], Some(5)),
+        "from the newest row"
+    );
+    // After a purge the oldest row is another one.
+    assert_eq!(db.purge_audit_log(3001).unwrap(), 3);
+    assert_eq!(page("key=nothing", 2), (vec![], Some(5)));
+    assert_eq!(page("key=nothing", 3), (vec![], None));
+    assert_eq!(page("after=2", 3), (vec![], None));
+    assert_eq!(AUDIT_PAGE_SPAN, 20_000);
 }
 
 #[test]
@@ -283,7 +317,7 @@ proptest! {
     #![proptest_config(ProptestConfig::with_cases(64))]
 
     /// The pages of any filter are, put together, the rows that a plain reading of the rules chooses,
-    /// whatever the size of a page.
+    /// whatever the size of a page and of the stretch it looks at.
     #[test]
     fn the_pages_are_the_rows_the_rules_choose(
         rows in proptest::collection::vec(made(), 0..25),
@@ -294,6 +328,7 @@ proptest! {
         from in proptest::option::of(time()),
         until in proptest::option::of(time()),
         limit in 1..8_u16,
+        span in 1..30_i64,
     ) {
         let (_dir, db) = db();
         for row in &rows {
@@ -335,7 +370,7 @@ proptest! {
         };
         let mut found = Vec::new();
         loop {
-            let page = db.audit_page(&query).unwrap();
+            let page = db.audit_page_within(&query, span).unwrap();
             prop_assert!(page.entries.len() <= usize::from(limit));
             found.extend(page.entries.iter().map(|entry| entry.id));
             if page.next.is_none() {

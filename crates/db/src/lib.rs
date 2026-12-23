@@ -58,7 +58,7 @@ pub use accounts::{
     SecondStepMethods,
 };
 pub use admin_accounts::{AccountDetails, AccountPage, Ended, PersonWrite};
-pub use audit_log::{AUDIT_PURGE_BATCH, AuditPage};
+pub use audit_log::{AUDIT_PAGE_SPAN, AUDIT_PURGE_BATCH, AuditPage};
 pub use auth::{
     NewSession, PresentedSession, RoleChange, Rotation, Session, SessionLookup, TOUCH_INTERVAL_MS,
     TokenHash, User, token_hash,

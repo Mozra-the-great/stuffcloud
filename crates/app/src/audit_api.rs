@@ -31,7 +31,8 @@ pub struct AuditRow {
     /// When it was written (RFC 3339, UTC).
     pub at: String,
     /// Who acted: `user:<id>`, with `/session` or `/token:<id>` when that is known, or `bootstrap`.
-    /// Absent: the operator on the host, or the app itself.
+    /// Absent: the operator on the host, the app itself, or
+    /// a request nobody was signed in for (somebody asked for a reset link).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub actor: Option<String>,
     /// What happened, such as `updated` or `user.disabled`.
@@ -54,7 +55,8 @@ pub struct AuditRow {
 /// A page of the audit log.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
 pub struct AuditList {
-    /// The rows, newest first.
+    /// The rows, newest first. A page can be short or empty although there are more: a request looks
+    /// at 20000 rows at most. Only a missing `next` is the end.
     pub entries: Vec<AuditRow>,
     /// The value of `after` for the next page (older rows); absent on the last one.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -75,7 +77,7 @@ fn row(entry: AuditEntry) -> Result<AuditRow, Problem> {
     })
 }
 
-/// A page of the rows that match `query`.
+/// A page of the rows that match `query`, see [`Database::audit_page`].
 ///
 /// # Errors
 ///
@@ -112,7 +114,7 @@ pub fn list(db: &Database, query: &AuditQuery) -> Result<AuditList, Problem> {
         ("after" = Option<i64>, Query, description = "Continue after the row with this id (`next` of the page before)"),
     ),
     responses(
-        (status = 200, description = "A page of the audit log, newest first", body = AuditList),
+        (status = 200, description = "A page of the audit log, newest first; it can be short or empty and still have a `next`", body = AuditList),
         (status = 400, description = "Invalid query (an unknown or repeated parameter, a value that is not allowed)", body = ProblemBody, content_type = "application/problem+json"),
         (status = 401, description = "Not authenticated", body = ProblemBody, content_type = "application/problem+json"),
         (status = 403, description = "The account or token lacks the permission admin:audit:read", body = ProblemBody, content_type = "application/problem+json"),

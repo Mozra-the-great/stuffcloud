@@ -1,5 +1,6 @@
 //! `stuffcloud-app audit list ...`: the audit log, as the operator reads it (A-09, ADR 0035). The
-//! same document and filters as the API ([`crate::audit_api`]).
+//! same document and filters as the API ([`crate::audit_api`]), but it looks on until it has found
+//! something: here nobody waits for the connection.
 
 use stuffcloud_core::audit::{AuditQuery, PARAMETERS};
 
@@ -19,9 +20,15 @@ pub(crate) fn work(open: &Opener<'_>, args: &[String]) -> Result<String, Command
             .set(name, value)
             .map_err(|error| CommandError::Failed(error.to_string()))?;
     }
-    let page = audit_api::list(&(open.read)()?, &query)
-        .map_err(|problem| CommandError::Failed(problem_text(&problem)))?;
-    json(&page)
+    let db = (open.read)()?;
+    loop {
+        let page = audit_api::list(&db, &query)
+            .map_err(|problem| CommandError::Failed(problem_text(&problem)))?;
+        if page.next.is_none() || !page.entries.is_empty() {
+            return json(&page);
+        }
+        query.after = page.next;
+    }
 }
 
 #[cfg(test)]

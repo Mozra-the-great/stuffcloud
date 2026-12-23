@@ -718,11 +718,11 @@ pub(crate) fn raw_http(address: std::net::SocketAddr, request: &str) -> String {
     String::from_utf8_lossy(&answer).into_owned()
 }
 
-/// A free local port (bound and released; good enough for tests).
-pub(crate) fn free_port() -> u16 {
-    std::net::TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port()
+/// Both ends of a connection. The port of the first refuses connections: nothing listens on it, and
+/// no other process gets it while the connection is open. (A port that was bound and released can be
+/// given to one.)
+pub(crate) fn closed_port() -> (std::net::TcpStream, std::net::TcpStream) {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let client = std::net::TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+    (client, listener.accept().unwrap().0)
 }

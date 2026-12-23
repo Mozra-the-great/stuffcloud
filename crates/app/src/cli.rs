@@ -991,10 +991,15 @@ pub fn start(config: &Config) -> Result<(), String> {
         .map_err(|error| format!("cannot start the runtime: {error}"))?;
     let listen = config.listen;
     runtime.block_on(async move {
-        let listener = tokio::net::TcpListener::bind(listen)
+        // The log names the address the socket has: with port 0 the system chose the port.
+        let (listener, address) = tokio::net::TcpListener::bind(listen)
             .await
+            .and_then(|listener| {
+                let address = listener.local_addr()?;
+                Ok((listener, address))
+            })
             .map_err(|error| format!("cannot listen on {listen}: {error}"))?;
-        tracing::info!(target: "stuffcloud::server", %listen, "listening");
+        tracing::info!(target: "stuffcloud::server", listen = %address, "listening");
         let _purger = spawn_purger(state.clone(), PURGE_INTERVAL);
         let _mailer = mail_worker.spawn(
             state.clone(),
@@ -1278,12 +1283,19 @@ mod tests {
         assert!(!probe(one_shot_server(b"")));
     }
 
+    /// Both ends of a connection. The port of the first refuses connections: nothing listens on it,
+    /// and no other test gets it while the connection is open. A port that was bound and released
+    /// can be given to one.
+    fn closed_port() -> (TcpStream, TcpStream) {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let client = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        (client, listener.accept().unwrap().0)
+    }
+
     #[test]
     fn probe_of_a_closed_port_fails() {
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let address = listener.local_addr().unwrap();
-        drop(listener);
-        assert!(!probe(address));
+        let (closed, _open) = closed_port();
+        assert!(!probe(closed.local_addr().unwrap()));
     }
 
     #[test]
@@ -1293,10 +1305,9 @@ mod tests {
         let (code, _, err) = call(&["healthcheck"], &env);
         assert_eq!((code, err.as_str()), (EXIT_OK, ""));
 
-        let closed = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let port = closed.local_addr().unwrap().port();
-        drop(closed);
-        let env = MapEnvironment::default().with("STUFFCLOUD_LISTEN", &format!("127.0.0.1:{port}"));
+        let (closed, _open) = closed_port();
+        let address = closed.local_addr().unwrap();
+        let env = MapEnvironment::default().with("STUFFCLOUD_LISTEN", &address.to_string());
         let (code, _, err) = call(&["healthcheck"], &env);
         assert_eq!(code, EXIT_FAILURE);
         assert_eq!(err.trim_end(), "healthcheck: the API is not ready");

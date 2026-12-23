@@ -46,7 +46,13 @@ import { flat, numbered, pixelAt, rasterOf, rows } from '../raster-helpers.ts';
 
 const DIRT = { orientation: 6, gps: true, xmp: true, icc: true, text: true } as const;
 
-const SETTINGS: ConvertSettings = { format: 'same', quality: 80, optimisePng: false };
+const NOTHING = { author: false, copyright: false } as const;
+const SETTINGS: ConvertSettings = {
+  format: 'same',
+  quality: 80,
+  optimisePng: false,
+  keep: NOTHING,
+};
 
 function blobOf(bytes: Uint8Array<ArrayBuffer>): Blob {
   return new Blob([bytes]);

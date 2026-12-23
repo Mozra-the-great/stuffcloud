@@ -50,6 +50,9 @@ pub struct AccountDetails {
     pub has_password: bool,
     /// Whether its password alone does not log in: it has an active authenticator app or a passkey.
     pub second_factor: bool,
+    /// When it last stopped being an admin; `None`: it never was one, is one now, or the operator
+    /// allowed reset links again ([`Database::allow_reset_links`]).
+    pub admin_until: Option<i64>,
 }
 
 impl AccountDetails {
@@ -130,7 +133,7 @@ pub enum PersonWrite {
 
 /// The columns [`details`] reads.
 const SELECT: &str = "SELECT u.id, u.login, u.kind, u.role, u.created_at, u.email, u.updated_at,
-            u.disabled_at,
+            u.disabled_at, u.admin_until,
             EXISTS (SELECT 1 FROM credentials c WHERE c.user_id = u.id AND c.kind = 'password')
      FROM users u";
 
@@ -143,6 +146,7 @@ type RawAccount = (
     i64,
     Option<String>,
     i64,
+    Option<i64>,
     Option<i64>,
     bool,
 );
@@ -158,11 +162,23 @@ fn raw(row: &Row<'_>) -> rusqlite::Result<RawAccount> {
         row.get(6)?,
         row.get(7)?,
         row.get(8)?,
+        row.get(9)?,
     ))
 }
 
 fn details(conn: &Connection, row: RawAccount) -> Result<AccountDetails, DbError> {
-    let (id, login, kind, role, created_at, email, updated_at, disabled_at, has_password) = row;
+    let (
+        id,
+        login,
+        kind,
+        role,
+        created_at,
+        email,
+        updated_at,
+        disabled_at,
+        admin_until,
+        has_password,
+    ) = row;
     Ok(AccountDetails {
         user: user_from(id, login, &kind, &role, created_at)?,
         email,
@@ -170,6 +186,7 @@ fn details(conn: &Connection, row: RawAccount) -> Result<AccountDetails, DbError
         disabled_at,
         has_password,
         second_factor: second_step_on(conn, id)?,
+        admin_until,
     })
 }
 
@@ -215,7 +232,7 @@ fn pending_invitations(conn: &Connection, now: i64) -> Result<usize, DbError> {
 
 /// Deletes the invitations an account created, with a session or with a token, one
 /// `invitation.revoked` row each.
-fn revoke_own_invitations(
+pub(crate) fn revoke_own_invitations(
     tx: &Transaction<'_>,
     user_id: i64,
     actor: Option<&str>,
@@ -339,6 +356,51 @@ impl Database {
             .filter(|_last| more)
             .map(|last| last.user.login.clone());
         Ok(AccountPage { accounts, next })
+    }
+
+    /// Takes the mark of a former admin away as the operator (`ctx.actor` is `None`), so reset links
+    /// of an admin and by mail work for the account again (#388). Audited as `user.reset_allowed`.
+    /// Only the command line on the host calls it: with a route, an admin would do it before the
+    /// link, and the mark would protect nobody. `None`: no person has this login name; otherwise
+    /// the account after it and whether anything changed.
+    ///
+    /// # Errors
+    ///
+    /// [`DbError::Sqlite`], [`DbError::Corrupt`] or [`DbError::Poisoned`].
+    pub fn allow_reset_links(
+        &self,
+        login: &Login,
+        ctx: &WriteContext,
+    ) -> Result<Option<(Change, AccountDetails)>, DbError> {
+        let mut conn = self.lock()?;
+        let tx = self.begin(&mut conn)?;
+        let user = read_record(&tx, &Identifier::Login(login.clone()))?.map(|record| record.user);
+        let Some(user) = user.filter(|user| user.kind == UserKind::Person) else {
+            return Ok(None);
+        };
+        let marked = tx.execute(
+            "UPDATE users SET admin_until = NULL, updated_at = ?1
+             WHERE id = ?2 AND admin_until IS NOT NULL",
+            params![ctx.now, user.id],
+        )?;
+        if marked > 0 {
+            audit(
+                &tx,
+                ctx.now,
+                ctx.actor.as_deref(),
+                "user.reset_allowed",
+                USER_KIND,
+                &user.id.to_string(),
+            )?;
+        }
+        let current = read_details(&tx, user.id)?;
+        finish(tx, ctx.dry_run)?;
+        let change = if marked > 0 {
+            Change::Updated
+        } else {
+            Change::Unchanged
+        };
+        Ok(Some((change, current)))
     }
 
     /// Sets the role and the state of a person's account as `ctx.actor`. `own_id` is the account

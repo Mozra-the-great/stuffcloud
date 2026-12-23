@@ -439,3 +439,7 @@ impl Verifier {
         })
     }
 }
+
+#[cfg(test)]
+#[path = "lib_tests.rs"]
+mod tests;

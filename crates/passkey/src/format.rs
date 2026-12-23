@@ -47,19 +47,25 @@ impl<'a> Reader<'a> {
         Some(taken)
     }
 
+    /// The next `N` bytes.
+    fn array<const N: usize>(&mut self) -> Option<[u8; N]> {
+        let (taken, rest) = self.rest.split_first_chunk::<N>()?;
+        self.rest = rest;
+        Some(*taken)
+    }
+
     /// The next item, nested at most `depth` deep. Strings, arrays and maps of indefinite length
     /// and maps with a repeated key are refused: no authenticator may write them (CTAP2 canonical
     /// CBOR), and two readers could understand them differently.
     fn item(&mut self, depth: usize) -> Option<Item<'a>> {
         let depth = depth.checked_sub(1)?;
-        let (&[head], rest) = self.rest.split_first_chunk::<1>()?;
-        self.rest = rest;
+        let [head] = self.array()?;
         let argument = match head & 0x1f {
             short @ 0..=23 => u64::from(short),
-            long @ 24..=27 => self
-                .take(1 << (long & 0x03))?
-                .iter()
-                .fold(0, |value, byte| (value << 8) | u64::from(*byte)),
+            24 => u8::from_be_bytes(self.array()?).into(),
+            25 => u16::from_be_bytes(self.array()?).into(),
+            26 => u32::from_be_bytes(self.array()?).into(),
+            27 => u64::from_be_bytes(self.array()?),
             _ => return None,
         };
         Some(match head >> 5 {
@@ -130,8 +136,8 @@ fn read_authenticator_data(bytes: &[u8]) -> Option<AuthenticatorData<'_>> {
         None
     } else {
         let _aaguid = reader.take(16)?;
-        let length = <[u8; 2]>::try_from(reader.take(2)?).ok()?;
-        let id = reader.take(u64::from(u16::from_be_bytes(length)))?;
+        let length = u16::from_be_bytes(reader.array()?);
+        let id = reader.take(length.into())?;
         if !(1..=MAX_CREDENTIAL_ID_BYTES).contains(&id.len()) {
             return None;
         }

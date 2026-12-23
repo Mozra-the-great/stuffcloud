@@ -10,6 +10,14 @@ import {
 import { expectKeyboardOnly } from '../support/keyboard.ts';
 import { downloaded, zipEntry, zipNames } from '../support/pdf.ts';
 import { expectNoHorizontalScroll } from '../support/reflow.ts';
+import {
+  exifWith,
+  iptcWith,
+  jpegBlocks,
+  pngBlocks,
+  PRIVATE,
+  xmpWith,
+} from '../../tests/credit-builders.ts';
 import { jpegWith, pngWith, webpWith, type Wanted } from '../../tests/metadata-builders.ts';
 import { readMetadata, type PictureKind } from '../../tests/metadata-reader.ts';
 import { decodePng } from '../../tests/png-decode.ts';
@@ -155,7 +163,10 @@ test.describe('image-convert', () => {
     await expect(page.getByRole('button', { name: 'Convert all', exact: true })).toBeDisabled();
     await expect(page.getByText('Add at least one image to start.')).toBeVisible();
     await expect(page.getByRole('heading', { level: 2, name: 'Metadata' })).toBeVisible();
-    await expect(page.getByText(/This cannot be switched off/)).toBeVisible();
+    await expect(page.getByText(/Only what you tick here is kept/)).toBeVisible();
+    const keep = page.getByRole('group', { name: 'Keep from the original' });
+    await expect(keep.getByRole('checkbox')).toHaveCount(2);
+    await expect(keep.getByRole('checkbox', { checked: true })).toHaveCount(0);
     await expect(page.getByText(/Colours are converted to sRGB/)).toBeVisible();
     await a11y.check(page, 'image-convert empty');
   });
@@ -326,6 +337,166 @@ test.describe('image-convert', () => {
     expectNoMetadata(png, 'png');
     const decoded = decodePng(png);
     expect([decoded.width, decoded.height]).toEqual([120, 80]);
+  });
+
+  test('keeps author and copyright notice when asked, in every format, and nothing that stands next to them', async ({
+    page,
+    net,
+    a11y,
+  }) => {
+    test.setTimeout(90_000);
+    await open(page);
+    const names = { author: 'Jane Example', copyright: '© 2026 Jane Example' };
+    const plain = await makePicture(page, 'image/jpeg', 120, 80, QUARTERS);
+    // Three blocks, and in each of them the names stand among a device, a serial number, a place and a time; then a GPS position and a profile.
+    const dirty = Buffer.from(
+      jpegWith(
+        jpegBlocks(plain, { exif: exifWith(names), xmp: xmpWith(names), iptc: iptcWith(names) }),
+        { gps: true, thumbnail: true, icc: true, text: true },
+      ),
+    );
+    for (const text of Object.values(PRIVATE)) {
+      expect(dirty.includes(text), text).toBe(true);
+    }
+    net.watch(dirty);
+    await upload(page, imageSample('photo.jpg', 'image/jpeg', dirty));
+    // Without a choice nothing is kept.
+    expectNoMetadata(await result(page, 'photo_compressed.jpg'), 'jpeg');
+    await expect(page.getByText(/^Kept:/)).toHaveCount(0);
+
+    // The choice by keyboard: focus, then Space.
+    const author = page.getByRole('checkbox', { name: 'Author' });
+    const copyright = page.getByRole('checkbox', { name: 'Copyright notice' });
+    await author.focus();
+    await page.keyboard.press('Space');
+    await expect(author).toBeChecked();
+    await page.keyboard.press('Tab');
+    await expect(copyright).toBeFocused();
+    await page.keyboard.press('Space');
+    await expect(copyright).toBeChecked();
+
+    const kept = 'Kept: author “Jane Example” and copyright notice “© 2026 Jane Example”.';
+    for (const [format, name, kind] of [
+      ['same', 'photo_compressed.jpg', 'jpeg'],
+      ['png', 'photo_converted.png', 'png'],
+      ['webp', 'photo_converted.webp', 'webp'],
+      ['avif', 'photo_converted.avif', 'avif'],
+    ] as const) {
+      await choose(page, 'Save as', format);
+      await expect(status(page)).toContainText(kept, { timeout: 30_000 });
+      const file = await result(page, name);
+      await expect(page.locator('.files li')).toContainText(kept);
+      const report = readMetadata(file);
+      expect(report.kind).toBe(kind);
+      // One EXIF block with the two entries, no byte in it that belongs to neither, and nothing else in the file.
+      expect(report.found, report.structure.join(' ')).toEqual(['exif']);
+      expect(report.exif).toEqual([
+        {
+          entries: [
+            { tag: 0x013b, text: `${names.author}\0` },
+            { tag: 0x8298, text: `${names.copyright}\0` },
+          ],
+          stray: 0,
+        },
+      ]);
+      for (const text of Object.values(PRIVATE)) {
+        expect(file.includes(text), `${kind}: ${text}`).toBe(false);
+      }
+      // The browser still reads the file, and it shows the same picture.
+      const made = await pictureColors(page, file, SPOTS);
+      expect([made.width, made.height]).toEqual([120, 80]);
+      expectNear(made.colors, [RED, GREEN, BLUE, WHITE], 70);
+      await a11y.check(page, `image-convert kept ${kind}`);
+    }
+  });
+
+  test('reads the names of a PNG, says what an original does not have, and counts them in a batch', async ({
+    page,
+    net,
+    a11y,
+  }) => {
+    await open(page);
+    const plain = await makePicture(page, 'image/png', 60, 40, QUARTERS);
+    const named = Buffer.from(
+      pngBlocks(plain, {
+        text: [
+          ['Author', 'Jane Example'],
+          ['Location', PRIVATE.place],
+        ],
+      }),
+    );
+    net.watch(named);
+    net.watch(plain);
+    await page.getByRole('checkbox', { name: 'Author' }).check();
+    await page.getByRole('checkbox', { name: 'Copyright notice' }).check();
+    await upload(
+      page,
+      imageSample('named.png', 'image/png', named),
+      imageSample('plain.png', 'image/png', plain),
+    );
+    await press(page, 'Convert all');
+    await expect(status(page)).toContainText(
+      '1 file carries the author or copyright notice you wanted to keep.',
+      { timeout: 30_000 },
+    );
+    await expect(page.locator('.files li', { hasText: 'named.png' })).toContainText(
+      'Kept: author “Jane Example”. The original has no copyright notice.',
+    );
+    await expect(page.locator('.files li', { hasText: 'plain.png' })).toContainText(
+      'The original names no author and no copyright notice, so nothing was kept.',
+    );
+    const zip = await downloadOf(page, page.getByRole('link', { name: /^Download all as ZIP/ }));
+    const report = readMetadata(zipEntry(zip, 0));
+    expect(report.found).toEqual(['exif']);
+    expect(report.exif[0]?.entries).toEqual([{ tag: 0x013b, text: 'Jane Example\0' }]);
+    expect(zipEntry(zip, 0).includes(PRIVATE.place)).toBe(false);
+    expectNoMetadata(zipEntry(zip, 1), 'png');
+    await a11y.check(page, 'image-convert kept batch');
+    await page.setViewportSize({ width: 320, height: 844 });
+    await expectNoHorizontalScroll(page);
+  });
+
+  test('does not move the settings when the comparison arrives', async ({ page, net }) => {
+    await open(page);
+    const big = await makeNoisePicture(page, 'image/png', 1400, 900, 5);
+    net.watch(big);
+    const top = (): Promise<number> =>
+      page
+        .getByRole('checkbox', { name: 'Author' })
+        .evaluate((box) => box.getBoundingClientRect().top + window.scrollY);
+    await upload(page, imageSample('big.png', 'image/png', big));
+    await expect(page.getByText('Converting for the preview…')).toBeVisible();
+    await expect(page.getByText(/^1400 × 900 px|^Converting…$/).first()).toBeVisible();
+    const before = await top();
+    await expect(page.getByRole('img', { name: /^Result for/ })).toBeVisible({ timeout: 30_000 });
+    expect(Math.abs((await top()) - before)).toBeLessThanOrEqual(1);
+  });
+
+  test('keeps a click on Cancel when the last result arrives while the button is pressed', async ({
+    page,
+    net,
+  }) => {
+    await open(page);
+    const first = await makeNoisePicture(page, 'image/png', 700, 700, 8);
+    const second = await makeNoisePicture(page, 'image/png', 700, 700, 9);
+    net.watch(first);
+    net.watch(second);
+    await upload(
+      page,
+      imageSample('a.png', 'image/png', first),
+      imageSample('b.png', 'image/png', second),
+    );
+    await press(page, 'Convert all');
+    const cancel = page.getByRole('button', { name: 'Cancel', exact: true });
+    await expect(cancel).toBeFocused();
+    await cancel.hover();
+    await page.mouse.down();
+    // Both files are finished (three steps each), and the page waits for the button.
+    const bar = page.getByRole('progressbar');
+    await expect(bar).toHaveAttribute('aria-valuenow', '6', { timeout: 30_000 });
+    await expect(page.getByRole('link', { name: /ZIP/ })).toHaveCount(0);
+    await page.mouse.up();
+    await expect(status(page)).toHaveText('Cancelled.');
   });
 
   test('sets the quality of a JPG, and a lower quality makes a smaller file', async ({

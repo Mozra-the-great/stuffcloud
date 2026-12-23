@@ -97,6 +97,11 @@ ALLOWLIST: dict[tuple[str, str], Allowed] = {
     ("crates/app/src/secrets.rs", "chosen-nonce"): Allowed(
         1, "Vault::seal: the nonce is 24 fresh bytes from getrandom::fill for every call"
     ),
+    ("crates/core/src/api_token.rs", "literal-key"): Allowed(
+        1,
+        "documented_example: the public example secret of the API documentation, built only to "
+        "refuse it in the bootstrap file and to revoke a token that has it (#337)",
+    ),
     ("crates/core/src/keyring.rs", "aead"): Allowed(
         3,
         "Key::cipher (import, return type, constructor): XChaCha20-Poly1305 under a key of the "

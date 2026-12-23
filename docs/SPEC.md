@@ -418,7 +418,7 @@ Library candidates (license must be verified per version before adoption):
 | PDF | view/edit/strip metadata | pdf-lib in place (Info dictionary, XMP rewritten to match, strip removes every unreachable object); XMP read with the converter's XML reader (ADR 0018, T-12) |
 | PDF | compress | **light method, measured in spike T-13 (ADR 0022)**: in a worker, every JPEG or raw RGB/grey picture is shrunk to the preset's resolution (low 220, medium 150, high 100 dpi, found from the page descriptions) and saved again as a JPEG with the browser's encoder, only when clearly smaller and above a PSNR floor; the file is written with pdf-lib object streams; no download. qpdf adds under one point, Ghostscript WASM (AGPL, 10.7 MiB gzip) is measured and not shipped |
 | Image | resize, crop, rotate | the browser decodes (`createImageBitmap`) and saves (`OffscreenCanvas`) in a worker; own pixel code for turn, flip, crop and the resize (area average down, Catmull-Rom up); no dependency (ADR 0019, T-14). Convert and compress: see the next row (ADR 0021); wasm-vips was not adopted |
-| Image | convert PNG/JPG/WebP/AVIF, compress, strip EXIF | the browser decodes and saves PNG, JPEG and WebP in a worker; **AVIF output** (`@jsquash/avif`, libaom, lazily loaded) and **lossless PNG optimisation** (`@jsquash/oxipng`) as WebAssembly because measurement showed a clear gain; MozJPEG and libwebp not adopted (no gain on the test set). Metadata is removed by construction (pixels only) plus a filter per format for what the browsers' encoders add, proven by an independent reader in tests (ADR 0021, T-15) |
+| Image | convert PNG/JPG/WebP/AVIF, compress, strip EXIF | the browser decodes and saves PNG, JPEG and WebP in a worker; **AVIF output** (`@jsquash/avif`, libaom, lazily loaded) and **lossless PNG optimisation** (`@jsquash/oxipng`) as WebAssembly because measurement showed a clear gain; MozJPEG and libwebp not adopted (no gain on the test set). Metadata is removed by construction (pixels only) plus a filter per format for what the browsers' encoders add, proven by an independent reader in tests (ADR 0021, T-15). Author and copyright notice are kept when the visitor asks (off by default), as text in a new EXIF block in all four formats; a colour profile is not, because the saved pixels are sRGB (ADR 0029) |
 | Image | background removal, pixel-art filter | **two tools** (ADR 0024, T-16). Background removal: **U²-Netp** (Apache-2.0 weights, 4.6 MB) through ONNX Runtime Web (MIT, WebAssembly, one thread), fetched by the worker at the first cut from our own origin (19.4 MB, 7.7 MiB gzip), cached by the service worker, transparent PNG out; **BiRefNet-lite** (MIT, 114 MB) was measured and does not run in the single-thread runtime, so the opt-in is a follow-up (#298). Pixel-art filter: own code, deterministic (area-average grid, median-cut palette, ordered or Floyd-Steinberg dithering). Not used: `@imgly/background-removal` (GPL/AGPL, commercial dual license), MODNet (conflicting license statements). Exact weights are re-checked at adoption |
 | Convert | JSON / YAML / XML | `yaml` (ISC, no dependencies; `js-yaml` needs `argparse`, license Python-2.0/PSF-2.0, which the policy does not allow); own JSON reader (positions, JSON5, exact numbers) and own XML reader/writer without DTDs or entities, run in a worker that is stopped on a timeout (T-17) |
 | Convert | Base64 encode/decode | own codec (RFC 4648: both alphabets, padding, line breaks, data URIs, error positions); files in a worker (no dependency; T-17) |
@@ -653,7 +653,9 @@ configuration can be managed as code.
   and gives none).
 - Limits and failures (#300, #306, ADR 0023 addendum): a client address that sends more than 20
   tokens that are no live ones waits (429, up to a minute), but never the live tokens behind the
-  same address; when the table of paces is full, the tokens without a place share one pace; a
+  same address, nor a token this server has just made; when the table of paces is full, the tokens
+  without a place share one pace; an account never has more than 100 rows, expired ones included
+  (#337); a
   stored scope the running version does not know grants nothing and does not break the list; a
   failed write of `last_used_at` does not refuse the token.
 
@@ -709,7 +711,9 @@ zones:
   account with an admin-scoped token whose secret the operator supplies in a file (stored
   hashed; `STUFFCLOUD_BOOTSTRAP_TOKEN_FILE`, with `_LOGIN` default `automation`, `_SCOPES`
   default every `<area>:write`, `_DAYS` default 90; checked like any other token, ADR 0023; the
-  file is needed only for the first start, and the app warns when group or others can access it),
+  file is needed only for the first start, and the app warns when group or others can access it; the
+  example secret of the documentation is refused, and a token that has it is revoked at the start,
+  #337),
   and applies an optional bootstrap configuration file once (it may set the `tokens` group).
   Later starts ignore these inputs with a log line.
 - The first-run setup in the UI uses the same API and is never the only path.

@@ -15,6 +15,7 @@ import { createConvertTask, transferOf } from '../../src/tools/image-convert/tas
 import { LIVE_DELAY_MS } from '../../src/tools/image-convert/limits.ts';
 import manifest from '../../src/tools/image-convert/manifest.ts';
 import type { ConvertJob, ConvertResult } from '../../src/tools/image-convert/types.ts';
+import { exifWith, jpegBlocks, type Names } from '../credit-builders.ts';
 import { bmp, gif, jpeg, png, webp } from '../image-fixtures.ts';
 import { avifFile, plainWebp, pngOf } from '../metadata-builders.ts';
 import { stubObjectUrls, stubWorkerCapability } from '../pdf-helpers.ts';
@@ -208,17 +209,119 @@ describe('image-convert', () => {
     expect(view.searchHits('exif')).toContain('image-convert');
   });
 
-  it('says what happens to metadata and colour profiles, on the page and without a switch', async () => {
+  it('says what happens to metadata and colour profiles, and keeps nothing by itself', async () => {
     await open();
     expect(screen.getByRole('heading', { level: 2, name: 'Metadata' })).toBeDefined();
     expect(
       screen.getByText(/The new files carry no metadata: no camera or phone data \(EXIF\)/),
     ).toBeDefined();
-    expect(screen.getByText(/This cannot be switched off/)).toBeDefined();
+    expect(screen.getByText(/Only what you tick here is kept/)).toBeDefined();
     expect(screen.getByText(/Colours are converted to sRGB/)).toBeDefined();
     expect(screen.getByText(/does not name a profile/)).toBeDefined();
-    // Nothing on the page lets the visitor keep the metadata.
-    expect(screen.queryByLabelText(/metadata|EXIF/i)).toBeNull();
+    expect(screen.getByText(/The old profile cannot be kept/)).toBeDefined();
+    const group = screen.getByRole('group', { name: 'Keep from the original' });
+    expect(within(group).getAllByRole<HTMLInputElement>('checkbox')).toHaveLength(2);
+    for (const name of ['Author', 'Copyright notice']) {
+      expect(within(group).getByLabelText<HTMLInputElement>(name).checked).toBe(false);
+    }
+    await converted('a_compressed.png');
+    const job = jobs('convert').at(-1);
+    expect(job?.kind === 'convert' && job.settings.keep).toEqual({
+      author: false,
+      copyright: false,
+    });
+    expect(document.querySelector('.kept')).toBeNull();
+    expect(status().textContent).not.toMatch(/Kept|original names/);
+  });
+
+  describe('with something to keep', () => {
+    const named = (names: Names, name: string): File =>
+      image(jpegBlocks(jpeg({ width: 64, height: 48 }), { exif: exifWith(names) }), name);
+
+    it('converts again when a box is ticked, and says in the row and in the live region what was kept', async () => {
+      const { user } = await open([named({ author: 'Jane Example' }, 'a.jpg')]);
+      await converted('a_compressed.jpg');
+      await user.click(screen.getByLabelText('Author'));
+      expect(screen.queryByRole('link', { name: /Download/ })).toBeNull();
+      await converted('a_compressed.jpg');
+      expect(screen.getByText('Kept: author “Jane Example”.')).toBeDefined();
+      expect(status().textContent).toMatch(/^Original .* Kept: author “Jane Example”\.$/);
+      await user.click(screen.getByLabelText('Copyright notice'));
+      await converted('a_compressed.jpg');
+      expect(
+        screen.getByText('Kept: author “Jane Example”. The original has no copyright notice.'),
+      ).toBeDefined();
+      await user.click(screen.getByLabelText('Author'));
+      await converted('a_compressed.jpg');
+      expect(screen.getByText('The original has no copyright notice.')).toBeDefined();
+    });
+
+    it('shows a text that looks like markup as text', async () => {
+      const { user } = await open([named({ author: '<img src=x>' }, 'a.jpg')]);
+      await user.click(screen.getByLabelText('Author'));
+      await converted('a_compressed.jpg');
+      expect(screen.getByText('Kept: author “<img src=x>”.')).toBeDefined();
+      expect(document.querySelector('.kept img')).toBeNull();
+    });
+
+    it('counts in the report how many files carry it', async () => {
+      const files = [
+        named({ author: 'Jane Example' }, 'a.jpg'),
+        named({ copyright: 'Mine' }, 'b.jpg'),
+        named({}, 'c.jpg'),
+      ];
+      const { user } = await open(files);
+      await user.click(screen.getByLabelText('Author'));
+      await user.click(button('Convert all'));
+      await waitFor(() => {
+        expect(status().textContent).toMatch(
+          /^Done: 3 images converted, .* 1 file carries the author or copyright notice you wanted to keep\.$/,
+        );
+      }, LONG);
+      await user.click(screen.getByLabelText('Copyright notice'));
+      await user.click(button('Convert all'));
+      await waitFor(() => {
+        expect(status().textContent).toMatch(/ 2 files carry the author or copyright notice/);
+      }, LONG);
+      await user.click(button('Remove a.jpg'));
+      await user.click(button('Remove b.jpg'));
+      await user.click(button('Convert all'));
+      await waitFor(() => {
+        expect(status().textContent).toMatch(/No original names what you wanted to keep\.$/);
+      }, LONG);
+    });
+  });
+
+  it('keeps the place of the comparison while it is made, so the settings below do not move', async () => {
+    const { user } = await open([image(png(1100, 550), 'wide.png')]);
+    const place = (): string | undefined =>
+      document.querySelector<HTMLElement>('.stage')?.getAttribute('style') ?? undefined;
+    expect(screen.getByText('Converting for the preview…')).toBeDefined();
+    const before = place();
+    expect(before).toContain('1024px');
+    expect(before).toContain('1024 / 512');
+    expect(document.querySelector('.stage canvas')).toBeNull();
+    const lines = document.querySelectorAll('.group .hint').length;
+    await converted('wide_compressed.png');
+    expect(document.querySelector('.stage canvas')).not.toBeNull();
+    expect(place()).toBe(before);
+    expect(document.querySelectorAll('.group .hint')).toHaveLength(lines);
+    await user.click(screen.getByLabelText('Author'));
+    expect(document.querySelector('.stage canvas')).toBeNull();
+    expect(place()).toBe(before);
+  });
+
+  it('shows no result while something is pressed: it could move away from under the pointer', async () => {
+    const { user } = await open();
+    const box = screen.getByLabelText('Author');
+    await user.pointer({ keys: '[MouseLeft>]', target: box });
+    await waitFor(() => {
+      expect(jobs('convert')).toHaveLength(1);
+    }, LONG);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(screen.queryByRole('link', { name: /Download/ })).toBeNull();
+    await user.pointer({ keys: '[/MouseLeft]', target: box });
+    expect(await converted('a_compressed.png')).toBeDefined();
   });
 
   it('lists a picture with its size, converts it live and shows the sizes, the similarity and the picture', async () => {
@@ -359,6 +462,7 @@ describe('image-convert', () => {
       format: 'jpeg',
       quality: 80,
       optimisePng: true,
+      keep: { author: false, copyright: false },
     });
     expect(screen.getByRole('img', { name: 'Result for a.png, 30 × 20 px, JPG' })).toBeDefined();
     expect(LIVE_DELAY_MS).toBeGreaterThan(0);
@@ -375,6 +479,7 @@ describe('image-convert', () => {
       format: 'avif',
       quality: 60,
       optimisePng: false,
+      keep: { author: false, copyright: false },
     });
   });
 

@@ -1498,10 +1498,48 @@ async fn an_address_that_guesses_tokens_waits_and_the_valid_tokens_behind_it_do_
     assert!(metrics.contains(line), "{metrics}");
 }
 
-/// The hashes of the live tokens are read at most once a second, so a flood costs no lookup
-/// each; a token made meanwhile waits for the next read at such an address, and nowhere else.
+/// #337: a token that this server makes or rotates works at once, also at an address that has to
+/// wait for its guesses.
 #[tokio::test]
-async fn a_token_made_during_a_flood_is_known_after_a_second() {
+async fn a_token_made_or_rotated_during_a_flood_works_at_once() {
+    let app = TestApp::frozen(Policy::Production);
+    let alice = app.login("alice", Role::User);
+    flood(&app, SHARED).await;
+    get_from(&app, SHARED, &unknown_secret())
+        .await
+        .assert_problem(429, "too-many-requests");
+    let made = app
+        .call(
+            Method::PUT,
+            "/api/v1/tokens/ci",
+            &alice.write_headers(),
+            Some(&json!({"scopes": ["tokens:read"], "expires_at": null})),
+        )
+        .await;
+    assert_eq!(made.status.as_u16(), 201, "{}", made.text());
+    let first = secret_in(&made);
+    assert_eq!(get_from(&app, SHARED, &first).await.status.as_u16(), 200);
+    let rotated = app
+        .call(
+            Method::POST,
+            "/api/v1/tokens/ci/rotate",
+            &alice.write_headers(),
+            None,
+        )
+        .await;
+    assert_eq!(rotated.status.as_u16(), 200, "{}", rotated.text());
+    let second = secret_in(&rotated);
+    assert_eq!(get_from(&app, SHARED, &second).await.status.as_u16(), 200);
+    get_from(&app, SHARED, &first)
+        .await
+        .assert_problem(429, "too-many-requests");
+}
+
+/// The hashes of the live tokens are read at most once a second, so a flood costs no lookup
+/// each; a token that another process made meanwhile (the host's command line) waits for the next
+/// read at such an address, and nowhere else.
+#[tokio::test]
+async fn a_token_made_elsewhere_during_a_flood_is_known_after_a_second() {
     let app = TestApp::frozen(Policy::Production);
     flood(&app, SHARED).await;
     get_from(&app, SHARED, &unknown_secret())

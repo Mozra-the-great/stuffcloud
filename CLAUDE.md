@@ -32,8 +32,10 @@ crates/core/    domain types + validation (SafeRelPath, Subdomain), API building
                 visible prefix, token names, expiry timestamps, the `TokenSpec` shape, `check_grant`: subset +
                 expiry rules; throttle::Pace: per-token rate), write-only secrets (secret: `Secret`, the `ref|value|stored`
                 field, binding fields; keyring: key file + XChaCha20-Poly1305 with a given nonce),
-                passkey (relying party of the app address, passkey ids and names, request documents), no I/O
-  tests/        properties.rs, api_properties.rs, auth_properties.rs, policy_properties.rs, account_properties.rs, mail_properties.rs, second_factor_properties.rs, api_token_properties.rs, secret_properties.rs, passkey_properties.rs (proptest), regression.rs (attack corpus)
+                passkey (relying party of the app address, passkey ids and names, request documents),
+                account administration (admin_account: role + state of a person, the query of the list, the rule of the
+                last usable admin; ADR 0033), no I/O
+  tests/        properties.rs, api_properties.rs, auth_properties.rs, policy_properties.rs, account_properties.rs, mail_properties.rs, second_factor_properties.rs, api_token_properties.rs, secret_properties.rs, passkey_properties.rs, admin_account_properties.rs (proptest), regression.rs (attack corpus)
 crates/db/      SQLite (rusqlite, WAL): migrations/ + runner, resource store, audit log, bootstrap,
                 caller.rs (`acting_as`: every write transaction checks the caller's session or token first; the
                 one place that opens them), auth.rs (users, hashed sessions, timeouts, rotation, session cap, security audit events),
@@ -44,6 +46,8 @@ crates/db/      SQLite (rusqlite, WAL): migrations/ + runner, resource store, au
                 secrets.rs (write-only secrets: ciphertexts only, written with their resource, versions in the ETag, rewrap),
                 totp_secrets.rs (TOTP secrets under the same keys through core's `SecretCipher`, plain without a key, rewrap, removing old plain text),
                 passkeys.rs (passkeys: counter, names, last way in; each write reads the passkey again),
+                admin_accounts.rs (what an admin does with persons: list, role, disabling; the last usable admin stays;
+                `is_disabled` guards every start of a session and every token write; ADR 0033),
                 files.rs (database files owner-only on Unix, `exposed_files` for the warning at `serve`)
 crates/mail/    optional mailer, delivery side (lettre): message.rs (the message, injection-proof), transport.rs
                 (`Transport` seam, errors without server text, `Recording` for tests), smtp.rs (STARTTLS/TLS with
@@ -63,12 +67,13 @@ crates/app/     LAN API (axum): config (env + _FILE), resource conventions (reso
                 tokens.rs (API tokens and service accounts: secrets, the grant check, per-token pace; shared by
                 the routes and the CLI), token_api.rs (their routes), secrets.rs (the vault: the only place that reads the
                 secrets key, draws a nonce and decrypts), secrets_api.rs (status, rewrap), ceremonies.rs (open passkey ceremonies, in memory, each answered once),
-                passkeys.rs (relying party, passkey operations shared by routes and CLI), passkey_api.rs (their routes), cli_passkeys.rs, health/metrics, telemetry, bootstrap (+ the bootstrap token),
+                passkeys.rs (relying party, passkey operations shared by routes and CLI), passkey_api.rs (their routes), cli_passkeys.rs, admin_accounts.rs (the accounts of persons for an
+                admin, shared by the routes and `cli_user.rs`), health/metrics, telemetry, bootstrap (+ the bootstrap token),
                 OpenAPI (utoipa), CLI (`serve`, `healthcheck`, `openapi`, `permissions`, `reset-link`, `2fa-status`, `2fa-reset`,
-                `token ...`, `service-account ...`, `passkey ...`, `secrets generate-key|status|rewrap`; cli_token_tests.rs: their tests + the CLI/OpenAPI parity of tokens);
+                `token ...`, `service-account ...`, `passkey ...`, `user ...`, `secrets generate-key|status|rewrap`; cli_token_tests.rs, cli_user_tests.rs: their tests + the CLI/OpenAPI parity of tokens);
                 tests/integration (router, auth: cookies/CSRF of every route, authz: permission matrix of
                 every route x caller, accounts: enumeration, sign-up modes, throttles, reset, mail: the
-                reset mail end to end + the `smtp` group, tokens: API tokens end to end, secrets: canary, rotation, missing key, races, log redaction, process)
+                reset mail end to end + the `smtp` group, tokens: API tokens end to end, secrets: canary, rotation, missing key, races, users: account administration, log redaction, process)
 docker/app/     Dockerfile (distroless, non-root) + bootstrap.dev.json for the dev stack (reserved names, open sign-up, `smtp` group for Mailpit)
 web/            pnpm workspace (Node 24, own lockfile; the backend never depends on it)
   apps/web/     Svelte + Vite SPA (static build): src/styles (fonts.css, theme.css: base styles; every token is kern's `--k-*`, an app-local `--sc-*` token exists only while it waits for a kern issue),

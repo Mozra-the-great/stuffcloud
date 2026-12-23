@@ -24,7 +24,8 @@ use stuffcloud_core::etag::EntityTag;
 use stuffcloud_core::passkey::{MAX_PASSKEYS_PER_ACCOUNT, PasskeyId, PasskeyName, keeps_a_login};
 use stuffcloud_core::session::Timeouts;
 
-use crate::accounts::stored_password;
+use crate::accounts::has_password;
+use crate::admin_accounts::is_disabled;
 use crate::auth::{actor, audit, insert_session, rotate_in};
 use crate::second_factor::{
     end_other_sessions, forget_challenges, is_active, reset_failures, store_recovery_codes,
@@ -206,7 +207,7 @@ pub struct PasskeyUse {
 pub enum PasskeyUseOutcome<T> {
     /// Accepted.
     Accepted(T),
-    /// The passkey was removed since it was read; nothing was changed.
+    /// The passkey was removed since it was read, or its account is disabled; nothing was changed.
     Gone,
     /// Another signature with this counter or a later one was accepted since; recorded.
     CounterRegressed,
@@ -537,10 +538,8 @@ impl Database {
             Some(rp_id) => has_usable_passkey(&tx, user_id, rp_id, Some(previous.id))?,
             None => false,
         };
-        if !keeps_a_login(
-            stored_password(&tx, user_id)?.is_some(),
-            usize::from(others),
-        ) {
+        // A disabled account keeps its password for the day it is enabled again.
+        if !keeps_a_login(has_password(&tx, user_id)?, usize::from(others)) {
             return Ok(PasskeyRemoval::LastLogin);
         }
         let _rows = tx.execute("DELETE FROM passkeys WHERE id = ?1", [previous.id])?;
@@ -570,6 +569,8 @@ impl Database {
 
     /// Starts the session `new` for a checked signature. `challenge` is the password step the
     /// passkey completes, if it was started for one: it has to be open still, and it is used up.
+    /// The passkey of a disabled account is answered like one that was removed
+    /// ([`PasskeyUseOutcome::Gone`]): it stays, but it logs nobody in.
     ///
     /// # Errors
     ///
@@ -593,6 +594,9 @@ impl Database {
             if ended == 0 {
                 return Ok(PasskeyUseOutcome::ChallengeOver);
             }
+        }
+        if is_disabled(&tx, used.user_id)? {
+            return Ok(PasskeyUseOutcome::Gone);
         }
         let outcome = match record_use(&tx, used, "passkey.login", now)? {
             PasskeyUseOutcome::Accepted(()) => {

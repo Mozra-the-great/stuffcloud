@@ -141,3 +141,10 @@ path = "fuzz_targets/secrets_key_file.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "user_query"
+path = "fuzz_targets/user_query.rs"
+test = false
+doc = false
+bench = false

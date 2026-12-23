@@ -313,6 +313,21 @@ pub const ISSUER_NARROWED: &str = "issuer_narrowed";
 /// The rule name of a request through the admin routes that would issue a person's token.
 pub const PERSON_TOKEN: &str = "person_token";
 
+/// The rule name of a change that would take the last usable admin (ADR 0033).
+pub const LAST_ADMIN: &str = "last_admin";
+
+/// The rule name of a change of the role or the state of the account that asks for it (ADR 0033).
+pub const OWN_ACCOUNT: &str = "own_account";
+
+/// The audit `kind` and the level text of a write that `rule` refused.
+fn refused_subject(rule: &str) -> (&'static str, &'static str) {
+    if [LAST_ADMIN, OWN_ACCOUNT].contains(&rule) {
+        ("admin:users", "write")
+    } else {
+        ("token", "use")
+    }
+}
+
 /// Counts a write that was refused by `rule` after the guard had let it in, and writes it to the audit
 /// log, with the limit of every other refusal: once a minute per account and rule, whatever the number
 /// of its tokens and routes (#342). It runs in the blocking job of the write, with the plain handle
@@ -327,7 +342,8 @@ pub(crate) fn note_refused_write(
     state.metrics().record_rejection(rule);
     let key = (user_id, None, rule);
     if state.denial_audit().admit(key) {
-        write_denial(state, db, &key, "token", &format!("use:{rule}"));
+        let (kind, level) = refused_subject(rule);
+        write_denial(state, db, &key, kind, &format!("{level}:{rule}"));
     }
 }
 
@@ -523,6 +539,23 @@ mod tests {
 
     fn write_settings() -> Requirement {
         Requirement::Permit(Permission::new(Area::AdminSettings, Level::Write))
+    }
+
+    #[test]
+    fn a_refused_write_is_named_like_a_refusal_of_the_guard() {
+        let accounts = Requirement::StepUp(Permission::new(Area::AdminUsers, Level::Write));
+        for rule in [LAST_ADMIN, OWN_ACCOUNT] {
+            assert_eq!(refused_subject(rule), audit_subject(accounts), "{rule}");
+        }
+        for rule in [
+            PERMISSIONS_REDUCED,
+            FOREIGN_TOKEN,
+            BEYOND_ISSUER,
+            ISSUER_NARROWED,
+            PERSON_TOKEN,
+        ] {
+            assert_eq!(refused_subject(rule), ("token", "use"), "{rule}");
+        }
     }
 
     #[test]

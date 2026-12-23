@@ -5083,7 +5083,7 @@ export interface operations {
             };
         };
         readonly responses: {
-            /** @description Accepted: if the account exists, has an e-mail address, is not an admin and was not sent a link in the last 5 minutes, a mail with a reset link is on its way (the answer is the same for every account) */
+            /** @description Accepted: if the account exists, has an e-mail address, is not an admin and was not one (unless the operator allowed links for it again) and was not sent a link in the last 5 minutes, a mail with a reset link is on its way (the answer is the same for every account) */
             readonly 202: {
                 headers: {
                     readonly [name: string]: unknown;

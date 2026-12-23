@@ -24,6 +24,9 @@
 //!   (#317, ADR 0025 addendum): nothing it can reach escapes that cascade. The store checks it
 //!   in the write's transaction against the token as it is then, selected by id and the hash of
 //!   the secret the request authenticated with ([`Grantor::acting`]).
+//! - **Refusals leave a trace** (#367): a refusal because of who asks (not because of what a token
+//!   may be at all) carries the name of its rule ([`Problem::refused_by`]), and the routes count and
+//!   audit it. The command line has no caller to record.
 //! - **Rate limits** are kept per token ([`TokenPaces`], the pace [`TOKEN_PACE`]), in memory,
 //!   bounded; a restart forgets them.
 
@@ -54,6 +57,7 @@ use stuffcloud_db::{
 use tokio::sync::Mutex as AsyncMutex;
 use utoipa::ToSchema;
 
+use crate::access;
 use crate::auth::{Authentication, new_token, token_ended};
 use crate::problem::{Problem, ProblemKind};
 use crate::resource::{FieldChange, WriteChange, diff, rfc3339};
@@ -492,6 +496,21 @@ impl Grantor {
         }
     }
 
+    /// Whether a token that expires at `expires_at` would outlive the API token that asks for it.
+    fn is_outlived_by(&self, expires_at: Option<i64>) -> bool {
+        match self {
+            Self::Token {
+                expires_at: Some(limit),
+                ..
+            } => expires_at.is_none_or(|at| at > *limit),
+            Self::Token {
+                expires_at: None, ..
+            }
+            | Self::Session(_)
+            | Self::Operator => false,
+        }
+    }
+
     /// The API token that sends the request (`None`: a session or the operator): what it
     /// makes records it as the issuer, and it changes or rotates only itself and what it made,
     /// while it still has the secret the request authenticated with (#317).
@@ -568,6 +587,11 @@ const FOREIGN_TOKEN: &str = "a token changes or rotates only itself and the toke
 /// The detail of the 403 for a write beyond the requesting token as it is now.
 const BEYOND_ISSUER: &str = "the API token of this request no longer holds what the token asks for (it was narrowed while the request ran); read both again and retry";
 
+/// The 403 with `detail` for a request that `rule` refused, marked for the audit log.
+fn refused(rule: &'static str, detail: impl Into<String>) -> Problem {
+    Problem::with_detail(ProblemKind::Forbidden, detail).refused_by(rule)
+}
+
 fn precondition_failed() -> Problem {
     Problem::with_detail(
         ProblemKind::PreconditionFailed,
@@ -626,8 +650,8 @@ fn owner_of(
         }
     };
     if issuing && user.kind == UserKind::Person && *grantor != Grantor::Operator {
-        return Err(Problem::with_detail(
-            ProblemKind::Forbidden,
+        return Err(refused(
+            access::PERSON_TOKEN,
             "an admin issues tokens for service accounts only; a person's tokens are made by the person",
         ));
     }
@@ -654,7 +678,10 @@ fn check(
         },
     )
     .map_err(|refusal| match refusal {
-        GrantRefusal::Wider(_) => Problem::with_detail(ProblemKind::Forbidden, refusal.to_string()),
+        GrantRefusal::Wider(_) => refused(access::BEYOND_ISSUER, refusal.to_string()),
+        GrantRefusal::Invalid(errors) if grantor.is_outlived_by(expires_at) => {
+            Problem::validation(errors).refused_by(access::BEYOND_ISSUER)
+        }
         GrantRefusal::Invalid(errors) => Problem::validation(errors),
     })
 }
@@ -800,10 +827,10 @@ pub fn put_token(
             return Err(token_ended());
         }
         TokenWrite::ForeignToken => {
-            return Err(Problem::with_detail(ProblemKind::Forbidden, FOREIGN_TOKEN));
+            return Err(refused(access::FOREIGN_TOKEN, FOREIGN_TOKEN));
         }
         TokenWrite::BeyondIssuer => {
-            return Err(Problem::with_detail(ProblemKind::Forbidden, BEYOND_ISSUER));
+            return Err(refused(access::ISSUER_NARROWED, BEYOND_ISSUER));
         }
     };
     let before = written.previous.as_ref().map(spec_value);
@@ -881,12 +908,8 @@ pub fn rotate_token(
         TokenRotate::NotFound => Err(token_not_found(name.as_str())),
         TokenRotate::PreconditionFailed => Err(precondition_failed()),
         TokenRotate::IssuerGone => Err(token_ended()),
-        TokenRotate::ForeignToken => {
-            Err(Problem::with_detail(ProblemKind::Forbidden, FOREIGN_TOKEN))
-        }
-        TokenRotate::BeyondIssuer => {
-            Err(Problem::with_detail(ProblemKind::Forbidden, BEYOND_ISSUER))
-        }
+        TokenRotate::ForeignToken => Err(refused(access::FOREIGN_TOKEN, FOREIGN_TOKEN)),
+        TokenRotate::BeyondIssuer => Err(refused(access::ISSUER_NARROWED, BEYOND_ISSUER)),
     }
 }
 

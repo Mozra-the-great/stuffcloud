@@ -302,7 +302,7 @@ const fn names_a_token(token: Option<&BootstrapToken>, problem: Option<&TokenFil
 fn worth_a_warning(problem: Option<&TokenFileProblem>) -> Option<&str> {
     match problem {
         Some(TokenFileProblem::Unusable(reason)) => Some(reason),
-        Some(TokenFileProblem::Missing(_)) | None => None,
+        Some(TokenFileProblem::Missing) | None => None,
     }
 }
 
@@ -743,7 +743,7 @@ mod tests {
     #[test]
     fn a_token_file_is_named_when_it_was_read_or_is_of_no_use() {
         let token = boot_token(30, &["sites:write"]);
-        let missing = TokenFileProblem::Missing("/run/secrets/token".into());
+        let missing = TokenFileProblem::Missing;
         assert!(!names_a_token(None, None));
         assert!(names_a_token(Some(&token), None));
         assert!(names_a_token(None, Some(&missing)));
@@ -760,8 +760,8 @@ mod tests {
     fn a_useless_token_file_stops_only_the_first_start() {
         for (problem, text) in [
             (
-                TokenFileProblem::Missing("/run/secrets/token".into()),
-                "STUFFCLOUD_BOOTSTRAP_TOKEN_FILE: the file \"/run/secrets/token\" does not exist (the first start needs the secret)",
+                TokenFileProblem::Missing,
+                "STUFFCLOUD_BOOTSTRAP_TOKEN_FILE: the file it names does not exist (the first start needs the secret)",
             ),
             (
                 TokenFileProblem::Unusable("the file is empty".to_owned()),

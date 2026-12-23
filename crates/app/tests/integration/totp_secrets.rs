@@ -1,0 +1,245 @@
+//! The encrypted TOTP secrets (#350, ADR 0020 addendum "encrypted TOTP secrets"), end to end:
+//!
+//! - with a secrets key no secret is ever in the database file or the write-ahead log, pending or
+//!   active, and the ones from before the key are encrypted and gone from the file;
+//! - without the right key a code is not judged: `503 second-factor-unavailable`, nothing is counted
+//!   anywhere, a recovery code and the operator's reset work, and a stranger sees no difference;
+//! - a new key takes the secrets over while people log in.
+//!
+//! No assertion prints a secret: a failed one would put it in the log of the CI.
+
+use axum::http::Method;
+use serde_json::{Value, json};
+use stuffcloud_app::config::MapEnvironment;
+use stuffcloud_app::secrets::{Vault, protect_totp};
+use stuffcloud_core::session::Role;
+use stuffcloud_core::totp::Secret;
+use stuffcloud_db::WriteContext;
+
+use crate::accounts::{account, login};
+use crate::common::{EPOCH, KEYS, Policy, TestApp, vault};
+use crate::second_factor::{
+    CONFIRM, PASSPHRASE, STATE, STEP_MS, STEP_UP, TOTP, challenge_of, enrol, failed_attempts,
+    now_digits, post, second,
+};
+
+const REWRAP: &str = "/api/v1/admin/secrets/rewrap";
+const STATUS: &str = "/api/v1/admin/secrets";
+const UNAVAILABLE: &str = "second-factor-unavailable";
+
+/// Whether any file of the database holds this secret.
+fn on_disk(app: &TestApp, secret: &Secret) -> bool {
+    let text = secret.to_base32();
+    std::fs::read_dir(app.dir.path()).unwrap().any(|entry| {
+        std::fs::read(entry.unwrap().path())
+            .unwrap_or_default()
+            .windows(text.len())
+            .any(|window| window == text.as_bytes())
+    })
+}
+
+fn broken() -> Vault {
+    Vault::from_env(&MapEnvironment::default().with("STUFFCLOUD_SECRETS_KEY", "not a key file"))
+}
+
+fn operator() -> WriteContext {
+    WriteContext {
+        now: EPOCH,
+        actor: None,
+        dry_run: false,
+    }
+}
+
+#[tokio::test]
+async fn a_secret_is_never_in_the_file_when_there_is_a_key() {
+    let app = TestApp::frozen(Policy::Production);
+    let alice = enrol(&app, "alice").await;
+    // A pending one too, and the one it replaced.
+    let bob = account(&app, "bob", "bob@example.com", Role::User, PASSPHRASE).await;
+    let browser = app.session_for(bob.id);
+    for _ in 0..2 {
+        let begun = post(&app, TOTP, &browser.write_headers(), None).await;
+        assert_eq!(begun.status.as_u16(), 201);
+        let secret = Secret::parse(begun.json()["secret"].as_str().unwrap()).unwrap();
+        assert!(!on_disk(&app, &secret));
+    }
+    app.clock.advance(STEP_MS);
+    let challenge = challenge_of(&app, "alice").await;
+    let done = second(&app, &challenge, &now_digits(&app, &alice.secret)).await;
+    assert_eq!(done.status.as_u16(), 200);
+    assert!(!on_disk(&app, &alice.secret));
+
+    // The search finds one that is there: an instance without a key.
+    let app = app.restarted(Vault::without_key());
+    let carol = enrol(&app, "carol").await;
+    assert!(on_disk(&app, &carol.secret));
+    // The key is back: the start encrypts it and leaves nothing behind.
+    let encrypted = protect_totp(&app.db, &vault(&KEYS), &operator()).unwrap();
+    assert_eq!(encrypted, 1);
+    assert!(!on_disk(&app, &carol.secret));
+    let app = app.restarted(vault(&KEYS));
+    app.clock.advance(STEP_MS);
+    let challenge = challenge_of(&app, "carol").await;
+    let done = second(&app, &challenge, &now_digits(&app, &carol.secret)).await;
+    assert_eq!(done.status.as_u16(), 200);
+}
+
+#[tokio::test]
+async fn without_the_right_key_no_code_is_judged_and_a_recovery_code_works() {
+    let mut app = TestApp::frozen(Policy::Production);
+    let alice = enrol(&app, "alice").await;
+    for (index, keys) in [
+        Vault::without_key(),
+        broken(),
+        vault(&[("k2", 2)]),
+        vault(&[("k1", 9)]),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        app = app.restarted(keys);
+        app.clock.advance(STEP_MS);
+        let challenge = challenge_of(&app, "alice").await;
+        let right = now_digits(&app, &alice.secret);
+        // More than an address has free failures and a challenge has tries, right and wrong alike.
+        for attempt in 0..30 {
+            let code = if attempt % 2 == 0 { &right } else { "000000" };
+            let problem = second(&app, &challenge, code)
+                .await
+                .problem(503, UNAVAILABLE);
+            let detail = problem["detail"].as_str().unwrap();
+            assert!(detail.contains("nothing was counted: use a recovery code"));
+            assert!(!detail.contains("key"), "the reason is for the log");
+        }
+        let step_up = app
+            .call(
+                Method::POST,
+                STEP_UP,
+                &alice.browser.write_headers(),
+                Some(&json!({"password": PASSPHRASE, "code": right})),
+            )
+            .await;
+        step_up.assert_problem(503, UNAVAILABLE);
+        assert_eq!(failed_attempts(&app, alice.user.id), 0);
+        assert!(
+            !app.audit_actions()
+                .iter()
+                .any(|action| action.contains("second_factor_failed"))
+        );
+        // The same challenge is still good for a recovery code.
+        let done = second(&app, &challenge, &alice.codes[index]).await;
+        assert_eq!(done.status.as_u16(), 200);
+        assert_eq!(done.json()["recovery_codes_remaining"], json!(9 - index));
+    }
+    // The key is back: the app works as if nothing had happened.
+    app = app.restarted(vault(&KEYS));
+    app.clock.advance(STEP_MS);
+    let challenge = challenge_of(&app, "alice").await;
+    let done = second(&app, &challenge, &now_digits(&app, &alice.secret)).await;
+    assert_eq!(done.status.as_u16(), 200);
+}
+
+#[tokio::test]
+async fn a_stranger_learns_nothing_from_a_lost_key_and_the_operator_can_reset() {
+    let app = TestApp::frozen(Policy::Production);
+    let alice = enrol(&app, "alice").await;
+    let app = app.restarted(vault(&[("k2", 2)]));
+    let known = login(&app, "alice", "a wrong passphrase of a stranger").await;
+    let unknown = login(&app, "nobody", "a wrong passphrase of a stranger").await;
+    assert_eq!(
+        known.problem(401, "invalid-credentials"),
+        unknown.problem(401, "invalid-credentials")
+    );
+    // A challenge nobody was given, with any code.
+    second(&app, &"ab".repeat(32), "000000")
+        .await
+        .assert_problem(401, "invalid-credentials");
+    assert!(app.db.reset_second_factor(alice.user.id, EPOCH).unwrap());
+    assert_eq!(
+        login(&app, "alice", PASSPHRASE).await.status.as_u16(),
+        200,
+        "the password alone, until a new app is set up"
+    );
+}
+
+#[tokio::test]
+async fn an_enrolment_needs_a_key_that_works_or_none() {
+    let app = TestApp::frozen(Policy::Production);
+    let user = account(&app, "alice", "alice@example.com", Role::User, PASSPHRASE).await;
+    let browser = app.session_for(user.id);
+    let begun = post(&app, TOTP, &browser.write_headers(), None).await;
+    let secret = Secret::parse(begun.json()["secret"].as_str().unwrap()).unwrap();
+    // The key broke before the confirmation: the code is not judged and the enrolment waits.
+    let app = app.restarted(broken());
+    let confirm = json!({"code": now_digits(&app, &secret)});
+    for _ in 0..30 {
+        post(&app, CONFIRM, &browser.write_headers(), Some(&confirm))
+            .await
+            .assert_problem(503, UNAVAILABLE);
+    }
+    let refused = post(&app, TOTP, &browser.write_headers(), None).await;
+    let problem = refused.problem(503, UNAVAILABLE);
+    assert_eq!(
+        problem["detail"],
+        "the server cannot set up authenticator apps at the moment; ask the operator"
+    );
+    let state = app
+        .call(Method::GET, STATE, &browser.read_headers(), None)
+        .await;
+    assert_eq!(state.json()["totp"], "pending");
+    let app = app.restarted(vault(&KEYS));
+    let confirmed = post(&app, CONFIRM, &browser.write_headers(), Some(&confirm)).await;
+    assert_eq!(confirmed.status.as_u16(), 200);
+}
+
+#[tokio::test]
+async fn the_admin_moves_the_secrets_to_a_new_key_while_people_log_in() {
+    let app = TestApp::frozen(Policy::Production);
+    let alice = enrol(&app, "alice").await;
+    let app = app.restarted(vault(&[("k2", 2), ("k1", 1)]));
+    let admin = account(
+        &app,
+        "admin",
+        "admin@example.com",
+        Role::Admin,
+        "the admin's passphrase",
+    )
+    .await;
+    let admin = app.session_for(admin.id);
+    let status = async || -> Value {
+        app.call(Method::GET, STATUS, &admin.read_headers(), None)
+            .await
+            .json()
+    };
+    let before = status().await;
+    assert_eq!(before["keys"][1]["secrets"], 1);
+    assert_eq!(before["totp"]["encrypted"], 1);
+    app.clock.advance(STEP_MS);
+    let challenge = challenge_of(&app, "alice").await;
+    let code = now_digits(&app, &alice.secret);
+    let headers = admin.write_headers();
+    let (rewrapped, done) = tokio::join!(
+        app.call(Method::POST, REWRAP, &headers, None),
+        second(&app, &challenge, &code)
+    );
+    assert_eq!(done.status.as_u16(), 200);
+    assert_eq!(
+        rewrapped.json(),
+        json!({"dry_run": false, "active_key": "k2", "rewrapped": 1, "failed": 0, "plain_text_in_file": false})
+    );
+    assert_eq!(status().await["keys"][1]["secrets"], 0);
+    // The old key can go, and the used code stays used.
+    let app = app.restarted(vault(&[("k2", 2)]));
+    let challenge = challenge_of(&app, "alice").await;
+    second(&app, &challenge, &code)
+        .await
+        .assert_problem(401, "invalid-credentials");
+    app.clock.advance(STEP_MS);
+    let done = second(&app, &challenge, &now_digits(&app, &alice.secret)).await;
+    assert_eq!(done.status.as_u16(), 200);
+    let metrics = app.get("/metrics").await.text();
+    assert!(metrics.contains("\nstuffcloud_secrets_unavailable 0\n"));
+    let app = app.restarted(vault(&KEYS));
+    let metrics = app.get("/metrics").await.text();
+    assert!(metrics.contains("\nstuffcloud_secrets_unavailable 1\n"));
+}

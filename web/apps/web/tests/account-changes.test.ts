@@ -157,6 +157,7 @@ describe('failureText', () => {
     expect(failureText({ kind: 'wait', seconds: 60 })).toMatch(/Wait 1 minute,/);
     expect(failureText({ kind: 'wait', seconds: 7_200 })).toMatch(/Wait 2 hours/);
     expect(failureText({ kind: 'locked' })).toMatch(/is locked/);
+    expect(failureText({ kind: 'app-unavailable' })).toMatch(/cannot check codes/);
     expect(failureText({ kind: 'unreachable' })).toMatch(/does not answer/);
     expect(failureText({ kind: 'refused' })).toMatch(/refused the request/);
   });
@@ -167,6 +168,7 @@ describe('failureText', () => {
     expect(of(problem(499, ''))).toEqual({ kind: 'refused' });
     expect(of(problem(500, ''))).toEqual({ kind: 'unreachable' });
     expect(of(problem(403, ''), 'second-factor-locked')).toEqual({ kind: 'locked' });
+    expect(of(problem(503, ''), 'second-factor-unavailable')).toEqual({ kind: 'app-unavailable' });
   });
 });
 

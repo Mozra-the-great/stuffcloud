@@ -18,10 +18,9 @@ use prometheus_client::metrics::gauge::Gauge;
 use prometheus_client::metrics::histogram::{Histogram, exponential_buckets};
 use prometheus_client::metrics::info::Info;
 use prometheus_client::registry::Registry;
-use stuffcloud_db::Database;
 
 use crate::problem::Problem;
-use crate::secrets::unavailable;
+use crate::secrets::Stored;
 use crate::state::AppState;
 
 /// Media type of the OpenMetrics text format.
@@ -142,7 +141,7 @@ impl Metrics {
         let secrets_unavailable = Gauge::default();
         registry.register(
             "secrets_unavailable",
-            "Stored secrets that cannot be decrypted with the configured secrets key",
+            "Stored secrets, TOTP secrets of accounts included, that cannot be decrypted with the configured secrets key",
             secrets_unavailable.clone(),
         );
         registry.register(
@@ -236,8 +235,8 @@ impl Metrics {
 pub async fn render(State(state): State<AppState>) -> Response {
     // Counted for every scrape: secrets change through the API and the command line. When the
     // database does not answer, the last count stays, and the other metrics are still there.
-    if let Ok(secrets) = state.db(Database::secrets).await {
-        let count = unavailable(state.vault(), &secrets).len();
+    if let Ok(stored) = state.db(Stored::read).await {
+        let count = stored.unavailable_count(state.vault());
         state.metrics().set_secrets_unavailable(count);
     }
     match state.metrics().render() {

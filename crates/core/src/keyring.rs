@@ -7,12 +7,20 @@
 //!
 //! The cipher is XChaCha20-Poly1305 (the crate `chacha20poly1305`). What is authenticated with
 //! a ciphertext but not part of it ([`associated_data`]) names its place: the kind and key of the
-//! resource, the field and the key id, each with its length in front, so no two places have the
-//! same bytes and a ciphertext moved to another field, group or key id does not decrypt.
+//! resource, the field, the values the secret is bound to ([`crate::secret::bound_values`]: the
+//! server a password is for) and the key id, each with its length in front. So no two places have the
+//! same bytes: a ciphertext moved to another field, group or key id does not decrypt, and neither does
+//! one whose server was changed in the database without the key (#366).
+//!
+//! What is encrypted is the text padded to whole blocks of [`PADDED_BLOCK`] bytes, so the stored
+//! length says no more than in which block a secret ends.
 //!
 //! This crate has no source of randomness: the caller of [`Keyring::seal_with_nonce`] supplies the
 //! nonce, 24 fresh bytes of the operating system's random source for every call.
 //! `scripts/ci/check_crypto.py` lists the one place in the product that calls it.
+//!
+//! A ciphertext that shares its column with plain text (the TOTP secrets of accounts, #350) is
+//! stored as one text that names the scheme ([`Sealed::to_text`]).
 //!
 //! No message and no `Debug` output holds a key, a secret or a piece of the text that was parsed.
 
@@ -21,7 +29,8 @@ use std::fmt;
 use base64ct::{Base64, Encoding};
 use chacha20poly1305::aead::{Aead, Payload};
 use chacha20poly1305::{KeyInit, XChaCha20Poly1305};
-use zeroize::{Zeroize, Zeroizing};
+use serde::Serialize;
+use zeroize::Zeroizing;
 
 use crate::secret::Secret;
 
@@ -40,8 +49,20 @@ pub const MAX_KEY_ID_LEN: usize = 32;
 /// Most keys a key file holds.
 pub const MAX_KEYS: usize = 32;
 
-/// First part of the associated data: the format of what is stored.
-const FORMAT: &str = "stuffcloud-secret-v1";
+/// The plain text is padded to a multiple of this many bytes: every secret of up to 255 bytes has a
+/// ciphertext of the same length.
+pub const PADDED_BLOCK: usize = 256;
+
+/// The byte between a text and the zeros that fill its last block.
+const PADDING_MARK: u8 = 0x80;
+
+/// First part of the associated data: the format of what is stored. `v1` (never released) had neither
+/// the bound values nor the padding; such a ciphertext does not decrypt.
+const FORMAT: &str = "stuffcloud-secret-v2";
+
+/// What a sealed secret starts with as one text: the name of the scheme. No base32 text starts
+/// with it.
+pub const SEALED_PREFIX: &str = "sealed1:";
 
 /// Whether a text is a key id: 1 to [`MAX_KEY_ID_LEN`] of `a-z`, `0-9` and `-`.
 #[must_use]
@@ -131,7 +152,7 @@ impl Key {
     }
 }
 
-/// The place of a secret: the resource and the field it belongs to.
+/// The place of a secret: the resource and the field it belongs to, and what it is bound to there.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Place<'a> {
     /// The kind of the resource (`settings`).
@@ -140,6 +161,9 @@ pub struct Place<'a> {
     pub key: &'a str,
     /// The field of the resource (`password`).
     pub field: &'a str,
+    /// The values the secret is bound to, as [`crate::secret::bound_values`] writes them; empty for a
+    /// secret that belongs to no resource.
+    pub bound: &'a str,
 }
 
 /// An encrypted secret, as it is stored.
@@ -161,6 +185,96 @@ impl fmt::Debug for Sealed {
     }
 }
 
+impl Sealed {
+    /// The ciphertext as one text: `sealed1:<key id>:<nonce>:<ciphertext>`, both in base64.
+    #[must_use]
+    pub fn to_text(&self) -> String {
+        format!(
+            "{SEALED_PREFIX}{}:{}:{}",
+            self.key_id,
+            Base64::encode_string(&self.nonce),
+            Base64::encode_string(&self.ciphertext)
+        )
+    }
+
+    /// Reads [`Sealed::to_text`]; `None` for any other text.
+    #[must_use]
+    pub fn from_text(text: &str) -> Option<Self> {
+        let mut parts = text.strip_prefix(SEALED_PREFIX)?.split(':');
+        let (Some(key_id), Some(nonce), Some(ciphertext), None) =
+            (parts.next(), parts.next(), parts.next(), parts.next())
+        else {
+            return None;
+        };
+        if !is_key_id(key_id) {
+            return None;
+        }
+        Some(Self {
+            key_id: key_id.to_owned(),
+            nonce: Base64::decode_vec(nonce).ok()?.try_into().ok()?,
+            ciphertext: Base64::decode_vec(ciphertext).ok()?,
+        })
+    }
+}
+
+/// Why a stored secret cannot be used, or none can be stored.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum Unavailable {
+    /// The instance has no secrets key.
+    KeyNotConfigured,
+    /// The secrets key of the instance cannot be read or is not valid; the log says why.
+    KeyInvalid,
+    /// The key this secret was encrypted under is not in the key file.
+    KeyMissing,
+    /// The secret does not decrypt: the key with its id is another one, the stored bytes or what the
+    /// secret is bound to (the server of a password) were changed in the database, or it was stored in
+    /// an older format.
+    CannotDecrypt,
+}
+
+impl fmt::Display for Unavailable {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::KeyNotConfigured => "the instance has no secrets key",
+            Self::KeyInvalid => "the secrets key of the instance is not valid",
+            Self::KeyMissing => "the key it was encrypted under is not in the key file",
+            Self::CannotDecrypt => {
+                "it does not decrypt (another key with the same id, stored bytes or a server changed in the database, or an older format)"
+            }
+        })
+    }
+}
+
+/// Why a value could not be encrypted.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SealFailure {
+    /// There is no usable key.
+    Unavailable(Unavailable),
+    /// The random source or the cipher failed.
+    Failed(String),
+}
+
+/// The keys of the instance as the code that stores secrets uses them: it encrypts under the active
+/// key with a fresh nonce and opens under any. `app` implements it, because the keys and the nonces
+/// come from outside `core` and `db`.
+pub trait SecretCipher: fmt::Debug + Send + Sync {
+    /// Encrypts a secret for its place under the active key.
+    ///
+    /// # Errors
+    ///
+    /// [`SealFailure`]; then there is no ciphertext.
+    fn seal(&self, place: &Place<'_>, secret: &Secret) -> Result<Sealed, SealFailure>;
+
+    /// Opens the secret of a place.
+    ///
+    /// # Errors
+    ///
+    /// Why it is unavailable.
+    fn open(&self, place: &Place<'_>, sealed: &Sealed) -> Result<Secret, Unavailable>;
+}
+
 /// The secret could not be encrypted (longer than the cipher takes, which no storable one is).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SealError;
@@ -178,8 +292,9 @@ impl std::error::Error for SealError {}
 pub enum OpenError {
     /// The key it was encrypted under is not in the key file.
     UnknownKey,
-    /// The key is not the one it was encrypted under (although it has the id), or the stored
-    /// bytes were changed or moved from another place.
+    /// The key is not the one it was encrypted under (although it has the id), the stored bytes were
+    /// changed or moved from another place, the values it is bound to are others, or the format is an
+    /// older one.
     Refused,
 }
 
@@ -188,7 +303,7 @@ impl fmt::Display for OpenError {
         f.write_str(match self {
             Self::UnknownKey => "the key it was encrypted under is not in the key file",
             Self::Refused => {
-                "it does not decrypt: the key with this id is another one, or the stored bytes were changed"
+                "it does not decrypt: the key with this id is another one, or what is stored was changed or has an older format"
             }
         })
     }
@@ -201,11 +316,43 @@ impl std::error::Error for OpenError {}
 #[must_use]
 pub fn associated_data(place: &Place<'_>, key_id: &str) -> Vec<u8> {
     let mut data = Vec::new();
-    for part in [FORMAT, place.kind, place.key, place.field, key_id] {
+    for part in [
+        FORMAT,
+        place.kind,
+        place.key,
+        place.field,
+        place.bound,
+        key_id,
+    ] {
         data.extend_from_slice(&u64::try_from(part.len()).unwrap_or(u64::MAX).to_le_bytes());
         data.extend_from_slice(part.as_bytes());
     }
     data
+}
+
+/// The text with the mark behind it and zeros up to the next multiple of [`PADDED_BLOCK`]. The buffer
+/// never grows, so no copy of the text stays behind in memory.
+fn padded(text: &str) -> Zeroizing<Vec<u8>> {
+    let length = text
+        .len()
+        .saturating_add(1)
+        .checked_next_multiple_of(PADDED_BLOCK)
+        .unwrap_or(usize::MAX);
+    let mut bytes = Zeroizing::new(Vec::with_capacity(length));
+    bytes.extend_from_slice(text.as_bytes());
+    bytes.push(PADDING_MARK);
+    bytes.resize(length, 0);
+    bytes
+}
+
+/// The text in [`padded`] bytes; `None` when they are none.
+fn unpadded(bytes: &[u8]) -> Option<&str> {
+    let mark = bytes.iter().rposition(|byte| *byte != 0)?;
+    let (text, padding) = bytes.split_at_checked(mark)?;
+    if padding.first() != Some(&PADDING_MARK) {
+        return None;
+    }
+    std::str::from_utf8(text).ok()
 }
 
 /// The keys of a key file, the active one first.
@@ -318,7 +465,7 @@ impl Keyring {
             .encrypt(
                 (&nonce).into(),
                 Payload {
-                    msg: secret.expose().as_bytes(),
+                    msg: &padded(secret.expose()),
                     aad: &associated_data(place, &self.active.id),
                 },
             )
@@ -341,23 +488,20 @@ impl Keyring {
             .keys()
             .find(|key| key.id == sealed.key_id)
             .ok_or(OpenError::UnknownKey)?;
-        let bytes = key
-            .cipher()
-            .decrypt(
-                (&sealed.nonce).into(),
-                Payload {
-                    msg: &sealed.ciphertext,
-                    aad: &associated_data(place, &key.id),
-                },
-            )
-            .map_err(|_refused| OpenError::Refused)?;
-        match String::from_utf8(bytes) {
-            Ok(text) => Ok(Secret::new(text)),
-            Err(error) => {
-                error.into_bytes().zeroize();
-                Err(OpenError::Refused)
-            }
-        }
+        let bytes = Zeroizing::new(
+            key.cipher()
+                .decrypt(
+                    (&sealed.nonce).into(),
+                    Payload {
+                        msg: &sealed.ciphertext,
+                        aad: &associated_data(place, &key.id),
+                    },
+                )
+                .map_err(|_refused| OpenError::Refused)?,
+        );
+        unpadded(&bytes)
+            .map(|text| Secret::new(text.to_owned()))
+            .ok_or(OpenError::Refused)
     }
 }
 
@@ -369,7 +513,11 @@ mod tests {
         kind: "settings",
         key: "smtp",
         field: "password",
+        bound: SERVER,
     };
+
+    /// What the password is bound to.
+    const SERVER: &str = r#"[["host","smtp.example.com"],["port",587]]"#;
 
     /// The line of an obviously artificial key: one byte, 32 times.
     fn line(id: &str, byte: u8) -> String {
@@ -533,7 +681,7 @@ mod tests {
         );
         assert_eq!(
             OpenError::Refused.to_string(),
-            "it does not decrypt: the key with this id is another one, or the stored bytes were changed"
+            "it does not decrypt: the key with this id is another one, or what is stored was changed or has an older format"
         );
     }
 
@@ -545,7 +693,7 @@ mod tests {
             .unwrap();
         assert_eq!(sealed.key_id, "k1");
         assert_eq!(sealed.nonce, [9; NONCE_BYTES]);
-        assert_eq!(sealed.ciphertext.len(), "hunter2".len() + 16);
+        assert_eq!(sealed.ciphertext.len(), PADDED_BLOCK + 16);
         assert_eq!(format!("{sealed:?}"), r#"Sealed { key_id: "k1", .. }"#);
         assert_eq!(keys.open(&SMTP, &sealed), Ok(secret()));
         for moved in [
@@ -567,6 +715,12 @@ mod tests {
                 field: "assword",
                 ..SMTP
             },
+            // Another server, and none.
+            Place {
+                bound: r#"[["host","smtp.example.net"],["port",587]]"#,
+                ..SMTP
+            },
+            Place { bound: "", ..SMTP },
         ] {
             assert_eq!(keys.open(&moved, &sealed), Err(OpenError::Refused));
         }
@@ -619,26 +773,73 @@ mod tests {
     }
 
     #[test]
-    fn a_plaintext_that_is_no_text_is_refused() {
+    fn a_plaintext_that_is_no_padded_text_is_refused() {
         let keys = ring(&[line("k1", 1)]);
+        let encrypted = |msg: &[u8]| raw(&keys, msg, &associated_data(&SMTP, "k1"));
+        for wrong in [
+            &b""[..],
+            b"\0\0",
+            b"hunter2",
+            b"hunter2\0",
+            b"hunter2\x01\0",
+            b"\xff\xfe\x80\0",
+        ] {
+            assert_eq!(
+                keys.open(&SMTP, &encrypted(wrong)),
+                Err(OpenError::Refused),
+                "{wrong:?}"
+            );
+        }
+        assert_eq!(keys.open(&SMTP, &encrypted(b"hunter2\x80\0")), Ok(secret()));
+    }
+
+    /// These bytes encrypted with this associated data under the active key.
+    fn raw(keys: &Keyring, msg: &[u8], aad: &[u8]) -> Sealed {
         let nonce = [9_u8; NONCE_BYTES];
-        let ciphertext = keys
-            .active
-            .cipher()
-            .encrypt(
-                (&nonce).into(),
-                Payload {
-                    msg: b"\xff\xfe",
-                    aad: &associated_data(&SMTP, "k1"),
-                },
-            )
-            .unwrap();
-        let sealed = Sealed {
-            key_id: "k1".to_owned(),
+        Sealed {
+            key_id: keys.active_id().to_owned(),
             nonce,
-            ciphertext,
-        };
-        assert_eq!(keys.open(&SMTP, &sealed), Err(OpenError::Refused));
+            ciphertext: keys
+                .active
+                .cipher()
+                .encrypt((&nonce).into(), Payload { msg, aad })
+                .unwrap(),
+        }
+    }
+
+    #[test]
+    fn the_length_says_only_in_which_block_a_secret_ends() {
+        for (length, padded_length) in [
+            (0, 256),
+            (1, 256),
+            (255, 256),
+            (256, 512),
+            (511, 512),
+            (512, 768),
+            (1024, 1280),
+        ] {
+            let text = "x".repeat(length);
+            let bytes = padded(&text);
+            assert_eq!(bytes.len(), padded_length, "{length}");
+            assert_eq!(unpadded(&bytes), Some(text.as_str()), "{length}");
+        }
+        // A text can end in what looks like padding.
+        let text = "\u{80}\0\0";
+        assert_eq!(unpadded(&padded(text)), Some(text));
+    }
+
+    /// The format before #366 (without the bound values and the padding) was never released: the
+    /// secrets of a development database with it have to be entered again.
+    #[test]
+    fn the_older_format_is_refused() {
+        let keys = ring(&[line("k1", 1)]);
+        let mut aad = Vec::new();
+        for part in ["stuffcloud-secret-v1", "settings", "smtp", "password", "k1"] {
+            aad.extend_from_slice(&u64::try_from(part.len()).unwrap().to_le_bytes());
+            aad.extend_from_slice(part.as_bytes());
+        }
+        let old = raw(&keys, b"hunter2", &aad);
+        assert_eq!(keys.open(&SMTP, &old), Err(OpenError::Refused));
     }
 
     #[test]
@@ -647,18 +848,81 @@ mod tests {
             kind: "k",
             key: "",
             field: "f\u{e4}",
+            bound: "[]",
         };
         let mut expected = Vec::new();
         for (length, part) in [
-            (20_u8, "stuffcloud-secret-v1"),
+            (20_u8, "stuffcloud-secret-v2"),
             (1, "k"),
             (0, ""),
             (3, "f\u{e4}"),
+            (2, "[]"),
             (2, "k1"),
         ] {
             expected.extend_from_slice(&[length, 0, 0, 0, 0, 0, 0, 0]);
             expected.extend_from_slice(part.as_bytes());
         }
         assert_eq!(associated_data(&place, "k1"), expected);
+    }
+
+    #[test]
+    fn a_sealed_secret_is_one_text_and_back() {
+        let sealed = Sealed {
+            key_id: "k-1".to_owned(),
+            nonce: [0; NONCE_BYTES],
+            ciphertext: vec![255; 17],
+        };
+        let nonce = "A".repeat(32);
+        let ciphertext = "////";
+        let text = sealed.to_text();
+        assert!(text.starts_with(&format!("sealed1:k-1:{nonce}:////")));
+        assert_eq!(Sealed::from_text(&text), Some(sealed));
+        let short = Base64::encode_string(&[0; NONCE_BYTES - 1]);
+        let long = Base64::encode_string(&[0; NONCE_BYTES + 1]);
+        for wrong in [
+            String::new(),
+            "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP".to_owned(),
+            text.replace("sealed1:", "sealed2:"),
+            text.replace("sealed1:", ""),
+            format!("sealed1:k-1:{nonce}"),
+            format!("{text}:"),
+            format!("sealed1:K:{nonce}:{ciphertext}"),
+            format!("sealed1::{nonce}:{ciphertext}"),
+            format!("sealed1:k:{short}:////"),
+            format!("sealed1:k:{long}:////"),
+            format!("sealed1:k:{nonce}:///"),
+            format!("sealed1:k:*{nonce}:////"),
+        ] {
+            assert_eq!(Sealed::from_text(&wrong), None);
+        }
+    }
+
+    #[test]
+    fn the_reasons_are_sentences_and_stable_names() {
+        for (reason, name, text) in [
+            (
+                Unavailable::KeyNotConfigured,
+                "\"key_not_configured\"",
+                "the instance has no secrets key",
+            ),
+            (
+                Unavailable::KeyInvalid,
+                "\"key_invalid\"",
+                "the secrets key of the instance is not valid",
+            ),
+            (
+                Unavailable::KeyMissing,
+                "\"key_missing\"",
+                "the key it was encrypted under is not in the key file",
+            ),
+            (
+                Unavailable::CannotDecrypt,
+                "\"cannot_decrypt\"",
+                "it does not decrypt (another key with the same id, stored bytes or a server changed in the database, or an older format)",
+            ),
+        ] {
+            assert_eq!(serde_json::to_string(&reason).unwrap(), name);
+            assert_eq!(reason.to_string(), text);
+        }
     }
 }

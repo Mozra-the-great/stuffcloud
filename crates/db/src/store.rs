@@ -254,13 +254,13 @@ pub(crate) fn put_in(
     if !preconditions.allow(current_tag.as_ref()) {
         return Ok(PutOutcome::PreconditionFailed { current: previous });
     }
-    let stored = secrets::of_resource(tx, kind, key)?;
     let before = previous.as_ref().map(|old| old.body.as_str());
+    let stored = secrets::of_resource(tx, kind, key, before.unwrap_or_default())?;
     if let Some(refusal) = secrets::refusal(&stored, before, body, secrets) {
         return Ok(PutOutcome::SecretRefused(refusal));
     }
     let effects = secrets::apply(tx, kind, key, secrets, ctx)?;
-    let stored = secrets::of_resource(tx, kind, key)?;
+    let stored = secrets::of_resource(tx, kind, key, body)?;
     let etag = etag_for(kind, key, &secrets::tagged(body, &stored));
     let (change, current) = match &previous {
         // The tag covers the body and the version of every secret.
@@ -389,7 +389,7 @@ impl Database {
         if !preconditions.allow(previous.entity_tag().as_ref()) {
             return Ok(DeleteOutcome::PreconditionFailed { current: previous });
         }
-        secrets::clear_all(&tx, kind, key, ctx)?;
+        secrets::clear_all(&tx, kind, key, &previous.body, ctx)?;
         let _rows = tx.execute("DELETE FROM resources WHERE id = ?1", [previous.id])?;
         audit(&tx, ctx, Change::Deleted.as_str(), kind, key)?;
         finish(tx, ctx.dry_run)?;

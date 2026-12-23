@@ -888,7 +888,7 @@ export interface components {
             readonly id: string;
             /**
              * Format: int64
-             * @description How many stored secrets are encrypted under it. The line of an old key can go when this is 0
+             * @description How many stored secrets are encrypted under it, the ones of authenticator apps included. The line of an old key can go when this is 0
              *     (and no backup from its time is needed any more).
              */
             readonly secrets: number;
@@ -1037,13 +1037,21 @@ export interface components {
             readonly dry_run: boolean;
             /**
              * Format: int64
-             * @description How many could not be opened with any key of the key file; they are as they were
-             *     (`GET /api/v1/admin/secrets` lists them).
+             * @description How many could not be opened with the keys of the key file, the ones under the active key
+             *     included (another key with the same id does not open them); they are as they were.
+             *     `GET /api/v1/admin/secrets` lists the ones of resources and counts the ones of authenticator
+             *     apps. Configure the right key or enter them again.
              */
             readonly failed: number;
             /**
+             * @description Whether the database file may still hold the plain text of secrets of authenticator apps
+             *     from before they were encrypted. After a rewrap it is only true when the clean-up did not
+             *     work (the log says why) or a secret could not be encrypted; the next rewrap tries again.
+             */
+            readonly plain_text_in_file: boolean;
+            /**
              * Format: int64
-             * @description How many secrets were encrypted again. One that is already under the active key is not
+             * @description How many secrets were encrypted (again), the ones of authenticator apps included. One that is already under the active key is not
              *     counted.
              */
             readonly rewrapped: number;
@@ -1160,7 +1168,9 @@ export interface components {
             /** @description Every key of the key file, the active one first, then the ones only the database names. */
             readonly keys: readonly components["schemas"]["KeyStatus"][];
             readonly reason?: components["schemas"]["Unavailable"] | null;
-            /** @description The stored secrets that cannot be used. */
+            /** @description The secrets of authenticator apps. */
+            readonly totp: components["schemas"]["TotpSecretsStatus"];
+            /** @description The stored secrets of resources that cannot be used. */
             readonly unavailable: readonly components["schemas"]["UnavailableSecret"][];
             /** @description Whether a value can be stored (`{"value": ...}` in a secret field). */
             readonly writable: boolean;
@@ -1535,13 +1545,37 @@ export interface components {
             /** @description The `otpauth://` URI of the secret (the content of the QR code). */
             readonly uri: string;
         };
+        /** @description How the secrets of authenticator apps (TOTP) are stored, pending enrolments included. */
+        readonly TotpSecretsStatus: {
+            /**
+             * Format: int64
+             * @description How many are encrypted (and counted in `keys`).
+             */
+            readonly encrypted: number;
+            /**
+             * Format: int64
+             * @description How many are stored in plain text, because the instance had no secrets key when they were
+             *     made. They are encrypted at the next start with a key, or by a rewrap.
+             */
+            readonly plain_text: number;
+            /**
+             * @description Whether the database file may hold plain text, in use or left over from a secret that was
+             *     encrypted or deleted since.
+             */
+            readonly plain_text_in_file: boolean;
+            /**
+             * Format: int64
+             * @description How many of the encrypted ones cannot be opened: these accounts can only use a recovery code.
+             */
+            readonly unavailable: number;
+        };
         /**
          * @description The state of the authenticator.
          * @enum {string}
          */
         readonly TotpStatus: "off" | "pending" | "active";
         /**
-         * @description Why a stored secret cannot be used, or no value can be stored.
+         * @description Why a stored secret cannot be used, or none can be stored.
          * @enum {string}
          */
         readonly Unavailable: "key_not_configured" | "key_invalid" | "key_missing" | "cannot_decrypt";
@@ -1915,6 +1949,15 @@ export interface operations {
                     readonly "application/problem+json": components["schemas"]["Problem"];
                 };
             };
+            /** @description The server cannot encrypt the secret, because its secrets key is not usable (second-factor-unavailable); nothing was stored */
+            readonly 503: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
         };
     };
     readonly disableTotp: {
@@ -2052,6 +2095,15 @@ export interface operations {
                 headers: {
                     /** @description Seconds until the next attempt is checked */
                     readonly "Retry-After"?: number;
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The server cannot open the secret of the authenticator app, because its secrets key is missing or another one (second-factor-unavailable): the code was not checked, nothing was counted */
+            readonly 503: {
+                headers: {
                     readonly [name: string]: unknown;
                 };
                 content: {
@@ -2240,7 +2292,7 @@ export interface operations {
         };
         readonly requestBody?: never;
         readonly responses: {
-            /** @description Whether secrets can be stored, how many are encrypted under which key, and which are unavailable; never a value or a key */
+            /** @description Whether secrets can be stored, how many are encrypted under which key, which are unavailable, and how the secrets of authenticator apps are stored; never a value or a key */
             readonly 200: {
                 headers: {
                     readonly [name: string]: unknown;
@@ -3345,6 +3397,15 @@ export interface operations {
                     readonly "application/problem+json": components["schemas"]["Problem"];
                 };
             };
+            /** @description The server cannot open the secret of the authenticator app, because its secrets key is missing or another one (second-factor-unavailable): the code was not checked, nothing was counted; a recovery code works */
+            readonly 503: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
         };
     };
     readonly resetPassword: {
@@ -3765,6 +3826,15 @@ export interface operations {
                 headers: {
                     /** @description Seconds until the next attempt is checked */
                     readonly "Retry-After"?: number;
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The server cannot open the secret of the authenticator app, because its secrets key is missing or another one (second-factor-unavailable): the code was not checked, nothing was counted; a recovery code works */
+            readonly 503: {
+                headers: {
                     readonly [name: string]: unknown;
                 };
                 content: {
@@ -4498,7 +4568,7 @@ export interface operations {
             readonly path?: never;
             readonly cookie?: never;
         };
-        /** @description The full writable shape; a `meta` member is ignored. The password is null or an object with exactly one member: `ref` (the name of a STUFFCLOUD_SECRET_ variable of the deployment), `value` (write-only: stored encrypted, never returned) or `stored`: true (keep the stored value; refused with secret-needs-reentry when host or port change) */
+        /** @description The full writable shape; a `meta` member is ignored. The password is null or an object with exactly one member: `ref` (the name of a STUFFCLOUD_SECRET_ variable of the deployment), `value` (write-only: stored encrypted, never returned) or `stored`: true (keep the stored value; refused with secret-needs-reentry when host, port or security change) */
         readonly requestBody: {
             readonly content: {
                 readonly "application/json": components["schemas"]["Smtp"];
@@ -4550,7 +4620,7 @@ export interface operations {
                     readonly "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description A value, but the instance has no usable secrets key (secrets-not-configured); or the stored password is kept while host or port change (secret-needs-reentry) */
+            /** @description A value, but the instance has no usable secrets key (secrets-not-configured); or the stored password is kept while host, port or security change (secret-needs-reentry) */
             readonly 409: {
                 headers: {
                     readonly [name: string]: unknown;

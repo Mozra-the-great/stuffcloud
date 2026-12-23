@@ -12,7 +12,9 @@
 use libfuzzer_sys::fuzz_target;
 use serde_json::Value;
 use stuffcloud_core::body::{BodyError, MAX_FIELD_ERRORS, Writable, canonical, parse_writable};
-use stuffcloud_core::secret::{MAX_SECRET_LEN, SECRET_VALUE_MESSAGE, SecretField};
+use stuffcloud_core::secret::{
+    MAX_SECRET_LEN, SECRET_VALUE_MESSAGE, SecretField, binding_of, bound_values, changed_binding,
+};
 use stuffcloud_core::smtp::{
     FILE_SUFFIX, SECRET_PREFIX, SECRET_SHAPE_MESSAGE, SecretRefError, Smtp, SmtpSecurity,
     is_unsafe_char, valid_from_name, valid_host,
@@ -39,7 +41,7 @@ fn allowed_password_detail(detail: &str) -> bool {
 fuzz_target!(|data: &[u8]| {
     match parse_writable::<Smtp>(data) {
         Ok(smtp) => {
-            assert!(smtp.validate().is_empty());
+            assert!(smtp.validate().is_empty(), "accepted, but not valid");
             assert!(valid_host(&smtp.host) && no_control(&smtp.host));
             assert!(smtp.port >= 1);
             assert!(smtp.from_address().is_some());
@@ -73,6 +75,20 @@ fuzz_target!(|data: &[u8]| {
             }
             let again: Smtp = parse_writable(canonical(&smtp).as_bytes()).unwrap();
             assert_eq!(canonical(&again), canonical(&smtp));
+            // The canonical form is what the password is bound to: the server and the port it is
+            // sent to and how, each with its value.
+            let binding = binding_of("settings", Smtp::GROUP, "password");
+            assert!(changed_binding(&canonical(&smtp), &canonical(&again), binding).is_empty());
+            let bound: Vec<(String, Value)> =
+                serde_json::from_str(&bound_values(&canonical(&smtp), binding)).unwrap();
+            assert_eq!(
+                bound,
+                [
+                    ("host".to_owned(), Value::from(smtp.host.as_str())),
+                    ("port".to_owned(), Value::from(smtp.port)),
+                    ("security".to_owned(), Value::from(smtp.security.as_str())),
+                ]
+            );
             if matches!(smtp.password, Some(SecretField::Value(_))) {
                 assert_eq!(again.password, Some(SecretField::Stored));
             } else {

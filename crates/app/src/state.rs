@@ -8,7 +8,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use stuffcloud_db::{Database, DbError};
 
-use crate::access::{AccessPolicy, DenialKey, note_reduced};
+use crate::access::{AccessPolicy, DenialKey, PERMISSIONS_REDUCED, note_refused_write};
 use crate::accounts::Accounts;
 use crate::auth::{AuthSettings, Authentication};
 use crate::config::Limits;
@@ -117,13 +117,13 @@ impl AppState {
         }
     }
 
-    /// The same state with the keys of the write-only secrets (#152).
+    /// The same state with the keys of the write-only secrets (#152). The database gets them too, for
+    /// the TOTP secrets (#350).
     #[must_use]
     pub fn with_vault(self, vault: Vault) -> Self {
-        Self {
-            vault: Arc::new(vault),
-            ..self
-        }
+        let vault = Arc::new(vault);
+        self.inner.db.set_cipher(Arc::<Vault>::clone(&vault));
+        Self { vault, ..self }
     }
 
     /// The keys of the write-only secrets.
@@ -283,7 +283,7 @@ impl AppState {
             let acting = db.acting_as(credential, now);
             let outcome = operation(&acting);
             if acting.lost_permissions() {
-                note_reduced(&state, db, user_id);
+                note_refused_write(&state, db, user_id, PERMISSIONS_REDUCED);
             }
             outcome
         })
@@ -362,9 +362,19 @@ pub(crate) mod tests {
     }
 
     fn build(accounts: Accounts, mailer: Mailer, clock: Arc<dyn Clock>) -> AppState {
+        let state = build_without_schema(accounts, mailer, clock);
+        let _ = state.database().migrate().unwrap();
+        state
+    }
+
+    /// A state whose database has no tables, so everything it is asked fails.
+    pub(crate) fn state_without_schema() -> AppState {
+        build_without_schema(accounts(), Mailer::disabled(), Arc::new(SystemClock))
+    }
+
+    fn build_without_schema(accounts: Accounts, mailer: Mailer, clock: Arc<dyn Clock>) -> AppState {
         let dir = tempfile::tempdir().unwrap().keep();
         let db = Arc::new(Database::open(&dir.join("s.sqlite3")).unwrap());
-        let _ = db.migrate().unwrap();
         AppState::new(
             db,
             Arc::new(MatrixPolicy),
@@ -442,7 +452,10 @@ pub(crate) mod tests {
             .await
             .unwrap_err();
         assert_eq!(refused.kind(), ProblemKind::Forbidden);
-        assert!(state.database().audit_log().unwrap().is_empty());
+        assert!(
+            state.database().audit_log().unwrap().is_empty(),
+            "nothing is audited"
+        );
     }
 
     #[tokio::test]

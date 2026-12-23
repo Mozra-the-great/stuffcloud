@@ -16,6 +16,8 @@
 //!   protection, recovery codes, sign-in challenges and step-up.
 //! - [`secrets`] holds the write-only secrets of resources (#152): ciphertexts only, written in
 //!   the transaction of their resource, and encrypted again in batches when the key changes.
+//! - [`totp_secrets`] encrypts the TOTP secrets of the second factor with the same keys (#350), the
+//!   existing ones too, and removes their plain text from the file.
 //! - [`tokens`] holds API tokens and service accounts (A-08): hashed secrets with a visible
 //!   prefix, scopes, expiry, last use, rotation and revocation.
 //!
@@ -33,12 +35,14 @@ pub mod second_factor;
 pub mod secrets;
 pub mod store;
 pub mod tokens;
+pub mod totp_secrets;
 
 use std::path::Path;
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard, RwLock};
 use std::time::Duration;
 
 use rusqlite::{Connection, OpenFlags};
+use stuffcloud_core::keyring::SecretCipher;
 
 pub use accounts::{
     CheckedLogin, Invitation, InvitationOutcome, MAX_MAILED_PER_HOUR, MailedReset, NewAccount,
@@ -57,7 +61,8 @@ pub use second_factor::{
     recovery_entry,
 };
 pub use secrets::{
-    RewrapBatch, SecretAction, SecretChange, SecretEffect, SecretRefusal, SecretWrite, StoredSecret,
+    Reseal, RewrapBatch, SecretAction, SecretChange, SecretEffect, SecretRefusal, SecretWrite,
+    StoredSecret,
 };
 pub use store::{
     AuditEntry, BootstrapOutcome, Change, DeleteOutcome, Preconditions, PutOutcome, Stored,
@@ -68,6 +73,7 @@ pub use tokens::{
     ServiceWrite, TokenFields, TokenLookup, TokenRevoke, TokenRevokeAll, TokenRotate, TokenWrite,
     WrittenToken,
 };
+pub use totp_secrets::{StoredTotp, TotpForm, TotpRewrap};
 
 /// How long a statement waits for a lock held by another connection (for example `edge`)
 /// before it fails with "database is locked".
@@ -142,6 +148,9 @@ pub enum DbError {
     /// or the role of its account was lowered ([`caller`]); nothing was written.
     #[error("the API token of the request may do less than when the request was sent")]
     PermissionsReduced,
+    /// A secret could not be encrypted although there is a key; nothing was written.
+    #[error("a secret could not be encrypted: {0}")]
+    Cipher(String),
     /// A thread panicked while it held the connection.
     #[error("the database connection is unusable after a panic")]
     Poisoned,
@@ -178,6 +187,8 @@ pub struct Database {
     conn: Arc<Mutex<Connection>>,
     /// The caller whose credential every write transaction checks first ([`caller`]).
     acting: Option<caller::Acting>,
+    /// The keys that encrypt TOTP secrets ([`totp_secrets`]), shared by every handle.
+    cipher: Arc<RwLock<Option<Arc<dyn SecretCipher>>>>,
 }
 
 impl Database {
@@ -191,9 +202,9 @@ impl Database {
     /// [`DbError::Sqlite`] when the file cannot be opened, [`DbError::NotWal`] when WAL
     /// cannot be enabled.
     pub fn open(path: &Path) -> Result<Self, DbError> {
-        // The file holds TOTP secrets in plain text (only the secrets of settings are encrypted,
-        // #152): a new file is created owner-only, and an
-        // old one that others can read is tightened (see [`files`]).
+        // The file holds password hashes, and TOTP secrets in plain text without a secrets key: a new
+        // file is created owner-only, and an old one that others can read is tightened (see
+        // [`files`]).
         files::create_private(path);
         let conn = Connection::open_with_flags(
             path,
@@ -209,9 +220,12 @@ impl Database {
              PRAGMA synchronous = NORMAL;
              PRAGMA trusted_schema = OFF;",
         )?;
+        // What is deleted or replaced is overwritten with zeros instead of staying in the file.
+        let _on: i64 = conn.query_row("PRAGMA secure_delete = ON", [], |row| row.get(0))?;
         Ok(Self {
             conn: Arc::new(Mutex::new(conn)),
             acting: None,
+            cipher: Arc::default(),
         })
     }
 
@@ -300,12 +314,12 @@ pub(crate) mod tests {
             db.check_schema(),
             Err(DbError::SchemaOutdated {
                 found: 0,
-                expected: 11
+                expected: 12
             })
         ));
         assert_eq!(
             db.migrate().unwrap().applied,
-            vec![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]
+            vec![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
         );
         db.check_schema().unwrap();
         assert_eq!(db.migrate().unwrap().applied, Vec::<u32>::new());

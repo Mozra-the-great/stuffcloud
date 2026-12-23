@@ -8,8 +8,10 @@
 //!
 //! - **The password is a secret field** ([`crate::secret`], ADR 0010 decision 4 and its addendum
 //!   "write-only secrets"): a reference to a variable of the deployment configuration, a
-//!   write-only value that is stored encrypted, or the stored value. It is bound to the host and
-//!   the port: whoever changes one of them has to enter a stored password again.
+//!   write-only value that is stored encrypted, or the stored value. It is bound to the host, the
+//!   port and `security`, that is to who receives it and whether the connection is encrypted:
+//!   whoever changes one of them has to enter a stored password again, and a change made in the
+//!   database makes it unusable (#366). It is not bound to the username: that goes to the same server.
 //! - **Credentials are never sent unencrypted**: `security` is `starttls` (the connection starts
 //!   in plain text and must upgrade before anything else, the usual port 587), `tls` (TLS from the
 //!   first byte, port 465) or `none` (plain text, for a local mail catcher such as Mailpit), and
@@ -294,7 +296,7 @@ impl Writable for Smtp {
     const SECRETS: &'static [SecretSlot<Self>] = &[SecretSlot {
         field: "password",
         get: |smtp| smtp.password.as_ref(),
-        binding: &["host", "port"],
+        binding: &["host", "port", "security"],
     }];
 }
 
@@ -304,6 +306,7 @@ mod tests {
 
     use super::*;
     use crate::body::{BodyError, canonical, parse_writable};
+    use crate::secret::{binding_of, bound_values, changed_binding};
 
     fn sample() -> Smtp {
         Smtp {
@@ -861,7 +864,7 @@ mod tests {
             panic!("one secret");
         };
         assert_eq!(slot.field, "password");
-        assert_eq!(slot.binding, ["host", "port"]);
+        assert_eq!(slot.binding, ["host", "port", "security"]);
         assert!((slot.get)(&sample()).is_some());
         let mut open = sample();
         open.password = None;
@@ -870,6 +873,56 @@ mod tests {
         for name in slot.binding.iter().chain([&slot.field]) {
             assert!(Smtp::FIELDS.contains(name), "{name}");
         }
+        assert_eq!(
+            binding_of("settings", Smtp::GROUP, "password"),
+            slot.binding
+        );
+        for (kind, key, field) in [
+            ("zone", Smtp::GROUP, "password"),
+            ("settings", "oidc", "password"),
+            ("settings", Smtp::GROUP, "username"),
+        ] {
+            assert!(
+                binding_of(kind, key, field).is_empty(),
+                "{kind}/{key}/{field}"
+            );
+        }
+    }
+
+    /// What a write that keeps the stored password may change, and what it may not. The same values
+    /// are authenticated with the ciphertext, so both hold for a change in the database too.
+    #[test]
+    fn a_kept_password_goes_to_the_same_server_over_an_encrypted_connection() {
+        let before = canonical(&sample());
+        let change = |edit: fn(&mut Smtp)| {
+            let mut smtp = sample();
+            edit(&mut smtp);
+            let after = canonical(&smtp);
+            let binding = binding_of("settings", Smtp::GROUP, "password");
+            let changed = changed_binding(&before, &after, binding);
+            assert_eq!(
+                changed.is_empty(),
+                bound_values(&before, binding) == bound_values(&after, binding)
+            );
+            changed
+        };
+        assert_eq!(
+            change(|smtp| smtp.host = "smtp.example.net".into()),
+            ["host"]
+        );
+        assert_eq!(change(|smtp| smtp.port = 465), ["port"]);
+        assert_eq!(
+            change(|smtp| smtp.security = SmtpSecurity::Tls),
+            ["security"]
+        );
+        assert_eq!(
+            change(|smtp| smtp.security = SmtpSecurity::None),
+            ["security"]
+        );
+        // The same server receives it, whatever the login and the sender are.
+        assert!(change(|smtp| smtp.username = Some("another".into())).is_empty());
+        assert!(change(|smtp| smtp.from = "other@example.com".into()).is_empty());
+        assert!(change(|smtp| smtp.from_name = Some("Another name".into())).is_empty());
     }
 
     #[test]

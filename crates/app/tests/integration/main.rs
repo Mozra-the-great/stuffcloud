@@ -24,3 +24,4 @@ mod second_factor;
 mod secrets;
 mod session_cookies;
 mod tokens;
+mod totp_secrets;

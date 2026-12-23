@@ -41,6 +41,7 @@ crates/db/      SQLite (rusqlite, WAL): migrations/ + runner, resource store, au
                 second_factor.rs (TOTP credential with replay guard, per-code salted recovery codes, sign-in challenges,
                 step-up mark, pending enrolment bound to a session and expiring, wrong-code count),
                 secrets.rs (write-only secrets: ciphertexts only, written with their resource, versions in the ETag, rewrap),
+                totp_secrets.rs (TOTP secrets under the same keys through core's `SecretCipher`, plain without a key, rewrap, removing old plain text),
                 files.rs (database files owner-only on Unix, `exposed_files` for the warning at `serve`)
 crates/mail/    optional mailer, delivery side (lettre): message.rs (the message, injection-proof), transport.rs
                 (`Transport` seam, errors without server text, `Recording` for tests), smtp.rs (STARTTLS/TLS with
@@ -172,7 +173,7 @@ Tests are part of the security design; err on the side of too many (SPEC section
 ## CI
 
 `ci.yml` job `build` is the required check: an aggregate over fmt, clippy, test,
-docs, coverage, mutants (6 shards), mutation-python (mutmut over `scripts/ci/*.py`, gate in `mutation_gate.py`), web-mutants (StrykerJS over the scoped `.ts` files the PR changes, 2 legs: `apps/web`, `packages/tools`), fuzz, web (lint, typecheck, test, build of `web/`), e2e (Playwright +
+docs, coverage, mutants (6 shards on the diff of a pull request, 16 on a push to main; round-robin), mutation-python (mutmut over `scripts/ci/*.py`, gate in `mutation_gate.py`), web-mutants (StrykerJS over the scoped `.ts` files the PR changes, 2 legs: `apps/web`, `packages/tools`), fuzz, web (lint, typecheck, test, build of `web/`), e2e (Playwright +
 axe a11y gate, no retries; two parallel legs, one per browser, `e2e (chromium)` and `e2e (firefox)`, each 20 minutes at most), perf-budgets (gzip size of the shell and every tool against `perf-budgets.json` and the manifests' `budget`, `docs/PERFORMANCE.md`), lighthouse (median of 5 runs on the shell: performance, accessibility, best practices >= 95), openapi (committed OpenAPI document and generated TS client match the
 handlers), licenses (npm
 license gate + THIRD-PARTY.md freshness), dev-stack (container hardening gate on every compose file

@@ -759,3 +759,24 @@ that holds one can bring it into a log.
 - **An operation that finds nothing changes nothing.** What is deleted or counted although the answer is a
   refusal is meant: an expired session and an expired sign-in challenge (they are dead themselves and
   nothing live hangs on them), and a wrong or blocked code (the count is the protection).
+
+## Addendum: an audit row that could not be written (2026-12-23, #367)
+
+- **The minute is given back when the row of a refusal could not be written.** The limit was used up before
+  the write, so a lock of some seconds kept the refusals of that account and rule out of the log for a
+  minute. The failed write now frees the key.
+- **A pause for everybody takes its place**, because the minute is also what keeps the write from holding the
+  one connection for 5 seconds at every request (addendum #357). After a failure no such row is tried for
+  5 seconds, whatever the account and the rule. Then one refusal is the try; meanwhile, and until a row is
+  written, the next pause runs, twice as long each time and at most a minute. While nothing can be
+  written there is thus in the long run one try a minute in total, where it was one per account and rule.
+  The first row that is written ends the pauses. A refusal during a pause is in the metrics, and the next
+  one after it is audited. *Rejected:* only giving the key back (every request would wait for the lock),
+  and rows that wait in memory (a second place for the log, lost at a restart).
+- **The row of a failed login** (`login.failed`) had the same flaw and follows the same rule, with a pause of
+  its own. It is still written in the background, after the answer is decided, so the answer and its time
+  stay the same for an account that exists and for one that does not.
+- **The row of a refusal by the guard is written in one job with its outcome**, so a client that hangs up
+  neither loses the row nor keeps the key of a failed one.
+- **Corrects "it ends too early and never too late"** in the addendum for #348: a session whose recorded use
+  lies ahead, because the clock was set back, ends too late when no lookup can write that right.

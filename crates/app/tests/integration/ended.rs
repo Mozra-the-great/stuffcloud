@@ -1,19 +1,25 @@
 //! Requests whose session or API token ends while they run (#327): authenticated when they arrived,
 //! and the credential is gone when they write. The answer is 401 and nothing is written, for every
 //! route that needs a session or a permission, dry runs and idempotent writes included. A token
-//! that lives on and lost a permission meanwhile gets 403 and writes nothing either (#334).
+//! that lives on and lost a permission meanwhile gets 403 and writes nothing either (#334). What the
+//! routes refuse after the guard has let a request in leaves a trace in the metrics and the audit log
+//! (#354, #367).
 
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use axum::body::Body;
 use axum::http::{Method, Request};
 use serde_json::{Value, json};
-use stuffcloud_app::access::{Declared, PERMISSIONS_REDUCED};
+use stuffcloud_app::access::{
+    BEYOND_ISSUER, Declared, FOREIGN_TOKEN, ISSUER_NARROWED, PERMISSIONS_REDUCED, PERSON_TOKEN,
+};
 use stuffcloud_app::auth::Authentication;
+use stuffcloud_app::sampler::FIRST_PAUSE;
 use stuffcloud_app::server::declared_routes;
 use stuffcloud_core::account::Login;
 use stuffcloud_core::policy::Requirement;
+use stuffcloud_core::scope::{Area, Level, Permission};
 use stuffcloud_core::session::Role;
 use stuffcloud_core::token::Token;
 use stuffcloud_db::{TokenLookup, token_hash};
@@ -158,9 +164,14 @@ async fn scene() -> Scene {
 
 /// The token of `alice` with every scope, as the middleware would hand it over.
 fn token_caller(scene: &Scene) -> Authentication {
+    acting_token(scene, &ADMIN_SCOPES, None)
+}
+
+/// The same with these scopes and this expiry.
+fn acting_token(scene: &Scene, scopes: &[&str], expires_at: Option<i64>) -> Authentication {
     let secret = scene
         .app
-        .token_for(scene.admin.session.user.id, "acting", &ADMIN_SCOPES, None);
+        .token_for(scene.admin.session.user.id, "acting", scopes, expires_at);
     let hash = stuffcloud_app::tokens::issued(&secret).hash;
     let found = scene.app.db.find_token(&hash, EPOCH).unwrap();
     let TokenLookup::Active(token) = found else {
@@ -183,9 +194,21 @@ async fn send(
     dry_run: bool,
 ) -> (u16, String) {
     let (path, body) = write_request(route);
+    ask(app, caller, &route.method, &path, body.as_ref(), dry_run).await
+}
+
+/// The same for any request.
+async fn ask(
+    app: &TestApp,
+    caller: &Authentication,
+    method: &Method,
+    path: &str,
+    body: Option<&Value>,
+    dry_run: bool,
+) -> (u16, String) {
     let query = if dry_run { "?dry_run=true" } else { "" };
     let request = Request::builder()
-        .method(route.method.clone())
+        .method(method.clone())
         .uri(format!("{path}{query}"))
         .header("content-type", "application/json")
         .body(body.map_or_else(Body::empty, |json| Body::from(json.to_string())))
@@ -244,21 +267,30 @@ fn refusals(app: &TestApp) -> Vec<(Option<String>, String, String)> {
 
 /// The audit row of a write of `user_id` whose token lost a permission.
 fn reduced_row(user_id: i64) -> (Option<String>, String, String) {
+    refused_row(user_id, "permissions_reduced")
+}
+
+/// The audit row of a write of `user_id` that `rule` refused.
+fn refused_row(user_id: i64, rule: &str) -> (Option<String>, String, String) {
     (
         Some(format!("user:{user_id}")),
         "token".to_owned(),
-        "use:permissions_reduced".to_owned(),
+        format!("use:{rule}"),
     )
 }
 
-/// How many such writes the metrics count.
+/// How many writes of a token that lost a permission the metrics count.
 async fn reduced_count(app: &TestApp) -> usize {
+    refused_count(app, "permissions_reduced").await
+}
+
+/// How many refusals by `rule` the metrics count.
+async fn refused_count(app: &TestApp, rule: &str) -> usize {
     let metrics = app.get("/metrics").await.text();
+    let name = format!("stuffcloud_auth_rejections_total{{reason=\"{rule}\"}} ");
     metrics
         .lines()
-        .find_map(|line| {
-            line.strip_prefix("stuffcloud_auth_rejections_total{reason=\"permissions_reduced\"} ")
-        })
+        .find_map(|line| line.strip_prefix(&name))
         .map_or(0, |count| count.parse().unwrap())
 }
 
@@ -318,6 +350,296 @@ async fn a_refusal_is_recorded_for_a_client_that_hung_up() {
     }
     assert_eq!(refusals(app), [reduced_row(scene.admin.session.user.id)]);
     assert_eq!(reduced_count(app).await, 1);
+}
+
+/// A request that the token routes refuse because of who asks: the scopes and expiry of the token that
+/// sends it, what happens to the database after its authentication, whose target it names on the admin
+/// routes, and the answer.
+struct Refused {
+    rule: &'static str,
+    scopes: &'static [&'static str],
+    expires_at: Option<i64>,
+    meanwhile: &'static str,
+    login: &'static str,
+    status: u16,
+    detail: &'static str,
+}
+
+const ISSUING: [&str; 3] = ["tokens:write", "admin:tokens:write", "sites:read"];
+
+/// The tokens the requests are about are `own` and `test`, without an expiry. Each request asks for
+/// `sites:read` without an expiry, or rotates the token.
+const REFUSED: [Refused; 5] = [
+    Refused {
+        rule: "foreign_token",
+        scopes: &ADMIN_SCOPES,
+        expires_at: None,
+        meanwhile: "",
+        login: "robot",
+        status: 403,
+        detail: "a token changes or rotates only itself and the tokens it made",
+    },
+    Refused {
+        rule: "beyond_issuer",
+        scopes: &["tokens:write", "admin:tokens:write"],
+        expires_at: None,
+        meanwhile: "UPDATE api_tokens SET scopes = 'sites:read' WHERE name = 'own'",
+        login: "robot",
+        status: 403,
+        detail: "the issuer does not have sites:read itself; a token can only grant scopes it has",
+    },
+    // Without this one a stolen token that expires could try to rotate every token that does not, and
+    // the answer 422 would come before the one about a foreign token.
+    Refused {
+        rule: "beyond_issuer",
+        scopes: &ADMIN_SCOPES,
+        expires_at: Some(EPOCH + 3_600_000),
+        meanwhile: "",
+        login: "robot",
+        status: 422,
+        detail: "a token made by a token that expires must expire too, no later than it",
+    },
+    Refused {
+        rule: "issuer_narrowed",
+        scopes: &ISSUING,
+        expires_at: None,
+        meanwhile: "UPDATE api_tokens SET scopes = 'sites:read', issued_by_token_id =
+                      (SELECT id FROM api_tokens WHERE name = 'acting') WHERE name IN ('own', 'test');
+                    UPDATE api_tokens SET expires_at = 9000000000000 WHERE name = 'acting'",
+        login: "robot",
+        status: 403,
+        detail: "it was narrowed while the request ran",
+    },
+    Refused {
+        rule: "person_token",
+        scopes: &ADMIN_SCOPES,
+        expires_at: None,
+        meanwhile: "",
+        login: "bob",
+        status: 403,
+        detail: "an admin issues tokens for service accounts only",
+    },
+];
+
+/// The requests that issue a token, on the caller's own routes and on those of admins.
+fn issuing_requests(login: &str) -> Vec<(Method, String, Option<Value>)> {
+    let spec = json!({"scopes": ["sites:read"], "expires_at": null});
+    let admin = format!("/api/v1/admin/users/{login}/tokens/test");
+    let mut requests = vec![
+        (Method::PUT, admin.clone(), Some(spec.clone())),
+        (Method::POST, format!("{admin}/rotate"), None),
+    ];
+    // The caller's own routes never name another person.
+    if login == "robot" {
+        let own = "/api/v1/tokens/own";
+        requests.push((Method::PUT, own.to_owned(), Some(spec)));
+        requests.push((Method::POST, format!("{own}/rotate"), None));
+    }
+    requests
+}
+
+#[test]
+fn the_rules_of_refused_writes_have_fixed_names() {
+    assert_eq!(
+        [
+            FOREIGN_TOKEN,
+            BEYOND_ISSUER,
+            ISSUER_NARROWED,
+            PERSON_TOKEN,
+            PERMISSIONS_REDUCED
+        ],
+        [
+            "foreign_token",
+            "beyond_issuer",
+            "issuer_narrowed",
+            "person_token",
+            "permissions_reduced"
+        ]
+    );
+}
+
+/// #367: a stolen token could try to rotate or widen tokens it did not make, and nobody saw it. Every
+/// such refusal is counted and audited once, on every route that issues a token, dry runs included;
+/// the row has the account's id and the rule, never a name from the request.
+#[tokio::test]
+async fn every_refused_attempt_to_issue_a_token_is_recorded() {
+    for refused in &REFUSED {
+        for (method, path, body) in issuing_requests(refused.login) {
+            for dry_run in [false, true] {
+                let name = format!("{} {method} {path} dry run: {dry_run}", refused.detail);
+                let scene = scene().await;
+                let app = &scene.app;
+                let caller = acting_token(&scene, refused.scopes, refused.expires_at);
+                app.sql(refused.meanwhile);
+                assert_eq!(refusals(app), [], "{name}");
+                assert_eq!(refused_count(app, refused.rule).await, 0, "{name}");
+                let (status, text) =
+                    ask(app, &caller, &method, &path, body.as_ref(), dry_run).await;
+                // The text is not shown: an answer of these routes may carry a new secret.
+                assert_eq!(status, refused.status, "{name}");
+                assert!(text.contains(refused.detail), "{name}");
+                assert!(!text.contains(refused.rule), "{name}");
+                assert_eq!(
+                    refusals(app),
+                    [refused_row(scene.admin.session.user.id, refused.rule)],
+                    "{name}"
+                );
+                assert_eq!(refused_count(app, refused.rule).await, 1, "{name}");
+            }
+        }
+    }
+}
+
+/// #367: also for a browser session that asks for more than its account may do, under its own account.
+#[tokio::test]
+async fn a_session_that_asks_for_too_much_is_recorded() {
+    let scene = scene().await;
+    let app = &scene.app;
+    let user_id = app
+        .db
+        .user_by_login(&Login::parse("bob").unwrap())
+        .unwrap()
+        .unwrap()
+        .id;
+    let caller = Authentication::Session(app.session_for(user_id).session);
+    let body = json!({"scopes": ["admin:zones:read"], "expires_at": null});
+    let path = "/api/v1/tokens/new";
+    let (status, _text) = ask(app, &caller, &Method::PUT, path, Some(&body), false).await;
+    assert_eq!(status, 403);
+    assert_eq!(refusals(app), [refused_row(user_id, "beyond_issuer")]);
+    assert_eq!(refused_count(app, "beyond_issuer").await, 1);
+}
+
+/// #367: a refusal for a rule that holds for everybody is a mistake, not an attempt: no trace, and
+/// neither for what is allowed.
+#[tokio::test]
+async fn a_mistake_and_a_success_are_not_recorded() {
+    let scene = scene().await;
+    let app = &scene.app;
+    let caller = token_caller(&scene);
+    let put = |scopes: Value, expires_at: Value| {
+        (
+            Method::PUT,
+            "/api/v1/tokens/new",
+            Some(json!({"scopes": scopes, "expires_at": expires_at})),
+        )
+    };
+    for ((method, path, body), expected) in [
+        (
+            put(json!(["sites:read"]), json!("2001-01-01T00:00:00Z")),
+            422,
+        ),
+        (put(json!(["admin:zones:read"]), Value::Null), 422),
+        (put(json!(["sites:read"]), Value::Null), 201),
+        ((Method::POST, "/api/v1/tokens/new/rotate", None), 200),
+        ((Method::POST, "/api/v1/tokens/nothing/rotate", None), 404),
+        ((Method::DELETE, "/api/v1/tokens/own", None), 200),
+    ] {
+        let (status, _text) = ask(app, &caller, &method, path, body.as_ref(), false).await;
+        assert_eq!(status, expected, "{method} {path}");
+    }
+    assert_eq!(refusals(app), []);
+    for refused in &REFUSED {
+        assert_eq!(
+            refused_count(app, refused.rule).await,
+            0,
+            "{}",
+            refused.rule
+        );
+    }
+}
+
+/// #367: the limit is the one of every refusal: each is counted, one a minute per account and rule is
+/// audited, whatever the route.
+#[tokio::test]
+async fn refused_attempts_are_audited_once_a_minute_per_rule() {
+    let scene = scene().await;
+    let app = &scene.app;
+    let user_id = scene.admin.session.user.id;
+    let caller = token_caller(&scene);
+    for login in ["robot", "bob"] {
+        for (method, path, body) in issuing_requests(login) {
+            let (status, _text) = ask(app, &caller, &method, &path, body.as_ref(), false).await;
+            assert_eq!(status, 403, "{method} {path}");
+        }
+    }
+    assert_eq!(
+        refusals(app),
+        [
+            refused_row(user_id, "foreign_token"),
+            refused_row(user_id, "person_token")
+        ]
+    );
+    assert_eq!(refused_count(app, "foreign_token").await, 4);
+    assert_eq!(refused_count(app, "person_token").await, 2);
+}
+
+/// #367: whoever hangs up before the answer leaves the same trace.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_refused_attempt_is_recorded_for_a_client_that_hung_up() {
+    let scene = scene().await;
+    let app = &scene.app;
+    let router = router_for(app, token_caller(&scene));
+    let blocker = rusqlite::Connection::open(app.dir.path().join("test.sqlite3")).unwrap();
+    blocker.execute_batch("BEGIN IMMEDIATE").unwrap();
+    let request = json_request(Method::POST, "/api/v1/tokens/own/rotate", &[], &json!({}));
+    let running = tokio::spawn(async move { router.oneshot(request).await.unwrap() });
+    wait_until_it_writes(app, &running).await;
+    running.abort();
+    assert!(running.await.unwrap_err().is_cancelled());
+    blocker.execute_batch("COMMIT").unwrap();
+    for _ in 0..500 {
+        if !refusals(app).is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    let user_id = scene.admin.session.user.id;
+    assert_eq!(refusals(app), [refused_row(user_id, "foreign_token")]);
+    assert_eq!(refused_count(app, "foreign_token").await, 1);
+}
+
+/// #367: a failed audit write used up the minute of its account and rule. The key is given back, and
+/// all refusals together wait for the pause before the next try, so a write that keeps failing does
+/// not hold the one connection at every request. The guard and the routes behave alike.
+#[tokio::test]
+async fn a_failed_audit_write_gives_the_minute_back_after_a_pause() {
+    let settings = Permission::new(Area::AdminSettings, Level::Write);
+    for by_guard in [false, true] {
+        let scene = scene().await;
+        let app = &scene.app;
+        let user_id = scene.admin.session.user.id;
+        let (caller, path, key) = if by_guard {
+            (
+                acting_token(&scene, &["tokens:write"], None),
+                "/api/v1/settings/reserved-names",
+                (user_id, Some(settings), "missing_scope"),
+            )
+        } else {
+            (
+                token_caller(&scene),
+                "/api/v1/tokens/own",
+                (user_id, None, FOREIGN_TOKEN),
+            )
+        };
+        let body = json!({"scopes": [], "expires_at": null});
+        app.sql(
+            "CREATE TRIGGER injected BEFORE INSERT ON audit_log
+             BEGIN SELECT RAISE(ABORT, 'injected failure'); END;",
+        );
+        let before = Instant::now();
+        let (status, _text) = ask(app, &caller, &Method::PUT, path, Some(&body), false).await;
+        // The refusal stands and is counted.
+        assert_eq!(status, 403, "{path}");
+        assert_eq!(refused_count(app, key.2).await, 1, "{path}");
+        app.sql("DROP TRIGGER injected");
+        assert_eq!(refusals(app), [], "{path}");
+        let audit = app.state.denial_audit();
+        // Nobody is admitted during the pause; then the same key is, long before its minute is over.
+        assert!(!audit.admit_at((user_id + 1, None, FOREIGN_TOKEN), before));
+        assert!(!audit.admit_at(key, before), "{path}");
+        assert!(audit.admit_at(key, Instant::now() + FIRST_PAUSE), "{path}");
+    }
 }
 
 fn writes() -> Vec<Declared> {

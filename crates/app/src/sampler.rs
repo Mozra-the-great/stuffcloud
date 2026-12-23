@@ -8,7 +8,7 @@
 
 use std::collections::HashMap;
 use std::hash::Hash;
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 /// Lets one log line through per interval.
@@ -61,6 +61,9 @@ impl LogSampler {
     }
 }
 
+/// How long a [`KeyedLimiter`] admits nothing after the first event that could not be recorded.
+pub const FIRST_PAUSE: Duration = Duration::from_secs(5);
+
 /// Lets one event per key through per interval, with bounded memory.
 ///
 /// The audit log records an account that is refused again and again (A-07), but an account
@@ -68,11 +71,33 @@ impl LogSampler {
 /// [`KeyedLimiter`] admits the first event of a key and then one per interval; keys whose
 /// interval has passed are forgotten when the table is full, and when it is still full after
 /// that a new key is not admitted (the metrics still count the refusal).
+///
+/// An event that could not be recorded gives its key back ([`KeyedLimiter::failed`]), so the next one
+/// of that key is recorded and not lost for an interval. The write that failed may have waited seconds
+/// for a lock with the one connection in its hands, so the limiter then pauses for **every** key: for
+/// [`FIRST_PAUSE`], after which one event is admitted as a try, then for twice as long, and so on up to
+/// the interval. While nothing can be recorded there is thus one try per pause in total, whatever the
+/// number of keys, and in the long run one per interval (#367). The first event that is recorded
+/// ([`KeyedLimiter::succeeded`]) ends the pauses.
 #[derive(Debug)]
 pub struct KeyedLimiter<K> {
     interval: Duration,
     capacity: usize,
-    last: Mutex<HashMap<K, Instant>>,
+    state: Mutex<LimiterState<K>>,
+}
+
+#[derive(Debug)]
+struct LimiterState<K> {
+    /// When each key was admitted last.
+    last: HashMap<K, Instant>,
+    /// Set from the first failure until the next success.
+    pause: Option<Pause>,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct Pause {
+    since: Instant,
+    length: Duration,
 }
 
 impl<K: Eq + Hash> KeyedLimiter<K> {
@@ -83,8 +108,15 @@ impl<K: Eq + Hash> KeyedLimiter<K> {
         Self {
             interval,
             capacity,
-            last: Mutex::new(HashMap::new()),
+            state: Mutex::new(LimiterState {
+                last: HashMap::new(),
+                pause: None,
+            }),
         }
+    }
+
+    fn state(&self) -> MutexGuard<'_, LimiterState<K>> {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// Whether an event for `key` may be recorded now.
@@ -96,21 +128,53 @@ impl<K: Eq + Hash> KeyedLimiter<K> {
     pub fn admit_at(&self, key: K, now: Instant) -> bool {
         let interval = self.interval;
         let fresh = |last: &Instant| now.saturating_duration_since(*last) < interval;
-        let mut table = self.last.lock().unwrap_or_else(PoisonError::into_inner);
-        match table.get(&key) {
+        let mut state = self.state();
+        if let Some(pause) = state.pause
+            && now.saturating_duration_since(pause.since) < pause.length
+        {
+            return false;
+        }
+        match state.last.get(&key) {
             Some(last) if fresh(last) => return false,
             Some(_expired) => {}
             None => {
-                if table.len() >= self.capacity {
-                    table.retain(|_key, last| fresh(last));
-                    if table.len() >= self.capacity {
+                if state.last.len() >= self.capacity {
+                    state.last.retain(|_key, last| fresh(last));
+                    if state.last.len() >= self.capacity {
                         return false;
                     }
                 }
             }
         }
-        let _previous = table.insert(key, now);
+        // This event is the one try after the pause; the next pause begins with it, so nobody else
+        // tries at the same time.
+        if let Some(pause) = &mut state.pause {
+            pause.since = now;
+            pause.length = pause.length.saturating_mul(2).min(interval);
+        }
+        let _previous = state.last.insert(key, now);
         true
+    }
+
+    /// The event admitted for `key` could not be recorded: the key is free again, after the pause.
+    pub fn failed(&self, key: &K) {
+        self.failed_at(key, Instant::now());
+    }
+
+    /// [`KeyedLimiter::failed`] at a given time (for tests).
+    pub fn failed_at(&self, key: &K, now: Instant) {
+        let mut state = self.state();
+        let _admitted = state.last.remove(key);
+        // A pause that runs already began with the try that failed now, or before this event.
+        let _pause = state.pause.get_or_insert(Pause {
+            since: now,
+            length: FIRST_PAUSE,
+        });
+    }
+
+    /// An admitted event was recorded: the pauses after a failure are over.
+    pub fn succeeded(&self) {
+        self.state().pause = None;
     }
 }
 
@@ -217,11 +281,11 @@ mod tests {
         assert!(!limiter.admit_at(0, start + Duration::from_secs(1)));
         // Once the old keys are stale, room is made for the new one.
         assert!(limiter.admit_at(3, start + INTERVAL));
-        assert_eq!(limiter.last.lock().unwrap().len(), 1);
+        assert_eq!(limiter.state().last.len(), 1);
         assert!(limiter.admit_at(4, start + INTERVAL));
         assert!(limiter.admit_at(5, start + INTERVAL));
         assert!(!limiter.admit_at(6, start + INTERVAL));
-        assert_eq!(limiter.last.lock().unwrap().len(), 3);
+        assert_eq!(limiter.state().last.len(), 3);
     }
 
     #[test]
@@ -233,7 +297,94 @@ mod tests {
         // "a" is stale and "b" is not: "a" comes back without evicting "b".
         assert!(limiter.admit_at("a", start + INTERVAL));
         assert!(!limiter.admit_at("b", start + INTERVAL));
-        assert_eq!(limiter.last.lock().unwrap().len(), 2);
+        assert_eq!(limiter.state().last.len(), 2);
+    }
+
+    const MINUTE: Duration = Duration::from_mins(1);
+
+    fn just_before(at: Instant) -> Instant {
+        at.checked_sub(Duration::from_millis(1)).unwrap()
+    }
+
+    /// #367: a failed write used up the interval of its key. It is free again after the first pause.
+    #[test]
+    fn an_event_that_was_not_recorded_gives_its_key_back() {
+        let limiter = KeyedLimiter::new(MINUTE, 8);
+        let start = Instant::now();
+        assert!(limiter.admit_at("a", start));
+        assert!(limiter.admit_at("b", start));
+        // The write of "a" waited for a lock meanwhile: the pause counts from its end.
+        let failed = start + Duration::from_secs(5);
+        limiter.failed_at(&"a", failed);
+        let over = failed + FIRST_PAUSE;
+        assert!(!limiter.admit_at("a", failed));
+        assert!(!limiter.admit_at("a", just_before(over)));
+        // "b" was recorded and keeps its interval.
+        assert!(!limiter.admit_at("b", over));
+        assert!(limiter.admit_at("a", over));
+        limiter.succeeded();
+        assert!(!limiter.admit_at("a", over));
+        assert!(!limiter.admit_at("a", just_before(over + MINUTE)));
+        assert!(limiter.admit_at("a", over + MINUTE));
+    }
+
+    /// #367: a write that keeps failing may hold the one connection for seconds each time. All keys
+    /// together get one try per pause, and the pause grows to the interval.
+    #[test]
+    fn what_keeps_failing_is_tried_once_per_growing_pause_in_total() {
+        let limiter = KeyedLimiter::new(MINUTE, 1000);
+        let mut at = Instant::now();
+        assert!(limiter.admit_at(0, at));
+        limiter.failed_at(&0, at);
+        let mut key = 0;
+        for pause in [5, 10, 20, 40, 60, 60, 60] {
+            let over = at + Duration::from_secs(pause);
+            for _ in 0..3 {
+                key += 1;
+                assert!(!limiter.admit_at(key, at), "{pause}");
+                assert!(!limiter.admit_at(key, just_before(over)), "{pause}");
+            }
+            assert!(limiter.admit_at(key, over), "{pause}");
+            // The try is running: nobody else gets one. Its failure starts no pause of its own.
+            assert!(!limiter.admit_at(-key, over), "{pause}");
+            limiter.failed_at(&key, over + Duration::from_secs(5));
+            at = over;
+        }
+        // The first one that is recorded ends it, and the next failure starts from the beginning.
+        limiter.succeeded();
+        assert!(limiter.admit_at(-1, at));
+        assert!(limiter.admit_at(-2, at));
+        limiter.failed_at(&-1, at);
+        assert!(!limiter.admit_at(-1, just_before(at + FIRST_PAUSE)));
+        assert!(limiter.admit_at(-1, at + FIRST_PAUSE));
+    }
+
+    /// A key that is not due takes no try from those that are.
+    #[test]
+    fn only_an_admitted_event_uses_up_the_try() {
+        let limiter = KeyedLimiter::new(MINUTE, 2);
+        let start = Instant::now();
+        assert!(limiter.admit_at("recorded", start));
+        assert!(limiter.admit_at("a", start));
+        limiter.failed_at(&"a", start);
+        let over = start + FIRST_PAUSE;
+        assert!(!limiter.admit_at("recorded", over));
+        assert!(limiter.admit_at("a", over));
+        // Nor does a new key that finds the table full.
+        let over = over + FIRST_PAUSE * 2;
+        assert!(!limiter.admit_at("b", over));
+        limiter.failed_at(&"a", over);
+        assert!(limiter.admit_at("b", over));
+    }
+
+    #[test]
+    fn a_failure_by_the_real_clock_starts_a_pause() {
+        let limiter = KeyedLimiter::new(MINUTE, 2);
+        let before = Instant::now();
+        assert!(limiter.admit("k"));
+        limiter.failed(&"k");
+        assert!(!limiter.admit_at("k", before));
+        assert!(limiter.admit_at("k", Instant::now() + FIRST_PAUSE));
     }
 
     #[test]

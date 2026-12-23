@@ -321,6 +321,16 @@
                 }
               }
             }
+          },
+          "503": {
+            "description": "The server cannot encrypt the secret, because its secrets key is not usable (second-factor-unavailable); nothing was stored",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
           }
         }
       },
@@ -497,6 +507,16 @@
                 "description": "Seconds until the next attempt is checked"
               }
             },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The server cannot open the secret of the authenticator app, because its secrets key is missing or another one (second-factor-unavailable): the code was not checked, nothing was counted",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -729,7 +749,7 @@
         "operationId": "getSecretsStatus",
         "responses": {
           "200": {
-            "description": "Whether secrets can be stored, how many are encrypted under which key, and which are unavailable; never a value or a key",
+            "description": "Whether secrets can be stored, how many are encrypted under which key, which are unavailable, and how the secrets of authenticator apps are stored; never a value or a key",
             "content": {
               "application/json": {
                 "schema": {
@@ -2271,6 +2291,16 @@
                 }
               }
             }
+          },
+          "503": {
+            "description": "The server cannot open the secret of the authenticator app, because its secrets key is missing or another one (second-factor-unavailable): the code was not checked, nothing was counted; a recovery code works",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
           }
         }
       }
@@ -2823,6 +2853,16 @@
                 "description": "Seconds until the next attempt is checked"
               }
             },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The server cannot open the secret of the authenticator app, because its secrets key is missing or another one (second-factor-unavailable): the code was not checked, nothing was counted; a recovery code works",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -3804,7 +3844,7 @@
           }
         ],
         "requestBody": {
-          "description": "The full writable shape; a `meta` member is ignored. The password is null or an object with exactly one member: `ref` (the name of a STUFFCLOUD_SECRET_ variable of the deployment), `value` (write-only: stored encrypted, never returned) or `stored`: true (keep the stored value; refused with secret-needs-reentry when host or port change)",
+          "description": "The full writable shape; a `meta` member is ignored. The password is null or an object with exactly one member: `ref` (the name of a STUFFCLOUD_SECRET_ variable of the deployment), `value` (write-only: stored encrypted, never returned) or `stored`: true (keep the stored value; refused with secret-needs-reentry when host, port or security change)",
           "content": {
             "application/json": {
               "schema": {
@@ -3866,7 +3906,7 @@
             }
           },
           "409": {
-            "description": "A value, but the instance has no usable secrets key (secrets-not-configured); or the stored password is kept while host or port change (secret-needs-reentry)",
+            "description": "A value, but the instance has no usable secrets key (secrets-not-configured); or the stored password is kept while host, port or security change (secret-needs-reentry)",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -5463,7 +5503,7 @@
           "secrets": {
             "type": "integer",
             "format": "int64",
-            "description": "How many stored secrets are encrypted under it. The line of an old key can go when this is 0\n(and no backup from its time is needed any more).",
+            "description": "How many stored secrets are encrypted under it, the ones of authenticator apps included. The line of an old key can go when this is 0\n(and no backup from its time is needed any more).",
             "minimum": 0
           }
         }
@@ -5744,7 +5784,8 @@
           "dry_run",
           "active_key",
           "rewrapped",
-          "failed"
+          "failed",
+          "plain_text_in_file"
         ],
         "properties": {
           "active_key": {
@@ -5758,13 +5799,17 @@
           "failed": {
             "type": "integer",
             "format": "int64",
-            "description": "How many could not be opened with any key of the key file; they are as they were\n(`GET /api/v1/admin/secrets` lists them).",
+            "description": "How many could not be opened with the keys of the key file, the ones under the active key\nincluded (another key with the same id does not open them); they are as they were.\n`GET /api/v1/admin/secrets` lists the ones of resources and counts the ones of authenticator\napps. Configure the right key or enter them again.",
             "minimum": 0
+          },
+          "plain_text_in_file": {
+            "type": "boolean",
+            "description": "Whether the database file may still hold the plain text of secrets of authenticator apps\nfrom before they were encrypted. After a rewrap it is only true when the clean-up did not\nwork (the log says why) or a secret could not be encrypted; the next rewrap tries again."
           },
           "rewrapped": {
             "type": "integer",
             "format": "int64",
-            "description": "How many secrets were encrypted again. One that is already under the active key is not\ncounted.",
+            "description": "How many secrets were encrypted (again), the ones of authenticator apps included. One that is already under the active key is not\ncounted.",
             "minimum": 0
           }
         }
@@ -6042,7 +6087,8 @@
         "required": [
           "writable",
           "keys",
-          "unavailable"
+          "unavailable",
+          "totp"
         ],
         "properties": {
           "active_key": {
@@ -6070,12 +6116,16 @@
               }
             ]
           },
+          "totp": {
+            "$ref": "#/components/schemas/TotpSecretsStatus",
+            "description": "The secrets of authenticator apps."
+          },
           "unavailable": {
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/UnavailableSecret"
             },
-            "description": "The stored secrets that cannot be used."
+            "description": "The stored secrets of resources that cannot be used."
           },
           "writable": {
             "type": "boolean",
@@ -6791,6 +6841,40 @@
           }
         }
       },
+      "TotpSecretsStatus": {
+        "type": "object",
+        "description": "How the secrets of authenticator apps (TOTP) are stored, pending enrolments included.",
+        "required": [
+          "encrypted",
+          "plain_text",
+          "unavailable",
+          "plain_text_in_file"
+        ],
+        "properties": {
+          "encrypted": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many are encrypted (and counted in `keys`).",
+            "minimum": 0
+          },
+          "plain_text": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many are stored in plain text, because the instance had no secrets key when they were\nmade. They are encrypted at the next start with a key, or by a rewrap.",
+            "minimum": 0
+          },
+          "plain_text_in_file": {
+            "type": "boolean",
+            "description": "Whether the database file may hold plain text, in use or left over from a secret that was\nencrypted or deleted since."
+          },
+          "unavailable": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many of the encrypted ones cannot be opened: these accounts can only use a recovery code.",
+            "minimum": 0
+          }
+        }
+      },
       "TotpStatus": {
         "type": "string",
         "description": "The state of the authenticator.",
@@ -6802,7 +6886,7 @@
       },
       "Unavailable": {
         "type": "string",
-        "description": "Why a stored secret cannot be used, or no value can be stored.",
+        "description": "Why a stored secret cannot be used, or none can be stored.",
         "enum": [
           "key_not_configured",
           "key_invalid",

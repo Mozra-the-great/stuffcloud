@@ -187,9 +187,9 @@ configuration, and every example uses the RFC 2606 names (`example.com`, `exampl
   labels and no homograph look-alikes; ASCII only. User input is trimmed and
   lowercased before the check, nothing else is transliterated.
 - Reserved names, all applied together: the built-in list in `core` (`www`, `app`,
-  `admin`, `api`, `mail`, `wpad`, `autoconfig`, `mta-sts`, ...), the instance-wide list
-  (admin settings), the zone's own list, and the app address's label when the app lies
-  inside that site base.
+  `admin`, `api`, `mail`, `wpad`, `autoconfig`, `mta-sts`,
+  `openpgpkey`, ...), the instance-wide list (admin settings), the zone's own list, and the
+  app address's label when the app lies inside that site base.
 - A name is unique per site base. Each site is its own origin.
 
 ### 5.4 Listeners, split-horizon DNS and the tunnel
@@ -272,7 +272,8 @@ Authorisation (A-07, ADR 0005 addendum "Authorisation")
 - A refusal is 401 for a client that is not logged in and 403 for one that is. Every refusal is
   counted (`stuffcloud_auth_rejections_total{reason}`); a refusal of an authenticated account is
   also written to the audit log (internal ids only, no login name or address, at most once a
-  minute per account and rule). A role change ends every session of the account.
+  minute per account and rule). So is a request to issue a token that is refused because of who
+  asks (ADR 0023). A role change ends every session of the account.
 
 Authentication
 - Local accounts: e-mail + password (Argon2id), **passkeys (WebAuthn)**,
@@ -287,9 +288,12 @@ Authentication
   `POST /api/v1/account/recovery-codes` replaces the set,
   `GET /api/v1/account/second-factor` shows the state, how many are left and the wrong codes in a
   row (`failed_attempts`, `last_failed_at`). The TOTP secret is
-  stored as text in the database (needed to check a code; it never leaves the enrolment answer
-  and is in no log or audit row), so protect the database and every backup of it; it is
-  not yet encrypted with the secrets key of section 10.2 (ADR 0020 decision 4). Login: a right password for an account with a second factor
+  needed to check a code, so it is stored, encrypted with the secrets key of section 10.2 and bound
+  to its account and credential; it never leaves the enrolment answer and is in no log or audit row.
+  Without a secrets key it is stored as text, with a warning at every start; the first start with a
+  key encrypts what is there and removes the text from the file. When the key is lost, a code is
+  answered `503 second-factor-unavailable` and nothing is counted; recovery codes and the operator's
+  reset work (ADR 0020 addendum, #350). Login: a right password for an account with a second factor
   answers `202` with a challenge (5 minutes, 5 wrong codes, single use; a password change, a
   password reset or a change of role ends it) and starts no session;
   `POST /api/v1/auth/login/second-factor` completes it (the use of the code and the new session are one transaction, and an error of the server costs neither the code nor a try, #305; the answer says how many recovery codes are left when one was used, a step-up's too; a wrong code, or an unknown, used-up or expired challenge, is one `401 invalid-credentials`; a paused app is `429` with `Retry-After`, a locked one `403 second-factor-locked`). Wrong codes
@@ -626,7 +630,9 @@ configuration can be managed as code.
   ([#152](https://github.com/Mozra-the-great/stuffcloud/issues/152)): `GET /api/v1/admin/secrets`
   (`secrets status`) says whether a value can be stored, how many secrets are under which key and
   which are unavailable and why; `POST /api/v1/admin/secrets/rewrap` (`secrets rewrap`) encrypts
-  all of them under the active key. Setting, replacing and clearing one is a write of its group.
+  all of them under the active key, the TOTP secrets of accounts (#350) included, and counts the ones
+  that do not open. A stored password is authenticated with the host, the port and the security it was
+  entered for, so a server changed in the database does not get it (#366). Setting, replacing and clearing one is a write of its group.
 
 ### 10.3 Zones and settings as resources
 - A zone resource carries the policy of section 5.2: `domain` (key), `sub_level`, `enabled`,
@@ -767,7 +773,9 @@ zones:
   holds one or more `<id>:<base64 key>` lines (first = active); `stuffcloud-app secrets
   generate-key|status|rewrap` creates, inspects and rotates. Keep the key apart from the database
   backup: a backup holds only ciphertext, and old backups need the key they were written under.
-  A lost key means the stored secrets must be entered again; without a key the feature is off.
+  A lost key means the stored secrets must be entered again and nobody can use an authenticator app
+  until it is set up again (recovery codes and `2fa-reset` work); without a key write-only secrets
+  are off and TOTP secrets are plain text.
 - Behind a reverse proxy the deployment sets `STUFFCLOUD_TRUSTED_PROXIES` to the proxy's
   address or network, so the login throttles see each client (the app warns when it is missing).
   Bootstrap secrets come from `_FILE` variables and leave the deployment after the first start.
@@ -776,8 +784,8 @@ zones:
   dropped, `no-new-privileges`; only the data directory is writable, and `edge`
   gets the database read-only apart from the tables it writes.
 - Backups: a documented data directory (SQLite + site files) picked up by the
-  homelab Restic job; temporary sites may be excluded. The database holds the TOTP secrets
-  (ADR 0020) in clear: protect a backup like the database itself. On Unix the app creates the
+  homelab Restic job; temporary sites may be excluded. Without a secrets key the database holds
+  the TOTP secrets (ADR 0020) in clear, and so do backups from before the key: protect a backup like the database itself. On Unix the app creates the
   database file and its `-wal` and `-shm` with mode 0600 and tightens an older one (a umask of 022
   or a bind mount would otherwise leave them readable by every user of the host); at the start it
   logs a warning for each file that still is readable by group or others (a file of another
@@ -955,7 +963,7 @@ Test layers and what each must cover:
 - **Secret tests** ([#152](https://github.com/Mozra-the-great/stuffcloud/issues/152); exports and
   `plan` join with their issues): a distinctive canary value set through the API must be absent from every response, log line,
   metric, audit row, export, problem detail and `plan`/dry-run output, and from the database file
-  and its write-ahead log except as ciphertext; a ciphertext moved to another field does not decrypt; rotation keeps every
+  and its write-ahead log except as ciphertext; a ciphertext moved to another field, or whose server was changed in the database, does not decrypt; rotation keeps every
   secret working, also one that is written meanwhile; a missing or wrong key leaves the app running
   with the affected features failing closed; the key file has the fuzz target `secrets_key_file`.
 - **Operator-domain check** (SC-D, owner answer SF11): `scripts/ci/check_operator_domains.py`

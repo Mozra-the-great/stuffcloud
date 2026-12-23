@@ -134,6 +134,7 @@ impl Database {
                 now,
                 reduced: AtomicBool::new(false),
             }),
+            cipher: std::sync::Arc::clone(&self.cipher),
         }
     }
 

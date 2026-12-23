@@ -511,10 +511,27 @@ fn the_functions_of_a_source_are_told_apart() {
     assert_eq!(found[0].1, "fn a() {\n    x\n}\n");
 }
 
+/// A signature (without white space) up to its return type: the `->` after the closing parenthesis of
+/// the parameters, not one of a closure among the parameters or the generics (#367). A signature that
+/// returns nothing is kept whole, with its `where`.
+fn without_return_type(signature: &str) -> &str {
+    signature
+        .match_indices("->")
+        .map(|(at, _)| signature.get(..at).unwrap())
+        .find(|before| {
+            // Not inside brackets; the arrows before it close none.
+            let brackets = before.replace("->", "");
+            [('(', ')'), ('<', '>')].iter().all(|(open, close)| {
+                brackets.matches(*open).count() == brackets.matches(*close).count()
+            })
+        })
+        .unwrap_or(signature)
+}
+
 /// Whether a signature (without white space) has a parameter that is a connection: borrowed, `&mut`,
 /// with a lifetime or behind a guard, but not a function that is given one.
 fn takes_connection(signature: &str) -> bool {
-    let parameters = signature.split("->").next().unwrap();
+    let parameters = without_return_type(signature);
     parameters.match_indices("Connection").any(|(at, _)| {
         let before = parameters.get(..at).unwrap();
         !before.ends_with("FnOnce(&mut") && !before.ends_with("FnOnce(&")
@@ -530,6 +547,12 @@ fn a_connection_is_found_in_every_form() {
         "fna(conn:MutexGuard<'_,Connection>)",
         "fna(conn:&rusqlite::Connection)",
         "fna(run:implFnOnce(&mutConnection),conn:&mutConnection)",
+        // #367: the arrow of a closure is not the one of the function.
+        "fna(run:implFn()->u8,conn:&Connection)",
+        "fna(run:implFn(u8)->Vec<u8>,conn:&mutConnection)->u8",
+        "pub(crate)fna<T,F:Fn(&T)->Option<T>>(run:F,conn:&'_mutConnection)->Result<T,E>",
+        "fna(run:implFn()->Connection)",
+        "fna<C>(conn:C)whereC:Borrow<Connection>,",
     ] {
         assert!(takes_connection(signature), "{signature}");
     }
@@ -537,8 +560,57 @@ fn a_connection_is_found_in_every_form() {
         "fna(conn:&Transaction<'_>)",
         "fna(path:&Path)->Connection",
         "fna(run:implFnOnce(&mutConnection)->u8)",
+        "fna(run:implFn()->u8)->Connection",
+        "fna(run:implFn()->u8,then:implFnOnce(&Connection)->u8)->&'staticConnection",
+        "pub(crate)fna<F:Fn()->u8>(run:F,list:[u8;2])->MutexGuard<'_,Connection>",
     ] {
         assert!(!takes_connection(signature), "{signature}");
+    }
+}
+
+/// What a write looks like in the source: the calls of `rusqlite` that write and the helper that
+/// writes the audit log, and SQL, which could also run through a call that reads.
+const WRITES: [&str; 9] = [
+    "execute(",
+    "execute_batch(",
+    "audit(",
+    ".insert(",
+    "pragma_update",
+    "INSERT ",
+    "REPLACE ",
+    "UPDATE ",
+    "DELETE ",
+];
+
+fn writes(text: &str) -> bool {
+    WRITES.iter().any(|write| text.contains(write))
+}
+
+#[test]
+fn a_write_is_found_in_every_form() {
+    for text in [
+        "conn.execute(sql, [])?;",
+        "statement.execute([])?;",
+        "conn.execute_batch(sql)?;",
+        "audit(&conn, now)?;",
+        // `Statement::insert`, `pragma_update` and `REPLACE INTO` were missing (#367).
+        "let id = statement.insert([1])?;",
+        "conn.pragma_update(None, \"user_version\", 1)?;",
+        "conn.pragma_update_and_check(None, \"journal_mode\", \"WAL\", read)?;",
+        "conn.query_row(\"REPLACE INTO t VALUES (1) RETURNING id\", [], read)?;",
+        "conn.query_row(\"INSERT OR REPLACE INTO t VALUES (1) RETURNING id\", [], read)?;",
+        "conn.query_row(\"UPDATE t SET a = 1 RETURNING id\", [], read)?;",
+        "conn.query_row(\"DELETE FROM t RETURNING id\", [], read)?;",
+    ] {
+        assert!(writes(text), "{text}");
+    }
+    for text in [
+        "conn.query_row(\"SELECT 1\", [], read)?;",
+        "conn.pragma_query_value(None, \"user_version\", read)?;",
+        "statement.query_map([], read)?;",
+        "text.replace('a', \"b\")",
+    ] {
+        assert!(!writes(text), "{text}");
     }
 }
 
@@ -573,19 +645,9 @@ fn a_function_that_locks_and_writes_begins_a_checked_transaction() {
                 || compact
                     .split_once('{')
                     .is_some_and(|(signature, _)| takes_connection(signature));
-            let writes = [
-                "execute(",
-                "execute_batch(",
-                "audit(",
-                "INSERT ",
-                "UPDATE ",
-                "DELETE ",
-            ]
-            .iter()
-            .any(|write| text.contains(write));
             if text.contains("self.begin(") {
                 checked += 1;
-            } else if locks && writes {
+            } else if locks && writes(&text) {
                 unchecked.push(format!("{name} {function}"));
             }
         }

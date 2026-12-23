@@ -580,3 +580,62 @@ describe('the season page', () => {
     expect(opened.server.seen.at(-1)?.body).toBe('{"season":"pride"}');
   });
 });
+
+describe('a failure of any kind', () => {
+  const FAILURES: readonly (readonly [string, () => Response | 'lost'])[] = [
+    ['too many requests', (): Response => problem(429, 'rate-limited', { 'retry-after': '5' })],
+    ['a locked second factor', (): Response => problem(429, 'second-factor-locked')],
+    ['a second factor out of order', (): Response => problem(503, 'second-factor-unavailable')],
+    ['a request the server refuses', (): Response => problem(400, 'x')],
+    ['an error of the server', (): Response => problem(500, 'internal')],
+    ['no answer', (): 'lost' => 'lost'],
+  ];
+  const said = (): Promise<void> =>
+    waitFor(() => {
+      expect(alertText()).not.toBe('');
+    });
+
+  it.each(FAILURES)('is said by a settings form: %s', async (_name, failure) => {
+    const opened = await limits(group({ admin_max_days: 30 }), (server) => {
+      server.on(`PUT ${DAYS}`, failure());
+      server.on(`DELETE ${DAYS}`, failure());
+    });
+    await press(opened.user, 'Preview');
+    await said();
+    await press(opened.user, 'Save');
+    await said();
+    await press(opened.user, 'Reset to the default');
+    expect(alertText()).toBe('');
+    await press(opened.user, 'Reset');
+    await said();
+    opened.unmount();
+    admin('token-limits', (server) => {
+      server.on(`GET ${DAYS}`, failure());
+    });
+    await screen.findByRole('button', { name: 'Load again' });
+    await said();
+  });
+
+  it.each(FAILURES)('is said by the page of the stored secrets: %s', async (_name, failure) => {
+    const opened = admin('secrets', (server) => {
+      server.on(
+        'GET /admin/secrets',
+        failure(),
+        json({
+          writable: true,
+          active_key: 'b',
+          keys: [{ id: 'a', configured: true, secrets: 1 }],
+          unavailable: [],
+        }),
+      );
+      server.on('POST /admin/secrets/rewrap', failure());
+    });
+    const again = await screen.findByRole('button', { name: 'Load again' });
+    await said();
+    await opened.user.click(again);
+    await heading('Secrets can be stored');
+    expect(alertText()).toBe('');
+    await press(opened.user, 'Encrypt with the active key');
+    await said();
+  });
+});

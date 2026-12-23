@@ -90,22 +90,18 @@
     if (closed()) {
       return undefined;
     }
-    switch (found.kind) {
-      case 'read':
-        return found.version;
-      case 'signed-out':
-        onsignedout();
-        return undefined;
-      case 'forbidden':
-        onforbidden();
-        return undefined;
-      case 'wait':
-      case 'locked':
-      case 'unreachable':
-      case 'refused':
-        notice = () => failureText(found);
-        return undefined;
+    if (found.kind === 'read') {
+      return found.version;
     }
+    if (found.kind === 'signed-out') {
+      onsignedout();
+    } else if (found.kind === 'forbidden') {
+      onforbidden();
+    } else {
+      // Whatever else went wrong has a text (`failureText` knows every kind), so nothing ends in silence.
+      notice = () => failureText(found);
+    }
+    return undefined;
   }
 
   async function load(): Promise<void> {
@@ -165,6 +161,18 @@
       t(unchanged ? 'admin.unchanged' : intent === 'reset' ? 'admin.resetDone' : 'admin.saved');
   }
 
+  /** Shows what the server did not take; the field to go on in. Without a field it is no mistake of the visitor. */
+  async function correct(found: FieldErrors | undefined): Promise<string | undefined> {
+    phase = 'form';
+    if (found === undefined) {
+      notice = () => failureText({ kind: 'refused' });
+      return undefined;
+    }
+    errors = found;
+    await tick();
+    return Object.keys(found)[0];
+  }
+
   /** Shows the outcome of a write; the field to go on in, when one was wrong. */
   async function take(intent: Intent, answer: WriteResult<Value>): Promise<string | undefined> {
     if (closed()) {
@@ -174,74 +182,51 @@
       }
       return undefined;
     }
-    switch (answer.kind) {
-      case 'written':
-        previewed = intent === 'preview';
-        if (previewed) {
-          preview = differences(rows(valueOf(base)), rows(yours), t('admin.none'));
-          const count = preview.length;
-          result = () => (count === 0 ? t('admin.previewNone') : t('admin.previewSome', { count }));
-          phase = 'form';
-        } else {
-          const back = phase !== 'form';
-          done(intent, answer.version, answer.change === 'unchanged');
-          if (back) {
-            await show('form');
-          }
-        }
-        return undefined;
-      case 'conflict':
-        await settle(intent);
-        return undefined;
-      case 'secret': {
-        const { problem } = answer;
-        const { secret } = group;
+    if (answer.kind === 'written') {
+      previewed = intent === 'preview';
+      if (previewed) {
+        preview = differences(rows(valueOf(base)), rows(yours), t('admin.none'));
+        const count = preview.length;
+        result = () => (count === 0 ? t('admin.previewNone') : t('admin.previewSome', { count }));
         phase = 'form';
-        if (secret === undefined) {
-          notice = () => failureText({ kind: 'refused' });
-          return undefined;
+      } else {
+        const back = phase !== 'form';
+        done(intent, answer.version, answer.change === 'unchanged');
+        if (back) {
+          await show('form');
         }
-        errors = { [secret.field]: () => t(secret.texts[problem]) };
-        await tick();
-        return secret.field;
       }
-      case 'step-up-needed':
-        await show({ stepUp: intent });
-        return undefined;
-      case 'signed-out':
-        // Also when another tab has renewed the session: the frame finds out and loads the page again.
-        onsignedout();
-        return undefined;
-      case 'forbidden':
-        onforbidden();
-        return undefined;
-      case 'fields': {
-        const found = errorsOf(group, answer.fields);
-        phase = 'form';
-        if (found === undefined) {
-          notice = () => failureText({ kind: 'refused' });
-          return undefined;
-        }
-        errors = found;
-        await tick();
-        return Object.keys(found)[0];
+    } else if (answer.kind === 'conflict') {
+      await settle(intent);
+    } else if (answer.kind === 'step-up-needed') {
+      await show({ stepUp: intent });
+    } else if (answer.kind === 'signed-out') {
+      // Also when another tab has renewed the session: the frame finds out and loads the page again.
+      onsignedout();
+    } else if (answer.kind === 'forbidden') {
+      onforbidden();
+    } else if (answer.kind === 'secret') {
+      const { problem } = answer;
+      const { secret } = group;
+      return secret === undefined
+        ? correct(undefined)
+        : correct({ [secret.field]: () => t(secret.texts[problem]) });
+    } else if (answer.kind === 'fields') {
+      return correct(errorsOf(group, answer.fields));
+    } else {
+      // Every other kind is a failure, and `failureText` has a text for each: nothing ends in silence.
+      if (answer.kind === 'unreachable' && intent !== 'preview') {
+        lost = intent;
+        notice = () => t('admin.lost');
+      } else {
+        notice = () => failureText(answer);
       }
-      case 'unreachable':
-      case 'wait':
-      case 'locked':
-      case 'refused':
-        if (answer.kind === 'unreachable' && intent !== 'preview') {
-          lost = intent;
-          notice = () => t('admin.lost');
-        } else {
-          notice = () => failureText(answer);
-        }
-        if (typeof phase === 'object') {
-          // The password is confirmed; what is left is to try again.
-          await show(intent === 'reset' ? 'ask-reset' : 'form');
-        }
-        return undefined;
+      if (typeof phase === 'object') {
+        // The password is confirmed; what is left is to try again.
+        await show(intent === 'reset' ? 'ask-reset' : 'form');
+      }
     }
+    return undefined;
   }
 
   async function send(intent: Intent): Promise<string | undefined> {

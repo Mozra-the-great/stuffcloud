@@ -34,22 +34,14 @@
   const old = $derived(status === undefined ? 0 : outdated(status));
 
   function refuse(answer: SignedOut | Forbidden | WrongFields | Failure): void {
-    switch (answer.kind) {
-      case 'signed-out':
-        onsignedout();
-        break;
-      case 'forbidden':
-        onforbidden();
-        break;
-      case 'fields':
-        notice = () => failureText({ kind: 'refused' });
-        break;
-      case 'wait':
-      case 'locked':
-      case 'unreachable':
-      case 'refused':
-        notice = () => failureText(answer);
-        break;
+    if (answer.kind === 'signed-out') {
+      onsignedout();
+    } else if (answer.kind === 'forbidden') {
+      onforbidden();
+    } else {
+      // A wrong field is none of the visitor's; every other kind has a text of its own.
+      const failure: Failure = answer.kind === 'fields' ? { kind: 'refused' } : answer;
+      notice = () => failureText(failure);
     }
   }
 

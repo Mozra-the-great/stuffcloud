@@ -339,8 +339,9 @@ pub struct TokenWritten {
     pub secret: Option<String>,
     /// The other live tokens this write revoked (or would, in a dry run): after a revocation
     /// the tokens the revoked one made, directly or through others; after a change that
-    /// narrows the token, the children that no longer lie within it and what they made.
-    /// Absent when there are none.
+    /// narrows the token, the children that no longer lie within it and what they made; after a
+    /// create, the tokens that an expired token of the account had made, because a create deletes
+    /// the expired ones with what they made. Absent when there are none.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub cascaded: Vec<TokenDocument>,
 }

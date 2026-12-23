@@ -696,3 +696,29 @@ request that waits for the write lock while its account is demoted, in
 - **Helpers that write take a `Transaction`**, so the compiler refuses a write on the plain connection.
   The audit row of a refused request goes through `Database::begin` too; the last use of a token is the
   one write that does not.
+
+## Addendum: a lookup of a session never waits for a lock (2026-12-23, #348)
+
+The lookup of a session writes in three cases: it records the last use (at most once a minute), deletes
+an expired session, and withdraws a login or step-up from the future (#331). It waited up to 5 seconds
+for another process that held the write lock, with the one connection of the app in its hands, so
+everybody waited. Now it tries once, as the last use of an API token does (ADR 0023, addendum #337),
+and when the write fails, for a lock or for any other reason, the read decides:
+
+- **The last use is due:** the session is valid, the time stays as it was, the next request tries
+  again. A session in use can therefore end by the idle timeout when nothing could be written for that
+  long, less a minute (4 minutes with the shortest timeout, almost 8 hours with the default).
+  Accepted: it ends too early and never too late, the person logs in again, and an instance that
+  cannot write for minutes has a larger problem. Remembering the uses in memory would be a second
+  source of truth for the end of a session.
+- **The session has expired:** it is refused, each time. The row stays until a lookup or the periodic
+  purge gets the lock, and that writes the audit row.
+- **The login or step-up lies in the future:** it counts for nothing in this request. It could count
+  later only when no lookup got the lock until the clock had caught up, which is the case of a
+  session that nobody used in that time: #331 leaves that one alone too.
+
+The app logs such a failure at most once a minute. Every other write of a session (login, rotation,
+logout, reset) keeps the 5 seconds and is an error when it fails; none is skipped.
+
+**The hash of a token is a type of its own** whose debug output is `TokenHash(<redacted>)`, so no struct
+that holds one can bring it into a log.

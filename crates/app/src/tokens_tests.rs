@@ -418,8 +418,8 @@ fn the_grantor_of_a_request() {
     let session = Authentication::Session(Session {
         id: 1,
         user: user.clone(),
-        token_hash: [0; 32],
-        csrf_hash: [0; 32],
+        token_hash: [0; 32].into(),
+        csrf_hash: [0; 32].into(),
         created_at: NOW,
         last_seen_at: NOW,
         stepped_up_at: None,
@@ -434,14 +434,14 @@ fn the_grantor_of_a_request() {
         scopes,
         token_id: 9,
         expires_at: Some(NOW + 5),
-        token_hash: [7; 32],
+        token_hash: [7; 32].into(),
     });
     let grantor = Grantor::of(&token, NOW);
     assert_eq!(
         grantor.acting(),
         Some(ActingToken {
             id: 9,
-            hash: [7; 32]
+            hash: [7; 32].into()
         })
     );
     let Grantor::Token {
@@ -455,7 +455,7 @@ fn the_grantor_of_a_request() {
     };
     assert_eq!(expires_at, Some(NOW + 5));
     assert_eq!(token_id, 9);
-    assert_eq!(token_hash, [7; 32]);
+    assert_eq!(token_hash, [7; 32].into());
     // Within the owner's role: the admin scope of a user's token grants nothing.
     assert_eq!(
         has,

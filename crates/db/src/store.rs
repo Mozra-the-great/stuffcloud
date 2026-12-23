@@ -303,6 +303,15 @@ fn marker(conn: &Connection) -> Result<Option<i64>, DbError> {
     Ok(value.map(|text| text.parse().unwrap_or_default()))
 }
 
+/// Whether anything was ever written: then the bootstrap applies nothing.
+fn has_data(conn: &Connection) -> Result<bool, DbError> {
+    Ok(conn.query_row(
+        "SELECT EXISTS (SELECT 1 FROM resources) OR EXISTS (SELECT 1 FROM audit_log)",
+        [],
+        |row| row.get(0),
+    )?)
+}
+
 /// Commits, or rolls back for a dry run.
 pub(crate) fn finish(tx: Transaction<'_>, dry_run: bool) -> Result<(), DbError> {
     if dry_run {
@@ -404,6 +413,20 @@ impl Database {
         marker(&*self.lock()?)
     }
 
+    /// Whether the bootstrap is still to come: it has not run, and the database is as empty as it
+    /// needs it to be. A write from outside the app would take that away, and the instance would
+    /// start without its first admin, its token and its settings, so the command line writes
+    /// nothing while this holds (#348). A database with data but without the record of a bootstrap
+    /// is not waiting for one.
+    ///
+    /// # Errors
+    ///
+    /// [`DbError::Sqlite`] or [`DbError::Poisoned`].
+    pub fn awaits_bootstrap(&self) -> Result<bool, DbError> {
+        let conn = self.lock()?;
+        Ok(marker(&conn)?.is_none() && !has_data(&conn)?)
+    }
+
     /// Applies the bootstrap writes `(kind, key, body)` and creates the first admin (the local
     /// break-glass admin, SPEC 10.7) exactly once: on the first start with an empty database,
     /// all in one transaction, together with the record that the bootstrap ran. Every later
@@ -440,17 +463,12 @@ impl Database {
         if let Some(at) = marker(&tx)? {
             return Ok(BootstrapOutcome::AlreadyDone { at });
         }
-        let has_data: bool = tx.query_row(
-            "SELECT EXISTS (SELECT 1 FROM resources) OR EXISTS (SELECT 1 FROM audit_log)",
-            [],
-            |row| row.get(0),
-        )?;
         let ctx = WriteContext {
             now,
             actor: Some(BOOTSTRAP_ACTOR.to_owned()),
             dry_run: false,
         };
-        let outcome = if has_data {
+        let outcome = if has_data(&tx)? {
             BootstrapOutcome::NotEmpty
         } else {
             let mut changes = Vec::with_capacity(writes.len());
@@ -940,6 +958,33 @@ mod tests {
                 db.bootstrap(&[], None, 6).unwrap(),
                 BootstrapOutcome::AlreadyDone { at: 5 }
             );
+        }
+    }
+
+    /// #348: only a database that the bootstrap would still fill is waiting for it.
+    #[test]
+    fn a_database_awaits_the_bootstrap_until_it_has_run_or_holds_data() {
+        let (_dir, fresh) = db();
+        assert!(fresh.awaits_bootstrap().unwrap());
+        let _ = fresh.bootstrap(&[], None, 7).unwrap();
+        assert!(!fresh.awaits_bootstrap().unwrap());
+        for (statement, waits) in [
+            (
+                "INSERT INTO instance_state (name, value) VALUES ('other', '1')",
+                true,
+            ),
+            (
+                "INSERT INTO instance_state (name, value) VALUES ('bootstrapped_at', '1')",
+                false,
+            ),
+            (
+                "INSERT INTO audit_log (at, action, kind, key) VALUES (1, 'x', 'y', 'z')",
+                false,
+            ),
+        ] {
+            let (_dir, db) = db();
+            db.lock().unwrap().execute_batch(statement).unwrap();
+            assert_eq!(db.awaits_bootstrap().unwrap(), waits, "{statement}");
         }
     }
 

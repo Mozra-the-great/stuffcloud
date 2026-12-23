@@ -236,8 +236,8 @@ fn authentication(caller: &Caller, id: i64, now: i64) -> Authentication {
         Caller::Session { role, kind, fresh } => Authentication::Session(Session {
             id,
             user: user(id, *role, *kind),
-            token_hash: [0; 32],
-            csrf_hash: [0; 32],
+            token_hash: [0; 32].into(),
+            csrf_hash: [0; 32].into(),
             created_at: if *fresh { now } else { 0 },
             last_seen_at: 0,
             stepped_up_at: None,
@@ -247,7 +247,7 @@ fn authentication(caller: &Caller, id: i64, now: i64) -> Authentication {
             scopes: Scopes::parse(scopes.iter().copied()).unwrap(),
             token_id: id,
             expires_at: None,
-            token_hash: [0; 32],
+            token_hash: [0; 32].into(),
         }),
     }
 }

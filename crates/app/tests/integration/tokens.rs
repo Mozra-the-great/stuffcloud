@@ -980,6 +980,54 @@ async fn narrowing_a_token_revokes_the_children_it_no_longer_covers() {
     assert!(alive(&app, &parent).await);
 }
 
+/// #348: a create deletes the account's expired tokens with what they made. A child whose expiry was
+/// lifted still worked, and nothing said that it was gone.
+#[tokio::test]
+async fn a_create_names_the_live_tokens_that_go_with_an_expired_one() {
+    let app = TestApp::frozen(Policy::Production);
+    let maker = app.service_token("robot", Role::User, &["tokens:write", "sites:read"]);
+    let robot = user_id(&app, "robot");
+    let ends = app.state.now_millis() + 10_000;
+    let parent = app.token_for(robot, "parent", &["tokens:write", "sites:read"], Some(ends));
+    let short = app
+        .call(
+            Method::PUT,
+            &format!("{TOKENS}/child"),
+            &[bearer(&parent)],
+            Some(&json!({
+                "scopes": ["sites:read"],
+                "expires_at": format_timestamp(ends - 5_000).unwrap(),
+            })),
+        )
+        .await;
+    assert_eq!(short.status.as_u16(), 201, "{}", short.text());
+    // Lifted by somebody whom the parent's limit does not bind.
+    let _same = app.token_for(robot, "child", &["sites:read"], None);
+    app.clock.advance(10_000);
+    let body = json!({"scopes": ["sites:read"], "expires_at": null});
+    let would = app
+        .call(
+            Method::PUT,
+            &format!("{TOKENS}/new?dry_run=true"),
+            &[bearer(&maker)],
+            Some(&body),
+        )
+        .await;
+    assert_eq!(names_of(&would.json()["cascaded"]), ["child"]);
+    let made = app
+        .call(
+            Method::PUT,
+            &format!("{TOKENS}/new"),
+            &[bearer(&maker)],
+            Some(&body),
+        )
+        .await;
+    assert_eq!(made.status.as_u16(), 201, "{}", made.text());
+    assert_eq!(names_of(&made.json()["cascaded"]), ["child"]);
+    let left = app.db.tokens_of(robot, app.state.now_millis()).unwrap();
+    assert!(left.iter().all(|token| token.name != "child"));
+}
+
 #[tokio::test]
 async fn an_earlier_expiry_revokes_the_children_that_would_outlive_it() {
     let app = TestApp::new(Policy::Production);

@@ -22,8 +22,15 @@ fn call(args: &[&str], env: &MapEnvironment) -> (u8, String, String) {
     )
 }
 
-/// A configured, migrated instance.
+/// A configured instance whose first start has succeeded.
 fn instance() -> (tempfile::TempDir, MapEnvironment, Database) {
+    let (dir, env, db) = migrated();
+    let _ = db.bootstrap(&[], None, 1).unwrap();
+    (dir, env, db)
+}
+
+/// A configured, migrated instance: what a first start leaves that stopped at its bootstrap.
+fn migrated() -> (tempfile::TempDir, MapEnvironment, Database) {
     let dir = tempfile::tempdir().unwrap();
     let env = MapEnvironment::default()
         .with("STUFFCLOUD_APP_URL", "https://app.example.com")
@@ -260,6 +267,58 @@ fn the_operator_may_issue_a_persons_token() {
     assert!(active(&db, &secret_of(&made)));
     let dry = ok(&["token", "put", "alice", "other", "--dry-run"], &env);
     assert!(dry.get("secret").is_none());
+}
+
+/// #348: a command between a first start that failed on its bootstrap file and the corrected one
+/// made the database count as used, and the instance started without its first admin.
+#[test]
+fn nothing_is_written_before_the_first_start_has_succeeded() {
+    let (_dir, env, db) = migrated();
+    for args in [
+        &["service-account", "put", "robot", "admin"][..],
+        &["service-account", "put", "robot", "admin", "--dry-run"][..],
+        &["service-account", "delete", "robot"][..],
+        &["token", "put", "robot", "x"][..],
+        &["token", "rotate", "robot", "x"][..],
+        &["token", "revoke", "robot", "x"][..],
+        &["token", "revoke-all", "robot"][..],
+    ] {
+        assert_eq!(failed(args, &env), NOT_BOOTSTRAPPED, "{args:?}");
+    }
+    // Reading is no harm, and the bootstrap still finds what it needs.
+    assert_eq!(
+        ok(&["token", "list"], &env)["tokens"],
+        serde_json::json!([])
+    );
+    assert_eq!(
+        ok(&["service-account", "list"], &env)["service_accounts"],
+        serde_json::json!([])
+    );
+    assert!(matches!(
+        db.bootstrap(&[], None, 1).unwrap(),
+        stuffcloud_db::BootstrapOutcome::Applied { .. }
+    ));
+    let made = ok(&["service-account", "put", "robot", "admin"], &env);
+    assert_eq!(made["result"], "created");
+}
+
+/// A database with accounts but without the record of a bootstrap can be repaired: no bootstrap
+/// would fill it any more.
+#[test]
+fn a_database_with_data_can_be_repaired_without_a_bootstrap() {
+    let (_dir, env, db) = migrated();
+    let _ = db
+        .create_user(
+            "robot",
+            stuffcloud_core::session::UserKind::Service,
+            Role::User,
+            None,
+            1,
+        )
+        .unwrap();
+    assert!(db.bootstrapped_at().unwrap().is_none());
+    let made = ok(&["token", "put", "robot", "x"], &env);
+    assert!(active(&db, &secret_of(&made)));
 }
 
 #[test]

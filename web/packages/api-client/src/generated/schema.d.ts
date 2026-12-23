@@ -956,6 +956,11 @@ export interface components {
         };
         /** @description The answer to a write of an account. */
         readonly AdminAccountWritten: {
+            /**
+             * @description The API tokens counted in `ended`, with their owners and scopes; never a secret. Absent when
+             *     there are none.
+             */
+            readonly affected_tokens?: readonly components["schemas"]["TokenDocument"][];
             /** @description Every field that changed (or would change). */
             readonly diff: readonly components["schemas"]["FieldChange"][];
             /** @description Whether this was a dry run (then nothing was changed). */
@@ -1286,8 +1291,16 @@ export interface components {
         };
         /** @description A pending invitation (`GET`, never with its token). */
         readonly InvitationView: {
+            /**
+             * @description The same with the credential, as the audit log names it: `user:<id>/session` or
+             *     `user:<id>/token:<id>`. Absent for the operator, or when that entry is gone.
+             * @example user:1/token:7
+             */
+            readonly actor?: string | null;
             /** @description Creation time (RFC 3339, UTC). */
             readonly created_at: string;
+            /** @description The login name of the admin who made it. Absent: the operator did, on the host. */
+            readonly created_by?: string | null;
             /** @description The only e-mail address that may use it, if any. */
             readonly email?: string | null;
             /** @description Expiry (RFC 3339, UTC). */
@@ -1632,6 +1645,12 @@ export interface components {
              */
             readonly id: number;
             /**
+             * @description `true`: the resource is managed as code, so a change by hand lasts only until the configuration
+             *     is applied again. Warn before such a change; nothing is refused. Set and cleared with
+             *     `?managed=true|false` of a `PUT`. Absent: it is not.
+             */
+            readonly managed?: boolean;
+            /**
              * @description The stored secrets of the resource by field name (for `{"stored": true}`): that and when each
              *     was set, and whether it can be used. Absent when there are none.
              */
@@ -1842,6 +1861,12 @@ export interface components {
         };
         /** @description The answer to a write of a service account. */
         readonly ServiceAccountWritten: {
+            /**
+             * @description After a change of the role: the live tokens this revoked (or would, in a dry run): those of the
+             *     account beyond the new role, and what its tokens made beyond it, also for other accounts. Absent
+             *     when there are none.
+             */
+            readonly affected_tokens?: readonly components["schemas"]["TokenDocument"][];
             /** @description Every field that changed (or would change). */
             readonly diff: readonly components["schemas"]["FieldChange"][];
             /** @description Whether this was a dry run (then nothing was changed). */
@@ -5665,6 +5690,8 @@ export interface operations {
             readonly query?: {
                 /** @description Validate and report the diff, change nothing */
                 readonly dry_run?: boolean;
+                /** @description Set (true) or clear (false) the mark "managed as code" (meta.managed); without it the mark stays as it is */
+                readonly managed?: boolean;
             };
             readonly header?: {
                 /** @description Write only if the current ETag matches */
@@ -5872,6 +5899,8 @@ export interface operations {
             readonly query?: {
                 /** @description Validate and report the diff, change nothing */
                 readonly dry_run?: boolean;
+                /** @description Set (true) or clear (false) the mark "managed as code" (meta.managed); without it the mark stays as it is */
+                readonly managed?: boolean;
             };
             readonly header?: {
                 /** @description Write only if the current ETag matches */
@@ -6079,6 +6108,8 @@ export interface operations {
             readonly query?: {
                 /** @description Validate and report the diff, change nothing */
                 readonly dry_run?: boolean;
+                /** @description Set (true) or clear (false) the mark "managed as code" (meta.managed); without it the mark stays as it is */
+                readonly managed?: boolean;
             };
             readonly header?: {
                 /** @description Write only if the current ETag matches */
@@ -6304,6 +6335,8 @@ export interface operations {
             readonly query?: {
                 /** @description Validate and report the diff, change nothing */
                 readonly dry_run?: boolean;
+                /** @description Set (true) or clear (false) the mark "managed as code" (meta.managed); without it the mark stays as it is */
+                readonly managed?: boolean;
             };
             readonly header?: {
                 /** @description Write only if the current ETag matches */
@@ -6520,6 +6553,8 @@ export interface operations {
             readonly query?: {
                 /** @description Validate and report the diff, change nothing */
                 readonly dry_run?: boolean;
+                /** @description Set (true) or clear (false) the mark "managed as code" (meta.managed); without it the mark stays as it is */
+                readonly managed?: boolean;
             };
             readonly header?: {
                 /** @description Write only if the current ETag matches */
@@ -6727,6 +6762,8 @@ export interface operations {
             readonly query?: {
                 /** @description Validate and report the diff, change nothing */
                 readonly dry_run?: boolean;
+                /** @description Set (true) or clear (false) the mark "managed as code" (meta.managed); without it the mark stays as it is */
+                readonly managed?: boolean;
             };
             readonly header?: {
                 /** @description Write only if the current ETag matches */

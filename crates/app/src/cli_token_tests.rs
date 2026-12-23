@@ -359,8 +359,26 @@ fn a_database_with_data_can_be_repaired_without_a_bootstrap() {
 fn a_role_change_of_a_service_account_names_the_tokens() {
     let (_dir, env, _db) = instance();
     let _ = ok(&["service-account", "put", "robot", "admin"], &env);
+    let in_30_days = stuffcloud_core::api_token::format_timestamp(
+        SystemClock
+            .now_millis()
+            .saturating_add(30_i64.saturating_mul(stuffcloud_core::api_token::DAY_MS)),
+    )
+    .unwrap();
     for (name, scope) in [("high", "admin:settings:write"), ("low", "sites:read")] {
-        let _ = ok(&["token", "put", "robot", name, "--scope", scope], &env);
+        let _ = ok(
+            &[
+                "token",
+                "put",
+                "robot",
+                name,
+                "--scope",
+                scope,
+                "--expires",
+                &in_30_days,
+            ],
+            &env,
+        );
     }
     let lower = ["service-account", "put", "robot", "user"];
     let dry = ok(&[&lower[..], &["--dry-run"]].concat(), &env);

@@ -11,7 +11,7 @@ same gates but not listed. WASM modules, ML models, fonts and data files that
 come from neither package manager are in
 [`THIRD-PARTY-ASSETS.md`](THIRD-PARTY-ASSETS.md).
 
-## Rust (305)
+## Rust (306)
 
 | Name | Version | License | Source |
 |---|---|---|---|
@@ -141,7 +141,7 @@ come from neither package manager are in
 | lazy_static | 1.5.1 | MIT OR Apache-2.0 | [crates.io](https://crates.io/crates/lazy_static/1.5.1) |
 | lettre | 0.11.26 | MIT | [crates.io](https://crates.io/crates/lettre/0.11.26) |
 | libc | 0.2.191 | MIT OR Apache-2.0 | [crates.io](https://crates.io/crates/libc/0.2.191) |
-| libsqlite3-sys | 0.40.0 | MIT | [crates.io](https://crates.io/crates/libsqlite3-sys/0.40.0) |
+| libsqlite3-sys | 0.41.0 | MIT | [crates.io](https://crates.io/crates/libsqlite3-sys/0.41.0) |
 | litemap | 0.8.3 | Unicode-3.0 | [crates.io](https://crates.io/crates/litemap/0.8.3) |
 | lock_api | 0.4.14 | MIT OR Apache-2.0 | [crates.io](https://crates.io/crates/lock_api/0.4.14) |
 | log | 0.4.35 | MIT OR Apache-2.0 | [crates.io](https://crates.io/crates/log/0.4.35) |
@@ -199,9 +199,9 @@ come from neither package manager are in
 | ring | 0.17.14 | Apache-2.0 AND ISC | [crates.io](https://crates.io/crates/ring/0.17.14) |
 | rsa | 0.10.0 | MIT OR Apache-2.0 | [crates.io](https://crates.io/crates/rsa/0.10.0) |
 | rsqlite-vfs | 0.2.0 | MIT | [crates.io](https://crates.io/crates/rsqlite-vfs/0.2.0) |
-| rusqlite | 0.43.0 | MIT | [crates.io](https://crates.io/crates/rusqlite/0.43.0) |
+| rusqlite | 0.44.0 | MIT | [crates.io](https://crates.io/crates/rusqlite/0.44.0) |
 | rusticata-macros | 4.1.0 | MIT/Apache-2.0 | [crates.io](https://crates.io/crates/rusticata-macros/4.1.0) |
-| rustls | 0.23.48 | Apache-2.0 OR ISC OR MIT | [crates.io](https://crates.io/crates/rustls/0.23.48) |
+| rustls | 0.23.49 | Apache-2.0 OR ISC OR MIT | [crates.io](https://crates.io/crates/rustls/0.23.49) |
 | rustls-native-certs | 0.8.5 | Apache-2.0 OR ISC OR MIT | [crates.io](https://crates.io/crates/rustls-native-certs/0.8.5) |
 | rustls-pki-types | 1.16.0 | MIT OR Apache-2.0 | [crates.io](https://crates.io/crates/rustls-pki-types/1.16.0) |
 | rustls-webpki | 0.103.17 | ISC | [crates.io](https://crates.io/crates/rustls-webpki/0.103.17) |
@@ -234,7 +234,7 @@ come from neither package manager are in
 | smallvec | 1.16.6 | MIT OR Apache-2.0 | [crates.io](https://crates.io/crates/smallvec/1.16.6) |
 | socket2 | 0.6.5 | MIT OR Apache-2.0 | [crates.io](https://crates.io/crates/socket2/0.6.5) |
 | spki | 0.8.1 | Apache-2.0 OR MIT | [crates.io](https://crates.io/crates/spki/0.8.1) |
-| sqlite-wasm-rs | 0.6.3 | MIT | [crates.io](https://crates.io/crates/sqlite-wasm-rs/0.6.3) |
+| sqlite-wasm-rs | 0.7.1 | MIT | [crates.io](https://crates.io/crates/sqlite-wasm-rs/0.7.1) |
 | stable_deref_trait | 1.2.1 | MIT OR Apache-2.0 | [crates.io](https://crates.io/crates/stable_deref_trait/1.2.1) |
 | strsim | 0.11.1 | MIT | [crates.io](https://crates.io/crates/strsim/0.11.1) |
 | subtle | 2.6.1 | BSD-3-Clause | [crates.io](https://crates.io/crates/subtle/2.6.1) |
@@ -255,18 +255,18 @@ come from neither package manager are in
 | tinyvec | 1.13.3 | Zlib OR Apache-2.0 OR MIT | [crates.io](https://crates.io/crates/tinyvec/1.13.3) |
 | tls_codec | 0.4.2 | Apache-2.0 OR MIT | [crates.io](https://crates.io/crates/tls_codec/0.4.2) |
 | tls_codec_derive | 0.4.2 | Apache-2.0 OR MIT | [crates.io](https://crates.io/crates/tls_codec_derive/0.4.2) |
-| tokio | 1.54.1 | MIT | [crates.io](https://crates.io/crates/tokio/1.54.1) |
+| tokio | 1.55.0 | MIT | [crates.io](https://crates.io/crates/tokio/1.55.0) |
 | tokio-macros | 2.7.2 | MIT | [crates.io](https://crates.io/crates/tokio-macros/2.7.2) |
 | tokio-rustls | 0.26.6 | MIT OR Apache-2.0 | [crates.io](https://crates.io/crates/tokio-rustls/0.26.6) |
 | tower | 0.5.3 | MIT | [crates.io](https://crates.io/crates/tower/0.5.3) |
 | tower-http | 0.7.1 | MIT | [crates.io](https://crates.io/crates/tower-http/0.7.1) |
 | tower-layer | 0.3.3 | MIT | [crates.io](https://crates.io/crates/tower-layer/0.3.3) |
 | tower-service | 0.3.3 | MIT | [crates.io](https://crates.io/crates/tower-service/0.3.3) |
-| tracing | 0.1.44 | MIT | [crates.io](https://crates.io/crates/tracing/0.1.44) |
-| tracing-attributes | 0.1.31 | MIT | [crates.io](https://crates.io/crates/tracing-attributes/0.1.31) |
+| tracing | 0.1.45 | MIT | [crates.io](https://crates.io/crates/tracing/0.1.45) |
+| tracing-attributes | 0.1.32 | MIT | [crates.io](https://crates.io/crates/tracing-attributes/0.1.32) |
 | tracing-core | 0.1.36 | MIT | [crates.io](https://crates.io/crates/tracing-core/0.1.36) |
 | tracing-serde | 0.2.0 | MIT | [crates.io](https://crates.io/crates/tracing-serde/0.2.0) |
-| tracing-subscriber | 0.3.23 | MIT | [crates.io](https://crates.io/crates/tracing-subscriber/0.3.23) |
+| tracing-subscriber | 0.3.24 | MIT | [crates.io](https://crates.io/crates/tracing-subscriber/0.3.24) |
 | typenum | 1.20.1 | MIT OR Apache-2.0 | [crates.io](https://crates.io/crates/typenum/1.20.1) |
 | unicode-ident | 1.0.27 | (MIT OR Apache-2.0) AND Unicode-3.0 | [crates.io](https://crates.io/crates/unicode-ident/1.0.27) |
 | unicode-normalization | 0.1.26 | (MIT OR Apache-2.0) AND Unicode-3.0 | [crates.io](https://crates.io/crates/unicode-normalization/0.1.26) |
@@ -291,6 +291,7 @@ come from neither package manager are in
 | windows-core | 0.62.2 | MIT OR Apache-2.0 | [crates.io](https://crates.io/crates/windows-core/0.62.2) |
 | windows-implement | 0.60.2 | MIT OR Apache-2.0 | [crates.io](https://crates.io/crates/windows-implement/0.60.2) |
 | windows-interface | 0.59.3 | MIT OR Apache-2.0 | [crates.io](https://crates.io/crates/windows-interface/0.59.3) |
+| windows-link | 0.101.0 | MIT OR Apache-2.0 | [crates.io](https://crates.io/crates/windows-link/0.101.0) |
 | windows-link | 0.2.1 | MIT OR Apache-2.0 | [crates.io](https://crates.io/crates/windows-link/0.2.1) |
 | windows-result | 0.4.1 | MIT OR Apache-2.0 | [crates.io](https://crates.io/crates/windows-result/0.4.1) |
 | windows-strings | 0.5.1 | MIT OR Apache-2.0 | [crates.io](https://crates.io/crates/windows-strings/0.5.1) |
@@ -349,7 +350,7 @@ come from neither package manager are in
 | @types/estree | 1.0.10 | MIT | [npm](https://www.npmjs.com/package/@types/estree/v/1.0.10) |
 | @types/node | 24.19.5 | MIT | [npm](https://www.npmjs.com/package/@types/node/v/24.19.5) |
 | @types/trusted-types | 2.0.7 | MIT | [npm](https://www.npmjs.com/package/@types/trusted-types/v/2.0.7) |
-| @typescript-eslint/types | 8.75.0 | MIT | [npm](https://www.npmjs.com/package/@typescript-eslint/types/v/8.75.0) |
+| @typescript-eslint/types | 8.76.0 | MIT | [npm](https://www.npmjs.com/package/@typescript-eslint/types/v/8.76.0) |
 | acorn | 8.19.0 | MIT | [npm](https://www.npmjs.com/package/acorn/v/8.19.0) |
 | aria-query | 5.3.1 | Apache-2.0 | [npm](https://www.npmjs.com/package/aria-query/v/5.3.1) |
 | axobject-query | 4.1.0 | Apache-2.0 | [npm](https://www.npmjs.com/package/axobject-query/v/4.1.0) |
@@ -366,7 +367,7 @@ come from neither package manager are in
 | locate-character | 3.0.0 | MIT | [npm](https://www.npmjs.com/package/locate-character/v/3.0.0) |
 | long | 5.3.2 | Apache-2.0 | [npm](https://www.npmjs.com/package/long/v/5.3.2) |
 | magic-string | 0.30.21 | MIT | [npm](https://www.npmjs.com/package/magic-string/v/0.30.21) |
-| marked | 18.4.1 | MIT | [npm](https://www.npmjs.com/package/marked/v/18.4.1) |
+| marked | 18.4.2 | MIT | [npm](https://www.npmjs.com/package/marked/v/18.4.2) |
 | onnxruntime-common | 1.31.1 | MIT | [npm](https://www.npmjs.com/package/onnxruntime-common/v/1.31.1) |
 | onnxruntime-web | 1.31.1 | MIT | [npm](https://www.npmjs.com/package/onnxruntime-web/v/1.31.1) |
 | openapi-fetch | 0.17.0 | MIT | [npm](https://www.npmjs.com/package/openapi-fetch/v/0.17.0) |
@@ -376,7 +377,7 @@ come from neither package manager are in
 | pdfjs-dist | 6.5.438 | Apache-2.0 | [npm](https://www.npmjs.com/package/pdfjs-dist/v/6.5.438) |
 | platform | 1.3.6 | MIT | [npm](https://www.npmjs.com/package/platform/v/1.3.6) |
 | protobufjs | 7.6.6 | BSD-3-Clause | [npm](https://www.npmjs.com/package/protobufjs/v/7.6.6) |
-| svelte | 5.60.2 | MIT | [npm](https://www.npmjs.com/package/svelte/v/5.60.2) |
+| svelte | 5.61.1 | MIT | [npm](https://www.npmjs.com/package/svelte/v/5.61.1) |
 | tslib | 1.14.1 | 0BSD | [npm](https://www.npmjs.com/package/tslib/v/1.14.1) |
 | undici-types | 7.24.6 | MIT | [npm](https://www.npmjs.com/package/undici-types/v/7.24.6) |
 | uqr | 0.1.3 | MIT | [npm](https://www.npmjs.com/package/uqr/v/0.1.3) |

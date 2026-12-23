@@ -1,5 +1,4 @@
 import DOMPurify from 'dompurify';
-import { markdownToHtml } from './parse.ts';
 
 /**
  * Markdown to safe HTML, for the preview and for copying.
@@ -148,11 +147,6 @@ export function sanitiseHtml(html: string): string {
     RETURN_DOM_FRAGMENT: false,
     RETURN_TRUSTED_TYPE: false,
   });
-}
-
-/** The sanitised HTML of a Markdown text (what "copy as HTML" puts on the clipboard). */
-export function renderMarkdown(source: string): string {
-  return sanitiseHtml(markdownToHtml(source));
 }
 
 // -- the preview ---------------------------------------------------------------------------

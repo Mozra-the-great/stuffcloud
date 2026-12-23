@@ -181,6 +181,14 @@ Raised with the npm minor/patch group of #324 (marked 18.4.1, svelte 5.60.2 and 
 so the growth comes with `marked`, which only this tool loads. The unit-test build, the larger one, measures 44470 B (43.43 KiB) in CI, 438 B over the old budget;
 the rule (plus 15 %) applied to it gives 49.94 KiB, rounded up to 50. The parser is what the tool is for and cannot be loaded later.
 
+Changed with the npm minor/patch group of #413 (marked 18.4.2, svelte 5.61.1, vite 8.4.4 with rolldown 1.5.1 and four more): `markdown` from 50 to 32 KiB of
+script and from 18 to 21 KiB of assets. marked 18.4.2 fixes about twenty parser rules, and its one prebuilt file grows from 17741 to 18885 B gzip; the
+worker that holds it goes from 17743 to 18692 B, 260 B over the old budget, and nothing in it can be left out or loaded later. The page chunk held a second copy
+of the parser that only the tests called; without it the script falls from 44986 to 27645 B in the unit-test build (43092 to 25754 B in `pnpm perf:build`), so
+the tool as a whole is 16 KiB smaller. Both budgets are the rule (plus 15 %) on the larger build. rolldown 1.5 also moves Svelte's `$state.snapshot` from the shell into the
+chunk of kern's slider, which put `image-convert` 11 B over its 37 KiB; `image-convert` and `image-pixelate` no longer call it (their settings are plain derived
+objects), and `image-convert` measures 37328 B (37412 B before).
+
 Added with the two converters of T-11 (#16, [ADR 0013](adr/0013-pdf-tools.md) addendum), measured on the production build of the
 branch (the unit-test build, the larger of the two, plus the 140 B a Linux CI build adds, rounded up to a whole KiB):
 

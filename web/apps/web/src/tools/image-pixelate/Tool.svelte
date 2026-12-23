@@ -230,8 +230,8 @@
     const mine = generation;
     preview = preview.kind === 'ready' ? preview : { kind: 'loading' };
     try {
-      // A plain copy: the settings are reactive proxies, which a worker message cannot carry.
-      const output = await renderPixelFile(pool(), current.file, $state.snapshot(settings));
+      // `settings` is a derived value, a plain object of its own: a worker message can carry it.
+      const output = await renderPixelFile(pool(), current.file, settings);
       if (mine !== generation) {
         return;
       }
@@ -311,7 +311,7 @@
       return;
     }
     const key = settingsKey;
-    const chosen = $state.snapshot(settings);
+    const chosen = settings;
     forgetResult();
     outdated = false;
     error = '';

@@ -194,3 +194,16 @@ write-only value that is stored encrypted (ADR 0010, addendum "how write-only se
 It is bound to `host`, `port` and `security`: whoever changes one of them enters the password again, and a
 change made in the database makes it unusable (`security` and the second half since #366, ADR 0010,
 addendum "a stored secret is bound to its server"). A stored password that cannot be opened turns mail off, and a queued mail that needs it is not retried.
+
+## Addendum: the provider of the test servers (2026-12-23, #411)
+
+rustls 0.23.49 also deprecates `ServerConfig::builder()` and `ClientConfig::builder()`, the selection
+by crate feature that the addendum of 2026-12-09 relied on in the tests; what stays is
+`builder_with_provider()`. The provider itself does not change.
+
+- **Product:** nothing changes. `lettre` names its `ring` provider in `builder_with_provider()` already.
+- **Tests:** the fake SMTP servers of `crates/mail/tests/transport/tls.rs` put the `ring` provider
+  together from the parts rustls exports (cipher suites, key exchange groups, key loading) and take
+  their randomness from `getrandom`. `ring::default_provider()` is still called nowhere, and nothing
+  is allowed or expected for it. The servers no longer install a process-wide provider as a side
+  effect, so the client under test uses the one `lettre` builds itself, as in the product.

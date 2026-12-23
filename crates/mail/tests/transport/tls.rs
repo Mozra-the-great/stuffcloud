@@ -7,21 +7,59 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use crate::support::{Fake, Next, PASSWORD, PLAIN_CREDENTIALS, Script, USERNAME, mail, session};
-use rustls::ServerConfig;
+use rustls::crypto::{
+    CryptoProvider, GetRandomFailed, KeyProvider, SecureRandom, WebPkiSupportedAlgorithms, ring,
+};
 use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer};
+use rustls::{ServerConfig, sign::SigningKey};
 use stuffcloud_core::smtp::SmtpSecurity;
 use stuffcloud_mail::{FailureKind, Login, Password, SmtpTransport, Transport};
 use tokio_rustls::TlsAcceptor;
+
+/// The two parts of a `ring` provider that rustls keeps private.
+#[derive(Debug)]
+struct RingParts;
+
+impl SecureRandom for RingParts {
+    fn fill(&self, bytes: &mut [u8]) -> Result<(), GetRandomFailed> {
+        getrandom::fill(bytes).map_err(|_| GetRandomFailed)
+    }
+}
+
+impl KeyProvider for RingParts {
+    fn load_private_key(
+        &self,
+        key: PrivateKeyDer<'static>,
+    ) -> Result<Arc<dyn SigningKey>, rustls::Error> {
+        ring::sign::any_supported_type(&key)
+    }
+}
+
+/// The fake servers' provider: `ring`, like the client `lettre` builds (ADR 0015, addendum
+/// 2026-12-23), put together from its public parts. `ring::default_provider()` and, since rustls
+/// 0.23.49, `ServerConfig::builder()` are deprecated and called nowhere in this repository.
+fn ring_provider() -> CryptoProvider {
+    CryptoProvider {
+        cipher_suites: ring::DEFAULT_CIPHER_SUITES.to_vec(),
+        kx_groups: ring::DEFAULT_KX_GROUPS.to_vec(),
+        // Only for checking the peer's certificate; these servers never ask the client for one.
+        signature_verification_algorithms: WebPkiSupportedAlgorithms {
+            all: &[],
+            mapping: &[],
+        },
+        secure_random: &RingParts,
+        key_provider: &RingParts,
+    }
+}
 
 /// A TLS acceptor with a fresh self-signed certificate for `name`, and that certificate as PEM.
 fn pki(name: &str) -> (TlsAcceptor, Vec<u8>) {
     let certified = rcgen::generate_simple_self_signed(vec![name.to_owned()]).unwrap();
     let certificate: CertificateDer<'static> = certified.cert.der().clone();
     let key = PrivatePkcs8KeyDer::from(certified.signing_key.serialize_der());
-    // The provider is the one the crate features name (only `ring` is enabled, ADR 0015 addendum
-    // 2026-12-09), the same one `lettre` takes for the client: `ring::default_provider()` is
-    // deprecated since rustls 0.23.48 and is not called by name anywhere in this repository.
-    let config = ServerConfig::builder()
+    let config = ServerConfig::builder_with_provider(Arc::new(ring_provider()))
+        .with_safe_default_protocol_versions()
+        .unwrap()
         .with_no_client_auth()
         .with_single_cert(vec![certificate], PrivateKeyDer::Pkcs8(key))
         .unwrap();

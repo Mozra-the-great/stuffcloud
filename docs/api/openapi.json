@@ -2403,7 +2403,7 @@
             }
           },
           "403": {
-            "description": "The account lacks the permission admin:users:write, the request is an API token's (only a browser session may ask), the session needs a fresh step-up (step-up-required), the account is a service account or an admin account (their links come only from `stuffcloud-app reset-link`), or the Origin or CSRF check failed",
+            "description": "The account lacks the permission admin:users:write, the request is an API token's (only a browser session may ask), the session needs a fresh step-up (step-up-required), the account is a service account, or it is or was an admin (its links come only from `stuffcloud-app reset-link`; `detail` says which), or the Origin or CSRF check failed",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -6649,6 +6649,13 @@
           "second_factor"
         ],
         "properties": {
+          "admin_until": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "When it last stopped being an admin (RFC 3339, UTC). While this is there, reset links for the\naccount come only from the host, as for an admin (#388). Absent: it never was one, is one\nnow, or the operator allowed reset links again."
+          },
           "created_at": {
             "type": "string",
             "description": "Creation time (RFC 3339, UTC)."

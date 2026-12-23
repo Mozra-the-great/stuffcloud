@@ -22,7 +22,7 @@
 //!
 //! **Audit** (ADR 0039). A refused login is a `login.failed` of the account that is known: that of the
 //! passkey, or that of the password step. A refused step-up or registration is an `access.denied` of the
-//! session's account ([`Attempt`]), a counter that went back a `passkey.counter_regressed`. Each comes at
+//! session's account (`Attempt`), a counter that went back a `passkey.counter_regressed`. Each comes at
 //! most once a minute per account; the metrics count all.
 
 use std::fmt;

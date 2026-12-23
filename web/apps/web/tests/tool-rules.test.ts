@@ -18,9 +18,9 @@ const NETWORK_APIS: readonly (readonly [name: string, pattern: RegExp])[] = [
   ['EventSource', /\bEventSource\b/],
   ['WebTransport', /\bWebTransport\b/],
   ['RTCPeerConnection', /\bRTCPeerConnection\b/],
-  // The account pages talk to the API (#141, ADR 0028); a tool has no business with either.
+  // The account and admin pages talk to the API (#141, #39, ADR 0028); a tool has no business with either.
   ['the API client', /@stuffcloud\/api-client\b/],
-  ['the account code', /['"](?:\.{1,2}\/)+account\//],
+  ['the account code', /['"](?:\.{1,2}\/)+(?:account|admin)\//],
   ['an absolute URL', /\b(?:https?|wss?):\/\//],
 ];
 
@@ -73,6 +73,7 @@ describe('the rule "a tool never sends file content" (checker)', () => {
     ["import { createStuffcloudClient } from '@stuffcloud/api-client';", 'the API client'],
     ["import { sharedSession } from '../../account/session.ts';", 'the account code'],
     ["await import('../account/session.ts')", 'the account code'],
+    ["import { signup } from '../../admin/groups.ts';", 'the account code'],
     ['const u = "https://example.org/x"', 'an absolute URL'],
     ['const u = "http://example.org/x"', 'an absolute URL'],
   ])('flags %s', (source, name) => {

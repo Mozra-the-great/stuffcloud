@@ -1,0 +1,198 @@
+import { de as kernDe, en as kernEn, SEASON_SETS } from '@mozra-the-great/kern';
+import { afterEach, describe, expect, it } from 'vitest';
+import { differences, errorsOf } from '../src/admin/compare.ts';
+import {
+  appearance,
+  namesOf,
+  reservedNames,
+  SEASONS,
+  seasonText,
+  signup,
+  SIGNUP_MODES,
+  tokenLimits,
+  wholeNumber,
+} from '../src/admin/groups.ts';
+import { ADMIN_PAGES, adminPath } from '../src/admin/pages.ts';
+import { i18n } from '../src/i18n/index.ts';
+
+afterEach(() => {
+  i18n.setLocale('en');
+});
+
+describe('the sign-up mode', () => {
+  it('knows the three modes, says each in words and nothing without one', () => {
+    expect(SIGNUP_MODES).toEqual(['open', 'invite-only', 'oidc-only']);
+    expect(SIGNUP_MODES.map((mode) => signup.describe({ mode }))).toEqual(
+      [
+        'Everybody',
+        'Only people with an invitation',
+        'Nobody here, only through single sign-on',
+      ].map((text) => [{ label: 'admin.signup.mode', text }]),
+    );
+    expect(signup.describe(undefined)).toEqual([]);
+    expect(signup.api.parse({ mode: 'OPEN' })).toBeUndefined();
+  });
+
+  it('goes into the form and back; without a setting only the invited can register', () => {
+    expect(signup.defaults).toEqual({ mode: 'invite-only' });
+    expect(signup.toDraft({ mode: 'open' })).toEqual({ mode: 'open' });
+    expect(signup.toValue({ mode: 'open' })).toEqual({ mode: 'open' });
+    expect(signup.check({ mode: 'open' })).toEqual({});
+    expect(signup.invalid).toEqual({});
+  });
+});
+
+describe('the reserved names', () => {
+  it.each([
+    ['', []],
+    [' \n , ', []],
+    ['Shop\nblog', ['shop', 'blog']],
+    ['a, b  c,\r\n\td', ['a', 'b', 'c', 'd']],
+  ])('%j', (text, names) => {
+    expect(namesOf(text)).toEqual(names);
+    expect(reservedNames.toValue({ names: text })).toEqual({ names });
+  });
+
+  it('goes into the form one per line', () => {
+    expect(reservedNames.toDraft({ names: ['b', 'a'] })).toEqual({ names: 'b\na' });
+    expect(reservedNames.toDraft(undefined)).toEqual({ names: '' });
+    expect(reservedNames.defaults).toEqual({ names: [] });
+    expect(reservedNames.check({ names: '?' })).toEqual({});
+  });
+
+  it('reads as a list, or as nothing', () => {
+    const text = (value: { names: string[] } | undefined): string | undefined =>
+      reservedNames.describe(value)[0]?.text;
+    expect(text({ names: ['b', 'a'] })).toBe('b, a');
+    expect([text({ names: [] }), text(undefined)]).toEqual(['Nothing', 'Nothing']);
+    expect(reservedNames.api.parse({ names: 'a' })).toBeUndefined();
+  });
+
+  it('says which names are wrong, or that there are too many', () => {
+    expect(reservedNames.invalid['names']?.([2, 5])).toMatch(/^Not possible: name number 2, 5\. /);
+    expect(reservedNames.invalid['names']?.([])).toMatch(/^These are too many names\. /);
+  });
+});
+
+describe('the limits of API tokens', () => {
+  it.each([
+    ['0', false],
+    ['1', true],
+    [' 365 ', true],
+    ['366', false],
+    ['', false],
+    ['1.5', false],
+    ['-1', false],
+    ['1e2', false],
+    ['9x', false],
+    ['x9', false],
+  ])('%j: %s', (days, good) => {
+    const errors = tokenLimits.check({ admin_max_days: days });
+    expect(errors['admin_max_days']?.()).toBe(
+      good ? undefined : 'Enter a whole number from 1 to 365.',
+    );
+  });
+
+  it('goes into the form and back', () => {
+    expect(tokenLimits.defaults).toEqual({ admin_max_days: 90 });
+    expect(tokenLimits.toDraft({ admin_max_days: 7 })).toEqual({ admin_max_days: '7' });
+    expect(tokenLimits.toValue({ admin_max_days: ' 7' })).toEqual({ admin_max_days: 7 });
+    expect(wholeNumber('007')).toBe(7);
+    expect(tokenLimits.api.parse({ admin_max_days: '7' })).toBeUndefined();
+    expect(tokenLimits.invalid['admin_max_days']?.([])).toBe('Enter a whole number from 1 to 365.');
+  });
+
+  it('reads as days', () => {
+    expect(tokenLimits.describe({ admin_max_days: 1 })).toEqual([
+      { label: 'admin.tokens.days', text: '1 day' },
+    ]);
+    expect(tokenLimits.describe({ admin_max_days: 90 })[0]?.text).toBe('90 days');
+    expect(tokenLimits.describe(undefined)).toEqual([]);
+  });
+});
+
+describe('the season', () => {
+  it('offers the calendar, none and every set of kern, by the names of kern', () => {
+    expect(SEASONS).toEqual(['auto', 'off', ...SEASON_SETS]);
+    expect(SEASONS.slice(0, 2).map(seasonText)).toEqual(['By the calendar', 'None']);
+    for (const set of SEASON_SETS) {
+      expect(seasonText(set)).toBe(kernEn.themeToggle.seasons[set]);
+    }
+    i18n.setLocale('de');
+    expect(seasonText('auto')).toBe('Nach dem Kalender');
+    for (const set of SEASON_SETS) {
+      expect(seasonText(set)).toBe(kernDe.themeToggle.seasons[set]);
+    }
+  });
+
+  it('goes into the form and back', () => {
+    expect(appearance.defaults).toEqual({ season: 'auto' });
+    expect(appearance.toDraft({ season: 'pride' })).toEqual({ season: 'pride' });
+    expect(appearance.toValue({ season: 'pride' })).toEqual({ season: 'pride' });
+    expect(appearance.check({ season: 'pride' })).toEqual({});
+    expect(appearance.api.parse({ season: 'summer' })).toBeUndefined();
+    expect(appearance.describe({ season: 'off' })).toEqual([
+      { label: 'admin.season.choice', text: 'None' },
+    ]);
+    expect(appearance.describe(undefined)).toEqual([]);
+  });
+});
+
+describe('differences', () => {
+  const row = (
+    label: 'admin.now' | 'admin.then',
+    text: string,
+  ): { label: typeof label; text: string } => ({ label, text });
+
+  it('lists what reads differently, with a word for what one side lacks', () => {
+    expect(differences([row('admin.now', 'a')], [row('admin.now', 'a')], '-')).toEqual([]);
+    expect(
+      differences(
+        [row('admin.now', 'a'), row('admin.then', 'same')],
+        [row('admin.now', 'b'), row('admin.then', 'same')],
+        '-',
+      ),
+    ).toEqual([{ label: 'admin.now', before: 'a', after: 'b' }]);
+    expect(differences([row('admin.now', 'a')], [row('admin.then', 'b')], '-')).toEqual([
+      { label: 'admin.now', before: 'a', after: '-' },
+      { label: 'admin.then', before: '-', after: 'b' },
+    ]);
+  });
+});
+
+describe('errorsOf', () => {
+  const texts = (...fields: string[]): Record<string, string | undefined> | undefined => {
+    const errors = errorsOf(reservedNames, new Map(fields.map((field) => [field, 'x'])));
+    return (
+      errors && Object.fromEntries(Object.entries(errors).map(([name, text]) => [name, text?.()]))
+    );
+  };
+
+  it('counts the places of a list from 1', () => {
+    expect(texts('names/0', 'names/11')).toEqual({
+      names: reservedNames.invalid['names']?.([1, 12]),
+    });
+    expect(texts('names')).toEqual({ names: reservedNames.invalid['names']?.([]) });
+    expect(texts('names/x1', 'names/1x')).toEqual({ names: reservedNames.invalid['names']?.([]) });
+  });
+
+  it('knows no text for another field, or for none', () => {
+    expect(texts('extra')).toBeUndefined();
+    expect(texts('names', 'extra')).toBeUndefined();
+    expect(texts()).toBeUndefined();
+  });
+});
+
+describe('the pages of the admin area', () => {
+  it('have an address each, and a component', async () => {
+    expect(ADMIN_PAGES.map(adminPath)).toEqual([
+      '/admin/sign-up',
+      '/admin/reserved-names',
+      '/admin/token-limits',
+      '/admin/season',
+    ]);
+    for (const page of ADMIN_PAGES) {
+      expect(typeof (await page.load()).default).toBe('function');
+    }
+  });
+});

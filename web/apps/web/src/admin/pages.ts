@@ -1,0 +1,57 @@
+import type { Component } from 'svelte';
+import { ADMIN_PATH } from '../account/paths.ts';
+import type { SessionStore } from '../account/session.ts';
+import type { AdminKey } from '../i18n/pages/admin.ts';
+
+/** What the frame gives the page of an admin address. */
+export interface AdminPageProps {
+  readonly session: SessionStore;
+  /** Whose password a step-up asks for. */
+  readonly login: string;
+  /** The id of the page's `<h1>`. */
+  readonly headingId: string;
+  /** The session has ended, or another tab has renewed it: the frame finds out. */
+  readonly onsignedout: () => void;
+  /** The server says that this account may not do it. */
+  readonly onforbidden: () => void;
+}
+
+export interface AdminPage {
+  /** The last segment of the address. */
+  readonly id: string;
+  readonly title: AdminKey;
+  readonly about: AdminKey;
+  readonly load: () => Promise<{ readonly default: Component<AdminPageProps> }>;
+}
+
+/** The pages of the admin area, in the order of the overview. Each one is a chunk of its own. */
+export const ADMIN_PAGES: readonly AdminPage[] = [
+  {
+    id: 'sign-up',
+    title: 'admin.signup.title',
+    about: 'admin.signup.about',
+    load: () => import('./pages/SignUp.svelte'),
+  },
+  {
+    id: 'reserved-names',
+    title: 'admin.names.title',
+    about: 'admin.names.about',
+    load: () => import('./pages/ReservedNames.svelte'),
+  },
+  {
+    id: 'token-limits',
+    title: 'admin.tokens.title',
+    about: 'admin.tokens.about',
+    load: () => import('./pages/TokenLimits.svelte'),
+  },
+  {
+    id: 'season',
+    title: 'admin.season.title',
+    about: 'admin.season.about',
+    load: () => import('./pages/Season.svelte'),
+  },
+];
+
+export function adminPath(page: AdminPage): string {
+  return `${ADMIN_PATH}/${page.id}`;
+}

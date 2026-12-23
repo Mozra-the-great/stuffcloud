@@ -9,21 +9,25 @@
     labelledby: string;
     submit: string;
     working: string;
+    /** A second button that sends the same form to another end (a preview). */
+    other?: string | undefined;
     /** Checks what was typed before anything is sent; the name of the first field to correct. */
     check: () => string | undefined;
-    /** Sends it; the name of the field to go on in, when the server did not take one. */
-    send: () => Promise<string | undefined>;
+    /** Sends it (`other`: with the second button); the name of the field to go on in, when the server did not take one. */
+    send: (other: boolean) => Promise<string | undefined>;
     children: Snippet;
   }
 
-  let { labelledby, submit, working, check, send, children }: Props = $props();
+  let { labelledby, submit, working, other, check, send, children }: Props = $props();
 
   let form: HTMLFormElement | undefined = $state();
   let busy = $state(false);
+  /** Which button was pressed last; Enter in a field presses the first one. */
+  let viaOther = $state(false);
 
   function focusField(name: string | undefined): void {
     if (name !== undefined) {
-      form?.querySelector<HTMLInputElement>(`input[name="${name}"]`)?.focus();
+      form?.querySelector<HTMLElement>(`[name="${name}"]`)?.focus();
     }
   }
 
@@ -40,7 +44,7 @@
     busy = true;
     focusField(
       await keepingFocus(async () => {
-        const wrong = await send();
+        const wrong = await send(viaOther);
         busy = false;
         await tick();
         return wrong;
@@ -59,7 +63,31 @@
 >
   {@render children()}
   <div>
-    <Button type="submit" loading={busy} loadingLabel={working}>{submit}</Button>
+    <Button
+      type="submit"
+      loading={busy && !viaOther}
+      disabled={busy && viaOther}
+      loadingLabel={working}
+      onclick={() => {
+        viaOther = false;
+      }}
+    >
+      {submit}
+    </Button>
+    {#if other !== undefined}
+      <Button
+        type="submit"
+        variant="secondary"
+        loading={busy && viaOther}
+        disabled={busy && !viaOther}
+        loadingLabel={working}
+        onclick={() => {
+          viaOther = true;
+        }}
+      >
+        {other}
+      </Button>
+    {/if}
   </div>
 </form>
 
@@ -70,5 +98,11 @@
     gap: var(--k-space-5);
     width: 100%;
     max-width: 420px;
+  }
+
+  div {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--k-space-3);
   }
 </style>

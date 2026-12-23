@@ -64,6 +64,16 @@ export function wrongField(field: string, code = 'invalid_value'): Answer {
   return { ...rest, body: { ...(body as object), errors: [{ pointer: `/${field}`, code }] } };
 }
 
+/** The settings groups the admin area writes; for some a write needs a fresh step-up (ADR 0026). */
+export type Group = 'signup' | 'reserved-names' | 'tokens' | 'appearance';
+const STEP_UP_GROUPS: ReadonlySet<string> = new Set<Group>(['signup']);
+const SETTINGS = /^(GET|PUT|DELETE) \/settings\/(signup|reserved-names|tokens|appearance)$/;
+
+interface Stored {
+  readonly value: Readonly<Record<string, unknown>>;
+  readonly version: number;
+}
+
 type Body<Name extends keyof components['schemas']> = components['schemas'][Name];
 
 export class AccountApi {
@@ -75,8 +85,13 @@ export class AccountApi {
   enrolling = false;
   /** Wrong codes in a row since the last right one. */
   failedAttempts = 0;
-  /** Who may register; `undefined` while no admin has written the setting (then `invite-only` holds). */
-  signup: Body<'SignupMode'> | undefined;
+  /** The role of the account. */
+  role: Body<'Role'> = 'user';
+  /** The settings groups that were written. */
+  readonly #settings = new Map<string, Stored>([
+    ['appearance', { value: { season: 'off' }, version: 1 }],
+  ]);
+  #versions = 1;
   /** Whether the instance sends mail. */
   mail = true;
   /** Whether the session has confirmed its password lately; a password change needs that. */
@@ -96,6 +111,30 @@ export class AccountApi {
 
   constructor(origin: string) {
     this.#origin = origin;
+  }
+
+  /** Who may register; `undefined` while no admin has written the setting (then `invite-only` holds). */
+  get signup(): Body<'SignupMode'> | undefined {
+    return this.setting('signup')?.['mode'] as Body<'SignupMode'> | undefined;
+  }
+
+  set signup(mode: Body<'SignupMode'> | undefined) {
+    this.write('signup', mode === undefined ? undefined : { mode });
+  }
+
+  /** What a settings group holds; `undefined` while it was never written. */
+  setting(group: Group): Readonly<Record<string, unknown>> | undefined {
+    return this.#settings.get(group)?.value;
+  }
+
+  /** Writes a settings group as somebody else would: with a new version. `undefined` removes it. */
+  write(group: Group, value: Readonly<Record<string, unknown>> | undefined): void {
+    if (value === undefined) {
+      this.#settings.delete(group);
+    } else {
+      this.#versions += 1;
+      this.#settings.set(group, { value, version: this.#versions });
+    }
   }
 
   async install(context: BrowserContext): Promise<void> {
@@ -125,7 +164,9 @@ export class AccountApi {
   async #handle(route: Route): Promise<void> {
     const request = route.request();
     const { pathname } = new URL(request.url());
-    if (pathname === APPEARANCE_SETTING) {
+    // The season of the shell is the fixture's; only the admin page of the setting talks to the mock.
+    const { pathname: page } = new URL(request.frame().url());
+    if (pathname === APPEARANCE_SETTING && page !== '/admin/season') {
       await route.fallback();
       return;
     }
@@ -154,13 +195,13 @@ export class AccountApi {
     if (request.method() !== 'GET' && token !== this.token) {
       return problem(403, 'csrf-rejected', 'the CSRF token does not match');
     }
+    const [, method, group] = SETTINGS.exec(operation) ?? [];
+    if (method !== undefined && group !== undefined) {
+      return this.#setting(method, group as Group, request);
+    }
     switch (operation) {
       case 'GET /auth/session':
         return { status: 200, body: this.#state() };
-      case 'GET /settings/signup':
-        return this.signup === undefined
-          ? problem(404, 'not-found')
-          : { status: 200, body: { mode: this.signup } };
       case 'GET /features':
         return {
           status: 200,
@@ -202,6 +243,75 @@ export class AccountApi {
     }
   }
 
+  /** A settings group (SPEC 10.2): conditional writes, dry runs and what they answer. */
+  #setting(method: string, group: Group, request: Request): Answer {
+    const stored = this.#settings.get(group);
+    const answer = (value: Stored): Record<string, unknown> => ({
+      ...value.value,
+      meta: {
+        id: 'e'.repeat(8),
+        etag: `"v${String(value.version)}"`,
+        created_at: '2026-12-01T08:00:00Z',
+        updated_at: '2026-12-20T08:00:00Z',
+      },
+    });
+    if (method === 'GET') {
+      return stored === undefined
+        ? problem(404, 'not-found')
+        : { status: 200, body: answer(stored) };
+    }
+    if (!this.signedIn) {
+      return problem(401, 'unauthenticated');
+    }
+    if (this.role !== 'admin') {
+      return problem(403, 'forbidden');
+    }
+    if (STEP_UP_GROUPS.has(group) && !this.fresh) {
+      return problem(403, 'step-up-required');
+    }
+    const headers = request.headers();
+    const current = stored === undefined ? undefined : `"v${String(stored.version)}"`;
+    const [match, noneMatch] = [headers['if-match'], headers['if-none-match']];
+    if ((match === undefined) === (noneMatch === undefined)) {
+      throw new Error(`${group}: a write names the version it is based on, one way`);
+    }
+    if (match === undefined ? stored !== undefined : match !== current) {
+      return problem(412, 'precondition-failed');
+    }
+    const dry = new URL(request.url()).searchParams.get('dry_run') === 'true';
+    if (method === 'DELETE') {
+      if (!dry) {
+        this.write(group, undefined);
+      }
+      return { status: 200, body: { result: 'deleted', dry_run: dry, diff: [] } };
+    }
+    const value = request.postDataJSON() as Readonly<Record<string, unknown>>;
+    const names = value['names'];
+    const bad = Array.isArray(names)
+      ? names.findIndex((name) => !/^[a-z0-9-]{3,63}$/.test(String(name)))
+      : -1;
+    if (bad >= 0) {
+      return wrongField(`names/${String(bad)}`);
+    }
+    if (stored !== undefined && JSON.stringify(stored.value) === JSON.stringify(value)) {
+      return {
+        status: 200,
+        body: { result: 'unchanged', dry_run: dry, diff: [], resource: answer(stored) },
+      };
+    }
+    const result = stored === undefined ? 'created' : 'updated';
+    if (!dry) {
+      this.write(group, value);
+    }
+    const written = dry
+      ? { value, version: this.#versions + 1 }
+      : (this.#settings.get(group) ?? { value, version: 0 });
+    return {
+      status: result === 'created' && !dry ? 201 : 200,
+      body: { result, dry_run: dry, diff: [], resource: answer(written) },
+    };
+  }
+
   #login({ login, password }: components['schemas']['LoginRequest']): Answer {
     if (login !== ALICE.login || password !== this.password) {
       return problem(401, 'invalid-credentials');
@@ -229,7 +339,7 @@ export class AccountApi {
       body: {
         login: ALICE.login,
         email: ALICE.email,
-        role: 'user',
+        role: this.role,
         kind: 'person',
         created_at: '2026-01-05T12:00:00Z',
         has_password: true,
@@ -411,7 +521,7 @@ export class AccountApi {
     return {
       authenticated: true,
       csrf_token: this.token,
-      user: { login: ALICE.login, role: 'user', kind: 'person' },
+      user: { login: ALICE.login, role: this.role, kind: 'person' },
       session: {
         created_at: '2026-12-22T09:30:00Z',
         idle_expires_at: '2026-12-29T09:30:00Z',

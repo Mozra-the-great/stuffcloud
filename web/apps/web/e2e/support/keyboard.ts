@@ -26,6 +26,14 @@ export async function focusableNames(page: Page, scope = 'body'): Promise<string
     if (root === null) {
       throw new Error(`no ${selector}`);
     }
+    // Tab stops once in a group of radio buttons, at the checked one; the arrow keys move inside.
+    const passedOver = (element: Element): boolean =>
+      element instanceof HTMLInputElement &&
+      element.type === 'radio' &&
+      !element.checked &&
+      [...document.querySelectorAll<HTMLInputElement>('input[type="radio"]:checked')].some(
+        (other) => other.name === element.name && other.form === element.form,
+      );
     const candidates = root.querySelectorAll<HTMLElement>(
       'a[href], button, input, select, textarea, summary, [tabindex]',
     );
@@ -35,6 +43,7 @@ export async function focusableNames(page: Page, scope = 'body'): Promise<string
           element.tabIndex >= 0 &&
           !(element as HTMLButtonElement).disabled &&
           !(element instanceof HTMLInputElement && element.type === 'hidden') &&
+          !passedOver(element) &&
           element.checkVisibility({ visibilityProperty: true }),
       )
       .map(name);

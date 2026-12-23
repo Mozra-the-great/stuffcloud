@@ -18,6 +18,7 @@ import {
   type RecordedRequest,
   type Rule,
 } from '../e2e/support/network.ts';
+import { ADMIN_PAGES, adminPath } from '../src/admin/pages.ts';
 import type { ServedRequest } from '../scripts/static-server.ts';
 
 /**
@@ -615,7 +616,13 @@ describe('the exemption for the account pages (#141, ADR 0028)', () => {
       '/account',
       '/account/password',
       '/account/second-factor',
+      '/admin',
+      '/admin/sign-up',
+      '/admin/reserved-names',
+      '/admin/token-limits',
+      '/admin/season',
     ]);
+    expect(ACCOUNT_PAGES).toEqual(expect.arrayContaining(ADMIN_PAGES.map(adminPath)));
     for (const path of ACCOUNT_PAGES) {
       expect(check(call({ page: `${ORIGIN}${path}` })), path).toEqual([]);
     }
@@ -624,6 +631,8 @@ describe('the exemption for the account pages (#141, ADR 0028)', () => {
       `${ORIGIN}/tools/login`,
       `${ORIGIN}/`,
       `${ORIGIN}/login/x`,
+      `${ORIGIN}/admin/other`,
+      `${ORIGIN}/admin/season/x`,
       `${ORIGIN}/tools?next=/login`,
       `${ORIGIN}/tools#/account`,
       'https://other.example/login',
@@ -653,6 +662,27 @@ describe('the exemption for the account pages (#141, ADR 0028)', () => {
       'origin',
       ...strict,
     ]);
+  });
+
+  it('lets an admin page ask for a dry run of a settings group, and nothing else in a query', () => {
+    const strict = ['method', 'body', 'path'];
+    const page = `${ORIGIN}/admin/sign-up`;
+    const url = `${ORIGIN}/api/v1/settings/signup?dry_run=true`;
+    expect(check(call({ page, url, method: 'PUT' }))).toEqual([]);
+    expect(check(call({ page, url, method: 'DELETE' }))).toEqual([]);
+    expect(check(call({ page, url, method: 'PUT' }), false)).toEqual(strict);
+    expect(check(call({ page, url, method: 'GET', body: null }))).toEqual(['path']);
+    for (const other of ['/account', '/admin', '/tools/base64']) {
+      expect(check(call({ page: `${ORIGIN}${other}`, url, method: 'PUT' })), other).toEqual(strict);
+    }
+    for (const path of [
+      '/settings/signup?dry_run=false',
+      '/settings/signup?dry_run=true&x=1',
+      '/settings/signup?x=dry_run=true',
+      '/account/password?dry_run=true',
+    ]) {
+      expect(check(call({ page, url: `${ORIGIN}/api/v1${path}` })), path).toEqual(strict);
+    }
   });
 
   it('keeps the content rule: a watched file is found there too', () => {

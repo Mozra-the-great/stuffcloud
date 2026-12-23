@@ -1,0 +1,170 @@
+import type { components } from '@stuffcloud/api-client';
+import { de as kernDe, en as kernEn, SEASON_SETS, isSeasonChoice } from '@mozra-the-great/kern';
+import { i18n } from '../i18n/index.ts';
+import { t, type AdminKey } from '../i18n/pages/admin.ts';
+import type { SettingsApi } from './settings.ts';
+
+/**
+ * What a form of the admin area needs to know about its settings group: the requests, how the value turns
+ * into the fields of the form and back, and how it reads as text (for a preview and for a conflict).
+ */
+
+/** What is wrong with the fields of a form, by their names. The texts are asked for when they are shown. */
+export type FieldErrors = Readonly<Record<string, (() => string) | undefined>>;
+
+/** One line of a settings group in words. */
+export interface Row {
+  readonly label: AdminKey;
+  readonly text: string;
+}
+
+export interface SettingsGroup<Value, Draft extends object> {
+  readonly api: SettingsApi<Value>;
+  /** What applies while the group was never written; `undefined` when nothing does. */
+  readonly defaults: Value | undefined;
+  readonly toDraft: (value: Value | undefined) => Draft;
+  /** What can be said before asking the server; it checks everything again. */
+  readonly check: (draft: Draft) => FieldErrors;
+  readonly toValue: (draft: Draft) => Value;
+  readonly describe: (value: Value | undefined) => readonly Row[];
+  /** The text for a field the server did not take. `places` are the entries of a list, counted from 1. */
+  readonly invalid: Readonly<Record<string, (places: readonly number[]) => string>>;
+}
+
+type Signup = components['schemas']['Signup'];
+type ReservedNames = components['schemas']['ReservedNames'];
+type TokenLimits = components['schemas']['TokenLimits'];
+type Appearance = components['schemas']['Appearance'];
+
+export const SIGNUP_MODES = [
+  'open',
+  'invite-only',
+  'oidc-only',
+] as const satisfies readonly Signup['mode'][];
+
+const MODE_TEXTS: Readonly<Record<Signup['mode'], AdminKey>> = {
+  open: 'admin.signup.open',
+  'invite-only': 'admin.signup.invite',
+  'oidc-only': 'admin.signup.oidc',
+};
+
+export const signup: SettingsGroup<Signup, { mode: string }> = {
+  api: {
+    get: (client) => client.GET('/api/v1/settings/signup'),
+    put: (client, body, params) => client.PUT('/api/v1/settings/signup', { body, params }),
+    remove: (client, params) => client.DELETE('/api/v1/settings/signup', { params }),
+    parse: ({ mode }) => {
+      const known = SIGNUP_MODES.find((one) => one === mode);
+      return known === undefined ? undefined : { mode: known };
+    },
+  },
+  defaults: { mode: 'invite-only' },
+  toDraft: (value) => ({ mode: String(value?.mode) }),
+  check: () => ({}),
+  toValue: ({ mode }) => ({ mode: mode as Signup['mode'] }),
+  describe: (value) =>
+    value === undefined ? [] : [{ label: 'admin.signup.mode', text: t(MODE_TEXTS[value.mode]) }],
+  invalid: {},
+};
+
+/** The names of a text: one per line, or separated by commas or spaces; small letters, as the server wants them. */
+export function namesOf(text: string): string[] {
+  return text
+    .toLowerCase()
+    .split(/[\s,]+/)
+    .filter((name) => name !== '');
+}
+
+export const reservedNames: SettingsGroup<ReservedNames, { names: string }> = {
+  api: {
+    get: (client) => client.GET('/api/v1/settings/reserved-names'),
+    put: (client, body, params) => client.PUT('/api/v1/settings/reserved-names', { body, params }),
+    remove: (client, params) => client.DELETE('/api/v1/settings/reserved-names', { params }),
+    parse: ({ names }) => (Array.isArray(names) ? { names: names.map(String) } : undefined),
+  },
+  defaults: { names: [] },
+  toDraft: (value) => ({ names: (value?.names ?? []).join('\n') }),
+  check: () => ({}),
+  toValue: ({ names }) => ({ names: namesOf(names) }),
+  describe: (value) => [
+    {
+      label: 'admin.names.list',
+      text:
+        value === undefined || value.names.length === 0 ? t('admin.none') : value.names.join(', '),
+    },
+  ],
+  invalid: {
+    names: (places) =>
+      places.length === 0
+        ? t('admin.names.tooMany')
+        : t('admin.names.invalid', { places: places.join(', ') }),
+  },
+};
+
+export const MAX_TOKEN_DAYS = 365;
+
+export const tokenLimits: SettingsGroup<TokenLimits, { admin_max_days: string }> = {
+  api: {
+    get: (client) => client.GET('/api/v1/settings/tokens'),
+    put: (client, body, params) => client.PUT('/api/v1/settings/tokens', { body, params }),
+    remove: (client, params) => client.DELETE('/api/v1/settings/tokens', { params }),
+    parse: ({ admin_max_days: days }) =>
+      typeof days === 'number' ? { admin_max_days: days } : undefined,
+  },
+  defaults: { admin_max_days: 90 },
+  toDraft: (value) => ({ admin_max_days: String(value?.admin_max_days) }),
+  check: (draft) => {
+    const number = wholeNumber(draft.admin_max_days);
+    return number >= 1 && number <= MAX_TOKEN_DAYS ? {} : { admin_max_days: daysInvalid };
+  },
+  toValue: (draft) => ({ admin_max_days: wholeNumber(draft.admin_max_days) }),
+  describe: (value) =>
+    value === undefined
+      ? []
+      : [
+          {
+            label: 'admin.tokens.days',
+            text: t('admin.tokens.daysText', { count: value.admin_max_days }),
+          },
+        ],
+  invalid: { admin_max_days: daysInvalid },
+};
+
+function daysInvalid(): string {
+  return t('admin.tokens.invalid', { max: MAX_TOKEN_DAYS });
+}
+
+/** A number typed into a field; `NaN` for anything but digits. */
+export function wholeNumber(text: string): number {
+  const digits = text.trim();
+  return /^\d+$/.test(digits) ? Number(digits) : Number.NaN;
+}
+
+export const SEASONS: readonly Appearance['season'][] = ['auto', 'off', ...SEASON_SETS];
+
+/** The name of a choice; those of the sets are kern's, in the language of the page. */
+export function seasonText(season: Appearance['season']): string {
+  if (season === 'auto') {
+    return t('admin.season.auto');
+  }
+  if (season === 'off') {
+    return t('admin.season.off');
+  }
+  return (i18n.locale === 'de' ? kernDe : kernEn).themeToggle.seasons[season];
+}
+
+export const appearance: SettingsGroup<Appearance, { season: string }> = {
+  api: {
+    get: (client) => client.GET('/api/v1/settings/appearance'),
+    put: (client, body, params) => client.PUT('/api/v1/settings/appearance', { body, params }),
+    remove: (client, params) => client.DELETE('/api/v1/settings/appearance', { params }),
+    parse: ({ season }) => (isSeasonChoice(season) ? { season } : undefined),
+  },
+  defaults: { season: 'auto' },
+  toDraft: (value) => ({ season: String(value?.season) }),
+  check: () => ({}),
+  toValue: ({ season }) => ({ season: season as Appearance['season'] }),
+  describe: (value) =>
+    value === undefined ? [] : [{ label: 'admin.season.choice', text: seasonText(value.season) }],
+  invalid: {},
+};

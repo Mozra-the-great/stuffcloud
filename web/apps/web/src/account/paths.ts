@@ -14,6 +14,8 @@ export const REGISTER_PATH = '/register';
 export const RESET_PATH = '/password-reset';
 export const PASSWORD_PATH = `${ACCOUNT_PATH}/password`;
 export const SECOND_FACTOR_PATH = `${ACCOUNT_PATH}/second-factor`;
+/** The admin area (#39); its pages are one segment below (`src/admin/pages.ts`). */
+export const ADMIN_PATH = '/admin';
 
 /** Query parameter of the login page: where to go after the sign-in, read with `returnPath` only. */
 const NEXT = 'next';
@@ -21,11 +23,12 @@ const NEXT = 'next';
 /** Stands in for the app's own address: a target that resolves to another host is not ours. */
 const BASE = 'http://app.invalid';
 
-/** Whether the header entry is the current one: the pages of this module and everything of the account. */
+/** Whether the header entry is the current one: the pages of this module and everything of the account and the admin area. */
 export function isAccountArea(path: string): boolean {
   return (
-    [LOGIN_PATH, REGISTER_PATH, RESET_PATH, ACCOUNT_PATH].includes(path) ||
-    path.startsWith(`${ACCOUNT_PATH}/`)
+    [LOGIN_PATH, REGISTER_PATH, RESET_PATH, ACCOUNT_PATH, ADMIN_PATH].includes(path) ||
+    path.startsWith(`${ACCOUNT_PATH}/`) ||
+    path.startsWith(`${ADMIN_PATH}/`)
   );
 }
 

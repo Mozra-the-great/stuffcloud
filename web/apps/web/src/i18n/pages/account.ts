@@ -159,6 +159,7 @@ export const en = {
     other: 'On, {count} recovery codes left',
   },
   'account.manageFactor': 'Manage the second factor',
+  'account.admin': 'Admin area',
 } as const satisfies Readonly<Record<string, Message>>;
 
 /** German texts: exactly the keys of `en` (a missing or an extra key does not compile). */
@@ -321,6 +322,7 @@ export const de: Readonly<Record<keyof typeof en, Message>> = {
     other: 'An, {count} Wiederherstellungscodes übrig',
   },
   'account.manageFactor': 'Zweiten Faktor verwalten',
+  'account.admin': 'Admin-Bereich',
 };
 
 export const messages = defineMessages(en, de);

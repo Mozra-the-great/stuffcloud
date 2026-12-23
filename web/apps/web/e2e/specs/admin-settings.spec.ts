@@ -1,0 +1,229 @@
+import type { Locator, Page } from '@playwright/test';
+import { ALICE, problem } from '../support/account-api.ts';
+import { attachScreenshot, expect, test } from '../support/fixtures.ts';
+import { expectKeyboardOnly } from '../support/keyboard.ts';
+import { expectNoHorizontalScroll } from '../support/reflow.ts';
+
+// The settings of the admin area (#39, SPEC 10.2) against the mocked API, which checks the version every
+// write is based on and asks for a step-up where the server does (ADR 0026).
+
+const alert = (page: Page): Locator => page.locator('main .k-status-message[role="alert"]');
+const status = (page: Page): Locator => page.locator('main .k-status-message[role="status"]');
+const button = (page: Page, name: string): Locator =>
+  page.getByRole('button', { name, exact: true });
+const step = (page: Page, name: string): Locator => page.getByRole('heading', { level: 2, name });
+const title = (page: Page, name: string): Locator => page.getByRole('heading', { level: 1, name });
+
+/** Presses a button with the keyboard. */
+async function hit(page: Page, name: string): Promise<void> {
+  await button(page, name).focus();
+  await page.keyboard.press('Enter');
+}
+
+test.beforeEach(({ api }) => {
+  api.signedIn = true;
+  api.role = 'admin';
+});
+
+test('from the account to the sign-up mode, with the keyboard alone', async ({
+  page,
+  api,
+  a11y,
+}, testInfo) => {
+  await page.goto('/account');
+  await page.getByRole('link', { name: 'Admin area' }).focus();
+  await page.keyboard.press('Enter');
+  await expect(title(page, 'Admin area')).toBeFocused();
+  await expect(page.getByRole('link', { name: 'Reserved names' })).toBeVisible();
+  await a11y.check(page, 'admin area');
+  await attachScreenshot(page, testInfo, 'admin-area');
+  await page.goto('/admin');
+  await expect(page.getByRole('link', { name: 'Registration' })).toBeVisible();
+  await expectKeyboardOnly(page, 'admin area');
+
+  await page.getByRole('link', { name: 'Registration' }).focus();
+  await page.keyboard.press('Enter');
+  await expect(title(page, 'Registration')).toBeFocused();
+  await expect(page.getByText('Never changed: the default applies.')).toBeVisible();
+  await a11y.check(page, 'sign-up mode');
+  await page.goto('/admin/sign-up');
+  await expect(button(page, 'Save')).toBeVisible();
+  await expectKeyboardOnly(page, 'sign-up mode');
+
+  const invited = page.getByRole('radio', { name: /^Only people with an invitation/ });
+  await expect(invited).toBeChecked();
+  await invited.focus();
+  await page.keyboard.press('ArrowDown');
+  await expect(page.getByRole('radio', { name: /^Everybody/ })).toBeChecked();
+  // A dry run needs the step-up as well.
+  await hit(page, 'Preview');
+  const password = page.getByLabel('Current password', { exact: true });
+  await expect(password).toBeFocused();
+  await a11y.check(page, 'sign-up mode, password');
+  await page.keyboard.type(ALICE.password);
+  await page.keyboard.press('Enter');
+  await expect(status(page)).toHaveText('Saving would change 1 setting. Nothing is saved yet.');
+  await expect(page.getByRole('table', { name: 'What would change' })).toContainText('Everybody');
+  await a11y.check(page, 'sign-up mode, preview');
+  await attachScreenshot(page, testInfo, 'admin-preview');
+  expect(api.signup).toBeUndefined();
+
+  await hit(page, 'Save');
+  await expect(status(page)).toHaveText('Saved.');
+  await expect(button(page, 'Save')).toBeFocused();
+  expect(api.signup).toBe('open');
+  await a11y.check(page, 'sign-up mode, saved');
+
+  await hit(page, 'Reset to the default');
+  await expect(step(page, 'Reset this setting?')).toBeFocused();
+  await a11y.check(page, 'sign-up mode, asking for the reset');
+  await hit(page, 'Cancel');
+  await expect(step(page, 'Setting')).toBeFocused();
+  await hit(page, 'Reset to the default');
+  await hit(page, 'Reset');
+  await expect(status(page)).toHaveText('The default applies again.');
+  await expect(invited).toBeChecked();
+  expect(api.signup).toBeUndefined();
+  expect(api.unknown).toEqual([]);
+});
+
+test('a change of somebody else is never overwritten', async ({ page, api, a11y }, testInfo) => {
+  api.write('tokens', { admin_max_days: 30 });
+  await page.goto('/admin/token-limits');
+  const days = page.getByRole('textbox', { name: 'Longest life in days' });
+  await expect(days).toHaveValue('30');
+  await days.fill('0');
+  await page.keyboard.press('Enter');
+  await expect(page.getByText('Enter a whole number from 1 to 365.')).toBeVisible();
+  await expect(days).toBeFocused();
+  await a11y.check(page, 'token limits, wrong number');
+
+  await days.fill('50');
+  api.write('tokens', { admin_max_days: 7 });
+  await page.keyboard.press('Enter');
+  await expect(step(page, 'This setting was changed in the meantime')).toBeFocused();
+  const table = page.getByRole('table', { name: 'Both versions' });
+  await expect(table).toContainText('7 days');
+  await expect(table).toContainText('50 days');
+  await a11y.check(page, 'token limits, conflict');
+  await attachScreenshot(page, testInfo, 'admin-conflict');
+  expect(api.setting('tokens')).toEqual({ admin_max_days: 7 });
+  await hit(page, 'Go on with mine');
+  await expect(alert(page)).toContainText('Nothing is saved yet.');
+  await a11y.check(page, 'token limits, going on');
+  await hit(page, 'Save');
+  await expect(status(page)).toHaveText('Saved.');
+  expect(api.setting('tokens')).toEqual({ admin_max_days: 50 });
+
+  await days.fill('60');
+  api.write('tokens', { admin_max_days: 8 });
+  await hit(page, 'Save');
+  await hit(page, 'Take the version of the server');
+  await expect(days).toHaveValue('8');
+  expect(api.setting('tokens')).toEqual({ admin_max_days: 8 });
+
+  await days.fill('9');
+  api.plan('PUT /settings/tokens', 'lost');
+  await hit(page, 'Save');
+  await expect(alert(page)).toContainText('not certain that the change was saved');
+  await a11y.check(page, 'token limits, no answer');
+  await hit(page, 'Check now');
+  await expect(alert(page)).toContainText('The change did not reach the server.');
+  expect(api.unknown).toEqual([]);
+});
+
+test('reserved names and the season', async ({ page, api, a11y }) => {
+  await page.goto('/admin/reserved-names');
+  const names = page.getByRole('textbox', { name: 'Reserved names' });
+  await names.fill('Shop\nx');
+  await hit(page, 'Save');
+  await expect(page.getByText('Not possible: name number 2.')).toBeVisible();
+  await expect(names).toBeFocused();
+  await a11y.check(page, 'reserved names, a wrong one');
+  await names.fill('Shop\nblog');
+  await hit(page, 'Save');
+  await expect(status(page)).toHaveText('Saved.');
+  await expect(names).toHaveValue('shop\nblog');
+  expect(api.setting('reserved-names')).toEqual({ names: ['shop', 'blog'] });
+
+  await page.goto('/admin/season');
+  const season = page.getByRole('combobox', { name: 'Decoration' });
+  await expect(season).toHaveValue('off');
+  await a11y.check(page, 'season');
+  await season.selectOption({ label: 'Pride' });
+  await hit(page, 'Save');
+  await expect(status(page)).toHaveText('Saved.');
+  expect(api.setting('appearance')).toEqual({ season: 'pride' });
+  expect(api.unknown).toEqual([]);
+});
+
+test('who is no admin gets an explanation', async ({ page, api, a11y }) => {
+  api.role = 'user';
+  await page.goto('/account');
+  await expect(page.getByRole('link', { name: 'Change password' })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Admin area' })).toHaveCount(0);
+  await page.goto('/admin/sign-up');
+  await expect(page.getByText('Only an admin of this server can use this area.')).toBeVisible();
+  await expect(button(page, 'Save')).toHaveCount(0);
+  await a11y.check(page, 'admin area, another role');
+  // The role was taken away while the page was open: the server says so.
+  api.role = 'admin';
+  await page.goto('/admin/token-limits');
+  await expect(button(page, 'Save')).toBeVisible();
+  api.role = 'user';
+  await hit(page, 'Save');
+  await expect(page.getByText('Only an admin of this server can use this area.')).toBeVisible();
+
+  api.role = 'admin';
+  await page.goto('/admin/nothing');
+  await expect(title(page, 'There is no such admin page')).toBeVisible();
+  await a11y.check(page, 'admin area, unknown page');
+
+  await page.goto('/admin/token-limits');
+  await expect(button(page, 'Save')).toBeVisible();
+  api.plan('PUT /settings/tokens', problem(401, 'unauthenticated'));
+  api.signedIn = false;
+  await hit(page, 'Save');
+  await expect(page).toHaveURL('/login?next=%2Fadmin%2Ftoken-limits');
+});
+
+test('fits in 320 pixels and moves nothing with reduced motion', async ({ page, api, a11y }) => {
+  api.fresh = true;
+  await page.setViewportSize({ width: 320, height: 640 });
+  const still = async (state: string): Promise<void> => {
+    await expectNoHorizontalScroll(page);
+    expect(
+      await page.evaluate(
+        () => document.getAnimations().filter((one) => one.playState === 'running').length,
+      ),
+    ).toBe(0);
+    await a11y.check(page, `${state} at 320 px`);
+  };
+  await page.goto('/admin');
+  await expect(page.getByRole('link', { name: 'Registration' })).toBeVisible();
+  await still('admin area');
+  await page.goto('/admin/sign-up');
+  await page.getByRole('radio', { name: /^Everybody/ }).check();
+  await button(page, 'Preview').click();
+  await expect(page.getByRole('table')).toBeVisible();
+  await still('sign-up mode, preview');
+  api.signup = 'oidc-only';
+  await button(page, 'Save').click();
+  await expect(step(page, 'This setting was changed in the meantime')).toBeVisible();
+  await still('sign-up mode, conflict');
+});
+
+test('in German', async ({ page, api, a11y }) => {
+  api.fresh = true;
+  await page.goto('/admin/season');
+  await expect(button(page, 'Save')).toBeVisible();
+  await button(page, 'Deutsch').click();
+  await expect(title(page, 'Saison-Dekoration')).toBeVisible();
+  await page.getByRole('combobox', { name: 'Dekoration' }).selectOption({ label: 'Herbst' });
+  await button(page, 'Vorschau').click();
+  await expect(page.getByRole('table', { name: 'Was sich ändern würde' })).toContainText('Herbst');
+  await a11y.check(page, 'season, preview (de)');
+  await page.goto('/admin/sign-up');
+  await expect(page.getByRole('radio', { name: /^Alle/ })).toBeVisible();
+  await a11y.check(page, 'sign-up mode (de)');
+});

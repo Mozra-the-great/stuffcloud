@@ -1,0 +1,155 @@
+import type { components, StuffcloudClient } from '@stuffcloud/api-client';
+import { isProblem, isRecord } from '../account/answers.ts';
+import { outcomeOf, type SignedOut, type WrongFields } from '../account/outcomes.ts';
+import type { Failure, Reply, SessionStore } from '../account/session.ts';
+
+/**
+ * Reading and writing the settings groups (#39, SPEC 10.2). Every write names the version it is based on
+ * (`If-Match`, or `If-None-Match: *` for a group that was never written), so a change of somebody else in
+ * between is a conflict and never overwritten.
+ */
+
+interface DryRun {
+  readonly query?: { readonly dry_run: true };
+}
+
+/** The parameters of a reset, as the API client takes them. */
+export interface RemoveParams extends DryRun {
+  readonly header: { readonly 'If-Match': string };
+}
+
+/** The parameters of a write, as the API client takes them. */
+export interface WriteParams extends DryRun {
+  readonly header: RemoveParams['header'] | { readonly 'If-None-Match': '*' };
+}
+
+/** The requests of one settings group. */
+export interface SettingsApi<Value> {
+  readonly get: (client: StuffcloudClient) => Promise<Reply>;
+  readonly put: (client: StuffcloudClient, body: Value, params: WriteParams) => Promise<Reply>;
+  readonly remove: (client: StuffcloudClient, params: RemoveParams) => Promise<Reply>;
+  /** The writable part of an answer; `undefined` when it is none of this group. */
+  readonly parse: (data: Readonly<Record<string, unknown>>) => Value | undefined;
+}
+
+/** A settings group as it is on the server. */
+export interface Version<Value> {
+  /** `undefined`: never written, or reset; the defaults apply. */
+  readonly value: Value | undefined;
+  readonly etag: string | undefined;
+  readonly changed: Date | undefined;
+}
+
+/** The server does not let this account do it. */
+export interface Forbidden {
+  readonly kind: 'forbidden';
+}
+
+export type ReadResult<Value> =
+  { readonly kind: 'read'; readonly version: Version<Value> } | SignedOut | Forbidden | Failure;
+
+export type Change = components['schemas']['WriteChange'];
+
+export type WriteResult<Value> =
+  | {
+      readonly kind: 'written';
+      readonly change: Change;
+      /** The group after the write (after a dry run: as it would be). */
+      readonly version: Version<Value>;
+    }
+  /** The group is no longer the version the write was based on. */
+  | { readonly kind: 'conflict' }
+  /** The session has not confirmed its password lately. */
+  | { readonly kind: 'step-up-needed' }
+  | SignedOut
+  | Forbidden
+  | WrongFields
+  | Failure;
+
+const CHANGES: readonly unknown[] = [
+  'created',
+  'updated',
+  'unchanged',
+  'deleted',
+] satisfies Change[];
+
+const NEVER_WRITTEN = { value: undefined, etag: undefined, changed: undefined } as const;
+
+function versionOf<Value>(api: SettingsApi<Value>, data: unknown): Version<Value> | undefined {
+  if (!isRecord(data) || !isRecord(data['meta']) || typeof data['meta']['etag'] !== 'string') {
+    return undefined;
+  }
+  const value = api.parse(data);
+  const changed = new Date(String(data['meta']['updated_at']));
+  return value === undefined
+    ? undefined
+    : {
+        value,
+        etag: data['meta']['etag'],
+        changed: Number.isNaN(changed.getTime()) ? undefined : changed,
+      };
+}
+
+/** An answer that is no success; one of something else than this API is no answer. */
+function refusalOf(reply: Reply | undefined): SignedOut | Forbidden | WrongFields | Failure {
+  return isProblem(reply?.error, 'forbidden')
+    ? { kind: 'forbidden' }
+    : outcomeOf(reply?.data === undefined ? reply : undefined);
+}
+
+export async function readSettings<Value>(
+  session: SessionStore,
+  api: SettingsApi<Value>,
+): Promise<ReadResult<Value>> {
+  const reply = await session.ask(api.get);
+  if (isProblem(reply?.error, 'not-found')) {
+    return { kind: 'read', version: NEVER_WRITTEN };
+  }
+  const version = versionOf(api, reply?.data);
+  if (version !== undefined) {
+    return { kind: 'read', version };
+  }
+  const refusal = refusalOf(reply);
+  return refusal.kind === 'fields' ? { kind: 'refused' } : refusal;
+}
+
+/**
+ * Writes the group, or resets it to the defaults (`value` is `undefined`). `base` is the version the
+ * visitor has seen; `dryRun` asks what would happen and changes nothing.
+ */
+export async function writeSettings<Value>(
+  session: SessionStore,
+  api: SettingsApi<Value>,
+  value: Value | undefined,
+  base: Version<Value>,
+  dryRun: boolean,
+): Promise<WriteResult<Value>> {
+  const { etag } = base;
+  const query: DryRun = dryRun ? { query: { dry_run: true } } : {};
+  let reply: Reply | undefined;
+  if (value !== undefined) {
+    const header = etag === undefined ? { 'If-None-Match': '*' as const } : { 'If-Match': etag };
+    reply = await session.write((client) => api.put(client, value, { header, ...query }));
+  } else if (etag !== undefined) {
+    const header = { 'If-Match': etag };
+    reply = await session.write((client) => api.remove(client, { header, ...query }));
+  } else {
+    return { kind: 'written', change: 'unchanged', version: base };
+  }
+  if (isProblem(reply?.error, 'step-up-required')) {
+    return { kind: 'step-up-needed' };
+  }
+  // Something to reset that is not there (any more) is a change of somebody else, too.
+  if (reply?.response.status === 412 || isProblem(reply?.error, 'not-found')) {
+    return { kind: 'conflict' };
+  }
+  const data = reply?.data;
+  if (isRecord(data) && CHANGES.includes(data['result'])) {
+    const change = data['result'] as Change;
+    const version = change === 'deleted' ? NEVER_WRITTEN : versionOf(api, data['resource']);
+    if (version !== undefined) {
+      return { kind: 'written', change, version };
+    }
+  }
+  return refusalOf(reply);
+}

@@ -450,6 +450,10 @@ pub struct ServiceAccountWritten {
     /// stay and only stop granting what the role does not allow. Absent when there are none.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub affected_tokens: Vec<TokenDocument>,
+    /// After a change of the role: the live tokens of the account that may do more now (or would, in a
+    /// dry run), because the role before held back some of their scopes. Absent when there are none.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub woken_tokens: Vec<TokenDocument>,
 }
 
 /// Who issues (creates, changes or rotates) a token.
@@ -733,7 +737,7 @@ pub fn token_list(tokens: &[ApiToken]) -> Result<TokenList, Problem> {
     })
 }
 
-/// The documents of the tokens a write revoked besides the one it was about.
+/// The documents of the tokens a write revoked or woke besides the one it was about.
 pub(crate) fn cascaded(tokens: &[ApiToken]) -> Result<Vec<TokenDocument>, Problem> {
     tokens.iter().map(document).collect()
 }
@@ -1058,6 +1062,7 @@ pub fn put_service_account(
             previous,
             current,
             revoked,
+            woken,
         } => Ok(ServiceAccountWritten {
             result: change.into(),
             dry_run: ctx.dry_run,
@@ -1068,6 +1073,7 @@ pub fn put_service_account(
             ),
             resource: Some(service_document(&current)?),
             affected_tokens: cascaded(&revoked)?,
+            woken_tokens: cascaded(&woken)?,
         }),
         ServiceWrite::PreconditionFailed => Err(precondition_failed()),
         ServiceWrite::PersonExists => Err(Problem::with_detail(
@@ -1103,6 +1109,7 @@ pub fn delete_service_account(
             ),
             resource: None,
             affected_tokens: Vec::new(),
+            woken_tokens: Vec::new(),
         }),
         ServiceDelete::NotFound => Err(service_not_found(login)),
         ServiceDelete::PreconditionFailed => Err(precondition_failed()),

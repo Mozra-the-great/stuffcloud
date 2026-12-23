@@ -736,7 +736,8 @@ configuration can be managed as code.
   never satisfies a step-up. The admin maximum is the settings group `tokens`
   (`/api/v1/settings/tokens`, `admin_max_days`, 1 to 365, default 90, public to read). Each
   token has a pace of 10 requests a second, up to 300 at once (429 beyond). Service accounts are
-  `/api/v1/admin/service-accounts/{login}` (`admin:users:*`, the writable shape is the role);
+  `/api/v1/admin/service-accounts/{login}` (`admin:users:*`, the writable shape is the role; the answer to a new role names
+  the tokens it revokes, `affected_tokens`, and those that get scopes back, `woken_tokens`);
   deleting one revokes its tokens. Persons are `/api/v1/admin/users/{login}` (ADR 0033; the writable
   shape is the role and the state; `PUT` never creates one).
 - Provenance (#299, ADR 0023 addendum): a token made by a token records it (`meta.issued_by`, the

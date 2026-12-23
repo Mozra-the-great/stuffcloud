@@ -127,7 +127,20 @@ pub struct Invitation {
     pub created_at: i64,
     /// Unix milliseconds.
     pub expires_at: i64,
+    /// The login name of the account that made it, as it is now; `None` for the operator.
+    pub created_by: Option<String>,
+    /// The audit actor of its creation: the account and the credential it used. `None` for the
+    /// operator, and when the row is gone (a clock that was set back, ADR 0035).
+    pub actor: Option<String>,
 }
+
+/// The pending invitations at `?1`, oldest first. The action is written out so that the partial index
+/// of migration 0017 serves the look for the audit row (#399).
+const PENDING_INVITATIONS: &str = "SELECT i.id, i.email, i.created_at, i.expires_at, u.login,
+        (SELECT a.actor FROM audit_log a WHERE a.action = 'invitation.created'
+            AND a.kind = 'invitation' AND a.key = CAST(i.id AS TEXT))
+     FROM invitations i LEFT JOIN users u ON u.id = i.created_by
+     WHERE i.expires_at > ?1 ORDER BY i.id";
 
 /// Result of [`Database::create_invitation`].
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -745,9 +758,9 @@ impl Database {
         Ok(PasswordChange::Changed { ended_sessions })
     }
 
-    /// Stores an invitation. `actor_id` is the admin's internal id; `actor` the audit actor, the
-    /// admin and the credential they used (`stuffcloud_db::auth::session_actor` or
-    /// `token_actor`).
+    /// Stores an invitation. `by` is the admin's internal id and the audit actor, the admin and
+    /// the credential they used (`stuffcloud_db::auth::session_actor` or `token_actor`); `None`
+    /// for the operator's command line, whose invitations end with nobody's role.
     ///
     /// # Errors
     ///
@@ -756,8 +769,7 @@ impl Database {
         &self,
         hash: &TokenHash,
         email: Option<&Email>,
-        actor_id: i64,
-        actor: &str,
+        by: Option<(i64, &str)>,
         expires_at: i64,
         now: i64,
     ) -> Result<InvitationOutcome, DbError> {
@@ -777,7 +789,7 @@ impl Database {
             params![
                 &hash[..],
                 email.map(Email::as_str),
-                actor_id,
+                by.map(|(admin_id, _actor)| admin_id),
                 now,
                 expires_at
             ],
@@ -786,17 +798,26 @@ impl Database {
         audit(
             &tx,
             now,
-            Some(actor),
+            by.map(|(_admin_id, actor)| actor),
             "invitation.created",
             INVITATION_KIND,
             &id.to_string(),
         )?;
+        let created_by = tx
+            .query_row(
+                "SELECT login FROM users WHERE id = ?1",
+                [by.map(|(admin_id, _actor)| admin_id)],
+                |row| row.get(0),
+            )
+            .optional()?;
         tx.commit()?;
         Ok(InvitationOutcome::Created(Invitation {
             id,
             email: email.map(|email| email.as_str().to_owned()),
             created_at: now,
             expires_at,
+            created_by,
+            actor: by.map(|(_admin_id, actor)| actor.to_owned()),
         }))
     }
 
@@ -807,28 +828,33 @@ impl Database {
     /// [`DbError::Sqlite`] or [`DbError::Poisoned`].
     pub fn pending_invitations(&self, now: i64) -> Result<Vec<Invitation>, DbError> {
         let conn = self.lock()?;
-        let mut statement = conn.prepare(
-            "SELECT id, email, created_at, expires_at FROM invitations
-             WHERE expires_at > ?1 ORDER BY id",
-        )?;
+        let mut statement = conn.prepare(PENDING_INVITATIONS)?;
         let rows = statement.query_map([now], |row| {
             Ok(Invitation {
                 id: row.get(0)?,
                 email: row.get(1)?,
                 created_at: row.get(2)?,
                 expires_at: row.get(3)?,
+                created_by: row.get(4)?,
+                actor: row.get(5)?,
             })
         })?;
         Ok(rows.collect::<Result<_, _>>()?)
     }
 
-    /// Revokes an invitation as `actor` (the admin and the credential they used); `false` when
+    /// Revokes an invitation as `actor` (the admin and the credential they used, `None` for the
+    /// operator); `false` when
     /// there is none with this id.
     ///
     /// # Errors
     ///
     /// [`DbError::Sqlite`] or [`DbError::Poisoned`].
-    pub fn revoke_invitation(&self, id: i64, actor: &str, now: i64) -> Result<bool, DbError> {
+    pub fn revoke_invitation(
+        &self,
+        id: i64,
+        actor: Option<&str>,
+        now: i64,
+    ) -> Result<bool, DbError> {
         let mut conn = self.lock()?;
         let tx = self.begin(&mut conn)?;
         let deleted = tx.execute("DELETE FROM invitations WHERE id = ?1", [id])?;
@@ -836,7 +862,7 @@ impl Database {
             audit(
                 &tx,
                 now,
-                Some(actor),
+                actor,
                 "invitation.revoked",
                 INVITATION_KIND,
                 &id.to_string(),

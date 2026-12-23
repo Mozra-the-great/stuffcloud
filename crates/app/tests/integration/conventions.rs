@@ -228,6 +228,69 @@ async fn a_dry_run_changes_nothing_and_returns_the_diff() {
     assert_eq!(app.audit_actions(), vec!["created"]);
 }
 
+/// ADR 0010 addendum "managed as code": the mark is set and cleared by a parameter of the `PUT`,
+/// shown in `meta`, and refuses nothing.
+#[tokio::test]
+async fn a_group_can_be_marked_as_managed_as_code() {
+    let app = TestApp::new(Policy::AllowAll);
+    let document = json!({"names": ["intranet"]});
+    let set = format!("{PATH}?managed=true");
+    let created = app.put_json(&set, &document, &[]).await;
+    assert_eq!(created.status.as_u16(), 201, "{}", created.text());
+    let mark = json!({"pointer": "/meta/managed", "after": true});
+    assert_eq!(
+        created.json()["diff"],
+        json!([{"pointer": "/names", "after": ["intranet"]}, mark])
+    );
+    let etag = etag_of(&created);
+    assert_eq!(app.get(PATH).await.json()["meta"]["managed"], true);
+    let again = app.put_json(&set, &document, &[]).await;
+    assert_eq!(again.json()["result"], "unchanged");
+    assert_eq!(again.json()["diff"], json!([]));
+
+    // By hand: accepted, and the mark stays, also when the document of a GET without it comes back.
+    let by_hand = app
+        .put_json(PATH, &json!({"names": ["wiki"], "meta": {}}), &[])
+        .await;
+    assert_eq!(by_hand.json()["result"], "updated");
+    assert_eq!(by_hand.json()["resource"]["meta"]["managed"], true);
+    let back = app.put_json(PATH, &document, &[]).await;
+    assert_eq!(etag_of(&back), etag, "the mark is not in the tag");
+
+    let clear = format!("{PATH}?managed=false");
+    let cleared = json!([{"pointer": "/meta/managed", "before": true, "after": false}]);
+    let dry = app
+        .put_json(&format!("{clear}&dry_run=true"), &document, &[])
+        .await
+        .json();
+    assert_eq!(
+        (&dry["result"], &dry["diff"]),
+        (&json!("updated"), &cleared)
+    );
+    assert_eq!(app.get(PATH).await.json()["meta"]["managed"], true);
+    let real = app.put_json(&clear, &document, &[]).await.json();
+    assert_eq!(real["diff"], cleared);
+    assert!(real["resource"]["meta"].get("managed").is_none());
+    assert!(app.get(PATH).await.json()["meta"].get("managed").is_none());
+    assert_eq!(
+        app.audit_actions(),
+        [
+            "created",
+            "managed.set",
+            "updated",
+            "updated",
+            "managed.cleared"
+        ]
+    );
+
+    app.put_json(&format!("{PATH}?managed=yes"), &document, &[])
+        .await
+        .assert_problem(400, "bad-request");
+    app.delete(&set, &[])
+        .await
+        .assert_problem(400, "bad-request");
+}
+
 #[tokio::test]
 async fn unknown_fields_other_than_meta_are_refused() {
     let app = TestApp::new(Policy::AllowAll);

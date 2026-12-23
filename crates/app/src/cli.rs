@@ -57,10 +57,11 @@
 //!                            encrypt every stored secret under the first key of the key file; safe
 //!                            to repeat. Restart the app with the new key file first
 //! stuffcloud-app settings get <group>
-//! stuffcloud-app settings put <group> [--dry-run] < document.json
+//! stuffcloud-app settings put <group> [--managed <true|false>] [--dry-run] < document.json
 //! stuffcloud-app settings delete <group> [--dry-run]
 //!                            the settings groups (A-09, ADR 0038): `put` reads the document of the API
-//!                            from stdin, `delete` goes back to the defaults
+//!                            from stdin, `delete` goes back to the defaults; `--managed` sets or
+//!                            clears the mark "managed as code" (ADR 0010 addendum)
 //! stuffcloud-app user list [--search <text>] [--role <role>] [--state <active|disabled>]
 //!                          [--limit <n>] [--after <login>]
 //! stuffcloud-app user get <login>
@@ -72,6 +73,10 @@
 //! stuffcloud-app user allow-reset-links <login> [--dry-run]
 //!                            reset links of an admin and by mail work again for an account that was an
 //!                            admin (#388, ADR 0037); no route does this
+//! stuffcloud-app invitation list
+//! stuffcloud-app invitation create [--email <address>] [--hours <n>]
+//! stuffcloud-app invitation revoke <id>
+//!                            the invitations to register (A-03); `create` prints the link once
 //! stuffcloud-app version     print the version
 //! ```
 //!
@@ -98,6 +103,7 @@ use stuffcloud_db::{Database, DbError};
 use stuffcloud_core::account::{Login, PasswordContext};
 use stuffcloud_core::api_token::{ApiSecret, ServiceAccountSpec, TokenSpec};
 use stuffcloud_core::body::Writable;
+use stuffcloud_core::csrf::Origin;
 use stuffcloud_core::second_factor::{CAP_WRONG_CODES, Standing, Window, standing};
 use stuffcloud_core::session::Role;
 use stuffcloud_db::files::{exposed_file, exposed_files};
@@ -117,7 +123,9 @@ use crate::secrets::{KEY_FILE_VARIABLE, Stored, Vault, log_problems, protect_tot
 use crate::state::{AppState, Clock, SystemClock};
 use crate::tokens::issued;
 use crate::tokens::{self, Grantor, Owner, TokenRequest, new_secret};
-use crate::{bootstrap, cli_audit, cli_settings, cli_user, openapi, server, telemetry};
+use crate::{
+    bootstrap, cli_audit, cli_invitations, cli_settings, cli_user, openapi, server, telemetry,
+};
 
 /// Success.
 pub const EXIT_OK: u8 = 0;
@@ -129,7 +137,7 @@ pub const EXIT_USAGE: u8 = 2;
 /// How long the health check waits for a connection and an answer.
 pub const HEALTHCHECK_TIMEOUT: Duration = Duration::from_secs(3);
 
-const USAGE: &str = "usage: stuffcloud-app [serve | healthcheck | openapi | permissions | reset-link <login> | 2fa-status <login> | 2fa-reset <login> | passkey list <login> | passkey get <login> <id> | passkey rename <login> <id> <name> [--dry-run] | passkey delete <login> <id> [--dry-run] | token list [<login>] | token get <login> <name> | token put <login> <name> [--scope <scope>]... [--expires <time>] [--dry-run] | token rotate <login> <name> [--dry-run] | token revoke <login> <name> [--dry-run] | token revoke-all <login> [--dry-run] | service-account list | service-account get <login> | service-account put <login> <role> [--dry-run] | service-account delete <login> [--dry-run] | user list [--search <text>] [--role <role>] [--state <state>] [--limit <n>] [--after <login>] | user get <login> | user put <login> <role> <state> [--dry-run] | user allow-reset-links <login> [--dry-run] | audit list [--actor <actor>] [--action <action>] [--kind <kind>] [--key <key>] [--category <category>] [--from <time>] [--until <time>] [--limit <n>] [--after <id>] | settings get <group> | settings put <group> [--dry-run] < <document> | settings delete <group> [--dry-run] | secrets generate-key <id> | secrets status | secrets rewrap [--dry-run] | version]";
+const USAGE: &str = "usage: stuffcloud-app [serve | healthcheck | openapi | permissions | reset-link <login> | 2fa-status <login> | 2fa-reset <login> | passkey list <login> | passkey get <login> <id> | passkey rename <login> <id> <name> [--dry-run] | passkey delete <login> <id> [--dry-run] | token list [<login>] | token get <login> <name> | token put <login> <name> [--scope <scope>]... [--expires <time>] [--dry-run] | token rotate <login> <name> [--dry-run] | token revoke <login> <name> [--dry-run] | token revoke-all <login> [--dry-run] | service-account list | service-account get <login> | service-account put <login> <role> [--dry-run] | service-account delete <login> [--dry-run] | user list [--search <text>] [--role <role>] [--state <state>] [--limit <n>] [--after <login>] | user get <login> | user put <login> <role> <state> [--dry-run] | user allow-reset-links <login> [--dry-run] | invitation list | invitation create [--email <address>] [--hours <n>] | invitation revoke <id> | audit list [--actor <actor>] [--action <action>] [--kind <kind>] [--key <key>] [--category <category>] [--from <time>] [--until <time>] [--limit <n>] [--after <id>] | settings get <group> | settings put <group> [--managed <true|false>] [--dry-run] < <document> | settings delete <group> [--dry-run] | secrets generate-key <id> | secrets status | secrets rewrap [--dry-run] | version]";
 
 /// Runs the command given by `args` (without the program name).
 pub fn run<E: Environment + ?Sized>(
@@ -178,6 +186,9 @@ pub fn run<E: Environment + ?Sized>(
         [command, rest @ ..] if command == "secrets" => secrets::command(env, rest, out, err),
         [command, rest @ ..] if command == "audit" => {
             opened_command(env, |open| cli_audit::work(open, rest), out, err)
+        }
+        [command, rest @ ..] if command == "invitation" => {
+            opened_command(env, |open| cli_invitations::work(open, rest), out, err)
         }
         [command, rest @ ..] if command == "settings" => opened_command(
             env,
@@ -298,6 +309,8 @@ pub(crate) fn operator_context(dry_run: bool) -> WriteContext {
 pub(crate) struct Opener<'a> {
     pub(crate) read: &'a dyn Fn() -> Result<Database, String>,
     pub(crate) write: &'a dyn Fn() -> Result<Database, String>,
+    /// The origin of the app address, for links.
+    pub(crate) app: &'a dyn Fn() -> Result<Origin, String>,
 }
 
 /// The work of a token or service-account command: the answer as text.
@@ -328,6 +341,11 @@ pub(crate) fn opened_command<E: Environment + ?Sized>(
     let open = Opener {
         read: &|| open_database(env),
         write: &|| open_for_writing(env),
+        app: &|| {
+            config::from_env(env)
+                .map(|config| config.app_url.origin().clone())
+                .map_err(|errors| errors.to_string())
+        },
     };
     finish(work(&open), out, err)
 }

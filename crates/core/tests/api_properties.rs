@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 use stuffcloud_core::body::{MAX_FIELD_ERRORS, canonical, parse_writable};
 use stuffcloud_core::etag::{Condition, EntityTag, MAX_TAGS};
 use stuffcloud_core::field::JsonPointer;
-use stuffcloud_core::query::{QueryError, SessionsQuery, WriteQuery};
+use stuffcloud_core::query::{QueryError, ResourceQuery, SessionsQuery, WriteQuery};
 use stuffcloud_core::settings::{Appearance, ReservedNames, SeasonChoice};
 use stuffcloud_core::tool_switches::{TOOL_IDS, ToolSwitches};
 
@@ -84,6 +84,38 @@ proptest! {
             }
             Err(QueryError::TooLong) => prop_assert!(false, "short input"),
             Err(_) => {}
+        }
+    }
+
+    /// Every accepted query of a resource write is a set of its two parameters, each at most once.
+    #[test]
+    fn resource_query_accepts_only_its_two_parameters(
+        parts in prop::collection::vec(
+            prop_oneof![
+                prop::sample::select(vec![
+                    "dry_run=true", "dry_run=false", "managed=true", "managed=false", "",
+                ]).prop_map(str::to_owned),
+                "[a-z_=%0-9]{0,12}",
+            ],
+            0..4,
+        ),
+    ) {
+        if let Ok(query) = ResourceQuery::parse(Some(&parts.join("&"))) {
+            let value = |name: &str| {
+                let given: Vec<&str> = parts
+                    .iter()
+                    .filter_map(|part| part.strip_prefix(name)?.strip_prefix('='))
+                    .collect();
+                assert!(given.len() <= 1, "{given:?}");
+                given.first().map(|text| *text == "true")
+            };
+            prop_assert_eq!(query.managed, value("managed"));
+            prop_assert_eq!(query.dry_run, value("dry_run") == Some(true));
+            for part in &parts {
+                prop_assert!(
+                    ["", "dry_run=true", "dry_run=false", "managed=true", "managed=false"].contains(&part.as_str())
+                );
+            }
         }
     }
 

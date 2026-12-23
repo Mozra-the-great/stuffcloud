@@ -3655,7 +3655,7 @@ proptest::proptest! {
 fn invite(db: &Database, admin_id: i64, actor: &str, n: u8) -> i64 {
     let hash = token_hash(&Token::from_bytes([n.saturating_add(100); 32]));
     match db
-        .create_invitation(&hash, None, admin_id, actor, NOW + 3_600_000, NOW)
+        .create_invitation(&hash, None, Some((admin_id, actor)), NOW + 3_600_000, NOW)
         .unwrap()
     {
         crate::accounts::InvitationOutcome::Created(invitation) => invitation.id,

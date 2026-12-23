@@ -165,7 +165,9 @@ An account that was an admin keeps getting reset links only from the host; `stuf
 allow-reset-links <login>` ends that (ADR 0037).
 An admin switches tools off at `/admin/tools`. On the host, settings groups are read and written with `stuffcloud-app settings get|put|delete <group>`; `put` reads the
 JSON document of the API from stdin, for example `echo '{"disabled": ["jwt"]}' | stuffcloud-app settings put
-tools` for the same (ADR 0038).
+tools` for the same (ADR 0038). When a script or playbook writes a group, add `--managed true` (in the
+API `?managed=true`): the group then says that a change by hand lasts only until the next run. Nothing is refused.
+`stuffcloud-app invitation list|create|revoke` manages the invitations to register; `create` prints the link once.
 `stuffcloud-app audit list` reads the audit log (ADR 0035); its rows are removed after
 `STUFFCLOUD_AUDIT_RETENTION_DAYS` (default 365).
 

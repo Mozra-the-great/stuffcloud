@@ -1,5 +1,5 @@
 //! The query string of a write request (ADR 0010 decision 3: every write accepts
-//! `?dry_run=true`) and of "log out everywhere" (`?revoke_tokens=true`).
+//! `?dry_run=true`), of the `PUT` of a resource that can be managed as code (`?managed=`) and of "log out everywhere" (`?revoke_tokens=true`).
 //!
 //! The parser is strict on purpose: a misspelt parameter (`?dryrun=true`) must not turn a
 //! dry run into a real write, so every parameter other than `dry_run` is refused, as are
@@ -95,14 +95,14 @@ pub(crate) fn clip_name(name: &str) -> String {
 }
 
 /// Parses a query string of boolean parameters: each of `names` at most once, `true` or
-/// `false`, nothing else. Returns the value of each name in the order given (`false` for one that
-/// is absent). Both [`WriteQuery`] and [`SessionsQuery`] are this with their own names.
+/// `false`, nothing else. Returns the value of each name in the order given (`None` for one that
+/// is absent). [`WriteQuery`], [`ResourceQuery`] and [`SessionsQuery`] are this with their own names.
 fn parse_flags<const N: usize>(
     query: Option<&str>,
     names: [&str; N],
-) -> Result<[bool; N], QueryError> {
+) -> Result<[Option<bool>; N], QueryError> {
     let Some(query) = query else {
-        return Ok([false; N]);
+        return Ok([None; N]);
     };
     if query.len() > MAX_QUERY_LEN {
         return Err(QueryError::TooLong);
@@ -134,7 +134,7 @@ fn parse_flags<const N: usize>(
             }
         });
     }
-    Ok(found.map(|flag| flag.unwrap_or(false)))
+    Ok(found)
 }
 
 impl WriteQuery {
@@ -145,7 +145,33 @@ impl WriteQuery {
     /// See [`QueryError`].
     pub fn parse(query: Option<&str>) -> Result<Self, QueryError> {
         let [dry_run] = parse_flags(query, ["dry_run"])?;
-        Ok(Self { dry_run })
+        Ok(Self {
+            dry_run: dry_run.unwrap_or(false),
+        })
+    }
+}
+
+/// The parameters of the `PUT` of a resource that can be managed as code (ADR 0010 addendum).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ResourceQuery {
+    /// `dry_run=true`: validate and report, change nothing.
+    pub dry_run: bool,
+    /// `managed=true` or `managed=false`: set or clear the mark; absent: leave it as it is.
+    pub managed: Option<bool>,
+}
+
+impl ResourceQuery {
+    /// Parses the query string (`None`: the URL had no `?`), as strict as [`WriteQuery`].
+    ///
+    /// # Errors
+    ///
+    /// See [`QueryError`].
+    pub fn parse(query: Option<&str>) -> Result<Self, QueryError> {
+        let [dry_run, managed] = parse_flags(query, ["dry_run", "managed"])?;
+        Ok(Self {
+            dry_run: dry_run.unwrap_or(false),
+            managed,
+        })
     }
 }
 
@@ -166,7 +192,9 @@ impl SessionsQuery {
     /// See [`QueryError`].
     pub fn parse(query: Option<&str>) -> Result<Self, QueryError> {
         let [revoke_tokens] = parse_flags(query, ["revoke_tokens"])?;
-        Ok(Self { revoke_tokens })
+        Ok(Self {
+            revoke_tokens: revoke_tokens.unwrap_or(false),
+        })
     }
 }
 
@@ -213,6 +241,44 @@ mod tests {
                 name: "dry_run".to_owned(),
                 value: None
             })
+        );
+    }
+
+    #[test]
+    fn a_resource_write_also_takes_the_mark() {
+        for (query, dry_run, managed) in [
+            (None, false, None),
+            (Some(""), false, None),
+            (Some("dry_run=true"), true, None),
+            (Some("managed=true"), false, Some(true)),
+            (Some("managed=false&dry_run=true"), true, Some(false)),
+        ] {
+            assert_eq!(
+                ResourceQuery::parse(query),
+                Ok(ResourceQuery { dry_run, managed }),
+                "{query:?}"
+            );
+        }
+        for (query, error) in [
+            ("manage=true", QueryError::Unknown("manage".to_owned())),
+            (
+                "managed=true&managed=true",
+                QueryError::Repeated("managed".to_owned()),
+            ),
+            (
+                "managed=yes",
+                QueryError::InvalidValue {
+                    name: "managed".to_owned(),
+                    value: Some("yes".to_owned()),
+                },
+            ),
+        ] {
+            assert_eq!(ResourceQuery::parse(Some(query)), Err(error), "{query}");
+        }
+        assert_eq!(
+            WriteQuery::parse(Some("managed=true")),
+            Err(QueryError::Unknown("managed".to_owned())),
+            "no other write takes it"
         );
     }
 

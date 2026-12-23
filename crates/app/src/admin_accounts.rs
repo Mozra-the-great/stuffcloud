@@ -31,7 +31,7 @@ use crate::resource::{
 };
 use crate::state::AppState;
 use crate::token_api::{caller, run, with_etag, write, write_context, written_response};
-use crate::tokens::precondition_failed;
+use crate::tokens::{TokenDocument, cascaded, precondition_failed};
 
 /// The accounts of persons below `/api/v1`.
 pub const USERS_PATH: &str = "/admin/users";
@@ -123,6 +123,10 @@ pub struct AdminAccountWritten {
     /// What ended with the change (or would end). Service accounts are not part of it, see
     /// `service_accounts_to_check`.
     pub ended: AdminAccountEnded,
+    /// The API tokens counted in `ended`, with their owners and scopes; never a secret. Absent when
+    /// there are none.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub affected_tokens: Vec<TokenDocument>,
     /// When an admin is demoted or disabled: the login names of the service accounts with more than
     /// the role `user`. They and their tokens stay, also when this admin made them, so check them if
     /// the account may have leaked. Absent when there are none, and for every other change.
@@ -241,6 +245,7 @@ pub fn put(
             previous,
             current,
             ended,
+            revoked,
         } => Ok(AdminAccountWritten {
             result: change.into(),
             dry_run: ctx.dry_run,
@@ -250,6 +255,7 @@ pub fn put(
                 Some(&value(&current)),
             ),
             ended: ended.into(),
+            affected_tokens: cascaded(&revoked)?,
             service_accounts_to_check: if ends_an_admin(previous.spec(), current.spec()) {
                 service_accounts
             } else {

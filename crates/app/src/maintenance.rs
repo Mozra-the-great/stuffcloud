@@ -156,8 +156,7 @@ mod tests {
             .create_invitation(
                 &token_hash(&Token::from_bytes([3; 32])),
                 None,
-                admin.id,
-                &stuffcloud_db::auth::session_actor(admin.id),
+                Some((admin.id, &stuffcloud_db::auth::session_actor(admin.id))),
                 1,
                 0,
             )

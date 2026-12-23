@@ -17,6 +17,7 @@ const PLACE: Place<'static> = Place {
     kind: "settings",
     key: "smtp",
     field: "password",
+    bound: r#"[["host","smtp.example.com"]]"#,
 };
 
 fuzz_target!(|data: &[u8]| {

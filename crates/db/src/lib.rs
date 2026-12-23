@@ -61,7 +61,8 @@ pub use second_factor::{
     recovery_entry,
 };
 pub use secrets::{
-    RewrapBatch, SecretAction, SecretChange, SecretEffect, SecretRefusal, SecretWrite, StoredSecret,
+    Reseal, RewrapBatch, SecretAction, SecretChange, SecretEffect, SecretRefusal, SecretWrite,
+    StoredSecret,
 };
 pub use store::{
     AuditEntry, BootstrapOutcome, Change, DeleteOutcome, Preconditions, PutOutcome, Stored,

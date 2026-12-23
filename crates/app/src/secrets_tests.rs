@@ -5,6 +5,7 @@ use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use serde_json::json;
+use stuffcloud_core::secret::binding_of;
 use stuffcloud_core::session::{Role, UserKind};
 use stuffcloud_core::totp;
 use stuffcloud_db::{Enrolment, Preconditions};
@@ -34,7 +35,7 @@ pub(crate) fn vault(keys: &[(&str, u8)]) -> Vault {
     vault
 }
 
-/// A secret as the database holds it, sealed by `vault`.
+/// A secret of a resource with the body `{}` as the database holds it, sealed by `vault`.
 pub(crate) fn stored(
     vault: &Vault,
     kind: &str,
@@ -42,7 +43,23 @@ pub(crate) fn stored(
     field: &str,
     value: &str,
 ) -> StoredSecret {
-    let place = Place { kind, key, field };
+    stored_with(vault, [kind, key, field], "{}", value)
+}
+
+/// A secret of a resource with the body `body` as the database holds it, sealed by `vault`.
+pub(crate) fn stored_with(
+    vault: &Vault,
+    [kind, key, field]: [&str; 3],
+    body: &str,
+    value: &str,
+) -> StoredSecret {
+    let bound = bound_values(body, binding_of(kind, key, field));
+    let place = Place {
+        kind,
+        key,
+        field,
+        bound: &bound,
+    };
     StoredSecret {
         kind: kind.to_owned(),
         key: key.to_owned(),
@@ -50,6 +67,7 @@ pub(crate) fn stored(
         version: 1,
         set_at: 1_000,
         sealed: vault.seal(&place, &Secret::new(value.to_owned())).unwrap(),
+        bound,
     }
 }
 
@@ -110,7 +128,7 @@ fn a_key_that_is_not_usable_says_why_without_repeating_it() {
     let missing = MapEnvironment::default().with(KEY_FILE_VARIABLE, "/keys");
     assert_eq!(
         invalid(&missing),
-        "STUFFCLOUD_SECRETS_KEY_FILE: cannot read the file \"/keys\": entity not found"
+        "STUFFCLOUD_SECRETS_KEY_FILE: cannot read the file it names: entity not found"
     );
     let empty = missing.clone().with_file("/keys", "\n");
     assert_eq!(
@@ -123,6 +141,10 @@ fn a_key_that_is_not_usable_says_why_without_repeating_it() {
         "STUFFCLOUD_SECRETS_KEY: line 1: expected <key id>:<base64 of 32 random bytes>"
     );
     assert!(!format!("{:?}", Vault::from_env(&wrong)).contains(CANARY));
+    // The key itself where the path of its file belongs.
+    let pasted = MapEnvironment::default().with(KEY_FILE_VARIABLE, CANARY);
+    assert!(!invalid(&pasted).contains(CANARY));
+    assert!(!format!("{:?}", Vault::from_env(&pasted)).contains(CANARY));
 }
 
 #[test]
@@ -141,6 +163,7 @@ fn without_a_key_nothing_is_sealed_and_the_answer_says_so() {
         kind: "settings",
         key: "smtp",
         field: "password",
+        bound: "[]",
     };
     let failure = Vault::without_key()
         .seal(&place, &Secret::new(CANARY.to_owned()))
@@ -169,6 +192,9 @@ fn a_secret_moved_to_another_place_does_not_open() {
     assert!(vault.open(&moved).is_ok());
     moved.key = "oidc".to_owned();
     assert_eq!(vault.open(&moved), Err(Unavailable::CannotDecrypt));
+    let mut redirected = smtp_password(&vault);
+    redirected.bound = r#"[["host","smtp.example.net"]]"#.to_owned();
+    assert_eq!(vault.open(&redirected), Err(Unavailable::CannotDecrypt));
 }
 
 #[test]
@@ -342,6 +368,27 @@ fn rewrapping_moves_every_secret_to_the_active_key() {
     assert_ne!(after[0].sealed.nonce, before[0].sealed.nonce);
     // Repeating it is fine.
     assert_eq!(rewrap(&db, &both, &ctx(false)).unwrap(), expected(false, 0));
+}
+
+/// A new key with the id of the old one: every secret under it has stopped working, the ones of
+/// authenticator apps too, and a rewrap says so instead of reporting success (#366).
+#[test]
+fn a_key_that_reuses_an_id_makes_every_secret_under_it_fail() {
+    let old = vault(&[("k1", 1)]);
+    let (_dir, db) = database(&[&old, &old]);
+    db.set_cipher(Arc::new(vault(&[("k1", 1)])));
+    enrol(&db, &["alice", "bob", "carol"]);
+    let before = Stored::read(&db).unwrap();
+    let reused = vault(&[("k1", 5)]);
+    for dry_run in [true, false] {
+        let result = rewrap(&db, &reused, &ctx(dry_run)).unwrap();
+        assert_eq!((result.rewrapped, result.failed), (0, 5));
+    }
+    let after = Stored::read(&db).unwrap();
+    assert_eq!(after.unavailable_count(&reused), 5);
+    assert_eq!((after.secrets, after.totp), (before.secrets, before.totp));
+    let result = rewrap(&db, &old, &ctx(false)).unwrap();
+    assert_eq!((result.rewrapped, result.failed), (0, 0));
 }
 
 #[test]

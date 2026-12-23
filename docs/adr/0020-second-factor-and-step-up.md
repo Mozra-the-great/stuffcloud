@@ -666,6 +666,9 @@ latest. All ten still count: a clock that goes back gives no budget back.
 
 ## Addendum: encrypted TOTP secrets (2026-12-23, #350)
 
+*Since #366* the plain text is padded and the format tag of the associated data is another one; the rest
+stands (ADR 0010, addendum "a stored secret is bound to its server").
+
 Decision 4 kept the secrets as base32 text until #152 brought a key that lives apart from the
 database. It has, so this completes the decision.
 

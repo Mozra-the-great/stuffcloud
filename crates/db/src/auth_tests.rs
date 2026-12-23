@@ -269,6 +269,27 @@ fn a_locked_database_does_not_hold_up_a_session() {
     assert!(noted.is_empty());
 }
 
+/// #357: a use recorded while the clock ran ahead would extend the idle timeout by as much. The next
+/// lookup puts it right, once.
+#[test]
+fn a_last_use_from_the_future_does_not_extend_the_idle_timeout() {
+    let (_dir, db) = db();
+    let user = person(&db, "alice", Role::User);
+    let _made = login(&db, &user, 1, 0);
+    let ahead = 5 * TOUCH_INTERVAL_MS;
+    let seen = |now: i64| active(look_up(&db, 1, now).0).last_seen_at;
+    assert_eq!(seen(ahead), ahead);
+    // As far ahead as the interval: left alone.
+    assert_eq!(seen(ahead - TOUCH_INTERVAL_MS), ahead);
+    let corrected = ahead - TOUCH_INTERVAL_MS - 1;
+    assert_eq!(seen(corrected), corrected);
+    assert_eq!(seen(corrected + 1), corrected, "no write at every request");
+    assert_eq!(
+        look_up(&db, 1, corrected + T.idle_ms).0,
+        SessionLookup::Expired(SessionAge::IdleExpired)
+    );
+}
+
 /// #348: an expired session is refused although its row cannot be deleted, each time, and the
 /// first lookup that gets the lock deletes and audits it.
 #[test]

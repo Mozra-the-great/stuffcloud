@@ -261,6 +261,9 @@ impl AppState {
     /// even as a dry run, and neither does an API token that may do less than it could then (#334). Every handler of a route that needs a session or a permission writes
     /// through this; an anonymous caller gets the plain handle (its guard decided already).
     ///
+    /// A write refused because the token lost a permission is counted and audited here, once for the
+    /// whole operation, in the same job and whatever the operation makes of the error (#354).
+    ///
     /// # Errors
     ///
     /// 401 when the credential ended, 403 when it is a token that lost a permission, otherwise as [`AppState::db`].
@@ -270,17 +273,21 @@ impl AppState {
         F: FnOnce(&Database) -> Result<T, DbError> + Send + 'static,
     {
         let credential = caller.credential(&self.auth().timeouts);
+        let user_id = caller.user().map(|user| user.id);
         let now = self.now_millis();
-        let outcome = self
-            .db_outcome(move |db| match credential {
-                None => operation(db),
-                Some(credential) => operation(&db.acting_as(credential, now)),
-            })
-            .await?;
-        if let (Err(DbError::PermissionsReduced), Some(user)) = (&outcome, caller.user()) {
-            note_reduced(self, user.id).await;
-        }
-        outcome.map_err(|error| Problem::database(&error))
+        let state = self.clone();
+        self.db(move |db| {
+            let (Some(credential), Some(user_id)) = (credential, user_id) else {
+                return operation(db);
+            };
+            let acting = db.acting_as(credential, now);
+            let outcome = operation(&acting);
+            if acting.lost_permissions() {
+                note_reduced(&state, db, user_id);
+            }
+            outcome
+        })
+        .await
     }
 
     /// Refuses when the credential of `caller` has ended since the request was authenticated. A
@@ -421,6 +428,21 @@ pub(crate) mod tests {
         assert_eq!(refused.kind(), ProblemKind::Unauthenticated);
         // Nothing ended for a caller without a credential; the operation says the row is gone.
         assert!(!state.db_as(&Authentication::Anonymous, bind).await.unwrap());
+    }
+
+    /// #354: what is recorded is the refusal of the check, not an error of that name: an operation of
+    /// a caller without a token has no permissions to lose.
+    #[tokio::test]
+    async fn only_the_check_of_a_caller_records_lost_permissions() {
+        let state = state();
+        let refused = state
+            .db_as(&Authentication::Anonymous, |_db| {
+                Err::<(), _>(DbError::PermissionsReduced)
+            })
+            .await
+            .unwrap_err();
+        assert_eq!(refused.kind(), ProblemKind::Forbidden);
+        assert!(state.database().audit_log().unwrap().is_empty());
     }
 
     #[tokio::test]

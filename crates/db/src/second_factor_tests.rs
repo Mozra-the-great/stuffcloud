@@ -811,6 +811,52 @@ fn a_challenge_ends_after_five_wrong_codes_and_after_a_right_one() {
     );
 }
 
+/// ADR 0041: a refused passkey counts against the password step like a wrong code, and each has its row.
+#[test]
+fn refused_passkeys_count_against_the_challenge() {
+    let (_dir, db) = db();
+    let alice = person(&db, "alice");
+    let bob = person(&db, "bob");
+    enrolled(&db, &alice, &recovery_set(1));
+    let now = NOW + 10 * STEP_MS;
+    let _ = db.create_challenge(alice.id, &hash(10), now).unwrap();
+    let refuse = |user: &User, byte, now| db.refuse_second_passkey(user.id, &hash(byte), now);
+    let rows = || actions(&db, LOGIN_SECOND_FACTOR_PASSKEY_FAILED);
+    assert!(!refuse(&bob, 10, now).unwrap(), "somebody else's");
+    assert!(!refuse(&alice, 11, now).unwrap(), "unknown");
+    assert!(
+        !refuse(&alice, 10, now + CHALLENGE_TTL_MS).unwrap(),
+        "expired"
+    );
+    assert_eq!(rows(), 0);
+    assert!(refuse(&alice, 10, now + CHALLENGE_TTL_MS - 1).unwrap());
+    let failures = "SELECT failures FROM second_factor_challenges";
+    assert_eq!(count(&db, failures), 1);
+    // Codes and passkeys share the five.
+    let wrong = totp(code_near(&secret(), now, 5));
+    assert_eq!(
+        db.complete_challenge(&hash(10), &wrong, now).unwrap(),
+        rejected(alice.id, 1)
+    );
+    assert_eq!(count(&db, failures), 2);
+    for _ in 3..=5 {
+        assert!(refuse(&alice, 10, now).unwrap());
+    }
+    assert!(!refuse(&alice, 10, now).unwrap(), "used up");
+    assert_eq!(rows(), 4);
+    assert_eq!(
+        standing_of(&db, &alice).0,
+        1,
+        "a passkey never pauses the app"
+    );
+    assert!(security(&db).contains(&row(
+        Some(actor(alice.id).as_str()),
+        "login.second_factor_passkey_failed",
+        "user",
+        alice.id
+    )));
+}
+
 #[test]
 fn a_challenge_expires_after_five_minutes() {
     let (_dir, db) = db();

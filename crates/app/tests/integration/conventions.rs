@@ -291,6 +291,37 @@ async fn a_group_can_be_marked_as_managed_as_code() {
         .assert_problem(400, "bad-request");
 }
 
+/// #414: the mark goes with the group, and that is said and written down like every change of it.
+#[tokio::test]
+async fn deleting_a_marked_group_clears_the_mark() {
+    let app = TestApp::new(Policy::AllowAll);
+    let document = json!({"names": ["intranet"]});
+    let names = json!({"pointer": "/names", "before": ["intranet"]});
+    let mark = json!({"pointer": "/meta/managed", "before": true});
+    let marked = app
+        .put_json(&format!("{PATH}?managed=true"), &document, &[])
+        .await;
+    assert_eq!(marked.status.as_u16(), 201);
+    for path in [format!("{PATH}?dry_run=true"), PATH.to_owned()] {
+        let gone = app.delete(&path, &[]).await.json();
+        assert_eq!(gone["diff"], json!([names, mark]), "{path}");
+    }
+    let _plain = app.put_json(PATH, &document, &[]).await;
+    let gone = app.delete(PATH, &[]).await.json();
+    assert_eq!(gone["diff"], json!([names]));
+    assert_eq!(
+        app.audit_actions(),
+        [
+            "created",
+            "managed.set",
+            "deleted",
+            "managed.cleared",
+            "created",
+            "deleted"
+        ]
+    );
+}
+
 #[tokio::test]
 async fn unknown_fields_other_than_meta_are_refused() {
     let app = TestApp::new(Policy::AllowAll);

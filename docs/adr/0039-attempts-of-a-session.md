@@ -1,6 +1,7 @@
 # ADR 0039: What refused attempts of a session leave behind, and a limit for enrolments
 
-- Status: Accepted
+- Status: Partly superseded by [ADR 0041](0041-second-step-with-a-wrong-passkey.md) (decision 2 for the second step of a
+  login, decision 3); the rest stays accepted
 - Date: 2026-12-23
 - Decided in: issues [#375](https://github.com/Mozra-the-great/stuffcloud/issues/375) and
   [#395](https://github.com/Mozra-the-great/stuffcloud/issues/395),
@@ -89,3 +90,10 @@ were counted after the work, so 60 at the same moment all passed.
 - `crates/app/src/access.rs` (`Attempt`), `crates/app/src/passkey_api.rs`, `crates/app/src/second_factor.rs`,
   `crates/app/src/throttle.rs` (`ENROLMENT_RULE`), tests in `crates/app/tests/integration/passkeys.rs`,
   `second_factor.rs`, `accounts.rs` and `totp_secrets.rs`
+
+## Addendum: how many accounts fill the table (2026-12-23, #414)
+
+"That takes as many accounts" was wrong. The table holds 4,096 pairs of account and rule, and one account can take about
+20 of them within a minute, because each refused permission and each kind of attempt is one. So about 200 accounts are
+enough. A passkey whose counter goes back takes one more each (ADR 0041), so an account with 20 copied passkeys about 40.
+What follows is the same: no row that was written goes away, and the log says how many are missing.

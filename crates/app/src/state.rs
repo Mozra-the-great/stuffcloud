@@ -564,13 +564,13 @@ pub(crate) mod tests {
             .unwrap_err();
         assert_eq!(panicked.kind(), ProblemKind::Internal);
         // The denial audit starts empty and admits a rule once per interval.
-        let key = (1_i64, None, "insufficient_role");
+        let key = (1_i64, None, "insufficient_role", None);
         assert!(state.denial_audit().admit(key));
         assert!(!state.denial_audit().admit(key));
         assert!(
             state
                 .denial_audit()
-                .admit((2_i64, None, "insufficient_role"))
+                .admit((2_i64, None, "insufficient_role", None))
         );
     }
 }

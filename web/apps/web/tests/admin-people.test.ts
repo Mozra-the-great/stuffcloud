@@ -37,7 +37,7 @@ const BOB = 'GET /admin/users/bob';
 const PUT = 'PUT /admin/users/bob';
 const CREATED = '2026-12-20T12:00:00Z';
 const STEP_UP = problem(403, 'step-up-required');
-const NOTHING = { sessions: 0, tokens: 0, invitations: 0 };
+const NOTHING = { sessions: 0, tokens: 0, invitations: 0, reset_links: 0 };
 
 const account = (
   login: string,
@@ -204,7 +204,7 @@ describe('reading the accounts', () => {
 
 describe('changing an account', () => {
   it('names the version, and says what ends', async () => {
-    const ended = { sessions: 2, tokens: 1, invitations: 3 };
+    const ended = { sessions: 2, tokens: 1, invitations: 3, reset_links: 4 };
     const [session, server] = store((fake) => {
       fake.on(PUT, written(ended), written(ended, ['backup-bot']), written(ended, 'x'));
     });
@@ -241,7 +241,8 @@ describe('changing an account', () => {
     ['an answer without what ended', json({ result: 'updated' }), 'unreachable'],
     ['no number of sessions', written({ ...NOTHING, sessions: '1' }), 'unreachable'],
     ['no number of tokens', written({ ...NOTHING, tokens: null }), 'unreachable'],
-    ['no number of invitations', written({ sessions: 0, tokens: 0 }), 'unreachable'],
+    ['no number of invitations', written({ ...NOTHING, invitations: '0' }), 'unreachable'],
+    ['no number of links', written({ sessions: 0, tokens: 0, invitations: 0 }), 'unreachable'],
   ])('tells %s from the rest', async (_name, answer, kind) => {
     const [session] = store((server) => {
       server.on(PUT, answer);
@@ -251,13 +252,13 @@ describe('changing an account', () => {
 
   it('says what ends in words, and nothing about nothing', () => {
     expect(endedText(NOTHING)).toBeUndefined();
-    expect(endedText({ sessions: 1, tokens: 2, invitations: 3 })).toBe(
-      '1 session, 2 API tokens, and 3 pending invitations',
+    expect(endedText({ sessions: 1, tokens: 2, invitations: 3, reset_links: 1 })).toBe(
+      '1 session, 2 API tokens, 3 pending invitations, and 1 password link',
     );
     expect(endedText({ ...NOTHING, tokens: 1 })).toBe('1 API token');
     i18n.setLocale('de');
-    expect(endedText({ ...NOTHING, sessions: 2, invitations: 1 })).toBe(
-      '2 Sitzungen und 1 offene Einladung',
+    expect(endedText({ ...NOTHING, sessions: 2, invitations: 1, reset_links: 2 })).toBe(
+      '2 Sitzungen, 1 offene Einladung und 2 Passwort-Links',
     );
   });
 
@@ -431,8 +432,8 @@ describe('changing an account on the page', () => {
         server.on(
           PUT,
           STEP_UP,
-          written({ sessions: 2, tokens: 0, invitations: 0 }),
-          written({ sessions: 2, tokens: 0, invitations: 0 }),
+          written({ sessions: 2, tokens: 0, invitations: 0, reset_links: 0 }),
+          written({ sessions: 2, tokens: 0, invitations: 0, reset_links: 0 }),
         );
       },
       people([account('bob')]),
@@ -471,7 +472,10 @@ describe('changing an account on the page', () => {
   it('says what a demotion leaves and what only the operator can do then', async () => {
     const opened = await page(
       (server) => {
-        server.on(PUT, written({ sessions: 0, tokens: 2, invitations: 1 }, ['backup-bot']));
+        server.on(
+          PUT,
+          written({ sessions: 0, tokens: 2, invitations: 1, reset_links: 0 }, ['backup-bot']),
+        );
       },
       people([account('bob', 'admin')]),
     );
@@ -512,7 +516,7 @@ describe('changing an account on the page', () => {
     await press(opened.user, 'Continue');
     await heading('Give bob the role Admin?');
     expect(texts()).toContain('An admin can do everything here');
-    expect(texts()).toContain('No session, API token or invitation ends with it.');
+    expect(texts()).toContain('No session, API token, invitation or password link ends with it.');
   });
 
   it('disables and enables', async () => {

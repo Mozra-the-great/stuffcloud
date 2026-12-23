@@ -60,9 +60,9 @@ impl AccessPolicy for MatrixPolicy {
     }
 }
 
-/// What the denial audit keys on: the account, the permission (none for a session route) and
-/// the rule that refused.
-pub type DenialKey = (i64, Option<Permission>, &'static str);
+/// What the denial audit keys on: the account, the permission (none for a session route), the rule
+/// that refused and, for the counter of a passkey, the internal id of the passkey.
+pub type DenialKey = (i64, Option<Permission>, &'static str, Option<i64>);
 
 /// One declared route.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -292,7 +292,7 @@ async fn audit_denial(
         | Requirement::Issue(permission) => Some(permission),
         Requirement::Session | Requirement::Public => None,
     };
-    let key = (refused.user_id, permission, denial.code());
+    let key = (refused.user_id, permission, denial.code(), None);
     if !admit_denial(state, key) {
         return;
     }
@@ -361,7 +361,7 @@ impl Attempt {
 /// metrics.
 pub(crate) async fn audit_attempt(state: &AppState, user_id: i64, attempt: Attempt) {
     let (kind, text) = attempt.subject();
-    let key = (user_id, None, text);
+    let key = (user_id, None, text, None);
     if admit_denial(state, key) {
         let row = Row {
             actor: actor(user_id),
@@ -374,9 +374,9 @@ pub(crate) async fn audit_attempt(state: &AppState, user_id: i64, attempt: Attem
 }
 
 /// Writes to the audit log that the counter of the passkey `passkey_id` of the account went back: once a
-/// minute per account, like a refusal (#375).
+/// minute per passkey, like a refusal per account (#375, #414).
 pub(crate) async fn audit_counter(state: &AppState, user_id: i64, passkey_id: i64) {
-    let key = (user_id, None, PASSKEY_COUNTER_REGRESSED);
+    let key = (user_id, None, PASSKEY_COUNTER_REGRESSED, Some(passkey_id));
     if admit_denial(state, key) {
         let row = Row {
             actor: actor(user_id),
@@ -494,7 +494,7 @@ pub(crate) fn note_refused_write(
     rule: &'static str,
 ) {
     state.metrics().record_rejection(rule);
-    let key = (refused.user_id, None, rule);
+    let key = (refused.user_id, None, rule, None);
     if admit_denial(state, key) {
         let (kind, level) = refused_subject(rule);
         let row = Row {
@@ -752,7 +752,7 @@ mod tests {
         let state = crate::state::tests::state_without_schema();
         let db = state.database();
         let before = std::time::Instant::now();
-        let key: DenialKey = (7, None, FOREIGN_TOKEN);
+        let key: DenialKey = (7, None, FOREIGN_TOKEN, None);
         assert!(state.denial_audit().admit(key));
         // There is no table yet.
         write_denial(&state, &db, &key, &row("user:7/token:3"));
@@ -790,7 +790,7 @@ mod tests {
         };
         refuse(7);
         refuse(7);
-        state.denial_audit().failed(&(8, None, FOREIGN_TOKEN));
+        state.denial_audit().failed(&(8, None, FOREIGN_TOKEN, None));
         refuse(9);
         let log = state.audit_gap_log();
         assert_eq!(log.admit(), None, "the gap had its line");
@@ -807,13 +807,13 @@ mod tests {
         let state = crate::state::tests::state();
         let first = i64::try_from(crate::state::DENIAL_AUDIT_CAPACITY).unwrap();
         for user_id in 0..first {
-            assert!(admit_denial(&state, (user_id, None, FOREIGN_TOKEN)));
+            assert!(admit_denial(&state, (user_id, None, FOREIGN_TOKEN, None)));
         }
-        assert!(!admit_denial(&state, (0, None, FOREIGN_TOKEN)));
+        assert!(!admit_denial(&state, (0, None, FOREIGN_TOKEN, None)));
         let log = state.audit_gap_log();
         assert_eq!(log.flush(true), None, "nothing is missing yet");
-        assert!(!admit_denial(&state, (first, None, FOREIGN_TOKEN)));
-        assert!(!admit_denial(&state, (first, None, FOREIGN_TOKEN)));
+        assert!(!admit_denial(&state, (first, None, FOREIGN_TOKEN, None)));
+        assert!(!admit_denial(&state, (first, None, FOREIGN_TOKEN, None)));
         assert_eq!(log.flush(true), Some(1), "the first one had its line");
     }
 
@@ -823,7 +823,7 @@ mod tests {
     fn the_end_of_a_pause_says_how_many_rows_are_missing() {
         let state = crate::state::tests::state();
         let db = state.database();
-        let key = |user_id| (user_id, None, FOREIGN_TOKEN);
+        let key = |user_id| (user_id, None, FOREIGN_TOKEN, None);
         state.denial_audit().failed(&key(1));
         for user_id in 2..5 {
             assert!(!admit_denial(&state, key(user_id)));
@@ -851,7 +851,7 @@ mod tests {
         };
         // The minute is over: the key is free again, without a pause.
         let next_minute = || {
-            state.denial_audit().failed(&(7, None, FOREIGN_TOKEN));
+            state.denial_audit().failed(&(7, None, FOREIGN_TOKEN, None));
             let _paused = state.denial_audit().succeeded();
         };
         for _ in 0..2 {
@@ -902,7 +902,7 @@ mod tests {
             (crate::state::tests::state_without_schema(), true),
             (crate::state::tests::state(), false),
         ] {
-            let key: DenialKey = (7, None, FOREIGN_TOKEN);
+            let key: DenialKey = (7, None, FOREIGN_TOKEN, None);
             let db = state.database();
             write_denial(&state, &db, &key, &row("user:7"));
             assert_eq!(state.audit_gap_log().admit().is_none(), gap);

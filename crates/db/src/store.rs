@@ -445,6 +445,10 @@ impl Database {
         secrets::clear_all(&tx, kind, key, &previous.body, ctx)?;
         let _rows = tx.execute("DELETE FROM resources WHERE id = ?1", [previous.id])?;
         audit(&tx, ctx, Change::Deleted.as_str(), kind, key)?;
+        // The mark goes with the row, and that has its row like every change of it (#414).
+        if previous.managed {
+            audit(&tx, ctx, "managed.cleared", kind, key)?;
+        }
         finish(tx, ctx.dry_run)?;
         Ok(DeleteOutcome::Deleted { previous })
     }
@@ -1072,6 +1076,7 @@ mod tests {
                 (9, "created"),
                 (9, "managed.set"),
                 (10, "deleted"),
+                (10, "managed.cleared"),
                 (11, "created"),
             ]
         );

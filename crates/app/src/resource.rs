@@ -456,10 +456,18 @@ pub(crate) fn deleted<T: Writable + ToSchema>(
         DeleteOutcome::PreconditionFailed { .. } => return Err(precondition_failed()),
     };
     let before = parse_stored(Some(&previous));
+    let mut changes = diff(T::FIELDS, before.as_ref(), None);
+    if previous.managed {
+        changes.push(FieldChange {
+            pointer: "/meta/managed".to_owned(),
+            before: Some(Value::Bool(true)),
+            after: None,
+        });
+    }
     Ok(WriteResult {
         result: WriteChange::Deleted,
         dry_run,
-        diff: diff(T::FIELDS, before.as_ref(), None),
+        diff: changes,
         secrets: cleared_with::<T>(&previous),
         resource: None,
     })

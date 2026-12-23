@@ -18,8 +18,9 @@ use axum::response::{IntoResponse, Response};
 use serde::Serialize;
 use serde_json::Value;
 use stuffcloud_core::account::Login;
-use stuffcloud_core::admin_account::{AccountQuery, AdminAccountSpec};
+use stuffcloud_core::admin_account::{AccountQuery, AccountState, AdminAccountSpec};
 use stuffcloud_core::body::Writable;
+use stuffcloud_core::session::Role;
 use stuffcloud_db::{AccountDetails, Database, Ended, PersonWrite, Preconditions, WriteContext};
 use utoipa::ToSchema;
 
@@ -119,8 +120,14 @@ pub struct AdminAccountWritten {
     pub dry_run: bool,
     /// Every field that changed (or would change).
     pub diff: Vec<FieldChange>,
-    /// What ended with the change (or would end).
+    /// What ended with the change (or would end). Service accounts are not part of it, see
+    /// `service_accounts_to_check`.
     pub ended: AdminAccountEnded,
+    /// When an admin is demoted or disabled: the login names of the service accounts with more than
+    /// the role `user`. They and their tokens stay, also when this admin made them, so check them if
+    /// the account may have leaked. Absent when there are none, and for every other change.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub service_accounts_to_check: Vec<String>,
     /// The account after the write.
     pub resource: AdminAccountDocument,
 }
@@ -153,6 +160,25 @@ fn not_found(login: &str) -> Problem {
         ProblemKind::NotFound,
         format!("no person has the login name {login:?}"),
     )
+}
+
+/// Whether a change takes the powers of an admin from an account: a lower role, or disabling it.
+fn ends_an_admin(before: AdminAccountSpec, after: AdminAccountSpec) -> bool {
+    before != after
+        && before.role == Role::Admin
+        && !(after.role == Role::Admin && after.state == AccountState::Active)
+}
+
+/// The service accounts that can do more than a user, by login name.
+fn powerful_service_accounts(db: &Database) -> Result<Vec<String>, Problem> {
+    let accounts = db
+        .service_accounts()
+        .map_err(|error| Problem::database(&error))?;
+    Ok(accounts
+        .into_iter()
+        .filter(|account| account.role > Role::User)
+        .map(|account| account.login)
+        .collect())
 }
 
 /// A page of the accounts that match `query`.
@@ -204,6 +230,8 @@ pub fn put(
     ctx: &WriteContext,
 ) -> Result<AdminAccountWritten, Problem> {
     let parsed = Login::parse(login).map_err(|_not_a_login| not_found(login))?;
+    // Read first: after the write nothing may turn its answer into an error.
+    let service_accounts = powerful_service_accounts(db)?;
     match db
         .put_person(&parsed, spec, own_id, preconditions, ctx)
         .map_err(|error| Problem::database(&error))?
@@ -222,6 +250,11 @@ pub fn put(
                 Some(&value(&current)),
             ),
             ended: ended.into(),
+            service_accounts_to_check: if ends_an_admin(previous.spec(), current.spec()) {
+                service_accounts
+            } else {
+                Vec::new()
+            },
             resource: document(&current)?,
         }),
         PersonWrite::NotFound => Err(not_found(login)),
@@ -364,7 +397,7 @@ async fn put_inner(
     ),
     request_body(content = AdminAccountSpec, description = "The full writable shape; a `meta` member is ignored"),
     responses(
-        (status = 200, description = "Updated or unchanged (or a dry run). A new role ends the sessions of the account; disabling ends its sessions, API tokens, sign-in challenges, reset link and invitations", body = AdminAccountWritten),
+        (status = 200, description = "Updated or unchanged (or a dry run). A new role ends the sessions of the account; disabling ends its sessions, API tokens, sign-in challenges, reset link and invitations. Service accounts stay: service_accounts_to_check names those to look at when an admin loses the role or is disabled", body = AdminAccountWritten),
         (status = 400, description = "Malformed body, header or query", body = ProblemBody, content_type = "application/problem+json"),
         (status = 401, description = "Not authenticated", body = ProblemBody, content_type = "application/problem+json"),
         (status = 403, description = "The account lacks the permission admin:users:write, the session needs a step-up (step-up-required), the caller is an API token, or the Origin or CSRF check failed", body = ProblemBody, content_type = "application/problem+json"),

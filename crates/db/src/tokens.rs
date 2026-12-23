@@ -555,6 +555,13 @@ pub(crate) fn revoke_account_tokens(
     Ok(live_of(tree, now))
 }
 
+/// The invitations with the actor who made each. The action is written out, not a parameter: only so
+/// can `SQLite` use the partial index on these rows (migration 0017) and not read the whole log (#399).
+const INVITATION_CREATORS: &str = "SELECT i.id, a.actor FROM invitations i
+     JOIN audit_log a ON a.kind = ?1 AND a.key = CAST(i.id AS TEXT)
+     WHERE a.action = 'invitation.created'
+     ORDER BY i.id";
+
 /// Revokes the invitations that one of `tokens` created and that nobody has redeemed (#320), so
 /// a token that is revoked or rotated leaves no way in behind it. The token that created an
 /// invitation is the actor of the invitation's `invitation.created` audit row
@@ -576,12 +583,7 @@ where
         .map(|token| token_actor(token.owner.id, token.id))
         .collect();
     let created: Vec<(i64, Option<String>)> = {
-        let mut statement = conn.prepare(
-            "SELECT i.id, a.actor FROM invitations i
-             JOIN audit_log a ON a.kind = ?1 AND a.key = CAST(i.id AS TEXT)
-             WHERE a.action = 'invitation.created'
-             ORDER BY i.id",
-        )?;
+        let mut statement = conn.prepare(INVITATION_CREATORS)?;
         let rows = statement.query_map([INVITATION_KIND], |row| Ok((row.get(0)?, row.get(1)?)))?;
         rows.collect::<Result<_, _>>()?
     };

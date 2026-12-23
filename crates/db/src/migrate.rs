@@ -108,6 +108,11 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "former_admins",
         sql: include_str!("../migrations/0016_former_admins.sql"),
     },
+    Migration {
+        version: 17,
+        name: "invitation_creators",
+        sql: include_str!("../migrations/0017_invitation_creators.sql"),
+    },
 ];
 
 /// What [`migrate`] did.
@@ -628,7 +633,7 @@ mod tests {
                 )
                 .unwrap();
         }
-        assert_eq!(migrate(&mut conn, MIGRATIONS).unwrap().version, 16);
+        assert_eq!(migrate(&mut conn, &MIGRATIONS[..16]).unwrap().version, 16);
         let marks: Vec<Option<i64>> = conn
             .prepare("SELECT admin_until FROM users ORDER BY id")
             .unwrap()

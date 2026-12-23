@@ -278,7 +278,8 @@ Authorisation (A-07, ADR 0005 addendum "Authorisation")
   asks (ADR 0023). A role change ends every session of the account.
 - **A former admin** (#388, ADR 0037): an account that was an admin gets reset links only from the host, like an
   admin, until the operator allows them again (`stuffcloud-app user allow-reset-links`). With a lower role the
-  invitations the account made are revoked, and a person's API tokens with a scope beyond the role.
+  invitations the account made are revoked, and a person's API tokens with a scope beyond the role. Service accounts stay; the
+  answer names those to look at (`service_accounts_to_check`).
 - **Account administration** (A-09, ADR 0033): an admin lists the accounts of persons (search in the login
   name and the address, role, state, pages by login name) and sets the role and the state of one,
   `active` or `disabled`. Disabling ends its sessions, API tokens with what they made, sign-in

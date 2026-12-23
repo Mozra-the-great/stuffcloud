@@ -28,7 +28,7 @@ use stuffcloud_db::{NewAccount, Registration, User, token_hash};
 use stuffcloud_mail::{FailureKind, SendError};
 
 use crate::common::{
-    APP_ORIGIN, Browser, EPOCH, Policy, Reply, SMTP_PASSWORD, TestApp, csrf_headers,
+    APP_ORIGIN, Browser, EPOCH, Policy, Reply, SMTP_PASSWORD, TestApp, bearer, csrf_headers,
 };
 
 pub(crate) const FEATURES: &str = "/api/v1/features";
@@ -508,6 +508,93 @@ async fn an_account_gets_one_token_per_cooldown() {
     assert_ne!(first, second);
     assert!(!valid_token(&app, &first));
     assert!(valid_token(&app, &second));
+}
+
+/// #388, #399: what a demotion does to the ways in, through the API: no reset mail, and the
+/// invitations and the token beyond the new role are gone, also after the next promotion. The service
+/// account stays, and the answer names it.
+#[tokio::test]
+async fn a_demotion_locks_the_reset_mail_and_ends_what_the_role_gave() {
+    let app = TestApp::with_mail(Policy::Production);
+    let admin = admin(&app).await;
+    let alice = account(&app, "alice", Some("alice@example.org"), Role::Admin).await;
+    let _bob = account(&app, "bob", Some("bob@example.org"), Role::User).await;
+    configure(&app, &admin).await;
+    let hers = app.session_for(alice.id);
+    let send = async |browser: &Browser, method: Method, path: &str, body: Value| {
+        let reply = app
+            .call(method, path, &browser.write_headers(), Some(&body))
+            .await;
+        assert!(reply.status.is_success(), "{path}: {}", reply.text());
+        reply.json()
+    };
+    for (path, role) in [
+        ("robot", "admin"),
+        ("helper", "moderator"),
+        ("reader", "user"),
+    ] {
+        let path = format!("/api/v1/admin/service-accounts/{path}");
+        let _made = send(&hers, Method::PUT, &path, json!({"role": role})).await;
+    }
+    let invitations = "/api/v1/admin/invitations";
+    let _invited = send(&hers, Method::POST, invitations, json!({})).await;
+    let wide = app.token_for(alice.id, "wide", &["admin:users:read"], None);
+    let narrow = app.token_for(alice.id, "narrow", &["sites:read"], None);
+
+    let role = async |role: &str, query: &str| {
+        let path = format!("/api/v1/admin/users/alice{query}");
+        let body = json!({"role": role, "state": "active"});
+        send(&admin, Method::PUT, &path, body).await
+    };
+    let planned = role("user", "?dry_run=true").await;
+    let demoted = role("user", "").await;
+    for answer in [&planned, &demoted] {
+        assert_eq!(
+            answer["ended"],
+            json!({"sessions": 1, "tokens": 1, "invitations": 1})
+        );
+        assert_eq!(
+            answer["service_accounts_to_check"],
+            json!(["helper", "robot"])
+        );
+    }
+
+    // Twice: as a former admin, and as an admin again.
+    for _ in 0..2 {
+        assert_eq!(ask(&app, "alice").await.status, 202);
+        settle().await;
+        assert!(app.mail.sent().is_empty(), "nothing is mailed");
+        let left = app
+            .call(Method::GET, invitations, &admin.read_headers(), None)
+            .await;
+        assert_eq!(left.json()["invitations"], json!([]));
+        for (secret, status) in [(&wide, 401), (&narrow, 200)] {
+            let reply = app
+                .call(Method::GET, "/api/v1/features", &[bearer(secret)], None)
+                .await;
+            assert_eq!(reply.status.as_u16(), status, "{}", reply.text());
+        }
+        let promoted = role("admin", "").await;
+        assert!(promoted.get("service_accounts_to_check").is_none());
+    }
+    // Mail does work, and it reaches her again once the operator allows it.
+    assert_eq!(ask(&app, "bob").await.status, 202);
+    until(|| app.mail.sent().len() == 1).await;
+    let _demoted = role("user", "").await;
+    let _allowed = app
+        .db
+        .allow_reset_links(
+            &Login::parse("alice").unwrap(),
+            &stuffcloud_db::WriteContext {
+                now: app.clock.now_millis(),
+                actor: None,
+                dry_run: false,
+            },
+        )
+        .unwrap()
+        .unwrap();
+    assert_eq!(ask(&app, "alice").await.status, 202);
+    until(|| app.mail.sent().len() == 2).await;
 }
 
 /// #307: the link the operator issued on the host has no issuing admin either, and a request

@@ -66,7 +66,9 @@
 //! stuffcloud-app user get <login>
 //! stuffcloud-app user put <login> <user|moderator|admin> <active|disabled> [--dry-run]
 //!                            the accounts of persons (A-09): their role, and disabling or
-//!                            enabling them; the last admin who can log in stays
+//!                            enabling them; the last admin who can log in stays. Service accounts and
+//!                            their tokens stay too: when an admin goes because of a leak, look at
+//!                            those in `service_accounts_to_check` of the answer
 //! stuffcloud-app user allow-reset-links <login> [--dry-run]
 //!                            reset links of an admin and by mail work again for an account that was an
 //!                            admin (#388, ADR 0037); no route does this

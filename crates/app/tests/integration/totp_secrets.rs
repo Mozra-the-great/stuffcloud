@@ -8,10 +8,13 @@
 //!
 //! No assertion prints a secret: a failed one would put it in the log of the CI.
 
+use std::time::Instant;
+
 use axum::http::Method;
 use serde_json::{Value, json};
 use stuffcloud_app::config::MapEnvironment;
 use stuffcloud_app::secrets::{Vault, protect_totp};
+use stuffcloud_app::state::TOTP_SECRET_LOG_INTERVAL;
 use stuffcloud_core::session::Role;
 use stuffcloud_core::totp::Secret;
 use stuffcloud_db::WriteContext;
@@ -199,6 +202,11 @@ async fn attempts_that_no_key_can_judge_are_held_back_per_account_and_lock_nobod
     for _ in 0..6 {
         assert_eq!(held(&second(&app, &challenge, "000000").await), None);
     }
+    // The reason stood in the log once: the other five were held back, and so is this question.
+    let log = app.state.totp_secret_log();
+    assert_eq!(log.admit(), None);
+    let later = Instant::now() + TOTP_SECRET_LOG_INTERVAL;
+    assert_eq!(log.admit_at(later), Some(6));
     // Held back: this needs no write transaction, so it is answered while another process has the only
     // one. The step-up shares the count.
     let one = Some("1".to_owned());

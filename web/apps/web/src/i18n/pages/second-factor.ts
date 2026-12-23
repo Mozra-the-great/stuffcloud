@@ -59,7 +59,7 @@ export const en = {
   'factor.check': 'Check now',
   'factor.codesTitle': 'Save your recovery codes',
   'factor.codesOnce':
-    'Each code replaces the app once, for example when your phone is lost. They are shown only now: when you leave this page, they are gone. Keep them where you find them without your phone.',
+    'Each code works once in place of the app or a passkey, for example when your phone is lost. They are shown only now: when you leave this page, they are gone. Keep them where you find them without your phone.',
   'factor.copyCodes': 'Copy the recovery codes',
   'factor.theCodes': 'the recovery codes',
   'factor.downloadCodes': 'Download the recovery codes',
@@ -85,6 +85,17 @@ export const en = {
   'factor.lostConfirmLogin':
     'The second factor may be on, and its recovery codes were not shown. Sign in, with a code from your app if you are asked for one, and make new recovery codes.',
   'factor.notYet': 'The code did not arrive. Enter the current code of the app.',
+  'factor.confirmOr': 'Or without the password:',
+  'factor.appOff': 'The authenticator app is off',
+  'factor.appOffWhat':
+    'Your account has a passkey, so a sign-in needs more than the password already. An app is one more way to confirm.',
+  'factor.appPendingWhat':
+    'A set-up was started, and its secret is shown only once. Start again: the earlier secret stops working then.',
+  'factor.appReplaces': 'You get new recovery codes then, and the ones you have stop working.',
+  'factor.askAppOff': 'Turn the authenticator app off?',
+  'factor.askAppOffWhat':
+    'Your passkeys and the recovery codes keep working. Your sessions in other browsers and on other devices end. API tokens stay valid.',
+  'factor.appOffDone': 'The authenticator app is off. Your other sessions have ended.',
 } as const satisfies Readonly<Record<string, Message>>;
 
 /** German texts: exactly the keys of `en` (a missing or an extra key does not compile). */
@@ -146,7 +157,7 @@ export const de: Readonly<Record<keyof typeof en, Message>> = {
   'factor.check': 'Jetzt prüfen',
   'factor.codesTitle': 'Sichere deine Wiederherstellungscodes',
   'factor.codesOnce':
-    'Jeder Code ersetzt einmal die App, zum Beispiel wenn dein Handy weg ist. Sie werden nur jetzt gezeigt: Wenn du diese Seite verlässt, sind sie weg. Bewahre sie so auf, dass du sie ohne dein Handy findest.',
+    'Jeder Code gilt einmal anstelle der App oder eines Passkeys, zum Beispiel wenn dein Handy weg ist. Sie werden nur jetzt gezeigt: Wenn du diese Seite verlässt, sind sie weg. Bewahre sie so auf, dass du sie ohne dein Handy findest.',
   'factor.copyCodes': 'Wiederherstellungscodes kopieren',
   'factor.theCodes': 'Wiederherstellungscodes',
   'factor.downloadCodes': 'Wiederherstellungscodes herunterladen',
@@ -175,6 +186,18 @@ export const de: Readonly<Record<keyof typeof en, Message>> = {
   'factor.lostConfirmLogin':
     'Der zweite Faktor ist vielleicht an, und seine Wiederherstellungscodes wurden nicht gezeigt. Melde dich an, mit einem Code aus deiner App, wenn danach gefragt wird, und erstelle neue Wiederherstellungscodes.',
   'factor.notYet': 'Der Code ist nicht angekommen. Gib den aktuellen Code der App ein.',
+  'factor.confirmOr': 'Oder ohne das Passwort:',
+  'factor.appOff': 'Die Authenticator-App ist aus',
+  'factor.appOffWhat':
+    'Dein Konto hat einen Passkey, eine Anmeldung braucht also schon mehr als das Passwort. Eine App ist ein weiterer Weg zum Bestätigen.',
+  'factor.appPendingWhat':
+    'Eine Einrichtung wurde begonnen, und ihr Geheimnis wird nur einmal gezeigt. Beginne von vorn: Das frühere Geheimnis gilt dann nicht mehr.',
+  'factor.appReplaces':
+    'Du bekommst dann neue Wiederherstellungscodes, und deine jetzigen gelten nicht mehr.',
+  'factor.askAppOff': 'Die Authenticator-App ausschalten?',
+  'factor.askAppOffWhat':
+    'Deine Passkeys und die Wiederherstellungscodes gelten weiter. Deine Sitzungen in anderen Browsern und auf anderen Geräten enden. API-Tokens bleiben gültig.',
+  'factor.appOffDone': 'Die Authenticator-App ist aus. Deine anderen Sitzungen sind beendet.',
 };
 
 export const messages = defineMessages(en, de, [account]);

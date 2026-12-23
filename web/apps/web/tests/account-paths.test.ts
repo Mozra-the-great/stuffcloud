@@ -27,6 +27,7 @@ describe('the addresses of the account pages', () => {
       '/account',
       '/account/password',
       '/account/second-factor',
+      '/account/passkeys',
       '/admin',
       '/admin/season',
     ]) {

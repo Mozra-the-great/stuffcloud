@@ -6,11 +6,14 @@
   import ErrorState from '../../app/ErrorState.svelte';
   import { MASCOT_URLS } from '../../app/mascots.ts';
   import { t } from '../../i18n/pages/account.ts';
-  import type { CodeMethod } from '../answers.ts';
+  import type { StepMethod } from '../answers.ts';
+  import type { PasskeyTrouble } from '../ceremony.ts';
   import { changePassword, type PasswordResult } from '../changes.ts';
   import { failureText } from '../failure.ts';
   import { firstWrong, newPasswordErrors, type FieldErrors } from '../new-password.ts';
   import { readFeatures } from '../offers.ts';
+  import { passkeyText } from '../passkey-text.ts';
+  import { readWays, stepUpWithPasskey, UNKNOWN_WAYS } from '../passkey.ts';
   import { ACCOUNT_PATH, loginPath, PASSWORD_PATH } from '../paths.ts';
   import { sharedSession, type Failure, type SessionStore } from '../session.ts';
   import AccountForm from './AccountForm.svelte';
@@ -23,8 +26,6 @@
 
   let { session = sharedSession() }: Props = $props();
 
-  // The server says that it wants a code, not which kind: both are offered.
-  const METHODS: readonly CodeMethod[] = ['totp', 'recovery_code'];
   const NAMES = ['current-password', 'new-password', 'repeat-password'] as const;
 
   const navigate = getNavigate();
@@ -34,23 +35,35 @@
   let view = $state.raw(session.view);
   let unreachable = $state(false);
   let step = $state<'form' | 'code'>('form');
-  let method = $state<CodeMethod | undefined>();
+  let method = $state<StepMethod | undefined>();
+  // The server says that it wants a second factor, not which kinds the account has.
+  let ways = $state.raw(UNKNOWN_WAYS);
+  let prompt: AbortController | undefined;
   let current = $state('');
   let password = $state('');
   let repeated = $state('');
   let errors = $state.raw<FieldErrors>({});
-  let notice = $state.raw<'code-wrong' | Failure | undefined>();
+  type Notice = 'code-wrong' | Failure | PasskeyTrouble;
+  let notice = $state.raw<Notice | undefined>();
   let minimum = $state<number | undefined>();
   let open = true;
 
   const message = $derived(notice === undefined ? '' : textOf(notice));
 
-  function textOf(reason: 'code-wrong' | Failure): string {
+  function textOf(reason: Notice): string {
     if (reason === 'code-wrong') {
       return t('password.codeWrong');
     }
     if (reason.kind === 'unreachable') {
       return t('password.uncertain');
+    }
+    if (
+      reason.kind === 'prompt' ||
+      reason.kind === 'passkey-refused' ||
+      reason.kind === 'no-passkey' ||
+      reason.kind === 'passkeys-off'
+    ) {
+      return passkeyText(reason, 'second-step');
     }
     const text = failureText(reason);
     return reason.kind === 'wait' && step === 'code' && method === 'totp'
@@ -68,6 +81,7 @@
       unreachable = true;
     } else if (now.kind === 'signed-in') {
       view = now;
+      ways = await readWays(session);
     } else {
       navigate(loginPath(PASSWORD_PATH), { replace: true });
     }
@@ -80,8 +94,14 @@
     });
     return (): void => {
       open = false;
+      closePrompt();
     };
   });
+
+  function closePrompt(): void {
+    prompt?.abort();
+    prompt = undefined;
+  }
 
   function edited(name: string): void {
     errors = { ...errors, [name]: undefined };
@@ -96,8 +116,8 @@
   }
 
   /** Shows the outcome; the field to go on in, when one was wrong. */
-  function show(result: PasswordResult): string | undefined {
-    if (result.recoveryCodesLeft !== undefined) {
+  function show(result: PasswordResult | PasskeyTrouble): string | undefined {
+    if ('recoveryCodesLeft' in result && result.recoveryCodesLeft !== undefined) {
       toast.warn(t('login.codesLeft', { count: result.recoveryCodesLeft }), { duration: 0 });
     }
     if (result.kind === 'done') {
@@ -117,7 +137,7 @@
         return undefined;
       case 'code-needed':
         step = 'code';
-        method = METHODS[0];
+        method = ways.methods[0];
         return undefined;
       case 'code-wrong':
         notice = 'code-wrong';
@@ -125,6 +145,10 @@
       case 'fields':
         step = 'form';
         return showFields(result.fields);
+      case 'prompt':
+      case 'passkey-refused':
+      case 'no-passkey':
+      case 'passkeys-off':
       case 'wait':
       case 'locked':
       case 'app-unavailable':
@@ -162,11 +186,29 @@
 
   async function confirm(code: string): Promise<boolean> {
     const result = await send(code);
-    const wrong = show(result);
+    goOn(show(result));
+    return result.kind === 'code-wrong';
+  }
+
+  function goOn(wrong: string | undefined): void {
     if (wrong !== undefined || step === 'form') {
       pending = wrong ?? 'current-password';
     }
-    return result.kind === 'code-wrong';
+  }
+
+  /** Confirms the session with a passkey in place of a code, then sends the change. */
+  async function askPasskey(): Promise<void> {
+    closePrompt();
+    const mine = new AbortController();
+    prompt = mine;
+    notice = undefined;
+    const result = await stepUpWithPasskey(session, mine.signal);
+    // The visitor has chosen another way: nothing is sent behind their back.
+    if (prompt !== mine) {
+      return;
+    }
+    prompt = undefined;
+    goOn(show(result.kind === 'confirmed' ? await send() : result));
   }
 
   $effect(() => {
@@ -223,18 +265,24 @@
         <div class="form">
           <CodeStep
             working={t('password.working')}
-            methods={METHODS}
+            methods={ways.methods}
             bind:method
             onsubmit={confirm}
+            onpasskey={askPasskey}
             onrestart={() => {
+              closePrompt();
               notice = undefined;
               pending = 'current-password';
               step = 'form';
             }}
             onswitch={() => {
+              closePrompt();
               notice = undefined;
             }}
           />
+          {#if ways.passkey === 'insecure' || ways.passkey === 'unsupported'}
+            <p>{passkeyText({ kind: 'prompt', problem: ways.passkey }, 'second-step')}</p>
+          {/if}
         </div>
       {/if}
       <StatusMessage kind="alert" {message} />

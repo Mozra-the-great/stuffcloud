@@ -1,4 +1,6 @@
-import { resolve } from 'node:path';
+import { access, mkdir, readFile, writeFile } from 'node:fs/promises';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import openapiTS, { astToString } from 'openapi-typescript';
 
 export interface GenerateOptions {
@@ -11,6 +13,9 @@ export interface GenerateOptions {
 export type ParseResult =
   | { readonly ok: true; readonly value: GenerateOptions }
   | { readonly ok: false; readonly error: string };
+
+const packageRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+const outputPath = resolve(packageRoot, 'src/generated/schema.d.ts');
 
 const USAGE = 'usage: generate --input <openapi.json> [--check]';
 
@@ -49,4 +54,37 @@ const HEADER =
 export async function generateSchema(source: URL): Promise<string> {
   const ast = await openapiTS(source, { alphabetize: true, immutable: true });
   return `${HEADER}${astToString(ast)}`;
+}
+
+async function generate(argv: readonly string[]): Promise<void> {
+  const parsed = parseArguments(argv);
+  if (!parsed.ok) {
+    throw new Error(parsed.error);
+  }
+  const { input, check } = parsed.value;
+  await access(input).catch(() => {
+    throw new Error(`OpenAPI document not found: ${input}`);
+  });
+  const schema = await generateSchema(pathToFileURL(input));
+  if (check) {
+    const current = await readFile(outputPath, 'utf8').catch(() => '');
+    if (current !== schema) {
+      throw new Error('src/generated/schema.d.ts is stale: run `pnpm generate` and commit it');
+    }
+    return;
+  }
+  await mkdir(dirname(outputPath), { recursive: true });
+  await writeFile(outputPath, schema, 'utf8');
+}
+
+/** The whole script but the process around it: what it exits with and what it says on standard error. */
+export async function run(
+  argv: readonly string[],
+): Promise<{ readonly status: 0 | 1; readonly stderr: string }> {
+  try {
+    await generate(argv);
+    return { status: 0, stderr: '' };
+  } catch (error) {
+    return { status: 1, stderr: `${error instanceof Error ? error.message : String(error)}\n` };
+  }
 }

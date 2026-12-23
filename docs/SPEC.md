@@ -333,7 +333,7 @@ Authentication
   or confirmed its password (and code) with `POST /api/v1/auth/step-up`, or a passkey, in the last 5 minutes;
   otherwise `403 step-up-required`; a token never passes. The operator's way back in is `stuffcloud-app
   2fa-reset <login>` (and `2fa-status <login>`, which shows the counts of wrong codes) on the host.
-- **Passkeys** (A-04, ADR 0031; API and host CLI, the web pages follow): user verification is always
+- **Passkeys** (A-04, ADR 0031; API, host CLI and web pages): user verification is always
   required, so a passkey is two factors in one. It **logs in alone**, without a login name and without a
   code (`POST /api/v1/auth/passkey/options`, then `POST /api/v1/auth/passkey`), completes the second
   step after a password, and is a **step-up** of its own (`/api/v1/auth/step-up/passkey`). An account
@@ -416,6 +416,10 @@ Authentication
   elsewhere (not with new recovery codes), never API tokens. The secret and the codes are in the memory of the page only and
   leave with the step that shows them. When the answer to the first code is lost, the page finds out what became of it and leads to
   new recovery codes. The step-up is asked for when the server wants one.
+- Web pages of the passkeys (#34, ADR 0031): the login offers a passkey as the first step when the instance has them, and as the
+  second one after the password; `/account/passkeys` lists, adds, renames and removes them; every confirmation of a session takes
+  one in place of the password. The browser is asked only after a press of a button (no autofill). Without WebAuthn a text says
+  so and the password with a code does everything. The recovery codes of the first passkey are shown once.
 - Admin area, part 1 (#39, #152): `/admin` leads to a page per settings group (`/admin/sign-up`, `/admin/mail`,
   `/admin/reserved-names`, `/admin/token-limits`, `/admin/season`) and to the stored secrets (`/admin/secrets`). Every write
   names the version the visitor has seen (`If-Match`, or `If-None-Match: *` for a group that was never written). When
@@ -924,7 +928,7 @@ On every PR and push (`ci.yml`):
 |---|---|
 | `fmt` | `rustfmt` on the workspace and the fuzz targets |
 | `clippy` | pedantic lint set from `Cargo.toml`, every warning an error: `unsafe` forbidden, no `unwrap`/`expect`/`panic`/indexing/unchecked arithmetic in non-test code |
-| `test` | unit, property (proptest, 4096 cases, about 100 for the ones that open a database), regression and doc tests, in debug and release; `--locked` everywhere |
+| `test` | unit, property (proptest, 4096 cases, about 100 for the ones that open a database), regression and doc tests, in debug and release (one leg each, side by side); `--locked` everywhere |
 | `docs` | rustdoc without warnings or broken links |
 | `coverage` | `cargo-llvm-cov`, fails below 95 % of lines and of regions |
 | `mutants` | `cargo-mutants` on the lines the PR changes (all mutants on `main`); a surviving mutant fails |

@@ -438,23 +438,24 @@ describe('buildQr: every style, level and kind of text scans', () => {
     vcard.ok ? vcard.text : '',
   ];
 
-  it.each(texts.map((text) => [text.slice(0, 24).replaceAll('\n', ' '), text] as const))(
-    'text %j scans in every combination',
-    (_, text) => {
-      for (const style of ['raw', 'stuffcloud'] as const) {
-        for (const ecc of ECC_LEVELS) {
-          const result = buildQr(text, { style, ecc });
-          expect(result.ok, `${style} ${ecc}`).toBe(true);
-          if (result.ok) {
-            expect(result.code.fallback).toBeUndefined();
-            expect(decodeScene(result.code.scene)).toBe(text);
-            expect(result.code.style).toBe(style);
-            expect(result.code.matrix.ecc).toBe(style === 'stuffcloud' ? 'H' : ecc);
-          }
-        }
+  it.each(
+    texts.flatMap((text) =>
+      (['raw', 'stuffcloud'] as const).map(
+        (style) => [text.slice(0, 24).replaceAll('\n', ' '), style, text] as const,
+      ),
+    ),
+  )('text %j scans in the %s style at every level', (_, style, text) => {
+    for (const ecc of ECC_LEVELS) {
+      const result = buildQr(text, { style, ecc });
+      expect(result.ok, `${style} ${ecc}`).toBe(true);
+      if (result.ok) {
+        expect(result.code.fallback).toBeUndefined();
+        expect(decodeScene(result.code.scene)).toBe(text);
+        expect(result.code.style).toBe(style);
+        expect(result.code.matrix.ecc).toBe(style === 'stuffcloud' ? 'H' : ecc);
       }
-    },
-  );
+    }
+  });
 
   it(
     'scans the stuffcloud style for every length from 1 to 200 characters',

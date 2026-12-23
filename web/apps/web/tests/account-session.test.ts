@@ -260,7 +260,7 @@ describe('signing in', () => {
       { kind: 'unreachable' },
     ],
     ['no session at all', signedOut(TOKENS.third), { kind: 'unreachable' }],
-    ['no method the page knows', challenged(['passkey']), { kind: 'unreachable' }],
+    ['no method the page knows', challenged(['later']), { kind: 'unreachable' }],
   ])('says what happened for %s', async (_name, step, expected) => {
     const { server, session } = setup();
     server.on(READ, signedOut());

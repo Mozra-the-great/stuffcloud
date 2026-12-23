@@ -128,6 +128,11 @@ key (WCAG 2.1.4); the one global shortcut uses a modifier.
   to the password or the code. The questions are part of the page, not dialogs of the browser. The QR code has a text
   alternative that points to the same secret as text, in groups of four, with a copy button. Copying says what was copied, never
   the secret itself.
+- **Passkeys** (`/account/passkeys`, the sign-in and the confirmation of a session): the prompt belongs to the browser and opens
+  only when a button is pressed, never by itself. While it is open the button says "Waiting for your passkey" in a status text, and
+  the other ways (the password, a recovery code, "Cancel") can still be used; they close the prompt and take the focus. Afterwards the focus is back on the
+  button, and the alert region says what happened and what to do next. Where the browser has no passkeys a text stands in the place of the
+  button. The buttons of the list name the passkey ("Remove Laptop").
 - **Admin area** (`/admin/...`): the question before a reset, the conflict with a change of somebody else and the way back to the
   form take each other's place, so the focus goes to the heading; a field the page or the server does not take gets the focus,
   and of a group of radio buttons the chosen one. "Saved" and the result of a preview are in the status region of the form while

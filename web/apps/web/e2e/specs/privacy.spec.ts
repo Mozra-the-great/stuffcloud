@@ -181,7 +181,7 @@ test.describe('the check can fail', () => {
       await expect(page.getByRole('heading', { level: 1, name: 'Sign in' })).toBeVisible();
       await expect
         .poll(() => api.operations().sort())
-        .toEqual(['GET /auth/session', 'GET /settings/signup']);
+        .toEqual(['GET /auth/session', 'GET /features', 'GET /settings/signup']);
       net.assertClean();
 
       // The same page load goes on to a tool, which sends the very same request.
@@ -194,7 +194,7 @@ test.describe('the check can fail', () => {
       await page.getByRole('button', { name: 'Call the API' }).click();
       await expect(page.getByTestId('leak-status')).toHaveText('sent api');
 
-      await expect.poll(() => api.operations()).toHaveLength(3);
+      await expect.poll(() => api.operations()).toHaveLength(4);
       const found = net.violations();
       expect(found.map((violation) => violation.rule)).toEqual(['path']);
       expect(found[0]?.detail).toBe('/api/v1/auth/session is not under /assets/ (fetch)');

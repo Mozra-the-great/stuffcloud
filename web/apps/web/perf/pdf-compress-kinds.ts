@@ -1,4 +1,4 @@
-// The measurement behind the second addendum of ADR 0022 (issue #294): what the picture kinds that
+// The measurement behind the addendum of ADR 0022 (issue #294): what the picture kinds that
 // `pdf-compress` left alone (CCITT, JBIG2, JPEG 2000, indexed, CMYK) give when they are decoded,
 // shrunk and saved again. The pictures are made here by code (tests/pdf-compress-fixtures.ts,
 // tests/picture-kinds.ts, tests/picture-encoders.ts); one row a picture and preset is printed as JSON.

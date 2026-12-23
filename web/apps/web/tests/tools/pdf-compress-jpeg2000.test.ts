@@ -67,6 +67,11 @@ describe('readJpeg2000Header', () => {
     expect(readJpeg2000Header(room.subarray(5))).toEqual({ ...plain, colour: 'none' });
   });
 
+  it('takes a bare stream for one although a byte of it is where a file has the same', () => {
+    // The byte at 11, the last of the width, is a line feed as in the signature of a file.
+    expect(readJpeg2000Header(changed({ 10: 1, 11: 10 }))).toMatchObject({ width: 266 });
+  });
+
   it('takes the place of the picture on its grid off its size', () => {
     // The offsets are the 32-bit numbers at 16 and 20.
     expect(readJpeg2000Header(changed({ 19: 7, 23: 9 }))).toMatchObject({ width: 33, height: 21 });
@@ -224,6 +229,13 @@ describe('decodeWithOpenJpeg', () => {
     );
     expect(MAX_MEMORY_BYTES).toBe(1_073_741_824);
   }, 60_000);
+});
+
+describe('the errors', () => {
+  it('carry their names', () => {
+    expect(new Jpeg2000Error().name).toBe('Jpeg2000Error');
+    expect(new OpenJpegModuleError().name).toBe('OpenJpegModuleError');
+  });
 });
 
 describe('growMemory', () => {

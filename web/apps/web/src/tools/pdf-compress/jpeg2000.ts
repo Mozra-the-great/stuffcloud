@@ -33,6 +33,7 @@ interface Box {
 
 /** The boxes between `from` and `to`; `undefined` when one does not fit (or has a 64-bit length, which no picture of a PDF needs). */
 function boxesOf(view: DataView, from: number, to: number): Box[] | undefined {
+  // Stryker disable next-line ArrayDeclaration: a first entry that is no box has no `type`, and the callers only look for boxes by theirs, so none ever finds it.
   const boxes: Box[] = [];
   let at = from;
   while (at + 8 <= to) {

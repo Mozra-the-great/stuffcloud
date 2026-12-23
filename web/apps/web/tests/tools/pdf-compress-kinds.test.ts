@@ -395,6 +395,10 @@ describe('inflate', () => {
     );
   });
 
+  it('names its error', () => {
+    expect(new TooMuchDataError().name).toBe('TooMuchDataError');
+  });
+
   it('is what stands before a table of colours', () => {
     const table = (length: number): Raster | undefined =>
       indexedRaster(

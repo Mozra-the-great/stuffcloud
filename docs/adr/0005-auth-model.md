@@ -737,3 +737,25 @@ that holds one can bring it into a log.
   withdrawn) during the authentication, when there is no caller yet, and the migrations run before
   anybody can ask for anything. The test of the sources now sees every function with a connection among
   its parameters, `&mut Connection` included, and lists these three with their reasons.
+
+## Addendum: uses from the future, and writes that keep waiting (2026-12-23, #357)
+
+- **A recorded use from the future is put right.** A session used while the clock ran ahead kept that time
+  after the clock was corrected, and its idle timeout was longer by as much. A lookup now records the
+  use also when the recorded one lies more than a minute ahead; the next requests write nothing. The
+  same holds for the last use of an API token. A session that nobody uses until its recorded use is
+  less than a minute ahead or past keeps the longer timeout: nothing tells that use from a real one.
+- **A proof from the future: also for a session in use.** The addendum for #348 says that such a login or
+  step-up can count later only for a session that nobody used meanwhile. It can also do so for one in
+  use, when no lookup could write until the clock had caught up. It then counts for the step-up window
+  from its own time on, and never while it lies ahead. Accepted for the same reason.
+- **Two writes that a request could seem to do without keep the 5 seconds.** *The audit row of a refusal:*
+  skipped, it is a refusal that nobody finds later, and the row is worth more than the wait. It is
+  written at most once a minute per account, permission and rule, so it cannot hold the connection at
+  every request. *The CSRF token that `GET /auth/session` binds* when the browser has no CSRF cookie:
+  an answer with a token that is not bound would make every write of the page fail, and an error at once
+  would break a page load for a lock that lasts milliseconds. A browser that gets the cookie does not
+  come back for another one.
+- **An operation that finds nothing changes nothing.** What is deleted or counted although the answer is a
+  refusal is meant: an expired session and an expired sign-in challenge (they are dead themselves and
+  nothing live hangs on them), and a wrong or blocked code (the count is the protection).

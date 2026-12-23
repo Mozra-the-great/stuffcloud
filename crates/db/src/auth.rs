@@ -349,13 +349,17 @@ fn read_session_row(conn: &Connection, hash: &TokenHash) -> Result<Option<Sessio
         .optional()?)
 }
 
-/// Whether a session's use is due to be recorded at `now`.
-const fn touch_due(last_seen_at: i64, now: i64) -> bool {
-    now.saturating_sub(last_seen_at) >= TOUCH_INTERVAL_MS
+/// Whether the use of a session or an API token is due to be recorded at `now`: the recorded one is
+/// [`TOUCH_INTERVAL_MS`] old, or further than that in the future. The clock ran ahead then; left
+/// alone, such a use would extend the idle timeout by as much (#357). Once recorded it is `now`, so
+/// the next requests write nothing.
+pub(crate) const fn touch_due(last_use_at: i64, now: i64) -> bool {
+    now.saturating_sub(last_use_at) >= TOUCH_INTERVAL_MS
+        || last_use_at.saturating_sub(now) > TOUCH_INTERVAL_MS
 }
 
 /// Whether a lookup of this session has to write: an expired session is deleted, a session
-/// whose last recorded use is [`TOUCH_INTERVAL_MS`] old is touched, and a login or step-up that
+/// whose recorded use is out of date is touched ([`touch_due`]), and a login or step-up that
 /// lies in the future is withdrawn ([`settle_session`]).
 fn session_needs_write(row: &SessionRow, timeouts: &Timeouts, now: i64) -> bool {
     let (_id, _csrf, created_at, last_seen_at, .., stepped_up_at) = row;

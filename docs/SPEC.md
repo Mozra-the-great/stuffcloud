@@ -190,6 +190,8 @@ configuration, and every example uses the RFC 2606 names (`example.com`, `exampl
   `admin`, `api`, `mail`, `wpad`, `autoconfig`, `mta-sts`,
   `openpgpkey`, ...), the instance-wide list (admin settings), the zone's own list, and the
   app address's label when the app lies inside that site base.
+- The label of another zone's site base is reserved in the same way when that base lies inside
+  this one. A chosen name that was deleted stays reserved for its last owner for 90 days.
 - A name is unique per site base. Each site is its own origin.
 
 ### 5.4 Listeners, split-horizon DNS and the tunnel
@@ -509,12 +511,13 @@ Rules
 - Optional password (server-checked by `edge`, hashed; short-lived per-site
   cookie).
 - Unlisted by default: unguessable name, `X-Robots-Tag: noindex`.
-- **Burn after reading** (view once), mainly for text; enforced by `edge`.
+- **Burn after reading** (view once), for text pastes only; enforced by `edge`.
 
 ### 8.4 Quotas (admin-adjustable defaults)
 | | Anonymous | Account |
 |---|---|---|
 | Size per site | 10 MB | 200 MB |
+| Files per site | 100 | 5 000 |
 | Total storage | n/a (temporary only) | 5 GB |
 | Number of sites | rate-limited | 100 (extendable per user) |
 | JavaScript in site | no | yes |
@@ -533,16 +536,21 @@ Rate limits per IP (in memory, not persisted) and per account.
   scripts; accounts: scripts allowed, with `form-action` and `frame-ancestors`
   restricted by default), `X-Content-Type-Options: nosniff`, `Referrer-Policy`,
   `Cross-Origin-Opener-Policy`; no cookies set by the platform except the optional
-  site-password cookie.
+  site-password cookie. The exact header sets, the content-type table and the threat model
+  are in [`docs/security/hosting.md`](security/hosting.md) (H-01, approved 2026-12-23).
+- Sites of accounts may load from any HTTPS source but send only to their own origin, and no
+  site can register a service worker ([ADR 0032](adr/0032-account-sites-load-anywhere-send-home.md)).
 - User-provided HTML is never rendered inside the app origin; previews use a
   sandboxed iframe from the site origin.
 - Executables and dangerous types are refused or served as download only.
-- Phishing mitigation: interstitial before public sites (per zone, on by default), a
-  report button on every site, fast takedown.
+  Accounts: programs are download only; anonymous users cannot upload them.
+- Phishing mitigation: interstitial before public sites (per zone, on by default, without a
+  cookie), a report page on every site, fast takedown.
 
 ### 8.6 Abuse handling
-- Report button on every hosted site (rate-limited, no login needed); the report
-  is received by `edge` and queued for the moderators in `app`.
+- Report page at the fixed path `/.stuffcloud/report` of every hosted site, linked from the
+  interstitial and the other platform pages, never injected into the site's own files
+  (rate-limited, no login needed); the report is received by `edge` and queued for the moderators in `app`.
 - Moderator queue; actions: unpublish, delete, ban user, block hash/domain.
 - Blocklist (content hashes, patterns) checked at publish time.
 - Abuse contact and legal pages are configuration for public instances.
@@ -1076,5 +1084,10 @@ Hosting ships after auth and quotas on purpose: it is the security-critical part
     stickers, mascots, season sets and theme texts move to kern in a second step
     ([ADR 0016](adr/0016-kern-is-the-design-source.md)).
 
-Architecture decision records for decisions 9, 10, 11, 12, 13, 14 and 15 and for the choices in sections 4 to 8
+16. **Hosting rules (2026-12-23, SF41):** threat model, header sets, content types and the accepted
+    risks are in [`docs/security/hosting.md`](security/hosting.md); account sites load from anywhere
+    and send only to themselves, no service workers on sites
+    ([ADR 0032](adr/0032-account-sites-load-anywhere-send-home.md)).
+
+Architecture decision records for decisions 9, 10, 11, 12, 13, 14, 15 and 16 and for the choices in sections 4 to 8
 and 14 are in [`docs/adr/`](adr/README.md).

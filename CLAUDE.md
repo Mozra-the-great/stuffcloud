@@ -102,6 +102,7 @@ compose.dev.yml local dev stack (Caddy, app, Mailpit; `edge` joins with H-19); d
                 Caddyfile.dev, placeholder site, Dockerfile (web build baked in); .env.example
 docs/           SPEC.md, ACCESSIBILITY.md (a11y gate, keyboard map), adr/ (architecture decision
                 records), api/ (openapi.json generated from `app`, problems.md: the problem types),
+                security/hosting.md (threat model, header sets and content-type table; a change there changes code and tests in the same PR),
                 THIRD-PARTY.md (generated),
                 THIRD-PARTY-ASSETS.md, design/ (frozen reference), TEMPLATE-SETUP.md
 ```

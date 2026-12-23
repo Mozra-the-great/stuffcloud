@@ -37,9 +37,20 @@ const TAKEN: readonly (ColourPicture & { readonly name: string })[] = [
   { name: 'samples, wide', coding: 'raw', profile: wide },
   { name: 'JPEG 2000, wide', coding: 'jpeg2000', profile: wide },
   { name: 'indexed, wide', coding: 'indexed', profile: wide },
+  { name: 'grey samples', coding: 'raw', components: 1, profile: greyProfile() },
+  { name: 'grey samples, CalGray', coding: 'raw', components: 1, gamma: 1.4 },
+  { name: 'grey JPEG', coding: 'jpeg', components: 1, profile: greyProfile() },
+  {
+    name: 'grey JPEG, another profile in the file',
+    coding: 'jpeg',
+    components: 1,
+    gamma: 1.4,
+    own: greyProfile(),
+  },
+  { name: 'grey JPEG 2000', coding: 'jpeg2000', components: 1, profile: greyProfile() },
 ];
 const LEFT_ALONE: readonly ColourPicture[] = [
-  { coding: 'raw', components: 1, profile: greyProfile() },
+  { coding: 'raw', components: 1, profile: wide },
   { coding: 'jpeg', profile: greyProfile() },
 ];
 
@@ -68,11 +79,15 @@ test('keeps the colours of pictures with a profile, wherever it is, and leaves a
   await page.locator('input[type="file"]').setInputFiles(file);
   const status = page.locator('.live [role="status"]');
   await expect(status).toContainText('colours.pdf opened: 1 page.');
-  await expect(page.getByText('9 pictures can be made smaller.')).toBeVisible();
+  await expect(
+    page.getByText(`${String(TAKEN.length)} pictures can be made smaller.`),
+  ).toBeVisible();
   await page.getByRole('radio', { name: 'Medium compression' }).check();
   await page.getByRole('button', { name: 'Compress', exact: true }).click();
   await expect(status).toContainText('Compressed: colours_compressed.pdf');
-  await expect(page.getByText(/9 pictures were made smaller: /)).toBeVisible();
+  await expect(
+    page.getByText(`${String(TAKEN.length)} pictures were made smaller: `),
+  ).toBeVisible();
   await expect(page.getByText(/2 pictures were left alone: .*colour profile/)).toBeVisible();
   await a11y.check(page, 'pdf-compress colours');
   const download = page.waitForEvent('download');

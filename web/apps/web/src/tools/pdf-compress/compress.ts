@@ -6,6 +6,7 @@ import { hasSignature, keyOf, removeUnreachable } from '../../pdf/graph.ts';
 import { fitsInputLimit, MAX_TOTAL_PAGES } from '../../pdf/limits.ts';
 import type { PdfIssue } from '../../pdf/types.ts';
 import type { PictureCodec } from './codec.ts';
+import { encodeGreyJpeg } from './grey-jpeg.ts';
 import { candidateOf, maskTargets, type Candidate } from './images.ts';
 import { placedSizes, type PlacedSize } from './placements.ts';
 import { PRESETS, SHRINK_MARGIN, type Preset, type PresetId } from './presets.ts';
@@ -190,7 +191,10 @@ async function saveAsJpeg(
   }
   const { width, height } = targetSize(source.width, source.height, placed, preset);
   const shrunk = resizeRaster(source, width, height);
-  const bytes = await codec.encodeJpeg(shrunk, preset.quality);
+  // The browser writes three components only. What is written here is read back by the browser's decoder below, so a mistake in it would show.
+  const bytes = candidate.grey
+    ? encodeGreyJpeg(shrunk, preset.quality)
+    : await codec.encodeJpeg(shrunk, preset.quality);
   if (!isSmaller(bytes, candidate, preset)) {
     return 'kept';
   }

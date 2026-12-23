@@ -1,5 +1,6 @@
 import { PDFArray, PDFDocument, PDFName, PDFRawStream, PDFStream } from 'pdf-lib';
 import { describe, expect, it, vi } from 'vitest';
+import { sniffImage } from '../../src/images/sniff.ts';
 import { compressPdf } from '../../src/tools/pdf-compress/compress.ts';
 import type { Report } from '../../src/tools/pdf-compress/types.ts';
 import { iccProfile, SRGB, WIDE } from '../metadata-builders.ts';
@@ -76,15 +77,17 @@ describe('colours of a picture with a profile', () => {
     expect(distance(before[0], before[2])).toBeGreaterThan(FAR);
   });
 
-  it('leaves a picture alone whose profile does not fit its three components or is broken, and counts it', async () => {
+  it('leaves a picture alone whose profile does not fit its components or is broken, and counts it', async () => {
     const original = await colourPdf([
       { coding: 'jpeg', profile: greyProfile() },
       { coding: 'raw', profile: greyProfile() },
       { coding: 'jpeg', profile: wide.slice(0, 10) },
       { coding: 'raw', profile: new Uint8Array(0) },
+      { coding: 'raw', components: 1, profile: srgb },
+      { coding: 'jpeg', components: 1, profile: greyProfile().slice(0, 10) },
     ]);
     const { bytes, report } = await run(original);
-    expect(report).toMatchObject({ pictures: 4, recompressed: 0, kept: 0, untouched: 4 });
+    expect(report).toMatchObject({ pictures: 6, recompressed: 0, kept: 0, untouched: 6 });
     expect(await shownColours(bytes)).toEqual(await shownColours(original));
   });
 
@@ -103,25 +106,32 @@ describe('colours of a picture with a profile', () => {
     expect(Math.max(...distances), distances.join(', ')).toBeLessThanOrEqual(CLOSE);
   });
 
-  it('leaves a grey picture with a profile alone, byte for byte, and counts it', async () => {
+  it.each(CODINGS)('shows the same greys after the compression: %s', async (coding) => {
+    const grey = { coding, components: 1 } as const;
+    const pictures = [
+      { ...grey, coding: 'raw' },
+      { ...grey, profile: greyProfile() },
+      { ...grey, gamma: 1.4 },
+    ] as const;
+    const { before, distances } = await moved(pictures);
+    expect(Math.max(...distances), distances.join(', ')).toBeLessThanOrEqual(CLOSE);
+    // As device grey (what the first picture is) the same numbers are shown much lighter or darker.
+    expect(distance(before[0], before[1])).toBeGreaterThan(FAR);
+    expect(distance(before[0], before[2])).toBeGreaterThan(FAR);
+  });
+
+  it('writes a grey picture with a profile with one component, and one in device grey with three', async () => {
     const original = await colourPdf([
       { coding: 'raw', components: 1, profile: greyProfile() },
       { coding: 'raw', components: 1 },
     ]);
-    const { bytes, report } = await run(original);
-    expect(report).toMatchObject({ pictures: 2, recompressed: 1, untouched: 1 });
-    const [before] = await picturesOf(original);
-    const [after] = await picturesOf(bytes);
-    expect(after?.dict.get(PDFName.of('Filter'))).toBe(PDFName.of('FlateDecode'));
-    expect(Buffer.from(after?.contents ?? []).equals(before?.contents ?? new Uint8Array())).toBe(
-      true,
-    );
-    // Why: as device grey (what the second picture is) the same numbers are shown much darker or lighter.
-    const [profiled, device] = await shownColours(original);
-    expect(distance(profiled, device)).toBeGreaterThan(FAR);
-    const shown = await shownColours(bytes);
-    expect(shown[0]).toEqual(profiled);
-    expect(distance(shown[1], device)).toBeLessThanOrEqual(CLOSE);
+    const { bytes } = await run(original);
+    const saved = await picturesOf(bytes);
+    expect(saved.map(({ dict }) => dict.get(PDFName.of('Filter')))).toEqual([
+      PDFName.of('DCTDecode'),
+      PDFName.of('DCTDecode'),
+    ]);
+    expect(saved.map(({ contents }) => sniffImage(contents)?.channels)).toEqual([1, 3]);
   });
 
   it('refers to the profile the file had, and writes nothing of it anew', async () => {

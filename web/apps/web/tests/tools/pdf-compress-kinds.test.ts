@@ -163,7 +163,7 @@ describe('indexed pictures: what is taken on', () => {
     expect(candidate({ ColorSpace: space, SMask: mask({}) })).toBeDefined();
   });
 
-  it('gives the new picture the space of the colours: RGB as it is, device grey as device RGB', () => {
+  it('gives the new picture the space of the colours: as it is, but device grey as device RGB', () => {
     const over = (base: PDFObject): Candidate | undefined =>
       candidate({ ColorSpace: indexed(base, PDFNumber.of(1), hex(COLOURS)) });
     const icc = profile(3);
@@ -175,10 +175,16 @@ describe('indexed pictures: what is taken on', () => {
     expect(over(context.register(GREY))?.space).toBe(RGB);
     expect(over(calibrated)?.space).toBe(calibrated);
     expect(over(GREY)).toMatchObject({ space: RGB, palette: { components: 1 } });
+    const grey = context.obj([PDFName.of('CalGray'), {}]);
+    expect(over(grey)).toMatchObject({ grey: true, palette: { components: 1 } });
+    expect(over(grey)?.space).toBe(grey);
+    for (const found of [over(icc), over(calibrated), over(GREY)]) {
+      expect(found?.grey).toBe(false);
+    }
     for (const base of [
+      // (The profile of `profile` is one for red, green and blue.)
       profile(1),
       profile(4),
-      context.obj([PDFName.of('CalGray'), {}]),
       context.obj([PDFName.of('Lab'), {}]),
       PDFName.of('DeviceCMYK'),
       PDFName.of('Pattern'),

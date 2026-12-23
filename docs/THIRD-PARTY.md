@@ -141,7 +141,7 @@ come from neither package manager are in
 | lazy_static | 1.5.1 | MIT OR Apache-2.0 | [crates.io](https://crates.io/crates/lazy_static/1.5.1) |
 | lettre | 0.11.26 | MIT | [crates.io](https://crates.io/crates/lettre/0.11.26) |
 | libc | 0.2.191 | MIT OR Apache-2.0 | [crates.io](https://crates.io/crates/libc/0.2.191) |
-| libsqlite3-sys | 0.40.0 | MIT | [crates.io](https://crates.io/crates/libsqlite3-sys/0.40.0) |
+| libsqlite3-sys | 0.41.0 | MIT | [crates.io](https://crates.io/crates/libsqlite3-sys/0.41.0) |
 | litemap | 0.8.3 | Unicode-3.0 | [crates.io](https://crates.io/crates/litemap/0.8.3) |
 | lock_api | 0.4.14 | MIT OR Apache-2.0 | [crates.io](https://crates.io/crates/lock_api/0.4.14) |
 | log | 0.4.35 | MIT OR Apache-2.0 | [crates.io](https://crates.io/crates/log/0.4.35) |
@@ -199,7 +199,7 @@ come from neither package manager are in
 | ring | 0.17.14 | Apache-2.0 AND ISC | [crates.io](https://crates.io/crates/ring/0.17.14) |
 | rsa | 0.10.0 | MIT OR Apache-2.0 | [crates.io](https://crates.io/crates/rsa/0.10.0) |
 | rsqlite-vfs | 0.2.0 | MIT | [crates.io](https://crates.io/crates/rsqlite-vfs/0.2.0) |
-| rusqlite | 0.43.0 | MIT | [crates.io](https://crates.io/crates/rusqlite/0.43.0) |
+| rusqlite | 0.44.0 | MIT | [crates.io](https://crates.io/crates/rusqlite/0.44.0) |
 | rusticata-macros | 4.1.0 | MIT/Apache-2.0 | [crates.io](https://crates.io/crates/rusticata-macros/4.1.0) |
 | rustls | 0.23.48 | Apache-2.0 OR ISC OR MIT | [crates.io](https://crates.io/crates/rustls/0.23.48) |
 | rustls-native-certs | 0.8.5 | Apache-2.0 OR ISC OR MIT | [crates.io](https://crates.io/crates/rustls-native-certs/0.8.5) |
@@ -234,7 +234,7 @@ come from neither package manager are in
 | smallvec | 1.16.6 | MIT OR Apache-2.0 | [crates.io](https://crates.io/crates/smallvec/1.16.6) |
 | socket2 | 0.6.5 | MIT OR Apache-2.0 | [crates.io](https://crates.io/crates/socket2/0.6.5) |
 | spki | 0.8.1 | Apache-2.0 OR MIT | [crates.io](https://crates.io/crates/spki/0.8.1) |
-| sqlite-wasm-rs | 0.6.3 | MIT | [crates.io](https://crates.io/crates/sqlite-wasm-rs/0.6.3) |
+| sqlite-wasm-rs | 0.7.1 | MIT | [crates.io](https://crates.io/crates/sqlite-wasm-rs/0.7.1) |
 | stable_deref_trait | 1.2.1 | MIT OR Apache-2.0 | [crates.io](https://crates.io/crates/stable_deref_trait/1.2.1) |
 | strsim | 0.11.1 | MIT | [crates.io](https://crates.io/crates/strsim/0.11.1) |
 | subtle | 2.6.1 | BSD-3-Clause | [crates.io](https://crates.io/crates/subtle/2.6.1) |

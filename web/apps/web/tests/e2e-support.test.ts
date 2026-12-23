@@ -619,9 +619,13 @@ describe('the exemption for the account pages (#141, ADR 0028)', () => {
       '/account/passkeys',
       '/admin',
       '/admin/sign-up',
+      '/admin/invitations',
+      '/admin/reset-link',
       '/admin/mail',
       '/admin/secrets',
       '/admin/reserved-names',
+      '/admin/service-accounts',
+      '/admin/tokens',
       '/admin/token-limits',
       '/admin/season',
     ]);
@@ -676,6 +680,24 @@ describe('the exemption for the account pages (#141, ADR 0028)', () => {
     const rewrap = `${ORIGIN}/api/v1/admin/secrets/rewrap?dry_run=true`;
     expect(check(call({ page: `${ORIGIN}/admin/secrets`, url: rewrap }))).toEqual([]);
     expect(check(call({ page, url: rewrap.replace('rewrap', 'rewrap/x') }))).toEqual(strict);
+    const token = `${ORIGIN}/api/v1/admin/users/backup-bot/tokens/nightly.1`;
+    const tokens = `${ORIGIN}/admin/tokens`;
+    for (const [method, path] of [
+      ['DELETE', ''],
+      ['POST', '/rotate'],
+    ] as const) {
+      const dry = `${token}${path}?dry_run=true`;
+      expect(check(call({ page: tokens, url: dry, method }))).toEqual([]);
+      expect(check(call({ page: `${ORIGIN}/account`, url: dry, method }))).toEqual(strict);
+    }
+    for (const path of ['/rotate/x', '/other', '%20x', '/']) {
+      expect(check(call({ page: tokens, url: `${token}${path}?dry_run=true` })), path).toEqual(
+        strict,
+      );
+    }
+    expect(
+      check(call({ page: tokens, url: `${ORIGIN}/api/v1/x/admin/users/a/tokens/b?dry_run=true` })),
+    ).toEqual(strict);
     expect(check(call({ page, url, method: 'PUT' }), false)).toEqual(strict);
     expect(check(call({ page, url, method: 'GET', body: null }))).toEqual(['path']);
     for (const other of ['/account', '/admin', '/tools/base64']) {

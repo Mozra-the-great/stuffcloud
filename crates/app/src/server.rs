@@ -15,6 +15,7 @@ use crate::accounts::{
     ACCOUNT_PATH, LOGIN_PATH, PASSWORD_PATH, REGISTER_PATH, RESET_PATH, change_password,
     get_account, login, register, reset_password,
 };
+use crate::admin_accounts::{USER_PATH, USERS_PATH, get_user, list_users, put_user};
 use crate::invitations::{
     INVITATION_PATH, INVITATIONS_PATH, RESET_LINK_PATH, create_invitation, create_reset_link,
     list_invitations, revoke_invitation,
@@ -92,6 +93,9 @@ fn v1(path: &str) -> String {
 /// turns whoever holds it into a lasting interactive session of a person, so only a browser
 /// session that confirmed its password or a passkey a moment ago may ask, never a time-limited API token.
 ///
+/// So is every change of a person's role or state (ADR 0033): whoever makes an admin makes a lasting
+/// one, so an API token with `admin:users:write` would otherwise be a way round the rule above.
+///
 /// For the same reason every write of the settings groups `smtp` and `signup` is
 /// `Requirement::StepUp(admin:settings:write)` (#320, ADR 0026): the `smtp` group decides where
 /// the reset mail goes (a server of one's own receives every reset link), the `signup` group
@@ -155,6 +159,9 @@ fn table(endpoints: Endpoints) -> Endpoints {
         .get(&v1(INVITATIONS_PATH), read_users, list_invitations)
         .delete(&v1(INVITATION_PATH), write_users, revoke_invitation)
         .post(&v1(RESET_LINK_PATH), step_up_users, create_reset_link)
+        .get(&v1(USERS_PATH), read_users, list_users)
+        .get(&v1(USER_PATH), read_users, get_user)
+        .put(&v1(USER_PATH), step_up_users, put_user)
         .get(
             &v1(RESERVED_NAMES_PATH),
             Requirement::Public,

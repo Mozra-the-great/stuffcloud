@@ -29,8 +29,9 @@ use stuffcloud_core::second_factor::{NO_PROOF, proof_is_ahead};
 use stuffcloud_core::session::{Role, SessionAge, Timeouts, UserKind};
 use stuffcloud_core::token::Token;
 
+use crate::admin_accounts::is_disabled;
 use crate::second_factor::forget_challenges;
-use crate::tokens::narrow_account_tokens;
+use crate::tokens::{ApiToken, narrow_account_tokens};
 use crate::{Database, DbError, without_waiting};
 
 /// SHA-256 of a token, the only form in which tokens are stored. Its debug output does not show
@@ -272,6 +273,23 @@ pub(crate) fn audit(
         "INSERT INTO audit_log (at, actor, action, kind, key, category)
          VALUES (?1, ?2, ?3, ?4, ?5, 'security')",
         params![now, actor, action, kind, key],
+    )?;
+    Ok(())
+}
+
+/// Adds a security event that changed one value: `event` is its action, kind and key, `values` the
+/// value before and after. The values are names from a fixed set (roles, states), never input.
+pub(crate) fn audit_change(
+    conn: &Transaction<'_>,
+    now: i64,
+    actor: Option<&str>,
+    event: (&str, &str, &str),
+    values: (&str, &str),
+) -> Result<(), DbError> {
+    let _rows = conn.execute(
+        "INSERT INTO audit_log (at, actor, action, kind, key, category, before, after)
+         VALUES (?1, ?2, ?3, ?4, ?5, 'security', ?6, ?7)",
+        params![now, actor, event.0, event.1, event.2, values.0, values.1],
     )?;
     Ok(())
 }
@@ -568,6 +586,9 @@ pub(crate) fn insert_session(
     if user.kind != UserKind::Person {
         return Err(DbError::NoInteractiveLogin(user.id));
     }
+    if is_disabled(tx, user.id)? {
+        return Err(DbError::AccountDisabled(user.id));
+    }
     let actor = actor(user.id);
     let _purged = purge_expired(tx, timeouts, now, Some(user.id))?;
     if let Some(old) = new.replaces {
@@ -612,6 +633,59 @@ pub(crate) fn insert_session(
         last_seen_at: now,
         stepped_up_at: None,
     })
+}
+
+/// Gives an account another role and ends what the old one leaves behind
+/// ([`Database::set_role`] says what). Returns how many sessions ended and the live tokens revoked.
+pub(crate) fn change_role(
+    tx: &Transaction<'_>,
+    user: &User,
+    role: Role,
+    actor: Option<&str>,
+    now: i64,
+) -> Result<(usize, Vec<ApiToken>), DbError> {
+    let _rows = tx.execute(
+        "UPDATE users SET role = ?1, updated_at = ?2 WHERE id = ?3",
+        params![role.as_str(), now, user.id],
+    )?;
+    audit_role(tx, user, role, actor, now)?;
+    let ended = end_all(tx, user.id, actor, "session.ended_by_role_change", now)?;
+    // A login that the password step started under the old role finishes under the new one
+    // only after the password is given again.
+    let _challenges = forget_challenges(tx, user.id)?;
+    if role == Role::Admin {
+        let _links = tx.execute(
+            "DELETE FROM password_resets WHERE user_id = ?1 AND origin <> 'operator'",
+            [user.id],
+        )?;
+    } else {
+        // Nor does a demoted admin keep a link into somebody else's account.
+        let _links = tx.execute(
+            "DELETE FROM password_resets WHERE created_by = ?1",
+            [user.id],
+        )?;
+    }
+    // What the account's tokens made beyond what they may do under the new role goes, also
+    // for other accounts (#320).
+    let revoked = narrow_account_tokens(tx, user.id, actor, now)?;
+    Ok((ended, revoked))
+}
+
+/// Audits a new role of `user` as `user.role_changed`, with the one before and the one after.
+pub(crate) fn audit_role(
+    tx: &Transaction<'_>,
+    user: &User,
+    role: Role,
+    actor: Option<&str>,
+    now: i64,
+) -> Result<(), DbError> {
+    audit_change(
+        tx,
+        now,
+        actor,
+        ("user.role_changed", USER_KIND, &user.id.to_string()),
+        (user.role.as_str(), role.as_str()),
+    )
 }
 
 impl Database {
@@ -665,6 +739,9 @@ impl Database {
     /// token may do now, with what it made, also for other accounts (#320). Setting the same
     /// role changes nothing and writes no audit row.
     ///
+    /// It does not ask whether another admin is left: that is [`Database::put_person`], which the
+    /// API and the command line use.
+    ///
     /// # Errors
     ///
     /// [`DbError::UnknownUser`], [`DbError::Sqlite`], [`DbError::Corrupt`] or
@@ -685,31 +762,7 @@ impl Database {
                 ended_sessions: 0,
             });
         }
-        let _rows = tx.execute(
-            "UPDATE users SET role = ?1, updated_at = ?2 WHERE id = ?3",
-            params![role.as_str(), now, user_id],
-        )?;
-        audit(
-            &tx,
-            now,
-            actor,
-            "user.role_changed",
-            USER_KIND,
-            &user_id.to_string(),
-        )?;
-        let ended_sessions = end_all(&tx, user_id, actor, "session.ended_by_role_change", now)?;
-        // A login that the password step started under the old role finishes under the new one
-        // only after the password is given again.
-        let _challenges = forget_challenges(&tx, user_id)?;
-        if role == Role::Admin {
-            let _links = tx.execute(
-                "DELETE FROM password_resets WHERE user_id = ?1 AND origin <> 'operator'",
-                [user_id],
-            )?;
-        }
-        // What the account's tokens made beyond what they may do under the new role goes, also
-        // for other accounts (#320).
-        let _revoked = narrow_account_tokens(&tx, user_id, actor, now)?;
+        let (ended_sessions, _revoked) = change_role(&tx, &user, role, actor, now)?;
         tx.commit()?;
         Ok(RoleChange {
             previous: user.role,
@@ -724,6 +777,7 @@ impl Database {
     /// # Errors
     ///
     /// [`DbError::UnknownUser`], [`DbError::NoInteractiveLogin`] for a service account,
+    /// [`DbError::AccountDisabled`] for a disabled one,
     /// [`DbError::Sqlite`] (for example a token hash that exists), [`DbError::Corrupt`] or
     /// [`DbError::Poisoned`].
     pub fn create_session(

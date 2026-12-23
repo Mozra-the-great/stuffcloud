@@ -592,7 +592,7 @@ fn refused(rule: &'static str, detail: impl Into<String>) -> Problem {
     Problem::with_detail(ProblemKind::Forbidden, detail).refused_by(rule)
 }
 
-fn precondition_failed() -> Problem {
+pub(crate) fn precondition_failed() -> Problem {
     Problem::with_detail(
         ProblemKind::PreconditionFailed,
         "the resource does not match If-Match / If-None-Match; read it again and retry",
@@ -823,6 +823,12 @@ pub fn put_token(
             ));
         }
         TokenWrite::UnknownOwner => return Err(account_not_found(&owner.login)),
+        TokenWrite::OwnerDisabled => {
+            return Err(Problem::with_detail(
+                ProblemKind::Conflict,
+                format!("{:?} is disabled; enable the account first", owner.login),
+            ));
+        }
         TokenWrite::IssuerGone => {
             return Err(token_ended());
         }

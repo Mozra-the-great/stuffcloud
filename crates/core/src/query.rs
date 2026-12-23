@@ -85,8 +85,13 @@ const ECHO_LEN: usize = 64;
 /// A stored name or value as a message shows it: quoted and escaped, then clipped again,
 /// because escaping a control character makes it up to ten times longer (fuzz finding of
 /// `write_query`: the message grew far beyond its bound).
-fn quoted(text: &str) -> String {
+pub(crate) fn quoted(text: &str) -> String {
     clip(&format!("{text:?}"), ECHO_LEN.saturating_mul(2))
+}
+
+/// A parameter name as an error keeps it: at most [`ECHO_LEN`] bytes.
+pub(crate) fn clip_name(name: &str) -> String {
+    clip(name, ECHO_LEN)
 }
 
 /// Parses a query string of boolean parameters: each of `names` at most once, `true` or
@@ -113,7 +118,7 @@ fn parse_flags<const N: usize>(
             .zip(found.iter_mut())
             .find(|(known, _slot)| **known == name)
         else {
-            return Err(QueryError::Unknown(clip(name, ECHO_LEN)));
+            return Err(QueryError::Unknown(clip_name(name)));
         };
         if slot.is_some() {
             return Err(QueryError::Repeated(name.to_owned()));

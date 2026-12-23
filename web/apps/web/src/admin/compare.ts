@@ -26,8 +26,8 @@ export function differences(
  * The fields a `422` names, as texts of the form. A pointer into a list (`names/2`) counts as a place in
  * that field; a pointer the form has a text of its own for (`password/value`) stands for itself. `undefined` when it names a field the form does not know: then it is no mistake of the visitor.
  */
-export function errorsOf<Value, Draft extends object>(
-  group: SettingsGroup<Value, Draft>,
+export function errorsOf(
+  group: Pick<SettingsGroup<never, object>, 'invalid'>,
   fields: ReadonlyMap<string, string>,
 ): FieldErrors | undefined {
   const places = new Map<string, number[]>();

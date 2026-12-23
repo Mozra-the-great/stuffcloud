@@ -137,6 +137,9 @@ key (WCAG 2.1.4); the one global shortcut uses a modifier.
   form take each other's place, so the focus goes to the heading; a field the page or the server does not take gets the focus,
   and of a group of radio buttons the chosen one. "Saved" and the result of a preview are in the status region of the form while
   the focus stays on the button. The two versions of a conflict are a table with row headers, which becomes cards on a phone.
+  On the pages with a list (invitations, service accounts, tokens) each step has a heading that takes the focus: the question,
+  the link or secret, and the list afterwards. The buttons of a row name the entry they are about. When the entry or the whole
+  list is gone, the focus goes to the heading instead of being lost. Copying a link or secret never says it aloud.
 
 ## Live regions
 

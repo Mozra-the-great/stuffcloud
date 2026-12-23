@@ -67,7 +67,10 @@ use stuffcloud_core::scope::Scopes;
 use stuffcloud_core::session::{Role, UserKind};
 
 use crate::accounts::{INVITATION_KIND, read_record};
-use crate::auth::{USER_KIND, User, audit, end_all, read_user, token_actor, touch_due, user_from};
+use crate::admin_accounts::is_disabled;
+use crate::auth::{
+    USER_KIND, User, audit, audit_role, end_all, read_user, token_actor, touch_due, user_from,
+};
 use crate::store::{Change, Preconditions, WriteContext, etag_for, finish};
 use crate::{Database, DbError, TokenHash, without_waiting};
 
@@ -212,6 +215,8 @@ pub enum TokenWrite {
     LimitReached,
     /// The owner does not exist (any more).
     UnknownOwner,
+    /// An admin disabled the owner; a disabled account holds no token. Nothing was written.
+    OwnerDisabled,
     /// The token that sends the write no longer has the secret the request authenticated with
     /// (it was revoked, rotated or has expired while the request ran); nothing was written.
     IssuerGone,
@@ -948,6 +953,9 @@ impl Database {
         let Some(owner) = read_user(&tx, owner_id)? else {
             return Ok(TokenWrite::UnknownOwner);
         };
+        if is_disabled(&tx, owner_id)? {
+            return Ok(TokenWrite::OwnerDisabled);
+        }
         // Before the issuer is read: an expired token of the name takes everything it made with
         // it, and the token that sends the write may be one of those.
         let mut revoked = Vec::new();
@@ -1412,14 +1420,7 @@ impl Database {
                     "UPDATE users SET role = ?1, updated_at = ?2 WHERE id = ?3",
                     params![role.as_str(), ctx.now, old.id],
                 )?;
-                audit(
-                    &tx,
-                    ctx.now,
-                    actor,
-                    "user.role_changed",
-                    USER_KIND,
-                    &old.id.to_string(),
-                )?;
+                audit_role(&tx, old, role, actor, ctx.now)?;
                 revoked = narrow_account_tokens(&tx, old.id, actor, ctx.now)?;
                 (
                     Change::Updated,

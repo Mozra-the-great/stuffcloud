@@ -88,7 +88,8 @@ searched for in the same places, while the page shows them and after it was left
 For the admin area the mock has a role (`api.role`), the settings groups (`api.setting(group)`; `api.write(group, value)` changes one
 as somebody else would, with a new version) and the keys for secrets (`api.keys`, `api.smtpKey`). A write must name the version
 it is based on, in exactly one way, or the mock throws; another version is answered with `412`, a dry run changes nothing, and
-`signup` and `smtp` want a step-up (`api.fresh`).
+`signup` and `smtp` want a step-up (`api.fresh`). It also has pending invitations (`api.invitations`), service accounts
+(`api.services`) and API tokens (`api.tokens`; `madeBy` names the token that made one, which goes with it), and one other person, `bob`.
 
 **Passkeys** (#34, ADR 0031, `support/passkeys.ts`, `specs/account-passkeys.spec.ts`). In Chromium the browser's own WebAuthn answers, with
 a virtual authenticator (`virtualAuthenticator`, over CDP); it insists on a domain name, so that test runs on `localhost` in place
@@ -105,7 +106,7 @@ Asking for `api` also switches on the one exemption of the privacy check (ADR 00
 - the address of the page at that moment is in `ACCOUNT_PAGES`, a closed list (a new account page is added there, a
   tool never is);
 - it goes to the own origin, below `/api/v1/`, without a query string; an admin page may add exactly `?dry_run=true` to a write of a settings
-  group or to encrypting the stored secrets again.
+  group, to encrypting the stored secrets again or to revoking or rotating one API token.
 
 Everything else stays a violation, on account pages too: another origin, another path, data in a query string, and a
 piece of a file registered with `net.watch`. On every other page an API call fails the test even with `api` in use:

@@ -33,6 +33,18 @@ export const ADMIN_PAGES: readonly AdminPage[] = [
     load: () => import('./pages/SignUp.svelte'),
   },
   {
+    id: 'invitations',
+    title: 'admin.invite.title',
+    about: 'admin.invite.about',
+    load: () => import('./pages/Invitations.svelte'),
+  },
+  {
+    id: 'reset-link',
+    title: 'admin.resetLink.title',
+    about: 'admin.resetLink.about',
+    load: () => import('./pages/ResetLink.svelte'),
+  },
+  {
     id: 'mail',
     title: 'admin.smtp.title',
     about: 'admin.smtp.about',
@@ -49,6 +61,18 @@ export const ADMIN_PAGES: readonly AdminPage[] = [
     title: 'admin.names.title',
     about: 'admin.names.about',
     load: () => import('./pages/ReservedNames.svelte'),
+  },
+  {
+    id: 'service-accounts',
+    title: 'admin.service.title',
+    about: 'admin.service.about',
+    load: () => import('./pages/ServiceAccounts.svelte'),
+  },
+  {
+    id: 'tokens',
+    title: 'admin.token.title',
+    about: 'admin.token.about',
+    load: () => import('./pages/Tokens.svelte'),
   },
   {
     id: 'token-limits',

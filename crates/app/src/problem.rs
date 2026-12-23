@@ -14,6 +14,7 @@ use stuffcloud_core::keyring::Unavailable;
 use stuffcloud_db::{CredentialKind, DbError};
 use utoipa::ToSchema;
 
+use crate::accounts::INVALID_CREDENTIALS;
 use crate::auth::{session_ended, token_ended, token_reduced};
 
 /// Media type of problem documents.
@@ -56,6 +57,10 @@ pub enum ProblemKind {
     Conflict,
     /// 409: a limit of the instance is reached (for example pending invitations).
     LimitReached,
+    /// 409: the change would leave the instance without an admin who can log in (A-09).
+    LastAdmin,
+    /// 409: the change would be one of the role or the state of the caller's own account (A-09).
+    OwnAccount,
     /// 409: the instance has no mail set up (no `smtp` settings), so a feature that sends mail
     /// is not available.
     MailNotConfigured,
@@ -106,6 +111,8 @@ impl ProblemKind {
             Self::NotFound => StatusCode::NOT_FOUND,
             Self::Conflict
             | Self::LimitReached
+            | Self::LastAdmin
+            | Self::OwnAccount
             | Self::MailNotConfigured
             | Self::PasskeysUnavailable
             | Self::LastLoginMethod
@@ -139,6 +146,8 @@ impl ProblemKind {
             Self::SecondFactorUnavailable => Some("second-factor-unavailable"),
             Self::Conflict => Some("conflict"),
             Self::LimitReached => Some("limit-reached"),
+            Self::LastAdmin => Some("last-admin"),
+            Self::OwnAccount => Some("own-account"),
             Self::MailNotConfigured => Some("mail-not-configured"),
             Self::PasskeysUnavailable => Some("passkeys-unavailable"),
             Self::LastLoginMethod => Some("last-login-method"),
@@ -183,6 +192,8 @@ impl ProblemKind {
             Self::SecondFactorUnavailable => "Second factor unavailable",
             Self::Conflict => "Conflict",
             Self::LimitReached => "Limit reached",
+            Self::LastAdmin => "Last admin",
+            Self::OwnAccount => "Own account",
             Self::MailNotConfigured => "Mail not configured",
             Self::PasskeysUnavailable => "Passkeys unavailable",
             Self::LastLoginMethod => "Last login method",
@@ -417,13 +428,18 @@ impl Problem {
 
     /// The answer to an error of the database: 401 when the credential of the request ended while it
     /// ran ([`DbError::CredentialEnded`], the one place that maps it, #327), 403 when its API token
-    /// lost a permission meanwhile ([`DbError::PermissionsReduced`], #334), otherwise an internal error.
+    /// lost a permission meanwhile ([`DbError::PermissionsReduced`], #334), the 401 of a failed login
+    /// when it would have started a session for a disabled account, otherwise an internal error.
     #[must_use]
     pub fn database(error: &DbError) -> Self {
         match error {
             DbError::CredentialEnded(CredentialKind::Session) => session_ended(),
             DbError::CredentialEnded(CredentialKind::Token) => token_ended(),
             DbError::PermissionsReduced => token_reduced(),
+            // Whatever proved who the person is: the answer does not say that the account exists.
+            DbError::AccountDisabled(_) => {
+                Self::with_detail(ProblemKind::InvalidCredentials, INVALID_CREDENTIALS)
+            }
             other => Self::internal(other),
         }
     }
@@ -468,7 +484,7 @@ mod tests {
 
     use super::*;
 
-    const ALL: [ProblemKind; 28] = [
+    const ALL: [ProblemKind; 30] = [
         ProblemKind::BadRequest,
         ProblemKind::MalformedBody,
         ProblemKind::Unauthenticated,
@@ -482,6 +498,8 @@ mod tests {
         ProblemKind::NotFound,
         ProblemKind::Conflict,
         ProblemKind::LimitReached,
+        ProblemKind::LastAdmin,
+        ProblemKind::OwnAccount,
         ProblemKind::MailNotConfigured,
         ProblemKind::PasskeysUnavailable,
         ProblemKind::LastLoginMethod,
@@ -541,6 +559,8 @@ mod tests {
                 (404, "Not found", t("not-found")),
                 (409, "Conflict", t("conflict")),
                 (409, "Limit reached", t("limit-reached")),
+                (409, "Last admin", t("last-admin")),
+                (409, "Own account", t("own-account")),
                 (409, "Mail not configured", t("mail-not-configured")),
                 (409, "Passkeys unavailable", t("passkeys-unavailable")),
                 (409, "Last login method", t("last-login-method")),

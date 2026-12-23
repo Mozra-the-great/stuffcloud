@@ -41,6 +41,7 @@ stuffcloud is, an ADR says *why* a core choice was made and what it costs.
 | [0030](0030-link-secrets-and-password-pages.md) | Secrets of links leave the address before the page draws, what is offered comes from the API, the password page confirms the session itself | Accepted | 2026-12-23 |
 | [0031](0031-passkeys.md) | Passkeys: `passkey-auth` behind one crate, user verification always, a passkey is a whole login and a whole step-up, the last way to log in stays | Accepted | 2026-12-23 |
 | [0032](0032-account-sites-load-anywhere-send-home.md) | Account sites load from anywhere and send only to themselves; no service workers on sites | Accepted | 2026-12-23 |
+| [0033](0033-account-administration.md) | Account administration: role and state as one resource, the last usable admin stays, disabling ends every way in | Accepted | 2026-12-23 |
 
 ADRs 0001 to 0007 were written together (2026-11-16, issue
 [#8](https://github.com/Mozra-the-great/stuffcloud/issues/8)) from decisions that had already

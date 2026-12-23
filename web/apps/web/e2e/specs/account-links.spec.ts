@@ -1,7 +1,9 @@
 import type { Page } from '@playwright/test';
 import {
   ALICE,
+  API_SECRET,
   INVITATION,
+  NEXT_API_SECRET,
   RECOVERY_CODES,
   RESET_LINK,
   SMTP,
@@ -23,7 +25,8 @@ import {
 // the log of the server shows what the page, the browser and the service worker really sent.
 // The secret of an authenticator app and the recovery codes (#347) are searched for in the same places: they
 // arrive in an answer, are on the page while it shows them, and leave with it. The password of the mail server
-// (#39, #152) is typed in: it goes into the body of the write, and nothing brings it back.
+// (#39, #152) is typed in: it goes into the body of the write, and nothing brings it back. The links and token
+// secrets an admin makes (#39) are shown once, like the recovery codes.
 
 const NEXT = 'another long phrase';
 
@@ -378,3 +381,109 @@ test('the recovery codes of a first passkey, and what its ceremony used, leave w
   }
   expect(api.writes()).toEqual(['POST /account/passkeys/options', 'POST /account/passkeys']);
 });
+
+interface Shown {
+  readonly name: string;
+  readonly path: string;
+  readonly secret: string;
+  /** From the opened page to the secret on it. */
+  readonly make: (page: Page) => Promise<void>;
+  readonly write: string;
+}
+
+const press = (page: Page, name: string): Promise<void> =>
+  page.getByRole('button', { name, exact: true }).click();
+
+const SHOWN_ONCE: readonly Shown[] = [
+  {
+    name: 'the link of a new invitation',
+    path: '/admin/invitations',
+    secret: INVITATION,
+    make: (page) => press(page, 'Create the invitation'),
+    write: 'POST /admin/invitations',
+  },
+  {
+    name: 'a new reset link',
+    path: '/admin/reset-link',
+    secret: RESET_LINK,
+    make: async (page) => {
+      await page.getByRole('textbox', { name: 'Login name of the account' }).fill('bob');
+      await press(page, 'Create the link');
+    },
+    write: 'POST /admin/users/bob/password-reset',
+  },
+  {
+    name: 'the secret of a new API token',
+    path: '/admin/service-accounts',
+    secret: API_SECRET,
+    make: async (page) => {
+      await press(page, 'Tokens of backup-bot');
+      await page.getByRole('textbox', { name: 'Name' }).fill('hourly');
+      await page.getByRole('combobox', { name: 'Sites' }).selectOption({ label: 'Read' });
+      await press(page, 'Create the token');
+    },
+    write: 'PUT /admin/users/backup-bot/tokens/hourly',
+  },
+  {
+    name: 'the new secret of an API token',
+    path: '/admin/service-accounts',
+    secret: NEXT_API_SECRET,
+    make: async (page) => {
+      await press(page, 'Tokens of backup-bot');
+      await press(page, 'New secret for nightly');
+      await press(page, 'New secret');
+    },
+    write: 'POST /admin/users/backup-bot/tokens/nightly/rotate',
+  },
+];
+
+for (const { name, path, secret, make, write } of SHOWN_ONCE) {
+  test(`${name} is on the page once and leaves with it`, async ({ page, api, net }) => {
+    api.signedIn = true;
+    api.fresh = true;
+    api.role = 'admin';
+    api.services.set('backup-bot', { role: 'user', version: 1 });
+    api.tokens = [{ owner: 'backup-bot', name: 'nightly', scopes: ['sites:read'], expires: null }];
+    const messages: string[] = [];
+    page.on('console', (message) => messages.push(message.text()));
+    await page.goto('/');
+    await waitForServiceWorker(page);
+    const shown = page.locator('main code').filter({ hasText: secret });
+    const clean = async (): Promise<void> => {
+      await expect(shown).toHaveCount(0);
+      expect(await traces(page)).not.toContain(secret);
+    };
+
+    // "Done" takes it away.
+    await page.goto(path);
+    await make(page);
+    await expect(shown).toBeVisible();
+    // The search finds it where it is meant to be, and nowhere else.
+    expect(await traces(page)).toContain(secret);
+    expect(await traces(page, false)).not.toContain(secret);
+    await press(page, 'Done');
+    await clean();
+
+    // So do another page, "back" and a reload.
+    api.tokens = api.tokens.filter((token) => token.name === 'nightly');
+    await page.reload();
+    await make(page);
+    await expect(shown).toBeVisible();
+    await page.getByRole('link', { name: 'Back to the admin area' }).click();
+    await expect(page.getByRole('link', { name: 'Reserved names' })).toBeVisible();
+    await clean();
+    await page.goBack();
+    await expect(page.getByRole('heading', { level: 2 }).first()).toBeVisible();
+    await clean();
+    await page.reload();
+    await expect(page.getByRole('heading', { level: 2 }).first()).toBeVisible();
+    await clean();
+
+    // Nobody was sent it: it only ever came from the server.
+    expect(sent(net.requests)).not.toContain(secret);
+    expect(JSON.stringify(server().requests())).not.toContain(secret);
+    expect(messages.join('\n')).not.toContain(secret);
+    expect(api.writes().filter((one) => one === write).length).toBeGreaterThanOrEqual(2);
+    expect(api.unknown).toEqual([]);
+  });
+}

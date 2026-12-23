@@ -128,7 +128,10 @@ fn a_wrong_document_is_refused_like_in_the_api() {
 #[test]
 fn a_document_has_the_size_limit_of_the_api() {
     let (_dir, env, db) = instance();
-    let padded = |size: usize| format!("{:<size$}", r#"{"disabled":[]}"#);
+    let padded = |size: usize| {
+        let document = r#"{"disabled":[]}"#;
+        format!("{document}{}", " ".repeat(size - document.len()))
+    };
     assert_eq!(
         failure(&["put", "tools"], &env, &padded(DEFAULT_MAX_BODY_BYTES + 1)),
         "the document is larger than 1048576 bytes"
@@ -186,7 +189,7 @@ fn the_mail_settings_keep_their_password_to_themselves() {
         "only that it is stored"
     );
     assert!(
-        read["meta"]["secrets"]["password"]["available"] == true,
+        read["meta"]["secrets"]["password"]["state"] == "available",
         "it can be used"
     );
     let mut moved = document(json!({"stored": true}));

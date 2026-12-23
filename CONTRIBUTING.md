@@ -68,11 +68,11 @@ and fails on a survivor, on a mutant without any test, and on an empty run.
   touches `scripts/ci/` or `pyproject.toml`, and on every push to `main`; the job never skips
   itself, on any other PR its steps pass with nothing to do. `deep-tests.yml` runs it
   every night and keeps the report (`mutmut-report`: summary, list of survivors with their diffs,
-  the per-file results) as an artifact. The full run is 4 561 mutants and took 10 minutes
-  with four processes (2026-12-23; 22 before). About 45 mutants are endless loops that end at mutmut's time limit
+  the per-file results) as an artifact. The full run is 4 561 mutants: 10 minutes with four
+  processes on a busy development computer (2026-12-23); a hosted runner needed 22 to 35 with the two tests named below. About 45 mutants are endless loops that end at mutmut's time limit
   and count as caught. The limit is 15 times the time of the tests that reach the mutant, so the two tests that
   scan the whole repository are left out of this run (`pyproject.toml`) and a new slow test makes it longer
-  than it looks. `ulimit -v` keeps a loop that fills a list from using up the memory of the runner. That is why the PR job runs only when the helpers changed, and always the whole directory.
+  than it looks (ADR 0007, addendum). `ulimit -v` keeps a loop that fills a list from using up the memory of the runner. That is why the PR job runs only when the helpers changed, and always the whole directory.
 - **Locally** (mutmut needs `fork`: Linux, macOS or WSL, not native Windows):
   `python -m pip install --require-hashes --no-deps -r scripts/ci/requirements-mutmut.txt`, then
   `mutmut run && mutmut export-cicd-stats && python scripts/ci/mutation_gate.py` from the repository

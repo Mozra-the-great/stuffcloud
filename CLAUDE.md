@@ -30,8 +30,9 @@ crates/core/    domain types + validation (SafeRelPath, Subdomain), API building
                 codes, drift window, replay rule, otpauth URI, recovery: recovery codes, second_factor: login
                 challenge numbers, step-up window, request documents), API tokens (api_token: secret format +
                 visible prefix, token names, expiry timestamps, the `TokenSpec` shape, `check_grant`: subset +
-                expiry rules; throttle::Pace: per-token rate), no I/O
-  tests/        properties.rs, api_properties.rs, auth_properties.rs, policy_properties.rs, account_properties.rs, mail_properties.rs, second_factor_properties.rs, api_token_properties.rs (proptest), regression.rs (attack corpus)
+                expiry rules; throttle::Pace: per-token rate), write-only secrets (secret: `Secret`, the `ref|value|stored`
+                field, binding fields; keyring: key file + XChaCha20-Poly1305 with a given nonce), no I/O
+  tests/        properties.rs, api_properties.rs, auth_properties.rs, policy_properties.rs, account_properties.rs, mail_properties.rs, second_factor_properties.rs, api_token_properties.rs, secret_properties.rs (proptest), regression.rs (attack corpus)
 crates/db/      SQLite (rusqlite, WAL): migrations/ + runner, resource store, audit log, bootstrap,
                 caller.rs (`acting_as`: every write transaction checks the caller's session or token first; the
                 one place that opens them), auth.rs (users, hashed sessions, timeouts, rotation, session cap, security audit events),
@@ -39,6 +40,7 @@ crates/db/      SQLite (rusqlite, WAL): migrations/ + runner, resource store, au
                 tokens.rs (API tokens: hashed secrets, scopes, expiry, last use, rotation; service accounts)
                 second_factor.rs (TOTP credential with replay guard, per-code salted recovery codes, sign-in challenges,
                 step-up mark, pending enrolment bound to a session and expiring, wrong-code count),
+                secrets.rs (write-only secrets: ciphertexts only, written with their resource, versions in the ETag, rewrap),
                 files.rs (database files owner-only on Unix, `exposed_files` for the warning at `serve`)
 crates/mail/    optional mailer, delivery side (lettre): message.rs (the message, injection-proof), transport.rs
                 (`Transport` seam, errors without server text, `Recording` for tests), smtp.rs (STARTTLS/TLS with
@@ -54,12 +56,13 @@ crates/app/     LAN API (axum): config (env + _FILE), resource conventions (reso
                 second_factor.rs (TOTP enrolment, recovery codes, the second login step, step-up),
                 mail_api.rs (`GET /features`, `POST /auth/password-reset/request`), sampler.rs (rate-limited log lines),
                 tokens.rs (API tokens and service accounts: secrets, the grant check, per-token pace; shared by
-                the routes and the CLI), token_api.rs (their routes), health/metrics, telemetry, bootstrap (+ the bootstrap token),
+                the routes and the CLI), token_api.rs (their routes), secrets.rs (the vault: the only place that reads the
+                secrets key, draws a nonce and decrypts), secrets_api.rs (status, rewrap), health/metrics, telemetry, bootstrap (+ the bootstrap token),
                 OpenAPI (utoipa), CLI (`serve`, `healthcheck`, `openapi`, `permissions`, `reset-link`, `2fa-status`, `2fa-reset`,
-                `token ...`, `service-account ...`; cli_token_tests.rs: their tests + the CLI/OpenAPI parity of tokens);
+                `token ...`, `service-account ...`, `secrets generate-key|status|rewrap`; cli_token_tests.rs: their tests + the CLI/OpenAPI parity of tokens);
                 tests/integration (router, auth: cookies/CSRF of every route, authz: permission matrix of
                 every route x caller, accounts: enumeration, sign-up modes, throttles, reset, mail: the
-                reset mail end to end + the `smtp` group, tokens: API tokens end to end, log redaction, process)
+                reset mail end to end + the `smtp` group, tokens: API tokens end to end, secrets: canary, rotation, missing key, races, log redaction, process)
 docker/app/     Dockerfile (distroless, non-root) + bootstrap.dev.json for the dev stack (reserved names, open sign-up, `smtp` group for Mailpit)
 web/            pnpm workspace (Node 24, own lockfile; the backend never depends on it)
   apps/web/     Svelte + Vite SPA (static build): src/styles (fonts.css, theme.css: base styles; every token is kern's `--k-*`, an app-local `--sc-*` token exists only while it waits for a kern issue),
@@ -249,8 +252,9 @@ violation in review.
   writable shape, `GET` returning that shape plus `meta`, `ETag`/`If-Match`, `?dry_run=true`,
   RFC 9457 errors. They also appear in the declarative config (`stuffcloud plan/apply -f`)
   and its JSON Schema.
-- Secrets are references to deployment configuration, never values in the API or the
-  declarative file.
+- Secrets are references to deployment configuration or write-only values (`SecretField`, stored
+  encrypted, never returned; ADR 0010 addenda), never values in the declarative file. A new secret
+  field is an entry in its resource's `Writable::SECRETS` with its binding fields.
 - Authorisation is central (A-07): a new route is added only in `crates/app/src/server.rs`
   (`table`), together with its requirement (`public`, `session` or a permission of the matrix in
   `crates/core/src/policy.rs`); a handler never authorises itself, and a new permission area or

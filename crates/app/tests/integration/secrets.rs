@@ -260,6 +260,20 @@ async fn a_secret_is_set_kept_replaced_and_cleared() {
     assert_eq!(change(&reply)["change"], "cleared");
     assert_eq!(app.db.secrets().unwrap(), []);
     assert!(read(&app, &admin, SMTP).await["meta"]["secrets"].is_null());
+    // Deleting the group says whether a stored secret went with it.
+    let delete = async || {
+        app.call(Method::DELETE, SMTP, &admin.write_headers(), None)
+            .await
+            .json()["secrets"]
+            .clone()
+    };
+    assert_eq!(delete().await, Value::Null);
+    assert_eq!(put(&app, &admin, &value("last")).await.status, 201);
+    assert_eq!(
+        delete().await,
+        json!([{"pointer": "/password", "change": "cleared"}])
+    );
+    assert_eq!(app.db.secrets().unwrap(), []);
 }
 
 #[tokio::test]

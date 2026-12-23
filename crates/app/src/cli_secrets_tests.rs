@@ -6,7 +6,10 @@ use std::collections::BTreeSet;
 use serde_json::{Value, json};
 use stuffcloud_db::{Database, Preconditions, SecretAction, SecretWrite};
 
-use super::super::{EXIT_FAILURE, EXIT_OK, EXIT_USAGE, USAGE, operator_context, run};
+use super::super::{
+    EXIT_FAILURE, EXIT_OK, EXIT_USAGE, USAGE, load_vault, operator_context, run,
+    warn_about_exposed_key_file,
+};
 use crate::config::MapEnvironment;
 use crate::openapi;
 use crate::secrets::KEY_FILE_VARIABLE;
@@ -182,6 +185,46 @@ fn a_rewrap_that_cannot_work_fails_and_changes_nothing() {
         let (code, _, err) = call(&[command], &MapEnvironment::default());
         assert_eq!(code, EXIT_FAILURE);
         assert!(err.starts_with("invalid configuration:"), "{err}");
+    }
+}
+
+/// What the start does with the key file.
+#[test]
+fn the_start_reads_the_keys_and_goes_on_with_broken_ones() {
+    let (dir, db, env) = instance();
+    let secret = db.secrets().unwrap().remove(0);
+    let vault = load_vault(&with_keys(&env, &[("k0", 2)]), &db).unwrap();
+    assert_eq!(vault.open(&secret).unwrap().expose(), CANARY);
+    assert!(load_vault(&env, &db).unwrap().open(&secret).is_err());
+    let broken = env.with(KEY_FILE_VARIABLE, "/keys").with_file("/keys", "x");
+    assert!(load_vault(&broken, &db).unwrap().problem().is_some());
+    let empty = Database::open(&dir.path().join("empty.sqlite3")).unwrap();
+    let error = load_vault(&MapEnvironment::default(), &empty).unwrap_err();
+    assert!(
+        error.starts_with("cannot read the stored secrets: "),
+        "{error}"
+    );
+}
+
+#[test]
+fn a_key_file_others_can_read_is_reported() {
+    let env = |path: &std::path::Path| {
+        MapEnvironment::default().with(KEY_FILE_VARIABLE, path.to_str().unwrap())
+    };
+    assert!(!warn_about_exposed_key_file(&MapEnvironment::default()));
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("keys");
+    assert!(!warn_about_exposed_key_file(&env(&path)));
+    std::fs::write(&path, key_file(&[("k1", 1)])).unwrap();
+    #[cfg(unix)]
+    for (mode, reported) in [(0o600, false), (0o400, false), (0o640, true), (0o604, true)] {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(mode)).unwrap();
+        assert_eq!(
+            warn_about_exposed_key_file(&env(&path)),
+            reported,
+            "{mode:o}"
+        );
     }
 }
 

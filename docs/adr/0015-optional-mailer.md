@@ -186,3 +186,10 @@ addendum records what that means for decision 2; it changes none of the decision
 - **Dependency updates.** The updates of `lettre` 0.11.26 (a security release: SMTP command and
   header injection, addresses, TLS URL parameters), `rustls` 0.23.48 and `sha2` 0.11.3 come with
   this change; the floor of `lettre` in `Cargo.toml` is raised to 0.11.26.
+
+## Addendum: the password as a write-only value (2026-12-23, #152)
+
+Decision 3 is completed as it announced: the password of the `smtp` group is a reference, or a
+write-only value that is stored encrypted (ADR 0010, addendum "how write-only secrets are built").
+It is bound to `host` and `port`: whoever changes one of them enters the password again. A stored
+password that cannot be opened turns mail off, and a queued mail that needs it is not retried.

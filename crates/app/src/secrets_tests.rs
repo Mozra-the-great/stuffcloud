@@ -609,9 +609,9 @@ fn plain_text_from_elsewhere_is_named_and_then_encrypted() {
             finding.starts_with(&format!(
                 "{count} TOTP secret(s) are in plain text although"
             )),
-            "{finding}"
+            "another count than {count}"
         );
-        assert!(finding.contains(ids), "{finding}");
+        assert!(finding.contains(ids), "not the ids {ids}");
         assert!(warn_about_foreign_plain_totp(&db).unwrap());
         // They are encrypted all the same, and nobody can tell them apart any more.
         if last == 10 {

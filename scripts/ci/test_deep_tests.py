@@ -44,7 +44,7 @@ def miri_targets(job: str) -> list[str]:
     return sorted(found)
 
 
-def test_binaries(crate: pathlib.Path) -> list[str]:
+def integration_tests(crate: pathlib.Path) -> list[str]:
     """The integration tests that Cargo finds: tests/<name>.rs and tests/<name>/main.rs."""
     files = [path.stem for path in (crate / "tests").glob("*.rs")]
     directories = [path.parent.name for path in (crate / "tests").glob("*/main.rs")]
@@ -61,10 +61,10 @@ class DeepTestsWorkflow(unittest.TestCase):
         self.jobs = jobs(WORKFLOW.read_text(encoding="utf-8"))
 
     def test_every_test_of_core_is_in_exactly_one_miri_leg(self) -> None:
-        self.assertIn("regression", test_binaries(CORE))
+        self.assertIn("regression", integration_tests(CORE))
         self.assertEqual(
             miri_targets(self.jobs["miri"]),
-            sorted(["lib", "doc", *test_binaries(CORE)]),
+            sorted(["lib", "doc", *integration_tests(CORE)]),
             "put every file of crates/core/tests into one leg of the job `miri` in deep-tests.yml",
         )
 

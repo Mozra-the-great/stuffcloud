@@ -9,7 +9,7 @@ use std::time::Duration;
 use axum::body::Body;
 use axum::http::{Method, Request};
 use serde_json::{Value, json};
-use stuffcloud_app::access::Declared;
+use stuffcloud_app::access::{Declared, PERMISSIONS_REDUCED};
 use stuffcloud_app::auth::Authentication;
 use stuffcloud_app::server::declared_routes;
 use stuffcloud_core::account::Login;
@@ -17,6 +17,7 @@ use stuffcloud_core::policy::Requirement;
 use stuffcloud_core::session::Role;
 use stuffcloud_core::token::Token;
 use stuffcloud_db::{TokenLookup, token_hash};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tower::ServiceExt;
 
 use crate::accounts::account;
@@ -319,6 +320,16 @@ async fn no_route_writes_for_a_token_that_lost_a_permission_meanwhile() {
         let name = format!("{} {}", route.method, route.path);
         let scene = scene().await;
         let caller = token_caller(&scene);
+        // The audit row of the refusal, once a minute, is no write of the route
+        // (`a_reduced_token_is_counted_and_audited_once_a_minute`).
+        let user_id = scene.admin.session.user.id;
+        assert!(
+            scene
+                .app
+                .state
+                .denial_audit()
+                .admit((user_id, None, PERMISSIONS_REDUCED))
+        );
         for (change, undo) in [
             (
                 "UPDATE api_tokens SET scopes = replace(scopes, 'moderation:write', 'moderation:read') WHERE name = 'acting'",
@@ -350,6 +361,56 @@ async fn no_route_writes_for_a_token_that_lost_a_permission_meanwhile() {
         checked += 1;
     }
     assert!(checked >= 15, "{checked}");
+}
+
+/// #342: such a refusal left no trace. It is counted each time and in the audit log once a minute per
+/// account, whatever the route or the token, like a refusal by the guard.
+#[tokio::test]
+async fn a_reduced_token_is_counted_and_audited_once_a_minute() {
+    let scene = scene().await;
+    let caller = token_caller(&scene);
+    let user_id = scene.admin.session.user.id;
+    scene.app.sql(
+        "UPDATE api_tokens SET scopes = replace(scopes, 'moderation:write', 'moderation:read') WHERE name = 'acting'",
+    );
+    let refused = |app: &TestApp| {
+        app.db
+            .audit_log()
+            .unwrap()
+            .into_iter()
+            .filter(|entry| entry.action == "access.denied")
+            .map(|entry| (entry.actor, entry.kind, entry.key))
+            .collect::<Vec<_>>()
+    };
+    assert!(refused(&scene.app).is_empty());
+    // The groups that need a step-up refuse every token before the write, with a row of their own.
+    let routes: Vec<Declared> = writes()
+        .into_iter()
+        .filter(|route| {
+            route.path.starts_with("/api/v1/settings/")
+                && route.method == Method::PUT
+                && matches!(route.requirement, Requirement::Permit(_))
+        })
+        .collect();
+    assert!(routes.len() >= 3, "{}", routes.len());
+    for route in &routes {
+        let (status, text) = send(&scene.app, &caller, route, false).await;
+        assert_eq!(status, 403, "{text}");
+    }
+    assert_eq!(
+        refused(&scene.app),
+        [(
+            Some(format!("user:{user_id}")),
+            "token".to_owned(),
+            "use:permissions_reduced".to_owned()
+        )]
+    );
+    let metrics = scene.app.get("/metrics").await.text();
+    let line = format!(
+        "stuffcloud_auth_rejections_total{{reason=\"permissions_reduced\"}} {}",
+        routes.len()
+    );
+    assert!(metrics.contains(&line), "{metrics}");
 }
 
 /// A write that would change nothing is refused like any other.
@@ -424,6 +485,19 @@ async fn while_waiting_to_write(
     blocker.execute_batch("BEGIN IMMEDIATE").unwrap();
     let router = app.router.clone();
     let running = tokio::spawn(async move { router.oneshot(request).await.unwrap() });
+    wait_until_it_writes(app, &running).await;
+    blocker.execute_batch(change).unwrap();
+    blocker.execute_batch("COMMIT").unwrap();
+    let reply = running.await.unwrap();
+    let status = reply.status().as_u16();
+    let bytes = axum::body::to_bytes(reply.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    (status, String::from_utf8(bytes.to_vec()).unwrap())
+}
+
+/// Returns once a write of the request `running` waits for the lock that another connection holds.
+async fn wait_until_it_writes<T>(app: &TestApp, running: &tokio::task::JoinHandle<T>) {
     // The app has one connection. A read that does not come back means that a write of the request
     // holds it and waits for the lock (SQLite gives up after five seconds).
     loop {
@@ -438,14 +512,6 @@ async fn while_waiting_to_write(
         }
         tokio::time::sleep(Duration::from_millis(5)).await;
     }
-    blocker.execute_batch(change).unwrap();
-    blocker.execute_batch("COMMIT").unwrap();
-    let reply = running.await.unwrap();
-    let status = reply.status().as_u16();
-    let bytes = axum::body::to_bytes(reply.into_body(), usize::MAX)
-        .await
-        .unwrap();
-    (status, String::from_utf8(bytes.to_vec()).unwrap())
 }
 
 fn json_request(
@@ -561,6 +627,270 @@ async fn a_second_step_whose_challenge_vanishes_is_audited_as_a_failed_login() {
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
     assert_eq!(failed(), 1);
+}
+
+/// The application on a real socket, for requests whose bodies are held back.
+async fn listen(app: &TestApp) -> std::net::SocketAddr {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let _server = tokio::spawn(stuffcloud_app::server::serve(
+        listener,
+        app.router.clone(),
+        std::future::pending(),
+    ));
+    address
+}
+
+/// A request that has sent everything but its body.
+struct Held {
+    stream: tokio::net::TcpStream,
+    body: String,
+}
+
+impl Held {
+    /// Sends the head of `POST path` and returns once the handler asks for the body. The server says
+    /// `100 Continue` when the body is read for the first time, and the handlers read it after the
+    /// authentication: from here on the request is let in.
+    async fn open(
+        address: std::net::SocketAddr,
+        path: &str,
+        headers: &[(String, String)],
+        body: &Value,
+    ) -> Self {
+        let body = body.to_string();
+        let mut head = format!(
+            "POST {path} HTTP/1.1\r\nHost: app.example.com\r\nConnection: close\r\nExpect: 100-continue\r\nContent-Type: application/json\r\nContent-Length: {}\r\n",
+            body.len()
+        );
+        for (name, value) in headers {
+            head.extend([name.as_str(), ": ", value.as_str(), "\r\n"]);
+        }
+        head.push_str("\r\n");
+        let mut stream = tokio::net::TcpStream::connect(address).await.unwrap();
+        stream.write_all(head.as_bytes()).await.unwrap();
+        let expected = b"HTTP/1.1 100 Continue\r\n\r\n";
+        let mut answer = vec![0; expected.len()];
+        let _read = stream.read_exact(&mut answer).await.unwrap();
+        assert_eq!(
+            String::from_utf8_lossy(&answer),
+            String::from_utf8_lossy(expected)
+        );
+        Self { stream, body }
+    }
+
+    /// Sends the body and returns the status and the document of the answer.
+    async fn finish(mut self) -> (u16, String) {
+        self.stream.write_all(self.body.as_bytes()).await.unwrap();
+        let mut answer = String::new();
+        let _read = self.stream.read_to_string(&mut answer).await.unwrap();
+        let (head, body) = answer.split_once("\r\n\r\n").unwrap();
+        let status = head.split(' ').nth(1).unwrap().parse().unwrap();
+        (status, body.to_owned())
+    }
+}
+
+/// How the session of a held request ends.
+#[derive(Debug, Clone, Copy)]
+enum Ending {
+    Everywhere,
+    Logout,
+    Rotation,
+    Reset,
+}
+
+/// The token of a new reset link for `alice`.
+fn reset_link(app: &TestApp) -> Token {
+    let token = Token::from_bytes([8; 32]);
+    let _issued = app
+        .db
+        .issue_password_reset(
+            &Login::parse("alice").unwrap(),
+            &token_hash(&token),
+            None,
+            EPOCH + 3_600_000,
+            EPOCH,
+        )
+        .unwrap();
+    token
+}
+
+async fn end(app: &TestApp, alice: &Browser, ending: Ending) {
+    let headers = alice.write_headers();
+    let reply = match ending {
+        Ending::Everywhere => {
+            app.call(Method::DELETE, "/api/v1/auth/sessions", &headers, None)
+                .await
+        }
+        Ending::Logout => {
+            app.call(Method::DELETE, "/api/v1/auth/session", &headers, None)
+                .await
+        }
+        Ending::Rotation => {
+            let body = json!({"password": PASSPHRASE});
+            app.call(Method::POST, "/api/v1/auth/step-up", &headers, Some(&body))
+                .await
+        }
+        Ending::Reset => {
+            let token = reset_link(app);
+            let body = json!({"token": token.to_hex(), "password": PASSPHRASE});
+            app.call(
+                Method::POST,
+                "/api/v1/auth/password-reset",
+                &csrf_headers(),
+                Some(&body),
+            )
+            .await
+        }
+    };
+    assert!(reply.status.is_success(), "{ending:?}: {}", reply.text());
+}
+
+/// #342: a request that was let in and holds its body back while its session ends checks nothing. Its
+/// answer is the same for a right and a wrong password, and it books no failure anywhere.
+#[tokio::test]
+async fn a_held_request_of_an_ended_session_checks_no_password() {
+    let step_up = |password: &str| ("/api/v1/auth/step-up", json!({"password": password}));
+    let change = |password: &str| {
+        (
+            "/api/v1/account/password",
+            json!({"current_password": password, "new_password": "a brand new passphrase"}),
+        )
+    };
+    let confirm = || ("/api/v1/account/totp/confirm", json!({"code": "000000"}));
+    for ending in [
+        Ending::Everywhere,
+        Ending::Logout,
+        Ending::Rotation,
+        Ending::Reset,
+    ] {
+        let app = TestApp::frozen(Policy::Production);
+        let user = account(&app, "alice", "alice@example.com", Role::User, PASSPHRASE).await;
+        let alice = app.session_for(user.id);
+        let address = listen(&app).await;
+        let mut held = Vec::new();
+        for (path, body) in [
+            step_up(PASSPHRASE),
+            step_up("a wrong passphrase"),
+            change(PASSPHRASE),
+            change("a wrong passphrase"),
+            confirm(),
+        ] {
+            held.push(Held::open(address, path, &alice.write_headers(), &body).await);
+        }
+        end(&app, &alice, ending).await;
+        let before = app.state.accounts().throttles().sizes();
+        let mut answers = Vec::new();
+        for request in held {
+            answers.push(request.finish().await);
+        }
+        for (status, text) in &answers {
+            assert_eq!(*status, 401, "{ending:?}: {text}");
+            assert!(text.contains(SESSION_ENDED), "{ending:?}: {text}");
+            assert_eq!(text, &answers[0].1, "{ending:?}");
+        }
+        // No key is remembered for them: neither the address nor either count of the account.
+        assert_eq!(
+            app.state.accounts().throttles().sizes(),
+            before,
+            "{ending:?}"
+        );
+    }
+}
+
+/// #342: eleven wrong attempts, and eleven more held open across "log out everywhere", were 22
+/// guesses from one stolen session, and the second eleven held back the owner's next step-up.
+#[tokio::test]
+async fn requests_held_open_across_a_logout_everywhere_are_no_new_round_of_guesses() {
+    let app = TestApp::frozen(Policy::Production);
+    let user = account(&app, "alice", "alice@example.com", Role::User, PASSPHRASE).await;
+    let stolen = app.session_for(user.id);
+    let owner = app.session_for(user.id);
+    let address = listen(&app).await;
+    let wrong = json!({"password": "a wrong passphrase"});
+    let path = "/api/v1/auth/step-up";
+    let mut held = Vec::new();
+    for _ in 0..11 {
+        held.push(Held::open(address, path, &stolen.write_headers(), &wrong).await);
+    }
+    for n in 0..12 {
+        let reply = app
+            .call(Method::POST, path, &stolen.write_headers(), Some(&wrong))
+            .await;
+        let expected = if n < 11 { 422 } else { 429 };
+        assert_eq!(reply.status.as_u16(), expected, "{n}: {}", reply.text());
+    }
+    end(&app, &owner, Ending::Everywhere).await;
+    for request in held {
+        let (status, text) = request.finish().await;
+        assert_eq!(status, 401, "{text}");
+    }
+    let again = app.session_for(user.id);
+    let right = json!({"password": PASSPHRASE});
+    let reply = app
+        .call(Method::POST, path, &again.write_headers(), Some(&right))
+        .await;
+    assert_eq!(reply.status.as_u16(), 200, "{}", reply.text());
+}
+
+/// #342: the count of the sessions is forgotten also when the client hangs up while the sessions
+/// end. The request is dropped while its write waits for the lock, so the rest runs without it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_client_that_hangs_up_does_not_keep_the_count_of_the_ended_sessions() {
+    for ending in [Ending::Everywhere, Ending::Reset] {
+        let app = TestApp::frozen(Policy::Production);
+        let user = account(&app, "alice", "alice@example.com", Role::User, PASSPHRASE).await;
+        let alice = app.session_for(user.id);
+        let wrong = json!({"password": "a wrong passphrase"});
+        for _ in 0..11 {
+            let reply = app
+                .call(
+                    Method::POST,
+                    "/api/v1/auth/step-up",
+                    &alice.write_headers(),
+                    Some(&wrong),
+                )
+                .await;
+            assert_eq!(reply.status.as_u16(), 422, "{}", reply.text());
+        }
+        let request = match ending {
+            Ending::Reset => {
+                let token = reset_link(&app);
+                json_request(
+                    Method::POST,
+                    "/api/v1/auth/password-reset",
+                    &csrf_headers(),
+                    &json!({"token": token.to_hex(), "password": PASSPHRASE}),
+                )
+            }
+            _ => json_request(
+                Method::DELETE,
+                "/api/v1/auth/sessions",
+                &alice.write_headers(),
+                &json!({}),
+            ),
+        };
+        let blocker = rusqlite::Connection::open(app.dir.path().join("test.sqlite3")).unwrap();
+        blocker.execute_batch("BEGIN IMMEDIATE").unwrap();
+        let router = app.router.clone();
+        let running = tokio::spawn(async move { router.oneshot(request).await.unwrap() });
+        wait_until_it_writes(&app, &running).await;
+        running.abort();
+        assert!(running.await.unwrap_err().is_cancelled());
+        blocker.execute_batch("ROLLBACK").unwrap();
+        let throttles = app.state.accounts().throttles();
+        let from = stuffcloud_core::client_ip::Bucket::of([192, 0, 2, 9].into());
+        let mut forgotten = false;
+        for _ in 0..500 {
+            if let Ok(place) = throttles.reserve_in_session(from, user.id, EPOCH) {
+                place.refund();
+                forgotten = true;
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert!(forgotten, "{ending:?}");
+        assert_eq!(app.db.session_count(user.id).unwrap(), 0, "{ending:?}");
+    }
 }
 
 /// A rotation keeps the row and the id of a token and changes its secret.

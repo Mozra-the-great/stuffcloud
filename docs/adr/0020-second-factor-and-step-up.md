@@ -655,3 +655,11 @@ gaps and are recorded here.
 
 The tests: `crates/core/src/second_factor.rs` and `throttle.rs`, `crates/db/src/second_factor_tests.rs`
 and `auth_tests.rs`, `crates/app/src/throttle_tests.rs`, `crates/app/tests/integration/second_factor.rs`.
+
+## Addendum: the cap of a day and a clock that was set back (2026-12-23, #342)
+
+**Replaces**, in the addendum of the same day, that the rows of the rolling window keep their times: ten
+wrong codes booked while the clock ran a year ahead would have held the app back for a year, although no
+wait should be longer than its rule. A wrong code in the future now counts like one at the present
+moment, and the first attempt after the correction writes that down, so the cap ends a day later at the
+latest. All ten still count: a clock that goes back gives no budget back.

@@ -58,7 +58,7 @@
 use std::collections::{BTreeSet, HashSet};
 use std::time::Duration;
 
-use rusqlite::{Connection, OptionalExtension, Params, Row, params};
+use rusqlite::{Connection, OptionalExtension, Params, Row, Transaction, params};
 use stuffcloud_core::account::{Identifier, Login};
 use stuffcloud_core::api_token::within_issuer;
 use stuffcloud_core::etag::EntityTag;
@@ -477,7 +477,7 @@ fn read_named(conn: &Connection, owner_id: i64, name: &str) -> Result<Option<Api
 
 /// Deletes every token of `tokens` and audits each one as `action` by `actor`.
 fn delete_all(
-    conn: &Connection,
+    conn: &Transaction<'_>,
     tokens: &[ApiToken],
     actor: Option<&str>,
     action: &str,
@@ -502,7 +502,7 @@ fn live_of(tokens: Vec<ApiToken>, now: i64) -> Vec<ApiToken> {
 /// (a child lies within its issuer, so it expires no later: one that does not, because its
 /// expiry was lifted by a change the issuer's limit did not bind, goes with it, audited, rather
 /// than by the foreign key's cascade without a trace). Returns how many tokens were deleted.
-fn drop_expired(conn: &Connection, token: &ApiToken, now: i64) -> Result<usize, DbError> {
+fn drop_expired(conn: &Transaction<'_>, token: &ApiToken, now: i64) -> Result<usize, DbError> {
     let mut tree = vec![token.clone()];
     tree.extend(read_live_tokens(conn, DESCENDANTS, [token.id])?);
     delete_all(conn, &tree, None, "token.expired", now)?;
@@ -513,7 +513,7 @@ fn drop_expired(conn: &Connection, token: &ApiToken, now: i64) -> Result<usize, 
 /// `token.revoked` by `actor` (the root first). Returns the live descendants: the ones an
 /// answer lists.
 fn revoke_tree(
-    conn: &Connection,
+    conn: &Transaction<'_>,
     root: &ApiToken,
     actor: Option<&str>,
     now: i64,
@@ -536,7 +536,7 @@ fn revoke_tree(
 /// owner and name. Used by revoking all tokens of an account, deleting a service account,
 /// redeeming a password reset and ending every session with the tokens.
 pub(crate) fn revoke_account_tokens(
-    conn: &Connection,
+    conn: &Transaction<'_>,
     user_id: i64,
     actor: Option<&str>,
     now: i64,
@@ -554,7 +554,7 @@ pub(crate) fn revoke_account_tokens(
 /// the invitation and never purged. Each revocation is audited as `invitation.revoked` by
 /// `actor`.
 fn revoke_invitations_by<'a, I>(
-    conn: &Connection,
+    conn: &Transaction<'_>,
     tokens: I,
     actor: Option<&str>,
     now: i64,
@@ -612,7 +612,7 @@ pub(crate) fn effective_scopes(owner: &User, scopes: &Scopes) -> Scopes {
 /// had been narrowed ([`revoke_beyond`]). A higher role revokes nothing, except a child with a
 /// scope this build does not know. Returns the live tokens that went.
 pub(crate) fn narrow_account_tokens(
-    conn: &Connection,
+    conn: &Transaction<'_>,
     user_id: i64,
     actor: Option<&str>,
     now: i64,
@@ -638,7 +638,7 @@ pub(crate) fn narrow_account_tokens(
 /// goes too: it may hold what its issuer has just lost. Returns the live tokens that went, each child
 /// before its own descendants.
 fn revoke_beyond(
-    conn: &Connection,
+    conn: &Transaction<'_>,
     token_id: i64,
     scopes: &Scopes,
     expires_at: Option<i64>,
@@ -708,7 +708,7 @@ fn within_acting(issuer: Option<&ApiToken>, scopes: &Scopes, expires_at: Option<
 /// The live token of an owner with this name; an expired one is deleted on the way (inside the
 /// caller's write transaction) and counts as none.
 fn live_named(
-    conn: &Connection,
+    conn: &Transaction<'_>,
     owner_id: i64,
     name: &str,
     now: i64,
@@ -725,7 +725,7 @@ fn live_named(
 /// Deletes the tokens `ids`, which have expired at `now`, each with what it made
 /// ([`drop_expired`]); one that went with an earlier one (its issuer) is gone already. Returns how
 /// many tokens were deleted.
-fn drop_all_expired(conn: &Connection, ids: &[i64], now: i64) -> Result<usize, DbError> {
+fn drop_all_expired(conn: &Transaction<'_>, ids: &[i64], now: i64) -> Result<usize, DbError> {
     let mut deleted = 0_usize;
     for id in ids {
         if let Some(token) = read_token(conn, "t.id = ?1", [id])? {
@@ -739,7 +739,7 @@ fn drop_all_expired(conn: &Connection, ids: &[i64], now: i64) -> Result<usize, D
 /// `sender`, the token that sends the write, descends from: a sender outlives its issuer when a
 /// session lifted its expiry, and it works until the purge finds the issuer.
 fn make_room(
-    conn: &Connection,
+    conn: &Transaction<'_>,
     owner_id: i64,
     sender: Option<&ApiToken>,
     now: i64,
@@ -776,7 +776,7 @@ fn count_tokens(conn: &Connection, owner_id: i64) -> Result<usize, DbError> {
 
 /// Inserts a token and audits it as `token.created` by `actor`.
 fn insert_token(
-    conn: &Connection,
+    conn: &Transaction<'_>,
     owner: &User,
     name: &str,
     fields: &TokenFields,
@@ -832,7 +832,7 @@ fn read_service(conn: &Connection, login: &Login) -> Result<Option<User>, DbErro
 
 /// Inserts a service account and audits it as `user.created` by `actor`.
 fn insert_service(
-    conn: &Connection,
+    conn: &Transaction<'_>,
     login: &Login,
     role: Role,
     actor: Option<&str>,
@@ -1465,7 +1465,7 @@ impl Database {
 /// Creates the bootstrap's service account (role `admin`) and its token inside the bootstrap's
 /// transaction (SPEC 10.7).
 pub(crate) fn insert_bootstrap_token(
-    conn: &Connection,
+    conn: &Transaction<'_>,
     token: &BootstrapToken<'_>,
     actor: &str,
     now: i64,

@@ -32,7 +32,9 @@
 //!   of keeping strangers from holding back the owner (ADR 0027 addendum, #331). When every session
 //!   of the account ends ("log out everywhere", a password reset), the failures of this count go
 //!   with them ([`Throttles::forget_sessions`]): the thief is out, and the owner who
-//!   logs in again must not wait for what the thief did.
+//!   logs in again must not wait for what the thief did. A request the thief still holds open makes
+//!   no guess after that: the handlers look the session up again once the attempt has its place
+//!   ([`crate::state::AppState::still_admits`], #342).
 //! - **Registrations per client address** ([`REGISTER_RULE`]): every registration attempt
 //!   counts; 5 are free, then waits from one minute up to an hour.
 //! - **Requests for a reset link by e-mail per client address** ([`RESET_REQUEST_RULE`]): the

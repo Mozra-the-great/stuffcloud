@@ -314,7 +314,7 @@ pub(crate) fn is_active(conn: &Connection, user_id: i64) -> Result<bool, DbError
 /// Opens a sign-in challenge inside the caller's transaction ([`Database::create_challenge`]);
 /// returns when it expires.
 pub(crate) fn insert_challenge(
-    conn: &Connection,
+    conn: &Transaction<'_>,
     user_id: i64,
     token_hash: &TokenHash,
     now: i64,
@@ -339,7 +339,7 @@ pub(crate) fn insert_challenge(
 
 /// Replaces the recovery codes of an account.
 fn store_recovery_codes(
-    conn: &Connection,
+    conn: &Transaction<'_>,
     user_id: i64,
     entries: &[RecoveryEntry],
     now: i64,
@@ -411,7 +411,7 @@ fn redeem_recovery(
 
 /// Ends the sessions of an account except `keep`, with one audit row when any ended.
 fn end_other_sessions(
-    conn: &Connection,
+    conn: &Transaction<'_>,
     user_id: i64,
     keep: Option<i64>,
     now: i64,
@@ -546,8 +546,9 @@ fn note_window_failure(tx: &Transaction<'_>, credential_id: i64, now: i64) -> Re
 /// whichever ends later (#291): a retry after the wait of the answer is checked. An equal wait is
 /// the cap.
 ///
-/// A latest wrong code in the future (the clock was set back since) becomes one at `now`, also in
-/// the database, so its pause runs down from here and is never longer than the rule says (#331).
+/// Wrong codes in the future (the clock was set back since) become ones at `now`, also in the
+/// database, so the pause (#331) and the cap (#342) run down from here and are never longer than
+/// their rules say.
 fn blocked_totp(
     tx: &Transaction<'_>,
     credential: &Credential,
@@ -555,6 +556,10 @@ fn blocked_totp(
 ) -> Result<Option<Blocked>, DbError> {
     let _rows = tx.execute(
         "UPDATE credentials SET last_failed_at = ?1 WHERE id = ?2 AND last_failed_at > ?1",
+        params![now, credential.id],
+    )?;
+    let _rows = tx.execute(
+        "UPDATE second_factor_failures SET at = ?1 WHERE credential_id = ?2 AND at > ?1",
         params![now, credential.id],
     )?;
     let pause = match standing(
@@ -626,7 +631,7 @@ fn consume_factor(
 }
 
 /// Deletes the sign-in challenges that have expired at `now`; returns how many.
-pub(crate) fn purge_challenges(conn: &Connection, now: i64) -> Result<usize, DbError> {
+pub(crate) fn purge_challenges(conn: &Transaction<'_>, now: i64) -> Result<usize, DbError> {
     Ok(conn.execute(
         "DELETE FROM second_factor_challenges WHERE expires_at <= ?1",
         [now],
@@ -636,7 +641,7 @@ pub(crate) fn purge_challenges(conn: &Connection, now: i64) -> Result<usize, DbE
 /// Deletes the pending TOTP credentials that ran out at `now` (a secret nobody confirmed does not
 /// stay in the database); returns how many. The boundary is [`pending_totp_expired`]: a credential
 /// started exactly [`PENDING_TOTP_TTL_MS`] ago is gone.
-pub(crate) fn purge_pending_totp(conn: &Connection, now: i64) -> Result<usize, DbError> {
+pub(crate) fn purge_pending_totp(conn: &Transaction<'_>, now: i64) -> Result<usize, DbError> {
     Ok(conn.execute(
         "DELETE FROM credentials
          WHERE kind = 'totp' AND confirmed_at IS NULL AND created_at <= ?1",
@@ -646,7 +651,7 @@ pub(crate) fn purge_pending_totp(conn: &Connection, now: i64) -> Result<usize, D
 
 /// Deletes the wrong codes of the rolling window that are a day old or older at `now` (they
 /// count for nothing); returns how many.
-pub(crate) fn purge_window_failures(conn: &Connection, now: i64) -> Result<usize, DbError> {
+pub(crate) fn purge_window_failures(conn: &Transaction<'_>, now: i64) -> Result<usize, DbError> {
     Ok(conn.execute(
         "DELETE FROM second_factor_failures WHERE at <= ?1",
         [now.saturating_sub(CAP_WINDOW_MS)],
@@ -656,7 +661,7 @@ pub(crate) fn purge_window_failures(conn: &Connection, now: i64) -> Result<usize
 /// Ends the open sign-in challenges of an account. A change of the password or of the role
 /// ends them too: a challenge is the proof that the password was right, and a phished code must
 /// not outlive the password it was phished for (ADR 0020 addendum, #284). Returns how many.
-pub(crate) fn forget_challenges(conn: &Connection, user_id: i64) -> Result<usize, DbError> {
+pub(crate) fn forget_challenges(conn: &Transaction<'_>, user_id: i64) -> Result<usize, DbError> {
     Ok(conn.execute(
         "DELETE FROM second_factor_challenges WHERE user_id = ?1",
         [user_id],

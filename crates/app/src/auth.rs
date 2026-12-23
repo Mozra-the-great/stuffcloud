@@ -753,28 +753,6 @@ pub(crate) fn token_reduced() -> Problem {
     )
 }
 
-/// Gives a session new tokens after a change of its privilege (a second factor, A-05),
-/// keeping its account and age.
-///
-/// # Errors
-///
-/// An internal problem when the random source or the database fails; unauthenticated when
-/// the session no longer exists.
-pub async fn rotate_session(state: &AppState, session: &Session) -> Result<IssuedTokens, Problem> {
-    let tokens = IssuedTokens::generate()?;
-    let id = session.id;
-    let rotation = tokens.rotation();
-    let now = state.now_millis();
-    if state
-        .db(move |db| db.rotate_session(id, &rotation.token_hash, &rotation.csrf_hash, now))
-        .await?
-    {
-        Ok(tokens)
-    } else {
-        Err(session_ended())
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use axum::http::Request as HttpRequest;

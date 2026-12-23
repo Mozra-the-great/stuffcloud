@@ -718,15 +718,20 @@ async fn reset_inner(state: &AppState, request: Request<Body>) -> Result<Respons
     )?;
     let new_hash = passwords.hash(&form.password).await?;
     let now = state.now_millis();
-    match state
-        .db(move |db| db.redeem_password_reset(&hash, &new_hash, now))
-        .await?
-    {
-        Some(user) => {
-            // Every session of the account has ended, and its failed attempts with it (#331).
-            state.accounts().throttles().forget_sessions(user.id);
-            Ok(StatusCode::NO_CONTENT.into_response())
-        }
+    let counts = state.clone();
+    let redeemed = state
+        .db(move |db| {
+            let redeemed = db.redeem_password_reset(&hash, &new_hash, now)?;
+            if let Some(user) = &redeemed {
+                // Every session of the account has ended, and its failed attempts with it (#331).
+                // In here, because this runs to its end also when the client hangs up (#342).
+                counts.accounts().throttles().forget_sessions(user.id);
+            }
+            Ok(redeemed)
+        })
+        .await?;
+    match redeemed {
+        Some(_user) => Ok(StatusCode::NO_CONTENT.into_response()),
         // Redeemed or expired in between.
         None => Err(invalid_reset_token()),
     }
@@ -831,6 +836,7 @@ async fn change_inner(state: &AppState, request: Request<Body>) -> Result<Respon
         .throttles()
         .reserve_in_session(client.bucket, user.id, state.now_millis())
         .map_err(|wait| throttled(state, wait, method))?;
+    let (reservation, ()) = or_refund(reservation, state.still_admits(&authentication).await)?;
     let user_id = user.id;
     // An error of the server is no wrong password: it is refunded, like in the second factor.
     let profile = state

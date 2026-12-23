@@ -125,12 +125,15 @@ proptest! {
         times in prop::collection::vec(0_i64..4_000_000_000_000, 0..30),
         now in 0_i64..4_000_000_000_000,
     ) {
-        let counted = |at: i64| times.iter().filter(|time| **time > at - CAP_WINDOW_MS).count();
+        // A time after `now` counts like `now`.
+        let counted = |at: i64| {
+            times.iter().filter(|time| (**time).min(now) > at - CAP_WINDOW_MS).count()
+        };
         let window = in_window(&times, now);
         prop_assert_eq!(window.count, counted(now));
         prop_assert_eq!(window.wait_ms.is_some(), counted(now) >= CAP_WRONG_CODES);
         if let Some(wait) = window.wait_ms {
-            prop_assert!(wait >= 1);
+            prop_assert!((1..=CAP_WINDOW_MS).contains(&wait));
             // Still capped one millisecond before the wait ends, free at its end.
             prop_assert!(counted(now + wait - 1) >= CAP_WRONG_CODES);
             prop_assert!(counted(now + wait) < CAP_WRONG_CODES);

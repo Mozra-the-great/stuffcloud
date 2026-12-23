@@ -132,7 +132,7 @@ function xyz(x: number, y: number, z: number): number[] {
 }
 
 type Primaries = readonly (readonly [number, number, number])[];
-const SRGB: Primaries = [
+export const SRGB: Primaries = [
   [0.4361, 0.2225, 0.0139],
   [0.3851, 0.7169, 0.0971],
   [0.1431, 0.0606, 0.7141],

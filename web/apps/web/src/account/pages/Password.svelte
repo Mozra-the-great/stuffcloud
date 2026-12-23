@@ -250,7 +250,7 @@
 
   .form {
     width: 100%;
-    max-width: 420px;
+    max-width: var(--sc-form-width);
   }
 
   p a {

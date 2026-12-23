@@ -27,6 +27,13 @@
     secrets = found.kind === 'read' ? found.status : undefined;
   });
 
+  /** Who gets a password that is typed in: somebody else may have changed the server (#383). */
+  function receiver({ host, port, security }: SmtpDraft): string {
+    return host.trim() === ''
+      ? ''
+      : t('admin.smtp.valueHint', { host, port, security: t(SECURITY_TEXTS[security]) });
+  }
+
   function passwordOptions(
     draft: SmtpDraft,
   ): { value: string; label: string; hint?: string; disabled?: boolean }[] {
@@ -135,7 +142,9 @@
     {/if}
     {#if draft.passwordFrom === 'value'}
       <Input
+        keepHint
         label={t('admin.smtp.value')}
+        hint={receiver(draft)}
         name="password/value"
         type="password"
         autocomplete="new-password"

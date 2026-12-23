@@ -116,6 +116,8 @@ export const en = {
   'admin.smtp.new': 'Enter a password',
   'admin.smtp.newHint': 'It is stored encrypted and never shown again.',
   'admin.smtp.value': 'New password',
+  'admin.smtp.valueHint':
+    'This password is sent to {host}, port {port}, encryption: {security}. Check first that this is your mail server.',
   'admin.smtp.valueInvalid': 'Enter the password, at most 1024 bytes and without line breaks.',
   'admin.smtp.ref': 'From a variable of the server',
   'admin.smtp.refHint': 'The password stays in the configuration of the deployment.',
@@ -129,7 +131,7 @@ export const en = {
   'admin.smtp.noKey':
     'This server has no key to encrypt a password with, so nothing was stored. Use a variable of the server, or have the operator set up a key.',
   'admin.smtp.reentry':
-    'The stored password belongs to the host and port it was entered for and is not sent to another one. Enter it again, or use a variable.',
+    'The stored password belongs to the host, port and encryption it was entered for and is not sent anywhere else. Enter it again, or use a variable.',
   'admin.smtp.unusable': 'The stored password cannot be used, so no mail is sent. {reason}',
   'admin.smtp.from': 'Sender address',
   'admin.smtp.fromHint': 'Such as noreply@example.com.',
@@ -151,7 +153,8 @@ export const en = {
   'admin.secrets.keyInvalid':
     'The key file of this server is not valid. The log of the server says which line is wrong.',
   'admin.secrets.keyMissing': 'The key it was encrypted with is not in the key file any more.',
-  'admin.secrets.cannotDecrypt': 'It cannot be decrypted with its key. Enter it again.',
+  'admin.secrets.cannotDecrypt':
+    'It cannot be decrypted: its key or the settings of the mail server were changed, perhaps by a stranger. First check host, port and encryption there. Enter the password again only when they are right.',
   'admin.secrets.unusable': 'The server does not say why in a way this page knows.',
   'admin.secrets.keys': 'Keys',
   'admin.secrets.key': 'Key',
@@ -302,6 +305,8 @@ export const de: Readonly<Record<keyof typeof en, Message>> = {
   'admin.smtp.new': 'Passwort eingeben',
   'admin.smtp.newHint': 'Es wird verschlüsselt gespeichert und nie wieder angezeigt.',
   'admin.smtp.value': 'Neues Passwort',
+  'admin.smtp.valueHint':
+    'Dieses Passwort wird an {host}, Port {port}, geschickt, Verschlüsselung: {security}. Prüfe zuerst, ob das dein Mail-Server ist.',
   'admin.smtp.valueInvalid': 'Gib das Passwort ein, höchstens 1024 Bytes und ohne Zeilenumbrüche.',
   'admin.smtp.ref': 'Aus einer Variablen des Servers',
   'admin.smtp.refHint': 'Das Passwort bleibt in der Konfiguration des Deployments.',
@@ -316,7 +321,7 @@ export const de: Readonly<Record<keyof typeof en, Message>> = {
   'admin.smtp.noKey':
     'Dieser Server hat keinen Schlüssel, um ein Passwort zu verschlüsseln, deshalb wurde nichts gespeichert. Nimm eine Variable des Servers oder lass den Betreiber einen Schlüssel einrichten.',
   'admin.smtp.reentry':
-    'Das gespeicherte Passwort gehört zu dem Host und Port, für die es eingegeben wurde, und wird an keinen anderen geschickt. Gib es noch einmal ein oder nimm eine Variable.',
+    'Das gespeicherte Passwort gehört zu dem Host, dem Port und der Verschlüsselung, für die es eingegeben wurde, und wird nirgendwo anders hingeschickt. Gib es noch einmal ein oder nimm eine Variable.',
   'admin.smtp.unusable':
     'Das gespeicherte Passwort ist nicht benutzbar, deshalb werden keine Mails verschickt. {reason}',
   'admin.smtp.from': 'Absenderadresse',
@@ -341,7 +346,7 @@ export const de: Readonly<Record<keyof typeof en, Message>> = {
   'admin.secrets.keyMissing':
     'Der Schlüssel, mit dem es verschlüsselt wurde, steht nicht mehr in der Schlüsseldatei.',
   'admin.secrets.cannotDecrypt':
-    'Es lässt sich mit seinem Schlüssel nicht entschlüsseln. Gib es noch einmal ein.',
+    'Es lässt sich nicht entschlüsseln: Sein Schlüssel oder die Einstellungen des Mail-Servers wurden geändert, vielleicht von Fremden. Prüfe dort zuerst Host, Port und Verschlüsselung. Gib das Passwort erst dann noch einmal ein, wenn sie stimmen.',
   'admin.secrets.unusable': 'Der Server nennt keinen Grund, den diese Seite kennt.',
   'admin.secrets.keys': 'Schlüssel',
   'admin.secrets.key': 'Schlüssel',

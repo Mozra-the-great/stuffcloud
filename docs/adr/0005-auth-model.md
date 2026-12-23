@@ -780,3 +780,13 @@ that holds one can bring it into a log.
   neither loses the row nor keeps the key of a failed one.
 - **Corrects "it ends too early and never too late"** in the addendum for #348: a session whose recorded use
   lies ahead, because the clock was set back, ends too late when no lookup can write that right.
+
+## Addendum: a gap in the audit log is named (2026-12-23, #383)
+
+- **One line of the log says that audit rows are missing.** In the pause after a failed write (addendum #367)
+  refusals and failed logins are not even tried, and the log had only an "internal error" for the write
+  before. Now an error line of `stuffcloud::security`, at most once a minute for both kinds together, says
+  that the audit log has a gap and how many events at most it misses since the last such line. "At most",
+  because the sampled count also holds refusals of an account whose row would not have been due. Who they
+  were is not in the line; `stuffcloud_auth_rejections_total` counts them by reason.
+- **A refused API token is named in its row** (`user:<id>/token:<token id>`): ADR 0023, addendum #383.

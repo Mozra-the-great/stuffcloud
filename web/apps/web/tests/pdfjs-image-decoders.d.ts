@@ -28,6 +28,13 @@ declare module 'pdfjs-dist/legacy/image_decoders/pdf.image_decoders.mjs' {
       ): Promise<ArrayLike<number>>;
     };
   };
+  export class JpegImage {
+    readonly width: number;
+    readonly height: number;
+    readonly numComponents: number;
+    parse(bytes: Uint8Array): void;
+    getData(options: { readonly width: number; readonly height: number }): Uint8ClampedArray;
+  }
   export const Jbig2Image: {
     readonly instance: {
       decode(

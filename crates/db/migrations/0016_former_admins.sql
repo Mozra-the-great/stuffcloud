@@ -1,4 +1,4 @@
--- An account that was an admin (#388, ADR 0036). Applied once by the migration runner; never edit an
+-- An account that was an admin (#388, ADR 0037). Applied once by the migration runner; never edit an
 -- applied migration, add a new file instead.
 --
 -- When the account last stopped being an admin; NULL: it never was one, is one now, or the operator

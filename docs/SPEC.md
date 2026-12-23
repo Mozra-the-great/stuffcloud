@@ -276,7 +276,7 @@ Authorisation (A-07, ADR 0005 addendum "Authorisation")
   also written to the audit log (internal ids only, no login name or address, at most once a
   minute per account and rule). So is a request to issue a token that is refused because of who
   asks (ADR 0023). A role change ends every session of the account.
-- **A former admin** (#388, ADR 0036): an account that was an admin gets reset links only from the host, like an
+- **A former admin** (#388, ADR 0037): an account that was an admin gets reset links only from the host, like an
   admin, until the operator allows them again (`stuffcloud-app user allow-reset-links`). With a lower role the
   invitations the account made are revoked, and a person's API tokens with a scope beyond the role.
 - **Account administration** (A-09, ADR 0033): an admin lists the accounts of persons (search in the login

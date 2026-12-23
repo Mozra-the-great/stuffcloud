@@ -152,7 +152,7 @@ reset link for an admin account comes only from the host: `stuffcloud-app reset-
 Accounts are managed through the API (`/api/v1/admin/users`) or on the host: `stuffcloud-app user
 list|get|put ...` shows them, changes a role and disables or enables one (ADR 0033).
 An account that was an admin keeps getting reset links only from the host; `stuffcloud-app user
-allow-reset-links <login>` ends that (ADR 0036).
+allow-reset-links <login>` ends that (ADR 0037).
 `stuffcloud-app audit list` reads the audit log (ADR 0035); its rows are removed after
 `STUFFCLOUD_AUDIT_RETENTION_DAYS` (default 365).
 

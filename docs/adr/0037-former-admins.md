@@ -1,4 +1,4 @@
-# ADR 0036: What an account keeps when it stops being an admin
+# ADR 0037: What an account keeps when it stops being an admin
 
 - Status: Accepted
 - Date: 2026-12-23

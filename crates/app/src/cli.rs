@@ -64,7 +64,7 @@
 //!                            enabling them; the last admin who can log in stays
 //! stuffcloud-app user allow-reset-links <login> [--dry-run]
 //!                            reset links of an admin and by mail work again for an account that was an
-//!                            admin (#388, ADR 0036); no route does this
+//!                            admin (#388, ADR 0037); no route does this
 //! stuffcloud-app version     print the version
 //! ```
 //!

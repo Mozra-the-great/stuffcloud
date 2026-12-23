@@ -1,7 +1,7 @@
 # ADR 0025: Step-up for admin reset links
 
 - Status: Partly superseded by [ADR 0035](0035-audit-log.md) (the addendum for #320 in part: the row of an
-  invitation is purged by age, later than any invitation lives) and [ADR 0036](0036-former-admins.md) (the same
+  invitation is purged by age, later than any invitation lives) and [ADR 0037](0037-former-admins.md) (the same
   addendum, decision 2 in part: own tokens of a demoted person are revoked)
 - Date: 2026-12-10
 - Decided in: issue [#299](https://github.com/Mozra-the-great/stuffcloud/issues/299) (follow-up of

@@ -88,6 +88,7 @@ export interface ColourPicture {
 const JPEG = jpegOf(PATCHES, 95);
 const PALETTE = ownPalette(PATCHES, 256);
 let jpeg2000: Uint8Array<ArrayBuffer> | undefined;
+let indexed: Uint8Array<ArrayBuffer> | undefined;
 
 /** The test picture as a JPEG file, with the profile `own` inside it. */
 export function jpegWithOwn(own: Uint8Array | undefined): Uint8Array<ArrayBuffer> {
@@ -120,7 +121,9 @@ function bodyOf(picture: ColourPicture): Uint8Array<ArrayBuffer> {
       jpeg2000 ??= encodeJpeg2000(rawRgb(PATCHES), SIDE, SIDE, { components: 3, loss: 1 });
       return jpeg2000;
     case 'indexed':
-      return flate(toIndexed(PATCHES, PALETTE, false));
+      // The same for every profile, and the search for the nearest colours is slow.
+      indexed ??= flate(toIndexed(PATCHES, PALETTE, false));
+      return indexed;
   }
 }
 

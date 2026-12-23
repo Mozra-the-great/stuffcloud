@@ -186,7 +186,7 @@ async fn with_a_lost_key_an_account_manages_itself_with_recovery_codes() {
 }
 
 /// The `Retry-After` header of an answer to an attempt that no key can judge.
-fn held(reply: &crate::common::Reply) -> Option<String> {
+fn held(reply: &Reply) -> Option<String> {
     reply.assert_problem(503, UNAVAILABLE);
     reply.header("retry-after").map(str::to_owned)
 }

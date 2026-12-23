@@ -827,6 +827,43 @@ async fn a_stale_session_needs_a_step_up_for_the_second_factor() {
     assert_eq!(denied[0].kind, "account");
 }
 
+/// #375: whoever tries passwords in a step-up may hold a stolen session: a row for each account, once a
+/// minute, whatever was typed.
+#[tokio::test]
+async fn a_step_up_with_a_wrong_password_is_in_the_audit_log() {
+    let app = TestApp::frozen(Policy::Production);
+    let mut expected = Vec::new();
+    for name in ["alice", "bob"] {
+        let mail = format!("{name}@example.com");
+        let user = account(&app, name, &mail, Role::User, PASSPHRASE).await;
+        let headers = app.session_for(user.id).write_headers();
+        for password in ["not the passphrase", "nor is this"] {
+            let body = json!({"password": password});
+            post(&app, STEP_UP, &headers, Some(&body))
+                .await
+                .assert_problem(422, "validation-failed");
+        }
+        // The right one leaves none.
+        let body = json!({"password": PASSPHRASE});
+        let granted = post(&app, STEP_UP, &headers, Some(&body)).await;
+        assert_eq!(granted.status, 200, "{}", granted.text());
+        expected.push((
+            Some(format!("user:{}", user.id)),
+            "session".to_owned(),
+            "step_up:wrong_password".to_owned(),
+        ));
+    }
+    let rows: Vec<_> = app
+        .db
+        .audit_log()
+        .unwrap()
+        .into_iter()
+        .filter(|entry| entry.action == "access.denied")
+        .map(|entry| (entry.actor, entry.kind, entry.key))
+        .collect();
+    assert_eq!(rows, expected);
+}
+
 #[tokio::test]
 async fn the_step_up_with_the_password_makes_the_routes_work_for_five_minutes() {
     let app = TestApp::frozen(Policy::Production);
@@ -847,30 +884,6 @@ async fn the_step_up_with_the_password_makes_the_routes_work_for_five_minutes() 
     let problem = wrong.problem(422, "validation-failed");
     assert_eq!(problem["errors"][0]["pointer"], "/password");
     assert_eq!(problem["errors"][0]["detail"], "the password is wrong");
-    // #375: the session may be a stolen one. Once a minute, whatever was typed.
-    for _ in 0..2 {
-        let rows: Vec<_> = app
-            .db
-            .audit_log()
-            .unwrap()
-            .into_iter()
-            .filter(|entry| entry.action == "access.denied" && entry.kind == "session")
-            .map(|entry| (entry.actor, entry.key))
-            .collect();
-        let row = (
-            Some(format!("user:{}", user.id)),
-            "step_up:wrong_password".to_owned(),
-        );
-        assert_eq!(rows, [row]);
-        post(
-            &app,
-            STEP_UP,
-            &browser.write_headers(),
-            Some(&json!({"password": "nor is this"})),
-        )
-        .await
-        .assert_problem(422, "validation-failed");
-    }
     post(&app, TOTP, &browser.write_headers(), None)
         .await
         .assert_problem(403, "step-up-required");

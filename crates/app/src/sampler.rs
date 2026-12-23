@@ -378,7 +378,7 @@ mod tests {
         // "b" was recorded and keeps its interval.
         assert!(!limiter.admit_at("b", over));
         assert!(limiter.admit_at("a", over));
-        limiter.succeeded();
+        assert!(limiter.succeeded());
         assert!(!limiter.admit_at("a", over));
         assert!(!limiter.admit_at("a", just_before(over + MINUTE)));
         assert!(limiter.admit_at("a", over + MINUTE));
@@ -407,7 +407,7 @@ mod tests {
             at = over;
         }
         // The first one that is recorded ends it, and the next failure starts from the beginning.
-        limiter.succeeded();
+        assert!(limiter.succeeded());
         assert!(limiter.admit_at(-1, at));
         assert!(limiter.admit_at(-2, at));
         limiter.failed_at(&-1, at);

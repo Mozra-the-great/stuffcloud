@@ -15,6 +15,7 @@
 
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpStream};
+use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -208,8 +209,16 @@ async fn send_secrets(address: SocketAddr, valid: &str) {
     }
 }
 
-/// Puts the right SMTP settings back, as a dry run first.
-async fn send_secrets_again(address: SocketAddr, valid: &str) {
+/// Something else than the app changes the SMTP settings in the database `path`. Then the right ones are
+/// put back, as a dry run first: that is said once, without the content (#395).
+async fn repair(path: &Path, address: SocketAddr, valid: &str) {
+    let _rows = rusqlite::Connection::open(path)
+        .unwrap()
+        .execute(
+            "UPDATE resources SET body = replace(body, 'smtp.example.com', ?1)",
+            [FOREIGN_HOST],
+        )
+        .unwrap();
     let body = format!(
         r#"{{"host":"smtp.example.com","port":587,"security":"starttls","username":"u","password":{{"value":"{SECRET_VALUE}"}},"from":"noreply@example.com","from_name":null}}"#
     );
@@ -316,15 +325,7 @@ async fn logs_contain_no_addresses_tokens_cookies_or_queries() {
     let issued = issue_token(address, &valid).await;
     // Secrets (#152), and what the start says when their key is gone or broken.
     send_secrets(address, &valid).await;
-    // Something else writes to the database: replacing that is said once, without the content (#395).
-    let _rows = rusqlite::Connection::open(dir.path().join("log.sqlite3"))
-        .unwrap()
-        .execute(
-            "UPDATE resources SET body = replace(body, 'smtp.example.com', ?1)",
-            [FOREIGN_HOST],
-        )
-        .unwrap();
-    send_secrets_again(address, &valid).await;
+    repair(&dir.path().join("log.sqlite3"), address, &valid).await;
     let key = lose_the_key(&secrets_of);
     stop.send(()).unwrap();
     server.await.unwrap().unwrap();

@@ -529,6 +529,8 @@ async fn confirm_inner(state: &AppState, request: Request<Body>) -> Result<Respo
         .throttles()
         .reserve_in_session(client.bucket, user_id, now)
         .map_err(|wait| throttled(state, wait, method))?;
+    // The code is checked inside the transaction, which looks the session up first: a request
+    // whose session has ended guesses nothing here either (#342).
     let confirmed = state
         .db_as(&Authentication::of(&parts), move |db| {
             db.confirm_totp(
@@ -874,6 +876,8 @@ async fn step_up_inner(state: &AppState, request: Request<Body>) -> Result<Respo
         .throttles()
         .reserve_in_session(client.bucket, user_id, state.now_millis())
         .map_err(|wait| throttled(state, wait, method))?;
+    let caller = Authentication::of(&parts);
+    let (reservation, ()) = or_refund(reservation, state.still_admits(&caller).await)?;
     let stored = stored_password(state, user_id).await;
     let (reservation, stored) = or_refund(reservation, stored)?;
     let (reservation, verdict) = verify_reserved(
@@ -897,7 +901,7 @@ async fn step_up_inner(state: &AppState, request: Request<Body>) -> Result<Respo
     let (reservation, tokens) = or_refund(reservation, IssuedTokens::generate())?;
     let rotation = tokens.rotation();
     let outcome = state
-        .db_as(&Authentication::of(&parts), move |db| {
+        .db_as(&caller, move |db| {
             db.step_up(
                 session_id,
                 user_id,

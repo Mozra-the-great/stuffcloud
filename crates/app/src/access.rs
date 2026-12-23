@@ -279,6 +279,28 @@ async fn audit_denial(state: &AppState, user_id: i64, requirement: Requirement, 
         .await;
 }
 
+/// The rule name of a write that was refused because the API token of its request lost a permission
+/// while the request ran (`DbError::PermissionsReduced`, #334).
+pub const PERMISSIONS_REDUCED: &str = "permissions_reduced";
+
+/// Counts such a refusal and writes it to the audit log, with the limit of every other refusal: once
+/// a minute per account and rule, whatever the number of its tokens and routes (#342).
+pub(crate) async fn note_reduced(state: &AppState, user_id: i64) {
+    state.metrics().record_rejection(PERMISSIONS_REDUCED);
+    if !state
+        .denial_audit()
+        .admit((user_id, None, PERMISSIONS_REDUCED))
+    {
+        return;
+    }
+    let who = actor(user_id);
+    let now = state.now_millis();
+    let key = format!("use:{PERMISSIONS_REDUCED}");
+    let _written = state
+        .db(move |db| db.record_security_event(Some(&who), ACCESS_DENIED, "token", &key, now))
+        .await;
+}
+
 /// The problem document for a refusal. The detail names the permission, which is public
 /// (`docs/api/permissions.md`), never anything about the account.
 #[must_use]

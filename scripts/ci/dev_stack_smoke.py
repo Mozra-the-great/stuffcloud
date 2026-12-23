@@ -26,6 +26,9 @@ script, no DNS or hosts entry needed):
   for a reset link by e-mail, the mail arrives in Mailpit in German with a link that redeems
   and the new password logs in (failed attempts would count against the client address of the
   login throttle check below, so none is made here)
+- a container that is not Caddy cannot name its client (#342): failed logins sent straight to `app`
+  from the Mailpit container, each with another forged `X-Forwarded-For`, share the one count of
+  that container and run into a wait; with a trust that covers the whole network they would not
 - the login throttle counts each client behind Caddy on its own (#146): failed logins from the
   host run into a wait, and while it lasts a login from another client (inside the Caddy
   container) is still checked; runs last, because it leaves the host's address throttled
@@ -424,6 +427,36 @@ def reset_mail() -> None:
     check("the new password logs in", logged_in.status == 200, f"{logged_in.status} {logged_in.body[:200]}")
 
 
+def forged_addresses() -> None:
+    token = anonymous_csrf()
+    # 20 failures are free per address and one more is checked, so the 22nd attempt waits when all of
+    # them count for the container. BusyBox wget prints the status line; every login name is new.
+    name = "forged" + secrets.token_hex(4)
+    script = (
+        "for n in $(seq 1 22); do wget -q -S -O /dev/null"
+        ' --header "X-Forwarded-For: 203.0.113.$n"'
+        f' --header "Origin: http://{APP_HOST}:{HTTP_PORT}"'
+        f' --header "X-CSRF-Token: {token}"'
+        f' --header "Cookie: __Host-stuffcloud-csrf={token}"'
+        ' --header "Content-Type: application/json"'
+        f' --post-data \'{{"login":"{name}\'"$n"\'","password":"a wrong passphrase"}}\''
+        " http://app:8000/api/v1/auth/login 2>&1; done; true"
+    )
+    done = subprocess.run(
+        ["docker", "compose", "-f", COMPOSE_FILE, "exec", "-T", "mailpit", "sh", "-c", script],
+        check=False, capture_output=True, text=True, timeout=120,
+    )
+    if done.returncode != 0:
+        raise RuntimeError(f"docker compose exec failed: {done.stderr.strip()}")
+    # `-S` prints the status line indented; the error line of wget names it once more, not indented.
+    statuses = re.findall(r"^\s+HTTP/1\.[01] (\d{3})", done.stdout, re.MULTILINE)
+    check(
+        "forged X-Forwarded-For values of another container count as one client",
+        statuses == ["401"] * 21 + ["429"],
+        f"{statuses} {done.stdout[:300]}",
+    )
+
+
 def throttles() -> None:
     token = anonymous_csrf()
     check("session endpoint hands out a CSRF token for the logins", len(token) == 64)
@@ -462,7 +495,7 @@ def throttles() -> None:
 
 
 def main() -> int:
-    for section in (web_app, api, sites, cookies, tunnel_listener, mail, reset_mail, throttles):
+    for section in (web_app, api, sites, cookies, tunnel_listener, mail, reset_mail, forged_addresses, throttles):
         print(f"-- {section.__name__}")
         try:
             section()

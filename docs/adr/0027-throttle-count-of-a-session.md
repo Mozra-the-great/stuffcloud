@@ -80,3 +80,22 @@ The limit has a purpose too: whoever stole a session must not guess the password
   running attempt is still booked when it ends. The end of *one* session forgets nothing: the
   others may be the thief's. It gives a thief no guesses: they lose every session with it and need the
   password for the next.
+
+## Addendum: requests held open across the end of a session (2026-12-23, #342)
+
+- **Corrects the last sentence of the addendum above** ("It gives a thief no guesses"). A step-up or a
+  password change is authenticated before its body arrives and looked the session up again only in
+  the write after a right password. A thief could hold requests open, let the owner log out everywhere,
+  which forgot the count, and then send the bodies: 11 more passwords were checked, 33 at once instead of
+  22, and their failures held back the owner's next step-up.
+- **The session is looked up again once the attempt has its place** and before any password is checked
+  (`AppState::still_admits`, `Database::check_caller`), by its id and the hash of the token the request
+  presented, as every write does. When it is gone the place is refunded on every count and the answer is
+  401, the same for a right and a wrong password. The place comes first, so an attempt that passes the
+  look-up was counted before the count was forgotten: no order of requests gives a second round.
+  The confirmation of an authenticator needs no look-up of its own, because its code is checked inside
+  the write transaction, which starts with one.
+- An attempt whose password is being hashed at the moment the session ends is still booked. It was
+  counted, and it is a guess.
+- **The count is forgotten in the same job as the commit**, not after it in the request, so a client that
+  hangs up in between does not keep it.

@@ -192,7 +192,7 @@ type SessionRow = (
 /// (the absolute timeout still counts from the login): the old token and the old CSRF token
 /// stop working with the commit. `false` when the session does not exist.
 pub(crate) fn rotate_in(
-    conn: &Connection,
+    conn: &Transaction<'_>,
     session_id: i64,
     rotation: &Rotation,
     now: i64,
@@ -229,7 +229,7 @@ pub(crate) fn rotate_in(
 
 /// Adds a security event to the audit log.
 pub(crate) fn audit(
-    conn: &Connection,
+    conn: &Transaction<'_>,
     now: i64,
     actor: Option<&str>,
     action: &str,
@@ -414,7 +414,7 @@ fn session_ids(
 /// (`None`, the periodic purge), or only those of one account (a login: the account's index
 /// finds them, so the write lock is not held for a scan of every session, #307).
 fn purge_expired(
-    conn: &Connection,
+    conn: &Transaction<'_>,
     timeouts: &Timeouts,
     now: i64,
     user_id: Option<i64>,
@@ -449,9 +449,11 @@ fn purge_expired(
 }
 
 /// Ends the oldest sessions of an account beyond the newest `keep` (the session cap of A-03),
-/// one `session.evicted` row each; returns how many.
+/// one `session.evicted` row each; returns how many. The order is that of the ids, which is the one
+/// they were made in: after the clock was set back, `created_at` would take a session of the
+/// future for the newest and end the one that has just been made (#342).
 fn evict_oldest(
-    conn: &Connection,
+    conn: &Transaction<'_>,
     user_id: i64,
     keep: usize,
     actor: &str,
@@ -461,7 +463,7 @@ fn evict_oldest(
     let evicted: Vec<i64> = {
         let mut statement = conn.prepare(
             "SELECT id FROM sessions WHERE user_id = ?1
-             ORDER BY created_at DESC, id DESC LIMIT -1 OFFSET ?2",
+             ORDER BY id DESC LIMIT -1 OFFSET ?2",
         )?;
         let rows = statement.query_map(params![user_id, keep], |row| row.get(0))?;
         rows.collect::<Result<_, _>>()?
@@ -840,8 +842,10 @@ impl Database {
         key: &str,
         now: i64,
     ) -> Result<(), DbError> {
-        let conn = self.lock()?;
-        audit(&conn, now, actor, action, kind, key)
+        let mut conn = self.lock()?;
+        let tx = self.begin(&mut conn)?;
+        audit(&tx, now, actor, action, kind, key)?;
+        Ok(tx.commit()?)
     }
 
     /// The number of stored sessions of an account (all, expired ones included until they

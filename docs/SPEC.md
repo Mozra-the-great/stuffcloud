@@ -419,7 +419,7 @@ Authentication
   answer is looked up the same way. "Preview" is a dry run, "Reset to the default" is the `DELETE`, after a question. The
   password of the mail server is a reference, a new value, the stored one or none; only the time it was set is shown,
   what is typed is in the memory of the page only, and without a key for secrets the field is off and says why.
-  The user list and the audit log need an API first.
+  The pages for the user list and the audit log (their API exists) are not built yet.
 - Admin area, part 2 (#39): `/admin/invitations` (list, create, withdraw), `/admin/reset-link` (a link for one account, by its
   login name), `/admin/service-accounts` (list, create, role, delete, and the tokens of one: create, rotate, revoke) and
   `/admin/tokens` (the tokens of all accounts, which can only be revoked there). A link or secret is shown once, in the step

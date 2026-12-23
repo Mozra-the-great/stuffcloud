@@ -6,13 +6,10 @@ import {
   startEnrolment,
   turnOff,
 } from '../src/account/second-factor/second-factor.ts';
-import { codesFile, grouped, qrPicture } from '../src/account/second-factor/show.ts';
+import { codesFile, grouped, qrScene } from '../src/account/second-factor/show.ts';
 import { SessionStore } from '../src/account/session.ts';
 import { stepUp } from '../src/account/step-up.ts';
 import { scanTest } from '../src/tools/qr/check.ts';
-import { encodeMatrix } from '../src/tools/qr/matrix.ts';
-import { toSvg } from '../src/tools/qr/render.ts';
-import { buildScene } from '../src/tools/qr/scene.ts';
 import {
   factor,
   fakeServer,
@@ -174,20 +171,13 @@ describe('stepUp', () => {
 });
 
 describe('what is shown', () => {
-  it('draws the code of the QR tool, which scans', () => {
-    const encoded = encodeMatrix(URI, 'M');
-    if (!encoded.ok) {
-      throw new Error('does not fit');
-    }
-    const scene = buildScene(encoded.matrix, 'raw');
-    expect(scanTest(scene, URI)).toBe(true);
-    const picture = String(qrPicture(URI));
-    expect(picture.startsWith('data:image/svg+xml,')).toBe(true);
-    expect(decodeURIComponent(picture.slice('data:image/svg+xml,'.length))).toBe(toSvg(scene));
+  it('makes the code of the QR tool, which scans', () => {
+    const scene = qrScene(URI);
+    expect(scene === undefined ? undefined : scanTest(scene, URI)).toBe(true);
   });
 
   it('has no picture for what does not fit', () => {
-    expect(qrPicture('x'.repeat(4001))).toBeUndefined();
+    expect(qrScene('x'.repeat(4001))).toBeUndefined();
   });
 
   it('groups the secret by four', () => {

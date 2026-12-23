@@ -1,16 +1,13 @@
 import { encodeMatrix } from '../../tools/qr/matrix.ts';
-import { toSvg } from '../../tools/qr/render.ts';
-import { buildScene } from '../../tools/qr/scene.ts';
+import { buildScene, type Scene } from '../../tools/qr/scene.ts';
 
 /**
- * The QR code as the address of a picture, made with the code of the QR tool; `undefined` when the text does
- * not fit (the secret can be typed). A `data:` address: it is in the page only and goes when the page goes.
+ * The modules of the QR code, made with the code of the QR tool; `undefined` when the text does not fit (the
+ * secret can be typed). The page draws them itself: the code is a part of the document and goes with it.
  */
-export function qrPicture(uri: string): string | undefined {
+export function qrScene(uri: string): Scene | undefined {
   const encoded = encodeMatrix(uri, 'M');
-  return encoded.ok
-    ? `data:image/svg+xml,${encodeURIComponent(toSvg(buildScene(encoded.matrix, 'raw')))}`
-    : undefined;
+  return encoded.ok ? buildScene(encoded.matrix, 'raw') : undefined;
 }
 
 /** The secret in groups of four, as people read and type it; the apps skip the spaces. */

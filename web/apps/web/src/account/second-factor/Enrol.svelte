@@ -3,9 +3,10 @@
   import CopyButton from '../../app/CopyButton.svelte';
   import { t } from '../../i18n/pages/second-factor.ts';
   import { readCode } from '../code.ts';
+  import { layerPath } from '../../tools/qr/render.ts';
   import AccountForm from '../pages/AccountForm.svelte';
   import type { Enrolment } from './second-factor.ts';
-  import { grouped, qrPicture } from './show.ts';
+  import { grouped, qrScene } from './show.ts';
 
   /** The secret for the authenticator app, as a picture and as text, and the first code of the app. */
   interface Props {
@@ -25,7 +26,7 @@
 
   let text = $state('');
   let error = $state<'login.totpForm' | 'factor.codeWrong' | undefined>();
-  const picture = $derived(qrPicture(enrolment.uri));
+  const scene = $derived(qrScene(enrolment.uri));
 
   async function send(): Promise<string | undefined> {
     const wrong = await onsubmit(String(readCode('totp', text)));
@@ -42,8 +43,19 @@
 <ol>
   <li>
     <p>{t('factor.scan')}</p>
-    {#if picture !== undefined}
-      <img src={picture} alt={t('factor.qr')} width="240" height="240" />
+    {#if scene !== undefined}
+      <svg
+        role="img"
+        aria-label={t('factor.qr')}
+        viewBox="0 0 {scene.side} {scene.side}"
+        width="240"
+        height="240"
+        shape-rendering="crispEdges"
+      >
+        {#each scene.layers as layer (layer)}
+          <path fill={layer.color} d={layerPath(layer)} />
+        {/each}
+      </svg>
     {/if}
     <p>{t('factor.typeIt', { issuer: enrolment.issuer })}</p>
     <p class="secret">
@@ -105,7 +117,7 @@
     max-width: 60ch;
   }
 
-  img {
+  svg {
     display: block;
     max-width: 100%;
     height: auto;

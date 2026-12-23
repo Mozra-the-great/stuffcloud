@@ -83,6 +83,7 @@ export type EnrolmentResult = { readonly kind: 'started'; readonly enrolment: En
 /** Starts an enrolment; one that was started before stops working. */
 export async function startEnrolment(session: SessionStore): Promise<EnrolmentResult> {
   const reply = await session.write((client, token) =>
+    // Stryker disable next-line ObjectLiteral: the client's middleware sets the same header (see `tokenParams`), and there is no other parameter
     client.POST('/api/v1/account/totp', { params: tokenParams(token) }),
   );
   const data = reply?.data;
@@ -122,6 +123,7 @@ export async function confirmEnrolment(session: SessionStore, code: string): Pro
 export async function renewCodes(session: SessionStore): Promise<CodesResult> {
   return codesOf(
     await session.write((client, token) =>
+      // Stryker disable next-line ObjectLiteral: the client's middleware sets the same header (see `tokenParams`), and there is no other parameter
       client.POST('/api/v1/account/recovery-codes', { params: tokenParams(token) }),
     ),
   );
@@ -132,6 +134,7 @@ export type TurnOffResult = { readonly kind: 'off' } | Refused;
 /** Removes the authenticator and the recovery codes. */
 export async function turnOff(session: SessionStore): Promise<TurnOffResult> {
   const reply = await session.write((client, token) =>
+    // Stryker disable next-line ObjectLiteral: the client's middleware sets the same header (see `tokenParams`), and there is no other parameter
     client.DELETE('/api/v1/account/totp', { params: tokenParams(token) }),
   );
   return session.renew(reply?.data) === undefined ? refusedOf(reply) : { kind: 'off' };

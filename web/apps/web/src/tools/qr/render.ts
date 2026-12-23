@@ -4,7 +4,7 @@
  */
 
 import { SVG_NAMESPACE } from '../../app/svg-namespace.ts';
-import type { Rect, Scene } from './scene.ts';
+import type { Layer, Rect, Scene } from './scene.ts';
 
 /** A number as short as possible with at most three decimals: `1.5`, `7`, `0.286`. */
 function short(value: number): string {
@@ -15,10 +15,15 @@ function rectPath(rect: Rect): string {
   return `M${short(rect.x)} ${short(rect.y)}h${short(rect.width)}v${short(rect.height)}h${short(-rect.width)}z`;
 }
 
+/** The rectangles of a layer as the `d` of one path. */
+export function layerPath(layer: Layer): string {
+  return layer.rects.map(rectPath).join('');
+}
+
 /** The scene as a standalone SVG document without a fixed size: it scales to its box. */
 export function toSvg(scene: Scene): string {
   const paths = scene.layers
-    .map((layer) => `<path fill="${layer.color}" d="${layer.rects.map(rectPath).join('')}"/>`)
+    .map((layer) => `<path fill="${layer.color}" d="${layerPath(layer)}"/>`)
     .join('');
   const side = String(scene.side);
   return (

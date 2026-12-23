@@ -2,7 +2,9 @@ import { toast } from '@mozra-the-great/kern';
 import { screen, waitFor } from '@testing-library/svelte';
 import type { UserEvent } from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { qrScene } from '../src/account/second-factor/show.ts';
 import { i18n } from '../src/i18n/index.ts';
+import { layerPath } from '../src/tools/qr/render.ts';
 import {
   factor,
   json,
@@ -26,14 +28,12 @@ const CODES = 'POST /account/recovery-codes';
 const OFF = 'DELETE /account/totp';
 const STEP_UP = 'POST /auth/step-up';
 const SECRET = 'ABCDEFGH'.repeat(4);
+const OTPAUTH = `otpauth://totp/x:alice?secret=${SECRET}`;
 const LIST = ['AAAA-BBBB-CCCC-DDDD', 'EEEE-FFFF-GGGG-HHHH'];
 const LOGIN = ['/login?next=%2Faccount%2Fsecond-factor', { replace: true }];
 
 const started = (): Response =>
-  json(
-    { secret: SECRET, uri: `otpauth://totp/x:alice?secret=${SECRET}`, issuer: 'stuff.example' },
-    201,
-  );
+  json({ secret: SECRET, uri: OTPAUTH, issuer: 'stuff.example' }, 201);
 const made = (): Response => json({ codes: LIST, csrf_token: TOKENS.third });
 const stale = (): Response => problem(403, 'step-up-required');
 const fresh = (more: object = {}): Response => json({ csrf_token: TOKENS.third, ...more });
@@ -149,7 +149,12 @@ describe('the set-up', () => {
       s.on(CONFIRM, made());
     });
     expect(document.activeElement).toBe(await heading('Connect your authenticator app'));
-    expect(screen.getByRole('img', { name: /^QR code with the secret/ })).toBeTruthy();
+    const drawn = screen.getByRole('img', { name: /^QR code with the secret/ });
+    const scene = qrScene(OTPAUTH);
+    expect(drawn.getAttribute('viewBox')).toBe(`0 0 ${String(scene?.side)} ${String(scene?.side)}`);
+    expect([...drawn.querySelectorAll('path')].map((path) => path.getAttribute('d'))).toEqual(
+      scene?.layers.map(layerPath),
+    );
     expect(screen.getByText('ABCD EFGH ABCD EFGH ABCD EFGH ABCD EFGH')).toBeTruthy();
     expect(codeField().getAttribute('autocomplete')).toBe('one-time-code');
     server.on(STATE, factor('active'));

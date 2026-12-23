@@ -134,7 +134,7 @@
 <style>
   p {
     margin: 0;
-    max-width: 60ch;
+    max-width: var(--k-prose-measure);
   }
 
   ul {
@@ -150,7 +150,7 @@
     display: flex;
     flex-direction: column;
     gap: var(--k-space-1);
-    max-width: 60ch;
+    max-width: var(--k-prose-measure);
   }
 
   span {
@@ -160,6 +160,6 @@
 
   a {
     text-decoration: underline;
-    text-underline-offset: 3px;
+    text-underline-offset: var(--k-space-1);
   }
 </style>

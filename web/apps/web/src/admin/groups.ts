@@ -2,7 +2,7 @@ import type { components } from '@stuffcloud/api-client';
 import { de as kernDe, en as kernEn, SEASON_SETS, isSeasonChoice } from '@mozra-the-great/kern';
 import { i18n } from '../i18n/index.ts';
 import { t, type AdminKey } from '../i18n/pages/admin.ts';
-import type { SettingsApi } from './settings.ts';
+import type { SecretProblem, SettingsApi } from './settings.ts';
 
 /**
  * What a form of the admin area needs to know about its settings group: the requests, how the value turns
@@ -29,6 +29,11 @@ export interface SettingsGroup<Value, Draft extends object> {
   readonly describe: (value: Value | undefined) => readonly Row[];
   /** The text for a field the server did not take. `places` are the entries of a list, counted from 1. */
   readonly invalid: Readonly<Record<string, (places: readonly number[]) => string>>;
+  /** For a group with a secret: the field it is about, and what to say when the server refuses it. */
+  readonly secret?: {
+    readonly field: string;
+    readonly texts: Readonly<Record<SecretProblem, AdminKey>>;
+  };
 }
 
 type Signup = components['schemas']['Signup'];

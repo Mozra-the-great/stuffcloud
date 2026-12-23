@@ -83,6 +83,105 @@ export const en = {
   'admin.season.hint':
     'A named one is shown all year. Visitors see a change when they load the page again, and everybody can hide the decoration for themselves.',
   'admin.season.reset': 'Then the calendar decides again.',
+  'admin.unsureWhat':
+    'The server did not answer, and the setting is another one now. That can be your change or one of somebody else.',
+  'admin.smtp.title': 'Mail server',
+  'admin.smtp.about':
+    'How this server sends mail, for example a link to reset a password. Without it, nothing is sent.',
+  'admin.smtp.reset': 'Then this server sends no mail. A stored password is deleted.',
+  'admin.smtp.host': 'Host',
+  'admin.smtp.hostHint': 'A name such as smtp.example.com, or an IP address.',
+  'admin.smtp.hostInvalid': 'Enter a host name or an IP address, without a port.',
+  'admin.smtp.port': 'Port',
+  'admin.smtp.portHint': 'Often 587 for STARTTLS and 465 for TLS. 1 to {max}.',
+  'admin.smtp.portInvalid': 'Enter a whole number from 1 to {max}.',
+  'admin.smtp.security': 'Encryption',
+  'admin.smtp.securityHint':
+    'Without encryption only for a mail server on the same machine or network, and without signing in.',
+  'admin.smtp.securityInvalid':
+    'A password is never sent without encryption. Choose STARTTLS or TLS, or no sign-in.',
+  'admin.smtp.starttls': 'STARTTLS',
+  'admin.smtp.tls': 'TLS',
+  'admin.smtp.plain': 'No encryption',
+  'admin.smtp.username': 'User name',
+  'admin.smtp.usernameInvalid': 'Enter the user name of the mail server.',
+  'admin.smtp.password': 'Password of the mail server',
+  'admin.smtp.passwordInvalid':
+    'The server cannot take this password. Choose again where it comes from.',
+  'admin.smtp.noLogin': 'No sign-in',
+  'admin.smtp.noLoginHint': 'A stored password is deleted when you save.',
+  'admin.smtp.keep': 'Keep the stored password',
+  'admin.smtp.keepHint': 'It is stored encrypted and never shown.',
+  'admin.smtp.setAt': 'Set on {date}. It is never shown.',
+  'admin.smtp.new': 'Enter a password',
+  'admin.smtp.newHint': 'It is stored encrypted and never shown again.',
+  'admin.smtp.value': 'New password',
+  'admin.smtp.valueInvalid': 'Enter the password, at most 1024 bytes and without line breaks.',
+  'admin.smtp.ref': 'From a variable of the server',
+  'admin.smtp.refHint': 'The password stays in the configuration of the deployment.',
+  'admin.smtp.refName': 'Name of the variable',
+  'admin.smtp.refNameHint': 'It begins with {prefix}. Only the name is stored, not the password.',
+  'admin.smtp.refInvalid':
+    'Enter a name that begins with {prefix}: capital letters, digits and underscores, at most 64 characters.',
+  'admin.smtp.refText': 'From the variable {name}',
+  'admin.smtp.storedText': 'The stored password',
+  'admin.smtp.valueText': 'A new password',
+  'admin.smtp.noKey':
+    'This server has no key to encrypt a password with, so nothing was stored. Use a variable of the server, or have the operator set up a key.',
+  'admin.smtp.reentry':
+    'The stored password belongs to the host and port it was entered for and is not sent to another one. Enter it again, or use a variable.',
+  'admin.smtp.unusable': 'The stored password cannot be used, so no mail is sent. {reason}',
+  'admin.smtp.from': 'Sender address',
+  'admin.smtp.fromHint': 'Such as noreply@example.com.',
+  'admin.smtp.fromInvalid': 'Enter an e-mail address.',
+  'admin.smtp.fromName': 'Sender name',
+  'admin.smtp.fromNameHint': 'Shown next to the address. Can stay empty.',
+  'admin.smtp.fromNameInvalid':
+    'At most 64 characters, without quotation marks, angle brackets and backslashes.',
+  'admin.secrets.title': 'Stored secrets',
+  'admin.secrets.about':
+    'Passwords this server keeps encrypted, and the keys it does that with. A secret itself is never shown.',
+  'admin.secrets.loading': 'Loading the state of the secrets',
+  'admin.secrets.on': 'Secrets can be stored',
+  'admin.secrets.onWhat':
+    'A secret that is entered in the admin area is encrypted with the active key.',
+  'admin.secrets.off': 'Secrets cannot be stored',
+  'admin.secrets.noKey':
+    'This server has no key for secrets. The operator can set one up; a variable of the server works without it.',
+  'admin.secrets.keyInvalid':
+    'The key file of this server is not valid. The log of the server says which line is wrong.',
+  'admin.secrets.keyMissing': 'The key it was encrypted with is not in the key file any more.',
+  'admin.secrets.cannotDecrypt': 'It cannot be decrypted with its key. Enter it again.',
+  'admin.secrets.unusable': 'The server does not say why in a way this page knows.',
+  'admin.secrets.keys': 'Keys',
+  'admin.secrets.key': 'Key',
+  'admin.secrets.use': 'State',
+  'admin.secrets.count': 'Secrets',
+  'admin.secrets.active': 'Active',
+  'admin.secrets.old': 'Only for reading',
+  'admin.secrets.missing': 'Not in the key file',
+  'admin.secrets.unavailable': 'Not usable',
+  'admin.secrets.smtp': 'Password of the mail server',
+  'admin.secrets.outdated': {
+    one: '{count} secret is still encrypted with an older key.',
+    other: '{count} secrets are still encrypted with an older key.',
+  },
+  'admin.secrets.rewrap': 'Encrypt with the active key',
+  'admin.secrets.ask': {
+    one: 'Encrypt {count} secret again?',
+    other: 'Encrypt {count} secrets again?',
+  },
+  'admin.secrets.askWhat':
+    'The secrets stay the same. Afterwards the older key is no longer needed for them, only for backups from before.',
+  'admin.secrets.rewrapped': {
+    one: '{count} secret is encrypted with the active key now.',
+    other: '{count} secrets are encrypted with the active key now.',
+  },
+  'admin.secrets.failed': {
+    one: '{count} secret could not be opened and is as it was.',
+    other: '{count} secrets could not be opened and are as they were.',
+  },
+  'admin.secrets.gone': 'The server has no usable key any more, so nothing was changed.',
 } as const satisfies Readonly<Record<string, Message>>;
 
 /** German texts: exactly the keys of `en` (a missing or an extra key does not compile). */
@@ -169,6 +268,111 @@ export const de: Readonly<Record<keyof typeof en, Message>> = {
   'admin.season.hint':
     'Eine benannte wird das ganze Jahr gezeigt. Eine Änderung sehen Besucher, wenn sie die Seite neu laden, und jeder kann die Dekoration für sich ausblenden.',
   'admin.season.reset': 'Dann entscheidet wieder der Kalender.',
+  'admin.unsureWhat':
+    'Der Server hat nicht geantwortet, und die Einstellung ist jetzt eine andere. Das kann deine Änderung sein oder die von jemand anderem.',
+  'admin.smtp.title': 'Mail-Server',
+  'admin.smtp.about':
+    'Wie dieser Server Mails verschickt, zum Beispiel einen Link zum Zurücksetzen des Passworts. Ohne ihn wird nichts verschickt.',
+  'admin.smtp.reset':
+    'Dann verschickt dieser Server keine Mails. Ein gespeichertes Passwort wird gelöscht.',
+  'admin.smtp.host': 'Host',
+  'admin.smtp.hostHint': 'Ein Name wie smtp.example.com oder eine IP-Adresse.',
+  'admin.smtp.hostInvalid': 'Gib einen Hostnamen oder eine IP-Adresse ein, ohne Port.',
+  'admin.smtp.port': 'Port',
+  'admin.smtp.portHint': 'Oft 587 für STARTTLS und 465 für TLS. 1 bis {max}.',
+  'admin.smtp.portInvalid': 'Gib eine ganze Zahl von 1 bis {max} ein.',
+  'admin.smtp.security': 'Verschlüsselung',
+  'admin.smtp.securityHint':
+    'Ohne Verschlüsselung nur für einen Mail-Server auf demselben Rechner oder im selben Netz, und ohne Anmeldung.',
+  'admin.smtp.securityInvalid':
+    'Ein Passwort wird nie ohne Verschlüsselung verschickt. Wähle STARTTLS oder TLS, oder keine Anmeldung.',
+  'admin.smtp.starttls': 'STARTTLS',
+  'admin.smtp.tls': 'TLS',
+  'admin.smtp.plain': 'Keine Verschlüsselung',
+  'admin.smtp.username': 'Benutzername',
+  'admin.smtp.usernameInvalid': 'Gib den Benutzernamen beim Mail-Server ein.',
+  'admin.smtp.password': 'Passwort des Mail-Servers',
+  'admin.smtp.passwordInvalid':
+    'Der Server kann dieses Passwort nicht nehmen. Wähle noch einmal, woher es kommt.',
+  'admin.smtp.noLogin': 'Keine Anmeldung',
+  'admin.smtp.noLoginHint': 'Ein gespeichertes Passwort wird beim Speichern gelöscht.',
+  'admin.smtp.keep': 'Gespeichertes Passwort behalten',
+  'admin.smtp.keepHint': 'Es ist verschlüsselt gespeichert und wird nie angezeigt.',
+  'admin.smtp.setAt': 'Gesetzt am {date}. Es wird nie angezeigt.',
+  'admin.smtp.new': 'Passwort eingeben',
+  'admin.smtp.newHint': 'Es wird verschlüsselt gespeichert und nie wieder angezeigt.',
+  'admin.smtp.value': 'Neues Passwort',
+  'admin.smtp.valueInvalid': 'Gib das Passwort ein, höchstens 1024 Bytes und ohne Zeilenumbrüche.',
+  'admin.smtp.ref': 'Aus einer Variablen des Servers',
+  'admin.smtp.refHint': 'Das Passwort bleibt in der Konfiguration des Deployments.',
+  'admin.smtp.refName': 'Name der Variablen',
+  'admin.smtp.refNameHint':
+    'Er beginnt mit {prefix}. Gespeichert wird nur der Name, nicht das Passwort.',
+  'admin.smtp.refInvalid':
+    'Gib einen Namen ein, der mit {prefix} beginnt: Großbuchstaben, Ziffern und Unterstriche, höchstens 64 Zeichen.',
+  'admin.smtp.refText': 'Aus der Variablen {name}',
+  'admin.smtp.storedText': 'Das gespeicherte Passwort',
+  'admin.smtp.valueText': 'Ein neues Passwort',
+  'admin.smtp.noKey':
+    'Dieser Server hat keinen Schlüssel, um ein Passwort zu verschlüsseln, deshalb wurde nichts gespeichert. Nimm eine Variable des Servers oder lass den Betreiber einen Schlüssel einrichten.',
+  'admin.smtp.reentry':
+    'Das gespeicherte Passwort gehört zu dem Host und Port, für die es eingegeben wurde, und wird an keinen anderen geschickt. Gib es noch einmal ein oder nimm eine Variable.',
+  'admin.smtp.unusable':
+    'Das gespeicherte Passwort ist nicht benutzbar, deshalb werden keine Mails verschickt. {reason}',
+  'admin.smtp.from': 'Absenderadresse',
+  'admin.smtp.fromHint': 'Zum Beispiel noreply@example.com.',
+  'admin.smtp.fromInvalid': 'Gib eine E-Mail-Adresse ein.',
+  'admin.smtp.fromName': 'Absendername',
+  'admin.smtp.fromNameHint': 'Steht neben der Adresse. Kann leer bleiben.',
+  'admin.smtp.fromNameInvalid':
+    'Höchstens 64 Zeichen, ohne Anführungszeichen, spitze Klammern und umgekehrte Schrägstriche.',
+  'admin.secrets.title': 'Gespeicherte Geheimnisse',
+  'admin.secrets.about':
+    'Passwörter, die dieser Server verschlüsselt aufbewahrt, und die Schlüssel dafür. Ein Geheimnis selbst wird nie angezeigt.',
+  'admin.secrets.loading': 'Stand der Geheimnisse wird geladen',
+  'admin.secrets.on': 'Geheimnisse können gespeichert werden',
+  'admin.secrets.onWhat':
+    'Ein Geheimnis, das im Admin-Bereich eingegeben wird, wird mit dem aktiven Schlüssel verschlüsselt.',
+  'admin.secrets.off': 'Geheimnisse können nicht gespeichert werden',
+  'admin.secrets.noKey':
+    'Dieser Server hat keinen Schlüssel für Geheimnisse. Der Betreiber kann einen einrichten; eine Variable des Servers geht auch ohne.',
+  'admin.secrets.keyInvalid':
+    'Die Schlüsseldatei dieses Servers ist ungültig. Im Log des Servers steht, welche Zeile falsch ist.',
+  'admin.secrets.keyMissing':
+    'Der Schlüssel, mit dem es verschlüsselt wurde, steht nicht mehr in der Schlüsseldatei.',
+  'admin.secrets.cannotDecrypt':
+    'Es lässt sich mit seinem Schlüssel nicht entschlüsseln. Gib es noch einmal ein.',
+  'admin.secrets.unusable': 'Der Server nennt keinen Grund, den diese Seite kennt.',
+  'admin.secrets.keys': 'Schlüssel',
+  'admin.secrets.key': 'Schlüssel',
+  'admin.secrets.use': 'Stand',
+  'admin.secrets.count': 'Geheimnisse',
+  'admin.secrets.active': 'Aktiv',
+  'admin.secrets.old': 'Nur zum Lesen',
+  'admin.secrets.missing': 'Nicht in der Schlüsseldatei',
+  'admin.secrets.unavailable': 'Nicht benutzbar',
+  'admin.secrets.smtp': 'Passwort des Mail-Servers',
+  'admin.secrets.outdated': {
+    one: '{count} Geheimnis ist noch mit einem älteren Schlüssel verschlüsselt.',
+    other: '{count} Geheimnisse sind noch mit einem älteren Schlüssel verschlüsselt.',
+  },
+  'admin.secrets.rewrap': 'Mit dem aktiven Schlüssel verschlüsseln',
+  'admin.secrets.ask': {
+    one: '{count} Geheimnis neu verschlüsseln?',
+    other: '{count} Geheimnisse neu verschlüsseln?',
+  },
+  'admin.secrets.askWhat':
+    'Die Geheimnisse bleiben gleich. Danach wird der ältere Schlüssel für sie nicht mehr gebraucht, nur noch für Backups von vorher.',
+  'admin.secrets.rewrapped': {
+    one: '{count} Geheimnis ist jetzt mit dem aktiven Schlüssel verschlüsselt.',
+    other: '{count} Geheimnisse sind jetzt mit dem aktiven Schlüssel verschlüsselt.',
+  },
+  'admin.secrets.failed': {
+    one: '{count} Geheimnis ließ sich nicht öffnen und ist unverändert.',
+    other: '{count} Geheimnisse ließen sich nicht öffnen und sind unverändert.',
+  },
+  'admin.secrets.gone':
+    'Der Server hat keinen benutzbaren Schlüssel mehr, deshalb wurde nichts geändert.',
 };
 
 export const messages = defineMessages(en, de, [factor]);

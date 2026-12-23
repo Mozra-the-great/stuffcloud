@@ -1,5 +1,6 @@
 <script lang="ts">
   import { Button } from '@mozra-the-great/kern';
+  import { focusField } from '../focus.ts';
   import { tick, type Snippet } from 'svelte';
   import { keepingFocus } from '../focus.ts';
 
@@ -25,9 +26,9 @@
   /** Which button was pressed last; Enter in a field presses the first one. */
   let viaOther = $state(false);
 
-  function focusField(name: string | undefined): void {
+  function goTo(name: string | undefined): void {
     if (name !== undefined) {
-      form?.querySelector<HTMLElement>(`[name="${name}"]`)?.focus();
+      focusField(form, name);
     }
   }
 
@@ -38,7 +39,7 @@
     }
     const missing = check();
     if (missing !== undefined) {
-      focusField(missing);
+      goTo(missing);
       return;
     }
     busy = true;

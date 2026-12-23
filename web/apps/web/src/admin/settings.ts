@@ -48,6 +48,10 @@ export interface Forbidden {
 export type ReadResult<Value> =
   { readonly kind: 'read'; readonly version: Version<Value> } | SignedOut | Forbidden | Failure;
 
+/** Why a write with a secret is refused: no key to encrypt it with, or it belongs to another address. */
+export const SECRET_PROBLEMS = ['secrets-not-configured', 'secret-needs-reentry'] as const;
+export type SecretProblem = (typeof SECRET_PROBLEMS)[number];
+
 export type Change = components['schemas']['WriteChange'];
 
 export type WriteResult<Value> =
@@ -61,6 +65,8 @@ export type WriteResult<Value> =
   | { readonly kind: 'conflict' }
   /** The session has not confirmed its password lately. */
   | { readonly kind: 'step-up-needed' }
+  /** The server cannot do that with the secret of the group (docs/api/problems.md). */
+  | { readonly kind: 'secret'; readonly problem: SecretProblem }
   | SignedOut
   | Forbidden
   | WrongFields
@@ -91,7 +97,7 @@ function versionOf<Value>(api: SettingsApi<Value>, data: unknown): Version<Value
 }
 
 /** An answer that is no success; one of something else than this API is no answer. */
-function refusalOf(reply: Reply | undefined): SignedOut | Forbidden | WrongFields | Failure {
+export function refusalOf(reply: Reply | undefined): SignedOut | Forbidden | WrongFields | Failure {
   return isProblem(reply?.error, 'forbidden')
     ? { kind: 'forbidden' }
     : outcomeOf(reply?.data === undefined ? reply : undefined);
@@ -142,6 +148,10 @@ export async function writeSettings<Value>(
   // Something to reset that is not there (any more) is a change of somebody else, too.
   if (reply?.response.status === 412 || isProblem(reply?.error, 'not-found')) {
     return { kind: 'conflict' };
+  }
+  const problem = SECRET_PROBLEMS.find((marker) => isProblem(reply?.error, marker));
+  if (problem !== undefined) {
+    return { kind: 'secret', problem };
   }
   const data = reply?.data;
   if (isRecord(data) && CHANGES.includes(data['result'])) {

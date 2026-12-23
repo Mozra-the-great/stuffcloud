@@ -2,7 +2,7 @@
   import { Button, StatusMessage, toast } from '@mozra-the-great/kern';
   import { onMount, tick, type Snippet } from 'svelte';
   import { failureText } from '../account/failure.ts';
-  import { keepingFocus } from '../account/focus.ts';
+  import { focusField, keepingFocus } from '../account/focus.ts';
   import AccountForm from '../account/pages/AccountForm.svelte';
   import StepUp from '../account/second-factor/StepUp.svelte';
   import { i18n } from '../i18n/index.ts';
@@ -40,14 +40,20 @@
   let theirs = $state.raw<Version<Value> | undefined>();
   /** What was sent without an answer. */
   let lost = $state<Intent | undefined>();
+  /** The conflict was found while looking for a lost answer: the change may be the visitor's own. */
+  let unsure = $state(false);
   let silent = $state(false);
   let working = $state(false);
   // Functions, so that the texts follow the language of the page.
   let notice = $state.raw<(() => string) | undefined>();
   let result = $state.raw<(() => string) | undefined>();
   let heading: HTMLElement | undefined = $state();
+  let box: HTMLElement | undefined = $state();
   let open = true;
   const closed = (): boolean => !open;
+
+  /** The result line is about a preview: nothing was saved. */
+  let previewed = $state(false);
 
   const message = $derived(notice?.() ?? '');
   const outcome = $derived(result?.() ?? '');
@@ -129,6 +135,7 @@
     if (version === undefined || base === undefined) {
       return;
     }
+    unsure = lost !== undefined;
     const wanted = intent === 'reset' ? undefined : yours;
     if (
       wanted === undefined
@@ -153,6 +160,7 @@
   function done(intent: Intent, version: Version<Value>, unchanged = false): void {
     clear();
     adopt(version);
+    previewed = false;
     result = () =>
       t(unchanged ? 'admin.unchanged' : intent === 'reset' ? 'admin.resetDone' : 'admin.saved');
   }
@@ -168,8 +176,9 @@
     }
     switch (answer.kind) {
       case 'written':
-        if (intent === 'preview') {
-          preview = differences(rows(valueOf(base)), rows(answer.version.value), t('admin.none'));
+        previewed = intent === 'preview';
+        if (previewed) {
+          preview = differences(rows(valueOf(base)), rows(yours), t('admin.none'));
           const count = preview.length;
           result = () => (count === 0 ? t('admin.previewNone') : t('admin.previewSome', { count }));
           phase = 'form';
@@ -184,6 +193,18 @@
       case 'conflict':
         await settle(intent);
         return undefined;
+      case 'secret': {
+        const { problem } = answer;
+        const { secret } = group;
+        phase = 'form';
+        if (secret === undefined) {
+          notice = () => failureText({ kind: 'refused' });
+          return undefined;
+        }
+        errors = { [secret.field]: () => t(secret.texts[problem]) };
+        await tick();
+        return secret.field;
+      }
       case 'step-up-needed':
         await show({ stepUp: intent });
         return undefined;
@@ -282,7 +303,7 @@
   }
 </script>
 
-<div class="group">
+<div class="group" bind:this={box}>
   {#if base === undefined}
     {#if silent}
       <div>
@@ -301,7 +322,11 @@
           notice = next;
         }}
         onconfirmed={async () => {
-          await send(stepUp);
+          // The form is back with what the server does not take: the visitor goes on there.
+          const wrong = await send(stepUp);
+          if (wrong !== undefined) {
+            focusField(box, wrong);
+          }
         }}
         onsignedout={async () => {
           onsignedout();
@@ -337,7 +362,7 @@
       </div>
     {:else if phase === 'conflict'}
       <h2 tabindex="-1" bind:this={heading}>{t('admin.conflict')}</h2>
-      <p>{t('admin.conflictWhat')}</p>
+      <p>{t(unsure ? 'admin.unsureWhat' : 'admin.conflictWhat')}</p>
       <Differences
         caption={t('admin.conflictTable')}
         before={t('admin.theirs')}
@@ -369,7 +394,7 @@
       >
         {@render fields(draft, errors, edited)}
       </AccountForm>
-      <StatusMessage kind="status" tone="ok" message={outcome} />
+      <StatusMessage kind="status" tone={previewed ? 'default' : 'ok'} message={outcome} />
       {#if preview.length > 0}
         <Differences
           caption={t('admin.previewTable')}
@@ -427,7 +452,7 @@
 
   p {
     margin: 0;
-    max-width: 60ch;
+    max-width: var(--k-prose-measure);
   }
 
   .note {

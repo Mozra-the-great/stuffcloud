@@ -33,6 +33,18 @@ export const ADMIN_PAGES: readonly AdminPage[] = [
     load: () => import('./pages/SignUp.svelte'),
   },
   {
+    id: 'mail',
+    title: 'admin.smtp.title',
+    about: 'admin.smtp.about',
+    load: () => import('./pages/Smtp.svelte'),
+  },
+  {
+    id: 'secrets',
+    title: 'admin.secrets.title',
+    about: 'admin.secrets.about',
+    load: () => import('./pages/Secrets.svelte'),
+  },
+  {
     id: 'reserved-names',
     title: 'admin.names.title',
     about: 'admin.names.about',

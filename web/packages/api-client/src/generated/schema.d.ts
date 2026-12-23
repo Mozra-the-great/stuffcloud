@@ -1610,7 +1610,9 @@ export interface components {
              * @description How many could not be opened with the keys of the key file, the ones under the active key
              *     included (another key with the same id does not open them); they are as they were.
              *     `GET /api/v1/admin/secrets` lists the ones of resources and counts the ones of authenticator
-             *     apps. Configure the right key or enter them again.
+             *     apps. Configure the right key. Before one is entered again, check the settings it belongs to
+             *     (for the SMTP password `host`, `port` and `security`): somebody may have changed them in the
+             *     database, and a new value is sent to that server.
              */
             readonly failed: number;
             /**
@@ -2972,7 +2974,7 @@ export interface operations {
                     readonly "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description The server cannot encrypt the secret, because its secrets key is not usable (second-factor-unavailable); nothing was stored */
+            /** @description The server cannot encrypt the secret, because its secrets key is not usable (second-factor-unavailable); nothing was stored. From the sixth such answer in a row on, the next ones to the same account come without another look, until Retry-After */
             readonly 503: {
                 headers: {
                     readonly [name: string]: unknown;
@@ -3124,7 +3126,7 @@ export interface operations {
                     readonly "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description The server cannot open the secret of the authenticator app, because its secrets key is missing or another one (second-factor-unavailable): the code was not checked, nothing was counted */
+            /** @description The server cannot open the secret of the authenticator app, because its secrets key is missing or another one (second-factor-unavailable): the code was not checked, nothing was counted. From the sixth such answer in a row on, the next ones to the same account come without another look, until Retry-After */
             readonly 503: {
                 headers: {
                     readonly [name: string]: unknown;
@@ -4713,7 +4715,7 @@ export interface operations {
                     readonly "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description The server cannot open the secret of the authenticator app, because its secrets key is missing or another one (second-factor-unavailable): the code was not checked, nothing was counted; a recovery code works */
+            /** @description The server cannot open the secret of the authenticator app, because its secrets key is missing or another one (second-factor-unavailable): the code was not checked, nothing was counted; a recovery code works. From the sixth such answer in a row on, the next ones to the same account come without another look, until Retry-After */
             readonly 503: {
                 headers: {
                     readonly [name: string]: unknown;
@@ -5343,7 +5345,7 @@ export interface operations {
                     readonly "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description The server cannot open the secret of the authenticator app, because its secrets key is missing or another one (second-factor-unavailable): the code was not checked, nothing was counted; a recovery code works */
+            /** @description The server cannot open the secret of the authenticator app, because its secrets key is missing or another one (second-factor-unavailable): the code was not checked, nothing was counted; a recovery code works. From the sixth such answer in a row on, the next ones to the same account come without another look, until Retry-After */
             readonly 503: {
                 headers: {
                     readonly [name: string]: unknown;

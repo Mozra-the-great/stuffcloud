@@ -817,7 +817,12 @@ fn warn_about_exposed_key_file<E: Environment + ?Sized>(env: &E) -> bool {
 }
 
 /// The keys of the write-only secrets, with what is wrong with them and the stored secrets in the
-/// log. TOTP secrets that are still in plain text are encrypted first when there is a key. Nothing here stops the start: what needs an unavailable secret is off until it is fixed.
+/// log. TOTP secrets that are still in plain text are encrypted first when there is a key. No state of
+/// the keys or of a secret stops the start: what needs an unavailable one is off until it is fixed.
+///
+/// # Errors
+///
+/// Only when the database fails: a sentence for the operator, and the app does not start.
 fn load_vault<E: Environment + ?Sized>(env: &E, db: &Database) -> Result<Vault, String> {
     let vault = Vault::from_env(env);
     let _exposed = warn_about_exposed_key_file(env);

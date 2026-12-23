@@ -109,12 +109,22 @@ warns about it at every start.
 3. Back the key up, apart from the database: a backup of the database cannot be opened without it. If
    the key is lost, the app still starts, mail is off, and the password has to be entered again. The
    same happens when the mail server is changed directly in the database instead of through the API.
+   **Check the mail server first** (`host`, `port`, `security`), then enter the password: whoever can
+   write to the database may have put their own server there, and a new password is sent to it.
 
 **Losing the key locks people out of their authenticator app.** Codes are then answered with "the
-server cannot check codes" (`second-factor-unavailable`). The ways back, best first: restore the key
-file and restart, nothing is lost; or each person signs in with a recovery code, removes the
-authenticator and sets it up again; or, for somebody without recovery codes,
-`stuffcloud-app 2fa-reset <login>` on the host switches the second factor off.
+server cannot check codes" (`second-factor-unavailable`). The ways back, best first:
+
+- Restore the key file and restart: nothing is lost.
+- The key is gone for good: **first** make a new one, with a name that no key had before (step 1), put
+  it into the key file and restart. Only then does each person sign in with a recovery code or a passkey, remove
+  the authenticator and set it up again. While `STUFFCLOUD_SECRETS_KEY_FILE` names a file that is missing
+  or not valid, nobody can set one up, so whoever removed theirs would be left without a second factor.
+- For somebody without recovery codes, `stuffcloud-app 2fa-reset <login>` on the host switches the
+  second factor off. It needs no key; a new authenticator does.
+
+When the log or `secrets rewrap` says that TOTP secrets are in plain text although the app had encrypted
+all of them, something else wrote to the database. They are encrypted, but find out who did that.
 
 The first start with a key encrypts the authenticator secrets that are there and removes their plain
 text from the database file (it rewrites the file once, so leave as much free disk space as the

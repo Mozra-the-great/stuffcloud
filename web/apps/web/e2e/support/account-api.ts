@@ -14,7 +14,12 @@ export const ALICE = {
   password: 'correct horse battery',
   code: '123456',
   recoveryCode: 'ABCD-EFGH-IJKL-MNOP',
+  email: 'alice@example.com',
 } as const;
+
+/** The secrets of an invitation and of a reset link, once each. */
+export const INVITATION = 'ab'.repeat(32);
+export const RESET_LINK = 'cd'.repeat(32);
 
 /** The challenge of the second step. */
 export const CHALLENGE = 'c'.repeat(64);
@@ -47,11 +52,27 @@ export function problem(
   };
 }
 
+/** A `422` that names one field. */
+export function wrongField(field: string, code = 'invalid_value'): Answer {
+  const { body, ...rest } = problem(422, 'validation-failed');
+  return { ...rest, body: { ...(body as object), errors: [{ pointer: `/${field}`, code }] } };
+}
+
+type Body<Name extends keyof components['schemas']> = components['schemas'][Name];
+
 export class AccountApi {
   /** Whether the browser has a session. */
   signedIn = false;
   /** Whether the account has a second factor. */
   secondFactor = false;
+  /** Who may register; `undefined` while no admin has written the setting (then `invite-only` holds). */
+  signup: Body<'SignupMode'> | undefined;
+  /** Whether the instance sends mail. */
+  mail = true;
+  /** Whether the session has confirmed its password lately; a password change needs that. */
+  fresh = false;
+  /** The password that works right now. */
+  password: string = ALICE.password;
   /** Every call so far, in order. */
   readonly calls: Call[] = [];
   /** Calls of operations the mock does not know. */
@@ -60,6 +81,7 @@ export class AccountApi {
   readonly #planned = new Map<string, Planned[]>();
   #generation = 0;
   #codes = 8;
+  readonly #spent = new Set<string>();
 
   constructor(origin: string) {
     this.#origin = origin;
@@ -82,6 +104,11 @@ export class AccountApi {
   /** What was called so far, as `METHOD /path`. */
   operations(): string[] {
     return this.calls.map((call) => call.operation);
+  }
+
+  /** The calls that changed something, or tried to. */
+  writes(): string[] {
+    return this.operations().filter((operation) => !operation.startsWith('GET '));
   }
 
   async #handle(route: Route): Promise<void> {
@@ -119,6 +146,26 @@ export class AccountApi {
     switch (operation) {
       case 'GET /auth/session':
         return { status: 200, body: this.#state() };
+      case 'GET /settings/signup':
+        return this.signup === undefined
+          ? problem(404, 'not-found')
+          : { status: 200, body: { mode: this.signup } };
+      case 'GET /features':
+        return { status: 200, body: { mail: this.mail } satisfies Body<'Features'> };
+      case 'GET /account':
+        return this.#profile();
+      case 'POST /auth/register':
+        return this.#register(request.postDataJSON() as Body<'RegisterRequest'>);
+      case 'POST /auth/password-reset/request':
+        return this.mail ? { status: 202 } : problem(409, 'mail-not-configured');
+      case 'POST /auth/password-reset':
+        return this.#reset(request.postDataJSON() as { token: string; password: string });
+      case 'POST /auth/step-up':
+        return this.#stepUp(request.postDataJSON() as { password: string; code?: string });
+      case 'POST /account/password':
+        return this.#change(
+          request.postDataJSON() as { current_password: string; new_password: string },
+        );
       case 'POST /auth/login':
         return this.#login(request.postDataJSON() as components['schemas']['LoginRequest']);
       case 'POST /auth/login/second-factor':
@@ -136,7 +183,7 @@ export class AccountApi {
   }
 
   #login({ login, password }: components['schemas']['LoginRequest']): Answer {
-    if (login !== ALICE.login || password !== ALICE.password) {
+    if (login !== ALICE.login || password !== this.password) {
       return problem(401, 'invalid-credentials');
     }
     if (this.secondFactor) {
@@ -151,6 +198,95 @@ export class AccountApi {
       };
     }
     return this.#enter({});
+  }
+
+  #profile(): Answer {
+    if (!this.signedIn) {
+      return problem(401, 'unauthenticated');
+    }
+    return {
+      status: 200,
+      body: {
+        login: ALICE.login,
+        email: ALICE.email,
+        role: 'user',
+        kind: 'person',
+        created_at: '2026-01-05T12:00:00Z',
+        has_password: true,
+      } satisfies Body<'AccountProfile'>,
+    };
+  }
+
+  /** Whether a secret of a link works; it does once. */
+  #redeem(secret: string | null | undefined, expected: string): boolean {
+    return secret === expected && !this.#spent.has(expected);
+  }
+
+  #register({ login, password, invitation }: Body<'RegisterRequest'>): Answer {
+    const invited = this.#redeem(invitation, INVITATION);
+    if (this.signup === 'oidc-only' || (this.signup !== 'open' && (invitation ?? '') === '')) {
+      return problem(403, 'signup-closed');
+    }
+    if ((invitation ?? '') !== '' && !invited) {
+      return wrongField('invitation');
+    }
+    if (login !== ALICE.login) {
+      return wrongField('login', 'taken');
+    }
+    if (password.length < 12) {
+      return wrongField('password');
+    }
+    this.#spent.add(INVITATION);
+    this.password = password;
+    return { ...this.#enter({}), status: 201 };
+  }
+
+  #reset({ token, password }: { token: string; password: string }): Answer {
+    if (!this.#redeem(token, RESET_LINK)) {
+      return wrongField('token');
+    }
+    if (password.length < 12) {
+      return wrongField('password');
+    }
+    this.#spent.add(RESET_LINK);
+    this.password = password;
+    this.signedIn = false;
+    return { status: 204 };
+  }
+
+  #stepUp({ password, code }: { password: string; code?: string }): Answer {
+    if (!this.signedIn) {
+      return problem(401, 'unauthenticated');
+    }
+    if (password !== this.password) {
+      return wrongField('password');
+    }
+    if (this.secondFactor && code !== ALICE.code) {
+      return wrongField('code', code === undefined ? 'missing_field' : 'invalid_value');
+    }
+    this.fresh = true;
+    this.#generation += 1;
+    return {
+      status: 200,
+      body: { expires_at: '2026-12-22T12:05:00Z', csrf_token: this.token },
+    };
+  }
+
+  #change(body: { current_password: string; new_password: string }): Answer {
+    if (!this.signedIn) {
+      return problem(401, 'unauthenticated');
+    }
+    if (!this.fresh) {
+      return problem(403, 'step-up-required');
+    }
+    if (body.current_password !== this.password) {
+      return wrongField('current_password');
+    }
+    if (body.new_password.length < 12) {
+      return wrongField('new_password');
+    }
+    this.password = body.new_password;
+    return { status: 204 };
   }
 
   #confirm({ challenge, code }: components['schemas']['SecondFactorLoginRequest']): Answer {

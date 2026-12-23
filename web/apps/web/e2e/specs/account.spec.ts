@@ -69,12 +69,15 @@ test.describe('signing in', () => {
     await page.getByRole('banner').getByRole('link', { name: 'Account' }).click();
     await expect(page.getByRole('heading', { level: 1, name: 'Sign in' })).toBeFocused();
     await expect(page).toHaveURL('/login?next=%2Faccount');
+    await expect(page.getByRole('link', { name: 'Forgot your password?' })).toBeVisible();
+    await expect(page.getByRole('link', { name: 'Create an account' })).toHaveCount(0);
     await a11y.check(page, 'login');
     await attachScreenshot(page, testInfo, 'login');
 
     await signIn(page);
     await expectAccount(page);
     await expect(page).toHaveURL('/account');
+    await expect(page.getByText(ALICE.email)).toBeVisible();
     await a11y.check(page, 'account');
     await attachScreenshot(page, testInfo, 'account');
     await expectNoTrace(page, net, api.token);
@@ -271,13 +274,12 @@ test.describe('signing out', () => {
       await page.getByRole('button', { name: button, exact: true }).click();
       await expect(page.getByRole('heading', { level: 1, name: 'Sign in' })).toBeFocused();
       expect(api.signedIn).toBe(false);
-      expect(api.operations().slice(1, 6)).toEqual([
-        operation,
-        'GET /auth/session',
-        operation,
-        'GET /auth/session',
-        operation,
-      ]);
+      expect(
+        api
+          .operations()
+          .filter((one) => one !== 'GET /account')
+          .slice(1, 6),
+      ).toEqual([operation, 'GET /auth/session', operation, 'GET /auth/session', operation]);
     });
   }
 

@@ -45,6 +45,7 @@ export async function register(
   const reply = await session.write((client, token) =>
     client.POST('/api/v1/auth/register', {
       params: tokenParams(token),
+      // Stryker disable next-line ConditionalExpression: a field that is `undefined` is not in the JSON that is sent; only its type asks for this
       body: { login, email, password, ...(invitation === undefined ? {} : { invitation }) },
     }),
   );
@@ -154,6 +155,7 @@ export async function changePassword(
   const step = await session.write((client, token) =>
     client.POST('/api/v1/auth/step-up', {
       params: tokenParams(token),
+      // Stryker disable next-line ConditionalExpression: a field that is `undefined` is not in the JSON that is sent; only its type asks for this
       body: { password: current, ...(code === undefined ? {} : { code }) },
     }),
   );

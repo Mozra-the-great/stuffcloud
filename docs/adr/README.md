@@ -37,6 +37,7 @@ stuffcloud is, an ADR says *why* a core choice was made and what it costs.
 | [0026](0026-step-up-for-mail-and-sign-up-settings.md) | Step-up for the mail and sign-up settings: writing the `smtp` and `signup` groups needs a session that just proved the password, never an API token | Accepted | 2026-12-19 |
 | [0027](0027-throttle-count-of-a-session.md) | Attempts from a session (step-up, authenticator confirmation, password change) have a throttle count of their own, which strangers cannot raise | Accepted | 2026-12-22 |
 | [0028](0028-session-in-the-browser.md) | The session in the browser: read on the account pages only, one store that drops late answers, a narrow exemption of the privacy check for account pages | Accepted | 2026-12-23 |
+| [0029](0029-link-secrets-and-password-pages.md) | Secrets of links leave the address before the page draws, what is offered comes from the API, the password page confirms the session itself | Accepted | 2026-12-23 |
 
 ADRs 0001 to 0007 were written together (2026-11-16, issue
 [#8](https://github.com/Mozra-the-great/stuffcloud/issues/8)) from decisions that had already

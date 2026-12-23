@@ -583,7 +583,7 @@ describe('the password change', () => {
 
   it('goes back to the form, with what was typed and the focus in it', async () => {
     const { user } = await openForm((s) => {
-      s.on(CHANGE, stale(), wrongFields({ new_password: 'invalid_value' }));
+      s.on(CHANGE, stale(), stale(), wrongFields({ new_password: 'invalid_value' }));
       s.on(
         STEP_UP,
         wrongFields({ code: 'missing_field' }),

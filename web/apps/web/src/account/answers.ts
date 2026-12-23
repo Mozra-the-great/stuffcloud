@@ -79,6 +79,7 @@ export function isProblem(error: unknown, marker: string): boolean {
 export function readFields(error: unknown): ReadonlyMap<string, string> {
   const errors = isRecord(error) ? error['errors'] : undefined;
   const fields = new Map<string, string>();
+  // Stryker disable next-line ArrayDeclaration: the mutant's only entry is a text, which the check below skips like no entry at all
   for (const entry of Array.isArray(errors) ? (errors as readonly unknown[]) : []) {
     if (
       isRecord(entry) &&

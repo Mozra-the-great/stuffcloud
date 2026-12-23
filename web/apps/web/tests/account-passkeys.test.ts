@@ -1,7 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { PasskeyTrouble } from '../src/account/ceremony.ts';
 import { passkeyText, type Place } from '../src/account/passkey-text.ts';
-import { readWays, signInWithPasskey, stepUpWithPasskey } from '../src/account/passkey.ts';
+import {
+  readWays,
+  signInWithPasskey,
+  stepUpWithPasskey,
+  UNKNOWN_WAYS,
+} from '../src/account/passkey.ts';
 import {
   addPasskey,
   readPasskeys,
@@ -73,6 +78,7 @@ type Case = readonly [name: string, step: Response | 'lost', expected: object];
 const FAILURES: readonly Case[] = [
   ['nothing', 'lost' as const, { kind: 'unreachable' }],
   ['a pause', problem(429, 'rate-limited', { 'retry-after': '90' }), { kind: 'wait', seconds: 90 }],
+  ['a locked app', problem(403, 'second-factor-locked'), { kind: 'locked' }],
   ['503 without the key', problem(503, 'second-factor-unavailable'), { kind: 'app-unavailable' }],
   ['a plain 403', problem(403, 'forbidden'), { kind: 'refused' }],
 ];
@@ -221,6 +227,10 @@ describe('stepUpWithPasskey', () => {
 });
 
 describe('readWays', () => {
+  it('is preceded by the codes: the server says when one does not fit', () => {
+    expect(UNKNOWN_WAYS).toEqual({ passkey: 'none', methods: ['totp', 'recovery_code'] });
+  });
+
   const unusable = passkey({ meta: { usable: false } });
   it.each([
     [

@@ -152,8 +152,9 @@ export async function addPasskey(
       body: { ceremony, name, credential },
     }),
   );
-  if (session.renew(reply?.data) !== undefined) {
-    const recovery = isRecord(reply?.data) ? reply.data['recovery_codes'] : undefined;
+  const answer: unknown = reply?.data;
+  if (session.renew(answer) !== undefined) {
+    const recovery = isRecord(answer) ? answer['recovery_codes'] : undefined;
     const codes = isRecord(recovery) ? recovery['codes'] : undefined;
     return { kind: 'added', codes: Array.isArray(codes) ? codes.map(String) : [] };
   }

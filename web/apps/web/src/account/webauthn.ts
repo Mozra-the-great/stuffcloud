@@ -65,6 +65,9 @@ const PROBLEMS: ReadonlyMap<unknown, PromptProblem> = new Map([
   ['SecurityError', 'wrong-address'],
 ]);
 
+/** Why the prompt was closed, when it was the time. */
+const LATE = Symbol('late');
+
 /**
  * Runs one prompt of the browser. It is closed after `wait` milliseconds, which has to be before the server
  * forgets the ceremony: a passkey made after that would be on the device and not in the account. `leave` closes
@@ -83,10 +86,8 @@ async function prompt<Answer>(
   const close = (): void => {
     closing.abort();
   };
-  const clock = { late: false };
   const timer = setTimeout(() => {
-    clock.late = true;
-    close();
+    closing.abort(LATE);
   }, wait);
   leave.addEventListener('abort', close);
   try {
@@ -94,7 +95,7 @@ async function prompt<Answer>(
     return answer === undefined ? { problem: 'cancelled' } : { answer };
   } catch (error) {
     // The browser says "not allowed" for its own time limit too, so the clock is kept here.
-    if (clock.late) {
+    if (closing.signal.reason === LATE) {
       return { problem: 'timed-out' };
     }
     return { problem: PROBLEMS.get(isRecord(error) ? error['name'] : undefined) ?? 'unable' };
@@ -161,7 +162,7 @@ export function promptSignature(
         return undefined;
       }
       const response = signed.response as AuthenticatorAssertionResponse;
-      const user = response.userHandle === null ? '' : encode(response.userHandle);
+      const user = encode(response.userHandle ?? new ArrayBuffer(0));
       return {
         id: signed.id,
         type: signed.type,

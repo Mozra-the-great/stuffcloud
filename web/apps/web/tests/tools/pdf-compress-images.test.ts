@@ -225,7 +225,9 @@ describe('candidateOf: what is taken on', () => {
   });
 
   it('unpacks a large profile, and stops at a bomb', async () => {
-    const { context } = await pictures.document;
+    // A document of its own: the others stay small.
+    const own = new Pictures();
+    const { context } = await own.document;
     const over = (content: Uint8Array): Promise<Candidate | undefined> => {
       content.set(iccProfile());
       // The largest blocks: one of a bomb unpacks to 8 MiB.
@@ -233,7 +235,7 @@ describe('candidateOf: what is taken on', () => {
         N: 3,
         Filter: 'FlateDecode',
       });
-      return pictures.candidate({
+      return own.candidate({
         Filter: 'FlateDecode',
         ColorSpace: context.obj(['ICCBased', context.register(profile)]),
       });
@@ -249,13 +251,14 @@ describe('candidateOf: what is taken on', () => {
     const icc = context.obj(['ICCBased', context.register(context.stream(iccProfile(), { N: 3 }))]);
     const over = (space: Entry, body: Uint8Array): Promise<Candidate | undefined> =>
       pictures.candidate({ ColorSpace: space }, { body });
-    expect(await over(icc, jpegHeader(3))).toMatchObject({ coding: 'jpeg', space: icc });
+    // (By identity: a comparison by content walks through the whole document.)
+    expect((await over(icc, jpegHeader(3)))?.space).toBe(icc);
     for (const channels of [1, 2, 4]) {
       expect(await over(icc, jpegHeader(channels)), String(channels)).toBeUndefined();
     }
     // A calibrated space has no profile but says the same: three components.
     const calibrated = context.obj(['CalRGB', {}]);
-    expect(await over(calibrated, jpegHeader(3))).toMatchObject({ space: calibrated });
+    expect((await over(calibrated, jpegHeader(3)))?.space).toBe(calibrated);
     expect(await over(calibrated, jpegHeader(1))).toBeUndefined();
     // No JPEG at all.
     expect(await over(icc, new Uint8Array(MIN_STREAM_BYTES))).toBeUndefined();

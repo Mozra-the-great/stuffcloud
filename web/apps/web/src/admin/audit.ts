@@ -203,6 +203,7 @@ export const ACTION_TEXTS = {
   'login.failed': 'audit.action.loginFailed',
   'login.refused': 'audit.action.loginRefused',
   'login.second_factor_failed': 'audit.action.loginFactorFailed',
+  'login.second_factor_passkey_failed': 'audit.action.loginPasskeyFailed',
   'managed.cleared': 'audit.action.managedCleared',
   'managed.set': 'audit.action.managedSet',
   'passkey.added': 'audit.action.passkeyAdded',

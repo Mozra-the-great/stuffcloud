@@ -72,9 +72,9 @@ pub use passkeys::{
 };
 pub use second_factor::{
     Blocked, Confirmation, Disabling, Enrolment, FactorOutcome, Failure,
-    LOGIN_SECOND_FACTOR_FAILED, RecoveryEntry, RecoveryHash, SECOND_FACTOR_LOCKED,
-    STEP_UP_SECOND_FACTOR_FAILED, SecondFactorStatus, SecondStep, StepUpOutcome, TotpState, Used,
-    recovery_entry,
+    LOGIN_SECOND_FACTOR_FAILED, LOGIN_SECOND_FACTOR_PASSKEY_FAILED, RecoveryEntry, RecoveryHash,
+    SECOND_FACTOR_LOCKED, STEP_UP_SECOND_FACTOR_FAILED, SecondFactorStatus, SecondStep,
+    StepUpOutcome, TotpState, Used, recovery_entry,
 };
 pub use secrets::{
     Reseal, RewrapBatch, SecretAction, SecretChange, SecretEffect, SecretRefusal, SecretWrite,

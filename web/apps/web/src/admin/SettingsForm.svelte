@@ -172,15 +172,15 @@
     unchanged = false,
     marked?: boolean,
   ): void {
-    // A reset removes the mark with the setting.
-    const mark = intent === 'reset' && base?.managed === true ? false : marked;
     clear();
     adopt(version);
     previewed = false;
     result = () =>
       [
         t(unchanged ? 'admin.unchanged' : intent === 'reset' ? 'admin.resetDone' : 'admin.saved'),
-        ...(mark === undefined ? [] : [t(mark ? 'admin.managed.set' : 'admin.managed.cleared')]),
+        ...(marked === undefined
+          ? []
+          : [t(marked ? 'admin.managed.set' : 'admin.managed.cleared')]),
       ].join(' ');
   }
 

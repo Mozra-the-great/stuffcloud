@@ -582,7 +582,7 @@ settings groups; `plan` and `apply` come with H-13.
   `?managed=false`; without the parameter the mark stays as it is. On the host `settings put <group>
   --managed <true|false>`. There is no permission of its own, and a group that asks for a step-up asks for it
   here too. `apply` will send `managed=true` for what its file lists. `DELETE` removes the mark with the
-  resource; the bootstrap sets none, because it writes only once.
+  resource, and the difference and the audit log say so (`managed.cleared`, #414); the bootstrap sets none, because it writes only once.
 - **What it does.** `meta.managed` is `true` (absent otherwise), and the web UI warns before an edit.
   **Nothing refuses a write because of it**: a mark that did would let whoever sets it lock the admins out
   of a setting, and in an emergency the change by hand has to work first. So the API needs no way around it.

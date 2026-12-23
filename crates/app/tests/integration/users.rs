@@ -145,7 +145,7 @@ async fn role_and_state_follow_the_resource_conventions() {
     assert_eq!(dry["resource"]["state"], "disabled");
     assert_eq!(
         dry["ended"],
-        json!({"sessions": 1, "tokens": 1, "invitations": 0})
+        json!({"sessions": 1, "tokens": 1, "invitations": 0, "reset_links": 0})
     );
     assert_eq!(dry["diff"].as_array().unwrap().len(), 2);
     // Which tokens that are, with the owner and what they may do.

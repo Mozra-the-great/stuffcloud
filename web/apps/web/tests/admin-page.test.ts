@@ -326,7 +326,10 @@ describe('a settings form', () => {
       json({ admin_max_days: 30, meta: { etag: '"v1"', managed: true } }),
       (server) => {
         server.on(`PUT ${DAYS}`, mark(false), mark(true));
-        server.on(`DELETE ${DAYS}`, written('deleted'));
+        server.on(
+          `DELETE ${DAYS}`,
+          json({ result: 'deleted', diff: [{ pointer: '/meta/managed', before: true }] }),
+        );
       },
     );
     expect(screen.getByText(hint)).toBeTruthy();

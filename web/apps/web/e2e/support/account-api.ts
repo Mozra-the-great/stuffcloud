@@ -553,7 +553,7 @@ export class AccountApi {
         result: 'updated',
         dry_run: dry,
         diff: [],
-        ended: { sessions: stored.sessions, tokens: 0, invitations: 0 },
+        ended: { sessions: stored.sessions, tokens: 0, invitations: 0, reset_links: 0 },
         ...this.#affected(login, dry),
         resource: this.#account(written),
         ...(leaving && toCheck.length > 0
@@ -886,11 +886,12 @@ export class AccountApi {
     }
     const dry = new URL(request.url()).searchParams.get('dry_run') === 'true';
     if (method === 'DELETE') {
+      const diff = this.managed.has(group) ? [{ pointer: '/meta/managed', before: true }] : [];
       if (!dry) {
         this.managed.delete(group);
         this.write(group, undefined);
       }
-      return { status: 200, body: { result: 'deleted', dry_run: dry, diff: [] } };
+      return { status: 200, body: { result: 'deleted', dry_run: dry, diff } };
     }
     let value = request.postDataJSON() as Readonly<Record<string, unknown>>;
     const secret = value['password'];

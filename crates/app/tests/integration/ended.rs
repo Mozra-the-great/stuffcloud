@@ -156,6 +156,7 @@ fn write_request(route: &Declared) -> (String, Option<Value>) {
         ("/api/v1/tokens/{name}/rotate", "POST") => (Some("/api/v1/tokens/own/rotate"), None),
         ("/api/v1/settings/tokens", "PUT") => (None, Some(json!({"admin_max_days": 30}))),
         ("/api/v1/settings/appearance", "PUT") => (None, Some(json!({"season": "off"}))),
+        ("/api/v1/settings/tools", "PUT") => (None, Some(json!({"disabled": ["jwt"]}))),
         ("/api/v1/settings/reserved-names", "PUT") => (None, Some(json!({"names": ["intranet"]}))),
         ("/api/v1/settings/signup", "PUT") => (None, Some(json!({"mode": "open"}))),
         ("/api/v1/settings/smtp", "PUT") => (

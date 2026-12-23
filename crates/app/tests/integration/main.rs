@@ -28,5 +28,6 @@ mod second_factor;
 mod secrets;
 mod session_cookies;
 mod tokens;
+mod tool_switches;
 mod totp_secrets;
 mod users;

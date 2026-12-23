@@ -30,7 +30,8 @@ use stuffcloud_core::etag::Condition;
 use stuffcloud_core::query::WriteQuery;
 use stuffcloud_core::secret::SecretField;
 use stuffcloud_db::{
-    Change, DeleteOutcome, Preconditions, PutOutcome, Stored, StoredSecret, WriteContext,
+    Change, DeleteOutcome, Preconditions, PutOutcome, SecretWrite, Stored, StoredSecret,
+    WriteContext,
 };
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
@@ -327,11 +328,93 @@ fn precondition_failed() -> Problem {
     )
 }
 
-fn not_found(kind: &str, key: &str) -> Problem {
+pub(crate) fn not_found(kind: &str, key: &str) -> Problem {
     Problem::with_detail(
         ProblemKind::NotFound,
         format!("{kind} {key:?} does not exist"),
     )
+}
+
+/// A checked document of a `PUT`, ready to be stored.
+pub(crate) struct Draft {
+    /// The body as it is stored (without a secret).
+    pub(crate) canonical: String,
+    /// The same as a value, for the diff.
+    pub(crate) after: Value,
+    /// What happens to the secrets of the resource.
+    pub(crate) secrets: Vec<SecretWrite>,
+}
+
+/// Parses and checks the document of a `PUT` and encrypts its secrets.
+///
+/// # Errors
+///
+/// 400 or 422 for the document, 409 for a secret without a usable key.
+pub(crate) fn draft<T: Writable>(
+    vault: &Vault,
+    kind: &str,
+    key: &str,
+    bytes: &[u8],
+) -> Result<Draft, Problem> {
+    let document: T = parse_document(bytes)?;
+    Ok(Draft {
+        secrets: secret_writes(vault, kind, key, &document)?,
+        canonical: canonical(&document),
+        after: serde_json::to_value(&document).unwrap_or(Value::Null),
+    })
+}
+
+/// The answer to a `PUT` and the resource after it, from what the store did.
+///
+/// # Errors
+///
+/// 412 for a failed precondition, the refusal of a stored secret, 500 for a corrupt body.
+pub(crate) fn written<T: Writable + ToSchema>(
+    vault: &Vault,
+    outcome: PutOutcome,
+    after: &Value,
+    dry_run: bool,
+) -> Result<(WriteResult<T>, Stored), Problem> {
+    let written = match outcome {
+        PutOutcome::Written(written) => written,
+        PutOutcome::PreconditionFailed { .. } => return Err(precondition_failed()),
+        PutOutcome::SecretRefused(refusal) => return Err(refused(&refusal)),
+    };
+    let before = parse_stored(written.previous.as_ref())?;
+    let result = WriteResult {
+        result: written.change.into(),
+        dry_run,
+        diff: diff(T::FIELDS, before.as_ref(), Some(after)),
+        secrets: written.effects.iter().copied().map(Into::into).collect(),
+        resource: Some(envelope::<T>(vault, &written.current, &written.secrets)?),
+    };
+    Ok((result, written.current))
+}
+
+/// The answer to a `DELETE`, from what the store did.
+///
+/// # Errors
+///
+/// 404, 412, or 500 for a corrupt body.
+pub(crate) fn deleted<T: Writable + ToSchema>(
+    outcome: DeleteOutcome,
+    kind: &str,
+    key: &str,
+    dry_run: bool,
+) -> Result<WriteResult<T>, Problem> {
+    let previous = match outcome {
+        DeleteOutcome::Deleted { previous } => previous,
+        DeleteOutcome::NotFound => return Err(not_found(kind, key)),
+        DeleteOutcome::PreconditionFailed { .. } => return Err(precondition_failed()),
+    };
+    let before = parse_stored(Some(&previous))?;
+    Ok(WriteResult {
+        result: WriteChange::Deleted,
+        dry_run,
+        diff: diff(T::FIELDS, before.as_ref(), None),
+        secrets: cleared_with::<T>(&previous)?,
+        resource: None,
+    })
 }
 
 /// `GET` of a resource.
@@ -371,11 +454,12 @@ pub async fn put<T: Writable + ToSchema + Send + 'static>(
     require_json(&parts.headers)?;
     // The body may hold a secret: its memory is overwritten as soon as it was read.
     let bytes = Zeroizing::new(read_body(body, state.limits().max_body_bytes).await?);
-    let document: T = parse_document(&bytes)?;
+    let Draft {
+        canonical,
+        after,
+        secrets,
+    } = draft::<T>(state.vault(), kind, key, &bytes)?;
     drop(bytes);
-    let secrets = secret_writes(state.vault(), kind, key, &document)?;
-    let canonical = canonical(&document);
-    let after = serde_json::to_value(&document).unwrap_or(Value::Null);
     let ctx = WriteContext {
         now: state.now_millis(),
         actor: actor_of(&parts),
@@ -386,31 +470,15 @@ pub async fn put<T: Writable + ToSchema + Send + 'static>(
             db.put_with_secrets(kind, key, &canonical, &secrets, &preconditions, &ctx)
         })
         .await?;
-    let written = match outcome {
-        PutOutcome::Written(written) => written,
-        PutOutcome::PreconditionFailed { .. } => return Err(precondition_failed()),
-        PutOutcome::SecretRefused(refusal) => return Err(refused(&refusal)),
-    };
-    let before = parse_stored(written.previous.as_ref())?;
-    let result = WriteResult {
-        result: written.change.into(),
-        dry_run: query.dry_run,
-        diff: diff(T::FIELDS, before.as_ref(), Some(&after)),
-        secrets: written.effects.iter().copied().map(Into::into).collect(),
-        resource: Some(envelope::<T>(
-            state.vault(),
-            &written.current,
-            &written.secrets,
-        )?),
-    };
-    let status = if written.change == Change::Created && !query.dry_run {
+    let (result, current) = written::<T>(state.vault(), outcome, &after, query.dry_run)?;
+    let status = if result.result == WriteChange::Created && !query.dry_run {
         StatusCode::CREATED
     } else {
         StatusCode::OK
     };
     Ok(with_etag(
         (status, axum::Json(result)).into_response(),
-        &written.current,
+        &current,
     ))
 }
 
@@ -449,19 +517,7 @@ pub async fn delete<T: Writable + ToSchema + Send + 'static>(
             db.delete(kind, key, &preconditions, &ctx)
         })
         .await?;
-    let previous = match outcome {
-        DeleteOutcome::Deleted { previous } => previous,
-        DeleteOutcome::NotFound => return Err(not_found(kind, key)),
-        DeleteOutcome::PreconditionFailed { .. } => return Err(precondition_failed()),
-    };
-    let before = parse_stored(Some(&previous))?;
-    let result: WriteResult<T> = WriteResult {
-        result: WriteChange::Deleted,
-        dry_run: query.dry_run,
-        diff: diff(T::FIELDS, before.as_ref(), None),
-        secrets: cleared_with::<T>(&previous)?,
-        resource: None,
-    };
+    let result = deleted::<T>(outcome, kind, key, query.dry_run)?;
     Ok(axum::Json(result).into_response())
 }
 

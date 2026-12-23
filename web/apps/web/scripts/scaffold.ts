@@ -414,6 +414,7 @@ export async function runScaffoldCli(
         `  - write the tool's own texts, English then German, in src/i18n/tools/${parsed.options.id}.ts and import { t } from it in Tool.svelte (they load with the tool, not with the shell)`,
         `  - extend e2e/specs/${parsed.options.id}.spec.ts: one test per state, a11y.check after each (pnpm e2e)`,
         `  - build the tool in src/tools/${parsed.options.id}/Tool.svelte, inside <ToolFrame>`,
+        `  - add '${parsed.options.id}' to TOOL_IDS in crates/core/src/tool_switches.rs and regenerate the OpenAPI document and the client (an admin can switch the tool off; tests/tool-ids.test.ts compares the lists)`,
         '  - pnpm lint && pnpm typecheck && pnpm test',
       ].join('\n'),
     );

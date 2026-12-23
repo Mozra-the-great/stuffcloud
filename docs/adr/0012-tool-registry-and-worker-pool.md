@@ -1,6 +1,6 @@
 # ADR 0012: Tool registry, manifest schema and worker pool
 
-- Status: Accepted
+- Status: Partly superseded by [ADR 0038](0038-tool-switches.md) (decision 7: the admin toggle does not replace the file)
 - Date: 2026-11-19
 - Decided in: issue [#12](https://github.com/Mozra-the-great/stuffcloud/issues/12) (T-04),
   PR [#128](https://github.com/Mozra-the-great/stuffcloud/pull/128),
@@ -115,7 +115,7 @@ promise must also be something the build can check, not only a sentence in the U
   ([#17](https://github.com/Mozra-the-great/stuffcloud/issues/17)), see the addendum of 2026-12-09. It needs no exemption in
   the network scan.
 - Budget enforcement against the build output, per tool: done in T-25 ([#29](https://github.com/Mozra-the-great/stuffcloud/issues/29)): CI job `perf-budgets`, budgets in gzip KiB, numbers and rules in [`docs/PERFORMANCE.md`](../PERFORMANCE.md). The decision above is unchanged.
-- The admin toggle replacing `tools.config.json`: A-09 ([#39](https://github.com/Mozra-the-great/stuffcloud/issues/39)).
+- The admin toggle (A-09, [#39](https://github.com/Mozra-the-great/stuffcloud/issues/39)): decided in [ADR 0038](0038-tool-switches.md).
 - Real-browser coverage of the worker pool and the "no request carries file content" test: T-06
   ([#14](https://github.com/Mozra-the-great/stuffcloud/issues/14)). The pool was run once by hand in
   Chromium against a production build (worker chunk emitted, progress and result delivered, no

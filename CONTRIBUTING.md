@@ -227,7 +227,9 @@ texts go into its catalogue (English first, the German ones with the same keys: 
 `tests/i18n-catalogs.test.ts` fail on a missing, an extra or an unused key) and the tool's files read them with
 `import { t } from '../../i18n/tools/<id>.ts'`; the catalogue loads with the tool, so a text there costs the tool's
 budget, not the shell's, and the first page load stays as fast as it was (ADR 0011 addendum, `docs/PERFORMANCE.md`).
-Never add a tool's text to `src/i18n/messages/en.ts`.
+Never add a tool's text to `src/i18n/messages/en.ts`. Its id also goes into `TOOL_IDS` in
+`crates/core/src/tool_switches.rs`, so that an admin can switch the tool off (ADR 0038); regenerate the OpenAPI document and
+the client afterwards.
 
 Size budgets (T-25): `pnpm perf:build && pnpm check-budgets` builds the app with the Vite manifest and checks the
 gzip size of the shell and of every tool against `web/apps/web/perf-budgets.json` and the `budget` of each manifest

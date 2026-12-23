@@ -797,6 +797,14 @@ comparison, what a passkey proves and what happens to it are in [ADR 0031](0031-
   because the sampled count also holds refusals of an account whose row would not have been due. Who they
   were is not in the line; `stuffcloud_auth_rejections_total` counts them by reason.
 
+## Addendum: gaps are counted to the end (2026-12-23, #395)
+
+- The table of the limit holds 4,096 accounts and rules. When it is full, a new one gets no row. That is noted as a
+  gap like a write that failed; whoever had a row within the minute is not missing.
+- The first line about a gap says 1. What is missed after it is said when the pause ends (the next row that is
+  written), after a row once the minute of the line is over, or with the periodic purge, every 10 minutes at
+  the latest, and no longer only with the next gap. A restart loses a number that was not said yet.
+
 ## Addendum: another passkey library (2026-12-23, #34)
 
 `webauthn-rs-core` with a strict reader of our own replaced `passkey-auth`, behind the same crate:

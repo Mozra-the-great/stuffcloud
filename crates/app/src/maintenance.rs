@@ -5,7 +5,8 @@
 //! out of the login throttles ([`crate::throttle::Throttles::sweep`]), so a full throttle table
 //! rarely has to make room under its lock, the idle keys out of the per-token rate limits
 //! ([`crate::tokens::TokenPaces::sweep`]), and the passkey ceremonies nobody finished
-//! ([`crate::ceremonies::Ceremonies::sweep`]).
+//! ([`crate::ceremonies::Ceremonies::sweep`]). It also says how many audit rows are missing, when that was not
+//! said yet (#395).
 //!
 //! The rows of the audit log go when they are older than the configured retention
 //! (`STUFFCLOUD_AUDIT_RETENTION_DAYS`, 12 months by default, ADR 0035), in batches too.
@@ -14,6 +15,7 @@ use std::time::Duration;
 
 use tokio::task::JoinHandle;
 
+use crate::access::flush_audit_gap;
 use crate::state::AppState;
 
 /// How often the purge runs.
@@ -109,6 +111,7 @@ pub fn spawn_purger(state: AppState, period: Duration) -> JoinHandle<()> {
             let _tick = ticks.tick().await;
             let _purged = purge_once(&state).await;
             let _old = purge_audit_once(&state).await;
+            flush_audit_gap(&state, false);
         }
     })
 }
@@ -203,6 +206,32 @@ mod tests {
         // The failure of 1970 is long forgotten: the sweep took it out.
         assert_eq!(state.accounts().throttles().sizes()[0], 0);
         assert_eq!(purge_once(&state).await, 0);
+    }
+
+    /// #395: when no row follows a gap, nothing else says how many are missing.
+    #[tokio::test]
+    async fn the_purger_says_how_many_audit_rows_are_missing() {
+        let state = crate::state::tests::state();
+        let log = state.audit_gap_log();
+        let earlier = std::time::Instant::now()
+            .checked_sub(Duration::from_mins(2))
+            .unwrap();
+        assert_eq!(log.admit_at(earlier), Some(0));
+        assert_eq!(log.admit_at(earlier), None);
+        let purger = spawn_purger(state.clone(), Duration::from_millis(1));
+        // Every run sweeps the idle paces first: when the second one has, the first one is over.
+        for _run in 0..2 {
+            assert!(state.token_paces().admit(9, 0).is_ok());
+            tokio::time::timeout(Duration::from_secs(30), async {
+                while !state.token_paces().is_empty() {
+                    tokio::time::sleep(Duration::from_millis(1)).await;
+                }
+            })
+            .await
+            .unwrap();
+        }
+        assert_eq!(log.flush(true), None, "it was said");
+        purger.abort();
     }
 
     /// #337: a purge of many expired tokens held the only connection for its whole length. Others

@@ -98,8 +98,9 @@ fn put<T: Writable + Serialize + ToSchema>(
             &operator_context(dry_run),
         )
         .map_err(|error| database(&error))?;
-    let (result, _stored) = written::<T>(host.vault, outcome, &draft.after, dry_run)
-        .map_err(|problem| failed(&problem))?;
+    let (result, _stored) =
+        written::<T>(host.vault, outcome, KIND, host.group, &draft.after, dry_run)
+            .map_err(|problem| failed(&problem))?;
     json(&result)
 }
 

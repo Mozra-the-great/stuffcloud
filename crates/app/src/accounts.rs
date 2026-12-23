@@ -55,7 +55,7 @@ use stuffcloud_db::{
 };
 use utoipa::ToSchema;
 
-use crate::access::note_audit_gap;
+use crate::access::{Attempt, admitted, audit_attempt, flush_audit_gap, note_audit_gap};
 use crate::auth::{
     Authentication, IssuedTokens, new_session, new_token, note_rejection, start_session,
 };
@@ -351,10 +351,7 @@ pub(crate) fn logged_in_response(
 /// not cause.
 pub(crate) fn audit_failed_login(state: &AppState, user_id: i64) {
     let limit = &state.accounts().login_audit;
-    if !limit.admit(user_id) {
-        if limit.is_paused() {
-            note_audit_gap(state);
-        }
+    if !admitted(state, limit.ask(user_id)) {
         return;
     }
     let state = state.clone();
@@ -383,7 +380,7 @@ fn write_failed_login(state: &AppState, db: &Database, user_id: i64, now: i64) {
         &user_id.to_string(),
         now,
     ) {
-        Ok(()) => limit.succeeded(),
+        Ok(()) => flush_audit_gap(state, limit.succeeded()),
         Err(error) => {
             limit.failed(&user_id);
             // Logs the cause.
@@ -890,6 +887,7 @@ async fn change_inner(state: &AppState, request: Request<Body>) -> Result<Respon
     if !verdict.matches {
         reservation.failed(state.now_millis());
         note_rejection(state, REASON_LOGIN_FAILED, method);
+        audit_attempt(state, user_id, Attempt::PasswordChange).await;
         return Err(field(
             "current_password",
             FieldErrorCode::InvalidValue,

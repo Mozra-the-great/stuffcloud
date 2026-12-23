@@ -334,6 +334,27 @@ fn a_secret_belongs_to_one_credential_of_the_account() {
     );
 }
 
+/// ADR 0020, addendum for #395: SQLite gives the number of the newest credential out again after it was
+/// removed. The place is the same then, so an old text of the account opens again, and nothing warns.
+#[test]
+fn an_old_text_opens_again_when_the_number_of_its_credential_does() {
+    let (_dir, db) = db();
+    db.set_cipher(keys(&[("k1", 1)]));
+    let alice = enrolled(&db, "alice", &secret(1));
+    let id = |db: &Database| db.totp_secrets().unwrap().remove(0).credential_id;
+    let (old, number) = (data(&db, &alice), id(&db));
+    assert!(db.reset_second_factor(alice.id, NOW).unwrap());
+    begin(&db, &alice, &secret(2));
+    assert_eq!(id(&db), number);
+    set_data(&db, &alice, &old);
+    assert_eq!(db.foreign_plain_totp().unwrap(), [0_i64; 0]);
+    let entered = confirm(&db, &alice, code(&secret(1), NOW));
+    assert!(
+        matches!(entered, Confirmation::Confirmed { .. }),
+        "{entered:?}"
+    );
+}
+
 /// #373: plain text that turns up after all of it was encrypted was not written by the app.
 #[test]
 fn plain_text_that_the_app_did_not_write_is_found() {

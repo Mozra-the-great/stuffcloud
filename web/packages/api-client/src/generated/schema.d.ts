@@ -3155,7 +3155,18 @@ export interface operations {
                     readonly "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description The server cannot encrypt the secret, because its secrets key is not usable (second-factor-unavailable); nothing was stored. From the sixth such answer in a row on, the next ones to the same account come without another look, until Retry-After */
+            /** @description The account started too many enrolments; see Retry-After, at most a minute */
+            readonly 429: {
+                headers: {
+                    /** @description Seconds until the next start is accepted */
+                    readonly "Retry-After"?: number;
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The server cannot encrypt the secret, because its secrets key is not usable (second-factor-unavailable); nothing was stored. After six starts in a row the next ones of the same account get this answer without another look, until Retry-After */
             readonly 503: {
                 headers: {
                     readonly [name: string]: unknown;

@@ -1048,6 +1048,17 @@ async fn the_own_password_changes_and_other_sessions_end() {
         wrong.problem(422, "validation-failed")["errors"][0]["pointer"],
         "/current_password"
     );
+    // #375: a session that guesses the password is in the audit log.
+    let rows: Vec<_> = app
+        .db
+        .audit_log()
+        .unwrap()
+        .into_iter()
+        .filter(|entry| entry.action == "access.denied")
+        .map(|entry| (entry.kind, entry.key))
+        .collect();
+    let row = ("session".to_owned(), "password:wrong_password".to_owned());
+    assert_eq!(rows, [row]);
     let weak = app
         .call(
             Method::POST,

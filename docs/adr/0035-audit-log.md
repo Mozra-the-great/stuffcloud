@@ -1,6 +1,7 @@
 # ADR 0035: The audit log can be read by an admin, and only its age removes a row
 
-- Status: Accepted
+- Status: Partly superseded by [ADR 0039](0039-attempts-of-a-session.md) (a passkey whose counter goes back no
+  longer has a row every time); the rest stays accepted
 - Date: 2026-12-23
 - Decided in: issue [#39](https://github.com/Mozra-the-great/stuffcloud/issues/39) (A-09),
   [SPEC 6](../SPEC.md#6-users-roles-and-authentication), [SPEC 16](../SPEC.md) decision 6 (12 months)

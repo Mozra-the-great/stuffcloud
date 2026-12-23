@@ -559,8 +559,9 @@ pub(crate) fn revoke_account_tokens(
 /// a token that is revoked or rotated leaves no way in behind it. The token that created an
 /// invitation is the actor of the invitation's `invitation.created` audit row
 /// (`user:<id>/token:<id>`, [`token_actor`]), which is written in the transaction that stores
-/// the invitation and never purged. Each revocation is audited as `invitation.revoked` by
-/// `actor`.
+/// the invitation and is kept longer than an invitation can live
+/// ([`stuffcloud_core::audit::MIN_RETENTION_DAYS`]). Each revocation is audited as
+/// `invitation.revoked` by `actor`.
 fn revoke_invitations_by<'a, I>(
     conn: &Transaction<'_>,
     tokens: I,

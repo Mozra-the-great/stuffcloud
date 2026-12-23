@@ -6,6 +6,8 @@ use std::fmt;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use stuffcloud_core::api_token::DAY_MS;
+use stuffcloud_core::audit::DEFAULT_RETENTION_DAYS;
 use stuffcloud_db::{Database, DbError};
 
 use crate::access::{AccessPolicy, DenialKey, PERMISSIONS_REDUCED, note_refused_write};
@@ -65,6 +67,7 @@ pub const DENIAL_AUDIT_CAPACITY: usize = 4096;
 pub struct AppState {
     inner: Arc<Inner>,
     vault: Arc<Vault>,
+    audit_retention_days: i64,
 }
 
 #[derive(Debug)]
@@ -117,7 +120,24 @@ impl AppState {
                 session_write_log: LogSampler::new(SESSION_WRITE_LOG_INTERVAL),
             }),
             vault: Arc::new(Vault::without_key()),
+            audit_retention_days: DEFAULT_RETENTION_DAYS,
         }
+    }
+
+    /// The same state that keeps the rows of the audit log for `days`
+    /// (`STUFFCLOUD_AUDIT_RETENTION_DAYS`).
+    #[must_use]
+    pub fn with_audit_retention(self, days: i64) -> Self {
+        Self {
+            audit_retention_days: days,
+            ..self
+        }
+    }
+
+    /// The time before which a row of the audit log is old at `now` (Unix milliseconds).
+    #[must_use]
+    pub const fn audit_cutoff(&self, now: i64) -> i64 {
+        now.saturating_sub(self.audit_retention_days.saturating_mul(DAY_MS))
     }
 
     /// The same state with the keys of the write-only secrets (#152). The database gets them too, for

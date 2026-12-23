@@ -499,7 +499,7 @@ pub fn format_timestamp(millis: i64) -> Option<String> {
 }
 
 /// Most scopes one token may list (every permission once).
-pub const MAX_SCOPES: usize = 18;
+pub const MAX_SCOPES: usize = 20;
 
 /// The writable shape of a token resource (`PUT /api/v1/tokens/{name}`): what it may do and
 /// until when. The secret is not part of it: it is made by the server, shown once when the
@@ -1604,6 +1604,7 @@ mod tests {
                 "admin:settings",
                 "admin:blocklist",
                 "admin:tokens",
+                "admin:audit",
                 "moderation"
             ]
         );

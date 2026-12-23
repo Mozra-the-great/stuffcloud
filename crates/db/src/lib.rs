@@ -12,6 +12,7 @@
 //!   password reset tokens.
 //! - [`admin_accounts`] is what an admin does with the accounts of persons (A-09): the list, the
 //!   role, disabling and enabling, and the rule that one usable admin always remains.
+//! - [`audit_log`] reads the audit log with filters and removes its old rows (A-09).
 //! - [`files`] keeps the database files owner-only on Unix and reports the ones that stay
 //!   readable by others (#284).
 //! - [`second_factor`] holds the second factor (A-05): the TOTP credential and its replay
@@ -32,6 +33,7 @@
 
 pub mod accounts;
 pub mod admin_accounts;
+pub mod audit_log;
 pub mod auth;
 pub mod caller;
 pub mod files;
@@ -56,6 +58,7 @@ pub use accounts::{
     SecondStepMethods,
 };
 pub use admin_accounts::{AccountDetails, AccountPage, Ended, PersonWrite};
+pub use audit_log::{AUDIT_PURGE_BATCH, AuditPage};
 pub use auth::{
     NewSession, PresentedSession, RoleChange, Rotation, Session, SessionLookup, TOUCH_INTERVAL_MS,
     TokenHash, User, token_hash,
@@ -329,12 +332,12 @@ pub(crate) mod tests {
             db.check_schema(),
             Err(DbError::SchemaOutdated {
                 found: 0,
-                expected: 14
+                expected: 15
             })
         ));
         assert_eq!(
             db.migrate().unwrap().applied,
-            vec![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]
+            vec![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
         );
         db.check_schema().unwrap();
         assert_eq!(db.migrate().unwrap().applied, Vec::<u32>::new());

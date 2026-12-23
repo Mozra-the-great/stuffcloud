@@ -15,7 +15,7 @@
 //!   carries its [`Authentication`]. A refusal is 401 for a client that is not logged in and 403
 //!   for one that is; both are counted in `stuffcloud_auth_rejections_total{reason}`, and a
 //!   refusal of an authenticated account is written to the audit log (internal ids only, at
-//!   most once a minute per account and rule).
+//!   most once a minute per account and rule; the row names the API token, if one asked).
 //! - [`permissions_markdown`] renders the matrix and the route table; `docs/api/permissions.md`
 //!   is that output and a test fails when the file is stale.
 
@@ -34,7 +34,7 @@ use stuffcloud_core::policy::{self, Decision, Denial, Requirement, Subject, gran
 use stuffcloud_core::scope::Permission;
 use stuffcloud_core::session::Role;
 use stuffcloud_db::Database;
-use stuffcloud_db::auth::{ACCESS_DENIED, actor};
+use stuffcloud_db::auth::{ACCESS_DENIED, actor, token_actor};
 use utoipa::openapi::OpenApi as Document;
 
 use crate::auth::{Authentication, note_rejection};
@@ -199,7 +199,7 @@ impl Endpoints {
 
 /// The guard in front of every route: decides, and refuses with a problem document.
 async fn enforce(State(guard): State<Guard>, request: Request, next: Next) -> Response {
-    let (decision, user_id) = {
+    let (decision, refused) = {
         let fallback = Authentication::Anonymous;
         let authentication = request
             .extensions()
@@ -210,7 +210,7 @@ async fn enforce(State(guard): State<Guard>, request: Request, next: Next) -> Re
                 &authentication.subject(guard.state.now_millis()),
                 guard.requirement,
             ),
-            authentication.user().map(|user| user.id),
+            Refused::of(authentication),
         )
     };
     match decision {
@@ -218,7 +218,7 @@ async fn enforce(State(guard): State<Guard>, request: Request, next: Next) -> Re
         Decision::Deny(denial) => {
             refuse(
                 &guard.state,
-                user_id,
+                refused,
                 guard.requirement,
                 denial,
                 request.method().as_str(),
@@ -228,17 +228,39 @@ async fn enforce(State(guard): State<Guard>, request: Request, next: Next) -> Re
     }
 }
 
+/// Who was refused, for the audit row.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Refused {
+    /// The account, which the limit of the rows goes by.
+    user_id: i64,
+    /// The actor of the row: an API token is named (`user:<id>/token:<token id>`), so that its owner
+    /// knows which one to revoke (#383); a session is its account (`user:<id>`).
+    actor: String,
+}
+
+impl Refused {
+    /// The sender of a request; `None` for an anonymous one.
+    pub(crate) fn of(authentication: &Authentication) -> Option<Self> {
+        let user_id = authentication.user()?.id;
+        let actor = match authentication {
+            Authentication::Token(caller) => token_actor(user_id, caller.token_id),
+            Authentication::Session(_) | Authentication::Anonymous => actor(user_id),
+        };
+        Some(Self { user_id, actor })
+    }
+}
+
 /// Counts and audits a refusal and answers it.
 async fn refuse(
     state: &AppState,
-    user_id: Option<i64>,
+    refused: Option<Refused>,
     requirement: Requirement,
     denial: Denial,
     method: &str,
 ) -> Response {
     note_rejection(state, denial.code(), method);
-    if let (false, Some(user_id)) = (denial.is_unauthenticated(), user_id) {
-        audit_denial(state, user_id, requirement, denial).await;
+    if let (false, Some(refused)) = (denial.is_unauthenticated(), refused) {
+        audit_denial(state, refused, requirement, denial).await;
     }
     problem_for(denial, requirement).into_response()
 }
@@ -257,15 +279,20 @@ pub fn audit_subject(requirement: Requirement) -> (&'static str, &'static str) {
 
 /// Writes the refusal of an authenticated account to the audit log, unless the same account
 /// was refused by the same rule for the same permission within the last minute.
-async fn audit_denial(state: &AppState, user_id: i64, requirement: Requirement, denial: Denial) {
+async fn audit_denial(
+    state: &AppState,
+    refused: Refused,
+    requirement: Requirement,
+    denial: Denial,
+) {
     let permission = match requirement {
         Requirement::Permit(permission)
         | Requirement::StepUp(permission)
         | Requirement::Issue(permission) => Some(permission),
         Requirement::Session | Requirement::Public => None,
     };
-    let key = (user_id, permission, denial.code());
-    if !state.denial_audit().admit(key) {
+    let key = (refused.user_id, permission, denial.code());
+    if !admit_denial(state, key) {
         return;
     }
     let (kind, level) = audit_subject(requirement);
@@ -275,22 +302,52 @@ async fn audit_denial(state: &AppState, user_id: i64, requirement: Requirement, 
     // refusal nobody finds later (ADR 0005, #357).
     let _written = state
         .db(move |db| {
-            write_denial(&in_job, db, &key, kind, &text);
+            write_denial(&in_job, db, &key, &refused.actor, kind, &text);
             Ok(())
         })
         .await;
 }
 
+/// Whether the limit admits an audit row for `key`. One that is not written because an earlier one
+/// failed is noted ([`note_audit_gap`]).
+fn admit_denial(state: &AppState, key: DenialKey) -> bool {
+    let limit = state.denial_audit();
+    let admitted = limit.admit(key);
+    if !admitted && limit.is_paused() {
+        note_audit_gap(state);
+    }
+    admitted
+}
+
+/// Says in the log, at most once a minute, that the audit log has a gap: the row of a refusal or of a
+/// failed login could not be written, or was not tried in the pause after that (#383).
+pub(crate) fn note_audit_gap(state: &AppState) {
+    if let Some(suppressed) = state.audit_gap_log().admit() {
+        tracing::error!(
+            target: "stuffcloud::security",
+            missing = suppressed.saturating_add(1),
+            "the audit log has a gap: refused requests or failed logins were not recorded, because a write to the database failed (its cause is in an \"internal error\" line); `missing` is at most how many since the last line like this, and every one is counted in stuffcloud_auth_rejections_total"
+        );
+    }
+}
+
 /// Writes the audit row of a refusal that the limit admitted under `key`, and tells the limit what
 /// became of it: a row that was not written gives the key back (#367). The refusal stands either way.
-fn write_denial(state: &AppState, db: &Database, key: &DenialKey, kind: &str, text: &str) {
-    let who = actor(key.0);
-    match db.record_security_event(Some(&who), ACCESS_DENIED, kind, text, state.now_millis()) {
+fn write_denial(
+    state: &AppState,
+    db: &Database,
+    key: &DenialKey,
+    who: &str,
+    kind: &str,
+    text: &str,
+) {
+    match db.record_security_event(Some(who), ACCESS_DENIED, kind, text, state.now_millis()) {
         Ok(()) => state.denial_audit().succeeded(),
         Err(error) => {
             state.denial_audit().failed(key);
-            // Logs it.
+            // Logs the cause.
             let _logged = Problem::database(&error);
+            note_audit_gap(state);
         }
     }
 }
@@ -330,20 +387,22 @@ fn refused_subject(rule: &str) -> (&'static str, &'static str) {
 
 /// Counts a write that was refused by `rule` after the guard had let it in, and writes it to the audit
 /// log, with the limit of every other refusal: once a minute per account and rule, whatever the number
-/// of its tokens and routes (#342). It runs in the blocking job of the write, with the plain handle
-/// `db`, so a client that hangs up leaves the same trace (#354). `rule` is one of the names above,
+/// of its tokens and routes (#342); the row names the token of the refusal that was admitted (ADR 0036).
+/// It runs in the blocking job of the write, with the plain handle `db`, so a client that hangs up leaves
+/// the same trace (#354). `rule` is one of the names above,
 /// never anything from the request.
 pub(crate) fn note_refused_write(
     state: &AppState,
     db: &Database,
-    user_id: i64,
+    refused: &Refused,
     rule: &'static str,
 ) {
     state.metrics().record_rejection(rule);
-    let key = (user_id, None, rule);
-    if state.denial_audit().admit(key) {
+    let key = (refused.user_id, None, rule);
+    if admit_denial(state, key) {
         let (kind, level) = refused_subject(rule);
-        write_denial(state, db, &key, kind, &format!("{level}:{rule}"));
+        let text = format!("{level}:{rule}");
+        write_denial(state, db, &key, &refused.actor, kind, &text);
     }
 }
 
@@ -585,10 +644,24 @@ mod tests {
         let key: DenialKey = (7, None, FOREIGN_TOKEN);
         assert!(state.denial_audit().admit(key));
         // There is no table yet.
-        write_denial(&state, &db, &key, "token", "use:foreign_token");
+        write_denial(
+            &state,
+            &db,
+            &key,
+            "user:7/token:3",
+            "token",
+            "use:foreign_token",
+        );
         assert!(!state.denial_audit().admit_at(key, before));
         let _version = db.migrate().unwrap();
-        write_denial(&state, &db, &key, "token", "use:foreign_token");
+        write_denial(
+            &state,
+            &db,
+            &key,
+            "user:7/token:3",
+            "token",
+            "use:foreign_token",
+        );
         let rows: Vec<_> = db
             .audit_log()
             .unwrap()
@@ -596,13 +669,52 @@ mod tests {
             .map(|row| (row.actor, row.action, row.kind, row.key))
             .collect();
         let written = (
-            Some("user:7".to_owned()),
+            Some("user:7/token:3".to_owned()),
             ACCESS_DENIED.to_owned(),
             "token".to_owned(),
             "use:foreign_token".to_owned(),
         );
         assert_eq!(rows, [written]);
         assert!(state.denial_audit().admit_at(key, before));
+    }
+
+    /// #383: a refusal that finds the pause after a failed write is missing from the audit log, and
+    /// the log says so once a minute; one that was recorded a moment ago is not missing.
+    #[test]
+    fn a_row_that_is_not_tried_in_the_pause_is_a_noted_gap() {
+        let state = crate::state::tests::state();
+        let db = state.database();
+        let refuse = |user_id| {
+            let refused = Refused {
+                user_id,
+                actor: actor(user_id),
+            };
+            note_refused_write(&state, &db, &refused, FOREIGN_TOKEN);
+        };
+        refuse(7);
+        refuse(7);
+        state.denial_audit().failed(&(8, None, FOREIGN_TOKEN));
+        refuse(9);
+        let log = state.audit_gap_log();
+        assert_eq!(log.admit(), None, "the gap had its line");
+        // Held back since: only the question of this test.
+        let later = std::time::Instant::now() + crate::state::AUDIT_GAP_LOG_INTERVAL;
+        assert_eq!(log.admit_at(later), Some(1));
+        assert_eq!(db.audit_log().unwrap().len(), 1);
+    }
+
+    /// The write that fails is a gap too, before anybody meets the pause.
+    #[test]
+    fn a_row_that_could_not_be_written_is_a_noted_gap() {
+        for (state, gap) in [
+            (crate::state::tests::state_without_schema(), true),
+            (crate::state::tests::state(), false),
+        ] {
+            let key: DenialKey = (7, None, FOREIGN_TOKEN);
+            let db = state.database();
+            write_denial(&state, &db, &key, "user:7", "token", "use:foreign_token");
+            assert_eq!(state.audit_gap_log().admit().is_none(), gap);
+        }
     }
 
     #[test]

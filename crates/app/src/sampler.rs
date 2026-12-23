@@ -100,6 +100,12 @@ struct Pause {
     length: Duration,
 }
 
+impl Pause {
+    fn holds(&self, now: Instant) -> bool {
+        now.saturating_duration_since(self.since) < self.length
+    }
+}
+
 impl<K: Eq + Hash> KeyedLimiter<K> {
     /// A limiter that admits each key once per `interval` and remembers at most `capacity`
     /// keys.
@@ -129,9 +135,7 @@ impl<K: Eq + Hash> KeyedLimiter<K> {
         let interval = self.interval;
         let fresh = |last: &Instant| now.saturating_duration_since(*last) < interval;
         let mut state = self.state();
-        if let Some(pause) = state.pause
-            && now.saturating_duration_since(pause.since) < pause.length
-        {
+        if state.pause.is_some_and(|pause| pause.holds(now)) {
             return false;
         }
         match state.last.get(&key) {
@@ -154,6 +158,17 @@ impl<K: Eq + Hash> KeyedLimiter<K> {
         }
         let _previous = state.last.insert(key, now);
         true
+    }
+
+    /// Whether nothing is admitted now because an event could not be recorded: an event refused now
+    /// may be one that nobody finds in the log later.
+    pub fn is_paused(&self) -> bool {
+        self.is_paused_at(Instant::now())
+    }
+
+    /// [`KeyedLimiter::is_paused`] at a given time (for tests).
+    pub fn is_paused_at(&self, now: Instant) -> bool {
+        self.state().pause.is_some_and(|pause| pause.holds(now))
     }
 
     /// The event admitted for `key` could not be recorded: the key is free again, after the pause.
@@ -377,12 +392,32 @@ mod tests {
         assert!(limiter.admit_at("b", over));
     }
 
+    /// #383: whoever is refused during a pause may be missing from the record; a key that had its turn
+    /// is not.
+    #[test]
+    fn a_pause_can_be_seen_until_it_is_over() {
+        let limiter = KeyedLimiter::new(MINUTE, 2);
+        let start = Instant::now();
+        assert!(!limiter.is_paused_at(start));
+        assert!(limiter.admit_at("k", start));
+        assert!(!limiter.admit_at("k", start));
+        assert!(!limiter.is_paused_at(start));
+        limiter.failed_at(&"k", start);
+        assert!(limiter.is_paused_at(start));
+        assert!(limiter.is_paused_at(just_before(start + FIRST_PAUSE)));
+        assert!(!limiter.is_paused_at(start + FIRST_PAUSE));
+        limiter.succeeded();
+        assert!(!limiter.is_paused_at(start));
+    }
+
     #[test]
     fn a_failure_by_the_real_clock_starts_a_pause() {
         let limiter = KeyedLimiter::new(MINUTE, 2);
         let before = Instant::now();
         assert!(limiter.admit("k"));
+        assert!(!limiter.is_paused());
         limiter.failed(&"k");
+        assert!(limiter.is_paused());
         assert!(!limiter.admit_at("k", before));
         assert!(limiter.admit_at("k", Instant::now() + FIRST_PAUSE));
     }

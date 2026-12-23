@@ -10,7 +10,7 @@ use stuffcloud_core::api_token::DAY_MS;
 use stuffcloud_core::audit::DEFAULT_RETENTION_DAYS;
 use stuffcloud_db::{Database, DbError};
 
-use crate::access::{AccessPolicy, DenialKey, PERMISSIONS_REDUCED, note_refused_write};
+use crate::access::{AccessPolicy, DenialKey, PERMISSIONS_REDUCED, Refused, note_refused_write};
 use crate::accounts::Accounts;
 use crate::auth::{AuthSettings, Authentication};
 use crate::config::Limits;
@@ -58,6 +58,14 @@ pub const TOKEN_USE_LOG_INTERVAL: Duration = Duration::from_mins(1);
 /// due (#348): it can fail for every request.
 pub const SESSION_WRITE_LOG_INTERVAL: Duration = Duration::from_mins(1);
 
+/// At most one log line per this interval says that refusals or failed logins are missing from the
+/// audit log (#383); each is in the metrics.
+pub const AUDIT_GAP_LOG_INTERVAL: Duration = Duration::from_mins(1);
+
+/// At most one log line per this interval says that a TOTP secret could not be encrypted or opened
+/// (#373): a person can ask again and again.
+pub const TOTP_SECRET_LOG_INTERVAL: Duration = Duration::from_mins(1);
+
 /// How many (account, rule) pairs the denial audit remembers; beyond it, new pairs are not
 /// audited until old ones age out.
 pub const DENIAL_AUDIT_CAPACITY: usize = 4096;
@@ -87,6 +95,8 @@ struct Inner {
     live_tokens: LiveTokens,
     token_use_log: LogSampler,
     session_write_log: LogSampler,
+    audit_gap_log: LogSampler,
+    totp_secret_log: LogSampler,
 }
 
 impl AppState {
@@ -118,6 +128,8 @@ impl AppState {
                 live_tokens: LiveTokens::default(),
                 token_use_log: LogSampler::new(TOKEN_USE_LOG_INTERVAL),
                 session_write_log: LogSampler::new(SESSION_WRITE_LOG_INTERVAL),
+                audit_gap_log: LogSampler::new(AUDIT_GAP_LOG_INTERVAL),
+                totp_secret_log: LogSampler::new(TOTP_SECRET_LOG_INTERVAL),
             }),
             vault: Arc::new(Vault::without_key()),
             audit_retention_days: DEFAULT_RETENTION_DAYS,
@@ -215,6 +227,18 @@ impl AppState {
         &self.inner.session_write_log
     }
 
+    /// The rate limit of the log line for rows that are missing from the audit log.
+    #[must_use]
+    pub fn audit_gap_log(&self) -> &LogSampler {
+        &self.inner.audit_gap_log
+    }
+
+    /// The rate limit of the log line for a TOTP secret that could not be encrypted or opened.
+    #[must_use]
+    pub fn totp_secret_log(&self) -> &LogSampler {
+        &self.inner.totp_secret_log
+    }
+
     /// The rate limit of the log lines for refused requests.
     #[must_use]
     pub fn rejection_log(&self) -> &LogSampler {
@@ -302,17 +326,17 @@ impl AppState {
         F: FnOnce(&Database) -> Result<T, DbError> + Send + 'static,
     {
         let credential = caller.credential(&self.auth().timeouts);
-        let user_id = caller.user().map(|user| user.id);
+        let refused = Refused::of(caller);
         let now = self.now_millis();
         let state = self.clone();
         self.db(move |db| {
-            let (Some(credential), Some(user_id)) = (credential, user_id) else {
+            let (Some(credential), Some(refused)) = (credential, refused) else {
                 return operation(db);
             };
             let acting = db.acting_as(credential, now);
             let outcome = operation(&acting);
             if acting.lost_permissions() {
-                note_refused_write(&state, db, user_id, PERMISSIONS_REDUCED);
+                note_refused_write(&state, db, &refused, PERMISSIONS_REDUCED);
             }
             outcome
         })

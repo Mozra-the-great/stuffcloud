@@ -30,7 +30,7 @@ use axum::response::{IntoResponse, Response};
 use stuffcloud_core::api_token::{ServiceAccountSpec, TokenSpec};
 use stuffcloud_db::{User, WriteContext};
 
-use crate::access::note_refused_write;
+use crate::access::{Refused, note_refused_write};
 use crate::auth::Authentication;
 use crate::problem::{Problem, ProblemBody, ProblemKind};
 use crate::resource::{
@@ -152,17 +152,17 @@ where
     F: FnOnce(&stuffcloud_db::Database) -> Result<T, Problem> + Send + 'static,
 {
     let caller = Authentication::of(parts);
-    let user_id = caller.user().map(|user| user.id);
+    let refused = Refused::of(&caller);
     let in_job = state.clone();
     state
         .db_as(&caller, move |db| {
             let outcome = operation(db);
-            if let (Some(user_id), Err(problem)) = (user_id, &outcome)
+            if let (Some(refused), Err(problem)) = (&refused, &outcome)
                 && let Some(rule) = problem.refusal()
             {
                 // With the plain handle: that of the caller would refuse the row of a token that
                 // ended meanwhile.
-                note_refused_write(&in_job, &in_job.database(), user_id, rule);
+                note_refused_write(&in_job, &in_job.database(), refused, rule);
             }
             Ok(outcome)
         })

@@ -678,3 +678,21 @@ make it precise.
 The tests: `crates/db/src/caller_tests.rs`, `auth_tests.rs`; every route a token can write with, and the
 request that waits for the write lock while its account is demoted, in
 `crates/app/tests/integration/ended.rs`.
+
+## Addendum: smaller corrections on sessions and refusals (2026-12-23, #342)
+
+- **Corrects "both change nothing"** in the addendum before this one: a step-up that overlaps the login
+  that stores the password under a new hash answers "wrong password" and *books a failure*, on the
+  address and on the counts of the account, like any other. It cannot be told from a password that was
+  changed meanwhile, and refunding it would make that case a free guess. The password change refunds,
+  because its check of the old hash had succeeded. A retry works in both cases.
+- **The session cap goes by the order in which the sessions were made** (their ids), not by the time of
+  the login. After the clock was set back, sessions of the future counted as the newest, and a login
+  that had answered 200 could lose its session at once.
+- **A write refused because its token lost a permission is counted and audited** like a refusal by the
+  guard: `stuffcloud_auth_rejections_total{reason="permissions_reduced"}` each time, and the audit row
+  `access.denied` (`token`, `use:permissions_reduced`) at most once a minute per account, whatever the
+  route or the token, so a token cannot fill the log with it.
+- **Helpers that write take a `Transaction`**, so the compiler refuses a write on the plain connection.
+  The audit row of a refused request goes through `Database::begin` too; the last use of a token is the
+  one write that does not.

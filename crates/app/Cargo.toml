@@ -37,6 +37,8 @@ proptest.workspace = true
 # Integration tests make a write of the app fail from a second connection.
 rusqlite.workspace = true
 tempfile.workspace = true
+# Integration tests hold back the body of a request on a socket of their own.
+tokio = { workspace = true, features = ["io-util"] }
 
 [lints]
 workspace = true

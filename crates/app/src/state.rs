@@ -8,7 +8,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use stuffcloud_db::{Database, DbError};
 
-use crate::access::{AccessPolicy, DenialKey};
+use crate::access::{AccessPolicy, DenialKey, note_reduced};
 use crate::accounts::Accounts;
 use crate::auth::{AuthSettings, Authentication};
 use crate::config::Limits;
@@ -259,11 +259,28 @@ impl AppState {
     {
         let credential = caller.credential(&self.auth().timeouts);
         let now = self.now_millis();
-        self.db(move |db| match credential {
-            None => operation(db),
-            Some(credential) => operation(&db.acting_as(credential, now)),
-        })
-        .await
+        let outcome = self
+            .db_outcome(move |db| match credential {
+                None => operation(db),
+                Some(credential) => operation(&db.acting_as(credential, now)),
+            })
+            .await?;
+        if let (Err(DbError::PermissionsReduced), Some(user)) = (&outcome, caller.user()) {
+            note_reduced(self, user.id).await;
+        }
+        outcome.map_err(|error| Problem::database(&error))
+    }
+
+    /// Refuses when the credential of `caller` has ended since the request was authenticated. A
+    /// handler that checks a password or a code for a session asks this after it has reserved the
+    /// attempt and before it checks anything: a request that was held open across "log out
+    /// everywhere" would otherwise be a guess on a count that was just forgotten (#342).
+    ///
+    /// # Errors
+    ///
+    /// As [`AppState::db_as`].
+    pub async fn still_admits(&self, caller: &Authentication) -> Result<(), Problem> {
+        self.db_as(caller, Database::check_caller).await
     }
 }
 

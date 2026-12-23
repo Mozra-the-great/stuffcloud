@@ -656,6 +656,14 @@ gaps and are recorded here.
 The tests: `crates/core/src/second_factor.rs` and `throttle.rs`, `crates/db/src/second_factor_tests.rs`
 and `auth_tests.rs`, `crates/app/src/throttle_tests.rs`, `crates/app/tests/integration/second_factor.rs`.
 
+## Addendum: the cap of a day and a clock that was set back (2026-12-23, #342)
+
+**Replaces**, in the addendum of the same day, that the rows of the rolling window keep their times: ten
+wrong codes booked while the clock ran a year ahead would have held the app back for a year, although no
+wait should be longer than its rule. A wrong code in the future now counts like one at the present
+moment, and the first attempt after the correction writes that down, so the cap ends a day later at the
+latest. All ten still count: a clock that goes back gives no budget back.
+
 ## Addendum: encrypted TOTP secrets (2026-12-23, #350)
 
 Decision 4 kept the secrets as base32 text until #152 brought a key that lives apart from the
@@ -664,8 +672,9 @@ database. It has, so this completes the decision.
 **Format.** With a usable key, `credentials.data` is `sealed1:<key id>:<nonce>:<ciphertext>`
 (base64), made by the cipher of the write-only secrets (XChaCha20-Poly1305, ADR 0010 addendum) with a
 fresh random nonce per write. No base32 text has a `:`, so the prefix decides. The associated data
-names the account and the credential (`credential`, `<user id>/<credential id>`, `totp`): a row copied
-to another account, or kept from an earlier credential of the same one, does not open. The row is
+names the account and the credential (`credential`, `<user id>/<credential id>`, `totp`): a text copied
+to another account or credential does not open. (SQLite can give the id of a deleted credential to the
+next one, so an old text of the *same* account may open again for whoever can write the database.) The row is
 inserted empty and filled in the same transaction, because its id is part of the associated data; the
 plain text is never written. `db` gets the keys as a trait (`SecretCipher`), `app` implements it: the
 key, the nonce and the call of the cipher stay where they were.
@@ -707,9 +716,8 @@ are 80 random bits with a salt each; the argument of that section never depended
 to them, and 2^80 hashes per code are out of reach without a cost factor too.
 
 **In memory** the secret, its text and the row are zeroised on drop; the padded key inside the HMAC of a
-check is not. The answer of an enrolment carries
-the secret to the person who asked, so the buffers of the serialiser and the HTTP server hold it for a
-moment.
+check is not. The answer of an enrolment carries the secret to the person who asked, so the buffers of
+the serialiser and the HTTP server hold it for a moment.
 
 **What a thief gets.** A copy of the database or a backup alone: no TOTP secret. The database and the
 key file: all of them, as before. Whoever can *write* the database can delete a credential, or put

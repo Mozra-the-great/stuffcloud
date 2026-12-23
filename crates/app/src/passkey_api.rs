@@ -533,14 +533,17 @@ async fn step_up_inner(state: &AppState, request: Request<Body>) -> Result<Respo
     let client = client_of(state, &parts);
     let token = hash_of(&form.ceremony)?;
     let now = state.now_millis();
-    let reservation = state
+    let attempt = state
         .accounts()
         .throttles()
         .reserve_in_session(client.bucket, user.id, now)
-        .map_err(|wait| throttled(state, wait, method))?;
-    // A request held open across "log out everywhere" is no attempt any more (#342).
+        .map_err(|wait| throttled(state, wait, method))?
+        .unchecked();
+    // A request held open across "log out everywhere" is no attempt any more (#342), and until the
+    // ceremony is taken a hang-up gives the place back (#354).
     let caller = Authentication::of(&parts);
-    let (reservation, ()) = or_refund(reservation, state.still_admits(&caller).await)?;
+    state.still_admits(&caller).await?;
+    let reservation = attempt.checking();
     let purpose = Purpose::StepUp {
         session_id: session.id,
     };

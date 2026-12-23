@@ -255,6 +255,110 @@ fn has_dry_run(route: &Declared) -> bool {
         || route.path.contains("/passkeys/{id}")
 }
 
+/// The writes that a token can reach: the others are for browser sessions only (403 for every token).
+fn token_writes() -> Vec<Declared> {
+    let routes: Vec<Declared> = writes()
+        .into_iter()
+        .filter(|route| {
+            matches!(
+                route.requirement,
+                Requirement::Permit(_) | Requirement::Issue(_)
+            )
+        })
+        .collect();
+    assert!(routes.len() >= 15, "{}", routes.len());
+    routes
+}
+
+/// The audit rows of refusals: actor, kind and key.
+fn refusals(app: &TestApp) -> Vec<(Option<String>, String, String)> {
+    app.db
+        .audit_log()
+        .unwrap()
+        .into_iter()
+        .filter(|entry| entry.action == "access.denied")
+        .map(|entry| (entry.actor, entry.kind, entry.key))
+        .collect()
+}
+
+/// The audit row of a write of `user_id` whose token lost a permission.
+fn reduced_row(user_id: i64) -> (Option<String>, String, String) {
+    (
+        Some(format!("user:{user_id}")),
+        "token".to_owned(),
+        "use:permissions_reduced".to_owned(),
+    )
+}
+
+/// How many such writes the metrics count.
+async fn reduced_count(app: &TestApp) -> usize {
+    let metrics = app.get("/metrics").await.text();
+    metrics
+        .lines()
+        .find_map(|line| {
+            line.strip_prefix("stuffcloud_auth_rejections_total{reason=\"permissions_reduced\"} ")
+        })
+        .map_or(0, |count| count.parse().unwrap())
+}
+
+const NARROW_ACTING: &str = "UPDATE api_tokens SET scopes = replace(scopes, 'moderation:write', 'moderation:read') WHERE name = 'acting'";
+
+/// #354: the routes of tokens and service accounts left no trace of such a refusal, because their
+/// operation had turned the error into an answer already. Every route of the table is asked, each
+/// time on an app of its own, so the limit of the audit rows hides none; a dry run counts too.
+#[tokio::test]
+async fn every_route_records_a_write_whose_token_lost_a_permission() {
+    for route in &token_writes() {
+        for dry_run in [false, true] {
+            if dry_run && !has_dry_run(route) {
+                continue;
+            }
+            let name = format!("{} {} dry run: {dry_run}", route.method, route.path);
+            let scene = scene().await;
+            let caller = token_caller(&scene);
+            scene.app.sql(NARROW_ACTING);
+            assert_eq!(refusals(&scene.app), [], "{name}");
+            assert_eq!(reduced_count(&scene.app).await, 0, "{name}");
+            let (status, text) = send(&scene.app, &caller, route, dry_run).await;
+            // The text is not shown: an answer of these routes may carry a new secret.
+            assert_eq!(status, 403, "{name}");
+            assert!(text.contains(TOKEN_REDUCED), "{name}");
+            assert_eq!(
+                refusals(&scene.app),
+                [reduced_row(scene.admin.session.user.id)],
+                "{name}"
+            );
+            assert_eq!(reduced_count(&scene.app).await, 1, "{name}");
+        }
+    }
+}
+
+/// #354: the refusal is recorded where the check happens, so a client that hangs up while its write
+/// waits leaves the same trace.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_refusal_is_recorded_for_a_client_that_hung_up() {
+    let scene = scene().await;
+    let app = &scene.app;
+    let router = router_for(app, token_caller(&scene));
+    let blocker = rusqlite::Connection::open(app.dir.path().join("test.sqlite3")).unwrap();
+    blocker.execute_batch("BEGIN IMMEDIATE").unwrap();
+    let request = json_request(Method::DELETE, "/api/v1/tokens/own", &[], &json!({}));
+    let running = tokio::spawn(async move { router.oneshot(request).await.unwrap() });
+    wait_until_it_writes(app, &running).await;
+    running.abort();
+    assert!(running.await.unwrap_err().is_cancelled());
+    blocker.execute_batch(NARROW_ACTING).unwrap();
+    blocker.execute_batch("COMMIT").unwrap();
+    for _ in 0..500 {
+        if !refusals(app).is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert_eq!(refusals(app), [reduced_row(scene.admin.session.user.id)]);
+    assert_eq!(reduced_count(app).await, 1);
+}
+
 fn writes() -> Vec<Declared> {
     declared_routes()
         .into_iter()
@@ -409,47 +513,14 @@ async fn a_reduced_token_is_counted_and_audited_once_a_minute() {
     let scene = scene().await;
     let caller = token_caller(&scene);
     let user_id = scene.admin.session.user.id;
-    scene.app.sql(
-        "UPDATE api_tokens SET scopes = replace(scopes, 'moderation:write', 'moderation:read') WHERE name = 'acting'",
-    );
-    let refused = |app: &TestApp| {
-        app.db
-            .audit_log()
-            .unwrap()
-            .into_iter()
-            .filter(|entry| entry.action == "access.denied")
-            .map(|entry| (entry.actor, entry.kind, entry.key))
-            .collect::<Vec<_>>()
-    };
-    assert!(refused(&scene.app).is_empty());
-    // The groups that need a step-up refuse every token before the write, with a row of their own.
-    let routes: Vec<Declared> = writes()
-        .into_iter()
-        .filter(|route| {
-            route.path.starts_with("/api/v1/settings/")
-                && route.method == Method::PUT
-                && matches!(route.requirement, Requirement::Permit(_))
-        })
-        .collect();
-    assert!(routes.len() >= 3, "{}", routes.len());
+    scene.app.sql(NARROW_ACTING);
+    let routes = token_writes();
     for route in &routes {
         let (status, text) = send(&scene.app, &caller, route, false).await;
         assert_eq!(status, 403, "{text}");
     }
-    assert_eq!(
-        refused(&scene.app),
-        [(
-            Some(format!("user:{user_id}")),
-            "token".to_owned(),
-            "use:permissions_reduced".to_owned()
-        )]
-    );
-    let metrics = scene.app.get("/metrics").await.text();
-    let line = format!(
-        "stuffcloud_auth_rejections_total{{reason=\"permissions_reduced\"}} {}",
-        routes.len()
-    );
-    assert!(metrics.contains(&line), "{metrics}");
+    assert_eq!(refusals(&scene.app), [reduced_row(user_id)]);
+    assert_eq!(reduced_count(&scene.app).await, routes.len());
 }
 
 /// A write that would change nothing is refused like any other.
@@ -929,6 +1000,105 @@ async fn a_client_that_hangs_up_does_not_keep_the_count_of_the_ended_sessions() 
         }
         assert!(forgotten, "{ending:?}");
         assert_eq!(app.db.session_count(user.id).unwrap(), 0, "{ending:?}");
+    }
+}
+
+/// The routes that check a password or a code for a session, with a body that is right or, for the
+/// code, well-formed.
+fn checks() -> [(&'static str, Value); 3] {
+    [
+        ("/api/v1/auth/step-up", json!({"password": PASSPHRASE})),
+        (
+            "/api/v1/account/password",
+            json!({
+                "current_password": PASSPHRASE,
+                "new_password": "a brand new passphrase",
+            }),
+        ),
+        ("/api/v1/account/totp/confirm", json!({"code": "000000"})),
+    ]
+}
+
+/// Whether a session of the account gets another attempt; none is used up by asking.
+fn has_attempt_left(app: &TestApp, user_id: i64) -> bool {
+    let from = stuffcloud_core::client_ip::Bucket::of([203, 0, 113, 9].into());
+    let throttles = app.state.accounts().throttles();
+    throttles
+        .reserve_in_session(from, user_id, EPOCH)
+        .map(stuffcloud_app::throttle::Reservation::refund)
+        .is_ok()
+}
+
+/// An account whose sessions have one attempt left before they have to wait, and a session of it.
+async fn one_attempt_left(app: &TestApp) -> Browser {
+    let user = account(app, "alice", "alice@example.com", Role::User, PASSPHRASE).await;
+    for n in 0..10 {
+        let from = stuffcloud_core::client_ip::Bucket::of([198, 51, 100, n].into());
+        app.state
+            .accounts()
+            .throttles()
+            .reserve_in_session(from, user.id, EPOCH)
+            .unwrap()
+            .failed(EPOCH);
+    }
+    assert!(has_attempt_left(app, user.id));
+    app.session_for(user.id)
+}
+
+/// #354: a client that hangs up while the session is looked up has guessed nothing. The one
+/// connection of the app is held by a write that waits for the lock, so the look-up waits for it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_hang_up_during_the_look_up_costs_no_attempt() {
+    for (path, body) in checks() {
+        let app = TestApp::frozen(Policy::Production);
+        let alice = one_attempt_left(&app).await;
+        let user_id = alice.session.user.id;
+        let before = app.state.accounts().throttles().sizes();
+        let blocker = rusqlite::Connection::open(app.dir.path().join("test.sqlite3")).unwrap();
+        blocker.execute_batch("BEGIN IMMEDIATE").unwrap();
+        let db = Arc::clone(&app.db);
+        let holder = tokio::task::spawn_blocking(move || db.end_session(i64::MAX, EPOCH));
+        wait_until_it_writes(&app, &holder).await;
+        let router = router_for(&app, Authentication::Session(alice.session));
+        let request = json_request(Method::POST, path, &[], &body);
+        let running = tokio::spawn(async move { router.oneshot(request).await.unwrap() });
+        // Its address is counted from the moment it has its place.
+        while app.state.accounts().throttles().sizes() == before {
+            assert!(!running.is_finished(), "{path} did not wait");
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        assert!(!has_attempt_left(&app, user_id), "{path}");
+        assert!(!holder.is_finished(), "{path}: the look-up did not wait");
+        running.abort();
+        assert!(running.await.unwrap_err().is_cancelled(), "{path}");
+        assert!(has_attempt_left(&app, user_id), "{path}");
+        // Nothing is remembered for the address either.
+        assert_eq!(app.state.accounts().throttles().sizes(), before, "{path}");
+        blocker.execute_batch("ROLLBACK").unwrap();
+        assert!(!holder.await.unwrap().unwrap(), "{path}");
+    }
+}
+
+/// The other side: once the check has begun, hanging up is a failed attempt. The code of an
+/// authenticator is checked in the write, and a step-up writes after its password check.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_hang_up_after_the_check_has_begun_costs_an_attempt() {
+    for (path, body) in checks() {
+        // The password change gives its place back as soon as the password was right.
+        let counts = path != "/api/v1/account/password";
+        let app = TestApp::frozen(Policy::Production);
+        let alice = one_attempt_left(&app).await;
+        let user_id = alice.session.user.id;
+        let blocker = rusqlite::Connection::open(app.dir.path().join("test.sqlite3")).unwrap();
+        blocker.execute_batch("BEGIN IMMEDIATE").unwrap();
+        let router = router_for(&app, Authentication::Session(alice.session));
+        let request = json_request(Method::POST, path, &[], &body);
+        let running = tokio::spawn(async move { router.oneshot(request).await.unwrap() });
+        wait_until_it_writes(&app, &running).await;
+        running.abort();
+        assert!(running.await.unwrap_err().is_cancelled(), "{path}");
+        assert_eq!(has_attempt_left(&app, user_id), !counts, "{path}");
+        blocker.execute_batch("ROLLBACK").unwrap();
     }
 }
 

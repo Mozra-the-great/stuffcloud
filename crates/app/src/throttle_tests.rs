@@ -926,6 +926,48 @@ fn a_blocked_attempt_from_a_session_costs_only_the_address() {
     assert_eq!(throttles.reserve_in_session(from, 7, 0).err(), Some(1000));
 }
 
+/// #354: a request that ends before its password or code is checked guessed nothing, so its place is
+/// given back on the address and on both counts of the account. From the check on it counts on all
+/// three, so nobody gets a free guess by hanging up.
+#[test]
+fn a_dropped_attempt_counts_from_its_check_on() {
+    let throttles = Throttles::default();
+    let from = client("192.0.2.1");
+    let counts = |throttles: &Throttles| {
+        [
+            entry(&throttles.clients, from),
+            account_entry(throttles, in_session_key(7)),
+            account_entry(throttles, id_key(7)),
+        ]
+        .map(|found| found.map(|entry| (entry.failures.count, entry.in_flight)))
+    };
+    let attempt = throttles
+        .reserve_in_session(from, 7, 0)
+        .unwrap()
+        .unchecked();
+    // It holds its places while it looks up, so parallel requests see it.
+    assert_eq!(counts(&throttles), [Some((0, 1)), Some((0, 1)), None]);
+    drop(attempt);
+    assert_eq!(counts(&throttles), [None; 3]);
+    let attempt = throttles
+        .reserve_in_session(from, 7, 0)
+        .unwrap()
+        .unchecked();
+    drop(attempt.checking());
+    assert_eq!(counts(&throttles), [Some((1, 0)); 3]);
+    // Given back is one place, not what was booked before.
+    drop(
+        throttles
+            .reserve_in_session(from, 7, 0)
+            .unwrap()
+            .unchecked(),
+    );
+    assert_eq!(counts(&throttles), [Some((1, 0)); 3]);
+    // An attempt that says nothing counts, as everywhere.
+    drop(throttles.reserve_in_session(from, 7, 0).unwrap());
+    assert_eq!(counts(&throttles), [Some((2, 0)); 3]);
+}
+
 /// A lookup of a token that is none.
 fn guess(throttles: &Throttles, from: Bucket, now: i64) -> Result<(), i64> {
     throttles.reserve_token_lookup(from, now).map(drop)

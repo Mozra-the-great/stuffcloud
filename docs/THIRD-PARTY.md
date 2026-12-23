@@ -11,7 +11,7 @@ same gates but not listed. WASM modules, ML models, fonts and data files that
 come from neither package manager are in
 [`THIRD-PARTY-ASSETS.md`](THIRD-PARTY-ASSETS.md).
 
-## Rust (305)
+## Rust (306)
 
 | Name | Version | License | Source |
 |---|---|---|---|
@@ -201,7 +201,7 @@ come from neither package manager are in
 | rsqlite-vfs | 0.2.0 | MIT | [crates.io](https://crates.io/crates/rsqlite-vfs/0.2.0) |
 | rusqlite | 0.43.0 | MIT | [crates.io](https://crates.io/crates/rusqlite/0.43.0) |
 | rusticata-macros | 4.1.0 | MIT/Apache-2.0 | [crates.io](https://crates.io/crates/rusticata-macros/4.1.0) |
-| rustls | 0.23.48 | Apache-2.0 OR ISC OR MIT | [crates.io](https://crates.io/crates/rustls/0.23.48) |
+| rustls | 0.23.49 | Apache-2.0 OR ISC OR MIT | [crates.io](https://crates.io/crates/rustls/0.23.49) |
 | rustls-native-certs | 0.8.5 | Apache-2.0 OR ISC OR MIT | [crates.io](https://crates.io/crates/rustls-native-certs/0.8.5) |
 | rustls-pki-types | 1.16.0 | MIT OR Apache-2.0 | [crates.io](https://crates.io/crates/rustls-pki-types/1.16.0) |
 | rustls-webpki | 0.103.17 | ISC | [crates.io](https://crates.io/crates/rustls-webpki/0.103.17) |
@@ -255,18 +255,18 @@ come from neither package manager are in
 | tinyvec | 1.13.3 | Zlib OR Apache-2.0 OR MIT | [crates.io](https://crates.io/crates/tinyvec/1.13.3) |
 | tls_codec | 0.4.2 | Apache-2.0 OR MIT | [crates.io](https://crates.io/crates/tls_codec/0.4.2) |
 | tls_codec_derive | 0.4.2 | Apache-2.0 OR MIT | [crates.io](https://crates.io/crates/tls_codec_derive/0.4.2) |
-| tokio | 1.54.1 | MIT | [crates.io](https://crates.io/crates/tokio/1.54.1) |
+| tokio | 1.55.0 | MIT | [crates.io](https://crates.io/crates/tokio/1.55.0) |
 | tokio-macros | 2.7.2 | MIT | [crates.io](https://crates.io/crates/tokio-macros/2.7.2) |
 | tokio-rustls | 0.26.6 | MIT OR Apache-2.0 | [crates.io](https://crates.io/crates/tokio-rustls/0.26.6) |
 | tower | 0.5.3 | MIT | [crates.io](https://crates.io/crates/tower/0.5.3) |
 | tower-http | 0.7.1 | MIT | [crates.io](https://crates.io/crates/tower-http/0.7.1) |
 | tower-layer | 0.3.3 | MIT | [crates.io](https://crates.io/crates/tower-layer/0.3.3) |
 | tower-service | 0.3.3 | MIT | [crates.io](https://crates.io/crates/tower-service/0.3.3) |
-| tracing | 0.1.44 | MIT | [crates.io](https://crates.io/crates/tracing/0.1.44) |
-| tracing-attributes | 0.1.31 | MIT | [crates.io](https://crates.io/crates/tracing-attributes/0.1.31) |
+| tracing | 0.1.45 | MIT | [crates.io](https://crates.io/crates/tracing/0.1.45) |
+| tracing-attributes | 0.1.32 | MIT | [crates.io](https://crates.io/crates/tracing-attributes/0.1.32) |
 | tracing-core | 0.1.36 | MIT | [crates.io](https://crates.io/crates/tracing-core/0.1.36) |
 | tracing-serde | 0.2.0 | MIT | [crates.io](https://crates.io/crates/tracing-serde/0.2.0) |
-| tracing-subscriber | 0.3.23 | MIT | [crates.io](https://crates.io/crates/tracing-subscriber/0.3.23) |
+| tracing-subscriber | 0.3.24 | MIT | [crates.io](https://crates.io/crates/tracing-subscriber/0.3.24) |
 | typenum | 1.20.1 | MIT OR Apache-2.0 | [crates.io](https://crates.io/crates/typenum/1.20.1) |
 | unicode-ident | 1.0.27 | (MIT OR Apache-2.0) AND Unicode-3.0 | [crates.io](https://crates.io/crates/unicode-ident/1.0.27) |
 | unicode-normalization | 0.1.26 | (MIT OR Apache-2.0) AND Unicode-3.0 | [crates.io](https://crates.io/crates/unicode-normalization/0.1.26) |
@@ -291,6 +291,7 @@ come from neither package manager are in
 | windows-core | 0.62.2 | MIT OR Apache-2.0 | [crates.io](https://crates.io/crates/windows-core/0.62.2) |
 | windows-implement | 0.60.2 | MIT OR Apache-2.0 | [crates.io](https://crates.io/crates/windows-implement/0.60.2) |
 | windows-interface | 0.59.3 | MIT OR Apache-2.0 | [crates.io](https://crates.io/crates/windows-interface/0.59.3) |
+| windows-link | 0.101.0 | MIT OR Apache-2.0 | [crates.io](https://crates.io/crates/windows-link/0.101.0) |
 | windows-link | 0.2.1 | MIT OR Apache-2.0 | [crates.io](https://crates.io/crates/windows-link/0.2.1) |
 | windows-result | 0.4.1 | MIT OR Apache-2.0 | [crates.io](https://crates.io/crates/windows-result/0.4.1) |
 | windows-strings | 0.5.1 | MIT OR Apache-2.0 | [crates.io](https://crates.io/crates/windows-strings/0.5.1) |

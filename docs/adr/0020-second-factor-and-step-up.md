@@ -663,3 +663,17 @@ wrong codes booked while the clock ran a year ahead would have held the app back
 wait should be longer than its rule. A wrong code in the future now counts like one at the present
 moment, and the first attempt after the correction writes that down, so the cap ends a day later at the
 latest. All ten still count: a clock that goes back gives no budget back.
+
+## Addendum: passkeys as a factor and as a step-up (2026-12-23, A-04, #34)
+
+Closes the open point on passkeys ([ADR 0031](0031-passkeys.md)). What changes here:
+
+- **The second step is on when the account has an active authenticator app or a passkey.** The
+  `methods` of the 202 answer name what works now: `totp`, `passkey` (only one of the current app
+  address), and always `recovery_code`.
+- **Recovery codes belong to the second factor, not to the app**: the first factor of either kind
+  brings them, they stay while one is left, and go with the last one.
+- **A passkey alone is a step-up** (`POST /api/v1/auth/step-up/passkey`), because it always proves the
+  person as well as the device. It rotates the tokens of the session like the password does.
+- **A right passkey ends the row of wrong codes** like a right code. The rolling cap keeps its rows.
+- **`2fa-reset` removes the passkeys too** and `2fa-status` shows how many there are.

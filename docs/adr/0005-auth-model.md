@@ -722,3 +722,8 @@ logout, reset) keeps the 5 seconds and is an error when it fails; none is skippe
 
 **The hash of a token is a type of its own** whose debug output is `TokenHash(<redacted>)`, so no struct
 that holds one can bring it into a log.
+
+## Addendum: the WebAuthn library (2026-12-23, A-04, #34)
+
+Closes the first open point: the library is `passkey-auth`, behind the crate `crates/passkey`. The
+comparison, what a passkey proves and what happens to it are in [ADR 0031](0031-passkeys.md).

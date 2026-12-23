@@ -5,7 +5,7 @@
 //! own transaction: a passkey that was removed meanwhile logs nobody in, and a counter that
 //! another request moved past the one of this signature refuses it.
 //!
-//! - **A passkey switches the second step on** ([`second_step_on`]): the password alone no longer
+//! - **A passkey switches the second step on** (`second_step_on`): the password alone no longer
 //!   logs in, whatever the app address is now. The first second factor of an account comes with
 //!   recovery codes; they go with the last one.
 //! - **A login with a passkey** needs nothing else. When it answers a password step, it also uses

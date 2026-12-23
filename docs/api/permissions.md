@@ -35,8 +35,8 @@ of the same area. A service account has tokens only, never a session.
 Every operation of the OpenAPI document declares one requirement: `public` (nobody has to
 log in), `session` (a browser session of a person; no token, no anonymous client) or a
 permission from the matrix. `with step-up` means a browser session that has confirmed its
-password (and second factor) in the last five minutes, by logging in or by
-`POST /api/v1/auth/step-up`; an older session gets 403 `step-up-required`, a token never
+password (and second factor) or a passkey in the last five minutes, by logging in, by
+`POST /api/v1/auth/step-up` or `POST /api/v1/auth/step-up/passkey`; an older session gets 403 `step-up-required`, a token never
 passes (A-05, ADR 0020). `with step-up for a session` (creating, changing and rotating
 API tokens) asks the same of a browser session, while an API token passes with the
 permission; it grants only what it has itself (A-08, ADR 0023).
@@ -44,6 +44,12 @@ permission; it grants only what it has itself (A-08, ADR 0023).
 | Method | Path | Requirement |
 |---|---|---|
 | GET | `/api/v1/account` | `account:read` |
+| GET | `/api/v1/account/passkeys` | `account:read` |
+| POST | `/api/v1/account/passkeys` | session |
+| POST | `/api/v1/account/passkeys/options` | `account:write` with step-up |
+| DELETE | `/api/v1/account/passkeys/{id}` | `account:write` with step-up |
+| GET | `/api/v1/account/passkeys/{id}` | `account:read` |
+| PUT | `/api/v1/account/passkeys/{id}` | `account:write` |
 | POST | `/api/v1/account/password` | `account:write` with step-up |
 | POST | `/api/v1/account/recovery-codes` | `account:write` with step-up |
 | GET | `/api/v1/account/second-factor` | `account:read` |
@@ -67,6 +73,8 @@ permission; it grants only what it has itself (A-08, ADR 0023).
 | POST | `/api/v1/admin/users/{login}/tokens/{name}/rotate` | `admin:tokens:write`, with step-up for a session |
 | POST | `/api/v1/auth/login` | public |
 | POST | `/api/v1/auth/login/second-factor` | public |
+| POST | `/api/v1/auth/passkey` | public |
+| POST | `/api/v1/auth/passkey/options` | public |
 | POST | `/api/v1/auth/password-reset` | public |
 | POST | `/api/v1/auth/password-reset/request` | public |
 | POST | `/api/v1/auth/register` | public |
@@ -74,6 +82,8 @@ permission; it grants only what it has itself (A-08, ADR 0023).
 | GET | `/api/v1/auth/session` | public |
 | DELETE | `/api/v1/auth/sessions` | session |
 | POST | `/api/v1/auth/step-up` | session |
+| POST | `/api/v1/auth/step-up/passkey` | session |
+| POST | `/api/v1/auth/step-up/passkey/options` | session |
 | GET | `/api/v1/features` | public |
 | GET | `/api/v1/openapi.json` | public |
 | DELETE | `/api/v1/settings/appearance` | `admin:settings:write` |

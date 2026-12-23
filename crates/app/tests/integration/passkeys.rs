@@ -1465,8 +1465,9 @@ async fn an_address_without_a_name_has_no_passkeys() {
                 .await
                 .assert_problem(409, "passkeys-unavailable");
         }
-        let credential = Authenticator::synced(origin)
-            .get(&json!({"challenge": "AAAA", "rpId": "app.example.com"}));
+        let mut key = Authenticator::synced(origin);
+        key.names_user = false;
+        let credential = key.get(&json!({"challenge": "AAAA", "rpId": "app.example.com"}));
         let body = json!({"ceremony": "0".repeat(64), "credential": credential});
         for (path, headers) in [(LOGIN, headers_at(origin)), (STEP_UP, headers)] {
             post(&app, path, &headers, Some(&body))

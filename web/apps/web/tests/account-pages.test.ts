@@ -1,24 +1,21 @@
 import { toast } from '@mozra-the-great/kern';
 import { render, screen, waitFor, within } from '@testing-library/svelte';
-import userEvent, { type UserEvent } from '@testing-library/user-event';
+import type { UserEvent } from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { SessionStore } from '../src/account/session.ts';
-import type { Router } from '../src/app/router/router.svelte.ts';
 import Shell from '../src/app/Shell.svelte';
 import { i18n } from '../src/i18n/index.ts';
-import AccountHost from './AccountHost.svelte';
 import {
   challenged,
-  fakeServer,
   json,
   later,
-  ORIGIN,
   PASSWORD,
   problem,
+  profile,
   signedIn,
   signedOut,
   type FakeServer,
 } from './account-helpers.ts';
+import { alertText, open, press, type Opened } from './account-page.ts';
 import { createRouter, must, settle, TOOLS } from './app-helpers.ts';
 
 const READ = 'GET /auth/session';
@@ -27,51 +24,11 @@ const CONFIRM = 'POST /auth/login/second-factor';
 const LEAVE = 'DELETE /auth/session';
 const LEAVE_ALL = 'DELETE /auth/sessions';
 
-type Navigation = readonly [to: string, options: { readonly replace?: boolean } | undefined];
-
-interface Opened {
-  readonly server: FakeServer;
-  readonly user: UserEvent;
-  readonly navigations: Navigation[];
-  readonly unmount: () => void;
-}
-
-function open(
-  page: 'login' | 'account',
-  prepare: (server: FakeServer) => void,
-  query = '',
-): Opened {
-  const server = fakeServer();
-  server.on(READ, signedOut());
-  prepare(server);
-  const navigations: Navigation[] = [];
-  const router = {
-    navigate: (to: string, options?: { readonly replace?: boolean }): void => {
-      navigations.push([to, options]);
-    },
-  } as unknown as Router;
-  const { unmount } = render(AccountHost, {
-    page,
-    session: new SessionStore(ORIGIN, { fetch: server.fetch }),
-    router,
-    query,
-  });
-  return { server, user: userEvent.setup(), navigations, unmount };
-}
-
 const nameField = (): HTMLInputElement =>
   screen.getByRole('textbox', { name: 'Login name or e-mail address' });
 const passwordField = (): HTMLInputElement => screen.getByLabelText('Password');
 const codeField = (): HTMLInputElement =>
   screen.getByRole('textbox', { name: 'Code from your authenticator app' });
-const press = (user: UserEvent, name: string): Promise<void> =>
-  user.click(screen.getByRole('button', { name }));
-
-/** The one alert region of the page (not the alerts of the fields or the toasts). */
-function alertText(): string {
-  return must(document.querySelector('main .k-status-message[role="alert"]')).textContent.trim();
-}
-
 async function fillIn(user: UserEvent, password = PASSWORD): Promise<void> {
   await user.type(nameField(), 'alice');
   await user.type(passwordField(), password);
@@ -449,6 +406,37 @@ describe('the second step', () => {
   });
 });
 
+describe('the links of the login page', () => {
+  it('leads to the reset always, and to the registration where everybody may register', async () => {
+    const { user } = open('login', (server) => {
+      server.on('GET /settings/signup', json({ mode: 'open' }));
+      server.on(LOGIN, challenged());
+    });
+    expect(
+      (await screen.findByRole('link', { name: 'Create an account' })).getAttribute('href'),
+    ).toBe('/register');
+    expect(screen.getByRole('link', { name: 'Forgot your password?' }).getAttribute('href')).toBe(
+      '/password-reset',
+    );
+    await fillIn(user);
+    await screen.findByRole('heading', { level: 2, name: 'Confirm it is you' });
+    expect(screen.queryByRole('link')).toBeNull();
+  });
+
+  it.each([
+    ['invite-only', json({ mode: 'invite-only' })],
+    ['oidc-only', json({ mode: 'oidc-only' })],
+    ['never written', problem(404, 'not-found')],
+    ['no answer', 'lost' as const],
+  ])('has no link to the registration for: %s', async (_name, step) => {
+    open('login', (server) => {
+      server.on('GET /settings/signup', step);
+    });
+    await settle();
+    expect(screen.getAllByRole('link')).toHaveLength(1);
+  });
+});
+
 describe('the account page', () => {
   async function openAccount(prepare: (server: FakeServer) => void): Promise<Opened> {
     const opened = open('account', (server) => {
@@ -468,6 +456,43 @@ describe('the account page', () => {
     });
     expect(screen.getByText(since)).toBeTruthy();
     expect(screen.queryByText('Checking who is signed in')).toBeNull();
+  });
+
+  it('shows the profile and the way to the password', async () => {
+    await openAccount((server) => {
+      server.on('GET /account', profile());
+    });
+    expect(await screen.findByText('alice@example.com')).toBeTruthy();
+    expect(screen.getByText('User')).toBeTruthy();
+    expect(
+      screen.getByText(i18n.date(new Date('2026-01-05T12:00:00Z'), { dateStyle: 'medium' })),
+    ).toBeTruthy();
+    expect(screen.getByRole('link', { name: 'Change password' }).getAttribute('href')).toBe(
+      '/account/password',
+    );
+    expect(screen.queryByText(/could not be loaded/)).toBeNull();
+  });
+
+  it.each([
+    ['moderator', 'Moderator'],
+    ['admin', 'Administrator'],
+  ])('names the role %s; no address and no password are possible', async (role, name) => {
+    await openAccount((server) => {
+      server.on('GET /account', profile({ role, email: null, has_password: false }));
+    });
+    expect(await screen.findByText(name)).toBeTruthy();
+    expect(screen.getByText('None')).toBeTruthy();
+    expect(screen.queryByRole('link', { name: 'Change password' })).toBeNull();
+  });
+
+  it('says so when the profile does not load; the sign-out works all the same', async () => {
+    await openAccount((server) => {
+      server.on('GET /account', 'lost');
+    });
+    expect(
+      await screen.findByText('The other details of the account could not be loaded.'),
+    ).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Sign out' })).toBeTruthy();
   });
 
   it('leaves the time out when the server gives none', async () => {

@@ -152,6 +152,11 @@ grow by 4 to 7.4 KiB gzip (production, 67114 B to between 71146 and 74545 B), wh
 grows by 492 B (the header entry in two languages, two routes and the check of the login target) and has about 0.2 KiB left under the rule. `image-edit`
 needs no raise of its own: the 41 KiB of the #279 follow-ups cover it (41367 B in the unit-test build with both changes).
 
+Raised with the registration and password pages of #141 ([ADR 0030](adr/0030-link-secrets-and-password-pages.md)): the shell script from 75
+to 76 KiB, no tool. The unit-test build measures 76463 B before and 76820 B after, 20 B over the old budget; the production build
+67100 B before and 67466 B (65.88 KiB) after. The 0.35 KiB are the three routes, their paths and the names of the chunks and
+styles they load; the pages, their forms and all their texts are lazy chunks. The rule is the one above (76820 B plus 140 B, rounded up to a whole KiB).
+
 Raised with the npm minor/patch group of #324 (marked 18.4.1, svelte 5.60.2 and eleven more): `markdown` from 43 to 50 KiB. The tool grows by 686 B gzip in
 `pnpm perf:build` (41919 to 42605 B) while the other tools stay level or shrink by a few bytes, except `image-edit`, whose own code changed since that `main` build;
 so the growth comes with `marked`, which only this tool loads. The unit-test build, the larger one, measures 44470 B (43.43 KiB) in CI, 438 B over the old budget;

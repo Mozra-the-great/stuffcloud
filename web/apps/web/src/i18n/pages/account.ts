@@ -64,6 +64,89 @@ export const en = {
     'This browser was signed out already, so your other sessions were not ended. Sign in to end them.',
   'account.signOutUnreachable': 'The server does not answer. You may still be signed in.',
   'account.signOutRefused': 'The server refused the request. You are still signed in.',
+  'login.forgot': 'Forgot your password?',
+  'login.register': 'Create an account',
+  'register.title': 'Create an account',
+  'register.checking': 'Checking whether you can register here',
+  'register.inviteOnly':
+    'You need an invitation to register here. Open the link you were sent, or ask the administrator of this server for one.',
+  'register.closed':
+    'This server does not take registrations here: accounts come from its identity provider.',
+  'register.closedNow':
+    'This server does not take this registration (any more). Ask its administrator.',
+  'register.linkBroken':
+    'This invitation link is incomplete. Open it again from the message you got.',
+  'register.linkUsed':
+    'This invitation does not work: it was used, has expired or was withdrawn. Ask for a new one.',
+  'register.login': 'Login name',
+  'register.loginHint':
+    '3 to 32 characters: lowercase letters a to z, digits, and . _ - in between.',
+  'register.loginMissing': 'Enter a login name.',
+  'register.loginInvalid': 'This cannot be a login name.',
+  'register.loginTaken': 'This login name is not available. Choose another one.',
+  'register.email': 'E-mail address',
+  'register.emailMissing': 'Enter your e-mail address.',
+  'register.emailInvalid':
+    'This e-mail address is not accepted. Check it for mistakes; an invitation can be for one address only.',
+  'register.emailTaken': 'This e-mail address cannot be used for a new account.',
+  'register.submit': 'Create account',
+  'register.working': 'Creating the account',
+  'register.unreachable':
+    'The server does not answer, so it is not certain that the account was created. Try to sign in with it, or send the form again.',
+  'register.haveAccount': 'Sign in with an account you have',
+  'reset.title': 'Reset your password',
+  'reset.checking': 'Checking how this server resets passwords',
+  'reset.intro': 'Get a link by e-mail that lets you set a new password.',
+  'reset.ask': 'Send the link',
+  'reset.asking': 'Sending the request',
+  'reset.askAdmin':
+    'This server sends no e-mail. Ask its administrator for a link to reset your password.',
+  'reset.accepted': 'Look into your mailbox',
+  'reset.acceptedText':
+    'If there is an account with this name or address and it can get a link by e-mail, the link is on its way. It works once and for 60 minutes.',
+  'reset.noMail':
+    'Nothing there? Look into the spam folder. A new link is sent after five minutes at the earliest; administrators get none by e-mail.',
+  'reset.effect': 'With the new password, every session and every API token of the account ends.',
+  'reset.done':
+    'The new password is set. Every session and every API token of the account has ended. Sign in with the new password.',
+  'reset.linkBroken': 'This link is incomplete. Open it again from the message you got.',
+  'reset.linkUsed':
+    'This link does not work: it was used, has expired or was replaced by a newer one. The password was not changed.',
+  'reset.uncertain':
+    'The server does not answer, so it is not certain that the password was changed. Send the form again, or try to sign in with the new password.',
+  'reset.toLogin': 'Back to the sign-in',
+  'password.title': 'Change your password',
+  'password.effect':
+    'Your sessions in other browsers and on other devices end. API tokens stay valid.',
+  'password.current': 'Current password',
+  'password.currentMissing': 'Enter your current password.',
+  'password.currentWrong': 'This is not your current password.',
+  'password.new': 'New password',
+  'password.newHint': 'At least 12 characters, unless this server is set up otherwise.',
+  'password.newMissing': 'Enter a new password.',
+  'password.newInvalid':
+    'This password is not accepted. It is too short or too long, it is the login name or the e-mail address, it repeats one character, or it is on a list of known passwords.',
+  'password.repeat': 'Repeat the new password',
+  'password.repeatWrong': 'The two passwords are not the same.',
+  'password.submit': 'Set the new password',
+  'password.working': 'Setting the password',
+  'password.codeWrong': 'This code does not work. Try a new one.',
+  'password.done':
+    'Your password is changed. Your other sessions have ended. API tokens stay valid.',
+  'password.signedOut':
+    'Your session had ended, so the password was not changed. Sign in and try again.',
+  'password.uncertain':
+    'The server does not answer, so it is not certain that the password was changed. Try again; if your current password no longer works, the new one does.',
+  'password.back': 'Back to the account',
+  'account.email': 'E-mail address',
+  'account.noEmail': 'None',
+  'account.role': 'Role',
+  'account.role.user': 'User',
+  'account.role.moderator': 'Moderator',
+  'account.role.admin': 'Administrator',
+  'account.created': 'Account created',
+  'account.profileMissing': 'The other details of the account could not be loaded.',
+  'account.changePassword': 'Change password',
 } as const satisfies Readonly<Record<string, Message>>;
 
 /** German texts: exactly the keys of `en` (a missing or an extra key does not compile). */
@@ -131,6 +214,89 @@ export const de: Readonly<Record<keyof typeof en, Message>> = {
     'Dieser Browser war schon abgemeldet, deine anderen Sitzungen wurden deshalb nicht beendet. Melde dich an, um sie zu beenden.',
   'account.signOutUnreachable': 'Der Server antwortet nicht. Du bist vielleicht noch angemeldet.',
   'account.signOutRefused': 'Der Server hat die Anfrage abgelehnt. Du bist noch angemeldet.',
+  'login.forgot': 'Passwort vergessen?',
+  'login.register': 'Konto anlegen',
+  'register.title': 'Konto anlegen',
+  'register.checking': 'Es wird geprüft, ob du dich hier registrieren kannst',
+  'register.inviteOnly':
+    'Für die Registrierung brauchst du hier eine Einladung. Öffne den Link, den du bekommen hast, oder frage die Administration dieses Servers danach.',
+  'register.closed':
+    'Dieser Server nimmt hier keine Registrierungen an: Konten kommen von seinem Identitätsanbieter.',
+  'register.closedNow':
+    'Dieser Server nimmt diese Registrierung nicht (mehr) an. Frage seine Administration.',
+  'register.linkBroken':
+    'Dieser Einladungslink ist unvollständig. Öffne ihn noch einmal aus der Nachricht, die du bekommen hast.',
+  'register.linkUsed':
+    'Diese Einladung gilt nicht: Sie wurde schon verwendet, ist abgelaufen oder zurückgezogen. Bitte um eine neue.',
+  'register.login': 'Anmeldename',
+  'register.loginHint': '3 bis 32 Zeichen: Kleinbuchstaben a bis z, Ziffern und dazwischen . _ -',
+  'register.loginMissing': 'Gib einen Anmeldenamen ein.',
+  'register.loginInvalid': 'Das kann kein Anmeldename sein.',
+  'register.loginTaken': 'Dieser Anmeldename ist nicht verfügbar. Wähle einen anderen.',
+  'register.email': 'E-Mail-Adresse',
+  'register.emailMissing': 'Gib deine E-Mail-Adresse ein.',
+  'register.emailInvalid':
+    'Diese E-Mail-Adresse wird nicht angenommen. Prüfe sie auf Fehler; eine Einladung kann für eine bestimmte Adresse gelten.',
+  'register.emailTaken': 'Diese E-Mail-Adresse kann nicht für ein neues Konto verwendet werden.',
+  'register.submit': 'Konto anlegen',
+  'register.working': 'Konto wird angelegt',
+  'register.unreachable':
+    'Der Server antwortet nicht, es ist also nicht sicher, dass das Konto angelegt wurde. Versuche, dich damit anzumelden, oder sende das Formular noch einmal.',
+  'register.haveAccount': 'Mit einem vorhandenen Konto anmelden',
+  'reset.title': 'Passwort zurücksetzen',
+  'reset.checking': 'Es wird geprüft, wie dieser Server Passwörter zurücksetzt',
+  'reset.intro': 'Lass dir per E-Mail einen Link schicken, mit dem du ein neues Passwort setzt.',
+  'reset.ask': 'Link senden',
+  'reset.asking': 'Anfrage wird gesendet',
+  'reset.askAdmin':
+    'Dieser Server verschickt keine E-Mails. Bitte seine Administration um einen Link zum Zurücksetzen.',
+  'reset.accepted': 'Sieh in dein Postfach',
+  'reset.acceptedText':
+    'Wenn es ein Konto mit diesem Namen oder dieser Adresse gibt und es einen Link per E-Mail bekommen kann, ist der Link unterwegs. Er gilt einmal und 60 Minuten lang.',
+  'reset.noMail':
+    'Nichts da? Sieh im Spam-Ordner nach. Ein neuer Link wird frühestens nach fünf Minuten verschickt; Administratoren bekommen keinen per E-Mail.',
+  'reset.effect': 'Mit dem neuen Passwort enden alle Sitzungen und alle API-Tokens des Kontos.',
+  'reset.done':
+    'Das neue Passwort ist gesetzt. Alle Sitzungen und alle API-Tokens des Kontos sind beendet. Melde dich mit dem neuen Passwort an.',
+  'reset.linkBroken':
+    'Dieser Link ist unvollständig. Öffne ihn noch einmal aus der Nachricht, die du bekommen hast.',
+  'reset.linkUsed':
+    'Dieser Link gilt nicht: Er wurde schon verwendet, ist abgelaufen oder durch einen neueren ersetzt. Das Passwort wurde nicht geändert.',
+  'reset.uncertain':
+    'Der Server antwortet nicht, es ist also nicht sicher, dass das Passwort geändert wurde. Sende das Formular noch einmal oder versuche, dich mit dem neuen Passwort anzumelden.',
+  'reset.toLogin': 'Zurück zur Anmeldung',
+  'password.title': 'Passwort ändern',
+  'password.effect':
+    'Deine Sitzungen in anderen Browsern und auf anderen Geräten enden. API-Tokens bleiben gültig.',
+  'password.current': 'Aktuelles Passwort',
+  'password.currentMissing': 'Gib dein aktuelles Passwort ein.',
+  'password.currentWrong': 'Das ist nicht dein aktuelles Passwort.',
+  'password.new': 'Neues Passwort',
+  'password.newHint': 'Mindestens 12 Zeichen, sofern dieser Server nicht anders eingestellt ist.',
+  'password.newMissing': 'Gib ein neues Passwort ein.',
+  'password.newInvalid':
+    'Dieses Passwort wird nicht angenommen. Es ist zu kurz oder zu lang, es ist der Anmeldename oder die E-Mail-Adresse, es wiederholt ein einziges Zeichen, oder es steht auf einer Liste bekannter Passwörter.',
+  'password.repeat': 'Neues Passwort wiederholen',
+  'password.repeatWrong': 'Die beiden Passwörter sind nicht gleich.',
+  'password.submit': 'Neues Passwort setzen',
+  'password.working': 'Passwort wird gesetzt',
+  'password.codeWrong': 'Dieser Code gilt nicht. Versuche einen neuen.',
+  'password.done':
+    'Dein Passwort ist geändert. Deine anderen Sitzungen sind beendet. API-Tokens bleiben gültig.',
+  'password.signedOut':
+    'Deine Sitzung war beendet, das Passwort wurde deshalb nicht geändert. Melde dich an und versuche es noch einmal.',
+  'password.uncertain':
+    'Der Server antwortet nicht, es ist also nicht sicher, dass das Passwort geändert wurde. Versuche es noch einmal; wenn dein aktuelles Passwort nicht mehr gilt, gilt das neue.',
+  'password.back': 'Zurück zum Konto',
+  'account.email': 'E-Mail-Adresse',
+  'account.noEmail': 'Keine',
+  'account.role': 'Rolle',
+  'account.role.user': 'Benutzer',
+  'account.role.moderator': 'Moderator',
+  'account.role.admin': 'Administrator',
+  'account.created': 'Konto angelegt',
+  'account.profileMissing': 'Die weiteren Angaben zum Konto konnten nicht geladen werden.',
+  'account.changePassword': 'Passwort ändern',
 };
 
 export const messages = defineMessages(en, de);

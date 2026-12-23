@@ -1,6 +1,7 @@
 import { createStuffcloudClient, type StuffcloudClient } from '@stuffcloud/api-client';
 import {
   isProblem,
+  isRotation,
   isSessionState,
   readChallenge,
   retryAfter,
@@ -28,10 +29,8 @@ export type SessionView =
       readonly since: Date | undefined;
     };
 
-/** Why a sign-in did not work. */
-export type Refusal =
-  /** Wrong name, password or code, or the second step has ended: the server does not say which. */
-  | { readonly kind: 'invalid' }
+/** Why a request did not work, whatever it asked for. */
+export type Failure =
   /** Too many failed attempts; `seconds` until the next one is checked, when the server says so. */
   | { readonly kind: 'wait'; readonly seconds: number | undefined }
   /** The authenticator app is locked; a recovery code still works. */
@@ -40,6 +39,11 @@ export type Refusal =
   | { readonly kind: 'unreachable' }
   /** The server refused the request itself (not the credentials). */
   | { readonly kind: 'refused' };
+
+/** Why a sign-in did not work. */
+export type Refusal =
+  /** Wrong name, password or code, or the second step has ended: the server does not say which. */
+  { readonly kind: 'invalid' } | Failure;
 
 export type SignInResult =
   | {
@@ -60,27 +64,27 @@ export type SignOutResult =
 /** How often a sign-out is sent while the server keeps saying that there is a session. */
 export const SIGN_OUT_ATTEMPTS = 5;
 
-type Answer = Pick<Response, 'status' | 'headers'>;
+/** What the API client returns for a request, as far as the account pages look at it. */
+export interface Reply {
+  readonly data?: unknown;
+  readonly error?: unknown;
+  readonly response: Pick<Response, 'status' | 'headers'>;
+}
 
-function refusalOf(response: Answer, error: unknown): Refusal {
-  switch (response.status) {
-    // 422: a field of an impossible length or form is a wrong one; the page has checked for empty ones.
-    case 401:
-    case 422:
-      return { kind: 'invalid' };
-    case 429:
-      return { kind: 'wait', seconds: retryAfter(response.headers) };
-    default:
-      if (isProblem(error, 'second-factor-locked')) {
-        return { kind: 'locked' };
-      }
-      return { kind: response.status >= 500 ? 'unreachable' : 'refused' };
+/** The failure behind an answer that is no success and no complaint about the fields. */
+export function failureOf({ error, response }: Reply): Failure {
+  if (response.status === 429) {
+    return { kind: 'wait', seconds: retryAfter(response.headers) };
   }
+  if (isProblem(error, 'second-factor-locked')) {
+    return { kind: 'locked' };
+  }
+  return { kind: response.status >= 500 ? 'unreachable' : 'refused' };
 }
 
 /** The CSRF token where the types of a login want it; the client sets the same header on every write. */
 // Stryker disable next-line all: the client's middleware sets this header from the same store on every write, so nothing changes without it
-const tokenParams = (token: string) => ({ header: { 'X-CSRF-Token': token } }) as const;
+export const tokenParams = (token: string) => ({ header: { 'X-CSRF-Token': token } }) as const;
 
 function viewOf(state: SessionAnswer): SessionView {
   if (!state.authenticated) {
@@ -142,8 +146,8 @@ export class SessionStore {
 
   /** The password step. */
   signIn(login: string, password: string): Promise<SignInResult> {
-    return this.#enter((token) =>
-      this.#client.POST('/api/v1/auth/login', {
+    return this.#enter((client, token) =>
+      client.POST('/api/v1/auth/login', {
         params: tokenParams(token),
         body: { login, password },
       }),
@@ -152,8 +156,8 @@ export class SessionStore {
 
   /** The second step: a code of the authenticator app or a recovery code. */
   confirm(challenge: Challenge, code: string): Promise<SignInResult> {
-    return this.#enter((token) =>
-      this.#client.POST('/api/v1/auth/login/second-factor', {
+    return this.#enter((client, token) =>
+      client.POST('/api/v1/auth/login/second-factor', {
         params: tokenParams(token),
         body: { challenge: challenge.challenge, code },
       }),
@@ -161,12 +165,16 @@ export class SessionStore {
   }
 
   /**
-   * Takes over the CSRF token of an answer that rotated the session (a step-up, a change of the second
-   * factor): the old one no longer works.
+   * Takes over the CSRF token of an answer that gave the session new tokens (a step-up, a change of the
+   * second factor): the old one no longer works. `undefined` when the answer has none.
    */
-  rotated(csrfToken: string): void {
+  renew(data: unknown): { readonly recoveryCodesLeft: number | undefined } | undefined {
+    if (!isRotation(data)) {
+      return undefined;
+    }
     this.#outdated = this.#reads;
-    this.#csrfToken = csrfToken;
+    this.#csrfToken = data.csrf_token;
+    return { recoveryCodesLeft: data.recovery_codes_remaining ?? undefined };
   }
 
   /**
@@ -212,35 +220,52 @@ export class SessionStore {
     return { status: response.status, ended: data?.ended };
   }
 
-  /** Sends a step of the login with a CSRF token and takes over the session it starts. */
-  async #enter(
-    send: (token: string) => Promise<{
-      readonly data?: unknown;
-      readonly error?: unknown;
-      readonly response: Answer;
-    }>,
-  ): Promise<SignInResult> {
+  /** Asks the server something that needs no CSRF token; `undefined` when no answer came. */
+  async ask(send: (client: StuffcloudClient) => Promise<Reply>): Promise<Reply | undefined> {
+    return send(this.#client).catch(() => undefined);
+  }
+
+  /**
+   * Sends a write with the CSRF token, which it fetches when there is none yet. `undefined` when no answer
+   * came: then the server may or may not have done it.
+   */
+  async write(
+    send: (client: StuffcloudClient, token: string) => Promise<Reply>,
+  ): Promise<Reply | undefined> {
     if (this.#csrfToken === undefined) {
       await this.read();
     }
     const token = this.#csrfToken;
-    if (token === undefined) {
+    return token === undefined ? undefined : this.ask((client) => send(client, token));
+  }
+
+  /** Takes over the session an answer has started (a login, a registration); `false` when it has none. */
+  adopt(data: unknown): data is SessionAnswer {
+    if (!isSessionState(data) || !data.authenticated) {
+      return false;
+    }
+    this.#outdated = this.#reads;
+    this.#csrfToken = data.csrf_token;
+    this.#view = viewOf(data);
+    return true;
+  }
+
+  /** Sends a step of the login and takes over the session it starts. */
+  async #enter(
+    send: (client: StuffcloudClient, token: string) => Promise<Reply>,
+  ): Promise<SignInResult> {
+    const reply = await this.write(send);
+    if (reply === undefined) {
       return { kind: 'unreachable' };
     }
-    let answer: Awaited<ReturnType<typeof send>>;
-    try {
-      answer = await send(token);
-    } catch {
-      return { kind: 'unreachable' };
-    }
-    const { data, error, response } = answer;
+    const { data, response } = reply;
     if (data === undefined) {
-      return refusalOf(response, error);
+      // 422: a field of an impossible length or form is a wrong one; the page has checked for empty ones.
+      return response.status === 401 || response.status === 422
+        ? { kind: 'invalid' }
+        : failureOf(reply);
     }
-    if (isSessionState(data) && data.authenticated) {
-      this.#outdated = this.#reads;
-      this.#csrfToken = data.csrf_token;
-      this.#view = viewOf(data);
+    if (this.adopt(data)) {
       return {
         kind: 'signed-in',
         recoveryCodesLeft: data.recovery_codes_remaining ?? undefined,

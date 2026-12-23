@@ -976,7 +976,10 @@ export interface components {
         };
         /** @description A page of the audit log. */
         readonly AuditList: {
-            /** @description The rows, newest first. */
+            /**
+             * @description The rows, newest first. A page can be short or empty although there are more: a request looks
+             *     at 20000 rows at most. Only a missing `next` is the end.
+             */
             readonly entries: readonly components["schemas"]["AuditRow"][];
             /**
              * Format: int64
@@ -990,7 +993,8 @@ export interface components {
             readonly action: string;
             /**
              * @description Who acted: `user:<id>`, with `/session` or `/token:<id>` when that is known, or `bootstrap`.
-             *     Absent: the operator on the host, or the app itself.
+             *     Absent: the operator on the host, the app itself, or
+             *     a request nobody was signed in for (somebody asked for a reset link).
              */
             readonly actor?: string | null;
             /** @description The value after it. */
@@ -3153,7 +3157,7 @@ export interface operations {
         };
         readonly requestBody?: never;
         readonly responses: {
-            /** @description A page of the audit log, newest first */
+            /** @description A page of the audit log, newest first; it can be short or empty and still have a `next` */
             readonly 200: {
                 headers: {
                     readonly [name: string]: unknown;

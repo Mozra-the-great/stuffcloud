@@ -51,7 +51,7 @@
 //!   made, also for other accounts.
 //! - A token that is revoked or rotated takes the invitations it created and nobody redeemed
 //!   with it (#320): the creator is the actor of the invitation's `invitation.created` audit
-//!   row, written in the same transaction and never purged.
+//!   row, written in the same transaction and kept longer than any invitation lives (ADR 0035).
 //! - Every change is a security event in the audit log with internal ids only (`user:<id>`,
 //!   followed by `/session` or `/token:<id>` when the credential is known, or `bootstrap` as the
 //!   actor, the token's or account's id as the key): no name, no prefix, no secret, no hash.

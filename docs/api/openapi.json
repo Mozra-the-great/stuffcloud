@@ -1209,7 +1209,7 @@
         ],
         "responses": {
           "200": {
-            "description": "A page of the audit log, newest first",
+            "description": "A page of the audit log, newest first; it can be short or empty and still have a `next`",
             "content": {
               "application/json": {
                 "schema": {
@@ -6830,7 +6830,7 @@
             "items": {
               "$ref": "#/components/schemas/AuditRow"
             },
-            "description": "The rows, newest first."
+            "description": "The rows, newest first. A page can be short or empty although there are more: a request looks\nat 20000 rows at most. Only a missing `next` is the end."
           },
           "next": {
             "type": [
@@ -6863,7 +6863,7 @@
               "string",
               "null"
             ],
-            "description": "Who acted: `user:<id>`, with `/session` or `/token:<id>` when that is known, or `bootstrap`.\nAbsent: the operator on the host, or the app itself."
+            "description": "Who acted: `user:<id>`, with `/session` or `/token:<id>` when that is known, or `bootstrap`.\nAbsent: the operator on the host, the app itself, or\na request nobody was signed in for (somebody asked for a reset link)."
           },
           "after": {
             "type": [

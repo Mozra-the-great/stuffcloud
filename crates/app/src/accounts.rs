@@ -994,7 +994,7 @@ mod tests {
         // There is no table yet.
         write_failed_login(&state, &db, 7, 1000);
         for account in [7, 8] {
-            assert!(!limit.admit_at(account, before), "{account}");
+            assert!(!limit.admit_at(account, before));
         }
         assert!(limit.admit_at(7, std::time::Instant::now() + crate::sampler::FIRST_PAUSE));
         let _version = db.migrate().unwrap();

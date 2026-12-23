@@ -747,6 +747,11 @@ fn a_refusal_because_of_the_issuer_names_its_rule() {
         invalid(beyond)
     );
     assert_eq!(ask(&expiring, "sites:read", None), invalid(beyond));
+    // As long as the issuer is not longer: this one is refused because the moment is over.
+    assert_eq!(
+        ask(&token(Some(NOW)), "sites:read", Some(NOW)),
+        invalid(None)
+    );
     for grantor in [&lasting, &session, &Grantor::Operator] {
         assert_eq!(ask(grantor, "sites:read", None), Ok(()), "{grantor:?}");
         assert_eq!(ask(grantor, "sites:read", Some(NOW + 11)), Ok(()));

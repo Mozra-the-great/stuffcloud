@@ -13,6 +13,7 @@ export const REGISTER_PATH = '/register';
 /** The address of the reset links (`#token=`), and the place to ask for one. */
 export const RESET_PATH = '/password-reset';
 export const PASSWORD_PATH = `${ACCOUNT_PATH}/password`;
+export const SECOND_FACTOR_PATH = `${ACCOUNT_PATH}/second-factor`;
 
 /** Query parameter of the login page: where to go after the sign-in, read with `returnPath` only. */
 const NEXT = 'next';

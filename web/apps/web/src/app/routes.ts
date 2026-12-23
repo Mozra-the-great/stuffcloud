@@ -4,6 +4,7 @@ import {
   PASSWORD_PATH,
   REGISTER_PATH,
   RESET_PATH,
+  SECOND_FACTOR_PATH,
 } from '../account/paths.ts';
 import type { RouteDefinition } from './router/router.svelte.ts';
 import { toolPath, type ToolEntry } from './tools.ts';
@@ -31,6 +32,11 @@ export function buildRoutes(tools: readonly ToolEntry[]): RouteTable {
         id: 'password',
         path: PASSWORD_PATH,
         load: () => import('../account/pages/Password.svelte'),
+      },
+      {
+        id: 'second-factor',
+        path: SECOND_FACTOR_PATH,
+        load: () => import('../account/second-factor/SecondFactor.svelte'),
       },
       {
         id: 'register',

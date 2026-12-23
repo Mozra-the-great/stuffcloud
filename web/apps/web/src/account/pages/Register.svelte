@@ -10,7 +10,7 @@
   import { failureText } from '../failure.ts';
   import { takeSecret } from '../fragment.ts';
   import { firstWrong, newPasswordErrors, type FieldErrors } from '../new-password.ts';
-  import { signupMode, type SignupMode } from '../offers.ts';
+  import { readFeatures, signupMode, type SignupMode } from '../offers.ts';
   import { ACCOUNT_PATH, LOGIN_PATH } from '../paths.ts';
   import { sharedSession, type SessionStore } from '../session.ts';
   import AccountForm from './AccountForm.svelte';
@@ -39,6 +39,7 @@
   let password = $state('');
   let repeated = $state('');
   let errors = $state.raw<FieldErrors>({});
+  let minimum = $state<number | undefined>();
   let open = true;
 
   const offered = $derived(mode === 'open' || (mode === 'invite-only' && invitation !== undefined));
@@ -84,6 +85,9 @@
 
   onMount(() => {
     void check();
+    void readFeatures(session).then((features) => {
+      minimum = features?.passwordMinLength;
+    });
     return (): void => {
       open = false;
     };
@@ -202,7 +206,7 @@
           }}
           bind:value={email}
         />
-        <NewPassword bind:password bind:repeated {errors} onedit={edited} />
+        <NewPassword {minimum} bind:password bind:repeated {errors} onedit={edited} />
       </AccountForm>
     {:else if mode === undefined}
       <p>{t('register.checking')}</p>
@@ -217,11 +221,11 @@
 <style>
   p {
     margin: 0;
-    max-width: 60ch;
+    max-width: var(--k-prose-measure);
   }
 
   p a {
     text-decoration: underline;
-    text-underline-offset: 3px;
+    text-underline-offset: var(--k-space-1);
   }
 </style>

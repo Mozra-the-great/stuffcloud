@@ -122,7 +122,7 @@ export const en = {
   'password.currentMissing': 'Enter your current password.',
   'password.currentWrong': 'This is not your current password.',
   'password.new': 'New password',
-  'password.newHint': 'At least 12 characters, unless this server is set up otherwise.',
+  'password.newHint': 'A long one is a good one.',
   'password.newMissing': 'Enter a new password.',
   'password.newInvalid':
     'This password is not accepted. It is too short or too long, it is the login name or the e-mail address, it repeats one character, or it is on a list of known passwords.',
@@ -147,6 +147,18 @@ export const en = {
   'account.created': 'Account created',
   'account.profileMissing': 'The other details of the account could not be loaded.',
   'account.changePassword': 'Change password',
+  'password.newMinimum': {
+    one: 'At least {count} character.',
+    other: 'At least {count} characters.',
+  },
+  'account.factor': 'Second factor',
+  'account.factorOff': 'Off',
+  'account.factorPending': 'Set-up not finished',
+  'account.factorOn': {
+    one: 'On, {count} recovery code left',
+    other: 'On, {count} recovery codes left',
+  },
+  'account.manageFactor': 'Manage the second factor',
 } as const satisfies Readonly<Record<string, Message>>;
 
 /** German texts: exactly the keys of `en` (a missing or an extra key does not compile). */
@@ -272,7 +284,7 @@ export const de: Readonly<Record<keyof typeof en, Message>> = {
   'password.currentMissing': 'Gib dein aktuelles Passwort ein.',
   'password.currentWrong': 'Das ist nicht dein aktuelles Passwort.',
   'password.new': 'Neues Passwort',
-  'password.newHint': 'Mindestens 12 Zeichen, sofern dieser Server nicht anders eingestellt ist.',
+  'password.newHint': 'Ein langes ist ein gutes.',
   'password.newMissing': 'Gib ein neues Passwort ein.',
   'password.newInvalid':
     'Dieses Passwort wird nicht angenommen. Es ist zu kurz oder zu lang, es ist der Anmeldename oder die E-Mail-Adresse, es wiederholt ein einziges Zeichen, oder es steht auf einer Liste bekannter Passwörter.',
@@ -297,6 +309,18 @@ export const de: Readonly<Record<keyof typeof en, Message>> = {
   'account.created': 'Konto angelegt',
   'account.profileMissing': 'Die weiteren Angaben zum Konto konnten nicht geladen werden.',
   'account.changePassword': 'Passwort ändern',
+  'password.newMinimum': {
+    one: 'Mindestens {count} Zeichen.',
+    other: 'Mindestens {count} Zeichen.',
+  },
+  'account.factor': 'Zweiter Faktor',
+  'account.factorOff': 'Aus',
+  'account.factorPending': 'Einrichtung nicht abgeschlossen',
+  'account.factorOn': {
+    one: 'An, {count} Wiederherstellungscode übrig',
+    other: 'An, {count} Wiederherstellungscodes übrig',
+  },
+  'account.manageFactor': 'Zweiten Faktor verwalten',
 };
 
 export const messages = defineMessages(en, de);

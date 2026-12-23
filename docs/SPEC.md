@@ -419,8 +419,14 @@ Authentication
   answer is looked up the same way. "Preview" is a dry run, "Reset to the default" is the `DELETE`, after a question. The
   password of the mail server is a reference, a new value, the stored one or none; only the time it was set is shown,
   what is typed is in the memory of the page only, and without a key for secrets the field is off and says why.
-  Invitations, reset links, API tokens of all accounts and service accounts follow; the user list and the audit log
-  need an API first.
+  The user list and the audit log need an API first.
+- Admin area, part 2 (#39): `/admin/invitations` (list, create, withdraw), `/admin/reset-link` (a link for one account, by its
+  login name), `/admin/service-accounts` (list, create, role, delete, and the tokens of one: create, rotate, revoke) and
+  `/admin/tokens` (the tokens of all accounts, which can only be revoked there). A link or secret is shown once, in the step
+  that made it, and leaves with it; it is in no address, storage or message. A write names the version it is about; when it
+  is another one (`412`) nothing is done and the list is read again. Before a token is revoked or rotated, a dry run says
+  which others go with it. After a lost answer the list says what became of it, and when a link or secret was made that
+  nobody has, the page says so.
 - A request writes only while its session or API token still holds: the write transaction looks it
   up again, and one that was ended, revoked, rotated or expired while the request ran (its body
   arrived slowly, say) gets 401 and changes nothing, an idempotent write or a dry run included (#327).

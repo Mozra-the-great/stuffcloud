@@ -666,7 +666,7 @@ fn a_disabled_account_gets_no_way_in() {
         challenge: &hash(11),
         verified: STORED,
         rehash: Some("other"),
-        rp_id: None,
+        is_usable: &|_passkey| false,
     };
     assert!(matches!(
         db.complete_password_login(&attempt, &T, LATER),
@@ -800,7 +800,7 @@ fn a_passkey_of_a_disabled_account_logs_nobody_in() {
         db.delete_passkey(
             alice.id,
             id,
-            None,
+            &|_passkey| false,
             &Preconditions::default(),
             None,
             &ctx(true)

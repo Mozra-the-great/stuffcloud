@@ -59,6 +59,7 @@ use crate::access::{Attempt, admitted, audit_attempt, flush_audit_gap, note_audi
 use crate::auth::{
     Authentication, IssuedTokens, new_session, new_token, note_rejection, start_session,
 };
+use crate::passkeys::is_usable;
 use crate::password::Passwords;
 use crate::problem::{Problem, ProblemBody, ProblemKind};
 use crate::resource::{read_body, require_json, rfc3339};
@@ -439,7 +440,7 @@ async fn complete_login(
             db.complete_password_login(
                 &CheckedLogin {
                     session: &new,
-                    rp_id: rp_id.as_deref(),
+                    is_usable: &|passkey| is_usable(passkey, rp_id.as_deref()),
                     challenge: &challenge_hash,
                     verified: &verified,
                     rehash: rehash.as_deref(),

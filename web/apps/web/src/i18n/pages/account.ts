@@ -108,9 +108,10 @@ export const en = {
     'If there is an account with this name or address and it can get a link by e-mail, the link is on its way. It works once and for 60 minutes.',
   'reset.noMail':
     'Nothing there? Look into the spam folder. A new link is sent after five minutes at the earliest; administrators get none by e-mail.',
-  'reset.effect': 'With the new password, every session and every API token of the account ends.',
+  'reset.effect':
+    'With the new password, every session and every API token of the account ends. Passkeys and the second factor stay: the new password alone does not lock out someone who added a passkey of their own.',
   'reset.done':
-    'The new password is set. Every session and every API token of the account has ended. Sign in with the new password.',
+    'The new password is set. Every session and every API token of the account has ended. Passkeys and the second factor stayed as they were: sign in and remove every passkey you do not know. If you cannot sign in, ask the administrator of this server.',
   'reset.linkBroken': 'This link is incomplete. Open it again from the message you got.',
   'reset.linkUsed':
     'This link does not work: it was used, has expired or was replaced by a newer one. The password was not changed.',
@@ -306,9 +307,10 @@ export const de: Readonly<Record<keyof typeof en, Message>> = {
     'Wenn es ein Konto mit diesem Namen oder dieser Adresse gibt und es einen Link per E-Mail bekommen kann, ist der Link unterwegs. Er gilt einmal und 60 Minuten lang.',
   'reset.noMail':
     'Nichts da? Sieh im Spam-Ordner nach. Ein neuer Link wird frühestens nach fünf Minuten verschickt; Administratoren bekommen keinen per E-Mail.',
-  'reset.effect': 'Mit dem neuen Passwort enden alle Sitzungen und alle API-Tokens des Kontos.',
+  'reset.effect':
+    'Mit dem neuen Passwort enden alle Sitzungen und alle API-Tokens des Kontos. Passkeys und der zweite Faktor bleiben: Wer einen eigenen Passkey hinzugefügt hat, ist mit dem neuen Passwort allein nicht ausgesperrt.',
   'reset.done':
-    'Das neue Passwort ist gesetzt. Alle Sitzungen und alle API-Tokens des Kontos sind beendet. Melde dich mit dem neuen Passwort an.',
+    'Das neue Passwort ist gesetzt. Alle Sitzungen und alle API-Tokens des Kontos sind beendet. Passkeys und der zweite Faktor sind geblieben: Melde dich an und entferne jeden Passkey, den du nicht kennst. Kannst du dich nicht anmelden, frage die Administration dieses Servers.',
   'reset.linkBroken':
     'Dieser Link ist unvollständig. Öffne ihn noch einmal aus der Nachricht, die du bekommen hast.',
   'reset.linkUsed':

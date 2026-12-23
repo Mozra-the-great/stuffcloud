@@ -32,7 +32,7 @@ use crate::auth::{
     NewSession, Session, USER_KIND, User, actor, audit, end_all, insert_session, read_user,
     user_from,
 };
-use crate::passkeys::{has_usable_passkey, second_step_on};
+use crate::passkeys::{IsUsable, has_usable_passkey, second_step_on};
 use crate::second_factor::{
     forget_challenges, insert_challenge, is_active, purge_challenges, purge_pending_totp,
     purge_window_failures,
@@ -252,7 +252,7 @@ impl ResetOrigin {
 }
 
 /// What a login does once the password matched ([`Database::complete_password_login`]).
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy)]
 pub struct CheckedLogin<'a> {
     /// The session to start when the account has no second factor.
     pub session: &'a NewSession,
@@ -263,9 +263,8 @@ pub struct CheckedLogin<'a> {
     /// A new hash of the password with the current parameters, when the stored one was made
     /// with other ones.
     pub rehash: Option<&'a str>,
-    /// The relying party of the app address, if it can have passkeys: whether one of the account
-    /// can be the second step.
-    pub rp_id: Option<&'a str>,
+    /// Which passkeys can log in now: whether one of the account can be the second step.
+    pub is_usable: IsUsable<'a>,
 }
 
 /// Says whose login it is and leaves every hash out.
@@ -282,7 +281,7 @@ impl fmt::Debug for CheckedLogin<'_> {
 pub struct SecondStepMethods {
     /// A code of the authenticator app.
     pub totp: bool,
-    /// A passkey of the current relying party.
+    /// A passkey that can log in now.
     pub passkey: bool,
 }
 
@@ -695,10 +694,7 @@ impl Database {
                 expires_at: insert_challenge(&tx, user_id, login.challenge, now)?,
                 methods: SecondStepMethods {
                     totp: is_active(&tx, user_id)?,
-                    passkey: match login.rp_id {
-                        Some(rp_id) => has_usable_passkey(&tx, user_id, rp_id, None)?,
-                        None => false,
-                    },
+                    passkey: has_usable_passkey(&tx, user_id, login.is_usable, None)?,
                 },
             }
         } else {

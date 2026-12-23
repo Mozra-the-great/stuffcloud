@@ -1207,7 +1207,7 @@ fn the_debug_output_shows_no_hash() {
         challenge: &hash(3),
         verified: &phc,
         rehash: Some(&phc),
-        rp_id: None,
+        is_usable: &|_passkey| false,
     };
     assert_eq!(format!("{checked:?}"), "CheckedLogin { user_id: 7, .. }");
 }

@@ -8101,7 +8101,7 @@
           },
           "usable": {
             "type": "boolean",
-            "description": "Whether it works at the current app address: false after the host of the address changed."
+            "description": "Whether it logs in: false after the host of the app address changed, and for a passkey with a\nkey this version cannot check (Ed25519). Remove such a passkey and add its device again."
           }
         }
       },

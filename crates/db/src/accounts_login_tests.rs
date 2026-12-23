@@ -86,7 +86,7 @@ fn complete(
             challenge: &hash(token.wrapping_add(50)),
             verified,
             rehash,
-            rp_id: Some("app.example.com"),
+            is_usable: &|_passkey| true,
         },
         &T,
         now,

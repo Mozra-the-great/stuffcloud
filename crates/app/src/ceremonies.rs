@@ -8,10 +8,14 @@
 //!   started by a session is finished by that session only.
 //! - Its age is checked with the clock of the app; one that seems to be from the future (the clock
 //!   was set back) is dropped, never kept longer than [`CEREMONY_TTL_MS`].
-//! - Their number is bounded, for each client address or session and in all. The oldest goes for
-//!   a new one, never the new one: a full table refuses nobody. The ceremonies of strangers (the
-//!   logins) and those of sessions are in **separate** tables, so a flood of logins that nobody
-//!   finishes cannot push out the registration or step-up of a person who is logged in.
+//! - Their number is bounded, for each client address, session and account and in all. The oldest
+//!   goes for a new one, never the new one: a full table refuses nobody. The ceremonies of strangers
+//!   (the logins) and those of sessions are in **separate** tables, so a flood of logins that nobody
+//!   finishes cannot push out the registration or step-up of a person who is logged in. Nor can one
+//!   account that logs in again and again: all its sessions share [`CEREMONIES_PER_ACCOUNT`] places.
+//! - A ceremony of a session that has ended is worth nothing, as only that session can answer it. It
+//!   is dropped when its account opens the next one ([`Ceremonies::open_in_session`]), however the
+//!   session ended, or when it expires.
 
 use std::fmt;
 use std::sync::{Mutex, MutexGuard, PoisonError};
@@ -24,6 +28,8 @@ use stuffcloud_db::TokenHash;
 pub const LOGINS_PER_CLIENT: usize = 64;
 /// Most open registrations and step-ups of one session (tabs of one browser).
 pub const CEREMONIES_PER_SESSION: usize = 4;
+/// Most open registrations and step-ups of one account, over all its sessions.
+pub const CEREMONIES_PER_ACCOUNT: usize = 16;
 /// Most open ceremonies of each of the two tables.
 pub const CAPACITY: usize = 4096;
 
@@ -41,14 +47,9 @@ pub enum Purpose {
         challenge: TokenHash,
     },
     /// The step-up of a session.
-    StepUp {
-        /// The session.
-        session_id: i64,
-    },
+    StepUp,
     /// A new passkey for the account of a session.
     Registration {
-        /// The session.
-        session_id: i64,
         /// The user handle the passkey is made with.
         user_handle: [u8; USER_HANDLE_BYTES],
     },
@@ -60,7 +61,7 @@ impl fmt::Debug for Purpose {
         f.write_str(match self {
             Self::Login => "Login",
             Self::SecondStep { .. } => "SecondStep",
-            Self::StepUp { .. } => "StepUp",
+            Self::StepUp => "StepUp",
             Self::Registration { .. } => "Registration",
         })
     }
@@ -84,6 +85,29 @@ impl fmt::Debug for Ceremony {
     }
 }
 
+/// The session that started a ceremony, and its account.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Starter {
+    /// The account.
+    pub user_id: i64,
+    /// The session.
+    pub session_id: i64,
+}
+
+/// Whether two owners share a number of places, and how many.
+type Share<K> = (fn(&K, &K) -> bool, usize);
+
+/// The places of a client address.
+const LOGIN_SHARES: &[Share<Bucket>] = &[(|one, other| one == other, LOGINS_PER_CLIENT)];
+/// The places of a session, then those of its account.
+const SESSION_SHARES: &[Share<Starter>] = &[
+    (|one, other| one == other, CEREMONIES_PER_SESSION),
+    (
+        |one, other| one.user_id == other.user_id,
+        CEREMONIES_PER_ACCOUNT,
+    ),
+];
+
 #[derive(Debug)]
 struct Entry<K> {
     token: TokenHash,
@@ -99,17 +123,17 @@ fn is_open(opened_at: i64, now: i64) -> bool {
 
 /// The ceremonies of one kind of owner, oldest first.
 #[derive(Debug)]
-struct Table<K> {
+struct Table<K: 'static> {
     entries: Mutex<Vec<Entry<K>>>,
-    per_owner: usize,
+    shares: &'static [Share<K>],
     capacity: usize,
 }
 
-impl<K: Copy + Eq> Table<K> {
-    const fn new(per_owner: usize, capacity: usize) -> Self {
+impl<K> Table<K> {
+    const fn new(shares: &'static [Share<K>], capacity: usize) -> Self {
         Self {
             entries: Mutex::new(Vec::new()),
-            per_owner,
+            shares,
             capacity,
         }
     }
@@ -118,33 +142,29 @@ impl<K: Copy + Eq> Table<K> {
         self.entries.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn open(&self, token: TokenHash, owner: K, ceremony: Ceremony, now: i64) {
+    /// Opens a ceremony, after dropping the expired ones and those of the owners that `is_over`.
+    fn open(&self, new: Entry<K>, is_over: impl Fn(&K) -> bool) {
         let mut entries = self.lock();
-        entries.retain(|entry| is_open(entry.opened_at, now));
-        let own = entries.iter().filter(|entry| entry.owner == owner).count();
-        let oldest = if own >= self.per_owner {
-            entries.iter().position(|entry| entry.owner == owner)
-        } else if entries.len() >= self.capacity {
-            Some(0)
-        } else {
-            None
-        };
+        entries.retain(|entry| is_open(entry.opened_at, new.opened_at) && !is_over(&entry.owner));
+        let crowded = self.shares.iter().find_map(|(same, places)| {
+            let mut own = (0..)
+                .zip(entries.iter())
+                .filter_map(|(at, entry): (usize, _)| same(&entry.owner, &new.owner).then_some(at));
+            let oldest = own.next()?;
+            (own.count().saturating_add(1) >= *places).then_some(oldest)
+        });
+        let oldest = crowded.or_else(|| (entries.len() >= self.capacity).then_some(0));
         if let Some(oldest) = oldest {
             let _evicted = entries.remove(oldest);
         }
-        entries.push(Entry {
-            token,
-            owner,
-            opened_at: now,
-            ceremony,
-        });
+        entries.push(new);
     }
 
-    fn take(&self, token: &TokenHash, now: i64) -> Option<Ceremony> {
+    fn take(&self, token: &TokenHash, now: i64) -> Option<Entry<K>> {
         let mut entries = self.lock();
         let at = entries.iter().position(|entry| entry.token == *token)?;
         let entry = entries.remove(at);
-        is_open(entry.opened_at, now).then_some(entry.ceremony)
+        is_open(entry.opened_at, now).then_some(entry)
     }
 
     fn sweep(&self, now: i64) -> usize {
@@ -159,7 +179,7 @@ impl<K: Copy + Eq> Table<K> {
 #[derive(Debug)]
 pub struct Ceremonies {
     logins: Table<Bucket>,
-    sessions: Table<i64>,
+    sessions: Table<Starter>,
 }
 
 impl Default for Ceremonies {
@@ -173,29 +193,80 @@ impl Ceremonies {
     #[must_use]
     pub const fn with_capacity(capacity: usize) -> Self {
         Self {
-            logins: Table::new(LOGINS_PER_CLIENT, capacity),
-            sessions: Table::new(CEREMONIES_PER_SESSION, capacity),
+            logins: Table::new(LOGIN_SHARES, capacity),
+            sessions: Table::new(SESSION_SHARES, capacity),
         }
     }
 
     /// Opens a login of a client address ([`Purpose::Login`], [`Purpose::SecondStep`]).
     pub fn open_login(&self, token: TokenHash, client: Bucket, ceremony: Ceremony, now: i64) {
-        self.logins.open(token, client, ceremony, now);
+        let new = Entry {
+            token,
+            owner: client,
+            opened_at: now,
+            ceremony,
+        };
+        self.logins.open(new, |_client| false);
     }
 
-    /// Opens a ceremony of a session ([`Purpose::StepUp`], [`Purpose::Registration`]).
-    pub fn open_in_session(&self, token: TokenHash, session_id: i64, ceremony: Ceremony, now: i64) {
-        self.sessions.open(token, session_id, ceremony, now);
+    /// Opens a ceremony of a session ([`Purpose::StepUp`], [`Purpose::Registration`]). `live` are the
+    /// sessions the account has now: the ceremonies of its other ones are dropped.
+    pub fn open_in_session(
+        &self,
+        token: TokenHash,
+        starter: Starter,
+        live: &[i64],
+        ceremony: Ceremony,
+        now: i64,
+    ) {
+        let new = Entry {
+            token,
+            owner: starter,
+            opened_at: now,
+            ceremony,
+        };
+        self.sessions.open(new, |owner| {
+            owner.user_id == starter.user_id && !live.contains(&owner.session_id)
+        });
     }
 
     /// Takes an open login out: it cannot be answered again.
     pub fn take_login(&self, token: &TokenHash, now: i64) -> Option<Ceremony> {
-        self.logins.take(token, now)
+        self.logins.take(token, now).map(|entry| entry.ceremony)
     }
 
-    /// Takes an open ceremony of a session out: it cannot be answered again.
-    pub fn take_in_session(&self, token: &TokenHash, now: i64) -> Option<Ceremony> {
-        self.sessions.take(token, now)
+    /// Takes an open step-up out: it cannot be answered again. `None`, and it is gone all the same,
+    /// for a ceremony of another session or purpose.
+    pub fn take_step_up(
+        &self,
+        token: &TokenHash,
+        starter: Starter,
+        now: i64,
+    ) -> Option<[u8; CHALLENGE_BYTES]> {
+        let ceremony = self.take_of(token, starter, now)?;
+        (ceremony.purpose == Purpose::StepUp).then_some(ceremony.challenge)
+    }
+
+    /// Takes an open registration out, as [`Ceremonies::take_step_up`]: its challenge and the user
+    /// handle of the new passkey.
+    pub fn take_registration(
+        &self,
+        token: &TokenHash,
+        starter: Starter,
+        now: i64,
+    ) -> Option<([u8; CHALLENGE_BYTES], [u8; USER_HANDLE_BYTES])> {
+        let ceremony = self.take_of(token, starter, now)?;
+        match ceremony.purpose {
+            Purpose::Registration { user_handle } => Some((ceremony.challenge, user_handle)),
+            _ => None,
+        }
+    }
+
+    fn take_of(&self, token: &TokenHash, starter: Starter, now: i64) -> Option<Ceremony> {
+        self.sessions
+            .take(token, now)
+            .filter(|entry| entry.owner == starter)
+            .map(|entry| entry.ceremony)
     }
 
     /// Forgets the ceremonies nobody finished in time; returns how many.
@@ -216,6 +287,7 @@ impl Ceremonies {
 mod tests {
     use std::net::{IpAddr, Ipv4Addr};
 
+    use proptest::prelude::*;
     use stuffcloud_core::token::Token;
     use stuffcloud_db::token_hash;
 
@@ -231,6 +303,29 @@ mod tests {
         token_hash(&Token::from_bytes(bytes))
     }
 
+    fn starter(user_id: i64, session_id: i64) -> Starter {
+        Starter {
+            user_id,
+            session_id,
+        }
+    }
+
+    fn step_up(byte: u8) -> Ceremony {
+        Ceremony {
+            challenge: [byte; CHALLENGE_BYTES],
+            purpose: Purpose::StepUp,
+        }
+    }
+
+    fn registration(byte: u8) -> Ceremony {
+        Ceremony {
+            challenge: [byte; CHALLENGE_BYTES],
+            purpose: Purpose::Registration {
+                user_handle: [byte; USER_HANDLE_BYTES],
+            },
+        }
+    }
+
     fn login(byte: u8) -> Ceremony {
         Ceremony {
             challenge: [byte; CHALLENGE_BYTES],
@@ -242,6 +337,7 @@ mod tests {
     fn the_numbers_of_the_design() {
         assert_eq!(LOGINS_PER_CLIENT, 64);
         assert_eq!(CEREMONIES_PER_SESSION, 4);
+        assert_eq!(CEREMONIES_PER_ACCOUNT, 16);
         assert_eq!(CAPACITY, 4096);
     }
 
@@ -279,16 +375,16 @@ mod tests {
     #[test]
     fn logins_and_ceremonies_of_sessions_do_not_mix() {
         let ceremonies = Ceremonies::default();
-        let step_up = Ceremony {
-            challenge: [3; CHALLENGE_BYTES],
-            purpose: Purpose::StepUp { session_id: 7 },
-        };
+        let alice = starter(1, 7);
         ceremonies.open_login(token(1), client(1), login(1), 0);
-        ceremonies.open_in_session(token(2), 7, step_up, 0);
+        ceremonies.open_in_session(token(2), alice, &[7], step_up(3), 0);
         assert_eq!(ceremonies.sizes(), [1, 1]);
         assert_eq!(ceremonies.take_login(&token(2), 0), None);
-        assert_eq!(ceremonies.take_in_session(&token(1), 0), None);
-        assert_eq!(ceremonies.take_in_session(&token(2), 0), Some(step_up));
+        assert_eq!(ceremonies.take_step_up(&token(1), alice, 0), None);
+        assert_eq!(
+            ceremonies.take_step_up(&token(2), alice, 0),
+            Some([3; CHALLENGE_BYTES])
+        );
         assert_eq!(ceremonies.sizes(), [1, 0]);
     }
 
@@ -314,12 +410,104 @@ mod tests {
     #[test]
     fn a_session_has_four() {
         let ceremonies = Ceremonies::default();
+        let (one, other) = (starter(1, 7), starter(1, 8));
+        ceremonies.open_in_session(token(9), other, &[7, 8], step_up(1), 0);
         for number in 0..5 {
-            ceremonies.open_in_session(token(number), 7, login(1), 0);
+            ceremonies.open_in_session(token(number), one, &[7, 8], step_up(1), 0);
         }
-        assert_eq!(ceremonies.sizes(), [0, 4]);
-        assert_eq!(ceremonies.take_in_session(&token(0), 0), None);
-        assert!(ceremonies.take_in_session(&token(1), 0).is_some());
+        assert_eq!(ceremonies.sizes(), [0, 5]);
+        assert_eq!(ceremonies.take_step_up(&token(0), one, 0), None);
+        assert!(ceremonies.take_step_up(&token(1), one, 0).is_some());
+        assert!(ceremonies.take_step_up(&token(9), other, 0).is_some());
+    }
+
+    #[test]
+    fn an_account_has_sixteen_and_pushes_out_only_its_own_oldest() {
+        let ceremonies = Ceremonies::default();
+        let live: Vec<i64> = (0..100).collect();
+        let bob = starter(2, 500);
+        ceremonies.open_in_session(token(1000), bob, &[500], step_up(1), 0);
+        // Three each, so no session is at its own limit.
+        for number in 0..=CEREMONIES_PER_ACCOUNT {
+            let session = i64::try_from(number / 3).unwrap();
+            ceremonies.open_in_session(token(number), starter(1, session), &live, step_up(1), 0);
+        }
+        assert_eq!(ceremonies.sizes(), [0, CEREMONIES_PER_ACCOUNT + 1]);
+        assert_eq!(ceremonies.take_step_up(&token(0), starter(1, 0), 0), None);
+        for number in 1..=CEREMONIES_PER_ACCOUNT {
+            let alice = starter(1, i64::try_from(number / 3).unwrap());
+            assert!(
+                ceremonies.take_step_up(&token(number), alice, 0).is_some(),
+                "{number}"
+            );
+        }
+        assert!(ceremonies.take_step_up(&token(1000), bob, 0).is_some());
+    }
+
+    /// #400: an account that logs in, starts four ceremonies and logs in again filled the table.
+    #[test]
+    fn one_account_cannot_fill_the_table() {
+        let ceremonies = Ceremonies::default();
+        let bob = starter(2, 5000);
+        ceremonies.open_in_session(token(9999), bob, &[5000], registration(1), 0);
+        for round in 0..1100_i64 {
+            for step in 0..4 {
+                let number = usize::try_from(round * 4 + step).unwrap();
+                let alice = starter(1, round);
+                ceremonies.open_in_session(token(number), alice, &[round], step_up(1), 0);
+            }
+        }
+        // The ceremonies of the sessions before are gone.
+        assert_eq!(ceremonies.sizes(), [0, 1 + CEREMONIES_PER_SESSION]);
+        assert!(ceremonies.take_registration(&token(9999), bob, 0).is_some());
+    }
+
+    #[test]
+    fn a_new_ceremony_drops_those_of_the_ended_sessions_of_its_account_only() {
+        let ceremonies = Ceremonies::default();
+        let (ended, kept, bob) = (starter(1, 7), starter(1, 8), starter(2, 9));
+        for (number, owner) in [(1, ended), (2, kept), (3, bob)] {
+            let live = [owner.session_id, 7];
+            ceremonies.open_in_session(token(number), owner, &live, step_up(1), 0);
+        }
+        assert_eq!(ceremonies.sizes(), [0, 3]);
+        ceremonies.open_in_session(token(4), kept, &[8], step_up(1), 0);
+        assert_eq!(ceremonies.sizes(), [0, 3]);
+        assert_eq!(ceremonies.take_step_up(&token(1), ended, 0), None);
+        for (number, owner) in [(2, kept), (3, bob), (4, kept)] {
+            assert!(
+                ceremonies.take_step_up(&token(number), owner, 0).is_some(),
+                "{number}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_ceremony_answers_its_own_purpose_session_and_account_only() {
+        let alice = starter(1, 7);
+        for other in [alice, starter(1, 8), starter(2, 7)] {
+            let is_own = other == alice;
+            let ceremonies = Ceremonies::default();
+            let open = |number, ceremony| {
+                ceremonies.open_in_session(token(number), alice, &[7], ceremony, 0);
+            };
+            open(1, step_up(1));
+            open(2, registration(2));
+            open(3, step_up(3));
+            open(4, registration(4));
+            assert_eq!(
+                ceremonies.take_step_up(&token(1), other, 0),
+                is_own.then_some([1; CHALLENGE_BYTES])
+            );
+            assert_eq!(
+                ceremonies.take_registration(&token(2), other, 0),
+                is_own.then_some(([2; CHALLENGE_BYTES], [2; USER_HANDLE_BYTES]))
+            );
+            assert_eq!(ceremonies.take_registration(&token(3), other, 0), None);
+            assert_eq!(ceremonies.take_step_up(&token(4), other, 0), None);
+            // Each was taken out, right or wrong.
+            assert_eq!(ceremonies.sizes(), [0, 0]);
+        }
     }
 
     #[test]
@@ -344,13 +532,13 @@ mod tests {
         // The first has expired, so nothing has to be pushed out.
         ceremonies.open_login(token(3), client(3), login(3), CEREMONY_TTL_MS);
         assert_eq!(ceremonies.sizes(), [2, 0]);
-        ceremonies.open_in_session(token(4), 7, login(4), 0);
+        ceremonies.open_in_session(token(4), starter(1, 7), &[7], step_up(4), 0);
         assert_eq!(ceremonies.sweep(CEREMONY_TTL_MS - 1), 1);
         // That was the third: the clock went back before its start, so its age is unknown.
         assert_eq!(ceremonies.sizes(), [1, 1]);
         assert_eq!(ceremonies.sweep(CEREMONY_TTL_MS), 1);
         assert_eq!(ceremonies.sizes(), [1, 0]);
-        ceremonies.open_in_session(token(5), 7, login(5), 1);
+        ceremonies.open_in_session(token(5), starter(1, 7), &[7], step_up(5), 1);
         assert_eq!(ceremonies.sweep(CEREMONY_TTL_MS + 1), 2);
         assert_eq!(ceremonies.sizes(), [0, 0]);
     }
@@ -366,10 +554,9 @@ mod tests {
                 },
                 "SecondStep",
             ),
-            (Purpose::StepUp { session_id: 1 }, "StepUp"),
+            (Purpose::StepUp, "StepUp"),
             (
                 Purpose::Registration {
-                    session_id: 1,
                     user_handle: [1; USER_HANDLE_BYTES],
                 },
                 "Registration",
@@ -384,6 +571,186 @@ mod tests {
                 format!("{ceremony:?}"),
                 format!("Ceremony {{ purpose: {name}, .. }}")
             );
+        }
+    }
+
+    /// A thing that happens to the ceremonies. Accounts, sessions and tokens are small numbers, so
+    /// the steps meet; session `n` belongs to account `n % 2`.
+    #[derive(Debug, Clone, Copy)]
+    enum Step {
+        Login {
+            client: u8,
+        },
+        Confirm {
+            session: i64,
+        },
+        Register {
+            session: i64,
+        },
+        /// Any token is tried as any purpose by any session.
+        TakeLogin {
+            token: usize,
+        },
+        TakeConfirm {
+            token: usize,
+            session: i64,
+        },
+        TakeRegistration {
+            token: usize,
+            session: i64,
+        },
+        End {
+            session: i64,
+        },
+        Wait {
+            millis: i64,
+        },
+        Sweep,
+    }
+
+    fn steps() -> impl Strategy<Value = Vec<Step>> {
+        let session = 0..12_i64;
+        let token = 0..60_usize;
+        let step = prop_oneof![
+            2 => (0..3_u8).prop_map(|client| Step::Login { client }),
+            3 => session.clone().prop_map(|session| Step::Confirm { session }),
+            3 => session.clone().prop_map(|session| Step::Register { session }),
+            1 => token.clone().prop_map(|token| Step::TakeLogin { token }),
+            2 => (token.clone(), session.clone())
+                .prop_map(|(token, session)| Step::TakeConfirm { token, session }),
+            2 => (token, session.clone())
+                .prop_map(|(token, session)| Step::TakeRegistration { token, session }),
+            1 => session.prop_map(|session| Step::End { session }),
+            1 => (0..=CEREMONY_TTL_MS).prop_map(|millis| Step::Wait { millis }),
+            1 => Just(Step::Sweep),
+        ];
+        proptest::collection::vec(step, 1..120)
+    }
+
+    /// What the test knows of a ceremony it opened.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    enum Kind {
+        Login,
+        StepUp(i64),
+        Registration(i64),
+    }
+
+    fn owner_of(session: i64) -> Starter {
+        starter(session % 2, session)
+    }
+
+    proptest! {
+        /// Whatever happens in whatever order: an answer is accepted at most once, within five
+        /// minutes, for the purpose, session and account it was started for; and nobody has more
+        /// places than their share. (An accepted one was opened: the challenge is its number.)
+        #[test]
+        fn a_ceremony_is_answered_once_and_only_for_what_it_was_started_for(steps in steps()) {
+            const ROOM: usize = 24;
+            let ceremonies = Ceremonies::with_capacity(ROOM);
+            // By number: what it is, when it was opened, whether it was tried.
+            let mut opened: Vec<(Kind, i64, bool)> = Vec::new();
+            let mut live: Vec<i64> = (0..12).collect();
+            let mut now = 0_i64;
+            for step in steps {
+                let number = opened.len();
+                let byte = u8::try_from(number).unwrap();
+                match step {
+                    Step::Login { client: from } => {
+                        ceremonies.open_login(token(number), client(from), login(byte), now);
+                        opened.push((Kind::Login, now, false));
+                    }
+                    Step::Confirm { session } | Step::Register { session } => {
+                        // A session that ended opens nothing: its request is refused before.
+                        if !live.contains(&session) {
+                            continue;
+                        }
+                        let (ceremony, kind) = if matches!(step, Step::Confirm { .. }) {
+                            (step_up(byte), Kind::StepUp(session))
+                        } else {
+                            (registration(byte), Kind::Registration(session))
+                        };
+                        let owner = owner_of(session);
+                        ceremonies.open_in_session(token(number), owner, &live, ceremony, now);
+                        opened.push((kind, now, false));
+                        // It is the newest, so it never makes way for itself.
+                        prop_assert!(ceremonies.sessions.lock().iter().any(|e| e.token == token(number)));
+                        prop_assert!(ceremonies.sessions.lock().iter().all(
+                            |e| e.owner.user_id != owner.user_id || live.contains(&e.owner.session_id)
+                        ));
+                    }
+                    Step::TakeLogin { token: at }
+                    | Step::TakeConfirm { token: at, .. }
+                    | Step::TakeRegistration { token: at, .. } => {
+                        let (taken, asked) = match step {
+                            Step::TakeConfirm { session, .. } => (
+                                ceremonies.take_step_up(&token(at), owner_of(session), now),
+                                Kind::StepUp(session),
+                            ),
+                            Step::TakeRegistration { session, .. } => (
+                                ceremonies
+                                    .take_registration(&token(at), owner_of(session), now)
+                                    .map(|(challenge, _handle)| challenge),
+                                Kind::Registration(session),
+                            ),
+                            _ => (
+                                ceremonies.take_login(&token(at), now).map(|c| c.challenge),
+                                Kind::Login,
+                            ),
+                        };
+                        if let Some(challenge) = taken {
+                            prop_assert_eq!(challenge, [u8::try_from(at).unwrap(); CHALLENGE_BYTES]);
+                            let (kind, since, tried) = opened[at];
+                            prop_assert_eq!(kind, asked);
+                            prop_assert!(!tried);
+                            prop_assert!(now.saturating_sub(since) < CEREMONY_TTL_MS);
+                        }
+                        // Tried in its own table, it is gone whatever the answer was.
+                        if let Some(entry) = opened.get_mut(at)
+                            && (entry.0 == Kind::Login) == (asked == Kind::Login)
+                        {
+                            entry.2 = true;
+                        }
+                    }
+                    Step::End { session } => live.retain(|other| *other != session),
+                    Step::Wait { millis } => now = now.saturating_add(millis),
+                    Step::Sweep => {
+                        let _gone = ceremonies.sweep(now);
+                        prop_assert!(ceremonies.sessions.lock().iter().all(|e| now.saturating_sub(e.opened_at) < CEREMONY_TTL_MS));
+                    }
+                }
+                let [logins, sessions] = ceremonies.sizes();
+                prop_assert!(logins <= ROOM && sessions <= ROOM);
+                for user_id in 0..2 {
+                    let own = ceremonies.sessions.lock().iter().filter(|e| e.owner.user_id == user_id).count();
+                    prop_assert!(own <= CEREMONIES_PER_ACCOUNT);
+                }
+                for session in 0..12 {
+                    let own = ceremonies.sessions.lock().iter().filter(|e| e.owner.session_id == session).count();
+                    prop_assert!(own <= CEREMONIES_PER_SESSION);
+                }
+            }
+        }
+
+        /// The first of four in a session is still there after the other three.
+        #[test]
+        fn a_right_answer_in_time_is_accepted(
+            before in 0..CEREMONIES_PER_SESSION,
+            wait in 0..CEREMONY_TTL_MS,
+            is_registration in any::<bool>(),
+        ) {
+            let ceremonies = Ceremonies::default();
+            let alice = starter(1, 7);
+            let ceremony = if is_registration { registration(9) } else { step_up(9) };
+            ceremonies.open_in_session(token(99), alice, &[7], ceremony, 0);
+            for number in 0..before {
+                ceremonies.open_in_session(token(number), alice, &[7], step_up(1), wait);
+            }
+            let is_accepted = if is_registration {
+                ceremonies.take_registration(&token(99), alice, wait).is_some()
+            } else {
+                ceremonies.take_step_up(&token(99), alice, wait).is_some()
+            };
+            prop_assert!(is_accepted);
         }
     }
 }

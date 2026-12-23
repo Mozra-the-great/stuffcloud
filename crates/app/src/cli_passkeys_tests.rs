@@ -10,6 +10,7 @@ use stuffcloud_db::{NewPasskey, NewSession, Rotation, token_hash};
 
 use super::*;
 use crate::config::MapEnvironment;
+use crate::passkeys::tests::es256;
 
 fn call(args: &[&str], env: &MapEnvironment) -> (u8, String, String) {
     let args: Vec<String> = args.iter().map(|arg| (*arg).to_owned()).collect();
@@ -66,7 +67,7 @@ fn add(db: &Database, user_id: i64, byte: u8) {
                 user_id,
                 public_id: PasskeyId::from_bytes([byte; 16]),
                 credential_id: vec![byte; 16],
-                public_key: vec![byte],
+                public_key: es256(),
                 user_handle: vec![7; 64],
                 rp_id: "app.example.com".to_owned(),
                 name: PasskeyName::parse(&format!("Key {byte}")).unwrap(),

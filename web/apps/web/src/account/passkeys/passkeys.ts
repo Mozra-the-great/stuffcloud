@@ -1,5 +1,6 @@
 import type { components } from '@stuffcloud/api-client';
 import { isProblem, isRecord } from '../answers.ts';
+import type { PasskeysKey } from '../../i18n/pages/passkeys.ts';
 import { ceremonyOf, CLOSE_BEFORE_MS, type Ceremony, type PasskeyTrouble } from '../ceremony.ts';
 import { refusedOf, type Refused } from '../second-factor/second-factor.ts';
 import { tokenParams, type SessionStore } from '../session.ts';
@@ -20,9 +21,18 @@ export interface Passkey {
   readonly used: Date | undefined;
   /** Whether it was synced between devices; one that is not is lost with its device. */
   readonly synced: boolean;
-  /** Whether it works at the address of the app; `host` is the one it was made for. */
+  /** Whether it logs in: `stateText` says why not. `host` is the address it was made for. */
   readonly usable: boolean;
   readonly host: string;
+}
+
+/** What the list says about a passkey; `hostname` is the one of the page. */
+export function stateText(passkey: Passkey, hostname: string): PasskeysKey {
+  if (passkey.usable) {
+    return passkey.synced ? 'passkeys.synced' : 'passkeys.notSynced';
+  }
+  // Made for this address and not usable all the same: the server cannot check its key (ADR 0034).
+  return passkey.host === hostname ? 'passkeys.oldKey' : 'passkeys.otherHost';
 }
 
 function passkeyOf(document: unknown): Passkey | undefined {

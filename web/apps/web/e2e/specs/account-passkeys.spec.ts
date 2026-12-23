@@ -298,6 +298,28 @@ for (const [why, text] of [
   });
 }
 
+test('a passkey whose kind of key the server cannot check', async ({
+  page,
+  api,
+  a11y,
+  baseURL,
+}) => {
+  await stubPasskeys(page);
+  api.signedIn = true;
+  api.passkeys.push(
+    laptop(),
+    knownPasskey(2, 'Old key', 'b2xk', {
+      usable: false,
+      rp_id: new URL(baseURL ?? '').hostname,
+    }),
+  );
+  await page.goto(PATH);
+  await expect(page.getByText('this server cannot check its kind of key')).toBeVisible();
+  await expect(page.getByText('Made for')).toHaveCount(0);
+  await a11y.check(page, 'passkeys, a key that cannot be checked');
+  await expectKeyboardOnly(page, 'passkeys, a key that cannot be checked');
+});
+
 test('rename, the last way in, the limit and an address that has changed', async ({
   page,
   api,

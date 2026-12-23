@@ -236,13 +236,13 @@ export const en = {
   'admin.resetLink.what':
     'The link works once, for an hour. An older one of the account stops working. When it is used, the account is signed out everywhere and its API tokens are revoked.',
   'admin.resetLink.login': 'Login name of the account',
-  'admin.resetLink.hint': 'Not for admins and service accounts.',
+  'admin.resetLink.hint': 'Not for admins, former admins and service accounts.',
   'admin.resetLink.create': 'Create the link',
   'admin.resetLink.invalid':
     'Enter a login name: 3 to 32 small letters, digits, dots, hyphens and underscores, with a letter or digit at both ends.',
   'admin.resetLink.unknown': 'No account has this login name.',
   'admin.resetLink.host':
-    'The server makes no link for this account here. For an admin only the operator can, on the machine of the server: stuffcloud-app reset-link. A service account has no password.',
+    'The server makes no link for this account here. For somebody who is or was an admin, only the operator can, on the machine of the server: stuffcloud-app reset-link. A service account has no password.',
   'admin.resetLink.lost':
     'The server did not answer. If it made a link, nobody has it. Create one again: the older one stops working then.',
   'admin.resetLink.ready': 'The link for {login} is ready',
@@ -591,13 +591,13 @@ export const de: Readonly<Record<keyof typeof en, Message>> = {
   'admin.resetLink.what':
     'Der Link funktioniert einmal, eine Stunde lang. Ein älterer des Kontos funktioniert dann nicht mehr. Wird er benutzt, wird das Konto überall abgemeldet und seine API-Tokens werden widerrufen.',
   'admin.resetLink.login': 'Anmeldename des Kontos',
-  'admin.resetLink.hint': 'Nicht für Admins und Dienstkonten.',
+  'admin.resetLink.hint': 'Nicht für Admins, ehemalige Admins und Dienstkonten.',
   'admin.resetLink.create': 'Link erstellen',
   'admin.resetLink.invalid':
     'Gib einen Anmeldenamen ein: 3 bis 32 Kleinbuchstaben, Ziffern, Punkte, Bindestriche und Unterstriche, an beiden Enden ein Buchstabe oder eine Ziffer.',
   'admin.resetLink.unknown': 'Kein Konto hat diesen Anmeldenamen.',
   'admin.resetLink.host':
-    'Für dieses Konto erstellt der Server hier keinen Link. Für einen Admin kann das nur der Betreiber, auf dem Rechner des Servers: stuffcloud-app reset-link. Ein Dienstkonto hat kein Passwort.',
+    'Für dieses Konto erstellt der Server hier keinen Link. Für jemanden, der Admin ist oder war, kann das nur der Betreiber, auf dem Rechner des Servers: stuffcloud-app reset-link. Ein Dienstkonto hat kein Passwort.',
   'admin.resetLink.lost':
     'Der Server hat nicht geantwortet. Falls er einen Link erstellt hat, hat ihn niemand. Erstelle noch einmal einen: Der ältere funktioniert dann nicht mehr.',
   'admin.resetLink.ready': 'Der Link für {login} ist fertig',

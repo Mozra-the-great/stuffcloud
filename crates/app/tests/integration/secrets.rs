@@ -424,6 +424,11 @@ async fn putting_the_right_document_repairs_a_changed_row() {
             json!({"season": "off"}),
             json!({"season": "auto"}),
         ),
+        (
+            "tools",
+            json!({"disabled": ["jwt"]}),
+            json!({"disabled": []}),
+        ),
         ("smtp", smtp_body(), other_smtp),
     ] {
         let path = format!("/api/v1/settings/{group}");

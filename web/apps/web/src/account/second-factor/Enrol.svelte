@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Button, Input } from '@mozra-the-great/kern';
+  import { Button, CodeField } from '@mozra-the-great/kern';
   import CopyButton from '../../app/CopyButton.svelte';
   import { t } from '../../i18n/pages/second-factor.ts';
   import { readCode } from '../code.ts';
@@ -79,15 +79,13 @@
       }}
       {send}
     >
-      <Input
+      <CodeField
         label={t('login.totp')}
         hint={t('login.totpHint')}
         name="code"
-        autocomplete="one-time-code"
-        inputmode="numeric"
-        placeholder="000-000"
+        groups={[3, 3]}
         error={error === undefined ? '' : t(error)}
-        oninput={() => {
+        onchange={() => {
           error = undefined;
         }}
         bind:value={text}

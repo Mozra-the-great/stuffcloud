@@ -20,7 +20,7 @@ stuffcloud is, an ADR says *why* a core choice was made and what it costs.
 | [0009](0009-zone-model-and-shared-domain-isolation.md) | Zone model: per-site visibility, per-zone policy, app on a shared domain | Accepted (visibility of anonymous and signed-in sites: addendum 2026-11-19) | 2026-11-16 |
 | [0010](0010-api-first-and-configuration-as-code.md) | API-first and configuration as code | Accepted (write-only secrets: addendum 2026-11-19, how they are built, bound to their server, entering one again and changed rows: 2026-12-23) | 2026-11-16 |
 | [0011](0011-spa-routing-and-i18n.md) | SPA routing, focus management and internationalisation | Accepted (the tools' own texts load with the tool: addendum 2026-12-09) | 2026-11-19 |
-| [0012](0012-tool-registry-and-worker-pool.md) | Tool registry, manifest schema and worker pool | Accepted (a tool's own texts: addendum 2026-12-09) | 2026-11-19 |
+| [0012](0012-tool-registry-and-worker-pool.md) | Tool registry, manifest schema and worker pool | Partly superseded by ADR 0038 (decision 7, the admin toggle replaces the file) (a tool's own texts: addendum 2026-12-09) | 2026-11-19 |
 | [0013](0013-pdf-tools.md) | PDF tools: engines, workers, what a new file keeps, limits | Accepted | 2026-11-19 |
 | [0014](0014-frontend-components-from-shared-design-kit.md) | Frontend components from the shared design kit kern | Partly superseded by ADR 0016 (decision 4, the design source, and the generated `tokens.css` of decision 3) | 2026-11-26 |
 | [0015](0015-optional-mailer.md) | The optional mailer: the `smtp` settings group, TLS, an in-memory queue, reset by e-mail | Partly superseded by ADR 0026 (decision 1 in part, who writes the `smtp` group; the "no escalation" reasoning). The `ring` provider stays, post-quantum as a residual risk: addendum 2026-12-09 | 2026-11-26 |
@@ -45,6 +45,7 @@ stuffcloud is, an ADR says *why* a core choice was made and what it costs.
 | [0035](0035-audit-log.md) | The audit log can be read by an admin with a permission of its own, and only its age removes a row; the retention is deployment configuration | Partly superseded by ADR 0039 (the row of a counter) | 2026-12-23 |
 | [0036](0036-refusals-name-the-token.md) | The audit row of a refusal names the API token | Accepted (a second token may never be named: addendum 2026-12-23) | 2026-12-23 |
 | [0037](0037-former-admins.md) | An account that was an admin gets reset links only from the host; its tokens beyond the role and its invitations end with the role | Accepted | 2026-12-23 |
+| [0038](0038-tool-switches.md) | Tools are switched off by a settings group that can only take tools away; host command for all settings groups | Accepted | 2026-12-23 |
 | [0039](0039-attempts-of-a-session.md) | What refused attempts of a session leave in the audit log, and a limit for starts of an authenticator enrolment | Accepted | 2026-12-23 |
 
 ADRs 0001 to 0007 were written together (2026-11-16, issue

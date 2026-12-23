@@ -41,9 +41,10 @@ use crate::secrets_api::{REWRAP_PATH, SECRETS_PATH, get_secrets_status, rewrap_s
 use crate::sessions::{SESSION_PATH, SESSIONS_PATH, delete_session, delete_sessions, get_session};
 use crate::settings::{
     APPEARANCE_PATH, RESERVED_NAMES_PATH, SIGNUP_PATH, SMTP_PATH, TOKENS_SETTINGS_PATH,
-    delete_appearance, delete_reserved_names, delete_signup, delete_smtp, delete_token_settings,
-    get_appearance, get_reserved_names, get_signup, get_smtp, get_token_settings, put_appearance,
-    put_reserved_names, put_signup, put_smtp, put_token_settings,
+    TOOL_SWITCHES_PATH, delete_appearance, delete_reserved_names, delete_signup, delete_smtp,
+    delete_token_settings, delete_tool_switches, get_appearance, get_reserved_names, get_signup,
+    get_smtp, get_token_settings, get_tool_switches, put_appearance, put_reserved_names,
+    put_signup, put_smtp, put_token_settings, put_tool_switches,
 };
 use crate::state::AppState;
 use crate::token_api::{
@@ -186,7 +187,18 @@ fn table(endpoints: Endpoints) -> Endpoints {
         .post(&v1(REWRAP_PATH), write_settings, rewrap_secrets)
         .get(&v1(APPEARANCE_PATH), Requirement::Public, get_appearance)
         .put(&v1(APPEARANCE_PATH), write_settings, put_appearance)
-        .delete(&v1(APPEARANCE_PATH), write_settings, delete_appearance);
+        .delete(&v1(APPEARANCE_PATH), write_settings, delete_appearance)
+        .get(
+            &v1(TOOL_SWITCHES_PATH),
+            Requirement::Public,
+            get_tool_switches,
+        )
+        .put(&v1(TOOL_SWITCHES_PATH), write_settings, put_tool_switches)
+        .delete(
+            &v1(TOOL_SWITCHES_PATH),
+            write_settings,
+            delete_tool_switches,
+        );
     token_table(passkey_table(endpoints))
 }
 

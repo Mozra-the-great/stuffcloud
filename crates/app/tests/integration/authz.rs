@@ -335,7 +335,7 @@ fn every_operation_of_the_document_has_a_declared_policy() {
 }
 
 /// Every declared route with the label of its requirement.
-const REQUIREMENTS: [(&str, &str, &str); 73] = [
+const REQUIREMENTS: [(&str, &str, &str); 76] = [
     ("/api/v1/account", "GET", "account:read"),
     (
         "/api/v1/account/password",
@@ -440,6 +440,9 @@ const REQUIREMENTS: [(&str, &str, &str); 73] = [
         "POST",
         "admin:tokens:write (step-up for a session)",
     ),
+    ("/api/v1/settings/tools", "DELETE", "admin:settings:write"),
+    ("/api/v1/settings/tools", "GET", "public"),
+    ("/api/v1/settings/tools", "PUT", "admin:settings:write"),
     ("/api/v1/settings/tokens", "DELETE", "admin:settings:write"),
     ("/api/v1/settings/tokens", "GET", "public"),
     ("/api/v1/settings/tokens", "PUT", "admin:settings:write"),

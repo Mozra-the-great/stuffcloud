@@ -13,7 +13,7 @@
 //! ```
 //!
 //! Only the resources that exist so far are accepted (the settings groups `reserved-names`,
-//! `signup`, `smtp`, `appearance` and `tokens`); every problem in the file is reported at once with a JSON Pointer, and
+//! `signup`, `smtp`, `appearance`, `tokens` and `tools`); every problem in the file is reported at once with a JSON Pointer, and
 //! the app refuses to start. The file never holds secrets (ADR 0010 decision 4). YAML
 //! arrives with the CLI's `validate`/`plan`/`apply` (H-13, #57), which shares this format.
 //! The first admin (`STUFFCLOUD_BOOTSTRAP_ADMIN_*`, the local break-glass admin) is created in
@@ -37,6 +37,7 @@ use stuffcloud_core::secret::{stored_in, values_in};
 use stuffcloud_core::session::Role;
 use stuffcloud_core::settings::{Appearance, ReservedNames, Signup, TokenLimits};
 use stuffcloud_core::smtp::Smtp;
+use stuffcloud_core::tool_switches::ToolSwitches;
 use stuffcloud_db::{BootstrapOutcome, Change, Database, DbError, NewAccount, TokenFields};
 
 use crate::config::{BOOTSTRAP_TOKEN_NAME, BootstrapToken, TokenFileProblem};
@@ -206,6 +207,11 @@ pub fn parse_file(bytes: &[u8]) -> Result<Vec<BootstrapWrite>, BootstrapError> {
                         Some((
                             TokenLimits::GROUP,
                             parse_resource::<TokenLimits>(document, &group_at),
+                        ))
+                    } else if group == ToolSwitches::GROUP {
+                        Some((
+                            ToolSwitches::GROUP,
+                            parse_resource::<ToolSwitches>(document, &group_at),
                         ))
                     } else {
                         None

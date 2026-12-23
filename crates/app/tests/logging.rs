@@ -232,7 +232,7 @@ async fn miss_audit_rows(state: &AppState) {
 
 /// Something else than the app changes the SMTP settings in the database `path`. Then the right ones are
 /// put back, as a dry run first: that is said once, without the content (#395).
-async fn repair(path: &Path, address: SocketAddr, valid: &str) {
+async fn repair(path: &Path, address: SocketAddr, valid: &str, log: &Buffer) {
     let _rows = rusqlite::Connection::open(path)
         .unwrap()
         .execute(
@@ -252,6 +252,8 @@ async fn repair(path: &Path, address: SocketAddr, valid: &str) {
             .await
             .unwrap();
         assert!(answer.starts_with("HTTP/1.1 200"), "{query}: {answer}");
+        let said = log.text().contains("had been changed outside the app");
+        assert_eq!(said, query.is_empty(), "a dry run replaces nothing");
     }
 }
 
@@ -347,7 +349,7 @@ async fn logs_contain_no_addresses_tokens_cookies_or_queries() {
     let issued = issue_token(address, &valid).await;
     // Secrets (#152), and what the start says when their key is gone or broken.
     send_secrets(address, &valid).await;
-    repair(&dir.path().join("log.sqlite3"), address, &valid).await;
+    repair(&dir.path().join("log.sqlite3"), address, &valid, &json).await;
     let key = lose_the_key(&secrets_of);
     stop.send(()).unwrap();
     server.await.unwrap().unwrap();

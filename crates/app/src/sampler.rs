@@ -189,14 +189,14 @@ impl<K: Eq + Hash> KeyedLimiter<K> {
         let interval = self.interval;
         let fresh = |last: &Instant| now.saturating_duration_since(*last) < interval;
         let mut state = self.state();
-        let known = state.last.get(&key).copied();
-        if known.as_ref().is_some_and(fresh) {
+        if state.last.get(&key).is_some_and(fresh) {
             return Admission::Repeated;
         }
         if state.pause.is_some_and(|pause| pause.holds(now)) {
             return Admission::Paused;
         }
-        if known.is_none() && state.last.len() >= self.capacity {
+        // A key of its own that is no longer fresh goes too, and so makes room for itself.
+        if state.last.len() >= self.capacity {
             state.last.retain(|_key, last| fresh(last));
             if state.last.len() >= self.capacity {
                 return Admission::Full;

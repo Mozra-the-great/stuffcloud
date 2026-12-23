@@ -474,8 +474,10 @@ Authentication
 Each tool is a **module with a manifest** (id, category, i18n keys for name, description
 and search keywords, sticker, lazy-loaded entry, `runsIn: client|server`, required browser
 capabilities, size budget; ADR 0012). The registry builds navigation, search and routes from the
-manifests, and a manifest that breaks the schema fails the build. Admins can disable tools (a
-configuration file until the admin toggle of A-09). All v1 tools run **client-side**; nothing is
+manifests, and a manifest that breaks the schema fails the build. Tools can be switched off,
+for a build in `tools.config.json` and by an admin in the settings group `tools` (`disabled`: a list of ids, public `GET`,
+`admin:settings:write` to change it; ADR 0038). Both only take tools away, and the app never waits for the setting (it does
+not read it yet). All v1 tools run **client-side**; nothing is
 uploaded: the schema requires `fileContent: "stays-in-browser"` and refuses `runsIn: "server"`.
 
 Library candidates (license must be verified per version before adoption):
@@ -757,8 +759,8 @@ configuration can be managed as code.
   host's database as the operator: `stuffcloud-app token list|get|put|rotate|revoke|revoke-all` and
   `service-account list|get|put|delete` (A-08) cover every token and service-account
   operation with the API's JSON documents, and a test keeps them in step with the OpenAPI
-  document (the settings group `tokens` is a listed exception: API and bootstrap file); so do
-  `user list|get|put` and `reset-link` for the accounts of persons (A-09).
+  document; so do `user list|get|put` and `reset-link` for the accounts of persons and
+  `settings get|put|delete <group>` for every settings group (A-09, ADR 0038).
 
 ### 10.6 Declarative configuration
 - A configuration file (`stuffcloud.yaml`, YAML or JSON, with a `version` field) lists the
@@ -883,8 +885,8 @@ zones:
   finder squares, mascot in the centre); the stuffcloud style needs error-correction
   level H and an automatic scan test, falling back to raw.
 - Destructive actions (delete site) need a typed confirmation; the 2FA code field is
-  shown as `000-000` over one real input (until kern has such a field, kern#246: a plain input with
-  that placeholder).
+  shown as `000-000` over one real input (kern's `CodeField`); it sends nothing by itself when the last
+  digit is there.
 - Accessibility: WCAG 2.2 AA contrast, full keyboard use, visible focus,
   `prefers-reduced-motion` disables all animation, decorative mascots are
   `aria-hidden`, touch targets >= 44 px. The checks (axe on every state in CI, keyboard map,
@@ -933,7 +935,7 @@ On every PR and push (`ci.yml`):
 | `test` | unit, property (proptest, 4096 cases, about 100 for the ones that open a database), regression and doc tests, in debug and release (one leg each, side by side); `--locked` everywhere |
 | `docs` | rustdoc without warnings or broken links |
 | `coverage` | `cargo-llvm-cov`, fails below 95 % of lines and of regions |
-| `mutants` | `cargo-mutants` on the lines the PR changes (all mutants on `main`); a surviving mutant fails |
+| `mutants` | `cargo-mutants` on the lines the PR changes (all mutants on `main`), built with the profile `mutants`; a surviving mutant fails |
 | `mutation-python` | `mutmut` over every `scripts/ci/*.py` (when a PR touches them, and on `main`), with line and branch coverage of the helpers first; `scripts/ci/mutation_gate.py` fails on a surviving mutant (ADR 0007, addendum) |
 | `web-mutants` | StrykerJS over the scoped `.ts` files of `web/apps/web` (`src/tools`, `src/pdf`, `src/images`, `src/account`) and `web/packages/tools` that the PR changes, with `--incremental`; any surviving mutant fails; never skips itself (ADR 0007, addendum) |
 | `fuzz` | every cargo-fuzz target for 2 minutes with AddressSanitizer, starting from the committed seeds and the nightly corpus |

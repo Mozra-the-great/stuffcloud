@@ -56,6 +56,11 @@
 //! stuffcloud-app secrets rewrap [--dry-run]
 //!                            encrypt every stored secret under the first key of the key file; safe
 //!                            to repeat. Restart the app with the new key file first
+//! stuffcloud-app settings get <group>
+//! stuffcloud-app settings put <group> [--dry-run] < document.json
+//! stuffcloud-app settings delete <group> [--dry-run]
+//!                            the settings groups (A-09, ADR 0038): `put` reads the document of the API
+//!                            from stdin, `delete` goes back to the defaults
 //! stuffcloud-app user list [--search <text>] [--role <role>] [--state <active|disabled>]
 //!                          [--limit <n>] [--after <login>]
 //! stuffcloud-app user get <login>
@@ -70,7 +75,7 @@
 //!
 //! These host commands are the command line of this phase (ADR 0020 point 12, ADR 0023): they
 //! work on the database of the host, so they need a shell on it, and they cover every token,
-//! service-account, account, audit log and passkey (but not the ceremonies, which need a browser) operation
+//! service-account, account, settings, audit log and passkey (but not the ceremonies, which need a browser) operation
 //! of the API (tests keep them in step with the OpenAPI document).
 //! The `stuffcloud` client over the API (H-13, #57) takes them over.
 //!
@@ -110,7 +115,7 @@ use crate::secrets::{KEY_FILE_VARIABLE, Stored, Vault, log_problems, protect_tot
 use crate::state::{AppState, Clock, SystemClock};
 use crate::tokens::issued;
 use crate::tokens::{self, Grantor, Owner, TokenRequest, new_secret};
-use crate::{bootstrap, cli_audit, cli_user, openapi, server, telemetry};
+use crate::{bootstrap, cli_audit, cli_settings, cli_user, openapi, server, telemetry};
 
 /// Success.
 pub const EXIT_OK: u8 = 0;
@@ -122,7 +127,7 @@ pub const EXIT_USAGE: u8 = 2;
 /// How long the health check waits for a connection and an answer.
 pub const HEALTHCHECK_TIMEOUT: Duration = Duration::from_secs(3);
 
-const USAGE: &str = "usage: stuffcloud-app [serve | healthcheck | openapi | permissions | reset-link <login> | 2fa-status <login> | 2fa-reset <login> | passkey list <login> | passkey get <login> <id> | passkey rename <login> <id> <name> [--dry-run] | passkey delete <login> <id> [--dry-run] | token list [<login>] | token get <login> <name> | token put <login> <name> [--scope <scope>]... [--expires <time>] [--dry-run] | token rotate <login> <name> [--dry-run] | token revoke <login> <name> [--dry-run] | token revoke-all <login> [--dry-run] | service-account list | service-account get <login> | service-account put <login> <role> [--dry-run] | service-account delete <login> [--dry-run] | user list [--search <text>] [--role <role>] [--state <state>] [--limit <n>] [--after <login>] | user get <login> | user put <login> <role> <state> [--dry-run] | user allow-reset-links <login> [--dry-run] | audit list [--actor <actor>] [--action <action>] [--kind <kind>] [--key <key>] [--category <category>] [--from <time>] [--until <time>] [--limit <n>] [--after <id>] | secrets generate-key <id> | secrets status | secrets rewrap [--dry-run] | version]";
+const USAGE: &str = "usage: stuffcloud-app [serve | healthcheck | openapi | permissions | reset-link <login> | 2fa-status <login> | 2fa-reset <login> | passkey list <login> | passkey get <login> <id> | passkey rename <login> <id> <name> [--dry-run] | passkey delete <login> <id> [--dry-run] | token list [<login>] | token get <login> <name> | token put <login> <name> [--scope <scope>]... [--expires <time>] [--dry-run] | token rotate <login> <name> [--dry-run] | token revoke <login> <name> [--dry-run] | token revoke-all <login> [--dry-run] | service-account list | service-account get <login> | service-account put <login> <role> [--dry-run] | service-account delete <login> [--dry-run] | user list [--search <text>] [--role <role>] [--state <state>] [--limit <n>] [--after <login>] | user get <login> | user put <login> <role> <state> [--dry-run] | user allow-reset-links <login> [--dry-run] | audit list [--actor <actor>] [--action <action>] [--kind <kind>] [--key <key>] [--category <category>] [--from <time>] [--until <time>] [--limit <n>] [--after <id>] | settings get <group> | settings put <group> [--dry-run] < <document> | settings delete <group> [--dry-run] | secrets generate-key <id> | secrets status | secrets rewrap [--dry-run] | version]";
 
 /// Runs the command given by `args` (without the program name).
 pub fn run<E: Environment + ?Sized>(
@@ -172,6 +177,12 @@ pub fn run<E: Environment + ?Sized>(
         [command, rest @ ..] if command == "audit" => {
             opened_command(env, |open| cli_audit::work(open, rest), out, err)
         }
+        [command, rest @ ..] if command == "settings" => opened_command(
+            env,
+            |open| cli_settings::work(open, &Vault::from_env(env), rest, &mut std::io::stdin()),
+            out,
+            err,
+        ),
         [command, rest @ ..] if command == "user" => {
             opened_command(env, |open| cli_user::work(open, rest), out, err)
         }
@@ -306,7 +317,7 @@ fn resource_command<E: Environment + ?Sized>(
 
 /// Runs a command that opens the database itself, once its arguments are known to be right, and
 /// prints its answer.
-fn opened_command<E: Environment + ?Sized>(
+pub(crate) fn opened_command<E: Environment + ?Sized>(
     env: &E,
     work: impl FnOnce(&Opener<'_>) -> Result<String, CommandError>,
     out: &mut dyn Write,

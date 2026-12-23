@@ -44,7 +44,7 @@
 
 <style>
   code {
-    max-width: var(--sc-content-width);
+    max-width: var(--k-width-content);
     padding: var(--k-space-3);
     font-family: var(--k-font-mono);
     background: var(--k-bg-sunken);

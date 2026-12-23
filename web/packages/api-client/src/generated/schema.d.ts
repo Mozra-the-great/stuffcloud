@@ -122,6 +122,23 @@ export interface paths {
         readonly patch?: never;
         readonly trace?: never;
     };
+    readonly "/api/v1/account/sign-in-changes": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        /** `GET /api/v1/account/sign-in-changes`. */
+        readonly get: operations["listSignInChanges"];
+        readonly put?: never;
+        readonly post?: never;
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
     readonly "/api/v1/account/totp": {
         readonly parameters: {
             readonly query?: never;
@@ -1936,6 +1953,23 @@ export interface components {
             readonly type: string;
         };
         /**
+         * @description What changed.
+         * @enum {string}
+         */
+        readonly SignInChange: "passkey_added" | "passkey_removed" | "totp_on" | "totp_off" | "recovery_codes_renewed" | "password_changed" | "password_reset" | "second_factor_reset";
+        /** @description A change to a way the account is logged in to. */
+        readonly SignInChangeEntry: {
+            /** @description When (RFC 3339, UTC). */
+            readonly at: string;
+            /** @description What changed. */
+            readonly kind: components["schemas"]["SignInChange"];
+        };
+        /** @description `GET /api/v1/account/sign-in-changes`. */
+        readonly SignInChanges: {
+            /** @description The changes, newest first: the last few of each kind. */
+            readonly changes: readonly components["schemas"]["SignInChangeEntry"][];
+        };
+        /**
          * @description Settings group `signup`. A group that was never written means the default mode,
          *     `invite-only`.
          */
@@ -3013,6 +3047,44 @@ export interface operations {
                 };
                 content: {
                     readonly "application/json": components["schemas"]["SecondFactorState"];
+                };
+            };
+            /** @description Not authenticated */
+            readonly 401: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The token lacks the scope account:read */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readonly listSignInChanges: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description The last changes to the ways the account is logged in to (passkeys, the authenticator app, the recovery codes, the password), newest first, a few of each kind: what and when, nothing else */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["SignInChanges"];
                 };
             };
             /** @description Not authenticated */

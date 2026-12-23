@@ -1,0 +1,148 @@
+//! Changes to the ways an account is logged in to (ADR 0040): what the owner is told, by mail and on
+//! the account page.
+//!
+//! A change has a kind and a time and nothing else: no name of a passkey, no address, no session. The
+//! owner knows what they did themselves, and whoever reads along learns nothing they could use.
+
+use std::fmt;
+
+use serde::Serialize;
+
+use crate::session::MINUTE_MS;
+
+/// What changed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum SignInChange {
+    /// A passkey was added.
+    PasskeyAdded,
+    /// A passkey was removed.
+    PasskeyRemoved,
+    /// An authenticator app was set up.
+    TotpOn,
+    /// The authenticator app was switched off.
+    TotpOff,
+    /// The recovery codes were replaced.
+    RecoveryCodesRenewed,
+    /// The password was changed by somebody who knew the old one.
+    PasswordChanged,
+    /// A new password was set with a reset link.
+    PasswordReset,
+    /// The operator switched the second factor off and removed the passkeys.
+    SecondFactorReset,
+}
+
+impl SignInChange {
+    /// Every kind.
+    pub const ALL: [Self; 8] = [
+        Self::PasskeyAdded,
+        Self::PasskeyRemoved,
+        Self::TotpOn,
+        Self::TotpOff,
+        Self::RecoveryCodesRenewed,
+        Self::PasswordChanged,
+        Self::PasswordReset,
+        Self::SecondFactorReset,
+    ];
+
+    /// The name in the API and in the database.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::PasskeyAdded => "passkey_added",
+            Self::PasskeyRemoved => "passkey_removed",
+            Self::TotpOn => "totp_on",
+            Self::TotpOff => "totp_off",
+            Self::RecoveryCodesRenewed => "recovery_codes_renewed",
+            Self::PasswordChanged => "password_changed",
+            Self::PasswordReset => "password_reset",
+            Self::SecondFactorReset => "second_factor_reset",
+        }
+    }
+
+    /// The kind with this name.
+    #[must_use]
+    pub fn parse(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|kind| kind.as_str() == name)
+    }
+}
+
+impl fmt::Display for SignInChange {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+/// How many changes of each kind an account keeps: the newest ones. Counted per kind, so that
+/// repeating one change pushes no other kind out of the list.
+pub const KEPT_PER_KIND: u32 = 5;
+
+/// How many mails about changes of one kind an account gets in [`MAIL_WINDOW_MS`]. Counted per kind,
+/// so that no other change can use up the mail about this one.
+pub const MAILS_PER_KIND: u32 = 3;
+
+/// The window of [`MAILS_PER_KIND`]: an hour.
+pub const MAIL_WINDOW_MS: i64 = 60 * MINUTE_MS;
+
+/// Whether a change is mailed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Mailing {
+    /// It is not: there were enough mails about this kind for now.
+    Skip,
+    /// It is.
+    Send,
+    /// It is, as the last one for now; the mail says so, so that silence is no surprise.
+    SendLast,
+}
+
+/// Whether to mail a change when `sent` mails about its kind lie in the window.
+#[must_use]
+pub const fn mailing(sent: u32) -> Mailing {
+    match MAILS_PER_KIND.saturating_sub(sent) {
+        0 => Mailing::Skip,
+        1 => Mailing::SendLast,
+        _ => Mailing::Send,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_names_are_the_ones_of_the_documents_and_read_back() {
+        let names: Vec<&str> = SignInChange::ALL.map(SignInChange::as_str).to_vec();
+        assert_eq!(
+            names,
+            [
+                "passkey_added",
+                "passkey_removed",
+                "totp_on",
+                "totp_off",
+                "recovery_codes_renewed",
+                "password_changed",
+                "password_reset",
+                "second_factor_reset",
+            ]
+        );
+        for kind in SignInChange::ALL {
+            assert_eq!(serde_json::to_value(kind).unwrap(), kind.as_str());
+            assert_eq!(kind.to_string(), kind.as_str());
+            assert_eq!(SignInChange::parse(kind.as_str()), Some(kind));
+        }
+        for other in ["", "passkey", "PASSKEY_ADDED", "totp_on "] {
+            assert_eq!(SignInChange::parse(other), None, "{other:?}");
+        }
+    }
+
+    #[test]
+    fn three_mails_of_a_kind_and_the_third_says_it_is_the_last() {
+        assert_eq!(mailing(0), Mailing::Send);
+        assert_eq!(mailing(1), Mailing::Send);
+        assert_eq!(mailing(2), Mailing::SendLast);
+        assert_eq!(mailing(3), Mailing::Skip);
+        assert_eq!(mailing(u32::MAX), Mailing::Skip);
+        assert_eq!(MAIL_WINDOW_MS, 3_600_000);
+    }
+}

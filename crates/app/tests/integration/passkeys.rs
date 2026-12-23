@@ -94,7 +94,7 @@ async fn person(app: &TestApp, name: &str) -> (User, Browser) {
 }
 
 /// Registers `authenticator` from `browser`; the answer and the browser it leaves behind.
-async fn register(
+pub(crate) async fn register(
     app: &TestApp,
     browser: &Browser,
     authenticator: &mut Authenticator,

@@ -11,6 +11,9 @@
 //!   language of its own. It holds no secret, no code, no token, no action link and no address of
 //!   the sender of the codes (the server stores none). The app address stands in the text as plain
 //!   words, which a mail client may show as a link: it is the operator's own origin.
+//! - [`ChangeMail`]: the notice to the owner that a way to log in to their account changed
+//!   (ADR 0040), in both languages too: what changed, when, and what to do if it was somebody else.
+//!   Nothing in it acts, and nothing in it is more than the owner needs to recognise their own change.
 //! - [`retry_delay`]: the back-off between delivery attempts. A mail carries a one-time reset
 //!   token, so the attempts stop well before the token expires.
 //!
@@ -24,6 +27,7 @@ use crate::account::MAX_IDENTIFIER_LEN;
 use crate::body::Action;
 use crate::field::{FieldError, FieldErrorCode, JsonPointer};
 use crate::second_factor::{FREE_FAILURES, FailureAlert, LOCK_AFTER_FAILURES};
+use crate::sign_in_change::SignInChange;
 
 /// The language of a mail.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -254,12 +258,171 @@ impl FailureMail<'_> {
     /// separated by a line.
     #[must_use]
     pub fn render_bilingual(&self) -> Rendered {
-        let english = self.render(Language::En);
-        let german = self.render(Language::De);
-        Rendered {
-            subject: format!("{} / {}", english.subject, german.subject),
-            text: format!("{}\n==========\n\n{}", english.text, german.text),
+        both(&self.render(Language::En), &self.render(Language::De))
+    }
+}
+
+/// One mail out of the two languages.
+fn both(english: &Rendered, german: &Rendered) -> Rendered {
+    Rendered {
+        subject: format!("{} / {}", english.subject, german.subject),
+        text: format!("{}\n==========\n\n{}", english.text, german.text),
+    }
+}
+
+/// The notice that a way to log in to an account changed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ChangeMail<'a> {
+    /// What changed.
+    pub change: SignInChange,
+    /// When, as text in UTC (the mail can arrive much later).
+    pub at: &'a str,
+    /// Whether further changes of this kind are not mailed for a while.
+    pub last: bool,
+    /// The app address, so a person with several instances knows which one wrote.
+    pub app: &'a str,
+    /// The login name of the account.
+    pub login: &'a str,
+}
+
+impl ChangeMail<'_> {
+    /// What changed, as the subject and as a sentence.
+    const fn words(&self, language: Language) -> (&'static str, &'static str) {
+        match (language, self.change) {
+            (Language::En, SignInChange::PasskeyAdded) => (
+                "a passkey was added",
+                "A passkey was added. Whoever holds it can sign in without the password.",
+            ),
+            (Language::En, SignInChange::PasskeyRemoved) => {
+                ("a passkey was removed", "A passkey was removed.")
+            }
+            (Language::En, SignInChange::TotpOn) => (
+                "an authenticator app was set up",
+                "An authenticator app was set up as the second factor.",
+            ),
+            (Language::En, SignInChange::TotpOff) => (
+                "the authenticator app was turned off",
+                "The authenticator app was turned off as the second factor.",
+            ),
+            (Language::En, SignInChange::RecoveryCodesRenewed) => (
+                "the recovery codes were renewed",
+                "New recovery codes were made. The old ones no longer work.",
+            ),
+            (Language::En, SignInChange::PasswordChanged) => {
+                ("the password was changed", "The password was changed.")
+            }
+            (Language::En, SignInChange::PasswordReset) => (
+                "the password was reset",
+                "A new password was set with a reset link.",
+            ),
+            (Language::En, SignInChange::SecondFactorReset) => (
+                "the second factor was reset",
+                "The operator of this instance turned the second factor off and removed every passkey.",
+            ),
+            (Language::De, SignInChange::PasskeyAdded) => (
+                "ein Passkey wurde hinzugef\u{fc}gt",
+                "Ein Passkey wurde hinzugef\u{fc}gt. Wer ihn hat, kann sich ohne Passwort anmelden.",
+            ),
+            (Language::De, SignInChange::PasskeyRemoved) => {
+                ("ein Passkey wurde entfernt", "Ein Passkey wurde entfernt.")
+            }
+            (Language::De, SignInChange::TotpOn) => (
+                "eine Authenticator-App wurde eingerichtet",
+                "Eine Authenticator-App wurde als zweiter Faktor eingerichtet.",
+            ),
+            (Language::De, SignInChange::TotpOff) => (
+                "die Authenticator-App wurde abgeschaltet",
+                "Die Authenticator-App wurde als zweiter Faktor abgeschaltet.",
+            ),
+            (Language::De, SignInChange::RecoveryCodesRenewed) => (
+                "die Wiederherstellungscodes wurden erneuert",
+                "Es wurden neue Wiederherstellungscodes erzeugt. Die alten funktionieren nicht mehr.",
+            ),
+            (Language::De, SignInChange::PasswordChanged) => (
+                "das Passwort wurde ge\u{e4}ndert",
+                "Das Passwort wurde ge\u{e4}ndert.",
+            ),
+            (Language::De, SignInChange::PasswordReset) => (
+                "das Passwort wurde zur\u{fc}ckgesetzt",
+                "Mit einem Link zum Zur\u{fc}cksetzen wurde ein neues Passwort gesetzt.",
+            ),
+            (Language::De, SignInChange::SecondFactorReset) => (
+                "der zweite Faktor wurde zur\u{fc}ckgesetzt",
+                "Der Betreiber dieser Instanz hat den zweiten Faktor abgeschaltet und alle Passkeys entfernt.",
+            ),
         }
+    }
+
+    /// The subject and the text in one language.
+    #[must_use]
+    pub fn render(&self, language: Language) -> Rendered {
+        let (subject, sentence) = self.words(language);
+        let (login, app, at) = (self.login, self.app, self.at);
+        let text = match language {
+            Language::En => {
+                let last = if self.last {
+                    "This is the last mail about a change of this kind for an hour. Your account page\nlists further ones.\n\n"
+                } else {
+                    ""
+                };
+                format!(
+                    "Hello {login},\n\
+                     \n\
+                     a way to sign in to the account \"{login}\" on\n\
+                     {app}\n\
+                     changed on {at}:\n\
+                     \n\
+                     {sentence}\n\
+                     \n\
+                     If that was you, there is nothing to do.\n\
+                     \n\
+                     If it was not, somebody else can use your account. Sign in, remove every\n\
+                     passkey you do not know, change your password and sign out everywhere. API\n\
+                     tokens stay: have those you do not know revoked. If you cannot sign in, or\n\
+                     are not sure, ask the operator of this instance.\n\
+                     \n\
+                     {last}-- \n\
+                     stuffcloud on {app}\n"
+                )
+            }
+            Language::De => {
+                let last = if self.last {
+                    "Das ist f\u{fc}r eine Stunde die letzte Mail \u{fc}ber eine \u{c4}nderung dieser Art. Weitere\nstehen auf deiner Kontoseite.\n\n"
+                } else {
+                    ""
+                };
+                format!(
+                    "Hallo {login},\n\
+                     \n\
+                     beim Konto \"{login}\" auf\n\
+                     {app}\n\
+                     hat sich am {at} ein Weg zur Anmeldung ge\u{e4}ndert:\n\
+                     \n\
+                     {sentence}\n\
+                     \n\
+                     Warst du das, ist nichts zu tun.\n\
+                     \n\
+                     Warst du es nicht, kann jemand anderes dein Konto benutzen. Melde dich an,\n\
+                     entferne jeden Passkey, den du nicht kennst, \u{e4}ndere dein Passwort und melde\n\
+                     dich \u{fc}berall ab. API-Token bleiben: Lass die widerrufen, die du nicht kennst.\n\
+                     Kannst du dich nicht anmelden oder bist du unsicher, frage den Betreiber\n\
+                     dieser Instanz.\n\
+                     \n\
+                     {last}-- \n\
+                     stuffcloud auf {app}\n"
+                )
+            }
+        };
+        Rendered {
+            subject: format!("stuffcloud: {subject}"),
+            text,
+        }
+    }
+
+    /// The mail in both languages, English first.
+    #[must_use]
+    pub fn render_bilingual(&self) -> Rendered {
+        both(&self.render(Language::En), &self.render(Language::De))
     }
 }
 
@@ -374,6 +537,117 @@ mod tests {
         assert!(reset.render().text.contains("within 15 minutes"));
         reset.language = Language::De;
         assert!(reset.render().text.contains("von\n15 Minuten"));
+    }
+
+    const fn change(change: SignInChange, last: bool) -> ChangeMail<'static> {
+        ChangeMail {
+            change,
+            at: "2026-12-23T14:05:00Z",
+            last,
+            app: "https://app.example.com",
+            login: "alice",
+        }
+    }
+
+    #[test]
+    fn the_english_notice_of_a_change() {
+        let rendered = change(SignInChange::PasskeyAdded, false).render(Language::En);
+        assert_eq!(rendered.subject, "stuffcloud: a passkey was added");
+        assert_eq!(
+            rendered.text,
+            "Hello alice,\n\
+             \n\
+             a way to sign in to the account \"alice\" on\n\
+             https://app.example.com\n\
+             changed on 2026-12-23T14:05:00Z:\n\
+             \n\
+             A passkey was added. Whoever holds it can sign in without the password.\n\
+             \n\
+             If that was you, there is nothing to do.\n\
+             \n\
+             If it was not, somebody else can use your account. Sign in, remove every\n\
+             passkey you do not know, change your password and sign out everywhere. API\n\
+             tokens stay: have those you do not know revoked. If you cannot sign in, or\n\
+             are not sure, ask the operator of this instance.\n\
+             \n\
+             -- \n\
+             stuffcloud on https://app.example.com\n"
+        );
+    }
+
+    #[test]
+    fn the_german_notice_of_a_change_that_is_the_last_for_now() {
+        let rendered = change(SignInChange::TotpOff, true).render(Language::De);
+        assert_eq!(
+            rendered.subject,
+            "stuffcloud: die Authenticator-App wurde abgeschaltet"
+        );
+        assert_eq!(
+            rendered.text,
+            "Hallo alice,\n\
+             \n\
+             beim Konto \"alice\" auf\n\
+             https://app.example.com\n\
+             hat sich am 2026-12-23T14:05:00Z ein Weg zur Anmeldung ge\u{e4}ndert:\n\
+             \n\
+             Die Authenticator-App wurde als zweiter Faktor abgeschaltet.\n\
+             \n\
+             Warst du das, ist nichts zu tun.\n\
+             \n\
+             Warst du es nicht, kann jemand anderes dein Konto benutzen. Melde dich an,\n\
+             entferne jeden Passkey, den du nicht kennst, \u{e4}ndere dein Passwort und melde\n\
+             dich \u{fc}berall ab. API-Token bleiben: Lass die widerrufen, die du nicht kennst.\n\
+             Kannst du dich nicht anmelden oder bist du unsicher, frage den Betreiber\n\
+             dieser Instanz.\n\
+             \n\
+             Das ist f\u{fc}r eine Stunde die letzte Mail \u{fc}ber eine \u{c4}nderung dieser Art. Weitere\n\
+             stehen auf deiner Kontoseite.\n\
+             \n\
+             -- \n\
+             stuffcloud auf https://app.example.com\n"
+        );
+    }
+
+    #[test]
+    fn a_notice_says_when_it_is_the_last_for_now() {
+        for (language, words) in [
+            (
+                Language::En,
+                "This is the last mail about a change of this kind",
+            ),
+            (Language::De, "f\u{fc}r eine Stunde die letzte Mail"),
+        ] {
+            for last in [false, true] {
+                let text = change(SignInChange::PasskeyAdded, last)
+                    .render(language)
+                    .text;
+                assert_eq!(text.contains(words), last, "{words}");
+            }
+        }
+    }
+
+    #[test]
+    fn every_change_has_words_of_its_own_in_both_languages() {
+        let mut subjects = std::collections::BTreeSet::new();
+        for kind in SignInChange::ALL {
+            let mail = change(kind, false);
+            let (english, german) = (mail.render(Language::En), mail.render(Language::De));
+            let both = mail.render_bilingual();
+            assert_eq!(
+                both.subject,
+                format!("{} / {}", english.subject, german.subject)
+            );
+            assert_eq!(
+                both.text,
+                format!("{}\n==========\n\n{}", english.text, german.text)
+            );
+            for language in [Language::En, Language::De] {
+                let (subject, sentence) = mail.words(language);
+                assert!(sentence.ends_with('.'), "{sentence}");
+                assert!(mail.render(language).text.contains(sentence), "{sentence}");
+                assert!(subjects.insert(subject), "{subject} twice");
+            }
+        }
     }
 
     #[test]

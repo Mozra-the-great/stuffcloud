@@ -350,6 +350,10 @@ Authentication
   the old passkeys are listed as not usable while the second step stays on; so is one whose key this version cannot check (Ed25519, ADR 0034). A signature counter that
   goes back is refused and audited. A password reset keeps passkeys, and its page says so; `2fa-reset` removes them;
   `stuffcloud-app passkey list|get|rename|delete` works on the host.
+- **Changes of a way to log in** (#361, ADR 0040): when a passkey is added or removed, the authenticator app is turned on or off, the
+  recovery codes are renewed, or the password is changed or reset, the owner gets a mail in German and English (at most
+  three per kind and hour, no secret, nothing that acts), and the account page lists the last ones, with or without
+  mail (`GET /api/v1/account/sign-in-changes`; `stuffcloud-app sign-in-changes <login>` on the host). The change never waits for the mail.
 - **OIDC**, generic, with **authentik as the primary and only tested provider**.
   In the homelab OIDC is the preferred login. Roles come from group claims
   (configurable mapping, e.g. `stuffcloud-admins` -> admin). Local accounts stay

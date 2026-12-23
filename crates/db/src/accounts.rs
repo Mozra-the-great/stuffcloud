@@ -26,6 +26,7 @@ use std::fmt;
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use stuffcloud_core::account::{Email, Identifier, Login};
 use stuffcloud_core::session::{HOUR_MS, Role, Timeouts, UserKind};
+use stuffcloud_core::sign_in_change::SignInChange;
 
 use crate::admin_accounts::is_disabled;
 use crate::auth::{
@@ -37,6 +38,7 @@ use crate::second_factor::{
     forget_challenges, insert_challenge, is_active, purge_challenges, purge_pending_totp,
     purge_window_failures,
 };
+use crate::sign_in_changes::record as record_change;
 use crate::tokens::revoke_account_tokens;
 use crate::{Database, DbError, TokenHash};
 
@@ -531,6 +533,7 @@ fn replace_password(
         USER_KIND,
         &user_id.to_string(),
     )?;
+    record_change(tx, user_id, SignInChange::PasswordChanged, now)?;
     let ended = tx.execute(
         "DELETE FROM sessions WHERE user_id = ?1 AND id IS NOT ?2",
         params![user_id, keep],
@@ -1071,6 +1074,7 @@ impl Database {
             USER_KIND,
             &user_id.to_string(),
         )?;
+        record_change(&tx, user_id, SignInChange::PasswordReset, now)?;
         let _ended = end_all(
             &tx,
             user_id,

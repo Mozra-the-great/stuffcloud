@@ -10,7 +10,7 @@ use serde_json::Value;
 use stuffcloud_app::access::{AccessPolicy, MatrixPolicy};
 use stuffcloud_app::auth::AuthSettings;
 use stuffcloud_app::config::{Limits, MapEnvironment};
-use stuffcloud_app::mail::{Delivery, Mailer, QUEUE_CAPACITY, Worker};
+use stuffcloud_app::mail::{Delivery, Mailer, NOTICE_INTERVAL, QUEUE_CAPACITY, Worker};
 use stuffcloud_app::secrets::{KEY_FILE_VARIABLE, Vault};
 use stuffcloud_app::server::router;
 use stuffcloud_app::state::{AppState, Clock};
@@ -199,7 +199,7 @@ enum MailMode {
     /// No mailer.
     Off,
     /// A worker that delivers to [`TestApp::mail`], with this environment for secrets.
-    Working(MapEnvironment),
+    Working(MapEnvironment, std::time::Duration),
     /// A queue of this size without a worker.
     Stalled(usize),
 }
@@ -265,6 +265,22 @@ impl TestApp {
             SteppingClock::default(),
             MailMode::Working(
                 MapEnvironment::default().with("STUFFCLOUD_SECRET_SMTP", SMTP_PASSWORD),
+                NOTICE_INTERVAL,
+            ),
+            "",
+        )
+    }
+
+    /// The same that also looks for changed ways to log in every few milliseconds, not every ten
+    /// seconds.
+    pub(crate) fn with_notices(policy: Policy) -> Self {
+        Self::build_with(
+            policy,
+            Limits::default(),
+            SteppingClock::default(),
+            MailMode::Working(
+                MapEnvironment::default().with("STUFFCLOUD_SECRET_SMTP", SMTP_PASSWORD),
+                std::time::Duration::from_millis(20),
             ),
             "",
         )
@@ -326,6 +342,7 @@ impl TestApp {
             Limits::default(),
             MailMode::Working(
                 MapEnvironment::default().with("STUFFCLOUD_SECRET_SMTP", SMTP_PASSWORD),
+                NOTICE_INTERVAL,
             ),
             "",
             keys,
@@ -351,9 +368,9 @@ impl TestApp {
         let mail = Recording::new();
         let (mailer, worker, stalled) = match mail_mode {
             MailMode::Off => (Mailer::disabled(), None, None),
-            MailMode::Working(env) => {
+            MailMode::Working(env, interval) => {
                 let (mailer, worker) = Mailer::queue(QUEUE_CAPACITY);
-                (mailer, Some((worker, env)), None)
+                (mailer, Some((worker, env, interval)), None)
             }
             MailMode::Stalled(capacity) => {
                 let (mailer, worker) = Mailer::queue(capacity);
@@ -374,14 +391,15 @@ impl TestApp {
             mailer,
         )
         .with_vault(vault);
-        if let Some((worker, env)) = worker {
+        if let Some((worker, env, interval)) = worker {
             let _worker = worker.spawn(
                 state.clone(),
                 Delivery::with_delays(
                     Arc::new(mail.clone()),
                     Arc::new(env),
                     vec![std::time::Duration::from_millis(10); 4],
-                ),
+                )
+                .noticing_every(interval),
             );
         }
         Self {

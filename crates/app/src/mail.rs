@@ -1,8 +1,13 @@
 //! The optional mailer (A-10, SPEC 6, ADR 0015): a bounded queue in memory, a worker that turns a
 //! request for a reset link into a mail and delivers it, with retries and back-off. It also
-//! carries the one other mail of the app, the notice to the owner of an account whose second
+//! carries the notice to the owner of an account whose second
 //! factor is being guessed ([`FailureJob`], ADR 0020 addendum): it holds only an account id and
 //! what happened, and the text has no secret, code or link.
+//!
+//! The mails about a changed way to log in (ADR 0040) do not go through this queue, which strangers can fill
+//! with requests for reset links: a change leaves a row in the database, and `notify_once` looks for new ones every
+//! [`NOTICE_INTERVAL`]. So no handler has to think of it, a full queue or a restart loses none, and
+//! what the operator does on the host is mailed too.
 //!
 //! - **Optional.** The mailer works only while the settings group `smtp` exists
 //!   ([`smtp_settings`]); it is read for every job and every attempt, so an admin who sets
@@ -39,13 +44,13 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use stuffcloud_core::account::{Email, Identifier};
-use stuffcloud_core::mail::{FailureMail, Language, Rendered, ResetMail, retry_delay};
+use stuffcloud_core::mail::{ChangeMail, FailureMail, Language, Rendered, ResetMail, retry_delay};
 use stuffcloud_core::second_factor::FailureAlert;
 use stuffcloud_core::secret::SecretField;
 use stuffcloud_core::session::MINUTE_MS;
 use stuffcloud_core::smtp::{SecretRef, Smtp};
 use stuffcloud_core::token::Token;
-use stuffcloud_db::{MailedReset, StoredSecret, token_hash};
+use stuffcloud_db::{DueNotice, MailedReset, StoredSecret, token_hash};
 use stuffcloud_mail::{Login, Outgoing, Password, Server, Transport};
 use tokio::sync::{Semaphore, mpsc};
 use tokio::task::JoinHandle;
@@ -55,6 +60,7 @@ use crate::accounts::RESET_TTL_MS;
 use crate::config::Environment;
 use crate::invitations::reset_link;
 use crate::problem::Problem;
+use crate::resource::rfc3339;
 use crate::secrets::{Unavailable, Vault};
 use crate::settings::KIND as SETTINGS_KIND;
 use crate::state::AppState;
@@ -76,6 +82,13 @@ pub const WORKERS: usize = 4;
 
 /// How many mails are being handled at the same time, those waiting for a retry included.
 pub const MAX_IN_FLIGHT: usize = 64;
+
+/// How often the mailer looks for changes to tell an owner of.
+pub const NOTICE_INTERVAL: Duration = Duration::from_secs(10);
+
+/// How many mails about changes are being handled at the same time, those waiting for a retry included; the rest
+/// waits in the database. They have places of their own, so mail that strangers ask for takes none.
+pub const NOTICES_IN_FLIGHT: usize = 32;
 
 /// An account that got a reset token less than this ago gets no second one (5 minutes).
 pub const RESET_COOLDOWN_MS: i64 = 5 * MINUTE_MS;
@@ -183,6 +196,10 @@ pub struct Delivery {
     delays: Arc<[Duration]>,
     /// The places for talking to the server: [`WORKERS`], shared by every clone.
     slots: Arc<Semaphore>,
+    /// The places for mails about changes: [`NOTICES_IN_FLIGHT`], shared by every clone.
+    notices: Arc<Semaphore>,
+    /// How often to look for changes.
+    notice_interval: Duration,
 }
 
 impl fmt::Debug for Delivery {
@@ -214,7 +231,16 @@ impl Delivery {
             env,
             delays: delays.into(),
             slots: Arc::new(Semaphore::new(WORKERS)),
+            notices: Arc::new(Semaphore::new(NOTICES_IN_FLIGHT)),
+            notice_interval: NOTICE_INTERVAL,
         }
+    }
+
+    /// The same delivery that looks for changes every `interval`.
+    #[must_use]
+    pub const fn noticing_every(mut self, interval: Duration) -> Self {
+        self.notice_interval = interval;
+        self
     }
 
     /// The wait after `failed` failed attempts; `None` when the mail has had its last one.
@@ -235,9 +261,11 @@ pub struct Worker {
 
 impl Worker {
     /// Handles the jobs of the queue until every [`Mailer`] is gone, [`MAX_IN_FLIGHT`] at a time
-    /// (and [`WORKERS`] of them talking to the server).
+    /// (and [`WORKERS`] of them talking to the server), and mails the changes of `notify_once`
+    /// meanwhile.
     #[must_use]
     pub fn spawn(self, state: AppState, delivery: Delivery) -> JoinHandle<()> {
+        let _noticing = tokio::spawn(notify(state.clone(), delivery.clone()));
         tokio::spawn(async move {
             let mut receiver = self.receiver;
             let in_flight = Arc::new(Semaphore::new(MAX_IN_FLIGHT));
@@ -253,6 +281,35 @@ impl Worker {
                 });
             }
         })
+    }
+}
+
+/// Looks for changes to mail, again and again.
+async fn notify(state: AppState, delivery: Delivery) {
+    loop {
+        notify_once(&state, &delivery).await;
+        tokio::time::sleep(delivery.notice_interval).await;
+    }
+}
+
+/// Takes the changes a mail is due for, as many as there are places, and mails each on its own. One that is
+/// taken is not taken again: a crash in the middle of its retries loses the mail, never the change.
+async fn notify_once(state: &AppState, delivery: &Delivery) {
+    let room = delivery.notices.available_permits();
+    // A failure is logged by `db`; the changes are still there the next time.
+    let Ok(due) = state.db(move |db| db.take_due_notices(room)).await else {
+        return;
+    };
+    for notice in due {
+        let Ok(place) = Arc::clone(&delivery.notices).acquire_owned().await else {
+            return;
+        };
+        let state = state.clone();
+        let delivery = delivery.clone();
+        let _task = tokio::spawn(async move {
+            handle_change(&state, &delivery, notice).await;
+            drop(place);
+        });
     }
 }
 
@@ -548,10 +605,45 @@ fn message_id(smtp: &Smtp, id: [u8; stuffcloud_core::token::TOKEN_BYTES]) -> Str
     format!("<{}@{domain}>", Token::from_bytes(id).to_hex())
 }
 
-/// The notice to the owner of an account whose second factor is being guessed: looks the
-/// account up, writes the text in both languages and delivers it. An account without an e-mail
-/// address, without the mailer set up or that is gone gets nothing, quietly.
+/// The notice to the owner of an account whose second factor is being guessed, in both languages. An
+/// account without an e-mail address, without the mailer set up or that is gone gets nothing, quietly.
 async fn handle_failure(state: &AppState, delivery: &Delivery, job: FailureJob) {
+    tell_owner(state, delivery, job.user_id, |app, login| {
+        let mail = FailureMail {
+            alert: job.alert,
+            app,
+            login,
+        };
+        Some(mail.render_bilingual())
+    })
+    .await;
+}
+
+/// The notice to the owner that a way to log in to their account changed (ADR 0040).
+async fn handle_change(state: &AppState, delivery: &Delivery, notice: DueNotice) {
+    tell_owner(state, delivery, notice.user_id, |app, login| {
+        // A time that cannot be written fails the page of the account too, and is logged there.
+        let at = rfc3339(notice.change.at).ok()?;
+        let mail = ChangeMail {
+            change: notice.change.kind,
+            at: &at,
+            last: notice.last,
+            app,
+            login,
+        };
+        Some(mail.render_bilingual())
+    })
+    .await;
+}
+
+/// Writes to the owner of an account: looks the address up, has `render` write the text for the app address
+/// and the login name, and delivers it.
+async fn tell_owner(
+    state: &AppState,
+    delivery: &Delivery,
+    user_id: i64,
+    render: impl FnOnce(&str, &str) -> Option<Rendered>,
+) {
     let smtp = match smtp_settings(state).await {
         Ok(Some(setup)) => setup.smtp,
         Ok(None) => {
@@ -560,7 +652,6 @@ async fn handle_failure(state: &AppState, delivery: &Delivery, job: FailureJob) 
         }
         Err(_problem) => return,
     };
-    let user_id = job.user_id;
     let Ok(Some(profile)) = state.db(move |db| db.profile(user_id)).await else {
         return;
     };
@@ -577,12 +668,9 @@ async fn handle_failure(state: &AppState, delivery: &Delivery, job: FailureJob) 
         return;
     }
     let app = state.auth().app_origin.to_string();
-    let rendered: Rendered = FailureMail {
-        alert: job.alert,
-        app: &app,
-        login: &profile.user.login,
-    }
-    .render_bilingual();
+    let Some(rendered) = render(&app, &profile.user.login) else {
+        return;
+    };
     let prepared = Prepared {
         to,
         subject: rendered.subject,
@@ -769,7 +857,8 @@ mod tests {
         let state = state_with_mailer(accounts(), mailer).with_vault(vault);
         let _worker = worker.spawn(
             state.clone(),
-            Delivery::with_delays(Arc::new(recording.clone()), environment, delays),
+            Delivery::with_delays(Arc::new(recording.clone()), environment, delays)
+                .noticing_every(Duration::from_millis(5)),
         );
         state
     }

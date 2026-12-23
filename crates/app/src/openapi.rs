@@ -38,6 +38,7 @@ use crate::secrets::{
 use crate::secrets_api;
 use crate::sessions::{self, EndedSessions, SessionState, SessionTimes, SessionUser};
 use crate::settings;
+use crate::sign_in_changes::{self, SignInChangeEntry, SignInChanges};
 use crate::token_api;
 use crate::tokens::{
     ServiceAccountDocument, ServiceAccountList, ServiceAccountMeta, ServiceAccountWritten,
@@ -55,6 +56,7 @@ use stuffcloud_core::passkey::{
 };
 use stuffcloud_core::second_factor::{SecondFactorLoginRequest, StepUpRequest, TotpConfirmRequest};
 use stuffcloud_core::secret::SecretField;
+use stuffcloud_core::sign_in_change::SignInChange;
 
 /// The API description.
 #[derive(Debug, OpenApi)]
@@ -80,6 +82,7 @@ use stuffcloud_core::secret::SecretField;
         accounts::get_account,
         accounts::change_password,
         second_factor::get_second_factor,
+        sign_in_changes::list_sign_in_changes,
         second_factor::begin_totp,
         second_factor::confirm_totp,
         second_factor::disable_totp,
@@ -170,6 +173,9 @@ use stuffcloud_core::secret::SecretField;
         SecondFactorLoginRequest,
         TotpConfirmRequest,
         StepUpRequest,
+        SignInChanges,
+        SignInChangeEntry,
+        SignInChange,
         SecondFactorState,
         TotpStatus,
         TotpEnrolment,

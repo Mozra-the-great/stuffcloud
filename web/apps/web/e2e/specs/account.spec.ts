@@ -382,6 +382,32 @@ test.describe('layout and language', () => {
     await expect(page.getByRole('heading', { level: 1, name: 'Konto' })).toBeFocused();
     await a11y.check(page, 'account (de)');
   });
+
+  test('the last changes of the sign-in, in both languages and at 320 px', async ({
+    page,
+    api,
+    a11y,
+  }, testInfo) => {
+    api.signedIn = true;
+    api.changes = [
+      { kind: 'second_factor_reset', at: '2026-12-23T10:00:00Z' },
+      { kind: 'passkey_added', at: '2026-12-22T10:00:00Z' },
+      { kind: 'passkey_added', at: '2026-12-21T10:00:00Z' },
+    ];
+    await page.goto('/account');
+    const title = page.getByRole('heading', { level: 2, name: 'Last changes to how you sign in' });
+    await expect(title).toBeVisible();
+    await expect(page.getByText('Passkey added')).toBeVisible();
+    await a11y.check(page, 'account with changes');
+    await expectKeyboardOnly(page, 'account with changes');
+    await page.setViewportSize({ width: 320, height: 640 });
+    await expectNoHorizontalScroll(page);
+    // Beside a long name a date would have room for one letter a line.
+    const box = await page.locator('.changes dd').first().boundingBox();
+    expect(box?.width).toBeGreaterThan(200);
+    await a11y.check(page, 'account with changes at 320 px');
+    await attachScreenshot(page, testInfo, 'account-changes');
+  });
 });
 
 test('no answer of the API ends up in the cache of the offline worker', async ({ page, api }) => {

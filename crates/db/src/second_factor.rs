@@ -54,6 +54,7 @@ use stuffcloud_core::second_factor::{
     alert as alert_after, in_window, next_failures, pending_totp_expired, standing,
 };
 use stuffcloud_core::session::Timeouts;
+use stuffcloud_core::sign_in_change::SignInChange;
 use stuffcloud_core::token::constant_time_eq;
 use stuffcloud_core::totp::{Code, Secret, verify};
 use zeroize::Zeroizing;
@@ -61,6 +62,7 @@ use zeroize::Zeroizing;
 use crate::accounts::stored_password;
 use crate::auth::{SESSION_KIND, USER_KIND, actor, audit, insert_session, rotate_in};
 use crate::passkeys::{count_passkeys, remove_all, second_step_on};
+use crate::sign_in_changes::record as record_change;
 use crate::totp_secrets;
 use crate::{Database, DbError, NewSession, Rotation, Session, TokenHash};
 
@@ -962,6 +964,7 @@ impl Database {
             USER_KIND,
             &user_id.to_string(),
         )?;
+        record_change(&tx, user_id, SignInChange::TotpOn, now)?;
         let ended_sessions = end_other_sessions(&tx, user_id, keep, now)?;
         if let (Some(id), Some(rotation)) = (keep, rotation)
             && !rotate_in(&tx, id, rotation, now)?
@@ -1002,6 +1005,7 @@ impl Database {
         )?;
         // Abandoning an enrolment that no code confirmed changes nobody's protection.
         if was_active {
+            record_change(&tx, user_id, SignInChange::TotpOff, now)?;
             let _ended = end_other_sessions(&tx, user_id, keep, now)?;
         }
         if let (Some(id), Some(rotation)) = (keep, rotation)
@@ -1048,6 +1052,7 @@ impl Database {
                 &key,
             )?;
         }
+        record_change(&tx, user_id, SignInChange::SecondFactorReset, now)?;
         let _ended = end_other_sessions(&tx, user_id, None, now)?;
         tx.commit()?;
         Ok(true)
@@ -1080,6 +1085,7 @@ impl Database {
             USER_KIND,
             &user_id.to_string(),
         )?;
+        record_change(&tx, user_id, SignInChange::RecoveryCodesRenewed, now)?;
         tx.commit()?;
         Ok(true)
     }

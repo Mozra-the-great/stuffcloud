@@ -55,6 +55,7 @@ permission; it grants only what it has itself (A-08, ADR 0023).
 | POST | `/api/v1/account/password` | `account:write` with step-up |
 | POST | `/api/v1/account/recovery-codes` | `account:write` with step-up |
 | GET | `/api/v1/account/second-factor` | `account:read` |
+| GET | `/api/v1/account/sign-in-changes` | `account:read` |
 | DELETE | `/api/v1/account/totp` | `account:write` with step-up |
 | POST | `/api/v1/account/totp` | `account:write` with step-up |
 | POST | `/api/v1/account/totp/confirm` | session |

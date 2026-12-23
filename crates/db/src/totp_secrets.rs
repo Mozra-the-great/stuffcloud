@@ -75,8 +75,12 @@ impl StoredTotp {
 pub enum TotpRewrap<'a> {
     /// The ones in plain text.
     PlainText,
-    /// Every one that is not under this active key, plain text included.
-    NotUnder(&'a str),
+    /// Every one, plain text included. One that is under this active key and opens has nothing to
+    /// do; one that names it and does not open (another key with the same id) counts as failed.
+    All {
+        /// The id of the active key.
+        active: &'a str,
+    },
 }
 
 /// The part of the associated data that names the account and the credential.
@@ -90,6 +94,8 @@ fn place(key: &str) -> Place<'_> {
         kind: "credential",
         key,
         field: "totp",
+        // The key names the account and the credential: there is no server to bind it to.
+        bound: "",
     }
 }
 
@@ -214,33 +220,40 @@ impl Database {
         ctx: &WriteContext,
         cipher: &dyn SecretCipher,
     ) -> Result<RewrapBatch, DbError> {
-        let skip = match which {
-            TotpRewrap::PlainText => SEALED_PREFIX.to_owned(),
-            TotpRewrap::NotUnder(active) => Sealed::text_prefix(active),
+        let active = match which {
+            TotpRewrap::PlainText => None,
+            TotpRewrap::All { active } => Some(active),
         };
         let mut conn = self.lock()?;
         let tx = self.begin(&mut conn)?;
         let rows: Vec<(i64, i64, Zeroizing<String>)> = tx
             .prepare(
                 "SELECT user_id, id, data FROM credentials
-                 WHERE kind = 'totp' AND id > ?1 AND substr(data, 1, length(?2)) <> ?2
+                 WHERE kind = 'totp' AND id > ?1 AND (?4 OR substr(data, 1, length(?2)) <> ?2)
                  ORDER BY id LIMIT ?3",
             )?
-            .query_map(params![after, skip, REWRAP_BATCH], |row| {
-                Ok((row.get(0)?, row.get(1)?, Zeroizing::new(row.get(2)?)))
-            })?
+            .query_map(
+                params![after, SEALED_PREFIX, REWRAP_BATCH, active.is_some()],
+                |row| Ok((row.get(0)?, row.get(1)?, Zeroizing::new(row.get(2)?))),
+            )?
             .collect::<Result<_, _>>()?;
         let mut batch = RewrapBatch {
             rewrapped: 0,
             failed: 0,
             next: rows.last().map(|(_user, id, _data)| *id),
         };
-        let mut active = String::new();
+        let mut under = String::new();
         for (user_id, id, data) in &rows {
             let key = place_key(*user_id, *id);
             let value = match form(data) {
                 TotpForm::Plain => Some(Value::new(data.as_str().to_owned())),
-                TotpForm::Sealed(sealed) => cipher.open(&place(&key), &sealed).ok(),
+                TotpForm::Sealed(sealed) => {
+                    let opened = cipher.open(&place(&key), &sealed).ok();
+                    if opened.is_some() && active == Some(sealed.key_id.as_str()) {
+                        continue;
+                    }
+                    opened
+                }
                 TotpForm::Damaged => None,
             };
             if let Some(sealed) = value.and_then(|value| cipher.seal(&place(&key), &value).ok()) {
@@ -248,14 +261,14 @@ impl Database {
                     "UPDATE credentials SET data = ?1 WHERE id = ?2",
                     params![sealed.to_text(), id],
                 )?;
-                active = sealed.key_id;
+                under = sealed.key_id;
                 batch.rewrapped = batch.rewrapped.saturating_add(1);
             } else {
                 batch.failed = batch.failed.saturating_add(1);
             }
         }
         if batch.rewrapped > 0 {
-            audit(&tx, ctx, SECRET_REWRAP, TOTP_SECRETS_KIND, &active)?;
+            audit(&tx, ctx, SECRET_REWRAP, TOTP_SECRETS_KIND, &under)?;
         }
         finish(tx, ctx.dry_run)?;
         Ok(batch)

@@ -11,7 +11,10 @@
 //!   never used before, and the tag is derived from the document and the versions. So of two
 //!   writes with the same `If-Match` one fails, also when both only replace the secret.
 //! - **A kept secret stays with its server.** A write that keeps a secret but changes a field it is
-//!   bound to is refused ([`SecretRefusal::NeedsReentry`]).
+//!   bound to is refused ([`SecretRefusal::NeedsReentry`]). Every secret that is read comes with
+//!   the values it is bound to, from the resource as it is in the same snapshot
+//!   ([`StoredSecret::bound`]); they are authenticated, so a server that was changed in the database
+//!   makes the secret unusable (#366).
 //! - **Encrypting again is repeatable.** [`Database::rewrap_secrets`] handles a bounded batch per
 //!   transaction, and each row is either under the old key or under the new one; after a crash the
 //!   next run does the rest. Versions, and so entity tags, stay.
@@ -20,7 +23,7 @@ use std::fmt::Write as _;
 
 use rusqlite::{Connection, Row, Transaction, TransactionBehavior, params};
 use stuffcloud_core::keyring::{Place, Sealed};
-use stuffcloud_core::secret::changed_binding;
+use stuffcloud_core::secret::{binding_of, bound_values, changed_binding};
 
 use crate::store::{Preconditions, PutOutcome, Stored, WriteContext, audit, finish, put_in, read};
 use crate::{Database, DbError};
@@ -40,7 +43,7 @@ pub const SECRETS_KIND: &str = "secrets";
 /// Most secrets one transaction of [`Database::rewrap_secrets`] looks at.
 pub const REWRAP_BATCH: u32 = 100;
 
-/// A stored secret: its place, its ciphertext and when it was entered.
+/// A stored secret: its place, what it is bound to, its ciphertext and when it was entered.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StoredSecret {
     /// Kind of the resource.
@@ -53,6 +56,8 @@ pub struct StoredSecret {
     pub version: i64,
     /// When the value was entered, Unix milliseconds.
     pub set_at: i64,
+    /// The values it is bound to as the resource has them now ([`bound_values`]).
+    pub bound: String,
     /// The ciphertext.
     pub sealed: Sealed,
 }
@@ -65,6 +70,7 @@ impl StoredSecret {
             kind: &self.kind,
             key: &self.key,
             field: &self.field,
+            bound: &self.bound,
         }
     }
 }
@@ -131,6 +137,17 @@ pub enum SecretRefusal {
     },
 }
 
+/// What [`Database::rewrap_secrets`] is to do with a secret.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Reseal {
+    /// Store this ciphertext: the same value under the active key.
+    Sealed(Sealed),
+    /// It is under the active key and opens: there is nothing to do.
+    Current,
+    /// It could not be decrypted or encrypted; it stays as it is.
+    Failed,
+}
+
 /// What one transaction of [`Database::rewrap_secrets`] did.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RewrapBatch {
@@ -142,13 +159,21 @@ pub struct RewrapBatch {
     pub next: Option<i64>,
 }
 
-const COLUMNS: &str = "kind, key, field, version, set_at, key_id, nonce, ciphertext";
+const COLUMNS: &str =
+    "s.kind, s.key, s.field, s.version, s.set_at, s.key_id, s.nonce, s.ciphertext";
 
-fn from_row(row: &Row<'_>) -> rusqlite::Result<StoredSecret> {
+/// Secrets with the body of their resource. One without its resource (a damaged database) is there
+/// too, with a body that has no values, so it does not open.
+const WITH_BODY: &str = "coalesce(r.body, '') FROM secrets s LEFT JOIN resources r ON r.kind = s.kind AND r.key = s.key";
+
+/// A secret from [`COLUMNS`] and the body of its resource.
+fn from_row(row: &Row<'_>, body: &str) -> rusqlite::Result<StoredSecret> {
+    let (kind, key, field): (String, String, String) = (row.get(0)?, row.get(1)?, row.get(2)?);
     Ok(StoredSecret {
-        kind: row.get(0)?,
-        key: row.get(1)?,
-        field: row.get(2)?,
+        bound: bound_values(body, binding_of(&kind, &key, &field)),
+        kind,
+        key,
+        field,
         version: row.get(3)?,
         set_at: row.get(4)?,
         sealed: Sealed {
@@ -159,16 +184,22 @@ fn from_row(row: &Row<'_>) -> rusqlite::Result<StoredSecret> {
     })
 }
 
-/// The secrets of a resource, by field.
+/// A secret from [`COLUMNS`] and [`WITH_BODY`].
+fn from_joined_row(row: &Row<'_>) -> rusqlite::Result<StoredSecret> {
+    from_row(row, &row.get::<_, String>(8)?)
+}
+
+/// The secrets of a resource with the body `body`, by field.
 pub(crate) fn of_resource(
     conn: &Connection,
     kind: &str,
     key: &str,
+    body: &str,
 ) -> Result<Vec<StoredSecret>, DbError> {
     let mut statement = conn.prepare(&format!(
-        "SELECT {COLUMNS} FROM secrets WHERE kind = ?1 AND key = ?2 ORDER BY field"
+        "SELECT {COLUMNS} FROM secrets s WHERE s.kind = ?1 AND s.key = ?2 ORDER BY s.field"
     ))?;
-    let rows = statement.query_map([kind, key], from_row)?;
+    let rows = statement.query_map([kind, key], |row| from_row(row, body))?;
     Ok(rows.collect::<Result<_, _>>()?)
 }
 
@@ -267,9 +298,10 @@ pub(crate) fn clear_all(
     tx: &Transaction<'_>,
     kind: &str,
     key: &str,
+    body: &str,
     ctx: &WriteContext,
 ) -> Result<(), DbError> {
-    for secret in of_resource(tx, kind, key)? {
+    for secret in of_resource(tx, kind, key, body)? {
         let _rows = tx.execute("DELETE FROM secrets WHERE version = ?1", [secret.version])?;
         audit(tx, ctx, SECRET_CLEAR, kind, &audit_key(key, &secret.field))?;
     }
@@ -316,7 +348,7 @@ impl Database {
         let Some(stored) = read(&tx, kind, key)? else {
             return Ok(None);
         };
-        let secrets = of_resource(&tx, kind, key)?;
+        let secrets = of_resource(&tx, kind, key, &stored.body)?;
         Ok(Some((stored, secrets)))
     }
 
@@ -328,16 +360,17 @@ impl Database {
     pub fn secrets(&self) -> Result<Vec<StoredSecret>, DbError> {
         let conn = self.lock()?;
         let mut statement =
-            conn.prepare(&format!("SELECT {COLUMNS} FROM secrets ORDER BY version"))?;
-        let rows = statement.query_map([], from_row)?;
+            conn.prepare(&format!("SELECT {COLUMNS}, {WITH_BODY} ORDER BY s.version"))?;
+        let rows = statement.query_map([], from_joined_row)?;
         Ok(rows.collect::<Result<_, _>>()?)
     }
 
-    /// Encrypts the secrets that are not under the key `active` again: one transaction over at
-    /// most [`REWRAP_BATCH`] of them with a version above `after` (start with 0, go on with
-    /// [`RewrapBatch::next`]). `reseal` decrypts one and encrypts it under the active key, or
-    /// returns `None` when it cannot; that one stays as it is. Because the transaction holds the
-    /// write lock from its start, no value can be written between reading a row and replacing it.
+    /// Encrypts secrets again under the key `active`: one transaction over at most
+    /// [`REWRAP_BATCH`] of them with a version above `after` (start with 0, go on with
+    /// [`RewrapBatch::next`]). `reseal` decrypts one and encrypts it under the active key
+    /// ([`Reseal`]). It gets the ones that name the active key too: another key can have the same id,
+    /// and then they do not open. Because the transaction holds the write lock from its start, no
+    /// value can be written between reading a row and replacing it.
     ///
     /// # Errors
     ///
@@ -347,16 +380,15 @@ impl Database {
         active: &str,
         after: i64,
         ctx: &WriteContext,
-        reseal: &dyn Fn(&StoredSecret) -> Option<Sealed>,
+        reseal: &dyn Fn(&StoredSecret) -> Reseal,
     ) -> Result<RewrapBatch, DbError> {
         let mut conn = self.lock()?;
         let tx = self.begin(&mut conn)?;
         let rows: Vec<StoredSecret> = tx
             .prepare(&format!(
-                "SELECT {COLUMNS} FROM secrets WHERE key_id <> ?1 AND version > ?2
-                 ORDER BY version LIMIT ?3"
+                "SELECT {COLUMNS}, {WITH_BODY} WHERE s.version > ?1 ORDER BY s.version LIMIT ?2"
             ))?
-            .query_map(params![active, after, REWRAP_BATCH], from_row)?
+            .query_map(params![after, REWRAP_BATCH], from_joined_row)?
             .collect::<Result<_, _>>()?;
         let mut batch = RewrapBatch {
             rewrapped: 0,
@@ -364,19 +396,21 @@ impl Database {
             next: rows.last().map(|secret| secret.version),
         };
         for secret in &rows {
-            if let Some(sealed) = reseal(secret) {
-                let _rows = tx.execute(
-                    "UPDATE secrets SET key_id = ?1, nonce = ?2, ciphertext = ?3 WHERE version = ?4",
-                    params![
-                        sealed.key_id,
-                        sealed.nonce,
-                        sealed.ciphertext,
-                        secret.version
-                    ],
-                )?;
-                batch.rewrapped = batch.rewrapped.saturating_add(1);
-            } else {
-                batch.failed = batch.failed.saturating_add(1);
+            match reseal(secret) {
+                Reseal::Sealed(sealed) => {
+                    let _rows = tx.execute(
+                        "UPDATE secrets SET key_id = ?1, nonce = ?2, ciphertext = ?3 WHERE version = ?4",
+                        params![
+                            sealed.key_id,
+                            sealed.nonce,
+                            sealed.ciphertext,
+                            secret.version
+                        ],
+                    )?;
+                    batch.rewrapped = batch.rewrapped.saturating_add(1);
+                }
+                Reseal::Current => {}
+                Reseal::Failed => batch.failed = batch.failed.saturating_add(1),
             }
         }
         if batch.rewrapped > 0 {

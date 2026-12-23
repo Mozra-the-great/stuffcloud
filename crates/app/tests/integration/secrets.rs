@@ -5,7 +5,8 @@
 //!   dry run, the metrics, the audit log or the files of the database (the canary test; the log is
 //!   in `tests/logging.rs`);
 //! - the mailer uses it; without its key mail is off and says so, and everything else works;
-//! - a ciphertext that was moved or changed does not open;
+//! - a ciphertext that was moved or changed does not open, and neither does one whose server was changed
+//!   in the database (#366);
 //! - keys are replaced without entering the value again, also while values are written;
 //! - an API token never sets, replaces or clears one, and may encrypt again.
 
@@ -79,6 +80,7 @@ pub(crate) fn store_smtp(db: &Database, keys: &Vault) {
         kind: "settings",
         key: "smtp",
         field: "password",
+        bound: r#"[["host","smtp.example.com"],["port",587],["security","starttls"]]"#,
     };
     let sealed = keys.seal(&place, &Secret::new(CANARY.to_owned())).unwrap();
     let _ = db
@@ -240,13 +242,24 @@ async fn a_secret_is_set_kept_replaced_and_cleared() {
     assert_eq!(reply.status, 200, "{}", reply.text());
     assert_eq!(change(&reply)["change"], "kept");
     assert_eq!(opened(&app, &keys), "first");
+    // Another login at the same server: the password goes nowhere new.
+    let mut login = kept();
+    login["username"] = json!("another");
+    let reply = put(&app, &admin, &login).await;
+    assert_eq!(reply.status, 200, "{}", reply.text());
+    assert_eq!(change(&reply)["change"], "kept");
+    assert_eq!(opened(&app, &keys), "first");
     // The same value again is a replacement: the server never says whether it was the same.
     let before = read(&app, &admin, SMTP).await["meta"]["etag"].clone();
     let reply = put(&app, &admin, &value("first")).await;
     assert_eq!(change(&reply)["change"], "replaced");
     assert_ne!(read(&app, &admin, SMTP).await["meta"]["etag"], before);
     // The server changes: the stored password is not sent to another one.
-    for (field, other) in [("host", json!("mail.attacker.test")), ("port", json!(2525))] {
+    for (field, other) in [
+        ("host", json!("mail.attacker.test")),
+        ("port", json!(2525)),
+        ("security", json!("tls")),
+    ] {
         let mut moved = kept();
         moved[field] = other;
         let refused = put(&app, &admin, &moved).await;
@@ -359,6 +372,7 @@ async fn a_moved_or_changed_ciphertext_does_not_open() {
         kind: "settings",
         key: "smtp",
         field: "username",
+        bound: "[]",
     };
     let other = vault(&crate::common::KEYS)
         .seal(&place, &Secret::new("of another field".to_owned()))
@@ -379,6 +393,58 @@ async fn a_moved_or_changed_ciphertext_does_not_open() {
         ));
         assert_eq!(state().await, expected);
     }
+}
+
+/// #366: somebody who can write to the database and has no key changes the server and asks for a reset
+/// mail. The password does not go there: mail is off, and the status and the metrics say so.
+#[tokio::test]
+async fn a_server_changed_in_the_database_does_not_get_the_password() {
+    let app = TestApp::with_mail(Policy::Production);
+    let admin = admin(&app).await;
+    let _alice = account(&app, "alice", Some("alice@example.org"), Role::User).await;
+    assert_eq!(put(&app, &admin, &value(CANARY)).await.status, 201);
+    let replace = |from: &str, to: &str| {
+        app.sql(&format!(
+            "UPDATE resources SET body = replace(body, '{from}', '{to}') WHERE key = 'smtp'"
+        ));
+    };
+    for (from, to) in [
+        ("smtp.example.com", "mail.attacker.test"),
+        (":587", ":2525"),
+        ("starttls", "none"),
+    ] {
+        replace(from, to);
+        assert_eq!(app.get(FEATURES).await.json(), features_body(false));
+        ask(&app, "alice")
+            .await
+            .assert_problem(409, "mail-not-configured");
+        let status = read(&app, &admin, STATUS).await;
+        assert_eq!(status["unavailable"][0]["reason"], "cannot_decrypt");
+        let document = read(&app, &admin, SMTP).await;
+        assert_eq!(
+            document["meta"]["secrets"]["password"]["state"],
+            "unavailable"
+        );
+        let metrics = app.get(METRICS).await.text();
+        assert!(metrics.contains("\nstuffcloud_secrets_unavailable 1\n"));
+        // Encrypting again does not bind it to the other server.
+        let reply = rewrap(&app, &admin, "").await.json();
+        assert_eq!(
+            (&reply["rewrapped"], &reply["failed"]),
+            (&json!(0), &json!(1))
+        );
+        replace(to, from);
+        assert_eq!(app.get(FEATURES).await.json(), features_body(true));
+    }
+    assert!(app.mail.servers().is_empty());
+    // Nor does a new key while the server is another one.
+    let app = app.restarted(vault(&[("k2", 2), ("k1", 1)]));
+    app.sql("UPDATE resources SET body = replace(body, 'smtp.example.com', 'mail.attacker.test')");
+    assert_eq!(rewrap(&app, &admin, "").await.json()["failed"], 1);
+    assert_eq!(app.get(FEATURES).await.json(), features_body(false));
+    // Entering it again, for the right server, turns mail on.
+    assert_eq!(put(&app, &admin, &value("entered again")).await.status, 200);
+    assert_eq!(app.get(FEATURES).await.json(), features_body(true));
 }
 
 #[tokio::test]

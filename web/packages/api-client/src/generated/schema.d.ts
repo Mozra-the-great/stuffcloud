@@ -1037,8 +1037,10 @@ export interface components {
             readonly dry_run: boolean;
             /**
              * Format: int64
-             * @description How many could not be opened with any key of the key file; they are as they were
-             *     (`GET /api/v1/admin/secrets` lists them).
+             * @description How many could not be opened with the keys of the key file, the ones under the active key
+             *     included (another key with the same id does not open them); they are as they were.
+             *     `GET /api/v1/admin/secrets` lists the ones of resources and counts the ones of authenticator
+             *     apps. Configure the right key or enter them again.
              */
             readonly failed: number;
             /**
@@ -4618,7 +4620,7 @@ export interface operations {
                     readonly "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description A value, but the instance has no usable secrets key (secrets-not-configured); or the stored password is kept while host or port change (secret-needs-reentry) */
+            /** @description A value, but the instance has no usable secrets key (secrets-not-configured); or the stored password is kept while host, port or security change (secret-needs-reentry) */
             readonly 409: {
                 headers: {
                     readonly [name: string]: unknown;

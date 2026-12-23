@@ -189,8 +189,29 @@ fn a_rewrap_that_cannot_work_fails_and_changes_nothing() {
     assert!(out.contains("\"failed\": 1"), "{out}");
     assert_eq!(
         err.trim_end(),
-        "1 stored secret(s) could not be opened and are unchanged; see: stuffcloud-app secrets status"
+        "1 stored secret(s) could not be opened and are unchanged: configure the key they were encrypted under, or enter them again; see: stuffcloud-app secrets status"
     );
+    // A new key with the id of the old one: nothing opens, and the command says so.
+    for args in [&["rewrap", "--dry-run"][..], &["rewrap"], &["rewrap"]] {
+        let (code, out, err) = call(args, &with_keys(&env, &[("k0", 3)]));
+        assert_eq!(code, EXIT_FAILURE, "{args:?}");
+        assert!(out.contains("\"failed\": 1"), "{out}");
+        assert!(
+            err.starts_with("1 stored secret(s) could not be opened"),
+            "{err}"
+        );
+    }
+    // The key itself in place of the path of its file: the variable is named, the text is not repeated.
+    for command in ["status", "rewrap"] {
+        let pasted = env.clone().with(KEY_FILE_VARIABLE, CANARY);
+        let (code, out, err) = call(&[command], &pasted);
+        assert_eq!(code, EXIT_FAILURE);
+        assert_eq!(
+            err.trim_end(),
+            "STUFFCLOUD_SECRETS_KEY_FILE: cannot read the file it names: entity not found"
+        );
+        assert!(!out.contains(CANARY));
+    }
     // No key at all, and a broken one.
     let (code, out, err) = call(&["rewrap"], &env);
     assert_eq!((code, out.as_str()), (EXIT_FAILURE, ""));

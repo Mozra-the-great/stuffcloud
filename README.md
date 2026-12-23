@@ -107,7 +107,8 @@ warns about it at every start.
 2. Point `STUFFCLOUD_SECRETS_KEY_FILE` at the file and restart. `stuffcloud-app secrets status`
    (or `GET /api/v1/admin/secrets`) shows the keys and which secrets cannot be used, and why.
 3. Back the key up, apart from the database: a backup of the database cannot be opened without it. If
-   the key is lost, the app still starts, mail is off, and the password has to be entered again.
+   the key is lost, the app still starts, mail is off, and the password has to be entered again. The
+   same happens when the mail server is changed directly in the database instead of through the API.
 
 **Losing the key locks people out of their authenticator app.** Codes are then answered with "the
 server cannot check codes" (`second-factor-unavailable`). The ways back, best first: restore the key
@@ -121,7 +122,7 @@ database has, and memory for one copy). `secrets status` shows it: `totp.plain_t
 `totp.plain_text_in_file` is `false`. Backups and snapshots from before still hold the plain text:
 delete them, or have the accounts set up their authenticators again.
 
-To replace a key, put the new line **above** the old one, restart, run `stuffcloud-app secrets rewrap`
+To replace a key, put the new line, with a name that no key had before, **above** the old one, restart, run `stuffcloud-app secrets rewrap`
 (safe to repeat), and remove the old line when `secrets status` shows no secret under it. Keep the old
 key as long as you may restore a backup from before. If a key leaked, also change the passwords
 themselves at their providers.

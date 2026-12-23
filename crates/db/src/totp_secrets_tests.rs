@@ -468,7 +468,7 @@ fn a_stored_text_that_is_damaged_is_a_problem_of_the_server() {
         SecondStep::Blocked(Blocked::Unavailable(Unavailable::CannotDecrypt))
     );
     assert_eq!(
-        rewrap(&db, TotpRewrap::NotUnder("k2"), &keys(&[("k2", 2)])),
+        rewrap(&db, TotpRewrap::All { active: "k2" }, &keys(&[("k2", 2)])),
         (0, 1)
     );
     // Not a secret at all, in plain text or inside a ciphertext.
@@ -548,7 +548,7 @@ fn existing_rows_are_encrypted_and_keep_everything_else() {
         (SECRET_REWRAP, TOTP_SECRETS_KIND, "k1")
     );
     assert_eq!(rewrap(&db, TotpRewrap::PlainText, &one), (0, 0));
-    assert_eq!(rewrap(&db, TotpRewrap::NotUnder("k1"), &one), (0, 0));
+    assert_eq!(rewrap(&db, TotpRewrap::All { active: "k1" }, &one), (0, 0));
     assert_eq!(db.audit_log().unwrap().len(), audited.len());
 
     // A new key: at the start only plain text is looked at, `rewrap` takes the others.
@@ -560,7 +560,7 @@ fn existing_rows_are_encrypted_and_keep_everything_else() {
     db.set_cipher(two.clone());
     assert_eq!(rewrap(&db, TotpRewrap::PlainText, &two), (1, 0));
     assert!(data(&db, &alice).starts_with("sealed1:k1:"));
-    assert_eq!(rewrap(&db, TotpRewrap::NotUnder("k2"), &two), (2, 0));
+    assert_eq!(rewrap(&db, TotpRewrap::All { active: "k2" }, &two), (2, 0));
     let only_two = keys(&[("k2", 2)]);
     db.set_cipher(only_two.clone());
     for stored in db.totp_secrets().unwrap() {
@@ -601,16 +601,31 @@ fn one_that_does_not_open_stays_and_the_others_go_on() {
     assert_eq!(
         rewrap(
             &db,
-            TotpRewrap::NotUnder("k2"),
+            TotpRewrap::All { active: "k2" },
             &keys(&[("k2", 2), ("k1", 1)])
         ),
         (1, 1)
     );
     assert_eq!(data(&db, &alice), sealed);
     assert!(data(&db, &bob).starts_with("sealed1:k2:"));
+    // Another key with the id of the active one: the row under that id does not open and is
+    // counted, and it stays too.
+    let of_bob = data(&db, &bob);
+    let wrong = keys(&[("k2", 7), ("lost", 9)]);
+    let all = TotpRewrap::All { active: "k2" };
+    let dry = db.rewrap_totp(all, 0, &ctx(true), &*wrong).unwrap();
+    assert_eq!((dry.rewrapped, dry.failed), (1, 1));
+    assert_eq!(data(&db, &bob), of_bob);
+    // The start looks at plain text only.
+    assert_eq!(rewrap(&db, TotpRewrap::PlainText, &wrong), (0, 0));
     // A cipher that cannot encrypt loses nothing either.
     let batch = db
-        .rewrap_totp(TotpRewrap::NotUnder("k3"), 0, &ctx(false), &NoRandomness)
+        .rewrap_totp(
+            TotpRewrap::All { active: "k3" },
+            0,
+            &ctx(false),
+            &NoRandomness,
+        )
         .unwrap();
     assert_eq!((batch.rewrapped, batch.failed), (0, 2));
     assert_eq!(data(&db, &alice), sealed);
@@ -800,7 +815,7 @@ fn an_enrolment_a_confirmation_a_login_and_two_rotations_at_once() {
                 let (barrier, two) = (&barrier, &two);
                 scope.spawn(move || {
                     let _leader = barrier.wait();
-                    rewrap(handle, TotpRewrap::NotUnder("k2"), two)
+                    rewrap(handle, TotpRewrap::All { active: "k2" }, two)
                 })
             });
             assert!(matches!(
@@ -870,7 +885,7 @@ proptest! {
             if what == 0 {
                 let active = &actives[index];
                 let id = ["k1", "k2", "k3"][index];
-                prop_assert_eq!(rewrap(&db, TotpRewrap::NotUnder(id), active).1, 0);
+                prop_assert_eq!(rewrap(&db, TotpRewrap::All { active: id }, active).1, 0);
             } else {
                 db.set_cipher(if what == 1 {
                     cipher_of(Err(Unavailable::KeyNotConfigured))

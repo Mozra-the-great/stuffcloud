@@ -221,7 +221,7 @@ pub async fn get_smtp(State(state): State<AppState>) -> Response {
         (status = 400, description = "Malformed body, header or query", body = ProblemBody, content_type = "application/problem+json"),
         (status = 401, description = "Not authenticated", body = ProblemBody, content_type = "application/problem+json"),
         (status = 403, description = "Authenticated, but the account lacks the permission admin:settings:write, the request is an API token's (only a browser session may change this group, ADR 0026), or the session has not confirmed its password recently (step-up-required) (docs/api/permissions.md)", body = ProblemBody, content_type = "application/problem+json"),
-        (status = 409, description = "A value, but the instance has no usable secrets key (secrets-not-configured); or the stored password is kept while host or port change (secret-needs-reentry)", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 409, description = "A value, but the instance has no usable secrets key (secrets-not-configured); or the stored password is kept while host, port or security change (secret-needs-reentry)", body = ProblemBody, content_type = "application/problem+json"),
         (status = 412, description = "If-Match / If-None-Match failed", body = ProblemBody, content_type = "application/problem+json"),
         (status = 413, description = "Body too large", body = ProblemBody, content_type = "application/problem+json"),
         (status = 415, description = "Body is not JSON", body = ProblemBody, content_type = "application/problem+json"),

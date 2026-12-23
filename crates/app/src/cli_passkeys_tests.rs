@@ -175,7 +175,7 @@ fn the_operator_deletes_passkeys_but_not_the_last_way_in() {
     let (code, out, err) = call(&["2fa-reset", "alice"], &env);
     assert_eq!(code, EXIT_OK, "{err}");
     assert!(out.contains("its passkeys are removed"), "{out}");
-    assert!(db.passkeys(alice).unwrap().is_empty());
+    assert!(db.passkeys(alice).unwrap().is_empty(), "no passkey is left");
 }
 
 #[test]

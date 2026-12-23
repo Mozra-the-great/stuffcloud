@@ -373,7 +373,7 @@ fn a_credential_is_registered_once_whoever_has_it() {
         assert!(alive(&db, 50));
         assert!(db.end_session(keep, NOW).unwrap());
     }
-    assert!(db.passkeys(bob).unwrap().is_empty());
+    assert!(db.passkeys(bob).unwrap().is_empty(), "no passkey is left");
 }
 
 #[test]
@@ -417,7 +417,10 @@ fn a_passkey_for_a_session_that_ended_is_not_stored() {
         .unwrap(),
         PasskeyAddition::NoSession
     );
-    assert!(db.passkeys(alice).unwrap().is_empty());
+    assert!(
+        db.passkeys(alice).unwrap().is_empty(),
+        "no passkey is stored"
+    );
     assert!(alive(&db, 1));
     assert_eq!(remaining(&db, alice), 0);
 }

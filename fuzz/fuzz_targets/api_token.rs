@@ -72,9 +72,9 @@ fuzz_target!(|data: &[u8]| {
         assert_eq!(format_timestamp(millis).as_deref(), Some(text));
     }
     if let Ok(document) = parse_writable::<TokenSpec>(data) {
-        assert!(document.validate().is_empty());
+        assert_eq!(document.validate(), Vec::new());
         let stored = TokenSpec::of(&document.scope_set(), document.expiry());
-        assert!(stored.validate().is_empty());
+        assert_eq!(stored.validate(), Vec::new());
         assert_eq!(stored.scope_set(), document.scope_set());
         assert_eq!(stored.expiry(), document.expiry());
         assert_eq!(stored.scopes.len(), document.scopes.len());

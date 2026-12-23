@@ -12,6 +12,7 @@
   import { readProfile, type Profile } from '../offers.ts';
   import {
     ACCOUNT_PATH,
+    ADMIN_PATH,
     LOGIN_PATH,
     loginPath,
     PASSWORD_PATH,
@@ -158,6 +159,9 @@
       {#if profile?.has_password === true}
         <p class="hint"><a href={PASSWORD_PATH}>{t('account.changePassword')}</a></p>
         <p class="hint"><a href={SECOND_FACTOR_PATH}>{t('account.manageFactor')}</a></p>
+      {/if}
+      {#if profile?.role === 'admin'}
+        <p class="hint"><a href={ADMIN_PATH}>{t('account.admin')}</a></p>
       {/if}
       <div class="actions">
         <Button

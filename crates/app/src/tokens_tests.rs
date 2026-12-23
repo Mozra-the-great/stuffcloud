@@ -511,7 +511,7 @@ fn a_token_is_created_once_with_its_secret() {
     let again = put_token(&db, &ask, &wanted, &other).unwrap();
     assert_eq!(again.result, WriteChange::Unchanged);
     assert_eq!(again.secret, None);
-    assert!(again.diff.is_empty());
+    assert!(again.diff.is_empty(), "nothing differs");
     assert_eq!(
         db.find_token(&token_hash(other.token()), NOW).unwrap(),
         TokenLookup::Unknown
@@ -1062,7 +1062,7 @@ fn a_token_that_made_tokens_takes_them_when_revoked_or_rotated() {
         &secret_from([5; 32]),
     )
     .unwrap();
-    assert!(plain.cascaded.is_empty());
+    assert!(plain.cascaded.is_empty(), "nothing else is revoked");
     assert!(
         serde_json::to_value(&plain)
             .unwrap()
@@ -1078,7 +1078,7 @@ fn a_token_that_made_tokens_takes_them_when_revoked_or_rotated() {
     )
     .unwrap();
     assert_eq!(revoked.cascaded.len(), 2);
-    assert!(live_names(&db).is_empty());
+    assert!(live_names(&db).is_empty(), "no token is left");
     let none = TokenWritten {
         cascaded: Vec::new(),
         ..revoked
@@ -1162,7 +1162,7 @@ fn every_token_of_an_account_goes_with_what_it_made() {
         ProblemKind::NotFound
     );
     let _ = revoke_all_tokens(&db, &Owner::Login("root".to_owned()), &ctx(false)).unwrap();
-    assert!(live_names(&db).is_empty());
+    assert!(live_names(&db).is_empty(), "no token is left");
 }
 
 #[test]
@@ -1493,7 +1493,7 @@ fn service_accounts_through_the_shared_operations() {
     )
     .unwrap();
     assert_eq!(same.result, WriteChange::Unchanged);
-    assert!(same.diff.is_empty());
+    assert!(same.diff.is_empty(), "nothing differs");
     let stale = Preconditions {
         if_match: Some(Condition::parse("\"0123\"").unwrap()),
         if_none_match: None,
@@ -1579,7 +1579,8 @@ fn service_accounts_refuse_persons_and_unknown_logins() {
         list_service_accounts(&db)
             .unwrap()
             .service_accounts
-            .is_empty()
+            .is_empty(),
+        "no service account is left"
     );
 }
 

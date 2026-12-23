@@ -235,7 +235,7 @@ fn a_secret_is_deleted_with_its_resource_by_the_schema_too() {
         .unwrap()
         .execute("DELETE FROM resources", [])
         .unwrap();
-    assert!(db.secrets().unwrap().is_empty());
+    assert!(db.secrets().unwrap().is_empty(), "no secret is stored");
 }
 
 #[test]
@@ -304,8 +304,8 @@ fn a_refusal_of_one_field_writes_none_of_them() {
         put(&db, STORED, &both, &at(1)),
         PutOutcome::SecretRefused(SecretRefusal::NothingStored { field: "other" })
     );
-    assert!(db.secrets().unwrap().is_empty());
-    assert!(db.audit_log().unwrap().is_empty());
+    assert!(db.secrets().unwrap().is_empty(), "no secret is stored");
+    assert!(db.audit_log().unwrap().is_empty(), "nothing is audited");
 }
 
 #[test]
@@ -316,7 +316,7 @@ fn a_dry_run_tells_what_would_happen_and_changes_nothing() {
         (would.change, change(&would)),
         (Change::Created, vec![("password", SecretChange::Set)])
     );
-    assert!(db.secrets().unwrap().is_empty());
+    assert!(db.secrets().unwrap().is_empty(), "no secret is stored");
     let real = written(put(&db, STORED, &set(1), &at(1)));
     assert_eq!(would.current.etag, real.current.etag);
     let would = written(put(&db, STORED, &set(2), &dry(2)));

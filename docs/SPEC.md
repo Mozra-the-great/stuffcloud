@@ -811,9 +811,9 @@ zones:
   holds one or more `<id>:<base64 key>` lines (first = active); `stuffcloud-app secrets
   generate-key|status|rewrap` creates, inspects and rotates. Keep the key apart from the database
   backup: a backup holds only ciphertext, and old backups need the key they were written under.
-  A lost key means the stored secrets must be entered again and nobody can use an authenticator app
-  until it is set up again (recovery codes and `2fa-reset` work); without a key write-only secrets
-  are off and TOTP secrets are plain text.
+  A lost key means the stored secrets must be entered again (after a look at the server they are sent
+  to) and nobody can use an authenticator app until it is set up again, under a new key (recovery codes
+  and `2fa-reset` work); without a key write-only secrets are off and TOTP secrets are plain text.
 - Behind a reverse proxy the deployment sets `STUFFCLOUD_TRUSTED_PROXIES` to the proxy's
   address or network, so the login throttles see each client (the app warns when it is missing).
   Bootstrap secrets come from `_FILE` variables and leave the deployment after the first start.
@@ -919,7 +919,7 @@ On every PR and push (`ci.yml`):
 |---|---|
 | `fmt` | `rustfmt` on the workspace and the fuzz targets |
 | `clippy` | pedantic lint set from `Cargo.toml`, every warning an error: `unsafe` forbidden, no `unwrap`/`expect`/`panic`/indexing/unchecked arithmetic in non-test code |
-| `test` | unit, property (proptest, 4096 cases, about 100 for the ones that open a database), regression and doc tests, in debug and release; `--locked` everywhere |
+| `test` | unit, property (proptest, 4096 cases, about 100 for the ones that open a database), regression and doc tests, in debug and release (one leg each, side by side); `--locked` everywhere |
 | `docs` | rustdoc without warnings or broken links |
 | `coverage` | `cargo-llvm-cov`, fails below 95 % of lines and of regions |
 | `mutants` | `cargo-mutants` on the lines the PR changes (all mutants on `main`); a surviving mutant fails |

@@ -743,3 +743,43 @@ Closes the open point on passkeys ([ADR 0031](0031-passkeys.md)). What changes h
   person as well as the device. It rotates the tokens of the session like the password does.
 - **A right passkey ends the row of wrong codes** like a right code. The rolling cap keeps its rows.
 - **`2fa-reset` removes the passkeys too** and `2fa-status` shows how many there are.
+
+## Addendum: attempts without a usable key, and plain rows next to one (2026-12-23, #373)
+
+**A limit for what no key can judge.** `503 second-factor-unavailable` costs neither the account nor the address
+anything, so whoever had the password could open write transactions, and write error lines, without end.
+Now the server counts these answers per account, in memory:
+- 5 are free; from the 6th in a row on the next ones wait 1 second, then 2, up to 60; after an hour without
+  one the count is forgotten. An attempt during the wait gets the same 503, with `Retry-After`, before any
+  write transaction. *Why these numbers:* a person tries a code two or three times, and 5 are as many as a
+  challenge takes. The longest wait is short, because holding back protects only the database, not a secret.
+- Codes (login, step-up, confirmation) and the start of an enrolment count apart, because a new app can be
+  set up under a new key while the old one does not open. A new secret that is stored clears the count of
+  the codes.
+- **Nobody is locked out.** What is held back would have been refused anyway. Recovery codes and passkeys
+  (login, second step, step-up) are never asked about, the address is not part of the key, and the
+  password throttles stay untouched. A stranger never reaches it: the password or a session comes first. A
+  repaired key needs a restart, which empties the count.
+- Attempts that run at the same time are not counted before they end, so a healthy account never meets this
+  limit. How many run at once is bounded by the throttles of the account.
+- The line in the log comes at most once a minute, with the number of those held back.
+
+**Plain rows while a key is configured.** They open, and the next start encrypts them. Whoever can write the
+database can thus replace the secret of an account with one of their own.
+- *Refusing plain rows once none are left* was weighed and **rejected**. The same person can put a
+  password hash of their own into the row of the user, or delete the credential, and needs no plain row.
+  The refusal would live in the memory of one process, or in the same database. And it would lock out the
+  people of a table that was restored from an old backup.
+- *A warning* is what is **decided**. `plain_text_traces` counts what the app itself wrote in plain text and up to
+  where the file was cleaned. When all of that is gone and a plain row is there, something else wrote it: the
+  start and `secrets rewrap` say so, with the number and the internal ids of up to ten accounts, before they
+  encrypt it. The command then ends with an error, once.
+- *Limits:* somebody who knows this table can raise its count too, and nothing is said while a clean-up of the
+  file is still to do. It finds mistakes and careless attackers.
+
+**A key that is lost for good: the new key comes first.** With the variable set and the file gone, setting up an
+authenticator is refused, so whoever removed the old one first had none. The README says it in this order: a new
+key with a new name, a restart, then recovery code, removal, new set-up.
+
+The tests: `crates/app/src/throttle_tests.rs`, `secrets_tests.rs` and `cli_secrets_tests.rs`,
+`crates/db/src/totp_secrets_tests.rs`, `crates/app/tests/integration/totp_secrets.rs`.

@@ -137,6 +137,8 @@ export class AccountApi {
   keys: string[] = ['2026-12'];
   /** The key the SMTP password is encrypted with. */
   smtpKey = '2026-12';
+  /** Whether the server of the stored password was changed in the database: then it does not open. */
+  smtpMoved = false;
   /** The numbers of the pending invitations, and whom they are for. */
   readonly invitations = new Map<number, string | undefined>();
   /** The service accounts: their role, and the version of it. */
@@ -521,8 +523,15 @@ export class AccountApi {
     };
   }
 
-  #reason(): string {
-    return this.keys.length === 0 ? 'key_not_configured' : 'key_missing';
+  /** Why the stored SMTP password does not open; `undefined` when it does. */
+  #reason(): string | undefined {
+    if (this.keys.length === 0) {
+      return 'key_not_configured';
+    }
+    if (!this.keys.includes(this.smtpKey)) {
+      return 'key_missing';
+    }
+    return this.smtpMoved ? 'cannot_decrypt' : undefined;
   }
 
   /** The stored secrets (#152): the state of the keys, and encrypting again with the active one. */
@@ -535,7 +544,8 @@ export class AccountApi {
     }
     const [active] = this.keys;
     const stored = isStored(this.setting('smtp')?.['password']);
-    const usable = this.keys.includes(this.smtpKey);
+    const reason = this.#reason();
+    const usable = reason === undefined;
     if (request.method() === 'GET') {
       const ids = new Set([...this.keys, ...(stored ? [this.smtpKey] : [])]);
       return {
@@ -550,9 +560,7 @@ export class AccountApi {
             secrets: stored && id === this.smtpKey ? 1 : 0,
           })),
           unavailable:
-            stored && !usable
-              ? [{ kind: 'settings', key: 'smtp', field: 'password', reason: this.#reason() }]
-              : [],
+            stored && !usable ? [{ kind: 'settings', key: 'smtp', field: 'password', reason }] : [],
         },
       };
     }
@@ -580,10 +588,10 @@ export class AccountApi {
           ? {
               secrets: {
                 password: {
-                  state: this.keys.includes(this.smtpKey) ? 'available' : 'unavailable',
+                  state: this.#reason() === undefined ? 'available' : 'unavailable',
                   set_at: '2026-12-18T10:00:00Z',
                   key_id: this.smtpKey,
-                  ...(this.keys.includes(this.smtpKey) ? {} : { reason: this.#reason() }),
+                  ...(this.#reason() === undefined ? {} : { reason: this.#reason() }),
                 },
               },
             }
@@ -642,6 +650,7 @@ export class AccountApi {
       value = { ...value, password: { stored: true } };
       if (!dry) {
         this.smtpKey = this.keys[0];
+        this.smtpMoved = false;
       }
     }
     const names = value['names'];

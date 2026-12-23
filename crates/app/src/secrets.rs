@@ -205,7 +205,9 @@ impl SecretCipher for Vault {
 pub enum SecretState {
     /// It is stored and opens.
     Available,
-    /// It is stored but cannot be used; `reason` says why. Enter it again or use a reference.
+    /// It is stored but cannot be used; `reason` says why. Before it is entered again, check the
+    /// settings it belongs to (for the SMTP password `host`, `port` and `security`): somebody may have
+    /// changed them in the database, and a new value is sent to that server.
     Unavailable,
 }
 
@@ -541,7 +543,9 @@ pub struct RewrapResult {
     /// How many could not be opened with the keys of the key file, the ones under the active key
     /// included (another key with the same id does not open them); they are as they were.
     /// `GET /api/v1/admin/secrets` lists the ones of resources and counts the ones of authenticator
-    /// apps. Configure the right key or enter them again.
+    /// apps. Configure the right key. Before one is entered again, check the settings it belongs to
+    /// (for the SMTP password `host`, `port` and `security`): somebody may have changed them in the
+    /// database, and a new value is sent to that server.
     pub failed: u64,
     /// Whether the database file may still hold the plain text of secrets of authenticator apps
     /// from before they were encrypted. After a rewrap it is only true when the clean-up did not
@@ -602,9 +606,53 @@ fn clean_file(db: &Database) -> bool {
     }
 }
 
+/// The most accounts [`foreign_plain_totp`] names.
+const NAMED_ACCOUNTS: usize = 10;
+
+/// What to say about TOTP secrets in plain text that the app did not write
+/// ([`Database::foreign_plain_totp`]); `None` when there are none. They are used and encrypted like any
+/// other: refusing them would only lock people out, because whoever can write them can also replace a
+/// password hash or remove the second factor (ADR 0020 addendum).
+///
+/// # Errors
+///
+/// [`DbError`].
+pub fn foreign_plain_totp(db: &Database) -> Result<Option<String>, DbError> {
+    let accounts = db.foreign_plain_totp()?;
+    if accounts.is_empty() {
+        return Ok(None);
+    }
+    let named: Vec<String> = accounts
+        .iter()
+        .take(NAMED_ACCOUNTS)
+        .map(i64::to_string)
+        .collect();
+    let more = if accounts.len() > NAMED_ACCOUNTS {
+        ", ..."
+    } else {
+        ""
+    };
+    Ok(Some(format!(
+        "{} TOTP secret(s) are in plain text although the app had encrypted all of them: something else wrote to the database, perhaps to replace an authenticator app (accounts with the ids {}{more}). Find out who can write to it; `stuffcloud-app 2fa-reset <login>` switches a second factor off that its owner does not know",
+        accounts.len(),
+        named.join(", ")
+    )))
+}
+
+/// Says in the log what [`foreign_plain_totp`] found, before the rows are encrypted and look like
+/// all others. Returns whether there was something.
+fn warn_about_foreign_plain_totp(db: &Database) -> Result<bool, DbError> {
+    let Some(finding) = foreign_plain_totp(db)? else {
+        return Ok(false);
+    };
+    tracing::warn!(target: "stuffcloud::secrets", "{finding}");
+    Ok(true)
+}
+
 /// Encrypts the TOTP secrets that are stored in plain text and cleans the file, at the start of an
 /// instance with a usable key: how many were encrypted. Secrets under an older key stay for
-/// [`rewrap`]. It can be stopped and repeated at any time. Without a key it does nothing.
+/// [`rewrap`]. It can be stopped and repeated at any time. Without a key it does nothing. Rows in
+/// plain text that the app did not write are named in the log first.
 ///
 /// # Errors
 ///
@@ -613,6 +661,7 @@ pub fn protect_totp(db: &Database, vault: &Vault, ctx: &WriteContext) -> Result<
     if vault.keyring().is_err() {
         return Ok(0);
     }
+    let _warned = warn_about_foreign_plain_totp(db)?;
     let (encrypted, _failed) = rewrap_totp(db, vault, TotpRewrap::PlainText, ctx)?;
     let plain_text_in_file = clean_file(db);
     tracing::info!(
@@ -664,6 +713,7 @@ pub fn rewrap(
         result.failed = result.failed.saturating_add(u64::from(batch.failed));
         after = batch.next;
     }
+    let _warned = warn_about_foreign_plain_totp(db).map_err(RewrapError::Database)?;
     let (rewrapped, failed) =
         rewrap_totp(db, vault, TotpRewrap::All { active }, ctx).map_err(RewrapError::Database)?;
     result.rewrapped = result.rewrapped.saturating_add(rewrapped);
@@ -708,7 +758,7 @@ pub fn log_problems(vault: &Vault, stored: &Stored) -> usize {
             key = %secret.key,
             field = %secret.field,
             reason = %secret.reason,
-            "a stored secret is unavailable, so what needs it is off: configure its key, or enter it again"
+            "a stored secret is unavailable, so what needs it is off: its key is missing, or the settings it belongs to were changed, perhaps by a stranger. First check these settings (for the SMTP password host, port and security), because a secret that is entered again is sent to that server; then configure its key, or enter it again"
         );
         lines = lines.saturating_add(1);
     }

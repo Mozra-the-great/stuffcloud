@@ -526,3 +526,33 @@ more: somebody may have put the secret itself there. Messages name the variable.
 The tests: `crates/core/src/keyring.rs`, `secret.rs` and `smtp.rs`, `crates/core/tests/secret_properties.rs`,
 `crates/db/src/secrets_tests.rs` and `totp_secrets_tests.rs`, `crates/app/src/secrets_tests.rs`,
 `cli_secrets_tests.rs` and `config.rs`, `crates/app/tests/integration/secrets.rs`.
+
+## Addendum: entering a secret again, and rows changed in the database (2026-12-23, #383)
+
+**The risk in "enter it again".** A password does not open when somebody changed `host`, `port` or `security`
+in the database (addendum #366). An admin who only reads "enter it again" does so, on a page that already
+shows the foreign server, and sends the new password there: the binding protects the stored password, not the
+next one. So everything that advises it says first that the settings may have been changed and that host, port
+and encryption have to be checked: the page of the stored secrets, the page of the mail server, the warning
+at the start, `secrets rewrap`, the API description and the README.
+
+**More than words.** The page names the receiver at the password field ("This password is sent to ..., port
+..., encryption: ..."), for every reason and also when nothing is wrong, because a writer of the database can
+provoke `key_missing` as well. It is read out with the field and follows what is typed above it.
+*It stays a risk:* an admin who does not know the right server, or does not read, still gives the password
+away. Remembering the server that a password was last really entered for would allow a comparison; it is not
+built, because it needs a new column and a rule for what an admin may confirm.
+
+**The right document repairs a changed row.** `PUT` compared the stored tag only. The tag stays when somebody
+changes the body in the database, so the right document was answered `unchanged` and the wrong value stayed.
+The stored body is compared too, for every resource, as text:
+- The app always writes body and tag together, so another text under the same tag is never its own. A row
+  that an older version wrote in another form has another tag as well, and was `updated` once before this
+  change too; nothing new happens to it.
+- A comparison of the JSON values instead would answer `unchanged` for a body with a repeated name, whose
+  meaning depends on the reader.
+- A repair is an update: one audit row, a new `updated_at`, `updated` with the difference in a dry run and in
+  `apply`. The `ETag` stays, because it names the document: `If-Match` with it passes, and a reader that
+  kept the right document has the right one. A text that differs in form only gives an empty difference.
+- `{"stored": true}` with the right server is still refused (`secret-needs-reentry`) while the row names
+  another one, because the rule compares with the row. The secret is entered again, or the row is put back.

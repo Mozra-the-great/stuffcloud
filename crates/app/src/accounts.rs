@@ -55,6 +55,7 @@ use stuffcloud_db::{
 };
 use utoipa::ToSchema;
 
+use crate::access::note_audit_gap;
 use crate::auth::{
     Authentication, IssuedTokens, new_session, new_token, note_rejection, start_session,
 };
@@ -348,7 +349,11 @@ pub(crate) fn logged_in_response(
 /// account), so the answer does not wait for a database write that an unknown account would
 /// not cause.
 pub(crate) fn audit_failed_login(state: &AppState, user_id: i64) {
-    if !state.accounts().login_audit.admit(user_id) {
+    let limit = &state.accounts().login_audit;
+    if !limit.admit(user_id) {
+        if limit.is_paused() {
+            note_audit_gap(state);
+        }
         return;
     }
     let state = state.clone();
@@ -380,8 +385,9 @@ fn write_failed_login(state: &AppState, db: &Database, user_id: i64, now: i64) {
         Ok(()) => limit.succeeded(),
         Err(error) => {
             limit.failed(&user_id);
-            // Logs it.
+            // Logs the cause.
             let _logged = Problem::database(&error);
+            note_audit_gap(state);
         }
     }
 }
@@ -1020,6 +1026,25 @@ mod tests {
         // The written row keeps its minute; the others need not wait any more.
         assert!(!limit.admit_at(7, before));
         assert!(limit.admit_at(8, before));
+    }
+
+    /// #383: the same line of the log as for refused requests.
+    #[tokio::test]
+    async fn a_failed_login_that_is_not_recorded_is_a_noted_gap() {
+        let state = crate::state::tests::state_without_schema();
+        write_failed_login(&state, &state.database(), 7, 1000);
+        assert_eq!(state.audit_gap_log().admit(), None, "the failed write");
+        let state = crate::state::tests::state();
+        let limit = &state.accounts().login_audit;
+        assert!(limit.admit(7));
+        // The minute of the account is no gap; the pause is one.
+        audit_failed_login(&state, 7);
+        limit.failed(&8);
+        audit_failed_login(&state, 9);
+        let log = state.audit_gap_log();
+        assert_eq!(log.admit(), None, "the gap had its line");
+        let later = std::time::Instant::now() + crate::state::AUDIT_GAP_LOG_INTERVAL;
+        assert_eq!(log.admit_at(later), Some(1));
     }
 
     #[tokio::test]

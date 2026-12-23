@@ -118,6 +118,7 @@ export const ACCOUNT_PAGES: readonly string[] = [
   '/password-reset',
   '/account',
   '/account/password',
+  '/account/second-factor',
 ];
 
 /** The login page leads back to one of the account pages; nothing else is put in its address by the app. */

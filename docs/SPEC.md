@@ -362,7 +362,8 @@ Authentication
   at most one link per 5 minutes and three an hour, and a valid link of an admin or of the host
   command is not replaced;
   admin accounts get no link by mail. Without SMTP the request is `409
-  mail-not-configured` and `GET /api/v1/features` says `{"mail": false}`. A password change needs the
+  mail-not-configured` and `GET /api/v1/features` says `"mail": false` (it also names the shortest new password,
+  `password_min_length`, #347). A password change needs the
   current password, ends the account's other sessions and voids an open reset link; it leaves
   the account's API tokens alone. A login whose password check overlaps a reset or a change
   starts nothing once the new password is stored (#307); a password change or a step-up that
@@ -371,6 +372,11 @@ Authentication
   link leaves the address before the page draws and goes into the body of the one request that uses it. Which
   way is offered comes from the API (sign-up mode, `mail`); the pages say which sessions and API tokens end, and
   whether an account exists is said only where the API does (`taken` at a registration).
+- Web page of the second factor (#347): `/account/second-factor` shows the state, sets the authenticator app up (QR code
+  and secret as text), makes new recovery codes and turns the second factor off. Before each of these it says what ends: sessions
+  elsewhere (not with new recovery codes), never API tokens. The secret and the codes are in the memory of the page only and
+  leave with the step that shows them. When the answer to the first code is lost, the page finds out what became of it and leads to
+  new recovery codes. The step-up is asked for when the server wants one.
 - A request writes only while its session or API token still holds: the write transaction looks it
   up again, and one that was ended, revoked, rotated or expired while the request ran (its body
   arrived slowly, say) gets 401 and changes nothing, an idempotent write or a dry run included (#327).

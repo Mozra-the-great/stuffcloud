@@ -69,6 +69,6 @@
     flex-direction: column;
     gap: var(--k-space-5);
     width: 100%;
-    max-width: 420px;
+    max-width: var(--sc-form-width);
   }
 </style>

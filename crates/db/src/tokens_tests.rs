@@ -546,8 +546,14 @@ fn an_expired_token_is_gone_everywhere() {
             ..created.clone()
         })
     );
-    assert!(db.tokens_of(alice.id, NOW + 100).unwrap().is_empty());
-    assert!(db.all_tokens(NOW + 100).unwrap().is_empty());
+    assert!(
+        db.tokens_of(alice.id, NOW + 100).unwrap().is_empty(),
+        "expired: not in the list"
+    );
+    assert!(
+        db.all_tokens(NOW + 100).unwrap().is_empty(),
+        "expired: not in the list"
+    );
     assert_eq!(db.tokens_of(alice.id, NOW + 99).unwrap().len(), 1);
     assert_eq!(db.all_tokens(NOW + 99).unwrap().len(), 1);
     // Rotating or revoking it finds nothing and leaves the row for the purge.
@@ -1717,7 +1723,7 @@ fn a_token_cannot_be_made_by_a_token_that_is_gone() {
         );
     }
     assert_eq!(db.token(alice.id, "late", NOW).unwrap(), None);
-    assert!(security(&db).is_empty());
+    assert!(security(&db).is_empty(), "nothing is audited");
     // A token that is gone changes nothing either, not even to the fields the token has
     // (#317): the issuer is looked up for every write, not only for a create.
     let _ = put(&db, &alice, "late", &fields(&["sites:read"], None), 2, NOW);
@@ -1792,7 +1798,7 @@ fn revoking_a_token_revokes_everything_it_made() {
         panic!("not revoked")
     };
     assert_eq!(token.id, family.loner.id);
-    assert!(descendants.is_empty());
+    assert!(descendants.is_empty(), "it has no descendants");
     assert_eq!(
         revoke(&db, &family.alice, "loner", NOW + 4, false),
         TokenRevoke::NotFound
@@ -1933,7 +1939,7 @@ fn rotating_a_token_revokes_what_it_made_and_keeps_the_token() {
     else {
         panic!("not rotated")
     };
-    assert!(revoked.is_empty());
+    assert!(revoked.is_empty(), "nothing else is revoked");
 }
 
 /// A parent `p` (alice, `sites:write tokens:write`) with the children `read` (`sites:read`),
@@ -2036,11 +2042,11 @@ fn narrowing_a_token_revokes_the_children_that_exceed_it() {
     // Not a narrowing: the same fields, and a wider token, revoke nothing.
     let same = written_with(&db, &alice, "p", &read_only, NOW + 4, false);
     assert_eq!(same.change, Change::Unchanged);
-    assert!(same.revoked.is_empty());
+    assert!(same.revoked.is_empty(), "nothing else is revoked");
     let wider = fields(&["sites:write", "tokens:write", "account:read"], None);
     let written = written_with(&db, &alice, "p", &wider, NOW + 5, false);
     assert_eq!(written.change, Change::Updated);
-    assert!(written.revoked.is_empty());
+    assert!(written.revoked.is_empty(), "nothing else is revoked");
     assert_eq!(
         token_names(&db, &alice, NOW + 5),
         ["p", "read", "read-child"]
@@ -2191,7 +2197,10 @@ fn revoking_all_tokens_of_an_account_takes_what_they_made_for_others() {
         names(&db.all_tokens(NOW + 10).unwrap()),
         [pair("bob", "bobs")]
     );
-    assert!(db.tokens_of(family.alice.id, i64::MIN).unwrap().is_empty());
+    assert!(
+        db.tokens_of(family.alice.id, i64::MIN).unwrap().is_empty(),
+        "no row is left"
+    );
     // Every row went, the expired one included, each with an audit row by the actor.
     let rows = security(&db);
     let revoked_rows: Vec<_> = rows
@@ -2766,7 +2775,7 @@ fn a_token_rotates_only_itself_and_what_it_made() {
         panic!("not rotated")
     };
     assert_eq!(token.id, family.grandchild.id);
-    assert!(revoked.is_empty());
+    assert!(revoked.is_empty(), "nothing else is revoked");
     assert!(live(&db, 21, NOW + 2) && !live(&db, 3, NOW + 2));
     let TokenRotate::Rotated { token, .. } =
         rotate_by(&db, &family.bob, "other", Some(family.root.id), 22, NOW + 3)

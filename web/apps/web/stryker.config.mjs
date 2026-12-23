@@ -14,6 +14,7 @@ export default {
       'src/images/**/*.ts',
       'src/wasm/**/*.ts',
       'src/account/**/*.ts',
+      'src/admin/**/*.ts',
     ],
     [
       // A test is the check, not the subject.

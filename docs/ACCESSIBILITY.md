@@ -128,6 +128,10 @@ key (WCAG 2.1.4); the one global shortcut uses a modifier.
   to the password or the code. The questions are part of the page, not dialogs of the browser. The QR code has a text
   alternative that points to the same secret as text, in groups of four, with a copy button. Copying says what was copied, never
   the secret itself.
+- **Admin area** (`/admin/...`): the question before a reset, the conflict with a change of somebody else and the way back to the
+  form take each other's place, so the focus goes to the heading; a field the page or the server does not take gets the focus,
+  and of a group of radio buttons the chosen one. "Saved" and the result of a preview are in the status region of the form while
+  the focus stays on the button. The two versions of a conflict are a table with row headers, which becomes cards on a phone.
 
 ## Live regions
 

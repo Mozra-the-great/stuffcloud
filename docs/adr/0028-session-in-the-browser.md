@@ -76,3 +76,15 @@ privacy check lets these pages through without opening a hole for the tools.
 ## Links
 
 - [ADR 0010](0010-api-first.md), [ADR 0011](0011-spa-routing-and-i18n.md), `web/apps/web/e2e/README.md`
+
+## Addendum: the admin area (2026-12-23, #39)
+
+The admin area (`/admin` and one address per page below it, code in `src/admin`) follows this decision, with two gaps
+filled:
+
+- **Decision 6, what the role is used for.** The account page shows the link to the admin area only to an admin, and
+  the area explains itself to everybody else instead of showing forms that cannot work. That is presentation, taken
+  from `GET /account`. No request is held back or allowed by it: the server decides about each one, and a `403` that
+  comes while a page is open leads to the same explanation.
+- **Decision 7, one query string.** A write of a settings group and `POST /admin/secrets/rewrap` may carry exactly
+  `?dry_run=true` (SPEC 10.2) when it comes from an admin page. Every other query stays a violation, there too.

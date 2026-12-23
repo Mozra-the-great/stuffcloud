@@ -671,7 +671,7 @@ mod tests {
 
     use super::*;
     use crate::config::MapEnvironment;
-    use crate::secrets::tests::{stored, vault};
+    use crate::secrets::tests::{stored_with, vault};
     use crate::state::tests::{accounts, state_with_mailer};
 
     const PASSWORD: &str = "unit-test-smtp-password";
@@ -989,15 +989,10 @@ mod tests {
     fn stored_setup(vault: &Vault) -> MailSetup {
         let mut smtp = smtp();
         smtp.password = Some(SecretField::Stored);
+        let place = [SETTINGS_KIND, Smtp::GROUP, "password"];
         MailSetup {
+            stored: Some(stored_with(vault, place, &canonical(&smtp), PASSWORD)),
             smtp,
-            stored: Some(stored(
-                vault,
-                SETTINGS_KIND,
-                Smtp::GROUP,
-                "password",
-                PASSWORD,
-            )),
         }
     }
 

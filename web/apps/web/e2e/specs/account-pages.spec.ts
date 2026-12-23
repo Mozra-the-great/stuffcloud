@@ -132,6 +132,7 @@ test.describe('a forgotten password', () => {
       await page.keyboard.press('Enter');
       await expect(page.getByText('Enter your login name or e-mail address.')).toBeVisible();
       await a11y.check(page, 'reset, name missing');
+      await expect(field(page, 'Login name or e-mail address')).toBeFocused();
       await page.keyboard.type(who);
       await page.keyboard.press('Enter');
       await expect(page.getByRole('heading', { level: 2 })).toBeFocused();
@@ -215,6 +216,7 @@ test.describe('changing the password', () => {
     await page.keyboard.press('Enter');
     await expect(page.getByText('Enter your current password.')).toBeVisible();
     await a11y.check(page, 'password, fields missing');
+    await expect(field(page, 'Current password')).toBeFocused();
     for (const text of ['not it', NEXT, NEXT]) {
       await page.keyboard.type(text);
       await page.keyboard.press('Tab');

@@ -110,7 +110,7 @@ docs/           SPEC.md, ACCESSIBILITY.md (a11y gate, keyboard map), adr/ (archi
 cargo fmt --all && cargo clippy --workspace --all-targets --all-features -- -D warnings
 cargo test --workspace --all-targets          # unit, property, regression tests
 cargo llvm-cov --workspace --fail-under-lines 95 --fail-under-regions 95
-cargo mutants --workspace                     # every mutant must be caught
+cargo mutants --workspace --all-features      # every mutant must be caught
 cargo deny check && cargo deny --manifest-path fuzz/Cargo.toml check
 cargo +nightly-2026-11-01 fuzz run safe_rel_path fuzz/corpus/safe_rel_path \
     fuzz/seeds/safe_rel_path -- -dict=fuzz/dicts/stuffcloud.dict -max_total_time=60

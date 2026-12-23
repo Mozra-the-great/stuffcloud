@@ -105,7 +105,7 @@ jobs:
       - name: All mutants (one shard)
         env:
           SHARD: ${{ matrix.shard }}
-        run: cargo mutants --workspace --no-shuffle -vV --shard "$SHARD/6"
+        run: cargo mutants --workspace --all-features --no-shuffle -vV --shard "$SHARD/6"
       - name: Upload mutants report
         if: ${{ always() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

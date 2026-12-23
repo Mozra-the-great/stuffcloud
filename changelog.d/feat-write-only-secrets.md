@@ -11,3 +11,5 @@
 ### Changed
 - `GET /api/v1/features` says `mail: false` when the stored SMTP password cannot be opened with the
   secrets key (#152).
+- CI: the mutation test of the Rust code builds with all features, like the tests, so code behind a feature is
+  covered by it (#152).

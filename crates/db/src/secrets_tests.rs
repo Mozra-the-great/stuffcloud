@@ -70,10 +70,12 @@ fn put(db: &Database, body: &str, secrets: &[SecretWrite], ctx: &WriteContext) -
         .unwrap()
 }
 
+// The panics of this file name no outcome: an outcome carries sealed secrets, and those belong in no
+// log, not even in the one of a failed test.
 fn written(outcome: PutOutcome) -> Written {
     match outcome {
         PutOutcome::Written(written) => written,
-        other => panic!("{other:?}"),
+        _ => panic!("nothing was written"),
     }
 }
 
@@ -108,7 +110,7 @@ fn a_value_is_set_replaced_kept_and_cleared() {
     assert_eq!(first.change, Change::Created);
     assert_eq!(change(&first), [("password", SecretChange::Set)]);
     let [secret] = &first.secrets[..] else {
-        panic!("{:?}", first.secrets);
+        panic!("{} secrets", first.secrets.len());
     };
     assert_eq!(
         (secret.kind.as_str(), secret.key.as_str(), secret.set_at),

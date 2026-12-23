@@ -8,6 +8,11 @@ import { normalisePath } from '../app/router/match.ts';
 /** The account of the signed-in person; asks for a sign-in when there is none. */
 export const ACCOUNT_PATH = '/account';
 export const LOGIN_PATH = '/login';
+/** The address of the invitation links (`#invitation=`). */
+export const REGISTER_PATH = '/register';
+/** The address of the reset links (`#token=`), and the place to ask for one. */
+export const RESET_PATH = '/password-reset';
+export const PASSWORD_PATH = `${ACCOUNT_PATH}/password`;
 
 /** Query parameter of the login page: where to go after the sign-in, read with `returnPath` only. */
 const NEXT = 'next';
@@ -15,9 +20,12 @@ const NEXT = 'next';
 /** Stands in for the app's own address: a target that resolves to another host is not ours. */
 const BASE = 'http://app.invalid';
 
-/** Whether the header entry is the current one: the login page and everything of the account. */
+/** Whether the header entry is the current one: the pages of this module and everything of the account. */
 export function isAccountArea(path: string): boolean {
-  return path === LOGIN_PATH || path === ACCOUNT_PATH || path.startsWith(`${ACCOUNT_PATH}/`);
+  return (
+    [LOGIN_PATH, REGISTER_PATH, RESET_PATH, ACCOUNT_PATH].includes(path) ||
+    path.startsWith(`${ACCOUNT_PATH}/`)
+  );
 }
 
 /** The login page that leads back to `path` of this app. */

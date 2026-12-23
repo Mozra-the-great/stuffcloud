@@ -3,13 +3,16 @@
   import { untrack } from 'svelte';
   import Account from '../src/account/pages/Account.svelte';
   import Login from '../src/account/pages/Login.svelte';
+  import Password from '../src/account/pages/Password.svelte';
+  import PasswordReset from '../src/account/pages/PasswordReset.svelte';
+  import Register from '../src/account/pages/Register.svelte';
   import type { SessionStore } from '../src/account/session.ts';
   import { provideNavigate } from '../src/app/context.ts';
   import type { Router } from '../src/app/router/router.svelte.ts';
 
   /** An account page with a store of its own, and the parts of the shell it needs. */
   interface Props {
-    page: 'login' | 'account';
+    page: 'login' | 'account' | 'register' | 'reset' | 'password';
     session: SessionStore;
     router: Router;
     query?: string;
@@ -23,6 +26,12 @@
 <main>
   {#if page === 'login'}
     <Login {session} params={{}} query={new URLSearchParams(query)} />
+  {:else if page === 'register'}
+    <Register {session} />
+  {:else if page === 'reset'}
+    <PasswordReset {session} />
+  {:else if page === 'password'}
+    <Password {session} />
   {:else}
     <Account {session} />
   {/if}

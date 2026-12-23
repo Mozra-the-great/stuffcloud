@@ -118,6 +118,11 @@ key (WCAG 2.1.4); the one global shortcut uses a modifier.
   read again. When a button was disabled during a request, it gets the focus back.
 - **Focus is visible and not covered**: every focusable element shows an outline or ring
   (`theme.css`, `:focus-visible`); sticky or fixed elements never sit on top of the focused one.
+- **Registration and password pages** (`/register`, `/password-reset`, `/account/password`): the focus goes to the first field
+  to correct, whether the page or the server found it, and a password the server refused is emptied. When the form gives
+  way to an answer (a reset link was requested), the focus goes to the heading of the answer; when it gives way to the
+  code of the second factor, into the code field, and back into the form after "Start again". Every other refusal is
+  text in the alert region of the page, and the focus stays on the button.
 
 ## Live regions
 

@@ -3,7 +3,8 @@
 //! character in the host, the username, the sender or its name; no `<`, `>`, `"` or `\` in the
 //! name; a host that is an IP address or made of DNS labels only; a port from 1; the sender is
 //! one address; credentials come as a pair and never with `security: none`; the password is a
-//! reference with the prefix `STUFFCLOUD_SECRET_`; the document survives its canonical form. And
+//! reference with the prefix `STUFFCLOUD_SECRET_`, a value that can be stored or the stored value;
+//! the document survives its canonical form, in which a value is only `{"stored": true}`. And
 //! on a refusal that echoes a secret: every error about `/password` is one of the fixed
 //! sentences, so what was typed into the field never comes back.
 #![no_main]
@@ -11,6 +12,7 @@
 use libfuzzer_sys::fuzz_target;
 use serde_json::Value;
 use stuffcloud_core::body::{BodyError, MAX_FIELD_ERRORS, Writable, canonical, parse_writable};
+use stuffcloud_core::secret::{SECRET_VALUE_MESSAGE, SecretField};
 use stuffcloud_core::smtp::{
     FILE_SUFFIX, SECRET_PREFIX, SECRET_SHAPE_MESSAGE, SecretRefError, Smtp, SmtpSecurity,
     is_unsafe_char, valid_from_name, valid_host,
@@ -23,7 +25,8 @@ fn no_control(text: &str) -> bool {
 /// Every sentence an error at `/password` may be.
 fn allowed_password_detail(detail: &str) -> bool {
     detail == SECRET_SHAPE_MESSAGE
-        || detail == "a username needs a password reference"
+        || detail == SECRET_VALUE_MESSAGE
+        || detail == "a username needs a password"
         || [
             SecretRefError::Prefix,
             SecretRefError::Length,
@@ -50,16 +53,27 @@ fuzz_target!(|data: &[u8]| {
             if let Some(username) = &smtp.username {
                 assert!(no_control(username) && !username.is_empty());
             }
-            if let Some(reference) = &smtp.password {
-                assert!(reference.name.starts_with(SECRET_PREFIX));
-                assert!(!reference.name.ends_with(FILE_SUFFIX));
-                assert!(reference.check().is_ok());
+            match &smtp.password {
+                Some(SecretField::Ref(reference)) => {
+                    assert!(reference.name.starts_with(SECRET_PREFIX));
+                    assert!(!reference.name.ends_with(FILE_SUFFIX));
+                    assert!(reference.check().is_ok());
+                }
+                Some(SecretField::Value(secret)) => {
+                    assert!(secret.is_storable() && no_control(secret.expose()));
+                }
+                Some(SecretField::Stored) | None => {}
             }
             if smtp.security == SmtpSecurity::None {
                 assert!(smtp.username.is_none() && smtp.password.is_none());
             }
             let again: Smtp = parse_writable(canonical(&smtp).as_bytes()).unwrap();
-            assert_eq!(again, smtp);
+            assert_eq!(canonical(&again), canonical(&smtp));
+            if matches!(smtp.password, Some(SecretField::Value(_))) {
+                assert_eq!(again.password, Some(SecretField::Stored));
+            } else {
+                assert_eq!(again, smtp);
+            }
         }
         Err(BodyError::Malformed(_)) => {
             assert!(serde_json::from_slice::<Value>(data).is_err());

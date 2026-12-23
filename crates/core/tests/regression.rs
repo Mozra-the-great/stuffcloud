@@ -702,6 +702,7 @@ fn a_listed_proxy_that_names_no_client_is_recognised() {
 #[test]
 fn smtp_settings_injection_attempts_stay_refused() {
     use stuffcloud_core::body::Writable;
+    use stuffcloud_core::secret::SecretField;
     use stuffcloud_core::smtp::{SecretRef, Smtp, SmtpSecurity};
 
     fn base() -> Smtp {
@@ -710,9 +711,9 @@ fn smtp_settings_injection_attempts_stay_refused() {
             port: 587,
             security: SmtpSecurity::Starttls,
             username: Some("stuffcloud".to_owned()),
-            password: Some(SecretRef {
+            password: Some(SecretField::Ref(SecretRef {
                 name: "STUFFCLOUD_SECRET_SMTP".to_owned(),
-            }),
+            })),
             from: "noreply@example.com".to_owned(),
             from_name: Some("stuffcloud".to_owned()),
         }
@@ -779,9 +780,9 @@ fn smtp_settings_injection_attempts_stay_refused() {
         "stuffcloud_secret_smtp",
     ] {
         let mut smtp = base();
-        smtp.password = Some(SecretRef {
+        smtp.password = Some(SecretField::Ref(SecretRef {
             name: reference.to_owned(),
-        });
+        }));
         let errors = smtp.validate();
         assert_eq!(errors.len(), 1, "{reference:?}");
         assert_eq!(errors[0].pointer.as_str(), "/password/ref");
@@ -796,14 +797,18 @@ fn smtp_settings_injection_attempts_stay_refused() {
     );
 }
 
-/// A-10: a secret written where only a reference belongs is never echoed in the error.
+/// A-10, #152: a secret in a field of the wrong shape, or one that cannot be stored, is never
+/// echoed in the error.
 #[test]
 fn a_secret_value_is_never_echoed_in_a_field_error() {
     use stuffcloud_core::body::{BodyError, parse_writable};
     use stuffcloud_core::smtp::Smtp;
     for member in [
         r#""hunter2""#,
-        r#"{"value":"hunter2"}"#,
+        r#"{"value":"hunter2\n"}"#,
+        r#"{"value":{"value":"hunter2"}}"#,
+        r#"{"stored":"hunter2"}"#,
+        r#"{"stored":true,"value":"hunter2"}"#,
         r#"{"ref":"STUFFCLOUD_SECRET_SMTP","value":"hunter2"}"#,
         r#"["hunter2"]"#,
         r#"{"ref":{"value":"hunter2"}}"#,

@@ -1,0 +1,664 @@
+//! The keys of the write-only secrets and the encryption under them (ADR 0010 addendum
+//! "write-only secrets", #152).
+//!
+//! The operator supplies the keys as text (`STUFFCLOUD_SECRETS_KEY_FILE`): one or more lines
+//! `<key id>:<32 random bytes, base64>`. The first line is the **active** key, which encrypts; the
+//! others only decrypt, so a key can be replaced without entering a secret again.
+//!
+//! The cipher is XChaCha20-Poly1305 (the crate `chacha20poly1305`). What is authenticated with
+//! a ciphertext but not part of it ([`associated_data`]) names its place: the kind and key of the
+//! resource, the field and the key id, each with its length in front, so no two places have the
+//! same bytes and a ciphertext moved to another field, group or key id does not decrypt.
+//!
+//! This crate has no source of randomness: the caller of [`Keyring::seal_with_nonce`] supplies the
+//! nonce, 24 fresh bytes of the operating system's random source for every call.
+//! `scripts/ci/check_crypto.py` lists the one place in the product that calls it.
+//!
+//! No message and no `Debug` output holds a key, a secret or a piece of the text that was parsed.
+
+use std::fmt;
+
+use base64ct::{Base64, Encoding};
+use chacha20poly1305::aead::{Aead, Payload};
+use chacha20poly1305::{KeyInit, XChaCha20Poly1305};
+use zeroize::{Zeroize, Zeroizing};
+
+use crate::secret::Secret;
+
+/// Length of a key in bytes.
+pub const KEY_BYTES: usize = 32;
+
+/// Length of a key in base64, padding included.
+pub const KEY_BASE64_LEN: usize = 44;
+
+/// Length of a nonce in bytes: 192 bits, so random ones never repeat.
+pub const NONCE_BYTES: usize = 24;
+
+/// Longest key id.
+pub const MAX_KEY_ID_LEN: usize = 32;
+
+/// Most keys a key file holds.
+pub const MAX_KEYS: usize = 32;
+
+/// First part of the associated data: the format of what is stored.
+const FORMAT: &str = "stuffcloud-secret-v1";
+
+/// Whether a text is a key id: 1 to [`MAX_KEY_ID_LEN`] of `a-z`, `0-9` and `-`.
+#[must_use]
+pub fn is_key_id(text: &str) -> bool {
+    (1..=MAX_KEY_ID_LEN).contains(&text.len())
+        && text
+            .bytes()
+            .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
+}
+
+/// What is wrong with a line of a key file. The text never repeats the line.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum LineProblem {
+    /// There is no `:` in it.
+    NoSeparator,
+    /// The part before the `:` is not a key id ([`is_key_id`]).
+    Id,
+    /// The part after the `:` is not 32 bytes in base64.
+    Key,
+    /// The key is all zeros: a placeholder, not 32 random bytes.
+    Placeholder,
+    /// An earlier line has the same key id.
+    DuplicateId,
+    /// An earlier line has the same key under another id: replacing one with the other would
+    /// change nothing.
+    DuplicateKey,
+}
+
+/// Why a text is not a key file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum KeyFileError {
+    /// There is no key in it.
+    Empty,
+    /// It has more than [`MAX_KEYS`] keys.
+    TooMany,
+    /// A line is wrong.
+    Line {
+        /// The line, counted from 1.
+        number: usize,
+        /// What is wrong with it.
+        problem: LineProblem,
+    },
+}
+
+impl fmt::Display for LineProblem {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::NoSeparator => f.write_str("expected <key id>:<base64 of 32 random bytes>"),
+            Self::Id => write!(
+                f,
+                "the key id must have 1 to {MAX_KEY_ID_LEN} of the characters a-z, 0-9 and '-'"
+            ),
+            Self::Key => write!(
+                f,
+                "the key must be {KEY_BYTES} bytes in base64 ({KEY_BASE64_LEN} characters with the padding)"
+            ),
+            Self::Placeholder => f.write_str("the key is a placeholder, not random bytes"),
+            Self::DuplicateId => f.write_str("an earlier line has the same key id"),
+            Self::DuplicateKey => f.write_str("an earlier line has the same key"),
+        }
+    }
+}
+
+impl fmt::Display for KeyFileError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Empty => f.write_str("there is no key in it"),
+            Self::TooMany => write!(f, "it has more than {MAX_KEYS} keys"),
+            Self::Line { number, problem } => write!(f, "line {number}: {problem}"),
+        }
+    }
+}
+
+impl std::error::Error for KeyFileError {}
+
+/// One key. The bytes are overwritten when it is dropped.
+struct Key {
+    id: String,
+    bytes: Zeroizing<[u8; KEY_BYTES]>,
+}
+
+impl Key {
+    fn cipher(&self) -> XChaCha20Poly1305 {
+        XChaCha20Poly1305::new((&*self.bytes).into())
+    }
+}
+
+/// The place of a secret: the resource and the field it belongs to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Place<'a> {
+    /// The kind of the resource (`settings`).
+    pub kind: &'a str,
+    /// The key of the resource (`smtp`).
+    pub key: &'a str,
+    /// The field of the resource (`password`).
+    pub field: &'a str,
+}
+
+/// An encrypted secret, as it is stored.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Sealed {
+    /// The id of the key it is encrypted under.
+    pub key_id: String,
+    /// The nonce.
+    pub nonce: [u8; NONCE_BYTES],
+    /// The ciphertext with its authentication tag.
+    pub ciphertext: Vec<u8>,
+}
+
+impl fmt::Debug for Sealed {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Sealed")
+            .field("key_id", &self.key_id)
+            .finish_non_exhaustive()
+    }
+}
+
+/// The secret could not be encrypted (longer than the cipher takes, which no storable one is).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SealError;
+
+impl fmt::Display for SealError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("the secret could not be encrypted")
+    }
+}
+
+impl std::error::Error for SealError {}
+
+/// Why a stored secret does not open.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OpenError {
+    /// The key it was encrypted under is not in the key file.
+    UnknownKey,
+    /// The key is not the one it was encrypted under (although it has the id), or the stored
+    /// bytes were changed or moved from another place.
+    Refused,
+}
+
+impl fmt::Display for OpenError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::UnknownKey => "the key it was encrypted under is not in the key file",
+            Self::Refused => {
+                "it does not decrypt: the key with this id is another one, or the stored bytes were changed"
+            }
+        })
+    }
+}
+
+impl std::error::Error for OpenError {}
+
+/// What is authenticated with the ciphertext of the secret at `place` under the key `key_id`: the
+/// format and every part of the place, each with its length (8 bytes, little endian) in front.
+#[must_use]
+pub fn associated_data(place: &Place<'_>, key_id: &str) -> Vec<u8> {
+    let mut data = Vec::new();
+    for part in [FORMAT, place.kind, place.key, place.field, key_id] {
+        data.extend_from_slice(&u64::try_from(part.len()).unwrap_or(u64::MAX).to_le_bytes());
+        data.extend_from_slice(part.as_bytes());
+    }
+    data
+}
+
+/// The keys of a key file, the active one first.
+pub struct Keyring {
+    active: Key,
+    older: Vec<Key>,
+}
+
+impl fmt::Debug for Keyring {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_tuple("Keyring")
+            .field(&self.ids().collect::<Vec<_>>())
+            .finish()
+    }
+}
+
+/// Reads the line `<key id>:<base64>`.
+fn parse_line(line: &str) -> Result<Key, LineProblem> {
+    let (id, encoded) = line.split_once(':').ok_or(LineProblem::NoSeparator)?;
+    if !is_key_id(id) {
+        return Err(LineProblem::Id);
+    }
+    let mut bytes = Zeroizing::new([0_u8; KEY_BYTES]);
+    // The decoder takes a shorter text too; only a whole key fills the 32 bytes.
+    let decoded = Base64::decode(encoded, &mut *bytes).map_err(|_invalid| LineProblem::Key)?;
+    if decoded.len() != KEY_BYTES {
+        return Err(LineProblem::Key);
+    }
+    if bytes.iter().all(|byte| *byte == 0) {
+        return Err(LineProblem::Placeholder);
+    }
+    Ok(Key {
+        id: id.to_owned(),
+        bytes,
+    })
+}
+
+/// The line of a key file for a key: what `secrets generate-key` prints. `None` when `id` is not a
+/// key id. The bytes are 32 fresh ones of the operating system's random source.
+#[must_use]
+pub fn key_line(id: &str, bytes: &[u8; KEY_BYTES]) -> Option<Zeroizing<String>> {
+    is_key_id(id).then(|| {
+        let encoded = Zeroizing::new(Base64::encode_string(bytes));
+        Zeroizing::new(format!("{id}:{}", *encoded))
+    })
+}
+
+impl Keyring {
+    /// Reads a key file. Empty lines are skipped; anything else is one key per line.
+    ///
+    /// # Errors
+    ///
+    /// The first problem, without a piece of the text.
+    pub fn parse(text: &str) -> Result<Self, KeyFileError> {
+        let mut keys: Vec<Key> = Vec::new();
+        for (number, line) in (1_usize..).zip(text.lines()) {
+            if line.is_empty() {
+                continue;
+            }
+            let wrong = |problem| KeyFileError::Line { number, problem };
+            let key = parse_line(line).map_err(wrong)?;
+            if keys.iter().any(|known| known.id == key.id) {
+                return Err(wrong(LineProblem::DuplicateId));
+            }
+            if keys.iter().any(|known| known.bytes == key.bytes) {
+                return Err(wrong(LineProblem::DuplicateKey));
+            }
+            if keys.len() == MAX_KEYS {
+                return Err(KeyFileError::TooMany);
+            }
+            keys.push(key);
+        }
+        let mut keys = keys.into_iter();
+        Ok(Self {
+            active: keys.next().ok_or(KeyFileError::Empty)?,
+            older: keys.collect(),
+        })
+    }
+
+    /// The id of the active key.
+    #[must_use]
+    pub fn active_id(&self) -> &str {
+        &self.active.id
+    }
+
+    fn keys(&self) -> impl Iterator<Item = &Key> {
+        std::iter::once(&self.active).chain(&self.older)
+    }
+
+    /// The ids of every key, the active one first.
+    pub fn ids(&self) -> impl Iterator<Item = &str> {
+        self.keys().map(|key| key.id.as_str())
+    }
+
+    /// Encrypts a secret for its place under the active key. `nonce` must be fresh random bytes
+    /// for every call (see the module documentation).
+    ///
+    /// # Errors
+    ///
+    /// [`SealError`] for a secret longer than the cipher takes.
+    pub fn seal_with_nonce(
+        &self,
+        nonce: [u8; NONCE_BYTES],
+        place: &Place<'_>,
+        secret: &Secret,
+    ) -> Result<Sealed, SealError> {
+        let ciphertext = self
+            .active
+            .cipher()
+            .encrypt(
+                (&nonce).into(),
+                Payload {
+                    msg: secret.expose().as_bytes(),
+                    aad: &associated_data(place, &self.active.id),
+                },
+            )
+            .map_err(|_too_long| SealError)?;
+        Ok(Sealed {
+            key_id: self.active.id.clone(),
+            nonce,
+            ciphertext,
+        })
+    }
+
+    /// Decrypts the secret of a place.
+    ///
+    /// # Errors
+    ///
+    /// [`OpenError`] when the key is unknown or anything about the ciphertext or its place is not
+    /// what was encrypted.
+    pub fn open(&self, place: &Place<'_>, sealed: &Sealed) -> Result<Secret, OpenError> {
+        let key = self
+            .keys()
+            .find(|key| key.id == sealed.key_id)
+            .ok_or(OpenError::UnknownKey)?;
+        let bytes = key
+            .cipher()
+            .decrypt(
+                (&sealed.nonce).into(),
+                Payload {
+                    msg: &sealed.ciphertext,
+                    aad: &associated_data(place, &key.id),
+                },
+            )
+            .map_err(|_refused| OpenError::Refused)?;
+        match String::from_utf8(bytes) {
+            Ok(text) => Ok(Secret::new(text)),
+            Err(error) => {
+                error.into_bytes().zeroize();
+                Err(OpenError::Refused)
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const SMTP: Place<'static> = Place {
+        kind: "settings",
+        key: "smtp",
+        field: "password",
+    };
+
+    /// The line of an obviously artificial key: one byte, 32 times.
+    fn line(id: &str, byte: u8) -> String {
+        key_line(id, &[byte; KEY_BYTES]).unwrap().to_string()
+    }
+
+    fn ring(lines: &[String]) -> Keyring {
+        Keyring::parse(&lines.join("\n")).unwrap()
+    }
+
+    fn secret() -> Secret {
+        Secret::new("hunter2".to_owned())
+    }
+
+    fn problem(text: &str) -> KeyFileError {
+        Keyring::parse(text).unwrap_err()
+    }
+
+    fn at(number: usize, problem: LineProblem) -> KeyFileError {
+        KeyFileError::Line { number, problem }
+    }
+
+    #[test]
+    fn key_ids() {
+        for good in ["a", "k1", "2026-12", "-", &"a".repeat(MAX_KEY_ID_LEN)] {
+            assert!(is_key_id(good), "{good}");
+        }
+        for bad in [
+            "",
+            "A",
+            "a_b",
+            "a b",
+            "a:b",
+            "\u{e4}",
+            &"a".repeat(MAX_KEY_ID_LEN + 1),
+        ] {
+            assert!(!is_key_id(bad), "{bad}");
+        }
+    }
+
+    #[test]
+    fn the_first_line_is_the_active_key() {
+        let keys = ring(&[line("new", 1), line("old", 2)]);
+        assert_eq!(keys.active_id(), "new");
+        assert_eq!(keys.ids().collect::<Vec<_>>(), ["new", "old"]);
+        assert_eq!(format!("{keys:?}"), r#"Keyring(["new", "old"])"#);
+    }
+
+    #[test]
+    fn line_ends_and_empty_lines_do_not_matter() {
+        let text = format!("\n{}\r\n\r\n{}\n\n", line("a", 1), line("b", 2));
+        assert_eq!(
+            Keyring::parse(&text).unwrap().ids().collect::<Vec<_>>(),
+            ["a", "b"]
+        );
+    }
+
+    #[test]
+    fn a_line_has_44_characters_of_base64() {
+        let text = line("k1", 7);
+        let (id, encoded) = text.split_once(':').unwrap();
+        assert_eq!((id, encoded.len()), ("k1", KEY_BASE64_LEN));
+        assert!(encoded.ends_with('='));
+        assert!(key_line("K1", &[7; KEY_BYTES]).is_none());
+    }
+
+    #[test]
+    fn every_problem_names_its_line() {
+        let good = line("a", 1);
+        assert_eq!(problem(""), KeyFileError::Empty);
+        assert_eq!(problem("\n\r\n"), KeyFileError::Empty);
+        assert_eq!(problem("a"), at(1, LineProblem::NoSeparator));
+        assert_eq!(
+            problem(&format!("{good}\n\nb")),
+            at(3, LineProblem::NoSeparator)
+        );
+        assert_eq!(
+            problem(good.strip_prefix('a').unwrap()),
+            at(1, LineProblem::Id)
+        );
+        assert_eq!(problem(&good.replacen('a', "A", 1)), at(1, LineProblem::Id));
+        let encode = |bytes: &[u8]| format!("k:{}", Base64::encode_string(bytes));
+        for (text, what) in [
+            ("k:".to_owned(), "no key"),
+            (encode(&[1; 31]), "31 bytes"),
+            (encode(&[1; 33]), "33 bytes"),
+            (encode(&[1; 64]), "64 bytes"),
+            (format!("{good} "), "a space at the end"),
+            (good.trim_end_matches('=').to_owned(), "no padding"),
+            (good.replacen("AQEB", "AQ-B", 1), "the URL alphabet"),
+            (good.replace("AQE=", "AQF="), "bits after the last byte"),
+        ] {
+            assert_eq!(problem(&text), at(1, LineProblem::Key), "{what}");
+        }
+        assert_eq!(
+            problem(&encode(&[0; KEY_BYTES])),
+            at(1, LineProblem::Placeholder)
+        );
+        assert_eq!(
+            problem(&format!("{good}\n{}", line("a", 2))),
+            at(2, LineProblem::DuplicateId)
+        );
+        assert_eq!(
+            problem(&format!("{good}\n{}", line("b", 1))),
+            at(2, LineProblem::DuplicateKey)
+        );
+    }
+
+    #[test]
+    fn a_key_with_one_bit_set_is_no_placeholder() {
+        let mut bytes = [0_u8; KEY_BYTES];
+        bytes[31] = 1;
+        assert!(Keyring::parse(&key_line("k", &bytes).unwrap()).is_ok());
+    }
+
+    #[test]
+    fn a_file_has_at_most_32_keys() {
+        let lines: Vec<String> = (1_u8..=33)
+            .map(|byte| line(&format!("k{byte}"), byte))
+            .collect();
+        assert_eq!(ring(&lines[..MAX_KEYS]).ids().count(), MAX_KEYS);
+        assert_eq!(problem(&lines.join("\n")), KeyFileError::TooMany);
+    }
+
+    #[test]
+    fn messages_are_fixed_sentences() {
+        let text = |problem| at(4, problem).to_string();
+        assert_eq!(
+            text(LineProblem::NoSeparator),
+            "line 4: expected <key id>:<base64 of 32 random bytes>"
+        );
+        assert_eq!(
+            text(LineProblem::Id),
+            "line 4: the key id must have 1 to 32 of the characters a-z, 0-9 and '-'"
+        );
+        assert_eq!(
+            text(LineProblem::Key),
+            "line 4: the key must be 32 bytes in base64 (44 characters with the padding)"
+        );
+        assert_eq!(
+            text(LineProblem::Placeholder),
+            "line 4: the key is a placeholder, not random bytes"
+        );
+        assert_eq!(
+            text(LineProblem::DuplicateId),
+            "line 4: an earlier line has the same key id"
+        );
+        assert_eq!(
+            text(LineProblem::DuplicateKey),
+            "line 4: an earlier line has the same key"
+        );
+        assert_eq!(KeyFileError::Empty.to_string(), "there is no key in it");
+        assert_eq!(
+            KeyFileError::TooMany.to_string(),
+            "it has more than 32 keys"
+        );
+        assert_eq!(SealError.to_string(), "the secret could not be encrypted");
+        assert_eq!(
+            OpenError::UnknownKey.to_string(),
+            "the key it was encrypted under is not in the key file"
+        );
+        assert_eq!(
+            OpenError::Refused.to_string(),
+            "it does not decrypt: the key with this id is another one, or the stored bytes were changed"
+        );
+    }
+
+    #[test]
+    fn a_secret_opens_at_its_place_only() {
+        let keys = ring(&[line("k1", 1)]);
+        let sealed = keys
+            .seal_with_nonce([9; NONCE_BYTES], &SMTP, &secret())
+            .unwrap();
+        assert_eq!(sealed.key_id, "k1");
+        assert_eq!(sealed.nonce, [9; NONCE_BYTES]);
+        assert_eq!(sealed.ciphertext.len(), "hunter2".len() + 16);
+        assert_eq!(format!("{sealed:?}"), r#"Sealed { key_id: "k1", .. }"#);
+        assert_eq!(keys.open(&SMTP, &sealed), Ok(secret()));
+        for moved in [
+            Place {
+                kind: "zone",
+                ..SMTP
+            },
+            Place {
+                key: "oidc",
+                ..SMTP
+            },
+            Place {
+                field: "secret",
+                ..SMTP
+            },
+            // The same letters, cut in another place.
+            Place {
+                key: "smtpp",
+                field: "assword",
+                ..SMTP
+            },
+        ] {
+            assert_eq!(keys.open(&moved, &sealed), Err(OpenError::Refused));
+        }
+    }
+
+    #[test]
+    fn a_changed_ciphertext_nonce_or_key_id_does_not_open() {
+        let keys = ring(&[line("k1", 1), line("k2", 2)]);
+        let sealed = keys
+            .seal_with_nonce([9; NONCE_BYTES], &SMTP, &secret())
+            .unwrap();
+        for index in 0..sealed.ciphertext.len() {
+            let mut changed = sealed.clone();
+            changed.ciphertext[index] ^= 1;
+            assert_eq!(keys.open(&SMTP, &changed), Err(OpenError::Refused));
+        }
+        let mut changed = sealed.clone();
+        changed.nonce[0] ^= 1;
+        assert_eq!(keys.open(&SMTP, &changed), Err(OpenError::Refused));
+        let mut changed = sealed.clone();
+        changed.ciphertext.clear();
+        assert_eq!(keys.open(&SMTP, &changed), Err(OpenError::Refused));
+        let mut changed = sealed.clone();
+        changed.key_id = "k2".to_owned();
+        assert_eq!(keys.open(&SMTP, &changed), Err(OpenError::Refused));
+        changed.key_id = "k3".to_owned();
+        assert_eq!(keys.open(&SMTP, &changed), Err(OpenError::UnknownKey));
+        // The same key under another id: the id is part of what is authenticated.
+        let renamed = ring(&[line("k9", 1)]);
+        changed.key_id = "k9".to_owned();
+        assert_eq!(renamed.open(&SMTP, &changed), Err(OpenError::Refused));
+        // Another key under the same id: the wrong key file.
+        let wrong = ring(&[line("k1", 3)]);
+        assert_eq!(wrong.open(&SMTP, &sealed), Err(OpenError::Refused));
+    }
+
+    #[test]
+    fn an_older_key_opens_and_the_active_one_seals() {
+        let before = ring(&[line("old", 1)]);
+        let sealed = before
+            .seal_with_nonce([9; NONCE_BYTES], &SMTP, &secret())
+            .unwrap();
+        let after = ring(&[line("new", 2), line("old", 1)]);
+        assert_eq!(after.open(&SMTP, &sealed), Ok(secret()));
+        let again = after
+            .seal_with_nonce([8; NONCE_BYTES], &SMTP, &secret())
+            .unwrap();
+        assert_eq!(again.key_id, "new");
+        assert_eq!(before.open(&SMTP, &again), Err(OpenError::UnknownKey));
+    }
+
+    #[test]
+    fn a_plaintext_that_is_no_text_is_refused() {
+        let keys = ring(&[line("k1", 1)]);
+        let nonce = [9_u8; NONCE_BYTES];
+        let ciphertext = keys
+            .active
+            .cipher()
+            .encrypt(
+                (&nonce).into(),
+                Payload {
+                    msg: b"\xff\xfe",
+                    aad: &associated_data(&SMTP, "k1"),
+                },
+            )
+            .unwrap();
+        let sealed = Sealed {
+            key_id: "k1".to_owned(),
+            nonce,
+            ciphertext,
+        };
+        assert_eq!(keys.open(&SMTP, &sealed), Err(OpenError::Refused));
+    }
+
+    #[test]
+    fn the_associated_data_is_the_documented_format() {
+        let place = Place {
+            kind: "k",
+            key: "",
+            field: "f\u{e4}",
+        };
+        let mut expected = Vec::new();
+        for (length, part) in [
+            (20_u8, "stuffcloud-secret-v1"),
+            (1, "k"),
+            (0, ""),
+            (3, "f\u{e4}"),
+            (2, "k1"),
+        ] {
+            expected.extend_from_slice(&[length, 0, 0, 0, 0, 0, 0, 0]);
+            expected.extend_from_slice(part.as_bytes());
+        }
+        assert_eq!(associated_data(&place, "k1"), expected);
+    }
+}

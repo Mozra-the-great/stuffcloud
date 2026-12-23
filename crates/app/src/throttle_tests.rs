@@ -660,9 +660,9 @@ fn the_sweep_drops_forgotten_keys_only() {
     assert_eq!(throttles.register_attempt(a, 0), None);
     let running = throttles.reserve_client(client("192.0.2.3"), 0).unwrap();
     throttles
-        .reserve_login(b, account_key("z"), true, 0)
+        .reserve_login(b, account_key("z"), true, 10)
         .unwrap()
-        .succeeded(0);
+        .succeeded(10);
     assert_eq!(throttles.sizes(), [3, 2, 1, 1, 0]);
     assert_eq!(throttles.sweep(HOUR_MS - 1), 0);
     // An hour after their failure the address and account keys go (the running one stays),
@@ -672,7 +672,7 @@ fn the_sweep_drops_forgotten_keys_only() {
     assert_eq!(throttles.sweep(HOUR_MS + 10), 2);
     assert_eq!(throttles.sizes(), [1, 0, 1, 1, 0]);
     assert_eq!(throttles.sweep(6 * HOUR_MS), 1);
-    assert_eq!(throttles.sweep(KNOWN_FOR_MS), 1);
+    assert_eq!(throttles.sweep(KNOWN_FOR_MS + 10), 1);
     assert_eq!(throttles.sizes(), [1, 0, 0, 0, 0]);
     running.refund();
     assert_eq!(throttles.sizes(), [0, 0, 0, 0, 0]);

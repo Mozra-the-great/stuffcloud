@@ -21,9 +21,11 @@
 //! ([`crate::ceremonies`]).
 //!
 //! **Audit** (ADR 0039). A refused login is a `login.failed` of the account that is known: that of the
-//! passkey, or that of the password step. A refused step-up or registration is an `access.denied` of the
-//! session's account (`Attempt`), a counter that went back a `passkey.counter_regressed`. Each comes at
-//! most once a minute per account; the metrics count all.
+//! passkey. After the right password it is a `login.second_factor_passkey_failed` that nothing holds back,
+//! and the password step ends with the fifth (ADR 0041). A refused step-up or registration is an
+//! `access.denied` of the session's account (`Attempt`), a counter that went back a
+//! `passkey.counter_regressed`. Each of the others comes at most once a minute per account, the counter per
+//! passkey; the metrics count all.
 
 use std::fmt;
 
@@ -72,7 +74,7 @@ use crate::second_factor::{
 };
 use crate::sessions::SessionState;
 use crate::state::AppState;
-use crate::throttle::{account_key, id_key};
+use crate::throttle::{Reservation, account_key, id_key};
 
 /// The caller's passkeys below `/api/v1`; a `POST` finishes a registration.
 pub const PASSKEYS_PATH: &str = "/account/passkeys";
@@ -369,6 +371,33 @@ pub async fn begin_passkey_login(
         .unwrap_or_else(IntoResponse::into_response)
 }
 
+/// Books a refused login with a passkey: against the client address, and in the audit log of the account
+/// if one is known. After the right password (`password_step`) the row is one that nothing holds back,
+/// and it counts against the password step, which ends with the fifth, so the rows are bounded
+/// (ADR 0041). Otherwise it is the `login.failed` of every wrong login, at most once a minute.
+async fn book_refused_login(
+    state: &AppState,
+    reservation: Reservation<'_>,
+    account: Option<i64>,
+    password_step: Option<TokenHash>,
+    now: i64,
+) -> Result<(), Problem> {
+    let recorded = match (account, password_step) {
+        (Some(user_id), Some(challenge)) => {
+            state
+                .db(move |db| db.refuse_second_passkey(user_id, &challenge, now))
+                .await
+        }
+        _ => Ok(false),
+    };
+    let (reservation, recorded) = or_refund(reservation, recorded)?;
+    reservation.failed(now);
+    if let Some(user_id) = account.filter(|_known| !recorded) {
+        audit_failed_login(state, user_id);
+    }
+    Ok(())
+}
+
 async fn login_inner(state: &AppState, request: Request<Body>) -> Result<Response, Problem> {
     let (parts, body) = request.into_parts();
     let form: PasskeyAssertionRequest = parse_body(state, &parts, body).await?;
@@ -399,7 +428,6 @@ async fn login_inner(state: &AppState, request: Request<Body>) -> Result<Respons
     let (passkey, used) = match checked {
         Ok(checked) => checked,
         Err(unaccepted) => {
-            reservation.failed(now);
             // As the second step, the account of the challenge: somebody has its password. An unknown
             // passkey alone names nobody, and that somebody holds the id of another account's passkey
             // says nothing about that account (#375).
@@ -407,10 +435,8 @@ async fn login_inner(state: &AppState, request: Request<Body>) -> Result<Respons
                 Unaccepted::Refused(passkey, _refusal) => Some(passkey.user_id),
                 Unaccepted::Unknown => expected,
             };
-            if let Some(user_id) = account {
-                audit_failed_login(state, user_id);
-            }
             note_unaccepted(state, &unaccepted, method).await;
+            book_refused_login(state, reservation, account, challenge, now).await?;
             return Err(invalid_passkey());
         }
     };
@@ -439,18 +465,16 @@ async fn login_inner(state: &AppState, request: Request<Body>) -> Result<Respons
             logged_in_response(state, StatusCode::OK, &session, &tokens, None)
         }
         PasskeyUseOutcome::CounterRegressed => {
-            reservation.failed(now);
             note_rejection(state, REASON_PASSKEY_COUNTER, method);
-            audit_failed_login(state, user_id);
+            book_refused_login(state, reservation, Some(user_id), challenge, now).await?;
             Err(invalid_passkey())
         }
         // The last one is of step-ups only.
         PasskeyUseOutcome::Gone
         | PasskeyUseOutcome::ChallengeOver
         | PasskeyUseOutcome::NoSession => {
-            reservation.failed(now);
             note_rejection(state, REASON_PASSKEY_FAILED, method);
-            audit_failed_login(state, user_id);
+            book_refused_login(state, reservation, Some(user_id), challenge, now).await?;
             Err(invalid_passkey())
         }
     }

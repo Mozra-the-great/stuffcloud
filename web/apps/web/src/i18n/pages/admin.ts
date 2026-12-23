@@ -338,8 +338,9 @@ export const en = {
     one: '{count} pending invitation',
     other: '{count} pending invitations',
   },
+  'admin.people.resetLinks': { one: '{count} password link', other: '{count} password links' },
   'admin.people.ends': 'This ends: {what}.',
-  'admin.people.endsNothing': 'No session, API token or invitation ends with it.',
+  'admin.people.endsNothing': 'No session, API token, invitation or password link ends with it.',
   'admin.people.ended': 'Ended: {what}.',
   'admin.people.tokensWhat':
     'API tokens that were made with one of its tokens count too, also those of other accounts.',
@@ -772,8 +773,9 @@ export const de: Readonly<Record<keyof typeof en, Message>> = {
     one: '{count} offene Einladung',
     other: '{count} offene Einladungen',
   },
+  'admin.people.resetLinks': { one: '{count} Passwort-Link', other: '{count} Passwort-Links' },
   'admin.people.ends': 'Damit endet: {what}.',
-  'admin.people.endsNothing': 'Keine Sitzung, kein API-Token und keine Einladung endet damit.',
+  'admin.people.endsNothing': 'Keine Sitzung, kein API-Token, keine Einladung und kein Passwort-Link endet damit.',
   'admin.people.ended': 'Beendet: {what}.',
   'admin.people.tokensWhat':
     'API-Tokens, die mit einem seiner Tokens erstellt wurden, zählen mit, auch die anderer Konten.',

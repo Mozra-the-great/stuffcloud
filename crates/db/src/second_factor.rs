@@ -20,7 +20,8 @@
 //! - A **sign-in challenge** ([`Database::create_challenge`]) is what a password step hands out
 //!   when the account has an active second factor. It holds the SHA-256 of an opaque token; a
 //!   wrong code counts against it and the [`MAX_CHALLENGE_FAILURES`]th ends it, a right one ends
-//!   it too (single use). [`Database::complete_second_step`] uses up the challenge and the code
+//!   it too (single use). A refused passkey counts against it as well
+//!   ([`Database::refuse_second_passkey`], ADR 0041). [`Database::complete_second_step`] uses up the challenge and the code
 //!   and starts the session in one transaction: when the session cannot be started, the code is
 //!   still good and nothing is counted (#305).
 //! - **Step-up** ([`Database::step_up`]) marks a session after the password (checked by `app`)
@@ -69,6 +70,9 @@ use crate::{Database, DbError, NewSession, Rotation, Session, TokenHash};
 /// Audit action of a wrong second factor in the second step of a login (the row's key is the
 /// account's internal id). Never sampled: it is the signal "password right, code wrong".
 pub const LOGIN_SECOND_FACTOR_FAILED: &str = "login.second_factor_failed";
+/// Audit action of a passkey that was refused as the second step of a login: "password right, passkey
+/// wrong". Never sampled either (ADR 0041).
+pub const LOGIN_SECOND_FACTOR_PASSKEY_FAILED: &str = "login.second_factor_passkey_failed";
 /// Audit action of a wrong second factor in a step-up.
 pub const STEP_UP_SECOND_FACTOR_FAILED: &str = "step_up.second_factor_failed";
 /// Audit action of the wrong code that locked the authenticator app.
@@ -744,21 +748,30 @@ fn settle_challenge(
             now,
         )?)
     };
-    let failures = failures.saturating_add(1);
     match outcome {
         Some(FactorOutcome::Blocked(_)) => {}
-        Some(FactorOutcome::Rejected(_)) if failures < MAX_CHALLENGE_FAILURES => {
-            let _rows = tx.execute(
-                "UPDATE second_factor_challenges SET failures = ?1 WHERE id = ?2",
-                params![failures, id],
-            )?;
-        }
-        // Used up: by a right factor, by the last wrong one, or because it cannot work any more.
-        Some(FactorOutcome::Accepted(_) | FactorOutcome::Rejected(_)) | None => {
+        Some(FactorOutcome::Rejected(_)) => count_against_challenge(tx, id, failures)?,
+        // Used up by a right factor, or it cannot work any more.
+        Some(FactorOutcome::Accepted(_)) | None => {
             let _rows = tx.execute("DELETE FROM second_factor_challenges WHERE id = ?1", [id])?;
         }
     }
     Ok(outcome)
+}
+
+/// Counts a wrong factor against the challenge `id`, which had `failures` before. The last one it takes
+/// uses it up.
+fn count_against_challenge(tx: &Transaction<'_>, id: i64, failures: u32) -> Result<(), DbError> {
+    let failures = failures.saturating_add(1);
+    let _rows = if failures < MAX_CHALLENGE_FAILURES {
+        tx.execute(
+            "UPDATE second_factor_challenges SET failures = ?1 WHERE id = ?2",
+            params![failures, id],
+        )?
+    } else {
+        tx.execute("DELETE FROM second_factor_challenges WHERE id = ?1", [id])?
+    };
+    Ok(())
 }
 
 impl Database {
@@ -830,6 +843,46 @@ impl Database {
             return Ok(Window::default());
         };
         Ok(in_window(&window_failures(&conn, credential.id)?, now))
+    }
+
+    /// Records that a passkey was refused as the second step after the password step `challenge` of the
+    /// account: with an audit row that nothing holds back, and as a failure of the challenge like a wrong
+    /// code, so the rows of one password step are bounded (ADR 0041). `false`, and nothing is written:
+    /// the challenge is over.
+    ///
+    /// # Errors
+    ///
+    /// [`DbError::Sqlite`] or [`DbError::Poisoned`].
+    pub fn refuse_second_passkey(
+        &self,
+        user_id: i64,
+        challenge: &TokenHash,
+        now: i64,
+    ) -> Result<bool, DbError> {
+        let mut conn = self.lock()?;
+        let tx = self.begin(&mut conn)?;
+        let open: Option<(i64, u32)> = tx
+            .query_row(
+                "SELECT id, failures FROM second_factor_challenges
+                 WHERE token_hash = ?1 AND user_id = ?2 AND expires_at > ?3",
+                params![&challenge[..], user_id, now],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()?;
+        let Some((id, failures)) = open else {
+            return Ok(false);
+        };
+        count_against_challenge(&tx, id, failures)?;
+        audit(
+            &tx,
+            now,
+            Some(&actor(user_id)),
+            LOGIN_SECOND_FACTOR_PASSKEY_FAILED,
+            USER_KIND,
+            &user_id.to_string(),
+        )?;
+        tx.commit()?;
+        Ok(true)
     }
 
     /// Whether a login of the account needs a second step: it has an active authenticator app or a

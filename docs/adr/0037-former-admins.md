@@ -90,3 +90,19 @@ Negative
 - `crates/db/migrations/0016_former_admins.sql`, `crates/db/src/accounts.rs` (`operator_only`), `crates/db/src/auth.rs`
   (`change_role`), `crates/db/src/tokens.rs` (`revoke_own_beyond`), `crates/db/src/admin_accounts.rs`
   (`allow_reset_links`), `crates/app/tests/integration/users.rs`
+
+## Addendum: which service accounts an answer names (2026-12-23, #414)
+
+`service_accounts_to_check` left two kinds out:
+- **A token that sleeps.** A service account that was an admin and is a `user` now keeps its tokens, and those with a scope
+  beyond the role work again when somebody raises it. The answer names every service account with more than the role
+  `user` **or** a live token with a scope beyond its role (or a scope this version does not know).
+- **One made at the same moment.** The list was read before the change. It is read in its transaction now, so whatever
+  was made before the change is in it, and whatever comes after it was made by somebody who still may.
+
+It does not name a service account with the role `user` whose tokens lie within it, also when the admin who goes made it and
+knows its secret. The audit log says who made a token, as long as the row is there.
+
+`ended` counts the reset links that end too (`reset_links`): those for the account, when it becomes an admin or is disabled,
+and those it made for others, when it stops being one or is disabled. Sign-in challenges end as well and are not
+counted; they last five minutes and need the password.

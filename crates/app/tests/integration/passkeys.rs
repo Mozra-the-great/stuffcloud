@@ -893,8 +893,14 @@ async fn a_passkey_is_the_second_step_after_the_password() {
     assert_refused(&foreign, "foreign passkey");
     // #375: somebody has the password of the account, so the row is hers; nothing was shown about the
     // owner of the passkey.
-    wait_for_audit(&app, "login.failed", 1).await;
-    assert_eq!(failed_logins(&app), [alice.user.id]);
+    assert_eq!(failed_logins(&app), []);
+    let rows = app.db.audit_log().unwrap();
+    let keys: Vec<&str> = rows
+        .iter()
+        .filter(|entry| entry.action == SECOND_PASSKEY_FAILED)
+        .map(|entry| entry.key.as_str())
+        .collect();
+    assert_eq!(keys, [alice.user.id.to_string()]);
     // A security key that does not name the user handle may answer here.
     let options = login_options(&app, Some(challenge)).await;
     alice.key.names_user = false;
@@ -962,6 +968,56 @@ async fn a_wrong_passkey_after_the_right_password_is_always_recorded() {
         }
     }
     assert_eq!(audited(&app, "login.failed"), 1);
+    // The fifth ends the password step, so nobody writes rows without end. An answer that was started
+    // before finds nothing to count against, and the right passkey needs a new password step too.
+    let mut started = Vec::new();
+    for _ in 0..5 {
+        started.push(login_options(&app, challenge).await);
+    }
+    let right = started.pop().unwrap();
+    for options in &started {
+        let body = answer(options, &mut refused);
+        assert_refused(
+            &post(&app, LOGIN, &csrf_headers(), Some(&body)).await,
+            "again",
+        );
+    }
+    assert_eq!(audited(&app, SECOND_PASSKEY_FAILED), 5);
+    let body = answer(&right, &mut alice.key.clone());
+    assert_refused(
+        &post(&app, LOGIN, &csrf_headers(), Some(&body)).await,
+        "the password step is over",
+    );
+    assert_eq!(audited(&app, SECOND_PASSKEY_FAILED), 5);
+    // The owner starts again.
+    let step = password_step(&app, "alice").await;
+    let options = login_options(&app, step["challenge"].as_str()).await;
+    let body = answer(&options, &mut alice.key.clone());
+    let _session = ok(&post(&app, LOGIN, &csrf_headers(), Some(&body)).await, 200);
+}
+
+/// A row that cannot be written is an error of the server, as with a code: nothing counts.
+#[tokio::test]
+async fn a_second_step_whose_row_cannot_be_written_counts_nothing() {
+    let app = TestApp::frozen(Policy::Production);
+    let alice = holder(&app, "alice").await;
+    let step = password_step(&app, "alice").await;
+    let options = login_options(&app, step["challenge"].as_str()).await;
+    let mut key = alice.key.clone();
+    key.key = Key::es256();
+    app.sql(
+        "CREATE TRIGGER injected BEFORE INSERT ON audit_log
+         BEGIN SELECT RAISE(ABORT, 'injected failure'); END;",
+    );
+    let body = answer(&options, &mut key);
+    post(&app, LOGIN, &csrf_headers(), Some(&body))
+        .await
+        .assert_problem(500, "internal");
+    app.sql("DROP TRIGGER injected");
+    assert_eq!(audited(&app, SECOND_PASSKEY_FAILED), 0);
+    let options = login_options(&app, step["challenge"].as_str()).await;
+    let body = answer(&options, &mut alice.key.clone());
+    let _session = ok(&post(&app, LOGIN, &csrf_headers(), Some(&body)).await, 200);
 }
 
 #[tokio::test]
@@ -1255,7 +1311,7 @@ async fn a_counter_whose_row_cannot_be_written_is_a_gap_and_is_tried_again() {
          BEGIN SELECT RAISE(ABORT, 'injected failure'); END;",
     );
     assert_refused(&log_in(&app, &mut stick).await, "counter");
-    let key = (user.id, None, "passkey.counter_regressed");
+    let key = (user.id, None, "passkey.counter_regressed", Some(1));
     let audit = app.state.denial_audit();
     assert_eq!(audit.ask(key), Admission::Paused);
     assert_eq!(app.state.audit_gap_log().admit(), None, "it had its line");

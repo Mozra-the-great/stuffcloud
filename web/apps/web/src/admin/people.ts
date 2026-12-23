@@ -126,8 +126,8 @@ export interface Outcome {
   readonly kind: 'done';
   readonly ended: Ended;
   /**
-   * When an admin loses the role or is disabled: the service accounts with more than the role `user`. They and
-   * their tokens stay, also those this admin made (#399).
+   * When an admin loses the role or is disabled: the service accounts with more than the role `user` or with a
+   * token beyond their role (#414). They and their tokens stay, also those this admin made (#399).
    */
   readonly toCheck: readonly string[];
 }
@@ -141,13 +141,14 @@ function outcomeOf(reply: Reply | undefined): Outcome | undefined {
   if (!isRecord(ended)) {
     return undefined;
   }
-  const { sessions, tokens, invitations } = ended;
+  const { sessions, tokens, invitations, reset_links } = ended;
   return typeof sessions === 'number' &&
     typeof tokens === 'number' &&
-    typeof invitations === 'number'
+    typeof invitations === 'number' &&
+    typeof reset_links === 'number'
     ? {
         kind: 'done',
-        ended: { sessions, tokens, invitations },
+        ended: { sessions, tokens, invitations, reset_links },
         toCheck: Array.isArray(toCheck) ? toCheck.map(String) : [],
       }
     : undefined;
@@ -182,11 +183,13 @@ function listed(parts: readonly string[]): string {
 }
 
 /** What ends, in words; `undefined` when nothing does. */
-export function endedText({ sessions, tokens, invitations }: Ended): string | undefined {
+export function endedText(ended: Ended): string | undefined {
+  const { sessions, tokens, invitations, reset_links: links } = ended;
   const parts = [
     ...(sessions === 0 ? [] : [t('admin.people.sessions', { count: sessions })]),
     ...(tokens === 0 ? [] : [t('admin.people.tokens', { count: tokens })]),
     ...(invitations === 0 ? [] : [t('admin.people.invitations', { count: invitations })]),
+    ...(links === 0 ? [] : [t('admin.people.resetLinks', { count: links })]),
   ];
   return parts.length === 0 ? undefined : listed(parts);
 }

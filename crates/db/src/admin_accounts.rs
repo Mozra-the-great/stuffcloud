@@ -22,14 +22,14 @@ use stuffcloud_core::admin_account::{
     AccountQuery, AccountState, AdminAccountSpec, takes_the_last_admin,
 };
 use stuffcloud_core::etag::EntityTag;
-use stuffcloud_core::session::UserKind;
+use stuffcloud_core::session::{Role, UserKind};
 
 use crate::accounts::{INVITATION_KIND, read_record};
 use crate::auth::{USER_KIND, audit, audit_change, change_role, end_all, user_from};
 use crate::passkeys::second_step_on;
 use crate::second_factor::forget_challenges;
 use crate::store::{Change, Preconditions, WriteContext, etag_for, finish};
-use crate::tokens::{ApiToken, revoke_account_tokens};
+use crate::tokens::{ApiToken, revoke_account_tokens, service_accounts_to_check};
 use crate::{Database, DbError, User};
 
 /// Kind of a person's account in entity tags.
@@ -103,6 +103,8 @@ pub struct Ended {
     pub tokens: usize,
     /// Pending invitations.
     pub invitations: usize,
+    /// Password reset links that still worked: those for the account and those it made for others.
+    pub reset_links: usize,
 }
 
 /// Result of [`Database::put_person`].
@@ -120,6 +122,9 @@ pub enum PersonWrite {
         ended: Ended,
         /// The live tokens counted in it.
         revoked: Vec<ApiToken>,
+        /// When an admin lost the powers of one: the service accounts to look at, as they are after the
+        /// change. They stay, also those the account made.
+        service_accounts_to_check: Vec<String>,
     },
     /// No account has this login name.
     NotFound,
@@ -223,13 +228,23 @@ fn another_usable_admin(conn: &Connection, user_id: i64) -> Result<bool, DbError
     )?)
 }
 
-fn pending_invitations(conn: &Connection, now: i64) -> Result<usize, DbError> {
-    let count: i64 = conn.query_row(
-        "SELECT COUNT(*) FROM invitations WHERE expires_at > ?1",
+/// How many invitations and how many reset links work at `now`.
+fn live_links(conn: &Connection, now: i64) -> Result<(usize, usize), DbError> {
+    let (invitations, reset_links): (i64, i64) = conn.query_row(
+        "SELECT (SELECT COUNT(*) FROM invitations WHERE expires_at > ?1),
+                (SELECT COUNT(*) FROM password_resets WHERE expires_at > ?1)",
         [now],
-        |row| row.get(0),
+        |row| Ok((row.get(0)?, row.get(1)?)),
     )?;
-    usize::try_from(count).map_err(|_negative| DbError::Corrupt("negative count"))
+    let count = |number| usize::try_from(number).map_err(|_| DbError::Corrupt("negative count"));
+    Ok((count(invitations)?, count(reset_links)?))
+}
+
+/// Whether a change takes the powers of an admin from an account: a lower role, or disabling it.
+fn ends_an_admin(before: AdminAccountSpec, after: AdminAccountSpec) -> bool {
+    before != after
+        && before.role == Role::Admin
+        && !(after.role == Role::Admin && after.state == AccountState::Active)
 }
 
 /// Deletes the invitations an account created, with a session or with a token, one
@@ -446,6 +461,7 @@ impl Database {
                 previous: Box::new(previous),
                 ended: Ended::default(),
                 revoked: Vec::new(),
+                service_accounts_to_check: Vec::new(),
             });
         }
         if takes_the_last_admin(
@@ -459,7 +475,7 @@ impl Database {
             return Ok(PersonWrite::OwnAccount);
         }
         let actor = ctx.actor.as_deref();
-        let invitations = pending_invitations(&tx, ctx.now)?;
+        let (invitations, reset_links) = live_links(&tx, ctx.now)?;
         let mut ended = Ended::default();
         let mut revoked = Vec::new();
         if before.role != spec.role {
@@ -476,7 +492,15 @@ impl Database {
             revoked.extend(tokens);
         }
         ended.tokens = revoked.len();
-        ended.invitations = invitations.saturating_sub(pending_invitations(&tx, ctx.now)?);
+        let (invitations_left, reset_links_left) = live_links(&tx, ctx.now)?;
+        ended.invitations = invitations.saturating_sub(invitations_left);
+        ended.reset_links = reset_links.saturating_sub(reset_links_left);
+        // In this transaction, so that none that is made at the same moment is missed (#414).
+        let service_accounts_to_check = if ends_an_admin(before, spec) {
+            service_accounts_to_check(&tx, ctx.now)?
+        } else {
+            Vec::new()
+        };
         let current = read_details(&tx, user_id)?;
         finish(tx, ctx.dry_run)?;
         Ok(PersonWrite::Written {
@@ -485,6 +509,7 @@ impl Database {
             current: Box::new(current),
             ended,
             revoked,
+            service_accounts_to_check,
         })
     }
 }

@@ -280,7 +280,7 @@ Authorisation (A-07, ADR 0005 addendum "Authorisation")
 - **A former admin** (#388, ADR 0037): an account that was an admin gets reset links only from the host, like an
   admin, until the operator allows them again (`stuffcloud-app user allow-reset-links`). With a lower role the
   invitations the account made are revoked, and a person's API tokens with a scope beyond the role. Service accounts stay; the
-  answer names those to look at (`service_accounts_to_check`) and the API tokens that go (`affected_tokens`),
+  answer names those to look at (`service_accounts_to_check`: more than the role `user`, or a token beyond the role) and the API tokens that go (`affected_tokens`),
   in a dry run too.
 - **Account administration** (A-09, ADR 0033): an admin lists the accounts of persons (search in the login
   name and the address, role, state, pages by login name) and sets the role and the state of one,
@@ -327,7 +327,8 @@ Authentication
   locked and only a recovery code or `2fa-reset` helps; a **rolling cap** that a right code does
   not clear allows at most 10 wrong codes of the app in any 24 hours, then `429` with
   `Retry-After` until the oldest is a day old (when a pause ends later, its wait, #291); recovery codes are never held back; each
-  wrong one is the unsampled audit event `login.second_factor_failed`, and the owner gets a mail at
+  wrong one is the unsampled audit event `login.second_factor_failed`, a refused passkey as the second step
+  `login.second_factor_passkey_failed` (ADR 0041), and the owner gets a mail at
   the 6th and at the lock when a mailer is set up; a code that was not checked because the app is
   paused costs the client address one failure; ADR 0020 addenda). A step-up, the confirmation
   of an authenticator and switching it off give the session new tokens (the old ones are dead, the

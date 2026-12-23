@@ -14,6 +14,7 @@ export const REGISTER_PATH = '/register';
 export const RESET_PATH = '/password-reset';
 export const PASSWORD_PATH = `${ACCOUNT_PATH}/password`;
 export const SECOND_FACTOR_PATH = `${ACCOUNT_PATH}/second-factor`;
+export const PASSKEYS_PATH = `${ACCOUNT_PATH}/passkeys`;
 
 /** Query parameter of the login page: where to go after the sign-in, read with `returnPath` only. */
 const NEXT = 'next';

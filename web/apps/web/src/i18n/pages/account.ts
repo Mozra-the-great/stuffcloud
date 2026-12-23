@@ -161,6 +161,40 @@ export const en = {
     other: 'On, {count} recovery codes left',
   },
   'account.manageFactor': 'Manage the second factor',
+  'account.factorPasskey': {
+    one: 'A passkey, {count} recovery code left',
+    other: 'A passkey, {count} recovery codes left',
+  },
+  'account.passkeys': 'Passkeys',
+  'account.managePasskeys': 'Manage passkeys',
+  'login.orPasskey': 'Or without a password:',
+  'login.passkey': 'Sign in with a passkey',
+  'login.usePasskey': 'Use a passkey',
+  'login.passkeyHint':
+    'Confirm with the passkey on this device, on your phone or on a security key.',
+  'passkey.waiting': 'Waiting for your passkey',
+  'passkey.insecure': 'Passkeys need a secure connection (https), and this one is not.',
+  'passkey.unsupported': 'This browser cannot use passkeys.',
+  'passkey.cancelled':
+    'No passkey was used: the prompt was closed, or there is no passkey for this server on the device.',
+  'passkey.timedOut': 'The prompt waited too long and was closed.',
+  'passkey.exists': 'This device has a passkey for your account already.',
+  'passkey.wrongAddress': 'Passkeys do not work at this address of the server.',
+  'passkey.unable':
+    'The device could not do it. It needs a screen lock: a PIN, a fingerprint or face recognition.',
+  'passkey.refused':
+    'The server did not accept the passkey. It may have been removed from the account, or the attempt took too long.',
+  'passkey.none': 'Your account has no passkey that works here any more.',
+  'passkey.off': 'Passkeys do not work on this server, because of its address.',
+  'passkey.signInOver': 'This sign-in took too long or was used already. Start again.',
+  'passkey.againOrPassword': 'Try again, or sign in with your password.',
+  'passkey.password': 'Sign in with your password.',
+  'passkey.againOrOther': 'Try again, or confirm another way.',
+  'passkey.other': 'Confirm another way, for example with a recovery code.',
+  'passkey.againOrConfirm': 'Try again, or enter your password.',
+  'passkey.confirm': 'Enter your password.',
+  'passkey.again': 'Try again.',
+  'passkey.otherDevice': 'Use another device or browser.',
 } as const satisfies Readonly<Record<string, Message>>;
 
 /** German texts: exactly the keys of `en` (a missing or an extra key does not compile). */
@@ -325,6 +359,43 @@ export const de: Readonly<Record<keyof typeof en, Message>> = {
     other: 'An, {count} Wiederherstellungscodes übrig',
   },
   'account.manageFactor': 'Zweiten Faktor verwalten',
+  'account.factorPasskey': {
+    one: 'Ein Passkey, {count} Wiederherstellungscode übrig',
+    other: 'Ein Passkey, {count} Wiederherstellungscodes übrig',
+  },
+  'account.passkeys': 'Passkeys',
+  'account.managePasskeys': 'Passkeys verwalten',
+  'login.orPasskey': 'Oder ohne Passwort:',
+  'login.passkey': 'Mit einem Passkey anmelden',
+  'login.usePasskey': 'Einen Passkey verwenden',
+  'login.passkeyHint':
+    'Bestätige mit dem Passkey auf diesem Gerät, auf deinem Handy oder auf einem Sicherheitsschlüssel.',
+  'passkey.waiting': 'Warte auf deinen Passkey',
+  'passkey.insecure':
+    'Passkeys brauchen eine sichere Verbindung (https), und diese hier ist keine.',
+  'passkey.unsupported': 'Dieser Browser kann keine Passkeys verwenden.',
+  'passkey.cancelled':
+    'Es wurde kein Passkey verwendet: Die Abfrage wurde geschlossen, oder auf dem Gerät gibt es keinen Passkey für diesen Server.',
+  'passkey.timedOut': 'Die Abfrage hat zu lange gewartet und wurde geschlossen.',
+  'passkey.exists': 'Dieses Gerät hat schon einen Passkey für dein Konto.',
+  'passkey.wrongAddress': 'Unter dieser Adresse des Servers funktionieren Passkeys nicht.',
+  'passkey.unable':
+    'Das Gerät konnte es nicht. Es braucht eine Bildschirmsperre: eine PIN, einen Fingerabdruck oder Gesichtserkennung.',
+  'passkey.refused':
+    'Der Server hat den Passkey nicht angenommen. Vielleicht wurde er aus dem Konto entfernt, oder der Versuch hat zu lange gedauert.',
+  'passkey.none': 'Dein Konto hat keinen Passkey mehr, der hier funktioniert.',
+  'passkey.off': 'Auf diesem Server funktionieren Passkeys wegen seiner Adresse nicht.',
+  'passkey.signInOver':
+    'Diese Anmeldung hat zu lange gedauert oder wurde schon verwendet. Beginne von vorn.',
+  'passkey.againOrPassword': 'Versuche es noch einmal oder melde dich mit deinem Passwort an.',
+  'passkey.password': 'Melde dich mit deinem Passwort an.',
+  'passkey.againOrOther': 'Versuche es noch einmal oder bestätige auf einem anderen Weg.',
+  'passkey.other':
+    'Bestätige auf einem anderen Weg, zum Beispiel mit einem Wiederherstellungscode.',
+  'passkey.againOrConfirm': 'Versuche es noch einmal oder gib dein Passwort ein.',
+  'passkey.confirm': 'Gib dein Passwort ein.',
+  'passkey.again': 'Versuche es noch einmal.',
+  'passkey.otherDevice': 'Verwende ein anderes Gerät oder einen anderen Browser.',
 };
 
 export const messages = defineMessages(en, de);

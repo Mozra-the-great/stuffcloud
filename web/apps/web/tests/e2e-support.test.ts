@@ -615,6 +615,7 @@ describe('the exemption for the account pages (#141, ADR 0028)', () => {
       '/account',
       '/account/password',
       '/account/second-factor',
+      '/account/passkeys',
     ]);
     for (const path of ACCOUNT_PAGES) {
       expect(check(call({ page: `${ORIGIN}${path}` })), path).toEqual([]);

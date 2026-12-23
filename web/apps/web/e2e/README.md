@@ -70,7 +70,8 @@ Their texts are in `e2e/app/messages.ts`.
 
 ## Account pages and the mocked API
 
-The account pages (`/login`, `/register`, `/password-reset`, `/account`, `/account/password`, `/account/second-factor`) sign in,
+The account pages (`/login`, `/register`, `/password-reset`, `/account`, `/account/password`, `/account/second-factor`,
+`/account/passkeys`) sign in,
 sign out, register, change a password, manage the second factor and read the session, so they send what a tool never
 may. A spec for them asks for the fixture `api` (`support/account-api.ts`): a mock of the API with one account
 (`ALICE`) that checks the CSRF token of every write. `api.plan('POST /auth/login', problem(429, ...))` puts an answer in
@@ -83,6 +84,14 @@ such a link (ADR 0030): it runs against its own copy of the build and searches t
 document, the caches, every request and the log of the server for it. A new kind of link gets a case there. The secret of an
 authenticator app (`TOTP_SECRET`) and the recovery codes (`RECOVERY_CODES`), which the mock answers once each (#347), are
 searched for in the same places, while the page shows them and after it was left.
+
+**Passkeys** (#34, ADR 0031, `support/passkeys.ts`, `specs/account-passkeys.spec.ts`). In Chromium the browser's own WebAuthn answers, with
+a virtual authenticator (`virtualAuthenticator`, over CDP); it insists on a domain name, so that test runs on `localhost` in place
+of `127.0.0.1`. Firefox has no such thing: there, and for the ways an authenticator cannot be made to take, `stubPasskeys`
+replaces `navigator.credentials`. `withoutPasskeys` takes WebAuthn or the secure connection away. What this proves: the options reach
+the browser in a form Chromium accepts, its answer reaches the API with the right ceremony, challenge and origin, and the
+pages handle every outcome. What it does not: the mock checks no signature, no counter and no flags (the tests of
+`crates/passkey` and `crates/app` do), and no real device, phone or security key takes part.
 
 Asking for `api` also switches on the one exemption of the privacy check (ADR 0028, `isAccountCall` in
 `support/network.ts`). It covers a request only if **all** of this is true:

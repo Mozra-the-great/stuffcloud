@@ -1,6 +1,7 @@
 import {
   ACCOUNT_PATH,
   LOGIN_PATH,
+  PASSKEYS_PATH,
   PASSWORD_PATH,
   REGISTER_PATH,
   RESET_PATH,
@@ -37,6 +38,11 @@ export function buildRoutes(tools: readonly ToolEntry[]): RouteTable {
         id: 'second-factor',
         path: SECOND_FACTOR_PATH,
         load: () => import('../account/second-factor/SecondFactor.svelte'),
+      },
+      {
+        id: 'passkeys',
+        path: PASSKEYS_PATH,
+        load: () => import('../account/passkeys/Passkeys.svelte'),
       },
       {
         id: 'register',

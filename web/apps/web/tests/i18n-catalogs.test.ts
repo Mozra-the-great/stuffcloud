@@ -58,6 +58,9 @@ function scopeNameOf(path: string): string | undefined {
   if (parts[0] === 'account' && parts[1] === 'second-factor') {
     return 'pages/second-factor';
   }
+  if (parts[0] === 'account' && parts[1] === 'passkeys') {
+    return 'pages/passkeys';
+  }
   if (parts[0] === 'account') {
     return 'pages/account';
   }
@@ -130,6 +133,7 @@ describe('tool catalogues', () => {
     expect(names).toContain('tools/base64');
     expect(names).toContain('pages/account');
     expect(names).toContain('pages/second-factor');
+    expect(names).toContain('pages/passkeys');
   });
 
   it.each(names)('%s has the same keys in every language and consistent messages', (name) => {

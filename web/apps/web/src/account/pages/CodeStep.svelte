@@ -1,8 +1,8 @@
 <script lang="ts">
   import { Button, Input } from '@mozra-the-great/kern';
   import { tick, untrack } from 'svelte';
-  import { t } from '../../i18n/pages/account.ts';
-  import type { CodeMethod } from '../answers.ts';
+  import { t, type AccountKey } from '../../i18n/pages/account.ts';
+  import type { StepMethod } from '../answers.ts';
   import { readCode } from '../code.ts';
   import { keepingFocus } from '../focus.ts';
 
@@ -10,17 +10,27 @@
     /** What the button says while the code is on its way. */
     working?: string;
     /** What the server offers; the first one is asked for. Never empty. */
-    methods: readonly CodeMethod[];
-    /** Which kind of code is asked for, for the messages of the page. */
-    method?: CodeMethod | undefined;
+    methods: readonly StepMethod[];
+    /** What is asked for, for the messages of the page. */
+    method?: StepMethod | undefined;
     /** Resolves to `true` when the code was wrong. */
     onsubmit: (code: string) => Promise<boolean>;
+    /** Asks for a passkey; needed when `methods` has it. */
+    onpasskey?: (() => Promise<void>) | undefined;
     onrestart: () => void;
-    /** The visitor switched to the other kind of code. */
+    /** The visitor switched to another way; a passkey that is asked for is not needed any more. */
     onswitch: () => void;
   }
 
-  let { working, methods, method = $bindable(), onsubmit, onrestart, onswitch }: Props = $props();
+  let {
+    working,
+    methods,
+    method = $bindable(),
+    onsubmit,
+    onpasskey,
+    onrestart,
+    onswitch,
+  }: Props = $props();
 
   const uid = $props.id();
   const headingId = `${uid}-heading`;
@@ -28,12 +38,22 @@
   let text = $state('');
   let malformed = $state(false);
   let busy = $state(false);
+  /** The passkey prompt that is waited for; another way or another prompt takes its place. */
+  let prompt = 0;
+
+  const OTHERS: Readonly<Record<StepMethod, AccountKey>> = {
+    totp: 'login.useTotp',
+    passkey: 'login.usePasskey',
+    recovery_code: 'login.useRecovery',
+  };
 
   const asked = $derived(method ?? methods[0] ?? 'totp');
-  const other = $derived(methods.find((name) => name !== asked));
+  const others = $derived(methods.filter((name) => name !== asked));
+  // A prompt of the browser can stay open for minutes: the other ways stay open next to it.
+  const blocked = $derived(busy && asked !== 'passkey');
 
   function focusField(): void {
-    form?.querySelector('input')?.focus();
+    form?.querySelector<HTMLElement>('input, button[type="submit"]')?.focus();
   }
 
   // The step takes the place of the password form: the visitor goes on in its one field, and the name of
@@ -42,7 +62,9 @@
     untrack(focusField);
   });
 
-  async function switchTo(next: CodeMethod): Promise<void> {
+  async function switchTo(next: StepMethod): Promise<void> {
+    prompt += 1;
+    busy = false;
     method = next;
     text = '';
     malformed = false;
@@ -51,9 +73,26 @@
     focusField();
   }
 
+  async function askPasskey(): Promise<void> {
+    prompt += 1;
+    const mine = prompt;
+    busy = true;
+    await keepingFocus(async () => {
+      await onpasskey?.();
+      if (mine === prompt) {
+        busy = false;
+      }
+      await tick();
+    });
+  }
+
   async function submit(event: SubmitEvent): Promise<void> {
     event.preventDefault();
     if (busy) {
+      return;
+    }
+    if (asked === 'passkey') {
+      await askPasskey();
       return;
     }
     const code = readCode(asked, text);
@@ -99,6 +138,8 @@
         }}
         bind:value={text}
       />
+    {:else if asked === 'passkey'}
+      <p>{t('login.passkeyHint')}</p>
     {:else}
       <Input
         label={t('login.recovery')}
@@ -116,15 +157,19 @@
     {/if}
   {/key}
   <div class="actions">
-    <Button type="submit" loading={busy} loadingLabel={working ?? t('login.working')}>
-      {t('login.confirm')}
+    <Button
+      type="submit"
+      loading={busy}
+      loadingLabel={asked === 'passkey' ? t('passkey.waiting') : (working ?? t('login.working'))}
+    >
+      {t(asked === 'passkey' ? OTHERS.passkey : 'login.confirm')}
     </Button>
-    {#if other !== undefined}
-      <Button variant="secondary" disabled={busy} onclick={() => void switchTo(other)}>
-        {other === 'totp' ? t('login.useTotp') : t('login.useRecovery')}
+    {#each others as other (other)}
+      <Button variant="secondary" disabled={blocked} onclick={() => void switchTo(other)}>
+        {t(OTHERS[other])}
       </Button>
-    {/if}
-    <Button variant="ghost" disabled={busy} onclick={onrestart}>{t('login.restart')}</Button>
+    {/each}
+    <Button variant="ghost" disabled={blocked} onclick={onrestart}>{t('login.restart')}</Button>
   </div>
 </form>
 
@@ -135,8 +180,12 @@
     gap: var(--k-space-5);
   }
 
-  h2 {
+  h2,
+  p {
     margin: 0;
+  }
+
+  h2 {
     font-size: var(--k-text-xl);
     font-weight: 500;
   }

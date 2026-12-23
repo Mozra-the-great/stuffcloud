@@ -1,4 +1,8 @@
-import { createStuffcloudClient, type StuffcloudClient } from '@stuffcloud/api-client';
+import {
+  createStuffcloudClient,
+  type components,
+  type StuffcloudClient,
+} from '@stuffcloud/api-client';
 import {
   isProblem,
   isRotation,
@@ -166,6 +170,13 @@ export class SessionStore {
         params: tokenParams(token),
         body: { challenge: challenge.challenge, code },
       }),
+    );
+  }
+
+  /** The answer of a passkey: the whole login, or its second step. */
+  enterWithPasskey(body: components['schemas']['PasskeyAssertionRequest']): Promise<SignInResult> {
+    return this.#enter((client, token) =>
+      client.POST('/api/v1/auth/passkey', { params: tokenParams(token), body }),
     );
   }
 

@@ -119,6 +119,7 @@ export const ACCOUNT_PAGES: readonly string[] = [
   '/account',
   '/account/password',
   '/account/second-factor',
+  '/account/passkeys',
 ];
 
 /** The login page leads back to one of the account pages; nothing else is put in its address by the app. */

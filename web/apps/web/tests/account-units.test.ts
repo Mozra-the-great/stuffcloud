@@ -35,10 +35,10 @@ describe('isSessionState', () => {
 describe('readChallenge', () => {
   it('keeps the challenge and the methods the page knows, the app first', () => {
     expect(
-      readChallenge({ challenge: 'x', methods: ['recovery_code', 'passkey', 'totp'] }),
+      readChallenge({ challenge: 'x', methods: ['recovery_code', 'later', 'passkey', 'totp'] }),
     ).toEqual({
       challenge: 'x',
-      methods: ['totp', 'recovery_code'],
+      methods: ['totp', 'passkey', 'recovery_code'],
     });
     expect(readChallenge({ challenge: 'x', methods: ['recovery_code'] })?.methods).toEqual([
       'recovery_code',
@@ -53,7 +53,7 @@ describe('readChallenge', () => {
     ['no methods', { challenge: 'x' }],
     ['a text instead of the list', { challenge: 'x', methods: 'totp' }],
     ['an empty list', { challenge: 'x', methods: [] }],
-    ['only methods the page does not know', { challenge: 'x', methods: ['passkey'] }],
+    ['only methods the page does not know', { challenge: 'x', methods: ['later'] }],
   ])('refuses %s', (_name, value) => {
     expect(readChallenge(value)).toBeUndefined();
   });
@@ -171,6 +171,21 @@ describe('keepingFocus', () => {
       return Promise.resolve();
     });
     expect(document.activeElement).toBe(second);
+  });
+
+  it('leaves the focus alone when the visitor waits for something else by then', async () => {
+    const element = button();
+    element.focus();
+    let still = true;
+    await keepingFocus(
+      () => {
+        element.blur();
+        still = false;
+        return Promise.resolve();
+      },
+      () => still,
+    );
+    expect(document.activeElement).toBe(document.body);
   });
 
   it('does nothing when nothing had the focus', async () => {

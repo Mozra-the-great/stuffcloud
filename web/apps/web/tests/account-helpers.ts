@@ -95,6 +95,7 @@ const SHOWN: ReadonlySet<string> = new Set([
   'GET /features',
   'GET /account',
   'GET /account/second-factor',
+  'GET /account/passkeys',
 ]);
 
 export function fakeServer(): FakeServer {

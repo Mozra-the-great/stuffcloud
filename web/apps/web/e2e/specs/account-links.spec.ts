@@ -7,6 +7,7 @@ import {
   TOTP_SECRET,
 } from '../support/account-api.ts';
 import { expect, test } from '../support/fixtures.ts';
+import { STUB_CREDENTIAL, stubPasskeys } from '../support/passkeys.ts';
 import {
   cacheNames,
   serveBuildCopy,
@@ -258,4 +259,52 @@ test('the secret of an authenticator app and the recovery codes leave with the p
     'POST /account/totp',
     'POST /account/totp/confirm',
   ]);
+});
+
+test('the recovery codes of a first passkey, and what its ceremony used, leave with the page', async ({
+  page,
+  api,
+  net,
+}) => {
+  api.signedIn = true;
+  api.fresh = true;
+  const messages: string[] = [];
+  page.on('console', (message) => messages.push(message.text()));
+  await stubPasskeys(page);
+  await page.goto('/');
+  await waitForServiceWorker(page);
+  await page.goto('/account/passkeys');
+  await page.getByRole('button', { name: 'Add a passkey' }).click();
+  await page.getByRole('textbox', { name: 'Name' }).fill('Laptop');
+  await page.getByRole('button', { name: 'Create the passkey' }).click();
+  await expect(page.getByRole('heading', { name: 'Save your recovery codes' })).toBeFocused();
+  // The search finds the codes where they are meant to be, and nowhere else.
+  expect(await traces(page)).toContain(RECOVERY_CODES[0]);
+  const nowhere = (text: string): void => {
+    expectNone(text);
+    // The ceremony, its challenge and the id of the passkey are never on the page.
+    for (const used of ['ceremony-1', 'Y2hhbGxlbmdl', STUB_CREDENTIAL]) {
+      expect(text).not.toContain(used);
+    }
+  };
+  nowhere(await traces(page, false));
+
+  await page.goBack();
+  await expect(
+    page.getByRole('heading', { level: 1, name: 'Your stuff, in your cloud.' }),
+  ).toBeVisible();
+  nowhere(await traces(page));
+  await page.goForward();
+  await expect(page.getByRole('heading', { name: 'Your passkeys' })).toBeVisible();
+  nowhere(await traces(page));
+
+  // The answer of the device went into the body of one request; the codes went nowhere.
+  expectNone(JSON.stringify(net.requests));
+  expectNone(JSON.stringify(server().requests()));
+  nowhere(messages.join('\n'));
+  for (const request of net.requests) {
+    expect(request.url).not.toContain(STUB_CREDENTIAL);
+    expect(JSON.stringify(request.headers)).not.toContain(STUB_CREDENTIAL);
+  }
+  expect(api.writes()).toEqual(['POST /account/passkeys/options', 'POST /account/passkeys']);
 });

@@ -387,7 +387,7 @@ impl fmt::Display for LinkError {
 ///
 /// [`LinkError`] when the random source or the database fails.
 pub fn issue_reset_link(
-    db: &stuffcloud_db::Database,
+    db: &Database,
     app: &Origin,
     login: &Login,
     requested_by: Option<(i64, &str)>,
@@ -560,7 +560,7 @@ mod tests {
         use stuffcloud_core::session::{Role, UserKind};
 
         let dir = tempfile::tempdir().unwrap();
-        let db = stuffcloud_db::Database::open(&dir.path().join("r.sqlite3")).unwrap();
+        let db = Database::open(&dir.path().join("r.sqlite3")).unwrap();
         let _ = db.migrate().unwrap();
         let admin = db
             .create_user("admin", UserKind::Person, Role::Admin, None, 1)

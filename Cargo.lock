@@ -1525,6 +1525,7 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "utoipa",
+ "zeroize",
 ]
 
 [[package]]
@@ -1566,6 +1567,7 @@ dependencies = [
  "stuffcloud-core",
  "tokio",
  "tokio-rustls",
+ "zeroize",
 ]
 
 [[package]]

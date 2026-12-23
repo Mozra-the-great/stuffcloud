@@ -20,6 +20,8 @@
 //!   step-up re-authentication (A-05).
 //! - [`tokens`]: API tokens and service accounts (A-08): secrets, who may issue what, the
 //!   per-token rate limits; [`token_api`]: their routes.
+//! - [`secrets`]: the write-only secrets of settings (#152): the operator's keys, encrypting and
+//!   opening values, encrypting again under a new key; [`secrets_api`]: their routes.
 //! - [`mail`]: the optional mailer (A-10): a bounded queue in memory, a worker that issues the reset
 //!   token and delivers the mail with retries; [`mail_api`]: `GET /api/v1/features` and the request
 //!   for a reset link by e-mail.
@@ -29,7 +31,7 @@
 //!   without client addresses or tokens.
 //! - [`bootstrap`]: the one-time bootstrap from a configuration file.
 //! - [`openapi`]: the OpenAPI document generated from the handlers.
-//! - [`cli`]: the `stuffcloud-app` command line (`serve`, `healthcheck`, `openapi`, `permissions`, `reset-link`, `2fa-status`, `2fa-reset`, `token`, `service-account`).
+//! - [`cli`]: the `stuffcloud-app` command line (`serve`, `healthcheck`, `openapi`, `permissions`, `reset-link`, `2fa-status`, `2fa-reset`, `token`, `service-account`, `secrets`).
 //!
 //! Database work runs on the blocking thread pool ([`state::AppState::db`]), never on an
 //! async worker.
@@ -53,6 +55,8 @@ pub mod problem;
 pub mod resource;
 pub mod sampler;
 pub mod second_factor;
+pub mod secrets;
+pub mod secrets_api;
 pub mod server;
 pub mod sessions;
 pub mod settings;

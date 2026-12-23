@@ -55,6 +55,11 @@ pub enum ProblemKind {
     /// 409: the instance has no mail set up (no `smtp` settings), so a feature that sends mail
     /// is not available.
     MailNotConfigured,
+    /// 409: the instance has no usable secrets key, so no secret value can be stored (#152).
+    SecretsNotConfigured,
+    /// 409: a stored secret is kept while a field it is bound to changes; it has to be entered again
+    /// (#152).
+    SecretNeedsReentry,
     /// 405: the route exists but not with this method.
     MethodNotAllowed,
     /// 412: an `If-Match` / `If-None-Match` precondition failed.
@@ -90,7 +95,11 @@ impl ProblemKind {
             | Self::SignupClosed
             | Self::SecondFactorLocked => StatusCode::FORBIDDEN,
             Self::NotFound => StatusCode::NOT_FOUND,
-            Self::Conflict | Self::LimitReached | Self::MailNotConfigured => StatusCode::CONFLICT,
+            Self::Conflict
+            | Self::LimitReached
+            | Self::MailNotConfigured
+            | Self::SecretsNotConfigured
+            | Self::SecretNeedsReentry => StatusCode::CONFLICT,
             Self::TooManyRequests => StatusCode::TOO_MANY_REQUESTS,
             Self::MethodNotAllowed => StatusCode::METHOD_NOT_ALLOWED,
             Self::PreconditionFailed => StatusCode::PRECONDITION_FAILED,
@@ -117,6 +126,8 @@ impl ProblemKind {
             Self::Conflict => Some("conflict"),
             Self::LimitReached => Some("limit-reached"),
             Self::MailNotConfigured => Some("mail-not-configured"),
+            Self::SecretsNotConfigured => Some("secrets-not-configured"),
+            Self::SecretNeedsReentry => Some("secret-needs-reentry"),
             Self::TooManyRequests => Some("too-many-requests"),
             Self::Forbidden => Some("forbidden"),
             Self::StepUpRequired => Some("step-up-required"),
@@ -156,6 +167,8 @@ impl ProblemKind {
             Self::Conflict => "Conflict",
             Self::LimitReached => "Limit reached",
             Self::MailNotConfigured => "Mail not configured",
+            Self::SecretsNotConfigured => "Secrets not configured",
+            Self::SecretNeedsReentry => "Secret has to be entered again",
             Self::TooManyRequests => "Too many requests",
             Self::Forbidden => "Forbidden",
             Self::StepUpRequired => "Step-up required",
@@ -389,7 +402,7 @@ mod tests {
 
     use super::*;
 
-    const ALL: [ProblemKind; 23] = [
+    const ALL: [ProblemKind; 25] = [
         ProblemKind::BadRequest,
         ProblemKind::MalformedBody,
         ProblemKind::Unauthenticated,
@@ -403,6 +416,8 @@ mod tests {
         ProblemKind::Conflict,
         ProblemKind::LimitReached,
         ProblemKind::MailNotConfigured,
+        ProblemKind::SecretsNotConfigured,
+        ProblemKind::SecretNeedsReentry,
         ProblemKind::MethodNotAllowed,
         ProblemKind::PreconditionFailed,
         ProblemKind::PayloadTooLarge,
@@ -438,6 +453,12 @@ mod tests {
                 (409, "Conflict", t("conflict")),
                 (409, "Limit reached", t("limit-reached")),
                 (409, "Mail not configured", t("mail-not-configured")),
+                (409, "Secrets not configured", t("secrets-not-configured")),
+                (
+                    409,
+                    "Secret has to be entered again",
+                    t("secret-needs-reentry")
+                ),
                 (405, "Method not allowed", t("method-not-allowed")),
                 (412, "Precondition failed", t("precondition-failed")),
                 (413, "Payload too large", t("payload-too-large")),

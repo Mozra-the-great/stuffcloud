@@ -35,6 +35,15 @@
 //! stuffcloud-app service-account put <login> <user|moderator|admin> [--dry-run]
 //! stuffcloud-app service-account delete <login> [--dry-run]
 //!                            service accounts (tokens only, no password)
+//! stuffcloud-app secrets generate-key <id>
+//!                            print a new line for the secrets key file (STUFFCLOUD_SECRETS_KEY_FILE);
+//!                            nothing is stored
+//! stuffcloud-app secrets status
+//!                            how many stored secrets are encrypted under which key, and which
+//!                            cannot be used (never a value or a key)
+//! stuffcloud-app secrets rewrap [--dry-run]
+//!                            encrypt every stored secret under the first key of the key file; safe
+//!                            to repeat. Restart the app with the new key file first
 //! stuffcloud-app version     print the version
 //! ```
 //!
@@ -45,6 +54,9 @@
 //!
 //! Exit codes: `0` success, `1` failure (configuration, database, bootstrap, server, not
 //! healthy), `2` usage error.
+
+#[path = "cli_secrets.rs"]
+mod secrets;
 
 use std::io::{Read, Write};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, TcpStream};
@@ -72,6 +84,7 @@ use crate::mail::{Delivery, Mailer, QUEUE_CAPACITY};
 use crate::maintenance::{PURGE_INTERVAL, spawn_purger};
 use crate::password::{Blocklist, Passwords};
 use crate::problem::Problem;
+use crate::secrets::{KEY_FILE_VARIABLE, Vault, log_problems};
 use crate::state::{AppState, Clock, SystemClock};
 use crate::tokens::issued;
 use crate::tokens::{self, Grantor, Owner, TokenRequest, new_secret};
@@ -87,7 +100,7 @@ pub const EXIT_USAGE: u8 = 2;
 /// How long the health check waits for a connection and an answer.
 pub const HEALTHCHECK_TIMEOUT: Duration = Duration::from_secs(3);
 
-const USAGE: &str = "usage: stuffcloud-app [serve | healthcheck | openapi | permissions | reset-link <login> | 2fa-status <login> | 2fa-reset <login> | token list [<login>] | token get <login> <name> | token put <login> <name> [--scope <scope>]... [--expires <time>] [--dry-run] | token rotate <login> <name> [--dry-run] | token revoke <login> <name> [--dry-run] | token revoke-all <login> [--dry-run] | service-account list | service-account get <login> | service-account put <login> <role> [--dry-run] | service-account delete <login> [--dry-run] | version]";
+const USAGE: &str = "usage: stuffcloud-app [serve | healthcheck | openapi | permissions | reset-link <login> | 2fa-status <login> | 2fa-reset <login> | token list [<login>] | token get <login> <name> | token put <login> <name> [--scope <scope>]... [--expires <time>] [--dry-run] | token rotate <login> <name> [--dry-run] | token revoke <login> <name> [--dry-run] | token revoke-all <login> [--dry-run] | service-account list | service-account get <login> | service-account put <login> <role> [--dry-run] | service-account delete <login> [--dry-run] | secrets generate-key <id> | secrets status | secrets rewrap [--dry-run] | version]";
 
 /// Runs the command given by `args` (without the program name).
 pub fn run<E: Environment + ?Sized>(
@@ -129,6 +142,7 @@ pub fn run<E: Environment + ?Sized>(
         [command, rest @ ..] if command == "service-account" => {
             resource_command(env, rest, service_account_work, out, err)
         }
+        [command, rest @ ..] if command == "secrets" => secrets::command(env, rest, out, err),
         _ => usage(err),
     }
 }
@@ -671,7 +685,7 @@ fn healthcheck<E: Environment + ?Sized>(env: &E, err: &mut dyn Write) -> u8 {
 }
 
 /// Logs a warning for every database file that group or others can read (the database holds
-/// password hashes and, until #152, the TOTP secrets in plain text). `Database::open` makes the
+/// password hashes and the TOTP secrets in plain text; only the secrets of settings are encrypted, #152). `Database::open` makes the
 /// files owner-only itself, so a file reported here is one whose mode could not be changed: a
 /// file of another owner, or a mount without Unix modes. Returns how many files were reported.
 fn warn_about_exposed_files(path: &Path) -> usize {
@@ -701,6 +715,36 @@ fn warn_about_exposed_token_file(path: Option<&Path>) -> bool {
         "the file of STUFFCLOUD_BOOTSTRAP_TOKEN_FILE is accessible to group or others; it holds the secret of an admin token: make it readable only for the user the app runs as (chmod 600), and remove it after the first start"
     );
     true
+}
+
+/// Logs a warning when group or others can access the file with the secrets keys: whoever has it and
+/// a copy of the database can read every stored secret. Returns whether it did.
+fn warn_about_exposed_key_file<E: Environment + ?Sized>(env: &E) -> bool {
+    let Some(file) = env
+        .var(KEY_FILE_VARIABLE)
+        .and_then(|path| exposed_file(Path::new(&path)))
+    else {
+        return false;
+    };
+    tracing::warn!(
+        target: "stuffcloud::secrets",
+        file = %file.path.display(),
+        mode = format!("{:04o}", file.mode),
+        "the file of STUFFCLOUD_SECRETS_KEY_FILE is accessible to group or others; it opens every stored secret: make it readable only for the user the app runs as (chmod 600)"
+    );
+    true
+}
+
+/// The keys of the write-only secrets, with what is wrong with them and the stored secrets in the
+/// log. Nothing here stops the start: what needs an unavailable secret is off until it is fixed.
+fn load_vault<E: Environment + ?Sized>(env: &E, db: &Database) -> Result<Vault, String> {
+    let vault = Vault::from_env(env);
+    let _exposed = warn_about_exposed_key_file(env);
+    let stored = db
+        .secrets()
+        .map_err(|error| format!("cannot read the stored secrets: {error}"))?;
+    let _lines = log_problems(&vault, &stored);
+    Ok(vault)
 }
 
 /// Revokes the token whose secret is the example of the API documentation (#337): releases before
@@ -796,6 +840,7 @@ pub fn start(config: &Config) -> Result<(), String> {
     // The queue of the optional mailer; its worker starts with the server and sends only while the
     // settings group `smtp` exists.
     let (mailer, mail_worker) = Mailer::queue(QUEUE_CAPACITY);
+    let vault = load_vault(&ProcessEnvironment, &db)?;
     let state = AppState::new(
         Arc::new(db),
         Arc::new(MatrixPolicy),
@@ -808,7 +853,8 @@ pub fn start(config: &Config) -> Result<(), String> {
         },
         Accounts::new(passwords, config.accounts.trusted_proxies.clone()),
         mailer,
-    );
+    )
+    .with_vault(vault);
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()

@@ -1,7 +1,8 @@
 //! The HTTP side of the optional mailer (A-10, ADR 0015).
 //!
 //! - `GET /api/v1/features` (public): what this instance can do that depends on its set-up.
-//!   Today that is `mail`: whether the settings group `smtp` exists. A client reads it before it
+//!   Today that is `mail`: whether the settings group `smtp` exists and its password, if one is
+//!   stored, can be opened with the secrets key (#152). A client reads it before it
 //!   offers "forgot your password?", and says why when mail is off (an admin hands out reset
 //!   links instead). It tells nothing about accounts.
 //! - `POST /api/v1/auth/password-reset/request` (public): asks for a reset link by e-mail. The
@@ -38,13 +39,22 @@ pub const RESET_REQUEST_PATH: &str = "/auth/password-reset/request";
 /// What this instance can do that depends on how it is set up.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
 pub struct Features {
-    /// Whether the instance can send mail (the settings group `smtp` exists): with it an account
+    /// Whether the instance can send mail (the settings group `smtp` exists and a
+    /// stored password can be opened): with it an account
     /// can ask for a password reset link itself, without it an admin issues the link.
     pub mail: bool,
 }
 
+/// Whether mail can be sent as far as the instance knows: the `smtp` settings exist, and a stored
+/// password can be opened (#152).
+async fn mail_works(state: &AppState) -> Result<bool, Problem> {
+    Ok(smtp_settings(state)
+        .await?
+        .is_some_and(|setup| setup.blocked(state.vault()).is_none()))
+}
+
 async fn features_inner(state: &AppState) -> Result<Response, Problem> {
-    let mail = smtp_settings(state).await?.is_some();
+    let mail = mail_works(state).await?;
     Ok(Json(Features { mail }).into_response())
 }
 
@@ -67,7 +77,7 @@ pub async fn get_features(State(state): State<AppState>) -> Response {
 async fn request_inner(state: &AppState, request: Request<Body>) -> Result<Response, Problem> {
     let (parts, body) = request.into_parts();
     let form: ResetMailRequest = parse_body(state, &parts, body).await?;
-    if smtp_settings(state).await?.is_none() {
+    if !mail_works(state).await? {
         return Err(Problem::with_detail(
             ProblemKind::MailNotConfigured,
             "this instance sends no mail: ask an administrator for a reset link",

@@ -20,6 +20,11 @@ use crate::second_factor::{
     self, RecoveryCodes, RotatedSession, SecondFactorChallenge, SecondFactorState, StepUpState,
     TotpConfirmed, TotpEnrolment, TotpStatus,
 };
+use crate::secrets::{
+    KeyStatus, RewrapResult, SecretFieldChange, SecretMeta, SecretState, SecretWriteChange,
+    SecretsStatus, Unavailable, UnavailableSecret,
+};
+use crate::secrets_api;
 use crate::sessions::{self, EndedSessions, SessionState, SessionTimes, SessionUser};
 use crate::settings;
 use crate::token_api;
@@ -33,6 +38,7 @@ use stuffcloud_core::account::{
 use stuffcloud_core::api_token::{ServiceAccountSpec, TokenSpec};
 use stuffcloud_core::mail::ResetMailRequest;
 use stuffcloud_core::second_factor::{SecondFactorLoginRequest, StepUpRequest, TotpConfirmRequest};
+use stuffcloud_core::secret::SecretField;
 
 /// The API description.
 #[derive(Debug, OpenApi)]
@@ -77,6 +83,8 @@ use stuffcloud_core::second_factor::{SecondFactorLoginRequest, StepUpRequest, To
         settings::get_smtp,
         settings::put_smtp,
         settings::delete_smtp,
+        secrets_api::get_secrets_status,
+        secrets_api::rewrap_secrets,
         settings::get_appearance,
         settings::put_appearance,
         settings::delete_appearance,
@@ -107,6 +115,16 @@ use stuffcloud_core::second_factor::{SecondFactorLoginRequest, StepUpRequest, To
         ResourceMeta,
         FieldChange,
         WriteChange,
+        SecretField,
+        SecretMeta,
+        SecretState,
+        SecretFieldChange,
+        SecretWriteChange,
+        SecretsStatus,
+        KeyStatus,
+        UnavailableSecret,
+        Unavailable,
+        RewrapResult,
         SessionState,
         SessionUser,
         SessionTimes,
@@ -152,7 +170,7 @@ use stuffcloud_core::second_factor::{SecondFactorLoginRequest, StepUpRequest, To
         (name = "auth", description = "Sessions, the CSRF token, login with a second factor, step-up, registration and password reset (SPEC 5.5 and 6)"),
         (name = "account", description = "The caller's own account: profile, password, authenticator and recovery codes (SPEC 6)"),
         (name = "tokens", description = "The caller's own API tokens (SPEC 10.4, ADR 0023)"),
-        (name = "admin", description = "Administration: invitations, reset links, every account's API tokens and service accounts (SPEC 6 and 10.4)"),
+        (name = "admin", description = "Administration: invitations, reset links, every account's API tokens, service accounts and the state of the stored secrets (SPEC 6, 10.2 and 10.4)"),
         (name = "settings", description = "Instance-wide settings groups (SPEC 10.3)"),
     ),
 )]

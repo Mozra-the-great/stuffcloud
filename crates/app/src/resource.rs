@@ -8,10 +8,15 @@
 //! - writes honour `If-Match` and `If-None-Match` (412 when they fail) and `?dry_run=true`
 //!   (everything runs, nothing changes, the answer says what would happen);
 //! - bodies must be `application/json`, unknown fields other than `meta` are refused, and
-//!   every invalid field comes back in one RFC 9457 problem.
+//!   every invalid field comes back in one RFC 9457 problem;
+//! - a secret field ([`Writable::SECRETS`], #152) is stored encrypted in the same transaction;
+//!   `meta.secrets` says that and when it was set, `secrets` in the answer to a write what happened
+//!   to it, and nothing ever says the value.
 //!
 //! A resource type only supplies its writable shape ([`Writable`]) and a thin handler per
 //! method; see `settings.rs`.
+
+use std::collections::BTreeMap;
 
 use axum::body::{Body, to_bytes};
 use axum::http::header::{CONTENT_TYPE, ETAG, IF_MATCH, IF_NONE_MATCH};
@@ -23,13 +28,20 @@ use serde_json::Value;
 use stuffcloud_core::body::{BodyError, Writable, canonical, parse_writable};
 use stuffcloud_core::etag::Condition;
 use stuffcloud_core::query::WriteQuery;
-use stuffcloud_db::{Change, DeleteOutcome, Preconditions, PutOutcome, Stored, WriteContext};
+use stuffcloud_core::secret::SecretField;
+use stuffcloud_db::{
+    Change, DeleteOutcome, Preconditions, PutOutcome, Stored, StoredSecret, WriteContext,
+};
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
 use utoipa::ToSchema;
+use zeroize::Zeroizing;
 
 use crate::auth::Authentication;
 use crate::problem::{Problem, ProblemKind};
+use crate::secrets::{
+    SecretFieldChange, SecretMeta, SecretWriteChange, Vault, refused, secret_writes, secrets_meta,
+};
 use crate::state::AppState;
 
 /// The read-only part of a resource document.
@@ -44,6 +56,10 @@ pub struct ResourceMeta {
     pub created_at: String,
     /// Time of the last change (RFC 3339, UTC).
     pub updated_at: String,
+    /// The stored secrets of the resource by field name (for `{"stored": true}`): that and when each
+    /// was set, and whether it can be used. Absent when there are none.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub secrets: BTreeMap<String, SecretMeta>,
 }
 
 /// A resource as `GET` returns it: the writable shape plus `meta`.
@@ -103,6 +119,10 @@ pub struct WriteResult<T: ToSchema> {
     pub dry_run: bool,
     /// Every field that changed (or would change).
     pub diff: Vec<FieldChange>,
+    /// What happened (or would happen) to each stored secret; absent when none was touched. A new
+    /// value is always `set` or `replaced`, never compared with the stored one.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub secrets: Vec<SecretFieldChange>,
     /// The resource after the write; absent after a delete.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub resource: Option<Envelope<T>>,
@@ -132,12 +152,17 @@ pub fn etag_header(stored: &Stored) -> String {
 /// # Errors
 ///
 /// An internal problem for a corrupt timestamp.
-pub fn meta(stored: &Stored) -> Result<ResourceMeta, Problem> {
+pub fn meta(
+    vault: &Vault,
+    stored: &Stored,
+    secrets: &[StoredSecret],
+) -> Result<ResourceMeta, Problem> {
     Ok(ResourceMeta {
         id: stored.id,
         etag: etag_header(stored),
         created_at: rfc3339(stored.created_at)?,
         updated_at: rfc3339(stored.updated_at)?,
+        secrets: secrets_meta(vault, secrets)?,
     })
 }
 
@@ -147,11 +172,15 @@ pub fn meta(stored: &Stored) -> Result<ResourceMeta, Problem> {
 ///
 /// An internal problem when the stored body no longer parses (it was written by this code,
 /// so that means a corrupt database).
-pub fn envelope<T: Writable + ToSchema>(stored: &Stored) -> Result<Envelope<T>, Problem> {
+pub fn envelope<T: Writable + ToSchema>(
+    vault: &Vault,
+    stored: &Stored,
+    secrets: &[StoredSecret],
+) -> Result<Envelope<T>, Problem> {
     let body: T = serde_json::from_str(&stored.body).map_err(|error| Problem::internal(&error))?;
     Ok(Envelope {
         body,
-        meta: meta(stored)?,
+        meta: meta(vault, stored, secrets)?,
     })
 }
 
@@ -253,7 +282,7 @@ pub fn require_json(headers: &HeaderMap) -> Result<(), Problem> {
 pub async fn read_body(body: Body, limit: usize) -> Result<Vec<u8>, Problem> {
     to_bytes(body, limit)
         .await
-        .map(|bytes| bytes.to_vec())
+        .map(Vec::from)
         .map_err(|_too_large| {
             Problem::with_detail(
                 ProblemKind::PayloadTooLarge,
@@ -280,7 +309,7 @@ pub fn parse_document<T: Writable>(bytes: &[u8]) -> Result<T, Problem> {
 /// The audit actor of a request: the account and the credential it used
 /// ([`Authentication::actor`]: `user:<id>/session` or `user:<id>/token:<token id>`), none for an
 /// anonymous request.
-fn actor_of(parts: &Parts) -> Option<String> {
+pub(crate) fn actor_of(parts: &Parts) -> Option<String> {
     Authentication::of(parts).actor()
 }
 
@@ -316,11 +345,11 @@ pub async fn get<T: Writable + ToSchema + Send + 'static>(
     kind: &'static str,
     key: &'static str,
 ) -> Result<Response, Problem> {
-    let stored = state
-        .db(move |db| db.get(kind, key))
+    let (stored, secrets) = state
+        .db(move |db| db.get_with_secrets(kind, key))
         .await?
         .ok_or_else(|| not_found(kind, key))?;
-    let document = envelope::<T>(&stored)?;
+    let document = envelope::<T>(state.vault(), &stored, &secrets)?;
     Ok(with_etag(axum::Json(document).into_response(), &stored))
 }
 
@@ -328,7 +357,7 @@ pub async fn get<T: Writable + ToSchema + Send + 'static>(
 ///
 /// # Errors
 ///
-/// The problem to answer with (400, 412, 413, 415, 422, 500). Who may write is decided by the
+/// The problem to answer with (400, 409, 412, 413, 415, 422, 500). Who may write is decided by the
 /// route's guard ([`crate::access`]), which runs before the handler.
 pub async fn put<T: Writable + ToSchema + Send + 'static>(
     state: &AppState,
@@ -340,8 +369,11 @@ pub async fn put<T: Writable + ToSchema + Send + 'static>(
     let query = write_query(&parts)?;
     let preconditions = preconditions(&parts.headers)?;
     require_json(&parts.headers)?;
-    let bytes = read_body(body, state.limits().max_body_bytes).await?;
+    // The body may hold a secret: its memory is overwritten as soon as it was read.
+    let bytes = Zeroizing::new(read_body(body, state.limits().max_body_bytes).await?);
     let document: T = parse_document(&bytes)?;
+    drop(bytes);
+    let secrets = secret_writes(state.vault(), kind, key, &document)?;
     let canonical = canonical(&document);
     let after = serde_json::to_value(&document).unwrap_or(Value::Null);
     let ctx = WriteContext {
@@ -351,19 +383,25 @@ pub async fn put<T: Writable + ToSchema + Send + 'static>(
     };
     let outcome = state
         .db_as(&Authentication::of(&parts), move |db| {
-            db.put(kind, key, &canonical, &preconditions, &ctx)
+            db.put_with_secrets(kind, key, &canonical, &secrets, &preconditions, &ctx)
         })
         .await?;
     let written = match outcome {
         PutOutcome::Written(written) => written,
         PutOutcome::PreconditionFailed { .. } => return Err(precondition_failed()),
+        PutOutcome::SecretRefused(refusal) => return Err(refused(&refusal)),
     };
     let before = parse_stored(written.previous.as_ref())?;
     let result = WriteResult {
         result: written.change.into(),
         dry_run: query.dry_run,
         diff: diff(T::FIELDS, before.as_ref(), Some(&after)),
-        resource: Some(envelope::<T>(&written.current)?),
+        secrets: written.effects.iter().copied().map(Into::into).collect(),
+        resource: Some(envelope::<T>(
+            state.vault(),
+            &written.current,
+            &written.secrets,
+        )?),
     };
     let status = if written.change == Change::Created && !query.dry_run {
         StatusCode::CREATED
@@ -374,6 +412,17 @@ pub async fn put<T: Writable + ToSchema + Send + 'static>(
         (status, axum::Json(result)).into_response(),
         &written.current,
     ))
+}
+
+/// The secrets that go when the resource is deleted.
+fn cleared_with<T: Writable>(previous: &Stored) -> Result<Vec<SecretFieldChange>, Problem> {
+    let body: T =
+        serde_json::from_str(&previous.body).map_err(|error| Problem::internal(&error))?;
+    Ok(T::SECRETS
+        .iter()
+        .filter(|slot| matches!((slot.get)(&body), Some(SecretField::Stored)))
+        .map(|slot| SecretFieldChange::new(slot.field, SecretWriteChange::Cleared))
+        .collect())
 }
 
 /// `DELETE` of a resource.
@@ -410,6 +459,7 @@ pub async fn delete<T: Writable + ToSchema + Send + 'static>(
         result: WriteChange::Deleted,
         dry_run: query.dry_run,
         diff: diff(T::FIELDS, before.as_ref(), None),
+        secrets: cleared_with::<T>(&previous)?,
         resource: None,
     };
     Ok(axum::Json(result).into_response())
@@ -452,7 +502,7 @@ mod tests {
 
     #[test]
     fn meta_of_a_stored_resource() {
-        let meta = meta(&stored("abc", 0, 1000)).unwrap();
+        let meta = meta(&Vault::without_key(), &stored("abc", 0, 1000), &[]).unwrap();
         assert_eq!(
             meta,
             ResourceMeta {
@@ -460,14 +510,19 @@ mod tests {
                 etag: "\"abc\"".to_owned(),
                 created_at: "1970-01-01T00:00:00Z".to_owned(),
                 updated_at: "1970-01-01T00:00:01Z".to_owned(),
+                secrets: BTreeMap::new(),
             }
         );
         assert_eq!(
-            super::meta(&stored("abc", 0, i64::MAX)).unwrap_err().kind(),
+            super::meta(&Vault::without_key(), &stored("abc", 0, i64::MAX), &[])
+                .unwrap_err()
+                .kind(),
             ProblemKind::Internal
         );
         assert_eq!(
-            super::meta(&stored("abc", i64::MAX, 0)).unwrap_err().kind(),
+            super::meta(&Vault::without_key(), &stored("abc", i64::MAX, 0), &[])
+                .unwrap_err()
+                .kind(),
             ProblemKind::Internal
         );
     }
@@ -475,7 +530,8 @@ mod tests {
     #[test]
     fn envelope_flattens_the_body() {
         use stuffcloud_core::settings::ReservedNames;
-        let document = envelope::<ReservedNames>(&stored("abc", 0, 0)).unwrap();
+        let document =
+            envelope::<ReservedNames>(&Vault::without_key(), &stored("abc", 0, 0), &[]).unwrap();
         assert_eq!(
             serde_json::to_value(&document).unwrap(),
             json!({
@@ -488,7 +544,9 @@ mod tests {
             ..stored("abc", 0, 0)
         };
         assert_eq!(
-            envelope::<ReservedNames>(&corrupt).unwrap_err().kind(),
+            envelope::<ReservedNames>(&Vault::without_key(), &corrupt, &[])
+                .unwrap_err()
+                .kind(),
             ProblemKind::Internal
         );
         assert_eq!(

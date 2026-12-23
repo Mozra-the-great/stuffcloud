@@ -606,7 +606,9 @@ fn plain_text_from_elsewhere_is_named_and_then_encrypted() {
         plant(last);
         let finding = foreign_plain_totp(&db).unwrap().unwrap();
         assert!(
-            finding.starts_with(&format!("{count} TOTP secret(s) are in plain text although")),
+            finding.starts_with(&format!(
+                "{count} TOTP secret(s) are in plain text although"
+            )),
             "{finding}"
         );
         assert!(finding.contains(ids), "{finding}");

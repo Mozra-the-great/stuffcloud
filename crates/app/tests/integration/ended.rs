@@ -280,11 +280,7 @@ fn refused_row(caller: &Authentication, rule: &str) -> (Option<String>, String, 
         Authentication::Session(session) => format!("user:{}", session.user.id),
         Authentication::Anonymous => panic!("nobody is refused by name"),
     };
-    (
-        Some(actor),
-        "token".to_owned(),
-        format!("use:{rule}"),
-    )
+    (Some(actor), "token".to_owned(), format!("use:{rule}"))
 }
 
 /// How many writes of a token that lost a permission the metrics count.
@@ -324,11 +320,7 @@ async fn every_route_records_a_write_whose_token_lost_a_permission() {
             // The text is not shown: an answer of these routes may carry a new secret.
             assert_eq!(status, 403, "{name}");
             assert!(text.contains(TOKEN_REDUCED), "{name}");
-            assert_eq!(
-                refusals(&scene.app),
-                [reduced_row(&caller)],
-                "{name}"
-            );
+            assert_eq!(refusals(&scene.app), [reduced_row(&caller)], "{name}");
             assert_eq!(reduced_count(&scene.app).await, 1, "{name}");
         }
     }

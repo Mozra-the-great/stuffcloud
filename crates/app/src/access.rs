@@ -610,10 +610,24 @@ mod tests {
         let key: DenialKey = (7, None, FOREIGN_TOKEN);
         assert!(state.denial_audit().admit(key));
         // There is no table yet.
-        write_denial(&state, &db, &key, "user:7/token:3", "token", "use:foreign_token");
+        write_denial(
+            &state,
+            &db,
+            &key,
+            "user:7/token:3",
+            "token",
+            "use:foreign_token",
+        );
         assert!(!state.denial_audit().admit_at(key, before));
         let _version = db.migrate().unwrap();
-        write_denial(&state, &db, &key, "user:7/token:3", "token", "use:foreign_token");
+        write_denial(
+            &state,
+            &db,
+            &key,
+            "user:7/token:3",
+            "token",
+            "use:foreign_token",
+        );
         let rows: Vec<_> = db
             .audit_log()
             .unwrap()

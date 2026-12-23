@@ -258,7 +258,11 @@ fn a_rewrap_names_plain_text_that_the_app_did_not_write() {
     assert_eq!(call(&["rewrap"], &both).0, EXIT_OK);
     let other = rusqlite::Connection::open(dir.path().join("stuffcloud.sqlite3")).unwrap();
     let text = Secret::from_bytes([6; 20]).to_base32();
-    let plant = || other.execute("UPDATE credentials SET data = ?1", [&text]).unwrap();
+    let plant = || {
+        other
+            .execute("UPDATE credentials SET data = ?1", [&text])
+            .unwrap()
+    };
     let _rows = plant();
     for args in [&["rewrap", "--dry-run"][..], &["rewrap"]] {
         let (code, out, err) = call(args, &both);
@@ -285,16 +289,34 @@ fn the_second_factor_is_reset_when_the_key_is_lost() {
     let alice = db.totp_secrets().unwrap().remove(0);
     assert!(matches!(alice.form, TotpForm::Sealed(_)));
     for env in [with_keys(&env, &[("k9", 9)]), env.clone()] {
-        assert!(alice.unavailable(&crate::secrets::Vault::from_env(&env)).is_some());
+        assert!(
+            alice
+                .unavailable(&crate::secrets::Vault::from_env(&env))
+                .is_some()
+        );
         let (mut out, mut err) = (Vec::new(), Vec::new());
-        let status = run(&["2fa-status".to_owned(), "alice".to_owned()], &env, &mut out, &mut err);
+        let status = run(
+            &["2fa-status".to_owned(), "alice".to_owned()],
+            &env,
+            &mut out,
+            &mut err,
+        );
         assert_eq!(status, EXIT_OK);
     }
     let lost = with_keys(&env, &[("k9", 9)]);
     let (mut out, mut err) = (Vec::new(), Vec::new());
-    let reset = run(&["2fa-reset".to_owned(), "alice".to_owned()], &lost, &mut out, &mut err);
+    let reset = run(
+        &["2fa-reset".to_owned(), "alice".to_owned()],
+        &lost,
+        &mut out,
+        &mut err,
+    );
     assert_eq!(reset, EXIT_OK, "{}", String::from_utf8_lossy(&err));
-    assert!(String::from_utf8(out).unwrap().starts_with("the second factor of \"alice\" is off"));
+    assert!(
+        String::from_utf8(out)
+            .unwrap()
+            .starts_with("the second factor of \"alice\" is off")
+    );
     assert_eq!(db.totp_secrets().unwrap(), []);
 }
 

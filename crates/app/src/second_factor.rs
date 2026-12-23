@@ -395,10 +395,10 @@ fn unless_unopened<'a>(
     state: &AppState,
     reservation: Reservation<'a>,
     user_id: i64,
-    factor: &SecondFactor,
+    factor: Option<&SecondFactor>,
     method: &str,
 ) -> Result<Reservation<'a>, Problem> {
-    if matches!(factor, SecondFactor::Recovery(_)) {
+    if !matches!(factor, Some(SecondFactor::Totp(_))) {
         return Ok(reservation);
     }
     let now = state.now_millis();
@@ -609,7 +609,7 @@ async fn confirm_inner(state: &AppState, request: Request<Body>) -> Result<Respo
     let caller = Authentication::of(&parts);
     state.still_admits(&caller).await?;
     let factor = SecondFactor::Totp(code);
-    let reservation = unless_unopened(state, attempt.checking(), user_id, &factor, method)?;
+    let reservation = unless_unopened(state, attempt.checking(), user_id, Some(&factor), method)?;
     let confirmed = state
         .db_as(&caller, move |db| {
             db.confirm_totp(
@@ -856,7 +856,7 @@ async fn login_second_inner(state: &AppState, request: Request<Body>) -> Result<
         reservation.refund();
         return Err(throttled(state, wait, method));
     }
-    let reservation = unless_unopened(state, reservation, user_id, &factor, method)?;
+    let reservation = unless_unopened(state, reservation, user_id, Some(&factor), method)?;
     // What the login needs besides its transaction is read and made before it, so that nothing
     // is left to fail once the code is used up (#305).
     let profile = state.db(move |db| db.profile(user_id)).await;
@@ -888,16 +888,14 @@ async fn login_second_inner(state: &AppState, request: Request<Body>) -> Result<
             note_failure(state, user_id, failure, method);
             Err(invalid_second_factor())
         }
-        SecondStep::Blocked(blocked) => {
-            Err(blocked_problem(
-                state,
-                reservation,
-                user_id,
-                blocked,
-                now,
-                method,
-            ))
-        }
+        SecondStep::Blocked(blocked) => Err(blocked_problem(
+            state,
+            reservation,
+            user_id,
+            blocked,
+            now,
+            method,
+        )),
         // The challenge ended since it was looked up (used up, expired, or a change of the
         // password took it along, #307).
         SecondStep::Unknown => {
@@ -985,10 +983,7 @@ async fn step_up_inner(state: &AppState, request: Request<Body>) -> Result<Respo
         note_rejection(state, REASON_LOGIN_FAILED, method);
         return Err(wrong_password());
     }
-    let reservation = match &factor {
-        Some(factor) => unless_unopened(state, reservation, user_id, factor, method)?,
-        None => reservation,
-    };
+    let reservation = unless_unopened(state, reservation, user_id, factor.as_ref(), method)?;
     let now = state.now_millis();
     let session_id = session.id;
     // Nothing may fail once the rotation is committed: the person would be logged out with the
@@ -1040,14 +1035,8 @@ async fn step_up_inner(state: &AppState, request: Request<Body>) -> Result<Respo
             ))
         }
         StepUpOutcome::Blocked(blocked) => {
-            Err(blocked_problem(
-                state,
-                reservation,
-                user_id,
-                blocked,
-                now,
-                method,
-            ))
+            let problem = blocked_problem(state, reservation, user_id, blocked, now, method);
+            Err(problem)
         }
         // A change from this session committed while the password was checked: the password given
         // is no longer the account's (#327).

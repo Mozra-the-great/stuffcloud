@@ -321,7 +321,9 @@ async fn logs_contain_no_addresses_tokens_cookies_or_queries() {
             "{format}: {log}"
         );
         assert!(
-            log.contains("First check these settings (for the SMTP password host, port and security)"),
+            log.contains(
+                "First check these settings (for the SMTP password host, port and security)"
+            ),
             "{format}: {log}"
         );
         assert!(log.contains("422"), "{format}: {log}");

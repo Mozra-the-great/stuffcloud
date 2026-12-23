@@ -404,10 +404,26 @@ async fn putting_the_right_document_repairs_a_changed_row() {
     let mut other_smtp = smtp_body();
     other_smtp["host"] = json!("mail.attacker.test");
     for (group, right, wrong) in [
-        ("reserved-names", json!({"names": ["intranet"]}), json!({"names": []})),
-        ("signup", json!({"mode": "invite-only"}), json!({"mode": "open"})),
-        ("tokens", json!({"admin_max_days": 30}), json!({"admin_max_days": 90})),
-        ("appearance", json!({"season": "off"}), json!({"season": "auto"})),
+        (
+            "reserved-names",
+            json!({"names": ["intranet"]}),
+            json!({"names": []}),
+        ),
+        (
+            "signup",
+            json!({"mode": "invite-only"}),
+            json!({"mode": "open"}),
+        ),
+        (
+            "tokens",
+            json!({"admin_max_days": 30}),
+            json!({"admin_max_days": 90}),
+        ),
+        (
+            "appearance",
+            json!({"season": "off"}),
+            json!({"season": "auto"}),
+        ),
         ("smtp", smtp_body(), other_smtp),
     ] {
         let path = format!("/api/v1/settings/{group}");

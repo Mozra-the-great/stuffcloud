@@ -19,7 +19,7 @@ export interface Opened {
 }
 
 export function open(
-  page: 'login' | 'account' | 'register' | 'reset' | 'password' | 'factor' | 'admin',
+  page: 'login' | 'account' | 'register' | 'reset' | 'password' | 'factor' | 'passkeys' | 'admin',
   prepare: (server: FakeServer) => void,
   query = '',
   admin?: string,

@@ -249,7 +249,7 @@ Authorisation (A-07, ADR 0005 addendum "Authorisation")
   everything a lower one has.
 - A **permission** is an area of the API at a level, `<area>:<read|write>`, which is also the
   token scope (SPEC 10.4); `write` includes `read`. The areas are `sites`, `account`, `tokens`,
-  `admin:zones`, `admin:users`, `admin:settings`, `admin:blocklist`, `admin:tokens` and
+  `admin:zones`, `admin:users`, `admin:settings`, `admin:blocklist`, `admin:tokens`, `admin:audit` and
   `moderation`. The matrix (the lowest role for each permission, and whether anonymous clients
   have it) is data in `crates/core/src/policy.rs`; [`docs/api/permissions.md`](api/permissions.md)
   is generated from it together with the route table, and a test fails when the file is stale.
@@ -285,6 +285,12 @@ Authorisation (A-07, ADR 0005 addendum "Authorisation")
   demoted nor disabled, by nobody and in no order of parallel requests; nobody changes their own role
   or state through the API; both refusals are counted and audited. A change needs a session with a fresh
   step-up, never an API token. Passkeys and the authenticator stay and work again after enabling.
+- **Reading the audit log** (A-09, ADR 0035): `GET /api/v1/admin/audit` with `admin:audit:read`, newest first,
+  with filters for actor, action, object, category and time, and pages that continue after a row id; a request looks at
+  20,000 rows at most, so a page can be short and still have a `next`. It shows
+  the internal ids the rows hold and adds no names. No route writes or deletes a row; rows older than 12
+  months go with the periodic purge, all but the newest. The retention is deployment configuration
+  (`STUFFCLOUD_AUDIT_RETENTION_DAYS`, 90 to 3650), so an admin session cannot shorten it.
 
 Authentication
 - Local accounts: e-mail + password (Argon2id), **passkeys (WebAuthn)**,
@@ -324,7 +330,7 @@ Authentication
   or confirmed its password (and code) with `POST /api/v1/auth/step-up`, or a passkey, in the last 5 minutes;
   otherwise `403 step-up-required`; a token never passes. The operator's way back in is `stuffcloud-app
   2fa-reset <login>` (and `2fa-status <login>`, which shows the counts of wrong codes) on the host.
-- **Passkeys** (A-04, ADR 0031; API and host CLI, the web pages follow): user verification is always
+- **Passkeys** (A-04, ADR 0031; API, host CLI and web pages): user verification is always
   required, so a passkey is two factors in one. It **logs in alone**, without a login name and without a
   code (`POST /api/v1/auth/passkey/options`, then `POST /api/v1/auth/passkey`), completes the second
   step after a password, and is a **step-up** of its own (`/api/v1/auth/step-up/passkey`). An account
@@ -407,6 +413,10 @@ Authentication
   elsewhere (not with new recovery codes), never API tokens. The secret and the codes are in the memory of the page only and
   leave with the step that shows them. When the answer to the first code is lost, the page finds out what became of it and leads to
   new recovery codes. The step-up is asked for when the server wants one.
+- Web pages of the passkeys (#34, ADR 0031): the login offers a passkey as the first step when the instance has them, and as the
+  second one after the password; `/account/passkeys` lists, adds, renames and removes them; every confirmation of a session takes
+  one in place of the password. The browser is asked only after a press of a button (no autofill). Without WebAuthn a text says
+  so and the password with a code does everything. The recovery codes of the first passkey are shown once.
 - Admin area, part 1 (#39, #152): `/admin` leads to a page per settings group (`/admin/sign-up`, `/admin/mail`,
   `/admin/reserved-names`, `/admin/token-limits`, `/admin/season`) and to the stored secrets (`/admin/secrets`). Every write
   names the version the visitor has seen (`If-Match`, or `If-None-Match: *` for a group that was never written). When
@@ -414,7 +424,7 @@ Authentication
   answer is looked up the same way. "Preview" is a dry run, "Reset to the default" is the `DELETE`, after a question. The
   password of the mail server is a reference, a new value, the stored one or none; only the time it was set is shown,
   what is typed is in the memory of the page only, and without a key for secrets the field is off and says why.
-  The user list and the audit log need an API first.
+  The pages for the user list and the audit log (their API exists) are not built yet.
 - Admin area, part 2 (#39): `/admin/invitations` (list, create, withdraw), `/admin/reset-link` (a link for one account, by its
   login name), `/admin/service-accounts` (list, create, role, delete, and the tokens of one: create, rotate, revoke) and
   `/admin/tokens` (the tokens of all accounts, which can only be revoked there). A link or secret is shown once, in the step
@@ -681,7 +691,7 @@ configuration can be managed as code.
 
 ### 10.4 Tokens and service accounts
 - Token scopes are `<area>:<read|write>`: `sites`, `account`, `tokens`, and the admin areas
-  `admin:zones`, `admin:users`, `admin:settings`, `admin:blocklist`, `admin:tokens`,
+  `admin:zones`, `admin:users`, `admin:settings`, `admin:blocklist`, `admin:tokens`, `admin:audit`,
   `moderation`.
 - What a token may do is the intersection of its scopes and its owner's role; it never
   exceeds the owner, and admin scopes stop working when the owner loses the admin role. A
@@ -977,6 +987,9 @@ Test layers and what each must cover:
   other at once, over two connections, leave one; a disabled account gets the byte-identical answer
   of a wrong password after the same single Argon2id check. Fuzz target `user_query` (the query of the
   list).
+- **Audit log tests** (A-09): the pages of any combination of filters are, put together, the rows that a plain
+  reading of the rules chooses; no filter reads more than its stretch of ids; the purge works in batches, keeps the
+  newest row and gives no id out twice. Fuzz target `audit_query` (the query of the list).
 - **Mail tests** (A-10): the `smtp` group is tested at every boundary (host names and addresses,
   ports, the login pair, `none` without credentials, the sender and its name, secret references
   and write-only values: a well-formed one is accepted, a malformed one refused, neither is echoed), with property tests and the regression
@@ -1079,7 +1092,7 @@ Hosting ships after auth and quotas on purpose: it is the security-critical part
    runtime and stays a follow-up (#298).
 5. **CLI distribution:** standalone binaries (Linux, Windows, macOS) attached to
    releases; no npm package (changed in draft 0.3, the CLI is Rust now).
-6. **Retention:** audit log 12 months; handled reports 6 months after handling;
+6. **Retention:** audit log 12 months (`STUFFCLOUD_AUDIT_RETENTION_DAYS`, ADR 0035); handled reports 6 months after handling;
    unhandled reports until handled; no IP addresses in either.
 7. **Public-site interstitial warning:** on by default, the admin can switch it off per
    zone (ADR 0009).

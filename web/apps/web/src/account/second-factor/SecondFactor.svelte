@@ -45,11 +45,11 @@
   /** From so few codes on the page says that new ones are due. */
   const FEW_CODES = 3;
 
-  const ASK: Readonly<
-    Record<'codes' | 'off', readonly [title: FactorKey, what: FactorKey, button: FactorKey]>
-  > = {
+  type Question = readonly [title: FactorKey, what: FactorKey, button: FactorKey];
+  const ASK: Readonly<Record<'codes' | 'off' | 'app-off', Question>> = {
     codes: ['factor.askCodes', 'factor.askCodesWhat', 'factor.makeCodes'],
     off: ['factor.askOff', 'factor.askOffWhat', 'factor.turnOff'],
+    'app-off': ['factor.askAppOff', 'factor.askAppOffWhat', 'factor.turnOff'],
   };
 
   const TITLES: Readonly<Record<SecondFactor['status'], FactorKey>> = {
@@ -75,6 +75,19 @@
   const closed = (): boolean => !open;
 
   const message = $derived(notice?.() ?? '');
+  /** A passkey is a second factor too: then the app is only one of them. */
+  const withPasskey = $derived(factor !== undefined && factor.passkeys > 0);
+
+  function titleOf(status: SecondFactor['status']): FactorKey {
+    return withPasskey && status === 'off' ? 'factor.appOff' : TITLES[status];
+  }
+
+  function offText(status: SecondFactor['status']): FactorKey {
+    if (withPasskey) {
+      return status === 'off' ? 'factor.appOffWhat' : 'factor.appPendingWhat';
+    }
+    return status === 'off' ? 'factor.offWhat' : 'factor.pendingWhat';
+  }
 
   function say(key: FactorKey): void {
     notice = () => t(key);
@@ -182,6 +195,10 @@
       case 'locked':
       case 'refused':
         notice = () => failureText(result);
+        return;
+      default:
+        // A kind that is not handled would end in silence: this does not compile then.
+        result satisfies never;
     }
   }
 
@@ -204,7 +221,7 @@
       const result = await turnOff(session);
       if (result.kind === 'off') {
         // Said even when the visitor has left the page: it happened.
-        toast.ok(t('factor.offDone'), { duration: 0 });
+        toast.ok(t(withPasskey ? 'factor.appOffDone' : 'factor.offDone'), { duration: 0 });
       }
       if (open) {
         await (result.kind === 'off' ? backToOverview() : refused(result, action));
@@ -325,7 +342,7 @@
       <Codes codes={phase.codes} {login} ondone={() => void cancel()} />
     {:else if phase.kind === 'ask'}
       {@const { action } = phase}
-      {@const [title, what, button] = ASK[action]}
+      {@const [title, what, button] = ASK[action === 'off' && withPasskey ? 'app-off' : action]}
       <h2 tabindex="-1" bind:this={heading}>{t(title)}</h2>
       <p>{t(what)}</p>
       <div class="actions">
@@ -343,11 +360,11 @@
     {:else if factor === undefined}
       <p>{t('factor.checking')}</p>
     {:else}
-      <h2 tabindex="-1" bind:this={heading}>{t(TITLES[factor.status])}</h2>
-      {#if factor.status === 'active'}
-        {#if factor.enabledAt !== undefined}
-          <p>{t('factor.since', { date: i18n.date(factor.enabledAt, { dateStyle: 'medium' }) })}</p>
-        {/if}
+      <h2 tabindex="-1" bind:this={heading}>{t(titleOf(factor.status))}</h2>
+      {#if factor.status === 'active' && factor.enabledAt !== undefined}
+        <p>{t('factor.since', { date: i18n.date(factor.enabledAt, { dateStyle: 'medium' }) })}</p>
+      {/if}
+      {#if factor.status === 'active' || withPasskey}
         <p>{t('factor.codesLeft', { count: factor.codesLeft })}</p>
         {#if factor.codesLeft <= FEW_CODES}
           <p>{t('factor.fewCodes')}</p>
@@ -359,15 +376,22 @@
           <Button onclick={() => void show({ kind: 'ask', action: 'codes' })}>
             {t('factor.newCodes')}
           </Button>
-          <Button variant="secondary" onclick={() => void show({ kind: 'ask', action: 'off' })}>
-            {t('factor.turnOff')}
-          </Button>
+          {#if factor.status === 'active'}
+            <Button variant="secondary" onclick={() => void show({ kind: 'ask', action: 'off' })}>
+              {t('factor.turnOff')}
+            </Button>
+          {/if}
         </div>
-      {:else}
-        <p>{t(factor.status === 'off' ? 'factor.offWhat' : 'factor.pendingWhat')}</p>
-        <p>{t('factor.onEffect')}</p>
+      {/if}
+      {#if factor.status !== 'active'}
+        <p>{t(offText(factor.status))}</p>
+        <p>
+          {t('factor.onEffect')}
+          {#if withPasskey}{t('factor.appReplaces')}{/if}
+        </p>
         <div class="actions">
           <Button
+            variant={withPasskey ? 'secondary' : 'primary'}
             loading={working !== undefined}
             loadingLabel={t('factor.working')}
             onclick={() => void run('enrol')}

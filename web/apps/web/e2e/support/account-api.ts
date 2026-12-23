@@ -1,6 +1,7 @@
 import type { BrowserContext, Request, Route } from '@playwright/test';
 import type { components } from '@stuffcloud/api-client';
 import { API_PREFIX, APPEARANCE_SETTING } from './network.ts';
+import { answersCeremony, CEREMONY_MS, knownPasskey, type KnownPasskey } from './passkeys.ts';
 
 // The mocked API of the account pages (#141): the preview server has none. It answers like `app` does
 // (docs/api/openapi.json, docs/api/problems.md) for one account, checks the CSRF token of every write,
@@ -110,6 +111,12 @@ function isStored(secret: unknown): boolean {
 
 type Body<Name extends keyof components['schemas']> = components['schemas'][Name];
 
+interface NewPasskey {
+  readonly ceremony: string;
+  readonly name: string;
+  readonly credential: Body<'NewCredential'>;
+}
+
 export class AccountApi {
   /** Whether the browser has a session. */
   signedIn = false;
@@ -144,6 +151,14 @@ export class AccountApi {
   fresh = false;
   /** The password that works right now. */
   password: string = ALICE.password;
+  /** The passkeys of the account: each is a second factor too (ADR 0031). */
+  readonly passkeys: KnownPasskey[] = [];
+  /** Whether the instance has passkeys at its address. */
+  passkeysOffered = true;
+  /** Whether the account can sign in without its passkeys. */
+  hasPassword = true;
+  /** The ceremonies that were started, with the challenge of those that are still open. */
+  readonly #ceremonies = new Map<string, string | undefined>();
   /** Every call so far, in order. */
   readonly calls: Call[] = [];
   /** Calls of operations the mock does not know. */
@@ -241,6 +256,9 @@ export class AccountApi {
     if (request.method() !== 'GET' && token !== this.token) {
       return problem(403, 'csrf-rejected', 'the CSRF token does not match');
     }
+    if (operation.includes('/passkey')) {
+      return this.#passkey(operation, request);
+    }
     const [, method, group] = SETTINGS.exec(operation) ?? [];
     if (method !== undefined && group !== undefined) {
       return this.#setting(method, group as Group, request);
@@ -257,7 +275,11 @@ export class AccountApi {
       case 'GET /features':
         return {
           status: 200,
-          body: { mail: this.mail, password_min_length: 12 } satisfies Body<'Features'>,
+          body: {
+            mail: this.mail,
+            password_min_length: 12,
+            passkeys: this.passkeysOffered,
+          } satisfies Body<'Features'>,
         };
       case 'GET /account':
         return this.#profile();
@@ -661,14 +683,18 @@ export class AccountApi {
     if (login !== ALICE.login || password !== this.password) {
       return problem(401, 'invalid-credentials');
     }
-    if (this.secondFactor) {
+    if (this.secondFactor || this.passkeys.length > 0) {
       return {
         status: 202,
         body: {
           second_factor_required: true,
           challenge: CHALLENGE,
           expires_at: '2026-12-22T12:05:00Z',
-          methods: ['totp', 'recovery_code'],
+          methods: [
+            ...(this.secondFactor ? ['totp'] : []),
+            ...(this.passkeys.length > 0 ? ['passkey'] : []),
+            'recovery_code',
+          ],
         } satisfies components['schemas']['SecondFactorChallenge'],
       };
     }
@@ -687,7 +713,7 @@ export class AccountApi {
         role: this.role,
         kind: 'person',
         created_at: '2026-01-05T12:00:00Z',
-        has_password: true,
+        has_password: this.hasPassword,
       } satisfies Body<'AccountProfile'>,
     };
   }
@@ -736,7 +762,9 @@ export class AccountApi {
     if (password !== this.password) {
       return wrongField('password');
     }
-    if (this.secondFactor && code !== ALICE.code) {
+    const right =
+      code === ALICE.recoveryCode.replaceAll('-', '') || (this.secondFactor && code === ALICE.code);
+    if ((this.secondFactor || this.passkeys.length > 0) && !right) {
       return wrongField('code', code === undefined ? 'missing_field' : 'invalid_value');
     }
     this.fresh = true;
@@ -755,8 +783,10 @@ export class AccountApi {
         body: {
           totp: this.secondFactor ? 'active' : this.enrolling ? 'pending' : 'off',
           enabled_at: this.secondFactor ? '2026-12-20T12:00:00Z' : null,
-          recovery_codes_remaining: this.secondFactor ? this.codesLeft : 0,
+          recovery_codes_remaining:
+            this.secondFactor || this.passkeys.length > 0 ? this.codesLeft : 0,
           failed_attempts: this.failedAttempts,
+          passkeys: this.passkeys.length,
         } satisfies Body<'SecondFactorState'>,
       };
     }
@@ -801,7 +831,10 @@ export class AccountApi {
         },
       };
     }
-    if (!this.secondFactor) {
+    if (
+      !this.secondFactor &&
+      (operation === 'DELETE /account/totp' || this.passkeys.length === 0)
+    ) {
       return problem(operation === 'DELETE /account/totp' ? 404 : 409, 'conflict');
     }
     if (operation === 'POST /account/recovery-codes') {
@@ -814,6 +847,158 @@ export class AccountApi {
     this.secondFactor = false;
     this.#generation += 1;
     return { status: 200, body: { csrf_token: this.token } };
+  }
+
+  /** The passkeys of the account and their ceremonies (ADR 0031). No signature is checked. */
+  #passkey(operation: string, request: Request): Answer {
+    const signIn = operation.startsWith('POST /auth/passkey');
+    if (!signIn && !this.signedIn) {
+      return problem(401, 'unauthenticated');
+    }
+    if (operation === 'GET /account/passkeys') {
+      return { status: 200, body: { passkeys: this.passkeys.map((one) => one.document) } };
+    }
+    if (operation.endsWith('/options')) {
+      return this.#startCeremony(operation);
+    }
+    if (operation === 'POST /account/passkeys') {
+      return this.#addPasskey(request.postDataJSON() as NewPasskey);
+    }
+    if (!operation.startsWith('POST ')) {
+      return this.#editPasskey(operation, request);
+    }
+    const { ceremony, credential } = request.postDataJSON() as Body<'PasskeyAssertionRequest'>;
+    const open = this.#finishes(ceremony, 'webauthn.get', credential.response.clientDataJSON);
+    const known = open && this.passkeys.some((one) => one.credential === credential.id);
+    if (signIn) {
+      return known ? this.#enter({}) : problem(401, 'invalid-credentials');
+    }
+    return known ? this.#confirmed() : wrongField('credential');
+  }
+
+  #startCeremony(operation: string): Answer {
+    if (!this.passkeysOffered) {
+      return problem(409, 'passkeys-unavailable');
+    }
+    if (operation.startsWith('POST /account') && !this.fresh) {
+      return problem(403, 'step-up-required');
+    }
+    const rpId = new URL(this.#origin).hostname;
+    const ceremony = `ceremony-${String(this.#ceremonies.size + 1)}`;
+    const challenge = Buffer.from(`challenge of ${ceremony}`.padEnd(32)).toString('base64url');
+    this.#ceremonies.set(ceremony, challenge);
+    const known = this.passkeys.map((one) => ({
+      type: 'public-key',
+      id: one.credential,
+      transports: ['internal'],
+    }));
+    const options = operation.startsWith('POST /account')
+      ? ({
+          rp: { id: rpId, name: rpId },
+          user: {
+            id: Buffer.from('user-of-alice').toString('base64url'),
+            name: ALICE.login,
+            displayName: ALICE.login,
+          },
+          challenge,
+          pubKeyCredParams: [
+            { type: 'public-key', alg: -7 },
+            { type: 'public-key', alg: -257 },
+          ],
+          timeout: CEREMONY_MS,
+          excludeCredentials: known,
+          authenticatorSelection: {
+            residentKey: 'required',
+            requireResidentKey: true,
+            userVerification: 'required',
+          },
+          attestation: 'none',
+        } satisfies Body<'CreationOptions'>)
+      : ({
+          challenge,
+          timeout: CEREMONY_MS,
+          rpId,
+          // For a sign-in without a name the server does not say whose passkeys it would take.
+          allowCredentials: operation === 'POST /auth/passkey/options' ? [] : known,
+          userVerification: 'required',
+        } satisfies Body<'RequestOptions'>);
+    return {
+      status: 200,
+      body: { ceremony, expires_at: '2026-12-22T12:05:00Z', public_key: options },
+    };
+  }
+
+  /** Whether the answer belongs to a ceremony that is open; it works once, a wrong answer included. */
+  #finishes(ceremony: string, type: string, clientDataJSON: string): boolean {
+    const challenge = this.#ceremonies.get(ceremony);
+    this.#ceremonies.set(ceremony, undefined);
+    return (
+      challenge !== undefined &&
+      answersCeremony(clientDataJSON, { type, challenge, origin: this.#origin })
+    );
+  }
+
+  #confirmed(): Answer {
+    this.fresh = true;
+    this.#generation += 1;
+    return {
+      status: 200,
+      body: { expires_at: '2026-12-22T12:05:00Z', csrf_token: this.token },
+    };
+  }
+
+  #addPasskey({ ceremony, name, credential }: NewPasskey): Answer {
+    if (!this.#finishes(ceremony, 'webauthn.create', credential.response.clientDataJSON)) {
+      return wrongField('credential');
+    }
+    if (name.length > 64) {
+      return wrongField('name');
+    }
+    const first = !this.secondFactor && this.passkeys.length === 0;
+    const added = knownPasskey(this.passkeys.length + 1, name, credential.id);
+    this.passkeys.push(added);
+    this.#generation += 1;
+    if (first) {
+      this.codesLeft = RECOVERY_CODES.length;
+    }
+    return {
+      status: 201,
+      body: {
+        passkey: added.document,
+        csrf_token: this.token,
+        recovery_codes: first
+          ? { codes: [...RECOVERY_CODES], generated_at: '2026-12-22T12:00:00Z' }
+          : null,
+      },
+    };
+  }
+
+  #editPasskey(operation: string, request: Request): Answer {
+    const removing = operation.startsWith('DELETE ');
+    if (removing && !this.fresh) {
+      return problem(403, 'step-up-required');
+    }
+    const at = this.passkeys.findIndex((one) => operation.endsWith(`/${one.document.meta.id}`));
+    const found = this.passkeys[at];
+    if (found === undefined) {
+      return problem(404, 'not-found');
+    }
+    const { meta } = found.document;
+    if (removing) {
+      if (this.passkeys.length === 1 && !this.hasPassword) {
+        return problem(409, 'last-login-method');
+      }
+      this.passkeys.splice(at, 1);
+      this.#generation += 1;
+      return { status: 200, body: { csrf_token: this.token } };
+    }
+    if (request.headers()['if-match'] !== meta.etag) {
+      return problem(412, 'precondition-failed');
+    }
+    const { name } = request.postDataJSON() as { name: string };
+    const document = { name, meta: { ...meta, etag: `${meta.etag.slice(0, -1)}+"` } };
+    this.passkeys[at] = { ...found, document };
+    return { status: 200, body: { result: 'updated', resource: document } };
   }
 
   #change(body: { current_password: string; new_password: string }): Answer {

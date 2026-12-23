@@ -67,13 +67,15 @@ pub enum Area {
     AdminBlocklist,
     /// The tokens of other accounts.
     AdminTokens,
+    /// The audit log. There is nothing to write: nobody changes or deletes a row through the API.
+    AdminAudit,
     /// Abuse reports and takedowns.
     Moderation,
 }
 
 impl Area {
     /// Every area, in the order of SPEC 10.4.
-    pub const ALL: [Self; 9] = [
+    pub const ALL: [Self; 10] = [
         Self::Sites,
         Self::Account,
         Self::Tokens,
@@ -82,6 +84,7 @@ impl Area {
         Self::AdminSettings,
         Self::AdminBlocklist,
         Self::AdminTokens,
+        Self::AdminAudit,
         Self::Moderation,
     ];
 
@@ -97,6 +100,7 @@ impl Area {
             Self::AdminSettings => "admin:settings",
             Self::AdminBlocklist => "admin:blocklist",
             Self::AdminTokens => "admin:tokens",
+            Self::AdminAudit => "admin:audit",
             Self::Moderation => "moderation",
         }
     }
@@ -334,6 +338,7 @@ mod tests {
                 "admin:settings",
                 "admin:blocklist",
                 "admin:tokens",
+                "admin:audit",
                 "moderation",
             ]
         );
@@ -348,9 +353,9 @@ mod tests {
     #[test]
     fn every_area_at_every_level_is_a_permission() {
         let all: Vec<Permission> = Permission::all().collect();
-        assert_eq!(all.len(), 18);
+        assert_eq!(all.len(), 20);
         let distinct: BTreeSet<Permission> = all.iter().copied().collect();
-        assert_eq!(distinct.len(), 18);
+        assert_eq!(distinct.len(), 20);
         assert_eq!(
             all.first().map(ToString::to_string).as_deref(),
             Some("sites:read")

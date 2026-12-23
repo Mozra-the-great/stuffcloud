@@ -126,17 +126,26 @@ export async function currentStop(page: Page): Promise<Stop> {
 /**
  * Presses Tab once per focusable element and returns what had focus after each press. Together
  * with `focusableNames` this proves that Tab reaches every control, in document order, and that
- * nothing holds the focus back.
+ * nothing holds the focus back. After the first element that stays covered the walk goes on without
+ * waiting: the page has failed, and something that covers the whole page covers every element.
  */
 export async function walkWithTab(page: Page, count: number): Promise<Stop[]> {
   const stops: Stop[] = [];
+  let covered = false;
   for (let step = 0; step < count; step += 1) {
     await page.keyboard.press('Tab');
     // The browser scrolls the focused element into view; Firefox does it a moment after the key.
-    await expect
-      .poll(async () => (await currentStop(page)).obscured, { message: 'focused element in view' })
-      .toBe(false)
-      .catch(() => undefined);
+    if (!covered) {
+      covered = await expect
+        .poll(async () => (await currentStop(page)).obscured, {
+          message: 'focused element in view',
+        })
+        .toBe(false)
+        .then(
+          () => false,
+          () => true,
+        );
+    }
     stops.push(await currentStop(page));
   }
   return stops;

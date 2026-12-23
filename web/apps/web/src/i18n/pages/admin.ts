@@ -335,6 +335,7 @@ export const en = {
   'admin.token.area.settings': 'Admin: settings',
   'admin.token.area.blocklist': 'Admin: blocklist',
   'admin.token.area.allTokens': 'Admin: API tokens of all accounts',
+  'admin.token.area.audit': 'Admin: audit log',
   'admin.token.area.moderation': 'Moderation',
   'admin.token.limit': 'This account has as many tokens as it can have. Revoke one first.',
   'admin.token.stale':
@@ -694,6 +695,7 @@ export const de: Readonly<Record<keyof typeof en, Message>> = {
   'admin.token.area.settings': 'Admin: Einstellungen',
   'admin.token.area.blocklist': 'Admin: Sperrliste',
   'admin.token.area.allTokens': 'Admin: API-Tokens aller Konten',
+  'admin.token.area.audit': 'Admin: Audit-Log',
   'admin.token.area.moderation': 'Moderation',
   'admin.token.limit': 'Dieses Konto hat so viele Tokens, wie es haben kann. Widerrufe erst eines.',
   'admin.token.stale':

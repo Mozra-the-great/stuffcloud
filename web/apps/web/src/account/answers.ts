@@ -7,16 +7,18 @@ import type { components } from '@stuffcloud/api-client';
 
 type ApiSessionState = components['schemas']['SessionState'];
 
-/** How the second step can be answered; the strings of `methods` in the API. */
+/** The kinds of codes; the strings of `methods` in the API. */
 export type CodeMethod = 'totp' | 'recovery_code';
+/** How the second step can be answered. */
+export type StepMethod = CodeMethod | 'passkey';
 
-const METHODS: readonly CodeMethod[] = ['totp', 'recovery_code'];
+const METHODS: readonly StepMethod[] = ['totp', 'passkey', 'recovery_code'];
 
 /** The open second step of a login. It lives in memory only, for as long as the login page is open. */
 export interface Challenge {
   readonly challenge: string;
   /** What the server offers and the page can ask for, in this order; never empty. */
-  readonly methods: readonly CodeMethod[];
+  readonly methods: readonly StepMethod[];
 }
 
 export function isRecord(value: unknown): value is Readonly<Record<string, unknown>> {

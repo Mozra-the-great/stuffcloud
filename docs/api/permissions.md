@@ -27,6 +27,8 @@ of the same area. A service account has tokens only, never a session.
 | `admin:blocklist:write` | no | no | yes | yes |
 | `admin:tokens:read` | no | no | no | yes |
 | `admin:tokens:write` | no | no | no | yes |
+| `admin:audit:read` | no | no | no | yes |
+| `admin:audit:write` | no | no | no | yes |
 | `moderation:read` | no | no | yes | yes |
 | `moderation:write` | no | no | yes | yes |
 
@@ -56,6 +58,7 @@ permission; it grants only what it has itself (A-08, ADR 0023).
 | DELETE | `/api/v1/account/totp` | `account:write` with step-up |
 | POST | `/api/v1/account/totp` | `account:write` with step-up |
 | POST | `/api/v1/account/totp/confirm` | session |
+| GET | `/api/v1/admin/audit` | `admin:audit:read` |
 | GET | `/api/v1/admin/invitations` | `admin:users:read` |
 | POST | `/api/v1/admin/invitations` | `admin:users:write` |
 | DELETE | `/api/v1/admin/invitations/{id}` | `admin:users:write` |

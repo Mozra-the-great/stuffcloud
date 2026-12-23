@@ -244,15 +244,16 @@ describe('cutFile', () => {
   });
 
   it('gives a smaller copy of the result for the page, at most the preview side', async () => {
-    const big = flat(2 * PREVIEW_SIDE, PREVIEW_SIDE, [5, 5, 5, 255]);
+    // Wide and low: saving a picture of two megapixels took seconds and showed nothing more.
+    const big = flat(2 * PREVIEW_SIDE, 64, [5, 5, 5, 255]);
     const { segmenter } = fakeSegmenter({ ready: true, matte: new Float32Array(PLANE).fill(1) });
     const { deps } = fakeDeps(big, segmenter);
     const out = await cutFile(SOFT, deps, { progress: vi.fn() });
     if (!out.ok) {
       throw new Error('not ok');
     }
-    expect([out.width, out.height]).toEqual([2 * PREVIEW_SIDE, PREVIEW_SIDE]);
-    expect([out.preview.width, out.preview.height]).toEqual([PREVIEW_SIDE, PREVIEW_SIDE / 2]);
+    expect([out.width, out.height]).toEqual([2 * PREVIEW_SIDE, 64]);
+    expect([out.preview.width, out.preview.height]).toEqual([PREVIEW_SIDE, 32]);
     const small = fakeDeps(flat(320, 4, [5, 5, 5, 255]), fakeSegmenter({ ready: true }).segmenter);
     const outSmall = await cutFile(SOFT, small.deps, { progress: vi.fn() });
     expect(outSmall).toMatchObject({ ok: true, preview: { width: 320, height: 4 } });

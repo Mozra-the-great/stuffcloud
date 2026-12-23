@@ -187,7 +187,7 @@ problem it solves. The operator has `stuffcloud-app passkey list|get|rename|dele
 - Whether `deny.toml` may allow `md5` and `sha1` below `crypto-glue` alone, so that `webauthn-rs`
   can replace `passkey-auth`: a decision of the owner.
 - A mail to the owner of an account when a passkey is added, when a mailer is set up.
-- The web pages, and the check with a real platform authenticator and a real security key (#34).
+- The check with a real platform authenticator and a real security key (#34). The web pages: see the addendum.
 
 ## Alternatives considered
 
@@ -207,3 +207,18 @@ problem it solves. The operator has `stuffcloud-app passkey list|get|rename|dele
 - SPEC 6 (authentication), 10 (API and CLI), 14 (tests); ADR 0005, 0010, 0020, 0023, 0027
 - Issues #34, #282, #305, #342
 - WebAuthn Level 3, sections 7.1 and 7.2 (the checks of a relying party)
+
+## Addendum 2026-12-23: the web pages (#34)
+
+- **No autofill** (conditional mediation) on the login page. It needs an open ceremony for every view of the page: a request
+  that writes without a press of a button, a place in the bounded table of ceremonies (64 per address), and a
+  timer that renews it every five minutes. A button costs one press and none of that. Autofill can be added later without a
+  change of the API, should the price of an unused ceremony become smaller.
+- **The page closes the prompt itself**, ten seconds before the server forgets the ceremony. A passkey that is made after that
+  would be on the device and not in the account. A registration is started before the name is asked for, and started again when it is older than
+  two minutes at the press of the button.
+- **The bytes are converted by our own code**, not by `PublicKeyCredential.parse...FromJSON()` and `toJSON()`: older browsers
+  lack them, and password managers that answer in place of the browser often do.
+- **What the browser hides stays hidden**: it reports a closed prompt and a device without a passkey as the same error, and the text
+  names both. When the server refuses a passkey the device has just made, the page says that it has to be deleted there.
+- **The password form stays next to the passkey** in the confirmation of a session, so nobody depends on WebAuthn.

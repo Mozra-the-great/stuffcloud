@@ -1,4 +1,5 @@
 import type { Page } from '@playwright/test';
+import { setLongValue } from '../support/fill.ts';
 import { expect, test } from '../support/fixtures.ts';
 import { expectKeyboardOnly } from '../support/keyboard.ts';
 import { expectNoHorizontalScroll } from '../support/reflow.ts';
@@ -145,7 +146,7 @@ test.describe('json-yaml-xml', () => {
       name: `item ${String(index)}`,
       tags: ['a', 'b'],
     }));
-    await input(page).fill(JSON.stringify({ items }));
+    await setLongValue(input(page), JSON.stringify({ items }));
     // The page answers while the worker converts: the options can be changed at once.
     await page.getByRole('checkbox', { name: 'Sort the keys' }).check();
     await expect(result(page)).toHaveValue(/^items:\n {2}- id: 0\n {4}name: item 0/, {

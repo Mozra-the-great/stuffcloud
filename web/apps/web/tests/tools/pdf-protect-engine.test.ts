@@ -154,19 +154,20 @@ describe('protectPdf: what a viewer that is not qpdf makes of the file', () => {
     expect(await pdfJsPasswordCode(bytes, 'Gruesse')).toBe(WRONG);
   });
 
-  it('takes passwords that look like options or argument files: the file opens with exactly them', async () => {
-    for (const password of ['-x', '--bits=40', '@/input.pdf', '@/dev/null', '--', '-']) {
+  it.each(['-x', '--bits=40', '@/input.pdf', '@/dev/null', '--', '-'])(
+    'takes the password %j, which looks like an option or an argument file: the file opens with exactly it',
+    async (password) => {
       const bytes = await protectedBytes({
         openPassword: password,
         ownerPassword: `${password}-owner`,
       });
-      expect(await pdfJsPasswordCode(bytes), password).toBe(NEED);
-      expect(await pdfJsPasswordCode(bytes, password), password).toBeUndefined();
-      expect(await pdfJsPasswordCode(bytes, `${password}-owner`), password).toBeUndefined();
+      expect(await pdfJsPasswordCode(bytes)).toBe(NEED);
+      expect(await pdfJsPasswordCode(bytes, password)).toBeUndefined();
+      expect(await pdfJsPasswordCode(bytes, `${password}-owner`)).toBeUndefined();
       const result = await unlockPdf(new Blob([bytes]), `${password}-owner`, engine, none);
-      expect(result.ok, password).toBe(true);
-    }
-  });
+      expect(result.ok).toBe(true);
+    },
+  );
 
   it('stores a full-width password as the plain one a viewer sends', async () => {
     const bytes = await protectedBytes({ openPassword: 'ｐａｓｓ１２３' });

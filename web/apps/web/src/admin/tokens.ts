@@ -140,6 +140,7 @@ export const AREAS = [
   'admin:settings',
   'admin:blocklist',
   'admin:tokens',
+  'admin:audit',
   'moderation',
 ] as const;
 export type Area = (typeof AREAS)[number];

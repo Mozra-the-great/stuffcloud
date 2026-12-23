@@ -12,6 +12,7 @@
 
 mod accounts;
 mod appearance;
+mod audit;
 mod auth;
 #[path = "../../../passkey/tests/authenticator/mod.rs"]
 mod authenticator;

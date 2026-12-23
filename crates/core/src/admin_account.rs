@@ -1,18 +1,15 @@
 //! The accounts of persons as an admin manages them (A-09, ADR 0033): the writable shape (role and
 //! state), the query of the list, and the rule that an instance never loses its last usable admin.
 //!
-//! The query string carries free text (the search), so unlike [`crate::query`] its values are
-//! percent-decoded (`+` is a space, as browsers send it). Everything else is as strict: an unknown
-//! or repeated parameter, a value that is not one of the allowed ones and a broken escape are
-//! refused, so a misspelt filter never shows a list that looks filtered.
-
-use std::fmt;
+//! The query string is read by [`crate::list_query`].
 
 use serde::{Deserialize, Serialize};
 
 use crate::account::MAX_EMAIL_LEN;
 use crate::body::Writable;
-use crate::query::{MAX_QUERY_LEN, clip_name, quoted};
+use crate::list_query::{
+    DEFAULT_PAGE, ListQueryError, PAGE_RULE, Parameter, find, page, read, text,
+};
 use crate::session::{Role, UnknownName};
 
 /// Whether an account may be used.
@@ -92,12 +89,6 @@ pub const MAX_SEARCH_LEN: usize = MAX_EMAIL_LEN;
 /// ask for a valid one, because a stored name may be older than today's rules.
 pub const MAX_AFTER_LEN: usize = 64;
 
-/// Accounts on a page when the client does not say.
-pub const DEFAULT_PAGE: u16 = 50;
-
-/// Most accounts on a page.
-pub const MAX_PAGE: u16 = 200;
-
 /// Which accounts to list (`GET /api/v1/admin/users`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AccountQuery {
@@ -110,7 +101,7 @@ pub struct AccountQuery {
     pub state: Option<AccountState>,
     /// Continue after this login name (exclusive), which need not exist any more.
     pub after: Option<String>,
-    /// Most accounts to return, 1 to [`MAX_PAGE`].
+    /// Most accounts to return, 1 to [`crate::list_query::MAX_PAGE`].
     pub limit: u16,
 }
 
@@ -126,91 +117,14 @@ impl Default for AccountQuery {
     }
 }
 
-/// Why the query of a list was refused.
-#[derive(Debug, Clone, PartialEq, Eq)]
-#[non_exhaustive]
-pub enum AccountQueryError {
-    /// Longer than [`MAX_QUERY_LEN`] bytes.
-    TooLong,
-    /// A parameter the list does not take.
-    Unknown(String),
-    /// A parameter given more than once.
-    Repeated(&'static str),
-    /// A value that is no UTF-8 text after percent-decoding, or a `%` without two hex digits.
-    BrokenEscape(&'static str),
-    /// A value the parameter does not take.
-    Invalid(&'static str),
-}
-
-/// What the value of a parameter has to be.
-const fn rule(name: &str) -> &'static str {
-    match name.as_bytes() {
-        b"search" => "at most 254 bytes without control characters",
-        b"role" => "user, moderator or admin",
-        b"state" => "active or disabled",
-        b"after" => "the login name a page continues after",
-        _ => "a number from 1 to 200",
-    }
-}
-
-impl fmt::Display for AccountQueryError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::TooLong => write!(f, "query string is longer than {MAX_QUERY_LEN} bytes"),
-            Self::Unknown(name) => write!(f, "unknown query parameter {}", quoted(name)),
-            Self::Repeated(name) => {
-                write!(f, "query parameter {name:?} is given more than once")
-            }
-            Self::BrokenEscape(name) => write!(
-                f,
-                "query parameter {name:?} is not valid percent-encoded UTF-8"
-            ),
-            Self::Invalid(name) => {
-                write!(f, "parameter {name:?} must be {}", rule(name))
-            }
-        }
-    }
-}
-
-impl std::error::Error for AccountQueryError {}
-
-/// The parameters the list takes.
-const NAMES: [&str; 5] = ["search", "role", "state", "after", "limit"];
-
-/// Decodes a value: `+` is a space and `%XX` a byte. `None` for a broken escape or bytes that are no
-/// UTF-8.
-fn decode(value: &str) -> Option<String> {
-    let mut bytes = Vec::with_capacity(value.len());
-    let mut rest = value.bytes();
-    while let Some(byte) = rest.next() {
-        bytes.push(match byte {
-            b'+' => b' ',
-            b'%' => {
-                let high = char::from(rest.next()?).to_digit(16)?;
-                let low = char::from(rest.next()?).to_digit(16)?;
-                u8::try_from(high.checked_mul(16)?.checked_add(low)?).ok()?
-            }
-            other => other,
-        });
-    }
-    String::from_utf8(bytes).ok()
-}
-
-/// A text of at most `max` bytes without control characters.
-fn text(value: &str, max: usize) -> Option<String> {
-    (value.len() <= max && !value.chars().any(char::is_control)).then(|| value.to_owned())
-}
-
-/// A page size: digits only, 1 to [`MAX_PAGE`].
-fn page(value: &str) -> Option<u16> {
-    if !value.bytes().all(|byte| byte.is_ascii_digit()) {
-        return None;
-    }
-    value
-        .parse()
-        .ok()
-        .filter(|limit| (1..=MAX_PAGE).contains(limit))
-}
+/// The parameters of the list; the command line takes the same as options.
+pub const PARAMETERS: [Parameter; 5] = [
+    Parameter::new("search", "at most 254 bytes without control characters"),
+    Parameter::new("role", "user, moderator or admin"),
+    Parameter::new("state", "active or disabled"),
+    Parameter::new("after", "the login name a page continues after"),
+    Parameter::new("limit", PAGE_RULE),
+];
 
 impl AccountQuery {
     /// Sets the parameter `name` to the decoded `value`: the one place that knows what each may be,
@@ -219,11 +133,11 @@ impl AccountQuery {
     ///
     /// # Errors
     ///
-    /// [`AccountQueryError::Unknown`] and [`AccountQueryError::Invalid`].
-    pub fn set(&mut self, name: &str, value: &str) -> Result<(), AccountQueryError> {
-        let known = known(name)?;
-        let invalid = AccountQueryError::Invalid(known);
-        match known {
+    /// [`ListQueryError::Unknown`] and [`ListQueryError::Invalid`].
+    pub fn set(&mut self, name: &str, value: &str) -> Result<(), ListQueryError> {
+        let known = find(&PARAMETERS, name)?;
+        let invalid = ListQueryError::Invalid(known);
+        match known.name {
             "search" => {
                 let wanted = text(value, MAX_SEARCH_LEN).ok_or(invalid)?;
                 let wanted = wanted.trim().to_ascii_lowercase();
@@ -241,34 +155,12 @@ impl AccountQuery {
     ///
     /// # Errors
     ///
-    /// See [`AccountQueryError`].
-    pub fn parse(query: Option<&str>) -> Result<Self, AccountQueryError> {
+    /// See [`ListQueryError`].
+    pub fn parse(query: Option<&str>) -> Result<Self, ListQueryError> {
         let mut parsed = Self::default();
-        let query = query.unwrap_or_default();
-        if query.len() > MAX_QUERY_LEN {
-            return Err(AccountQueryError::TooLong);
-        }
-        let mut seen: Vec<&'static str> = Vec::new();
-        for pair in query.split('&').filter(|pair| !pair.is_empty()) {
-            let (name, value) = pair.split_once('=').unwrap_or((pair, ""));
-            let name = known(name)?;
-            if seen.contains(&name) {
-                return Err(AccountQueryError::Repeated(name));
-            }
-            seen.push(name);
-            let value = decode(value).ok_or(AccountQueryError::BrokenEscape(name))?;
-            parsed.set(name, &value)?;
-        }
+        read(query, &PARAMETERS, |name, value| parsed.set(name, value))?;
         Ok(parsed)
     }
-}
-
-/// The parameter with this name.
-fn known(name: &str) -> Result<&'static str, AccountQueryError> {
-    NAMES
-        .into_iter()
-        .find(|known| *known == name)
-        .ok_or_else(|| AccountQueryError::Unknown(clip_name(name)))
 }
 
 #[cfg(test)]

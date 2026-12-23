@@ -447,6 +447,7 @@ describe('the form of a token', () => {
       'Admin: settings',
       'Admin: blocklist',
       'Admin: API tokens of all accounts',
+      'Admin: audit log',
       'Moderation',
     ]);
   });

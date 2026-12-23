@@ -15,6 +15,7 @@
     ADMIN_PATH,
     LOGIN_PATH,
     loginPath,
+    PASSKEYS_PATH,
     PASSWORD_PATH,
     SECOND_FACTOR_PATH,
   } from '../paths.ts';
@@ -81,7 +82,13 @@
     admin: 'account.role.admin',
   };
 
-  function factorText({ status, codesLeft }: SecondFactor): string {
+  /** A second factor follows a password; the passkeys of an account without one bring recovery codes too. */
+  const hasFactor = $derived(profile?.has_password === true || (factor?.passkeys ?? 0) > 0);
+
+  function factorText({ status, codesLeft, passkeys }: SecondFactor): string {
+    if (passkeys > 0 && status !== 'active') {
+      return t('account.factorPasskey', { count: codesLeft });
+    }
     switch (status) {
       case 'off':
         return t('account.factorOff');
@@ -144,9 +151,13 @@
           <dt>{t('account.created')}</dt>
           <dd>{day(profile.created_at)}</dd>
         {/if}
-        {#if profile?.has_password === true && factor !== undefined}
+        {#if factor !== undefined && hasFactor}
           <dt>{t('account.factor')}</dt>
           <dd>{factorText(factor)}</dd>
+        {/if}
+        {#if factor !== undefined && factor.passkeys > 0}
+          <dt>{t('account.passkeys')}</dt>
+          <dd>{i18n.number(factor.passkeys)}</dd>
         {/if}
         {#if view.since !== undefined}
           <dt>{t('account.since')}</dt>
@@ -158,8 +169,11 @@
       {/if}
       {#if profile?.has_password === true}
         <p class="hint"><a href={PASSWORD_PATH}>{t('account.changePassword')}</a></p>
+      {/if}
+      {#if hasFactor}
         <p class="hint"><a href={SECOND_FACTOR_PATH}>{t('account.manageFactor')}</a></p>
       {/if}
+      <p class="hint"><a href={PASSKEYS_PATH}>{t('account.managePasskeys')}</a></p>
       {#if profile?.role === 'admin'}
         <p class="hint"><a href={ADMIN_PATH}>{t('account.admin')}</a></p>
       {/if}

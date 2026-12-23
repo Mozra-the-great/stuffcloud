@@ -16,6 +16,7 @@ use crate::accounts::{
     get_account, login, register, reset_password,
 };
 use crate::admin_accounts::{USER_PATH, USERS_PATH, get_user, list_users, put_user};
+use crate::audit_api::{AUDIT_PATH, list_audit_log};
 use crate::invitations::{
     INVITATION_PATH, INVITATIONS_PATH, RESET_LINK_PATH, create_invitation, create_reset_link,
     list_invitations, revoke_invitation,
@@ -116,6 +117,7 @@ fn table(endpoints: Endpoints) -> Endpoints {
     let step_up_account = Requirement::StepUp(Permission::new(Area::Account, Level::Write));
     let read_users = Requirement::Permit(Permission::new(Area::AdminUsers, Level::Read));
     let write_users = Requirement::Permit(Permission::new(Area::AdminUsers, Level::Write));
+    let read_audit = Requirement::Permit(Permission::new(Area::AdminAudit, Level::Read));
     let step_up_users = Requirement::StepUp(Permission::new(Area::AdminUsers, Level::Write));
     let endpoints = endpoints
         .get("/healthz", Requirement::Public, health::live)
@@ -159,6 +161,7 @@ fn table(endpoints: Endpoints) -> Endpoints {
         .get(&v1(INVITATIONS_PATH), read_users, list_invitations)
         .delete(&v1(INVITATION_PATH), write_users, revoke_invitation)
         .post(&v1(RESET_LINK_PATH), step_up_users, create_reset_link)
+        .get(&v1(AUDIT_PATH), read_audit, list_audit_log)
         .get(&v1(USERS_PATH), read_users, list_users)
         .get(&v1(USER_PATH), read_users, get_user)
         .put(&v1(USER_PATH), step_up_users, put_user)

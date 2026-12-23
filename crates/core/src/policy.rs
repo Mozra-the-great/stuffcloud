@@ -78,9 +78,14 @@ pub const fn grant(permission: Permission) -> Grant {
         // Moderators handle reports, takedowns and the blocklist (SPEC 6, 8.6).
         (Area::Moderation | Area::AdminBlocklist, _) => Grant::from(Role::Moderator),
         // Everything else that configures the instance is for admins.
-        (Area::AdminZones | Area::AdminUsers | Area::AdminSettings | Area::AdminTokens, _) => {
-            Grant::from(Role::Admin)
-        }
+        (
+            Area::AdminZones
+            | Area::AdminUsers
+            | Area::AdminSettings
+            | Area::AdminTokens
+            | Area::AdminAudit,
+            _,
+        ) => Grant::from(Role::Admin),
     }
 }
 
@@ -336,7 +341,7 @@ mod tests {
 
     /// Who has what, written out per permission (the matrix of SPEC 6 as literal data):
     /// anonymous, then the lowest role.
-    const MATRIX: [(&str, bool, Role); 18] = [
+    const MATRIX: [(&str, bool, Role); 20] = [
         ("sites:read", false, Role::User),
         ("sites:write", true, Role::User),
         ("account:read", false, Role::User),
@@ -353,6 +358,8 @@ mod tests {
         ("admin:blocklist:write", false, Role::Moderator),
         ("admin:tokens:read", false, Role::Admin),
         ("admin:tokens:write", false, Role::Admin),
+        ("admin:audit:read", false, Role::Admin),
+        ("admin:audit:write", false, Role::Admin),
         ("moderation:read", false, Role::Moderator),
         ("moderation:write", false, Role::Moderator),
     ];
@@ -402,7 +409,7 @@ mod tests {
                 "moderation:write"
             ]
         );
-        assert_eq!(role_permissions(Role::Admin).len(), 18);
+        assert_eq!(role_permissions(Role::Admin).len(), 20);
     }
 
     #[test]

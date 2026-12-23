@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { describe, expect, it } from 'vitest';
-import { generateSchema, parseArguments } from '../scripts/generate-lib.ts';
+import { generateSchema, parseArguments, run } from '../scripts/generate-lib.ts';
 
 const fixture = resolve(import.meta.dirname, 'fixtures/openapi.json');
 const script = resolve(import.meta.dirname, '../scripts/generate.ts');
@@ -69,6 +69,21 @@ function runScript(args: readonly string[]): { status: number | null; stderr: st
   return { status: result.status, stderr: result.stderr };
 }
 
+describe('run', () => {
+  it('names a missing document', async () => {
+    const input = join(tmpdir(), 'stuffcloud-no-such-openapi.json');
+    const result = await run(['--input', input]);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('OpenAPI document not found');
+    expect(result.stderr).toContain(input);
+    expect(result.stderr.endsWith('\n')).toBe(true);
+  });
+
+  it('names what is wrong with the arguments', async () => {
+    expect(await run([])).toEqual({ status: 1, stderr: `missing --input; ${usage}\n` });
+  });
+});
+
 describe('scripts/generate.ts', () => {
   it('fails with a clear message for a missing document', () => {
     const result = runScript(['--input', join(tmpdir(), 'stuffcloud-no-such-openapi.json')]);
@@ -86,17 +101,21 @@ describe('scripts/generate.ts', () => {
     const before = await readFile(generatedFile, 'utf8').catch(() => undefined);
     try {
       await rm(generatedFile, { force: true });
-      const missing = runScript(['--input', fixture, '--check']);
+      // In this process, except for one run: a new one takes most of a second, five on a busy machine.
+      const missing = await run(['--input', fixture, '--check']);
       expect(missing.status).toBe(1);
       expect(missing.stderr).toContain('is stale');
 
       expect(runScript(['--input', fixture]).status).toBe(0);
-      expect(runScript(['--input', fixture, '--check']).status).toBe(0);
+      expect(await run(['--input', fixture, '--check'])).toEqual({ status: 0, stderr: '' });
 
       await writeFile(generatedFile, '// edited by hand\n', 'utf8');
-      const drifted = runScript(['--input', fixture, '--check']);
+      const drifted = await run(['--input', fixture, '--check']);
       expect(drifted.status).toBe(1);
       expect(drifted.stderr).toContain('is stale');
+
+      expect(await run(['--input', fixture])).toEqual({ status: 0, stderr: '' });
+      expect(await run(['--input', fixture, '--check'])).toEqual({ status: 0, stderr: '' });
     } finally {
       if (before === undefined) {
         await rm(generatedFile, { force: true });

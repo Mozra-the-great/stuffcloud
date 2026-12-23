@@ -61,7 +61,21 @@ export default defineConfig({
   },
   projects: [
     { name: 'chromium', use: { ...devices['Desktop Chrome'] } },
-    { name: 'firefox', use: { ...devices['Desktop Firefox'] } },
+    {
+      name: 'firefox',
+      use: {
+        ...devices['Desktop Firefox'],
+        launchOptions: {
+          firefoxUserPrefs: {
+            // Firefox remembers what a test submits in a form and suggests it when a later test of the
+            // worker fills in the same text. A click soon after that reached the page without its
+            // `mousedown` in about one of 90 tries, so nothing was pressed; never without the memory (#381).
+            // A spec with `launchOptions` of its own replaces these.
+            'browser.formfill.enable': false,
+          },
+        },
+      },
+    },
   ],
   webServer: {
     command: `pnpm exec vite preview --config e2e/vite.config.ts --host 127.0.0.1 --port ${String(PORT)} --strictPort`,

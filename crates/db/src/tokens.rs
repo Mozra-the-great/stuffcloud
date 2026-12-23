@@ -51,7 +51,7 @@
 //!   made, also for other accounts.
 //! - A token that is revoked or rotated takes the invitations it created and nobody redeemed
 //!   with it (#320): the creator is the actor of the invitation's `invitation.created` audit
-//!   row, written in the same transaction and never purged.
+//!   row, written in the same transaction and kept longer than any invitation lives (ADR 0035).
 //! - Every change is a security event in the audit log with internal ids only (`user:<id>`,
 //!   followed by `/session` or `/token:<id>` when the credential is known, or `bootstrap` as the
 //!   actor, the token's or account's id as the key): no name, no prefix, no secret, no hash.
@@ -559,8 +559,9 @@ pub(crate) fn revoke_account_tokens(
 /// a token that is revoked or rotated leaves no way in behind it. The token that created an
 /// invitation is the actor of the invitation's `invitation.created` audit row
 /// (`user:<id>/token:<id>`, [`token_actor`]), which is written in the transaction that stores
-/// the invitation and never purged. Each revocation is audited as `invitation.revoked` by
-/// `actor`.
+/// the invitation and is kept longer than an invitation can live
+/// ([`stuffcloud_core::audit::MIN_RETENTION_DAYS`]). Each revocation is audited as
+/// `invitation.revoked` by `actor`.
 fn revoke_invitations_by<'a, I>(
     conn: &Transaction<'_>,
     tokens: I,

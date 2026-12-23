@@ -95,7 +95,7 @@ test.describe('pdf-protect', () => {
     expect(new URL(wasm[0] ?? '').pathname).toMatch(/^\/assets\/qpdf-[\w-]+\.wasm$/);
   });
 
-  test('adds a password: the file asks for it in pdf.js, and the password takes it off again', async ({
+  test('adds a password: the file asks for it in pdf.js and opens with it', async ({
     page,
     net,
     a11y,
@@ -132,8 +132,16 @@ test.describe('pdf-protect', () => {
       expect(popplerText(protectedBytes, 'wrong')).toBeUndefined();
       expect(popplerText(protectedBytes, SECRET)).toBe('PRIVATE');
     }
+  });
 
-    // Round trip: the same tool takes the password off the file it just wrote.
+  test('takes the password off the file it just wrote', async ({ page, net, a11y }) => {
+    net.watch(Buffer.from(SECRET));
+    const original = await makePdf(3, { text: 'PRIVATE' });
+    await openFile(page, net, original, 'report.pdf', /^report\.pdf has no password\./);
+    await page.getByLabel(OPEN, { exact: true }).fill(SECRET);
+    await page.getByLabel(OPEN_AGAIN).fill(SECRET);
+    const protectedBytes = await protect(page, 'report_protected.pdf');
+
     const again = pdfSample('report_protected.pdf', protectedBytes);
     await page.locator('input[type="file"]').setInputFiles(again);
     await expect(status(page)).toHaveText(

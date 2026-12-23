@@ -403,30 +403,18 @@ impl Database {
         Ok(DeleteOutcome::Deleted { previous })
     }
 
-    /// The whole audit log, oldest first.
+    /// The whole audit log, oldest first: for tests. [`Database::audit_page`] reads a page of it.
     ///
     /// # Errors
     ///
     /// [`DbError::Sqlite`] or [`DbError::Poisoned`].
     pub fn audit_log(&self) -> Result<Vec<AuditEntry>, DbError> {
         let conn = self.lock()?;
-        let mut statement = conn.prepare(
-            "SELECT id, at, actor, action, kind, key, category, before, after
-             FROM audit_log ORDER BY id",
-        )?;
-        let rows = statement.query_map([], |row| {
-            Ok(AuditEntry {
-                id: row.get(0)?,
-                at: row.get(1)?,
-                actor: row.get(2)?,
-                action: row.get(3)?,
-                kind: row.get(4)?,
-                key: row.get(5)?,
-                category: row.get(6)?,
-                before: row.get(7)?,
-                after: row.get(8)?,
-            })
-        })?;
+        let mut statement = conn.prepare(&format!(
+            "SELECT {} FROM audit_log ORDER BY id",
+            crate::audit_log::COLUMNS
+        ))?;
+        let rows = statement.query_map([], crate::audit_log::entry)?;
         Ok(rows.collect::<Result<_, _>>()?)
     }
 

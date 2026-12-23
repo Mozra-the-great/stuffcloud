@@ -34,7 +34,7 @@ const SIGNUP: &str = "/api/v1/settings/signup";
 
 /// Who may use what, written out by hand: the permission, whether anonymous clients have it and
 /// the lowest role that does.
-const MATRIX: [(&str, bool, Role); 18] = [
+const MATRIX: [(&str, bool, Role); 20] = [
     ("sites:read", false, Role::User),
     ("sites:write", true, Role::User),
     ("account:read", false, Role::User),
@@ -51,6 +51,8 @@ const MATRIX: [(&str, bool, Role); 18] = [
     ("admin:blocklist:write", false, Role::Moderator),
     ("admin:tokens:read", false, Role::Admin),
     ("admin:tokens:write", false, Role::Admin),
+    ("admin:audit:read", false, Role::Admin),
+    ("admin:audit:write", false, Role::Admin),
     ("moderation:read", false, Role::Moderator),
     ("moderation:write", false, Role::Moderator),
 ];
@@ -189,6 +191,7 @@ const SCOPE_SETS: [&[&str]; 6] = [
         "admin:settings:write",
         "admin:blocklist:write",
         "admin:tokens:write",
+        "admin:audit:write",
         "moderation:write",
     ],
 ];
@@ -332,7 +335,7 @@ fn every_operation_of_the_document_has_a_declared_policy() {
 }
 
 /// Every declared route with the label of its requirement.
-const REQUIREMENTS: [(&str, &str, &str); 72] = [
+const REQUIREMENTS: [(&str, &str, &str); 73] = [
     ("/api/v1/account", "GET", "account:read"),
     (
         "/api/v1/account/password",
@@ -362,6 +365,7 @@ const REQUIREMENTS: [(&str, &str, &str); 72] = [
     ("/api/v1/account/totp", "DELETE", "account:write (step-up)"),
     ("/api/v1/account/totp", "POST", "account:write (step-up)"),
     ("/api/v1/account/totp/confirm", "POST", "session"),
+    ("/api/v1/admin/audit", "GET", "admin:audit:read"),
     ("/api/v1/admin/invitations", "GET", "admin:users:read"),
     ("/api/v1/admin/invitations", "POST", "admin:users:write"),
     (
@@ -624,6 +628,7 @@ async fn a_token_with_admin_scopes_owned_by_a_non_admin_is_refused() {
         "admin:settings:write",
         "admin:blocklist:write",
         "admin:tokens:write",
+        "admin:audit:write",
     ];
     for (id, role) in [(1, Role::User), (3, Role::Moderator)] {
         let caller = Caller::Token {

@@ -6,7 +6,16 @@ import { compressPdf } from '../../src/tools/pdf-compress/compress.ts';
 import { PRESET_IDS, PRESETS } from '../../src/tools/pdf-compress/presets.ts';
 import { psnr } from '../../src/tools/pdf-compress/quality.ts';
 import { nodeCodec } from '../pdf-compress-codec.ts';
-import { imagesOf, makeMixedPdf, makeScanPdf, SCAN_HEAVY } from '../pdf-compress-fixtures.ts';
+import { greyProfile } from '../pdf-compress-colours.ts';
+import {
+  imagesOf,
+  makeMixedPdf,
+  makeScanPdf,
+  placeImage,
+  SCAN_HEAVY,
+  scanPicture,
+} from '../pdf-compress-fixtures.ts';
+import { flate } from '../picture-kinds.ts';
 
 /**
  * The acceptance of issue #18 on the scan-heavy test file of the spike (ADR 0022): at least one
@@ -83,6 +92,54 @@ describe('the scan-heavy file', () => {
       before.getPages().map((page) => page.getSize()),
     );
   }, 120_000);
+});
+
+describe('a scanned page of text in grey with a profile (issue #353)', () => {
+  it('becomes at least 60 percent smaller with every preset, and the letters stay above the floor of their preset', async () => {
+    const size = { width: 620, height: 874 };
+    const page = scanPicture({ ...size, seed: 7001, gray: true });
+    const samples = page.data.filter((_, at) => at % 4 === 0);
+    const document = await PDFDocument.create();
+    document.addPage([595, 842]);
+    const { context } = document;
+    const profile = context.register(context.stream(greyProfile(), { N: 1 }));
+    const picture = context.stream(flate(samples), {
+      Type: 'XObject',
+      Subtype: 'Image',
+      Width: size.width,
+      Height: size.height,
+      BitsPerComponent: 8,
+      Filter: 'FlateDecode',
+      ColorSpace: ['ICCBased', profile],
+    });
+    placeImage(document, 0, 'Page', context.register(picture), {
+      x: 0,
+      y: 0,
+      width: (size.width * 72) / 300,
+      height: (size.height * 72) / 300,
+    });
+    const original = new Uint8Array(await document.save({ useObjectStreams: false }));
+    const source: Raster = {
+      ...size,
+      data: new Uint8ClampedArray(page.data.length).map((_, at) =>
+        at % 4 === 3 ? 255 : (samples[at >> 2] ?? 0),
+      ),
+    };
+    for (const id of PRESET_IDS) {
+      const output = await compressPdf(new Blob([original]), id, { codec: nodeCodec }, vi.fn());
+      if (!output.ok) {
+        throw new Error(output.issue);
+      }
+      expect(output.bytes.length, id).toBeLessThanOrEqual(original.length * 0.4);
+      const [after] = await decodedPictures(output.bytes);
+      expect(after, id).toBeDefined();
+      if (after !== undefined) {
+        const reference = resizeRaster(source, after.width, after.height);
+        expect(psnr(reference, after), id).toBeGreaterThanOrEqual(PRESETS[id].minPsnr);
+        expect((after.width / size.width) * 300, id).toBeLessThanOrEqual(PRESETS[id].dpi + 1);
+      }
+    }
+  });
 });
 
 describe('the mixed file', () => {

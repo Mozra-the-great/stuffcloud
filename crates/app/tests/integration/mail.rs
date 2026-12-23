@@ -230,7 +230,7 @@ async fn a_token_cannot_redirect_reset_mail() {
         &["admin:settings:write", "admin:settings:read"],
         None,
     );
-    let token = [crate::common::bearer(&leaked)];
+    let token = [bearer(&leaked)];
     let mut rogue = smtp_body();
     rogue["host"] = json!("mail.attacker.test");
     rogue["port"] = json!(25);

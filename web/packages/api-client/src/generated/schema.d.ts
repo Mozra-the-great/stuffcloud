@@ -960,12 +960,21 @@ export interface components {
             readonly diff: readonly components["schemas"]["FieldChange"][];
             /** @description Whether this was a dry run (then nothing was changed). */
             readonly dry_run: boolean;
-            /** @description What ended with the change (or would end). */
+            /**
+             * @description What ended with the change (or would end). Service accounts are not part of it, see
+             *     `service_accounts_to_check`.
+             */
             readonly ended: components["schemas"]["AdminAccountEnded"];
             /** @description The account after the write. */
             readonly resource: components["schemas"]["AdminAccountDocument"];
             /** @description What happened: `updated` or `unchanged`. */
             readonly result: components["schemas"]["WriteChange"];
+            /**
+             * @description When an admin is demoted or disabled: the login names of the service accounts with more than
+             *     the role `user`. They and their tokens stay, also when this admin made them, so check them if
+             *     the account may have leaked. Absent when there are none, and for every other change.
+             */
+            readonly service_accounts_to_check?: readonly string[];
         };
         /**
          * @description Settings group `appearance`: how the web UI looks for every visitor. A group that was never
@@ -4001,7 +4010,7 @@ export interface operations {
             };
         };
         readonly responses: {
-            /** @description Updated or unchanged (or a dry run). A new role ends the sessions of the account; disabling ends its sessions, API tokens, sign-in challenges, reset link and invitations */
+            /** @description Updated or unchanged (or a dry run). A new role ends the sessions of the account; disabling ends its sessions, API tokens, sign-in challenges, reset link and invitations. Service accounts stay: service_accounts_to_check names those to look at when an admin loses the role or is disabled */
             readonly 200: {
                 headers: {
                     readonly [name: string]: unknown;

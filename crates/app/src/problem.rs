@@ -449,6 +449,21 @@ mod tests {
         ProblemKind::Other(StatusCode::IM_A_TEAPOT),
     ];
 
+    /// The mark of a refusal is for the server only (#367).
+    #[tokio::test]
+    async fn the_rule_of_a_refusal_is_not_in_the_answer() {
+        let plain = Problem::with_detail(ProblemKind::Forbidden, "no");
+        assert_eq!(plain.refusal(), None);
+        let marked = plain.clone().refused_by("some_rule");
+        assert_eq!(marked.refusal(), Some("some_rule"));
+        let body = |problem: Problem| async move {
+            to_bytes(problem.into_response().into_body(), usize::MAX)
+                .await
+                .unwrap()
+        };
+        assert_eq!(body(marked).await, body(plain).await);
+    }
+
     #[test]
     fn statuses_titles_and_types() {
         let table: Vec<(u16, &str, String)> = ALL
@@ -689,21 +704,6 @@ mod tests {
         let other = Problem::database(&DbError::UnknownUser(3));
         assert_eq!(other.kind(), ProblemKind::Internal);
         assert_eq!(other.body().detail, None);
-    }
-
-    /// The mark of a refusal is for the server only (#367).
-    #[tokio::test]
-    async fn the_rule_of_a_refusal_is_not_in_the_answer() {
-        let plain = Problem::with_detail(ProblemKind::Forbidden, "no");
-        assert_eq!(plain.refusal(), None);
-        let marked = plain.clone().refused_by("some_rule");
-        assert_eq!(marked.refusal(), Some("some_rule"));
-        let body = |problem: Problem| async move {
-            to_bytes(problem.into_response().into_body(), usize::MAX)
-                .await
-                .unwrap()
-        };
-        assert_eq!(body(marked).await, body(plain).await);
     }
 
     #[test]

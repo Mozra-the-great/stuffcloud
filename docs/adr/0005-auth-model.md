@@ -773,6 +773,9 @@ that holds one can bring it into a log.
   The first row that is written ends the pauses. A refusal during a pause is in the metrics, and the next
   one after it is audited. *Rejected:* only giving the key back (every request would wait for the lock),
   and rows that wait in memory (a second place for the log, lost at a restart).
+- **The row of a failed login** (`login.failed`) had the same flaw and follows the same rule, with a pause of
+  its own. It is still written in the background, after the answer is decided, so the answer and its time
+  stay the same for an account that exists and for one that does not.
 - **The row of a refusal by the guard is written in one job with its outcome**, so a client that hangs up
   neither loses the row nor keeps the key of a failed one.
 - **Corrects "it ends too early and never too late"** in the addendum for #348: a session whose recorded use

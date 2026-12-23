@@ -50,7 +50,7 @@ use stuffcloud_core::settings::{Signup, SignupMode};
 use stuffcloud_core::token::Token;
 use stuffcloud_db::auth::{USER_KIND, actor};
 use stuffcloud_db::{
-    CheckedLogin, NewAccount, PasswordChange, PasswordLogin, Registration, Session, User,
+    CheckedLogin, Database, NewAccount, PasswordChange, PasswordLogin, Registration, Session, User,
     token_hash,
 };
 use utoipa::ToSchema;
@@ -354,19 +354,36 @@ pub(crate) fn audit_failed_login(state: &AppState, user_id: i64) {
     let state = state.clone();
     let now = state.now_millis();
     let _task = tokio::spawn(async move {
-        let who = actor(user_id);
+        let in_job = state.clone();
         let _written = state
             .db(move |db| {
-                db.record_security_event(
-                    Some(&who),
-                    LOGIN_FAILED,
-                    USER_KIND,
-                    &user_id.to_string(),
-                    now,
-                )
+                write_failed_login(&in_job, db, user_id, now);
+                Ok(())
             })
             .await;
     });
+}
+
+/// Writes the row of a failed login that the limit admitted, and tells the limit what became of it:
+/// a row that was not written gives the minute of the account back, after a pause for every account
+/// (#367).
+fn write_failed_login(state: &AppState, db: &Database, user_id: i64, now: i64) {
+    let limit = &state.accounts().login_audit;
+    let who = actor(user_id);
+    match db.record_security_event(
+        Some(&who),
+        LOGIN_FAILED,
+        USER_KIND,
+        &user_id.to_string(),
+        now,
+    ) {
+        Ok(()) => limit.succeeded(),
+        Err(error) => {
+            limit.failed(&user_id);
+            // Logs it.
+            let _logged = Problem::database(&error);
+        }
+    }
 }
 
 /// The stored password (PHC string) of an account by its internal id: what the password change
@@ -963,6 +980,41 @@ mod tests {
                 )
             );
         }
+    }
+
+    /// #367: a row of a failed login that could not be written used up the minute of its account. The
+    /// key is given back, no account gets a try during the pause, and a written row ends the pause.
+    #[test]
+    fn a_failed_audit_row_of_a_login_gives_the_minute_back_after_a_pause() {
+        let state = crate::state::tests::state_without_schema();
+        let db = state.database();
+        let limit = &state.accounts().login_audit;
+        let before = std::time::Instant::now();
+        assert!(limit.admit(7));
+        // There is no table yet.
+        write_failed_login(&state, &db, 7, 1000);
+        for account in [7, 8] {
+            assert!(!limit.admit_at(account, before), "{account}");
+        }
+        assert!(limit.admit_at(7, std::time::Instant::now() + crate::sampler::FIRST_PAUSE));
+        let _version = db.migrate().unwrap();
+        write_failed_login(&state, &db, 7, 2000);
+        let rows: Vec<_> = db
+            .audit_log()
+            .unwrap()
+            .into_iter()
+            .map(|row| (row.actor, row.action, row.kind, row.key))
+            .collect();
+        let written = (
+            Some("user:7".to_owned()),
+            LOGIN_FAILED.to_owned(),
+            USER_KIND.to_owned(),
+            "7".to_owned(),
+        );
+        assert_eq!(rows, [written]);
+        // The written row keeps its minute; the others need not wait any more.
+        assert!(!limit.admit_at(7, before));
+        assert!(limit.admit_at(8, before));
     }
 
     #[tokio::test]

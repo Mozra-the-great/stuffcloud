@@ -29,9 +29,9 @@ use stuffcloud_core::second_factor::{NO_PROOF, proof_is_ahead};
 use stuffcloud_core::session::{Role, SessionAge, Timeouts, UserKind};
 use stuffcloud_core::token::Token;
 
-use crate::admin_accounts::is_disabled;
+use crate::admin_accounts::{is_disabled, revoke_own_invitations};
 use crate::second_factor::forget_challenges;
-use crate::tokens::{ApiToken, narrow_account_tokens};
+use crate::tokens::{ApiToken, narrow_account_tokens, revoke_own_beyond};
 use crate::{Database, DbError, without_waiting};
 
 /// SHA-256 of a token, the only form in which tokens are stored. Its debug output does not show
@@ -645,7 +645,11 @@ pub(crate) fn change_role(
     now: i64,
 ) -> Result<(usize, Vec<ApiToken>), DbError> {
     let _rows = tx.execute(
-        "UPDATE users SET role = ?1, updated_at = ?2 WHERE id = ?3",
+        "UPDATE users SET role = ?1, updated_at = ?2,
+             admin_until = CASE WHEN ?1 = 'admin' THEN NULL
+                                WHEN role = 'admin' THEN ?2
+                                ELSE admin_until END
+         WHERE id = ?3",
         params![role.as_str(), now, user.id],
     )?;
     audit_role(tx, user, role, actor, now)?;
@@ -664,10 +668,13 @@ pub(crate) fn change_role(
             "DELETE FROM password_resets WHERE created_by = ?1",
             [user.id],
         )?;
+        // And the invitations go: only an admin invites (#388).
+        revoke_own_invitations(tx, user.id, actor, now)?;
     }
-    // What the account's tokens made beyond what they may do under the new role goes, also
-    // for other accounts (#320).
-    let revoked = narrow_account_tokens(tx, user.id, actor, now)?;
+    // Its own tokens that reach beyond the role go for good (#388), and what the others made
+    // beyond what they may do under the new role, also for other accounts (#320).
+    let mut revoked = revoke_own_beyond(tx, user, role, actor, now)?;
+    revoked.extend(narrow_account_tokens(tx, user.id, actor, now)?);
     Ok((ended, revoked))
 }
 
@@ -735,9 +742,12 @@ impl Database {
     /// not created with; the account logs in again. A promotion to admin also deletes the
     /// account's open reset link unless the operator's command line issued it: only such a link
     /// may reach an admin account (#147), and one issued before the promotion must not (#307).
-    /// A lower role also revokes every token that a token of the account made beyond what that
-    /// token may do now, with what it made, also for other accounts (#320). Setting the same
-    /// role changes nothing and writes no audit row.
+    /// An admin who gets a lower role stays marked: only the operator's reset link works for the
+    /// account, until [`Database::allow_reset_links`] (#388). The invitations it made go.
+    /// A lower role also revokes every token of the account with a scope the role does not have,
+    /// so a later promotion wakes none of them (#388), and every token that a token of the account
+    /// made beyond what that token may do now, each with what it made, also for other accounts
+    /// (#320). Setting the same role changes nothing and writes no audit row.
     ///
     /// It does not ask whether another admin is left: that is [`Database::put_person`], which the
     /// API and the command line use.

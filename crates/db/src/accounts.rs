@@ -151,6 +151,9 @@ pub enum ResetIssue {
     /// admin accounts come only from the operator's command line, so a stolen admin session
     /// cannot take over another admin account (#147).
     AdminAccount,
+    /// The account was an admin, is none now and the link was asked for through the API: lowering
+    /// the role of an account first must not open it (#388, [`operator_only`]).
+    FormerAdmin,
     /// The account is disabled: a link would not work until it is enabled, and none is left
     /// waiting for that moment.
     Disabled,
@@ -172,7 +175,7 @@ pub enum MailedReset {
     UnknownUser,
     /// The account is a service account, which has no password.
     ServiceAccount,
-    /// The account is an admin: its links come only from the operator's command line, so a
+    /// The account is or was an admin ([`operator_only`]): its links come only from the operator's command line, so a
     /// hijacked mailbox is not enough to take over an admin account.
     AdminAccount,
     /// The account is disabled.
@@ -227,11 +230,11 @@ impl ResetOrigin {
         }
     }
 
-    /// Whether a link of this origin may set the password of an account with `role`: an admin
-    /// account only by the operator's link (#147, #307).
+    /// Whether a link of this origin may set the password of an account; `operator_only`: it is or
+    /// was an admin, so only the operator's link does (#147, #307, #388).
     #[must_use]
-    pub fn reaches(self, role: Role) -> bool {
-        role != Role::Admin || self == Self::Operator
+    pub fn reaches(self, operator_only: bool) -> bool {
+        !operator_only || self == Self::Operator
     }
 }
 
@@ -436,6 +439,18 @@ pub(crate) fn password_is(
     Ok(stored_password(conn, user_id)?.as_deref() == Some(expected))
 }
 
+/// Whether only the operator's reset link works for the account: it is an admin, or it was one and
+/// the operator has not taken the mark away (#388). Otherwise an admin who may not reset another
+/// admin's password would lower the role first, set it, and raise the role again.
+pub(crate) fn operator_only(conn: &Connection, user_id: i64) -> Result<bool, DbError> {
+    Ok(conn.query_row(
+        "SELECT EXISTS (SELECT 1 FROM users
+                        WHERE id = ?1 AND (role = 'admin' OR admin_until IS NOT NULL))",
+        [user_id],
+        |row| row.get(0),
+    )?)
+}
+
 /// The reset link of a token hash and its account, when it is valid at `now` and its origin
 /// reaches the account ([`ResetOrigin::reaches`]).
 fn valid_reset(
@@ -456,7 +471,7 @@ fn valid_reset(
     };
     let user = read_user(conn, user_id)?.ok_or(DbError::UnknownUser(user_id))?;
     Ok(ResetOrigin::parse(&origin)?
-        .reaches(user.role)
+        .reaches(operator_only(conn, user_id)?)
         .then_some((id, user)))
 }
 
@@ -835,7 +850,8 @@ impl Database {
     /// the admin who asked for it and the audit actor of the request (the account and the
     /// credential it used, `user:<id>/session` or `user:<id>/token:<id>`, #299, #317), `None`
     /// for the operator's command line; only the command line may issue one for an admin
-    /// account ([`ResetIssue::AdminAccount`]). The link records its origin
+    /// account or one that was an admin ([`ResetIssue::AdminAccount`],
+    /// [`ResetIssue::FormerAdmin`]). The link records its origin
     /// ([`ResetOrigin::Operator`] or [`ResetOrigin::Admin`], #307).
     ///
     /// # Errors
@@ -860,6 +876,9 @@ impl Database {
         }
         if user.role == Role::Admin && requested_by.is_some() {
             return Ok(ResetIssue::AdminAccount);
+        }
+        if requested_by.is_some() && operator_only(&tx, user.id)? {
+            return Ok(ResetIssue::FormerAdmin);
         }
         if is_disabled(&tx, user.id)? {
             return Ok(ResetIssue::Disabled);
@@ -889,7 +908,7 @@ impl Database {
 
     /// Stores a password reset token for the account a person named when they asked for a link
     /// by e-mail (self-service, A-10): `identifier` is the typed login name or address. Only a
-    /// person's account that is not an admin, has an address, got no token within `cooldown_ms`
+    /// person's account that is not and was not an admin, has an address, got no token within `cooldown_ms`
     /// and has no valid link of origin `operator` or `admin` gets one ([`MailedReset`]; such a
     /// link answers like the cool-down); an older token of origin `self` is replaced. The audit
     /// row names the account by id and no actor (nobody is logged in).
@@ -914,7 +933,7 @@ impl Database {
         if user.kind != UserKind::Person {
             return Ok(MailedReset::ServiceAccount);
         }
-        if user.role == Role::Admin {
+        if operator_only(&tx, user.id)? {
             return Ok(MailedReset::AdminAccount);
         }
         if is_disabled(&tx, user.id)? {

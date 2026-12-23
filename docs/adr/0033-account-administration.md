@@ -1,6 +1,7 @@
 # ADR 0033: Account administration: role and state as one resource, the last usable admin stays
 
-- Status: Accepted
+- Status: Partly superseded by [ADR 0036](0036-former-admins.md) (decision 7: which links, tokens and invitations
+  end with a role change)
 - Date: 2026-12-23
 - Decided in: issue [#39](https://github.com/Mozra-the-great/stuffcloud/issues/39) (A-09),
   [SPEC 6](../SPEC.md#6-users-roles-and-authentication),

@@ -62,6 +62,9 @@
 //! stuffcloud-app user put <login> <user|moderator|admin> <active|disabled> [--dry-run]
 //!                            the accounts of persons (A-09): their role, and disabling or
 //!                            enabling them; the last admin who can log in stays
+//! stuffcloud-app user allow-reset-links <login> [--dry-run]
+//!                            reset links of an admin and by mail work again for an account that was an
+//!                            admin (#388, ADR 0036); no route does this
 //! stuffcloud-app version     print the version
 //! ```
 //!
@@ -119,7 +122,7 @@ pub const EXIT_USAGE: u8 = 2;
 /// How long the health check waits for a connection and an answer.
 pub const HEALTHCHECK_TIMEOUT: Duration = Duration::from_secs(3);
 
-const USAGE: &str = "usage: stuffcloud-app [serve | healthcheck | openapi | permissions | reset-link <login> | 2fa-status <login> | 2fa-reset <login> | passkey list <login> | passkey get <login> <id> | passkey rename <login> <id> <name> [--dry-run] | passkey delete <login> <id> [--dry-run] | token list [<login>] | token get <login> <name> | token put <login> <name> [--scope <scope>]... [--expires <time>] [--dry-run] | token rotate <login> <name> [--dry-run] | token revoke <login> <name> [--dry-run] | token revoke-all <login> [--dry-run] | service-account list | service-account get <login> | service-account put <login> <role> [--dry-run] | service-account delete <login> [--dry-run] | user list [--search <text>] [--role <role>] [--state <state>] [--limit <n>] [--after <login>] | user get <login> | user put <login> <role> <state> [--dry-run] | audit list [--actor <actor>] [--action <action>] [--kind <kind>] [--key <key>] [--category <category>] [--from <time>] [--until <time>] [--limit <n>] [--after <id>] | secrets generate-key <id> | secrets status | secrets rewrap [--dry-run] | version]";
+const USAGE: &str = "usage: stuffcloud-app [serve | healthcheck | openapi | permissions | reset-link <login> | 2fa-status <login> | 2fa-reset <login> | passkey list <login> | passkey get <login> <id> | passkey rename <login> <id> <name> [--dry-run] | passkey delete <login> <id> [--dry-run] | token list [<login>] | token get <login> <name> | token put <login> <name> [--scope <scope>]... [--expires <time>] [--dry-run] | token rotate <login> <name> [--dry-run] | token revoke <login> <name> [--dry-run] | token revoke-all <login> [--dry-run] | service-account list | service-account get <login> | service-account put <login> <role> [--dry-run] | service-account delete <login> [--dry-run] | user list [--search <text>] [--role <role>] [--state <state>] [--limit <n>] [--after <login>] | user get <login> | user put <login> <role> <state> [--dry-run] | user allow-reset-links <login> [--dry-run] | audit list [--actor <actor>] [--action <action>] [--kind <kind>] [--key <key>] [--category <category>] [--from <time>] [--until <time>] [--limit <n>] [--after <id>] | secrets generate-key <id> | secrets status | secrets rewrap [--dry-run] | version]";
 
 /// Runs the command given by `args` (without the program name).
 pub fn run<E: Environment + ?Sized>(
@@ -487,7 +490,7 @@ fn reset_link<E: Environment + ?Sized>(env: &E, login: &str) -> Result<String, S
             login.as_str()
         )),
         // Only the API is refused links for admin accounts; the command line has no actor.
-        Issued::AdminAccount => Err(format!(
+        Issued::AdminAccount | Issued::FormerAdmin => Err(format!(
             "{:?} is an admin account; its link was refused",
             login.as_str()
         )),

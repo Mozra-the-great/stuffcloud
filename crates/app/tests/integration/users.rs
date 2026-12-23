@@ -429,6 +429,13 @@ async fn a_demotion_opens_no_way_into_the_account_of_another_admin() {
             "this account was an admin, so its reset links are issued only on the host: stuffcloud-app reset-link <login>"
         );
     }
+    let shown = get(&app, &admin, &format!("{USERS}/alice")).await.json();
+    assert!(
+        shown["meta"]["admin_until"]
+            .as_str()
+            .unwrap()
+            .ends_with('Z')
+    );
     let back = put(&app, &admin, "alice", "admin", "active").await;
     assert_eq!(back.status.as_u16(), 200, "{}", back.text());
     let issued = app
@@ -440,6 +447,10 @@ async fn a_demotion_opens_no_way_into_the_account_of_another_admin() {
         .count();
     assert_eq!(issued, 0);
     let session = login(&app, "alice", PASSPHRASE).await;
-    assert_eq!(session.status.as_u16(), 200, "her password is the one she set");
+    assert_eq!(
+        session.status.as_u16(),
+        200,
+        "her password is the one she set"
+    );
     assert_eq!(app.db.user(alice).unwrap().unwrap().role, Role::Admin);
 }

@@ -3454,51 +3454,109 @@ fn lowering_a_service_accounts_role_narrows_what_its_tokens_made() {
     assert_eq!(token_names(&db, &tree.bob, NOW + 4), ["loner"]);
 }
 
-/// #320: the same holds for a person's role change (`set_role`), which also ends the sessions.
+/// #388: a person's own tokens beyond the new role go for good, with everything they made, so a later
+/// promotion wakes none of them; what lies within the role stays, with what it made.
 #[test]
-fn lowering_a_persons_role_narrows_what_its_tokens_made() {
+fn lowering_a_persons_role_ends_its_tokens_beyond_the_role() {
     let (_dir, db) = db();
     let alice = person(&db, "alice", Role::Admin);
     let bob = person(&db, "bob", Role::Admin);
-    let (_, _, t) = put(
+    let wide = &["admin:users:write", "tokens:write"][..];
+    let (_, _, t) = put(&db, &alice, "t", &fields(wide, None), 1, NOW);
+    let (_, _, own) = put(&db, &alice, "own", &fields(&["tokens:write"], None), 2, NOW);
+    for (owner, name, byte, scopes, parent) in [
+        (&bob, "admin", 3, "admin:users:read", t.id),
+        (&bob, "plain", 4, "tokens:read", t.id),
+        // Sorted after its parent, which takes it along: one audit row, not two.
+        (&alice, "u", 5, "admin:users:read", t.id),
+        (&bob, "kept", 6, "tokens:read", own.id),
+    ] {
+        let _ = put(
+            &db,
+            owner,
+            name,
+            &fields_by(&db, &[scopes], None, parent),
+            byte,
+            NOW,
+        );
+    }
+    let _ = put(&db, &alice, "expired", &fields(wide, Some(NOW + 1)), 7, NOW);
+    let _ = put(&db, &alice, "site", &fields(&["sites:write"], None), 8, NOW);
+    let alive = |now: i64| {
+        (1..=8)
+            .filter(|byte| live(&db, *byte, now))
+            .collect::<Vec<_>>()
+    };
+    // The same role changes nothing.
+    let _ = db.set_role(alice.id, Role::Admin, None, NOW).unwrap();
+    assert_eq!(alive(NOW), [1, 2, 3, 4, 5, 6, 7, 8]);
+    let ended = db
+        .put_person(
+            &login("alice"),
+            stuffcloud_core::admin_account::AdminAccountSpec {
+                role: Role::Moderator,
+                state: stuffcloud_core::admin_account::AccountState::Active,
+            },
+            None,
+            &Preconditions::default(),
+            &ctx_as(NOW + 1, "user:9/session", false),
+        )
+        .unwrap();
+    let crate::PersonWrite::Written { ended, .. } = ended else {
+        panic!("the role was not changed");
+    };
+    assert_eq!(ended.tokens, 4, "without the expired one");
+    assert_eq!(alive(NOW + 1), [2, 6, 8]);
+    let revoked: Vec<_> = security(&db)
+        .into_iter()
+        .filter(|entry| entry.1 == "token.revoked")
+        .collect();
+    assert_eq!(revoked.len(), 5);
+    assert!(
+        revoked
+            .iter()
+            .all(|entry| entry.0.as_deref() == Some("user:9/session"))
+    );
+    // Raising the role again wakes nothing.
+    let _ = db.set_role(alice.id, Role::Admin, None, NOW + 2).unwrap();
+    assert_eq!(alive(NOW + 2), [2, 6, 8]);
+    assert_eq!(token_names(&db, &alice, NOW + 2), ["own", "site"]);
+}
+
+/// #388: a token that a demotion before this rule left asleep does not wake with the promotion, nor
+/// does one with a scope this build does not know. The tokens of a service account sleep (#320).
+#[test]
+fn a_promotion_wakes_no_token() {
+    let (_dir, db) = db();
+    let alice = person(&db, "alice", Role::Admin);
+    let _ = put(
         &db,
         &alice,
-        "t",
-        &fields(&["admin:users:write", "tokens:write"], None),
+        "asleep",
+        &fields(&["admin:users:read"], None),
         1,
         NOW,
     );
     let _ = put(
         &db,
-        &bob,
-        "admin",
-        &fields_by(&db, &["admin:users:read"], None, t.id),
+        &alice,
+        "within",
+        &fields(&["sites:read"], None),
         2,
         NOW,
     );
-    let _ = put(
-        &db,
-        &bob,
-        "plain",
-        &fields_by(&db, &["tokens:read"], None, t.id),
-        3,
-        NOW,
-    );
-    // The same role changes nothing.
-    let _ = db.set_role(alice.id, Role::Admin, None, NOW).unwrap();
-    assert!(live(&db, 2, NOW));
-    let change = db
-        .set_role(alice.id, Role::Moderator, Some("user:9/session"), NOW + 1)
+    let (_, _, odd) = put(&db, &alice, "odd", &fields(&["sites:read"], None), 3, NOW);
+    let _rows = db
+        .lock()
+        .unwrap()
+        .execute(
+            "UPDATE api_tokens SET scopes = scopes || ' future:scope' WHERE id = ?1",
+            [odd.id],
+        )
         .unwrap();
-    assert_eq!(change.previous, Role::Admin);
-    assert!(live(&db, 1, NOW + 1) && !live(&db, 2, NOW + 1) && live(&db, 3, NOW + 1));
-    assert_eq!(token_names(&db, &bob, NOW + 1), ["plain"]);
-    let revoked: Vec<_> = security(&db)
-        .into_iter()
-        .filter(|entry| entry.1 == "token.revoked")
-        .collect();
-    assert_eq!(revoked.len(), 1);
-    assert_eq!(revoked[0].0.as_deref(), Some("user:9/session"));
+    lower_role_behind_the_back(&db, &alice, Role::User);
+    let _ = db.set_role(alice.id, Role::Admin, None, NOW + 1).unwrap();
+    assert_eq!(token_names(&db, &alice, NOW + 1), ["within"]);
 }
 
 proptest::proptest! {

@@ -61,6 +61,11 @@ pub struct AdminAccountMeta {
     pub has_password: bool,
     /// Whether the account has a second factor: an active authenticator app or a passkey.
     pub second_factor: bool,
+    /// When it last stopped being an admin (RFC 3339, UTC). While this is there, reset links for the
+    /// account come only from the host, as for an admin (#388). Absent: it never was one, is one
+    /// now, or the operator allowed reset links again.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub admin_until: Option<String>,
 }
 
 /// A person's account as `GET` returns it.
@@ -134,6 +139,7 @@ fn document(account: &AccountDetails) -> Result<AdminAccountDocument, Problem> {
             disabled_at: account.disabled_at.map(rfc3339).transpose()?,
             has_password: account.has_password,
             second_factor: account.second_factor,
+            admin_until: account.admin_until.map(rfc3339).transpose()?,
         },
     })
 }
@@ -239,6 +245,25 @@ pub fn put(
         )
         .refused_by(OWN_ACCOUNT)),
     }
+}
+
+/// Lets reset links of an admin and by mail reach an account again that was an admin (#388). Only for
+/// the operator's command line; there is no route on purpose.
+///
+/// # Errors
+///
+/// 404 (also for a service account), 500.
+pub fn allow_reset_links(
+    db: &Database,
+    login: &str,
+    ctx: &WriteContext,
+) -> Result<AdminAccountDocument, Problem> {
+    let parsed = Login::parse(login).map_err(|_not_a_login| not_found(login))?;
+    let (_change, account) = db
+        .allow_reset_links(&parsed, ctx)
+        .map_err(|error| Problem::database(&error))?
+        .ok_or_else(|| not_found(login))?;
+    document(&account)
 }
 
 /// `GET /api/v1/admin/users`.

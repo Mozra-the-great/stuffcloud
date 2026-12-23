@@ -103,6 +103,11 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "audit_log_indexes",
         sql: include_str!("../migrations/0015_audit_log_by_age.sql"),
     },
+    Migration {
+        version: 16,
+        name: "former_admins",
+        sql: include_str!("../migrations/0016_former_admins.sql"),
+    },
 ];
 
 /// What [`migrate`] did.
@@ -546,7 +551,7 @@ mod tests {
         let _ = conn.execute(link, params![2, 1]).unwrap();
         let _ = conn.execute(link, params![3, None::<i64>]).unwrap();
         let report = migrate(&mut conn, MIGRATIONS).unwrap();
-        assert_eq!(report.applied, vec![10, 11, 12, 13, 14, 15]);
+        assert_eq!(report.applied, vec![10, 11, 12, 13, 14, 15, 16]);
         let origins: Vec<(i64, String)> = {
             let mut statement = conn
                 .prepare("SELECT user_id, origin FROM password_resets ORDER BY user_id")
@@ -582,5 +587,55 @@ mod tests {
             recorded_checksum(&conn, 10).unwrap(),
             Some(checksum(MIGRATIONS[9].sql))
         );
+    }
+
+    /// Migration 16 (#388): who was an admin and is none now is marked, with the time of the last
+    /// demotion; nobody else is.
+    #[test]
+    fn the_former_admin_migration_reads_the_audit_log() {
+        let mut conn = memory();
+        assert_eq!(migrate(&mut conn, &MIGRATIONS[..15]).unwrap().version, 15);
+        for (login, kind, role) in [
+            ("demoted", "person", "user"),
+            ("twice", "person", "moderator"),
+            ("back", "person", "admin"),
+            ("never", "person", "user"),
+            ("robot", "service", "user"),
+        ] {
+            let _ = conn
+                .execute(
+                    "INSERT INTO users (login, kind, role, created_at, updated_at)
+                     VALUES (?1, ?2, ?3, 1, 1)",
+                    [login, kind, role],
+                )
+                .unwrap();
+        }
+        for (at, key, action, before) in [
+            (10, "1", "user.role_changed", "admin"),
+            (20, "2", "user.role_changed", "admin"),
+            (30, "2", "user.role_changed", "admin"),
+            (40, "2", "user.role_changed", "user"),
+            (50, "3", "user.role_changed", "admin"),
+            (60, "4", "user.role_changed", "moderator"),
+            (70, "4", "user.disabled", "admin"),
+            (80, "5", "user.role_changed", "admin"),
+        ] {
+            let _ = conn
+                .execute(
+                    "INSERT INTO audit_log (at, action, kind, key, before)
+                     VALUES (?1, ?2, 'user', ?3, ?4)",
+                    params![at, action, key, before],
+                )
+                .unwrap();
+        }
+        assert_eq!(migrate(&mut conn, MIGRATIONS).unwrap().version, 16);
+        let marks: Vec<Option<i64>> = conn
+            .prepare("SELECT admin_until FROM users ORDER BY id")
+            .unwrap()
+            .query_map([], |row| row.get(0))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        assert_eq!(marks, [Some(10), Some(30), None, None, None]);
     }
 }

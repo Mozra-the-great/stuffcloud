@@ -208,6 +208,7 @@ fn an_account_shows_its_details() {
             disabled_at: None,
             has_password: true,
             second_factor: false,
+            admin_until: None,
         }
     );
     assert_eq!(
@@ -219,6 +220,7 @@ fn an_account_shows_its_details() {
             disabled_at: None,
             has_password: false,
             second_factor: false,
+            admin_until: None,
         }
     );
     assert_eq!(db.person(&login("robot")).unwrap(), None);
@@ -1140,4 +1142,189 @@ proptest! {
             logins.into_iter().filter(|name| name.contains(&search)).collect();
         prop_assert_eq!(found, expected);
     }
+}
+
+// ----- An account that was an admin (#388) -----
+
+const MODERATOR: AdminAccountSpec = AdminAccountSpec {
+    role: Role::Moderator,
+    state: AccountState::Active,
+};
+
+fn put_at(db: &Database, name: &str, spec: AdminAccountSpec, now: i64) {
+    let outcome = db
+        .put_person(
+            &login(name),
+            spec,
+            None,
+            &Preconditions::default(),
+            &WriteContext {
+                now,
+                actor: None,
+                dry_run: false,
+            },
+        )
+        .unwrap();
+    let _ended = done(&outcome);
+}
+
+/// The answers to an admin and to a mail request that ask for a link, at `now`.
+fn asked(db: &Database, name: &str, now: i64) -> (ResetIssue, MailedReset) {
+    let by_admin = db
+        .issue_password_reset(
+            &login(name),
+            &hash(90),
+            Some((1, "user:1/session")),
+            now + 9,
+            now,
+        )
+        .unwrap();
+    let by_mail = db
+        .issue_password_reset_for_mail(&Identifier::Login(login(name)), &hash(91), now + 9, now, 0)
+        .unwrap();
+    (by_admin, by_mail)
+}
+
+/// The mark comes with every way out of the role, stays through every other change and goes only
+/// with a promotion (then the role itself protects the account) or by the operator.
+#[test]
+fn an_account_that_was_an_admin_stays_marked() {
+    let (_dir, db) = db();
+    let _root = person(&db, "root", Role::Admin);
+    let _alice = person(&db, "alice", Role::User);
+    let mark = |db: &Database| read(db, "alice").admin_until;
+    for (at, spec, expected) in [
+        (1, MODERATOR, None),
+        (2, USER, None),
+        (3, ADMIN, None),
+        (4, off(Role::Admin), None),
+        (5, off(Role::User), Some(5)),
+        (6, USER, Some(5)),
+        (7, MODERATOR, Some(5)),
+        (8, USER, Some(5)),
+        (9, ADMIN, None),
+        (10, MODERATOR, Some(10)),
+    ] {
+        put_at(&db, "alice", spec, at);
+        assert_eq!(mark(&db), expected, "{at}");
+    }
+    assert_eq!(
+        asked(&db, "alice", LATER),
+        (ResetIssue::FormerAdmin, MailedReset::AdminAccount)
+    );
+    // The operator's link works, for the marked account as for an admin.
+    let user = read(&db, "alice").user;
+    assert_eq!(
+        db.issue_password_reset(&login("alice"), &hash(92), None, LATER + 9, LATER)
+            .unwrap(),
+        ResetIssue::Issued(user.clone())
+    );
+    assert_eq!(
+        db.redeem_password_reset(&hash(92), "another-stored-password", LATER)
+            .unwrap(),
+        Some(user)
+    );
+    assert_eq!(
+        mark(&db),
+        Some(10),
+        "a new password says nothing about the past"
+    );
+}
+
+/// A link that is there although the account is marked (a row of an older build) opens nothing.
+#[test]
+fn a_link_that_is_not_the_operators_does_not_reach_a_marked_account() {
+    let (_dir, db) = db();
+    let root = person(&db, "root", Role::Admin);
+    let alice = person(&db, "alice", Role::User);
+    let _issued = db
+        .issue_password_reset(&login("alice"), &hash(93), Some((root.id, "a")), LATER, NOW)
+        .unwrap();
+    assert!(db.password_reset_target(&hash(93), NOW).unwrap().is_some());
+    let _rows = db
+        .lock()
+        .unwrap()
+        .execute("UPDATE users SET admin_until = 1 WHERE id = ?1", [alice.id])
+        .unwrap();
+    assert_eq!(db.password_reset_target(&hash(93), NOW).unwrap(), None);
+    assert_eq!(db.redeem_password_reset(&hash(93), "x", NOW).unwrap(), None);
+}
+
+#[test]
+fn the_operator_takes_the_mark_away() {
+    let (_dir, db) = db();
+    let _root = person(&db, "root", Role::Admin);
+    let alice = person(&db, "alice", Role::Admin);
+    let _robot = db
+        .create_user("robot", UserKind::Service, Role::User, None, NOW)
+        .unwrap();
+    put_at(&db, "alice", USER, NOW);
+    let rows = db.audit_log().unwrap().len();
+    let allow =
+        |name: &str, dry_run: bool| db.allow_reset_links(&login(name), &ctx(dry_run)).unwrap();
+    let (change, account) = allow("alice", true).unwrap();
+    assert_eq!((change, account.admin_until), (Change::Updated, None));
+    assert_eq!(read(&db, "alice").admin_until, Some(NOW), "a dry run");
+    assert_eq!(db.audit_log().unwrap().len(), rows);
+    let (change, account) = allow("alice", false).unwrap();
+    assert_eq!(change, Change::Updated);
+    assert_eq!(account, read(&db, "alice"));
+    assert_eq!((account.admin_until, account.updated_at), (None, LATER));
+    let (change, account) = allow("alice", false).unwrap();
+    assert_eq!((change, account.updated_at), (Change::Unchanged, LATER));
+    assert_eq!(
+        trail(&db, rows),
+        [format!(" user.reset_allowed user:{} >", alice.id)]
+    );
+    assert!(allow("robot", false).is_none() && allow("nobody", false).is_none());
+    assert!(matches!(
+        asked(&db, "alice", LATER).0,
+        ResetIssue::Issued(_)
+    ));
+}
+
+/// Only an admin invites, so the invitations of an admin go with the role, whatever made them; those
+/// of others stay. The same for a service account.
+#[test]
+fn a_lower_role_takes_the_invitations_along() {
+    let (_dir, db) = db();
+    let root = person(&db, "root", Role::Admin);
+    let alice = person(&db, "alice", Role::Admin);
+    let robot = db
+        .create_user("robot", UserKind::Service, Role::Admin, None, NOW)
+        .unwrap();
+    for (byte, by, actor) in [
+        (60, root.id, "user:1/session"),
+        (61, alice.id, "user:2/session"),
+        (62, alice.id, "user:2/token:9"),
+        (63, robot.id, "user:3/token:8"),
+    ] {
+        let _id = db
+            .create_invitation(&hash(byte), None, by, actor, LATER + 9, NOW)
+            .unwrap();
+    }
+    let ended = done(&put(&db, "alice", MODERATOR));
+    assert_eq!(ended.invitations, 2);
+    let role = |role| {
+        let _written = db
+            .put_service_account(
+                &login("robot"),
+                role,
+                &Preconditions::default(),
+                &ctx(false),
+            )
+            .unwrap();
+        count(
+            &db,
+            "SELECT COUNT(*) FROM invitations WHERE created_by = ?1",
+            robot.id,
+        )
+    };
+    assert_eq!(role(Role::Admin), 1, "the same role");
+    assert_eq!(role(Role::User), 0);
+    assert_eq!(
+        count(&db, "SELECT COUNT(*) FROM invitations WHERE id > ?1", 0),
+        1,
+        "the one of root"
+    );
 }

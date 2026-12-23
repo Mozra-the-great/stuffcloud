@@ -679,7 +679,8 @@ pub(crate) fn set_rotated_cookies(
 /// # Errors
 ///
 /// An internal problem when the random source or the database fails (also for an unknown
-/// account); forbidden (and audited) for a service account, which has no interactive login.
+/// account); forbidden (and audited) for a service account, which has no interactive login; the
+/// answer to a failed login for a disabled account.
 pub async fn start_session(
     state: &AppState,
     parts: &Parts,
@@ -701,7 +702,7 @@ pub async fn start_session(
                 "service accounts have no interactive login; use an API token",
             ))
         }
-        Err(error) => Err(Problem::internal(&error)),
+        Err(error) => Err(Problem::database(&error)),
     }
 }
 

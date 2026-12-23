@@ -13,6 +13,7 @@ use stuffcloud_core::field::FieldError;
 use stuffcloud_db::{CredentialKind, DbError};
 use utoipa::ToSchema;
 
+use crate::accounts::INVALID_CREDENTIALS;
 use crate::auth::{session_ended, token_ended, token_reduced};
 
 /// Media type of problem documents.
@@ -52,6 +53,10 @@ pub enum ProblemKind {
     Conflict,
     /// 409: a limit of the instance is reached (for example pending invitations).
     LimitReached,
+    /// 409: the change would leave the instance without an admin who can log in (A-09).
+    LastAdmin,
+    /// 409: the change would be one of the role or the state of the caller's own account (A-09).
+    OwnAccount,
     /// 409: the instance has no mail set up (no `smtp` settings), so a feature that sends mail
     /// is not available.
     MailNotConfigured,
@@ -90,7 +95,11 @@ impl ProblemKind {
             | Self::SignupClosed
             | Self::SecondFactorLocked => StatusCode::FORBIDDEN,
             Self::NotFound => StatusCode::NOT_FOUND,
-            Self::Conflict | Self::LimitReached | Self::MailNotConfigured => StatusCode::CONFLICT,
+            Self::Conflict
+            | Self::LimitReached
+            | Self::LastAdmin
+            | Self::OwnAccount
+            | Self::MailNotConfigured => StatusCode::CONFLICT,
             Self::TooManyRequests => StatusCode::TOO_MANY_REQUESTS,
             Self::MethodNotAllowed => StatusCode::METHOD_NOT_ALLOWED,
             Self::PreconditionFailed => StatusCode::PRECONDITION_FAILED,
@@ -116,6 +125,8 @@ impl ProblemKind {
             Self::SecondFactorLocked => Some("second-factor-locked"),
             Self::Conflict => Some("conflict"),
             Self::LimitReached => Some("limit-reached"),
+            Self::LastAdmin => Some("last-admin"),
+            Self::OwnAccount => Some("own-account"),
             Self::MailNotConfigured => Some("mail-not-configured"),
             Self::TooManyRequests => Some("too-many-requests"),
             Self::Forbidden => Some("forbidden"),
@@ -155,6 +166,8 @@ impl ProblemKind {
             Self::SecondFactorLocked => "Second factor locked",
             Self::Conflict => "Conflict",
             Self::LimitReached => "Limit reached",
+            Self::LastAdmin => "Last admin",
+            Self::OwnAccount => "Own account",
             Self::MailNotConfigured => "Mail not configured",
             Self::TooManyRequests => "Too many requests",
             Self::Forbidden => "Forbidden",
@@ -338,13 +351,18 @@ impl Problem {
 
     /// The answer to an error of the database: 401 when the credential of the request ended while it
     /// ran ([`DbError::CredentialEnded`], the one place that maps it, #327), 403 when its API token
-    /// lost a permission meanwhile ([`DbError::PermissionsReduced`], #334), otherwise an internal error.
+    /// lost a permission meanwhile ([`DbError::PermissionsReduced`], #334), the 401 of a failed login
+    /// when it would have started a session for a disabled account, otherwise an internal error.
     #[must_use]
     pub fn database(error: &DbError) -> Self {
         match error {
             DbError::CredentialEnded(CredentialKind::Session) => session_ended(),
             DbError::CredentialEnded(CredentialKind::Token) => token_ended(),
             DbError::PermissionsReduced => token_reduced(),
+            // Whatever proved who the person is: the answer does not say that the account exists.
+            DbError::AccountDisabled(_) => {
+                Self::with_detail(ProblemKind::InvalidCredentials, INVALID_CREDENTIALS)
+            }
             other => Self::internal(other),
         }
     }
@@ -389,7 +407,7 @@ mod tests {
 
     use super::*;
 
-    const ALL: [ProblemKind; 23] = [
+    const ALL: [ProblemKind; 25] = [
         ProblemKind::BadRequest,
         ProblemKind::MalformedBody,
         ProblemKind::Unauthenticated,
@@ -402,6 +420,8 @@ mod tests {
         ProblemKind::NotFound,
         ProblemKind::Conflict,
         ProblemKind::LimitReached,
+        ProblemKind::LastAdmin,
+        ProblemKind::OwnAccount,
         ProblemKind::MailNotConfigured,
         ProblemKind::MethodNotAllowed,
         ProblemKind::PreconditionFailed,

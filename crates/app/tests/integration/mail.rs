@@ -430,6 +430,12 @@ async fn every_login_gets_the_same_answer_and_only_a_person_with_an_address_gets
         .db
         .create_user("robot", UserKind::Service, Role::User, None, EPOCH)
         .unwrap();
+    // Nor does a disabled account get one (#39).
+    let gone = account(&app, "gone", Some("gone@example.org"), Role::User).await;
+    app.sql(&format!(
+        "UPDATE users SET disabled_at = 1 WHERE id = {}",
+        gone.id
+    ));
     configure(&app, &admin_session).await;
     let mut answers = Vec::new();
     for (index, who) in [
@@ -441,6 +447,8 @@ async fn every_login_gets_the_same_answer_and_only_a_person_with_an_address_gets
         "robot",
         "nobody@example.org",
         "boss@example.org",
+        "gone",
+        "gone@example.org",
         "not a login!",
         "a@b",
     ]

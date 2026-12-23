@@ -10,6 +10,10 @@ use utoipa::OpenApi;
 use utoipa::openapi::OpenApi as Document;
 
 use crate::accounts::{self, AccountProfile};
+use crate::admin_accounts::{
+    self, AdminAccountDocument, AdminAccountEnded, AdminAccountList, AdminAccountMeta,
+    AdminAccountWritten,
+};
 use crate::health::{self, HealthStatus};
 use crate::invitations::{self, InvitationCreated, InvitationList, InvitationView, ResetLink};
 use crate::mail_api::{self, Features};
@@ -30,6 +34,7 @@ use crate::tokens::{
 use stuffcloud_core::account::{
     InvitationRequest, LoginRequest, PasswordChangeRequest, PasswordResetRequest, RegisterRequest,
 };
+use stuffcloud_core::admin_account::{AccountState, AdminAccountSpec};
 use stuffcloud_core::api_token::{ServiceAccountSpec, TokenSpec};
 use stuffcloud_core::mail::ResetMailRequest;
 use stuffcloud_core::second_factor::{SecondFactorLoginRequest, StepUpRequest, TotpConfirmRequest};
@@ -68,6 +73,9 @@ use stuffcloud_core::second_factor::{SecondFactorLoginRequest, StepUpRequest, To
         invitations::list_invitations,
         invitations::revoke_invitation,
         invitations::create_reset_link,
+        admin_accounts::list_users,
+        admin_accounts::get_user,
+        admin_accounts::put_user,
         settings::get_reserved_names,
         settings::put_reserved_names,
         settings::delete_reserved_names,
@@ -146,13 +154,20 @@ use stuffcloud_core::second_factor::{SecondFactorLoginRequest, StepUpRequest, To
         ServiceAccountDocument,
         ServiceAccountList,
         ServiceAccountWritten,
+        AdminAccountSpec,
+        AccountState,
+        AdminAccountMeta,
+        AdminAccountDocument,
+        AdminAccountList,
+        AdminAccountEnded,
+        AdminAccountWritten,
     )),
     tags(
         (name = "operations", description = "Probes, metrics and the API description"),
         (name = "auth", description = "Sessions, the CSRF token, login with a second factor, step-up, registration and password reset (SPEC 5.5 and 6)"),
         (name = "account", description = "The caller's own account: profile, password, authenticator and recovery codes (SPEC 6)"),
         (name = "tokens", description = "The caller's own API tokens (SPEC 10.4, ADR 0023)"),
-        (name = "admin", description = "Administration: invitations, reset links, every account's API tokens and service accounts (SPEC 6 and 10.4)"),
+        (name = "admin", description = "Administration: the accounts of persons, invitations, reset links, every account's API tokens and service accounts (SPEC 6 and 10.4)"),
         (name = "settings", description = "Instance-wide settings groups (SPEC 10.3)"),
     ),
 )]

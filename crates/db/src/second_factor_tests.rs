@@ -58,6 +58,24 @@ fn session(db: &Database, user: &User, token: u8) -> i64 {
     .id
 }
 
+/// A session in a database whose schema is older than this build, which starts none there.
+fn old_session(db: &Database, user: &User, token: u8) -> i64 {
+    let conn = db.lock().unwrap();
+    let _rows = conn
+        .execute(
+            "INSERT INTO sessions (token_hash, csrf_hash, user_id, created_at, last_seen_at)
+             VALUES (?1, ?2, ?3, ?4, ?4)",
+            params![
+                &hash(token)[..],
+                &hash(token.wrapping_add(100))[..],
+                user.id,
+                NOW
+            ],
+        )
+        .unwrap();
+    conn.last_insert_rowid()
+}
+
 fn secret() -> Secret {
     Secret::from_bytes(*b"12345678901234567890")
 }
@@ -3053,12 +3071,14 @@ fn migrations_five_and_six_keep_the_rows_of_an_existing_database() {
     assert_eq!(report.applied, vec![1, 2, 3, 4]);
     let alice = person(&db, "alice");
     let bob = person(&db, "bob");
-    let alice_session = session(&db, &alice, 1);
-    let bob_session = session(&db, &bob, 2);
+    let alice_session = old_session(&db, &alice, 1);
+    let bob_session = old_session(&db, &bob, 2);
     let old_codes = recovery_set(1);
     insert_version_four_rows(&db, &alice, &bob, &old_codes);
 
     run_migrations_five_and_six(&db, [&alice, &bob]);
+    // This build reads the rows only with its whole schema.
+    let _report = db.migrate().unwrap();
 
     // The rows are what they were.
     assert_eq!(

@@ -58,6 +58,9 @@ permission; it grants only what it has itself (A-08, ADR 0023).
 | GET | `/api/v1/admin/service-accounts/{login}` | `admin:users:read` |
 | PUT | `/api/v1/admin/service-accounts/{login}` | `admin:users:write` |
 | GET | `/api/v1/admin/tokens` | `admin:tokens:read` |
+| GET | `/api/v1/admin/users` | `admin:users:read` |
+| GET | `/api/v1/admin/users/{login}` | `admin:users:read` |
+| PUT | `/api/v1/admin/users/{login}` | `admin:users:write` with step-up |
 | POST | `/api/v1/admin/users/{login}/password-reset` | `admin:users:write` with step-up |
 | DELETE | `/api/v1/admin/users/{login}/tokens` | `admin:tokens:write` |
 | GET | `/api/v1/admin/users/{login}/tokens` | `admin:tokens:read` |

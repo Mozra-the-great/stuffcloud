@@ -27,6 +27,7 @@ use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use stuffcloud_core::account::{Email, Identifier, Login};
 use stuffcloud_core::session::{HOUR_MS, Role, Timeouts, UserKind};
 
+use crate::admin_accounts::is_disabled;
 use crate::auth::{
     NewSession, Session, USER_KIND, User, actor, audit, end_all, insert_session, read_user,
     user_from,
@@ -149,6 +150,9 @@ pub enum ResetIssue {
     /// admin accounts come only from the operator's command line, so a stolen admin session
     /// cannot take over another admin account (#147).
     AdminAccount,
+    /// The account is disabled: a link would not work until it is enabled, and none is left
+    /// waiting for that moment.
+    Disabled,
 }
 
 /// Result of [`Database::issue_password_reset_for_mail`]. Everything but `Issued` means that no
@@ -170,6 +174,8 @@ pub enum MailedReset {
     /// The account is an admin: its links come only from the operator's command line, so a
     /// hijacked mailbox is not enough to take over an admin account.
     AdminAccount,
+    /// The account is disabled.
+    Disabled,
     /// The account has no e-mail address.
     NoAddress,
     /// The account gets no mail now, and nothing is changed: a token was issued for it less than
@@ -267,11 +273,13 @@ pub enum PasswordLogin {
     PasswordChanged,
 }
 
-/// The stored password (its PHC string) of an account, if it has one.
+/// The stored password (its PHC string) of an account, if it has one. A disabled account counts as
+/// one without a password, also when it was disabled after the password was checked.
 pub(crate) fn stored_password(conn: &Connection, user_id: i64) -> Result<Option<String>, DbError> {
     Ok(conn
         .query_row(
-            "SELECT data FROM credentials WHERE user_id = ?1 AND kind = 'password'",
+            "SELECT c.data FROM credentials c JOIN users u ON u.id = c.user_id
+             WHERE c.user_id = ?1 AND c.kind = 'password' AND u.disabled_at IS NULL",
             [user_id],
             |row| row.get(0),
         )
@@ -290,7 +298,9 @@ pub enum PasswordChange {
     PasswordChanged,
 }
 
-/// Reads an account and its password by login name or e-mail address.
+/// Reads an account and its password by login name or e-mail address. The password of a disabled
+/// account is not returned: its login then does what one of an account without a password does, with
+/// the same answer after the same work.
 pub(crate) fn read_record(
     conn: &Connection,
     identifier: &Identifier,
@@ -301,7 +311,8 @@ pub(crate) fn read_record(
     };
     let sql = format!(
         "SELECT u.id, u.login, u.kind, u.role, u.created_at, c.data
-         FROM users u LEFT JOIN credentials c ON c.user_id = u.id AND c.kind = 'password'
+         FROM users u LEFT JOIN credentials c
+              ON c.user_id = u.id AND c.kind = 'password' AND u.disabled_at IS NULL
          WHERE u.{column} = ?1"
     );
     let row: Option<(i64, String, String, String, i64, Option<String>)> = conn
@@ -818,6 +829,9 @@ impl Database {
         if user.role == Role::Admin && requested_by.is_some() {
             return Ok(ResetIssue::AdminAccount);
         }
+        if is_disabled(&tx, user.id)? {
+            return Ok(ResetIssue::Disabled);
+        }
         let created_by = requested_by.map(|(admin_id, _actor)| admin_id);
         let _rows = tx.execute(
             "INSERT INTO password_resets
@@ -870,6 +884,9 @@ impl Database {
         }
         if user.role == Role::Admin {
             return Ok(MailedReset::AdminAccount);
+        }
+        if is_disabled(&tx, user.id)? {
+            return Ok(MailedReset::Disabled);
         }
         let email: Option<String> =
             tx.query_row("SELECT email FROM users WHERE id = ?1", [user.id], |row| {

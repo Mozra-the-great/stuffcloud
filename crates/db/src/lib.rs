@@ -10,6 +10,8 @@
 //!   rotation, logout, the session cap, and the security events of the audit log.
 //! - [`accounts`] holds local accounts (A-03): passwords, registration, invitations and
 //!   password reset tokens.
+//! - [`admin_accounts`] is what an admin does with the accounts of persons (A-09): the list, the
+//!   role, disabling and enabling, and the rule that one usable admin always remains.
 //! - [`files`] keeps the database files owner-only on Unix and reports the ones that stay
 //!   readable by others (#284).
 //! - [`second_factor`] holds the second factor (A-05): the TOTP credential and its replay
@@ -23,6 +25,7 @@
 //! write takes the time as an argument, which keeps it deterministic under test.
 
 pub mod accounts;
+pub mod admin_accounts;
 pub mod auth;
 pub mod caller;
 pub mod files;
@@ -41,6 +44,7 @@ pub use accounts::{
     CheckedLogin, Invitation, InvitationOutcome, MAX_MAILED_PER_HOUR, MailedReset, NewAccount,
     PasswordChange, PasswordLogin, PasswordRecord, Profile, Registration, ResetIssue, ResetOrigin,
 };
+pub use admin_accounts::{AccountDetails, AccountPage, Ended, PersonWrite};
 pub use auth::{
     NewSession, PresentedSession, RoleChange, Rotation, Session, SessionLookup, TOUCH_INTERVAL_MS,
     TokenHash, User, token_hash,
@@ -126,6 +130,9 @@ pub enum DbError {
     /// A service account cannot have a browser session (SPEC 10.4).
     #[error("account {0} is a service account and cannot log in interactively")]
     NoInteractiveLogin(i64),
+    /// An admin disabled the account ([`admin_accounts`]): no session starts for it.
+    #[error("account {0} is disabled")]
+    AccountDisabled(i64),
     /// A stored value is impossible for this build (the file was edited by hand).
     #[error("the database holds an invalid value: {0}")]
     Corrupt(&'static str),
@@ -293,12 +300,12 @@ pub(crate) mod tests {
             db.check_schema(),
             Err(DbError::SchemaOutdated {
                 found: 0,
-                expected: 10
+                expected: 11
             })
         ));
         assert_eq!(
             db.migrate().unwrap().applied,
-            vec![1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+            vec![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]
         );
         db.check_schema().unwrap();
         assert_eq!(db.migrate().unwrap().applied, Vec::<u32>::new());
@@ -373,6 +380,10 @@ pub(crate) mod tests {
         assert_eq!(
             DbError::NoInteractiveLogin(5).to_string(),
             "account 5 is a service account and cannot log in interactively"
+        );
+        assert_eq!(
+            DbError::AccountDisabled(6).to_string(),
+            "account 6 is disabled"
         );
         assert_eq!(
             DbError::CredentialEnded(CredentialKind::Session).to_string(),

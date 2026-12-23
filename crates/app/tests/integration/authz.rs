@@ -332,7 +332,7 @@ fn every_operation_of_the_document_has_a_declared_policy() {
 }
 
 /// Every declared route with the label of its requirement.
-const REQUIREMENTS: [(&str, &str, &str); 57] = [
+const REQUIREMENTS: [(&str, &str, &str); 60] = [
     ("/api/v1/account", "GET", "account:read"),
     (
         "/api/v1/account/password",
@@ -354,6 +354,14 @@ const REQUIREMENTS: [(&str, &str, &str); 57] = [
         "/api/v1/admin/invitations/{id}",
         "DELETE",
         "admin:users:write",
+    ),
+    ("/api/v1/admin/users", "GET", "admin:users:read"),
+    ("/api/v1/admin/users/{login}", "GET", "admin:users:read"),
+    // Whoever makes an admin makes a lasting one: never a token (ADR 0032).
+    (
+        "/api/v1/admin/users/{login}",
+        "PUT",
+        "admin:users:write (step-up)",
     ),
     (
         "/api/v1/admin/users/{login}/password-reset",

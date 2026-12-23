@@ -61,7 +61,7 @@ pub const SERVICE_ACCOUNTS_PATH: &str = "/admin/service-accounts";
 pub const SERVICE_ACCOUNT_PATH: &str = "/admin/service-accounts/{login}";
 
 /// The account behind a request (the guard admits only requests with one).
-fn caller(parts: &Parts) -> Result<User, Problem> {
+pub(crate) fn caller(parts: &Parts) -> Result<User, Problem> {
     Authentication::of(parts).user().cloned().ok_or_else(|| {
         Problem::with_detail(
             ProblemKind::Unauthenticated,
@@ -71,7 +71,7 @@ fn caller(parts: &Parts) -> Result<User, Problem> {
 }
 
 /// A JSON answer with an `ETag` header.
-fn with_etag(status: StatusCode, body: impl serde::Serialize, etag: &str) -> Response {
+pub(crate) fn with_etag(status: StatusCode, body: impl serde::Serialize, etag: &str) -> Response {
     let mut response = (status, Json(body)).into_response();
     if let Ok(value) = HeaderValue::from_str(etag) {
         let _previous = response.headers_mut().insert(ETAG, value);
@@ -82,7 +82,7 @@ fn with_etag(status: StatusCode, body: impl serde::Serialize, etag: &str) -> Res
 /// The answer to a write of a token or a service account: `result` and `dry_run` of the document
 /// `written` decide between 201 (a real create) and 200, and `etag` is the entity tag of the
 /// resource after the write (`None`: it is gone).
-fn written_response(
+pub(crate) fn written_response(
     result: WriteChange,
     dry_run: bool,
     etag: Option<String>,
@@ -119,7 +119,7 @@ fn service_response(written: ServiceAccountWritten) -> Response {
 
 /// The context of a write by the caller of `parts`: the audit actor names the account and the
 /// credential it used (a session or an API token, #299).
-fn write_context(state: &AppState, parts: &Parts) -> Result<WriteContext, Problem> {
+pub(crate) fn write_context(state: &AppState, parts: &Parts) -> Result<WriteContext, Problem> {
     let actor = Authentication::of(parts).actor().ok_or_else(|| {
         Problem::with_detail(
             ProblemKind::Unauthenticated,
@@ -134,7 +134,7 @@ fn write_context(state: &AppState, parts: &Parts) -> Result<WriteContext, Proble
 }
 
 /// Runs a token operation on the blocking pool.
-async fn run<T, F>(state: &AppState, operation: F) -> Result<T, Problem>
+pub(crate) async fn run<T, F>(state: &AppState, operation: F) -> Result<T, Problem>
 where
     T: Send + 'static,
     F: FnOnce(&stuffcloud_db::Database) -> Result<T, Problem> + Send + 'static,
@@ -144,7 +144,7 @@ where
 
 /// Runs a write of the request `parts` on the blocking pool, while its session or token still
 /// holds ([`AppState::db_as`]).
-async fn write<T, F>(state: &AppState, parts: &Parts, operation: F) -> Result<T, Problem>
+pub(crate) async fn write<T, F>(state: &AppState, parts: &Parts, operation: F) -> Result<T, Problem>
 where
     T: Send + 'static,
     F: FnOnce(&stuffcloud_db::Database) -> Result<T, Problem> + Send + 'static,

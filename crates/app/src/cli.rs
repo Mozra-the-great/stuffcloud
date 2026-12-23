@@ -35,12 +35,19 @@
 //! stuffcloud-app service-account put <login> <user|moderator|admin> [--dry-run]
 //! stuffcloud-app service-account delete <login> [--dry-run]
 //!                            service accounts (tokens only, no password)
+//! stuffcloud-app user list [--search <text>] [--role <role>] [--state <active|disabled>]
+//!                          [--limit <n>] [--after <login>]
+//! stuffcloud-app user get <login>
+//! stuffcloud-app user put <login> <user|moderator|admin> <active|disabled> [--dry-run]
+//!                            the accounts of persons (A-09): their role, and disabling or
+//!                            enabling them; the last admin who can log in stays
 //! stuffcloud-app version     print the version
 //! ```
 //!
 //! These host commands are the command line of this phase (ADR 0020 point 12, ADR 0023): they
-//! work on the database of the host, so they need a shell on it, and they cover every token and
-//! service-account operation of the API (a test keeps them in step with the OpenAPI document).
+//! work on the database of the host, so they need a shell on it, and they cover every token,
+//! service-account and account operation of the API (tests keep them in step with the OpenAPI
+//! document).
 //! The `stuffcloud` client over the API (H-13, #57) takes them over.
 //!
 //! Exit codes: `0` success, `1` failure (configuration, database, bootstrap, server, not
@@ -75,7 +82,7 @@ use crate::problem::Problem;
 use crate::state::{AppState, Clock, SystemClock};
 use crate::tokens::issued;
 use crate::tokens::{self, Grantor, Owner, TokenRequest, new_secret};
-use crate::{bootstrap, openapi, server, telemetry};
+use crate::{bootstrap, cli_user, openapi, server, telemetry};
 
 /// Success.
 pub const EXIT_OK: u8 = 0;
@@ -87,7 +94,7 @@ pub const EXIT_USAGE: u8 = 2;
 /// How long the health check waits for a connection and an answer.
 pub const HEALTHCHECK_TIMEOUT: Duration = Duration::from_secs(3);
 
-const USAGE: &str = "usage: stuffcloud-app [serve | healthcheck | openapi | permissions | reset-link <login> | 2fa-status <login> | 2fa-reset <login> | token list [<login>] | token get <login> <name> | token put <login> <name> [--scope <scope>]... [--expires <time>] [--dry-run] | token rotate <login> <name> [--dry-run] | token revoke <login> <name> [--dry-run] | token revoke-all <login> [--dry-run] | service-account list | service-account get <login> | service-account put <login> <role> [--dry-run] | service-account delete <login> [--dry-run] | version]";
+const USAGE: &str = "usage: stuffcloud-app [serve | healthcheck | openapi | permissions | reset-link <login> | 2fa-status <login> | 2fa-reset <login> | token list [<login>] | token get <login> <name> | token put <login> <name> [--scope <scope>]... [--expires <time>] [--dry-run] | token rotate <login> <name> [--dry-run] | token revoke <login> <name> [--dry-run] | token revoke-all <login> [--dry-run] | service-account list | service-account get <login> | service-account put <login> <role> [--dry-run] | service-account delete <login> [--dry-run] | user list [--search <text>] [--role <role>] [--state <state>] [--limit <n>] [--after <login>] | user get <login> | user put <login> <role> <state> [--dry-run] | version]";
 
 /// Runs the command given by `args` (without the program name).
 pub fn run<E: Environment + ?Sized>(
@@ -129,6 +136,9 @@ pub fn run<E: Environment + ?Sized>(
         [command, rest @ ..] if command == "service-account" => {
             resource_command(env, rest, service_account_work, out, err)
         }
+        [command, rest @ ..] if command == "user" => {
+            opened_command(env, |open| cli_user::work(open, rest), out, err)
+        }
         _ => usage(err),
     }
 }
@@ -138,7 +148,7 @@ const NOT_BOOTSTRAPPED: &str = "nothing was written: the instance has not comple
 
 /// Why a token or service-account command did not succeed.
 #[derive(Debug, Clone, PartialEq, Eq)]
-enum CommandError {
+pub(crate) enum CommandError {
     /// The arguments are not a command: print the usage (exit 2).
     Usage,
     /// A sentence for the operator (exit 1).
@@ -178,7 +188,7 @@ fn arguments(args: &[String]) -> Option<Arguments> {
 }
 
 /// A problem as one sentence for the operator, with every invalid field.
-fn problem_text(problem: &Problem) -> String {
+pub(crate) fn problem_text(problem: &Problem) -> String {
     let body = problem.body();
     let mut text = format!("{} ({})", body.title, body.status);
     if let Some(detail) = body.detail {
@@ -193,7 +203,7 @@ fn problem_text(problem: &Problem) -> String {
 }
 
 /// Pretty JSON of an answer (the documents of the API).
-fn json<T: serde::Serialize>(value: &T) -> Result<String, CommandError> {
+pub(crate) fn json<T: serde::Serialize>(value: &T) -> Result<String, CommandError> {
     serde_json::to_string_pretty(value)
         .map_err(|error| CommandError::Failed(format!("cannot render the answer: {error}")))
 }
@@ -226,7 +236,7 @@ fn open_for_writing<E: Environment + ?Sized>(env: &E) -> Result<Database, String
 }
 
 /// The write context of a command: now, no account as the actor (the operator), the dry run.
-fn operator_context(dry_run: bool) -> WriteContext {
+pub(crate) fn operator_context(dry_run: bool) -> WriteContext {
     WriteContext {
         now: SystemClock.now_millis(),
         actor: None,
@@ -236,9 +246,9 @@ fn operator_context(dry_run: bool) -> WriteContext {
 
 /// Opens the database when a command needs it (so a usage error never touches it): to read, or to
 /// write.
-struct Opener<'a> {
-    read: &'a dyn Fn() -> Result<Database, String>,
-    write: &'a dyn Fn() -> Result<Database, String>,
+pub(crate) struct Opener<'a> {
+    pub(crate) read: &'a dyn Fn() -> Result<Database, String>,
+    pub(crate) write: &'a dyn Fn() -> Result<Database, String>,
 }
 
 /// The work of a token or service-account command: the answer as text.
@@ -255,11 +265,22 @@ fn resource_command<E: Environment + ?Sized>(
     let Some(parsed) = arguments(args) else {
         return usage(err);
     };
+    opened_command(env, |open| work(open, &parsed), out, err)
+}
+
+/// Runs a command that opens the database itself, once its arguments are known to be right, and
+/// prints its answer.
+fn opened_command<E: Environment + ?Sized>(
+    env: &E,
+    work: impl FnOnce(&Opener<'_>) -> Result<String, CommandError>,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> u8 {
     let open = Opener {
         read: &|| open_database(env),
         write: &|| open_for_writing(env),
     };
-    match work(&open, &parsed) {
+    match work(&open) {
         Ok(text) => {
             report(out, &text);
             EXIT_OK
@@ -430,6 +451,10 @@ fn reset_link<E: Environment + ?Sized>(env: &E, login: &str) -> Result<String, S
         // Only the API is refused links for admin accounts; the command line has no actor.
         Issued::AdminAccount => Err(format!(
             "{:?} is an admin account; its link was refused",
+            login.as_str()
+        )),
+        Issued::Disabled => Err(format!(
+            "{0:?} is disabled, and a link would not let it in; enable it first: stuffcloud-app user put {0} <role> active",
             login.as_str()
         )),
     }

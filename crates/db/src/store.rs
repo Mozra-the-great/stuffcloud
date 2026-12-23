@@ -166,6 +166,10 @@ pub struct AuditEntry {
     pub key: String,
     /// `resource` (a change of a resource) or `security` (an auth event).
     pub category: String,
+    /// The value before a change of the role or the state of an account ([`crate::auth`]).
+    pub before: Option<String>,
+    /// The value after it.
+    pub after: Option<String>,
 }
 
 /// Result of [`Database::bootstrap`].
@@ -388,7 +392,8 @@ impl Database {
     pub fn audit_log(&self) -> Result<Vec<AuditEntry>, DbError> {
         let conn = self.lock()?;
         let mut statement = conn.prepare(
-            "SELECT id, at, actor, action, kind, key, category FROM audit_log ORDER BY id",
+            "SELECT id, at, actor, action, kind, key, category, before, after
+             FROM audit_log ORDER BY id",
         )?;
         let rows = statement.query_map([], |row| {
             Ok(AuditEntry {
@@ -399,6 +404,8 @@ impl Database {
                 kind: row.get(4)?,
                 key: row.get(5)?,
                 category: row.get(6)?,
+                before: row.get(7)?,
+                after: row.get(8)?,
             })
         })?;
         Ok(rows.collect::<Result<_, _>>()?)

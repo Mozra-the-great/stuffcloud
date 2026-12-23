@@ -153,7 +153,7 @@ export async function withoutPasskeys(page: Page, why: 'unsupported' | 'insecure
   }, why);
 }
 
-interface VirtualAuthenticator {
+export interface VirtualAuthenticator {
   /** Whether the person confirms (PIN, fingerprint) at the next prompts. */
   readonly verify: (yes: boolean) => Promise<void>;
   /** How many passkeys are on the device. */

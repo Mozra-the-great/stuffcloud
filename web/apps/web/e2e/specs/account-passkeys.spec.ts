@@ -9,6 +9,7 @@ import {
   stubPasskeys,
   stubState,
   virtualAuthenticator,
+  type VirtualAuthenticator,
   withoutPasskeys,
 } from '../support/passkeys.ts';
 import { expectNoHorizontalScroll } from '../support/reflow.ts';
@@ -52,17 +53,25 @@ test.describe('with an authenticator', () => {
     },
   });
 
-  // Chromium: its own WebAuthn with a virtual authenticator. Firefox has none, so the stub answers there.
-  test('add one, sign in with it, confirm with it and remove it, with the keyboard alone', async ({
+  /** Chromium: its own WebAuthn with a virtual authenticator. Firefox has none, so the stub answers there. */
+  async function authenticator(
+    page: Page,
+    browserName: string,
+  ): Promise<VirtualAuthenticator | undefined> {
+    if (browserName === 'chromium') {
+      return virtualAuthenticator(page);
+    }
+    await stubPasskeys(page);
+    return undefined;
+  }
+
+  test('add the first one, with the keyboard alone', async ({
     page,
     api,
     a11y,
     browserName,
   }, testInfo) => {
-    const device = browserName === 'chromium' ? await virtualAuthenticator(page) : undefined;
-    if (device === undefined) {
-      await stubPasskeys(page);
-    }
+    const device = await authenticator(page, browserName);
     api.signedIn = true;
     await page.goto('/account');
     await page.getByRole('link', { name: 'Manage passkeys' }).focus();
@@ -108,6 +117,23 @@ test.describe('with an authenticator', () => {
       await hit(page, 'Cancel');
       await expect(step(page, 'Your passkeys')).toBeFocused();
     }
+  });
+
+  test('sign in with it, confirm with it and remove it, with the keyboard alone', async ({
+    page,
+    api,
+    a11y,
+    browserName,
+  }) => {
+    const device = await authenticator(page, browserName);
+    api.signedIn = true;
+    api.fresh = true;
+    await page.goto(PATH);
+    await button(page, 'Add a passkey').click();
+    await nameField(page).fill('Laptop');
+    await page.keyboard.press('Enter');
+    await button(page, 'I have saved them').click();
+    await expect(step(page, 'Your passkeys')).toBeFocused();
 
     // Alone, without a name and a password.
     await page.getByRole('link', { name: 'Back to the account' }).click();

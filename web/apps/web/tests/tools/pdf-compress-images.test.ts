@@ -253,6 +253,10 @@ describe('candidateOf: what is taken on', () => {
     for (const channels of [1, 2, 4]) {
       expect(await over(icc, jpegHeader(channels)), String(channels)).toBeUndefined();
     }
+    // A calibrated space has no profile but says the same: three components.
+    const calibrated = context.obj(['CalRGB', {}]);
+    expect(await over(calibrated, jpegHeader(3))).toMatchObject({ space: calibrated });
+    expect(await over(calibrated, jpegHeader(1))).toBeUndefined();
     // No JPEG at all.
     expect(await over(icc, new Uint8Array(MIN_STREAM_BYTES))).toBeUndefined();
     // In device colours every reader goes by the file.

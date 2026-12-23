@@ -76,28 +76,35 @@ const PROFILE_RGB = 'RGB ';
 /** The most that is unpacked to see the first bytes of a profile: the first block of its Flate stream, which can be all of it. */
 const MAX_PROFILE_BYTES = 4 * 1024 * 1024;
 
-/**
- * Whether the profile is one for red, green and blue. When it is of another kind than the number of its components
- * says, or cannot be read, programs do not agree on what the picture looks like. Only the header is read.
- */
-function isRgbProfile(context: PDFContext, profile: PDFObject | undefined): boolean {
-  const data = bytesOf(context, profile);
+/** The first bytes of a profile, as many as its kind of colours needs; none when it cannot be read. */
+function profileHeader(context: PDFContext, profile: PDFObject | undefined): Uint8Array {
+  const nothing = new Uint8Array(0);
+  const data = bytesOf(context, profile) ?? nothing;
+  if (data instanceof Uint8Array) {
+    return data;
+  }
   try {
-    const header =
-      data instanceof PDFRawStream
-        ? inflate(data, MAX_PROFILE_BYTES, PROFILE_COLOURS + PROFILE_RGB.length)
-        : data;
-    return header !== undefined && startsWith(header, PROFILE_COLOURS, PROFILE_RGB);
+    return inflate(data, MAX_PROFILE_BYTES, PROFILE_COLOURS + PROFILE_RGB.length);
   } catch {
-    return false;
+    return nothing;
   }
 }
 
-/** The number of components of the profile of an `ICCBased` colour space; `undefined` for one this tool cannot trust. */
-function profileComponents(context: PDFContext, space: PDFArray): number | undefined {
+/**
+ * How many components the profile of an `ICCBased` colour space has, for the ones the compressor can keep: three when
+ * its header says so too (when it does not, or cannot be read, a reader has to guess what the picture looks like), or
+ * four. A grey profile is not one of them: the new picture has three components, and there is no colour space
+ * that is known to show the same grey with them.
+ */
+function profileComponents(context: PDFContext, space: PDFArray): 3 | 4 | undefined {
   const profile = lookupAs(context, space.get(1), isStream);
   const count = lookupAs(context, profile?.dict.get(PDFName.of('N')), isNumber)?.asNumber();
-  return count === 3 && !isRgbProfile(context, profile) ? undefined : count;
+  if (count === 3) {
+    return startsWith(profileHeader(context, profile), PROFILE_COLOURS, PROFILE_RGB)
+      ? 3
+      : undefined;
+  }
+  return count === 4 ? 4 : undefined;
 }
 
 /** The kind of a colour space written as an array: its first entry. */
@@ -105,7 +112,7 @@ function familyOf(context: PDFContext, space: PDFArray): string | undefined {
   return lookupAs(context, space.get(0), isName)?.decodeText();
 }
 
-/** A colour space the compressor can read, and the samples a pixel has in it: 1 for grey, 3 for red-green-blue, 4 for inks. */
+/** A colour space the compressor can read, and the samples a pixel has in it: 1 for device grey, 3 for red-green-blue, 4 for inks. */
 interface Space {
   readonly components: 1 | 3 | 4;
   /** The entry that names it, as the file has it: a reference stays one, and nothing of a profile is copied. */
@@ -130,16 +137,9 @@ function spaceOf(context: PDFContext, space: PDFObject): Space | undefined {
     return undefined;
   }
   const family = familyOf(context, found);
-  if (family === 'CalRGB') {
-    return { components: 3, space, device: false };
-  }
-  if (family === 'CalGray') {
-    return { components: 1, space, device: false };
-  }
-  const count = family === 'ICCBased' ? profileComponents(context, found) : undefined;
-  return count === 1 || count === 3 || count === 4
-    ? { components: count, space, device: false }
-    : undefined;
+  const components =
+    family === 'CalRGB' ? 3 : family === 'ICCBased' ? profileComponents(context, found) : undefined;
+  return components && { components, space, device: false };
 }
 
 /** How the samples of a picture become colours that a JPEG in RGB can hold. */
@@ -154,13 +154,13 @@ const GREY: Base = { components: 1, space: RGB.space };
 /**
  * The colour space a new RGB picture is given so that every colour stays what it was: a red-green-blue
  * space stays itself (with its profile), and a device grey is an equal part of device red, green and
- * blue. A grey with a profile or a curve of its own has no such space.
+ * blue. (A grey with a profile or a curve of its own has no such space: `spaceOf` does not take it.)
  */
 function baseOf(found: Space | undefined): Base | undefined {
   if (found?.components === 3) {
     return { components: 3, space: found.space };
   }
-  return found?.components === 1 && found.device ? GREY : undefined;
+  return found?.components === 1 ? GREY : undefined;
 }
 
 /** The base and the colours of an `Indexed` colour space; `undefined` for one that is not whole, or whose colours are not grey or RGB. */

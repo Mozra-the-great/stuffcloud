@@ -79,6 +79,10 @@ pub(crate) fn work(open: &Opener<'_>, args: &[String]) -> Result<String, Command
                 .map_err(failed)?,
             )
         }
+        (["allow-reset-links", login], [], dry_run) => json(
+            &admin_accounts::allow_reset_links(&(open.write)()?, login, &operator_context(dry_run))
+                .map_err(failed)?,
+        ),
         _ => Err(CommandError::Usage),
     }
 }

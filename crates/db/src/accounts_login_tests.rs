@@ -365,10 +365,9 @@ fn origins_have_stored_names_and_only_the_operator_reaches_an_admin() {
     ] {
         assert_eq!(origin.as_str(), name);
         assert_eq!(ResetOrigin::parse(name).unwrap(), origin);
-        assert!(origin.reaches(Role::User), "{name}");
-        assert!(origin.reaches(Role::Moderator), "{name}");
+        assert!(origin.reaches(false), "{name}");
         assert_eq!(
-            origin.reaches(Role::Admin),
+            origin.reaches(true),
             origin == ResetOrigin::Operator,
             "{name}"
         );

@@ -56,6 +56,9 @@ pub const RESET_LINK_PATH: &str = "/admin/users/{login}/password-reset";
 pub const ADMIN_RESET_REFUSED: &str =
     "reset links for admin accounts are issued only on the host: stuffcloud-app reset-link <login>";
 
+/// Why the API refuses a reset link for an account that was an admin (#388).
+pub const FORMER_ADMIN_RESET_REFUSED: &str = "this account was an admin, so its reset links are issued only on the host: stuffcloud-app reset-link <login>";
+
 /// The link of an invitation.
 #[must_use]
 pub fn invitation_link(app: &Origin, token: &Token) -> String {
@@ -312,6 +315,8 @@ pub enum Issued {
     ServiceAccount,
     /// An admin account: only the operator's command line issues its links.
     AdminAccount,
+    /// The account was an admin: the same, until the operator allows it again.
+    FormerAdmin,
     /// The account is disabled.
     Disabled,
 }
@@ -365,6 +370,7 @@ pub fn issue_reset_link(
         ResetIssue::UnknownUser => Issued::UnknownUser,
         ResetIssue::ServiceAccount => Issued::ServiceAccount,
         ResetIssue::AdminAccount => Issued::AdminAccount,
+        ResetIssue::FormerAdmin => Issued::FormerAdmin,
         ResetIssue::Disabled => Issued::Disabled,
     })
 }
@@ -407,6 +413,10 @@ async fn reset_inner(
             ProblemKind::Forbidden,
             ADMIN_RESET_REFUSED,
         )),
+        Issued::FormerAdmin => Err(Problem::with_detail(
+            ProblemKind::Forbidden,
+            FORMER_ADMIN_RESET_REFUSED,
+        )),
         Issued::Disabled => Err(Problem::with_detail(
             ProblemKind::Conflict,
             "the account is disabled; enable it first",
@@ -427,7 +437,7 @@ async fn reset_inner(
     responses(
         (status = 201, description = "The reset link; the token is shown only now and works once within 60 minutes", body = ResetLink),
         (status = 401, description = "Not authenticated", body = ProblemBody, content_type = "application/problem+json"),
-        (status = 403, description = "The account lacks the permission admin:users:write, the request is an API token's (only a browser session may ask), the session needs a fresh step-up (step-up-required), the account is a service account or an admin account (their links come only from `stuffcloud-app reset-link`), or the Origin or CSRF check failed", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 403, description = "The account lacks the permission admin:users:write, the request is an API token's (only a browser session may ask), the session needs a fresh step-up (step-up-required), the account is a service account, or it is or was an admin (its links come only from `stuffcloud-app reset-link`; `detail` says which), or the Origin or CSRF check failed", body = ProblemBody, content_type = "application/problem+json"),
         (status = 404, description = "No account has this login name", body = ProblemBody, content_type = "application/problem+json"),
     ),
 )]

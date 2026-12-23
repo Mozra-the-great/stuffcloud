@@ -175,6 +175,30 @@ fn wrong_values_and_service_accounts_are_named() {
     );
 }
 
+/// #388: the way out for an account that was an admin, only on the host.
+#[test]
+fn the_operator_allows_reset_links_again() {
+    let (_dir, env, _db) = instance();
+    for role in ["admin", "user"] {
+        let _changed = ok(&["user", "put", "alice", role, "active"], &env);
+    }
+    let until = |document: &Value| document["meta"]["admin_until"].is_string();
+    assert!(until(&ok(&["user", "get", "alice"], &env)));
+    let command = ["user", "allow-reset-links", "alice"];
+    assert!(!until(&ok(&[&command[..], &["--dry-run"]].concat(), &env)));
+    assert!(until(&ok(&["user", "get", "alice"], &env)));
+    let _link = call(&["reset-link", "alice"], &env);
+    assert!(!until(&ok(&command, &env)));
+    assert!(!until(&ok(&["user", "get", "alice"], &env)));
+    assert_eq!(
+        failed(&["user", "allow-reset-links", "nobody"], &env),
+        "Not found (404): no person has the login name \"nobody\""
+    );
+    // No route may do it: whoever wants the link would call it first.
+    let document = serde_json::to_string(&crate::openapi::document()).unwrap();
+    assert!(!document.contains("allow-reset") && !document.contains("allowReset"));
+}
+
 #[test]
 fn an_instance_before_its_first_start_is_only_read() {
     let (_dir, env, db) = migrated();
@@ -203,6 +227,8 @@ fn what_is_no_command_prints_the_usage() {
         &["user", "put", "alice", "admin"],
         &["user", "put", "alice", "admin", "active", "--limit", "1"],
         &["user", "delete", "alice"],
+        &["user", "allow-reset-links"],
+        &["user", "allow-reset-links", "alice", "--limit", "1"],
     ] {
         let (code, out, err) = call(args, &env);
         assert_eq!(code, EXIT_USAGE, "{args:?}: {err}");

@@ -138,7 +138,7 @@ async fn request_inner(state: &AppState, request: Request<Body>) -> Result<Respo
     ),
     request_body(content = ResetMailRequest, description = "The login name or e-mail address, and the language of the mail"),
     responses(
-        (status = 202, description = "Accepted: if the account exists, has an e-mail address, is not an admin and was not sent a link in the last 5 minutes, a mail with a reset link is on its way (the answer is the same for every account)"),
+        (status = 202, description = "Accepted: if the account exists, has an e-mail address, is not an admin and was not one (unless the operator allowed links for it again) and was not sent a link in the last 5 minutes, a mail with a reset link is on its way (the answer is the same for every account)"),
         (status = 400, description = "Malformed body", body = ProblemBody, content_type = "application/problem+json"),
         (status = 403, description = "Origin or CSRF check failed", body = ProblemBody, content_type = "application/problem+json"),
         (status = 409, description = "This instance sends no mail (mail-not-configured); ask an administrator for a link", body = ProblemBody, content_type = "application/problem+json"),

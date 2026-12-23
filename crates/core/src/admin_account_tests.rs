@@ -38,7 +38,7 @@ fn the_document_is_role_and_state() {
         r#"{"role":"moderator","state":"disabled"}"#
     );
     assert_eq!(AdminAccountSpec::FIELDS, ["role", "state"]);
-    assert!(parsed.validate().is_empty());
+    assert_eq!(parsed.validate(), []);
     for bad in [
         r#"{"role":"admin"}"#,
         r#"{"state":"active"}"#,

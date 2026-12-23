@@ -187,6 +187,8 @@ describe('the pages of the admin area', () => {
   it('have an address each, and a component', async () => {
     expect(ADMIN_PAGES.map(adminPath)).toEqual([
       '/admin/sign-up',
+      '/admin/mail',
+      '/admin/secrets',
       '/admin/reserved-names',
       '/admin/token-limits',
       '/admin/season',

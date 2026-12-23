@@ -1,5 +1,5 @@
 import type { Locator, Page } from '@playwright/test';
-import { ALICE, problem } from '../support/account-api.ts';
+import { ALICE, problem, SMTP, SMTP_PASSWORD } from '../support/account-api.ts';
 import { attachScreenshot, expect, test } from '../support/fixtures.ts';
 import { expectKeyboardOnly } from '../support/keyboard.ts';
 import { expectNoHorizontalScroll } from '../support/reflow.ts';
@@ -157,6 +157,89 @@ test('reserved names and the season', async ({ page, api, a11y }) => {
   expect(api.unknown).toEqual([]);
 });
 
+test('the mail server with a password, with the keyboard alone', async ({
+  page,
+  api,
+  a11y,
+}, testInfo) => {
+  await page.goto('/admin/mail');
+  await expect(button(page, 'Save')).toBeVisible();
+  await expect(page.getByRole('radio', { name: /^Enter a password/ })).toBeEnabled();
+  await a11y.check(page, 'mail server, none yet');
+  await expectKeyboardOnly(page, 'mail server');
+  await hit(page, 'Save');
+  await expect(page.getByRole('textbox', { name: 'Host' })).toBeFocused();
+  await expect(page.getByText('Enter an e-mail address.')).toBeVisible();
+  await a11y.check(page, 'mail server, missing fields');
+  await page.keyboard.type(SMTP.host);
+  await page.getByRole('radio', { name: /^No sign-in/ }).focus();
+  await page.keyboard.press('ArrowDown');
+  await page.getByRole('textbox', { name: 'User name' }).focus();
+  await page.keyboard.type(SMTP.username);
+  await page.keyboard.press('Tab');
+  await expect(page.getByLabel('New password')).toBeFocused();
+  await page.keyboard.type(SMTP_PASSWORD);
+  await page.keyboard.press('Tab');
+  await page.keyboard.type(SMTP.from);
+  await a11y.check(page, 'mail server, filled in');
+  await hit(page, 'Save');
+  await page.keyboard.type(ALICE.password);
+  await page.keyboard.press('Enter');
+  await expect(status(page)).toHaveText('Saved.');
+  await expect(page.getByRole('radio', { name: /^Keep the stored password/ })).toBeChecked();
+  expect(api.setting('smtp')).toEqual(SMTP);
+  await a11y.check(page, 'mail server, saved');
+  await attachScreenshot(page, testInfo, 'admin-mail');
+
+  // The password belongs to the host it was entered for.
+  await page.getByRole('textbox', { name: 'Host' }).fill('mail.example.org');
+  await hit(page, 'Save');
+  await expect(page.getByText('The stored password belongs to the host and port')).toBeVisible();
+  await expect(page.getByRole('radio', { name: /^Keep the stored password/ })).toBeFocused();
+  await a11y.check(page, 'mail server, password again');
+  await page.getByRole('radio', { name: /^From a variable/ }).check();
+  await page.getByRole('textbox', { name: 'Name of the variable' }).fill('STUFFCLOUD_SECRET_SMTP');
+  await a11y.check(page, 'mail server, variable');
+  await hit(page, 'Save');
+  await expect(status(page)).toHaveText('Saved.');
+  expect(api.setting('smtp')).toMatchObject({ password: { ref: 'STUFFCLOUD_SECRET_SMTP' } });
+  expect(api.unknown).toEqual([]);
+});
+
+test('stored secrets: a new key, an old one that is gone, none at all', async ({
+  page,
+  api,
+  a11y,
+}, testInfo) => {
+  api.write('smtp', SMTP);
+  api.keys = ['2027-01', '2026-12'];
+  await page.goto('/admin/secrets');
+  await expect(page.getByText('1 secret is still encrypted with an older key.')).toBeVisible();
+  await a11y.check(page, 'stored secrets, an older key');
+  await attachScreenshot(page, testInfo, 'admin-secrets');
+  await expectKeyboardOnly(page, 'stored secrets');
+  await hit(page, 'Encrypt with the active key');
+  await expect(step(page, 'Encrypt 1 secret again?')).toBeFocused();
+  await a11y.check(page, 'stored secrets, question');
+  expect(api.smtpKey).toBe('2026-12');
+  await hit(page, 'Encrypt with the active key');
+  await expect(status(page)).toHaveText('1 secret is encrypted with the active key now.');
+  await expect(step(page, 'Secrets can be stored')).toBeFocused();
+  expect(api.smtpKey).toBe('2027-01');
+  await a11y.check(page, 'stored secrets, encrypted again');
+
+  api.keys = [];
+  await page.reload();
+  await expect(step(page, 'Secrets cannot be stored')).toBeVisible();
+  await expect(page.getByText('Password of the mail server: ')).toBeVisible();
+  await a11y.check(page, 'stored secrets, no key');
+  await page.goto('/admin/mail');
+  await expect(page.getByRole('radio', { name: /^Enter a password/ })).toBeDisabled();
+  await expect(page.getByText('so no mail is sent.')).toBeVisible();
+  await a11y.check(page, 'mail server, no key');
+  expect(api.unknown).toEqual([]);
+});
+
 test('who is no admin gets an explanation', async ({ page, api, a11y }) => {
   api.role = 'user';
   await page.goto('/account');
@@ -202,6 +285,14 @@ test('fits in 320 pixels and moves nothing with reduced motion', async ({ page, 
   await page.goto('/admin');
   await expect(page.getByRole('link', { name: 'Registration' })).toBeVisible();
   await still('admin area');
+  api.write('smtp', SMTP);
+  api.keys = ['2027-01', '2026-12'];
+  await page.goto('/admin/mail');
+  await expect(button(page, 'Save')).toBeVisible();
+  await still('mail server');
+  await page.goto('/admin/secrets');
+  await expect(page.getByRole('table')).toBeVisible();
+  await still('stored secrets');
   await page.goto('/admin/sign-up');
   await page.getByRole('radio', { name: /^Everybody/ }).check();
   await button(page, 'Preview').click();
@@ -226,4 +317,10 @@ test('in German', async ({ page, api, a11y }) => {
   await page.goto('/admin/sign-up');
   await expect(page.getByRole('radio', { name: /^Alle/ })).toBeVisible();
   await a11y.check(page, 'sign-up mode (de)');
+  await page.goto('/admin/mail');
+  await expect(page.getByRole('radio', { name: /^Keine Anmeldung/ })).toBeVisible();
+  await a11y.check(page, 'mail server (de)');
+  await page.goto('/admin/secrets');
+  await expect(step(page, 'Geheimnisse können gespeichert werden')).toBeVisible();
+  await a11y.check(page, 'stored secrets (de)');
 });

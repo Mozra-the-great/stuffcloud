@@ -32,7 +32,11 @@
   ): { value: string; label: string; hint?: string; disabled?: boolean }[] {
     const { secret } = draft;
     return [
-      { value: 'none', label: t('admin.smtp.noLogin'), hint: t('admin.smtp.noLoginHint') },
+      {
+        value: 'none',
+        label: t('admin.smtp.noLogin'),
+        hint: secret === undefined ? '' : t('admin.smtp.noLoginHint'),
+      },
       ...(secret === undefined
         ? []
         : [
@@ -89,7 +93,7 @@
     <Input
       keepHint
       label={t('admin.smtp.port')}
-      hint={t('admin.smtp.portHint', { max: MAX_PORT })}
+      hint={t('admin.smtp.portHint', { max: String(MAX_PORT) })}
       name="port"
       inputmode="numeric"
       autocomplete="off"

@@ -88,6 +88,8 @@ describe('who gets into the admin area', () => {
     expect(link.getAttribute('href')).toBe('/admin/sign-up');
     expect(screen.getAllByRole('link').map((one) => one.getAttribute('href'))).toEqual([
       '/admin/sign-up',
+      '/admin/mail',
+      '/admin/secrets',
       '/admin/reserved-names',
       '/admin/token-limits',
       '/admin/season',

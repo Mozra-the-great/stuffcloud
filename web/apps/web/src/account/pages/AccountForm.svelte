@@ -1,8 +1,7 @@
 <script lang="ts">
   import { Button } from '@mozra-the-great/kern';
-  import { focusField } from '../focus.ts';
   import { tick, type Snippet } from 'svelte';
-  import { keepingFocus } from '../focus.ts';
+  import { focusField, keepingFocus } from '../focus.ts';
 
   /** A form of the account pages: one submit at a time, and the focus where the visitor goes on. */
   interface Props {
@@ -43,7 +42,7 @@
       return;
     }
     busy = true;
-    focusField(
+    goTo(
       await keepingFocus(async () => {
         const wrong = await send(viaOther);
         busy = false;

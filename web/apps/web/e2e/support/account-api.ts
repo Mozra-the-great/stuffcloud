@@ -65,13 +65,31 @@ export function wrongField(field: string, code = 'invalid_value'): Answer {
 }
 
 /** The settings groups the admin area writes; for some a write needs a fresh step-up (ADR 0026). */
-export type Group = 'signup' | 'reserved-names' | 'tokens' | 'appearance';
-const STEP_UP_GROUPS: ReadonlySet<string> = new Set<Group>(['signup']);
-const SETTINGS = /^(GET|PUT|DELETE) \/settings\/(signup|reserved-names|tokens|appearance)$/;
+export type Group = 'signup' | 'smtp' | 'reserved-names' | 'tokens' | 'appearance';
+const STEP_UP_GROUPS: ReadonlySet<string> = new Set<Group>(['signup', 'smtp']);
+const SETTINGS = /^(GET|PUT|DELETE) \/settings\/(signup|smtp|reserved-names|tokens|appearance)$/;
 
 interface Stored {
   readonly value: Readonly<Record<string, unknown>>;
   readonly version: number;
+}
+
+/** The password of the mail server, as somebody types it into the form. */
+export const SMTP_PASSWORD = 'MAILBOXES'.repeat(3);
+
+/** A mail server with a stored password. */
+export const SMTP = {
+  host: 'smtp.example.com',
+  port: 587,
+  security: 'starttls',
+  username: 'stuffcloud',
+  password: { stored: true },
+  from: 'noreply@example.com',
+  from_name: null,
+} as const;
+
+function isStored(secret: unknown): boolean {
+  return typeof secret === 'object' && secret !== null && 'stored' in secret;
 }
 
 type Body<Name extends keyof components['schemas']> = components['schemas'][Name];
@@ -92,6 +110,10 @@ export class AccountApi {
     ['appearance', { value: { season: 'off' }, version: 1 }],
   ]);
   #versions = 1;
+  /** The keys for secrets; the first one is active. None: secrets cannot be stored. */
+  keys: string[] = ['2026-12'];
+  /** The key the SMTP password is encrypted with. */
+  smtpKey = '2026-12';
   /** Whether the instance sends mail. */
   mail = true;
   /** Whether the session has confirmed its password lately; a password change needs that. */
@@ -202,6 +224,9 @@ export class AccountApi {
     switch (operation) {
       case 'GET /auth/session':
         return { status: 200, body: this.#state() };
+      case 'GET /admin/secrets':
+      case 'POST /admin/secrets/rewrap':
+        return this.#secrets(request);
       case 'GET /features':
         return {
           status: 200,
@@ -243,18 +268,82 @@ export class AccountApi {
     }
   }
 
+  #reason(): string {
+    return this.keys.length === 0 ? 'key_not_configured' : 'key_missing';
+  }
+
+  /** The stored secrets (#152): the state of the keys, and encrypting again with the active one. */
+  #secrets(request: Request): Answer {
+    if (!this.signedIn) {
+      return problem(401, 'unauthenticated');
+    }
+    if (this.role !== 'admin') {
+      return problem(403, 'forbidden');
+    }
+    const [active] = this.keys;
+    const stored = isStored(this.setting('smtp')?.['password']);
+    const usable = this.keys.includes(this.smtpKey);
+    if (request.method() === 'GET') {
+      const ids = new Set([...this.keys, ...(stored ? [this.smtpKey] : [])]);
+      return {
+        status: 200,
+        body: {
+          writable: active !== undefined,
+          active_key: active ?? null,
+          reason: active === undefined ? 'key_not_configured' : null,
+          keys: [...ids].map((id) => ({
+            id,
+            configured: this.keys.includes(id),
+            secrets: stored && id === this.smtpKey ? 1 : 0,
+          })),
+          unavailable:
+            stored && !usable
+              ? [{ kind: 'settings', key: 'smtp', field: 'password', reason: this.#reason() }]
+              : [],
+        },
+      };
+    }
+    if (active === undefined) {
+      return problem(409, 'secrets-not-configured');
+    }
+    const dry = new URL(request.url()).searchParams.get('dry_run') === 'true';
+    const rewrapped = stored && usable && this.smtpKey !== active ? 1 : 0;
+    if (!dry && rewrapped === 1) {
+      this.smtpKey = active;
+    }
+    return {
+      status: 200,
+      body: { dry_run: dry, active_key: active, rewrapped, failed: stored && !usable ? 1 : 0 },
+    };
+  }
+
   /** A settings group (SPEC 10.2): conditional writes, dry runs and what they answer. */
   #setting(method: string, group: Group, request: Request): Answer {
     const stored = this.#settings.get(group);
     const answer = (value: Stored): Record<string, unknown> => ({
       ...value.value,
       meta: {
+        ...(isStored(value.value['password'])
+          ? {
+              secrets: {
+                password: {
+                  state: this.keys.includes(this.smtpKey) ? 'available' : 'unavailable',
+                  set_at: '2026-12-18T10:00:00Z',
+                  key_id: this.smtpKey,
+                  ...(this.keys.includes(this.smtpKey) ? {} : { reason: this.#reason() }),
+                },
+              },
+            }
+          : {}),
         id: 'e'.repeat(8),
         etag: `"v${String(value.version)}"`,
         created_at: '2026-12-01T08:00:00Z',
         updated_at: '2026-12-20T08:00:00Z',
       },
     });
+    if (group === 'smtp' && (!this.signedIn || this.role !== 'admin')) {
+      return this.signedIn ? problem(403, 'forbidden') : problem(401, 'unauthenticated');
+    }
     if (method === 'GET') {
       return stored === undefined
         ? problem(404, 'not-found')
@@ -285,7 +374,22 @@ export class AccountApi {
       }
       return { status: 200, body: { result: 'deleted', dry_run: dry, diff: [] } };
     }
-    const value = request.postDataJSON() as Readonly<Record<string, unknown>>;
+    let value = request.postDataJSON() as Readonly<Record<string, unknown>>;
+    const secret = value['password'];
+    if (isStored(secret) && stored !== undefined && stored.value['host'] !== value['host']) {
+      return problem(409, 'secret-needs-reentry');
+    }
+    const typed = typeof secret === 'object' && secret !== null && 'value' in secret;
+    if (typed) {
+      if (this.keys[0] === undefined) {
+        return problem(409, 'secrets-not-configured');
+      }
+      // The value goes in and never comes out.
+      value = { ...value, password: { stored: true } };
+      if (!dry) {
+        this.smtpKey = this.keys[0];
+      }
+    }
     const names = value['names'];
     const bad = Array.isArray(names)
       ? names.findIndex((name) => !/^[a-z0-9-]{3,63}$/.test(String(name)))
@@ -293,7 +397,7 @@ export class AccountApi {
     if (bad >= 0) {
       return wrongField(`names/${String(bad)}`);
     }
-    if (stored !== undefined && JSON.stringify(stored.value) === JSON.stringify(value)) {
+    if (!typed && stored !== undefined && JSON.stringify(stored.value) === JSON.stringify(value)) {
       return {
         status: 200,
         body: { result: 'unchanged', dry_run: dry, diff: [], resource: answer(stored) },

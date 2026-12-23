@@ -148,7 +148,7 @@ function toValue(draft: SmtpDraft): SmtpState {
 
 const INVALID = {
   host: () => t('admin.smtp.hostInvalid'),
-  port: () => t('admin.smtp.portInvalid', { max: MAX_PORT }),
+  port: () => t('admin.smtp.portInvalid', { max: String(MAX_PORT) }),
   security: () => t('admin.smtp.securityInvalid'),
   username: () => t('admin.smtp.usernameInvalid'),
   password: () => t('admin.smtp.passwordInvalid'),
@@ -179,7 +179,8 @@ function passwordText(password: Password): string {
   if ('ref' in password) {
     return t('admin.smtp.refText', { name: password.ref });
   }
-  return t('stored' in password ? 'admin.smtp.storedText' : 'admin.smtp.valueText');
+  const stored = 'stored' in password;
+  return t(stored ? 'admin.smtp.storedText' : 'admin.smtp.valueText');
 }
 
 export const smtp: SettingsGroup<SmtpState, SmtpDraft> = {

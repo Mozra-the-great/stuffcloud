@@ -618,6 +618,8 @@ describe('the exemption for the account pages (#141, ADR 0028)', () => {
       '/account/second-factor',
       '/admin',
       '/admin/sign-up',
+      '/admin/mail',
+      '/admin/secrets',
       '/admin/reserved-names',
       '/admin/token-limits',
       '/admin/season',
@@ -670,6 +672,9 @@ describe('the exemption for the account pages (#141, ADR 0028)', () => {
     const url = `${ORIGIN}/api/v1/settings/signup?dry_run=true`;
     expect(check(call({ page, url, method: 'PUT' }))).toEqual([]);
     expect(check(call({ page, url, method: 'DELETE' }))).toEqual([]);
+    const rewrap = `${ORIGIN}/api/v1/admin/secrets/rewrap?dry_run=true`;
+    expect(check(call({ page: `${ORIGIN}/admin/secrets`, url: rewrap }))).toEqual([]);
+    expect(check(call({ page, url: rewrap.replace('rewrap', 'rewrap/x') }))).toEqual(strict);
     expect(check(call({ page, url, method: 'PUT' }), false)).toEqual(strict);
     expect(check(call({ page, url, method: 'GET', body: null }))).toEqual(['path']);
     for (const other of ['/account', '/admin', '/tools/base64']) {

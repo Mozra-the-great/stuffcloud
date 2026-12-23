@@ -28,6 +28,10 @@ Rust scanner of `check_cookies.py`):
   call sites listed in `ALLOWLIST`, and the `sha1` crate only in the manifests of
   `SHA1_MANIFESTS` (a stale entry fails too). A bare SHA-1 hash for anything else is refused in
   review of that entry.
+* `aead`: a cipher (`XChaCha20Poly1305`, `ChaCha20Poly1305`, `Aes256Gcm`, `Aes256GcmSiv`,
+  `AES_256_GCM`, ... of RustCrypto and `ring`): the secrets are encrypted in one module (#152).
+* `chosen-nonce`: `seal_with_nonce(...)`: encryption with a nonce the caller chose. The only
+  legitimate nonce is 24 fresh random bytes per call; the declaration of the function is a hit too.
 * `weak-hash`: MD5, MD4 or the legacy SHA-1 crates in code (`md5::`, `Md5`, `sha_1::`,
   `sha1_smol::`, ...) and as a dependency in any `Cargo.toml` (`md5`, `md-5`, `md4`, `sha-1`,
   `sha1_smol`): never allowed, there is no allowlist for it.
@@ -69,6 +73,11 @@ PATTERNS: dict[str, re.Pattern[str]] = {
     "sha1": re.compile(
         r"\bsha1\s*::|\bSha1(?:Core)?\b|\b\w*SHA1_FOR_LEGACY_USE_ONLY\b|\bPBKDF2_HMAC_SHA1\b"
     ),
+    "aead": re.compile(
+        r"\bX?ChaCha(?:20|12|8)Poly1305\b|\bAes(?:128|192|256)(?:Gcm|GcmSiv|Ccm|Siv)\b"
+        r"|\bCHACHA20_POLY1305\b|\bAES_(?:128|256)_GCM\b"
+    ),
+    "chosen-nonce": re.compile(r"\bseal_with_nonce\s*\("),
     "weak-hash": re.compile(r"\b(?:md5|md_5|md4|sha_1|sha1_smol)\s*::|\b(?:Md5|Md4|Md5Core)\b"),
 }
 
@@ -84,6 +93,17 @@ ALLOWLIST: dict[tuple[str, str], Allowed] = {
     ),
     ("crates/app/src/throttle.rs", "sha2"): Allowed(
         1, "account_key: in-memory throttle key of the typed login name, so no name is held"
+    ),
+    ("crates/app/src/secrets.rs", "chosen-nonce"): Allowed(
+        1, "Vault::seal: the nonce is 24 fresh bytes from getrandom::fill for every call"
+    ),
+    ("crates/core/src/keyring.rs", "aead"): Allowed(
+        3,
+        "Key::cipher (import, return type, constructor): XChaCha20-Poly1305 under a key of the "
+        "operator's key file, for the write-only secrets (ADR 0010 addendum)",
+    ),
+    ("crates/core/src/keyring.rs", "chosen-nonce"): Allowed(
+        1, "the declaration of Keyring::seal_with_nonce: `core` has no source of randomness"
     ),
     ("crates/core/src/totp.rs", "sha1"): Allowed(
         2,

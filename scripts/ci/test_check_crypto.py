@@ -57,6 +57,13 @@ FAILING = {
     "weak-hash   ": "fn f() { let h = md_5::compute(data); }",
     "weak-hash    ": "fn f() { let h = Md4::new(); }",
     "weak-hash     ": "fn f() { let h = sha1_smol::compute(data); }",
+    "aead": "fn f() { let c = XChaCha20Poly1305::new(key); }",
+    "aead ": "fn f() { let c = ChaCha20Poly1305::new(key); }",
+    "aead  ": "fn f() { let c = Aes256Gcm::new(key); }",
+    "aead   ": "fn f() { let c = Aes128GcmSiv::new(key); }",
+    "aead    ": "fn f() { let k = UnboundKey::new(&aead::AES_256_GCM, key); }",
+    "aead     ": "fn f() { let k = UnboundKey::new(&aead::CHACHA20_POLY1305, key); }",
+    "chosen-nonce": "fn f() { ring.seal_with_nonce([0; 24], place, secret); }",
 }
 
 
@@ -87,6 +94,8 @@ class PatternTest(unittest.TestCase):
             "fn j() { let a = SHA1_FOR_LEGACY_USE; let b = PBKDF2_HMAC_SHA1_X; let c = PBKDF2_HMAC_SHA256; }\n"
             "// ring::digest::SHA1_FOR_LEGACY_USE_ONLY and PBKDF2_HMAC_SHA1 in a comment\n"
             'fn k() { let s = "HMAC_SHA1_FOR_LEGACY_USE_ONLY"; }\n'
+            "// XChaCha20Poly1305::new and seal_with_nonce( in a comment\n"
+            "fn l() { let a = Aes256GcmLike; reseal_with_nonce(x); let f = seal_with_nonce; }\n"
         )
         self.assertEqual(check_crypto.check_file(PRODUCT, source), [])
 

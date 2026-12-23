@@ -426,6 +426,7 @@ mod tests {
                 "schema_migrations",
                 "second_factor_challenges",
                 "second_factor_failures",
+                "secrets",
                 "sessions",
                 "sqlite_sequence",
                 "users"

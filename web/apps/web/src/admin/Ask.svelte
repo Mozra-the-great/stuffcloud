@@ -11,12 +11,14 @@
     title: string;
     what: string;
     action: string;
+    /** Whether it takes something away; the button says so. */
+    danger?: boolean;
     onconfirm: () => Promise<void>;
     oncancel: () => void;
     children?: Snippet;
   }
 
-  let { desk, title, what, action, onconfirm, oncancel, children }: Props = $props();
+  let { desk, title, what, action, danger = true, onconfirm, oncancel, children }: Props = $props();
 </script>
 
 <Step {desk} {title}>
@@ -24,7 +26,7 @@
   {@render children?.()}
   <div>
     <Button
-      variant="danger"
+      variant={danger ? 'danger' : 'primary'}
       loading={desk.working}
       loadingLabel={t('factor.working')}
       onclick={() => {

@@ -1,5 +1,6 @@
 import { Router } from '../src/app/router/router.svelte.ts';
 import { buildRoutes } from '../src/app/routes.ts';
+import { ShownTools } from '../src/app/shown-tools.svelte.ts';
 import type { ToolCategory, ToolEntry } from '../src/app/tools.ts';
 
 /** A tool whose page is `ToolPage.svelte` (an `<h1>` with the tool id), loaded lazily. */
@@ -31,6 +32,11 @@ export const TOOLS: readonly ToolEntry[] = [
 export function createRouter(tools: readonly ToolEntry[]): Router {
   const { routes, notFound } = buildRoutes(tools);
   return new Router({ routes, notFound });
+}
+
+/** `tools` as the shell takes them. */
+export function shown(tools: readonly ToolEntry[]): ShownTools {
+  return new ShownTools(tools);
 }
 
 /** Lets pending promises and Svelte effects settle (route loading is asynchronous). */

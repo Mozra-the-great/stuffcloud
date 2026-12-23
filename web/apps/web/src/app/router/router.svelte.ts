@@ -1,4 +1,4 @@
-import type { Component } from 'svelte';
+import { untrack, type Component } from 'svelte';
 import { closestLink, isInternalNavigation } from './links.ts';
 import { matchPath, normalisePath, type RouteParams } from './match.ts';
 
@@ -23,6 +23,8 @@ export interface RouteDefinition {
   /** Literal segments and `:name` parameters, for example `/tools/:id`. */
   readonly path: string;
   readonly load: () => Promise<RouteModule>;
+  /** Asked when somebody goes to the address; `false`: the address is unknown for now. Missing: always there. */
+  readonly available?: () => boolean;
 }
 
 export interface ResolvedRoute {
@@ -54,7 +56,7 @@ export function resolveRoute(
   const path = normalisePath(pathname);
   for (const route of routes) {
     const params = matchPath(route.path, pathname);
-    if (params !== undefined) {
+    if (params !== undefined && route.available?.() !== false) {
       return { route, params, query, path, found: true };
     }
   }
@@ -72,9 +74,11 @@ export class Router {
   readonly #window: Window;
   readonly #leave: (url: string) => void;
   #location = $state({ path: '/', search: '' });
-  readonly #current = $derived.by(() =>
-    resolveRoute(this.#routes, this.#notFound, this.#location.path, this.#location.search),
-  );
+  // Only a change of the address resolves it again: a page that is open stays when its route goes.
+  readonly #current = $derived.by(() => {
+    const { path, search } = this.#location;
+    return untrack(() => resolveRoute(this.#routes, this.#notFound, path, search));
+  });
 
   constructor(options: RouterOptions) {
     this.#routes = options.routes;
@@ -112,6 +116,13 @@ export class Router {
     this.#readLocation();
   }
 
+  /** Looks an unknown address up again: a route may have become available. A page that is open stays. */
+  retry(): void {
+    if (!this.current.found) {
+      this.#location = { ...this.#location };
+    }
+  }
+
   /** Starts listening for link clicks and back/forward; returns the function that stops it. */
   start(): () => void {
     const doc = this.#window.document;
@@ -136,6 +147,9 @@ export class Router {
 
   #readLocation(): void {
     const { pathname, search } = this.#window.location;
-    this.#location = { path: pathname, search };
+    // Only the fragment changed: nobody has left the page.
+    if (pathname !== this.#location.path || search !== this.#location.search) {
+      this.#location = { path: pathname, search };
+    }
   }
 }

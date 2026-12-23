@@ -1,16 +1,17 @@
 import { getContext, setContext } from 'svelte';
 import type { Router } from './router/router.svelte.ts';
-import type { ToolEntry } from './tools.ts';
+import type { ShownTools } from './shown-tools.svelte.ts';
 
 const TOOLS = Symbol('stuffcloud.tools');
 
-/** Makes the tool list available to the shell's pages and the search (read it with `getTools`). */
-export function provideTools(tools: () => readonly ToolEntry[]): void {
+/** Makes the tools available to the shell's pages (read them with `getTools`). */
+export function provideTools(tools: () => ShownTools): void {
   setContext(TOOLS, tools);
 }
 
-export function getTools(): readonly ToolEntry[] {
-  const tools = getContext<(() => readonly ToolEntry[]) | undefined>(TOOLS);
+/** The tools of the app; `list` is reactive. */
+export function getTools(): ShownTools {
+  const tools = getContext<(() => ShownTools) | undefined>(TOOLS);
   if (tools === undefined) {
     throw new Error('getTools() needs a parent that called provideTools()');
   }

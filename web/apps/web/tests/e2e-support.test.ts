@@ -15,6 +15,7 @@ import {
   Navigations,
   NetworkRecorder,
   recordedFromServer,
+  TOOLS_SETTING,
   type RecordedRequest,
   type Rule,
 } from '../e2e/support/network.ts';
@@ -551,11 +552,14 @@ describe('the exemptions for the offline worker (ADR 0017)', () => {
   });
 });
 
-describe('the exemption for the season setting (SPEC 12, #199)', () => {
-  const SETTING = `${ORIGIN}${APPEARANCE_SETTING}`;
+describe.each([
+  ['the season (SPEC 12, #199)', APPEARANCE_SETTING, '/api/v1/settings/appearance'],
+  ['the tool switches (ADR 0038)', TOOLS_SETTING, '/api/v1/settings/tools'],
+])('the exemption for the setting of %s', (_name, path, address) => {
+  const SETTING = `${ORIGIN}${path}`;
 
-  it('lets the page fetch the appearance settings group, without a query', () => {
-    expect(APPEARANCE_SETTING).toBe('/api/v1/settings/appearance');
+  it('lets the page fetch the settings group, without a query', () => {
+    expect(path).toBe(address);
     expect(inspect(request({ url: SETTING, resourceType: 'fetch' }), ORIGIN)).toEqual([]);
     expect(
       rules(inspect(request({ url: `${SETTING}?x=1`, resourceType: 'fetch' }), ORIGIN)),
@@ -568,11 +572,7 @@ describe('the exemption for the season setting (SPEC 12, #199)', () => {
     expect(
       rules(inspect(request({ url: SETTING, resourceType: 'fetch', serviceWorker: true }), ORIGIN)),
     ).toEqual(['path']);
-    for (const other of [
-      '/api/v1/settings/signup',
-      '/api/v1/settings/appearance/x',
-      '/api/v1/settings/appearanc',
-    ]) {
+    for (const other of ['/api/v1/settings/signup', `${path}/x`, path.slice(0, -1)]) {
       expect(
         rules(inspect(request({ url: `${ORIGIN}${other}`, resourceType: 'fetch' }), ORIGIN)),
         other,
@@ -586,10 +586,7 @@ describe('the exemption for the season setting (SPEC 12, #199)', () => {
     expect(rules(inspect(leak, ORIGIN, fileNeedles(file)))).toEqual(['method', 'body', 'content']);
     expect(
       rules(
-        inspect(
-          request({ url: `https://other.example${APPEARANCE_SETTING}`, resourceType: 'fetch' }),
-          ORIGIN,
-        ),
+        inspect(request({ url: `https://other.example${path}`, resourceType: 'fetch' }), ORIGIN),
       ),
     ).toEqual(['origin']);
   });
@@ -618,6 +615,7 @@ describe('the exemption for the account pages (#141, ADR 0028)', () => {
       '/account/second-factor',
       '/account/passkeys',
       '/admin',
+      '/admin/users',
       '/admin/sign-up',
       '/admin/invitations',
       '/admin/reset-link',
@@ -627,6 +625,7 @@ describe('the exemption for the account pages (#141, ADR 0028)', () => {
       '/admin/service-accounts',
       '/admin/tokens',
       '/admin/token-limits',
+      '/admin/tools',
       '/admin/season',
     ]);
     expect(ACCOUNT_PAGES).toEqual(expect.arrayContaining(ADMIN_PAGES.map(adminPath)));
@@ -711,6 +710,45 @@ describe('the exemption for the account pages (#141, ADR 0028)', () => {
     ]) {
       expect(check(call({ page, url: `${ORIGIN}/api/v1${path}` })), path).toEqual(strict);
     }
+  });
+
+  it('lets the page of the accounts filter their list, and nothing wider', () => {
+    const page = `${ORIGIN}/admin/users`;
+    const list = `${ORIGIN}/api/v1/admin/users`;
+    const search = (url: string, more: Partial<RecordedRequest> = {}): Rule[] =>
+      check(call({ page, url, method: 'GET', body: null, ...more }));
+    for (const query of [
+      '',
+      '?search=a%26b',
+      `?search=${'a'.repeat(254)}`,
+      '?role=user',
+      '?state=active',
+      '?after=bob.1',
+      '?search=x&role=admin&state=disabled&after=bob',
+    ]) {
+      expect(search(`${list}${query}`), query).toEqual([]);
+    }
+    for (const query of [
+      '?search=',
+      `?search=${'a'.repeat(255)}`,
+      '?role=admins',
+      '?state=xactive',
+      '?after=a%20b',
+      '?limit=1',
+      '?search=a&search=b',
+      '?role=user&d=x',
+    ]) {
+      expect(search(`${list}${query}`), query).toEqual(['path']);
+    }
+    expect(search(`${list}/bob?search=x`)).toEqual(['path']);
+    expect(search(`${list}?search=x`, { page: `${ORIGIN}/admin/tokens` })).toEqual(['path']);
+    expect(search(`${list}?search=x`, { method: 'PUT' })).toEqual(['method', 'path']);
+    // A dry run of one account.
+    const dry = `${list}/bob?dry_run=true`;
+    expect(search(dry, { method: 'PUT' })).toEqual([]);
+    expect(search(dry)).toEqual(['path']);
+    expect(search(`${list}?dry_run=true`, { method: 'PUT' })).toEqual(['method', 'path']);
+    expect(search(`${list}/bob/x?dry_run=true`, { method: 'PUT' })).toEqual(['method', 'path']);
   });
 
   it('keeps the content rule: a watched file is found there too', () => {

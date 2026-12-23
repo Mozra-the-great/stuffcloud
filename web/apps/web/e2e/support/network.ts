@@ -99,11 +99,14 @@ export const SERVICE_WORKER_SCRIPT = '/sw.js';
 export const SHELL_PAGE = '/';
 
 /**
- * The one API read of the shell (SPEC 12, #199): the settings group `appearance`, which says which
- * season decoration to show. A fixed `GET` without a query or a body, sent by the page as a `fetch`
+ * The first of the two API reads of the shell (SPEC 12, #199): the settings group `appearance`, which says
+ * which season decoration to show. A fixed `GET` without a query or a body, sent by the page as a `fetch`
  * before anything is uploaded, so it cannot carry tool data; the content rule still checks it.
  */
 export const APPEARANCE_SETTING = '/api/v1/settings/appearance';
+
+/** The other one (ADR 0038): the settings group `tools`, which tools are switched off. The same rules hold. */
+export const TOOLS_SETTING = '/api/v1/settings/tools';
 
 /** The API of the app. */
 export const API_PREFIX = '/api/v1/';
@@ -121,6 +124,7 @@ export const ACCOUNT_PAGES: readonly string[] = [
   '/account/second-factor',
   '/account/passkeys',
   '/admin',
+  '/admin/users',
   '/admin/sign-up',
   '/admin/invitations',
   '/admin/reset-link',
@@ -130,6 +134,7 @@ export const ACCOUNT_PAGES: readonly string[] = [
   '/admin/service-accounts',
   '/admin/tokens',
   '/admin/token-limits',
+  '/admin/tools',
   '/admin/season',
 ];
 
@@ -139,6 +144,30 @@ const REWRAP = `${API_PREFIX}admin/secrets/rewrap`;
 /** One token of an account, and its rotation: the two names have no character that needs an escape. */
 const TOKEN_CALL = /^\/api\/v1\/admin\/users\/[a-z0-9._-]+\/tokens\/[a-z0-9._-]+(?:\/rotate)?$/;
 const DRY_RUN = '?dry_run=true';
+
+/** The list of the accounts of people, and one of them. */
+const PEOPLE = `${API_PREFIX}admin/users`;
+const PERSON = /^\/api\/v1\/admin\/users\/[a-z0-9._-]+$/;
+const PEOPLE_PAGE = '/admin/users';
+/** What the page of the accounts may filter their list by, each at most once; `search` is what the admin typed. */
+const PEOPLE_FILTERS: Readonly<Record<string, RegExp>> = {
+  search: /^.{1,254}$/,
+  role: /^(?:user|moderator|admin)$/,
+  state: /^(?:active|disabled)$/,
+  after: /^[a-z0-9._-]+$/,
+};
+
+/** Whether `url` is the list of the accounts with a filter, asked for by the page of the accounts. */
+function isPeopleSearch(request: RecordedRequest, url: URL, page: URL): boolean {
+  const filters = [...url.searchParams];
+  return (
+    request.method === 'GET' &&
+    page.pathname === PEOPLE_PAGE &&
+    url.pathname === PEOPLE &&
+    new Set(filters.map(([name]) => name)).size === filters.length &&
+    filters.every(([name, value]) => PEOPLE_FILTERS[name]?.test(value) === true)
+  );
+}
 
 /** The login page leads back to one of the account pages; nothing else is put in its address by the app. */
 const LOGIN_QUERIES: ReadonlySet<string> = new Set(
@@ -208,7 +237,7 @@ export class Navigations {
 
 /**
  * The exemptions of the `path` rule (ADR 0017), each as narrow as the worker needs it, plus the shell's
- * read of `APPEARANCE_SETTING` (a page `fetch` without a query, never from the worker):
+ * reads of `APPEARANCE_SETTING` and `TOOLS_SETTING` (a page `fetch` without a query, never from the worker):
  * - the browser fetches the worker script `/sw.js` (no query; as a `script` to register it, as
  *   `other` to check for an update), never as a `fetch` or `xhr` of a page;
  * - the service worker itself fetches (resource type `fetch`, no query) the shell page `/` into its
@@ -229,7 +258,7 @@ function exempt(request: RecordedRequest, url: URL, navigations: Navigations): b
       navigations.take(request.url)
     );
   }
-  if (url.pathname === APPEARANCE_SETTING) {
+  if (url.pathname === APPEARANCE_SETTING || url.pathname === TOOLS_SETTING) {
     return request.resourceType === 'fetch' && !request.serviceWorker;
   }
   if (url.pathname === SERVICE_WORKER_SCRIPT) {
@@ -245,7 +274,8 @@ function exempt(request: RecordedRequest, url: URL, navigations: Navigations): b
 /**
  * The exemption for the account pages (#141, ADR 0028): a `fetch` of a page whose own address is one of
  * `ACCOUNT_PAGES`, to `/api/v1/…` of the same origin, without a query string (an admin page may add
- * exactly `?dry_run=true` to a write of a settings group, of the stored secrets or of one API token). It may
+ * exactly `?dry_run=true` to a write of a settings group, of the stored secrets, of one account or of one API token,
+ * and the page of the accounts may filter their list, `isPeopleSearch`). It may
  * be a write with a body. A tool page, a frame inside one, the service worker, another origin, another path and a query
  * string stay violations, and a watched file must not be in such a request either.
  */
@@ -260,9 +290,11 @@ function isAccountCall(request: RecordedRequest, url: URL, appOrigin: string): b
     url.origin === appOrigin &&
     url.pathname.startsWith(API_PREFIX) &&
     (url.search === '' ||
+      isPeopleSearch(request, url, page) ||
       (url.search === DRY_RUN &&
         (url.pathname.startsWith(SETTINGS_PREFIX) ||
           url.pathname === REWRAP ||
+          PERSON.test(url.pathname) ||
           TOKEN_CALL.test(url.pathname)) &&
         page.pathname.startsWith('/admin/') &&
         request.method !== 'GET'))
@@ -285,8 +317,8 @@ function decoded(text: string): string {
  * - `body`: no request body at all;
  * - `path` / `query`: apart from the page itself (a document), a request is one of the app's own
  *   assets, `/assets/<file>` without a query string, so loading an asset cannot carry data; the
- *   offline worker adds three narrow exemptions (`exempt` above, ADR 0017), the season layer one
- *   (the page's `fetch` of `APPEARANCE_SETTING`). The page itself may be any route but has no
+ *   offline worker adds three narrow exemptions (`exempt` above, ADR 0017), the shell two
+ *   (the page's `fetch` of `APPEARANCE_SETTING` and of `TOOLS_SETTING`). The page itself may be any route but has no
  *   query string except `/tools?category=<id>` (`isAppAddress`);
  * - `content`: no needle (a piece of a watched file, in any encoding) in the URL, the headers
  *   or the body.

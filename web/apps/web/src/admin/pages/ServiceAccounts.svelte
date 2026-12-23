@@ -7,7 +7,7 @@
   import { Desk } from '../desk.svelte.ts';
   import DeskFrame from '../DeskFrame.svelte';
   import type { AdminPageProps } from '../pages.ts';
-  import { isLogin, ROLES, type Role } from '../resources.ts';
+  import { isLogin, ROLE_TEXTS, ROLES, type Role } from '../resources.ts';
   import {
     deleteServiceAccount,
     putServiceAccount,
@@ -23,12 +23,6 @@
 
   type Phase =
     'list' | { readonly kind: 'role' | 'remove' | 'tokens'; readonly account: ServiceAccount };
-
-  const ROLE_TEXTS: Readonly<Record<Role, AdminKey>> = {
-    user: 'admin.role.user',
-    moderator: 'admin.role.moderator',
-    admin: 'admin.role.admin',
-  };
 
   const uid = $props.id();
   const desk = new Desk<ServiceAccount>(

@@ -28,7 +28,7 @@ the server does not depend on it.
 4. **It can only take tools away.** What the app shows is the tools of the build, without those of
    `tools.config.json`, without those of the setting. The file stays: it is the choice of whoever builds the
    image, it holds from the first byte and offline, and no admin session can undo it.
-5. **How the static app learns of it** (built with the page for the admin area, the next part of #39):
+5. **How the static app learns of it** (`shown-tools.svelte.ts` and the lazy `tool-switches.ts`):
    - The app draws at once with the last answer it knows (`localStorage`), or with all tools of the build. It never waits.
    - After the first drawing it sends one `fetch` of `/api/v1/settings/tools`, without a query, as it does for the season.
      `404` means none is switched off. Any other failure, or being offline, keeps the last answer.

@@ -157,6 +157,11 @@ to 76 KiB, no tool. The unit-test build measures 76463 B before and 76820 B afte
 67100 B before and 67466 B (65.88 KiB) after. The 0.35 KiB are the three routes, their paths and the names of the chunks and
 styles they load; the pages, their forms and all their texts are lazy chunks. The rule is the one above (76820 B plus 140 B, rounded up to a whole KiB).
 
+Raised with the tools an admin can switch off (#39, [ADR 0038](adr/0038-tool-switches.md)): the shell script from 76 to 77 KiB, no tool. The
+unit-test build measures 77666 B before and 78069 B after, 245 B over the old budget; the production build 68628 B (67.02 KiB) after. The
+0.4 KiB are what has to be there before the first drawing: the last known answer, the list without the switched-off tools, and routes that can
+be unavailable. Asking the server and remembering the answer are a lazy chunk. The rule is the one above (78069 B plus 140 B, rounded up to a whole KiB).
+
 Raised for the picture kinds of #294 ([ADR 0022](adr/0022-pdf-compress.md), addendum): the assets of `pdf-compress` from 179 to 251 KiB. The
 tool reads JPEG 2000 now, which no browser but Safari does, with `openjpeg.wasm` of the installed `pdfjs-dist` (220817 B, 70345 B gzip); the rest is
 about 3 KiB of worker code (the readers for JPEG 2000 headers, indexed and CMYK pictures). `pnpm perf:build` measures 256401 B (250.39 KiB); plus the

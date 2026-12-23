@@ -108,7 +108,9 @@
   }
 
   $effect(() => {
-    syncTitle(`${i18n.locale}|${String(loadFailed)}|${view?.target.path ?? ''}`);
+    syncTitle(
+      `${i18n.locale}|${String(loadFailed)}|${view?.target.path ?? ''}|${view?.target.route.id ?? ''}`,
+    );
   });
 </script>
 

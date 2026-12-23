@@ -15,4 +15,8 @@ const MANIFESTS: ManifestModules = import.meta.glob<{ default?: unknown }>(
  * search and routes all read this list. A broken manifest throws here, so the app does not start
  * (and `vite build` already failed on it, see `scripts/check-tools.ts`).
  */
-export const TOOL_ENTRIES = buildRegistry(MANIFESTS, { config: toolsConfig }).entries;
+const REGISTRY = buildRegistry(MANIFESTS, { config: toolsConfig });
+export const TOOL_ENTRIES = REGISTRY.entries;
+
+/** The ids `tools.config.json` leaves out of this build; an admin cannot switch them on (ADR 0038). */
+export const LEFT_OUT = REGISTRY.disabled;

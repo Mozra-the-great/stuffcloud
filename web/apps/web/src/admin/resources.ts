@@ -1,6 +1,7 @@
 import type { components } from '@stuffcloud/api-client';
 import { isProblem, isRecord } from '../account/answers.ts';
 import type { Reply, SessionStore } from '../account/session.ts';
+import type { AdminKey } from '../i18n/pages/admin.ts';
 import { refusalOf, type Refusal } from './settings.ts';
 
 /**
@@ -10,6 +11,12 @@ import { refusalOf, type Refusal } from './settings.ts';
 
 export type Role = components['schemas']['Role'];
 export const ROLES = ['user', 'moderator', 'admin'] as const satisfies readonly Role[];
+
+export const ROLE_TEXTS: Readonly<Record<Role, AdminKey>> = {
+  user: 'admin.role.user',
+  moderator: 'admin.role.moderator',
+  admin: 'admin.role.admin',
+};
 
 /** Why a write changed nothing. */
 export type Stop =

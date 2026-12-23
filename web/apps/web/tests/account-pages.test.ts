@@ -17,7 +17,7 @@ import {
   type FakeServer,
 } from './account-helpers.ts';
 import { alertText, open, press, type Opened } from './account-page.ts';
-import { createRouter, must, settle, TOOLS } from './app-helpers.ts';
+import { createRouter, must, settle, TOOLS, shown } from './app-helpers.ts';
 
 const READ = 'GET /auth/session';
 const LOGIN = 'POST /auth/login';
@@ -664,7 +664,7 @@ describe('in the shell', () => {
       return Promise.resolve(signedOut());
     });
     window.history.replaceState(null, '', path);
-    render(Shell, { router: createRouter(TOOLS), tools: TOOLS });
+    render(Shell, { router: createRouter(TOOLS), tools: shown(TOOLS) });
     return asked;
   }
 

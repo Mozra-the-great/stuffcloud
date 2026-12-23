@@ -5,6 +5,14 @@
 source_paths = ["scripts/ci"]
 do_not_mutate = ["scripts/ci/test_*.py", "scripts/ci/conftest.py", "scripts/ci/dev_stack_smoke.py"]
 pytest_add_cli_args_test_selection = ["scripts/ci"]
+# The two scans of the whole repository take seconds each and grow with it. mutmut's time limit is 15 times
+# the time of the tests that reach a mutant, so with them every endless loop runs for over a minute (46
+# of them were 86 % of the whole run). They still run in `repo-checks` and in the coverage run; every
+# mutant has to be caught by the other tests, and the gate fails if one is not.
+pytest_add_cli_args = [
+    "--deselect=scripts/ci/test_check_cookies.py::RepositoryTest::test_the_repository_is_clean",
+    "--deselect=scripts/ci/test_check_crypto.py::RepositoryTest::test_the_repository_is_clean",
+]
 # The helpers find the repository from their own location (`parents[2]`), which inside the
 # `mutants/` copy is `mutants/`. Their tests also read the real repository, so what they read
 # is copied along.

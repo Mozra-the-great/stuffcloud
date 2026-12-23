@@ -70,11 +70,17 @@ Their texts are in `e2e/app/messages.ts`.
 
 ## Account pages and the mocked API
 
-The account pages (`/login`, `/account`) sign in, sign out and read the session, so they send what a tool never
+The account pages (`/login`, `/register`, `/password-reset`, `/account`, `/account/password`) sign in, sign out, register,
+change a password and read the session, so they send what a tool never
 may. A spec for them asks for the fixture `api` (`support/account-api.ts`): a mock of the API with one account
 (`ALICE`) that checks the CSRF token of every write. `api.plan('POST /auth/login', problem(429, ...))` puts an answer in
 front of the usual one, `'lost'` cuts the connection, `api.operations()` lists the calls. An operation the
 mock does not know fails the test; add it there when a page needs it.
+
+The mock also has a sign-up mode (`api.signup`), a mail switch (`api.mail`), a second factor, a password that a reset or a
+change replaces, and one invitation and one reset link that work once. `specs/account-links.spec.ts` follows the secret of
+such a link (ADR 0030): it runs against its own copy of the build and searches the address, the history, the storages, the
+document, the caches, every request and the log of the server for it. A new kind of link gets a case there.
 
 Asking for `api` also switches on the one exemption of the privacy check (ADR 0028, `isAccountCall` in
 `support/network.ts`). It covers a request only if **all** of this is true:

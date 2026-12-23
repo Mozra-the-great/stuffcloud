@@ -367,6 +367,10 @@ Authentication
   the account's API tokens alone. A login whose password check overlaps a reset or a change
   starts nothing once the new password is stored (#307); a password change or a step-up that
   overlaps one writes nothing either (#327).
+- Web pages (#141, ADR 0030): `/register`, `/password-reset` and `/account/password`. The secret of an invitation or reset
+  link leaves the address before the page draws and goes into the body of the one request that uses it. Which
+  way is offered comes from the API (sign-up mode, `mail`); the pages say which sessions and API tokens end, and
+  whether an account exists is said only where the API does (`taken` at a registration).
 - A request writes only while its session or API token still holds: the write transaction looks it
   up again, and one that was ended, revoked, rotated or expired while the request ran (its body
   arrived slowly, say) gets 401 and changes nothing, an idempotent write or a dry run included (#327).
@@ -816,7 +820,7 @@ zones:
   CI fails on a missing, unused or inconsistent key and on literal text in the app shell
   ([ADR 0011](adr/0011-spa-routing-and-i18n.md)); code and docs in English.
 - App shell: header with the tool navigation, the link "Account" (the same for everybody: only the account
-  pages ask the server who is signed in, [ADR 0028](adr/0028-session-in-the-browser.md)), search (Ctrl+K / Cmd+K) and the language switch,
+  pages ask the server who is signed in, [ADR 0028](adr/0028-session-in-the-browser.md); registration and password pages, [ADR 0030](adr/0030-link-secrets-and-password-pages.md)), search (Ctrl+K / Cmd+K) and the language switch,
   footer, skip link; path URLs with lazy-loaded routes and deep links per tool (the web server
   falls back to `index.html`); focus moves to the page heading and the title is announced on
   every navigation; 404, error and offline states (ADR 0011).

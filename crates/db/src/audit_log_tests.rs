@@ -258,16 +258,20 @@ const ACTORS: [&str; 6] = [
     "bootstrap",
 ];
 
+fn time() -> impl Strategy<Value = i64> {
+    proptest::sample::select(vec![0, 1000, 1999, 2000, 3000])
+}
+
 fn made() -> impl Strategy<Value = Made> {
     (
-        0..6_i64,
+        time(),
         proptest::option::of(proptest::sample::select(ACTORS.to_vec())),
         proptest::sample::select(vec!["updated", "user.enabled"]),
         proptest::sample::select(vec!["1", "2"]),
         any::<bool>(),
     )
-        .prop_map(|(second, actor, action, key, security)| Made {
-            at: second * 1000,
+        .prop_map(|(at, actor, action, key, security)| Made {
+            at,
             actor,
             action,
             key,
@@ -287,8 +291,8 @@ proptest! {
         action in proptest::option::of(proptest::sample::select(vec!["updated", "user.enabled"])),
         key in proptest::option::of(proptest::sample::select(vec!["1", "2"])),
         category in proptest::option::of(proptest::sample::select(AuditCategory::ALL.to_vec())),
-        from in proptest::option::of(0..6_i64),
-        until in proptest::option::of(0..6_i64),
+        from in proptest::option::of(time()),
+        until in proptest::option::of(time()),
         limit in 1..8_u16,
     ) {
         let (_dir, db) = db();
@@ -310,8 +314,8 @@ proptest! {
             .filter(|(_id, row)| {
                 category.is_none_or(|wanted| (wanted == AuditCategory::Security) == row.security)
             })
-            .filter(|(_id, row)| from.is_none_or(|from| row.at >= from * 1000))
-            .filter(|(_id, row)| until.is_none_or(|until| row.at < until * 1000))
+            .filter(|(_id, row)| from.is_none_or(|from| row.at >= from))
+            .filter(|(_id, row)| until.is_none_or(|until| row.at < until))
             .map(|(id, _row)| id)
             .collect();
         expected.reverse();
@@ -324,8 +328,8 @@ proptest! {
             kind: Some("user".to_owned()),
             key: key.map(str::to_owned),
             category,
-            from: from.map(|second| second * 1000),
-            until: until.map(|second| second * 1000),
+            from,
+            until,
             after: None,
             limit,
         };

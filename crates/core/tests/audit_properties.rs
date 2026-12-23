@@ -12,7 +12,9 @@ fn escaped(text: &str) -> String {
 }
 
 fn whole_seconds() -> impl Strategy<Value = Option<i64>> {
-    proptest::option::of((0..=MAX_TIMESTAMP_MS / 1000).prop_map(|seconds| seconds.saturating_mul(1000)))
+    proptest::option::of(
+        (0..=MAX_TIMESTAMP_MS / 1000).prop_map(|seconds| seconds.saturating_mul(1000)),
+    )
 }
 
 proptest! {

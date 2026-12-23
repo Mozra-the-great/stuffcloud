@@ -237,9 +237,8 @@ async fn delete_user_inner(
     let preconditions = preconditions(&parts.headers)?;
     let in_job = state.clone();
     let deleted = write(state, &parts, move |db| {
-        delete_person(db, &login, Some(own_id), &preconditions, &ctx, |deleted| {
-            forget(&in_job, deleted, ctx.now)
-        })
+        let done = |deleted: &DeletedPerson| forget(&in_job, deleted, ctx.now);
+        delete_person(db, &login, Some(own_id), &preconditions, &ctx, done)
     })
     .await?;
     Ok(Json(deleted).into_response())

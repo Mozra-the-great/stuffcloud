@@ -1142,7 +1142,7 @@ fn starts_of_an_enrolment_are_held_back_per_account() {
 #[test]
 fn a_deleted_account_is_forgotten() {
     let throttles = Throttles::default();
-    let _token = throttles.unopened(7, 0);
+    throttles.unopened(7, 0);
     for user in [7, 8] {
         for _ in 0..6 {
             assert_eq!(throttles.export_attempt(user, 0), None);

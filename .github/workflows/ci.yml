@@ -146,9 +146,16 @@ jobs:
         run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
 
   # ── Rust: unit, property, regression and doc tests ─────────────────────────
+  # Two legs side by side, one per profile: one after the other they no longer fit into the time of
+  # the job. The aggregate `build` needs both.
   test:
+    name: test (${{ matrix.profile }})
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        profile: [debug, release]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -157,16 +164,20 @@ jobs:
         run: rustup toolchain install && rustup show active-toolchain
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
+          key: ${{ matrix.profile }}
           save-if: ${{ github.ref == 'refs/heads/main' }}
       # --locked everywhere: a Cargo.lock that does not match Cargo.toml fails.
       - name: Tests (debug)
+        if: ${{ matrix.profile == 'debug' }}
         env:
           PROPTEST_CASES: '4096'
         run: cargo test --workspace --all-targets --all-features --locked
       - name: Doc tests
+        if: ${{ matrix.profile == 'debug' }}
         run: cargo test --workspace --doc --locked
       # Release profile too: other optimisations, same overflow checks.
       - name: Tests (release)
+        if: ${{ matrix.profile == 'release' }}
         env:
           PROPTEST_CASES: '4096'
         run: cargo test --workspace --all-targets --all-features --locked --release

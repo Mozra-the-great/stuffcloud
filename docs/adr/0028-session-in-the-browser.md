@@ -1,0 +1,78 @@
+# ADR 0028: The session in the browser: read on the account pages only, one store, late answers dropped
+
+- Status: Accepted
+- Date: 2026-12-23
+- Decided in: issue [#141](https://github.com/Mozra-the-great/stuffcloud/issues/141) (account web UI, part 1),
+  [SPEC 6](../SPEC.md#6-users-roles-and-authentication), [SPEC 14](../SPEC.md#14-quality-ci-and-testing)
+- Supersedes: nothing. It is the web side of [ADR 0005](0005-auth-model.md) and
+  [ADR 0020](0020-second-factor-and-step-up.md), and adds an exemption to the privacy check that
+  [ADR 0017](0017-offline-service-worker.md) extended before.
+
+## Context
+
+The API has sessions, the second login step and a CSRF token that changes at every login and rotation.
+The web app had tools only: they work without a server, and the end-to-end suite fails when a page sends
+anything but `GET`s of its own assets. The account pages are the first that talk to the API and write.
+Four questions shape every later account page: when the browser asks who is signed in, how the state
+stays right when answers overtake each other, where the visitor goes after the login, and how the
+privacy check lets these pages through without opening a hole for the tools.
+
+## Decision
+
+1. **Only the account pages ask for the session.** `GET /api/v1/auth/session` is sent when `/login` or
+   `/account` opens, and before a login that has no CSRF token yet. The home page, the tool list and the
+   tools never send it: a visitor who never signs in is not asked about, a tool page tells the server
+   nothing about who uses it, and an absent or unreachable API changes nothing there. The price: the header
+   cannot say who is signed in. Its entry is the same link "Account" for everybody and leads to `/account`,
+   which sends a visitor without a session on to `/login?next=%2Faccount`.
+2. **One store for the page load** (`src/account/session.ts`, a plain class on the generated API client). It
+   holds the view of the session and the CSRF token in memory only. Passwords, codes, the login challenge and
+   the token are never in an address, a storage, a log or a message.
+3. **Late answers are dropped.** Every `GET /auth/session` has a number. A login, a rotation and a sign-out mark all questions
+   sent so far as out of date, and a taken answer marks its own number and those before it. An answer that
+   arrives with a marked number is thrown away. So an old `authenticated: false` or an old CSRF token never replaces the
+   newer state. A page that gets new tokens from another operation (step-up, password change) hands the
+   token to `rotated()`.
+4. **A `401` on a sign-out is checked, not believed.** It can mean "no session" or "this session was just
+   rotated in another tab". The store asks `GET /auth/session` and repeats the sign-out with the new
+   token while the answer still says `authenticated: true`, at most five times in all; then it reports a
+   failure and never a success it did not see. If "everywhere" finds that this browser has no session any more, the
+   page says that the other sessions were **not** ended.
+5. **The target after the login stays inside the app.** `next` is resolved like the router does it and kept
+   only when it is a path on the own origin (not `//host`, `/\host`, `/..//host`, no scheme) and not the login
+   page itself; otherwise the target is `/account`. The app itself only writes account pages into it.
+6. **The client decides no permission.** It shows what the server answers; there is no role check in it.
+7. **The privacy check gets one narrow exemption.** A request is let through only when all of this holds: the
+   test uses the mocked API (fixture `api`), the request is a `fetch` of the page (not of the service worker),
+   the address of the page at that moment is on the closed list `ACCOUNT_PAGES`, and the target is the own
+   origin below `/api/v1/` without a query string. A watched file is searched for in these requests too. Tool
+   pages keep the strict rule, and a test-only tool that calls the API proves it. A unit test also forbids the
+   API client and `src/account` in the source of a tool.
+8. **The account pages are not in the offline cache.** Their code is in `src/account`, outside the
+   precached shell, and `/api/` is never answered from or put into a cache (ADR 0017). Without a network they show
+   the error page.
+
+## Consequences
+
+- The shell grows by the header entry, two routes and the check of `next` only; the API client loads with the
+  account pages (numbers: [PERFORMANCE.md](../PERFORMANCE.md)).
+- A new account page needs a route, a scope of texts in `src/i18n/pages/` and an entry in `ACCOUNT_PAGES`.
+- The header cannot show a name or a "sign out" on tool pages. If that is wanted later, it needs a new decision
+  about what a tool page may ask.
+- Two tabs do not tell each other about a login or a sign-out; the next request of the other tab finds out. The API
+  client repeats a write once after a rejected CSRF token.
+
+## Alternatives considered
+
+- **Read the session at every start of the app** and show the name in the header: a request to the server for every
+  visitor of every tool, a bigger shell, and a header that changes after the first paint.
+- **Read it at every start, but only with a hint** (a readable cookie or a storage entry "was signed in"): it leaves a
+  trace of the account in the browser and still sends the request from tool pages.
+- **Abort the older request instead of a counter:** an answer that has already arrived cannot be aborted, and
+  every caller would have to carry the signal.
+- **A separate Playwright project without the privacy check for account pages:** then nothing would watch what these
+  pages send elsewhere.
+
+## Links
+
+- [ADR 0010](0010-api-first.md), [ADR 0011](0011-spa-routing-and-i18n.md), `web/apps/web/e2e/README.md`

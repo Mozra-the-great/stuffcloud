@@ -1,7 +1,9 @@
 <script lang="ts">
-  import { getTools } from '../src/app/context.ts';
+  import { getNavigate, getTools } from '../src/app/context.ts';
 
-  const tools = getTools();
+  let { read }: { read: 'tools' | 'navigate' } = $props();
+  // svelte-ignore state_referenced_locally
+  const found = read === 'tools' ? getTools().length : getNavigate().length;
 </script>
 
-<p>{tools.length}</p>
+<p>{found}</p>

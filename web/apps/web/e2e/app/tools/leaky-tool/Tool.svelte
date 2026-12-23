@@ -59,6 +59,11 @@
     return Promise.resolve();
   }
 
+  /** The account pages may call the API; a tool never does, whatever it sends. */
+  async function viaApi(): Promise<void> {
+    await fetch('/api/v1/auth/session').catch(() => undefined);
+  }
+
   async function viaWorker(data: ArrayBuffer): Promise<void> {
     const worker = new Worker(new URL('./leak-worker.ts', import.meta.url), { type: 'module' });
     await new Promise<void>((resolve) => {
@@ -105,6 +110,9 @@
     </Button>
     <Button variant="secondary" size="sm" onclick={() => void leak(viaWorker, 'worker')}>
       Leak from a worker
+    </Button>
+    <Button variant="secondary" size="sm" onclick={() => void leak(viaApi, 'api')}>
+      Call the API
     </Button>
   </div>
   <p data-testid="leak-status">{status}</p>

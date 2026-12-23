@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { createA11yGate } from '../e2e/support/a11y.ts';
 import { noise, sampleFile, sha256Hex } from '../e2e/support/files.ts';
 import {
+  ACCOUNT_PAGES,
   APPEARANCE_SETTING,
   describeViolations,
   fileNeedles,
@@ -322,6 +323,26 @@ describe('the address of a page (a document request)', () => {
     expect(address('/x?category=text')).toBe(false);
     expect(address('/?x')).toBe(false);
   });
+
+  it('is an address of the login page only with an account page to go back to', () => {
+    const address = (path: string): boolean => isAppAddress(new URL(path, ORIGIN));
+    expect(address('/login')).toBe(true);
+    expect(address('/login?next=%2Faccount')).toBe(true);
+    expect(address('/login?next=%2Flogin')).toBe(true);
+    for (const path of [
+      '/login?next=/account',
+      '/login?next=%2Faccount&x=1',
+      '/login?next=%2Faccount%2Fx',
+      '/login?next=%2Ftools',
+      '/login?next=',
+      '/login?password=x',
+      '/login?category=text',
+      '/account?next=%2Faccount',
+      '/tools?next=%2Faccount',
+    ]) {
+      expect(address(path), path).toBe(false);
+    }
+  });
 });
 
 describe('the exemptions for the offline worker (ADR 0017)', () => {
@@ -573,6 +594,82 @@ describe('the exemption for the season setting (SPEC 12, #199)', () => {
   });
 });
 
+describe('the exemption for the account pages (#141, ADR 0028)', () => {
+  const call = (overrides: Partial<RecordedRequest> = {}): RecordedRequest =>
+    request({
+      url: `${ORIGIN}/api/v1/auth/login`,
+      method: 'POST',
+      resourceType: 'fetch',
+      body: Buffer.from('{}'),
+      page: `${ORIGIN}/login?next=%2Faccount`,
+      ...overrides,
+    });
+  const check = (made: RecordedRequest, allowed = true): Rule[] =>
+    rules(inspect(made, ORIGIN, [], new Navigations(), allowed));
+
+  it('lets the account pages, and no others, call the API', () => {
+    expect(ACCOUNT_PAGES).toEqual(['/login', '/account']);
+    for (const path of ACCOUNT_PAGES) {
+      expect(check(call({ page: `${ORIGIN}${path}` })), path).toEqual([]);
+    }
+    for (const page of [
+      `${ORIGIN}/tools/base64`,
+      `${ORIGIN}/tools/login`,
+      `${ORIGIN}/`,
+      `${ORIGIN}/login/x`,
+      `${ORIGIN}/tools?next=/login`,
+      `${ORIGIN}/tools#/account`,
+      'https://other.example/login',
+      'about:blank',
+      undefined,
+    ]) {
+      expect(check(call({ page })), String(page)).toEqual(['method', 'body', 'path']);
+    }
+  });
+
+  it('holds only in a test with the mocked API', () => {
+    expect(check(call(), false)).toEqual(['method', 'body', 'path']);
+    expect(rules(inspect(call(), ORIGIN))).toEqual(['method', 'body', 'path']);
+  });
+
+  it('covers a fetch of the page below /api/v1/ and nothing wider', () => {
+    const strict = ['method', 'body', 'path'];
+    expect(check(call({ serviceWorker: true }))).toEqual(strict);
+    for (const resourceType of ['xhr', 'ping', 'other', 'script']) {
+      expect(check(call({ resourceType })), resourceType).toEqual(strict);
+    }
+    for (const path of ['/api/v2/x', '/api/v1', '/collect', '/api/v1/../../collect', '/API/v1/x']) {
+      expect(check(call({ url: `${ORIGIN}${path}` })), path).toEqual(strict);
+    }
+    expect(check(call({ url: `${ORIGIN}/api/v1/auth/login?d=x` }))).toEqual(strict);
+    expect(check(call({ url: 'https://other.example/api/v1/auth/login' }))).toEqual([
+      'origin',
+      ...strict,
+    ]);
+  });
+
+  it('keeps the content rule: a watched file is found there too', () => {
+    const file = noise(300, 13);
+    const leak = call({ body: file });
+    expect(rules(inspect(leak, ORIGIN, fileNeedles(file), new Navigations(), true))).toEqual([
+      'content',
+    ]);
+  });
+
+  it('never covers a page, whose address follows its own rule', () => {
+    expect(
+      check(
+        call({
+          url: `${ORIGIN}/login?password=x`,
+          method: 'GET',
+          body: null,
+          resourceType: 'document',
+        }),
+      ),
+    ).toEqual(['query']);
+  });
+});
+
 describe('Navigations', () => {
   it('counts the document requests of the pages, per URL, and nothing else', () => {
     const page = (url: string, resourceType = 'document'): RecordedRequest =>
@@ -760,6 +857,12 @@ function fakeRequest(recorded: RecordedRequest): Request {
     headers: () => recorded.headers,
     postDataBuffer: () => recorded.body,
     serviceWorker: () => (recorded.serviceWorker ? {} : null),
+    frame: () => {
+      if (recorded.serviceWorker) {
+        throw new Error('Service Worker requests do not have an associated frame.');
+      }
+      return { page: () => ({ url: () => recorded.page ?? '' }) };
+    },
   } as unknown as Request;
 }
 
@@ -828,6 +931,31 @@ describe('NetworkRecorder', () => {
       fakeRequest(request({ url: `${ORIGIN}/tools/base64`, resourceType: 'document' })),
     );
     expect(rules(recorder.violations())).toEqual(['path']);
+  });
+
+  it('knows which page made a request, and lets the account pages call the API on request', () => {
+    const { context, recorder } = setup();
+    const url = `${ORIGIN}/api/v1/auth/session`;
+    const emit = (page?: string, serviceWorker = false): void => {
+      context.emit(
+        'request',
+        fakeRequest(request({ url, resourceType: 'fetch', page, serviceWorker })),
+      );
+    };
+    emit(`${ORIGIN}/account`);
+    expect(rules(recorder.violations())).toEqual(['path']);
+    recorder.allowAccountApi();
+    expect(recorder.violations()).toEqual([]);
+    emit(`${ORIGIN}/tools/base64`);
+    emit();
+    emit(`${ORIGIN}/account`, true);
+    expect(recorder.requests.map((made) => made.page)).toEqual([
+      `${ORIGIN}/account`,
+      `${ORIGIN}/tools/base64`,
+      undefined,
+      undefined,
+    ]);
+    expect(rules(recorder.violations())).toEqual(['path', 'path', 'path']);
   });
 
   it('counts a WebSocket of any page as a violation', () => {

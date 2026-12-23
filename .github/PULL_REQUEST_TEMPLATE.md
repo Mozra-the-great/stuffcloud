@@ -8,4 +8,4 @@
 - [ ] Existing test suite passes
 - [ ] New tests added, if applicable (Rust: unit tests on both sides of each boundary, property test for each new invariant, fuzz target for each new parser of untrusted input, regression entry for each fixed bug)
 - [ ] No check weakened (no new `#[allow]`, skipped test, lowered threshold or `continue-on-error`)
-- [ ] `CHANGELOG.md` updated under `[Unreleased]` (or not needed: typo / Dependabot)
+- [ ] Changelog fragment `changelog.d/<branch>.md` added (or `skip: <reason>` in it), `CHANGELOG.md` not edited

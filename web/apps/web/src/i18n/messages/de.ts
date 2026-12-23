@@ -7,6 +7,7 @@ export const de: Readonly<Record<MessageKey, Message>> = {
 
   'nav.main': 'Hauptnavigation',
   'nav.tools': 'Tools',
+  'nav.account': 'Konto',
   'nav.menu': 'Menü',
 
   'search.open': 'Tools durchsuchen',

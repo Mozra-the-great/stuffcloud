@@ -13,7 +13,9 @@ change:
 4. Design change? kern is the design source (ADR 0016): follow its `code` theme and its `--k-*`
    tokens. A token or component stuffcloud lacks goes to kern as an issue first. `docs/design/`
    is a frozen reference, nothing there has to be kept in step.
-5. Add an entry under `[Unreleased]` in `CHANGELOG.md` (English, with the PR number).
+5. Add a changelog fragment `changelog.d/<branch>.md` (`/` in the branch name becomes `-`; English,
+   with the issue or PR number) and leave `CHANGELOG.md` alone: see
+   [`changelog.d/README.md`](changelog.d/README.md).
    A decision that is expensive to reverse (stack, hosting model, storage, auth, public
    surface, test strategy) also gets an architecture decision record, see
    [Architecture decisions](#architecture-decisions).
@@ -28,7 +30,7 @@ docs-only PRs too):
 
 | Check | What it does |
 |---|---|
-| `build` | Aggregate of every job in `.github/workflows/ci.yml`: rustfmt, clippy (warnings are errors), unit/property/regression/doc tests, rustdoc, coverage (95 % floor), mutation testing of the changed lines, mutation testing of the Python CI helpers (`mutation-python`), mutation testing of the TypeScript logic of the files a PR changes (`web-mutants`), 2-minute fuzz run per target, frontend (`web/`: lint, svelte-check/tsc, Vitest with 95 % coverage floor, production build, frozen lockfile), npm license gate and `THIRD-PARTY.md` freshness, `cargo-deny`, CodeQL (`security-extended`, fails on any result), label-script tests |
+| `build` | Aggregate of every job in `.github/workflows/ci.yml`: rustfmt, clippy (warnings are errors), unit/property/regression/doc tests, rustdoc, coverage (95 % floor), mutation testing of the changed lines, mutation testing of the Python CI helpers (`mutation-python`), mutation testing of the TypeScript logic of the files a PR changes (`web-mutants`), 2-minute fuzz run per target, frontend (`web/`: lint, svelte-check/tsc, Vitest with 95 % coverage floor, production build, frozen lockfile), npm license gate and `THIRD-PARTY.md` freshness, `cargo-deny`, CodeQL (`security-extended`, fails on any result), label-script tests, changelog fragments (`scripts/ci/changelog.py`) |
 | `workflow-lint` | actionlint + zizmor over the workflows and `dependabot.yml` |
 | `gitleaks` | Secret scan over the PR range, using `.gitleaks.toml` |
 | `claude-review` | Optional Claude Code review; needs the `CLAUDE_CODE_OAUTH_TOKEN` secret and is **skipped (green)** without it |
@@ -105,7 +107,7 @@ passes the 95 % floor. [StrykerJS](https://stryker-mutator.io/) 10 (Apache-2.0) 
 small step at a time (an inverted comparison, a removed statement, a changed string or number) and
 reruns the Vitest tests that cover that line; a mutant that no test notices fails the check.
 
-- **Scope:** the `.ts` files of `web/apps/web/src/tools/<id>/`, `web/apps/web/src/pdf/`, `web/apps/web/src/images/` and `web/apps/web/src/wasm/`, and of
+- **Scope:** the `.ts` files of `web/apps/web/src/tools/<id>/`, `web/apps/web/src/pdf/`, `web/apps/web/src/images/`, `web/apps/web/src/wasm/` and `web/apps/web/src/account/`, and of
   `web/packages/tools/src/`, without tests, the `manifest.ts` of each tool (static data that the manifest schema, which is
   mutated, and `pnpm check-tools` check) and `.d.ts` files. The scope and its exclusions, each with its reason,
   are in `web/apps/web/stryker.config.mjs`, `web/packages/tools/stryker.config.mjs` and
@@ -277,6 +279,18 @@ never into `run:` via `${{ }}`, and `permissions:` stays minimal. Run
 `actionlint` and `zizmor` locally before pushing a workflow change; the setup
 steps, costs and the open runner/ruleset decisions are in
 [`docs/TEMPLATE-SETUP.md`](docs/TEMPLATE-SETUP.md).
+
+## Releasing
+
+The changelog part of a release, on a branch `chore/release-<version>` (only `chore/release-*` and
+`chore/changelog-*` may edit `CHANGELOG.md`):
+
+1. `python scripts/ci/changelog.py collect --dry-run` prints `[Unreleased]` with all fragments in it.
+2. `python scripts/ci/changelog.py collect` writes it to `CHANGELOG.md` and deletes the fragments.
+3. Edit the section where needed, then put the heading `## [X.Y.Z] - YYYY-MM-DD` under
+   `## [Unreleased]`, so that everything collected belongs to the version and `[Unreleased]` is empty.
+4. Commit both and open the pull request. If another one is merged meanwhile, merge `main` and
+   run `collect` again: its entries land under `[Unreleased]`. Move them if they belong to the release.
 
 ## Architecture decisions
 

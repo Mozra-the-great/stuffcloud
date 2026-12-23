@@ -237,9 +237,21 @@ describe('loading', () => {
 
   it('builds a route per tool and a lazy not-found route', async () => {
     const { routes, notFound } = buildRoutes([makeTool('a', 'pdf', 'A', 'A')]);
-    expect(routes.map((route) => route.path)).toEqual(['/', '/tools', '/tools/a']);
-    expect(routes.map((route) => route.id)).toEqual(['home', 'tools', 'tool:a']);
-    for (const route of [...routes.slice(0, 2), notFound]) {
+    expect(routes.map((route) => route.path)).toEqual([
+      '/',
+      '/tools',
+      '/login',
+      '/account',
+      '/tools/a',
+    ]);
+    expect(routes.map((route) => route.id)).toEqual([
+      'home',
+      'tools',
+      'login',
+      'account',
+      'tool:a',
+    ]);
+    for (const route of [...routes.slice(0, 4), notFound]) {
       const module = await route.load();
       expect(typeof module.default).toBe('function');
     }

@@ -11,6 +11,7 @@ export const en = {
 
   'nav.main': 'Main',
   'nav.tools': 'Tools',
+  'nav.account': 'Account',
   'nav.menu': 'Menu',
 
   'search.open': 'Search tools',

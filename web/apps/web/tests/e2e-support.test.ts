@@ -616,6 +616,7 @@ describe('the exemption for the account pages (#141, ADR 0028)', () => {
       '/account',
       '/account/password',
       '/account/second-factor',
+      '/account/passkeys',
       '/admin',
       '/admin/sign-up',
       '/admin/invitations',

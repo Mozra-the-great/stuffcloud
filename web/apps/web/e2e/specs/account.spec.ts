@@ -20,7 +20,7 @@ const alert = (page: Page): Locator => page.locator('main .k-status-message[role
 async function signIn(page: Page): Promise<void> {
   await name(page).fill(ALICE.login);
   await password(page).fill(ALICE.password);
-  await page.getByRole('button', { name: 'Sign in' }).click();
+  await page.getByRole('button', { name: 'Sign in', exact: true }).click();
 }
 
 async function expectAccount(page: Page): Promise<void> {
@@ -172,7 +172,7 @@ test.describe('what can go wrong', () => {
     // The region is there before it has something to say.
     await expect(alert(page)).toBeAttached();
     await expect(alert(page)).toHaveText('');
-    await page.getByRole('button', { name: 'Sign in' }).click();
+    await page.getByRole('button', { name: 'Sign in', exact: true }).click();
     await expect(name(page)).toBeFocused();
     await expect(page.getByText('Enter your password.')).toBeVisible();
     await a11y.check(page, 'login, fields missing');
@@ -191,12 +191,12 @@ test.describe('what can go wrong', () => {
     await a11y.check(page, 'login, too many attempts');
 
     api.plan('POST /auth/login', 'lost');
-    await page.getByRole('button', { name: 'Sign in' }).click();
+    await page.getByRole('button', { name: 'Sign in', exact: true }).click();
     await expect(alert(page)).toHaveText(
       'The server does not answer. Check the connection and try again.',
     );
-    await expect(page.getByRole('button', { name: 'Sign in' })).toBeFocused();
-    await page.getByRole('button', { name: 'Sign in' }).click();
+    await expect(page.getByRole('button', { name: 'Sign in', exact: true })).toBeFocused();
+    await page.getByRole('button', { name: 'Sign in', exact: true }).click();
     await expectAccount(page);
   });
 
@@ -310,7 +310,7 @@ test.describe('layout and language', () => {
       ).toBe(0);
     };
     await open(page, '/login', 'Sign in');
-    await page.getByRole('button', { name: 'Sign in' }).click();
+    await page.getByRole('button', { name: 'Sign in', exact: true }).click();
     await still();
     await a11y.check(page, 'login at 320 px');
     await signIn(page);
@@ -333,7 +333,7 @@ test.describe('layout and language', () => {
     await a11y.check(page, 'login (de)');
     await page.getByRole('textbox', { name: 'Anmeldename oder E-Mail-Adresse' }).fill(ALICE.login);
     await page.getByLabel('Passwort').fill(ALICE.password);
-    await page.getByRole('button', { name: 'Anmelden' }).click();
+    await page.getByRole('button', { name: 'Anmelden', exact: true }).click();
     await expect(
       page.getByRole('textbox', { name: 'Code aus deiner Authenticator-App' }),
     ).toBeFocused();

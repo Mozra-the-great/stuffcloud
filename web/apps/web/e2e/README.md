@@ -70,7 +70,7 @@ Their texts are in `e2e/app/messages.ts`.
 
 ## Account pages and the mocked API
 
-The account pages (`/login`, `/register`, `/password-reset`, `/account`, `/account/password`, `/account/second-factor`) and the admin area (`/admin` and the pages below it) sign in,
+The account pages (`/login`, `/register`, `/password-reset`, `/account`, `/account/password`, `/account/second-factor`, `/account/passkeys`) and the admin area (`/admin` and the pages below it) sign in,
 sign out, register, change a password, manage the second factor and read the session, so they send what a tool never
 may. A spec for them asks for the fixture `api` (`support/account-api.ts`): a mock of the API with one account
 (`ALICE`) that checks the CSRF token of every write. `api.plan('POST /auth/login', problem(429, ...))` puts an answer in
@@ -90,6 +90,14 @@ as somebody else would, with a new version) and the keys for secrets (`api.keys`
 it is based on, in exactly one way, or the mock throws; another version is answered with `412`, a dry run changes nothing, and
 `signup` and `smtp` want a step-up (`api.fresh`). It also has pending invitations (`api.invitations`), service accounts
 (`api.services`) and API tokens (`api.tokens`; `madeBy` names the token that made one, which goes with it), and one other person, `bob`.
+
+**Passkeys** (#34, ADR 0031, `support/passkeys.ts`, `specs/account-passkeys.spec.ts`). In Chromium the browser's own WebAuthn answers, with
+a virtual authenticator (`virtualAuthenticator`, over CDP); it insists on a domain name, so that test runs on `localhost` in place
+of `127.0.0.1`. Firefox has no such thing: there, and for the ways an authenticator cannot be made to take, `stubPasskeys`
+replaces `navigator.credentials`. `withoutPasskeys` takes WebAuthn or the secure connection away. What this proves: the options reach
+the browser in a form Chromium accepts, its answer reaches the API with the right ceremony, challenge and origin, and the
+pages handle every outcome. What it does not: the mock checks no signature, no counter and no flags (the tests of
+`crates/passkey` and `crates/app` do), and no real device, phone or security key takes part.
 
 Asking for `api` also switches on the one exemption of the privacy check (ADR 0028, `isAccountCall` in
 `support/network.ts`). It covers a request only if **all** of this is true:

@@ -49,6 +49,7 @@ describe('readSecondFactor', () => {
       enabledAt: new Date('2026-12-20T12:00:00Z'),
       codesLeft: 3,
       failedAttempts: 2,
+      passkeys: 0,
     });
     for (const status of ['off', 'pending'] as const) {
       server.on(STATE, factor(status, { enabled_at: undefined, failed_attempts: undefined }));
@@ -57,6 +58,7 @@ describe('readSecondFactor', () => {
         enabledAt: undefined,
         codesLeft: 0,
         failedAttempts: 0,
+        passkeys: 0,
       });
     }
   });

@@ -6,11 +6,17 @@
   import { MASCOT_URLS } from '../../app/mascots.ts';
   import type { RouteProps } from '../../app/router/router.svelte.ts';
   import { t } from '../../i18n/pages/account.ts';
-  import type { Challenge, CodeMethod } from '../answers.ts';
+  import type { Challenge, StepMethod } from '../answers.ts';
+  import type { PasskeyTrouble } from '../ceremony.ts';
   import { failureText } from '../failure.ts';
-  import { signupMode } from '../offers.ts';
+  import { keepingFocus } from '../focus.ts';
+  import { readFeatures, signupMode } from '../offers.ts';
+  import { passkeyText } from '../passkey-text.ts';
+  import { signInWithPasskey, type PasskeySignInResult } from '../passkey.ts';
+  import PasskeyOffer from '../PasskeyOffer.svelte';
   import { REGISTER_PATH, RESET_PATH, returnPath } from '../paths.ts';
   import { sharedSession, type Refusal, type SessionStore, type SignInResult } from '../session.ts';
+  import { passkeyObstacle } from '../webauthn.ts';
   import CodeStep from './CodeStep.svelte';
   import PasswordStep from './PasswordStep.svelte';
 
@@ -26,17 +32,34 @@
   let steps: HTMLElement | undefined = $state();
   // In memory only, and gone with the page.
   let challenge = $state.raw<Challenge | undefined>();
-  let method = $state<CodeMethod | undefined>();
-  let refusal = $state.raw<Refusal | undefined>();
+  let method = $state<StepMethod | undefined>();
+  let refusal = $state.raw<Refusal | PasskeyTrouble | { readonly kind: 'sign-in-over' }>();
+  /** Whether the instance has passkeys; without an answer it is not offered, and the password works. */
+  let passkeys = $state(false);
+  /** The passkey prompt that is waited for: whatever else the visitor does closes it. */
+  let prompt = $state.raw<AbortController | undefined>();
   let signup = $state(false);
+  /** The account has a passkey, and this browser cannot use one. */
+  let noPasskey = $state(false);
   let open = true;
   let submitted = false;
 
   const message = $derived(refusal === undefined ? '' : textOf(refusal));
 
-  function textOf(reason: Refusal): string {
+  function textOf(reason: NonNullable<typeof refusal>): string {
     if (reason.kind === 'invalid') {
       return challenge === undefined ? t('login.invalid') : t('login.invalidCode');
+    }
+    if (reason.kind === 'sign-in-over') {
+      return t('passkey.signInOver');
+    }
+    if (
+      reason.kind === 'prompt' ||
+      reason.kind === 'passkey-refused' ||
+      reason.kind === 'no-passkey' ||
+      reason.kind === 'passkeys-off'
+    ) {
+      return passkeyText(reason, challenge === undefined ? 'login' : 'second-step');
     }
     const text = failureText(reason);
     return reason.kind === 'wait' &&
@@ -67,16 +90,37 @@
     void signupMode(session).then((mode) => {
       signup = mode === 'open';
     });
+    void readFeatures(session).then((features) => {
+      passkeys = features?.passkeys === true;
+    });
     return (): void => {
       open = false;
+      closePrompt();
     };
   });
 
+  function closePrompt(): void {
+    prompt?.abort();
+    prompt = undefined;
+  }
+
+  /** The second step this browser can do: without WebAuthn the other ways come first. */
+  function ownMethods(offered: Challenge): Challenge {
+    const others = offered.methods.filter((name) => name !== 'passkey');
+    return passkeyObstacle() === undefined || others.length === 0
+      ? offered
+      : { ...offered, methods: others };
+  }
+
   /** Sends one step and shows its outcome; `true` when what was typed is wrong. */
   async function send(step: () => Promise<SignInResult>): Promise<boolean> {
+    closePrompt();
     submitted = true;
     refusal = undefined;
-    const result = await step();
+    return show(await step());
+  }
+
+  async function show(result: SignInResult | PasskeySignInResult): Promise<boolean> {
     if (result.kind === 'signed-in' && result.recoveryCodesLeft !== undefined) {
       // Stays until it is dismissed: somebody without codes has to make new ones in time.
       toast.warn(t('login.codesLeft', { count: result.recoveryCodesLeft }), { duration: 0 });
@@ -90,9 +134,18 @@
         leave();
         return false;
       case 'second-step':
-        challenge = result.challenge;
-        method = result.challenge.methods[0];
+        challenge = ownMethods(result.challenge);
+        method = challenge.methods[0];
+        noPasskey = challenge.methods.length < result.challenge.methods.length;
         return false;
+      case 'sign-in-over':
+        await restart();
+        refusal = result;
+        return false;
+      case 'prompt':
+      case 'passkey-refused':
+      case 'no-passkey':
+      case 'passkeys-off':
       case 'invalid':
       case 'wait':
       case 'locked':
@@ -104,7 +157,32 @@
     }
   }
 
+  /** Asks for a passkey: the whole sign-in, or its second step. */
+  async function askPasskey(): Promise<void> {
+    closePrompt();
+    const mine = new AbortController();
+    prompt = mine;
+    submitted = true;
+    refusal = undefined;
+    let replaced = false;
+    await keepingFocus(
+      async () => {
+        const result = await signInWithPasskey(session, challenge?.challenge, mine.signal);
+        replaced = prompt !== mine;
+        // Something else has taken its place; a session that was started all the same is one.
+        if (replaced && result.kind !== 'signed-in') {
+          return;
+        }
+        prompt = undefined;
+        await show(result);
+        await tick();
+      },
+      () => !replaced,
+    );
+  }
+
   async function restart(): Promise<void> {
+    closePrompt();
     challenge = undefined;
     refusal = undefined;
     await tick();
@@ -121,17 +199,37 @@
         labelledby={headingId}
         onsubmit={(login: string, password: string) => send(() => session.signIn(login, password))}
       />
+      {#if passkeys}
+        <PasskeyOffer
+          obstacle={passkeyObstacle()}
+          place="login"
+          or={t('login.orPasskey')}
+          label={t('login.passkey')}
+          waiting={prompt !== undefined}
+          onclick={() => void askPasskey()}
+        />
+      {/if}
     {:else}
       {@const current = challenge}
       <CodeStep
         methods={current.methods}
         bind:method
         onsubmit={(code: string) => send(() => session.confirm(current, code))}
+        onpasskey={askPasskey}
         onrestart={() => void restart()}
         onswitch={() => {
+          closePrompt();
           refusal = undefined;
         }}
       />
+      {#if noPasskey}
+        <p>
+          {passkeyText(
+            { kind: 'prompt', problem: passkeyObstacle() ?? 'unsupported' },
+            'second-step',
+          )}
+        </p>
+      {/if}
     {/if}
     <!-- One region for both steps, there before it has anything to say. -->
     <StatusMessage kind="alert" {message} />
@@ -153,6 +251,12 @@
     gap: var(--k-space-4);
     width: 100%;
     max-width: var(--sc-form-width);
+  }
+
+  p {
+    margin: 0;
+    font-size: var(--k-text-sm);
+    color: var(--k-fg-muted);
   }
 
   ul {

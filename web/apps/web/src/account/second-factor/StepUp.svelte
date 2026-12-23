@@ -2,16 +2,25 @@
   import { Button, Input, toast } from '@mozra-the-great/kern';
   import { onMount, tick } from 'svelte';
   import { t } from '../../i18n/pages/second-factor.ts';
-  import type { CodeMethod } from '../answers.ts';
+  import type { StepMethod } from '../answers.ts';
   import { failureText } from '../failure.ts';
+  import { keepingFocus } from '../focus.ts';
+  import { passkeyText } from '../passkey-text.ts';
+  import {
+    readWays,
+    stepUpWithPasskey,
+    UNKNOWN_WAYS,
+    type PasskeyStepUpResult,
+  } from '../passkey.ts';
+  import PasskeyOffer from '../PasskeyOffer.svelte';
   import AccountForm from '../pages/AccountForm.svelte';
   import CodeStep from '../pages/CodeStep.svelte';
   import type { SessionStore } from '../session.ts';
-  import { stepUp } from '../step-up.ts';
+  import { stepUp, type StepUpResult } from '../step-up.ts';
 
   /**
    * Asks for the password again, and for a code when the account has a second factor, before a change the
-   * server takes only from a session that has just confirmed them.
+   * server takes only from a session that has just confirmed them. A passkey does it alone.
    */
   interface Props {
     session: SessionStore;
@@ -27,17 +36,20 @@
 
   let { session, login, notify, onconfirmed, onsignedout, oncancel }: Props = $props();
 
-  // The server says that it wants a code, not which kind: both are offered.
-  const METHODS: readonly CodeMethod[] = ['totp', 'recovery_code'];
-
   const uid = $props.id();
   const headingId = `${uid}-heading`;
   let box: HTMLElement | undefined = $state();
   let password = $state('');
   let error = $state<'password.currentMissing' | 'password.currentWrong' | undefined>();
   let step = $state<'password' | 'code'>('password');
-  let method = $state<CodeMethod | undefined>();
+  let method = $state<StepMethod | undefined>();
+  let ways = $state.raw(UNKNOWN_WAYS);
+  /** The passkey prompt that is waited for: whatever else the visitor does closes it. */
+  let prompt = $state.raw<AbortController | undefined>();
   let open = true;
+
+  // The passkey is offered next to the password already.
+  const methods = $derived(ways.methods.filter((name) => name !== 'passkey'));
 
   function focusPassword(): void {
     box?.querySelector<HTMLInputElement>('input[name="current-password"]')?.focus();
@@ -46,10 +58,19 @@
   // The step takes the place of a button the visitor has pressed: they go on in its field.
   onMount(() => {
     focusPassword();
+    void readWays(session).then((found) => {
+      ways = found;
+    });
     return (): void => {
       open = false;
+      closePrompt();
     };
   });
+
+  function closePrompt(): void {
+    prompt?.abort();
+    prompt = undefined;
+  }
 
   async function backToPassword(): Promise<void> {
     step = 'password';
@@ -59,8 +80,34 @@
 
   /** Sends what was typed; `true` when the code was wrong. */
   async function confirm(code?: string): Promise<boolean> {
+    closePrompt();
     notify(undefined);
-    const result = await stepUp(session, password, code);
+    return show(await stepUp(session, password, code));
+  }
+
+  async function askPasskey(): Promise<void> {
+    const mine = new AbortController();
+    prompt = mine;
+    notify(undefined);
+    error = undefined;
+    let replaced = false;
+    await keepingFocus(
+      async () => {
+        const result = await stepUpWithPasskey(session, mine.signal);
+        // Something else has taken its place, and that one goes on: the change must not be made twice.
+        replaced = prompt !== mine;
+        if (replaced) {
+          return;
+        }
+        prompt = undefined;
+        await show(result);
+        await tick();
+      },
+      () => !replaced,
+    );
+  }
+
+  async function show(result: StepUpResult | PasskeyStepUpResult): Promise<boolean> {
     if (result.kind === 'confirmed' && result.recoveryCodesLeft !== undefined) {
       toast.warn(t('login.codesLeft', { count: result.recoveryCodesLeft }), { duration: 0 });
     }
@@ -81,7 +128,7 @@
         return false;
       case 'code-needed':
         step = 'code';
-        method = METHODS[0];
+        method = methods[0];
         return false;
       case 'code-wrong':
         notify(() => t('password.codeWrong'));
@@ -95,6 +142,12 @@
             ? `${failureText(result)} ${t('login.orRecovery')}`
             : failureText(result),
         );
+        return false;
+      case 'prompt':
+      case 'passkey-refused':
+      case 'no-passkey':
+      case 'passkeys-off':
+        notify(() => passkeyText(result, 'confirm'));
         return false;
       case 'locked':
       case 'app-unavailable':
@@ -137,10 +190,20 @@
         bind:value={password}
       />
     </AccountForm>
+    {#if ways.passkey !== 'none'}
+      <PasskeyOffer
+        obstacle={ways.passkey === 'usable' ? undefined : ways.passkey}
+        place="confirm"
+        or={t('factor.confirmOr')}
+        label={t('login.usePasskey')}
+        waiting={prompt !== undefined}
+        onclick={() => void askPasskey()}
+      />
+    {/if}
   {:else}
     <CodeStep
       working={t('factor.working')}
-      methods={METHODS}
+      {methods}
       bind:method
       onsubmit={confirm}
       onrestart={() => {

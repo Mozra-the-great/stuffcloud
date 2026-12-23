@@ -119,6 +119,7 @@ export const ACCOUNT_PAGES: readonly string[] = [
   '/account',
   '/account/password',
   '/account/second-factor',
+  '/account/passkeys',
   '/admin',
   '/admin/sign-up',
   '/admin/invitations',

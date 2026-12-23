@@ -25,6 +25,8 @@ export interface Features {
   readonly mail: boolean;
   /** The shortest new password it takes, when it says so. */
   readonly passwordMinLength: number | undefined;
+  /** Whether passkeys work at its address. */
+  readonly passkeys: boolean;
 }
 
 /** What depends on how the instance is set up; `undefined` when the server gives no usable answer. */
@@ -38,6 +40,7 @@ export async function readFeatures(session: SessionStore): Promise<Features | un
   return {
     mail: data['mail'],
     passwordMinLength: typeof shortest === 'number' ? shortest : undefined,
+    passkeys: data['passkeys'] === true,
   };
 }
 

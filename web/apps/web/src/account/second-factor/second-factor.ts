@@ -14,6 +14,8 @@ export interface SecondFactor {
   readonly codesLeft: number;
   /** Wrong codes in a row since the last right one. */
   readonly failedAttempts: number;
+  /** How many passkeys the account has: each is a second factor too (ADR 0031). */
+  readonly passkeys: number;
 }
 
 const STATUSES: readonly unknown[] = [
@@ -43,6 +45,7 @@ export async function readSecondFactor(session: SessionStore): Promise<SecondFac
     enabledAt: dateOf(data['enabled_at']),
     codesLeft: data['recovery_codes_remaining'],
     failedAttempts: Number(data['failed_attempts'] ?? 0),
+    passkeys: Number(data['passkeys'] ?? 0),
   };
 }
 
@@ -66,7 +69,8 @@ export type Refused =
   | WrongFields
   | Failure;
 
-function refusedOf(reply: Reply | undefined): Refused {
+/** The outcome of an answer that is no success, for a write that may need a fresh session. */
+export function refusedOf(reply: Reply | undefined): Refused {
   if (isProblem(reply?.error, 'step-up-required')) {
     return { kind: 'step-up-needed' };
   }

@@ -258,19 +258,19 @@ async fn enrolments_that_no_key_can_encrypt_are_held_back_per_account() {
     assert_eq!(begun.status.as_u16(), 201);
     let app = app.restarted(broken());
     let confirm = json!({"code": "000000"});
-    let begin = async || held(&post(&app, TOTP, &headers, None).await);
+    let start = async || held(&post(&app, TOTP, &headers, None).await);
     let confirmed = async || held(&post(&app, CONFIRM, &headers, Some(&confirm)).await);
     for _ in 0..6 {
-        assert_eq!(begin().await, None);
+        assert_eq!(start().await, None);
     }
-    assert_eq!(begin().await.as_deref(), Some("1"));
+    assert_eq!(start().await.as_deref(), Some("1"));
     for _ in 0..6 {
         assert_eq!(confirmed().await, None);
     }
     assert_eq!(confirmed().await.as_deref(), Some("1"));
     app.clock.advance(1000);
-    assert_eq!(begin().await, None);
-    assert_eq!(begin().await.as_deref(), Some("2"));
+    assert_eq!(start().await, None);
+    assert_eq!(start().await.as_deref(), Some("2"));
 }
 
 #[tokio::test]

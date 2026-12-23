@@ -33,6 +33,9 @@
 //! and what a login, a confirmation and a step-up take and how long they count
 //! ([`second_factor`]).
 //!
+//! Passkeys (A-04) add the relying party of the app address, the passkey resource and the request
+//! documents of the ceremonies ([`passkey`]); the signatures are checked in the `passkey` crate.
+//!
 //! The optional mailer (A-10) adds the `smtp` settings group with its secret reference
 //! ([`smtp`]) and the texts and the retry schedule of the mails ([`mail`]).
 
@@ -48,6 +51,7 @@ pub mod etag;
 pub mod field;
 pub mod hosting;
 pub mod mail;
+pub mod passkey;
 pub mod path;
 pub mod policy;
 pub mod query;

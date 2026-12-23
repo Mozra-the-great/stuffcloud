@@ -330,7 +330,7 @@ pub fn problem_for(denial: Denial, requirement: Requirement) -> Problem {
         Denial::StepUpRequired => Problem::with_detail(
             ProblemKind::StepUpRequired,
             format!(
-                "this needs a recent confirmation of your password: POST /api/v1/auth/step-up first ({needed})"
+                "this needs a recent confirmation of your password or a passkey: POST /api/v1/auth/step-up or /api/v1/auth/step-up/passkey first ({needed})"
             ),
         ),
     }
@@ -445,8 +445,8 @@ pub fn permissions_markdown(declared: &[Declared]) -> String {
          Every operation of the OpenAPI document declares one requirement: `public` (nobody has to\n\
          log in), `session` (a browser session of a person; no token, no anonymous client) or a\n\
          permission from the matrix. `with step-up` means a browser session that has confirmed its\n\
-         password (and second factor) in the last five minutes, by logging in or by\n\
-         `POST /api/v1/auth/step-up`; an older session gets 403 `step-up-required`, a token never\n\
+         password (and second factor) or a passkey in the last five minutes, by logging in, by\n\
+         `POST /api/v1/auth/step-up` or `POST /api/v1/auth/step-up/passkey`; an older session gets 403 `step-up-required`, a token never\n\
          passes (A-05, ADR 0020). `with step-up for a session` (creating, changing and rotating\n\
          API tokens) asks the same of a browser session, while an API token passes with the\n\
          permission; it grants only what it has itself (A-08, ADR 0023).\n\

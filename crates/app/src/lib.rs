@@ -18,6 +18,8 @@
 //!   [`maintenance`]: the periodic purge of expired sessions and tokens.
 //! - [`second_factor`]: the TOTP second factor, its recovery codes, the second login step and the
 //!   step-up re-authentication (A-05).
+//! - [`passkeys`]: passkeys (A-04): the relying party, the options of a ceremony and the stored
+//!   passkeys as resources; [`passkey_api`]: their routes; [`ceremonies`]: the open ceremonies.
 //! - [`tokens`]: API tokens and service accounts (A-08): secrets, who may issue what, the
 //!   per-token rate limits; [`token_api`]: their routes.
 //! - [`mail`]: the optional mailer (A-10): a bounded queue in memory, a worker that issues the reset
@@ -29,7 +31,7 @@
 //!   without client addresses or tokens.
 //! - [`bootstrap`]: the one-time bootstrap from a configuration file.
 //! - [`openapi`]: the OpenAPI document generated from the handlers.
-//! - [`cli`]: the `stuffcloud-app` command line (`serve`, `healthcheck`, `openapi`, `permissions`, `reset-link`, `2fa-status`, `2fa-reset`, `token`, `service-account`).
+//! - [`cli`]: the `stuffcloud-app` command line (`serve`, `healthcheck`, `openapi`, `permissions`, `reset-link`, `2fa-status`, `2fa-reset`, `passkey`, `token`, `service-account`).
 //!
 //! Database work runs on the blocking thread pool ([`state::AppState::db`]), never on an
 //! async worker.
@@ -38,6 +40,7 @@ pub mod access;
 pub mod accounts;
 pub mod auth;
 pub mod bootstrap;
+pub mod ceremonies;
 pub mod cli;
 pub mod config;
 pub mod health;
@@ -48,6 +51,8 @@ pub mod maintenance;
 pub mod metrics;
 pub mod middleware;
 pub mod openapi;
+pub mod passkey_api;
+pub mod passkeys;
 pub mod password;
 pub mod problem;
 pub mod resource;

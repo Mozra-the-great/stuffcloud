@@ -86,6 +86,7 @@ fn complete(
             challenge: &hash(token.wrapping_add(50)),
             verified,
             rehash,
+            rp_id: Some("app.example.com"),
         },
         &T,
         now,
@@ -165,7 +166,11 @@ fn a_login_of_an_account_with_a_second_factor_opens_a_challenge_instead() {
     assert_eq!(
         complete(&db, alice.id, 1, FIRST, Some("rehashed"), 150),
         PasswordLogin::Challenge {
-            expires_at: 150 + CHALLENGE_TTL_MS
+            expires_at: 150 + CHALLENGE_TTL_MS,
+            methods: SecondStepMethods {
+                totp: true,
+                passkey: false,
+            },
         }
     );
     assert_eq!(db.session_count(alice.id).unwrap(), 0);

@@ -55,6 +55,11 @@ pub enum ProblemKind {
     /// 409: the instance has no mail set up (no `smtp` settings), so a feature that sends mail
     /// is not available.
     MailNotConfigured,
+    /// 409: the app address cannot have passkeys (it is an IP address, or `http` and not on
+    /// localhost, A-04).
+    PasskeysUnavailable,
+    /// 409: the passkey is the only way left to log in, so it is not removed (A-04).
+    LastLoginMethod,
     /// 405: the route exists but not with this method.
     MethodNotAllowed,
     /// 412: an `If-Match` / `If-None-Match` precondition failed.
@@ -90,7 +95,11 @@ impl ProblemKind {
             | Self::SignupClosed
             | Self::SecondFactorLocked => StatusCode::FORBIDDEN,
             Self::NotFound => StatusCode::NOT_FOUND,
-            Self::Conflict | Self::LimitReached | Self::MailNotConfigured => StatusCode::CONFLICT,
+            Self::Conflict
+            | Self::LimitReached
+            | Self::MailNotConfigured
+            | Self::PasskeysUnavailable
+            | Self::LastLoginMethod => StatusCode::CONFLICT,
             Self::TooManyRequests => StatusCode::TOO_MANY_REQUESTS,
             Self::MethodNotAllowed => StatusCode::METHOD_NOT_ALLOWED,
             Self::PreconditionFailed => StatusCode::PRECONDITION_FAILED,
@@ -117,6 +126,8 @@ impl ProblemKind {
             Self::Conflict => Some("conflict"),
             Self::LimitReached => Some("limit-reached"),
             Self::MailNotConfigured => Some("mail-not-configured"),
+            Self::PasskeysUnavailable => Some("passkeys-unavailable"),
+            Self::LastLoginMethod => Some("last-login-method"),
             Self::TooManyRequests => Some("too-many-requests"),
             Self::Forbidden => Some("forbidden"),
             Self::StepUpRequired => Some("step-up-required"),
@@ -156,6 +167,8 @@ impl ProblemKind {
             Self::Conflict => "Conflict",
             Self::LimitReached => "Limit reached",
             Self::MailNotConfigured => "Mail not configured",
+            Self::PasskeysUnavailable => "Passkeys unavailable",
+            Self::LastLoginMethod => "Last login method",
             Self::TooManyRequests => "Too many requests",
             Self::Forbidden => "Forbidden",
             Self::StepUpRequired => "Step-up required",
@@ -389,7 +402,7 @@ mod tests {
 
     use super::*;
 
-    const ALL: [ProblemKind; 23] = [
+    const ALL: [ProblemKind; 25] = [
         ProblemKind::BadRequest,
         ProblemKind::MalformedBody,
         ProblemKind::Unauthenticated,
@@ -403,6 +416,8 @@ mod tests {
         ProblemKind::Conflict,
         ProblemKind::LimitReached,
         ProblemKind::MailNotConfigured,
+        ProblemKind::PasskeysUnavailable,
+        ProblemKind::LastLoginMethod,
         ProblemKind::MethodNotAllowed,
         ProblemKind::PreconditionFailed,
         ProblemKind::PayloadTooLarge,
@@ -438,6 +453,8 @@ mod tests {
                 (409, "Conflict", t("conflict")),
                 (409, "Limit reached", t("limit-reached")),
                 (409, "Mail not configured", t("mail-not-configured")),
+                (409, "Passkeys unavailable", t("passkeys-unavailable")),
+                (409, "Last login method", t("last-login-method")),
                 (405, "Method not allowed", t("method-not-allowed")),
                 (412, "Precondition failed", t("precondition-failed")),
                 (413, "Payload too large", t("payload-too-large")),

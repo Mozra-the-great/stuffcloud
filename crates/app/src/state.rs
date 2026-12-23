@@ -14,6 +14,7 @@ use crate::auth::{AuthSettings, Authentication};
 use crate::config::Limits;
 use crate::mail::Mailer;
 use crate::metrics::Metrics;
+use crate::passkeys::Passkeys;
 use crate::problem::Problem;
 use crate::sampler::{KeyedLimiter, LogSampler};
 use crate::tokens::{LiveTokens, TOKEN_PACE, TokenPaces};
@@ -72,6 +73,7 @@ struct Inner {
     denial_audit: KeyedLimiter<DenialKey>,
     accounts: Accounts,
     mailer: Mailer,
+    passkeys: Passkeys,
     token_paces: TokenPaces,
     live_tokens: LiveTokens,
     token_use_log: LogSampler,
@@ -96,6 +98,7 @@ impl AppState {
                 clock,
                 metrics: Metrics::new(),
                 limits,
+                passkeys: Passkeys::new(&auth.app_origin),
                 auth,
                 rejection_log: LogSampler::new(REJECTION_LOG_INTERVAL),
                 denial_audit: KeyedLimiter::new(DENIAL_AUDIT_INTERVAL, DENIAL_AUDIT_CAPACITY),
@@ -130,6 +133,12 @@ impl AppState {
     #[must_use]
     pub fn mailer(&self) -> &Mailer {
         &self.inner.mailer
+    }
+
+    /// The relying party of the passkeys and their open ceremonies (A-04).
+    #[must_use]
+    pub fn passkeys(&self) -> &Passkeys {
+        &self.inner.passkeys
     }
 
     /// The per-token rate limits of API clients (A-08).

@@ -1,7 +1,8 @@
 //! The HTTP side of the optional mailer (A-10, ADR 0015).
 //!
 //! - `GET /api/v1/features` (public): what this instance can do that depends on its set-up.
-//!   Today that is `mail`: whether the settings group `smtp` exists. A client reads it before it
+//!   That is `mail`: whether the settings group `smtp` exists, and `passkeys`: whether the app
+//!   address can have passkeys (A-04). A client reads it before it
 //!   offers "forgot your password?", and says why when mail is off (an admin hands out reset
 //!   links instead). It tells nothing about accounts.
 //! - `POST /api/v1/auth/password-reset/request` (public): asks for a reset link by e-mail. The
@@ -41,11 +42,18 @@ pub struct Features {
     /// Whether the instance can send mail (the settings group `smtp` exists): with it an account
     /// can ask for a password reset link itself, without it an admin issues the link.
     pub mail: bool,
+    /// Whether passkeys work at the app address: not when it is an IP address, or `http` anywhere
+    /// but on localhost.
+    pub passkeys: bool,
 }
 
 async fn features_inner(state: &AppState) -> Result<Response, Problem> {
     let mail = smtp_settings(state).await?.is_some();
-    Ok(Json(Features { mail }).into_response())
+    Ok(Json(Features {
+        mail,
+        passkeys: state.passkeys().rp_id().is_some(),
+    })
+    .into_response())
 }
 
 /// `GET /api/v1/features`.

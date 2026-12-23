@@ -265,6 +265,7 @@ fn an_account_starts_without_a_second_factor() {
             recovery_codes_generated_at: None,
             failed_attempts: 0,
             last_failed_at: None,
+            passkeys: 0,
         }
     );
     assert!(!db.has_second_factor(alice.id).unwrap());
@@ -350,6 +351,7 @@ fn enrolment_is_pending_until_a_code_confirms_it() {
             recovery_codes_generated_at: Some(NOW + 5),
             failed_attempts: 0,
             last_failed_at: None,
+            passkeys: 0,
         }
     );
     assert!(db.has_second_factor(alice.id).unwrap());
@@ -1127,6 +1129,7 @@ fn switching_the_second_factor_off_removes_everything_and_ends_other_sessions() 
             recovery_codes_generated_at: None,
             failed_attempts: 0,
             last_failed_at: None,
+            passkeys: 0,
         }
     );
     assert!(!db.has_second_factor(alice.id).unwrap());
@@ -2590,6 +2593,7 @@ fn a_pending_enrolment_expires_to_the_millisecond() {
             recovery_codes_generated_at: None,
             failed_attempts: 0,
             last_failed_at: None,
+            passkeys: 0,
         }
     );
     // One millisecond earlier it is still good.
@@ -3059,6 +3063,8 @@ fn migrations_five_and_six_keep_the_rows_of_an_existing_database() {
     insert_version_four_rows(&db, &alice, &bob, &old_codes);
 
     run_migrations_five_and_six(&db, [&alice, &bob]);
+    // The code of today reads tables of later migrations (passkeys).
+    let _report = db.migrate().unwrap();
 
     // The rows are what they were.
     assert_eq!(
@@ -3070,6 +3076,7 @@ fn migrations_five_and_six_keep_the_rows_of_an_existing_database() {
             recovery_codes_generated_at: Some(NOW),
             failed_attempts: 0,
             last_failed_at: None,
+            passkeys: 0,
         }
     );
     assert_eq!(last_step_of(&db, &alice), Some(step_at(NOW / 1000)));
@@ -3937,6 +3944,8 @@ fn migration_seven_adds_the_window_to_an_existing_database() {
         )
         .unwrap();
     assert_eq!(recorded, checksum(MIGRATIONS[6].sql));
+    // The code of today reads tables of later migrations (passkeys).
+    let _report = db.migrate().unwrap();
     // The table is empty, the credential and its count in a row are what they were, and the
     // window of the old credential starts empty.
     assert_eq!(window_rows(&db), 0);

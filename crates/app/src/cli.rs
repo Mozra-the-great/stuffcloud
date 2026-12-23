@@ -11,13 +11,21 @@
 //!                            the environment, the database must be migrated)
 //! stuffcloud-app 2fa-status <login>
 //!                            print the second factor of an account (the authenticator, the
-//!                            recovery codes left, the wrong codes in a row and in the last 24
+//!                            number of passkeys, the recovery codes left, the wrong codes in a row and in the last 24
 //!                            hours and whether the authenticator app is paused, capped or
 //!                            locked; never a secret)
 //! stuffcloud-app 2fa-reset <login>
-//!                            switch the second factor of an account off, clear its count of
-//!                            wrong codes and end its sessions (break-glass: the person lost the
-//!                            app and the recovery codes, or the app is locked)
+//!                            switch the second factor of an account off, remove its passkeys,
+//!                            clear its count of wrong codes and end its sessions (break-glass:
+//!                            the person lost the app, the passkeys and the recovery codes, or
+//!                            the app is locked)
+//! stuffcloud-app passkey list <login>
+//! stuffcloud-app passkey get <login> <id>
+//! stuffcloud-app passkey rename <login> <id> <name> [--dry-run]
+//! stuffcloud-app passkey delete <login> <id> [--dry-run]
+//!                            passkeys of any account, as the operator (A-04): the same
+//!                            documents as the API, never a key; `delete` ends every session of
+//!                            the account and refuses its last way to log in
 //! stuffcloud-app token list [<login>]
 //! stuffcloud-app token get <login> <name>
 //! stuffcloud-app token put <login> <name> [--scope <scope>]... [--expires <time>] [--dry-run]
@@ -39,8 +47,8 @@
 //! ```
 //!
 //! These host commands are the command line of this phase (ADR 0020 point 12, ADR 0023): they
-//! work on the database of the host, so they need a shell on it, and they cover every token and
-//! service-account operation of the API (a test keeps them in step with the OpenAPI document).
+//! work on the database of the host, so they need a shell on it, and they cover every token,
+//! service-account and passkey (but not the ceremonies, which need a browser) operation of the API (a test keeps them in step with the OpenAPI document).
 //! The `stuffcloud` client over the API (H-13, #57) takes them over.
 //!
 //! Exit codes: `0` success, `1` failure (configuration, database, bootstrap, server, not
@@ -87,7 +95,7 @@ pub const EXIT_USAGE: u8 = 2;
 /// How long the health check waits for a connection and an answer.
 pub const HEALTHCHECK_TIMEOUT: Duration = Duration::from_secs(3);
 
-const USAGE: &str = "usage: stuffcloud-app [serve | healthcheck | openapi | permissions | reset-link <login> | 2fa-status <login> | 2fa-reset <login> | token list [<login>] | token get <login> <name> | token put <login> <name> [--scope <scope>]... [--expires <time>] [--dry-run] | token rotate <login> <name> [--dry-run] | token revoke <login> <name> [--dry-run] | token revoke-all <login> [--dry-run] | service-account list | service-account get <login> | service-account put <login> <role> [--dry-run] | service-account delete <login> [--dry-run] | version]";
+const USAGE: &str = "usage: stuffcloud-app [serve | healthcheck | openapi | permissions | reset-link <login> | 2fa-status <login> | 2fa-reset <login> | passkey list <login> | passkey get <login> <id> | passkey rename <login> <id> <name> [--dry-run] | passkey delete <login> <id> [--dry-run] | token list [<login>] | token get <login> <name> | token put <login> <name> [--scope <scope>]... [--expires <time>] [--dry-run] | token rotate <login> <name> [--dry-run] | token revoke <login> <name> [--dry-run] | token revoke-all <login> [--dry-run] | service-account list | service-account get <login> | service-account put <login> <role> [--dry-run] | service-account delete <login> [--dry-run] | version]";
 
 /// Runs the command given by `args` (without the program name).
 pub fn run<E: Environment + ?Sized>(
@@ -123,6 +131,10 @@ pub fn run<E: Environment + ?Sized>(
         [command, login] if command == "2fa-reset" => {
             second_factor_command(env, login, SecondFactorAction::Reset, out, err)
         }
+        [command, rest @ ..] if command == "passkey" => match arguments(rest) {
+            None => usage(err),
+            Some(parsed) => finish(passkey_commands::work(env, &parsed), out, err),
+        },
         [command, rest @ ..] if command == "token" => {
             resource_command(env, rest, token_work, out, err)
         }
@@ -133,7 +145,7 @@ pub fn run<E: Environment + ?Sized>(
     }
 }
 
-/// Why a token or service-account command did not succeed.
+/// Why a token, service-account or passkey command did not succeed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum CommandError {
     /// The arguments are not a command: print the usage (exit 2).
@@ -148,7 +160,7 @@ impl From<String> for CommandError {
     }
 }
 
-/// The arguments of a token or service-account command: positional words and options.
+/// The arguments of a token, service-account or passkey command: positional words and options.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 struct Arguments {
     words: Vec<String>,
@@ -233,7 +245,12 @@ fn resource_command<E: Environment + ?Sized>(
         return usage(err);
     };
     let open = || open_database(env);
-    match work(&open, &parsed) {
+    finish(work(&open, &parsed), out, err)
+}
+
+/// Prints the answer of a command, or why there is none, and says how it ended.
+fn finish(result: Result<String, CommandError>, out: &mut dyn Write, err: &mut dyn Write) -> u8 {
+    match result {
         Ok(text) => {
             report(out, &text);
             EXIT_OK
@@ -463,7 +480,7 @@ fn second_factor<E: Environment + ?Sized>(
             let totp = match status.totp {
                 TotpState::Off => "off",
                 TotpState::Pending => {
-                    "pending (no code confirmed it yet; logging in needs the password only)"
+                    "pending (no code confirmed it yet, so logging in does not ask for one)"
                 }
                 TotpState::Active => "active",
             };
@@ -476,7 +493,8 @@ fn second_factor<E: Environment + ?Sized>(
                 .wrong_codes_in_window(user.id, SystemClock.now_millis())
                 .map_err(|error| error.to_string())?;
             Ok(format!(
-                "authenticator: {totp}\nrecovery codes left: {}\n{wrong}{}",
+                "authenticator: {totp}\npasskeys: {}\nrecovery codes left: {}\n{wrong}{}",
+                status.passkeys,
                 status.recovery_codes_remaining,
                 window_line(window).map_or_else(String::new, |line| format!("\n{line}"))
             ))
@@ -487,12 +505,12 @@ fn second_factor<E: Environment + ?Sized>(
                 .map_err(|error| error.to_string())?;
             if removed {
                 Ok(format!(
-                    "the second factor of {:?} is off and every session of the account has ended; the person can enrol again after logging in",
+                    "the second factor of {:?} is off, its passkeys are removed and every session of the account has ended; the person logs in with the password (reset-link makes a new one) and can enrol again",
                     login.as_str()
                 ))
             } else {
                 Err(format!(
-                    "{:?} has no authenticator, nothing was changed",
+                    "{:?} has no authenticator and no passkey, nothing was changed",
                     login.as_str()
                 ))
             }
@@ -834,6 +852,13 @@ pub fn start(config: &Config) -> Result<(), String> {
     tracing::info!(target: "stuffcloud::server", "stopped cleanly");
     Ok(())
 }
+
+#[path = "cli_passkeys.rs"]
+mod passkey_commands;
+
+#[cfg(test)]
+#[path = "cli_passkeys_tests.rs"]
+mod passkey_tests;
 
 #[cfg(test)]
 #[path = "cli_token_tests.rs"]
@@ -1401,13 +1426,13 @@ mod tests {
         assert_eq!(code, EXIT_OK, "{err}");
         assert_eq!(
             out.trim_end(),
-            format!("authenticator: off\nrecovery codes left: 0\n{OPEN}")
+            format!("authenticator: off\npasskeys: 0\nrecovery codes left: 0\n{OPEN}")
         );
         let (code, out, err) = call(&["2fa-reset", "alice"], &env);
         assert_eq!((code, out.as_str()), (EXIT_FAILURE, ""));
         assert_eq!(
             err.trim_end(),
-            "\"alice\" has no authenticator, nothing was changed"
+            "\"alice\" has no authenticator and no passkey, nothing was changed"
         );
         // Enrol and confirm: the account has a second factor and ten codes.
         let secret = Secret::from_bytes([5; 20]);
@@ -1432,7 +1457,7 @@ mod tests {
         assert_eq!(code, EXIT_OK, "{err}");
         assert_eq!(
             out.trim_end(),
-            format!("authenticator: active\nrecovery codes left: 10\n{OPEN}")
+            format!("authenticator: active\npasskeys: 0\nrecovery codes left: 10\n{OPEN}")
         );
         show_wrong_codes(&db, alice.id, now, &env);
         show_window(&db, &env);
@@ -1440,13 +1465,13 @@ mod tests {
         assert_eq!(code, EXIT_OK, "{err}");
         assert_eq!(
             out.trim_end(),
-            "the second factor of \"alice\" is off and every session of the account has ended; the person can enrol again after logging in"
+            "the second factor of \"alice\" is off, its passkeys are removed and every session of the account has ended; the person logs in with the password (reset-link makes a new one) and can enrol again"
         );
         assert!(!db.has_second_factor(alice.id).unwrap());
         let (_, out, _) = call(&["2fa-status", "alice"], &env);
         assert_eq!(
             out.trim_end(),
-            format!("authenticator: off\nrecovery codes left: 0\n{OPEN}")
+            format!("authenticator: off\npasskeys: 0\nrecovery codes left: 0\n{OPEN}")
         );
         assert_eq!(
             call(&["2fa-reset", "bob"], &env).2.trim_end(),

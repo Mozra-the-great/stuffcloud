@@ -163,6 +163,36 @@ async function previewed(): Promise<void> {
   }, LONG);
 }
 
+const OUTDATED = 'The settings or the picture changed, so the PNG is out of date. Make it again.';
+
+interface Held {
+  held: () => number;
+  release: () => void;
+}
+
+/** Lets the previews and the PNGs start only when the test says so: what is shown between two answers has all the time it needs. */
+function hold(): Record<'render' | 'save', Held> {
+  const runner = runners.pool as Runner;
+  const run = runner.run.bind(runner);
+  const waiting: Record<'render' | 'save', (() => void)[]> = { render: [], save: [] };
+  vi.spyOn(runner, 'run').mockImplementation(async (job, options) => {
+    const { kind } = job;
+    if (kind !== 'inspect') {
+      await new Promise<void>((resolve) => waiting[kind].push(resolve));
+    }
+    return run(job, options);
+  });
+  const of = (kind: 'render' | 'save'): Held => ({
+    held: () => waiting[kind].length,
+    release: () => {
+      for (const go of waiting[kind].splice(0)) {
+        go();
+      }
+    },
+  });
+  return { render: of('render'), save: of('save') };
+}
+
 describe('image-pixelate', () => {
   it('keeps the privacy promise in its manifest and needs workers', () => {
     expect(manifest.fileContent).toBe('stays-in-browser');
@@ -299,15 +329,82 @@ describe('image-pixelate', () => {
     await previewed();
     await user.click(screen.getByRole('button', { name: 'Make PNG' }));
     await screen.findByRole('link', { name: 'Download a_pixel.png' }, LONG);
+    const { render: previews, save: saves } = hold();
     await user.selectOptions(select('Colours'), '8');
     await waitFor(() => {
       expect(screen.queryByRole('link', { name: /Download/ })).toBeNull();
     });
-    expect(status().textContent).toBe(
-      'The settings or the picture changed, so the PNG is out of date. Make it again.',
-    );
+    expect(status().textContent).toBe(OUTDATED);
     expect(urls.revoked).toEqual(['blob:test/1']);
+    // The preview of the same change comes by itself: it does not take the news about the PNG away (#365).
+    await waitFor(() => {
+      expect(previews.held()).toBe(1);
+    }, LONG);
+    previews.release();
+    await waitFor(() => {
+      expect(status().textContent).toMatch(/Preview updated/);
+    });
+    expect(status().textContent.startsWith(`${OUTDATED} Preview updated: `)).toBe(true);
+    // A new PNG settles it: the next change of the picture has nothing to call out of date.
+    await user.click(screen.getByRole('button', { name: 'Make PNG' }));
+    await waitFor(() => {
+      expect(saves.held()).toBe(1);
+    });
+    saves.release();
+    await screen.findByRole('link', { name: 'Download a_pixel.png' }, LONG);
+    expect(status().textContent).toMatch(/^Done: a_pixel\.png is ready/);
   });
+
+  it('forgets that a PNG was out of date with its picture', async () => {
+    const { main, user } = await open();
+    await previewed();
+    await user.click(screen.getByRole('button', { name: 'Make PNG' }));
+    await screen.findByRole('link', { name: 'Download a_pixel.png' }, LONG);
+    await user.selectOptions(select('Colours'), '8');
+    await waitFor(() => {
+      expect(status().textContent).toMatch(/out of date.*Preview updated/);
+    }, LONG);
+    await user.upload(input(main), image(png(32, 32), 'b.png'));
+    await previewed();
+  });
+
+  it.each(['while it is made', 'once it is ready'] as const)(
+    'says nothing about a late preview that would hide the news about the PNG: %s',
+    async (when) => {
+      const { render: previews, save: saves } = hold();
+      const { user } = await open();
+      await waitFor(() => {
+        expect(previews.held()).toBe(1);
+      }, LONG);
+      await user.click(screen.getByRole('button', { name: 'Make PNG' }));
+      expect(status().textContent).toBe('Making the PNG…');
+      // The canvas is drawn when the preview is on the page.
+      const drawn = async (): Promise<void> => {
+        expect(put).not.toHaveBeenCalled();
+        previews.release();
+        await waitFor(() => {
+          expect(put).toHaveBeenCalled();
+        }, LONG);
+      };
+      if (when === 'while it is made') {
+        await drawn();
+        expect(status().textContent).toBe('Making the PNG…');
+        await waitFor(() => {
+          expect(saves.held()).toBe(1);
+        });
+        saves.release();
+      } else {
+        await waitFor(() => {
+          expect(saves.held()).toBe(1);
+        });
+        saves.release();
+        await screen.findByRole('link', { name: 'Download a_pixel.png' }, LONG);
+        await drawn();
+      }
+      await screen.findByRole('link', { name: 'Download a_pixel.png' }, LONG);
+      expect(status().textContent).toMatch(/^Done: a_pixel\.png is ready/);
+    },
+  );
 
   it('locks the settings, the picture and the picker while the PNG is made', async () => {
     const { user } = await open();

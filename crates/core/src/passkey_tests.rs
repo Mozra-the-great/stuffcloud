@@ -193,7 +193,7 @@ fn only_known_transports_are_kept_once_and_in_order() {
     let named = ["usb", "telepathy", "internal", "usb", "USB"].map(str::to_owned);
     assert_eq!(known_transports(&named), ["internal", "usb"]);
     assert_eq!(known_transports(&TRANSPORTS.map(str::to_owned)), TRANSPORTS);
-    assert!(known_transports(&[]).is_empty());
+    assert!(known_transports(&[]).is_empty(), "nothing in, nothing out");
 }
 
 #[test]
@@ -225,7 +225,10 @@ fn the_documents_of_a_browser_are_accepted() {
         .unwrap()
         .remove("transports");
     let form: PasskeyRegistrationRequest = parse_action(document.to_string().as_bytes()).unwrap();
-    assert!(form.credential.response.transports.is_empty());
+    assert!(
+        form.credential.response.transports.is_empty(),
+        "no transports are fine"
+    );
     let mut document = assertion();
     document["credential"]["response"]["userHandle"] = Value::Null;
     let form: PasskeyAssertionRequest = parse_action(document.to_string().as_bytes()).unwrap();

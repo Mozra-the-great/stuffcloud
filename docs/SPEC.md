@@ -187,9 +187,11 @@ configuration, and every example uses the RFC 2606 names (`example.com`, `exampl
   labels and no homograph look-alikes; ASCII only. User input is trimmed and
   lowercased before the check, nothing else is transliterated.
 - Reserved names, all applied together: the built-in list in `core` (`www`, `app`,
-  `admin`, `api`, `mail`, `wpad`, `autoconfig`, `mta-sts`, ...), the instance-wide list
-  (admin settings), the zone's own list, and the app address's label when the app lies
-  inside that site base.
+  `admin`, `api`, `mail`, `wpad`, `autoconfig`, `mta-sts`,
+  `openpgpkey`, ...), the instance-wide list (admin settings), the zone's own list, and the
+  app address's label when the app lies inside that site base.
+- The label of another zone's site base is reserved in the same way when that base lies inside
+  this one. A chosen name that was deleted stays reserved for its last owner for 90 days.
 - A name is unique per site base. Each site is its own origin.
 
 ### 5.4 Listeners, split-horizon DNS and the tunnel
@@ -272,7 +274,8 @@ Authorisation (A-07, ADR 0005 addendum "Authorisation")
 - A refusal is 401 for a client that is not logged in and 403 for one that is. Every refusal is
   counted (`stuffcloud_auth_rejections_total{reason}`); a refusal of an authenticated account is
   also written to the audit log (internal ids only, no login name or address, at most once a
-  minute per account and rule). A role change ends every session of the account.
+  minute per account and rule). So is a request to issue a token that is refused because of who
+  asks (ADR 0023). A role change ends every session of the account.
 
 Authentication
 - Local accounts: e-mail + password (Argon2id), **passkeys (WebAuthn)**,
@@ -399,6 +402,15 @@ Authentication
   second one after the password; `/account/passkeys` lists, adds, renames and removes them; every confirmation of a session takes
   one in place of the password. The browser is asked only after a press of a button (no autofill). Without WebAuthn a text says
   so and the password with a code does everything. The recovery codes of the first passkey are shown once.
+- Admin area, part 1 (#39, #152): `/admin` leads to a page per settings group (`/admin/sign-up`, `/admin/mail`,
+  `/admin/reserved-names`, `/admin/token-limits`, `/admin/season`) and to the stored secrets (`/admin/secrets`). Every write
+  names the version the visitor has seen (`If-Match`, or `If-None-Match: *` for a group that was never written). When
+  somebody else was faster (`412`), the page shows both versions and writes nothing until the visitor has decided; a lost
+  answer is looked up the same way. "Preview" is a dry run, "Reset to the default" is the `DELETE`, after a question. The
+  password of the mail server is a reference, a new value, the stored one or none; only the time it was set is shown,
+  what is typed is in the memory of the page only, and without a key for secrets the field is off and says why.
+  Invitations, reset links, API tokens of all accounts and service accounts follow; the user list and the audit log
+  need an API first.
 - A request writes only while its session or API token still holds: the write transaction looks it
   up again, and one that was ended, revoked, rotated or expired while the request ran (its body
   arrived slowly, say) gets 401 and changes nothing, an idempotent write or a dry run included (#327).
@@ -518,12 +530,13 @@ Rules
 - Optional password (server-checked by `edge`, hashed; short-lived per-site
   cookie).
 - Unlisted by default: unguessable name, `X-Robots-Tag: noindex`.
-- **Burn after reading** (view once), mainly for text; enforced by `edge`.
+- **Burn after reading** (view once), for text pastes only; enforced by `edge`.
 
 ### 8.4 Quotas (admin-adjustable defaults)
 | | Anonymous | Account |
 |---|---|---|
 | Size per site | 10 MB | 200 MB |
+| Files per site | 100 | 5 000 |
 | Total storage | n/a (temporary only) | 5 GB |
 | Number of sites | rate-limited | 100 (extendable per user) |
 | JavaScript in site | no | yes |
@@ -542,16 +555,21 @@ Rate limits per IP (in memory, not persisted) and per account.
   scripts; accounts: scripts allowed, with `form-action` and `frame-ancestors`
   restricted by default), `X-Content-Type-Options: nosniff`, `Referrer-Policy`,
   `Cross-Origin-Opener-Policy`; no cookies set by the platform except the optional
-  site-password cookie.
+  site-password cookie. The exact header sets, the content-type table and the threat model
+  are in [`docs/security/hosting.md`](security/hosting.md) (H-01, approved 2026-12-23).
+- Sites of accounts may load from any HTTPS source but send only to their own origin, and no
+  site can register a service worker ([ADR 0032](adr/0032-account-sites-load-anywhere-send-home.md)).
 - User-provided HTML is never rendered inside the app origin; previews use a
   sandboxed iframe from the site origin.
 - Executables and dangerous types are refused or served as download only.
-- Phishing mitigation: interstitial before public sites (per zone, on by default), a
-  report button on every site, fast takedown.
+  Accounts: programs are download only; anonymous users cannot upload them.
+- Phishing mitigation: interstitial before public sites (per zone, on by default, without a
+  cookie), a report page on every site, fast takedown.
 
 ### 8.6 Abuse handling
-- Report button on every hosted site (rate-limited, no login needed); the report
-  is received by `edge` and queued for the moderators in `app`.
+- Report page at the fixed path `/.stuffcloud/report` of every hosted site, linked from the
+  interstitial and the other platform pages, never injected into the site's own files
+  (rate-limited, no login needed); the report is received by `edge` and queued for the moderators in `app`.
 - Moderator queue; actions: unpublish, delete, ban user, block hash/domain.
 - Blocklist (content hashes, patterns) checked at publish time.
 - Abuse contact and legal pages are configuration for public instances.
@@ -633,7 +651,9 @@ configuration can be managed as code.
   ([#152](https://github.com/Mozra-the-great/stuffcloud/issues/152)): `GET /api/v1/admin/secrets`
   (`secrets status`) says whether a value can be stored, how many secrets are under which key and
   which are unavailable and why; `POST /api/v1/admin/secrets/rewrap` (`secrets rewrap`) encrypts
-  all of them under the active key, the TOTP secrets of accounts (#350) included. Setting, replacing and clearing one is a write of its group.
+  all of them under the active key, the TOTP secrets of accounts (#350) included, and counts the ones
+  that do not open. A stored password is authenticated with the host, the port and the security it was
+  entered for, so a server changed in the database does not get it (#366). Setting, replacing and clearing one is a write of its group.
 
 ### 10.3 Zones and settings as resources
 - A zone resource carries the policy of section 5.2: `domain` (key), `sub_level`, `enabled`,
@@ -964,7 +984,7 @@ Test layers and what each must cover:
 - **Secret tests** ([#152](https://github.com/Mozra-the-great/stuffcloud/issues/152); exports and
   `plan` join with their issues): a distinctive canary value set through the API must be absent from every response, log line,
   metric, audit row, export, problem detail and `plan`/dry-run output, and from the database file
-  and its write-ahead log except as ciphertext; a ciphertext moved to another field does not decrypt; rotation keeps every
+  and its write-ahead log except as ciphertext; a ciphertext moved to another field, or whose server was changed in the database, does not decrypt; rotation keeps every
   secret working, also one that is written meanwhile; a missing or wrong key leaves the app running
   with the affected features failing closed; the key file has the fuzz target `secrets_key_file`.
 - **Operator-domain check** (SC-D, owner answer SF11): `scripts/ci/check_operator_domains.py`
@@ -1083,5 +1103,10 @@ Hosting ships after auth and quotas on purpose: it is the security-critical part
     stickers, mascots, season sets and theme texts move to kern in a second step
     ([ADR 0016](adr/0016-kern-is-the-design-source.md)).
 
-Architecture decision records for decisions 9, 10, 11, 12, 13, 14 and 15 and for the choices in sections 4 to 8
+16. **Hosting rules (2026-12-23, SF41):** threat model, header sets, content types and the accepted
+    risks are in [`docs/security/hosting.md`](security/hosting.md); account sites load from anywhere
+    and send only to themselves, no service workers on sites
+    ([ADR 0032](adr/0032-account-sites-load-anywhere-send-home.md)).
+
+Architecture decision records for decisions 9, 10, 11, 12, 13, 14, 15 and 16 and for the choices in sections 4 to 8
 and 14 are in [`docs/adr/`](adr/README.md).

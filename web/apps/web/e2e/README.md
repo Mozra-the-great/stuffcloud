@@ -70,8 +70,7 @@ Their texts are in `e2e/app/messages.ts`.
 
 ## Account pages and the mocked API
 
-The account pages (`/login`, `/register`, `/password-reset`, `/account`, `/account/password`, `/account/second-factor`,
-`/account/passkeys`) sign in,
+The account pages (`/login`, `/register`, `/password-reset`, `/account`, `/account/password`, `/account/second-factor`, `/account/passkeys`) and the admin area (`/admin` and the pages below it) sign in,
 sign out, register, change a password, manage the second factor and read the session, so they send what a tool never
 may. A spec for them asks for the fixture `api` (`support/account-api.ts`): a mock of the API with one account
 (`ALICE`) that checks the CSRF token of every write. `api.plan('POST /auth/login', problem(429, ...))` puts an answer in
@@ -83,7 +82,13 @@ change replaces, and one invitation and one reset link that work once. `specs/ac
 such a link (ADR 0030): it runs against its own copy of the build and searches the address, the history, the storages, the
 document, the caches, every request and the log of the server for it. A new kind of link gets a case there. The secret of an
 authenticator app (`TOTP_SECRET`) and the recovery codes (`RECOVERY_CODES`), which the mock answers once each (#347), are
-searched for in the same places, while the page shows them and after it was left.
+searched for in the same places, while the page shows them and after it was left. So is the password of the mail server
+(`SMTP_PASSWORD`, #39): it may only be in the body of the write that stores it.
+
+For the admin area the mock has a role (`api.role`), the settings groups (`api.setting(group)`; `api.write(group, value)` changes one
+as somebody else would, with a new version) and the keys for secrets (`api.keys`, `api.smtpKey`). A write must name the version
+it is based on, in exactly one way, or the mock throws; another version is answered with `412`, a dry run changes nothing, and
+`signup` and `smtp` want a step-up (`api.fresh`).
 
 **Passkeys** (#34, ADR 0031, `support/passkeys.ts`, `specs/account-passkeys.spec.ts`). In Chromium the browser's own WebAuthn answers, with
 a virtual authenticator (`virtualAuthenticator`, over CDP); it insists on a domain name, so that test runs on `localhost` in place
@@ -99,7 +104,8 @@ Asking for `api` also switches on the one exemption of the privacy check (ADR 00
 - it is a `fetch` of the page itself, not of the service worker;
 - the address of the page at that moment is in `ACCOUNT_PAGES`, a closed list (a new account page is added there, a
   tool never is);
-- it goes to the own origin, below `/api/v1/`, without a query string.
+- it goes to the own origin, below `/api/v1/`, without a query string; an admin page may add exactly `?dry_run=true` to a write of a settings
+  group or to encrypting the stored secrets again.
 
 Everything else stays a violation, on account pages too: another origin, another path, data in a query string, and a
 piece of a file registered with `net.watch`. On every other page an API call fails the test even with `api` in use:

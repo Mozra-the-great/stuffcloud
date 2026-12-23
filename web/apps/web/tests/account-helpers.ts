@@ -16,6 +16,8 @@ export interface Seen {
   readonly url: string;
   readonly token: string | null;
   readonly body: string;
+  /** The version a write is based on: `If-Match`, or `new` for `If-None-Match: *`. */
+  readonly based: string | undefined;
 }
 
 export function json(
@@ -110,6 +112,9 @@ export function fakeServer(): FakeServer {
       url: request.url,
       token: request.headers.get('x-csrf-token'),
       body: await request.text(),
+      based:
+        request.headers.get('if-match') ??
+        (request.headers.get('if-none-match') === '*' ? 'new' : undefined),
     });
     const queue = steps.get(operation);
     const step = queue !== undefined && queue.length > 1 ? queue.shift() : queue?.[0];
@@ -185,4 +190,27 @@ export function later(): {
     send = resolve;
   });
   return { answer, send };
+}
+
+/** A settings group as `GET` answers it. */
+export function group(value: object, etag = '"v1"', updated = '2026-12-20T08:00:00Z'): Response {
+  return json(withMeta(value, etag, updated));
+}
+
+function withMeta(value: object, etag: string, updated: string): object {
+  return { ...value, meta: { id: 'x', etag, created_at: updated, updated_at: updated } };
+}
+
+/** The answer to a write of a settings group. */
+export function written(
+  result: 'created' | 'updated' | 'unchanged' | 'deleted',
+  value?: object,
+  etag = '"v2"',
+): Response {
+  return json({
+    result,
+    dry_run: false,
+    diff: [],
+    ...(value === undefined ? {} : { resource: withMeta(value, etag, '2026-12-21T08:00:00Z') }),
+  });
 }

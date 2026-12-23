@@ -28,6 +28,8 @@ describe('the addresses of the account pages', () => {
       '/account/password',
       '/account/second-factor',
       '/account/passkeys',
+      '/admin',
+      '/admin/season',
     ]) {
       expect(isAccountArea(path), path).toBe(true);
     }
@@ -35,6 +37,7 @@ describe('the addresses of the account pages', () => {
       '/',
       '/tools',
       '/accounts',
+      '/administration',
       '/login/x',
       '/register/x',
       '/password-resets',

@@ -1428,6 +1428,54 @@ async fn failed_login_entries(app: &TestApp, wanted: usize) -> Vec<AuditEntry> {
     failed
 }
 
+/// #367: whether the audit row of a failed login waits for a lock or cannot be written at all, the
+/// answer is the one an unknown account gets, and it does not wait for the row.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_answer_to_a_failed_login_does_not_depend_on_its_audit_row() {
+    for fails in [false, true] {
+        let app = TestApp::new(Policy::Production);
+        let _alice = account(
+            &app,
+            "alice",
+            "alice@example.com",
+            Role::User,
+            ALICE_PASSWORD,
+        )
+        .await;
+        if fails {
+            app.sql(
+                "CREATE TRIGGER injected BEFORE INSERT ON audit_log
+                 BEGIN SELECT RAISE(ABORT, 'injected failure'); END;",
+            );
+        }
+        let blocker = rusqlite::Connection::open(app.dir.path().join("test.sqlite3")).unwrap();
+        blocker.execute_batch("BEGIN IMMEDIATE").unwrap();
+        let unknown = login(&app, "nobody", "wrong password").await;
+        // The write gives up after five seconds; an answer that waited for it would come later.
+        let known = tokio::time::timeout(
+            std::time::Duration::from_secs(4),
+            login(&app, "alice", "wrong password"),
+        )
+        .await
+        .expect("the answer waits for the audit row");
+        known.assert_problem(401, "invalid-credentials");
+        assert_eq!(known.status, unknown.status);
+        assert_eq!(known.text(), unknown.text());
+        blocker.execute_batch("COMMIT").unwrap();
+        if fails {
+            // Nothing is written, and the next answers are the same too.
+            for name in ["alice", "nobody"] {
+                let next = login(&app, name, "wrong password").await;
+                assert_eq!(next.status, unknown.status, "{name}");
+                assert_eq!(next.text(), unknown.text(), "{name}");
+            }
+            assert!(!app.audit_actions().contains(&"login.failed".to_owned()));
+        } else {
+            assert_eq!(failed_login_entries(&app, 1).await.len(), 1);
+        }
+    }
+}
+
 #[tokio::test]
 async fn the_audit_log_names_no_one() {
     let app = TestApp::new(Policy::Production);

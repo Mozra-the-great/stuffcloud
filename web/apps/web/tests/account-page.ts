@@ -19,9 +19,10 @@ export interface Opened {
 }
 
 export function open(
-  page: 'login' | 'account' | 'register' | 'reset' | 'password' | 'factor' | 'passkeys',
+  page: 'login' | 'account' | 'register' | 'reset' | 'password' | 'factor' | 'passkeys' | 'admin',
   prepare: (server: FakeServer) => void,
   query = '',
+  admin?: string,
 ): Opened {
   const server = fakeServer();
   server.on(READ, signedOut());
@@ -37,6 +38,7 @@ export function open(
     session: new SessionStore(ORIGIN, { fetch: server.fetch }),
     router,
     query,
+    admin,
   });
   return { server, user: userEvent.setup(), navigations, unmount };
 }

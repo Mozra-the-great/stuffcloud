@@ -195,6 +195,7 @@ export const en = {
   'passkey.confirm': 'Enter your password.',
   'passkey.again': 'Try again.',
   'passkey.otherDevice': 'Use another device or browser.',
+  'account.admin': 'Admin area',
 } as const satisfies Readonly<Record<string, Message>>;
 
 /** German texts: exactly the keys of `en` (a missing or an extra key does not compile). */
@@ -396,6 +397,7 @@ export const de: Readonly<Record<keyof typeof en, Message>> = {
   'passkey.confirm': 'Gib dein Passwort ein.',
   'passkey.again': 'Versuche es noch einmal.',
   'passkey.otherDevice': 'Verwende ein anderes Gerät oder einen anderen Browser.',
+  'account.admin': 'Admin-Bereich',
 };
 
 export const messages = defineMessages(en, de);

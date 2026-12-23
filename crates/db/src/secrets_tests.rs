@@ -531,7 +531,7 @@ fn a_caller_whose_credential_ended_changes_no_secret() {
     let ended = db.acting_as(
         Credential::Session(crate::ActingSession {
             id: 5,
-            token_hash: [0; 32],
+            token_hash: [0; 32].into(),
             expires_at: 100,
         }),
         2,

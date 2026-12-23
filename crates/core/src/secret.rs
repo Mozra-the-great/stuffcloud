@@ -529,7 +529,10 @@ mod tests {
     fn a_changed_binding_is_found() {
         let before = r#"{"host":"a","port":1,"from":"x"}"#;
         let changed = |after: &str| changed_binding(before, after, &["host", "port"]);
-        assert!(changed(r#"{"host":"a","port":1,"from":"y"}"#).is_empty());
+        assert_eq!(
+            changed(r#"{"host":"a","port":1,"from":"y"}"#),
+            Vec::<&str>::new()
+        );
         assert_eq!(changed(r#"{"host":"b","port":1}"#), ["host"]);
         assert_eq!(changed(r#"{"host":"a","port":2}"#), ["port"]);
         assert_eq!(changed(r#"{"host":"a"}"#), ["port"]);
@@ -539,7 +542,7 @@ mod tests {
         assert_eq!(changed_binding("", before, &["host"]), ["host"]);
         assert_eq!(changed_binding("", "", &["host"]), ["host"]);
         assert_eq!(changed_binding("{}", "{}", &["host"]), ["host"]);
-        assert!(changed_binding("", "", &[]).is_empty());
+        assert_eq!(changed_binding("", "", &[]), Vec::<&str>::new());
     }
 
     #[test]

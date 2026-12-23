@@ -14,7 +14,7 @@ use stuffcloud_core::settings::{MAX_RESERVED_NAMES, ReservedNames};
 fuzz_target!(|data: &[u8]| {
     match parse_writable::<ReservedNames>(data) {
         Ok(parsed) => {
-            assert!(parsed.validate().is_empty());
+            assert_eq!(parsed.validate(), Vec::new());
             assert!(parsed.names.len() <= MAX_RESERVED_NAMES);
             let mut seen = HashSet::new();
             for name in &parsed.names {

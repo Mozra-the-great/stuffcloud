@@ -1307,8 +1307,14 @@ async fn a_token_rotates_and_changes_only_itself_and_what_it_made() {
     for secret in [&parent, &peer, &child, &wide] {
         assert!(alive(&app, secret).await);
     }
-    assert!(audit_rows(&app, "token.rotated").is_empty());
-    assert!(audit_rows(&app, "token.updated").is_empty());
+    assert!(
+        audit_rows(&app, "token.rotated").is_empty(),
+        "nothing was rotated"
+    );
+    assert!(
+        audit_rows(&app, "token.updated").is_empty(),
+        "nothing was changed"
+    );
     // What it made it rotates and changes; its own new secret ends the child's old one.
     let rotated = app
         .call(

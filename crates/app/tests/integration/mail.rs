@@ -530,7 +530,7 @@ async fn the_operators_link_is_not_voided_by_a_request() {
     app.clock.advance(30 * 60_000);
     assert_eq!(ask(&app, "alice").await.status, 202);
     settle().await;
-    assert!(app.mail.sent().is_empty());
+    assert!(app.mail.sent().is_empty(), "nothing is mailed");
     assert!(valid_token(&app, &operator.to_hex()));
     // Once it has expired the owner gets a link of their own.
     app.clock.advance(31 * 60_000);

@@ -850,10 +850,9 @@ mod tests {
             Err(BodyError::Invalid(_))
         ));
         assert_eq!(ServiceAccountSpec::FIELDS, ["role"]);
-        assert!(
-            ServiceAccountSpec { role: Role::User }
-                .validate()
-                .is_empty()
+        assert_eq!(
+            ServiceAccountSpec { role: Role::User }.validate(),
+            Vec::new()
         );
     }
 
@@ -1223,14 +1222,14 @@ mod tests {
     #[test]
     fn the_writable_shape_and_its_rules() {
         assert_eq!(TokenSpec::FIELDS, ["scopes", "expires_at"]);
-        assert!(spec(&[], None).validate().is_empty());
-        assert!(
+        assert_eq!(spec(&[], None).validate(), Vec::new());
+        assert_eq!(
             spec(
                 &["sites:write", "admin:zones:read"],
                 Some("2030-01-01T00:00:00Z")
             )
-            .validate()
-            .is_empty()
+            .validate(),
+            Vec::new()
         );
         let errors = spec(
             &["sites:write", "nope", "sites:write", "admin:x:read"],
@@ -1268,7 +1267,7 @@ mod tests {
         );
         let all: Vec<String> = Permission::all().map(|scope| scope.to_string()).collect();
         let all: Vec<&str> = all.iter().map(String::as_str).collect();
-        assert!(spec(&all, None).validate().is_empty());
+        assert_eq!(spec(&all, None).validate(), Vec::new());
         let mut too_many = all.clone();
         too_many.push("sites:read");
         let errors = spec(&too_many, None).validate();

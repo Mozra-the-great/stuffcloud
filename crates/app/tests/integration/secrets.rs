@@ -329,7 +329,7 @@ async fn without_its_key_mail_is_off_and_says_why_and_the_rest_works() {
         }
         assert_eq!(app.db.secrets().unwrap(), before);
     }
-    assert!(app.mail.servers().is_empty());
+    assert!(app.mail.servers().is_empty(), "no mail server was used");
     // The right key again: nothing was lost.
     app = app.restarted(vault(&crate::common::KEYS));
     assert_eq!(app.get(FEATURES).await.json(), features_body(true));

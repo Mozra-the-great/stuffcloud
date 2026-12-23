@@ -938,7 +938,7 @@ mod tests {
         // Nothing to clear: the response is left as it is.
         let mut headers = HeaderMap::new();
         clear_stale_cookie(&mut headers, false);
-        assert!(set_cookie_values(&headers).is_empty());
+        assert!(set_cookie_values(&headers).is_empty(), "no cookie is set");
         // A stale cookie and a response that sets none: cleared.
         let mut headers = HeaderMap::new();
         clear_stale_cookie(&mut headers, true);

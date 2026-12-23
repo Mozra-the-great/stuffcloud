@@ -377,11 +377,16 @@ async fn a_reduced_token_is_counted_and_audited_once_a_minute() {
             .collect::<Vec<_>>()
     };
     assert!(refused(&scene.app).is_empty());
+    // The groups that need a step-up refuse every token before the write, with a row of their own.
     let routes: Vec<Declared> = writes()
         .into_iter()
-        .filter(|route| route.path.starts_with("/api/v1/settings/") && route.method == Method::PUT)
+        .filter(|route| {
+            route.path.starts_with("/api/v1/settings/")
+                && route.method == Method::PUT
+                && matches!(route.requirement, Requirement::Permit(_))
+        })
         .collect();
-    assert!(routes.len() >= 4, "{}", routes.len());
+    assert!(routes.len() >= 3, "{}", routes.len());
     for route in &routes {
         let (status, text) = send(&scene.app, &caller, route, false).await;
         assert_eq!(status, 403, "{text}");

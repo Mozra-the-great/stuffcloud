@@ -94,8 +94,9 @@ const MARK = '/meta/managed';
 
 /** What the differences of a write say about the mark "managed as code". */
 function markOf(diff: unknown): boolean | undefined {
-  const changes: readonly unknown[] = Array.isArray(diff) ? diff : [];
-  const mark = changes.find((change) => isRecord(change) && change['pointer'] === MARK);
+  const mark: unknown = Array.isArray(diff)
+    ? diff.find((change) => isRecord(change) && change['pointer'] === MARK)
+    : undefined;
   return isRecord(mark) ? mark['after'] === true : undefined;
 }
 

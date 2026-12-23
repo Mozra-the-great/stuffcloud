@@ -95,8 +95,8 @@ export function sameScopes(one: readonly string[], other: readonly string[]): bo
 
 /** Whether the token is as `draft` wants it; the server keeps whole seconds. */
 export function isAs(token: ApiToken, draft: Omit<TokenDraft, 'name'>): boolean {
-  const end = ({ expires }: Pick<TokenDraft, 'expires'>): string =>
-    expires === undefined ? '' : timestamp(expires);
+  const end = ({ expires }: Pick<TokenDraft, 'expires'>): string | undefined =>
+    expires === undefined ? undefined : timestamp(expires);
   return sameScopes(token.scopes, draft.scopes) && end(token) === end(draft);
 }
 

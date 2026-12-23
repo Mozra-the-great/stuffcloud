@@ -89,8 +89,7 @@ export function timeIn(text: string): Date | undefined | false {
   if (text === '') {
     return undefined;
   }
-  // A year has four digits here; the fields of some browsers take more.
-  const time = new Date(/^\d{4}-/.test(text) ? text : '');
+  const time = new Date(text);
   return !Number.isNaN(time.getTime()) && time;
 }
 
@@ -116,6 +115,7 @@ async function readPage(
     ...(category === '' ? {} : { category }),
     ...(from === undefined ? {} : { from: timestamp(from) }),
     ...(until === undefined ? {} : { until: timestamp(until) }),
+    // Stryker disable next-line ConditionalExpression: the client leaves a parameter that is undefined out of the address, so `{ after: undefined }` asks for the same
     ...(after === undefined ? {} : { after }),
   };
   const reply = await session.ask((client) =>

@@ -9,11 +9,12 @@ const ACTOR = /^user:(\d+)(?:\/(session)|\/token:(\d+))?$/;
 
 /** `name`: who the account is, when the page knows it; otherwise its number stands for it. */
 export function actorText(actor: string, name?: string): string {
-  const [, id, session, token] = ACTOR.exec(actor) ?? [];
-  if (id === undefined) {
+  const match = ACTOR.exec(actor);
+  if (match === null) {
     return actor === 'bootstrap' ? t('admin.actor.bootstrap') : actor;
   }
-  const who = name ?? t('admin.actor.account', { id });
+  const [, id, session, token] = match;
+  const who = name ?? t('admin.actor.account', { id: String(id) });
   if (token !== undefined) {
     return t('admin.actor.token', { who, token });
   }

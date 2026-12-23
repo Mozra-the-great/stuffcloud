@@ -124,6 +124,18 @@ describe('looking for rows', () => {
     });
   });
 
+  it('has no filter to begin with', () => {
+    expect(NO_AUDIT_FILTER).toStrictEqual({
+      actor: '',
+      action: '',
+      kind: '',
+      key: '',
+      category: '',
+      from: undefined,
+      until: undefined,
+    });
+  });
+
   it('asks only for what the filter says', async () => {
     const [plain, server] = look((fake) => {
       fake.on(LOG, log([]));

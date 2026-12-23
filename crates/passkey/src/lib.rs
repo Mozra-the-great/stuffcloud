@@ -1,5 +1,5 @@
 //! The WebAuthn ceremonies of stuffcloud (A-04, SPEC 6, ADR 0031): the one place that knows the
-//! library that checks them (`passkey-auth`). Everything that goes in or out is plain data
+//! library that checks them (`webauthn-rs-core`). Everything that goes in or out is plain data
 //! (bytes, numbers, the request documents of [`stuffcloud_core::passkey`]), so another library can
 //! take its place without a change of the database or the API.
 //!
@@ -20,24 +20,38 @@
 //! the instance has no list of trusted makers to check it against, and it would tell the operator
 //! what device a person uses.
 //!
-//! The crate is pure: no clock, no randomness, no storage.
+//! The library reads some things more generously than we want. `format` reads the same bytes a
+//! second time and strictly; an answer has to pass both.
+//!
+//! The crate is pure: no randomness, no storage, no log line, and no verdict depends on a clock (the
+//! library reads it for certificate chains, which we never ask it to follow).
+
+mod format;
 
 use std::fmt;
+use std::time::Duration;
 
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use passkey_auth::{
-    AuthenticationResponse, AuthenticationState, Challenge, CosePublicKey, CredentialId, Error,
-    PasskeyCredential, RegistrationResponse, RegistrationState, Webauthn,
-};
 use stuffcloud_core::passkey::{
     CHALLENGE_BYTES, NewCredential, RelyingParty, SignedCredential, USER_HANDLE_BYTES,
 };
+use tracing::Dispatch;
+use url::Url;
+use webauthn_rs_core::WebauthnCore;
+use webauthn_rs_core::error::WebauthnError;
+use webauthn_rs_core::proto::{
+    AttestationFormat, AuthenticationExtensionsClientOutputs, AuthenticationState,
+    AuthenticatorAssertionResponseRaw, AuthenticatorAttestationResponseRaw, COSEAlgorithm, COSEKey,
+    COSEKeyType, Credential, ECDSACurve, ParsedAttestation, ParsedAttestationData,
+    PublicKeyCredential, RegisterPublicKeyCredential, RegisteredExtensions,
+    RegistrationExtensionsClientOutputs, RegistrationState, UserVerificationPolicy,
+};
 
-/// The signature algorithms a new passkey may use (COSE numbers), the preferred first: Ed25519,
-/// ECDSA with P-256 (what nearly every authenticator has) and RSA with SHA-256 (older Windows
-/// Hello).
-pub const ALGORITHMS: [i64; 3] = [-8, -7, -257];
+/// The signature algorithms a passkey may use (COSE numbers), the preferred first: ECDSA with P-256
+/// (what nearly every authenticator has) and RSA with SHA-256 and 2048 bits (older Windows Hello).
+/// The library cannot check Ed25519, so it is not offered (ADR 0031, addendum).
+pub const ALGORITHMS: [i64; 2] = [-7, -257];
 
 /// Bytes as unpadded base64url, how WebAuthn writes them in JSON.
 #[must_use]
@@ -112,19 +126,23 @@ impl fmt::Display for Refusal {
 impl std::error::Error for Refusal {}
 
 /// The errors of the library in our words. What has no name of its own is a format error.
-fn refusal(error: &Error) -> Refusal {
+fn refusal(error: &WebauthnError) -> Refusal {
     match error {
-        Error::ClientDataType { .. } => Refusal::Kind,
-        Error::ChallengeMismatch => Refusal::Challenge,
-        Error::OriginMismatch { .. } => Refusal::Origin,
-        Error::RpIdHashMismatch => Refusal::RelyingParty,
-        Error::UserNotPresent => Refusal::NotPresent,
-        Error::UserNotVerified => Refusal::NotVerified,
-        Error::UnsupportedAlg(_) => Refusal::Algorithm,
-        Error::UserHandleMismatch => Refusal::UserHandle,
-        Error::BadSignature => Refusal::Signature,
-        Error::CounterReplay { .. } => Refusal::Counter,
-        Error::BackupEligibilityChanged { .. } => Refusal::Backup,
+        WebauthnError::InvalidClientDataType => Refusal::Kind,
+        WebauthnError::MismatchedChallenge => Refusal::Challenge,
+        WebauthnError::InvalidRPOrigin => Refusal::Origin,
+        WebauthnError::InvalidRPIDHash => Refusal::RelyingParty,
+        WebauthnError::UserNotPresent => Refusal::NotPresent,
+        WebauthnError::UserNotVerified => Refusal::NotVerified,
+        WebauthnError::COSEKeyInvalidAlgorithm
+        | WebauthnError::COSEKeyInvalidType
+        | WebauthnError::SshPublicKeyEDUnsupported
+        | WebauthnError::CredentialAlteredAlgFromRequest => Refusal::Algorithm,
+        WebauthnError::AuthenticationFailure
+        | WebauthnError::SignatureInvalid
+        | WebauthnError::AttestationStatementSigInvalid => Refusal::Signature,
+        WebauthnError::CredentialPossibleCompromise => Refusal::Counter,
+        WebauthnError::CredentialBackupEligibilityInconsistent => Refusal::Backup,
         _ => Refusal::Malformed,
     }
 }
@@ -178,24 +196,110 @@ pub enum Handle {
     Optional,
 }
 
+/// Runs a check of the library without its log lines: it writes at `error` what a stranger sent,
+/// and at `trace` the challenge. What is worth a line is the caller's to log ([`Refusal::code`]).
+fn quietly<T>(check: impl FnOnce() -> Result<T, WebauthnError>) -> Result<T, Refusal> {
+    tracing::dispatcher::with_default(&Dispatch::none(), check).map_err(|error| refusal(&error))
+}
+
+/// The bytes of a member of an answer.
+fn member(text: &str) -> Result<Vec<u8>, Refusal> {
+    decode(text).ok_or(Refusal::Malformed)
+}
+
+/// The state of a ceremony, as the library would have made it when it started. Its own start
+/// draws the challenge itself and hands out a state that is only good to be stored; ours is open in
+/// `app::ceremonies`, so the state is built when the answer comes. It never leaves this crate.
+fn state<T: serde::de::DeserializeOwned>(state: serde_json::Value) -> Result<T, Refusal> {
+    serde_json::from_value(state).map_err(|_error| Refusal::Malformed)
+}
+
+/// Reads a COSE key we can check signatures with: one of [`ALGORITHMS`], and for it the one kind
+/// of key it belongs to. The library would take P-384 under the number of ES256, and a short RSA
+/// modulus behind leading zeros.
+fn public_key(cose: &[u8]) -> Result<COSEKey, Refusal> {
+    let algorithm = format::algorithm(cose)?;
+    if !ALGORITHMS.map(i128::from).contains(&algorithm) {
+        return Err(Refusal::Algorithm);
+    }
+    let value: serde_cbor_2::Value =
+        serde_cbor_2::from_slice(cose).map_err(|_error| Refusal::Malformed)?;
+    let key = quietly(|| COSEKey::try_from(&value))?;
+    let fits = match &key.key {
+        COSEKeyType::EC_EC2(key) => key.curve == ECDSACurve::SECP256R1,
+        // The library wants 256 bytes; the first bit makes them 2048 bits.
+        COSEKeyType::RSA(key) => key.n.first().is_some_and(|first| *first >= 0x80),
+        COSEKeyType::EC_OKP(_) => false,
+    };
+    if fits {
+        Ok(key)
+    } else {
+        Err(Refusal::Malformed)
+    }
+}
+
+/// The extension of an attestation certificate with the model number of the authenticator.
+const MODEL_EXTENSION: &str = "1.3.6.1.4.1.45724.1.1.4";
+
+/// Checks the certificate of an attestation statement, when it has one: an uncompressed P-256 key
+/// (65 bytes; the library also takes P-384 and RSA), a model number of exactly 16 bytes and, in the
+/// `packed` format, a subject whose texts are texts. That is only about its form: who issued it is
+/// not checked, and nothing follows from it.
+fn has_accepted_certificate(made: &Credential) -> bool {
+    let ParsedAttestationData::Basic(chain) = &made.attestation.data else {
+        return true;
+    };
+    chain.first().is_some_and(|leaf| {
+        let leaf = leaf.tbs_certificate();
+        let subject = leaf.subject();
+        let is_readable = matches!(subject.country(), Ok(Some(_)))
+            && matches!(subject.organization(), Ok(Some(_)))
+            && matches!(subject.organization_unit(), Ok(Some(_)))
+            && matches!(subject.common_name(), Ok(Some(_)));
+        let key = leaf
+            .subject_public_key_info()
+            .subject_public_key
+            .as_bytes();
+        let mut extensions = leaf.extensions().into_iter().flatten();
+        (is_readable || made.attestation_format != AttestationFormat::Packed)
+            && key.is_some_and(|key| key.len() == 65)
+            && extensions.all(|extension| {
+                extension.extn_id.to_string() != MODEL_EXTENSION
+                    || matches!(extension.extn_value.as_bytes(), [0x04, 0x10, model @ ..] if model.len() == 16)
+            })
+    })
+}
+
 /// Checks ceremonies for one relying party.
 #[derive(Debug, Clone)]
 pub struct Verifier {
-    webauthn: Webauthn,
+    webauthn: WebauthnCore,
+    origin: String,
 }
 
 impl Verifier {
     /// A verifier for the relying party of the app address.
     #[must_use]
     pub fn new(party: &RelyingParty) -> Self {
+        // An origin that is no address would leave the list empty, and then nothing is accepted.
+        let origins = Url::parse(party.origin()).into_iter().collect();
         Self {
-            webauthn: Webauthn::new(party.id(), party.id(), party.origin())
-                .require_user_verification(true)
-                .strict_base64(true),
+            webauthn: WebauthnCore::new_unsafe_experts_only(
+                party.id(),
+                party.id(),
+                origins,
+                // Only for options the library writes, which we do not use: the age of a ceremony is
+                // the caller's to check, with its own clock.
+                Duration::ZERO,
+                Some(false),
+                Some(false),
+            ),
+            origin: party.origin().to_owned(),
         }
     }
 
-    /// Checks the answer to a registration.
+    /// Checks the answer to a registration. The user handle is not part of the answer: it belongs
+    /// to the ceremony and is stored by the caller.
     ///
     /// # Errors
     ///
@@ -203,35 +307,57 @@ impl Verifier {
     pub fn register(
         &self,
         challenge: &[u8; CHALLENGE_BYTES],
-        user_handle: &[u8; USER_HANDLE_BYTES],
+        _user_handle: &[u8; USER_HANDLE_BYTES],
         answer: &NewCredential,
     ) -> Result<Registered, Refusal> {
-        let state = RegistrationState {
-            challenge: Challenge(challenge.to_vec()),
-            user_id: user_handle.to_vec(),
-            // The age of a ceremony is the caller's to check, with its own clock.
-            created_at: 0,
-        };
-        let response = RegistrationResponse {
-            id: answer.id.clone(),
-            transports: Vec::new(),
-            attestation_object: answer.response.attestation_object.clone(),
-            client_data_json: answer.response.client_data_json.clone(),
-        };
-        let made = self
-            .webauthn
-            .finish_registration(&state, &response)
-            .map_err(|error| refusal(&error))?;
+        let id = member(&answer.id)?;
+        let client_data_json = member(&answer.response.client_data_json)?;
+        let attestation_object = member(&answer.response.attestation_object)?;
+        format::client_data(&client_data_json, &self.origin)?;
+        let attested = format::attestation_object(&attestation_object)?;
         // The library reads the id from the attested data and leaves the one beside it alone.
-        if decode(&answer.id).as_deref() != Some(made.id.as_bytes()) {
+        if attested.id != id {
+            return Err(Refusal::Malformed);
+        }
+        let public_key_cose = attested.key.to_vec();
+
+        let algorithms: Vec<COSEAlgorithm> = ALGORITHMS
+            .into_iter()
+            .filter_map(|number| COSEAlgorithm::try_from(number).ok())
+            .collect();
+        let state: RegistrationState = state(serde_json::json!({
+            "policy": UserVerificationPolicy::Required,
+            "exclude_credentials": [],
+            "challenge": encode(challenge),
+            "credential_algorithms": algorithms,
+            "require_resident_key": true,
+            "authenticator_attachment": null,
+            "extensions": {},
+            "allow_synchronised_authenticators": true,
+        }))?;
+        let response = RegisterPublicKeyCredential {
+            id: answer.id.clone(),
+            raw_id: id,
+            response: AuthenticatorAttestationResponseRaw {
+                attestation_object,
+                client_data_json,
+                transports: None,
+            },
+            type_: answer.kind.clone(),
+            extensions: RegistrationExtensionsClientOutputs::default(),
+        };
+        let made = quietly(|| self.webauthn.register_credential(&response, &state, None))?;
+        // What is stored is what a login reads: only a key that `verify` takes is registered.
+        let _key = public_key(&public_key_cose)?;
+        if !has_accepted_certificate(&made) {
             return Err(Refusal::Malformed);
         }
         Ok(Registered {
-            credential_id: made.id.0,
-            public_key: made.public_key_cose.0,
+            credential_id: made.cred_id,
+            public_key: public_key_cose,
             counter: made.counter,
-            backup_eligible: made.backup_eligible.unwrap_or(false),
-            backed_up: made.backup_state.unwrap_or(false),
+            backup_eligible: made.backup_eligible,
+            backed_up: made.backup_state,
         })
     }
 
@@ -247,34 +373,69 @@ impl Verifier {
         answer: &SignedCredential,
         known: &Known,
     ) -> Result<Signed, Refusal> {
-        if handle == Handle::Required && answer.response.user_handle.is_none() {
+        let id = member(&answer.id)?;
+        if id != known.credential_id {
+            return Err(Refusal::Signature);
+        }
+        // The library leaves the user handle to its caller.
+        let user_handle = answer
+            .response
+            .user_handle
+            .as_deref()
+            .map(member)
+            .transpose()?;
+        let named = match &user_handle {
+            Some(named) => *named == known.user_handle,
+            None => handle == Handle::Optional,
+        };
+        if !named {
             return Err(Refusal::UserHandle);
         }
-        let state = AuthenticationState {
-            challenge: Challenge(challenge.to_vec()),
-            allow_credentials: Vec::new(),
-            created_at: 0,
-            user_handle: Some(known.user_handle.clone()),
+        let client_data_json = member(&answer.response.client_data_json)?;
+        let authenticator_data = member(&answer.response.authenticator_data)?;
+        let signature = member(&answer.response.signature)?;
+        format::client_data(&client_data_json, &self.origin)?;
+        format::authenticator_data(&authenticator_data)?;
+
+        let stored = Credential {
+            cred_id: known.credential_id.clone(),
+            cred: public_key(&known.public_key)?,
+            counter: known.counter,
+            transports: None,
+            user_verified: true,
+            backup_eligible: known.backup_eligible,
+            backup_state: false,
+            registration_policy: UserVerificationPolicy::Required,
+            extensions: RegisteredExtensions::none(),
+            attestation: ParsedAttestation::default(),
+            attestation_format: AttestationFormat::None,
         };
-        let response = AuthenticationResponse {
+        let state: AuthenticationState = state(serde_json::json!({
+            "credentials": [],
+            "policy": UserVerificationPolicy::Required,
+            "challenge": encode(challenge),
+            "appid": null,
+            "allow_backup_eligible_upgrade": false,
+        }))?;
+        let response = PublicKeyCredential {
             id: answer.id.clone(),
-            authenticator_data: answer.response.authenticator_data.clone(),
-            signature: answer.response.signature.clone(),
-            client_data_json: answer.response.client_data_json.clone(),
-            user_handle: answer.response.user_handle.clone(),
+            raw_id: id,
+            response: AuthenticatorAssertionResponseRaw {
+                authenticator_data,
+                client_data_json,
+                signature,
+                user_handle,
+            },
+            extensions: AuthenticationExtensionsClientOutputs::default(),
+            type_: answer.kind.clone(),
         };
-        let mut stored = PasskeyCredential::new(
-            CredentialId(known.credential_id.clone()),
-            CosePublicKey(known.public_key.clone()),
-            known.counter,
-        );
-        stored.backup_eligible = Some(known.backup_eligible);
-        self.webauthn
-            .finish_authentication(&state, &response, &stored)
-            .map(|signed| Signed {
-                counter: signed.new_counter,
-                backed_up: signed.backup_state,
-            })
-            .map_err(|error| refusal(&error))
+        quietly(|| {
+            self.webauthn
+                .authenticate_single_credential(&response, &state, &stored)
+        })
+        .map(|signed| Signed {
+            counter: signed.counter(),
+            backed_up: signed.backup_state(),
+        })
     }
 }

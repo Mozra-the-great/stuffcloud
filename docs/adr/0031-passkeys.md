@@ -17,6 +17,8 @@ left open what a passkey counts for next to a password, a TOTP code and a step-u
 
 ### 1. The library: `passkey-auth`, behind one crate of ours
 
+*Replaced by `webauthn-rs-core` on the same day, see the addendum. The seam described here stays.*
+
 Measured on 2026-12-23 with this repository's `deny.toml`, each candidate in a project of its own:
 
 | Crate | Licence, MSRV | `cargo deny` | Remarks |
@@ -183,8 +185,8 @@ problem it solves. The operator has `stuffcloud-app passkey list|get|rename|dele
 
 ## Open points
 
-- Whether `deny.toml` may allow `md5` and `sha1` below `crypto-glue` alone, so that `webauthn-rs`
-  can replace `passkey-auth`: a decision of the owner.
+- ~~Whether `deny.toml` may allow `md5` and `sha1` below `crypto-glue` alone, so that `webauthn-rs`
+  can replace `passkey-auth`~~: decided, see the addendum.
 - A mail to the owner of an account when a passkey is added, when a mailer is set up.
 - The web pages, and the check with a real platform authenticator and a real security key (#34).
 
@@ -206,3 +208,100 @@ problem it solves. The operator has `stuffcloud-app passkey list|get|rename|dele
 - SPEC 6 (authentication), 10 (API and CLI), 14 (tests); ADR 0005, 0010, 0020, 0023, 0027
 - Issues #34, #282, #305, #342
 - WebAuthn Level 3, sections 7.1 and 7.2 (the checks of a relying party)
+
+## Addendum: `webauthn-rs-core` replaces `passkey-auth` (2026-12-23, #34)
+
+### Decision
+
+The owner decided the first open point: the checks move to the webauthn-rs project, version 0.6.3, and
+`deny.toml` gets the two exceptions this needs. Reasons: the project had an external security audit, it is
+the most used WebAuthn library in Rust, and more than one person maintains it. *What the audit does not
+say:* its text names SUSE product security, but no version. 0.6 replaced OpenSSL by RustCrypto, so the
+audit may be older than the code that checks signatures today.
+
+### `webauthn-rs-core`, not `webauthn-rs`
+
+| We need | `webauthn-rs` | `webauthn-rs-core` |
+|---|---|---|
+| our own ceremony (32 random bytes, purpose, one use, five minutes) | makes the challenge itself; its state can be kept only behind `danger-allow-state-serialisation` | state can be built from our challenge, no feature |
+| a stored row of ours (id, COSE key, counter, flags) | its own passkey type; `danger-credential-internals` opens it | `Credential` has public fields |
+| a login that names nobody | feature `conditional-ui` | `authenticate_single_credential` |
+
+So **no `danger-` feature is on.** The core crate has none, but it is the lower layer: its constructor is
+called `new_unsafe_experts_only`, and its documentation warns that signatures may change in a minor
+version. What that leaves open, and what closes it:
+
+- *The state of a ceremony could be replayed or forged if a client held it.* It never leaves the server:
+  `app` keeps challenge and purpose in memory, and `crates/passkey` builds the state of the library when
+  the answer is there, for that one call.
+- *The policy is a parameter.* It is written in one place: user verification required, no other origin, no
+  subdomain, no port, no change of the backup eligibility.
+- *An update could change the meaning of a call.* The version is pinned exactly (`=0.6.3`).
+
+### The library reads more generously than we want
+
+`crates/passkey/src/format.rs` reads every answer a second time, strictly. It can only refuse: an answer
+passes when both readers accept it. Each line has a test in `crates/passkey/tests/strict/`.
+
+| `webauthn-rs-core` accepts | We refuse |
+|---|---|
+| an origin that is the same address in other letters (`/` at the end, `:443`, capitals, a path) | everything but the exact text |
+| `topOrigin`, `crossOrigin: null` | both |
+| bytes after the authenticator data, extension data that is no map | both |
+| a credential id of up to 4096 bytes, another id beside the attested one | more than 1023 bytes, another id |
+| CBOR with a key twice (the last wins), lengths left open, bytes after the end | all of it |
+| P-384 under the number of ES256, a short RSA modulus behind zeros | both |
+| attestations of the formats `tpm`, `android-key`, `apple`; `none` with content | all but `none` (empty), `packed`, `fido-u2f` |
+| a certificate whose key does not fit `alg`, or that has a compressed key, a longer model number or a subject that is no text | all of it |
+| any user handle (it leaves it to the caller) | a wrong one, and none where one is needed |
+
+It also writes what strangers send into the log. Its lines are switched off (`tests/silence.rs`); we log our
+own reason.
+
+Where the library is the stricter one, its verdict stands: client data with a byte order mark or with bytes
+that are not UTF-8, a malformed `tokenBinding`, known extensions with values of a wrong type. An
+attestation certificate with an RSA key is refused as well; no browser sends one when nobody asks for it.
+When an answer breaks two rules, the reason in the metric can be another one than before.
+
+### Fewer algorithms: no Ed25519, RSA with 2048 bits only
+
+`webauthn-rs-core` 0.6.3 cannot check Ed25519, and takes RSA keys of 2048 bits only. The offer is
+therefore **ES256, then RS256**. This replaces the sentence on algorithms in decision 1.
+
+- Browsers and authenticators can do ES256 nearly everywhere; a security key that prefers Ed25519 makes an
+  ES256 key when Ed25519 is not offered.
+- **Stored passkeys keep working without a conversion**, as the row is standard WebAuthn data: ES256 and
+  RS256 with 2048 bits. A test holds rows that the library before wrote.
+- **A stored Ed25519 passkey, or RSA above 2048 bits, no longer logs in**; it is refused as `algorithm` or
+  `malformed`. No release had passkeys, so this concerns development instances of #34 only. Security
+  keys took Ed25519 there, as it was offered first. Such a passkey is still listed as usable and still
+  counts as a way to log in: remove it and add the device again, or use `2fa-reset`.
+- We do not check Ed25519 beside the library: that would be the home-made verifier this ADR refuses.
+
+### The two exceptions in `deny.toml`
+
+`webauthn-rs-core` depends on `crypto-glue`, a collection of RustCrypto crates, which re-exports `md5` and
+`sha1`. No check of a passkey uses either: RS1 (RSA with SHA-1) is refused by the library and is not offered.
+
+- `md5` may come in below `crypto-glue`.
+- `sha1` may come in below `crypto-glue`, and below `x509-cert`, which `crypto-glue` brings and which
+  depends on `sha1` itself (and below `stuffcloud-core` for TOTP, as before).
+
+cargo-deny looks at the direct parent only. So that this means "below the WebAuthn library" and nothing
+wider, the way there is closed too: `x509-cert` only below `crypto-glue`, `crypto-glue` only below
+`webauthn-rs-core` and its `webauthn-attestation-ca`, and `webauthn-rs-core` only below
+`stuffcloud-passkey`. Tried with a project for each case: `md5` (also renamed), `sha1`, `x509-cert`,
+`crypto-glue` or `webauthn-rs-core` as a dependency of another crate fails. A unit test pins the lists. The
+gate for our own code (`scripts/ci/check_crypto.py`) is unchanged and allows neither.
+
+**What would let them go:** `crypto-glue` without the two re-exports or with features for them, or a
+`webauthn-rs` that depends on the RustCrypto crates directly. Look at it with every update of the pin; then
+the exceptions and the bans of this section go away together.
+
+### Consequences
+
+- Positive: the audit and the users of the project; a second reader that disagrees fails closed.
+- Negative: about 80 crates more in the lockfile, some of them never built for our targets.
+- Negative: no Ed25519 until the library has it. Adding it then is one entry in `ALGORITHMS`.
+- The tests hold the vectors of WebAuthn Level 3 (section 16). That closes the gap named in the
+  consequences above: RS256 is now covered by a ceremony of our own tests as well.

@@ -35,7 +35,7 @@ pub(crate) fn unb64(text: &str) -> Vec<u8> {
     URL_SAFE_NO_PAD.decode(text).unwrap()
 }
 
-/// The private key of a passkey.
+/// The private key of a passkey. Ed25519 is there to be refused.
 #[derive(Clone)]
 pub(crate) enum Key {
     Es256(p256::ecdsa::SigningKey),
@@ -76,7 +76,8 @@ impl Key {
         }
     }
 
-    fn sign(&self, message: &[u8]) -> Vec<u8> {
+    /// Signs like an authenticator: ECDSA in DER, Ed25519 as 64 bytes.
+    pub(crate) fn sign(&self, message: &[u8]) -> Vec<u8> {
         match self {
             Self::Es256(key) => {
                 let signature: p256::ecdsa::Signature = key.sign(message);
@@ -130,7 +131,6 @@ impl Authenticator {
     /// A security key: bound to the device, counts its signatures.
     pub(crate) fn security_key(origin: &str) -> Self {
         Self {
-            key: Key::ed25519(),
             credential_id: random::<64>().to_vec(),
             flags: UP | UV,
             counter: 1,

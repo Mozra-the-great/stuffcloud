@@ -480,23 +480,41 @@ class DenyTomlTest(unittest.TestCase):
         return {entry["crate"]: entry for entry in deny}
 
     def test_every_weak_hash_crate_is_banned_without_a_way_in(self) -> None:
+        # `md5` has one way in, unused below the WebAuthn library; the next test closes that way.
         bans = self.bans()
         for name in check_crypto.WEAK_NAMES.split("|"):
             with self.subTest(name):
                 self.assertIn(name, bans)
-                self.assertNotIn("wrappers", bans[name])
+                self.assertEqual(bans[name].get("wrappers"), ["crypto-glue"] if name == "md5" else None)
                 self.assertTrue(bans[name]["reason"])
+
+    def test_the_way_in_of_the_webauthn_library_is_open_for_nothing_else(self) -> None:
+        # ADR 0031, addendum: whatever may bring a weak hash comes in only below the one before it,
+        # and the last one is our crate that checks passkeys.
+        bans = self.bans()
+        for name, wrappers in {
+            "x509-cert": ["crypto-glue"],
+            "crypto-glue": ["webauthn-rs-core", "webauthn-attestation-ca"],
+            "webauthn-attestation-ca": ["webauthn-rs-core"],
+            "webauthn-rs-core": ["stuffcloud-passkey"],
+        }.items():
+            with self.subTest(name):
+                self.assertEqual(bans[name]["wrappers"], wrappers)
+                self.assertIn("ADR 0031", str(bans[name]["reason"]))
+        for name in ("md5", check_crypto.SHA1_NAMES):
+            self.assertIn("ADR 0031", str(bans[name]["reason"]))
 
     def test_sha1_is_banned_except_below_the_crate_that_computes_totp(self) -> None:
         entry = self.bans()[check_crypto.SHA1_NAMES]
         manifest = tomllib.loads((REPOSITORY / "crates/core/Cargo.toml").read_text(encoding="utf-8"))
         self.assertIn("crates/core/Cargo.toml", check_crypto.SHA1_MANIFESTS)
-        self.assertEqual(entry["wrappers"], [manifest["package"]["name"]])
+        # The two others are third-party crates below the WebAuthn library, see above.
+        self.assertEqual(entry["wrappers"], [manifest["package"]["name"], "crypto-glue", "x509-cert"])
         self.assertTrue(entry["reason"])
 
     def test_only_the_manifests_of_the_wrapper_and_the_workspace_may_name_sha1(self) -> None:
-        # The deny entry lists crates, the gate lists manifests: they name the same one crate and
-        # the workspace manifest that declares the version.
+        # The deny entry lists crates, the gate lists manifests: they name the same one crate of
+        # ours and the workspace manifest that declares the version.
         self.assertEqual(sorted(check_crypto.SHA1_MANIFESTS), ["Cargo.toml", "crates/core/Cargo.toml"])
 
 

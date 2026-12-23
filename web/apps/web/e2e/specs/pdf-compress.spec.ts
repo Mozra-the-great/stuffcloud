@@ -1,5 +1,12 @@
 import type { Locator, Page } from '@playwright/test';
-import { PDFDocument, PDFName, PDFRawStream } from 'pdf-lib';
+import {
+  decodePDFRawStream,
+  PDFDocument,
+  PDFHexString,
+  PDFName,
+  PDFNumber,
+  PDFRawStream,
+} from 'pdf-lib';
 import { resizeRaster } from '../../src/images/resample.ts';
 import { PRESETS } from '../../src/tools/pdf-compress/presets.ts';
 import { psnr } from '../../src/tools/pdf-compress/quality.ts';
@@ -8,8 +15,13 @@ import {
   imagesOf,
   makeScanPdf,
   makeTextPdf,
+  placeImage,
+  rawRgb,
   SCAN_HEAVY,
+  scanPicture,
 } from '../../tests/pdf-compress-fixtures.ts';
+import { encodeG4, encodeJpeg2000 } from '../../tests/picture-encoders.ts';
+import { flate, ownPalette, threshold, toCmyk, toIndexed } from '../../tests/picture-kinds.ts';
 import { expect, test } from '../support/fixtures.ts';
 import { expectKeyboardOnly } from '../support/keyboard.ts';
 import { downloaded, expectReflow, pdfSample } from '../support/pdf.ts';
@@ -115,6 +127,71 @@ test.describe('pdf-compress', () => {
     expect(psnr(reference, newPicture)).toBeGreaterThanOrEqual(PRESETS.medium.minPsnr);
     // The page is 300 dpi: the picture now has what the preset says.
     expect((newPicture.width / oldPicture.width) * 300).toBeLessThanOrEqual(PRESETS.medium.dpi + 1);
+  });
+
+  test('reads JPEG 2000, indexed and CMYK pictures, and leaves a black-and-white scan and a damaged picture as they are', async ({
+    page,
+    net,
+    a11y,
+  }) => {
+    const original = await kinds();
+    const file = pdfSample('kinds.pdf', original);
+    net.watch(file.buffer);
+    const wasm: string[] = [];
+    page.on('request', (request) => {
+      if (request.url().endsWith('.wasm')) {
+        wasm.push(new URL(request.url()).pathname);
+      }
+    });
+    await open(page);
+    await page.locator('input[type="file"]').setInputFiles(file);
+    await expect(status(page)).toContainText('kinds.pdf opened: 1 page.');
+    await expect(page.getByText('4 pictures can be made smaller.')).toBeVisible();
+    // The reader for JPEG 2000 comes with the first picture that needs it, not with the tool.
+    expect(wasm).toEqual([]);
+    const saved = await compress(page, 'Medium compression', 'kinds_compressed.pdf');
+    await expect(page.getByText(/3 pictures were made smaller: /)).toBeVisible();
+    await expect(
+      page.getByText(
+        '2 pictures were left alone: they are in formats this tool does not change, or could not be read.',
+      ),
+    ).toBeVisible();
+    await a11y.check(page, 'pdf-compress kinds');
+    // Firefox tells Playwright about the requests of workers, Chromium does not: at most one is seen.
+    expect(wasm.filter((path) => !/^\/assets\/openjpeg-[\w-]+\.wasm$/.test(path))).toEqual([]);
+    expect(wasm.length).toBeLessThanOrEqual(1);
+
+    expect((await openWithPdfJs(saved)).pages).toBe(1);
+    const before = await streams(original);
+    const after = await streams(saved);
+    expect(after.map(({ dict }) => dict.get(PDFName.of('Filter'))?.toString())).toEqual([
+      '/DCTDecode',
+      '/DCTDecode',
+      '/FlateDecode',
+      '/CCITTFaxDecode',
+      '/JPXDecode',
+    ]);
+    // The black-and-white scan and the damaged picture, byte for byte.
+    for (const index of [3, 4]) {
+      expect(
+        Buffer.from(after[index]?.contents ?? []).equals(
+          before[index]?.contents ?? new Uint8Array(),
+        ),
+      ).toBe(true);
+    }
+    // The two photographs show what they were made of, at half the resolution.
+    const source = { ...PHOTO, data: new Uint8ClampedArray(PHOTO.data) };
+    const reference = resizeRaster(source, PHOTO.width / 2, PHOTO.height / 2);
+    for (const index of [0, 1]) {
+      const picture = await nodeCodec.decodeJpeg(Uint8Array.from(after[index]?.contents ?? []));
+      expect(psnr(reference, picture)).toBeGreaterThanOrEqual(PRESETS.medium.minPsnr - 2);
+    }
+    // The inks are still inks.
+    const inks = after[2];
+    expect(inks?.dict.get(PDFName.of('ColorSpace'))?.toString()).toBe('/DeviceCMYK');
+    expect(inks === undefined ? 0 : decodePDFRawStream(inks).decode().length).toBe(
+      (PHOTO.width / 2) * (PHOTO.height / 2) * 4,
+    );
   });
 
   test('a stronger setting makes a smaller file than a weaker one', async ({ page, net }) => {
@@ -231,4 +308,74 @@ async function firstJpeg(bytes: Uint8Array): Promise<Uint8Array<ArrayBuffer>> {
     }
   }
   throw new Error('the PDF has no picture');
+}
+
+const PHOTO = scanPicture({ width: 400, height: 400, seed: 50, photograph: true });
+
+/** One page with a picture in JPEG 2000, an indexed one, one in CMYK, a black-and-white scan in CCITT group 4 and a damaged JPEG 2000, all at 300 dpi. */
+async function kinds(): Promise<Uint8Array> {
+  const { width, height } = PHOTO;
+  const document = await PDFDocument.create();
+  document.addPage([595, 842]);
+  const { context } = document;
+  const palette = ownPalette(PHOTO, 256);
+  const jpx = encodeJpeg2000(rawRgb(PHOTO), width, height, { components: 3, loss: 2, colour: 16 });
+  const scanned = threshold(scanPicture({ width: 1240, height: 1240, seed: 60 }));
+  const pictures = [
+    { Filter: 'JPXDecode', ColorSpace: 'DeviceRGB', body: jpx },
+    {
+      Filter: 'FlateDecode',
+      ColorSpace: [
+        'Indexed',
+        'DeviceRGB',
+        255,
+        PDFHexString.of(Buffer.from(palette).toString('hex')),
+      ],
+      body: flate(toIndexed(PHOTO, palette, false)),
+    },
+    { Filter: 'FlateDecode', ColorSpace: 'DeviceCMYK', body: flate(toCmyk(PHOTO)) },
+    {
+      Filter: 'CCITTFaxDecode',
+      ColorSpace: 'DeviceGray',
+      BitsPerComponent: 1,
+      Width: scanned.width,
+      Height: scanned.height,
+      DecodeParms: { K: -1, Columns: scanned.width, Rows: scanned.height },
+      body: encodeG4(scanned),
+    },
+    { Filter: 'JPXDecode', ColorSpace: 'DeviceRGB', body: jpx.slice().fill(255, 200) },
+  ];
+  for (const [index, { body, ...entries }] of pictures.entries()) {
+    const dict = context.obj({
+      Type: 'XObject',
+      Subtype: 'Image',
+      Width: width,
+      Height: height,
+      BitsPerComponent: 8,
+      ...entries,
+    });
+    const ref = context.register(PDFRawStream.of(dict, body));
+    const wide = dict.lookup(PDFName.of('Width'), PDFNumber).asNumber();
+    const points = (wide * 72) / 300;
+    placeImage(document, 0, `Im${String(index)}`, ref, {
+      x: 20 + (index % 3) * 120,
+      y: 20 + Math.floor(index / 3) * 320,
+      width: points,
+      height: points,
+    });
+  }
+  return new Uint8Array(await document.save({ useObjectStreams: false }));
+}
+
+/** The pictures of a PDF as it stores them, in the order of their numbers. */
+async function streams(bytes: Uint8Array): Promise<readonly PDFRawStream[]> {
+  const document = await PDFDocument.load(bytes, { updateMetadata: false });
+  return document.context
+    .enumerateIndirectObjects()
+    .flatMap(([, object]) =>
+      object instanceof PDFRawStream &&
+      object.dict.get(PDFName.of('Subtype')) === PDFName.of('Image')
+        ? [object]
+        : [],
+    );
 }

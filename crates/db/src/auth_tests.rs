@@ -4,7 +4,7 @@ use stuffcloud_core::session::{Role, SessionAge, Timeouts, UserKind};
 use stuffcloud_core::token::Token;
 
 use super::*;
-use crate::AuditEntry;
+use crate::{AuditEntry, BUSY_TIMEOUT};
 
 const T: Timeouts = Timeouts {
     idle_ms: 10 * TOUCH_INTERVAL_MS,
@@ -84,7 +84,7 @@ fn hashes_and_actors() {
     assert_eq!(a, hash(1));
     // SHA-256 of 32 zero bytes.
     assert_eq!(
-        crate::migrate::hex(&token_hash(&Token::from_bytes([0; 32]))),
+        crate::migrate::hex(&*token_hash(&Token::from_bytes([0; 32]))),
         "66687aadf862bd776c8fc18b8e9f8e20089714856ee233b3902a591d0d5f2925"
     );
     assert_eq!(actor(42), "user:42");
@@ -95,7 +95,7 @@ fn hashes_and_actors() {
     assert_ne!(token_actor(42, 7), token_actor(42, 8));
     assert_ne!(token_actor(42, 7), token_actor(43, 7));
     assert!(matches!(hash_from(&[0; 31]), Err(DbError::Corrupt(_))));
-    assert_eq!(hash_from(&[7; 32]).unwrap(), [7; 32]);
+    assert_eq!(hash_from(&[7; 32]).unwrap(), [7; 32].into());
 }
 
 #[test]
@@ -211,6 +211,206 @@ fn is_busy(error: &DbError) -> bool {
     )
 }
 
+/// How long the connection of `db` waits for a lock, in milliseconds.
+fn busy_timeout(db: &Database) -> i64 {
+    db.lock()
+        .unwrap()
+        .query_row("PRAGMA busy_timeout", [], |row| row.get(0))
+        .unwrap()
+}
+
+/// A lookup that must not wait, whatever it finds, and the errors it noted. The timeout of the
+/// connection is the usual one afterwards.
+fn look_up(db: &Database, token: u8, now: i64) -> (SessionLookup, Vec<String>) {
+    let mut noted = Vec::new();
+    let started = std::time::Instant::now();
+    let found = db
+        .find_session_noting(&hash(token), &T, now, |error| noted.push(error.to_string()))
+        .unwrap();
+    assert!(started.elapsed() < BUSY_TIMEOUT);
+    assert_eq!(busy_timeout(db), 5000);
+    (found, noted)
+}
+
+const LOCKED: &str = "sqlite: database is locked";
+
+/// #348: while another process held the write lock, a session whose last use was due to be recorded
+/// waited five seconds for it, and everybody else for the connection.
+#[test]
+fn a_locked_database_does_not_hold_up_a_session() {
+    let (dir, db) = db();
+    let user = person(&db, "alice", Role::User);
+    let session = login(&db, &user, 1, 0);
+    let _rows = db
+        .lock()
+        .unwrap()
+        .execute("UPDATE sessions SET stepped_up_at = 7", [])
+        .unwrap();
+    let other = hold_write_lock(&dir);
+    // It is valid all the same, with what the read found; every later lookup tries again.
+    for now in [TOUCH_INTERVAL_MS, TOUCH_INTERVAL_MS + 1, T.idle_ms - 1] {
+        let (found, noted) = look_up(&db, 1, now);
+        let found = active(found);
+        assert_eq!((found.id, found.last_seen_at), (session.id, 0));
+        assert_eq!(found.stepped_up_at, Some(7), "a proof of the past stays");
+        assert_eq!(noted, [LOCKED]);
+    }
+    // Nothing to write, nothing to note.
+    assert!(look_up(&db, 1, TOUCH_INTERVAL_MS - 1).1.is_empty());
+    assert_eq!(look_up(&db, 2, 0), (SessionLookup::Unknown, Vec::new()));
+    // A session in use ends early when no use could be recorded for the whole idle timeout.
+    assert_eq!(
+        look_up(&db, 1, T.idle_ms).0,
+        SessionLookup::Expired(SessionAge::IdleExpired)
+    );
+    other.execute_batch("ROLLBACK").unwrap();
+    let (found, noted) = look_up(&db, 1, T.idle_ms - 1);
+    assert_eq!(active(found).last_seen_at, T.idle_ms - 1);
+    assert!(noted.is_empty());
+}
+
+/// #348: an expired session is refused although its row cannot be deleted, each time, and the
+/// first lookup that gets the lock deletes and audits it.
+#[test]
+fn an_expired_session_is_refused_while_the_database_is_locked() {
+    let (dir, db) = db();
+    let user = person(&db, "alice", Role::User);
+    let idle = login(&db, &user, 1, 0);
+    let expired = |db: &Database| {
+        security(db)
+            .iter()
+            .filter(|entry| **entry == row(None, "session.expired", SESSION_KIND, idle.id))
+            .count()
+    };
+    let other = hold_write_lock(&dir);
+    for now in [T.idle_ms, T.idle_ms + 1] {
+        assert_eq!(
+            look_up(&db, 1, now),
+            (
+                SessionLookup::Expired(SessionAge::IdleExpired),
+                vec![LOCKED.to_owned()]
+            )
+        );
+    }
+    other.execute_batch("ROLLBACK").unwrap();
+    assert_eq!(expired(&db), 0);
+    assert_eq!(
+        look_up(&db, 1, T.idle_ms + 2),
+        (SessionLookup::Expired(SessionAge::IdleExpired), Vec::new())
+    );
+    assert_eq!(expired(&db), 1);
+    assert_eq!(
+        look_up(&db, 1, T.idle_ms + 2),
+        (SessionLookup::Unknown, Vec::new())
+    );
+}
+
+/// #348: a login or a step-up from the future counts for nothing also when it cannot be withdrawn,
+/// and the first lookup that gets the lock withdraws it for good.
+#[test]
+fn a_proof_from_the_future_counts_for_nothing_while_the_database_is_locked() {
+    for (login_at, stepped_up_at) in [(500, None), (100, Some(500))] {
+        let (dir, db) = db();
+        let user = person(&db, "alice", Role::User);
+        let _made = login(&db, &user, 1, login_at);
+        let _rows = db
+            .lock()
+            .unwrap()
+            .execute("UPDATE sessions SET stepped_up_at = ?1", [stepped_up_at])
+            .unwrap();
+        let other = hold_write_lock(&dir);
+        for now in [400, 499] {
+            let (found, noted) = look_up(&db, 1, now);
+            assert_eq!(active(found).stepped_up_at, Some(NO_PROOF));
+            assert_eq!(noted, [LOCKED]);
+        }
+        other.execute_batch("ROLLBACK").unwrap();
+        for now in [499, 501] {
+            let (found, noted) = look_up(&db, 1, now);
+            assert_eq!(active(found).stepped_up_at, Some(NO_PROOF));
+            assert!(noted.is_empty());
+        }
+    }
+}
+
+/// #348: only the lookup gives a write up. A rotation that does not get the lock is an error, and
+/// neither the old token nor the new one is touched by it.
+#[test]
+fn a_rotation_is_never_skipped() {
+    let (dir, db) = db();
+    let user = person(&db, "alice", Role::User);
+    let session = login(&db, &user, 1, 0);
+    let other = hold_write_lock(&dir);
+    // The lookup before it leaves the patience of the connection as it was, so the rotation waits;
+    // the test does not want to.
+    let _found = look_up(&db, 1, TOUCH_INTERVAL_MS);
+    db.lock()
+        .unwrap()
+        .busy_timeout(std::time::Duration::ZERO)
+        .unwrap();
+    let refused = db
+        .rotate_session(session.id, &hash(2), &hash(3), 5)
+        .unwrap_err();
+    assert!(is_busy(&refused), "{refused:?}");
+    other.execute_batch("ROLLBACK").unwrap();
+    assert_eq!(
+        db.find_session(&hash(2), &T, 5).unwrap(),
+        SessionLookup::Unknown
+    );
+    assert_eq!(active(db.find_session(&hash(1), &T, 5).unwrap()), session);
+}
+
+/// A write that fails for another reason is no reason to refuse a valid session either, as for the
+/// use of a token (#306).
+#[test]
+fn a_failed_write_of_the_last_use_leaves_the_session_valid() {
+    let (_dir, db) = db();
+    let user = person(&db, "alice", Role::User);
+    let session = login(&db, &user, 1, 0);
+    db.lock()
+        .unwrap()
+        .execute_batch(
+            "CREATE TRIGGER injected BEFORE UPDATE ON sessions
+             BEGIN SELECT RAISE(ABORT, 'injected failure'); END;",
+        )
+        .unwrap();
+    let (found, noted) = look_up(&db, 1, TOUCH_INTERVAL_MS);
+    assert_eq!(active(found), session);
+    assert_eq!(noted, ["sqlite: injected failure"]);
+    assert_eq!(
+        active(db.find_session(&hash(1), &T, TOUCH_INTERVAL_MS).unwrap()),
+        session
+    );
+}
+
+/// #348: whatever holds the hash of a live credential shows it in no debug output.
+#[test]
+fn debug_output_shows_no_hash() {
+    let secret = TokenHash::from([171; 32]);
+    let shown = "TokenHash(<redacted>)";
+    assert_eq!(format!("{secret:?}"), shown);
+    let acting = crate::ActingToken {
+        id: 1,
+        hash: secret,
+    };
+    assert_eq!(
+        format!("{acting:?}"),
+        format!("ActingToken {{ id: 1, hash: {shown} }}")
+    );
+    let issued = crate::IssuedSecret {
+        hash: secret,
+        prefix: "sct_00000000".to_owned(),
+    };
+    assert_eq!(
+        format!("{issued:?}"),
+        format!("IssuedSecret {{ hash: {shown}, prefix: \"sct_00000000\" }}")
+    );
+    let (_dir, db) = db();
+    let user = person(&db, "alice", Role::User);
+    let session = format!("{:?}", login(&db, &user, 1, 0));
+    assert_eq!(session.matches(shown).count(), 2, "{session}");
+}
+
 #[test]
 fn a_lookup_that_writes_nothing_does_not_take_the_write_lock() {
     let (dir, db) = db();
@@ -237,12 +437,9 @@ fn a_lookup_that_writes_nothing_does_not_take_the_write_lock() {
         session
     );
     // Recording the use and deleting an expired session need the write lock.
-    let touch = db
-        .find_session(&hash(1), &T, 1000 + TOUCH_INTERVAL_MS)
-        .unwrap_err();
-    assert!(is_busy(&touch), "{touch:?}");
-    let expire = db.find_session(&hash(1), &T, T.idle_ms + 1000).unwrap_err();
-    assert!(is_busy(&expire), "{expire:?}");
+    for now in [1000 + TOUCH_INTERVAL_MS, T.idle_ms + 1000] {
+        assert_eq!(look_up(&db, 1, now).1, [LOCKED]);
+    }
 
     other.execute_batch("COMMIT").unwrap();
     assert_eq!(db.audit_log().unwrap(), audit_before, "nothing was written");
@@ -748,7 +945,7 @@ fn audit_rows_hold_no_personal_data() {
     );
     assert!(db.end_session(session.id, 4).unwrap());
     let tokens = [1_u8, 2, 3, 101].map(|byte| Token::from_bytes([byte; 32]).to_hex());
-    let hashes = [1_u8, 2, 3, 101].map(|byte| crate::migrate::hex(&hash(byte)));
+    let hashes = [1_u8, 2, 3, 101].map(|byte| crate::migrate::hex(&*hash(byte)));
     let log = db.audit_log().unwrap();
     assert_eq!(log.len(), 4);
     for entry in log {

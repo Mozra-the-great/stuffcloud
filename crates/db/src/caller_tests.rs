@@ -459,7 +459,7 @@ fn write_transactions_are_opened_in_one_place() {
     assert_eq!(
         opened,
         [
-            "auth.rs find_session .transaction_with_behavior(",
+            "auth.rs find_session_noting .transaction_with_behavior(",
             "auth.rs settle_session .transaction_with_behavior(",
             "caller.rs begin .transaction_with_behavior(",
             "migrate.rs migrate .transaction(",

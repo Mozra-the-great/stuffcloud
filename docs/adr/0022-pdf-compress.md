@@ -183,3 +183,73 @@ What the numbers say:
 - Issue [#18](https://github.com/Mozra-the-great/stuffcloud/issues/18); [ADR 0013](0013-pdf-tools.md),
   [ADR 0018](0018-pdf-password-and-metadata.md), [ADR 0019](0019-image-editing.md), [ADR 0021](0021-image-convert-compress.md);
   `docs/PERFORMANCE.md`; `web/apps/web/perf/pdf-compress.ts`.
+
+## Addendum (#294, 2026-12-23): JPEG 2000, indexed and CMYK pictures are read, black-and-white scans stay
+
+Issue [#294](https://github.com/Mozra-the-great/stuffcloud/issues/294) asks for the five kinds that item 4 leaves alone. Each was
+measured before it was decided. The decision above does not change; this fills the gap its first open point names.
+
+**How it was measured.** `node perf/pdf-compress-kinds.ts` makes the pictures itself (the pages of the fixed test set, 1240 x 1748
+pixels at 300 dpi, turned into each kind by `tests/picture-kinds.ts`, and written as CCITT group 4, JBIG2 and JPEG 2000 by the small
+encoders of `tests/picture-encoders.ts`, which pdf.js reads back bit for bit in a test) and does with each what the tool does: shrink,
+save as JPEG, compare. It runs in Node with the JPEG encoder of the unit tests, in about a minute. Sizes are bytes of the picture.
+"Taken" means at most 90 % of the old size and at or above the PSNR floor of the preset. The generated letters repeat, which flatters
+JBIG2 and Flate a little; the distance to a JPEG is far larger than that.
+
+| Picture                                      | Before    | low                 | medium              | high               |
+| -------------------------------------------- | --------- | ------------------- | ------------------- | ------------------ |
+| CCITT G4, text page                          | 17,579    | 239,364 (13.6 x)    | 134,775 (7.7 x)     | 57,379 (3.3 x)     |
+| JBIG2, text page                             | 3,928     | 239,364 (61 x)      | 134,775 (34 x)      | 57,379 (15 x)      |
+| CCITT G4, page with a dithered photograph    | 401,799   | +52.7 %             | -44.4 %, 29.8 dB, not taken | -87.4 %, 27.4 dB |
+| JBIG2, page with a dithered photograph       | 75,942    | +708 %              | +194 %              | -33.3 %, 27.4 dB   |
+| JPEG 2000, 3.9 bits a pixel                  | 1,067,601 | **-78.6 %**         | **-92.3 %**         | **-97.0 %**        |
+| JPEG 2000, 1.2 bits a pixel                  | 315,326   | **-28.8 %**         | **-73.4 %**         | **-89.7 %**        |
+| JPEG 2000, 0.4 bits a pixel                  | 100,357   | +78 %, kept         | **-20.0 %**         | **-67.4 %**        |
+| Indexed, 8 bits, photograph, dithered        | 770,591   | -49.3 %, 30.2 dB, kept | **-88.0 %**      | **-95.8 %**        |
+| Indexed, 8 bits, photograph, own palette     | 1,488,330 | **-86.2 %**         | **-94.7 %**         | **-97.8 %**        |
+| Indexed, 8 bits, scanned text                | 1,322,494 | **-79.5 %**         | **-90.6 %**         | **-96.2 %**        |
+| Indexed, 4 bits, photograph, dithered        | 712,370   | **-69.4 %**         | **-88.6 %**         | **-95.7 %**        |
+| Indexed, 4 bits, scanned text                | 111,368   | +117 %, kept        | +10 %, kept         | **-54.9 %**, 30.1 dB |
+| Indexed, 2 bits, scanned text                | 10,200    | 21 x, kept          | 12 x, kept          | 5 x, kept          |
+| Indexed, 8 / 4 / 2 bits, drawing             | 20,418 / 11,799 / 6,180 | 11 to 42 x, kept | 6 to 21 x, kept | 2.5 to 7.7 x, kept |
+| Indexed, 1 bit, text                         | 6,580     | 36 x                | 20 x                | 8.7 x              |
+| CMYK in Flate, shrunk with its inks (Flate)  | 5,016,390 | **-45.8 %**         | **-75.7 %**         | **-89.9 %**        |
+| CMYK as JPEG (quality 90, estimated from its four inks), shrunk with its inks (Flate) | 2,036,543 | +33 % | -40.1 % | -75.2 % |
+
+Black-and-white pages can also be shrunk as black and white: 20 to 56 % off a CCITT page and at most 43 % off a JBIG2 one (at 220 dpi it
+grows), but the letters come out at 18.6 to 22.1 dB, because at 150 dpi one bit cannot hold the edge of a stroke.
+
+**Decision by kind.**
+
+1. **CCITT and JBIG2: not touched.** Both can be decoded (pdf.js has PDFium's decoder as `jbig2.wasm`, Apache-2.0 and BSD-3-Clause, 40 KiB
+   gzip), so this is not about the reader: a JPEG of a text page is 3 to 61 times as large, and fewer pixels in black and white damage
+   the letters. Only a dithered photograph gains, only with the high preset, and nothing tells it from text for certain. The same
+   holds for every other picture of one bit, so an indexed one of one bit is left alone whatever its size.
+2. **JPEG 2000: read** in grey and RGB with 8 bits a sample. Browsers but Safari cannot decode it; `openjpeg.wasm` of the installed
+   `pdfjs-dist` can (OpenJPEG 2, BSD-2-Clause, no new dependency, 69 KiB gzip). It is downloaded when the first such picture comes
+   up, never for a document without one. The glue of pdf.js is not used: it comes with all other decoders, fetches the file by itself
+   and allows 2 GiB of memory. `openjpeg-instance.ts` is the small part that is needed, with a new instance for each picture and at
+   most 1 GiB. `jpeg2000.ts` reads the header before that; the picture is left alone when size or components differ from what the PDF
+   says, a component has another depth or spacing, the file has a palette or channel list, the opacity is inside
+   (`SMaskInData`), or the file names colours of another kind than the PDF (sYCC among them). Without a colour space in the PDF the file must name sRGB or grey.
+3. **Indexed: read** with 2, 4 or 8 bits, over device grey, device RGB, `CalRGB` or a profile of three components, the colours as a string or a plain or
+   Flate stream. Drawings and crisp text need no rule of their own: their Flate stream is so small that the 90 % rule keeps them at every preset, which a test holds. A
+   colour key mask (its range of numbers has no meaning in a JPEG), a matte, another `Decode`, a missing colour or a pixel without
+   one leave the picture alone; a soft mask is kept.
+4. **CMYK: read as samples in Flate, and kept in CMYK.** The picture is shrunk ink by ink and packed in Flate again, in the
+   colour space it had, so its profile, the reader and the press make the same colours of it. As an RGB JPEG it would be 95 to 99 %
+   smaller, but the colours would be a guess: the formula of the PDF specification and the one pdf.js uses differ by **22.3 dB** on the same inks.
+   **CMYK in a JPEG is not touched**: the browser decodes it to RGB only, in a way of its own; whether its inks are inverted depends on an Adobe marker,
+   the `Decode` array and the reader; and with the inks kept the result is larger at the low preset.
+5. **The new picture keeps the meaning of its numbers.** An indexed or JPEG 2000 picture over RGB with a profile is saved as a JPEG in
+   that same colour space (its entry stays). A grey with a profile or a gamma of its own is left alone for these two kinds: the
+   browser's encoder writes three components, and there is no RGB space that is known to show the same grey.
+6. **Untrusted input.** Every Flate stream (the raw pictures of item 4 of the decision too, and tables of colours) is inflated only as far as the
+   picture needs: the decoder is stopped when its buffer would pass that, so a decompression bomb costs no memory. Whatever goes
+   wrong with one picture (a bomb, a damaged stream, a reader that could not be downloaded) leaves that picture as it was; the page counts it under
+   "left alone", whose text now also says "or could not be read".
+7. **Budget.** Assets 179 to 251 KiB (the WebAssembly file and 3 KiB of worker code), script unchanged (`docs/PERFORMANCE.md`).
+
+**Open.** The two old kinds with a profile (JPEG and raw samples over `ICCBased`) are still labelled `DeviceRGB` when they are replaced (item 4 of the decision):
+right for sRGB profiles, which are nearly all, and a shift of the colours for a wide one. Item 5 here is the way to fix it. CMYK in a JPEG needs a decoder and an
+encoder for four components; that is worth a new look only if real files ask for it.

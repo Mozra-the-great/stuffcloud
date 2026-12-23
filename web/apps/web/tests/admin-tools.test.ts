@@ -55,6 +55,7 @@ describe('the settings group', () => {
   it('writes no id the build does not know, and keeps one that the build leaves out', () => {
     const draft = tools.toDraft(off('dropped', 'hidden', 'resize-image', 'merge-pdf'));
     expect(tools.toValue(draft)).toEqual(off('merge-pdf', 'resize-image', 'hidden'));
+    expect(tools.defaults).toEqual(off());
     expect(tools.toValue(tools.toDraft(tools.defaults))).toEqual(off());
   });
 
@@ -143,6 +144,9 @@ describe('the page', () => {
       expect(tool('Base64 encoder and decoder').checked).toBe(true);
     });
     expect(remembered()).toBe('[]');
+    expect(server.seen.find(({ operation }) => operation === `DELETE ${SETTING}`)?.based).toBe(
+      '"v2"',
+    );
   });
 
   it('says that the server knows other tools', async () => {

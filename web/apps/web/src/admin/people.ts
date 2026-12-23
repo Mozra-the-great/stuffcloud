@@ -71,17 +71,17 @@ export type PeopleResult =
     }
   | Refusal;
 
-/** One page of the list, from behind `after`. */
+/** One page of the list, from behind `after` (nothing: the first one). */
 export async function readPeople(
   session: SessionStore,
   { search, role, state }: Filter,
-  after?: string,
+  after = '',
 ): Promise<PeopleResult> {
   const query = {
     ...(search === '' ? {} : { search }),
     ...(role === '' ? {} : { role }),
     ...(state === '' ? {} : { state }),
-    ...(after === undefined ? {} : { after }),
+    ...(after === '' ? {} : { after }),
   };
   const reply = await session.ask((client) =>
     client.GET('/api/v1/admin/users', { params: { query } }),
@@ -178,7 +178,7 @@ export async function changePerson(
 }
 
 function listed(parts: readonly string[]): string {
-  return new Intl.ListFormat(i18n.locale, { style: 'long', type: 'conjunction' }).format(parts);
+  return new Intl.ListFormat(i18n.locale).format(parts);
 }
 
 /** What ends, in words; `undefined` when nothing does. */

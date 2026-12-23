@@ -136,7 +136,22 @@ describe('reading the accounts', () => {
     });
   });
 
+  it('has no address and no next page where the answer has none', async () => {
+    const [session] = store((server) => {
+      server.on(
+        LIST,
+        json({ users: [account('bob', 'user', 'active', { email: 7 })], next: null }),
+      );
+    });
+    await expect(readPeople(session, NO_FILTER)).resolves.toEqual({
+      kind: 'read',
+      items: [PERSON],
+      next: undefined,
+    });
+  });
+
   it('asks only for what the filter says', async () => {
+    expect(NO_FILTER).toEqual({ search: '', role: '', state: '' });
     const [session, server] = store((fake) => {
       fake.on(LIST, people([]));
     });

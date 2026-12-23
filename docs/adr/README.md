@@ -38,6 +38,7 @@ stuffcloud is, an ADR says *why* a core choice was made and what it costs.
 | [0027](0027-throttle-count-of-a-session.md) | Attempts from a session (step-up, authenticator confirmation, password change) have a throttle count of their own, which strangers cannot raise | Accepted (two budgets, the end of all sessions, and requests held open across it: addenda 2026-12-23) | 2026-12-22 |
 | [0028](0028-session-in-the-browser.md) | The session in the browser: read on the account pages only, one store that drops late answers, a narrow exemption of the privacy check for account pages | Accepted | 2026-12-23 |
 | [0029](0029-keep-author-and-copyright.md) | The image converter keeps author and copyright notice when asked, in a block of its own, and no colour profile | Accepted | 2026-12-23 |
+| [0030](0030-link-secrets-and-password-pages.md) | Secrets of links leave the address before the page draws, what is offered comes from the API, the password page confirms the session itself | Accepted | 2026-12-23 |
 
 ADRs 0001 to 0007 were written together (2026-11-16, issue
 [#8](https://github.com/Mozra-the-great/stuffcloud/issues/8)) from decisions that had already

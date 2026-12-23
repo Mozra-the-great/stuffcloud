@@ -112,7 +112,13 @@ export const API_PREFIX = '/api/v1/';
  * The pages that may talk to the API (#141, ADR 0028), and only in a test that uses the mocked API
  * (the `api` fixture). A new account page is added here; a tool page never is.
  */
-export const ACCOUNT_PAGES: readonly string[] = ['/login', '/account'];
+export const ACCOUNT_PAGES: readonly string[] = [
+  '/login',
+  '/register',
+  '/password-reset',
+  '/account',
+  '/account/password',
+];
 
 /** The login page leads back to one of the account pages; nothing else is put in its address by the app. */
 const LOGIN_QUERIES: ReadonlySet<string> = new Set(

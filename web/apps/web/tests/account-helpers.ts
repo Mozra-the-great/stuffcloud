@@ -85,6 +85,7 @@ export interface FakeServer {
   readonly seen: Seen[];
   /** Adds answers for `operation` (`GET /auth/session`), taken in order; the last one stays. */
   readonly on: (operation: string, ...steps: readonly Step[]) => void;
+  /** The calls so far, without the questions of the login page and the profile (see `seen` for those). */
   readonly operations: () => string[];
 }
 
@@ -117,8 +118,41 @@ export function fakeServer(): FakeServer {
     on: (operation, ...added) => {
       steps.set(operation, [...added]);
     },
-    operations: () => seen.map((call) => call.operation),
+    operations: () =>
+      seen
+        .map((call) => call.operation)
+        .filter((name) => name !== 'GET /settings/signup' && name !== 'GET /account'),
   };
+}
+
+/** A `422` that names these fields. */
+export function wrongFields(fields: Readonly<Record<string, string>>): Response {
+  return json(
+    {
+      type: 'https://docs.example/problems.md#validation-failed',
+      title: 'Validation failed',
+      status: 422,
+      errors: Object.entries(fields).map(([name, code]) => ({
+        pointer: `/${name}`,
+        code,
+        detail: 'an English sentence',
+      })),
+    },
+    422,
+  );
+}
+
+/** The profile of alice. */
+export function profile(more: Readonly<Record<string, unknown>> = {}): Response {
+  return json({
+    login: 'alice',
+    email: 'alice@example.com',
+    role: 'user',
+    kind: 'person',
+    created_at: '2026-01-05T12:00:00Z',
+    has_password: true,
+    ...more,
+  });
 }
 
 /** A response that arrives when the test says so. */

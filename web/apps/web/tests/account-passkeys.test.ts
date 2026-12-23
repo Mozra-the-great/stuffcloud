@@ -13,6 +13,7 @@ import {
   removePasskey,
   renamePasskey,
   startRegistration,
+  stateText,
   type Passkey,
   type Registration,
 } from '../src/account/passkeys/passkeys.ts';
@@ -266,6 +267,28 @@ describe('readWays', () => {
       passkey: 'insecure',
       methods: ['recovery_code'],
     });
+  });
+});
+
+describe('stateText', () => {
+  const working: Passkey = {
+    id: 'p1',
+    name: 'Laptop',
+    etag: '"p1-1"',
+    added: new Date(0),
+    used: undefined,
+    synced: false,
+    usable: true,
+    host: 'stuff.example',
+  };
+
+  it.each<[Partial<Passkey>, string]>([
+    [{ synced: true }, 'passkeys.synced'],
+    [{}, 'passkeys.notSynced'],
+    [{ usable: false, host: 'old.example' }, 'passkeys.otherHost'],
+    [{ usable: false, synced: true }, 'passkeys.oldKey'],
+  ])('says of %o: %s', (part, text) => {
+    expect(stateText({ ...working, ...part }, 'stuff.example')).toBe(text);
   });
 });
 

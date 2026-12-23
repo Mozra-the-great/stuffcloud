@@ -147,7 +147,7 @@ fn if_match(tag: &str) -> Preconditions {
 }
 
 fn delete(db: &Database, user_id: i64, byte: u8) -> PasskeyRemoval {
-    db.delete_passkey(user_id, id(byte), Some(HOST), &any(), None, &ctx(false))
+    db.delete_passkey(user_id, id(byte), &at(HOST), &any(), None, &ctx(false))
         .unwrap()
 }
 
@@ -187,14 +187,19 @@ fn remaining(db: &Database, user_id: i64) -> usize {
         .recovery_codes_remaining
 }
 
-fn password_login(db: &Database, user_id: i64, rp_id: Option<&str>) -> PasswordLogin {
+/// Usable is a passkey of the host `rp_id`, unless its public key is empty.
+fn at(rp_id: &str) -> impl Fn(&Passkey) -> bool {
+    move |passkey| passkey.rp_id == rp_id && !passkey.public_key.is_empty()
+}
+
+fn password_login(db: &Database, user_id: i64, rp_id: &str) -> PasswordLogin {
     db.complete_password_login(
         &CheckedLogin {
             session: &new_session(user_id, 60),
             challenge: &hash(61),
             verified: PHC,
             rehash: None,
-            rp_id,
+            is_usable: &at(rp_id),
         },
         &T,
         NOW,
@@ -495,7 +500,7 @@ fn a_removed_passkey_takes_sessions_challenges_and_the_last_recovery_codes() {
         db.delete_passkey(
             alice,
             id(1),
-            Some(HOST),
+            &at(HOST),
             when,
             Some((session, rotation(3))),
             &ctx(dry),
@@ -574,11 +579,24 @@ fn the_last_way_to_log_in_is_not_removed() {
         ..new_passkey(alice, 2)
     };
     let _elsewhere = add(&db, &elsewhere);
-    let start = audit_len(&db);
     assert_eq!(delete(&db, alice, 1), PasskeyRemoval::LastLogin);
+    // Nor does one count whose signatures cannot be checked.
+    let _broken = add(
+        &db,
+        &NewPasskey {
+            public_key: Vec::new(),
+            ..new_passkey(alice, 4)
+        },
+    );
+    assert_eq!(delete(&db, alice, 1), PasskeyRemoval::LastLogin);
+    assert!(matches!(
+        delete(&db, alice, 4),
+        PasskeyRemoval::Deleted { .. }
+    ));
+    let start = audit_len(&db);
     // Also when the address has no passkeys at all.
     assert_eq!(
-        db.delete_passkey(alice, id(1), None, &any(), None, &ctx(false))
+        db.delete_passkey(alice, id(1), &|_| false, &any(), None, &ctx(false))
             .unwrap(),
         PasskeyRemoval::LastLogin
     );
@@ -598,7 +616,7 @@ fn the_last_way_to_log_in_is_not_removed() {
     // With a password the last passkey can go, whatever the address is.
     let _ = db.set_password(alice, PHC, None, NOW).unwrap();
     assert!(matches!(
-        db.delete_passkey(alice, id(3), None, &any(), None, &ctx(false))
+        db.delete_passkey(alice, id(3), &|_| false, &any(), None, &ctx(false))
             .unwrap(),
         PasskeyRemoval::Deleted { .. }
     ));
@@ -833,7 +851,7 @@ fn a_step_up_marks_the_session_and_gives_it_new_tokens() {
 fn a_passkey_asks_for_the_second_step_of_a_password_login() {
     let (_dir, db) = db();
     let alice = with_password(&db, "alice");
-    let methods = |rp_id: Option<&str>| {
+    let methods = |rp_id: &str| {
         let outcome = password_login(&db, alice, rp_id);
         let _ = db.set_password(alice, PHC, None, NOW).unwrap();
         match outcome {
@@ -842,14 +860,13 @@ fn a_passkey_asks_for_the_second_step_of_a_password_login() {
             PasswordLogin::PasswordChanged => panic!("the password is the same"),
         }
     };
-    assert_eq!(methods(Some(HOST)), None);
+    assert_eq!(methods(HOST), None);
     let _passkey = add(&db, &new_passkey(alice, 1));
-    assert_eq!(methods(Some(HOST)), Some((false, true)));
+    assert_eq!(methods(HOST), Some((false, true)));
     // After a change of the address the step stays, and the passkey cannot be used for it.
-    assert_eq!(methods(Some("new.example.com")), Some((false, false)));
-    assert_eq!(methods(None), Some((false, false)));
+    assert_eq!(methods("new.example.com"), Some((false, false)));
     activate_totp(&db, alice);
-    assert_eq!(methods(Some(HOST)), Some((true, true)));
+    assert_eq!(methods(HOST), Some((true, true)));
 }
 
 #[test]

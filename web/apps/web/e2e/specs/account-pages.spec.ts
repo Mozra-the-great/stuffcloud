@@ -170,7 +170,7 @@ test.describe('a forgotten password', () => {
     api.signedIn = true;
     await page.goto(`/password-reset#token=${RESET_LINK}`);
     await expect(
-      page.getByText('every session and every API token of the account ends'),
+      page.getByText('API token of the account ends. Passkeys and the second factor stay'),
     ).toBeVisible();
     await expect(field(page, 'New password')).toBeVisible();
     await a11y.check(page, 'reset, new password');
@@ -187,7 +187,9 @@ test.describe('a forgotten password', () => {
     await page.keyboard.press('Enter');
     await expectHeading(page, 'Sign in');
     await expect(page).toHaveURL('/login');
-    await expect(page.getByText('The new password is set.')).toBeVisible();
+    await expect(page.getByText('The new password is set.')).toContainText(
+      'sign in and remove every passkey you do not know',
+    );
     await a11y.check(page, 'login after the reset');
     await signInWith(page, api, NEXT);
   });

@@ -16,6 +16,8 @@ export const en = {
   'passkeys.synced': 'Synced between your devices.',
   'passkeys.notSynced': 'On one device only: it is lost with the device.',
   'passkeys.otherHost': 'Made for {host}, does not work at the address of this server now.',
+  'passkeys.oldKey':
+    'Does not work any more: this server cannot check its kind of key. Remove it and add the device again.',
   'passkeys.rename': 'Rename',
   'passkeys.renameOne': 'Rename {name}',
   'passkeys.remove': 'Remove',
@@ -80,6 +82,8 @@ export const de: Readonly<Record<keyof typeof en, Message>> = {
   'passkeys.notSynced': 'Nur auf einem Gerät: Mit dem Gerät geht er verloren.',
   'passkeys.otherHost':
     'Für {host} erstellt, funktioniert unter der jetzigen Adresse dieses Servers nicht.',
+  'passkeys.oldKey':
+    'Funktioniert nicht mehr: Dieser Server kann seine Art von Schlüssel nicht prüfen. Entferne ihn und füge das Gerät neu hinzu.',
   'passkeys.rename': 'Umbenennen',
   'passkeys.renameOne': '{name} umbenennen',
   'passkeys.remove': 'Entfernen',

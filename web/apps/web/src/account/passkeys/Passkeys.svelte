@@ -25,6 +25,7 @@
     removePasskey,
     renamePasskey,
     startRegistration,
+    stateText,
     type AddResult,
     type Passkey,
     type Registration,
@@ -544,9 +545,7 @@
               <h3>{passkey.name}</h3>
               <p>{dates(passkey)}</p>
               <p>
-                {passkey.usable
-                  ? t(passkey.synced ? 'passkeys.synced' : 'passkeys.notSynced')
-                  : t('passkeys.otherHost', { host: passkey.host })}
+                {t(stateText(passkey, window.location.hostname), { host: passkey.host })}
               </p>
               <div class="actions">
                 <Button

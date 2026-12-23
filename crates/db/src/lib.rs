@@ -66,8 +66,8 @@ pub use auth::{
 pub use caller::{ActingSession, Credential, CredentialKind};
 pub use migrate::{MIGRATIONS, Migration, MigrationReport};
 pub use passkeys::{
-    NewPasskey, PASSKEY_COUNTER_REGRESSED, PASSKEY_KIND, Passkey, PasskeyAddition, PasskeyRemoval,
-    PasskeyRename, PasskeyUse, PasskeyUseOutcome,
+    IsUsable, NewPasskey, PASSKEY_COUNTER_REGRESSED, PASSKEY_KIND, Passkey, PasskeyAddition,
+    PasskeyRemoval, PasskeyRename, PasskeyUse, PasskeyUseOutcome,
 };
 pub use second_factor::{
     Blocked, Confirmation, Disabling, Enrolment, FactorOutcome, Failure,

@@ -32,7 +32,7 @@ use axum::response::{IntoResponse, Response};
 use serde::Serialize;
 use stuffcloud_core::field::FieldErrorCode;
 use stuffcloud_core::passkey::{
-    CEREMONY_TTL_MS, MAX_PASSKEYS_PER_ACCOUNT, PasskeyAssertionRequest, PasskeyId,
+    CEREMONY_TTL_MS, CHALLENGE_BYTES, MAX_PASSKEYS_PER_ACCOUNT, PasskeyAssertionRequest, PasskeyId,
     PasskeyLoginOptionsRequest, PasskeyName, PasskeyRegistrationRequest, PasskeySpec,
     SignedCredential, USER_HANDLE_BYTES, known_transports,
 };
@@ -41,7 +41,7 @@ use stuffcloud_core::token::Token;
 use stuffcloud_db::auth::actor;
 use stuffcloud_db::{
     NewPasskey, PASSKEY_COUNTER_REGRESSED, PASSKEY_KIND, Passkey, PasskeyAddition, PasskeyUse,
-    PasskeyUseOutcome, TokenHash, User, WriteContext, token_hash,
+    PasskeyUseOutcome, Session, TokenHash, User, WriteContext, token_hash,
 };
 use stuffcloud_passkey::{Handle, Known, Refusal, decode};
 use utoipa::ToSchema;
@@ -53,7 +53,7 @@ use crate::auth::{
     Authentication, IssuedTokens, new_session, new_token, note_rejection, session_ended,
     set_rotated_cookies,
 };
-use crate::ceremonies::{Ceremony, Purpose};
+use crate::ceremonies::{Ceremony, Purpose, Starter};
 use crate::passkeys::{
     self, CreationOptions, PasskeyDocument, PasskeyList, PasskeyWritten, RequestOptions, Site,
     creation_options, request_options,
@@ -178,6 +178,24 @@ fn known(passkey: &Passkey) -> Known {
     }
 }
 
+/// The passkeys of an account and the ids of its sessions.
+async fn passkeys_and_sessions(
+    state: &AppState,
+    user_id: i64,
+) -> Result<(Vec<Passkey>, Vec<i64>), Problem> {
+    state
+        .db(move |db| Ok((db.passkeys(user_id)?, db.session_ids(user_id)?)))
+        .await
+}
+
+/// Who starts or answers a ceremony.
+const fn starter_of(user: &User, session: &Session) -> Starter {
+    Starter {
+        user_id: user.id,
+        session_id: session.id,
+    }
+}
+
 /// Why the signature of a ceremony was not accepted.
 enum Unaccepted {
     /// No passkey of this relying party (and of the expected account) has the credential id.
@@ -191,7 +209,7 @@ enum Unaccepted {
 async fn check_signature(
     state: &AppState,
     site: &Site,
-    ceremony: &Ceremony,
+    challenge: &[u8; CHALLENGE_BYTES],
     expected: Option<i64>,
     answer: &SignedCredential,
 ) -> Result<Result<(Passkey, PasskeyUse), Unaccepted>, Problem> {
@@ -213,7 +231,7 @@ async fn check_signature(
     Ok(
         match site
             .verifier
-            .verify(&ceremony.challenge, handle, answer, &known(&passkey))
+            .verify(challenge, handle, answer, &known(&passkey))
         {
             Ok(signed) => {
                 let used = PasskeyUse {
@@ -375,7 +393,8 @@ async fn login_inner(state: &AppState, request: Request<Body>) -> Result<Respons
         Purpose::SecondStep { user_id, challenge } => (Some(user_id), Some(challenge)),
         _ => (None, None),
     };
-    let checked = check_signature(state, site, &ceremony, expected, &form.credential).await;
+    let checked =
+        check_signature(state, site, &ceremony.challenge, expected, &form.credential).await;
     let (reservation, checked) = or_refund(reservation, checked)?;
     let (passkey, used) = match checked {
         Ok(checked) => checked,
@@ -466,13 +485,11 @@ async fn step_up_options_inner(
     state.still_admits(&Authentication::of(&parts)).await?;
     let site = state.passkeys().site()?;
     let user_id = user.id;
-    let stored = state.db(move |db| db.passkeys(user_id)).await?;
+    let (stored, live) = passkeys_and_sessions(state, user_id).await?;
     let now = state.now_millis();
     let ceremony = Ceremony {
         challenge: random()?,
-        purpose: Purpose::StepUp {
-            session_id: session.id,
-        },
+        purpose: Purpose::StepUp,
     };
     let token = new_token()?;
     let answer = PasskeyRequestOptions {
@@ -486,10 +503,13 @@ async fn step_up_options_inner(
             "the account has no passkey that works at this address; confirm the password with POST /api/v1/auth/step-up",
         ));
     }
-    state
-        .passkeys()
-        .ceremonies()
-        .open_in_session(token_hash(&token), session.id, ceremony, now);
+    state.passkeys().ceremonies().open_in_session(
+        token_hash(&token),
+        starter_of(&user, &session),
+        &live,
+        ceremony,
+        now,
+    );
     Ok(Json(answer).into_response())
 }
 
@@ -547,20 +567,17 @@ async fn step_up_inner(state: &AppState, request: Request<Body>) -> Result<Respo
     let caller = Authentication::of(&parts);
     state.still_admits(&caller).await?;
     let reservation = attempt.checking();
-    let purpose = Purpose::StepUp {
-        session_id: session.id,
-    };
-    let ceremony = state
-        .passkeys()
-        .ceremonies()
-        .take_in_session(&token, now)
-        .filter(|ceremony| ceremony.purpose == purpose);
-    let Some(ceremony) = ceremony else {
+    let challenge =
+        state
+            .passkeys()
+            .ceremonies()
+            .take_step_up(&token, starter_of(&user, &session), now);
+    let Some(challenge) = challenge else {
         reservation.failed(now);
         note_rejection(state, REASON_PASSKEY_FAILED, method);
         return Err(refused_in_session());
     };
-    let checked = check_signature(state, site, &ceremony, Some(user.id), &form.credential).await;
+    let checked = check_signature(state, site, &challenge, Some(user.id), &form.credential).await;
     let (reservation, checked) = or_refund(reservation, checked)?;
     let signed = match checked {
         Ok((_passkey, signed)) => signed,
@@ -669,7 +686,7 @@ async fn registration_options_inner(
     state.still_admits(&Authentication::of(&parts)).await?;
     let site = state.passkeys().site()?;
     let user_id = user.id;
-    let stored = state.db(move |db| db.passkeys(user_id)).await?;
+    let (stored, live) = passkeys_and_sessions(state, user_id).await?;
     if stored.len() >= MAX_PASSKEYS_PER_ACCOUNT {
         return Err(limit_reached());
     }
@@ -677,10 +694,7 @@ async fn registration_options_inner(
     let user_handle = handle_for(&stored)?;
     let ceremony = Ceremony {
         challenge: random()?,
-        purpose: Purpose::Registration {
-            session_id: session.id,
-            user_handle,
-        },
+        purpose: Purpose::Registration { user_handle },
     };
     let token = new_token()?;
     let answer = PasskeyRegistrationOptions {
@@ -694,10 +708,13 @@ async fn registration_options_inner(
             &stored,
         ),
     };
-    state
-        .passkeys()
-        .ceremonies()
-        .open_in_session(token_hash(&token), session.id, ceremony, now);
+    state.passkeys().ceremonies().open_in_session(
+        token_hash(&token),
+        starter_of(&user, &session),
+        &live,
+        ceremony,
+        now,
+    );
     Ok(Json(answer).into_response())
 }
 
@@ -730,27 +747,13 @@ pub async fn begin_passkey_registration(
 fn new_passkey(
     site: &Site,
     user_id: i64,
-    session_id: i64,
-    ceremony: Option<&Ceremony>,
+    ceremony: Option<([u8; CHALLENGE_BYTES], [u8; USER_HANDLE_BYTES])>,
     form: &PasskeyRegistrationRequest,
 ) -> Result<NewPasskey, Problem> {
-    let Some(Ceremony {
-        challenge,
-        purpose:
-            Purpose::Registration {
-                session_id: started_by,
-                user_handle,
-            },
-    }) = ceremony
-    else {
-        return Err(refused_in_session());
-    };
-    if *started_by != session_id {
-        return Err(refused_in_session());
-    }
+    let (challenge, user_handle) = ceremony.ok_or_else(refused_in_session)?;
     let made = site
         .verifier
-        .register(challenge, user_handle, &form.credential)
+        .register(&challenge, &user_handle, &form.credential)
         .map_err(|refusal| {
             tracing::info!(
                 target: "stuffcloud::security",
@@ -783,10 +786,14 @@ async fn register_inner(state: &AppState, request: Request<Body>) -> Result<Resp
     state.still_admits(&caller).await?;
     let now = state.now_millis();
     let token = hash_of(&form.ceremony)?;
-    let ceremony = state.passkeys().ceremonies().take_in_session(&token, now);
-    let new = new_passkey(site, user.id, session.id, ceremony.as_ref(), &form).inspect_err(
-        |_refused| note_rejection(state, REASON_PASSKEY_FAILED, parts.method.as_str()),
-    )?;
+    let ceremony =
+        state
+            .passkeys()
+            .ceremonies()
+            .take_registration(&token, starter_of(&user, &session), now);
+    let new = new_passkey(site, user.id, ceremony, &form).inspect_err(|_refused| {
+        note_rejection(state, REASON_PASSKEY_FAILED, parts.method.as_str());
+    })?;
     let (codes, entries) = new_recovery_set()?;
     let shown = show_codes(&codes, now)?;
     let tokens = IssuedTokens::generate()?;

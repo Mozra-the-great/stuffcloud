@@ -222,3 +222,19 @@ problem it solves. The operator has `stuffcloud-app passkey list|get|rename|dele
 - **What the browser hides stays hidden**: it reports a closed prompt and a device without a passkey as the same error, and the text
   names both. When the server refuses a passkey the device has just made, the page says that it has to be deleted there.
 - **The password form stays next to the passkey** in the confirmation of a session, so nobody depends on WebAuthn.
+
+## Addendum 2026-12-23: the places of an account, an exhausted counter, the reset page (#400)
+
+- **Decision 4, the limits of the ceremonies.** All sessions of an account share **16** open ceremonies (a session still has
+  4). Before, an account could log in about 1,000 times, start four each time and push out the registrations and step-ups of
+  others. When an account opens a ceremony, those of its sessions that have ended are dropped, whatever ended them; nobody
+  could finish them anyway. To fill the table of 4096 now takes 256 accounts.
+- **Decision 7, the counter: one sentence is wrong.** "The owner's next signature is ahead again" does not hold against somebody
+  who has a copy of the key: they can sign with the highest counter there is, and after that no signature of this passkey is
+  accepted any more, theirs or the owner's. The decision stays: refusing is right, as a passkey that exists twice should not log
+  anybody in, and blocking it by a rule of ours would add nothing. The owner logs in another way (another passkey, or the password
+  with a code or recovery code) and removes it; without another way the operator helps with `2fa-reset` and a reset link.
+  Synced passkeys send no counter, so a copy of one is not noticed at all.
+- **Decision 9, the reset keeps the passkeys.** The page that sets the new password says so, before and after, in German and
+  English: passkeys and the second factor stay, remove every passkey you do not know, ask the administrator if you cannot
+  sign in. Whoever added a passkey with a copied session keeps their way in until then.

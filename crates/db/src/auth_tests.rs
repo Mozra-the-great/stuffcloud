@@ -1067,10 +1067,18 @@ fn the_oldest_sessions_beyond_the_cap_end() {
     };
     let first = capped(&alice, 1, 10, 2);
     let second = capped(&alice, 2, 20, 2);
-    let _other = capped(&bob, 3, 25, 2);
+    let other = capped(&bob, 3, 25, 2);
     assert_eq!(db.session_count(alice.id).unwrap(), 2);
+    let ids = |user: &User| {
+        let mut ids = db.session_ids(user.id).unwrap();
+        ids.sort_unstable();
+        ids
+    };
+    assert_eq!(ids(&alice), [first.id, second.id]);
     let third = capped(&alice, 4, 30, 2);
     assert_eq!(db.session_count(alice.id).unwrap(), 2);
+    assert_eq!(ids(&alice), [second.id, third.id]);
+    assert_eq!(ids(&bob), [other.id]);
     assert_eq!(db.session_count(bob.id).unwrap(), 1);
     assert_eq!(
         db.find_session(&hash(1), &T, 31).unwrap(),

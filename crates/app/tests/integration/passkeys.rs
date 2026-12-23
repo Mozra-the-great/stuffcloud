@@ -15,6 +15,8 @@
 //! - what a password change, "log out everywhere", a role change and a new app address do;
 //! - no key, handle, challenge or token in the audit log.
 
+use std::fmt::Write as _;
+
 use axum::body::Body;
 use axum::http::{Method, Request};
 use serde_json::{Value, json};
@@ -1566,6 +1568,56 @@ async fn passkeys_of_another_address_are_shown_and_not_used() {
     .assert_problem(409, "last-login-method");
 }
 
+/// #400: a passkey with an Ed25519 key, stored before the library changed (ADR 0034), logs nobody in, so
+/// it is not listed as usable, not offered to the browser and no way to log in. The second step stays.
+#[tokio::test]
+async fn a_passkey_whose_key_cannot_be_checked_is_shown_and_not_used() {
+    let app = TestApp::frozen(Policy::Production);
+    let mut alice = holder(&app, "alice").await;
+    alice.key.key = Key::ed25519();
+    let key = alice.key.key.cose();
+    let mut hex = String::new();
+    for byte in key {
+        write!(hex, "{byte:02x}").unwrap();
+    }
+    app.sql(&format!("UPDATE passkeys SET public_key = x'{hex}';"));
+    let list = passkeys_of(&app, &alice.browser).await;
+    assert_eq!(list[0]["meta"]["usable"], false);
+    assert_eq!(list[0]["meta"]["rp_id"], "app.example.com");
+    assert_refused(&log_in(&app, &mut alice.key).await, "an Ed25519 key");
+    post(&app, STEP_UP_OPTIONS, &alice.browser.write_headers(), None)
+        .await
+        .assert_problem(409, "conflict");
+    let step = password_step(&app, "alice").await;
+    assert_eq!(step["methods"], json!(["recovery_code"]));
+    // Its device can be added again: the browser is not told to leave it out.
+    let (body, browser) = {
+        let options = ok(
+            &post(&app, NEW, &alice.browser.write_headers(), None).await,
+            200,
+        );
+        assert_eq!(options["public_key"]["excludeCredentials"], json!([]));
+        let mut again = Authenticator::synced(APP_ORIGIN);
+        register(&app, &alice.browser, &mut again, "Phone").await
+    };
+    // Without a password the new one is the last way in, the old one is none.
+    app.sql("DELETE FROM credentials WHERE kind = 'password';");
+    let new = body["passkey"]["meta"]["id"].as_str().unwrap();
+    let remove = async |id: &str| {
+        change(
+            &app,
+            Method::DELETE,
+            &format!("{PASSKEYS}/{id}"),
+            &browser,
+            None,
+            None,
+        )
+        .await
+    };
+    remove(new).await.assert_problem(409, "last-login-method");
+    let _removed = ok(&remove(&alice.id).await, 200);
+}
+
 /// The headers of an anonymous write at the address `origin`.
 fn headers_at(origin: &str) -> Vec<(String, String)> {
     let mut headers = csrf_headers();
@@ -1673,6 +1725,40 @@ async fn a_passkey_of_a_device_that_is_synced_later_says_so() {
     key.flags |= BS;
     let _session = ok(&log_in(&app, &mut key).await, 200);
     assert_eq!(passkeys_of(&app, &browser).await[0]["meta"]["synced"], true);
+}
+
+/// #400: the ceremonies of ended sessions make room when the account opens the next one, however the
+/// session ended; those of other accounts stay.
+#[tokio::test]
+async fn an_account_that_logs_in_again_and_again_fills_nothing() {
+    let app = TestApp::frozen(Policy::Production);
+    let (_bob, bob) = person(&app, "bob").await;
+    let _options = ok(&post(&app, NEW, &bob.write_headers(), None).await, 200);
+    let (alice, _browser) = person(&app, "alice").await;
+    for round in 0..6 {
+        let browser = app.session_for(alice.id);
+        for _ in 0..4 {
+            let _options = ok(&post(&app, NEW, &browser.write_headers(), None).await, 200);
+        }
+        assert_eq!(app.state.passkeys().ceremonies().sizes(), [0, 5], "{round}");
+        let path = if round % 2 == 0 {
+            "/api/v1/auth/session"
+        } else {
+            "/api/v1/auth/sessions"
+        };
+        let ended = app
+            .call(Method::DELETE, path, &browser.write_headers(), None)
+            .await;
+        assert!(ended.status.is_success());
+    }
+    // Sessions that stay share sixteen places.
+    for _ in 0..5 {
+        let browser = app.session_for(alice.id);
+        for _ in 0..4 {
+            let _options = ok(&post(&app, NEW, &browser.write_headers(), None).await, 200);
+        }
+    }
+    assert_eq!(app.state.passkeys().ceremonies().sizes(), [0, 17]);
 }
 
 #[tokio::test]

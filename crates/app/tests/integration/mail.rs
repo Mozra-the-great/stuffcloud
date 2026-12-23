@@ -157,7 +157,7 @@ async fn without_smtp_the_app_runs_and_says_why_there_is_no_mail() {
     let _alice = account(&app, "alice", Some("alice@example.org"), Role::User).await;
     let features = app.get(FEATURES).await;
     assert_eq!(features.status, 200);
-    assert_eq!(features.json(), json!({"mail": false}));
+    assert_eq!(features.json(), json!({"mail": false, "passkeys": true}));
     // The same answer for an account, an unknown name and rubbish: it depends on the instance only.
     let answers: Vec<Value> = [
         ask(&app, "alice").await,
@@ -197,16 +197,22 @@ async fn without_smtp_the_app_runs_and_says_why_there_is_no_mail() {
 async fn the_features_follow_the_settings() {
     let app = TestApp::with_mail(Policy::Production);
     let admin = admin(&app).await;
-    assert_eq!(app.get(FEATURES).await.json(), json!({"mail": false}));
+    assert_eq!(
+        app.get(FEATURES).await.json(),
+        json!({"mail": false, "passkeys": true})
+    );
     configure(&app, &admin).await;
     let features = app.get(FEATURES).await;
     assert_eq!(features.status, 200);
-    assert_eq!(features.json(), json!({"mail": true}));
+    assert_eq!(features.json(), json!({"mail": true, "passkeys": true}));
     let deleted = app
         .call(Method::DELETE, SMTP, &admin.write_headers(), None)
         .await;
     assert_eq!(deleted.status, 200, "{}", deleted.text());
-    assert_eq!(app.get(FEATURES).await.json(), json!({"mail": false}));
+    assert_eq!(
+        app.get(FEATURES).await.json(),
+        json!({"mail": false, "passkeys": true})
+    );
 }
 
 /// Regression of #320: a leaked token with `admin:settings:write` pointed the `smtp` group at a
@@ -666,7 +672,10 @@ async fn the_smtp_group_follows_the_conventions_and_never_holds_a_secret() {
     assert_eq!(dry.status, 200, "{}", dry.text());
     assert_eq!(dry.json()["dry_run"], true);
     assert_eq!(dry.json()["result"], "created");
-    assert_eq!(app.get(FEATURES).await.json(), json!({"mail": false}));
+    assert_eq!(
+        app.get(FEATURES).await.json(),
+        json!({"mail": false, "passkeys": true})
+    );
     configure(&app, &admin).await;
     let read = app
         .call(Method::GET, SMTP, &admin.read_headers(), None)
@@ -759,7 +768,10 @@ async fn the_smtp_group_refuses_a_secret_value_plain_credentials_and_injection()
     let big_port = put(with("port", json!(70000))).await;
     assert_eq!(pointers(&big_port), ["/port"]);
     // Nothing of that was stored.
-    assert_eq!(app.get(FEATURES).await.json(), json!({"mail": false}));
+    assert_eq!(
+        app.get(FEATURES).await.json(),
+        json!({"mail": false, "passkeys": true})
+    );
     // A plain connection without a login is the local mail catcher.
     let mut catcher = smtp_body();
     catcher["host"] = json!("mailpit");

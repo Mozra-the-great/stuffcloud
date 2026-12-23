@@ -242,7 +242,7 @@ async fn the_enrolment_shows_the_secret_and_the_codes_once() {
         .await;
     assert_eq!(
         state.json(),
-        json!({"totp": "off", "recovery_codes_remaining": 0, "failed_attempts": 0})
+        json!({"totp": "off", "passkeys": 0, "recovery_codes_remaining": 0, "failed_attempts": 0})
     );
     // Start: the answer carries the secret, its URI and the parameters of the code.
     let begun = post(&app, TOTP, &browser.write_headers(), None).await;
@@ -270,7 +270,7 @@ async fn the_enrolment_shows_the_secret_and_the_codes_once() {
         .await;
     assert_eq!(
         state.json(),
-        json!({"totp": "pending", "recovery_codes_remaining": 0, "failed_attempts": 0})
+        json!({"totp": "pending", "passkeys": 0, "recovery_codes_remaining": 0, "failed_attempts": 0})
     );
     assert!(!state.text().contains(secret_text));
     assert_eq!(login(&app, "alice", PASSPHRASE).await.status.as_u16(), 200);
@@ -804,7 +804,7 @@ async fn a_stale_session_needs_a_step_up_for_the_second_factor() {
         let problem = refused.problem(403, "step-up-required");
         assert_eq!(
             problem["detail"],
-            "this needs a recent confirmation of your password: POST /api/v1/auth/step-up first (account:write (step-up))",
+            "this needs a recent confirmation of your password or a passkey: POST /api/v1/auth/step-up or /api/v1/auth/step-up/passkey first (account:write (step-up))",
             "{method} {path}"
         );
         assert_eq!(problem["title"], "Step-up required");
@@ -1038,7 +1038,7 @@ async fn switching_the_second_factor_off_ends_the_other_sessions_and_the_login_n
         .await;
     assert_eq!(
         state.json(),
-        json!({"totp": "off", "recovery_codes_remaining": 0, "failed_attempts": 0})
+        json!({"totp": "off", "passkeys": 0, "recovery_codes_remaining": 0, "failed_attempts": 0})
     );
     // Back to the password alone, and the old recovery codes are gone.
     assert_eq!(login(&app, "alice", PASSPHRASE).await.status.as_u16(), 200);

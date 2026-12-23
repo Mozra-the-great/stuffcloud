@@ -31,6 +31,9 @@ const TOKEN_ENDED: &str =
 
 const TOKEN_REDUCED: &str = "the API token of this request lost permissions while it ran";
 
+/// The passkey of `alice` in a [`Scene`].
+const PASSKEY: &str = "/api/v1/account/passkeys/0000000000000000000000000000000a";
+
 const ADMIN_SCOPES: [&str; 9] = [
     "sites:write",
     "account:write",
@@ -65,6 +68,40 @@ fn write_request(route: &Declared) -> (String, Option<Value>) {
             | "/api/v1/tokens",
             "DELETE",
         ) => (None, None),
+        ("/api/v1/account/passkeys/options" | "/api/v1/auth/step-up/passkey/options", "POST") => {
+            (None, None)
+        }
+        ("/api/v1/account/passkeys", "POST") => (
+            None,
+            Some(json!({
+                "ceremony": "0".repeat(64),
+                "name": "Phone",
+                "credential": {
+                    "id": "AAAA",
+                    "rawId": "AAAA",
+                    "type": "public-key",
+                    "response": {"clientDataJSON": "AAAA", "attestationObject": "AAAA"},
+                },
+            })),
+        ),
+        ("/api/v1/auth/step-up/passkey", "POST") => (
+            None,
+            Some(json!({
+                "ceremony": "0".repeat(64),
+                "credential": {
+                    "id": "AAAA",
+                    "rawId": "AAAA",
+                    "type": "public-key",
+                    "response": {
+                        "clientDataJSON": "AAAA",
+                        "authenticatorData": "AAAA",
+                        "signature": "AAAA",
+                    },
+                },
+            })),
+        ),
+        ("/api/v1/account/passkeys/{id}", "PUT") => (Some(PASSKEY), Some(json!({"name": "Mine"}))),
+        ("/api/v1/account/passkeys/{id}", "DELETE") => (Some(PASSKEY), None),
         ("/api/v1/admin/invitations", "POST") => (None, Some(json!({}))),
         ("/api/v1/admin/invitations/{id}", "DELETE") => (Some("/api/v1/admin/invitations/1"), None),
         ("/api/v1/admin/users/{login}/password-reset", "POST") => {
@@ -138,6 +175,13 @@ async fn scene() -> Scene {
             EPOCH,
         )
         .unwrap();
+    app.sql(&format!(
+        "INSERT INTO passkeys (user_id, public_id, credential_id, public_key, user_handle, rp_id,
+             name, sign_count, backup_eligible, backed_up, transports, created_at, updated_at)
+         VALUES ({}, '0000000000000000000000000000000a', x'01', x'02', zeroblob(64),
+             'app.example.com', 'Phone', 0, 1, 1, '', 0, 0)",
+        user.id
+    ));
     let admin = app.session_for(user.id);
     for group in declared_routes() {
         if group.method == Method::PUT && group.path.starts_with("/api/v1/settings/") {
@@ -208,6 +252,7 @@ fn has_dry_run(route: &Declared) -> bool {
     route.path.starts_with("/api/v1/settings/")
         || route.path.contains("/service-accounts/")
         || route.path.contains("/tokens")
+        || route.path.contains("/passkeys/{id}")
 }
 
 fn writes() -> Vec<Declared> {
@@ -470,7 +515,7 @@ async fn the_state_of_a_session_that_ended_meanwhile_is_anonymous() {
 
 /// Runs `change` on the database between the reads and the write of a request: another connection
 /// holds the write lock until the request waits for it.
-async fn while_waiting_to_write(
+pub(crate) async fn while_waiting_to_write(
     app: &TestApp,
     request: Request<Body>,
     change: &str,
@@ -508,7 +553,7 @@ async fn wait_until_it_writes<T>(app: &TestApp, running: &tokio::task::JoinHandl
     }
 }
 
-fn json_request(
+pub(crate) fn json_request(
     method: Method,
     path: &str,
     headers: &[(String, String)],

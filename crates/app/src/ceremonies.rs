@@ -216,6 +216,9 @@ impl Ceremonies {
 mod tests {
     use std::net::{IpAddr, Ipv4Addr};
 
+    use stuffcloud_core::token::Token;
+    use stuffcloud_db::token_hash;
+
     use super::*;
 
     fn client(last: u8) -> Bucket {
@@ -223,9 +226,9 @@ mod tests {
     }
 
     fn token(number: usize) -> TokenHash {
-        let mut hash = [0; 32];
-        hash[..8].copy_from_slice(&u64::try_from(number).unwrap().to_le_bytes());
-        hash
+        let mut bytes = [0; 32];
+        bytes[..8].copy_from_slice(&u64::try_from(number).unwrap().to_le_bytes());
+        token_hash(&Token::from_bytes(bytes))
     }
 
     fn login(byte: u8) -> Ceremony {
@@ -354,7 +357,7 @@ mod tests {
             (
                 Purpose::SecondStep {
                     user_id: 1,
-                    challenge: [1; 32],
+                    challenge: token(1),
                 },
                 "SecondStep",
             ),

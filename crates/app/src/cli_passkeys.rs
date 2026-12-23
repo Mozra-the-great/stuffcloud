@@ -9,8 +9,8 @@ use stuffcloud_core::passkey::{PasskeySpec, RelyingParty};
 use stuffcloud_db::{Database, Preconditions, User};
 
 use super::{
-    Arguments, CommandError, Environment, config, json, open_database, open_for_writing,
-    operator_context, problem_text,
+    Arguments, CommandError, Environment, config, json, open_database, operator_context,
+    problem_text,
 };
 use crate::passkeys;
 use crate::problem::Problem;

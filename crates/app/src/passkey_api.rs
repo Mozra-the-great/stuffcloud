@@ -67,7 +67,7 @@ use crate::second_factor::{
 };
 use crate::sessions::SessionState;
 use crate::state::AppState;
-use crate::throttle::account_key;
+use crate::throttle::{account_key, id_key};
 
 /// The caller's passkeys below `/api/v1`; a `POST` finishes a registration.
 pub const PASSKEYS_PATH: &str = "/account/passkeys";
@@ -401,6 +401,9 @@ async fn login_inner(state: &AppState, request: Request<Body>) -> Result<Respons
     let (mut reservation, outcome) = or_refund(reservation, outcome)?;
     match outcome {
         PasskeyUseOutcome::Accepted(session) => {
+            // As after any login: the address is known for the account and for the names the person
+            // may type, and their failures are forgotten.
+            reservation.remember(id_key(user_id));
             if let Some(profile) = profile {
                 for typed in std::iter::once(&profile.user.login).chain(profile.email.as_ref()) {
                     reservation.remember(account_key(typed));
@@ -1041,4 +1044,91 @@ pub async fn delete_passkey(
     delete_inner(&state, id, request)
         .await
         .unwrap_or_else(IntoResponse::into_response)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_debug_output_of_the_answers_shows_no_secret() {
+        let at = "2025-11-19T00:00:00Z";
+        let site = crate::state::tests::state();
+        let party = &site.passkeys().site().unwrap().party;
+        let registration = PasskeyRegistrationOptions {
+            ceremony: "5".repeat(64),
+            expires_at: at.to_owned(),
+            public_key: creation_options(party, "alice", &[7; USER_HANDLE_BYTES], &[8; 32], &[]),
+        };
+        assert_eq!(
+            format!("{registration:?}"),
+            format!("PasskeyRegistrationOptions {{ expires_at: {at:?}, .. }}")
+        );
+        let request = PasskeyRequestOptions {
+            ceremony: "5".repeat(64),
+            expires_at: at.to_owned(),
+            public_key: request_options(party, &[8; 32], &[]),
+        };
+        assert_eq!(
+            format!("{request:?}"),
+            format!("PasskeyRequestOptions {{ expires_at: {at:?}, .. }}")
+        );
+        let added = PasskeyAdded {
+            passkey: PasskeyDocument {
+                body: PasskeySpec {
+                    name: "Phone".to_owned(),
+                },
+                meta: passkeys::PasskeyMeta {
+                    id: "0f".repeat(16),
+                    etag: "\"tag\"".to_owned(),
+                    created_at: at.to_owned(),
+                    updated_at: at.to_owned(),
+                    last_used_at: None,
+                    synced: true,
+                    rp_id: "app.example.com".to_owned(),
+                    usable: true,
+                },
+            },
+            csrf_token: "5".repeat(64),
+            recovery_codes: Some(RecoveryCodes {
+                codes: vec!["AAAA-BBBB-CCCC-DDDD".to_owned()],
+                generated_at: at.to_owned(),
+            }),
+        };
+        let shown = format!("{added:?}");
+        assert!(shown.starts_with("PasskeyAdded { passkey: PasskeyDocument"));
+        assert!(shown.ends_with(", .. }"), "{shown}");
+        assert!(!shown.contains(&"5".repeat(64)) && !shown.contains("AAAA"));
+    }
+
+    #[test]
+    fn a_stored_handle_of_another_length_is_an_error_not_a_new_one() {
+        assert_ne!(handle_for(&[]).unwrap(), handle_for(&[]).unwrap());
+        let mut passkey = Passkey {
+            id: 1,
+            user_id: 2,
+            public_id: PasskeyId::from_bytes([1; 16]),
+            credential_id: vec![1],
+            public_key: vec![1],
+            user_handle: vec![9; USER_HANDLE_BYTES],
+            rp_id: "app.example.com".to_owned(),
+            name: "Phone".to_owned(),
+            sign_count: 0,
+            backup_eligible: false,
+            backed_up: false,
+            transports: Vec::new(),
+            created_at: 0,
+            updated_at: 0,
+            last_used_at: None,
+        };
+        assert_eq!(
+            handle_for(std::slice::from_ref(&passkey)).unwrap(),
+            [9; USER_HANDLE_BYTES]
+        );
+        let _last = passkey.user_handle.pop();
+        assert_eq!(
+            handle_for(&[passkey]).unwrap_err().kind(),
+            ProblemKind::Internal
+        );
+    }
 }

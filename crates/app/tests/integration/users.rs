@@ -1,4 +1,4 @@
-//! The accounts of persons as an admin manages them (A-09, ADR 0032):
+//! The accounts of persons as an admin manages them (A-09, ADR 0033):
 //!
 //! - the list: search, filters, pages, the strict query; never a password hash in an answer;
 //! - role and state: `If-Match`, dry runs, what ended, the audit rows with the value before and after;
@@ -364,6 +364,23 @@ async fn the_last_usable_admin_and_the_own_account_are_refused() {
     }
     let same = put(&app, &admin, "root", "admin", "active").await;
     assert_eq!(same.json()["result"], "unchanged", "{}", same.text());
+    // Each refusal is counted; the audit log has one row a minute per account and rule (#367).
+    let metrics = app.get("/metrics").await.text();
+    for rule in ["last_admin", "own_account"] {
+        let line = format!("stuffcloud_auth_rejections_total{{reason=\"{rule}\"}} 2");
+        assert!(metrics.lines().any(|found| found == line), "{rule}");
+    }
+    let rows: Vec<_> = app
+        .db
+        .audit_log()
+        .unwrap()
+        .into_iter()
+        .filter(|entry| entry.action == "access.denied")
+        .map(|entry| (entry.actor, entry.kind, entry.key))
+        .collect();
+    let who = Some(format!("user:{}", admin.session.user.id));
+    let row = |text: &str| (who.clone(), "admin:users".to_owned(), text.to_owned());
+    assert_eq!(rows, [row("write:last_admin"), row("write:own_account")]);
 }
 
 /// Two admins who disable each other at the same moment: one of them is left, whoever was first.

@@ -58,7 +58,7 @@ security-critical part of the product, which is why hosting ships after auth and
   domain, wildcard DNS and a DNS-01 capable provider per zone.
 - Negative: scripts are allowed for accounts, so a malicious site can still attack its own
   visitors (phishing, stored XSS within its own origin). That is why the SPEC adds an
-  interstitial on public zones, a report button, a moderator queue, blocklists and fast
+  interstitial on public zones, a report page for every site, a moderator queue, blocklists and fast
   takedown (SPEC 8.5, 8.6, 16.7).
 - The header sets and the isolation rules need tests per kind of content (SPEC 14, "Edge
   tests") and are covered by the hosting security review (H-17, #61).

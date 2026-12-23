@@ -1,4 +1,4 @@
--- Accounts as an admin manages them (A-09, #39, ADR 0032). Applied once by the migration runner;
+-- Accounts as an admin manages them (A-09, #39, ADR 0033). Applied once by the migration runner;
 -- never edit an applied migration, add a new file instead.
 --
 -- When an admin disabled the account; NULL: it is active. Only a person can be disabled: a service

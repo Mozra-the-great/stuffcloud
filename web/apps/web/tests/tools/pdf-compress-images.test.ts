@@ -21,6 +21,7 @@ import {
 } from '../../src/tools/pdf-compress/images.ts';
 import { rawRaster } from '../../src/tools/pdf-compress/samples.ts';
 import { iccProfile } from '../metadata-builders.ts';
+import { greyProfile } from '../pdf-compress-colours.ts';
 import { random, whole } from '../raster-helpers.ts';
 
 /** What a test puts in the dictionary of a picture: names and numbers as plain values, anything else as an object of pdf-lib; `undefined` leaves the entry out. */
@@ -122,15 +123,15 @@ describe('candidateOf: what is taken on', () => {
     expect(await pictures.candidate({ DecodeParms: { ColorTransform: 0 } })).toBeUndefined();
   });
 
-  it('knows the colour spaces whose colours a new picture can keep: device grey, and red-green-blue in any form', async () => {
+  it('knows the colour spaces whose colours a new picture can keep: grey and red-green-blue in any form', async () => {
     const { context } = await pictures.document;
     const profile = (count: number): PDFRef =>
-      context.register(context.stream(iccProfile(), { N: count }));
+      context.register(context.stream(count === 1 ? greyProfile() : iccProfile(), { N: count }));
     const cases: [Entry, 1 | 3 | undefined][] = [
       [context.obj(['CalRGB', {}]), 3],
-      [context.obj(['CalGray', {}]), undefined],
+      [context.obj(['CalGray', {}]), 1],
       [context.obj(['ICCBased', profile(3)]), 3],
-      [context.obj(['ICCBased', profile(1)]), undefined],
+      [context.obj(['ICCBased', profile(1)]), 1],
       [context.obj(['ICCBased', profile(4)]), undefined],
       [context.obj(['ICCBased', profile(2)]), undefined],
       [context.obj(['ICCBased']), undefined],
@@ -151,7 +152,10 @@ describe('candidateOf: what is taken on', () => {
     ];
     const cmyk = 4;
     for (const [index, [space, components]] of cases.entries()) {
-      for (const picture of [{ Filter: 'FlateDecode' }, { body: jpegHeader(3) }] as const) {
+      for (const picture of [
+        { Filter: 'FlateDecode' },
+        { body: jpegHeader(components ?? 3) },
+      ] as const) {
         const { body, ...entries } = { body: undefined, ...picture };
         const found = await pictures.candidate(
           { ColorSpace: space, ...entries },
@@ -172,6 +176,8 @@ describe('candidateOf: what is taken on', () => {
               ? space
               : PDFName.of('DeviceRGB'),
         );
+        // Only a grey that keeps its space needs a picture with one component.
+        expect(found?.grey ?? false, name).toBe(components === 1 && space instanceof PDFObject);
       }
     }
   });
@@ -186,6 +192,29 @@ describe('candidateOf: what is taken on', () => {
     const grey = context.register(PDFName.of('DeviceGray'));
     const plain = await pictures.candidate({ Filter: 'FlateDecode', ColorSpace: grey });
     expect(plain).toMatchObject({ components: 1, space: PDFName.of('DeviceRGB') });
+  });
+
+  it('takes a profile of one component only when its header says grey, and a JPEG over it only with one', async () => {
+    const { context } = await pictures.document;
+    const over = (
+      content: Uint8Array,
+      options: { readonly body?: Uint8Array } = {},
+    ): Promise<Candidate | undefined> =>
+      pictures.candidate(
+        {
+          Filter: options.body === undefined ? 'FlateDecode' : 'DCTDecode',
+          ColorSpace: context.obj([
+            'ICCBased',
+            context.register(context.stream(content, { N: 1 })),
+          ]),
+        },
+        options,
+      );
+    expect(await over(greyProfile())).toBeDefined();
+    expect(await over(greyProfile().slice(0, 19))).toBeUndefined();
+    expect(await over(iccProfile())).toBeUndefined();
+    expect((await over(greyProfile(), { body: jpegHeader(1) }))?.grey).toBe(true);
+    expect(await over(greyProfile(), { body: jpegHeader(3) })).toBeUndefined();
   });
 
   it('takes a profile of three components only when its header says red, green and blue', async () => {

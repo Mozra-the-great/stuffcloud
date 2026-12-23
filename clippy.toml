@@ -5,4 +5,4 @@ allow-panic-in-tests = true
 allow-indexing-slicing-in-tests = true
 
 # Product names that rustdoc prose uses without backticks (".." keeps clippy's defaults).
-doc-valid-idents = ["SQLite", "OpenAPI", "OpenMetrics", ".."]
+doc-valid-idents = ["SQLite", "OpenAPI", "OpenMetrics", "WebAuthn", ".."]

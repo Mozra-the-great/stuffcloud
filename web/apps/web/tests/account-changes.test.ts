@@ -4,7 +4,7 @@ import { changePassword, register, requestReset, resetPassword } from '../src/ac
 import { failureText } from '../src/account/failure.ts';
 import { takeSecret } from '../src/account/fragment.ts';
 import { firstWrong, newPasswordErrors } from '../src/account/new-password.ts';
-import { readProfile, sendsMail, signupMode } from '../src/account/offers.ts';
+import { readFeatures, readProfile, signupMode } from '../src/account/offers.ts';
 import { failureOf, SessionStore } from '../src/account/session.ts';
 import { i18n } from '../src/i18n/index.ts';
 import {
@@ -157,6 +157,7 @@ describe('failureText', () => {
     expect(failureText({ kind: 'wait', seconds: 60 })).toMatch(/Wait 1 minute,/);
     expect(failureText({ kind: 'wait', seconds: 7_200 })).toMatch(/Wait 2 hours/);
     expect(failureText({ kind: 'locked' })).toMatch(/is locked/);
+    expect(failureText({ kind: 'app-unavailable' })).toMatch(/cannot check codes/);
     expect(failureText({ kind: 'unreachable' })).toMatch(/does not answer/);
     expect(failureText({ kind: 'refused' })).toMatch(/refused the request/);
   });
@@ -167,6 +168,7 @@ describe('failureText', () => {
     expect(of(problem(499, ''))).toEqual({ kind: 'refused' });
     expect(of(problem(500, ''))).toEqual({ kind: 'unreachable' });
     expect(of(problem(403, ''), 'second-factor-locked')).toEqual({ kind: 'locked' });
+    expect(of(problem(503, ''), 'second-factor-unavailable')).toEqual({ kind: 'app-unavailable' });
   });
 });
 
@@ -190,15 +192,20 @@ describe('what the instance offers', () => {
   });
 
   it.each([
-    ['yes', json({ mail: true }), true],
-    ['no', json({ mail: false }), false],
+    ['all', json({ mail: true, password_min_length: 8 }), { mail: true, passwordMinLength: 8 }],
+    ['no mail', json({ mail: false }), { mail: false, passwordMinLength: undefined }],
+    [
+      'an odd length',
+      json({ mail: true, password_min_length: '8' }),
+      { mail: true, passwordMinLength: undefined },
+    ],
     ['something else', json({ mail: 'yes' }), undefined],
     ['null', json(null), undefined],
     ['no answer', 'lost' as const, undefined],
-  ])('mail: %s', async (_name, step, expected) => {
+  ])('features: %s', async (_name, step, expected) => {
     const { server, session } = setup();
     server.on('GET /features', step);
-    await expect(sendsMail(session)).resolves.toBe(expected);
+    await expect(readFeatures(session)).resolves.toEqual(expected);
   });
 
   it('reads the profile, and nothing that is none', async () => {

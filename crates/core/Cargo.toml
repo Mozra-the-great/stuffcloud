@@ -14,6 +14,8 @@ publish.workspace = true
 openapi = ["dep:utoipa"]
 
 [dependencies]
+base64ct.workspace = true
+chacha20poly1305.workspace = true
 hmac.workspace = true
 serde.workspace = true
 serde_json.workspace = true
@@ -21,6 +23,7 @@ serde_path_to_error.workspace = true
 sha1.workspace = true
 unicode-normalization.workspace = true
 utoipa = { workspace = true, optional = true }
+zeroize.workspace = true
 
 [dev-dependencies]
 proptest.workspace = true

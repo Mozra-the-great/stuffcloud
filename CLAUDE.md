@@ -11,7 +11,7 @@ Greenfield project (public, GPL-3.0).
 Rust backend (Cargo workspace: `axum`, `tokio`, SQLite) + Svelte/Vite frontend
 (TypeScript strict), Caddy, Docker Compose. See `docs/SPEC.md` sections 4 and 14.
 Exists so far: `crates/core` (validation, no I/O), `crates/db` (SQLite, migrations),
-`crates/mail` (SMTP transport and message builder), `crates/app` (LAN API), `fuzz/` and the `web/` scaffold. `edge` and `cli` are added in the
+`crates/mail` (SMTP transport and message builder), `crates/passkey` (check of WebAuthn answers), `crates/app` (LAN API), `fuzz/` and the `web/` scaffold. `edge` and `cli` are added in the
 phase that needs them; each new crate inherits `[workspace.lints]` (`[lints] workspace = true`).
 
 ## Structure
@@ -30,9 +30,12 @@ crates/core/    domain types + validation (SafeRelPath, Subdomain), API building
                 codes, drift window, replay rule, otpauth URI, recovery: recovery codes, second_factor: login
                 challenge numbers, step-up window, request documents), API tokens (api_token: secret format +
                 visible prefix, token names, expiry timestamps, the `TokenSpec` shape, `check_grant`: subset +
-                expiry rules; throttle::Pace: per-token rate), account administration (admin_account: role + state of a
-                person, the query of the list, the rule of the last usable admin; ADR 0032), no I/O
-  tests/        properties.rs, api_properties.rs, auth_properties.rs, policy_properties.rs, account_properties.rs, mail_properties.rs, second_factor_properties.rs, api_token_properties.rs, admin_account_properties.rs (proptest), regression.rs (attack corpus)
+                expiry rules; throttle::Pace: per-token rate), write-only secrets (secret: `Secret`, the `ref|value|stored`
+                field, binding fields; keyring: key file + XChaCha20-Poly1305 with a given nonce),
+                passkey (relying party of the app address, passkey ids and names, request documents),
+                account administration (admin_account: role + state of a person, the query of the list, the rule of the
+                last usable admin; ADR 0033), no I/O
+  tests/        properties.rs, api_properties.rs, auth_properties.rs, policy_properties.rs, account_properties.rs, mail_properties.rs, second_factor_properties.rs, api_token_properties.rs, secret_properties.rs, passkey_properties.rs, admin_account_properties.rs (proptest), regression.rs (attack corpus)
 crates/db/      SQLite (rusqlite, WAL): migrations/ + runner, resource store, audit log, bootstrap,
                 caller.rs (`acting_as`: every write transaction checks the caller's session or token first; the
                 one place that opens them), auth.rs (users, hashed sessions, timeouts, rotation, session cap, security audit events),
@@ -40,13 +43,18 @@ crates/db/      SQLite (rusqlite, WAL): migrations/ + runner, resource store, au
                 tokens.rs (API tokens: hashed secrets, scopes, expiry, last use, rotation; service accounts)
                 second_factor.rs (TOTP credential with replay guard, per-code salted recovery codes, sign-in challenges,
                 step-up mark, pending enrolment bound to a session and expiring, wrong-code count),
+                secrets.rs (write-only secrets: ciphertexts only, written with their resource, versions in the ETag, rewrap),
+                totp_secrets.rs (TOTP secrets under the same keys through core's `SecretCipher`, plain without a key, rewrap, removing old plain text),
+                passkeys.rs (passkeys: counter, names, last way in; each write reads the passkey again),
                 admin_accounts.rs (what an admin does with persons: list, role, disabling; the last usable admin stays;
-                `is_disabled` guards every start of a session and every token write; ADR 0032),
+                `is_disabled` guards every start of a session and every token write; ADR 0033),
                 files.rs (database files owner-only on Unix, `exposed_files` for the warning at `serve`)
 crates/mail/    optional mailer, delivery side (lettre): message.rs (the message, injection-proof), transport.rs
                 (`Transport` seam, errors without server text, `Recording` for tests), smtp.rs (STARTTLS/TLS with
                 rustls + ring, system roots; ring has no post-quantum key exchange and stays on purpose, ADR 0015
                 addendum 2026-12-09; never call the deprecated `ring::default_provider()`); tests/transport (fake SMTP servers)
+crates/passkey/ check of WebAuthn answers (`passkey-auth` behind one seam, ADR 0031), no clock, randomness or storage;
+                tests/authenticator: software authenticator, shared with app
 crates/app/     LAN API (axum): config (env + _FILE), resource conventions (resource.rs), problem
                 details, access.rs (every route is registered with its requirement; guard, startup
                 check against OpenAPI, permissions document), auth.rs (session cookie + CSRF middleware, the only place that sets
@@ -57,27 +65,30 @@ crates/app/     LAN API (axum): config (env + _FILE), resource conventions (reso
                 second_factor.rs (TOTP enrolment, recovery codes, the second login step, step-up),
                 mail_api.rs (`GET /features`, `POST /auth/password-reset/request`), sampler.rs (rate-limited log lines),
                 tokens.rs (API tokens and service accounts: secrets, the grant check, per-token pace; shared by
-                the routes and the CLI), token_api.rs (their routes), admin_accounts.rs (the accounts of persons for an
+                the routes and the CLI), token_api.rs (their routes), secrets.rs (the vault: the only place that reads the
+                secrets key, draws a nonce and decrypts), secrets_api.rs (status, rewrap), ceremonies.rs (open passkey ceremonies, in memory, each answered once),
+                passkeys.rs (relying party, passkey operations shared by routes and CLI), passkey_api.rs (their routes), cli_passkeys.rs, admin_accounts.rs (the accounts of persons for an
                 admin, shared by the routes and `cli_user.rs`), health/metrics, telemetry, bootstrap (+ the bootstrap token),
                 OpenAPI (utoipa), CLI (`serve`, `healthcheck`, `openapi`, `permissions`, `reset-link`, `2fa-status`, `2fa-reset`,
-                `token ...`, `service-account ...`, `user ...`; cli_token_tests.rs, cli_user_tests.rs: their tests + the CLI/OpenAPI parity of tokens);
+                `token ...`, `service-account ...`, `passkey ...`, `user ...`, `secrets generate-key|status|rewrap`; cli_token_tests.rs, cli_user_tests.rs: their tests + the CLI/OpenAPI parity of tokens);
                 tests/integration (router, auth: cookies/CSRF of every route, authz: permission matrix of
                 every route x caller, accounts: enumeration, sign-up modes, throttles, reset, mail: the
-                reset mail end to end + the `smtp` group, tokens: API tokens end to end, users: account administration, log redaction, process)
+                reset mail end to end + the `smtp` group, tokens: API tokens end to end, secrets: canary, rotation, missing key, races, users: account administration, log redaction, process)
 docker/app/     Dockerfile (distroless, non-root) + bootstrap.dev.json for the dev stack (reserved names, open sign-up, `smtp` group for Mailpit)
 web/            pnpm workspace (Node 24, own lockfile; the backend never depends on it)
   apps/web/     Svelte + Vite SPA (static build): src/styles (fonts.css, theme.css: base styles; every token is kern's `--k-*`, an app-local `--sc-*` token exists only while it waits for a kern issue),
                 src/app (app shell, router, pages, mascot and sticker art URLs read from kern's package,
                 tool registry + `ToolFrame`), src/sw (offline service worker `/sw.js`, ADR 0017; emitted by scripts/service-worker.ts), src/tools/<id>/ (one directory per tool: manifest.ts + Tool.svelte),
-                src/account (login, second step, registration, password reset and change, account page; `session.ts`: the session store on the API client; read only on these pages, ADR 0028; `fragment.ts`: the secret of a link leaves the address first, ADR 0030; its `.ts` files are mutated like src/tools; never imported by a tool),
+                src/account (login, second step, registration, password reset and change, account page; `step-up.ts`: the confirmation of an older session, shared; `second-factor/`: set-up, recovery codes, turning off, with the QR code of `src/tools/qr`, #347; `session.ts`: the session store on the API client; read only on these pages, ADR 0028; `fragment.ts`: the secret of a link leaves the address first, ADR 0030; its `.ts` files are mutated like src/tools; never imported by a tool),
+                src/admin (the admin area, #39: `Admin.svelte` the frame, `pages.ts` the pages, each a lazy chunk; `settings.ts` reads and writes a settings group with ETag, dry run and conflict, `groups.ts` and `smtp.ts` describe the groups, `SettingsForm.svelte` is the one form for all of them, `secrets.ts` the state of the stored secrets; a new page is also added to `ACCOUNT_PAGES` of the e2e privacy check; mutated like src/tools, never imported by a tool),
                 src/pdf (what the PDF tools share: engine on pdf-lib, workers + pools, pictures on pdf.js,
                 page grid on kern's SelectGrid, ZIP writer; ADR 0013; the network scan covers it like src/tools),
                 src/images (what the image tools share: sniffing the header, formats, limits, the RGBA `Raster`, the browser codec; ADR 0019; the AVIF header reader and encoder, the PNG optimiser (jSquash WASM) and the per-format metadata filters `strip.ts`; ADR 0021; author and copyright kept on request: `metadata-blocks.ts` finds the blocks, `*-credits.ts` read them, `attach-exif.ts` writes a new EXIF block; ADR 0029; scanned and mutated like src/tools),
                 tools.config.json (disabled tools), perf-budgets.json (shell budgets + Lighthouse minimums), scripts/ (check-tools, new-tool, perf-budget + check-budgets, lighthouse),
                 stryker.config.mjs + vitest.stryker.config.ts (mutation testing; shared options and the scope helper in web/stryker.shared.mjs),
-                src/i18n (shell catalogues messages/{de,en}.ts: app chrome, shared strings and `tool.<id>.name|description|keywords`; scope.ts `defineMessages`; tools/<id>.ts = the tool's own texts, de + en, typed keys, loaded with the tool's lazy chunk; shared/pdf.ts = what the PDF tools share; pages/account.ts = the texts of the account pages; CI check), src/gallery (component gallery),
+                src/i18n (shell catalogues messages/{de,en}.ts: app chrome, shared strings and `tool.<id>.name|description|keywords`; scope.ts `defineMessages`; tools/<id>.ts = the tool's own texts, de + en, typed keys, loaded with the tool's lazy chunk; shared/pdf.ts = what the PDF tools share; pages/account.ts = the texts of the account pages, pages/admin.ts = of the admin area; CI check), src/gallery (component gallery),
                 src/assets/fonts (self-hosted), src/assets/models (the U²-Netp model of `image-background` with its Apache-2.0 text, ADR 0024; fetched by the worker at the first cut), bench/ (animation benchmark: `node bench/run.ts bench|verify|size`),
-                perf/ (large-file measurements: `pnpm e2e:build && node perf/pdf-large.ts` and `node perf/image-large.ts`; the memory of two 50-megapixel edits: `node perf/image-memory.ts`; the picture kinds of `pdf-compress` (CCITT, JBIG2, JPEG 2000, indexed, CMYK; ADR 0022 addendum), about a minute: `node perf/pdf-compress-kinds.ts`; the background-removal spike: `node perf/background-models.ts --model <file> --kind u2netp|birefnet-lite` on the generated set `perf/background-set.ts`),
+                perf/ (large-file measurements: `pnpm e2e:build && node perf/pdf-large.ts` and `node perf/image-large.ts`; the memory of two 50-megapixel edits: `node perf/image-memory.ts`; the picture kinds of `pdf-compress` (CCITT, JBIG2, JPEG 2000, indexed, CMYK; ADR 0022 addendum), about a minute: `node perf/pdf-compress-kinds.ts`, grey ones with a profile: `node perf/pdf-compress-grey.ts`; the background-removal spike: `node perf/background-models.ts --model <file> --kind u2netp|birefnet-lite` on the generated set `perf/background-set.ts`),
                 e2e/ (Playwright: specs/, support/ privacy check + axe gate + keyboard helpers, app/ test-only tools; README.md)
   packages/tools/       manifest schema + `defineTool`, capabilities, stickers, worker pool (`createWorkerPool`, `serveWorker`)
   packages/api-client/  typed client + OpenAPI generation script (generated file comes with app)
@@ -101,6 +112,7 @@ compose.dev.yml local dev stack (Caddy, app, Mailpit; `edge` joins with H-19); d
                 Caddyfile.dev, placeholder site, Dockerfile (web build baked in); .env.example
 docs/           SPEC.md, ACCESSIBILITY.md (a11y gate, keyboard map), adr/ (architecture decision
                 records), api/ (openapi.json generated from `app`, problems.md: the problem types),
+                security/hosting.md (threat model, header sets and content-type table; a change there changes code and tests in the same PR),
                 THIRD-PARTY.md (generated),
                 THIRD-PARTY-ASSETS.md, design/ (frozen reference), TEMPLATE-SETUP.md
 ```
@@ -111,7 +123,7 @@ docs/           SPEC.md, ACCESSIBILITY.md (a11y gate, keyboard map), adr/ (archi
 cargo fmt --all && cargo clippy --workspace --all-targets --all-features -- -D warnings
 cargo test --workspace --all-targets          # unit, property, regression tests
 cargo llvm-cov --workspace --fail-under-lines 95 --fail-under-regions 95
-cargo mutants --workspace                     # every mutant must be caught
+cargo mutants --workspace --all-features      # every mutant must be caught
 cargo deny check && cargo deny --manifest-path fuzz/Cargo.toml check
 cargo +nightly-2026-11-01 fuzz run safe_rel_path fuzz/corpus/safe_rel_path \
     fuzz/seeds/safe_rel_path -- -dict=fuzz/dicts/stuffcloud.dict -max_total_time=60
@@ -172,7 +184,7 @@ Tests are part of the security design; err on the side of too many (SPEC section
 ## CI
 
 `ci.yml` job `build` is the required check: an aggregate over fmt, clippy, test,
-docs, coverage, mutants (6 shards), mutation-python (mutmut over `scripts/ci/*.py`, gate in `mutation_gate.py`), web-mutants (StrykerJS over the scoped `.ts` files the PR changes, 2 legs: `apps/web`, `packages/tools`), fuzz, web (lint, typecheck, test, build of `web/`), e2e (Playwright +
+docs, coverage, mutants (6 shards on the diff of a pull request, 16 on a push to main; round-robin), mutation-python (mutmut over `scripts/ci/*.py`, gate in `mutation_gate.py`), web-mutants (StrykerJS over the scoped `.ts` files the PR changes, 2 legs: `apps/web`, `packages/tools`), fuzz, web (lint, typecheck, test, build of `web/`), e2e (Playwright +
 axe a11y gate, no retries; two parallel legs, one per browser, `e2e (chromium)` and `e2e (firefox)`, each 20 minutes at most), perf-budgets (gzip size of the shell and every tool against `perf-budgets.json` and the manifests' `budget`, `docs/PERFORMANCE.md`), lighthouse (median of 5 runs on the shell: performance, accessibility, best practices >= 95), openapi (committed OpenAPI document and generated TS client match the
 handlers), licenses (npm
 license gate + THIRD-PARTY.md freshness), dev-stack (container hardening gate on every compose file
@@ -253,8 +265,9 @@ violation in review.
   writable shape, `GET` returning that shape plus `meta`, `ETag`/`If-Match`, `?dry_run=true`,
   RFC 9457 errors. They also appear in the declarative config (`stuffcloud plan/apply -f`)
   and its JSON Schema.
-- Secrets are references to deployment configuration, never values in the API or the
-  declarative file.
+- Secrets are references to deployment configuration or write-only values (`SecretField`, stored
+  encrypted, never returned; ADR 0010 addenda), never values in the declarative file. A new secret
+  field is an entry in its resource's `Writable::SECRETS` with its binding fields.
 - Authorisation is central (A-07): a new route is added only in `crates/app/src/server.rs`
   (`table`), together with its requirement (`public`, `session` or a permission of the matrix in
   `crates/core/src/policy.rs`); a handler never authorises itself, and a new permission area or

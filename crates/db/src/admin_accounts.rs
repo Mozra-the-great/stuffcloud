@@ -1,4 +1,4 @@
-//! The accounts of persons as an admin manages them (A-09, ADR 0032): the list with its filters,
+//! The accounts of persons as an admin manages them (A-09, ADR 0033): the list with its filters,
 //! the role and the state (`active` or `disabled`).
 //!
 //! Three rules hold after every write here, whatever else runs at the same time, because the check
@@ -13,7 +13,8 @@
 //!   (`auth::insert_session`, whatever proved who it is) and where a token is written
 //!   (`tokens`), and the password of a disabled account is read as if it had none
 //!   (`accounts::read_record`, `accounts::stored_password`), so its login fails like one of an
-//!   account that does not exist.
+//!   account that does not exist. Its passkeys stay too and are answered like removed ones
+//!   (`Database::complete_passkey_login`).
 
 use rusqlite::{Connection, OptionalExtension, Row, Transaction, params};
 use stuffcloud_core::account::{Identifier, Login};
@@ -25,7 +26,8 @@ use stuffcloud_core::session::UserKind;
 
 use crate::accounts::{INVITATION_KIND, read_record};
 use crate::auth::{USER_KIND, audit, audit_change, change_role, end_all, user_from};
-use crate::second_factor::{forget_challenges, is_active};
+use crate::passkeys::second_step_on;
+use crate::second_factor::forget_challenges;
 use crate::store::{Change, Preconditions, WriteContext, etag_for, finish};
 use crate::tokens::revoke_account_tokens;
 use crate::{Database, DbError, User};
@@ -46,7 +48,7 @@ pub struct AccountDetails {
     pub disabled_at: Option<i64>,
     /// Whether it has a password (also while it is disabled).
     pub has_password: bool,
-    /// Whether it has an active second factor.
+    /// Whether its password alone does not log in: it has an active authenticator app or a passkey.
     pub second_factor: bool,
 }
 
@@ -167,7 +169,7 @@ fn details(conn: &Connection, row: RawAccount) -> Result<AccountDetails, DbError
         updated_at,
         disabled_at,
         has_password,
-        second_factor: is_active(conn, id)?,
+        second_factor: second_step_on(conn, id)?,
     })
 }
 

@@ -8,7 +8,10 @@
 //! input (recovery codes) normalise it first.
 //!
 //! The functions work on a vector of bits: slower than shifting a register, but there is no
-//! arithmetic to get wrong, and the inputs are a few dozen bytes.
+//! arithmetic to get wrong, and the inputs are a few dozen bytes. The bits are overwritten when they
+//! are dropped, because most inputs are secrets.
+
+use zeroize::Zeroizing;
 
 /// The alphabet: the value of a symbol is its position.
 const ALPHABET: &[u8; 32] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
@@ -31,7 +34,7 @@ fn value(symbol: u8) -> Option<u8> {
 /// The text of `bytes`: `ceil(8 * len / 5)` symbols.
 #[must_use]
 pub fn encode(bytes: &[u8]) -> String {
-    let mut bits: Vec<u8> = Vec::with_capacity(bytes.len().saturating_mul(8));
+    let mut bits = Zeroizing::new(Vec::with_capacity(bytes.len().saturating_mul(8)));
     for byte in bytes {
         bits.extend(BYTE_BITS.iter().map(|shift| (byte >> shift) & 1));
     }
@@ -62,7 +65,7 @@ fn symbol(group: [u8; 5]) -> char {
 /// padding, a space), a length no byte string has, or spare bits that are not zero.
 #[must_use]
 pub fn decode(text: &str) -> Option<Vec<u8>> {
-    let mut bits: Vec<u8> = Vec::with_capacity(text.len().saturating_mul(5));
+    let mut bits = Zeroizing::new(Vec::with_capacity(text.len().saturating_mul(5)));
     for symbol in text.bytes() {
         let value = value(symbol)?;
         bits.extend(SYMBOL_BITS.iter().map(|shift| (value >> shift) & 1));

@@ -11,13 +11,21 @@
 //!                            the environment, the database must be migrated)
 //! stuffcloud-app 2fa-status <login>
 //!                            print the second factor of an account (the authenticator, the
-//!                            recovery codes left, the wrong codes in a row and in the last 24
+//!                            number of passkeys, the recovery codes left, the wrong codes in a row and in the last 24
 //!                            hours and whether the authenticator app is paused, capped or
 //!                            locked; never a secret)
 //! stuffcloud-app 2fa-reset <login>
-//!                            switch the second factor of an account off, clear its count of
-//!                            wrong codes and end its sessions (break-glass: the person lost the
-//!                            app and the recovery codes, or the app is locked)
+//!                            switch the second factor of an account off, remove its passkeys,
+//!                            clear its count of wrong codes and end its sessions (break-glass:
+//!                            the person lost the app, the passkeys and the recovery codes, or
+//!                            the app is locked)
+//! stuffcloud-app passkey list <login>
+//! stuffcloud-app passkey get <login> <id>
+//! stuffcloud-app passkey rename <login> <id> <name> [--dry-run]
+//! stuffcloud-app passkey delete <login> <id> [--dry-run]
+//!                            passkeys of any account, as the operator (A-04): the same
+//!                            documents as the API, never a key; `delete` ends every session of
+//!                            the account and refuses its last way to log in
 //! stuffcloud-app token list [<login>]
 //! stuffcloud-app token get <login> <name>
 //! stuffcloud-app token put <login> <name> [--scope <scope>]... [--expires <time>] [--dry-run]
@@ -35,6 +43,15 @@
 //! stuffcloud-app service-account put <login> <user|moderator|admin> [--dry-run]
 //! stuffcloud-app service-account delete <login> [--dry-run]
 //!                            service accounts (tokens only, no password)
+//! stuffcloud-app secrets generate-key <id>
+//!                            print a new line for the secrets key file (STUFFCLOUD_SECRETS_KEY_FILE);
+//!                            nothing is stored
+//! stuffcloud-app secrets status
+//!                            how many stored secrets are encrypted under which key, and which
+//!                            cannot be used (never a value or a key)
+//! stuffcloud-app secrets rewrap [--dry-run]
+//!                            encrypt every stored secret under the first key of the key file; safe
+//!                            to repeat. Restart the app with the new key file first
 //! stuffcloud-app user list [--search <text>] [--role <role>] [--state <active|disabled>]
 //!                          [--limit <n>] [--after <login>]
 //! stuffcloud-app user get <login>
@@ -46,12 +63,15 @@
 //!
 //! These host commands are the command line of this phase (ADR 0020 point 12, ADR 0023): they
 //! work on the database of the host, so they need a shell on it, and they cover every token,
-//! service-account and account operation of the API (tests keep them in step with the OpenAPI
-//! document).
+//! service-account, account and passkey (but not the ceremonies, which need a browser) operation
+//! of the API (tests keep them in step with the OpenAPI document).
 //! The `stuffcloud` client over the API (H-13, #57) takes them over.
 //!
 //! Exit codes: `0` success, `1` failure (configuration, database, bootstrap, server, not
 //! healthy), `2` usage error.
+
+#[path = "cli_secrets.rs"]
+mod secrets;
 
 use std::io::{Read, Write};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, TcpStream};
@@ -79,6 +99,7 @@ use crate::mail::{Delivery, Mailer, QUEUE_CAPACITY};
 use crate::maintenance::{PURGE_INTERVAL, spawn_purger};
 use crate::password::{Blocklist, Passwords};
 use crate::problem::Problem;
+use crate::secrets::{KEY_FILE_VARIABLE, Stored, Vault, log_problems, protect_totp};
 use crate::state::{AppState, Clock, SystemClock};
 use crate::tokens::issued;
 use crate::tokens::{self, Grantor, Owner, TokenRequest, new_secret};
@@ -94,7 +115,7 @@ pub const EXIT_USAGE: u8 = 2;
 /// How long the health check waits for a connection and an answer.
 pub const HEALTHCHECK_TIMEOUT: Duration = Duration::from_secs(3);
 
-const USAGE: &str = "usage: stuffcloud-app [serve | healthcheck | openapi | permissions | reset-link <login> | 2fa-status <login> | 2fa-reset <login> | token list [<login>] | token get <login> <name> | token put <login> <name> [--scope <scope>]... [--expires <time>] [--dry-run] | token rotate <login> <name> [--dry-run] | token revoke <login> <name> [--dry-run] | token revoke-all <login> [--dry-run] | service-account list | service-account get <login> | service-account put <login> <role> [--dry-run] | service-account delete <login> [--dry-run] | user list [--search <text>] [--role <role>] [--state <state>] [--limit <n>] [--after <login>] | user get <login> | user put <login> <role> <state> [--dry-run] | version]";
+const USAGE: &str = "usage: stuffcloud-app [serve | healthcheck | openapi | permissions | reset-link <login> | 2fa-status <login> | 2fa-reset <login> | passkey list <login> | passkey get <login> <id> | passkey rename <login> <id> <name> [--dry-run] | passkey delete <login> <id> [--dry-run] | token list [<login>] | token get <login> <name> | token put <login> <name> [--scope <scope>]... [--expires <time>] [--dry-run] | token rotate <login> <name> [--dry-run] | token revoke <login> <name> [--dry-run] | token revoke-all <login> [--dry-run] | service-account list | service-account get <login> | service-account put <login> <role> [--dry-run] | service-account delete <login> [--dry-run] | user list [--search <text>] [--role <role>] [--state <state>] [--limit <n>] [--after <login>] | user get <login> | user put <login> <role> <state> [--dry-run] | secrets generate-key <id> | secrets status | secrets rewrap [--dry-run] | version]";
 
 /// Runs the command given by `args` (without the program name).
 pub fn run<E: Environment + ?Sized>(
@@ -130,12 +151,17 @@ pub fn run<E: Environment + ?Sized>(
         [command, login] if command == "2fa-reset" => {
             second_factor_command(env, login, SecondFactorAction::Reset, out, err)
         }
+        [command, rest @ ..] if command == "passkey" => match arguments(rest) {
+            None => usage(err),
+            Some(parsed) => finish(passkey_commands::work(env, &parsed), out, err),
+        },
         [command, rest @ ..] if command == "token" => {
             resource_command(env, rest, token_work, out, err)
         }
         [command, rest @ ..] if command == "service-account" => {
             resource_command(env, rest, service_account_work, out, err)
         }
+        [command, rest @ ..] if command == "secrets" => secrets::command(env, rest, out, err),
         [command, rest @ ..] if command == "user" => {
             opened_command(env, |open| cli_user::work(open, rest), out, err)
         }
@@ -146,7 +172,7 @@ pub fn run<E: Environment + ?Sized>(
 /// What a command that writes answers before the first start has succeeded.
 const NOT_BOOTSTRAPPED: &str = "nothing was written: the instance has not completed its first start, which creates its first admin, its token and its settings and only does so in an empty database; start the app, correct what it reports if it stops, then run the command again";
 
-/// Why a token or service-account command did not succeed.
+/// Why a token, service-account or passkey command did not succeed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum CommandError {
     /// The arguments are not a command: print the usage (exit 2).
@@ -161,7 +187,7 @@ impl From<String> for CommandError {
     }
 }
 
-/// The arguments of a token or service-account command: positional words and options.
+/// The arguments of a token, service-account or passkey command: positional words and options.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 struct Arguments {
     words: Vec<String>,
@@ -280,7 +306,12 @@ fn opened_command<E: Environment + ?Sized>(
         read: &|| open_database(env),
         write: &|| open_for_writing(env),
     };
-    match work(&open) {
+    finish(work(&open), out, err)
+}
+
+/// Prints the answer of a command, or why there is none, and says how it ended.
+fn finish(result: Result<String, CommandError>, out: &mut dyn Write, err: &mut dyn Write) -> u8 {
+    match result {
         Ok(text) => {
             report(out, &text);
             EXIT_OK
@@ -516,7 +547,7 @@ fn second_factor<E: Environment + ?Sized>(
             let totp = match status.totp {
                 TotpState::Off => "off",
                 TotpState::Pending => {
-                    "pending (no code confirmed it yet; logging in needs the password only)"
+                    "pending (no code confirmed it yet, so logging in does not ask for one)"
                 }
                 TotpState::Active => "active",
             };
@@ -529,7 +560,8 @@ fn second_factor<E: Environment + ?Sized>(
                 .wrong_codes_in_window(user.id, SystemClock.now_millis())
                 .map_err(|error| error.to_string())?;
             Ok(format!(
-                "authenticator: {totp}\nrecovery codes left: {}\n{wrong}{}",
+                "authenticator: {totp}\npasskeys: {}\nrecovery codes left: {}\n{wrong}{}",
+                status.passkeys,
                 status.recovery_codes_remaining,
                 window_line(window).map_or_else(String::new, |line| format!("\n{line}"))
             ))
@@ -540,12 +572,12 @@ fn second_factor<E: Environment + ?Sized>(
                 .map_err(|error| error.to_string())?;
             if removed {
                 Ok(format!(
-                    "the second factor of {:?} is off and every session of the account has ended; the person can enrol again after logging in",
+                    "the second factor of {:?} is off, its passkeys are removed and every session of the account has ended; the person logs in with the password (reset-link makes a new one) and can enrol again",
                     login.as_str()
                 ))
             } else {
                 Err(format!(
-                    "{:?} has no authenticator, nothing was changed",
+                    "{:?} has no authenticator and no passkey, nothing was changed",
                     login.as_str()
                 ))
             }
@@ -724,8 +756,8 @@ fn healthcheck<E: Environment + ?Sized>(env: &E, err: &mut dyn Write) -> u8 {
 }
 
 /// Logs a warning for every database file that group or others can read (the database holds
-/// password hashes and, until #152, the TOTP secrets in plain text). `Database::open` makes the
-/// files owner-only itself, so a file reported here is one whose mode could not be changed: a
+/// password hashes and, without a secrets key, the TOTP secrets in plain text). `Database::open`
+/// makes the files owner-only itself, so a file reported here is one whose mode could not be changed: a
 /// file of another owner, or a mount without Unix modes. Returns how many files were reported.
 fn warn_about_exposed_files(path: &Path) -> usize {
     let exposed = exposed_files(path);
@@ -754,6 +786,37 @@ fn warn_about_exposed_token_file(path: Option<&Path>) -> bool {
         "the file of STUFFCLOUD_BOOTSTRAP_TOKEN_FILE is accessible to group or others; it holds the secret of an admin token: make it readable only for the user the app runs as (chmod 600), and remove it after the first start"
     );
     true
+}
+
+/// Logs a warning when group or others can access the file with the secrets keys: whoever has it and
+/// a copy of the database can read every stored secret. Returns whether it did.
+fn warn_about_exposed_key_file<E: Environment + ?Sized>(env: &E) -> bool {
+    let Some(file) = env
+        .var(KEY_FILE_VARIABLE)
+        .and_then(|path| exposed_file(Path::new(&path)))
+    else {
+        return false;
+    };
+    tracing::warn!(
+        target: "stuffcloud::secrets",
+        file = %file.path.display(),
+        mode = format!("{:04o}", file.mode),
+        "the file of STUFFCLOUD_SECRETS_KEY_FILE is accessible to group or others; it opens every stored secret: make it readable only for the user the app runs as (chmod 600)"
+    );
+    true
+}
+
+/// The keys of the write-only secrets, with what is wrong with them and the stored secrets in the
+/// log. TOTP secrets that are still in plain text are encrypted first when there is a key. Nothing here stops the start: what needs an unavailable secret is off until it is fixed.
+fn load_vault<E: Environment + ?Sized>(env: &E, db: &Database) -> Result<Vault, String> {
+    let vault = Vault::from_env(env);
+    let _exposed = warn_about_exposed_key_file(env);
+    let _encrypted = protect_totp(db, &vault, &operator_context(false))
+        .map_err(|error| format!("cannot encrypt the TOTP secrets: {error}"))?;
+    let stored =
+        Stored::read(db).map_err(|error| format!("cannot read the stored secrets: {error}"))?;
+    let _lines = log_problems(&vault, &stored);
+    Ok(vault)
 }
 
 /// What the log says when [`revoke_documented_secret`] found one.
@@ -852,6 +915,7 @@ pub fn start(config: &Config) -> Result<(), String> {
     // The queue of the optional mailer; its worker starts with the server and sends only while the
     // settings group `smtp` exists.
     let (mailer, mail_worker) = Mailer::queue(QUEUE_CAPACITY);
+    let vault = load_vault(&ProcessEnvironment, &db)?;
     let state = AppState::new(
         Arc::new(db),
         Arc::new(MatrixPolicy),
@@ -864,7 +928,8 @@ pub fn start(config: &Config) -> Result<(), String> {
         },
         Accounts::new(passwords, config.accounts.trusted_proxies.clone()),
         mailer,
-    );
+    )
+    .with_vault(vault);
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
@@ -890,6 +955,13 @@ pub fn start(config: &Config) -> Result<(), String> {
     tracing::info!(target: "stuffcloud::server", "stopped cleanly");
     Ok(())
 }
+
+#[path = "cli_passkeys.rs"]
+mod passkey_commands;
+
+#[cfg(test)]
+#[path = "cli_passkeys_tests.rs"]
+mod passkey_tests;
 
 #[cfg(test)]
 #[path = "cli_token_tests.rs"]
@@ -1043,7 +1115,7 @@ mod tests {
         let config = config::from_env(&env).unwrap();
         let first = start(&config).unwrap_err();
         assert!(
-            first.contains("the file \"/run/secrets/token\" is empty"),
+            first.contains("STUFFCLOUD_BOOTSTRAP_TOKEN_FILE: the file it names is empty"),
             "{first}"
         );
         let db = bootstrapped_with_the_example(&config.database_path());
@@ -1457,13 +1529,13 @@ mod tests {
         assert_eq!(code, EXIT_OK, "{err}");
         assert_eq!(
             out.trim_end(),
-            format!("authenticator: off\nrecovery codes left: 0\n{OPEN}")
+            format!("authenticator: off\npasskeys: 0\nrecovery codes left: 0\n{OPEN}")
         );
         let (code, out, err) = call(&["2fa-reset", "alice"], &env);
         assert_eq!((code, out.as_str()), (EXIT_FAILURE, ""));
         assert_eq!(
             err.trim_end(),
-            "\"alice\" has no authenticator, nothing was changed"
+            "\"alice\" has no authenticator and no passkey, nothing was changed"
         );
         // Enrol and confirm: the account has a second factor and ten codes.
         let secret = Secret::from_bytes([5; 20]);
@@ -1488,7 +1560,7 @@ mod tests {
         assert_eq!(code, EXIT_OK, "{err}");
         assert_eq!(
             out.trim_end(),
-            format!("authenticator: active\nrecovery codes left: 10\n{OPEN}")
+            format!("authenticator: active\npasskeys: 0\nrecovery codes left: 10\n{OPEN}")
         );
         show_wrong_codes(&db, alice.id, now, &env);
         show_window(&db, &env);
@@ -1496,13 +1568,13 @@ mod tests {
         assert_eq!(code, EXIT_OK, "{err}");
         assert_eq!(
             out.trim_end(),
-            "the second factor of \"alice\" is off and every session of the account has ended; the person can enrol again after logging in"
+            "the second factor of \"alice\" is off, its passkeys are removed and every session of the account has ended; the person logs in with the password (reset-link makes a new one) and can enrol again"
         );
         assert!(!db.has_second_factor(alice.id).unwrap());
         let (_, out, _) = call(&["2fa-status", "alice"], &env);
         assert_eq!(
             out.trim_end(),
-            format!("authenticator: off\nrecovery codes left: 0\n{OPEN}")
+            format!("authenticator: off\npasskeys: 0\nrecovery codes left: 0\n{OPEN}")
         );
         assert_eq!(
             call(&["2fa-reset", "bob"], &env).2.trim_end(),

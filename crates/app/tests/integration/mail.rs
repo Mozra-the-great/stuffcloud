@@ -10,7 +10,7 @@
 //!   answer 429; retries and the end of the schedule are counted; a request never voids a valid
 //!   link of an admin or of the operator's command line (#307);
 //! - the `smtp` settings group follows the conventions of every settings group, takes the
-//!   password only as a reference and refuses what could leak or inject.
+//!   password as a reference (or a write-only value: `secrets.rs`) and refuses what could leak or inject.
 
 use std::time::Duration;
 
@@ -31,14 +31,19 @@ use crate::common::{
     APP_ORIGIN, Browser, EPOCH, Policy, Reply, SMTP_PASSWORD, TestApp, csrf_headers,
 };
 
-const FEATURES: &str = "/api/v1/features";
-const REQUEST: &str = "/api/v1/auth/password-reset/request";
+pub(crate) const FEATURES: &str = "/api/v1/features";
+pub(crate) const REQUEST: &str = "/api/v1/auth/password-reset/request";
 const REDEEM: &str = "/api/v1/auth/password-reset";
 const LOGIN: &str = "/api/v1/auth/login";
-const SMTP: &str = "/api/v1/settings/smtp";
-const METRICS: &str = "/metrics";
+pub(crate) const SMTP: &str = "/api/v1/settings/smtp";
+pub(crate) const METRICS: &str = "/metrics";
 
-fn smtp_body() -> Value {
+/// The whole answer of `GET /features`; the test apps have the default password policy.
+pub(crate) fn features_body(mail: bool) -> Value {
+    json!({"mail": mail, "password_min_length": 12, "passkeys": true})
+}
+
+pub(crate) fn smtp_body() -> Value {
     json!({
         "host": "smtp.example.com",
         "port": 587,
@@ -50,7 +55,7 @@ fn smtp_body() -> Value {
     })
 }
 
-async fn account(app: &TestApp, login: &str, email: Option<&str>, role: Role) -> User {
+pub(crate) async fn account(app: &TestApp, login: &str, email: Option<&str>, role: Role) -> User {
     let hash = app
         .state
         .accounts()
@@ -79,13 +84,13 @@ async fn account(app: &TestApp, login: &str, email: Option<&str>, role: Role) ->
     }
 }
 
-async fn admin(app: &TestApp) -> Browser {
+pub(crate) async fn admin(app: &TestApp) -> Browser {
     let admin = account(app, "admin", Some("admin@example.com"), Role::Admin).await;
     app.session_for(admin.id)
 }
 
 /// Sets mail up through the API, as an admin would.
-async fn configure(app: &TestApp, admin: &Browser) {
+pub(crate) async fn configure(app: &TestApp, admin: &Browser) {
     let reply = app
         .call(
             Method::PUT,
@@ -115,7 +120,7 @@ async fn ask_from(app: &TestApp, from: [u8; 4], login: &str) -> Reply {
     app.send(request).await
 }
 
-async fn ask(app: &TestApp, login: &str) -> Reply {
+pub(crate) async fn ask(app: &TestApp, login: &str) -> Reply {
     app.call(
         Method::POST,
         REQUEST,
@@ -126,7 +131,7 @@ async fn ask(app: &TestApp, login: &str) -> Reply {
 }
 
 /// Waits (at most two seconds) until `done` holds.
-async fn until(mut done: impl FnMut() -> bool) {
+pub(crate) async fn until(mut done: impl FnMut() -> bool) {
     for _ in 0..400 {
         if done() {
             return;
@@ -157,7 +162,7 @@ async fn without_smtp_the_app_runs_and_says_why_there_is_no_mail() {
     let _alice = account(&app, "alice", Some("alice@example.org"), Role::User).await;
     let features = app.get(FEATURES).await;
     assert_eq!(features.status, 200);
-    assert_eq!(features.json(), json!({"mail": false}));
+    assert_eq!(features.json(), features_body(false));
     // The same answer for an account, an unknown name and rubbish: it depends on the instance only.
     let answers: Vec<Value> = [
         ask(&app, "alice").await,
@@ -197,16 +202,16 @@ async fn without_smtp_the_app_runs_and_says_why_there_is_no_mail() {
 async fn the_features_follow_the_settings() {
     let app = TestApp::with_mail(Policy::Production);
     let admin = admin(&app).await;
-    assert_eq!(app.get(FEATURES).await.json(), json!({"mail": false}));
+    assert_eq!(app.get(FEATURES).await.json(), features_body(false));
     configure(&app, &admin).await;
     let features = app.get(FEATURES).await;
     assert_eq!(features.status, 200);
-    assert_eq!(features.json(), json!({"mail": true}));
+    assert_eq!(features.json(), features_body(true));
     let deleted = app
         .call(Method::DELETE, SMTP, &admin.write_headers(), None)
         .await;
     assert_eq!(deleted.status, 200, "{}", deleted.text());
-    assert_eq!(app.get(FEATURES).await.json(), json!({"mail": false}));
+    assert_eq!(app.get(FEATURES).await.json(), features_body(false));
 }
 
 /// Regression of #320: a leaked token with `admin:settings:write` pointed the `smtp` group at a
@@ -432,10 +437,7 @@ async fn every_login_gets_the_same_answer_and_only_a_person_with_an_address_gets
         .unwrap();
     // Nor does a disabled account get one (#39).
     let gone = account(&app, "gone", Some("gone@example.org"), Role::User).await;
-    app.sql(&format!(
-        "UPDATE users SET disabled_at = 1 WHERE id = {}",
-        gone.id
-    ));
+    app.disable(&gone.login);
     configure(&app, &admin_session).await;
     let mut answers = Vec::new();
     for (index, who) in [
@@ -533,7 +535,7 @@ async fn the_operators_link_is_not_voided_by_a_request() {
     app.clock.advance(30 * 60_000);
     assert_eq!(ask(&app, "alice").await.status, 202);
     settle().await;
-    assert!(app.mail.sent().is_empty());
+    assert!(app.mail.sent().is_empty(), "nothing is mailed");
     assert!(valid_token(&app, &operator.to_hex()));
     // Once it has expired the owner gets a link of their own.
     app.clock.advance(31 * 60_000);
@@ -674,7 +676,7 @@ async fn the_smtp_group_follows_the_conventions_and_never_holds_a_secret() {
     assert_eq!(dry.status, 200, "{}", dry.text());
     assert_eq!(dry.json()["dry_run"], true);
     assert_eq!(dry.json()["result"], "created");
-    assert_eq!(app.get(FEATURES).await.json(), json!({"mail": false}));
+    assert_eq!(app.get(FEATURES).await.json(), features_body(false));
     configure(&app, &admin).await;
     let read = app
         .call(Method::GET, SMTP, &admin.read_headers(), None)
@@ -707,7 +709,7 @@ async fn the_smtp_group_follows_the_conventions_and_never_holds_a_secret() {
 }
 
 #[tokio::test]
-async fn the_smtp_group_refuses_a_secret_value_plain_credentials_and_injection() {
+async fn the_smtp_group_refuses_misshapen_secrets_plain_credentials_and_injection() {
     let app = TestApp::with_mail(Policy::Production);
     let admin = admin(&app).await;
     let put = |body: Value| {
@@ -728,9 +730,10 @@ async fn the_smtp_group_refuses_a_secret_value_plain_credentials_and_injection()
         body[field] = value;
         body
     };
-    // The write-only forms of #152 do not exist yet.
+    // "stored" needs something stored, and a value has a shape (#152; secrets.rs has the rest).
     for member in [
-        json!({"value": "hunter2"}),
+        json!({"value": "hunter2\u{0}"}),
+        json!({"value": "hunter2", "ref": "STUFFCLOUD_SECRET_SMTP"}),
         json!({"stored": true}),
         json!("hunter2"),
         json!({"ref": "PATH"}),
@@ -767,7 +770,7 @@ async fn the_smtp_group_refuses_a_secret_value_plain_credentials_and_injection()
     let big_port = put(with("port", json!(70000))).await;
     assert_eq!(pointers(&big_port), ["/port"]);
     // Nothing of that was stored.
-    assert_eq!(app.get(FEATURES).await.json(), json!({"mail": false}));
+    assert_eq!(app.get(FEATURES).await.json(), features_body(false));
     // A plain connection without a login is the local mail catcher.
     let mut catcher = smtp_body();
     catcher["host"] = json!("mailpit");

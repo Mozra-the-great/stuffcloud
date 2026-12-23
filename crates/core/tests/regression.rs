@@ -95,6 +95,7 @@ const SUBDOMAIN_ATTACKS: &[&str] = &[
     "wpad",
     "autodiscover",
     "mta-sts",
+    "openpgpkey",
     "a.b",
     "a_b",
     "-ab",
@@ -696,12 +697,44 @@ fn a_listed_proxy_that_names_no_client_is_recognised() {
     ));
 }
 
+/// #152, found by the fuzz target `smtp_settings` (its seed-29): a password may hold characters that
+/// a name may not, such as a byte order mark. It is stored as it was sent, never trimmed; only a
+/// control character is refused.
+#[test]
+fn a_stored_password_keeps_its_invisible_characters() {
+    use stuffcloud_core::body::parse_writable;
+    use stuffcloud_core::secret::SecretField;
+    use stuffcloud_core::smtp::Smtp;
+
+    let body = |password: &str| {
+        serde_json::json!({
+            "host": "smtp.example.com",
+            "port": 587,
+            "security": "starttls",
+            "username": "sfcloud",
+            "password": { "value": password },
+            "from": "noreply@example.com",
+            "from_name": "stuffcloud",
+        })
+        .to_string()
+    };
+    for password in ["\u{feff}hunter2^n", "a\u{200b}b", "a\u{2028}b", " a "] {
+        let smtp: Smtp = parse_writable(body(password).as_bytes()).unwrap();
+        let Some(SecretField::Value(value)) = &smtp.password else {
+            panic!("the password is no value");
+        };
+        assert_eq!(value.expose(), password);
+    }
+    assert!(parse_writable::<Smtp>(body("\u{feff}hunter2\n").as_bytes()).is_err());
+}
+
 /// A-10: header and protocol injection through the `smtp` settings. Every entry must stay
 /// refused in the field it targets (the same strings are seeds of the `smtp_settings` fuzz
 /// target).
 #[test]
 fn smtp_settings_injection_attempts_stay_refused() {
     use stuffcloud_core::body::Writable;
+    use stuffcloud_core::secret::SecretField;
     use stuffcloud_core::smtp::{SecretRef, Smtp, SmtpSecurity};
 
     fn base() -> Smtp {
@@ -710,9 +743,9 @@ fn smtp_settings_injection_attempts_stay_refused() {
             port: 587,
             security: SmtpSecurity::Starttls,
             username: Some("stuffcloud".to_owned()),
-            password: Some(SecretRef {
+            password: Some(SecretField::Ref(SecretRef {
                 name: "STUFFCLOUD_SECRET_SMTP".to_owned(),
-            }),
+            })),
             from: "noreply@example.com".to_owned(),
             from_name: Some("stuffcloud".to_owned()),
         }
@@ -779,9 +812,9 @@ fn smtp_settings_injection_attempts_stay_refused() {
         "stuffcloud_secret_smtp",
     ] {
         let mut smtp = base();
-        smtp.password = Some(SecretRef {
+        smtp.password = Some(SecretField::Ref(SecretRef {
             name: reference.to_owned(),
-        });
+        }));
         let errors = smtp.validate();
         assert_eq!(errors.len(), 1, "{reference:?}");
         assert_eq!(errors[0].pointer.as_str(), "/password/ref");
@@ -796,14 +829,18 @@ fn smtp_settings_injection_attempts_stay_refused() {
     );
 }
 
-/// A-10: a secret written where only a reference belongs is never echoed in the error.
+/// A-10, #152: a secret in a field of the wrong shape, or one that cannot be stored, is never
+/// echoed in the error.
 #[test]
 fn a_secret_value_is_never_echoed_in_a_field_error() {
     use stuffcloud_core::body::{BodyError, parse_writable};
     use stuffcloud_core::smtp::Smtp;
     for member in [
         r#""hunter2""#,
-        r#"{"value":"hunter2"}"#,
+        r#"{"value":"hunter2\n"}"#,
+        r#"{"value":{"value":"hunter2"}}"#,
+        r#"{"stored":"hunter2"}"#,
+        r#"{"stored":true,"value":"hunter2"}"#,
         r#"{"ref":"STUFFCLOUD_SECRET_SMTP","value":"hunter2"}"#,
         r#"["hunter2"]"#,
         r#"{"ref":{"value":"hunter2"}}"#,
@@ -1077,6 +1114,7 @@ fn a_pending_authenticator_that_nobody_confirms_runs_out() {
 /// rhythm, no 24 hours hold more than `CAP_WRONG_CODES` checked wrong codes of the app.
 #[test]
 fn an_owner_who_logs_in_often_does_not_give_a_guesser_a_new_budget() {
+    use std::collections::VecDeque;
     use stuffcloud_core::second_factor::{
         CAP_WINDOW_MS, CAP_WRONG_CODES, Standing, in_window, next_failures, standing,
     };
@@ -1099,7 +1137,10 @@ fn an_owner_who_logs_in_often_does_not_give_a_guesser_a_new_budget() {
                 next_login = next_login.saturating_add(rhythm);
             }
             let open = standing(in_a_row, last, now) == Standing::Open;
-            let held_back = capped && in_window(&checked, now).wait_ms.is_some();
+            // Only the newest ones, as the store reads them. All of them at every minute is work that
+            // Miri does not finish in an hour (#372).
+            let newest = checked.len().saturating_sub(CAP_WRONG_CODES);
+            let held_back = capped && in_window(&checked[newest..], now).wait_ms.is_some();
             if open && !held_back {
                 in_a_row = next_failures(in_a_row);
                 last = now;
@@ -1109,18 +1150,22 @@ fn an_owner_who_logs_in_often_does_not_give_a_guesser_a_new_budget() {
         }
         checked
     };
-    // The most checked codes in any 24 hours that start at one of them.
+    // The most checked codes in any 24 hours that end with one of them. `checked` is in ascending
+    // order, so one pass is enough (comparing all pairs is also too much for Miri).
     let busiest_day = |checked: &[i64]| -> usize {
-        checked
-            .iter()
-            .map(|start| {
-                checked
-                    .iter()
-                    .filter(|at| **at >= *start && **at < start.saturating_add(DAY))
-                    .count()
-            })
-            .max()
-            .unwrap_or(0)
+        let mut day = VecDeque::new();
+        let mut most = 0;
+        for at in checked {
+            day.push_back(*at);
+            while day
+                .front()
+                .is_some_and(|first| first.saturating_add(DAY) <= *at)
+            {
+                let _too_old = day.pop_front();
+            }
+            most = most.max(day.len());
+        }
+        most
     };
     for rhythm in [HOUR, 8 * HOUR, DAY] {
         let free = guesses(rhythm, false);
@@ -1129,12 +1174,12 @@ fn an_owner_who_logs_in_often_does_not_give_a_guesser_a_new_budget() {
         // The cap is what binds: without it the owner's logins are a budget of their own.
         assert!(busiest_day(&free) > CAP_WRONG_CODES, "{rhythm}");
         assert!(capped.len() < free.len(), "{rhythm}");
+        // Three logins a day: at least 40 guesses a day without the cap, 10 with it.
+        if rhythm == 8 * HOUR {
+            assert!(busiest_day(&free) >= 40);
+            assert_eq!(busiest_day(&capped), CAP_WRONG_CODES);
+        }
     }
-    // Three logins a day: at least 40 guesses a day without the cap, 10 with it.
-    let free = guesses(8 * HOUR, false);
-    let capped = guesses(8 * HOUR, true);
-    assert!(busiest_day(&free) >= 40);
-    assert_eq!(busiest_day(&capped), CAP_WRONG_CODES);
 }
 
 /// Texts that look like an API token secret but are not one (A-08): the bare hex of a session

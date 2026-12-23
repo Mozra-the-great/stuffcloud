@@ -23,7 +23,7 @@ fuzz_target!(|data: &[u8]| {
         value[..end].eq_ignore_ascii_case(b"bearer")
     };
     match classify(&values) {
-        Authorization::Absent => assert!(values.is_empty()),
+        Authorization::Absent => assert!(values.is_empty(), "a header was there"),
         Authorization::Bearer(credential) => {
             assert_eq!(values.len(), 1);
             let value = values[0];

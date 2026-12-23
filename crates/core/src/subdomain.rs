@@ -12,7 +12,7 @@
 //!   for encoded labels, and allowing Punycode would allow homograph look-alikes of
 //!   other sites.
 //! - Not one of the [`RESERVED`] names (service, mail and autodiscovery hosts that
-//!   clients probe on their own, such as `wpad`, `autoconfig` or `mta-sts`).
+//!   clients probe on their own, such as `wpad`, `autoconfig`, `mta-sts` or `openpgpkey`).
 
 use std::fmt;
 use std::str::FromStr;
@@ -68,6 +68,7 @@ pub const RESERVED: &[&str] = &[
     "ns4",
     "oauth",
     "oidc",
+    "openpgpkey",
     "pop",
     "pop3",
     "postmaster",

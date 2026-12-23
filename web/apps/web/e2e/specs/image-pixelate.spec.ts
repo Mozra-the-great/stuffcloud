@@ -187,8 +187,9 @@ test.describe('image-pixelate', () => {
       [...WHITE, 255],
     ]);
     await choose(page, 'Colours', '2');
+    // Still said when the preview of the same change is on the page.
     await expect(status(page)).toHaveText(
-      'The settings or the picture changed, so the PNG is out of date. Make it again.',
+      'The settings or the picture changed, so the PNG is out of date. Make it again. Preview updated: 8 × 8 cells, 2 colours.',
     );
     await expect(page.getByRole('link', { name: /^Download/ })).toHaveCount(0);
   });

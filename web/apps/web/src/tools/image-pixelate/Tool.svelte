@@ -85,6 +85,8 @@
   let total = $state(3);
   let result = $state<Result | undefined>();
   let status = $state('');
+  /** A change made the PNG out of date, and nothing newer was said about it. */
+  let outdated = false;
   let error = $state('');
 
   const settings: PixelSettings = $derived({
@@ -167,6 +169,7 @@
     untrack(() => {
       if (result !== undefined && resultKey !== key) {
         forgetResult();
+        outdated = true;
         status = t('pixel.outdated');
       }
     });
@@ -234,11 +237,15 @@
       }
       if (output.ok) {
         preview = { kind: 'ready', grid: output.grid, colours: output.colours };
-        status = t('pixel.preview.status', {
-          columns: output.grid.width,
-          rows: output.grid.height,
-          count: output.colours,
-        });
+        // The preview comes by itself: it never takes the place of news about the PNG.
+        if (!working && result === undefined) {
+          const drawn = t('pixel.preview.status', {
+            columns: output.grid.width,
+            rows: output.grid.height,
+            count: output.colours,
+          });
+          status = outdated ? `${t('pixel.outdated')} ${drawn}` : drawn;
+        }
       } else {
         preview = { kind: 'failed' };
         error = pixelIssueText(output.issue, current.file.name);
@@ -284,6 +291,7 @@
     clearTimeout(timer);
     generation += 1;
     forgetResult();
+    outdated = false;
     entry = undefined;
     preview = { kind: 'none' };
   }
@@ -305,6 +313,7 @@
     const key = settingsKey;
     const chosen = $state.snapshot(settings);
     forgetResult();
+    outdated = false;
     error = '';
     status = t('pixel.working');
     working = true;

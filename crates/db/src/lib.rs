@@ -16,6 +16,12 @@
 //!   readable by others (#284).
 //! - [`second_factor`] holds the second factor (A-05): the TOTP credential and its replay
 //!   protection, recovery codes, sign-in challenges and step-up.
+//! - [`passkeys`] holds passkeys (A-04): what is kept of them, logins and step-ups with one, and
+//!   the rule that the last way to log in stays.
+//! - [`secrets`] holds the write-only secrets of resources (#152): ciphertexts only, written in
+//!   the transaction of their resource, and encrypted again in batches when the key changes.
+//! - [`totp_secrets`] encrypts the TOTP secrets of the second factor with the same keys (#350), the
+//!   existing ones too, and removes their plain text from the file.
 //! - [`tokens`] holds API tokens and service accounts (A-08): hashed secrets with a visible
 //!   prefix, scopes, expiry, last use, rotation and revocation.
 //!
@@ -30,19 +36,24 @@ pub mod auth;
 pub mod caller;
 pub mod files;
 pub mod migrate;
+pub mod passkeys;
 pub mod second_factor;
+pub mod secrets;
 pub mod store;
 pub mod tokens;
+pub mod totp_secrets;
 
 use std::path::Path;
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard, RwLock};
 use std::time::Duration;
 
 use rusqlite::{Connection, OpenFlags};
+use stuffcloud_core::keyring::SecretCipher;
 
 pub use accounts::{
     CheckedLogin, Invitation, InvitationOutcome, MAX_MAILED_PER_HOUR, MailedReset, NewAccount,
     PasswordChange, PasswordLogin, PasswordRecord, Profile, Registration, ResetIssue, ResetOrigin,
+    SecondStepMethods,
 };
 pub use admin_accounts::{AccountDetails, AccountPage, Ended, PersonWrite};
 pub use auth::{
@@ -51,11 +62,19 @@ pub use auth::{
 };
 pub use caller::{ActingSession, Credential, CredentialKind};
 pub use migrate::{MIGRATIONS, Migration, MigrationReport};
+pub use passkeys::{
+    NewPasskey, PASSKEY_COUNTER_REGRESSED, PASSKEY_KIND, Passkey, PasskeyAddition, PasskeyRemoval,
+    PasskeyRename, PasskeyUse, PasskeyUseOutcome,
+};
 pub use second_factor::{
     Blocked, Confirmation, Disabling, Enrolment, FactorOutcome, Failure,
     LOGIN_SECOND_FACTOR_FAILED, RecoveryEntry, RecoveryHash, SECOND_FACTOR_LOCKED,
     STEP_UP_SECOND_FACTOR_FAILED, SecondFactorStatus, SecondStep, StepUpOutcome, TotpState, Used,
     recovery_entry,
+};
+pub use secrets::{
+    Reseal, RewrapBatch, SecretAction, SecretChange, SecretEffect, SecretRefusal, SecretWrite,
+    StoredSecret,
 };
 pub use store::{
     AuditEntry, BootstrapOutcome, Change, DeleteOutcome, Preconditions, PutOutcome, Stored,
@@ -66,6 +85,7 @@ pub use tokens::{
     ServiceWrite, TokenFields, TokenLookup, TokenRevoke, TokenRevokeAll, TokenRotate, TokenWrite,
     WrittenToken,
 };
+pub use totp_secrets::{StoredTotp, TotpForm, TotpRewrap};
 
 /// How long a statement waits for a lock held by another connection (for example `edge`)
 /// before it fails with "database is locked".
@@ -143,6 +163,9 @@ pub enum DbError {
     /// or the role of its account was lowered ([`caller`]); nothing was written.
     #[error("the API token of the request may do less than when the request was sent")]
     PermissionsReduced,
+    /// A secret could not be encrypted although there is a key; nothing was written.
+    #[error("a secret could not be encrypted: {0}")]
+    Cipher(String),
     /// A thread panicked while it held the connection.
     #[error("the database connection is unusable after a panic")]
     Poisoned,
@@ -179,6 +202,8 @@ pub struct Database {
     conn: Arc<Mutex<Connection>>,
     /// The caller whose credential every write transaction checks first ([`caller`]).
     acting: Option<caller::Acting>,
+    /// The keys that encrypt TOTP secrets ([`totp_secrets`]), shared by every handle.
+    cipher: Arc<RwLock<Option<Arc<dyn SecretCipher>>>>,
 }
 
 impl Database {
@@ -192,8 +217,9 @@ impl Database {
     /// [`DbError::Sqlite`] when the file cannot be opened, [`DbError::NotWal`] when WAL
     /// cannot be enabled.
     pub fn open(path: &Path) -> Result<Self, DbError> {
-        // The secrets in this file are plain until #152: a new file is created owner-only, and an
-        // old one that others can read is tightened (see [`files`]).
+        // The file holds password hashes, and TOTP secrets in plain text without a secrets key: a new
+        // file is created owner-only, and an old one that others can read is tightened (see
+        // [`files`]).
         files::create_private(path);
         let conn = Connection::open_with_flags(
             path,
@@ -209,9 +235,12 @@ impl Database {
              PRAGMA synchronous = NORMAL;
              PRAGMA trusted_schema = OFF;",
         )?;
+        // What is deleted or replaced is overwritten with zeros instead of staying in the file.
+        let _on: i64 = conn.query_row("PRAGMA secure_delete = ON", [], |row| row.get(0))?;
         Ok(Self {
             conn: Arc::new(Mutex::new(conn)),
             acting: None,
+            cipher: Arc::default(),
         })
     }
 
@@ -300,12 +329,12 @@ pub(crate) mod tests {
             db.check_schema(),
             Err(DbError::SchemaOutdated {
                 found: 0,
-                expected: 11
+                expected: 14
             })
         ));
         assert_eq!(
             db.migrate().unwrap().applied,
-            vec![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]
+            vec![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]
         );
         db.check_schema().unwrap();
         assert_eq!(db.migrate().unwrap().applied, Vec::<u32>::new());

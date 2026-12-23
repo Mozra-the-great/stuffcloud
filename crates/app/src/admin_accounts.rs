@@ -1,4 +1,4 @@
-//! The accounts of persons as an admin manages them (A-09, ADR 0032, SPEC 6): the list with its
+//! The accounts of persons as an admin manages them (A-09, ADR 0033, SPEC 6): the list with its
 //! filters, one account, its role and its state. The routes and `stuffcloud-app user` share the
 //! functions here; the rules that hold in every order of writes live in
 //! `stuffcloud_db::admin_accounts`.
@@ -23,6 +23,7 @@ use stuffcloud_core::body::Writable;
 use stuffcloud_db::{AccountDetails, Database, Ended, PersonWrite, Preconditions, WriteContext};
 use utoipa::ToSchema;
 
+use crate::access::{LAST_ADMIN, OWN_ACCOUNT};
 use crate::problem::{Problem, ProblemBody, ProblemKind};
 use crate::resource::{
     FieldChange, WriteChange, diff, parse_document, preconditions, read_body, require_json, rfc3339,
@@ -58,7 +59,7 @@ pub struct AdminAccountMeta {
     pub disabled_at: Option<String>,
     /// Whether the account has a password.
     pub has_password: bool,
-    /// Whether the account has an active second factor.
+    /// Whether the account has a second factor: an active authenticator app or a passkey.
     pub second_factor: bool,
 }
 
@@ -186,8 +187,8 @@ pub fn read(db: &Database, login: &str) -> Result<AdminAccountDocument, Problem>
 ///
 /// # Errors
 ///
-/// 404 (also for a service account), 409 (the last usable admin, the caller's own account), 412,
-/// 500.
+/// 404 (also for a service account), 409 (the last usable admin, the caller's own account; both are
+/// marked for the audit log), 412, 500.
 pub fn put(
     db: &Database,
     login: &str,
@@ -230,11 +231,13 @@ pub fn put(
             format!(
                 "{login:?} is the only active admin with a password; make another person an admin first"
             ),
-        )),
+        )
+        .refused_by(LAST_ADMIN)),
         PersonWrite::OwnAccount => Err(Problem::with_detail(
             ProblemKind::OwnAccount,
             "nobody changes the role or the state of their own account; another admin does, or the operator with `stuffcloud-app user put`",
-        )),
+        )
+        .refused_by(OWN_ACCOUNT)),
     }
 }
 

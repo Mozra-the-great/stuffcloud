@@ -1,0 +1,119 @@
+#!/usr/bin/env python3
+"""Checks of .github/workflows/deep-tests.yml that nothing else makes (#372).
+
+The nightly run is not a required check, so what it leaves out is not noticed: a test file of
+crates/core that is in no leg of `miri` never runs under Miri, and a job that `report` does not
+need can be red without an issue. The workflow is read as text (the standard library has no YAML).
+
+    python3 -m unittest discover -s scripts/ci -p "test_*.py"
+"""
+from __future__ import annotations
+
+import pathlib
+import re
+import tomllib
+import unittest
+
+REPO = pathlib.Path(__file__).resolve().parents[2]
+WORKFLOW = REPO / ".github" / "workflows" / "deep-tests.yml"
+CORE = REPO / "crates" / "core"
+
+
+def jobs(workflow: str) -> dict[str, str]:
+    """The text of every job by its id."""
+    _head, found, body = workflow.partition("\njobs:\n")
+    if not found:
+        raise ValueError("the workflow has no jobs")
+    parts = re.split(r"^  ([\w-]+):[ \t]*(?:#.*)?$", body, flags=re.MULTILINE)
+    return dict(zip(parts[1::2], parts[2::2], strict=True))
+
+
+def miri_targets(job: str) -> list[str]:
+    """What the legs run, sorted: `lib`, `doc` and the names of the integration tests."""
+    found: list[str] = []
+    for line in re.findall(r"^            targets: (.+)$", job, flags=re.MULTILINE):
+        words = iter(line.split())
+        for word in words:
+            if word == "--lib":
+                found.append("lib")
+            elif word == "--test":
+                found.append(next(words, "--test without a name"))
+            else:
+                raise ValueError(f"unknown target {word!r}")
+    found += ["doc"] * len(re.findall(r"^            doc: true$", job, flags=re.MULTILINE))
+    return sorted(found)
+
+
+def integration_tests(crate: pathlib.Path) -> list[str]:
+    """The integration tests that Cargo finds: tests/<name>.rs and tests/<name>/main.rs."""
+    files = [path.stem for path in (crate / "tests").glob("*.rs")]
+    directories = [path.parent.name for path in (crate / "tests").glob("*/main.rs")]
+    return sorted(files + directories)
+
+
+def needs(job: str) -> list[str]:
+    match = re.search(r"^    needs: \[(.+)\]$", job, flags=re.MULTILINE)
+    return sorted(match[1].split(", ")) if match else []
+
+
+class DeepTestsWorkflow(unittest.TestCase):
+    def setUp(self) -> None:
+        self.jobs = jobs(WORKFLOW.read_text(encoding="utf-8"))
+
+    def test_every_test_of_core_is_in_exactly_one_miri_leg(self) -> None:
+        self.assertIn("regression", integration_tests(CORE))
+        self.assertEqual(
+            miri_targets(self.jobs["miri"]),
+            sorted(["lib", "doc", *integration_tests(CORE)]),
+            "put every file of crates/core/tests into one leg of the job `miri` in deep-tests.yml",
+        )
+
+    def test_core_has_no_target_that_the_file_names_do_not_show(self) -> None:
+        manifest = tomllib.loads((CORE / "Cargo.toml").read_text(encoding="utf-8"))
+        self.assertFalse({"test", "bin", "example", "bench"} & manifest.keys())
+        self.assertFalse({"autotests", "autobins"} & manifest["package"].keys())
+        for path in ("src/main.rs", "src/bin", "examples", "benches"):
+            self.assertFalse((CORE / path).exists(), path)
+
+    def test_the_legs_reach_cargo(self) -> None:
+        miri = self.jobs["miri"]
+        self.assertIn("TARGETS: ${{ matrix.targets }}", miri)
+        self.assertIn('--locked "${targets[@]}"', miri)
+        self.assertIn("if: ${{ matrix.doc }}", miri)
+        self.assertIn("--locked --doc", miri)
+
+    def test_the_report_needs_every_other_job(self) -> None:
+        self.assertEqual(needs(self.jobs["report"]), sorted(self.jobs.keys() - {"report"}))
+
+    def test_only_the_report_may_write_and_it_runs_no_code_of_the_repository(self) -> None:
+        writers = [name for name, text in self.jobs.items() if re.search(r": write\b", text)]
+        self.assertEqual(writers, ["report"])
+        self.assertNotIn("uses:", self.jobs["report"])
+
+
+class Reading(unittest.TestCase):
+    """The readers above notice what they are there for."""
+
+    def test_jobs_are_split_at_their_ids(self) -> None:
+        text = "on: push\njobs:\n  one:\n    steps: a\n  two-b: # why\n    steps: b\n"
+        self.assertEqual(jobs(text), {"one": "\n    steps: a\n", "two-b": "\n    steps: b\n"})
+        with self.assertRaises(ValueError):
+            jobs("on: push\n")
+
+    def test_targets_of_all_legs_are_listed_with_repetitions(self) -> None:
+        job = (
+            "          - leg: a\n            targets: --lib --test x\n            doc: true\n"
+            "          - leg: b\n            targets: --test y --test x\n"
+        )
+        self.assertEqual(miri_targets(job), ["doc", "lib", "x", "x", "y"])
+        self.assertEqual(miri_targets("    steps:\n"), [])
+        with self.assertRaises(ValueError):
+            miri_targets("            targets: --tests\n")
+
+    def test_needs_are_listed(self) -> None:
+        self.assertEqual(needs("    needs: [b, a]\n"), ["a", "b"])
+        self.assertEqual(needs("    steps:\n"), [])
+
+
+if __name__ == "__main__":
+    unittest.main()

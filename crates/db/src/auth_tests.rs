@@ -256,7 +256,10 @@ fn a_locked_database_does_not_hold_up_a_session() {
         assert_eq!(noted, [LOCKED]);
     }
     // Nothing to write, nothing to note.
-    assert!(look_up(&db, 1, TOUCH_INTERVAL_MS - 1).1.is_empty());
+    assert_eq!(
+        look_up(&db, 1, TOUCH_INTERVAL_MS - 1).1,
+        Vec::<String>::new()
+    );
     assert_eq!(look_up(&db, 2, 0), (SessionLookup::Unknown, Vec::new()));
     // A session in use ends early when no use could be recorded for the whole idle timeout.
     assert_eq!(
@@ -266,7 +269,7 @@ fn a_locked_database_does_not_hold_up_a_session() {
     other.execute_batch("ROLLBACK").unwrap();
     let (found, noted) = look_up(&db, 1, T.idle_ms - 1);
     assert_eq!(active(found).last_seen_at, T.idle_ms - 1);
-    assert!(noted.is_empty());
+    assert_eq!(noted, Vec::<String>::new());
 }
 
 /// #357: a use recorded while the clock ran ahead would extend the idle timeout by as much. The next
@@ -349,7 +352,7 @@ fn a_proof_from_the_future_counts_for_nothing_while_the_database_is_locked() {
         for now in [499, 501] {
             let (found, noted) = look_up(&db, 1, now);
             assert_eq!(active(found).stepped_up_at, Some(NO_PROOF));
-            assert!(noted.is_empty());
+            assert_eq!(noted, Vec::<String>::new());
         }
     }
 }

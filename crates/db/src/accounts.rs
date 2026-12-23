@@ -32,6 +32,7 @@ use crate::auth::{
     NewSession, Session, USER_KIND, User, actor, audit, end_all, insert_session, read_user,
     user_from,
 };
+use crate::passkeys::{has_usable_passkey, second_step_on};
 use crate::second_factor::{
     forget_challenges, insert_challenge, is_active, purge_challenges, purge_pending_totp,
     purge_window_failures,
@@ -246,6 +247,9 @@ pub struct CheckedLogin<'a> {
     /// A new hash of the password with the current parameters, when the stored one was made
     /// with other ones.
     pub rehash: Option<&'a str>,
+    /// The relying party of the app address, if it can have passkeys: whether one of the account
+    /// can be the second step.
+    pub rp_id: Option<&'a str>,
 }
 
 /// Says whose login it is and leaves every hash out.
@@ -255,6 +259,15 @@ impl fmt::Debug for CheckedLogin<'_> {
             .field("user_id", &self.session.user_id)
             .finish_non_exhaustive()
     }
+}
+
+/// What can be the second step of an account besides a recovery code.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SecondStepMethods {
+    /// A code of the authenticator app.
+    pub totp: bool,
+    /// A passkey of the current relying party.
+    pub passkey: bool,
 }
 
 /// Result of [`Database::complete_password_login`].
@@ -267,6 +280,8 @@ pub enum PasswordLogin {
     Challenge {
         /// When the challenge expires.
         expires_at: i64,
+        /// What the second step can be.
+        methods: SecondStepMethods,
     },
     /// The password changed after it was checked (a reset or a change committed in between):
     /// nothing was written, the login failed.
@@ -284,6 +299,16 @@ pub(crate) fn stored_password(conn: &Connection, user_id: i64) -> Result<Option<
             |row| row.get(0),
         )
         .optional()?)
+}
+
+/// Whether an account has a password, also while it is disabled: what is left of the account, not who
+/// may log in now ([`stored_password`]).
+pub(crate) fn has_password(conn: &Connection, user_id: i64) -> Result<bool, DbError> {
+    Ok(conn.query_row(
+        "SELECT EXISTS (SELECT 1 FROM credentials WHERE user_id = ?1 AND kind = 'password')",
+        [user_id],
+        |row| row.get(0),
+    )?)
 }
 
 /// Result of [`Database::change_password`].
@@ -637,9 +662,16 @@ impl Database {
              WHERE user_id = ?3 AND kind = 'password'",
             params![now, login.rehash, user_id],
         )?;
-        let outcome = if is_active(&tx, user_id)? {
+        let outcome = if second_step_on(&tx, user_id)? {
             PasswordLogin::Challenge {
                 expires_at: insert_challenge(&tx, user_id, login.challenge, now)?,
+                methods: SecondStepMethods {
+                    totp: is_active(&tx, user_id)?,
+                    passkey: match login.rp_id {
+                        Some(rp_id) => has_usable_passkey(&tx, user_id, rp_id, None)?,
+                        None => false,
+                    },
+                },
             }
         } else {
             PasswordLogin::Session(insert_session(&tx, login.session, timeouts, now)?)

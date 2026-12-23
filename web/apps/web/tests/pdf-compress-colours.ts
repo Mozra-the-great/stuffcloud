@@ -4,6 +4,7 @@ import { dirname, join } from 'node:path';
 import { type PDFContext, PDFDocument, PDFHexString, PDFRawStream, type PDFObject } from 'pdf-lib';
 import { getDocument, OPS } from 'pdfjs-dist/legacy/build/pdf.mjs';
 import * as pdfjsWorker from 'pdfjs-dist/legacy/build/pdf.worker.mjs';
+import { encodeGreyJpeg } from '../src/tools/pdf-compress/grey-jpeg.ts';
 import { bytes, segment, u16, u32 } from './image-fixtures.ts';
 import { iccProfile } from './metadata-builders.ts';
 import { jpegOf, placeImage, random, rawRgb, type Pixels } from './pdf-compress-fixtures.ts';
@@ -78,8 +79,10 @@ export interface ColourPicture {
   readonly profile?: Uint8Array;
   /** The profile inside the JPEG file. */
   readonly own?: Uint8Array;
-  /** The number of components the PDF says the profile has (3). */
+  /** The number of components the PDF says the profile has (3); with 1 the picture is grey. */
   readonly components?: 1 | 3;
+  /** A grey picture in `CalGray` with this gamma, instead of a profile. */
+  readonly gamma?: number;
 }
 
 const JPEG = jpegOf(PATCHES, 95);
@@ -91,12 +94,28 @@ export function jpegWithOwn(own: Uint8Array | undefined): Uint8Array<ArrayBuffer
   return own === undefined ? JPEG : withProfile(JPEG, own);
 }
 
-function bodyOf({ coding, own, components = 3 }: ColourPicture): Uint8Array<ArrayBuffer> {
+/** The grey picture in the coding asked for: an indexed one has the number of each grey as its sample. */
+function greyBodyOf({ coding, own }: ColourPicture): Uint8Array<ArrayBuffer> {
+  if (coding === 'jpeg') {
+    const data = new Uint8ClampedArray(PATCHES.data);
+    const jpeg = encodeGreyJpeg({ width: SIDE, height: SIDE, data }, 95);
+    return own === undefined ? jpeg : withProfile(jpeg, own);
+  }
+  return coding === 'jpeg2000'
+    ? encodeJpeg2000(GREY_PATCHES, SIDE, SIDE, { components: 1, loss: 1 })
+    : flate(GREY_PATCHES);
+}
+
+function bodyOf(picture: ColourPicture): Uint8Array<ArrayBuffer> {
+  const { coding, own, components } = picture;
+  if (components === 1) {
+    return greyBodyOf(picture);
+  }
   switch (coding) {
     case 'jpeg':
       return jpegWithOwn(own);
     case 'raw':
-      return flate(components === 1 ? GREY_PATCHES : rawRgb(PATCHES));
+      return flate(rawRgb(PATCHES));
     case 'jpeg2000':
       jpeg2000 ??= encodeJpeg2000(rawRgb(PATCHES), SIDE, SIDE, { components: 3, loss: 1 });
       return jpeg2000;
@@ -105,21 +124,29 @@ function bodyOf({ coding, own, components = 3 }: ColourPicture): Uint8Array<Arra
   }
 }
 
+function baseOf(context: PDFContext, { profile, gamma, components = 3 }: ColourPicture): PDFObject {
+  const device = components === 1 ? 'DeviceGray' : 'DeviceRGB';
+  if (gamma !== undefined) {
+    return context.obj(['CalGray', { WhitePoint: [0.9505, 1, 1.089], Gamma: gamma }]);
+  }
+  return profile === undefined
+    ? context.obj(device)
+    : context.obj([
+        'ICCBased',
+        context.register(context.stream(profile, { N: components, Alternate: device })),
+      ]);
+}
+
 function spaceOf(context: PDFContext, picture: ColourPicture): PDFObject {
-  const { coding, profile, components = 3 } = picture;
-  const base =
-    profile === undefined
-      ? context.obj(components === 1 ? 'DeviceGray' : 'DeviceRGB')
-      : context.obj([
-          'ICCBased',
-          context.register(context.stream(profile, { N: components, Alternate: 'DeviceRGB' })),
-        ]);
+  const { coding, components = 3 } = picture;
+  const palette = components === 1 ? Uint8Array.from({ length: 256 }, (_, at) => at) : PALETTE;
+  const base = baseOf(context, picture);
   return coding === 'indexed'
     ? context.obj([
         'Indexed',
         base,
-        PALETTE.length / 3 - 1,
-        PDFHexString.of(Buffer.from(PALETTE).toString('hex')),
+        palette.length / components - 1,
+        PDFHexString.of(Buffer.from(palette).toString('hex')),
       ])
     : base;
 }

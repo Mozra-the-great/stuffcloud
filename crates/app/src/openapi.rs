@@ -18,12 +18,23 @@ use crate::health::{self, HealthStatus};
 use crate::invitations::{self, InvitationCreated, InvitationList, InvitationView, ResetLink};
 use crate::mail_api::{self, Features};
 use crate::metrics;
+use crate::passkey_api::{self, PasskeyAdded, PasskeyRegistrationOptions, PasskeyRequestOptions};
+use crate::passkeys::{
+    AuthenticatorRequirements, CreationOptions, CredentialReference, KeyParameters,
+    PasskeyDocument, PasskeyList, PasskeyMeta, PasskeyUser, PasskeyWritten, RelyingPartyEntity,
+    RequestOptions,
+};
 use crate::problem::ProblemBody;
 use crate::resource::{FieldChange, ResourceMeta, WriteChange};
 use crate::second_factor::{
     self, RecoveryCodes, RotatedSession, SecondFactorChallenge, SecondFactorState, StepUpState,
     TotpConfirmed, TotpEnrolment, TotpStatus,
 };
+use crate::secrets::{
+    KeyStatus, RewrapResult, SecretFieldChange, SecretMeta, SecretState, SecretWriteChange,
+    SecretsStatus, Unavailable, UnavailableSecret,
+};
+use crate::secrets_api;
 use crate::sessions::{self, EndedSessions, SessionState, SessionTimes, SessionUser};
 use crate::settings;
 use crate::token_api;
@@ -37,7 +48,12 @@ use stuffcloud_core::account::{
 use stuffcloud_core::admin_account::{AccountState, AdminAccountSpec};
 use stuffcloud_core::api_token::{ServiceAccountSpec, TokenSpec};
 use stuffcloud_core::mail::ResetMailRequest;
+use stuffcloud_core::passkey::{
+    AssertionAnswer, AttestationAnswer, NewCredential, PasskeyAssertionRequest,
+    PasskeyLoginOptionsRequest, PasskeyRegistrationRequest, PasskeySpec, SignedCredential,
+};
 use stuffcloud_core::second_factor::{SecondFactorLoginRequest, StepUpRequest, TotpConfirmRequest};
+use stuffcloud_core::secret::SecretField;
 
 /// The API description.
 #[derive(Debug, OpenApi)]
@@ -69,6 +85,16 @@ use stuffcloud_core::second_factor::{SecondFactorLoginRequest, StepUpRequest, To
         second_factor::regenerate_recovery_codes,
         second_factor::login_second_factor,
         second_factor::step_up,
+        passkey_api::begin_passkey_login,
+        passkey_api::login_passkey,
+        passkey_api::begin_passkey_step_up,
+        passkey_api::step_up_passkey,
+        passkey_api::begin_passkey_registration,
+        passkey_api::add_passkey,
+        passkey_api::list_passkeys,
+        passkey_api::get_passkey,
+        passkey_api::put_passkey,
+        passkey_api::delete_passkey,
         invitations::create_invitation,
         invitations::list_invitations,
         invitations::revoke_invitation,
@@ -85,6 +111,8 @@ use stuffcloud_core::second_factor::{SecondFactorLoginRequest, StepUpRequest, To
         settings::get_smtp,
         settings::put_smtp,
         settings::delete_smtp,
+        secrets_api::get_secrets_status,
+        secrets_api::rewrap_secrets,
         settings::get_appearance,
         settings::put_appearance,
         settings::delete_appearance,
@@ -115,6 +143,16 @@ use stuffcloud_core::second_factor::{SecondFactorLoginRequest, StepUpRequest, To
         ResourceMeta,
         FieldChange,
         WriteChange,
+        SecretField,
+        SecretMeta,
+        SecretState,
+        SecretFieldChange,
+        SecretWriteChange,
+        SecretsStatus,
+        KeyStatus,
+        UnavailableSecret,
+        Unavailable,
+        RewrapResult,
         SessionState,
         SessionUser,
         SessionTimes,
@@ -135,6 +173,28 @@ use stuffcloud_core::second_factor::{SecondFactorLoginRequest, StepUpRequest, To
         RotatedSession,
         SecondFactorChallenge,
         StepUpState,
+        PasskeyLoginOptionsRequest,
+        PasskeyAssertionRequest,
+        SignedCredential,
+        AssertionAnswer,
+        PasskeyRegistrationRequest,
+        NewCredential,
+        AttestationAnswer,
+        PasskeyRequestOptions,
+        RequestOptions,
+        CredentialReference,
+        PasskeyRegistrationOptions,
+        CreationOptions,
+        RelyingPartyEntity,
+        PasskeyUser,
+        KeyParameters,
+        AuthenticatorRequirements,
+        PasskeySpec,
+        PasskeyMeta,
+        PasskeyDocument,
+        PasskeyList,
+        PasskeyAdded,
+        PasskeyWritten,
         InvitationRequest,
         InvitationCreated,
         InvitationView,
@@ -164,10 +224,10 @@ use stuffcloud_core::second_factor::{SecondFactorLoginRequest, StepUpRequest, To
     )),
     tags(
         (name = "operations", description = "Probes, metrics and the API description"),
-        (name = "auth", description = "Sessions, the CSRF token, login with a second factor, step-up, registration and password reset (SPEC 5.5 and 6)"),
-        (name = "account", description = "The caller's own account: profile, password, authenticator and recovery codes (SPEC 6)"),
+        (name = "auth", description = "Sessions, the CSRF token, login with a second factor or a passkey, step-up, registration and password reset (SPEC 5.5 and 6)"),
+        (name = "account", description = "The caller's own account: profile, password, authenticator, recovery codes and passkeys (SPEC 6)"),
         (name = "tokens", description = "The caller's own API tokens (SPEC 10.4, ADR 0023)"),
-        (name = "admin", description = "Administration: the accounts of persons, invitations, reset links, every account's API tokens and service accounts (SPEC 6 and 10.4)"),
+        (name = "admin", description = "Administration: the accounts of persons, invitations, reset links, every account's API tokens, service accounts and the state of the stored secrets (SPEC 6, 10.2 and 10.4)"),
         (name = "settings", description = "Instance-wide settings groups (SPEC 10.3)"),
     ),
 )]

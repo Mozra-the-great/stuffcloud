@@ -18,8 +18,12 @@
 //!   [`maintenance`]: the periodic purge of expired sessions and tokens.
 //! - [`second_factor`]: the TOTP second factor, its recovery codes, the second login step and the
 //!   step-up re-authentication (A-05).
+//! - [`passkeys`]: passkeys (A-04): the relying party, the options of a ceremony and the stored
+//!   passkeys as resources; [`passkey_api`]: their routes; [`ceremonies`]: the open ceremonies.
 //! - [`tokens`]: API tokens and service accounts (A-08): secrets, who may issue what, the
 //!   per-token rate limits; [`token_api`]: their routes.
+//! - [`secrets`]: the write-only secrets of settings (#152): the operator's keys, encrypting and
+//!   opening values, encrypting again under a new key; [`secrets_api`]: their routes.
 //! - [`admin_accounts`]: the accounts of persons for an admin (A-09): the list, the role, disabling
 //!   and enabling.
 //! - [`mail`]: the optional mailer (A-10): a bounded queue in memory, a worker that issues the reset
@@ -31,7 +35,7 @@
 //!   without client addresses or tokens.
 //! - [`bootstrap`]: the one-time bootstrap from a configuration file.
 //! - [`openapi`]: the OpenAPI document generated from the handlers.
-//! - [`cli`]: the `stuffcloud-app` command line (`serve`, `healthcheck`, `openapi`, `permissions`, `reset-link`, `2fa-status`, `2fa-reset`, `token`, `service-account`, `user`).
+//! - [`cli`]: the `stuffcloud-app` command line (`serve`, `healthcheck`, `openapi`, `permissions`, `reset-link`, `2fa-status`, `2fa-reset`, `passkey`, `token`, `service-account`, `user`, `secrets`).
 //!
 //! Database work runs on the blocking thread pool ([`state::AppState::db`]), never on an
 //! async worker.
@@ -41,6 +45,7 @@ pub mod accounts;
 pub mod admin_accounts;
 pub mod auth;
 pub mod bootstrap;
+pub mod ceremonies;
 pub mod cli;
 mod cli_user;
 pub mod config;
@@ -52,11 +57,15 @@ pub mod maintenance;
 pub mod metrics;
 pub mod middleware;
 pub mod openapi;
+pub mod passkey_api;
+pub mod passkeys;
 pub mod password;
 pub mod problem;
 pub mod resource;
 pub mod sampler;
 pub mod second_factor;
+pub mod secrets;
+pub mod secrets_api;
 pub mod server;
 pub mod sessions;
 pub mod settings;

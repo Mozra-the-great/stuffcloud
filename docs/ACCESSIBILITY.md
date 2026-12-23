@@ -123,6 +123,15 @@ key (WCAG 2.1.4); the one global shortcut uses a modifier.
   way to an answer (a reset link was requested), the focus goes to the heading of the answer; when it gives way to the
   code of the second factor, into the code field, and back into the form after "Start again". Every other refusal is
   text in the alert region of the page, and the focus stays on the button.
+- **Second factor** (`/account/second-factor`): each step (the question before a change, the set-up, the recovery codes, the
+  overview) takes the place of the one before, so the focus goes to its heading, and in the confirmation of an older session
+  to the password or the code. The questions are part of the page, not dialogs of the browser. The QR code has a text
+  alternative that points to the same secret as text, in groups of four, with a copy button. Copying says what was copied, never
+  the secret itself.
+- **Admin area** (`/admin/...`): the question before a reset, the conflict with a change of somebody else and the way back to the
+  form take each other's place, so the focus goes to the heading; a field the page or the server does not take gets the focus,
+  and of a group of radio buttons the chosen one. "Saved" and the result of a preview are in the status region of the form while
+  the focus stays on the button. The two versions of a conflict are a table with row headers, which becomes cards on a phone.
 
 ## Live regions
 

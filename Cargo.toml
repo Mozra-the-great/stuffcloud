@@ -2,6 +2,7 @@
 #
 # crates/core: domain types and validation without I/O; crates/db: SQLite (WAL), migrations
 # and the resource store; crates/mail: the optional SMTP transport and message builder;
+# crates/passkey: the WebAuthn ceremonies;
 # crates/app: the LAN API (axum). edge (public endpoints) and cli join them in phases 3 and later.
 # fuzz/ is a separate workspace because cargo-fuzz needs a nightly toolchain.
 
@@ -23,6 +24,7 @@ publish = false
 stuffcloud-core = { path = "crates/core" }
 stuffcloud-db = { path = "crates/db" }
 stuffcloud-mail = { path = "crates/mail" }
+stuffcloud-passkey = { path = "crates/passkey" }
 unicode-normalization = "0.1.24"
 proptest = "1.12.0"
 # The operating system's random source, for session and CSRF tokens.
@@ -37,6 +39,18 @@ tokio-rustls = { version = "0.26.4", default-features = false, features = ["ring
 # affected by SHA-1 collisions. RustCrypto crates (MIT OR Apache-2.0) on the digest 0.11 line of sha2.
 hmac = "0.13.0"
 sha1 = { version = "0.11.0", default-features = false }
+# Passkeys (A-04, ADR 0031): the WebAuthn ceremonies in pure Rust (RustCrypto, no OpenSSL). Pinned exactly: a
+# young library without an audit, so every update is read before it is taken. Used only by crates/passkey.
+passkey-auth = "=0.3.2"
+base64 = "0.23.1"
+# Test-only: the keys of the software authenticator (the versions passkey-auth verifies with).
+p256 = { version = "0.14.0", features = ["ecdsa"] }
+ed25519-dalek = "3.0.0"
+# Write-only secrets (#152, ADR 0010 addendum): XChaCha20-Poly1305 of RustCrypto (pure Rust, audited), without its own
+# random source: nonces come from `getrandom` in one place. Base64 of the key file in constant time; memory wiped on drop.
+base64ct = { version = "1.8.3", default-features = false, features = ["alloc"] }
+chacha20poly1305 = { version = "0.11.0", default-features = false, features = ["alloc", "zeroize"] }
+zeroize = { version = "1.9.2", default-features = false, features = ["alloc"] }
 # Password hashing (Argon2id, A-03).
 argon2 = { version = "0.6.0", default-features = false, features = ["alloc", "password-hash", "zeroize"] }
 axum = { version = "0.8.9", default-features = false, features = ["http1", "json", "matched-path", "tokio", "tower-log"] }

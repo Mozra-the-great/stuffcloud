@@ -10,6 +10,7 @@ use axum::http::{HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use serde::Serialize;
 use stuffcloud_core::field::FieldError;
+use stuffcloud_core::keyring::Unavailable;
 use stuffcloud_db::{CredentialKind, DbError};
 use utoipa::ToSchema;
 
@@ -37,7 +38,7 @@ pub enum ProblemKind {
     InvalidCredentials,
     /// 403: the client is authenticated but may not do this.
     Forbidden,
-    /// 403: the operation needs a recent confirmation of the password (step-up, A-05).
+    /// 403: the operation needs a recent confirmation of the password or a passkey (step-up, A-05).
     StepUpRequired,
     /// 403: a state-changing request failed the `Origin` / CSRF checks (SPEC 5.5).
     CsrfRejected,
@@ -46,6 +47,9 @@ pub enum ProblemKind {
     /// 403: too many wrong second-factor codes in a row; the authenticator app is locked until a
     /// recovery code is used or the operator resets the second factor (A-05, ADR 0020).
     SecondFactorLocked,
+    /// 503: the server cannot encrypt or open the secret of an authenticator app, because its secrets
+    /// key is missing or another one (#350). Not a wrong code: nothing was checked or counted.
+    SecondFactorUnavailable,
     /// 404: no such resource or route.
     NotFound,
     /// 409: the request does not fit the state of the resource (for example a second
@@ -60,6 +64,16 @@ pub enum ProblemKind {
     /// 409: the instance has no mail set up (no `smtp` settings), so a feature that sends mail
     /// is not available.
     MailNotConfigured,
+    /// 409: the app address cannot have passkeys (it is an IP address, or `http` and not on
+    /// localhost, A-04).
+    PasskeysUnavailable,
+    /// 409: the passkey is the only way left to log in, so it is not removed (A-04).
+    LastLoginMethod,
+    /// 409: the instance has no usable secrets key, so no secret value can be stored (#152).
+    SecretsNotConfigured,
+    /// 409: a stored secret is kept while a field it is bound to changes; it has to be entered again
+    /// (#152).
+    SecretNeedsReentry,
     /// 405: the route exists but not with this method.
     MethodNotAllowed,
     /// 412: an `If-Match` / `If-None-Match` precondition failed.
@@ -99,7 +113,11 @@ impl ProblemKind {
             | Self::LimitReached
             | Self::LastAdmin
             | Self::OwnAccount
-            | Self::MailNotConfigured => StatusCode::CONFLICT,
+            | Self::MailNotConfigured
+            | Self::PasskeysUnavailable
+            | Self::LastLoginMethod
+            | Self::SecretsNotConfigured
+            | Self::SecretNeedsReentry => StatusCode::CONFLICT,
             Self::TooManyRequests => StatusCode::TOO_MANY_REQUESTS,
             Self::MethodNotAllowed => StatusCode::METHOD_NOT_ALLOWED,
             Self::PreconditionFailed => StatusCode::PRECONDITION_FAILED,
@@ -107,7 +125,9 @@ impl ProblemKind {
             Self::UnsupportedMediaType => StatusCode::UNSUPPORTED_MEDIA_TYPE,
             Self::ValidationFailed => StatusCode::UNPROCESSABLE_ENTITY,
             Self::Internal => StatusCode::INTERNAL_SERVER_ERROR,
-            Self::NotReady | Self::Timeout => StatusCode::SERVICE_UNAVAILABLE,
+            Self::NotReady | Self::Timeout | Self::SecondFactorUnavailable => {
+                StatusCode::SERVICE_UNAVAILABLE
+            }
             Self::Other(status) => status,
         }
     }
@@ -123,11 +143,16 @@ impl ProblemKind {
             Self::InvalidCredentials => Some("invalid-credentials"),
             Self::SignupClosed => Some("signup-closed"),
             Self::SecondFactorLocked => Some("second-factor-locked"),
+            Self::SecondFactorUnavailable => Some("second-factor-unavailable"),
             Self::Conflict => Some("conflict"),
             Self::LimitReached => Some("limit-reached"),
             Self::LastAdmin => Some("last-admin"),
             Self::OwnAccount => Some("own-account"),
             Self::MailNotConfigured => Some("mail-not-configured"),
+            Self::PasskeysUnavailable => Some("passkeys-unavailable"),
+            Self::LastLoginMethod => Some("last-login-method"),
+            Self::SecretsNotConfigured => Some("secrets-not-configured"),
+            Self::SecretNeedsReentry => Some("secret-needs-reentry"),
             Self::TooManyRequests => Some("too-many-requests"),
             Self::Forbidden => Some("forbidden"),
             Self::StepUpRequired => Some("step-up-required"),
@@ -164,11 +189,16 @@ impl ProblemKind {
             Self::InvalidCredentials => "Invalid credentials",
             Self::SignupClosed => "Sign-up closed",
             Self::SecondFactorLocked => "Second factor locked",
+            Self::SecondFactorUnavailable => "Second factor unavailable",
             Self::Conflict => "Conflict",
             Self::LimitReached => "Limit reached",
             Self::LastAdmin => "Last admin",
             Self::OwnAccount => "Own account",
             Self::MailNotConfigured => "Mail not configured",
+            Self::PasskeysUnavailable => "Passkeys unavailable",
+            Self::LastLoginMethod => "Last login method",
+            Self::SecretsNotConfigured => "Secrets not configured",
+            Self::SecretNeedsReentry => "Secret has to be entered again",
             Self::TooManyRequests => "Too many requests",
             Self::Forbidden => "Forbidden",
             Self::StepUpRequired => "Step-up required",
@@ -213,6 +243,7 @@ pub struct Problem {
     detail: Option<String>,
     errors: Vec<FieldError>,
     retry_after: Option<u64>,
+    refusal: Option<&'static str>,
 }
 
 impl Problem {
@@ -224,6 +255,7 @@ impl Problem {
             detail: None,
             errors: Vec::new(),
             retry_after: None,
+            refusal: None,
         }
     }
 
@@ -235,6 +267,7 @@ impl Problem {
             detail: Some(detail.into()),
             errors: Vec::new(),
             retry_after: None,
+            refusal: None,
         }
     }
 
@@ -250,6 +283,7 @@ impl Problem {
             )),
             errors,
             retry_after: None,
+            refusal: None,
         }
     }
 
@@ -299,6 +333,34 @@ impl Problem {
         )
     }
 
+    /// The secret of an authenticator app cannot be opened: the reason goes to the log, the client
+    /// learns that it is the server and what works instead. Nothing was checked or counted.
+    #[must_use]
+    pub fn second_factor_unavailable(reason: Unavailable) -> Self {
+        Self::app_unavailable(
+            reason,
+            "the server cannot check codes of authenticator apps at the moment; this is not about the code, and nothing was counted: use a recovery code, or ask the operator",
+        )
+    }
+
+    /// A new authenticator app cannot be stored for the same reason.
+    #[must_use]
+    pub fn enrolment_unavailable(reason: Unavailable) -> Self {
+        Self::app_unavailable(
+            reason,
+            "the server cannot set up authenticator apps at the moment; ask the operator",
+        )
+    }
+
+    fn app_unavailable(reason: Unavailable, detail: &str) -> Self {
+        tracing::error!(
+            target: "stuffcloud::secrets",
+            %reason,
+            "a TOTP secret cannot be encrypted or opened: check the secrets key (`stuffcloud-app secrets status`)"
+        );
+        Self::with_detail(ProblemKind::SecondFactorUnavailable, detail)
+    }
+
     /// Too many mails are waiting to be sent: the same 429 with `Retry-After`. Nothing was
     /// queued or counted against an account.
     #[must_use]
@@ -333,7 +395,22 @@ impl Problem {
             )),
             errors: Vec::new(),
             retry_after: Some(seconds),
+            refusal: None,
         }
+    }
+
+    /// The same answer, marked as a refusal that has to leave a trace: `rule` is a name from the fixed
+    /// set in [`crate::access`]. The client never sees it (#367).
+    #[must_use]
+    pub const fn refused_by(mut self, rule: &'static str) -> Self {
+        self.refusal = Some(rule);
+        self
+    }
+
+    /// The rule of a refusal that has to be counted and audited ([`Problem::refused_by`]).
+    #[must_use]
+    pub const fn refusal(&self) -> Option<&'static str> {
+        self.refusal
     }
 
     /// The `Retry-After` value in seconds, if the problem has one.
@@ -407,7 +484,7 @@ mod tests {
 
     use super::*;
 
-    const ALL: [ProblemKind; 25] = [
+    const ALL: [ProblemKind; 30] = [
         ProblemKind::BadRequest,
         ProblemKind::MalformedBody,
         ProblemKind::Unauthenticated,
@@ -417,12 +494,17 @@ mod tests {
         ProblemKind::CsrfRejected,
         ProblemKind::SignupClosed,
         ProblemKind::SecondFactorLocked,
+        ProblemKind::SecondFactorUnavailable,
         ProblemKind::NotFound,
         ProblemKind::Conflict,
         ProblemKind::LimitReached,
         ProblemKind::LastAdmin,
         ProblemKind::OwnAccount,
         ProblemKind::MailNotConfigured,
+        ProblemKind::PasskeysUnavailable,
+        ProblemKind::LastLoginMethod,
+        ProblemKind::SecretsNotConfigured,
+        ProblemKind::SecretNeedsReentry,
         ProblemKind::MethodNotAllowed,
         ProblemKind::PreconditionFailed,
         ProblemKind::PayloadTooLarge,
@@ -434,6 +516,21 @@ mod tests {
         ProblemKind::Timeout,
         ProblemKind::Other(StatusCode::IM_A_TEAPOT),
     ];
+
+    /// The mark of a refusal is for the server only (#367).
+    #[tokio::test]
+    async fn the_rule_of_a_refusal_is_not_in_the_answer() {
+        let plain = Problem::with_detail(ProblemKind::Forbidden, "no");
+        assert_eq!(plain.refusal(), None);
+        let marked = plain.clone().refused_by("some_rule");
+        assert_eq!(marked.refusal(), Some("some_rule"));
+        let body = |problem: Problem| async move {
+            to_bytes(problem.into_response().into_body(), usize::MAX)
+                .await
+                .unwrap()
+        };
+        assert_eq!(body(marked).await, body(plain).await);
+    }
 
     #[test]
     fn statuses_titles_and_types() {
@@ -454,12 +551,25 @@ mod tests {
                 (403, "Cross-site request refused", t("csrf-rejected")),
                 (403, "Sign-up closed", t("signup-closed")),
                 (403, "Second factor locked", t("second-factor-locked")),
+                (
+                    503,
+                    "Second factor unavailable",
+                    t("second-factor-unavailable"),
+                ),
                 (404, "Not found", t("not-found")),
                 (409, "Conflict", t("conflict")),
                 (409, "Limit reached", t("limit-reached")),
                 (409, "Last admin", t("last-admin")),
                 (409, "Own account", t("own-account")),
                 (409, "Mail not configured", t("mail-not-configured")),
+                (409, "Passkeys unavailable", t("passkeys-unavailable")),
+                (409, "Last login method", t("last-login-method")),
+                (409, "Secrets not configured", t("secrets-not-configured")),
+                (
+                    409,
+                    "Secret has to be entered again",
+                    t("secret-needs-reentry")
+                ),
                 (405, "Method not allowed", t("method-not-allowed")),
                 (412, "Precondition failed", t("precondition-failed")),
                 (413, "Payload too large", t("payload-too-large")),
@@ -671,6 +781,28 @@ mod tests {
         let other = Problem::database(&DbError::UnknownUser(3));
         assert_eq!(other.kind(), ProblemKind::Internal);
         assert_eq!(other.body().detail, None);
+    }
+
+    #[tokio::test]
+    async fn an_unavailable_second_factor_is_a_503_that_hides_the_reason() {
+        let reason = Unavailable::KeyMissing;
+        for (problem, detail) in [
+            (
+                Problem::second_factor_unavailable(reason),
+                "the server cannot check codes of authenticator apps at the moment; this is not about the code, and nothing was counted: use a recovery code, or ask the operator",
+            ),
+            (
+                Problem::enrolment_unavailable(reason),
+                "the server cannot set up authenticator apps at the moment; ask the operator",
+            ),
+        ] {
+            assert_eq!(problem.kind(), ProblemKind::SecondFactorUnavailable);
+            assert_eq!(problem.body().detail.as_deref(), Some(detail));
+            assert_eq!(
+                problem.into_response().status(),
+                StatusCode::SERVICE_UNAVAILABLE
+            );
+        }
     }
 
     #[test]

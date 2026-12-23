@@ -315,9 +315,13 @@ else is a field error):
   admin-scoped token that cannot read the secret could send it to a server of its choosing.
 - **A reference resolves only names with the prefix `STUFFCLOUD_SECRET_`** (and the matching
   `_FILE` form), never the encryption key variable or any other variable of the process. A
-  reference to another name is a field error. This closes the same exfiltration path for
-  references that the binding rule closes for stored values (an admin could otherwise name any
-  variable of the process as the "SMTP password").
+  reference to another name is a field error, so nobody can name any other variable of the process
+  (the encryption key, a database path) as the "SMTP password". *Corrected 2026-12-23 (#366):* this
+  does **not** close for references the path that the binding rule closes for stored values. A
+  reference is not bound to a server, so an admin with a fresh step-up can send the value of any
+  `STUFFCLOUD_SECRET_*` variable to a host of their choice; an API token cannot, because it may not
+  write the group (ADR 0026). ADR 0015 accepts this. See the addendum "a stored secret is bound to its
+  server".
 
 **Storage: AEAD-encrypted in the database.**
 
@@ -410,3 +414,115 @@ stops an admin from *exfiltrating* one.
 - **Only references (SF12 option a) or only write-only values (option c):** a is the behaviour
   without a key; c would give up the secret-free declarative file and the choice of operators who
   want no secret in their database at all.
+
+## Addendum: how write-only secrets are built (2026-12-23, #152)
+
+The addendum "write-only secrets" is implemented as decided, with the SMTP password as the first
+field (the OIDC client secret follows with its group, the admin UI with
+[#39](https://github.com/Mozra-the-great/stuffcloud/issues/39)). What it left open:
+
+- **Where things are.** `crates/core/src/keyring.rs`: the key file and the cipher, no I/O and no
+  randomness; `crates/core/src/secret.rs`: `Secret` and the field type; `crates/db/src/secrets.rs`:
+  the table, only ciphertexts; `crates/app/src/secrets.rs`: the vault, the only place that reads the
+  key and draws a nonce (enforced by `scripts/ci/check_crypto.py`).
+- **Associated data.** The tag `stuffcloud-secret-v1`, then owner kind, owner key, field and key id,
+  each after its length as 8 bytes, little-endian. No two places give the same bytes, whatever the
+  names contain.
+- **Version and ETag.** Each value written gets a new version that is never used again, not even
+  after a deletion. The ETag of a resource with secrets is derived from its body and these versions.
+  A rewrap keeps version, time and ETag, so it breaks nobody's `If-Match`.
+- **Who may do what.** Setting, replacing and clearing are writes of the group and need what the
+  group needs. For `smtp` that is a browser session with a fresh step-up, never an API token
+  (ADR 0026). `GET /admin/secrets` needs `admin:settings:read`, the rewrap `admin:settings:write`:
+  it reveals and redirects nothing and can be repeated, so a token may run it on a schedule.
+- **Answers.** `{"stored": true}` without a stored value is a field error at `/<field>/stored`; a
+  changed binding field is `409 secret-needs-reentry`; a `value` without a usable key is
+  `409 secrets-not-configured`, a dry run included. `meta.secrets.<field>` has `state`, `set_at`,
+  `key_id` and, when unavailable, a `reason`: `key_not_configured`, `key_invalid`, `key_missing`
+  (the key id is not in the file) or `cannot_decrypt`. The answer to a write lists per field `set`,
+  `replaced`, `kept` or `cleared`.
+- **A key file that is not valid** counts as no key, as a whole: no line of it is used. The app
+  starts and logs the line number and what is wrong with it, never its text.
+- **An unavailable SMTP password** turns mail off: `GET /features` says `mail: false`, a request for
+  a reset mail is `409 mail-not-configured`, and a mail that is already queued is given up at once
+  instead of retried. A reference that does not resolve is still retried, as before.
+- **The bootstrap file** refuses `value` as every declarative file does, and `stored` as well: at the
+  first start nothing is stored.
+- **The host's command line** has `secrets generate-key|status|rewrap` and nothing that sets a value.
+  Settings groups have no command yet (H-13); that client will read a value from standard input or a
+  file, never from its arguments. The app reads the key file when it starts, so restart it with the
+  new key file *before* the rewrap, or it cannot open what the command has rewritten.
+- **Metric.** `stuffcloud_secrets_unavailable` is counted at each scrape.
+
+Limits: `Secret`, the key, the request body and the mailer's password are zeroised on drop; the
+buffers of the HTTP server and the JSON parser, and the copy inside `lettre`, are not. A
+ciphertext that was replaced stays in the free pages of the database file until SQLite reuses them,
+and in old backups: after a leak of a key, replace the secrets at their providers. Whoever can
+write the database can put an older ciphertext of the same field back. The TOTP secrets (ADR 0020
+decision 4) are not encrypted by this change.
+
+*Addendum 2026-12-23 (#350):* the TOTP secrets are encrypted with the same keys now, and replaced or
+deleted rows are overwritten in the file (`secure_delete`): ADR 0020, addendum "encrypted TOTP
+secrets".
+
+## Addendum: a stored secret is bound to its server (2026-12-23, #366)
+
+**Replaces** the bullet "Associated data" of the addendum before, and corrects what decision 4's addendum
+said about references.
+
+**The gap.** The binding rule ran only when the group was written through the API. Somebody who can write
+to the database but has no key could change `host` in the row of the group and ask for a reset mail: the
+app then logged in at the new host with the stored password.
+
+**What is authenticated now.** The tag `stuffcloud-secret-v2`, then owner kind, owner key, field, the
+**bound values** and the key id, each after its length as 8 bytes, little-endian. The bound values are one
+text, compact JSON: a list with `[name, value]` for each binding field in the order of the resource type,
+`[name]` for a field the document does not have, for example
+`[["host","smtp.example.com"],["port",587],["security","starttls"]]`. One function of
+`crates/core/src/secret.rs` reads these values for the rule and for the associated data, so the two cannot
+disagree. The database returns every stored secret with the bound values of its resource from the same
+snapshot, for each reader: the mailer, `GET` of the group, the status, the metrics and the rewrap.
+
+**It fails closed.** After a change of a bound value in the database the password is unavailable
+(`cannot_decrypt`): mail is off, `GET /features`, the group, `secrets status` and
+`stuffcloud_secrets_unavailable` say so, and a rewrap counts it as failed instead of binding it to the
+other server. When the value is put back, the password works again; else it is entered again.
+
+**What the SMTP password is bound to.** `host` and `port` say who receives it, and `security` whether
+anybody on the way can read it.
+- `security` is **bound** (new, for the API rule as well). The rule that `none` has no login is checked
+  when the group is written, not when it is read, so a changed row could otherwise have made the app send
+  the password without encryption. It costs next to nothing: `starttls` and `tls` have different ports, so
+  who changes one enters the password again anyway.
+- `username` is **not bound**. The password goes to the same server over the same kind of connection,
+  whatever the name next to it is, and a corrected name should not cost a new password. The sender
+  (`from`, `from_name`) is not bound for the same reason.
+
+**The length.** The plain text is padded before it is encrypted: a byte `0x80`, then zeros up to a multiple
+of 256 bytes. Every secret of up to 255 bytes gives the same length; a longer one (at most 1024 bytes)
+still tells which of four more blocks it ends in. Accepted: no password a person or a provider makes is
+that long.
+
+**One format for both kinds.** The TOTP secrets have the same tag and padding; their bound values are empty,
+because their key already names the account and the credential (ADR 0020). There was no release with the
+format `v1`, so nothing reads it: in a development database such a secret counts as unavailable, the app
+starts and says that it has to be entered again (an authenticator app: set up again).
+
+**A new key with the id of an old one.** `rewrap` skipped rows that name the active key, so it reported
+success while nothing opened. It opens them too now, for both kinds, and counts the ones that do not open
+in `failed`.
+
+**A key in place of a path.** The value of a `_FILE` variable for a secret is not repeated in a message any
+more: somebody may have put the secret itself there. Messages name the variable.
+
+**What stays open.**
+- *References* are not bound to a server. An admin with a fresh step-up can send the value of any
+  `STUFFCLOUD_SECRET_*` variable to a host of their choice, and so can whoever writes the database. A way
+  out for a later step: pin a reference to a host in the deployment configuration, next to the variable,
+  where neither can change it.
+- Whoever can write the database can put an older ciphertext of the same field back, together with the
+  server it was entered for.
+
+The tests: `crates/core/src/keyring.rs`, `secret.rs` and `smtp.rs`, `crates/core/tests/secret_properties.rs`,
+`crates/db/src/secrets_tests.rs` and `totp_secrets_tests.rs`, `crates/app/src/secrets_tests.rs`,
+`cli_secrets_tests.rs` and `config.rs`, `crates/app/tests/integration/secrets.rs`.

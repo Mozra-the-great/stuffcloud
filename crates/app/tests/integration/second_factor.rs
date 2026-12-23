@@ -43,12 +43,12 @@ use crate::accounts::{account, browser_of, cookie, login, login_from, request_fr
 use crate::common::{Browser, EPOCH, Policy, Reply, TestApp, csrf_headers};
 use stuffcloud_core::session::Role;
 
-const TOTP: &str = "/api/v1/account/totp";
-const CONFIRM: &str = "/api/v1/account/totp/confirm";
-const STATE: &str = "/api/v1/account/second-factor";
+pub(crate) const TOTP: &str = "/api/v1/account/totp";
+pub(crate) const CONFIRM: &str = "/api/v1/account/totp/confirm";
+pub(crate) const STATE: &str = "/api/v1/account/second-factor";
 const RECOVERY: &str = "/api/v1/account/recovery-codes";
 const SECOND: &str = "/api/v1/auth/login/second-factor";
-const STEP_UP: &str = "/api/v1/auth/step-up";
+pub(crate) const STEP_UP: &str = "/api/v1/auth/step-up";
 const PASSWORD: &str = "/api/v1/account/password";
 const SESSION: &str = "/api/v1/auth/session";
 
@@ -66,7 +66,7 @@ pub(crate) fn now_digits(app: &TestApp, secret: &Secret) -> String {
     digits(secret, app.state.now_millis())
 }
 
-async fn post(
+pub(crate) async fn post(
     app: &TestApp,
     path: &str,
     headers: &[(String, String)],
@@ -218,7 +218,7 @@ pub(crate) async fn challenge_of(app: &TestApp, name: &str) -> String {
     reply.json()["challenge"].as_str().unwrap().to_owned()
 }
 
-async fn second(app: &TestApp, challenge: &str, code: &str) -> Reply {
+pub(crate) async fn second(app: &TestApp, challenge: &str, code: &str) -> Reply {
     post(
         app,
         SECOND,
@@ -242,7 +242,7 @@ async fn the_enrolment_shows_the_secret_and_the_codes_once() {
         .await;
     assert_eq!(
         state.json(),
-        json!({"totp": "off", "recovery_codes_remaining": 0, "failed_attempts": 0})
+        json!({"totp": "off", "passkeys": 0, "recovery_codes_remaining": 0, "failed_attempts": 0})
     );
     // Start: the answer carries the secret, its URI and the parameters of the code.
     let begun = post(&app, TOTP, &browser.write_headers(), None).await;
@@ -270,7 +270,7 @@ async fn the_enrolment_shows_the_secret_and_the_codes_once() {
         .await;
     assert_eq!(
         state.json(),
-        json!({"totp": "pending", "recovery_codes_remaining": 0, "failed_attempts": 0})
+        json!({"totp": "pending", "passkeys": 0, "recovery_codes_remaining": 0, "failed_attempts": 0})
     );
     assert!(!state.text().contains(secret_text));
     assert_eq!(login(&app, "alice", PASSPHRASE).await.status.as_u16(), 200);
@@ -464,7 +464,7 @@ async fn a_code_completes_the_login_once() {
         first_refusal["detail"],
         "the code is wrong or the sign-in has expired; log in again if it keeps failing"
     );
-    assert!(used.set_cookies().is_empty());
+    assert!(used.set_cookies().is_empty(), "no cookie is set");
     // Half a minute later the next code works and starts a session like the password login.
     app.clock.advance(STEP_MS);
     let code = now_digits(&app, &alice.secret);
@@ -514,7 +514,7 @@ async fn every_failure_of_the_second_step_is_the_same_answer() {
     for reply in &replies {
         reply.assert_problem(401, "invalid-credentials");
         assert_eq!(reply.body, replies[0].body);
-        assert!(reply.set_cookies().is_empty());
+        assert!(reply.set_cookies().is_empty(), "no cookie is set");
     }
     // Malformed input is a validation error, not a guess.
     for body in [
@@ -804,7 +804,7 @@ async fn a_stale_session_needs_a_step_up_for_the_second_factor() {
         let problem = refused.problem(403, "step-up-required");
         assert_eq!(
             problem["detail"],
-            "this needs a recent confirmation of your password: POST /api/v1/auth/step-up first (account:write (step-up))",
+            "this needs a recent confirmation of your password or a passkey: POST /api/v1/auth/step-up or /api/v1/auth/step-up/passkey first (account:write (step-up))",
             "{method} {path}"
         );
         assert_eq!(problem["title"], "Step-up required");
@@ -951,7 +951,7 @@ async fn the_step_up_of_an_account_with_a_second_factor_needs_a_code() {
     .await;
     let problem = refused.problem(422, "validation-failed");
     assert_eq!(problem["errors"][0]["pointer"], "/code");
-    assert!(refused.set_cookies().is_empty());
+    assert!(refused.set_cookies().is_empty(), "no cookie is set");
     let right = now_digits(&app, &alice.secret);
     let wrong_password = post(
         &app,
@@ -961,7 +961,7 @@ async fn the_step_up_of_an_account_with_a_second_factor_needs_a_code() {
     )
     .await;
     wrong_password.assert_problem(422, "validation-failed");
-    assert!(wrong_password.set_cookies().is_empty());
+    assert!(wrong_password.set_cookies().is_empty(), "no cookie is set");
     // The right pair steps up and rotates; the same code cannot step up again.
     let granted = post(
         &app,
@@ -980,7 +980,7 @@ async fn the_step_up_of_an_account_with_a_second_factor_needs_a_code() {
     )
     .await;
     assert_eq!(replay.status.as_u16(), 422);
-    assert!(replay.set_cookies().is_empty());
+    assert!(replay.set_cookies().is_empty(), "no cookie is set");
     // A recovery code steps up too, once.
     app.clock.advance(STEP_UP_MS);
     let by_recovery = post(
@@ -1031,14 +1031,14 @@ async fn switching_the_second_factor_off_ends_the_other_sessions_and_the_login_n
         .await;
     nothing.assert_problem(404, "not-found");
     // Nothing to remove: nothing rotated.
-    assert!(nothing.set_cookies().is_empty());
+    assert!(nothing.set_cookies().is_empty(), "no cookie is set");
     assert_session_works(&app, &browser).await;
     let state = app
         .call(Method::GET, STATE, &browser.read_headers(), None)
         .await;
     assert_eq!(
         state.json(),
-        json!({"totp": "off", "recovery_codes_remaining": 0, "failed_attempts": 0})
+        json!({"totp": "off", "passkeys": 0, "recovery_codes_remaining": 0, "failed_attempts": 0})
     );
     // Back to the password alone, and the old recovery codes are gone.
     assert_eq!(login(&app, "alice", PASSPHRASE).await.status.as_u16(), 200);
@@ -1190,7 +1190,7 @@ async fn behind_an_unlisted_proxy_the_second_factor_makes_no_address_known() {
 // ---- wrong codes in a row (ADR 0020 addendum, #283) ----
 
 /// The persistent count of wrong second factors of an account.
-fn failed_attempts(app: &TestApp, user_id: i64) -> u32 {
+pub(crate) fn failed_attempts(app: &TestApp, user_id: i64) -> u32 {
     app.db
         .second_factor_status(user_id, app.state.now_millis())
         .unwrap()
@@ -1238,7 +1238,7 @@ async fn every_wrong_code_is_counted_audited_and_measured_and_the_sixth_pauses_t
         problem["detail"],
         "too many wrong codes in a row, so the authenticator app is paused (a recovery code still works); try again in 60 seconds"
     );
-    assert!(paused.set_cookies().is_empty());
+    assert!(paused.set_cookies().is_empty(), "no cookie is set");
     assert_eq!(failed_attempts(&app, alice.user.id), 6);
     assert_eq!(audited(&app, "login.second_factor_failed"), 6);
     // The wait counts down to the millisecond; the challenge outlives it.
@@ -1321,7 +1321,7 @@ async fn twenty_wrong_codes_lock_the_app_until_a_recovery_code_and_time_does_not
         "too many wrong codes in a row, so the authenticator app is locked: use a recovery code, or ask the operator to reset the second factor"
     );
     assert_eq!(locked.header("retry-after"), None);
-    assert!(locked.set_cookies().is_empty());
+    assert!(locked.set_cookies().is_empty(), "no cookie is set");
     // Time does not unlock it, not even a year of it.
     app.clock.advance(365 * 24 * 3_600_000);
     let later = challenge_of(&app, "alice").await;
@@ -1418,7 +1418,7 @@ async fn the_step_up_counts_pauses_and_locks_like_the_login() {
         )
         .await;
         refused.assert_problem(422, "validation-failed");
-        assert!(refused.set_cookies().is_empty());
+        assert!(refused.set_cookies().is_empty(), "no cookie is set");
         assert_eq!(failed_attempts(&app, alice.user.id), n);
     }
     assert_eq!(audited(&app, "step_up.second_factor_failed"), 6);
@@ -1434,7 +1434,7 @@ async fn the_step_up_counts_pauses_and_locks_like_the_login() {
     .await;
     paused.assert_problem(429, "too-many-requests");
     assert_eq!(paused.header("retry-after"), Some("60"));
-    assert!(paused.set_cookies().is_empty());
+    assert!(paused.set_cookies().is_empty(), "no cookie is set");
     // A recovery code steps up at once and resets the count.
     let by_recovery = post(
         &app,
@@ -1456,7 +1456,7 @@ async fn the_step_up_counts_pauses_and_locks_like_the_login() {
     )
     .await;
     locked.assert_problem(403, "second-factor-locked");
-    assert!(locked.set_cookies().is_empty());
+    assert!(locked.set_cookies().is_empty(), "no cookie is set");
     let unlocked = post(
         &app,
         STEP_UP,
@@ -1542,7 +1542,7 @@ async fn a_pending_enrolment_is_confirmed_only_by_the_session_that_started_it() 
         problem["detail"],
         "the authenticator was started in another session; confirm it there, or start a new one in this session with POST /api/v1/account/totp"
     );
-    assert!(refused.set_cookies().is_empty());
+    assert!(refused.set_cookies().is_empty(), "no cookie is set");
     // Nothing changed: still pending, no codes, both sessions alive.
     assert_eq!(state_of(&app, &first).await["totp"], "pending");
     assert_eq!(app.db.session_count(user.id).unwrap(), 2);
@@ -1611,7 +1611,7 @@ async fn a_pending_enrolment_expires_after_fifteen_minutes() {
         problem["detail"],
         "the authenticator waited too long for its first code; start a new one with POST /api/v1/account/totp"
     );
-    assert!(late.set_cookies().is_empty());
+    assert!(late.set_cookies().is_empty(), "no cookie is set");
     // A new start works (the session of the account is not fresh any more after 15 minutes: it
     // steps up first) and its secret confirms.
     let browser = {
@@ -1734,7 +1734,7 @@ async fn assert_capped(app: &TestApp, alice: &Enrolled, seconds: u32) {
             "too many wrong codes in the last 24 hours, so the authenticator app is paused (a recovery code still works); try again in {seconds} second{plural}"
         )
     );
-    assert!(capped.set_cookies().is_empty());
+    assert!(capped.set_cookies().is_empty(), "no cookie is set");
 }
 
 #[tokio::test]
@@ -1828,7 +1828,7 @@ async fn the_cap_holds_for_a_step_up_and_a_recovery_code_is_the_way_out() {
             .starts_with("too many wrong codes in the last 24 hours, "),
         "{problem}"
     );
-    assert!(capped.set_cookies().is_empty());
+    assert!(capped.set_cookies().is_empty(), "no cookie is set");
     assert_eq!(failed_attempts(&app, alice.user.id), 10);
     // A recovery code steps up at once.
     let by_recovery = post(
@@ -2033,7 +2033,7 @@ async fn a_login_that_fails_in_the_server_uses_no_code_up_and_counts_nothing() {
     for (challenge, code) in &attempts {
         let failed = second(&app, challenge, code).await;
         assert_eq!(failed.status.as_u16(), 500, "{}", failed.text());
-        assert!(failed.set_cookies().is_empty());
+        assert!(failed.set_cookies().is_empty(), "no cookie is set");
         assert!(!failed.text().contains("injected"), "{}", failed.text());
     }
     repair(&app);
@@ -2068,7 +2068,7 @@ async fn a_step_up_or_a_confirmation_that_fails_in_the_server_costs_nothing() {
     break_statement(&app, "UPDATE OF token_hash ON sessions");
     let failed = post(&app, STEP_UP, &browser.write_headers(), Some(&body)).await;
     assert_eq!(failed.status.as_u16(), 500, "{}", failed.text());
-    assert!(failed.set_cookies().is_empty());
+    assert!(failed.set_cookies().is_empty(), "no cookie is set");
     repair(&app);
     // The session lives with its old tokens, nothing was counted, and the code is still good.
     let state = state_of(&app, &browser).await;

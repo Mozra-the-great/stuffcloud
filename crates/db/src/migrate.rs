@@ -80,8 +80,23 @@ pub const MIGRATIONS: &[Migration] = &[
     },
     Migration {
         version: 11,
+        name: "secrets",
+        sql: include_str!("../migrations/0011_secrets.sql"),
+    },
+    Migration {
+        version: 12,
+        name: "totp_encryption",
+        sql: include_str!("../migrations/0012_totp_encryption.sql"),
+    },
+    Migration {
+        version: 13,
+        name: "passkeys",
+        sql: include_str!("../migrations/0013_passkeys.sql"),
+    },
+    Migration {
+        version: 14,
         name: "account_administration",
-        sql: include_str!("../migrations/0011_account_administration.sql"),
+        sql: include_str!("../migrations/0014_account_administration.sql"),
     },
 ];
 
@@ -420,12 +435,15 @@ mod tests {
                 "instance_state",
                 "invitations",
                 "oidc_identities",
+                "passkeys",
                 "password_resets",
+                "plain_text_traces",
                 "recovery_codes",
                 "resources",
                 "schema_migrations",
                 "second_factor_challenges",
                 "second_factor_failures",
+                "secrets",
                 "sessions",
                 "sqlite_sequence",
                 "users"
@@ -459,7 +477,7 @@ mod tests {
             )
             .unwrap();
         let report = migrate(&mut conn, MIGRATIONS).unwrap();
-        assert_eq!(report.applied, vec![9, 10, 11]);
+        assert_eq!(report.applied, vec![9, 10, 11, 12, 13, 14]);
         let provenance: Option<i64> = conn
             .query_row(
                 "SELECT issued_by_token_id FROM api_tokens WHERE name = 'old'",
@@ -523,7 +541,7 @@ mod tests {
         let _ = conn.execute(link, params![2, 1]).unwrap();
         let _ = conn.execute(link, params![3, None::<i64>]).unwrap();
         let report = migrate(&mut conn, MIGRATIONS).unwrap();
-        assert_eq!(report.applied, vec![10, 11]);
+        assert_eq!(report.applied, vec![10, 11, 12, 13, 14]);
         let origins: Vec<(i64, String)> = {
             let mut statement = conn
                 .prepare("SELECT user_id, origin FROM password_resets ORDER BY user_id")

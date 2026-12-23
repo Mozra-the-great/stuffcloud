@@ -118,7 +118,20 @@ export const ACCOUNT_PAGES: readonly string[] = [
   '/password-reset',
   '/account',
   '/account/password',
+  '/account/second-factor',
+  '/admin',
+  '/admin/sign-up',
+  '/admin/mail',
+  '/admin/secrets',
+  '/admin/reserved-names',
+  '/admin/token-limits',
+  '/admin/season',
 ];
+
+/** What an admin page may ask for as a dry run (SPEC 10.2), the one query it may send to the API. */
+const SETTINGS_PREFIX = `${API_PREFIX}settings/`;
+const REWRAP = `${API_PREFIX}admin/secrets/rewrap`;
+const DRY_RUN = '?dry_run=true';
 
 /** The login page leads back to one of the account pages; nothing else is put in its address by the app. */
 const LOGIN_QUERIES: ReadonlySet<string> = new Set(
@@ -224,7 +237,8 @@ function exempt(request: RecordedRequest, url: URL, navigations: Navigations): b
 
 /**
  * The exemption for the account pages (#141, ADR 0028): a `fetch` of a page whose own address is one of
- * `ACCOUNT_PAGES`, to `/api/v1/…` of the same origin, without a query string. It may be a write with a
+ * `ACCOUNT_PAGES`, to `/api/v1/…` of the same origin, without a query string (an admin page may add
+ * exactly `?dry_run=true` to a write of a settings group or of the stored secrets). It may be a write with a
  * body. A tool page, a frame inside one, the service worker, another origin, another path and a query
  * string stay violations, and a watched file must not be in such a request either.
  */
@@ -238,7 +252,11 @@ function isAccountCall(request: RecordedRequest, url: URL, appOrigin: string): b
     ACCOUNT_PAGES.includes(page.pathname) &&
     url.origin === appOrigin &&
     url.pathname.startsWith(API_PREFIX) &&
-    url.search === ''
+    (url.search === '' ||
+      (url.search === DRY_RUN &&
+        (url.pathname.startsWith(SETTINGS_PREFIX) || url.pathname === REWRAP) &&
+        page.pathname.startsWith('/admin/') &&
+        request.method !== 'GET'))
   );
 }
 

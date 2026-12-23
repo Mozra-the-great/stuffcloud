@@ -4,7 +4,9 @@
   /api/v1/admin/users/{login}`, on the host `stuffcloud-app user list|get|put`). Disabling ends the
   account's sessions, API tokens, sign-in challenges, reset link and invitations at once; enabling gives
   none of them back. The last admin who can log in stays, nobody changes their own account, and a change
-  needs a session that just confirmed its password, never an API token (ADR 0032).
+  needs a session that just confirmed its password, never an API token (ADR 0033). A disabled account cannot
+  log in with a passkey either; its passkeys work again once it is enabled. A refused attempt to take the last
+  admin or to change the own account is counted and written to the audit log.
 
 ### Changed
 - The audit log keeps the value before and after a change of an account's role or state. (#39)

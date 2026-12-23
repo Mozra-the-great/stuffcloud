@@ -6,19 +6,23 @@
   import Password from '../src/account/pages/Password.svelte';
   import PasswordReset from '../src/account/pages/PasswordReset.svelte';
   import Register from '../src/account/pages/Register.svelte';
+  import SecondFactor from '../src/account/second-factor/SecondFactor.svelte';
+  import Admin from '../src/admin/Admin.svelte';
   import type { SessionStore } from '../src/account/session.ts';
   import { provideNavigate } from '../src/app/context.ts';
   import type { Router } from '../src/app/router/router.svelte.ts';
 
   /** An account page with a store of its own, and the parts of the shell it needs. */
   interface Props {
-    page: 'login' | 'account' | 'register' | 'reset' | 'password';
+    page: 'login' | 'account' | 'register' | 'reset' | 'password' | 'factor' | 'admin';
     session: SessionStore;
     router: Router;
     query?: string;
+    /** The last segment of the address of an admin page. */
+    admin?: string | undefined;
   }
 
-  let { page, session, router, query = '' }: Props = $props();
+  let { page, session, router, query = '', admin }: Props = $props();
   provideNavigate(() => untrack(() => router));
 </script>
 
@@ -32,6 +36,10 @@
     <PasswordReset {session} />
   {:else if page === 'password'}
     <Password {session} />
+  {:else if page === 'factor'}
+    <SecondFactor {session} />
+  {:else if page === 'admin'}
+    <Admin {session} params={admin === undefined ? {} : { page: admin }} />
   {:else}
     <Account {session} />
   {/if}

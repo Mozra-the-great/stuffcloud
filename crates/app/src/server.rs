@@ -24,12 +24,19 @@ use crate::mail_api::{FEATURES_PATH, RESET_REQUEST_PATH, get_features, request_p
 use crate::middleware::{
     observe, panic_response, problems_for_bare_errors, security_headers, timeout,
 };
+use crate::passkey_api::{
+    PASSKEY_LOGIN_OPTIONS_PATH, PASSKEY_LOGIN_PATH, PASSKEY_OPTIONS_PATH, PASSKEY_PATH,
+    PASSKEY_STEP_UP_OPTIONS_PATH, PASSKEY_STEP_UP_PATH, PASSKEYS_PATH, add_passkey,
+    begin_passkey_login, begin_passkey_registration, begin_passkey_step_up, delete_passkey,
+    get_passkey, list_passkeys, login_passkey, put_passkey, step_up_passkey,
+};
 use crate::problem::{Problem, ProblemKind};
 use crate::second_factor::{
     LOGIN_SECOND_FACTOR_PATH, RECOVERY_CODES_PATH, SECOND_FACTOR_PATH, STEP_UP_PATH,
     TOTP_CONFIRM_PATH, TOTP_PATH, begin_totp, confirm_totp, disable_totp, get_second_factor,
     login_second_factor, regenerate_recovery_codes, step_up,
 };
+use crate::secrets_api::{REWRAP_PATH, SECRETS_PATH, get_secrets_status, rewrap_secrets};
 use crate::sessions::{SESSION_PATH, SESSIONS_PATH, delete_session, delete_sessions, get_session};
 use crate::settings::{
     APPEARANCE_PATH, RESERVED_NAMES_PATH, SIGNUP_PATH, SMTP_PATH, TOKENS_SETTINGS_PATH,
@@ -69,7 +76,7 @@ fn v1(path: &str) -> String {
 /// Reads of the settings groups the client needs before it logs in are `public` (the API is
 /// LAN-only and these hold no secret, ADR 0010 decision 4); every write needs the permission
 /// of its area. A settings group that may hold anything private (the `smtp` group: the server,
-/// the login and the reference to the password) declares `admin:settings:read` for its `GET`.
+/// the login and where the password comes from) declares `admin:settings:read` for its `GET`.
 ///
 /// Logging in, registering, redeeming a reset link and asking for one by e-mail are `public`
 /// (they are how a client gets an account or a session); they still pass the `Origin` and CSRF
@@ -84,9 +91,9 @@ fn v1(path: &str) -> String {
 ///
 /// A password reset link for an account is `Requirement::StepUp(admin:users:write)` (#299): it
 /// turns whoever holds it into a lasting interactive session of a person, so only a browser
-/// session that entered its password a moment ago may ask, never a time-limited API token.
+/// session that confirmed its password or a passkey a moment ago may ask, never a time-limited API token.
 ///
-/// So is every change of a person's role or state (ADR 0032): whoever makes an admin makes a lasting
+/// So is every change of a person's role or state (ADR 0033): whoever makes an admin makes a lasting
 /// one, so an API token with `admin:users:write` would otherwise be a way round the rule above.
 ///
 /// For the same reason every write of the settings groups `smtp` and `signup` is
@@ -94,6 +101,12 @@ fn v1(path: &str) -> String {
 /// the reset mail goes (a server of one's own receives every reset link), the `signup` group
 /// whether anyone may register a lasting account. The other settings groups turn nobody into a
 /// session or an account and stay `admin:settings:write`.
+///
+/// Setting, replacing and clearing a write-only secret (#152) is a write of its group and has the
+/// requirement of that group. Encrypting the stored secrets again under a new key
+/// (`POST /admin/secrets/rewrap`) is `admin:settings:write` as ADR 0010 says: it shows no secret,
+/// changes no value and sends nothing anywhere, so a token can be used to schedule it. The state of
+/// the secrets (counts per key id, never a value) needs `admin:settings:read`.
 fn table(endpoints: Endpoints) -> Endpoints {
     let read_settings = Requirement::Permit(Permission::new(Area::AdminSettings, Level::Read));
     let write_settings = Requirement::Permit(Permission::new(Area::AdminSettings, Level::Write));
@@ -166,10 +179,48 @@ fn table(endpoints: Endpoints) -> Endpoints {
         .get(&v1(SMTP_PATH), read_settings, get_smtp)
         .put(&v1(SMTP_PATH), step_up_settings, put_smtp)
         .delete(&v1(SMTP_PATH), step_up_settings, delete_smtp)
+        .get(&v1(SECRETS_PATH), read_settings, get_secrets_status)
+        .post(&v1(REWRAP_PATH), write_settings, rewrap_secrets)
         .get(&v1(APPEARANCE_PATH), Requirement::Public, get_appearance)
         .put(&v1(APPEARANCE_PATH), write_settings, put_appearance)
         .delete(&v1(APPEARANCE_PATH), write_settings, delete_appearance);
-    token_table(endpoints)
+    token_table(passkey_table(endpoints))
+}
+
+/// The routes of passkeys (A-04, ADR 0031). A login is public like the one with a password. Adding
+/// or removing a passkey changes how the account is protected: the start of a registration and a
+/// removal need a fresh step-up, and only the session that started a registration can finish it.
+fn passkey_table(endpoints: Endpoints) -> Endpoints {
+    let read_account = Requirement::Permit(Permission::new(Area::Account, Level::Read));
+    let write_account = Requirement::Permit(Permission::new(Area::Account, Level::Write));
+    let step_up_account = Requirement::StepUp(Permission::new(Area::Account, Level::Write));
+    endpoints
+        .post(
+            &v1(PASSKEY_LOGIN_OPTIONS_PATH),
+            Requirement::Public,
+            begin_passkey_login,
+        )
+        .post(&v1(PASSKEY_LOGIN_PATH), Requirement::Public, login_passkey)
+        .post(
+            &v1(PASSKEY_STEP_UP_OPTIONS_PATH),
+            Requirement::Session,
+            begin_passkey_step_up,
+        )
+        .post(
+            &v1(PASSKEY_STEP_UP_PATH),
+            Requirement::Session,
+            step_up_passkey,
+        )
+        .post(
+            &v1(PASSKEY_OPTIONS_PATH),
+            step_up_account,
+            begin_passkey_registration,
+        )
+        .post(&v1(PASSKEYS_PATH), Requirement::Session, add_passkey)
+        .get(&v1(PASSKEYS_PATH), read_account, list_passkeys)
+        .get(&v1(PASSKEY_PATH), read_account, get_passkey)
+        .put(&v1(PASSKEY_PATH), write_account, put_passkey)
+        .delete(&v1(PASSKEY_PATH), step_up_account, delete_passkey)
 }
 
 /// The routes of API tokens and service accounts (A-08, ADR 0023): creating, changing and

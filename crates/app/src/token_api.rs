@@ -30,6 +30,7 @@ use axum::response::{IntoResponse, Response};
 use stuffcloud_core::api_token::{ServiceAccountSpec, TokenSpec};
 use stuffcloud_db::{User, WriteContext};
 
+use crate::access::note_refused_write;
 use crate::auth::Authentication;
 use crate::problem::{Problem, ProblemBody, ProblemKind};
 use crate::resource::{
@@ -143,14 +144,28 @@ where
 }
 
 /// Runs a write of the request `parts` on the blocking pool, while its session or token still
-/// holds ([`AppState::db_as`]).
+/// holds ([`AppState::db_as`]). A refusal that the operation marks ([`Problem::refused_by`]) is counted
+/// and audited in the same job, so also for a dry run and a client that hung up (#367).
 pub(crate) async fn write<T, F>(state: &AppState, parts: &Parts, operation: F) -> Result<T, Problem>
 where
     T: Send + 'static,
     F: FnOnce(&stuffcloud_db::Database) -> Result<T, Problem> + Send + 'static,
 {
+    let caller = Authentication::of(parts);
+    let user_id = caller.user().map(|user| user.id);
+    let in_job = state.clone();
     state
-        .db_as(&Authentication::of(parts), move |db| Ok(operation(db)))
+        .db_as(&caller, move |db| {
+            let outcome = operation(db);
+            if let (Some(user_id), Err(problem)) = (user_id, &outcome)
+                && let Some(rule) = problem.refusal()
+            {
+                // With the plain handle: that of the caller would refuse the row of a token that
+                // ended meanwhile.
+                note_refused_write(&in_job, &in_job.database(), user_id, rule);
+            }
+            Ok(outcome)
+        })
         .await?
 }
 

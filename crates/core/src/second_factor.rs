@@ -9,7 +9,7 @@
 //!   [`MAX_CHALLENGE_FAILURES`] wrong codes and for one success, at most
 //!   [`MAX_CHALLENGES_PER_USER`] open at a time per account.
 //! - **Step-up** is a mark on a session: the person entered the password (and the second factor)
-//!   again at `stepped_up_at`. It counts for [`STEP_UP_MS`]; [`step_up_active`] is the one place
+//!   again, or confirmed a passkey, at `stepped_up_at`. It counts for [`STEP_UP_MS`]; [`step_up_active`] is the one place
 //!   that says whether it still does. Which routes need it is declared with the route
 //!   (`Requirement::StepUp` in [`crate::policy`]).
 //! - **Wrong codes in a row** are counted per account and for good (ADR 0020 addendum, #283): the
@@ -228,7 +228,7 @@ pub const fn step_up_active(stepped_up_at: Option<i64>, now: i64) -> bool {
 
 /// Until when a session counts as freshly authenticated at `now` (Unix milliseconds), or `None`
 /// when it does not any more. The person proved who they are when the session was created (the
-/// password, and the second factor if the account has one) and at every step-up, so the latest of
+/// password, and the second factor if the account has one, or a passkey) and at every step-up, so the latest of
 /// these proofs starts the window of [`STEP_UP_MS`]. A step-up always comes after the login, so
 /// its mark counts whenever there is one, also when the clock was set back in between and the
 /// mark is the smaller number (#305): right after a step-up the session is fresh until

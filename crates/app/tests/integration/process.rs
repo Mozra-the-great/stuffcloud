@@ -217,7 +217,7 @@ mod lifecycle {
     /// The first admin's password in the lifecycle test.
     const ADMIN_PASSWORD: &str = "a root passphrase for the test";
 
-    fn start(data: &Path, bootstrap: &Path, port: u16) -> Child {
+    fn start(data: &Path, bootstrap: &Path, port: u16, extra: &[(&str, &str)]) -> Child {
         command()
             .arg("serve")
             .env("STUFFCLOUD_APP_URL", "http://stuff.localhost:8080")
@@ -230,6 +230,7 @@ mod lifecycle {
             // the process.
             .env("STUFFCLOUD_ARGON2_MEMORY_KIB", "7168")
             .env("STUFFCLOUD_ARGON2_ITERATIONS", "5")
+            .envs(extra.iter().copied())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .spawn()
@@ -334,7 +335,7 @@ Connection: close
         .unwrap();
 
         let port = free_port();
-        let mut child = start(&data, &bootstrap, port);
+        let mut child = start(&data, &bootstrap, port, &[]);
         wait_ready(&mut child, port);
         let address: SocketAddr = format!("127.0.0.1:{port}").parse().unwrap();
         let answer = raw_http(
@@ -397,7 +398,7 @@ Connection: close
         )
         .unwrap();
         let port = free_port();
-        let mut child = start(&data, &bootstrap, port);
+        let mut child = start(&data, &bootstrap, port, &[]);
         wait_ready(&mut child, port);
         let address: SocketAddr = format!("127.0.0.1:{port}").parse().unwrap();
         let answer = raw_http(
@@ -418,5 +419,123 @@ Connection: close
             "{second:?}"
         );
         assert!(!second.iter().any(|m| m == "first start: bootstrap applied"));
+    }
+
+    /// #152: with a wrong, a broken or no secrets key the app starts and serves, and its log says
+    /// which secret is unavailable and never what was in the key.
+    #[test]
+    fn a_secrets_key_that_does_not_work_never_stops_the_app() {
+        const CANARY: &str = "canary-in-a-broken-key-file";
+        let dir = tempfile::tempdir().unwrap();
+        let data = dir.path().join("data");
+        std::fs::create_dir(&data).unwrap();
+        let bootstrap = dir.path().join("bootstrap.json");
+        std::fs::write(&bootstrap, r#"{"version":1,"settings":{}}"#).unwrap();
+        {
+            let db = stuffcloud_db::Database::open(&data.join("stuffcloud.sqlite3")).unwrap();
+            let _ = db.migrate().unwrap();
+            crate::secrets::store_smtp(&db, &crate::common::vault(&[("k0", 7)]));
+        }
+        let broken = dir.path().join("broken");
+        std::fs::write(&broken, CANARY).unwrap();
+        let other = dir.path().join("other");
+        std::fs::write(&other, crate::common::key_file(&[("k0", 8)])).unwrap();
+        let name = "STUFFCLOUD_SECRETS_KEY_FILE";
+        for (extra, bad_key, reason) in [
+            (vec![], false, "the instance has no secrets key"),
+            (
+                vec![(name, broken.to_str().unwrap())],
+                true,
+                "the secrets key of the instance is not valid",
+            ),
+            (
+                vec![(name, other.to_str().unwrap())],
+                false,
+                "it does not decrypt (another key with the same id, stored bytes or a server changed in the database, or an older format)",
+            ),
+        ] {
+            let port = free_port();
+            let mut child = start(&data, &bootstrap, port, &extra);
+            wait_ready(&mut child, port);
+            let address: SocketAddr = format!("127.0.0.1:{port}").parse().unwrap();
+            let answer = raw_http(
+                address,
+                "GET /api/v1/features HTTP/1.1\r\nHost: stuff.localhost\r\nConnection: close\r\n\r\n",
+            );
+            assert!(
+                answer.contains(r#"{"mail":false,"password_min_length":12,"passkeys":true}"#),
+                "{answer}"
+            );
+            let (code, lines) = stop(child);
+            assert_eq!(code, Some(0));
+            let log = messages(&lines);
+            assert_eq!(
+                log.iter()
+                    .any(|line| line.starts_with("the secrets key is not usable")),
+                bad_key,
+                "{log:?}"
+            );
+            let unavailable: Vec<_> = lines
+                .iter()
+                .filter(|line| {
+                    line["fields"]["message"]
+                        .as_str()
+                        .unwrap_or_default()
+                        .starts_with("a stored secret is unavailable")
+                })
+                .collect();
+            assert_eq!(unavailable.len(), 1, "{log:?}");
+            assert_eq!(unavailable[0]["fields"]["reason"], reason);
+            assert_eq!(unavailable[0]["fields"]["key"], "smtp");
+            assert!(!format!("{lines:?}").contains(CANARY));
+        }
+    }
+
+    /// #350: a start without a key warns that TOTP secrets are plain text, the next one with a key
+    /// encrypts them, and the one without that key says how many accounts cannot use their app.
+    #[test]
+    fn a_start_with_a_key_encrypts_the_totp_secrets() {
+        let dir = tempfile::tempdir().unwrap();
+        let data = dir.path().join("data");
+        std::fs::create_dir(&data).unwrap();
+        let bootstrap = dir.path().join("bootstrap.json");
+        std::fs::write(&bootstrap, r#"{"version":1,"settings":{}}"#).unwrap();
+        let open = || stuffcloud_db::Database::open(&data.join("stuffcloud.sqlite3")).unwrap();
+        {
+            let db = open();
+            let _ = db.migrate().unwrap();
+            let kind = stuffcloud_core::session::UserKind::Person;
+            let role = stuffcloud_core::session::Role::User;
+            let user = db.create_user("alice", kind, role, None, 1).unwrap();
+            let secret = stuffcloud_core::totp::Secret::from_bytes([5; 20]);
+            let _started = db.begin_totp(user.id, &secret, None, 1).unwrap();
+        }
+        let keys = dir.path().join("keys");
+        std::fs::write(&keys, crate::common::key_file(&[("k1", 1)])).unwrap();
+        let name = "STUFFCLOUD_SECRETS_KEY_FILE";
+        let plain = "no secrets key is configured, so the TOTP secrets";
+        let lost = "the TOTP secrets of these accounts do not open";
+        for (extra, warned, encrypted) in [
+            (vec![], vec![plain], false),
+            (vec![(name, keys.to_str().unwrap())], vec![], true),
+            (vec![], vec![lost, plain], true),
+        ] {
+            let port = free_port();
+            let mut child = start(&data, &bootstrap, port, &extra);
+            wait_ready(&mut child, port);
+            let (code, lines) = stop(child);
+            assert_eq!(code, Some(0));
+            let log = messages(&lines);
+            for text in [plain, lost] {
+                assert_eq!(
+                    log.iter().any(|line| line.starts_with(text)),
+                    warned.contains(&text)
+                );
+            }
+            let stored = open().totp_secrets().unwrap();
+            assert_eq!(stored.len(), 1);
+            assert_eq!(stored[0].form != stuffcloud_db::TotpForm::Plain, encrypted);
+            assert_eq!(open().has_plain_text().unwrap(), !encrypted);
+        }
     }
 }

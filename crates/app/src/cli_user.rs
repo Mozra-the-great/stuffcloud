@@ -1,4 +1,4 @@
-//! `stuffcloud-app user ...`: the accounts of persons, as the operator (A-09, ADR 0032). The same
+//! `stuffcloud-app user ...`: the accounts of persons, as the operator (A-09, ADR 0033). The same
 //! documents and rules as the API ([`crate::admin_accounts`]), except that the operator has no
 //! account and so no own one to protect; the last usable admin stays here too.
 

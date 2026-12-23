@@ -10,6 +10,7 @@
   import { changePassword, type PasswordResult } from '../changes.ts';
   import { failureText } from '../failure.ts';
   import { firstWrong, newPasswordErrors, type FieldErrors } from '../new-password.ts';
+  import { readFeatures } from '../offers.ts';
   import { ACCOUNT_PATH, loginPath, PASSWORD_PATH } from '../paths.ts';
   import { sharedSession, type Failure, type SessionStore } from '../session.ts';
   import AccountForm from './AccountForm.svelte';
@@ -39,6 +40,7 @@
   let repeated = $state('');
   let errors = $state.raw<FieldErrors>({});
   let notice = $state.raw<'code-wrong' | Failure | undefined>();
+  let minimum = $state<number | undefined>();
   let open = true;
 
   const message = $derived(notice === undefined ? '' : textOf(notice));
@@ -73,6 +75,9 @@
 
   onMount(() => {
     void check();
+    void readFeatures(session).then((features) => {
+      minimum = features?.passwordMinLength;
+    });
     return (): void => {
       open = false;
     };
@@ -122,6 +127,7 @@
         return showFields(result.fields);
       case 'wait':
       case 'locked':
+      case 'app-unavailable':
       case 'unreachable':
       case 'refused':
         notice = result;
@@ -210,12 +216,13 @@
               }}
               bind:value={current}
             />
-            <NewPassword bind:password bind:repeated {errors} onedit={edited} />
+            <NewPassword {minimum} bind:password bind:repeated {errors} onedit={edited} />
           </AccountForm>
         </div>
       {:else}
         <div class="form">
           <CodeStep
+            working={t('password.working')}
             methods={METHODS}
             bind:method
             onsubmit={confirm}
@@ -239,16 +246,16 @@
 <style>
   p {
     margin: 0;
-    max-width: 60ch;
+    max-width: var(--k-prose-measure);
   }
 
   .form {
     width: 100%;
-    max-width: 420px;
+    max-width: var(--sc-form-width);
   }
 
   p a {
     text-decoration: underline;
-    text-underline-offset: 3px;
+    text-underline-offset: var(--k-space-1);
   }
 </style>

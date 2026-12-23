@@ -264,51 +264,86 @@ async fn audit_denial(state: &AppState, user_id: i64, requirement: Requirement, 
         | Requirement::Issue(permission) => Some(permission),
         Requirement::Session | Requirement::Public => None,
     };
-    if !state
-        .denial_audit()
-        .admit((user_id, permission, denial.code()))
-    {
+    let key = (user_id, permission, denial.code());
+    if !state.denial_audit().admit(key) {
         return;
     }
     let (kind, level) = audit_subject(requirement);
-    let key = format!("{level}:{}", denial.code());
-    let who = actor(user_id);
-    let now = state.now_millis();
+    let text = format!("{level}:{}", denial.code());
+    let in_job = state.clone();
     // It waits for the write lock like every write that must not get lost: a skipped row would be a
-    // refusal nobody finds later (ADR 0005, #357). A failure is logged by `Problem::internal`; the
-    // refusal stands either way.
+    // refusal nobody finds later (ADR 0005, #357).
     let _written = state
-        .db(move |db| db.record_security_event(Some(&who), ACCESS_DENIED, kind, &key, now))
+        .db(move |db| {
+            write_denial(&in_job, db, &key, kind, &text);
+            Ok(())
+        })
         .await;
+}
+
+/// Writes the audit row of a refusal that the limit admitted under `key`, and tells the limit what
+/// became of it: a row that was not written gives the key back (#367). The refusal stands either way.
+fn write_denial(state: &AppState, db: &Database, key: &DenialKey, kind: &str, text: &str) {
+    let who = actor(key.0);
+    match db.record_security_event(Some(&who), ACCESS_DENIED, kind, text, state.now_millis()) {
+        Ok(()) => state.denial_audit().succeeded(),
+        Err(error) => {
+            state.denial_audit().failed(key);
+            // Logs it.
+            let _logged = Problem::database(&error);
+        }
+    }
 }
 
 /// The rule name of a write that was refused because the API token of its request lost a permission
 /// while the request ran (`DbError::PermissionsReduced`, #334).
 pub const PERMISSIONS_REDUCED: &str = "permissions_reduced";
 
-/// Counts such a refusal and writes it to the audit log, with the limit of every other refusal: once
-/// a minute per account and rule, whatever the number of its tokens and routes (#342). It runs in the
-/// blocking job of the write, with the plain handle `db`, so a client that hangs up leaves the same
-/// trace (#354).
-pub(crate) fn note_reduced(state: &AppState, db: &Database, user_id: i64) {
-    state.metrics().record_rejection(PERMISSIONS_REDUCED);
-    if !state
-        .denial_audit()
-        .admit((user_id, None, PERMISSIONS_REDUCED))
-    {
-        return;
+/// The rule name of a change or rotation of a token that the requesting token did not make (#317).
+pub const FOREIGN_TOKEN: &str = "foreign_token";
+
+/// The rule name of a create, change or rotation of a token that may do more than its issuer, or
+/// that would outlive the API token that asks for it.
+pub const BEYOND_ISSUER: &str = "beyond_issuer";
+
+/// The rule name of a create, change or rotation that lies beyond the requesting token as it is when
+/// the write runs: it was narrowed (also only its expiry) or the other token widened meanwhile.
+pub const ISSUER_NARROWED: &str = "issuer_narrowed";
+
+/// The rule name of a request through the admin routes that would issue a person's token.
+pub const PERSON_TOKEN: &str = "person_token";
+
+/// The rule name of a change that would take the last usable admin (ADR 0033).
+pub const LAST_ADMIN: &str = "last_admin";
+
+/// The rule name of a change of the role or the state of the account that asks for it (ADR 0033).
+pub const OWN_ACCOUNT: &str = "own_account";
+
+/// The audit `kind` and the level text of a write that `rule` refused.
+fn refused_subject(rule: &str) -> (&'static str, &'static str) {
+    if [LAST_ADMIN, OWN_ACCOUNT].contains(&rule) {
+        ("admin:users", "write")
+    } else {
+        ("token", "use")
     }
-    let key = format!("use:{PERMISSIONS_REDUCED}");
-    let written = db.record_security_event(
-        Some(&actor(user_id)),
-        ACCESS_DENIED,
-        "token",
-        &key,
-        state.now_millis(),
-    );
-    if let Err(error) = written {
-        // Logs it; the refusal stands either way.
-        let _logged = Problem::database(&error);
+}
+
+/// Counts a write that was refused by `rule` after the guard had let it in, and writes it to the audit
+/// log, with the limit of every other refusal: once a minute per account and rule, whatever the number
+/// of its tokens and routes (#342). It runs in the blocking job of the write, with the plain handle
+/// `db`, so a client that hangs up leaves the same trace (#354). `rule` is one of the names above,
+/// never anything from the request.
+pub(crate) fn note_refused_write(
+    state: &AppState,
+    db: &Database,
+    user_id: i64,
+    rule: &'static str,
+) {
+    state.metrics().record_rejection(rule);
+    let key = (user_id, None, rule);
+    if state.denial_audit().admit(key) {
+        let (kind, level) = refused_subject(rule);
+        write_denial(state, db, &key, kind, &format!("{level}:{rule}"));
     }
 }
 
@@ -341,7 +376,7 @@ pub fn problem_for(denial: Denial, requirement: Requirement) -> Problem {
         Denial::StepUpRequired => Problem::with_detail(
             ProblemKind::StepUpRequired,
             format!(
-                "this needs a recent confirmation of your password: POST /api/v1/auth/step-up first ({needed})"
+                "this needs a recent confirmation of your password or a passkey: POST /api/v1/auth/step-up or /api/v1/auth/step-up/passkey first ({needed})"
             ),
         ),
     }
@@ -456,8 +491,8 @@ pub fn permissions_markdown(declared: &[Declared]) -> String {
          Every operation of the OpenAPI document declares one requirement: `public` (nobody has to\n\
          log in), `session` (a browser session of a person; no token, no anonymous client) or a\n\
          permission from the matrix. `with step-up` means a browser session that has confirmed its\n\
-         password (and second factor) in the last five minutes, by logging in or by\n\
-         `POST /api/v1/auth/step-up`; an older session gets 403 `step-up-required`, a token never\n\
+         password (and second factor) or a passkey in the last five minutes, by logging in, by\n\
+         `POST /api/v1/auth/step-up` or `POST /api/v1/auth/step-up/passkey`; an older session gets 403 `step-up-required`, a token never\n\
          passes (A-05, ADR 0020). `with step-up for a session` (creating, changing and rotating\n\
          API tokens) asks the same of a browser session, while an API token passes with the\n\
          permission; it grants only what it has itself (A-08, ADR 0023).\n\
@@ -507,6 +542,23 @@ mod tests {
     }
 
     #[test]
+    fn a_refused_write_is_named_like_a_refusal_of_the_guard() {
+        let accounts = Requirement::StepUp(Permission::new(Area::AdminUsers, Level::Write));
+        for rule in [LAST_ADMIN, OWN_ACCOUNT] {
+            assert_eq!(refused_subject(rule), audit_subject(accounts), "{rule}");
+        }
+        for rule in [
+            PERMISSIONS_REDUCED,
+            FOREIGN_TOKEN,
+            BEYOND_ISSUER,
+            ISSUER_NARROWED,
+            PERSON_TOKEN,
+        ] {
+            assert_eq!(refused_subject(rule), ("token", "use"), "{rule}");
+        }
+    }
+
+    #[test]
     fn the_matrix_policy_is_the_core_decision() {
         let admin = Account {
             login: "a",
@@ -521,6 +573,36 @@ mod tests {
             MatrixPolicy.decide(&Subject::Anonymous, write_settings()),
             Decision::Deny(Denial::Unauthenticated)
         );
+    }
+
+    /// #367: a row that could not be written gives its key back, and the first one that is written ends
+    /// the pause that this starts.
+    #[test]
+    fn a_written_row_ends_the_pause_after_a_failed_one() {
+        let state = crate::state::tests::state_without_schema();
+        let db = state.database();
+        let before = std::time::Instant::now();
+        let key: DenialKey = (7, None, FOREIGN_TOKEN);
+        assert!(state.denial_audit().admit(key));
+        // There is no table yet.
+        write_denial(&state, &db, &key, "token", "use:foreign_token");
+        assert!(!state.denial_audit().admit_at(key, before));
+        let _version = db.migrate().unwrap();
+        write_denial(&state, &db, &key, "token", "use:foreign_token");
+        let rows: Vec<_> = db
+            .audit_log()
+            .unwrap()
+            .into_iter()
+            .map(|row| (row.actor, row.action, row.kind, row.key))
+            .collect();
+        let written = (
+            Some("user:7".to_owned()),
+            ACCESS_DENIED.to_owned(),
+            "token".to_owned(),
+            "use:foreign_token".to_owned(),
+        );
+        assert_eq!(rows, [written]);
+        assert!(state.denial_audit().admit_at(key, before));
     }
 
     #[test]

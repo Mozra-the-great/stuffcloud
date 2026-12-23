@@ -5,14 +5,16 @@ use std::sync::{Arc, Barrier};
 
 use proptest::prelude::*;
 use stuffcloud_core::account::Email;
+use stuffcloud_core::passkey::{PasskeyId, PasskeyName};
 use stuffcloud_core::scope::Scopes;
 use stuffcloud_core::session::{Role, Timeouts};
 use stuffcloud_core::token::Token;
 
 use super::*;
 use crate::{
-    CheckedLogin, InvitationOutcome, IssuedSecret, MailedReset, NewAccount, NewSession,
-    PasswordLogin, ResetIssue, ServiceWrite, TokenFields, TokenHash, TokenWrite, token_hash,
+    CheckedLogin, InvitationOutcome, IssuedSecret, MailedReset, NewAccount, NewPasskey, NewSession,
+    PasskeyAddition, PasskeyRemoval, PasskeyUse, PasskeyUseOutcome, PasswordLogin, ResetIssue,
+    Rotation, ServiceWrite, TokenFields, TokenHash, TokenWrite, token_hash,
 };
 
 const T: Timeouts = Timeouts {
@@ -661,6 +663,7 @@ fn a_disabled_account_gets_no_way_in() {
         challenge: &hash(11),
         verified: STORED,
         rehash: Some("other"),
+        rp_id: None,
     };
     assert!(matches!(
         db.complete_password_login(&attempt, &T, LATER),
@@ -695,6 +698,84 @@ fn a_disabled_account_gets_no_way_in() {
         db.complete_password_login(&attempt, &T, LATER),
         Ok(PasswordLogin::Session(_))
     ));
+}
+
+/// The passkey of a disabled account stays, logs nobody in and changes nothing, not even its
+/// counter; the operator can still remove it.
+#[test]
+fn a_passkey_of_a_disabled_account_logs_nobody_in() {
+    let (_dir, db) = db();
+    let alice = person(&db, "alice", Role::User);
+    let session = db
+        .create_session(&new_session(&alice, 10), &T, NOW)
+        .unwrap();
+    assert!(!read(&db, "alice").second_factor);
+    let id = PasskeyId::from_bytes([1; 16]);
+    let added = db
+        .add_passkey(
+            &NewPasskey {
+                user_id: alice.id,
+                public_id: id,
+                credential_id: vec![1; 16],
+                public_key: vec![1],
+                user_handle: vec![7; 64],
+                rp_id: "app.example.com".to_owned(),
+                name: PasskeyName::parse("Phone").unwrap(),
+                sign_count: 0,
+                backup_eligible: false,
+                backed_up: false,
+                transports: vec![],
+            },
+            &[],
+            session.id,
+            &Rotation {
+                token_hash: hash(12),
+                csrf_hash: hash(13),
+            },
+            NOW,
+        )
+        .unwrap();
+    let PasskeyAddition::Added { passkey, .. } = added else {
+        panic!("the passkey was not stored");
+    };
+    assert!(read(&db, "alice").second_factor, "a passkey is one");
+    let log_in = |sign_count| {
+        db.complete_passkey_login(
+            &PasskeyUse {
+                passkey_id: passkey.id,
+                user_id: alice.id,
+                sign_count,
+                backed_up: false,
+            },
+            None,
+            &new_session(&alice, 20),
+            &T,
+            LATER,
+        )
+        .unwrap()
+    };
+
+    let _ended = done(&put(&db, "alice", off(Role::User)));
+    let rows = db.audit_log().unwrap().len();
+    assert_eq!(log_in(5), PasskeyUseOutcome::Gone);
+    assert_eq!(db.passkeys(alice.id).unwrap(), [*passkey.clone()]);
+    assert_eq!(db.audit_log().unwrap().len(), rows);
+    assert_eq!(ways_in(&db, alice.id), 0);
+    // It has a password, so this is not its last way to log in, disabled or not.
+    assert!(matches!(
+        db.delete_passkey(
+            alice.id,
+            id,
+            None,
+            &Preconditions::default(),
+            None,
+            &ctx(true)
+        ),
+        Ok(PasskeyRemoval::Deleted { .. })
+    ));
+
+    let _ended = done(&put(&db, "alice", USER));
+    assert!(matches!(log_in(5), PasskeyUseOutcome::Accepted(_)));
 }
 
 #[test]

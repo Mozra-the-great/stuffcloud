@@ -16,6 +16,8 @@ export interface Seen {
   readonly url: string;
   readonly token: string | null;
   readonly body: string;
+  /** The version a write is based on: `If-Match`, or `new` for `If-None-Match: *`. */
+  readonly based: string | undefined;
 }
 
 export function json(
@@ -85,9 +87,17 @@ export interface FakeServer {
   readonly seen: Seen[];
   /** Adds answers for `operation` (`GET /auth/session`), taken in order; the last one stays. */
   readonly on: (operation: string, ...steps: readonly Step[]) => void;
-  /** The calls so far, without the questions of the login page and the profile (see `seen` for those). */
+  /** The calls so far, without what the pages only read to show it (see `seen` for those). */
   readonly operations: () => string[];
 }
+
+/** Read by the pages to show it; no test of a write is about them. */
+const SHOWN: ReadonlySet<string> = new Set([
+  'GET /settings/signup',
+  'GET /features',
+  'GET /account',
+  'GET /account/second-factor',
+]);
 
 export function fakeServer(): FakeServer {
   const steps = new Map<string, Step[]>();
@@ -101,6 +111,9 @@ export function fakeServer(): FakeServer {
       url: request.url,
       token: request.headers.get('x-csrf-token'),
       body: await request.text(),
+      based:
+        request.headers.get('if-match') ??
+        (request.headers.get('if-none-match') === '*' ? 'new' : undefined),
     });
     const queue = steps.get(operation);
     const step = queue !== undefined && queue.length > 1 ? queue.shift() : queue?.[0];
@@ -118,10 +131,7 @@ export function fakeServer(): FakeServer {
     on: (operation, ...added) => {
       steps.set(operation, [...added]);
     },
-    operations: () =>
-      seen
-        .map((call) => call.operation)
-        .filter((name) => name !== 'GET /settings/signup' && name !== 'GET /account'),
+    operations: () => seen.map((call) => call.operation).filter((name) => !SHOWN.has(name)),
   };
 }
 
@@ -155,6 +165,20 @@ export function profile(more: Readonly<Record<string, unknown>> = {}): Response 
   });
 }
 
+/** The state of the second factor. */
+export function factor(
+  totp: 'off' | 'pending' | 'active',
+  more: Readonly<Record<string, unknown>> = {},
+): Response {
+  return json({
+    totp,
+    recovery_codes_remaining: totp === 'active' ? 10 : 0,
+    failed_attempts: 0,
+    enabled_at: totp === 'active' ? '2026-12-20T12:00:00Z' : null,
+    ...more,
+  });
+}
+
 /** A response that arrives when the test says so. */
 export function later(): {
   readonly answer: Promise<Response>;
@@ -165,4 +189,27 @@ export function later(): {
     send = resolve;
   });
   return { answer, send };
+}
+
+/** A settings group as `GET` answers it. */
+export function group(value: object, etag = '"v1"', updated = '2026-12-20T08:00:00Z'): Response {
+  return json(withMeta(value, etag, updated));
+}
+
+function withMeta(value: object, etag: string, updated: string): object {
+  return { ...value, meta: { id: 'x', etag, created_at: updated, updated_at: updated } };
+}
+
+/** The answer to a write of a settings group. */
+export function written(
+  result: 'created' | 'updated' | 'unchanged' | 'deleted',
+  value?: object,
+  etag = '"v2"',
+): Response {
+  return json({
+    result,
+    dry_run: false,
+    diff: [],
+    ...(value === undefined ? {} : { resource: withMeta(value, etag, '2026-12-21T08:00:00Z') }),
+  });
 }

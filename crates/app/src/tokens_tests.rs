@@ -511,7 +511,7 @@ fn a_token_is_created_once_with_its_secret() {
     let again = put_token(&db, &ask, &wanted, &other).unwrap();
     assert_eq!(again.result, WriteChange::Unchanged);
     assert_eq!(again.secret, None);
-    assert!(again.diff.is_empty());
+    assert!(again.diff.is_empty(), "nothing differs");
     assert_eq!(
         db.find_token(&token_hash(other.token()), NOW).unwrap(),
         TokenLookup::Unknown
@@ -705,6 +705,61 @@ fn a_token_grants_only_what_it_has() {
     assert_eq!(
         revoke_token(&db, &narrow).unwrap().result,
         WriteChange::Deleted
+    );
+}
+
+/// #367: what is refused because of who asks is marked for the audit log, what is refused for
+/// everybody is not. A token may ask for an expiry up to its own.
+#[test]
+fn a_refusal_because_of_the_issuer_names_its_rule() {
+    let (_dir, db) = database();
+    let owner = person(&db, "alice", Role::User);
+    let token = |expires_at: Option<i64>| Grantor::Token {
+        has: Scopes::parse(["sites:read"]).unwrap().iter().collect(),
+        expires_at,
+        token_id: 1,
+        token_hash: hash_of(1),
+    };
+    let ask = |grantor: &Grantor, scope: &str, expires_at: Option<i64>| {
+        let scopes: Vec<Permission> = Scopes::parse([scope]).unwrap().iter().collect();
+        let limits = TokenLimits::default();
+        check(grantor, &owner, &scopes, expires_at, &limits, NOW)
+            .map_err(|problem| (problem.kind(), problem.refusal()))
+    };
+    let invalid = |rule| Err((ProblemKind::ValidationFailed, rule));
+    let beyond = Some("beyond_issuer");
+    let until = Some(NOW + 10);
+    let expiring = token(until);
+    let lasting = token(None);
+    let session = session_of(Role::User);
+    for grantor in [&expiring, &lasting, &session] {
+        assert_eq!(
+            ask(grantor, "admin:zones:read", until),
+            Err((ProblemKind::Forbidden, beyond)),
+            "{grantor:?}"
+        );
+        // An expiry in the past is nobody's.
+        assert_eq!(ask(grantor, "sites:read", Some(NOW)), invalid(None));
+        assert_eq!(ask(grantor, "sites:read", until), Ok(()));
+    }
+    assert_eq!(
+        ask(&expiring, "sites:read", Some(NOW + 11)),
+        invalid(beyond)
+    );
+    assert_eq!(ask(&expiring, "sites:read", None), invalid(beyond));
+    // As long as the issuer is not longer: this one is refused because the moment is over.
+    assert_eq!(
+        ask(&token(Some(NOW)), "sites:read", Some(NOW)),
+        invalid(None)
+    );
+    for grantor in [&lasting, &session, &Grantor::Operator] {
+        assert_eq!(ask(grantor, "sites:read", None), Ok(()), "{grantor:?}");
+        assert_eq!(ask(grantor, "sites:read", Some(NOW + 11)), Ok(()));
+    }
+    // The operator may, but the role of the owner may not.
+    assert_eq!(
+        ask(&Grantor::Operator, "admin:zones:read", None),
+        invalid(None)
     );
 }
 
@@ -1007,7 +1062,7 @@ fn a_token_that_made_tokens_takes_them_when_revoked_or_rotated() {
         &secret_from([5; 32]),
     )
     .unwrap();
-    assert!(plain.cascaded.is_empty());
+    assert!(plain.cascaded.is_empty(), "nothing else is revoked");
     assert!(
         serde_json::to_value(&plain)
             .unwrap()
@@ -1023,7 +1078,7 @@ fn a_token_that_made_tokens_takes_them_when_revoked_or_rotated() {
     )
     .unwrap();
     assert_eq!(revoked.cascaded.len(), 2);
-    assert!(live_names(&db).is_empty());
+    assert!(live_names(&db).is_empty(), "no token is left");
     let none = TokenWritten {
         cascaded: Vec::new(),
         ..revoked
@@ -1107,7 +1162,7 @@ fn every_token_of_an_account_goes_with_what_it_made() {
         ProblemKind::NotFound
     );
     let _ = revoke_all_tokens(&db, &Owner::Login("root".to_owned()), &ctx(false)).unwrap();
-    assert!(live_names(&db).is_empty());
+    assert!(live_names(&db).is_empty(), "no token is left");
 }
 
 #[test]
@@ -1438,7 +1493,7 @@ fn service_accounts_through_the_shared_operations() {
     )
     .unwrap();
     assert_eq!(same.result, WriteChange::Unchanged);
-    assert!(same.diff.is_empty());
+    assert!(same.diff.is_empty(), "nothing differs");
     let stale = Preconditions {
         if_match: Some(Condition::parse("\"0123\"").unwrap()),
         if_none_match: None,
@@ -1524,7 +1579,8 @@ fn service_accounts_refuse_persons_and_unknown_logins() {
         list_service_accounts(&db)
             .unwrap()
             .service_accounts
-            .is_empty()
+            .is_empty(),
+        "no service account is left"
     );
 }
 

@@ -21,6 +21,12 @@ export const ALICE = {
 export const INVITATION = 'ab'.repeat(32);
 export const RESET_LINK = 'cd'.repeat(32);
 
+/** The secret of an enrolment, and the recovery codes made with it. */
+export const TOTP_SECRET = 'STUFFBOX'.repeat(4);
+export const RECOVERY_CODES: readonly string[] = 'KLMNPQRSTU'
+  .split('')
+  .map((letter) => Array.from({ length: 4 }, () => letter.repeat(4)).join('-'));
+
 /** The challenge of the second step. */
 export const CHALLENGE = 'c'.repeat(64);
 
@@ -58,6 +64,34 @@ export function wrongField(field: string, code = 'invalid_value'): Answer {
   return { ...rest, body: { ...(body as object), errors: [{ pointer: `/${field}`, code }] } };
 }
 
+/** The settings groups the admin area writes; for some a write needs a fresh step-up (ADR 0026). */
+export type Group = 'signup' | 'smtp' | 'reserved-names' | 'tokens' | 'appearance';
+const STEP_UP_GROUPS: ReadonlySet<string> = new Set<Group>(['signup', 'smtp']);
+const SETTINGS = /^(GET|PUT|DELETE) \/settings\/(signup|smtp|reserved-names|tokens|appearance)$/;
+
+interface Stored {
+  readonly value: Readonly<Record<string, unknown>>;
+  readonly version: number;
+}
+
+/** The password of the mail server, as somebody types it into the form. */
+export const SMTP_PASSWORD = 'MAILBOXES'.repeat(3);
+
+/** A mail server with a stored password. */
+export const SMTP = {
+  host: 'smtp.example.com',
+  port: 587,
+  security: 'starttls',
+  username: 'stuffcloud',
+  password: { stored: true },
+  from: 'noreply@example.com',
+  from_name: null,
+} as const;
+
+function isStored(secret: unknown): boolean {
+  return typeof secret === 'object' && secret !== null && 'stored' in secret;
+}
+
 type Body<Name extends keyof components['schemas']> = components['schemas'][Name];
 
 export class AccountApi {
@@ -65,11 +99,24 @@ export class AccountApi {
   signedIn = false;
   /** Whether the account has a second factor. */
   secondFactor = false;
-  /** Who may register; `undefined` while no admin has written the setting (then `invite-only` holds). */
-  signup: Body<'SignupMode'> | undefined;
+  /** Whether a set-up of one was started and not finished. */
+  enrolling = false;
+  /** Wrong codes in a row since the last right one. */
+  failedAttempts = 0;
+  /** The role of the account. */
+  role: Body<'Role'> = 'user';
+  /** The settings groups that were written. */
+  readonly #settings = new Map<string, Stored>([
+    ['appearance', { value: { season: 'off' }, version: 1 }],
+  ]);
+  #versions = 1;
+  /** The keys for secrets; the first one is active. None: secrets cannot be stored. */
+  keys: string[] = ['2026-12'];
+  /** The key the SMTP password is encrypted with. */
+  smtpKey = '2026-12';
   /** Whether the instance sends mail. */
   mail = true;
-  /** Whether the session has confirmed its password lately; a password change needs that. */
+  /** Whether the session has confirmed its password or a passkey lately; a password change needs that. */
   fresh = false;
   /** The password that works right now. */
   password: string = ALICE.password;
@@ -80,11 +127,36 @@ export class AccountApi {
   readonly #origin: string;
   readonly #planned = new Map<string, Planned[]>();
   #generation = 0;
-  #codes = 8;
+  /** How many recovery codes are left. */
+  codesLeft = 8;
   readonly #spent = new Set<string>();
 
   constructor(origin: string) {
     this.#origin = origin;
+  }
+
+  /** Who may register; `undefined` while no admin has written the setting (then `invite-only` holds). */
+  get signup(): Body<'SignupMode'> | undefined {
+    return this.setting('signup')?.['mode'] as Body<'SignupMode'> | undefined;
+  }
+
+  set signup(mode: Body<'SignupMode'> | undefined) {
+    this.write('signup', mode === undefined ? undefined : { mode });
+  }
+
+  /** What a settings group holds; `undefined` while it was never written. */
+  setting(group: Group): Readonly<Record<string, unknown>> | undefined {
+    return this.#settings.get(group)?.value;
+  }
+
+  /** Writes a settings group as somebody else would: with a new version. `undefined` removes it. */
+  write(group: Group, value: Readonly<Record<string, unknown>> | undefined): void {
+    if (value === undefined) {
+      this.#settings.delete(group);
+    } else {
+      this.#versions += 1;
+      this.#settings.set(group, { value, version: this.#versions });
+    }
   }
 
   async install(context: BrowserContext): Promise<void> {
@@ -114,7 +186,9 @@ export class AccountApi {
   async #handle(route: Route): Promise<void> {
     const request = route.request();
     const { pathname } = new URL(request.url());
-    if (pathname === APPEARANCE_SETTING) {
+    // The season of the shell is the fixture's; only the admin page of the setting talks to the mock.
+    const { pathname: page } = new URL(request.frame().url());
+    if (pathname === APPEARANCE_SETTING && page !== '/admin/season') {
       await route.fallback();
       return;
     }
@@ -143,17 +217,29 @@ export class AccountApi {
     if (request.method() !== 'GET' && token !== this.token) {
       return problem(403, 'csrf-rejected', 'the CSRF token does not match');
     }
+    const [, method, group] = SETTINGS.exec(operation) ?? [];
+    if (method !== undefined && group !== undefined) {
+      return this.#setting(method, group as Group, request);
+    }
     switch (operation) {
       case 'GET /auth/session':
         return { status: 200, body: this.#state() };
-      case 'GET /settings/signup':
-        return this.signup === undefined
-          ? problem(404, 'not-found')
-          : { status: 200, body: { mode: this.signup } };
+      case 'GET /admin/secrets':
+      case 'POST /admin/secrets/rewrap':
+        return this.#secrets(request);
       case 'GET /features':
-        return { status: 200, body: { mail: this.mail } satisfies Body<'Features'> };
+        return {
+          status: 200,
+          body: { mail: this.mail, password_min_length: 12 } satisfies Body<'Features'>,
+        };
       case 'GET /account':
         return this.#profile();
+      case 'GET /account/second-factor':
+      case 'POST /account/totp':
+      case 'POST /account/totp/confirm':
+      case 'POST /account/recovery-codes':
+      case 'DELETE /account/totp':
+        return this.signedIn ? this.#manage(operation, request) : problem(401, 'unauthenticated');
       case 'POST /auth/register':
         return this.#register(request.postDataJSON() as Body<'RegisterRequest'>);
       case 'POST /auth/password-reset/request':
@@ -180,6 +266,154 @@ export class AccountApi {
         this.unknown.push(operation);
         return problem(404, 'not-found');
     }
+  }
+
+  #reason(): string {
+    return this.keys.length === 0 ? 'key_not_configured' : 'key_missing';
+  }
+
+  /** The stored secrets (#152): the state of the keys, and encrypting again with the active one. */
+  #secrets(request: Request): Answer {
+    if (!this.signedIn) {
+      return problem(401, 'unauthenticated');
+    }
+    if (this.role !== 'admin') {
+      return problem(403, 'forbidden');
+    }
+    const [active] = this.keys;
+    const stored = isStored(this.setting('smtp')?.['password']);
+    const usable = this.keys.includes(this.smtpKey);
+    if (request.method() === 'GET') {
+      const ids = new Set([...this.keys, ...(stored ? [this.smtpKey] : [])]);
+      return {
+        status: 200,
+        body: {
+          writable: active !== undefined,
+          active_key: active ?? null,
+          reason: active === undefined ? 'key_not_configured' : null,
+          keys: [...ids].map((id) => ({
+            id,
+            configured: this.keys.includes(id),
+            secrets: stored && id === this.smtpKey ? 1 : 0,
+          })),
+          unavailable:
+            stored && !usable
+              ? [{ kind: 'settings', key: 'smtp', field: 'password', reason: this.#reason() }]
+              : [],
+        },
+      };
+    }
+    if (active === undefined) {
+      return problem(409, 'secrets-not-configured');
+    }
+    const dry = new URL(request.url()).searchParams.get('dry_run') === 'true';
+    const rewrapped = stored && usable && this.smtpKey !== active ? 1 : 0;
+    if (!dry && rewrapped === 1) {
+      this.smtpKey = active;
+    }
+    return {
+      status: 200,
+      body: { dry_run: dry, active_key: active, rewrapped, failed: stored && !usable ? 1 : 0 },
+    };
+  }
+
+  /** A settings group (SPEC 10.2): conditional writes, dry runs and what they answer. */
+  #setting(method: string, group: Group, request: Request): Answer {
+    const stored = this.#settings.get(group);
+    const answer = (value: Stored): Record<string, unknown> => ({
+      ...value.value,
+      meta: {
+        ...(isStored(value.value['password'])
+          ? {
+              secrets: {
+                password: {
+                  state: this.keys.includes(this.smtpKey) ? 'available' : 'unavailable',
+                  set_at: '2026-12-18T10:00:00Z',
+                  key_id: this.smtpKey,
+                  ...(this.keys.includes(this.smtpKey) ? {} : { reason: this.#reason() }),
+                },
+              },
+            }
+          : {}),
+        id: 'e'.repeat(8),
+        etag: `"v${String(value.version)}"`,
+        created_at: '2026-12-01T08:00:00Z',
+        updated_at: '2026-12-20T08:00:00Z',
+      },
+    });
+    if (group === 'smtp' && (!this.signedIn || this.role !== 'admin')) {
+      return this.signedIn ? problem(403, 'forbidden') : problem(401, 'unauthenticated');
+    }
+    if (method === 'GET') {
+      return stored === undefined
+        ? problem(404, 'not-found')
+        : { status: 200, body: answer(stored) };
+    }
+    if (!this.signedIn) {
+      return problem(401, 'unauthenticated');
+    }
+    if (this.role !== 'admin') {
+      return problem(403, 'forbidden');
+    }
+    if (STEP_UP_GROUPS.has(group) && !this.fresh) {
+      return problem(403, 'step-up-required');
+    }
+    const headers = request.headers();
+    const current = stored === undefined ? undefined : `"v${String(stored.version)}"`;
+    const [match, noneMatch] = [headers['if-match'], headers['if-none-match']];
+    if ((match === undefined) === (noneMatch === undefined)) {
+      throw new Error(`${group}: a write names the version it is based on, one way`);
+    }
+    if (match === undefined ? stored !== undefined : match !== current) {
+      return problem(412, 'precondition-failed');
+    }
+    const dry = new URL(request.url()).searchParams.get('dry_run') === 'true';
+    if (method === 'DELETE') {
+      if (!dry) {
+        this.write(group, undefined);
+      }
+      return { status: 200, body: { result: 'deleted', dry_run: dry, diff: [] } };
+    }
+    let value = request.postDataJSON() as Readonly<Record<string, unknown>>;
+    const secret = value['password'];
+    if (isStored(secret) && stored !== undefined && stored.value['host'] !== value['host']) {
+      return problem(409, 'secret-needs-reentry');
+    }
+    const typed = typeof secret === 'object' && secret !== null && 'value' in secret;
+    if (typed) {
+      if (this.keys[0] === undefined) {
+        return problem(409, 'secrets-not-configured');
+      }
+      // The value goes in and never comes out.
+      value = { ...value, password: { stored: true } };
+      if (!dry) {
+        this.smtpKey = this.keys[0];
+      }
+    }
+    const names = value['names'];
+    const bad = Array.isArray(names)
+      ? names.findIndex((name) => !/^[a-z0-9-]{3,63}$/.test(String(name)))
+      : -1;
+    if (bad >= 0) {
+      return wrongField(`names/${String(bad)}`);
+    }
+    if (!typed && stored !== undefined && JSON.stringify(stored.value) === JSON.stringify(value)) {
+      return {
+        status: 200,
+        body: { result: 'unchanged', dry_run: dry, diff: [], resource: answer(stored) },
+      };
+    }
+    const result = stored === undefined ? 'created' : 'updated';
+    if (!dry) {
+      this.write(group, value);
+    }
+    const written = dry
+      ? { value, version: this.#versions + 1 }
+      : (this.#settings.get(group) ?? { value, version: 0 });
+    return {
+      status: result === 'created' && !dry ? 201 : 200,
+      body: { result, dry_run: dry, diff: [], resource: answer(written) },
+    };
   }
 
   #login({ login, password }: components['schemas']['LoginRequest']): Answer {
@@ -209,7 +443,7 @@ export class AccountApi {
       body: {
         login: ALICE.login,
         email: ALICE.email,
-        role: 'user',
+        role: this.role,
         kind: 'person',
         created_at: '2026-01-05T12:00:00Z',
         has_password: true,
@@ -272,6 +506,75 @@ export class AccountApi {
     };
   }
 
+  /** The second factor of the account (ADR 0020). */
+  #manage(operation: string, request: Request): Answer {
+    if (operation === 'GET /account/second-factor') {
+      return {
+        status: 200,
+        body: {
+          totp: this.secondFactor ? 'active' : this.enrolling ? 'pending' : 'off',
+          enabled_at: this.secondFactor ? '2026-12-20T12:00:00Z' : null,
+          recovery_codes_remaining: this.secondFactor ? this.codesLeft : 0,
+          failed_attempts: this.failedAttempts,
+        } satisfies Body<'SecondFactorState'>,
+      };
+    }
+    if (operation === 'POST /account/totp/confirm') {
+      if (!this.enrolling) {
+        return problem(409, 'conflict');
+      }
+      if ((request.postDataJSON() as { code: string }).code !== ALICE.code) {
+        return wrongField('code');
+      }
+      this.enrolling = false;
+      this.secondFactor = true;
+      this.codesLeft = RECOVERY_CODES.length;
+      this.#generation += 1;
+      return {
+        status: 200,
+        body: {
+          codes: [...RECOVERY_CODES],
+          csrf_token: this.token,
+          generated_at: '2026-12-22T12:00:00Z',
+        },
+      };
+    }
+    if (!this.fresh) {
+      return problem(403, 'step-up-required');
+    }
+    if (operation === 'POST /account/totp') {
+      if (this.secondFactor) {
+        return problem(409, 'conflict');
+      }
+      this.enrolling = true;
+      return {
+        status: 201,
+        body: {
+          secret: TOTP_SECRET,
+          uri: `otpauth://totp/stuff.example:alice?secret=${TOTP_SECRET}&issuer=stuff.example&algorithm=SHA1&digits=6&period=30`,
+          issuer: 'stuff.example',
+          algorithm: 'SHA1',
+          digits: 6,
+          period: 30,
+          expires_at: '2026-12-22T12:15:00Z',
+        },
+      };
+    }
+    if (!this.secondFactor) {
+      return problem(operation === 'DELETE /account/totp' ? 404 : 409, 'conflict');
+    }
+    if (operation === 'POST /account/recovery-codes') {
+      this.codesLeft = RECOVERY_CODES.length;
+      return {
+        status: 200,
+        body: { codes: [...RECOVERY_CODES], generated_at: '2026-12-22T12:00:00Z' },
+      };
+    }
+    this.secondFactor = false;
+    this.#generation += 1;
+    return { status: 200, body: { csrf_token: this.token } };
+  }
+
   #change(body: { current_password: string; new_password: string }): Answer {
     if (!this.signedIn) {
       return problem(401, 'unauthenticated');
@@ -295,9 +598,9 @@ export class AccountApi {
       return problem(401, 'invalid-credentials');
     }
     if (recovery) {
-      this.#codes -= 1;
+      this.codesLeft -= 1;
     }
-    return this.#enter(recovery ? { recovery_codes_remaining: this.#codes } : {});
+    return this.#enter(recovery ? { recovery_codes_remaining: this.codesLeft } : {});
   }
 
   #enter(more: Partial<SessionState>): Answer {
@@ -322,7 +625,7 @@ export class AccountApi {
     return {
       authenticated: true,
       csrf_token: this.token,
-      user: { login: ALICE.login, role: 'user', kind: 'person' },
+      user: { login: ALICE.login, role: this.role, kind: 'person' },
       session: {
         created_at: '2026-12-22T09:30:00Z',
         idle_expires_at: '2026-12-29T09:30:00Z',

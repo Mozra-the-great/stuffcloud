@@ -1,4 +1,4 @@
-//! The accounts of persons as an admin manages them (A-09, ADR 0032): the writable shape (role and
+//! The accounts of persons as an admin manages them (A-09, ADR 0033): the writable shape (role and
 //! state), the query of the list, and the rule that an instance never loses its last usable admin.
 //!
 //! The query string carries free text (the search), so unlike [`crate::query`] its values are

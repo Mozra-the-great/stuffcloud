@@ -1,4 +1,4 @@
-# ADR 0032: Account administration: role and state as one resource, the last usable admin stays
+# ADR 0033: Account administration: role and state as one resource, the last usable admin stays
 
 - Status: Accepted
 - Date: 2026-12-23
@@ -8,7 +8,8 @@
 - Follows [ADR 0010](0010-api-first-and-configuration-as-code.md) (resources),
   [ADR 0005](0005-auth-model.md) (a local break-glass admin), [ADR 0023](0023-api-tokens.md),
   [ADR 0025](0025-step-up-for-admin-reset-links.md) and
-  [ADR 0026](0026-step-up-for-mail-and-sign-up-settings.md) (what a token must not reach)
+  [ADR 0026](0026-step-up-for-mail-and-sign-up-settings.md) (what a token must not reach),
+  [ADR 0031](0031-passkeys.md) (passkeys)
 
 ## Context
 
@@ -28,7 +29,8 @@ first. Three things can go wrong here for good: an instance without an admin who
    it keeps its own resource, has no state and is deleted instead.
 2. **The last usable admin stays.** A usable admin is a person with the role `admin`, active, with a
    password: the local break-glass admin of ADR 0005. Service accounts (their tokens expire and log
-   nobody in), disabled accounts and accounts without a password do not count. A write that would take
+   nobody in), disabled accounts and accounts without a password do not count; a passkey does not replace the
+   password here, because it is bound to the host of the app address and is dead when that changes. A write that would take
    the last one is refused with `409 last-admin`, for the API and for the host command alike. The check
    and the write are one immediate SQLite transaction, so two admins who remove each other at the same
    moment, in one process or two, leave one.
@@ -41,14 +43,17 @@ first. Three things can go wrong here for good: an instance without an admin who
    tokens with everything they made (also for other accounts), open sign-in challenges, the reset link
    and the pending invitations the account created. What it made with a session and what belongs to the
    instance, such as service accounts and their tokens, stays. **Enabling gives nothing of it back**:
-   the password and the second factor work again, everything else is made anew.
+   the password, the authenticator and the passkeys work again, everything else is made anew.
 5. **A disabled account looks like a wrong password.** Its password is read as if there were none, so
    the login does the work of an unknown account (one Argon2id check against the dummy hash), counts in
    the same throttles and gives the same answer. The rule sits below every way in rather than in each of
    them: the one function that starts a session refuses a disabled account whatever proved the person
-   (passkeys and OIDC come through it), a token is not written for one, and no reset link is issued
+   (a passkey, later OIDC), a token is not written for one, and no reset link is issued
    (the admin gets `409 conflict`; the public request by mail answers as always). A login whose
-   password was already checked when the account was disabled fails too.
+   password was already checked when the account was disabled fails too. A right passkey of a disabled account
+   is answered and counted exactly like one that was removed, and its counter does not move. Open passkey
+   ceremonies need no rule of their own: a second step ends with its sign-in challenge, a step-up and a
+   registration with their session, a login that names nobody is checked when it is finished.
 6. **A change needs a session that just proved its password**: `Requirement::StepUp(admin:users:write)`,
    never an API token. Whoever makes an admin makes a lasting one, so a token with `admin:users:write`
    would otherwise be a way round ADR 0025. It covers every write of the resource, disabling included,
@@ -72,6 +77,11 @@ first. Three things can go wrong here for good: an instance without an admin who
     account to protect but with the rule of the last admin. A test keeps them in step with the OpenAPI
     document.
 
+11. **A refused change leaves a trace** ([ADR 0023](0023-api-tokens.md), addendum #367): `last-admin` and
+    `own-account` are counted in `stuffcloud_auth_rejections_total{reason}` (`last_admin`, `own_account`) and
+    audited as `access.denied` (`admin:users`, `write:<rule>`), at most once a minute per account and rule.
+    ADR 0023 leaves a 409 out as a mistake; here it is what an attempt to lock the owner out looks like.
+
 ## Consequences
 
 Positive
@@ -81,7 +91,7 @@ Positive
 
 Negative
 - The only admin cannot step down without making another one first, not even on the host.
-- An admin without a password (OIDC or passkey only, when they come) does not count: an instance keeps one
+- An admin without a password (passkey only, or OIDC when it comes) does not count: an instance keeps one
   local admin, as ADR 0005 requires.
 - A token with `admin:users:write` can still make a service account with the role `admin` (ADR 0023).
   That is no person's session, it is audited, and it cannot use this resource, because only a session
@@ -109,6 +119,6 @@ Negative
 ## Links
 
 - `crates/core/src/admin_account.rs`, `crates/db/src/admin_accounts.rs`,
-  `crates/db/migrations/0011_account_administration.sql`, `crates/app/src/admin_accounts.rs`,
+  `crates/db/migrations/0014_account_administration.sql`, `crates/app/src/admin_accounts.rs`,
   `crates/app/src/cli_user.rs`, `crates/app/tests/integration/users.rs`, `docs/api/problems.md`
   (`last-admin`, `own-account`), `docs/api/permissions.md`

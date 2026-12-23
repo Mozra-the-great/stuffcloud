@@ -141,8 +141,8 @@ pub struct Session {
     pub created_at: i64,
     /// Unix milliseconds of the last recorded use.
     pub last_seen_at: i64,
-    /// When the person last entered the password (and second factor) again on this session
-    /// (step-up, A-05); `None` when never. Whether it still counts is
+    /// When the person last entered the password (and second factor) again on this session, or
+    /// confirmed a passkey (step-up, A-05); `None` when never. Whether it still counts is
     /// `stuffcloud_core::second_factor::step_up_active`; `NO_PROOF` (same module) when a lookup
     /// found the login or the step-up in the future and withdrew it (#331).
     pub stepped_up_at: Option<i64>,
@@ -800,7 +800,8 @@ impl Database {
     /// read decides: an expired session is refused, a login or step-up in the future counts for
     /// nothing, and any other session is valid with its last use as it was. The next lookup tries
     /// again. So a session in use can end by the idle timeout only when no lookup could write for
-    /// that long, less [`TOUCH_INTERVAL_MS`]: it ends too early then, never too late.
+    /// that long, less [`TOUCH_INTERVAL_MS`]: it ends too early then. It ends too late only when
+    /// its recorded use lies ahead (the clock was set back since) and no lookup can write that right.
     /// [`Database::find_session_noting`] says what went wrong.
     ///
     /// # Errors

@@ -52,6 +52,8 @@ export interface Candidate {
   readonly bits: 2 | 4 | 8;
   /** The colour space of the new picture: the numbers its pixels hold mean in it what they meant before. */
   readonly space: PDFObject;
+  /** Whether that space has one component, so that the new picture must have one too (a grey with a profile or a curve of its own). */
+  readonly grey: boolean;
   /** Only for `indexed`. */
   readonly palette?: Palette;
 }
@@ -69,8 +71,9 @@ function filtersOf(context: PDFContext, dict: PDFDict): (string | undefined)[] {
   return entries.map((entry) => lookupAs(context, entry, isName)?.decodeText());
 }
 
-/** Where the header of a profile names its kind of colours, and what it says for red, green and blue. */
+/** Where the header of a profile names its kind of colours, in four letters, and what it says for one component and for three. */
 const PROFILE_COLOURS = 16;
+const PROFILE_GREY = 'GRAY';
 const PROFILE_RGB = 'RGB ';
 
 /** The most that is unpacked to see the first bytes of a profile: the first block of its Flate stream, which can be all of it. */
@@ -91,18 +94,15 @@ function profileHeader(context: PDFContext, profile: PDFObject | undefined): Uin
 }
 
 /**
- * How many components the profile of an `ICCBased` colour space has, for the ones the compressor can keep: three when
- * its header says so too (when it does not, or cannot be read, a reader has to guess what the picture looks like), or
- * four. A grey profile is not one of them: the new picture has three components, and there is no colour space
- * that is known to show the same grey with them.
+ * How many components the profile of an `ICCBased` colour space has: one or three when its header says so too (when it
+ * does not, or cannot be read, a reader has to guess what the picture looks like), or four.
  */
-function profileComponents(context: PDFContext, space: PDFArray): 3 | 4 | undefined {
+function profileComponents(context: PDFContext, space: PDFArray): 1 | 3 | 4 | undefined {
   const profile = lookupAs(context, space.get(1), isStream);
   const count = lookupAs(context, profile?.dict.get(PDFName.of('N')), isNumber)?.asNumber();
-  if (count === 3) {
-    return startsWith(profileHeader(context, profile), PROFILE_COLOURS, PROFILE_RGB)
-      ? 3
-      : undefined;
+  if (count === 1 || count === 3) {
+    const kind = count === 1 ? PROFILE_GREY : PROFILE_RGB;
+    return startsWith(profileHeader(context, profile), PROFILE_COLOURS, kind) ? count : undefined;
   }
   return count === 4 ? 4 : undefined;
 }
@@ -112,7 +112,7 @@ function familyOf(context: PDFContext, space: PDFArray): string | undefined {
   return lookupAs(context, space.get(0), isName)?.decodeText();
 }
 
-/** A colour space the compressor can read, and the samples a pixel has in it: 1 for device grey, 3 for red-green-blue, 4 for inks. */
+/** A colour space the compressor can read, and the samples a pixel has in it: 1 for grey, 3 for red-green-blue, 4 for inks. */
 interface Space {
   readonly components: 1 | 3 | 4;
   /** The entry that names it, as the file has it: a reference stays one, and nothing of a profile is copied. */
@@ -127,6 +127,12 @@ const DEVICE_SPACES: ReadonlyMap<string | undefined, 1 | 3 | 4> = new Map([
   ['DeviceCMYK', 4],
 ]);
 
+/** The spaces with a curve and primaries of their own instead of a profile. */
+const CALIBRATED_SPACES: ReadonlyMap<string | undefined, 1 | 3> = new Map([
+  ['CalGray', 1],
+  ['CalRGB', 3],
+]);
+
 function spaceOf(context: PDFContext, space: PDFObject): Space | undefined {
   const found = context.lookup(space);
   if (found instanceof PDFName) {
@@ -138,29 +144,32 @@ function spaceOf(context: PDFContext, space: PDFObject): Space | undefined {
   }
   const family = familyOf(context, found);
   const components =
-    family === 'CalRGB' ? 3 : family === 'ICCBased' ? profileComponents(context, found) : undefined;
+    family === 'ICCBased' ? profileComponents(context, found) : CALIBRATED_SPACES.get(family);
   return components && { components, space, device: false };
 }
 
-/** How the samples of a picture become colours that a JPEG in RGB can hold. */
+/** How the samples of a picture become those of a JPEG with one component or with three. */
 interface Base {
   readonly components: 1 | 3;
   readonly space: PDFObject;
+  readonly grey: boolean;
 }
 
-const RGB: Base = { components: 3, space: PDFName.of('DeviceRGB') };
-const GREY: Base = { components: 1, space: RGB.space };
+const RGB: Base = { components: 3, space: PDFName.of('DeviceRGB'), grey: false };
+/** Device grey: an equal part of device red, green and blue, which the encoder of the browser can write. */
+const GREY: Base = { components: 1, space: RGB.space, grey: false };
 
 /**
- * The colour space a new RGB picture is given so that every colour stays what it was: a red-green-blue
- * space stays itself (with its profile), and a device grey is an equal part of device red, green and
- * blue. (A grey with a profile or a curve of its own has no such space: `spaceOf` does not take it.)
+ * The colour space the new picture is given so that every colour stays what it was: the one it had,
+ * with its profile, but for a device grey, which becomes device red, green and blue.
  */
 function baseOf(found: Space | undefined): Base | undefined {
-  if (found?.components === 3) {
-    return { components: 3, space: found.space };
+  if (found === undefined || found.components === 4) {
+    return undefined;
   }
-  return found?.components === 1 ? GREY : undefined;
+  const { components, space, device } = found;
+  const grey = components === 1;
+  return grey && device ? GREY : { components, space, grey };
 }
 
 /** The base and the colours of an `Indexed` colour space; `undefined` for one that is not whole, or whose colours are not grey or RGB. */
@@ -328,6 +337,7 @@ export function candidateOf(
           components: 1,
           bits,
           space: indexed.base.space,
+          grey: indexed.base.grey,
           palette: indexed.palette,
         }
       : undefined;
@@ -337,7 +347,7 @@ export function candidateOf(
     return undefined;
   }
   if (only === 'FlateDecode' && found.components === 4) {
-    return { ...picture, coding: 'cmyk', components: 4, bits: 8, space: found.space };
+    return { ...picture, coding: 'cmyk', components: 4, bits: 8, space: found.space, grey: false };
   }
   const base = baseOf(found);
   if (base === undefined) {
@@ -388,9 +398,8 @@ function jpeg2000Of(
   }
   return {
     ...picture,
+    ...base,
     coding: 'jpeg2000',
-    components: base.components,
     bits: 8,
-    space: base.space,
   };
 }

@@ -21,6 +21,12 @@ export const ALICE = {
 export const INVITATION = 'ab'.repeat(32);
 export const RESET_LINK = 'cd'.repeat(32);
 
+/** The secret of an enrolment, and the recovery codes made with it. */
+export const TOTP_SECRET = 'STUFFBOX'.repeat(4);
+export const RECOVERY_CODES: readonly string[] = 'KLMNPQRSTU'
+  .split('')
+  .map((letter) => Array.from({ length: 4 }, () => letter.repeat(4)).join('-'));
+
 /** The challenge of the second step. */
 export const CHALLENGE = 'c'.repeat(64);
 
@@ -65,11 +71,15 @@ export class AccountApi {
   signedIn = false;
   /** Whether the account has a second factor. */
   secondFactor = false;
+  /** Whether a set-up of one was started and not finished. */
+  enrolling = false;
+  /** Wrong codes in a row since the last right one. */
+  failedAttempts = 0;
   /** Who may register; `undefined` while no admin has written the setting (then `invite-only` holds). */
   signup: Body<'SignupMode'> | undefined;
   /** Whether the instance sends mail. */
   mail = true;
-  /** Whether the session has confirmed its password lately; a password change needs that. */
+  /** Whether the session has confirmed its password or a passkey lately; a password change needs that. */
   fresh = false;
   /** The password that works right now. */
   password: string = ALICE.password;
@@ -80,7 +90,8 @@ export class AccountApi {
   readonly #origin: string;
   readonly #planned = new Map<string, Planned[]>();
   #generation = 0;
-  #codes = 8;
+  /** How many recovery codes are left. */
+  codesLeft = 8;
   readonly #spent = new Set<string>();
 
   constructor(origin: string) {
@@ -151,9 +162,18 @@ export class AccountApi {
           ? problem(404, 'not-found')
           : { status: 200, body: { mode: this.signup } };
       case 'GET /features':
-        return { status: 200, body: { mail: this.mail } satisfies Body<'Features'> };
+        return {
+          status: 200,
+          body: { mail: this.mail, password_min_length: 12 } satisfies Body<'Features'>,
+        };
       case 'GET /account':
         return this.#profile();
+      case 'GET /account/second-factor':
+      case 'POST /account/totp':
+      case 'POST /account/totp/confirm':
+      case 'POST /account/recovery-codes':
+      case 'DELETE /account/totp':
+        return this.signedIn ? this.#manage(operation, request) : problem(401, 'unauthenticated');
       case 'POST /auth/register':
         return this.#register(request.postDataJSON() as Body<'RegisterRequest'>);
       case 'POST /auth/password-reset/request':
@@ -272,6 +292,75 @@ export class AccountApi {
     };
   }
 
+  /** The second factor of the account (ADR 0020). */
+  #manage(operation: string, request: Request): Answer {
+    if (operation === 'GET /account/second-factor') {
+      return {
+        status: 200,
+        body: {
+          totp: this.secondFactor ? 'active' : this.enrolling ? 'pending' : 'off',
+          enabled_at: this.secondFactor ? '2026-12-20T12:00:00Z' : null,
+          recovery_codes_remaining: this.secondFactor ? this.codesLeft : 0,
+          failed_attempts: this.failedAttempts,
+        } satisfies Body<'SecondFactorState'>,
+      };
+    }
+    if (operation === 'POST /account/totp/confirm') {
+      if (!this.enrolling) {
+        return problem(409, 'conflict');
+      }
+      if ((request.postDataJSON() as { code: string }).code !== ALICE.code) {
+        return wrongField('code');
+      }
+      this.enrolling = false;
+      this.secondFactor = true;
+      this.codesLeft = RECOVERY_CODES.length;
+      this.#generation += 1;
+      return {
+        status: 200,
+        body: {
+          codes: [...RECOVERY_CODES],
+          csrf_token: this.token,
+          generated_at: '2026-12-22T12:00:00Z',
+        },
+      };
+    }
+    if (!this.fresh) {
+      return problem(403, 'step-up-required');
+    }
+    if (operation === 'POST /account/totp') {
+      if (this.secondFactor) {
+        return problem(409, 'conflict');
+      }
+      this.enrolling = true;
+      return {
+        status: 201,
+        body: {
+          secret: TOTP_SECRET,
+          uri: `otpauth://totp/stuff.example:alice?secret=${TOTP_SECRET}&issuer=stuff.example&algorithm=SHA1&digits=6&period=30`,
+          issuer: 'stuff.example',
+          algorithm: 'SHA1',
+          digits: 6,
+          period: 30,
+          expires_at: '2026-12-22T12:15:00Z',
+        },
+      };
+    }
+    if (!this.secondFactor) {
+      return problem(operation === 'DELETE /account/totp' ? 404 : 409, 'conflict');
+    }
+    if (operation === 'POST /account/recovery-codes') {
+      this.codesLeft = RECOVERY_CODES.length;
+      return {
+        status: 200,
+        body: { codes: [...RECOVERY_CODES], generated_at: '2026-12-22T12:00:00Z' },
+      };
+    }
+    this.secondFactor = false;
+    this.#generation += 1;
+    return { status: 200, body: { csrf_token: this.token } };
+  }
+
   #change(body: { current_password: string; new_password: string }): Answer {
     if (!this.signedIn) {
       return problem(401, 'unauthenticated');
@@ -295,9 +384,9 @@ export class AccountApi {
       return problem(401, 'invalid-credentials');
     }
     if (recovery) {
-      this.#codes -= 1;
+      this.codesLeft -= 1;
     }
-    return this.#enter(recovery ? { recovery_codes_remaining: this.#codes } : {});
+    return this.#enter(recovery ? { recovery_codes_remaining: this.codesLeft } : {});
   }
 
   #enter(more: Partial<SessionState>): Answer {

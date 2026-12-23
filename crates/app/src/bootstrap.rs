@@ -33,6 +33,7 @@ use stuffcloud_core::api_token::{DAY_MS, GrantLimits, Issuer, check_grant};
 use stuffcloud_core::body::{Writable, canonical, parse_writable_value};
 use stuffcloud_core::field::{FieldError, FieldErrorCode, JsonPointer};
 use stuffcloud_core::scope::Permission;
+use stuffcloud_core::secret::{stored_in, values_in};
 use stuffcloud_core::session::Role;
 use stuffcloud_core::settings::{Appearance, ReservedNames, Signup, TokenLimits};
 use stuffcloud_core::smtp::Smtp;
@@ -121,7 +122,16 @@ pub enum BootstrapReport {
 
 fn parse_resource<T: Writable>(value: Value, at: &JsonPointer) -> Result<String, Vec<FieldError>> {
     parse_writable_value::<T>(value)
-        .map(|document| canonical(&document))
+        .and_then(|document| {
+            // The file never holds a secret value, and on the first start nothing is stored yet.
+            let mut errors = values_in(&document);
+            errors.extend(stored_in(&document));
+            if errors.is_empty() {
+                Ok(canonical(&document))
+            } else {
+                Err(errors)
+            }
+        })
         .map_err(|errors| {
             errors
                 .into_iter()
@@ -505,17 +515,23 @@ mod tests {
             .is_ok()
         );
         // A secret value is no part of a configuration file: only a reference.
-        let with_value = json!({
-            "host": "smtp.example.com", "port": 587, "security": "starttls", "username": "u",
-            "password": {"value": "hunter2"}, "from": "noreply@example.com", "from_name": null
-        });
-        assert_eq!(
-            invalid(&json!({"version": 1, "settings": {"smtp": with_value}})),
-            vec![(
-                "/settings/smtp/password".to_owned(),
-                FieldErrorCode::InvalidType
-            )]
-        );
+        // And there is no stored one yet.
+        for (secret, member) in [
+            (json!({"value": "hunter2"}), "value"),
+            (json!({"stored": true}), "stored"),
+        ] {
+            let document = json!({
+                "host": "smtp.example.com", "port": 587, "security": "starttls", "username": "u",
+                "password": secret, "from": "noreply@example.com", "from_name": null
+            });
+            assert_eq!(
+                invalid(&json!({"version": 1, "settings": {"smtp": document}})),
+                vec![(
+                    format!("/settings/smtp/password/{member}"),
+                    FieldErrorCode::InvalidValue
+                )]
+            );
+        }
         // Every missing member is reported at its place.
         let missing = invalid(&json!({"version": 1, "settings": {"smtp": {}}}));
         assert_eq!(missing.len(), 7);

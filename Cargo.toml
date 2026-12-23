@@ -46,6 +46,11 @@ base64 = "0.23.1"
 # Test-only: the keys of the software authenticator (the versions passkey-auth verifies with).
 p256 = { version = "0.14.0", features = ["ecdsa"] }
 ed25519-dalek = "3.0.0"
+# Write-only secrets (#152, ADR 0010 addendum): XChaCha20-Poly1305 of RustCrypto (pure Rust, audited), without its own
+# random source: nonces come from `getrandom` in one place. Base64 of the key file in constant time; memory wiped on drop.
+base64ct = { version = "1.8.3", default-features = false, features = ["alloc"] }
+chacha20poly1305 = { version = "0.11.0", default-features = false, features = ["alloc", "zeroize"] }
+zeroize = { version = "1.9.2", default-features = false, features = ["alloc"] }
 # Password hashing (Argon2id, A-03).
 argon2 = { version = "0.6.0", default-features = false, features = ["alloc", "password-hash", "zeroize"] }
 axum = { version = "0.8.9", default-features = false, features = ["http1", "json", "matched-path", "tokio", "tower-log"] }

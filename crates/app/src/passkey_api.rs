@@ -417,7 +417,10 @@ async fn login_inner(state: &AppState, request: Request<Body>) -> Result<Respons
             note_rejection(state, REASON_PASSKEY_COUNTER, method);
             Err(invalid_passkey())
         }
-        _ => {
+        // The last one is of step-ups only.
+        PasskeyUseOutcome::Gone
+        | PasskeyUseOutcome::ChallengeOver
+        | PasskeyUseOutcome::NoSession => {
             reservation.failed(now);
             note_rejection(state, REASON_PASSKEY_FAILED, method);
             Err(invalid_passkey())
@@ -599,7 +602,8 @@ async fn step_up_inner(state: &AppState, request: Request<Body>) -> Result<Respo
             note_rejection(state, REASON_PASSKEY_COUNTER, method);
             Err(refused_in_session())
         }
-        _ => {
+        // The second one is of logins only.
+        PasskeyUseOutcome::Gone | PasskeyUseOutcome::ChallengeOver => {
             reservation.failed(now);
             note_rejection(state, REASON_PASSKEY_FAILED, method);
             Err(refused_in_session())
@@ -709,7 +713,7 @@ async fn registration_options_inner(
     responses(
         (status = 200, description = "The options for navigator.credentials.create(). Only this session can finish the ceremony, once, within five minutes", body = PasskeyRegistrationOptions),
         (status = 401, description = "Not authenticated", body = ProblemBody, content_type = "application/problem+json"),
-        (status = 403, description = "A browser session is needed (not an API token), and it must have confirmed the password or a passkey recently (step-up-required), or the Origin or CSRF check failed", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 403, description = "A browser session is needed (not an API token), and it must have confirmed its password or a passkey recently (step-up-required), or the Origin or CSRF check failed", body = ProblemBody, content_type = "application/problem+json"),
         (status = 409, description = "The account has the most passkeys it may (limit-reached), or the app address cannot have passkeys (passkeys-unavailable)", body = ProblemBody, content_type = "application/problem+json"),
     ),
 )]
@@ -1033,7 +1037,7 @@ async fn delete_inner(
         (status = 200, description = "Removed (or a dry run). Every other session of the account has ended, and this session got new tokens (both cookies are set, the new CSRF token is in the body). With the last second factor the recovery codes are gone too", body = PasskeyWritten),
         (status = 400, description = "Malformed header or query", body = ProblemBody, content_type = "application/problem+json"),
         (status = 401, description = "Not authenticated, or the session ended while the request was handled (nothing was changed)", body = ProblemBody, content_type = "application/problem+json"),
-        (status = 403, description = "A browser session is needed (not an API token), and it must have confirmed the password or a passkey recently (step-up-required), or the Origin or CSRF check failed", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 403, description = "A browser session is needed (not an API token), and it must have confirmed its password or a passkey recently (step-up-required), or the Origin or CSRF check failed", body = ProblemBody, content_type = "application/problem+json"),
         (status = 404, description = "The account has no passkey with this id", body = ProblemBody, content_type = "application/problem+json"),
         (status = 409, description = "It is the only way left to log in (last-login-method)", body = ProblemBody, content_type = "application/problem+json"),
         (status = 412, description = "If-Match failed", body = ProblemBody, content_type = "application/problem+json"),

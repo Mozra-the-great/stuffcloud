@@ -515,7 +515,7 @@ async fn begin_inner(state: &AppState, request: Request<Body>) -> Result<Respons
     responses(
         (status = 201, description = "A new secret is stored as pending and shown now, once; confirm it with a code from the app, from this session, before `expires_at` (15 minutes; an earlier pending secret is replaced)", body = TotpEnrolment),
         (status = 401, description = "Not authenticated", body = ProblemBody, content_type = "application/problem+json"),
-        (status = 403, description = "A browser session is needed (not an API token), and it must have confirmed the password recently (step-up-required), or the Origin or CSRF check failed", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 403, description = "A browser session is needed (not an API token), and it must have confirmed its password or a passkey recently (step-up-required), or the Origin or CSRF check failed", body = ProblemBody, content_type = "application/problem+json"),
         (status = 409, description = "The account has an active authenticator; remove it first", body = ProblemBody, content_type = "application/problem+json"),
     ),
 )]
@@ -684,7 +684,7 @@ async fn disable_inner(state: &AppState, request: Request<Body>) -> Result<Respo
     responses(
         (status = 200, description = "The authenticator and, without a passkey, the recovery codes are removed; every other session of the account has ended when it was active, and this session got new tokens (both cookies are set, the new CSRF token is in the body; the old session token and CSRF token are dead)", body = RotatedSession),
         (status = 401, description = "Not authenticated, or the session ended while the request was handled (nothing was changed)", body = ProblemBody, content_type = "application/problem+json"),
-        (status = 403, description = "A browser session is needed (not an API token), and it must have confirmed the password recently (step-up-required), or the Origin or CSRF check failed", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 403, description = "A browser session is needed (not an API token), and it must have confirmed its password or a passkey recently (step-up-required), or the Origin or CSRF check failed", body = ProblemBody, content_type = "application/problem+json"),
         (status = 404, description = "The account has no authenticator", body = ProblemBody, content_type = "application/problem+json"),
     ),
 )]
@@ -728,7 +728,7 @@ async fn regenerate_inner(state: &AppState, request: Request<Body>) -> Result<Re
     responses(
         (status = 200, description = "Ten new codes, shown now, once; every earlier code stopped working", body = RecoveryCodes),
         (status = 401, description = "Not authenticated", body = ProblemBody, content_type = "application/problem+json"),
-        (status = 403, description = "A browser session is needed (not an API token), and it must have confirmed the password recently (step-up-required), or the Origin or CSRF check failed", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 403, description = "A browser session is needed (not an API token), and it must have confirmed its password or a passkey recently (step-up-required), or the Origin or CSRF check failed", body = ProblemBody, content_type = "application/problem+json"),
         (status = 409, description = "The account has no active authenticator and no passkey", body = ProblemBody, content_type = "application/problem+json"),
     ),
 )]

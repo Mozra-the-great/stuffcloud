@@ -46,28 +46,10 @@ const ADMIN_SCOPES: [&str; 9] = [
     "moderation:write",
 ];
 
-/// Every declared route that changes something for an authenticated caller, as a request that would
-/// succeed or conflict: the declared path, the method, the path to ask and the body.
-fn write_request(route: &Declared) -> (String, Option<Value>) {
-    let token = json!({"scopes": ["tokens:read"], "expires_at": null});
-    let (path, body) = match (route.path.as_str(), route.method.as_str()) {
-        ("/api/v1/account/password", "POST") => (
-            None,
-            Some(json!({
-                "current_password": PASSPHRASE,
-                "new_password": "a brand new passphrase",
-            })),
-        ),
-        ("/api/v1/auth/step-up", "POST") => (None, Some(json!({"password": PASSPHRASE}))),
-        ("/api/v1/account/totp/confirm", "POST") => (None, Some(json!({"code": "000000"}))),
-        ("/api/v1/account/recovery-codes" | "/api/v1/account/totp", "POST")
-        | (
-            "/api/v1/account/totp"
-            | "/api/v1/auth/session"
-            | "/api/v1/auth/sessions"
-            | "/api/v1/tokens",
-            "DELETE",
-        ) => (None, None),
+/// [`write_request`] for the routes of passkeys: the path to ask (the declared one when it is
+/// `None`) and the body.
+fn passkey_request(path: &str, method: &str) -> (Option<&'static str>, Option<Value>) {
+    match (path, method) {
         ("/api/v1/account/passkeys/options" | "/api/v1/auth/step-up/passkey/options", "POST") => {
             (None, None)
         }
@@ -102,6 +84,38 @@ fn write_request(route: &Declared) -> (String, Option<Value>) {
         ),
         ("/api/v1/account/passkeys/{id}", "PUT") => (Some(PASSKEY), Some(json!({"name": "Mine"}))),
         ("/api/v1/account/passkeys/{id}", "DELETE") => (Some(PASSKEY), None),
+        (path, method) => panic!("{method} {path} writes: say here how to ask it"),
+    }
+}
+
+/// Every declared route that changes something for an authenticated caller, as a request that would
+/// succeed or conflict: the declared path, the method, the path to ask and the body.
+fn write_request(route: &Declared) -> (String, Option<Value>) {
+    let token = json!({"scopes": ["tokens:read"], "expires_at": null});
+    let (path, body) = match (route.path.as_str(), route.method.as_str()) {
+        ("/api/v1/account/password", "POST") => (
+            None,
+            Some(json!({
+                "current_password": PASSPHRASE,
+                "new_password": "a brand new passphrase",
+            })),
+        ),
+        ("/api/v1/auth/step-up", "POST") => (None, Some(json!({"password": PASSPHRASE}))),
+        ("/api/v1/account/totp/confirm", "POST") => (None, Some(json!({"code": "000000"}))),
+        (
+            "/api/v1/account/recovery-codes"
+            | "/api/v1/account/totp"
+            | "/api/v1/admin/secrets/rewrap",
+            "POST",
+        )
+        | (
+            "/api/v1/account/totp"
+            | "/api/v1/auth/session"
+            | "/api/v1/auth/sessions"
+            | "/api/v1/tokens",
+            "DELETE",
+        ) => (None, None),
+        (path, method) if path.contains("/passkey") => passkey_request(path, method),
         ("/api/v1/admin/invitations", "POST") => (None, Some(json!({}))),
         ("/api/v1/admin/invitations/{id}", "DELETE") => (Some("/api/v1/admin/invitations/1"), None),
         ("/api/v1/admin/users/{login}/password-reset", "POST") => {
@@ -253,6 +267,7 @@ fn has_dry_run(route: &Declared) -> bool {
         || route.path.contains("/service-accounts/")
         || route.path.contains("/tokens")
         || route.path.contains("/passkeys/{id}")
+        || route.path.contains("/secrets/")
 }
 
 /// The writes that a token can reach: the others are for browser sessions only (403 for every token).

@@ -288,8 +288,8 @@ Authentication
   `GET /api/v1/account/second-factor` shows the state, how many are left and the wrong codes in a
   row (`failed_attempts`, `last_failed_at`). The TOTP secret is
   stored as text in the database (needed to check a code; it never leaves the enrolment answer
-  and is in no log or audit row), so protect the database and every backup of it; encryption
-  with the secrets key comes with #152. Login: a right password for an account with a second factor
+  and is in no log or audit row), so protect the database and every backup of it; it is
+  not yet encrypted with the secrets key of section 10.2 (ADR 0020 decision 4). Login: a right password for an account with a second factor
   answers `202` with a challenge (5 minutes, 5 wrong codes, single use; a password change, a
   password reset or a change of role ends it) and starts no session;
   `POST /api/v1/auth/login/second-factor` completes it (the use of the code and the new session are one transaction, and an error of the server costs neither the code nor a try, #305; the answer says how many recovery codes are left when one was used, a step-up's too; a wrong code, or an unknown, used-up or expired challenge, is one `401 invalid-credentials`; a paused app is `429` with `Retry-After`, a locked one `403 second-factor-locked`). Wrong codes
@@ -306,7 +306,7 @@ Authentication
   new CSRF token is in the answer). **Step-up**: a route declared
   with `StepUp` (managing the second factor, changing the password, an admin's reset link, writing
   the `smtp` and `signup` settings groups) needs a session that logged in
-  or confirmed its password (and code) with `POST /api/v1/auth/step-up` in the last 5 minutes;
+  or confirmed its password (and code) with `POST /api/v1/auth/step-up`, or a passkey, in the last 5 minutes;
   otherwise `403 step-up-required`; a token never passes. The operator's way back in is `stuffcloud-app
   2fa-reset <login>` (and `2fa-status <login>`, which shows the counts of wrong codes) on the host.
 - **Passkeys** (A-04, ADR 0031; API and host CLI, the web pages follow): user verification is always
@@ -377,7 +377,8 @@ Authentication
   at most one link per 5 minutes and three an hour, and a valid link of an admin or of the host
   command is not replaced;
   admin accounts get no link by mail. Without SMTP the request is `409
-  mail-not-configured` and `GET /api/v1/features` says `"mail": false`. A password change needs the
+  mail-not-configured` and `GET /api/v1/features` says `"mail": false` (it also names the shortest new password,
+  `password_min_length`, #347, and whether passkeys work at the app address). A password change needs the
   current password, ends the account's other sessions and voids an open reset link; it leaves
   the account's API tokens alone. A login whose password check overlaps a reset or a change
   starts nothing once the new password is stored (#307); a password change or a step-up that
@@ -386,6 +387,11 @@ Authentication
   link leaves the address before the page draws and goes into the body of the one request that uses it. Which
   way is offered comes from the API (sign-up mode, `mail`); the pages say which sessions and API tokens end, and
   whether an account exists is said only where the API does (`taken` at a registration).
+- Web page of the second factor (#347): `/account/second-factor` shows the state, sets the authenticator app up (QR code
+  and secret as text), makes new recovery codes and turns the second factor off. Before each of these it says what ends: sessions
+  elsewhere (not with new recovery codes), never API tokens. The secret and the codes are in the memory of the page only and
+  leave with the step that shows them. When the answer to the first code is lost, the page finds out what became of it and leads to
+  new recovery codes. The step-up is asked for when the server wants one.
 - A request writes only while its session or API token still holds: the write transaction looks it
   up again, and one that was ended, revoked, rotated or expired while the request ran (its body
   arrived slowly, say) gets 401 and changes nothing, an idempotent write or a dry run included (#327).
@@ -410,8 +416,8 @@ Authentication
   no reminders, no self-service reset; an admin resets instead, and nothing else changes. The
   settings group `smtp` (`/api/v1/settings/smtp`) holds the host, port, security (`starttls`, `tls`,
   or `none` for a local mail catcher, never with a login), the username, the password as a
-  reference to deployment configuration (`{"ref": "STUFFCLOUD_SECRET_SMTP"}`; write-only values
-  come with [#152](https://github.com/Mozra-the-great/stuffcloud/issues/152)) and the sender. Writing
+  reference to deployment configuration (`{"ref": "STUFFCLOUD_SECRET_SMTP"}`) or a write-only
+  value (section 10.2) and the sender. Writing
   the group (`PUT`, `DELETE`) needs a browser session with a fresh step-up, never an API token: it
   decides where every reset link goes (#320, ADR 0026). Mail
   is plain text in German or English, with no remote image and no tracking, queued in memory (never
@@ -435,7 +441,7 @@ Library candidates (license must be verified per version before adoption):
 | PDF | images to PDF, PDF to images | pdf-lib (JPEG as it is, other formats decoded by the browser), pdf.js; the browser's own encoders for PNG/JPEG/WebP (no new dependency; ADR 0013 addendum, T-11) |
 | PDF | set/remove password | qpdf 12.2 as WASM (`@neslinesli93/qpdf-wasm`, Apache-2.0 inside an ISC wrapper): AES-256, owner password and rights, read-back check of every file written; loads lazily with progress (ADR 0018, T-12) |
 | PDF | view/edit/strip metadata | pdf-lib in place (Info dictionary, XMP rewritten to match, strip removes every unreachable object); XMP read with the converter's XML reader (ADR 0018, T-12) |
-| PDF | compress | **light method, measured in spike T-13 (ADR 0022)**: in a worker, every JPEG or raw RGB/grey picture is shrunk to the preset's resolution (low 220, medium 150, high 100 dpi, found from the page descriptions) and saved again as a JPEG with the browser's encoder, only when clearly smaller and above a PSNR floor; the file is written with pdf-lib object streams; no download. qpdf adds under one point, Ghostscript WASM (AGPL, 10.7 MiB gzip) is measured and not shipped |
+| PDF | compress | **light method, measured in spike T-13 (ADR 0022)**: in a worker, every JPEG or raw RGB/grey picture is shrunk to the preset's resolution (low 220, medium 150, high 100 dpi, found from the page descriptions) and saved again as a JPEG with the browser's encoder (a grey one with a profile with a small encoder of the tool, which browsers lack), only when clearly smaller and above a PSNR floor; the file is written with pdf-lib object streams; no download. qpdf adds under one point, Ghostscript WASM (AGPL, 10.7 MiB gzip) is measured and not shipped |
 | Image | resize, crop, rotate | the browser decodes (`createImageBitmap`) and saves (`OffscreenCanvas`) in a worker; own pixel code for turn, flip, crop and the resize (area average down, Catmull-Rom up); no dependency (ADR 0019, T-14). Convert and compress: see the next row (ADR 0021); wasm-vips was not adopted |
 | Image | convert PNG/JPG/WebP/AVIF, compress, strip EXIF | the browser decodes and saves PNG, JPEG and WebP in a worker; **AVIF output** (`@jsquash/avif`, libaom, lazily loaded) and **lossless PNG optimisation** (`@jsquash/oxipng`) as WebAssembly because measurement showed a clear gain; MozJPEG and libwebp not adopted (no gain on the test set). Metadata is removed by construction (pixels only) plus a filter per format for what the browsers' encoders add, proven by an independent reader in tests (ADR 0021, T-15). Author and copyright notice are kept when the visitor asks (off by default), as text in a new EXIF block in all four formats; a colour profile is not, because the saved pixels are sRGB (ADR 0029) |
 | Image | background removal, pixel-art filter | **two tools** (ADR 0024, T-16). Background removal: **U²-Netp** (Apache-2.0 weights, 4.6 MB) through ONNX Runtime Web (MIT, WebAssembly, one thread), fetched by the worker at the first cut from our own origin (19.4 MB, 7.7 MiB gzip), cached by the service worker, transparent PNG out; **BiRefNet-lite** (MIT, 114 MB) was measured and does not run in the single-thread runtime, so the opt-in is a follow-up (#298). Pixel-art filter: own code, deterministic (area-average grid, median-cut palette, ordered or Floyd-Steinberg dithering). Not used: `@imgly/background-removal` (GPL/AGPL, commercial dual license), MODNet (conflicting license statements). Exact weights are re-checked at adoption |
@@ -616,7 +622,11 @@ configuration can be managed as code.
   still work. A secret never appears in plain text in the database, the audit log, an export,
   `plan` or dry-run output, logs or errors, and a value is refused in a declarative file. The
   DNS-01 credentials of a zone stay a reference (the proxy reads them at boot). Token secrets are
-  the only secrets the API returns, once. Not implemented yet ([#152](https://github.com/Mozra-the-great/stuffcloud/issues/152)).
+  the only secrets the API returns, once. Implemented for the SMTP password
+  ([#152](https://github.com/Mozra-the-great/stuffcloud/issues/152)): `GET /api/v1/admin/secrets`
+  (`secrets status`) says whether a value can be stored, how many secrets are under which key and
+  which are unavailable and why; `POST /api/v1/admin/secrets/rewrap` (`secrets rewrap`) encrypts
+  all of them under the active key. Setting, replacing and clearing one is a write of its group.
 
 ### 10.3 Zones and settings as resources
 - A zone resource carries the policy of section 5.2: `domain` (key), `sub_level`, `enabled`,
@@ -921,8 +931,8 @@ Test layers and what each must cover:
   names, addresses, the password policy) and `forwarded_for` (trusted proxies and
   `X-Forwarded-For`).
 - **Mail tests** (A-10): the `smtp` group is tested at every boundary (host names and addresses,
-  ports, the login pair, `none` without credentials, the sender and its name, secret references,
-  and that a secret value is refused without being echoed), with property tests and the regression
+  ports, the login pair, `none` without credentials, the sender and its name, secret references
+  and write-only values: a well-formed one is accepted, a malformed one refused, neither is echoed), with property tests and the regression
   corpus of header and protocol injections and the fuzz target `smtp_settings`; the message builder
   is fed the same hostile values and may not grow a header or a recipient; the SMTP transport runs
   against fake servers in plain text, with TLS from the first byte and with `STARTTLS` (which is
@@ -942,12 +952,12 @@ Test layers and what each must cover:
   in product code (outside tests and `#[cfg(test)]`) a salted password hash, a key or salt from
   literal bytes and SHA-2 hashing may appear only at the reviewed call sites listed with their
   reason and exact count; MD5, MD4 and the legacy SHA-1 crates fail in code and as a dependency; `sha1` is allowed only for the HMAC-SHA1 of TOTP (ADR 0020) at the listed call site and manifests (the `SHA1_FOR_LEGACY_USE_ONLY` constants of `ring` count as `sha1`).
-- **Secret tests** (planned with write-only secrets, [#152](https://github.com/Mozra-the-great/stuffcloud/issues/152)):
-  a distinctive canary value set through the API must be absent from every response, log line,
+- **Secret tests** ([#152](https://github.com/Mozra-the-great/stuffcloud/issues/152); exports and
+  `plan` join with their issues): a distinctive canary value set through the API must be absent from every response, log line,
   metric, audit row, export, problem detail and `plan`/dry-run output, and from the database file
-  except as ciphertext; a ciphertext moved to another field does not decrypt; rotation keeps every
-  secret working; a missing or wrong key leaves the app running with the affected features failing
-  closed.
+  and its write-ahead log except as ciphertext; a ciphertext moved to another field does not decrypt; rotation keeps every
+  secret working, also one that is written meanwhile; a missing or wrong key leaves the app running
+  with the affected features failing closed; the key file has the fuzz target `secrets_key_file`.
 - **Operator-domain check** (SC-D, owner answer SF11): `scripts/ci/check_operator_domains.py`
   searches every tracked file and file name for the domains and e-mail addresses of the
   maintainer's list, which is never in the repository: the Actions secret (or variable)

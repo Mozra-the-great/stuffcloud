@@ -31,6 +31,9 @@
 //! | `STUFFCLOUD_BOOTSTRAP_TOKEN_LOGIN` | `automation` | login name of that service account |
 //! | `STUFFCLOUD_BOOTSTRAP_TOKEN_SCOPES` | every `<area>:write` | its scopes, space-separated |
 //! | `STUFFCLOUD_BOOTSTRAP_TOKEN_DAYS` | `90` | it expires this many days after the first start (1 to 365, at most the `tokens` group's maximum when it has an admin scope) |
+//! | `STUFFCLOUD_SECRETS_KEY_FILE` | unset | the keys of the write-only secrets (#152): lines `<key id>:<32 random bytes, base64>`, the first one encrypts (`stuffcloud-app secrets generate-key <id>` prints a line). Unset, no secret can be entered through the API; not usable, the app starts and says so in the log ([`crate::secrets`]). Keep the file apart from the database and its backups |
+//! | `STUFFCLOUD_SECRETS_KEY` | unset | the same lines in the variable itself (discouraged) |
+//! | `STUFFCLOUD_SECRET_<NAME>[_FILE]` | unset | secrets that settings refer to by name (`{"ref": ...}`, [`crate::mail::resolve_secret`]) |
 
 use std::fmt;
 use std::io::Read;

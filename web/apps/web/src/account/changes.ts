@@ -1,26 +1,12 @@
-import { isProblem, readFields } from './answers.ts';
+import { isProblem } from './answers.ts';
+import { outcomeOf, problemOf, type WrongFields } from './outcomes.ts';
 import { failureOf, tokenParams, type Failure, type Reply, type SessionStore } from './session.ts';
+import { stepUp } from './step-up.ts';
 
 /**
  * The writes of the account pages besides signing in and out: registration, the two halves of a password
  * reset and the password change. A password, a code or the secret of a link passes through and is not kept.
  */
-
-/** The server names the fields that are wrong, with the kind of the problem. */
-export interface WrongFields {
-  readonly kind: 'fields';
-  readonly fields: ReadonlyMap<string, string>;
-}
-
-/** An answer that is no success: the fields it complains about, or why it failed. */
-function problemOf(reply: Reply | undefined): WrongFields | Failure {
-  if (reply === undefined) {
-    return { kind: 'unreachable' };
-  }
-  return reply.response.status === 422
-    ? { kind: 'fields', fields: readFields(reply.error) }
-    : failureOf(reply);
-}
 
 export interface Registration {
   readonly login: string;
@@ -125,15 +111,10 @@ export type PasswordResult = PasswordOutcome & {
   readonly recoveryCodesLeft?: number | undefined;
 };
 
-/** The outcome of an answer that is no success, for a write that needs a session. */
-function outcomeOf(reply: Reply | undefined): PasswordOutcome {
-  return reply?.response.status === 401 ? { kind: 'signed-out' } : problemOf(reply);
-}
-
 /**
- * Changes the password. The server takes that only from a session that has confirmed its password in the
- * last five minutes (ADR 0020). The form has the current password, so an older session is confirmed with
- * it here, and only an account with a second factor is asked for more.
+ * Changes the password. The server takes that only from a session that has confirmed its password or a
+ * passkey in the last five minutes (ADR 0020). The form has the current password, so an older session is
+ * confirmed with it here, and only an account with a second factor is asked for more.
  */
 export async function changePassword(
   session: SessionStore,
@@ -152,32 +133,16 @@ export async function changePassword(
       return first?.response.status === 204 ? { kind: 'done' } : outcomeOf(first);
     }
   }
-  const step = await session.write((client, token) =>
-    client.POST('/api/v1/auth/step-up', {
-      params: tokenParams(token),
-      // Stryker disable next-line ConditionalExpression: a field that is `undefined` is not in the JSON that is sent; only its type asks for this
-      body: { password: current, ...(code === undefined ? {} : { code }) },
-    }),
-  );
-  const fresh = session.renew(step?.data);
-  if (fresh === undefined) {
-    // An answer that is a success but not one of this API is no answer.
-    const outcome = outcomeOf(step?.data === undefined ? step : undefined);
-    if (outcome.kind !== 'fields') {
-      return outcome;
-    }
-    const problem = outcome.fields.get('code');
-    if (problem !== undefined) {
-      return { kind: problem === 'missing_field' ? 'code-needed' : 'code-wrong' };
-    }
-    // The step-up calls it `password`; on this page it is the current one.
-    return outcome.fields.has('password')
-      ? { kind: 'fields', fields: new Map([['current_password', 'invalid_value']]) }
-      : outcome;
+  const step = await stepUp(session, current, code);
+  if (step.kind !== 'confirmed') {
+    return step.kind === 'password-wrong'
+      ? // On this page it is the current one.
+        { kind: 'fields', fields: new Map([['current_password', 'invalid_value']]) }
+      : step;
   }
   const second = await send();
   return {
     ...(second?.response.status === 204 ? ({ kind: 'done' } as const) : outcomeOf(second)),
-    recoveryCodesLeft: fresh.recoveryCodesLeft,
+    recoveryCodesLeft: step.recoveryCodesLeft,
   };
 }

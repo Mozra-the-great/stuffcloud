@@ -332,7 +332,7 @@ fn every_operation_of_the_document_has_a_declared_policy() {
 }
 
 /// Every declared route with the label of its requirement.
-const REQUIREMENTS: [(&str, &str, &str); 67] = [
+const REQUIREMENTS: [(&str, &str, &str); 69] = [
     ("/api/v1/account", "GET", "account:read"),
     (
         "/api/v1/account/password",
@@ -373,6 +373,13 @@ const REQUIREMENTS: [(&str, &str, &str); 67] = [
         "/api/v1/admin/users/{login}/password-reset",
         "POST",
         "admin:users:write (step-up)",
+    ),
+    ("/api/v1/admin/secrets", "GET", "admin:settings:read"),
+    // It shows and redirects nothing, so a token may do it on a schedule (#152).
+    (
+        "/api/v1/admin/secrets/rewrap",
+        "POST",
+        "admin:settings:write",
     ),
     ("/api/v1/admin/service-accounts", "GET", "admin:users:read"),
     (

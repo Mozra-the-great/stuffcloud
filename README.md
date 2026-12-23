@@ -87,12 +87,30 @@ group points at Mailpit, so a reset mail can be tried end to end: register an ac
 in the dev stack), `POST /api/v1/auth/password-reset/request` with `{"login": "<name or address>",
 "language": "de"}` (with the CSRF headers of every anonymous write), open Mailpit, copy the link; the
 smoke test does exactly this. For a real server write the group with `PUT /api/v1/settings/smtp`
-from a browser session that confirmed its password in the last five minutes (never with an API token,
-ADR 0026; or in the bootstrap file) (`security` `starttls` or `tls`; the password only as `{"ref": "STUFFCLOUD_SECRET_SMTP"}`, the name of a
-variable or, with `_FILE`, a file in the app's environment; a private CA goes into `SSL_CERT_FILE`).
+from a browser session that confirmed its password or a passkey in the last five minutes (never with an API token,
+ADR 0026; or in the bootstrap file) (`security` `starttls` or `tls`; the password as `{"ref": "STUFFCLOUD_SECRET_SMTP"}`, the name of a
+variable or, with `_FILE`, a file in the app's environment, or as `{"value": "..."}`, see the next
+paragraph; a private CA goes into `SSL_CERT_FILE`).
 Mail waits in memory and is retried after 15 seconds, 1, 5 and 15 minutes; a restart drops what waits.
 The bootstrap file is applied once: run `docker compose -f compose.dev.yml down --volumes` to see a
 changed one.
+
+**Secrets entered through the API** (ADR 0010, optional). With a secrets key the SMTP password can be
+sent as `{"value": "..."}`: it is stored encrypted and never shown again (`GET` answers
+`{"stored": true}`). Without a key only references work.
+
+1. Make a key and keep it where the database and its backups are not:
+   `(umask 077; stuffcloud-app secrets generate-key 2026-12 > secrets.key)`. The name is yours
+   (`a-z`, `0-9`, `-`). The file must be readable for the user the app runs as and nobody else.
+2. Point `STUFFCLOUD_SECRETS_KEY_FILE` at the file and restart. `stuffcloud-app secrets status`
+   (or `GET /api/v1/admin/secrets`) shows the keys and which secrets cannot be used, and why.
+3. Back the key up, apart from the database: a backup of the database cannot be opened without it. If
+   the key is lost, the app still starts, mail is off, and the password has to be entered again.
+
+To replace a key, put the new line **above** the old one, restart, run `stuffcloud-app secrets rewrap`
+(safe to repeat), and remove the old line when `secrets status` shows no secret under it. Keep the old
+key as long as you may restore a backup from before. If a key leaked, also change the passwords
+themselves at their providers.
 
 **Reverse proxy.** Behind Caddy (or any proxy) the app sees the proxy's address, so the login
 throttles would count every client as one: 20 failed logins by anyone would slow down everyone. Set

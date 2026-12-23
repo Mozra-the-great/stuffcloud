@@ -7,6 +7,8 @@
   import { keepingFocus } from '../focus.ts';
 
   interface Props {
+    /** What the button says while the code is on its way. */
+    working?: string;
     /** What the server offers; the first one is asked for. Never empty. */
     methods: readonly CodeMethod[];
     /** Which kind of code is asked for, for the messages of the page. */
@@ -18,7 +20,7 @@
     onswitch: () => void;
   }
 
-  let { methods, method = $bindable(), onsubmit, onrestart, onswitch }: Props = $props();
+  let { working, methods, method = $bindable(), onsubmit, onrestart, onswitch }: Props = $props();
 
   const uid = $props.id();
   const headingId = `${uid}-heading`;
@@ -114,7 +116,7 @@
     {/if}
   {/key}
   <div class="actions">
-    <Button type="submit" loading={busy} loadingLabel={t('login.working')}>
+    <Button type="submit" loading={busy} loadingLabel={working ?? t('login.working')}>
       {t('login.confirm')}
     </Button>
     {#if other !== undefined}

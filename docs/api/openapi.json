@@ -251,7 +251,7 @@
             }
           },
           "403": {
-            "description": "A browser session is needed (not an API token), and it must have confirmed the password or a passkey recently (step-up-required), or the Origin or CSRF check failed",
+            "description": "A browser session is needed (not an API token), and it must have confirmed its password or a passkey recently (step-up-required), or the Origin or CSRF check failed",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -595,7 +595,7 @@
             }
           },
           "403": {
-            "description": "A browser session is needed (not an API token), and it must have confirmed the password or a passkey recently (step-up-required), or the Origin or CSRF check failed",
+            "description": "A browser session is needed (not an API token), and it must have confirmed its password or a passkey recently (step-up-required), or the Origin or CSRF check failed",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -694,7 +694,7 @@
             }
           },
           "403": {
-            "description": "The token lacks the scope account:write, a token was used (this operation needs a browser session with a recent step-up), the session has not confirmed its password recently (step-up-required), or the Origin or CSRF check failed",
+            "description": "The token lacks the scope account:write, a token was used (this operation needs a browser session with a recent step-up), the session has not confirmed its password or a passkey recently (step-up-required), or the Origin or CSRF check failed",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -786,7 +786,7 @@
             }
           },
           "403": {
-            "description": "A browser session is needed (not an API token), and it must have confirmed the password recently (step-up-required), or the Origin or CSRF check failed",
+            "description": "A browser session is needed (not an API token), and it must have confirmed its password or a passkey recently (step-up-required), or the Origin or CSRF check failed",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -889,7 +889,7 @@
             }
           },
           "403": {
-            "description": "A browser session is needed (not an API token), and it must have confirmed the password recently (step-up-required), or the Origin or CSRF check failed",
+            "description": "A browser session is needed (not an API token), and it must have confirmed its password or a passkey recently (step-up-required), or the Origin or CSRF check failed",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -949,7 +949,7 @@
             }
           },
           "403": {
-            "description": "A browser session is needed (not an API token), and it must have confirmed the password recently (step-up-required), or the Origin or CSRF check failed",
+            "description": "A browser session is needed (not an API token), and it must have confirmed its password or a passkey recently (step-up-required), or the Origin or CSRF check failed",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -1295,6 +1295,119 @@
           },
           "404": {
             "description": "No pending invitation has this id",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/secrets": {
+      "get": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "`GET /api/v1/admin/secrets`.",
+        "operationId": "getSecretsStatus",
+        "responses": {
+          "200": {
+            "description": "Whether secrets can be stored, how many are encrypted under which key, and which are unavailable; never a value or a key",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SecretsStatus"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated, but the account or token lacks the permission admin:settings:read (docs/api/permissions.md)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/secrets/rewrap": {
+      "post": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "`POST /api/v1/admin/secrets/rewrap`.",
+        "operationId": "rewrapSecrets",
+        "parameters": [
+          {
+            "name": "dry_run",
+            "in": "query",
+            "description": "Report what would be done, change nothing",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Every secret that opens is encrypted under the active key (or would be, in a dry run); safe to repeat",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RewrapResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Malformed query",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated, but the account or token lacks the permission admin:settings:write (docs/api/permissions.md)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The instance has no usable secrets key (secrets-not-configured)",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -4484,7 +4597,7 @@
             }
           },
           "403": {
-            "description": "Authenticated, but the account lacks the permission admin:settings:write, the request is an API token's (only a browser session may change this group, ADR 0026), or the session has not confirmed its password recently (step-up-required) (docs/api/permissions.md)",
+            "description": "Authenticated, but the account lacks the permission admin:settings:write, the request is an API token's (only a browser session may change this group, ADR 0026), or the session has not confirmed its password or a passkey recently (step-up-required) (docs/api/permissions.md)",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -4596,7 +4709,7 @@
             }
           },
           "403": {
-            "description": "Authenticated, but the account lacks the permission admin:settings:write, the request is an API token's (only a browser session may change this group, ADR 0026), or the session has not confirmed its password recently (step-up-required) (docs/api/permissions.md)",
+            "description": "Authenticated, but the account lacks the permission admin:settings:write, the request is an API token's (only a browser session may change this group, ADR 0026), or the session has not confirmed its password or a passkey recently (step-up-required) (docs/api/permissions.md)",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -4637,7 +4750,7 @@
         "operationId": "getSmtp",
         "responses": {
           "200": {
-            "description": "Where the instance sends its mail (the password only as a reference to the deployment configuration)",
+            "description": "Where the instance sends its mail. The password is a reference to the deployment configuration or says only that a value is stored; `meta.secrets.password` has when it was set and whether it can be used",
             "headers": {
               "ETag": {
                 "schema": {
@@ -4728,7 +4841,7 @@
           }
         ],
         "requestBody": {
-          "description": "The full writable shape; a `meta` member is ignored. The password is a reference to the deployment configuration (an object with a `ref` member naming a STUFFCLOUD_SECRET_ variable) or null",
+          "description": "The full writable shape; a `meta` member is ignored. The password is null or an object with exactly one member: `ref` (the name of a STUFFCLOUD_SECRET_ variable of the deployment), `value` (write-only: stored encrypted, never returned) or `stored`: true (keep the stored value; refused with secret-needs-reentry when host or port change)",
           "content": {
             "application/json": {
               "schema": {
@@ -4780,7 +4893,17 @@
             }
           },
           "403": {
-            "description": "Authenticated, but the account lacks the permission admin:settings:write, the request is an API token's (only a browser session may change this group, ADR 0026), or the session has not confirmed its password recently (step-up-required) (docs/api/permissions.md)",
+            "description": "Authenticated, but the account lacks the permission admin:settings:write, the request is an API token's (only a browser session may change this group, ADR 0026), or the session has not confirmed its password or a passkey recently (step-up-required) (docs/api/permissions.md)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "A value, but the instance has no usable secrets key (secrets-not-configured); or the stored password is kept while host or port change (secret-needs-reentry)",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -4892,7 +5015,7 @@
             }
           },
           "403": {
-            "description": "Authenticated, but the account lacks the permission admin:settings:write, the request is an API token's (only a browser session may change this group, ADR 0026), or the session has not confirmed its password recently (step-up-required) (docs/api/permissions.md)",
+            "description": "Authenticated, but the account lacks the permission admin:settings:write, the request is an API token's (only a browser session may change this group, ADR 0026), or the session has not confirmed its password or a passkey recently (step-up-required) (docs/api/permissions.md)",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -6249,8 +6372,8 @@
               "password": {
                 "oneOf": [
                   {
-                    "$ref": "#/components/schemas/SecretRef",
-                    "description": "The password as a reference to the deployment configuration; `null` without a login."
+                    "$ref": "#/components/schemas/SecretField",
+                    "description": "The password: a reference to the deployment configuration, a write-only value or the stored\nvalue; `null` without a login."
                   },
                   {
                     "type": "null"
@@ -6333,16 +6456,24 @@
         "type": "object",
         "description": "What this instance can do that depends on how it is set up.",
         "required": [
-          "mail"
+          "mail",
+          "password_min_length"
         ],
         "properties": {
           "mail": {
             "type": "boolean",
-            "description": "Whether the instance can send mail (the settings group `smtp` exists): with it an account\ncan ask for a password reset link itself, without it an admin issues the link."
+            "description": "Whether the instance can send mail (the settings group `smtp` exists and a\nstored password can be opened): with it an account\ncan ask for a password reset link itself, without it an admin issues the link."
           },
           "passkeys": {
             "type": "boolean",
             "description": "Whether passkeys work at the app address: not when it is an IP address, or `http` anywhere\nbut on localhost.\nAlways sent; optional in the schema because it came later (a client reads a missing one as\nno passkeys)."
+          },
+          "password_min_length": {
+            "type": "integer",
+            "description": "The shortest new password the instance takes, in characters (8 to 128, set by the\noperator with `STUFFCLOUD_PASSWORD_MIN_LENGTH`). The other rules of a new password show\nonly in the answer to it.",
+            "example": 12,
+            "maximum": 128,
+            "minimum": 8
           }
         }
       },
@@ -6529,6 +6660,31 @@
           "type": {
             "type": "string",
             "description": "Always `public-key`."
+          }
+        }
+      },
+      "KeyStatus": {
+        "type": "object",
+        "description": "How many secrets are encrypted under a key.",
+        "required": [
+          "id",
+          "configured",
+          "secrets"
+        ],
+        "properties": {
+          "configured": {
+            "type": "boolean",
+            "description": "Whether the key is in the key file. Secrets under a key that is not are unavailable."
+          },
+          "id": {
+            "type": "string",
+            "description": "The key id."
+          },
+          "secrets": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many stored secrets are encrypted under it. The line of an old key can go when this is 0\n(and no backup from its time is needed any more).",
+            "minimum": 0
           }
         }
       },
@@ -7173,9 +7329,51 @@
             "format": "int64",
             "description": "Internal id; never needed to address the resource."
           },
+          "secrets": {
+            "type": "object",
+            "description": "The stored secrets of the resource by field name (for `{\"stored\": true}`): that and when each\nwas set, and whether it can be used. Absent when there are none.",
+            "additionalProperties": {
+              "$ref": "#/components/schemas/SecretMeta"
+            },
+            "propertyNames": {
+              "type": "string"
+            }
+          },
           "updated_at": {
             "type": "string",
             "description": "Time of the last change (RFC 3339, UTC)."
+          }
+        }
+      },
+      "RewrapResult": {
+        "type": "object",
+        "description": "What encrypting again did (or would do).",
+        "required": [
+          "dry_run",
+          "active_key",
+          "rewrapped",
+          "failed"
+        ],
+        "properties": {
+          "active_key": {
+            "type": "string",
+            "description": "The id of the active key: every rewrapped secret is under it now."
+          },
+          "dry_run": {
+            "type": "boolean",
+            "description": "Whether this was a dry run (then nothing was changed)."
+          },
+          "failed": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many could not be opened with any key of the key file; they are as they were\n(`GET /api/v1/admin/secrets` lists them).",
+            "minimum": 0
+          },
+          "rewrapped": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many secrets were encrypted again. One that is already under the active key is not\ncounted.",
+            "minimum": 0
           }
         }
       },
@@ -7333,17 +7531,169 @@
           }
         }
       },
-      "SecretRef": {
+      "SecretField": {
+        "oneOf": [
+          {
+            "type": "object",
+            "description": "The secret is this variable of the deployment configuration (or the file named by it with _FILE appended): STUFFCLOUD_SECRET_ and then capital letters, digits and _. A stored value is deleted",
+            "required": [
+              "ref"
+            ],
+            "properties": {
+              "ref": {
+                "type": "string",
+                "examples": [
+                  "STUFFCLOUD_SECRET_SMTP"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "Write-only: store this value, encrypted (1 to 1024 bytes, no control character). It is never returned",
+            "required": [
+              "value"
+            ],
+            "properties": {
+              "value": {
+                "type": "string",
+                "format": "secret",
+                "writeOnly": true
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "A value is stored; in a write: keep it",
+            "required": [
+              "stored"
+            ],
+            "properties": {
+              "stored": {
+                "type": "boolean",
+                "enum": [
+                  true
+                ]
+              }
+            }
+          }
+        ],
+        "description": "A secret: exactly one of a reference to the deployment configuration, a write-only value and the stored value. A read never returns a value."
+      },
+      "SecretFieldChange": {
         "type": "object",
-        "description": "A reference to a secret of the deployment configuration (the SMTP password).",
+        "description": "A secret field and what a write did (or would do) with it.",
         "required": [
-          "ref"
+          "pointer",
+          "change"
         ],
         "properties": {
-          "ref": {
+          "change": {
+            "$ref": "#/components/schemas/SecretWriteChange",
+            "description": "What happened to the stored value."
+          },
+          "pointer": {
             "type": "string",
-            "description": "The name of the variable (without `_FILE`): `STUFFCLOUD_SECRET_` and then capital\nletters, digits and `_`. The app reads the variable, or the file named by the variable\nwith `_FILE` appended.",
-            "example": "STUFFCLOUD_SECRET_SMTP"
+            "description": "JSON Pointer of the field."
+          }
+        }
+      },
+      "SecretMeta": {
+        "type": "object",
+        "description": "What the API tells about a stored secret: when it was set and under which key, never the value,\nthe ciphertext, a hash or a length.",
+        "required": [
+          "state",
+          "set_at",
+          "key_id"
+        ],
+        "properties": {
+          "key_id": {
+            "type": "string",
+            "description": "The id of the key it is encrypted under."
+          },
+          "reason": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Unavailable",
+                "description": "Why not."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "set_at": {
+            "type": "string",
+            "description": "When the value was entered (RFC 3339, UTC)."
+          },
+          "state": {
+            "$ref": "#/components/schemas/SecretState",
+            "description": "Whether it can be used."
+          }
+        }
+      },
+      "SecretState": {
+        "type": "string",
+        "description": "Whether a stored secret can be used.",
+        "enum": [
+          "available",
+          "unavailable"
+        ]
+      },
+      "SecretWriteChange": {
+        "type": "string",
+        "description": "What a write did (or would do) with a stored secret.",
+        "enum": [
+          "set",
+          "replaced",
+          "kept",
+          "cleared"
+        ]
+      },
+      "SecretsStatus": {
+        "type": "object",
+        "description": "Whether secrets can be stored, and how many are encrypted under which key.",
+        "required": [
+          "writable",
+          "keys",
+          "unavailable"
+        ],
+        "properties": {
+          "active_key": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The id of the key that encrypts."
+          },
+          "keys": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/KeyStatus"
+            },
+            "description": "Every key of the key file, the active one first, then the ones only the database names."
+          },
+          "reason": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Unavailable",
+                "description": "Why not."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "unavailable": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/UnavailableSecret"
+            },
+            "description": "The stored secrets that cannot be used."
+          },
+          "writable": {
+            "type": "boolean",
+            "description": "Whether a value can be stored (`{\"value\": ...}` in a secret field)."
           }
         }
       },
@@ -7645,8 +7995,8 @@
           "password": {
             "oneOf": [
               {
-                "$ref": "#/components/schemas/SecretRef",
-                "description": "The password as a reference to the deployment configuration; `null` without a login."
+                "$ref": "#/components/schemas/SecretField",
+                "description": "The password: a reference to the deployment configuration, a write-only value or the stored\nvalue; `null` without a login."
               },
               {
                 "type": "null"
@@ -8088,6 +8438,47 @@
           "active"
         ]
       },
+      "Unavailable": {
+        "type": "string",
+        "description": "Why a stored secret cannot be used, or no value can be stored.",
+        "enum": [
+          "key_not_configured",
+          "key_invalid",
+          "key_missing",
+          "cannot_decrypt"
+        ]
+      },
+      "UnavailableSecret": {
+        "type": "object",
+        "description": "A stored secret that cannot be used.",
+        "required": [
+          "kind",
+          "key",
+          "field",
+          "reason"
+        ],
+        "properties": {
+          "field": {
+            "type": "string",
+            "description": "The field.",
+            "example": "password"
+          },
+          "key": {
+            "type": "string",
+            "description": "Key of the resource.",
+            "example": "smtp"
+          },
+          "kind": {
+            "type": "string",
+            "description": "Kind of the resource.",
+            "example": "settings"
+          },
+          "reason": {
+            "$ref": "#/components/schemas/Unavailable",
+            "description": "Why."
+          }
+        }
+      },
       "UserKind": {
         "type": "string",
         "description": "Kind of an account (SPEC 10.4).",
@@ -8140,6 +8531,13 @@
           "result": {
             "$ref": "#/components/schemas/WriteChange",
             "description": "What happened."
+          },
+          "secrets": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SecretFieldChange"
+            },
+            "description": "What happened (or would happen) to each stored secret; absent when none was touched. A new\nvalue is always `set` or `replaced`, never compared with the stored one."
           }
         }
       },
@@ -8177,6 +8575,13 @@
           "result": {
             "$ref": "#/components/schemas/WriteChange",
             "description": "What happened."
+          },
+          "secrets": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SecretFieldChange"
+            },
+            "description": "What happened (or would happen) to each stored secret; absent when none was touched. A new\nvalue is always `set` or `replaced`, never compared with the stored one."
           }
         }
       },
@@ -8214,6 +8619,13 @@
           "result": {
             "$ref": "#/components/schemas/WriteChange",
             "description": "What happened."
+          },
+          "secrets": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SecretFieldChange"
+            },
+            "description": "What happened (or would happen) to each stored secret; absent when none was touched. A new\nvalue is always `set` or `replaced`, never compared with the stored one."
           }
         }
       },
@@ -8251,6 +8663,13 @@
           "result": {
             "$ref": "#/components/schemas/WriteChange",
             "description": "What happened."
+          },
+          "secrets": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SecretFieldChange"
+            },
+            "description": "What happened (or would happen) to each stored secret; absent when none was touched. A new\nvalue is always `set` or `replaced`, never compared with the stored one."
           }
         }
       },
@@ -8288,6 +8707,13 @@
           "result": {
             "$ref": "#/components/schemas/WriteChange",
             "description": "What happened."
+          },
+          "secrets": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SecretFieldChange"
+            },
+            "description": "What happened (or would happen) to each stored secret; absent when none was touched. A new\nvalue is always `set` or `replaced`, never compared with the stored one."
           }
         }
       }
@@ -8312,7 +8738,7 @@
     },
     {
       "name": "admin",
-      "description": "Administration: invitations, reset links, every account's API tokens and service accounts (SPEC 6 and 10.4)"
+      "description": "Administration: invitations, reset links, every account's API tokens, service accounts and the state of the stored secrets (SPEC 6, 10.2 and 10.4)"
     },
     {
       "name": "settings",

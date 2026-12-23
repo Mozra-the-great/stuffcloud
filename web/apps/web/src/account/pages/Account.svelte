@@ -8,8 +8,15 @@
   import { i18n } from '../../i18n/index.ts';
   import { t, type AccountKey } from '../../i18n/pages/account.ts';
   import { keepingFocus } from '../focus.ts';
+  import { readSecondFactor, type SecondFactor } from '../second-factor/second-factor.ts';
   import { readProfile, type Profile } from '../offers.ts';
-  import { ACCOUNT_PATH, LOGIN_PATH, loginPath, PASSWORD_PATH } from '../paths.ts';
+  import {
+    ACCOUNT_PATH,
+    LOGIN_PATH,
+    loginPath,
+    PASSWORD_PATH,
+    SECOND_FACTOR_PATH,
+  } from '../paths.ts';
   import { sharedSession, type SessionStore, type SignOutResult } from '../session.ts';
 
   interface Props {
@@ -26,6 +33,7 @@
   // svelte-ignore state_referenced_locally
   let view = $state.raw(session.view);
   let profile = $state.raw<Profile | undefined>();
+  let factor = $state.raw<SecondFactor | undefined>();
   let profileMissing = $state(false);
   let unreachable = $state(false);
   let working = $state<Scope | undefined>();
@@ -50,9 +58,10 @@
       unreachable = true;
     } else if (now.kind === 'signed-in') {
       view = now;
-      const found = await readProfile(session);
+      const [found, second] = await Promise.all([readProfile(session), readSecondFactor(session)]);
       profile = found;
       profileMissing = found === undefined;
+      factor = second;
     } else {
       navigate(loginPath(ACCOUNT_PATH), { replace: true });
     }
@@ -70,6 +79,17 @@
     moderator: 'account.role.moderator',
     admin: 'account.role.admin',
   };
+
+  function factorText({ status, codesLeft }: SecondFactor): string {
+    switch (status) {
+      case 'off':
+        return t('account.factorOff');
+      case 'pending':
+        return t('account.factorPending');
+      case 'active':
+        return t('account.factorOn', { count: codesLeft });
+    }
+  }
 
   function day(time: string): string {
     return i18n.date(new Date(time), { dateStyle: 'medium' });
@@ -123,6 +143,10 @@
           <dt>{t('account.created')}</dt>
           <dd>{day(profile.created_at)}</dd>
         {/if}
+        {#if profile?.has_password === true && factor !== undefined}
+          <dt>{t('account.factor')}</dt>
+          <dd>{factorText(factor)}</dd>
+        {/if}
         {#if view.since !== undefined}
           <dt>{t('account.since')}</dt>
           <dd>{i18n.date(view.since, { dateStyle: 'medium', timeStyle: 'short' })}</dd>
@@ -133,6 +157,7 @@
       {/if}
       {#if profile?.has_password === true}
         <p class="hint"><a href={PASSWORD_PATH}>{t('account.changePassword')}</a></p>
+        <p class="hint"><a href={SECOND_FACTOR_PATH}>{t('account.manageFactor')}</a></p>
       {/if}
       <div class="actions">
         <Button
@@ -187,13 +212,13 @@
 
   .hint {
     margin: 0;
-    max-width: 60ch;
+    max-width: var(--k-prose-measure);
     font-size: var(--k-text-sm);
     color: var(--k-fg-muted);
   }
 
   p a {
     text-decoration: underline;
-    text-underline-offset: 3px;
+    text-underline-offset: var(--k-space-1);
   }
 </style>

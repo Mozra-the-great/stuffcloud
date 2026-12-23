@@ -80,8 +80,13 @@ pub const MIGRATIONS: &[Migration] = &[
     },
     Migration {
         version: 11,
+        name: "secrets",
+        sql: include_str!("../migrations/0011_secrets.sql"),
+    },
+    Migration {
+        version: 12,
         name: "passkeys",
-        sql: include_str!("../migrations/0011_passkeys.sql"),
+        sql: include_str!("../migrations/0012_passkeys.sql"),
     },
 ];
 
@@ -427,6 +432,7 @@ mod tests {
                 "schema_migrations",
                 "second_factor_challenges",
                 "second_factor_failures",
+                "secrets",
                 "sessions",
                 "sqlite_sequence",
                 "users"
@@ -460,7 +466,7 @@ mod tests {
             )
             .unwrap();
         let report = migrate(&mut conn, MIGRATIONS).unwrap();
-        assert_eq!(report.applied, vec![9, 10, 11]);
+        assert_eq!(report.applied, vec![9, 10, 11, 12]);
         let provenance: Option<i64> = conn
             .query_row(
                 "SELECT issued_by_token_id FROM api_tokens WHERE name = 'old'",
@@ -524,7 +530,7 @@ mod tests {
         let _ = conn.execute(link, params![2, 1]).unwrap();
         let _ = conn.execute(link, params![3, None::<i64>]).unwrap();
         let report = migrate(&mut conn, MIGRATIONS).unwrap();
-        assert_eq!(report.applied, vec![10, 11]);
+        assert_eq!(report.applied, vec![10, 11, 12]);
         let origins: Vec<(i64, String)> = {
             let mut statement = conn
                 .prepare("SELECT user_id, origin FROM password_resets ORDER BY user_id")

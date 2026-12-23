@@ -55,6 +55,9 @@ function scopeNameOf(path: string): string | undefined {
   if (parts[0] === 'tools' && parts[1] !== undefined && `tools/${parts[1]}` in SCOPES) {
     return `tools/${parts[1]}`;
   }
+  if (parts[0] === 'account' && parts[1] === 'second-factor') {
+    return 'pages/second-factor';
+  }
   if (parts[0] === 'account') {
     return 'pages/account';
   }
@@ -126,6 +129,7 @@ describe('tool catalogues', () => {
     expect(names).toContain('shared/pdf');
     expect(names).toContain('tools/base64');
     expect(names).toContain('pages/account');
+    expect(names).toContain('pages/second-factor');
   });
 
   it.each(names)('%s has the same keys in every language and consistent messages', (name) => {

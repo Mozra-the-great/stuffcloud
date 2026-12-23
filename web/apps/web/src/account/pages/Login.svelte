@@ -151,7 +151,7 @@
     flex-direction: column;
     gap: var(--k-space-4);
     width: 100%;
-    max-width: 420px;
+    max-width: var(--sc-form-width);
   }
 
   ul {
@@ -165,7 +165,7 @@
 
   li a {
     text-decoration: underline;
-    text-underline-offset: 3px;
+    text-underline-offset: var(--k-space-1);
     display: inline-flex;
     align-items: center;
     min-height: var(--k-control-h);

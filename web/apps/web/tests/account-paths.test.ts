@@ -26,6 +26,7 @@ describe('the addresses of the account pages', () => {
       '/password-reset',
       '/account',
       '/account/password',
+      '/account/second-factor',
     ]) {
       expect(isAccountArea(path), path).toBe(true);
     }

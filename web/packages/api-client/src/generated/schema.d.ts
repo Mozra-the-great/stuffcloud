@@ -192,6 +192,40 @@ export interface paths {
         readonly patch?: never;
         readonly trace?: never;
     };
+    readonly "/api/v1/admin/secrets": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        /** `GET /api/v1/admin/secrets`. */
+        readonly get: operations["getSecretsStatus"];
+        readonly put?: never;
+        readonly post?: never;
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/api/v1/admin/secrets/rewrap": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        readonly put?: never;
+        /** `POST /api/v1/admin/secrets/rewrap`. */
+        readonly post: operations["rewrapSecrets"];
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
     readonly "/api/v1/admin/service-accounts": {
         readonly parameters: {
             readonly query?: never;
@@ -913,7 +947,7 @@ export interface components {
              * @example smtp.example.com
              */
             readonly host: string;
-            readonly password?: components["schemas"]["SecretRef"] | null;
+            readonly password?: components["schemas"]["SecretField"] | null;
             /**
              * Format: int32
              * @description The port (1 to 65535).
@@ -948,7 +982,8 @@ export interface components {
         /** @description What this instance can do that depends on how it is set up. */
         readonly Features: {
             /**
-             * @description Whether the instance can send mail (the settings group `smtp` exists): with it an account
+             * @description Whether the instance can send mail (the settings group `smtp` exists and a
+             *     stored password can be opened): with it an account
              *     can ask for a password reset link itself, without it an admin issues the link.
              */
             readonly mail: boolean;
@@ -959,6 +994,13 @@ export interface components {
              *     no passkeys).
              */
             readonly passkeys?: boolean;
+            /**
+             * @description The shortest new password the instance takes, in characters (8 to 128, set by the
+             *     operator with `STUFFCLOUD_PASSWORD_MIN_LENGTH`). The other rules of a new password show
+             *     only in the answer to it.
+             * @example 12
+             */
+            readonly password_min_length: number;
         };
         /** @description One changed field. */
         readonly FieldChange: {
@@ -1040,6 +1082,19 @@ export interface components {
             readonly alg: number;
             /** @description Always `public-key`. */
             readonly type: string;
+        };
+        /** @description How many secrets are encrypted under a key. */
+        readonly KeyStatus: {
+            /** @description Whether the key is in the key file. Secrets under a key that is not are unavailable. */
+            readonly configured: boolean;
+            /** @description The key id. */
+            readonly id: string;
+            /**
+             * Format: int64
+             * @description How many stored secrets are encrypted under it. The line of an old key can go when this is 0
+             *     (and no backup from its time is needed any more).
+             */
+            readonly secrets: number;
         };
         /**
          * @description The language of a mail.
@@ -1350,8 +1405,34 @@ export interface components {
              * @description Internal id; never needed to address the resource.
              */
             readonly id: number;
+            /**
+             * @description The stored secrets of the resource by field name (for `{"stored": true}`): that and when each
+             *     was set, and whether it can be used. Absent when there are none.
+             */
+            readonly secrets?: {
+                readonly [key: string]: components["schemas"]["SecretMeta"];
+            };
             /** @description Time of the last change (RFC 3339, UTC). */
             readonly updated_at: string;
+        };
+        /** @description What encrypting again did (or would do). */
+        readonly RewrapResult: {
+            /** @description The id of the active key: every rewrapped secret is under it now. */
+            readonly active_key: string;
+            /** @description Whether this was a dry run (then nothing was changed). */
+            readonly dry_run: boolean;
+            /**
+             * Format: int64
+             * @description How many could not be opened with any key of the key file; they are as they were
+             *     (`GET /api/v1/admin/secrets` lists them).
+             */
+            readonly failed: number;
+            /**
+             * Format: int64
+             * @description How many secrets were encrypted again. One that is already under the active key is not
+             *     counted.
+             */
+            readonly rewrapped: number;
         };
         /**
          * @description The role of an account (SPEC 6). Anonymous clients have no account and no role.
@@ -1435,16 +1516,59 @@ export interface components {
             /** @description The state of the authenticator. */
             readonly totp: components["schemas"]["TotpStatus"];
         };
-        /** @description A reference to a secret of the deployment configuration (the SMTP password). */
-        readonly SecretRef: {
-            /**
-             * @description The name of the variable (without `_FILE`): `STUFFCLOUD_SECRET_` and then capital
-             *     letters, digits and `_`. The app reads the variable, or the file named by the variable
-             *     with `_FILE` appended.
-             * @example STUFFCLOUD_SECRET_SMTP
-             */
+        /** @description A secret: exactly one of a reference to the deployment configuration, a write-only value and the stored value. A read never returns a value. */
+        readonly SecretField: {
+            /** @example STUFFCLOUD_SECRET_SMTP */
             readonly ref: string;
+        } | {
+            /** Format: secret */
+            readonly value: string;
+        } | {
+            /** @enum {boolean} */
+            readonly stored: true;
         };
+        /** @description A secret field and what a write did (or would do) with it. */
+        readonly SecretFieldChange: {
+            /** @description What happened to the stored value. */
+            readonly change: components["schemas"]["SecretWriteChange"];
+            /** @description JSON Pointer of the field. */
+            readonly pointer: string;
+        };
+        /**
+         * @description What the API tells about a stored secret: when it was set and under which key, never the value,
+         *     the ciphertext, a hash or a length.
+         */
+        readonly SecretMeta: {
+            /** @description The id of the key it is encrypted under. */
+            readonly key_id: string;
+            readonly reason?: components["schemas"]["Unavailable"] | null;
+            /** @description When the value was entered (RFC 3339, UTC). */
+            readonly set_at: string;
+            /** @description Whether it can be used. */
+            readonly state: components["schemas"]["SecretState"];
+        };
+        /** @description Whether secrets can be stored, and how many are encrypted under which key. */
+        readonly SecretsStatus: {
+            /** @description The id of the key that encrypts. */
+            readonly active_key?: string | null;
+            /** @description Every key of the key file, the active one first, then the ones only the database names. */
+            readonly keys: readonly components["schemas"]["KeyStatus"][];
+            readonly reason?: components["schemas"]["Unavailable"] | null;
+            /** @description The stored secrets that cannot be used. */
+            readonly unavailable: readonly components["schemas"]["UnavailableSecret"][];
+            /** @description Whether a value can be stored (`{"value": ...}` in a secret field). */
+            readonly writable: boolean;
+        };
+        /**
+         * @description Whether a stored secret can be used.
+         * @enum {string}
+         */
+        readonly SecretState: "available" | "unavailable";
+        /**
+         * @description What a write did (or would do) with a stored secret.
+         * @enum {string}
+         */
+        readonly SecretWriteChange: "set" | "replaced" | "kept" | "cleared";
         /** @description A service account as `GET` returns it. */
         readonly ServiceAccountDocument: components["schemas"]["ServiceAccountSpec"] & {
             /** @description Read-only facts; ignored when the document is sent back with `PUT`. */
@@ -1575,7 +1699,7 @@ export interface components {
              * @example smtp.example.com
              */
             readonly host: string;
-            readonly password?: components["schemas"]["SecretRef"] | null;
+            readonly password?: components["schemas"]["SecretField"] | null;
             /**
              * Format: int32
              * @description The port (1 to 65535).
@@ -1826,6 +1950,31 @@ export interface components {
          */
         readonly TotpStatus: "off" | "pending" | "active";
         /**
+         * @description Why a stored secret cannot be used, or no value can be stored.
+         * @enum {string}
+         */
+        readonly Unavailable: "key_not_configured" | "key_invalid" | "key_missing" | "cannot_decrypt";
+        /** @description A stored secret that cannot be used. */
+        readonly UnavailableSecret: {
+            /**
+             * @description The field.
+             * @example password
+             */
+            readonly field: string;
+            /**
+             * @description Key of the resource.
+             * @example smtp
+             */
+            readonly key: string;
+            /**
+             * @description Kind of the resource.
+             * @example settings
+             */
+            readonly kind: string;
+            /** @description Why. */
+            readonly reason: components["schemas"]["Unavailable"];
+        };
+        /**
          * @description Kind of an account (SPEC 10.4).
          * @enum {string}
          */
@@ -1844,6 +1993,11 @@ export interface components {
             readonly resource?: components["schemas"]["Envelope_Appearance"] | null;
             /** @description What happened. */
             readonly result: components["schemas"]["WriteChange"];
+            /**
+             * @description What happened (or would happen) to each stored secret; absent when none was touched. A new
+             *     value is always `set` or `replaced`, never compared with the stored one.
+             */
+            readonly secrets?: readonly components["schemas"]["SecretFieldChange"][];
         };
         /** @description The answer to a write. */
         readonly WriteResult_ReservedNames: {
@@ -1854,6 +2008,11 @@ export interface components {
             readonly resource?: components["schemas"]["Envelope_ReservedNames"] | null;
             /** @description What happened. */
             readonly result: components["schemas"]["WriteChange"];
+            /**
+             * @description What happened (or would happen) to each stored secret; absent when none was touched. A new
+             *     value is always `set` or `replaced`, never compared with the stored one.
+             */
+            readonly secrets?: readonly components["schemas"]["SecretFieldChange"][];
         };
         /** @description The answer to a write. */
         readonly WriteResult_Signup: {
@@ -1864,6 +2023,11 @@ export interface components {
             readonly resource?: components["schemas"]["Envelope_Signup"] | null;
             /** @description What happened. */
             readonly result: components["schemas"]["WriteChange"];
+            /**
+             * @description What happened (or would happen) to each stored secret; absent when none was touched. A new
+             *     value is always `set` or `replaced`, never compared with the stored one.
+             */
+            readonly secrets?: readonly components["schemas"]["SecretFieldChange"][];
         };
         /** @description The answer to a write. */
         readonly WriteResult_Smtp: {
@@ -1874,6 +2038,11 @@ export interface components {
             readonly resource?: components["schemas"]["Envelope_Smtp"] | null;
             /** @description What happened. */
             readonly result: components["schemas"]["WriteChange"];
+            /**
+             * @description What happened (or would happen) to each stored secret; absent when none was touched. A new
+             *     value is always `set` or `replaced`, never compared with the stored one.
+             */
+            readonly secrets?: readonly components["schemas"]["SecretFieldChange"][];
         };
         /** @description The answer to a write. */
         readonly WriteResult_TokenLimits: {
@@ -1884,6 +2053,11 @@ export interface components {
             readonly resource?: components["schemas"]["Envelope_TokenLimits"] | null;
             /** @description What happened. */
             readonly result: components["schemas"]["WriteChange"];
+            /**
+             * @description What happened (or would happen) to each stored secret; absent when none was touched. A new
+             *     value is always `set` or `replaced`, never compared with the stored one.
+             */
+            readonly secrets?: readonly components["schemas"]["SecretFieldChange"][];
         };
     };
     responses: never;
@@ -2274,7 +2448,7 @@ export interface operations {
                     readonly "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description A browser session is needed (not an API token), and it must have confirmed the password or a passkey recently (step-up-required), or the Origin or CSRF check failed */
+            /** @description A browser session is needed (not an API token), and it must have confirmed its password or a passkey recently (step-up-required), or the Origin or CSRF check failed */
             readonly 403: {
                 headers: {
                     readonly [name: string]: unknown;
@@ -2342,7 +2516,7 @@ export interface operations {
                     readonly "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description A browser session is needed (not an API token), and it must have confirmed the password or a passkey recently (step-up-required), or the Origin or CSRF check failed */
+            /** @description A browser session is needed (not an API token), and it must have confirmed its password or a passkey recently (step-up-required), or the Origin or CSRF check failed */
             readonly 403: {
                 headers: {
                     readonly [name: string]: unknown;
@@ -2404,7 +2578,7 @@ export interface operations {
                     readonly "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description The token lacks the scope account:write, a token was used (this operation needs a browser session with a recent step-up), the session has not confirmed its password recently (step-up-required), or the Origin or CSRF check failed */
+            /** @description The token lacks the scope account:write, a token was used (this operation needs a browser session with a recent step-up), the session has not confirmed its password or a passkey recently (step-up-required), or the Origin or CSRF check failed */
             readonly 403: {
                 headers: {
                     readonly [name: string]: unknown;
@@ -2474,7 +2648,7 @@ export interface operations {
                     readonly "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description A browser session is needed (not an API token), and it must have confirmed the password recently (step-up-required), or the Origin or CSRF check failed */
+            /** @description A browser session is needed (not an API token), and it must have confirmed its password or a passkey recently (step-up-required), or the Origin or CSRF check failed */
             readonly 403: {
                 headers: {
                     readonly [name: string]: unknown;
@@ -2562,7 +2736,7 @@ export interface operations {
                     readonly "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description A browser session is needed (not an API token), and it must have confirmed the password recently (step-up-required), or the Origin or CSRF check failed */
+            /** @description A browser session is needed (not an API token), and it must have confirmed its password or a passkey recently (step-up-required), or the Origin or CSRF check failed */
             readonly 403: {
                 headers: {
                     readonly [name: string]: unknown;
@@ -2612,7 +2786,7 @@ export interface operations {
                     readonly "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description A browser session is needed (not an API token), and it must have confirmed the password recently (step-up-required), or the Origin or CSRF check failed */
+            /** @description A browser session is needed (not an API token), and it must have confirmed its password or a passkey recently (step-up-required), or the Origin or CSRF check failed */
             readonly 403: {
                 headers: {
                     readonly [name: string]: unknown;
@@ -2887,6 +3061,103 @@ export interface operations {
             };
             /** @description No pending invitation has this id */
             readonly 404: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readonly getSecretsStatus: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description Whether secrets can be stored, how many are encrypted under which key, and which are unavailable; never a value or a key */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["SecretsStatus"];
+                };
+            };
+            /** @description Not authenticated */
+            readonly 401: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Authenticated, but the account or token lacks the permission admin:settings:read (docs/api/permissions.md) */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readonly rewrapSecrets: {
+        readonly parameters: {
+            readonly query?: {
+                /** @description Report what would be done, change nothing */
+                readonly dry_run?: boolean;
+            };
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description Every secret that opens is encrypted under the active key (or would be, in a dry run); safe to repeat */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["RewrapResult"];
+                };
+            };
+            /** @description Malformed query */
+            readonly 400: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not authenticated */
+            readonly 401: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Authenticated, but the account or token lacks the permission admin:settings:write (docs/api/permissions.md) */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The instance has no usable secrets key (secrets-not-configured) */
+            readonly 409: {
                 headers: {
                     readonly [name: string]: unknown;
                 };
@@ -5231,7 +5502,7 @@ export interface operations {
                     readonly "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description Authenticated, but the account lacks the permission admin:settings:write, the request is an API token's (only a browser session may change this group, ADR 0026), or the session has not confirmed its password recently (step-up-required) (docs/api/permissions.md) */
+            /** @description Authenticated, but the account lacks the permission admin:settings:write, the request is an API token's (only a browser session may change this group, ADR 0026), or the session has not confirmed its password or a passkey recently (step-up-required) (docs/api/permissions.md) */
             readonly 403: {
                 headers: {
                     readonly [name: string]: unknown;
@@ -5320,7 +5591,7 @@ export interface operations {
                     readonly "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description Authenticated, but the account lacks the permission admin:settings:write, the request is an API token's (only a browser session may change this group, ADR 0026), or the session has not confirmed its password recently (step-up-required) (docs/api/permissions.md) */
+            /** @description Authenticated, but the account lacks the permission admin:settings:write, the request is an API token's (only a browser session may change this group, ADR 0026), or the session has not confirmed its password or a passkey recently (step-up-required) (docs/api/permissions.md) */
             readonly 403: {
                 headers: {
                     readonly [name: string]: unknown;
@@ -5358,7 +5629,7 @@ export interface operations {
         };
         readonly requestBody?: never;
         readonly responses: {
-            /** @description Where the instance sends its mail (the password only as a reference to the deployment configuration) */
+            /** @description Where the instance sends its mail. The password is a reference to the deployment configuration or says only that a value is stored; `meta.secrets.password` has when it was set and whether it can be used */
             readonly 200: {
                 headers: {
                     /** @description Strong entity tag, for If-Match */
@@ -5413,7 +5684,7 @@ export interface operations {
             readonly path?: never;
             readonly cookie?: never;
         };
-        /** @description The full writable shape; a `meta` member is ignored. The password is a reference to the deployment configuration (an object with a `ref` member naming a STUFFCLOUD_SECRET_ variable) or null */
+        /** @description The full writable shape; a `meta` member is ignored. The password is null or an object with exactly one member: `ref` (the name of a STUFFCLOUD_SECRET_ variable of the deployment), `value` (write-only: stored encrypted, never returned) or `stored`: true (keep the stored value; refused with secret-needs-reentry when host or port change) */
         readonly requestBody: {
             readonly content: {
                 readonly "application/json": components["schemas"]["Smtp"];
@@ -5456,8 +5727,17 @@ export interface operations {
                     readonly "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description Authenticated, but the account lacks the permission admin:settings:write, the request is an API token's (only a browser session may change this group, ADR 0026), or the session has not confirmed its password recently (step-up-required) (docs/api/permissions.md) */
+            /** @description Authenticated, but the account lacks the permission admin:settings:write, the request is an API token's (only a browser session may change this group, ADR 0026), or the session has not confirmed its password or a passkey recently (step-up-required) (docs/api/permissions.md) */
             readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A value, but the instance has no usable secrets key (secrets-not-configured); or the stored password is kept while host or port change (secret-needs-reentry) */
+            readonly 409: {
                 headers: {
                     readonly [name: string]: unknown;
                 };
@@ -5545,7 +5825,7 @@ export interface operations {
                     readonly "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description Authenticated, but the account lacks the permission admin:settings:write, the request is an API token's (only a browser session may change this group, ADR 0026), or the session has not confirmed its password recently (step-up-required) (docs/api/permissions.md) */
+            /** @description Authenticated, but the account lacks the permission admin:settings:write, the request is an API token's (only a browser session may change this group, ADR 0026), or the session has not confirmed its password or a passkey recently (step-up-required) (docs/api/permissions.md) */
             readonly 403: {
                 headers: {
                     readonly [name: string]: unknown;

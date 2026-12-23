@@ -59,6 +59,8 @@ permission; it grants only what it has itself (A-08, ADR 0023).
 | GET | `/api/v1/admin/invitations` | `admin:users:read` |
 | POST | `/api/v1/admin/invitations` | `admin:users:write` |
 | DELETE | `/api/v1/admin/invitations/{id}` | `admin:users:write` |
+| GET | `/api/v1/admin/secrets` | `admin:settings:read` |
+| POST | `/api/v1/admin/secrets/rewrap` | `admin:settings:write` |
 | GET | `/api/v1/admin/service-accounts` | `admin:users:read` |
 | DELETE | `/api/v1/admin/service-accounts/{login}` | `admin:users:write` |
 | GET | `/api/v1/admin/service-accounts/{login}` | `admin:users:read` |

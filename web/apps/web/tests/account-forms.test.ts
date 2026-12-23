@@ -319,7 +319,7 @@ describe('asking for a reset link', () => {
     expect(document.activeElement).toBe(field(name));
     await user.type(field(name), 'a');
     expect(screen.queryByText('Enter your login name or e-mail address.')).toBeNull();
-    expect(server.operations()).toEqual([FEATURES]);
+    expect(server.seen.map((call) => call.operation)).toEqual([FEATURES]);
   });
 
   it('has no form where no mail is sent', async () => {
@@ -377,8 +377,8 @@ describe('the reset link', () => {
     expect(window.location.href).toMatch(/\/reset$/);
     expect(document.documentElement.outerHTML).not.toContain(SECRET);
     expect(screen.getByText(/every session and every API token of the account ends/)).toBeTruthy();
-    // Nothing is asked before the visitor sends something.
-    expect(server.seen).toEqual([]);
+    // Nothing is sent before the visitor sends something.
+    expect(server.operations()).toEqual([]);
     await typeNew(user);
     await press(user, button);
     await waitFor(() => {
@@ -395,7 +395,7 @@ describe('the reset link', () => {
     await typeNew(user, 'a', 'b');
     await press(user, button);
     expect(document.activeElement).toBe(field('Repeat the new password'));
-    expect(server.seen).toEqual([]);
+    expect(server.operations()).toEqual([]);
   });
 
   it('keeps the link when only the password is refused', async () => {
@@ -466,6 +466,38 @@ describe('the reset link', () => {
     await settle();
     expect(navigations).toEqual([]);
   });
+});
+
+describe('the shortest password', () => {
+  const pages = [
+    ['register', '', 'GET /settings/signup', json({ mode: 'open' })],
+    ['reset', `#token=${SECRET}`, SIGNUP, json({})],
+    ['password', '', READ, signedIn()],
+  ] as const;
+
+  it.each(pages)(
+    'is named on the page %s, as the server says it',
+    async (page, hash, operation, step) => {
+      window.history.replaceState(null, '', `/x${hash}`);
+      open(page, (server) => {
+        server.on(operation, step);
+        server.on(FEATURES, json({ mail: true, password_min_length: 9 }));
+      });
+      expect(await screen.findByText('At least 9 characters.')).toBeTruthy();
+    },
+  );
+
+  it.each(pages)(
+    'is not claimed on the page %s without an answer',
+    async (page, hash, operation, step) => {
+      window.history.replaceState(null, '', `/x${hash}`);
+      open(page, (server) => {
+        server.on(operation, step);
+        server.on(FEATURES, json({ mail: true }));
+      });
+      expect(await screen.findByText('A long one is a good one.')).toBeTruthy();
+    },
+  );
 });
 
 describe('the password change', () => {

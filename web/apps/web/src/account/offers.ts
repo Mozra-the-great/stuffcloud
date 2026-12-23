@@ -20,11 +20,25 @@ export async function signupMode(session: SessionStore): Promise<SignupMode | un
   return MODES.includes(mode) ? (mode as SignupMode) : undefined;
 }
 
-/** Whether the instance sends mail, so that a reset link can be asked for. */
-export async function sendsMail(session: SessionStore): Promise<boolean | undefined> {
+export interface Features {
+  /** Whether the instance sends mail, so that a reset link can be asked for. */
+  readonly mail: boolean;
+  /** The shortest new password it takes, when it says so. */
+  readonly passwordMinLength: number | undefined;
+}
+
+/** What depends on how the instance is set up; `undefined` when the server gives no usable answer. */
+export async function readFeatures(session: SessionStore): Promise<Features | undefined> {
   const reply = await session.ask((client) => client.GET('/api/v1/features'));
-  const mail = isRecord(reply?.data) ? reply.data['mail'] : undefined;
-  return typeof mail === 'boolean' ? mail : undefined;
+  const data: unknown = reply?.data;
+  if (!isRecord(data) || typeof data['mail'] !== 'boolean') {
+    return undefined;
+  }
+  const shortest = data['password_min_length'];
+  return {
+    mail: data['mail'],
+    passwordMinLength: typeof shortest === 'number' ? shortest : undefined,
+  };
 }
 
 /** The account of the session. */

@@ -304,3 +304,47 @@ colours pdf.js shows before and after, with its colour engine on. Largest shift 
 pictures with a profile are no longer made smaller. Assets 251 to 252 KiB (`docs/PERFORMANCE.md`), no new dependency.
 
 **Open.** Grey pictures with a profile need an encoder that writes one component; the browser's does not.
+
+## Addendum (#353, 2026-12-23): grey pictures with a profile, through a small JPEG encoder of our own
+
+Closes the open point of the addendum above and replaces its item 3, first bullet. A grey picture with an ICC profile or in `CalGray` has a colour
+space of one component; the JPEG encoders of the browsers write three, so such pictures were left alone.
+
+**How common they are is not measured.** The repository has no collection of real scans, and none was used. That grey scans carry a profile is
+plausible (colour-managed software writes one), but no share is claimed here; the decision rests on what one such page gains and what the way costs.
+
+**What a page gives.** `node perf/pdf-compress-grey.ts`: two generated grey pages, 1240 x 1748 pixels at 300 dpi, in bytes. Before: 1,235,479 (text) and
+1,464,342 (with a photograph) as samples in Flate; 658,463 and 580,970 as JPEG of quality 90.
+
+| Way                                               | Text: low / medium / high  | Photograph: low / medium / high | Loaded by a visitor (gzip) |
+| ------------------------------------------------- | -------------------------- | ------------------------------- | -------------------------- |
+| **One component, own encoder**                    | 247,377 / 116,928 / 47,028 | 188,227 / 74,168 / 28,389       | 1.5 KB                     |
+| One component, MozJPEG (`@jsquash/jpeg` 1.6.0)    | 167,021 / 85,220 / 35,415  | 122,065 / 51,583 / 21,284       | 70 KB                      |
+| Own encoder at the loss MozJPEG has               | 176,699 / 87,531 / 36,579  | 132,307 / 53,026 / 21,881       |                            |
+| Three components, after a conversion to sRGB      | 266,063 / 125,771 / 51,109 | 206,967 / 83,027 / 32,450       | 35 KB for qcms             |
+| Samples in Flate, no loss                         | 674,012 / 293,002 / 137,959 | 746,750 / 332,034 / 146,911    | nothing                    |
+
+The own encoder makes the page 80 to 98 % smaller when it was in Flate and 62 to 95 % when it was a JPEG of quality 90. It keeps the text at 38.8, 34.0 and 30.4 dB
+(floors: 34, 30, 26); a page takes 12 to 75 ms.
+
+**Decision.**
+
+1. **An encoder of our own** (`grey-jpeg.ts`, about 200 lines, no dependency): baseline, one component, the example tables of the JPEG standard scaled
+   as libjpeg does, so a quality means what it means for the other pictures. The new picture keeps its colour space by the entry the file had. This
+   holds for JPEG, samples in Flate, JPEG 2000 and indexed pictures.
+2. **The risk is small, and it is checked at run time.** The encoder reads pixels the tool already has, not bytes of the file; and every picture it writes is read
+   back by the browser's own decoder and compared with what went in, as before: one that is not good enough is thrown away and the old one stays.
+3. **Not MozJPEG** (Apache-2.0, it could be used): its files are 25 to 35 % smaller at the same quality number, but mostly because it gives up 1.9 to 2.6 dB. At the same loss
+   it is 3 to 8 % smaller, for 47 times the download and a large module in C.
+4. **Not a conversion to sRGB**: 8 to 14 % larger, and the profile would have to be interpreted, not just passed on: a parser for untrusted curves in the tool, or qcms.
+   For `CalGray` the result would also depend on how the tool reads the gamma, while now every reader goes on reading it as it did.
+5. **Not Flate**: no new code, but for a JPEG it gains little or nothing at the low preset, and it is 2.5 to 5.2 times as large as a JPEG.
+6. **Device grey stays as it is** (three components, from the browser): a JPEG the PDF calls `DeviceGray` may hold three components, and nothing is wrong with
+   its colours. One component would save it 7 to 13 %; that is a change of its own.
+7. **Still left alone and counted**: `N` 1 with a header that does not say grey, or that cannot be read; a JPEG over a grey space that has not one component.
+
+**Proof.** Two readers that share no code with the encoder (jpeg-js, pdf.js) read 150 seeded pictures of every size from 1 to 40 pixels, content and quality,
+with the loss of jpeg-js's own encoder; the tables are compared with those jpeg-js writes. The greys pdf.js shows with its colour engine move by at most
+0.3 of 255 levels, in Chromium and in Firefox (`e2e/specs/pdf-compress-colour.spec.ts`: profile, `CalGray`, a second profile inside the JPEG).
+
+**What it costs.** Assets 252 to 254 KiB (`docs/PERFORMANCE.md`), no file and no licence to add.

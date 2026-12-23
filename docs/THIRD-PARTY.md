@@ -11,10 +11,11 @@ same gates but not listed. WASM modules, ML models, fonts and data files that
 come from neither package manager are in
 [`THIRD-PARTY-ASSETS.md`](THIRD-PARTY-ASSETS.md).
 
-## Rust (219)
+## Rust (225)
 
 | Name | Version | License | Source |
 |---|---|---|---|
+| aead | 0.6.1 | MIT OR Apache-2.0 | [crates.io](https://crates.io/crates/aead/0.6.1) |
 | argon2 | 0.6.0 | MIT OR Apache-2.0 | [crates.io](https://crates.io/crates/argon2/0.6.0) |
 | async-trait | 0.1.92 | MIT OR Apache-2.0 | [crates.io](https://crates.io/crates/async-trait/0.1.92) |
 | atomic-waker | 1.1.2 | Apache-2.0 OR MIT | [crates.io](https://crates.io/crates/atomic-waker/1.1.2) |
@@ -31,6 +32,8 @@ come from neither package manager are in
 | cc | 1.11.2 | MIT OR Apache-2.0 | [crates.io](https://crates.io/crates/cc/1.11.2) |
 | cfg-if | 1.0.5 | MIT OR Apache-2.0 | [crates.io](https://crates.io/crates/cfg-if/1.0.5) |
 | chacha20 | 0.10.2 | MIT OR Apache-2.0 | [crates.io](https://crates.io/crates/chacha20/0.10.2) |
+| chacha20poly1305 | 0.11.0 | Apache-2.0 OR MIT | [crates.io](https://crates.io/crates/chacha20poly1305/0.11.0) |
+| cipher | 0.5.3 | MIT OR Apache-2.0 | [crates.io](https://crates.io/crates/cipher/0.5.3) |
 | cmov | 0.5.4 | Apache-2.0 OR MIT | [crates.io](https://crates.io/crates/cmov/0.5.4) |
 | const-oid | 0.10.3 | Apache-2.0 OR MIT | [crates.io](https://crates.io/crates/const-oid/0.10.3) |
 | core-foundation | 0.10.1 | MIT OR Apache-2.0 | [crates.io](https://crates.io/crates/core-foundation/0.10.1) |
@@ -94,6 +97,7 @@ come from neither package manager are in
 | idna | 1.1.0 | MIT OR Apache-2.0 | [crates.io](https://crates.io/crates/idna/1.1.0) |
 | idna_adapter | 1.2.2 | Apache-2.0 OR MIT | [crates.io](https://crates.io/crates/idna_adapter/1.2.2) |
 | indexmap | 2.14.2 | Apache-2.0 OR MIT | [crates.io](https://crates.io/crates/indexmap/2.14.2) |
+| inout | 0.2.6 | MIT OR Apache-2.0 | [crates.io](https://crates.io/crates/inout/0.2.6) |
 | itoa | 1.0.19 | MIT OR Apache-2.0 | [crates.io](https://crates.io/crates/itoa/1.0.19) |
 | lazy_static | 1.5.1 | MIT OR Apache-2.0 | [crates.io](https://crates.io/crates/lazy_static/1.5.1) |
 | lettre | 0.11.26 | MIT | [crates.io](https://crates.io/crates/lettre/0.11.26) |
@@ -123,6 +127,7 @@ come from neither package manager are in
 | pkcs1 | 0.8.0 | Apache-2.0 OR MIT | [crates.io](https://crates.io/crates/pkcs1/0.8.0) |
 | pkcs8 | 0.11.0 | Apache-2.0 OR MIT | [crates.io](https://crates.io/crates/pkcs8/0.11.0) |
 | pkg-config | 0.3.34 | MIT OR Apache-2.0 | [crates.io](https://crates.io/crates/pkg-config/0.3.34) |
+| poly1305 | 0.9.1 | Apache-2.0 OR MIT | [crates.io](https://crates.io/crates/poly1305/0.9.1) |
 | potential_utf | 0.1.6 | Unicode-3.0 | [crates.io](https://crates.io/crates/potential_utf/0.1.6) |
 | powerfmt | 0.2.1 | MIT OR Apache-2.0 | [crates.io](https://crates.io/crates/powerfmt/0.2.1) |
 | primefield | 0.14.0 | Apache-2.0 OR MIT | [crates.io](https://crates.io/crates/primefield/0.14.0) |
@@ -200,6 +205,7 @@ come from neither package manager are in
 | typenum | 1.20.1 | MIT OR Apache-2.0 | [crates.io](https://crates.io/crates/typenum/1.20.1) |
 | unicode-ident | 1.0.27 | (MIT OR Apache-2.0) AND Unicode-3.0 | [crates.io](https://crates.io/crates/unicode-ident/1.0.27) |
 | unicode-normalization | 0.1.26 | (MIT OR Apache-2.0) AND Unicode-3.0 | [crates.io](https://crates.io/crates/unicode-normalization/0.1.26) |
+| universal-hash | 0.6.1 | MIT OR Apache-2.0 | [crates.io](https://crates.io/crates/universal-hash/0.6.1) |
 | untrusted | 0.9.0 | ISC | [crates.io](https://crates.io/crates/untrusted/0.9.0) |
 | url | 2.5.9 | MIT OR Apache-2.0 | [crates.io](https://crates.io/crates/url/2.5.9) |
 | utf8_iter | 1.1.0 | Apache-2.0 OR MIT | [crates.io](https://crates.io/crates/utf8_iter/1.1.0) |

@@ -24,5 +24,6 @@ mod operations;
 mod passkeys;
 mod process;
 mod second_factor;
+mod secrets;
 mod session_cookies;
 mod tokens;

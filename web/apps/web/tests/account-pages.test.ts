@@ -9,6 +9,7 @@ import {
   json,
   later,
   PASSWORD,
+  factor,
   problem,
   profile,
   signedIn,
@@ -483,6 +484,31 @@ describe('the account page', () => {
     expect(await screen.findByText(name)).toBeTruthy();
     expect(screen.getByText('None')).toBeTruthy();
     expect(screen.queryByRole('link', { name: 'Change password' })).toBeNull();
+  });
+
+  it.each([
+    ['off', factor('off'), 'Off'],
+    ['pending', factor('pending'), 'Set-up not finished'],
+    ['on', factor('active', { recovery_codes_remaining: 1 }), 'On, 1 recovery code left'],
+  ])('shows the second factor when it is %s, and the way to it', async (_name, step, text) => {
+    await openAccount((server) => {
+      server.on('GET /account', profile());
+      server.on('GET /account/second-factor', step);
+    });
+    expect(await screen.findByText(text)).toBeTruthy();
+    expect(
+      screen.getByRole('link', { name: 'Manage the second factor' }).getAttribute('href'),
+    ).toBe('/account/second-factor');
+  });
+
+  it('leaves the second factor out without an answer, or without a password', async () => {
+    await openAccount((server) => {
+      server.on('GET /account', profile({ has_password: false }));
+      server.on('GET /account/second-factor', factor('off'));
+    });
+    await screen.findByText('alice@example.com');
+    expect(screen.queryByText('Second factor')).toBeNull();
+    expect(screen.queryByRole('link', { name: 'Manage the second factor' })).toBeNull();
   });
 
   it('says so when the profile does not load; the sign-out works all the same', async () => {

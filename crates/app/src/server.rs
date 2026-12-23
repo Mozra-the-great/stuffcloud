@@ -35,6 +35,7 @@ use crate::second_factor::{
     TOTP_CONFIRM_PATH, TOTP_PATH, begin_totp, confirm_totp, disable_totp, get_second_factor,
     login_second_factor, regenerate_recovery_codes, step_up,
 };
+use crate::secrets_api::{REWRAP_PATH, SECRETS_PATH, get_secrets_status, rewrap_secrets};
 use crate::sessions::{SESSION_PATH, SESSIONS_PATH, delete_session, delete_sessions, get_session};
 use crate::settings::{
     APPEARANCE_PATH, RESERVED_NAMES_PATH, SIGNUP_PATH, SMTP_PATH, TOKENS_SETTINGS_PATH,
@@ -74,7 +75,7 @@ fn v1(path: &str) -> String {
 /// Reads of the settings groups the client needs before it logs in are `public` (the API is
 /// LAN-only and these hold no secret, ADR 0010 decision 4); every write needs the permission
 /// of its area. A settings group that may hold anything private (the `smtp` group: the server,
-/// the login and the reference to the password) declares `admin:settings:read` for its `GET`.
+/// the login and where the password comes from) declares `admin:settings:read` for its `GET`.
 ///
 /// Logging in, registering, redeeming a reset link and asking for one by e-mail are `public`
 /// (they are how a client gets an account or a session); they still pass the `Origin` and CSRF
@@ -89,13 +90,19 @@ fn v1(path: &str) -> String {
 ///
 /// A password reset link for an account is `Requirement::StepUp(admin:users:write)` (#299): it
 /// turns whoever holds it into a lasting interactive session of a person, so only a browser
-/// session that entered its password a moment ago may ask, never a time-limited API token.
+/// session that confirmed its password or a passkey a moment ago may ask, never a time-limited API token.
 ///
 /// For the same reason every write of the settings groups `smtp` and `signup` is
 /// `Requirement::StepUp(admin:settings:write)` (#320, ADR 0026): the `smtp` group decides where
 /// the reset mail goes (a server of one's own receives every reset link), the `signup` group
 /// whether anyone may register a lasting account. The other settings groups turn nobody into a
 /// session or an account and stay `admin:settings:write`.
+///
+/// Setting, replacing and clearing a write-only secret (#152) is a write of its group and has the
+/// requirement of that group. Encrypting the stored secrets again under a new key
+/// (`POST /admin/secrets/rewrap`) is `admin:settings:write` as ADR 0010 says: it shows no secret,
+/// changes no value and sends nothing anywhere, so a token can be used to schedule it. The state of
+/// the secrets (counts per key id, never a value) needs `admin:settings:read`.
 fn table(endpoints: Endpoints) -> Endpoints {
     let read_settings = Requirement::Permit(Permission::new(Area::AdminSettings, Level::Read));
     let write_settings = Requirement::Permit(Permission::new(Area::AdminSettings, Level::Write));
@@ -165,6 +172,8 @@ fn table(endpoints: Endpoints) -> Endpoints {
         .get(&v1(SMTP_PATH), read_settings, get_smtp)
         .put(&v1(SMTP_PATH), step_up_settings, put_smtp)
         .delete(&v1(SMTP_PATH), step_up_settings, delete_smtp)
+        .get(&v1(SECRETS_PATH), read_settings, get_secrets_status)
+        .post(&v1(REWRAP_PATH), write_settings, rewrap_secrets)
         .get(&v1(APPEARANCE_PATH), Requirement::Public, get_appearance)
         .put(&v1(APPEARANCE_PATH), write_settings, put_appearance)
         .delete(&v1(APPEARANCE_PATH), write_settings, delete_appearance);

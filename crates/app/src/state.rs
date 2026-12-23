@@ -17,6 +17,7 @@ use crate::metrics::Metrics;
 use crate::passkeys::Passkeys;
 use crate::problem::Problem;
 use crate::sampler::{KeyedLimiter, LogSampler};
+use crate::secrets::Vault;
 use crate::tokens::{LiveTokens, TOKEN_PACE, TokenPaces};
 
 /// Source of the current time, replaceable in tests.
@@ -63,6 +64,7 @@ pub const DENIAL_AUDIT_CAPACITY: usize = 4096;
 #[derive(Debug, Clone)]
 pub struct AppState {
     inner: Arc<Inner>,
+    vault: Arc<Vault>,
 }
 
 #[derive(Debug)]
@@ -85,7 +87,7 @@ struct Inner {
 }
 
 impl AppState {
-    /// Builds the state.
+    /// Builds the state, without a secrets key ([`AppState::with_vault`] adds it).
     #[must_use]
     pub fn new(
         db: Arc<Database>,
@@ -114,7 +116,29 @@ impl AppState {
                 token_use_log: LogSampler::new(TOKEN_USE_LOG_INTERVAL),
                 session_write_log: LogSampler::new(SESSION_WRITE_LOG_INTERVAL),
             }),
+            vault: Arc::new(Vault::without_key()),
         }
+    }
+
+    /// The same state with the keys of the write-only secrets (#152).
+    #[must_use]
+    pub fn with_vault(self, vault: Vault) -> Self {
+        Self {
+            vault: Arc::new(vault),
+            ..self
+        }
+    }
+
+    /// The keys of the write-only secrets.
+    #[must_use]
+    pub fn vault(&self) -> &Vault {
+        &self.vault
+    }
+
+    /// The same, for work on another thread.
+    #[must_use]
+    pub fn vault_handle(&self) -> Arc<Vault> {
+        Arc::clone(&self.vault)
     }
 
     /// The authentication settings.

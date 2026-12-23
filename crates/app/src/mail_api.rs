@@ -1,10 +1,11 @@
 //! The HTTP side of the optional mailer (A-10, ADR 0015).
 //!
 //! - `GET /api/v1/features` (public): what this instance can do that depends on its set-up.
-//!   That is `mail`: whether the settings group `smtp` exists, and `passkeys`: whether the app
-//!   address can have passkeys (A-04). A client reads it before it
-//!   offers "forgot your password?", and says why when mail is off (an admin hands out reset
-//!   links instead). It tells nothing about accounts.
+//!   `mail` says whether the settings group `smtp` exists and its password, if one is stored, can
+//!   be opened with the secrets key (#152): a client reads it before it offers "forgot your
+//!   password?", and says why when mail is off (an admin hands out reset links instead).
+//!   `password_min_length` is the shortest new password the instance takes, so a form can say it
+//!   beforehand, and `passkeys` whether the app address can have passkeys (A-04). It tells nothing about accounts.
 //! - `POST /api/v1/auth/password-reset/request` (public): asks for a reset link by e-mail. The
 //!   answer is `202` with no body for every login name or address, known or not, an admin
 //!   account or an account without an address, so it tells nothing about which accounts exist;
@@ -39,9 +40,15 @@ pub const RESET_REQUEST_PATH: &str = "/auth/password-reset/request";
 /// What this instance can do that depends on how it is set up.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
 pub struct Features {
-    /// Whether the instance can send mail (the settings group `smtp` exists): with it an account
+    /// Whether the instance can send mail (the settings group `smtp` exists and a
+    /// stored password can be opened): with it an account
     /// can ask for a password reset link itself, without it an admin issues the link.
     pub mail: bool,
+    /// The shortest new password the instance takes, in characters (8 to 128, set by the
+    /// operator with `STUFFCLOUD_PASSWORD_MIN_LENGTH`). The other rules of a new password show
+    /// only in the answer to it.
+    #[schema(minimum = 8, maximum = 128, example = 12)]
+    pub password_min_length: usize,
     /// Whether passkeys work at the app address: not when it is an IP address, or `http` anywhere
     /// but on localhost.
     /// Always sent; optional in the schema because it came later (a client reads a missing one as
@@ -50,10 +57,20 @@ pub struct Features {
     pub passkeys: bool,
 }
 
+/// Whether mail can be sent as far as the instance knows: the `smtp` settings exist, and a stored
+/// password can be opened (#152).
+async fn mail_works(state: &AppState) -> Result<bool, Problem> {
+    Ok(smtp_settings(state)
+        .await?
+        .is_some_and(|setup| setup.blocked(state.vault()).is_none()))
+}
+
 async fn features_inner(state: &AppState) -> Result<Response, Problem> {
-    let mail = smtp_settings(state).await?.is_some();
+    let mail = mail_works(state).await?;
+    let password_min_length = state.accounts().passwords().policy().min_chars();
     Ok(Json(Features {
         mail,
+        password_min_length,
         passkeys: state.passkeys().rp_id().is_some(),
     })
     .into_response())
@@ -78,7 +95,7 @@ pub async fn get_features(State(state): State<AppState>) -> Response {
 async fn request_inner(state: &AppState, request: Request<Body>) -> Result<Response, Problem> {
     let (parts, body) = request.into_parts();
     let form: ResetMailRequest = parse_body(state, &parts, body).await?;
-    if smtp_settings(state).await?.is_none() {
+    if !mail_works(state).await? {
         return Err(Problem::with_detail(
             ProblemKind::MailNotConfigured,
             "this instance sends no mail: ask an administrator for a reset link",
@@ -138,4 +155,41 @@ pub async fn request_password_reset(
     request_inner(&state, request)
         .await
         .unwrap_or_else(IntoResponse::into_response)
+}
+
+#[cfg(test)]
+mod tests {
+    use stuffcloud_core::account::PasswordPolicy;
+    use stuffcloud_core::client_ip::ProxyList;
+
+    use super::*;
+    use crate::accounts::Accounts;
+    use crate::password::{Argon2Settings, Blocklist, Passwords};
+
+    /// The minimum is the configured one, not the default, at both ends of its range.
+    #[tokio::test]
+    async fn the_features_name_the_configured_minimum_length() {
+        for min_chars in [8, 128] {
+            let passwords = Passwords::new(
+                Argon2Settings::CHEAPEST,
+                PasswordPolicy::new(min_chars).unwrap(),
+                Blocklist::default(),
+                2,
+            )
+            .unwrap();
+            let state = crate::state::tests::state_with_accounts(Accounts::new(
+                passwords,
+                ProxyList::default(),
+            ));
+            let response = get_features(State(state)).await;
+            assert_eq!(response.status(), StatusCode::OK);
+            let body = axum::body::to_bytes(response.into_body(), 1024)
+                .await
+                .unwrap();
+            assert_eq!(
+                serde_json::from_slice::<serde_json::Value>(&body).unwrap(),
+                serde_json::json!({"mail": false, "password_min_length": min_chars})
+            );
+        }
+    }
 }

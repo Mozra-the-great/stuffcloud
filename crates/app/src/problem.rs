@@ -36,7 +36,7 @@ pub enum ProblemKind {
     InvalidCredentials,
     /// 403: the client is authenticated but may not do this.
     Forbidden,
-    /// 403: the operation needs a recent confirmation of the password (step-up, A-05).
+    /// 403: the operation needs a recent confirmation of the password or a passkey (step-up, A-05).
     StepUpRequired,
     /// 403: a state-changing request failed the `Origin` / CSRF checks (SPEC 5.5).
     CsrfRejected,
@@ -60,6 +60,11 @@ pub enum ProblemKind {
     PasskeysUnavailable,
     /// 409: the passkey is the only way left to log in, so it is not removed (A-04).
     LastLoginMethod,
+    /// 409: the instance has no usable secrets key, so no secret value can be stored (#152).
+    SecretsNotConfigured,
+    /// 409: a stored secret is kept while a field it is bound to changes; it has to be entered again
+    /// (#152).
+    SecretNeedsReentry,
     /// 405: the route exists but not with this method.
     MethodNotAllowed,
     /// 412: an `If-Match` / `If-None-Match` precondition failed.
@@ -99,7 +104,9 @@ impl ProblemKind {
             | Self::LimitReached
             | Self::MailNotConfigured
             | Self::PasskeysUnavailable
-            | Self::LastLoginMethod => StatusCode::CONFLICT,
+            | Self::LastLoginMethod
+            | Self::SecretsNotConfigured
+            | Self::SecretNeedsReentry => StatusCode::CONFLICT,
             Self::TooManyRequests => StatusCode::TOO_MANY_REQUESTS,
             Self::MethodNotAllowed => StatusCode::METHOD_NOT_ALLOWED,
             Self::PreconditionFailed => StatusCode::PRECONDITION_FAILED,
@@ -128,6 +135,8 @@ impl ProblemKind {
             Self::MailNotConfigured => Some("mail-not-configured"),
             Self::PasskeysUnavailable => Some("passkeys-unavailable"),
             Self::LastLoginMethod => Some("last-login-method"),
+            Self::SecretsNotConfigured => Some("secrets-not-configured"),
+            Self::SecretNeedsReentry => Some("secret-needs-reentry"),
             Self::TooManyRequests => Some("too-many-requests"),
             Self::Forbidden => Some("forbidden"),
             Self::StepUpRequired => Some("step-up-required"),
@@ -169,6 +178,8 @@ impl ProblemKind {
             Self::MailNotConfigured => "Mail not configured",
             Self::PasskeysUnavailable => "Passkeys unavailable",
             Self::LastLoginMethod => "Last login method",
+            Self::SecretsNotConfigured => "Secrets not configured",
+            Self::SecretNeedsReentry => "Secret has to be entered again",
             Self::TooManyRequests => "Too many requests",
             Self::Forbidden => "Forbidden",
             Self::StepUpRequired => "Step-up required",
@@ -402,7 +413,7 @@ mod tests {
 
     use super::*;
 
-    const ALL: [ProblemKind; 25] = [
+    const ALL: [ProblemKind; 27] = [
         ProblemKind::BadRequest,
         ProblemKind::MalformedBody,
         ProblemKind::Unauthenticated,
@@ -418,6 +429,8 @@ mod tests {
         ProblemKind::MailNotConfigured,
         ProblemKind::PasskeysUnavailable,
         ProblemKind::LastLoginMethod,
+        ProblemKind::SecretsNotConfigured,
+        ProblemKind::SecretNeedsReentry,
         ProblemKind::MethodNotAllowed,
         ProblemKind::PreconditionFailed,
         ProblemKind::PayloadTooLarge,
@@ -455,6 +468,12 @@ mod tests {
                 (409, "Mail not configured", t("mail-not-configured")),
                 (409, "Passkeys unavailable", t("passkeys-unavailable")),
                 (409, "Last login method", t("last-login-method")),
+                (409, "Secrets not configured", t("secrets-not-configured")),
+                (
+                    409,
+                    "Secret has to be entered again",
+                    t("secret-needs-reentry")
+                ),
                 (405, "Method not allowed", t("method-not-allowed")),
                 (412, "Precondition failed", t("precondition-failed")),
                 (413, "Payload too large", t("payload-too-large")),

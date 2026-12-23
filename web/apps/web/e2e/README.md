@@ -125,6 +125,12 @@ tool had produced a file, in `pdf-metadata` and `pdf-protect` (T-12). It was fou
 So: **after the click, wait for the status message, then look the link up**; the axe check stays, Firefox stays, there
 are no retries. The status message is also what a screen-reader user perceives first. Not reproducible on Windows.
 
+## Firefox and its memory of forms
+
+Firefox remembers what a test submits in a form and suggests it when a later test of the same worker fills in the same text. A click shortly
+after that reached the page without its `mousedown` in about one of 90 tries, so the button was not pressed (#381); with
+`browser.formfill.enable` off (`playwright.config.ts`) it did not happen in 969. A spec that sets `launchOptions` itself replaces that setting.
+
 ## Firefox and colour profiles
 
 Playwright's Firefox is built with colour management switched off (`gfx.color_management.mode` 0 in its `playwright.cfg`), so a picture with a

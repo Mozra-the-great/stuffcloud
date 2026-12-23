@@ -1,13 +1,14 @@
 # Hosting: threat model and header policy
 
-Status: **proposed**, waits for the owner's approval (sections 9 and 10).
+Status: **approved** by the owner on 2026-12-23 (sections 9 and 10).
 Issue: [#45](https://github.com/Mozra-the-great/stuffcloud/issues/45) (H-01).
 Basis: [SPEC](../SPEC.md) 4, 5, 8, 11; ADR [0002](../adr/0002-static-hosting-and-origin-isolation.md),
 [0006](../adr/0006-edge-and-core.md), [0009](../adr/0009-zone-model-and-shared-domain-isolation.md),
-[0017](../adr/0017-offline-service-worker.md).
+[0017](../adr/0017-offline-service-worker.md),
+[0032](../adr/0032-account-sites-load-anywhere-send-home.md).
 
 No hosting code exists yet. This document sets the rules that the hosting issues build and test.
-Short on time? Read sections 4.3 (accepted risks), 6 (headers) and 9 (your decisions).
+Short on time? Read sections 4.3 (accepted risks), 6 (headers) and 9 (decisions).
 
 Names used in examples: app `https://stuff.example.org`, sites `https://<name>.example.org`, another service of the
 operator `https://auth.example.org`. App and sites share a domain here on purpose: it is the harder case.
@@ -81,7 +82,7 @@ flowchart LR
 | ID | Scenario | Decision or mitigation | Issue | Proof |
 |---|---|---|---|---|
 | HT-01 Stored XSS across origins | A site's script tries to read the app, another site or a session. | Each site is its own origin. User HTML never renders on the app origin. No response of the app or of a site carries a CORS header. Anonymous sites get no scripts (section 6.1). Previews are sandboxed frames of the site origin (section 6.5). | #47, #51, #54 | XSS payload suite on both classes; test page on a site that tries to `fetch` and frame the app |
-| HT-02 Header bypass by service worker | A site's service worker answers navigations itself. Its pages carry none of our headers, and it survives a takedown in the browsers that have it. | Service workers are refused on every site: a request with `Service-Worker: script` gets `403`. The browser always sends that header for the worker script ([spec](https://w3c.github.io/ServiceWorker/#service-worker-script-request)). | #47 | Browser test: `register()` fails on an account site, dedicated workers still run |
+| HT-02 Header bypass by service worker | A site's service worker answers navigations itself. Its pages carry none of our headers, and it survives a takedown in the browsers that have it. | Service workers are refused on every site (ADR 0032): a request with `Service-Worker: script` gets `403`. The browser always sends that header for the worker script ([spec](https://w3c.github.io/ServiceWorker/#service-worker-script-request)). | #47 | Browser test: `register()` fails on an account site, dedicated workers still run |
 | HT-03 MIME confusion | A file is served as one type and run as another, for example a script inside a "picture". | The type comes from the table in section 7, never from the uploader or from sniffing. Every response has a `Content-Type` and `nosniff`. Unknown types are downloads. | #47, #52 | Table-driven test for every row, plus polyglot files |
 | HT-04 Leak of an unguessable name | A site links to another page, which sees the address of the unlisted site. | `Referrer-Policy: no-referrer`, wildcard certificates (no site name in certificate logs), `noindex`. | #46, #47 | Header test; certificate names checked in the test-CA run |
 | HT-05 Phishing | A public site imitates a login page on the operator's domain. | Interstitial (section 6.4), `form-action 'self'` and `connect-src 'self'` (no easy way to post the catch elsewhere), report path, blocklist, takedown, name rules without Punycode. This slows phishing down; it does not stop it. | #47, #55 | Browser tests of interstitial and blocked posts; takedown test |
@@ -115,7 +116,7 @@ flowchart LR
 
 ### 4.3 Accepted residual risks
 
-Approving the document accepts these.
+The owner accepted these on 2026-12-23 (D10).
 
 1. A site with scripts can attack **its own visitors**: phishing, mining, tracking. We slow it down and remove it fast.
 2. Cookie bombing against the app on a shared domain (ZT-02).
@@ -148,7 +149,7 @@ The derived label is the label **directly below the site base** on the way to th
 | `example.org` | app at `stuff.example.org` | `stuff` |
 | `example.org` | app at `a.stuff.example.org` | `stuff` (a site there would be the parent of the app) |
 | `example.org` | app at `example.org` | nothing: a site base is never a site |
-| `example.org` | another zone's site base `web.example.org` | `web` (not in #46 yet, see section 8) |
+| `example.org` | another zone's site base `web.example.org` | `web` |
 | `web.example.org` | app at `stuff.example.org` | nothing: not inside this base |
 
 Reserving a name that a site already uses is refused with the list of sites (SPEC 10.3). A new app address that equals an
@@ -216,7 +217,7 @@ Cache-Control: private, no-cache
 
 ### 6.2 Account sites
 
-JavaScript is allowed. The rule is: *load from anywhere over HTTPS, send only to yourself* (D1).
+JavaScript is allowed. The rule is: *load from anywhere over HTTPS, send only to yourself* (D1, ADR 0032).
 
 ```http headers:site-account
 Content-Security-Policy: default-src 'self' https: data: blob:; script-src 'self' https: blob: 'unsafe-inline' 'unsafe-eval'; style-src 'self' https: data: blob: 'unsafe-inline'; connect-src 'self' data: blob:; worker-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors {frame_ancestors}
@@ -438,7 +439,8 @@ Rules next to the table:
 
 ## 8. Contradictions and gaps found
 
-"Rule here" applies once this document is approved. The issue texts still need the change.
+"Rule here" is what applies. The issue texts were corrected on 2026-12-23; the first two columns show what they said before.
+The SPEC lines and ADR 0018 (#378) are corrected too.
 
 | Where | Problem | Rule here |
 |---|---|---|
@@ -456,36 +458,39 @@ Rules next to the table:
 | #47 | No issue covers the header set of the app itself. | Part of #47 |
 | #55 | A moderator must preview a site that is already unpublished, but such a site answers like an unknown name. | #55 designs it; never on the app origin, never on the tunnel listener |
 
-## 9. Decisions the owner has to make
+## 9. Decisions made
 
-Without an answer the default applies, and it can be changed later.
+The owner decided all of these on 2026-12-23 (question SF41, option a: as recommended).
 
-| # | Question | Options | Recommendation | Default without an answer |
-|---|---|---|---|---|
-| D1 | How open are account sites? | (a) Load from anywhere, send only to the own origin. (b) Fully open, external APIs work. (c) Own files only. | **(a)**. It protects the app and your other services on the domain. Opening up later breaks nothing, closing down later would. | (a) |
-| D2 | How does the interstitial remember a visitor? | (a) Not at all: shown on every entry from outside, no cookie. (b) A `__Host-` cookie, shown once per site; needs a SPEC change. | **(a)** | (a) |
-| D3 | Where is the report button? | (a) Link on the interstitial and the other platform pages, plus the fixed path `/.stuffcloud/report`. (b) Inject a button into every HTML page. | **(a)**. A site could hide an injected button, and injection changes people's files. | (a) |
-| D4 | Program files from accounts? | (a) Download only. (b) Refuse. (c) Refuse on public sites only. | **(a)**, as #52 says. (b) if the domain's reputation matters more than convenience. | (a) |
-| D5 | How long is a deleted chosen name blocked for others? | (a) 90 days. (b) For good. (c) Not at all. | **(a)** | (a) |
-| D6 | May the tunnel provider cache public sites? | (a) No. (b) Yes, for a few minutes. | **(a)**. A takedown works at once. Cost: all traffic reaches your line. | (a) |
-| D7 | May other websites embed files of a site (pictures in a forum)? | (a) No. (b) Yes, pictures and media of public sites. | **(a)** | (a) |
-| D8 | Files per site? | Any numbers, changeable by the admin. | **100 anonymous, 5 000 account** | The recommendation |
-| D9 | Burn after reading for what? | (a) Text pastes only, shown as one page. (b) Any site. | **(a)** | (a) |
-| D10 | Accept the risks in section 4.3? | (a) Yes. (b) Name the ones to work on. | **(a)** | None: public sites (#62) wait for this answer |
+| # | Question | Decision | Rejected |
+|---|---|---|---|
+| D1 | How open are account sites? | Load from anywhere, send only to the own origin ([ADR 0032](../adr/0032-account-sites-load-anywhere-send-home.md)). It protects the app and other services on the domain. | Fully open; own files only |
+| D2 | How does the interstitial remember a visitor? | Not at all: it is shown on every entry from outside, no cookie. | A `__Host-` cookie, shown once per site |
+| D3 | Where is the report button? | A link on the interstitial and the other platform pages, plus the fixed path `/.stuffcloud/report`. | Injecting a button into every HTML page: a site could hide it, and it changes people's files |
+| D4 | Program files from accounts? | Download only. | Refuse everywhere; refuse on public sites |
+| D5 | How long is a deleted chosen name blocked for others? | 90 days. | For good; not at all |
+| D6 | May the tunnel provider cache public sites? | No. A takedown works at once; all traffic reaches the operator's line. | A few minutes |
+| D7 | May other websites embed files of a site? | No. | Pictures and media of public sites |
+| D8 | Files per site? | 100 anonymous, 5 000 account; the admin can change both. | |
+| D9 | Burn after reading for what? | Text pastes only, shown as one page. | Any site |
+| D10 | Are the risks in section 4.3 accepted? | Yes, all of them. | |
+
+D1 and the ban on service workers are expensive to reverse, so they have an ADR. The others can change with this file, the
+code and the tests in one pull request; a change of D10 is the owner's decision.
 
 ## 10. Acceptance checklist
 
-For the owner. Approval of the pull request means all of these.
+Approved by the owner on 2026-12-23.
 
-- [ ] The accepted risks in section 4.3 are acceptable (D10).
-- [ ] D1 to D9 are answered, or the defaults are fine.
-- [ ] Anonymous content is never public (ZT-10), as answered in SF10.
-- [ ] The list under "Breaks" in sections 6.1 and 6.2 is acceptable for the sites you want to host.
-- [ ] Refused and download-only types in section 7 are right.
-- [ ] No Public Suffix List entry is filed by the project.
-- [ ] The issue texts named in section 8 may be corrected.
+- [x] The accepted risks in section 4.3 are acceptable (D10).
+- [x] D1 to D9 are decided.
+- [x] Anonymous content is never public (ZT-10), as answered in SF10.
+- [x] The list under "Breaks" in sections 6.1 and 6.2 is acceptable.
+- [x] Refused and download-only types in section 7 are right.
+- [x] No Public Suffix List entry is filed by the project.
+- [x] The issue texts named in section 8 are corrected.
 
-Afterwards a change to a header set or to the content-type table changes this file, the code and the tests in one pull request.
+A change to a header set or to the content-type table changes this file, the code and the tests in one pull request.
 
 ## 11. What was checked, and how
 

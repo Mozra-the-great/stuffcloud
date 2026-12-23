@@ -168,8 +168,8 @@ worker reads the header of a profile and of a JPEG over one (`src/images/sniff.t
 1164 B more, 257565 B (251.53 KiB) in `pnpm perf:build`; plus the 140 B a Linux CI build adds and rounded up to a whole KiB that is 252. Script: 19749 B, within its 22 KiB.
 
 Raised for grey pictures with a colour profile, #353 ([ADR 0022](adr/0022-pdf-compress.md), addendum): the assets of `pdf-compress` from 252 to 254 KiB. The
-worker has an encoder of its own for a JPEG with one component (`grey-jpeg.ts`), which no browser writes: 1480 B more, 259045 B (252.97 KiB) in `pnpm perf:build`;
-plus the 140 B a Linux CI build adds that is 253.1, rounded up 254. It is too small to be worth a file of its own; MozJPEG in WebAssembly would be 70 KB. Script: 19752 B, within its 22 KiB.
+worker has an encoder of its own for a JPEG with one component (`grey-jpeg.ts`), which no browser writes: 1483 B more, 259048 B (252.98 KiB) in `pnpm perf:build`;
+plus the 140 B a Linux CI build adds that is 253.1, rounded up 254. It is too small to be worth a file of its own; MozJPEG in WebAssembly would be 70 KB. Script: 19759 B, within its 22 KiB.
 
 Raised with the npm minor/patch group of #324 (marked 18.4.1, svelte 5.60.2 and eleven more): `markdown` from 43 to 50 KiB. The tool grows by 686 B gzip in
 `pnpm perf:build` (41919 to 42605 B) while the other tools stay level or shrink by a few bytes, except `image-edit`, whose own code changed since that `main` build;

@@ -377,7 +377,7 @@ Authentication
   at most one link per 5 minutes and three an hour, and a valid link of an admin or of the host
   command is not replaced;
   admin accounts get no link by mail. Without SMTP the request is `409
-  mail-not-configured` and `GET /api/v1/features` says `{"mail": false}`. A password change needs the
+  mail-not-configured` and `GET /api/v1/features` says `"mail": false`. A password change needs the
   current password, ends the account's other sessions and voids an open reset link; it leaves
   the account's API tokens alone. A login whose password check overlaps a reset or a change
   starts nothing once the new password is stored (#307); a password change or a step-up that

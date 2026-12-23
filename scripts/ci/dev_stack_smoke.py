@@ -385,7 +385,7 @@ def mailbox_message(address: str, subject: str) -> dict[str, object] | None:
 
 def reset_mail() -> None:
     features = get(url(APP_HOST, "/api/v1/features"))
-    check("the dev bootstrap file sets mail up (features.mail)", features.status == 200 and json.loads(features.body) == {"mail": True}, features.body[:200])
+    check("the dev bootstrap file sets mail up (features.mail)", features.status == 200 and json.loads(features.body).get("mail") is True, features.body[:200])
     suffix = secrets.token_hex(4)
     login, address = f"smoke{suffix}", f"smoke-{suffix}@example.com"
     token = anonymous_csrf()

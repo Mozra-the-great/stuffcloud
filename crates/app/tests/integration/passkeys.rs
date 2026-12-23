@@ -1576,12 +1576,12 @@ async fn the_audit_log_and_the_answers_hold_no_key_and_no_token() {
         alice.id.clone(),
         "Phone".to_owned(),
     ];
-    for secret in &secrets {
-        assert!(!log.contains(secret.as_str()), "{secret}");
+    for (at, secret) in secrets.iter().enumerate() {
+        assert!(!log.contains(secret.as_str()), "number {at} in the log");
     }
-    for secret in &secrets[..5] {
-        assert!(!list.contains(secret.as_str()), "{secret}");
-        assert!(!reply.text().contains(secret.as_str()), "{secret}");
+    for (at, secret) in secrets[..5].iter().enumerate() {
+        assert!(!list.contains(secret.as_str()), "number {at} in the list");
+        assert!(!reply.text().contains(secret.as_str()), "number {at}");
     }
 }
 

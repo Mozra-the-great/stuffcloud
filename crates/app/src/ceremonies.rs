@@ -345,9 +345,14 @@ mod tests {
         ceremonies.open_login(token(3), client(3), login(3), CEREMONY_TTL_MS);
         assert_eq!(ceremonies.sizes(), [2, 0]);
         ceremonies.open_in_session(token(4), 7, login(4), 0);
-        assert_eq!(ceremonies.sweep(CEREMONY_TTL_MS - 1), 0);
-        assert_eq!(ceremonies.sweep(CEREMONY_TTL_MS + 1), 2);
+        assert_eq!(ceremonies.sweep(CEREMONY_TTL_MS - 1), 1);
+        // That was the third: the clock went back before its start, so its age is unknown.
+        assert_eq!(ceremonies.sizes(), [1, 1]);
+        assert_eq!(ceremonies.sweep(CEREMONY_TTL_MS), 1);
         assert_eq!(ceremonies.sizes(), [1, 0]);
+        ceremonies.open_in_session(token(5), 7, login(5), 1);
+        assert_eq!(ceremonies.sweep(CEREMONY_TTL_MS + 1), 2);
+        assert_eq!(ceremonies.sizes(), [0, 0]);
     }
 
     #[test]

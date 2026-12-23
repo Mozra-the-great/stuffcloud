@@ -19,7 +19,7 @@ use axum::response::{IntoResponse, Response};
 use crate::auth::Authentication;
 use crate::problem::{Problem, ProblemBody};
 use crate::resource::{actor_of, write_query};
-use crate::secrets::{RewrapError, RewrapResult, SecretsStatus, rewrap, status};
+use crate::secrets::{RewrapError, RewrapResult, SecretsStatus, Stored, rewrap, status};
 use crate::state::AppState;
 use stuffcloud_db::{Database, WriteContext};
 
@@ -29,8 +29,8 @@ pub const SECRETS_PATH: &str = "/admin/secrets";
 pub const REWRAP_PATH: &str = "/admin/secrets/rewrap";
 
 async fn status_inner(state: &AppState) -> Result<Response, Problem> {
-    let secrets = state.db(Database::secrets).await?;
-    Ok(Json(status(state.vault(), &secrets)).into_response())
+    let stored = state.db(Stored::read).await?;
+    Ok(Json(status(state.vault(), &stored)).into_response())
 }
 
 /// `GET /api/v1/admin/secrets`.
@@ -40,7 +40,7 @@ async fn status_inner(state: &AppState) -> Result<Response, Problem> {
     tag = "admin",
     operation_id = "getSecretsStatus",
     responses(
-        (status = 200, description = "Whether secrets can be stored, how many are encrypted under which key, and which are unavailable; never a value or a key", body = SecretsStatus),
+        (status = 200, description = "Whether secrets can be stored, how many are encrypted under which key, which are unavailable, and how the secrets of authenticator apps are stored; never a value or a key", body = SecretsStatus),
         (status = 401, description = "Not authenticated", body = ProblemBody, content_type = "application/problem+json"),
         (status = 403, description = "Authenticated, but the account or token lacks the permission admin:settings:read (docs/api/permissions.md)", body = ProblemBody, content_type = "application/problem+json"),
     ),

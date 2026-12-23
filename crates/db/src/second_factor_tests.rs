@@ -181,7 +181,7 @@ impl Database {
             )
             .optional()?
             .unwrap_or(0);
-        let outcome = settle_challenge(&tx, user_id, token_hash, factor, now)?;
+        let outcome = settle_challenge(self, &tx, user_id, token_hash, factor, now)?;
         tx.commit()?;
         Ok(match outcome {
             Some(FactorOutcome::Accepted(used)) => ChallengeOutcome::Accepted { user_id, used },

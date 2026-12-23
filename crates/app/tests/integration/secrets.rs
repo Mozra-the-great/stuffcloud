@@ -397,7 +397,7 @@ async fn a_key_is_replaced_without_entering_the_value_again() {
             .collect()
     };
     assert_eq!(count(&read(&app, &admin, STATUS).await), [0, 1]);
-    let expected = |dry_run: bool, rewrapped: u64| json!({"dry_run": dry_run, "active_key": "k2", "rewrapped": rewrapped, "failed": 0});
+    let expected = |dry_run: bool, rewrapped: u64| json!({"dry_run": dry_run, "active_key": "k2", "rewrapped": rewrapped, "failed": 0, "plain_text_in_file": dry_run});
     let dry = rewrap(&app, &admin, "?dry_run=true").await;
     assert_eq!(dry.json(), expected(true, 1));
     assert_eq!(count(&read(&app, &admin, STATUS).await), [0, 1]);

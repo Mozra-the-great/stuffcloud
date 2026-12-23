@@ -21,6 +21,7 @@
 use std::fmt;
 
 use hmac::{Hmac, KeyInit, Mac};
+use zeroize::{Zeroize, Zeroizing};
 
 use crate::base32;
 use crate::token::constant_time_eq;
@@ -54,7 +55,7 @@ const MODULUS: u32 = 1_000_000;
 /// not change the result for a shorter key.
 const BLOCK_BYTES: usize = 64;
 
-/// A TOTP secret.
+/// A TOTP secret. Its bytes are overwritten when it is dropped.
 #[derive(Clone)]
 pub struct Secret([u8; SECRET_BYTES]);
 
@@ -86,8 +87,8 @@ impl Secret {
         if text.len() != SECRET_TEXT_LEN {
             return Err(SecretError);
         }
-        let bytes = base32::decode(text).ok_or(SecretError)?;
-        <[u8; SECRET_BYTES]>::try_from(bytes)
+        let bytes = Zeroizing::new(base32::decode(text).ok_or(SecretError)?);
+        <[u8; SECRET_BYTES]>::try_from(bytes.as_slice())
             .map(Self)
             .map_err(|_wrong| SecretError)
     }
@@ -96,6 +97,12 @@ impl Secret {
     #[must_use]
     pub fn to_base32(&self) -> String {
         base32::encode(&self.0)
+    }
+}
+
+impl Drop for Secret {
+    fn drop(&mut self) {
+        self.0.zeroize();
     }
 }
 

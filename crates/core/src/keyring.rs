@@ -14,6 +14,9 @@
 //! nonce, 24 fresh bytes of the operating system's random source for every call.
 //! `scripts/ci/check_crypto.py` lists the one place in the product that calls it.
 //!
+//! A ciphertext that shares its column with plain text (the TOTP secrets of accounts, #350) is
+//! stored as one text that names the scheme ([`Sealed::to_text`]).
+//!
 //! No message and no `Debug` output holds a key, a secret or a piece of the text that was parsed.
 
 use std::fmt;
@@ -21,6 +24,7 @@ use std::fmt;
 use base64ct::{Base64, Encoding};
 use chacha20poly1305::aead::{Aead, Payload};
 use chacha20poly1305::{KeyInit, XChaCha20Poly1305};
+use serde::Serialize;
 use zeroize::{Zeroize, Zeroizing};
 
 use crate::secret::Secret;
@@ -42,6 +46,10 @@ pub const MAX_KEYS: usize = 32;
 
 /// First part of the associated data: the format of what is stored.
 const FORMAT: &str = "stuffcloud-secret-v1";
+
+/// What a sealed secret starts with as one text: the name of the scheme. No base32 text starts
+/// with it.
+pub const SEALED_PREFIX: &str = "sealed1:";
 
 /// Whether a text is a key id: 1 to [`MAX_KEY_ID_LEN`] of `a-z`, `0-9` and `-`.
 #[must_use]
@@ -159,6 +167,101 @@ impl fmt::Debug for Sealed {
             .field("key_id", &self.key_id)
             .finish_non_exhaustive()
     }
+}
+
+impl Sealed {
+    /// The ciphertext as one text: `sealed1:<key id>:<nonce>:<ciphertext>`, both in base64.
+    #[must_use]
+    pub fn to_text(&self) -> String {
+        format!(
+            "{}{}:{}",
+            Self::text_prefix(&self.key_id),
+            Base64::encode_string(&self.nonce),
+            Base64::encode_string(&self.ciphertext)
+        )
+    }
+
+    /// What the text of every secret under the key `key_id` starts with.
+    #[must_use]
+    pub fn text_prefix(key_id: &str) -> String {
+        format!("{SEALED_PREFIX}{key_id}:")
+    }
+
+    /// Reads [`Sealed::to_text`]; `None` for any other text.
+    #[must_use]
+    pub fn from_text(text: &str) -> Option<Self> {
+        let mut parts = text.strip_prefix(SEALED_PREFIX)?.split(':');
+        let (Some(key_id), Some(nonce), Some(ciphertext), None) =
+            (parts.next(), parts.next(), parts.next(), parts.next())
+        else {
+            return None;
+        };
+        if !is_key_id(key_id) {
+            return None;
+        }
+        Some(Self {
+            key_id: key_id.to_owned(),
+            nonce: Base64::decode_vec(nonce).ok()?.try_into().ok()?,
+            ciphertext: Base64::decode_vec(ciphertext).ok()?,
+        })
+    }
+}
+
+/// Why a stored secret cannot be used, or none can be stored.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum Unavailable {
+    /// The instance has no secrets key.
+    KeyNotConfigured,
+    /// The secrets key of the instance cannot be read or is not valid; the log says why.
+    KeyInvalid,
+    /// The key this secret was encrypted under is not in the key file.
+    KeyMissing,
+    /// The secret does not decrypt: the key with its id is another one, or the stored bytes were
+    /// changed.
+    CannotDecrypt,
+}
+
+impl fmt::Display for Unavailable {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::KeyNotConfigured => "the instance has no secrets key",
+            Self::KeyInvalid => "the secrets key of the instance is not valid",
+            Self::KeyMissing => "the key it was encrypted under is not in the key file",
+            Self::CannotDecrypt => {
+                "it does not decrypt (another key with the same id, or changed bytes)"
+            }
+        })
+    }
+}
+
+/// Why a value could not be encrypted.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SealFailure {
+    /// There is no usable key.
+    Unavailable(Unavailable),
+    /// The random source or the cipher failed.
+    Failed(String),
+}
+
+/// The keys of the instance as the code that stores secrets uses them: it encrypts under the active
+/// key with a fresh nonce and opens under any. `app` implements it, because the keys and the nonces
+/// come from outside `core` and `db`.
+pub trait SecretCipher: fmt::Debug + Send + Sync {
+    /// Encrypts a secret for its place under the active key.
+    ///
+    /// # Errors
+    ///
+    /// [`SealFailure`]; then there is no ciphertext.
+    fn seal(&self, place: &Place<'_>, secret: &Secret) -> Result<Sealed, SealFailure>;
+
+    /// Opens the secret of a place.
+    ///
+    /// # Errors
+    ///
+    /// Why it is unavailable.
+    fn open(&self, place: &Place<'_>, sealed: &Sealed) -> Result<Secret, Unavailable>;
 }
 
 /// The secret could not be encrypted (longer than the cipher takes, which no storable one is).
@@ -660,5 +763,67 @@ mod tests {
             expected.extend_from_slice(part.as_bytes());
         }
         assert_eq!(associated_data(&place, "k1"), expected);
+    }
+
+    #[test]
+    fn a_sealed_secret_is_one_text_and_back() {
+        let sealed = Sealed {
+            key_id: "k-1".to_owned(),
+            nonce: [0; NONCE_BYTES],
+            ciphertext: vec![255; 17],
+        };
+        let nonce = "A".repeat(32);
+        let ciphertext = "////";
+        let text = sealed.to_text();
+        assert!(text.starts_with(&format!("sealed1:k-1:{nonce}:////")));
+        assert!(text.starts_with(&Sealed::text_prefix("k-1")));
+        assert_eq!(Sealed::from_text(&text), Some(sealed));
+        let short = Base64::encode_string(&[0; NONCE_BYTES - 1]);
+        let long = Base64::encode_string(&[0; NONCE_BYTES + 1]);
+        for wrong in [
+            String::new(),
+            "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP".to_owned(),
+            text.replace("sealed1:", "sealed2:"),
+            text.replace("sealed1:", ""),
+            format!("sealed1:k-1:{nonce}"),
+            format!("{text}:"),
+            format!("sealed1:K:{nonce}:{ciphertext}"),
+            format!("sealed1::{nonce}:{ciphertext}"),
+            format!("sealed1:k:{short}:////"),
+            format!("sealed1:k:{long}:////"),
+            format!("sealed1:k:{nonce}:///"),
+            format!("sealed1:k:*{nonce}:////"),
+        ] {
+            assert_eq!(Sealed::from_text(&wrong), None);
+        }
+    }
+
+    #[test]
+    fn the_reasons_are_sentences_and_stable_names() {
+        for (reason, name, text) in [
+            (
+                Unavailable::KeyNotConfigured,
+                "\"key_not_configured\"",
+                "the instance has no secrets key",
+            ),
+            (
+                Unavailable::KeyInvalid,
+                "\"key_invalid\"",
+                "the secrets key of the instance is not valid",
+            ),
+            (
+                Unavailable::KeyMissing,
+                "\"key_missing\"",
+                "the key it was encrypted under is not in the key file",
+            ),
+            (
+                Unavailable::CannotDecrypt,
+                "\"cannot_decrypt\"",
+                "it does not decrypt (another key with the same id, or changed bytes)",
+            ),
+        ] {
+            assert_eq!(serde_json::to_string(&reason).unwrap(), name);
+            assert_eq!(reason.to_string(), text);
+        }
     }
 }

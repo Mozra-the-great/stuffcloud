@@ -1555,6 +1555,7 @@ dependencies = [
  "stuffcloud-core",
  "tempfile",
  "thiserror",
+ "zeroize",
 ]
 
 [[package]]

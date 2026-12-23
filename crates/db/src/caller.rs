@@ -123,6 +123,7 @@ impl Database {
         Self {
             conn: std::sync::Arc::clone(&self.conn),
             acting: Some(Acting { credential, now }),
+            cipher: std::sync::Arc::clone(&self.cipher),
         }
     }
 

@@ -15,19 +15,27 @@
 //! - **Changing the key**: a new first line in the key file and a restart, then [`rewrap`], which can
 //!   be repeated at any time. [`status`] counts what is still under an old key.
 //!
+//! The TOTP secrets of accounts are under the same keys (#350, ADR 0020 addendum "encrypted TOTP
+//! secrets"): the database encrypts and opens them with the [`Vault`] ([`SecretCipher`]). One
+//! difference: without a key they are stored in plain text, with a warning at every start.
+//! [`protect_totp`] encrypts the ones from before the key was there, and [`rewrap`] and [`status`]
+//! cover them.
+//!
 //! Messages here name variables, key ids, resources and fields, never a value, a key or a piece of
 //! the key file.
 
 use std::collections::BTreeMap;
-use std::fmt;
 
 use serde::Serialize;
 use stuffcloud_core::body::Writable;
-use stuffcloud_core::keyring::{KEY_BYTES, Keyring, NONCE_BYTES, Place, Sealed, key_line};
+use stuffcloud_core::keyring::{
+    KEY_BYTES, Keyring, NONCE_BYTES, OpenError, Place, Sealed, SecretCipher, key_line,
+};
+pub use stuffcloud_core::keyring::{SealFailure, Unavailable};
 use stuffcloud_core::secret::{Secret, SecretField, nothing_stored};
 use stuffcloud_db::{
     Database, DbError, SecretAction, SecretChange, SecretEffect, SecretRefusal, SecretWrite,
-    StoredSecret, WriteContext,
+    StoredSecret, StoredTotp, TotpForm, TotpRewrap, WriteContext,
 };
 use utoipa::ToSchema;
 use zeroize::Zeroizing;
@@ -42,34 +50,6 @@ pub const KEY_FILE_VARIABLE: &str = "STUFFCLOUD_SECRETS_KEY_FILE";
 /// The variable with the keys themselves (discouraged: an environment is easier to read than a
 /// file).
 pub const KEY_VARIABLE: &str = "STUFFCLOUD_SECRETS_KEY";
-
-/// Why a stored secret cannot be used, or no value can be stored.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum Unavailable {
-    /// The instance has no secrets key.
-    KeyNotConfigured,
-    /// The secrets key of the instance cannot be read or is not valid; the log says why.
-    KeyInvalid,
-    /// The key this secret was encrypted under is not in the key file.
-    KeyMissing,
-    /// The secret does not decrypt: the key with its id is another one, or the stored bytes were
-    /// changed.
-    CannotDecrypt,
-}
-
-impl fmt::Display for Unavailable {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(match self {
-            Self::KeyNotConfigured => "the instance has no secrets key",
-            Self::KeyInvalid => "the secrets key of the instance is not valid",
-            Self::KeyMissing => "the key it was encrypted under is not in the key file",
-            Self::CannotDecrypt => {
-                "it does not decrypt (another key with the same id, or changed bytes)"
-            }
-        })
-    }
-}
 
 /// What the vault has.
 #[derive(Debug)]
@@ -86,15 +66,6 @@ enum Keys {
 #[derive(Debug)]
 pub struct Vault {
     keys: Keys,
-}
-
-/// Why a value could not be encrypted.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum SealFailure {
-    /// There is no usable key.
-    Unavailable(Unavailable),
-    /// The random source or the cipher failed.
-    Failed(String),
 }
 
 impl From<SealFailure> for Problem {
@@ -201,13 +172,26 @@ impl Vault {
     ///
     /// Why it is unavailable.
     pub fn open(&self, stored: &StoredSecret) -> Result<Secret, Unavailable> {
-        use stuffcloud_core::keyring::OpenError;
+        self.open_at(&stored.place(), &stored.sealed)
+    }
+
+    fn open_at(&self, place: &Place<'_>, sealed: &Sealed) -> Result<Secret, Unavailable> {
         self.keyring()?
-            .open(&stored.place(), &stored.sealed)
+            .open(place, sealed)
             .map_err(|error| match error {
                 OpenError::UnknownKey => Unavailable::KeyMissing,
                 OpenError::Refused => Unavailable::CannotDecrypt,
             })
+    }
+}
+
+impl SecretCipher for Vault {
+    fn seal(&self, place: &Place<'_>, secret: &Secret) -> Result<Sealed, SealFailure> {
+        Self::seal(self, place, secret)
+    }
+
+    fn open(&self, place: &Place<'_>, sealed: &Sealed) -> Result<Secret, Unavailable> {
+        self.open_at(place, sealed)
     }
 }
 
@@ -369,7 +353,7 @@ pub struct KeyStatus {
     pub id: String,
     /// Whether the key is in the key file. Secrets under a key that is not are unavailable.
     pub configured: bool,
-    /// How many stored secrets are encrypted under it. The line of an old key can go when this is 0
+    /// How many stored secrets are encrypted under it, the ones of authenticator apps included. The line of an old key can go when this is 0
     /// (and no backup from its time is needed any more).
     pub secrets: u64,
 }
@@ -390,6 +374,21 @@ pub struct UnavailableSecret {
     pub reason: Unavailable,
 }
 
+/// How the secrets of authenticator apps (TOTP) are stored, pending enrolments included.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
+pub struct TotpSecretsStatus {
+    /// How many are encrypted (and counted in `keys`).
+    pub encrypted: u64,
+    /// How many are stored in plain text, because the instance had no secrets key when they were
+    /// made. They are encrypted at the next start with a key, or by a rewrap.
+    pub plain_text: u64,
+    /// How many of the encrypted ones cannot be opened: these accounts can only use a recovery code.
+    pub unavailable: u64,
+    /// Whether the database file may hold plain text, in use or left over from a secret that was
+    /// encrypted or deleted since.
+    pub plain_text_in_file: bool,
+}
+
 /// Whether secrets can be stored, and how many are encrypted under which key.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
 pub struct SecretsStatus {
@@ -403,8 +402,63 @@ pub struct SecretsStatus {
     pub active_key: Option<String>,
     /// Every key of the key file, the active one first, then the ones only the database names.
     pub keys: Vec<KeyStatus>,
-    /// The stored secrets that cannot be used.
+    /// The stored secrets of resources that cannot be used.
     pub unavailable: Vec<UnavailableSecret>,
+    /// The secrets of authenticator apps.
+    pub totp: TotpSecretsStatus,
+}
+
+/// Everything the database has under the keys, still encrypted.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Stored {
+    /// The secrets of resources.
+    pub secrets: Vec<StoredSecret>,
+    /// The secrets of authenticator apps.
+    pub totp: Vec<StoredTotp>,
+    /// Whether the file may hold plain text ([`Database::has_plain_text`]).
+    pub plain_text_in_file: bool,
+}
+
+impl Stored {
+    /// Reads it.
+    ///
+    /// # Errors
+    ///
+    /// [`DbError`].
+    pub fn read(db: &Database) -> Result<Self, DbError> {
+        Ok(Self {
+            secrets: db.secrets()?,
+            totp: db.totp_secrets()?,
+            plain_text_in_file: db.has_plain_text()?,
+        })
+    }
+
+    /// How many of all the secrets cannot be used with the keys of `vault`.
+    #[must_use]
+    pub fn unavailable_count(&self, vault: &Vault) -> usize {
+        unavailable(vault, &self.secrets)
+            .len()
+            .saturating_add(self.unavailable_totp(vault))
+    }
+
+    fn unavailable_totp(&self, vault: &Vault) -> usize {
+        self.totp
+            .iter()
+            .filter(|totp| totp.unavailable(vault).is_some())
+            .count()
+    }
+
+    fn plain_totp(&self) -> usize {
+        self.totp
+            .iter()
+            .filter(|totp| totp.form == TotpForm::Plain)
+            .count()
+    }
+}
+
+/// A count as the API shows it.
+fn shown(count: usize) -> u64 {
+    u64::try_from(count).unwrap_or(u64::MAX)
 }
 
 /// The stored secrets that cannot be used, each with the reason.
@@ -425,10 +479,19 @@ pub fn unavailable(vault: &Vault, secrets: &[StoredSecret]) -> Vec<UnavailableSe
 
 /// The status of the vault and of everything that is stored.
 #[must_use]
-pub fn status(vault: &Vault, secrets: &[StoredSecret]) -> SecretsStatus {
+pub fn status(vault: &Vault, stored: &Stored) -> SecretsStatus {
     let mut counts: BTreeMap<&str, u64> = BTreeMap::new();
-    for stored in secrets {
-        let count = counts.entry(&stored.sealed.key_id).or_default();
+    let totp = stored.totp.iter().filter_map(|totp| match &totp.form {
+        TotpForm::Sealed(sealed) => Some(sealed),
+        TotpForm::Plain | TotpForm::Damaged => None,
+    });
+    for sealed in stored
+        .secrets
+        .iter()
+        .map(|secret| &secret.sealed)
+        .chain(totp)
+    {
+        let count = counts.entry(&sealed.key_id).or_default();
         *count = count.saturating_add(1);
     }
     let keyring = vault.keyring();
@@ -450,7 +513,13 @@ pub fn status(vault: &Vault, secrets: &[StoredSecret]) -> SecretsStatus {
         reason: keyring.err(),
         active_key: keyring.ok().map(|keyring| keyring.active_id().to_owned()),
         keys,
-        unavailable: unavailable(vault, secrets),
+        unavailable: unavailable(vault, &stored.secrets),
+        totp: TotpSecretsStatus {
+            encrypted: shown(stored.totp.len().saturating_sub(stored.plain_totp())),
+            plain_text: shown(stored.plain_totp()),
+            unavailable: shown(stored.unavailable_totp(vault)),
+            plain_text_in_file: stored.plain_text_in_file,
+        },
     }
 }
 
@@ -461,12 +530,16 @@ pub struct RewrapResult {
     pub dry_run: bool,
     /// The id of the active key: every rewrapped secret is under it now.
     pub active_key: String,
-    /// How many secrets were encrypted again. One that is already under the active key is not
+    /// How many secrets were encrypted (again), the ones of authenticator apps included. One that is already under the active key is not
     /// counted.
     pub rewrapped: u64,
     /// How many could not be opened with any key of the key file; they are as they were
     /// (`GET /api/v1/admin/secrets` lists them).
     pub failed: u64,
+    /// Whether the database file may still hold the plain text of secrets of authenticator apps
+    /// from before they were encrypted. After a rewrap it is only true when the clean-up did not
+    /// work (the log says why) or a secret could not be encrypted; the next rewrap tries again.
+    pub plain_text_in_file: bool,
 }
 
 /// Why encrypting again stopped.
@@ -487,8 +560,66 @@ impl From<RewrapError> for Problem {
     }
 }
 
-/// Encrypts every secret that is not under the active key again under it, in batches of one
-/// transaction each. It can be stopped and repeated at any time.
+/// Encrypts the TOTP secrets of `which`, batch after batch: how many were, and how many could not be.
+fn rewrap_totp(
+    db: &Database,
+    vault: &Vault,
+    which: TotpRewrap<'_>,
+    ctx: &WriteContext,
+) -> Result<(u64, u64), DbError> {
+    let (mut rewrapped, mut failed) = (0_u64, 0_u64);
+    let mut after = Some(0);
+    while let Some(id) = after {
+        let batch = db.rewrap_totp(which, id, ctx, vault)?;
+        rewrapped = rewrapped.saturating_add(u64::from(batch.rewrapped));
+        failed = failed.saturating_add(u64::from(batch.failed));
+        after = batch.next;
+    }
+    Ok((rewrapped, failed))
+}
+
+/// Removes the plain text of encrypted and deleted TOTP secrets from the database file. Returns
+/// whether some may still be there; a failure is in the log and never stops the caller, because the
+/// data is intact and the next start or rewrap tries again.
+fn clean_file(db: &Database) -> bool {
+    match db.remove_plain_text() {
+        Ok(left) => left,
+        Err(error) => {
+            tracing::warn!(
+                target: "stuffcloud::secrets",
+                %error,
+                "the plain text of old TOTP secrets could not be removed from the database file; the next start or `stuffcloud-app secrets rewrap` tries again"
+            );
+            true
+        }
+    }
+}
+
+/// Encrypts the TOTP secrets that are stored in plain text and cleans the file, at the start of an
+/// instance with a usable key: how many were encrypted. Secrets under an older key stay for
+/// [`rewrap`]. It can be stopped and repeated at any time. Without a key it does nothing.
+///
+/// # Errors
+///
+/// [`DbError`]; batches before that are done.
+pub fn protect_totp(db: &Database, vault: &Vault, ctx: &WriteContext) -> Result<u64, DbError> {
+    if vault.keyring().is_err() {
+        return Ok(0);
+    }
+    let (encrypted, _failed) = rewrap_totp(db, vault, TotpRewrap::PlainText, ctx)?;
+    let plain_text_in_file = clean_file(db);
+    tracing::info!(
+        target: "stuffcloud::secrets",
+        encrypted,
+        plain_text_in_file,
+        "TOTP secrets in plain text encrypted"
+    );
+    Ok(encrypted)
+}
+
+/// Encrypts every secret that is not under the active key again under it, TOTP secrets included, in
+/// batches of one transaction each, then removes old plain text from the file. It can be stopped and
+/// repeated at any time.
 ///
 /// # Errors
 ///
@@ -507,6 +638,7 @@ pub fn rewrap(
         active_key: active.to_owned(),
         rewrapped: 0,
         failed: 0,
+        plain_text_in_file: false,
     };
     let reseal = |stored: &StoredSecret| {
         let secret = vault.open(stored).ok()?;
@@ -521,6 +653,15 @@ pub fn rewrap(
         result.failed = result.failed.saturating_add(u64::from(batch.failed));
         after = batch.next;
     }
+    let (rewrapped, failed) =
+        rewrap_totp(db, vault, TotpRewrap::NotUnder(active), ctx).map_err(RewrapError::Database)?;
+    result.rewrapped = result.rewrapped.saturating_add(rewrapped);
+    result.failed = result.failed.saturating_add(failed);
+    result.plain_text_in_file = if ctx.dry_run {
+        db.has_plain_text().map_err(RewrapError::Database)?
+    } else {
+        clean_file(db)
+    };
     Ok(result)
 }
 
@@ -536,9 +677,10 @@ pub fn generate_key(id: &str) -> Result<Option<Zeroizing<String>>, getrandom::Er
 }
 
 /// Says in the log, at the start, what is wrong with the secrets: a key that is not usable (an
-/// error), and every stored secret that is unavailable (a warning each). Returns how many lines it
-/// wrote.
-pub fn log_problems(vault: &Vault, secrets: &[StoredSecret]) -> usize {
+/// error), every stored secret of a resource that is unavailable (a warning each), how many TOTP
+/// secrets do not open (an error: these people cannot use their authenticator app), and, without a
+/// key, that TOTP secrets are stored in plain text (a warning). Returns how many lines it wrote.
+pub fn log_problems(vault: &Vault, stored: &Stored) -> usize {
     let mut lines = 0_usize;
     if let Some(problem) = vault.problem() {
         tracing::error!(
@@ -548,7 +690,7 @@ pub fn log_problems(vault: &Vault, secrets: &[StoredSecret]) -> usize {
         );
         lines = lines.saturating_add(1);
     }
-    for secret in unavailable(vault, secrets) {
+    for secret in unavailable(vault, &stored.secrets) {
         tracing::warn!(
             target: "stuffcloud::secrets",
             kind = %secret.kind,
@@ -556,6 +698,23 @@ pub fn log_problems(vault: &Vault, secrets: &[StoredSecret]) -> usize {
             field = %secret.field,
             reason = %secret.reason,
             "a stored secret is unavailable, so what needs it is off: configure its key, or enter it again"
+        );
+        lines = lines.saturating_add(1);
+    }
+    let accounts = stored.unavailable_totp(vault);
+    if accounts > 0 {
+        tracing::error!(
+            target: "stuffcloud::secrets",
+            accounts,
+            "the TOTP secrets of these accounts do not open, so their authenticator apps do not work: configure the key they were encrypted under; until then a recovery code signs them in, and `stuffcloud-app 2fa-reset <login>` switches the second factor off"
+        );
+        lines = lines.saturating_add(1);
+    }
+    if vault.keyring().err() == Some(Unavailable::KeyNotConfigured) {
+        tracing::warn!(
+            target: "stuffcloud::secrets",
+            accounts = stored.plain_totp(),
+            "no secrets key is configured, so the TOTP secrets of accounts are stored in plain text: whoever reads the database file or a backup can make their codes. Set STUFFCLOUD_SECRETS_KEY_FILE (`stuffcloud-app secrets generate-key <id>`); the next start encrypts them"
         );
         lines = lines.saturating_add(1);
     }

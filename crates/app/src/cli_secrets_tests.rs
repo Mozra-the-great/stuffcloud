@@ -189,7 +189,7 @@ fn a_rewrap_that_cannot_work_fails_and_changes_nothing() {
     assert!(out.contains("\"failed\": 1"), "{out}");
     assert_eq!(
         err.trim_end(),
-        "1 stored secret(s) could not be opened and are unchanged: configure the key they were encrypted under, or enter them again; see: stuffcloud-app secrets status"
+        "1 stored secret(s) could not be opened and are unchanged: configure the key they were encrypted under. Before you enter one again, check the settings it belongs to (for the SMTP password host, port and security): somebody may have changed them, and the new one is sent to that server. See: stuffcloud-app secrets status"
     );
     // The key itself in place of the path of its file: the variable is named, the text is not repeated.
     for command in ["status", "rewrap"] {
@@ -247,6 +247,77 @@ fn a_rewrap_with_another_key_of_the_same_id_fails() {
         );
     }
     assert_eq!(db.secrets().unwrap(), before);
+}
+
+/// #373: a rewrap says once that somebody else wrote a secret in plain text, together with what else is
+/// wrong, and encrypts it.
+#[test]
+fn a_rewrap_names_plain_text_that_the_app_did_not_write() {
+    let (dir, _db, env) = instance();
+    let both = with_keys(&env, &[("k1", 1), ("k0", 2)]);
+    assert_eq!(call(&["rewrap"], &both).0, EXIT_OK);
+    let other = rusqlite::Connection::open(dir.path().join("stuffcloud.sqlite3")).unwrap();
+    let text = Secret::from_bytes([6; 20]).to_base32();
+    let plant = || {
+        other
+            .execute("UPDATE credentials SET data = ?1", [&text])
+            .unwrap()
+    };
+    let _rows = plant();
+    for args in [&["rewrap", "--dry-run"][..], &["rewrap"]] {
+        let (code, out, err) = call(args, &both);
+        assert_eq!(code, EXIT_FAILURE);
+        assert!(out.contains("\"rewrapped\": 1"), "{out}");
+        assert_eq!(err.lines().count(), 1, "{err}");
+        assert!(err.starts_with("1 TOTP secret(s) are in plain text although"));
+    }
+    let (code, _, err) = call(&["rewrap"], &both);
+    assert_eq!((code, err.as_str()), (EXIT_OK, ""));
+    let _rows = plant();
+    let (_, _, err) = call(&["rewrap"], &with_keys(&env, &[("k1", 3)]));
+    let lines: Vec<&str> = err.lines().collect();
+    assert_eq!(lines.len(), 2, "{err}");
+    assert!(lines[0].starts_with("1 TOTP secret(s) are in plain text"));
+    assert!(lines[1].starts_with("1 stored secret(s) could not be opened"));
+}
+
+/// #373: the operator's reset needs no key: the way out for somebody without recovery codes.
+#[test]
+fn the_second_factor_is_reset_when_the_key_is_lost() {
+    let (_dir, db, env) = instance();
+    let _vault = load_vault(&with_keys(&env, &[("k0", 2)]), &db).unwrap();
+    let alice = db.totp_secrets().unwrap().remove(0);
+    assert!(matches!(alice.form, TotpForm::Sealed(_)));
+    for env in [with_keys(&env, &[("k9", 9)]), env.clone()] {
+        assert!(
+            alice
+                .unavailable(&crate::secrets::Vault::from_env(&env))
+                .is_some()
+        );
+        let (mut out, mut err) = (Vec::new(), Vec::new());
+        let status = run(
+            &["2fa-status".to_owned(), "alice".to_owned()],
+            &env,
+            &mut out,
+            &mut err,
+        );
+        assert_eq!(status, EXIT_OK);
+    }
+    let lost = with_keys(&env, &[("k9", 9)]);
+    let (mut out, mut err) = (Vec::new(), Vec::new());
+    let reset = run(
+        &["2fa-reset".to_owned(), "alice".to_owned()],
+        &lost,
+        &mut out,
+        &mut err,
+    );
+    assert_eq!(reset, EXIT_OK, "{}", String::from_utf8_lossy(&err));
+    assert!(
+        String::from_utf8(out)
+            .unwrap()
+            .starts_with("the second factor of \"alice\" is off")
+    );
+    assert_eq!(db.totp_secrets().unwrap(), []);
 }
 
 #[test]

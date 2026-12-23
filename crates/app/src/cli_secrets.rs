@@ -9,7 +9,7 @@ use super::{
     report, usage,
 };
 use crate::problem::Problem;
-use crate::secrets::{Stored, Vault, generate_key, rewrap, status};
+use crate::secrets::{Stored, Vault, foreign_plain_totp, generate_key, rewrap, status};
 
 /// What a rewrap says when the file could not be cleaned.
 const PLAIN_TEXT_LEFT: &str = "every secret is encrypted, but the database file may still hold the old plain text of TOTP secrets (the file was in use, or the disk is full); run the command again";
@@ -80,18 +80,21 @@ fn run_rewrap<E: Environment + ?Sized>(env: &E, dry_run: bool) -> Result<Answer,
     if let Some(problem) = vault.problem() {
         return Err(CommandError::Failed(problem.to_owned()));
     }
+    // Before the rewrap: afterwards these rows look like all others.
+    let foreign = foreign_plain_totp(&db)
+        .map_err(|error| CommandError::Failed(format!("cannot read the secrets: {error}")))?;
     let result = rewrap(&db, &vault, &operator_context(dry_run))
         .map_err(|error| CommandError::Failed(super::problem_text(&Problem::from(error))))?;
-    let complaint = if result.failed > 0 {
-        Some(format!(
-            "{} stored secret(s) could not be opened and are unchanged: configure the key they were encrypted under, or enter them again; see: stuffcloud-app secrets status",
+    let mut complaints: Vec<String> = foreign.into_iter().collect();
+    if result.failed > 0 {
+        complaints.push(format!(
+            "{} stored secret(s) could not be opened and are unchanged: configure the key they were encrypted under. Before you enter one again, check the settings it belongs to (for the SMTP password host, port and security): somebody may have changed them, and the new one is sent to that server. See: stuffcloud-app secrets status",
             result.failed
-        ))
+        ));
     } else if result.plain_text_in_file && !dry_run {
-        Some(PLAIN_TEXT_LEFT.to_owned())
-    } else {
-        None
-    };
+        complaints.push(PLAIN_TEXT_LEFT.to_owned());
+    }
+    let complaint = (!complaints.is_empty()).then(|| complaints.join("\n"));
     Ok((json(&result)?, complaint))
 }
 

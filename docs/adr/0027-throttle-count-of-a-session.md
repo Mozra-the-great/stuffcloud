@@ -99,3 +99,18 @@ The limit has a purpose too: whoever stole a session must not guess the password
   counted, and it is a guess.
 - **The count is forgotten in the same job as the commit**, not after it in the request, so a client that
   hangs up in between does not keep it.
+
+## Addendum: a client that hangs up during the look-up (2026-12-23, #354)
+
+- **Until the check begins, a dropped attempt is given back.** The addendum above refunds the place when the
+  session is gone, but a client that hung up during the look-up booked a failure, also for a session that
+  had ended. The place is now an `UncheckedAttempt` until the password or the code is about to be
+  checked, and dropping that gives it back on the address and on both counts of the account. It holds
+  its places meanwhile, so parallel requests get no more attempts than before.
+- **From the check on, a drop counts as a failure**, as before, so nobody gets a free guess by hanging up.
+  The check of a password takes a `Reservation`, and only `UncheckedAttempt::checking` makes one of it,
+  so the compiler refuses a check with a place that would be given back.
+- **Corrects "the confirmation of an authenticator needs no look-up of its own".** It has one now, before the
+  write that checks the code. Without it a hang-up while the write waited for its turn could not be told
+  from one after a wrong code. A session that ends between the look-up and the check can still have a
+  failure booked by a hang-up, like an attempt whose password is being hashed at that moment.

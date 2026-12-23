@@ -213,6 +213,7 @@ pub struct Problem {
     detail: Option<String>,
     errors: Vec<FieldError>,
     retry_after: Option<u64>,
+    refusal: Option<&'static str>,
 }
 
 impl Problem {
@@ -224,6 +225,7 @@ impl Problem {
             detail: None,
             errors: Vec::new(),
             retry_after: None,
+            refusal: None,
         }
     }
 
@@ -235,6 +237,7 @@ impl Problem {
             detail: Some(detail.into()),
             errors: Vec::new(),
             retry_after: None,
+            refusal: None,
         }
     }
 
@@ -250,6 +253,7 @@ impl Problem {
             )),
             errors,
             retry_after: None,
+            refusal: None,
         }
     }
 
@@ -333,7 +337,22 @@ impl Problem {
             )),
             errors: Vec::new(),
             retry_after: Some(seconds),
+            refusal: None,
         }
+    }
+
+    /// The same answer, marked as a refusal that has to leave a trace: `rule` is a name from the fixed
+    /// set in [`crate::access`]. The client never sees it (#367).
+    #[must_use]
+    pub const fn refused_by(mut self, rule: &'static str) -> Self {
+        self.refusal = Some(rule);
+        self
+    }
+
+    /// The rule of a refusal that has to be counted and audited ([`Problem::refused_by`]).
+    #[must_use]
+    pub const fn refusal(&self) -> Option<&'static str> {
+        self.refusal
     }
 
     /// The `Retry-After` value in seconds, if the problem has one.
@@ -670,6 +689,21 @@ mod tests {
         let other = Problem::database(&DbError::UnknownUser(3));
         assert_eq!(other.kind(), ProblemKind::Internal);
         assert_eq!(other.body().detail, None);
+    }
+
+    /// The mark of a refusal is for the server only (#367).
+    #[tokio::test]
+    async fn the_rule_of_a_refusal_is_not_in_the_answer() {
+        let plain = Problem::with_detail(ProblemKind::Forbidden, "no");
+        assert_eq!(plain.refusal(), None);
+        let marked = plain.clone().refused_by("some_rule");
+        assert_eq!(marked.refusal(), Some("some_rule"));
+        let body = |problem: Problem| async move {
+            to_bytes(problem.into_response().into_body(), usize::MAX)
+                .await
+                .unwrap()
+        };
+        assert_eq!(body(marked).await, body(plain).await);
     }
 
     #[test]

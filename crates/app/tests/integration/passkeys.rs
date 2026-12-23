@@ -300,7 +300,7 @@ async fn the_first_passkey_brings_recovery_codes_and_ends_the_other_sessions() {
         json!([{
             "type": "public-key",
             "id": b64(&phone.credential_id),
-            "transports": ["internal", "hybrid"],
+            "transports": ["hybrid", "internal"],
         }])
     );
     let mut stick = Authenticator::security_key(APP_ORIGIN);
@@ -796,7 +796,7 @@ async fn a_passkey_is_the_second_step_after_the_password() {
         json!([{
             "type": "public-key",
             "id": b64(&alice.key.credential_id),
-            "transports": ["internal", "hybrid"],
+            "transports": ["hybrid", "internal"],
         }])
     );
     // The passkey of somebody else does not complete it, although it would log its owner in.

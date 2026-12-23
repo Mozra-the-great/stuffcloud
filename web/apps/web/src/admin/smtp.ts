@@ -56,18 +56,13 @@ function isText(value: unknown): value is string {
 }
 
 function readPassword(value: unknown): Password | null | undefined {
-  if (value === null || value === undefined) {
-    return null;
+  if (!isRecord(value)) {
+    return value === null || value === undefined ? null : undefined;
   }
-  if (isRecord(value)) {
-    if (isText(value['ref'])) {
-      return { ref: value['ref'] };
-    }
-    if (value['stored'] === true) {
-      return { stored: true };
-    }
+  if (isText(value['ref'])) {
+    return { ref: value['ref'] };
   }
-  return undefined;
+  return value['stored'] === true ? { stored: true } : undefined;
 }
 
 function parse(data: Readonly<Record<string, unknown>>): SmtpState | undefined {

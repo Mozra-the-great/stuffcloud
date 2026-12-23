@@ -32,8 +32,8 @@ export function errorsOf<Value, Draft extends object>(
 ): FieldErrors | undefined {
   const places = new Map<string, number[]>();
   for (const pointer of fields.keys()) {
-    const [first = '', index] = pointer.split('/');
-    const field = pointer in group.invalid ? pointer : first;
+    const [, index] = pointer.split('/');
+    const field = pointer in group.invalid ? pointer : pointer.replace(/\/.*/, '');
     const known = places.get(field) ?? [];
     places.set(field, /^\d+$/.test(String(index)) ? [...known, Number(index) + 1] : known);
   }

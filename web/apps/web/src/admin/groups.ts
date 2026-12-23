@@ -64,7 +64,7 @@ export const signup: SettingsGroup<Signup, { mode: string }> = {
     },
   },
   defaults: { mode: 'invite-only' },
-  toDraft: (value) => ({ mode: String(value?.mode) }),
+  toDraft: (value) => ({ mode: value?.mode ?? 'invite-only' }),
   check: () => ({}),
   toValue: ({ mode }) => ({ mode: mode as Signup['mode'] }),
   describe: (value) =>
@@ -76,7 +76,7 @@ export const signup: SettingsGroup<Signup, { mode: string }> = {
 export function namesOf(text: string): string[] {
   return text
     .toLowerCase()
-    .split(/[\s,]+/)
+    .split(/[\s,]/)
     .filter((name) => name !== '');
 }
 
@@ -117,7 +117,7 @@ export const tokenLimits: SettingsGroup<TokenLimits, { admin_max_days: string }>
       typeof days === 'number' ? { admin_max_days: days } : undefined,
   },
   defaults: { admin_max_days: 90 },
-  toDraft: (value) => ({ admin_max_days: String(value?.admin_max_days) }),
+  toDraft: (value) => ({ admin_max_days: String(value?.admin_max_days ?? 90) }),
   check: (draft) => {
     const number = wholeNumber(draft.admin_max_days);
     return number >= 1 && number <= MAX_TOKEN_DAYS ? {} : { admin_max_days: daysInvalid };
@@ -166,7 +166,7 @@ export const appearance: SettingsGroup<Appearance, { season: string }> = {
     parse: ({ season }) => (isSeasonChoice(season) ? { season } : undefined),
   },
   defaults: { season: 'auto' },
-  toDraft: (value) => ({ season: String(value?.season) }),
+  toDraft: (value) => ({ season: value?.season ?? 'auto' }),
   check: () => ({}),
   toValue: ({ season }) => ({ season: season as Appearance['season'] }),
   describe: (value) =>

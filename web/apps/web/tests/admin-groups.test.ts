@@ -36,6 +36,7 @@ describe('the sign-up mode', () => {
   it('goes into the form and back; without a setting only the invited can register', () => {
     expect(signup.defaults).toEqual({ mode: 'invite-only' });
     expect(signup.toDraft({ mode: 'open' })).toEqual({ mode: 'open' });
+    expect(signup.toDraft(undefined)).toEqual(signup.defaults);
     expect(signup.toValue({ mode: 'open' })).toEqual({ mode: 'open' });
     expect(signup.check({ mode: 'open' })).toEqual({});
     expect(signup.invalid).toEqual({});
@@ -64,6 +65,7 @@ describe('the reserved names', () => {
     const text = (value: { names: string[] } | undefined): string | undefined =>
       reservedNames.describe(value)[0]?.text;
     expect(text({ names: ['b', 'a'] })).toBe('b, a');
+    expect(reservedNames.describe(undefined)[0]?.label).toBe('admin.names.list');
     expect([text({ names: [] }), text(undefined)]).toEqual(['Nothing', 'Nothing']);
     expect(reservedNames.api.parse({ names: 'a' })).toBeUndefined();
   });
@@ -95,6 +97,7 @@ describe('the limits of API tokens', () => {
 
   it('goes into the form and back', () => {
     expect(tokenLimits.defaults).toEqual({ admin_max_days: 90 });
+    expect(tokenLimits.toDraft(undefined)).toEqual({ admin_max_days: '90' });
     expect(tokenLimits.toDraft({ admin_max_days: 7 })).toEqual({ admin_max_days: '7' });
     expect(tokenLimits.toValue({ admin_max_days: ' 7' })).toEqual({ admin_max_days: 7 });
     expect(wholeNumber('007')).toBe(7);
@@ -127,6 +130,7 @@ describe('the season', () => {
 
   it('goes into the form and back', () => {
     expect(appearance.defaults).toEqual({ season: 'auto' });
+    expect(appearance.toDraft(undefined)).toEqual(appearance.defaults);
     expect(appearance.toDraft({ season: 'pride' })).toEqual({ season: 'pride' });
     expect(appearance.toValue({ season: 'pride' })).toEqual({ season: 'pride' });
     expect(appearance.check({ season: 'pride' })).toEqual({});
@@ -193,6 +197,12 @@ describe('the pages of the admin area', () => {
       '/admin/token-limits',
       '/admin/season',
     ]);
+    expect(ADMIN_PAGES.map(({ title, about }) => [title, about])).toEqual(
+      ['signup', 'smtp', 'secrets', 'names', 'tokens', 'season'].map((name) => [
+        `admin.${name}.title`,
+        `admin.${name}.about`,
+      ]),
+    );
     for (const page of ADMIN_PAGES) {
       expect(typeof (await page.load()).default).toBe('function');
     }

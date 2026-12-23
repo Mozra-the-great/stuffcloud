@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { SessionStore } from '../src/account/session.ts';
 import { appearance, reservedNames, signup, tokenLimits } from '../src/admin/groups.ts';
+import { smtp } from '../src/admin/smtp.ts';
 import { readSettings, writeSettings, type Version } from '../src/admin/settings.ts';
 import {
   fakeServer,
@@ -178,6 +179,19 @@ describe('the requests of the groups', () => {
     ['tokens', tokenLimits, { admin_max_days: 5 }],
     ['appearance', appearance, { season: 'winter' }],
     ['signup', signup, { mode: 'open' }],
+    [
+      'smtp',
+      smtp,
+      {
+        host: 'smtp.example.com',
+        port: 25,
+        security: 'none',
+        username: null,
+        password: null,
+        from: 'a@example.com',
+        from_name: null,
+      },
+    ],
   ] as const)('%s', async (name, one, value) => {
     const { api } = one as { api: (typeof signup)['api'] };
     const [session, server] = store((fake) => {

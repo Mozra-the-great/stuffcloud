@@ -191,16 +191,6 @@ fn a_rewrap_that_cannot_work_fails_and_changes_nothing() {
         err.trim_end(),
         "1 stored secret(s) could not be opened and are unchanged: configure the key they were encrypted under, or enter them again; see: stuffcloud-app secrets status"
     );
-    // A new key with the id of the old one: nothing opens, and the command says so.
-    for args in [&["rewrap", "--dry-run"][..], &["rewrap"], &["rewrap"]] {
-        let (code, out, err) = call(args, &with_keys(&env, &[("k0", 3)]));
-        assert_eq!(code, EXIT_FAILURE, "{args:?}");
-        assert!(out.contains("\"failed\": 1"), "{out}");
-        assert!(
-            err.starts_with("1 stored secret(s) could not be opened"),
-            "{err}"
-        );
-    }
     // The key itself in place of the path of its file: the variable is named, the text is not repeated.
     for command in ["status", "rewrap"] {
         let pasted = env.clone().with(KEY_FILE_VARIABLE, CANARY);
@@ -230,6 +220,33 @@ fn a_rewrap_that_cannot_work_fails_and_changes_nothing() {
         assert_eq!(code, EXIT_FAILURE);
         assert!(err.starts_with("invalid configuration:"), "{err}");
     }
+}
+
+/// A new key with the id of the old one (#366): the stored password does not open, and the command says
+/// so every time. The TOTP secret was plain text and is encrypted by the first real run.
+#[test]
+fn a_rewrap_with_another_key_of_the_same_id_fails() {
+    let (_dir, db, env) = instance();
+    let before = db.secrets().unwrap();
+    let reused = with_keys(&env, &[("k0", 3)]);
+    for (args, rewrapped) in [
+        (&["rewrap", "--dry-run"][..], 1),
+        (&["rewrap"], 1),
+        (&["rewrap"], 0),
+    ] {
+        let (code, out, err) = call(args, &reused);
+        assert_eq!(code, EXIT_FAILURE, "{args:?}");
+        let result: Value = serde_json::from_str(&out).unwrap();
+        assert_eq!(
+            (&result["rewrapped"], &result["failed"]),
+            (&json!(rewrapped), &json!(1))
+        );
+        assert!(
+            err.starts_with("1 stored secret(s) could not be opened"),
+            "{err}"
+        );
+    }
+    assert_eq!(db.secrets().unwrap(), before);
 }
 
 #[test]

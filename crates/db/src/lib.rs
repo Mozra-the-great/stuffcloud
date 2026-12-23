@@ -83,7 +83,7 @@ pub use secrets::{
 pub use sign_in_changes::{DueNotice, RecordedChange};
 pub use store::{
     AuditEntry, BootstrapOutcome, Change, DeleteOutcome, Document, Preconditions, PutOutcome,
-    Stored, WriteContext, Written,
+    REPAIRED, Stored, WriteContext, Written,
 };
 pub use tokens::{
     ActingToken, ApiToken, BootstrapToken, IssuedSecret, MAX_TOKENS_PER_ACCOUNT, ServiceDelete,

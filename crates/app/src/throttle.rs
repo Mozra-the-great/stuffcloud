@@ -48,13 +48,19 @@
 //!   word: `crate::auth` still lets the live tokens behind that address through
 //!   ([`crate::tokens::LiveTokens`]), so a stranger cannot lock them out.
 //!
-//! - **Codes and enrolments that no key can open, per account** ([`UNOPENED_RULE`],
-//!   [`UnopenedKey`], #373): while the secrets key is not usable, a code of the authenticator app
-//!   cannot be judged. Such an attempt costs the address and the account nothing, because it is the
-//!   fault of the server and everybody behind the address may meet it; but each one opens a write
-//!   transaction. 5 are free; from the 6th on the account's next ones get the same answer without it,
+//! - **Codes that no key can open, per account** ([`UNOPENED_RULE`], #373): while the secrets key
+//!   is not usable, a code of the authenticator app cannot be judged. Such an attempt costs the
+//!   address and the account nothing, because it is the fault of the server and everybody behind the
+//!   address may meet it; but each one opens a write transaction. 5 are free; from the 6th on the account's next ones get the same answer without it,
 //!   for a wait of 1 second that doubles up to 1 minute. Nobody is locked out by that: what is held back
 //!   would have been refused anyway, and a recovery code is never asked about here.
+//!
+//! - **Starts of an enrolment per account** ([`ENROLMENT_RULE`], #395): every start of an authenticator
+//!   app counts before its write transaction begins, whatever becomes of it, so requests that arrive
+//!   at once pass no more than one after the other do. Only a session of the account with a fresh
+//!   step-up gets here, so no stranger can raise the count, and nothing else asks for it: codes,
+//!   recovery codes, passkeys and logins go on. It ends with the sessions of the account
+//!   ([`Throttles::forget_sessions`]).
 //!
 //! **Attempts are reserved before they are checked** (#145). [`Throttles::reserve_login`]
 //! takes the attempt's place in the address and account counts under the same lock that reads
@@ -131,9 +137,19 @@ pub const TOKEN_GUESS_RULE: Rule = Rule {
     window_ms: HOUR_MS,
 };
 
-/// Attempts of one account that failed because a TOTP secret could not be opened or encrypted. The
+/// Codes of one account that were not judged because the TOTP secret could not be opened. The
 /// longest wait is short, because an app that works again must soon be asked again.
 pub const UNOPENED_RULE: Rule = Rule {
+    free: 5,
+    base_ms: 1000,
+    max_ms: MINUTE_MS,
+    window_ms: HOUR_MS,
+};
+
+/// Starts of an enrolment of one account; each one writes a new secret and an audit row. Somebody who
+/// scans the wrong code starts two or three times, and the longest wait is short, because what is
+/// protected is the database, not a secret.
+pub const ENROLMENT_RULE: Rule = Rule {
     free: 5,
     base_ms: 1000,
     max_ms: MINUTE_MS,
@@ -163,16 +179,6 @@ pub enum AccountKey {
     Id(i64),
     /// The internal id of an existing account, for the attempts made from its own sessions.
     InSession(i64),
-}
-
-/// The key of [`UNOPENED_RULE`]: the internal id of the account, and what could not be done. The two
-/// are apart, because a new app can be set up (with a new key) while the old one does not open.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum UnopenedKey {
-    /// A code of the app, in a login, a step-up or the confirmation of the app.
-    Code(i64),
-    /// The start of an enrolment.
-    Enrolment(i64),
 }
 
 /// The throttle key of a typed account name: SHA-256 of the normalised text.
@@ -431,7 +437,9 @@ pub struct Throttles {
     registrations: Table<Bucket>,
     reset_requests: Table<Bucket>,
     token_guesses: Table<Bucket>,
-    unopened: Table<UnopenedKey>,
+    /// By the internal id of the account, like the next one.
+    unopened: Table<i64>,
+    enrolments: Table<i64>,
     known: Mutex<KnownTable>,
     capacity: usize,
 }
@@ -612,6 +620,7 @@ impl Throttles {
             reset_requests: Table::new(RESET_REQUEST_RULE, capacity),
             token_guesses: Table::new(TOKEN_GUESS_RULE, capacity),
             unopened: Table::new(UNOPENED_RULE, capacity),
+            enrolments: Table::new(ENROLMENT_RULE, capacity),
             known: Mutex::new(KnownTable::default()),
             capacity,
         }
@@ -669,13 +678,22 @@ impl Throttles {
         Ok(reservation)
     }
 
-    /// Forgets the failures that the sessions of the account `user_id` made; call it when all of
-    /// them have ended. Attempts that are still running keep their places and are booked when they
-    /// end, and the count of the logins ([`AccountKey::Id`]) stays: guesses at the password are
+    /// Forgets the failures that the sessions of the account `user_id` made, and the enrolments they
+    /// started; call it when all of them have ended. Attempts that are still running keep
+    /// their places and are booked when they end, and the count of the logins ([`AccountKey::Id`]) stays: guesses at the password are
     /// guesses, whoever made them.
     pub fn forget_sessions(&self, user_id: i64) {
         self.accounts
             .settle(in_session_key(user_id), false, Outcome::Succeeded, 0);
+        self.enrolments
+            .settle(user_id, false, Outcome::Succeeded, 0);
+    }
+
+    /// Counts the start of an enrolment of the account `user_id`, unless it has to wait: then the
+    /// wait.
+    #[must_use]
+    pub fn enrolment_attempt(&self, user_id: i64, now: i64) -> Option<i64> {
+        self.enrolments.attempt(user_id, now)
     }
 
     /// Reserves an attempt that counts against the address only (a reset token).
@@ -729,23 +747,22 @@ impl Throttles {
         })
     }
 
-    /// How long an attempt of `key` is answered without trying, because the ones before failed for
-    /// want of a key. Attempts that run at the same time do not count: with a key that works they are
-    /// judged, and the account rules bound how many run at once.
+    /// How long a code of the account `user_id` is answered without trying, because the ones before
+    /// failed for want of a key. Attempts that run at the same time do not count: with
+    /// a key that works they are judged, and the account rules bound how many run at once.
     #[must_use]
-    pub fn unopened_wait(&self, key: UnopenedKey, now: i64) -> Option<i64> {
-        self.unopened.wait(key, now)
+    pub fn unopened_wait(&self, user_id: i64, now: i64) -> Option<i64> {
+        self.unopened.wait(user_id, now)
     }
 
-    /// An attempt of `key` failed at `now` because the secret could not be opened or encrypted.
-    pub fn unopened(&self, key: UnopenedKey, now: i64) {
-        self.unopened.settle(key, false, Outcome::Failed, now);
+    /// A code of the account `user_id` was not judged at `now`, because the secret could not be opened.
+    pub fn unopened(&self, user_id: i64, now: i64) {
+        self.unopened.settle(user_id, false, Outcome::Failed, now);
     }
 
     /// The account `user_id` has a new secret that a key opens: its codes are judged at once.
     pub fn forget_unopened(&self, user_id: i64) {
-        self.unopened
-            .settle(UnopenedKey::Code(user_id), false, Outcome::Succeeded, 0);
+        self.unopened.settle(user_id, false, Outcome::Succeeded, 0);
     }
 
     /// How many client addresses the count of unknown API tokens remembers.
@@ -769,6 +786,7 @@ impl Throttles {
             .saturating_add(self.reset_requests.sweep(now))
             .saturating_add(self.token_guesses.sweep(now))
             .saturating_add(self.unopened.sweep(now))
+            .saturating_add(self.enrolments.sweep(now))
             .saturating_add(known)
     }
 

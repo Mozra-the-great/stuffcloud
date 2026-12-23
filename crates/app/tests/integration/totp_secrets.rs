@@ -8,6 +8,7 @@
 //!
 //! No assertion prints a secret: a failed one would put it in the log of the CI.
 
+use std::sync::Arc;
 use std::time::Instant;
 
 use axum::http::Method;
@@ -20,7 +21,7 @@ use stuffcloud_core::totp::Secret;
 use stuffcloud_db::WriteContext;
 
 use crate::accounts::{account, login};
-use crate::common::{EPOCH, KEYS, Policy, TestApp, vault};
+use crate::common::{Browser, EPOCH, KEYS, Policy, Reply, TestApp, vault};
 use crate::second_factor::{
     CONFIRM, PASSPHRASE, PASSWORD, RECOVERY, STATE, STEP_MS, STEP_UP, TOTP, challenge_of, enrol,
     failed_attempts, now_digits, post, rotated, second,
@@ -185,7 +186,7 @@ async fn with_a_lost_key_an_account_manages_itself_with_recovery_codes() {
 }
 
 /// The `Retry-After` header of an answer to an attempt that no key can judge.
-fn held(reply: &crate::common::Reply) -> Option<String> {
+fn held(reply: &Reply) -> Option<String> {
     reply.assert_problem(503, UNAVAILABLE);
     reply.header("retry-after").map(str::to_owned)
 }
@@ -279,6 +280,66 @@ async fn enrolments_that_no_key_can_encrypt_are_held_back_per_account() {
     app.clock.advance(1000);
     assert_eq!(start().await, None);
     assert_eq!(start().await.as_deref(), Some("2"));
+}
+
+/// Sends `count` starts of an enrolment at the same moment and returns the answers.
+async fn starts_at_once(app: &Arc<TestApp>, browser: &Browser, count: usize) -> Vec<Reply> {
+    let tasks: Vec<_> = (0..count)
+        .map(|_| {
+            let app = Arc::clone(app);
+            let headers = browser.write_headers();
+            tokio::spawn(async move { post(&app, TOTP, &headers, None).await })
+        })
+        .collect();
+    let mut replies = Vec::with_capacity(count);
+    for task in tasks {
+        replies.push(task.await.unwrap());
+    }
+    replies
+}
+
+/// #395: the limit was asked before the work and counted after it, so starts that arrived together all
+/// passed, each with a write transaction; with a key that works nothing counted them at all.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn enrolments_at_the_same_moment_pass_no_more_than_one_after_the_other() {
+    for (keys, tried, held_as) in [
+        (vault(&KEYS), 201, 429),
+        (Vault::without_key(), 201, 429),
+        (broken(), 503, 503),
+    ] {
+        let app = Arc::new(TestApp::frozen(Policy::Production).restarted(keys));
+        let user = account(&app, "alice", "alice@example.com", Role::User, PASSPHRASE).await;
+        let bob = account(&app, "bob", "bob@example.com", Role::User, PASSPHRASE).await;
+        let browser = app.session_for(user.id);
+        // One that was not held has no `Retry-After`, and opened a write transaction.
+        for (free, wait, seconds) in [(6, 0, "1"), (1, 1000, "2"), (1, 2000, "4")] {
+            app.clock.advance(wait);
+            let replies = starts_at_once(&app, &browser, 60).await;
+            let (tries, others): (Vec<_>, Vec<_>) = replies
+                .iter()
+                .partition(|reply| reply.header("retry-after").is_none());
+            assert_eq!(tries.len(), free, "{tried}");
+            assert!(tries.iter().all(|reply| reply.status == tried));
+            for other in others {
+                assert_eq!(other.status, held_as);
+                assert_eq!(other.header("retry-after"), Some(seconds));
+            }
+        }
+        // Somebody else is not held back, and nor is the account by its password.
+        let other = post(&app, TOTP, &app.session_for(bob.id).write_headers(), None).await;
+        assert_eq!(other.status, tried);
+        assert_eq!(login(&app, "alice", PASSPHRASE).await.status, 200);
+        // Ending every session ends the wait: whoever is in now is not who used it up.
+        let everywhere = "/api/v1/auth/sessions";
+        let ended = app
+            .call(Method::DELETE, everywhere, &browser.write_headers(), None)
+            .await;
+        assert!(ended.status.is_success(), "{}", ended.text());
+        let fresh = app.session_for(user.id);
+        let again = post(&app, TOTP, &fresh.write_headers(), None).await;
+        assert_eq!(again.status, tried);
+        assert_eq!(again.header("retry-after"), None);
+    }
 }
 
 #[tokio::test]

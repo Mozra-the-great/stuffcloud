@@ -558,6 +558,17 @@ The stored body is compared too, for every resource, as text:
 - `{"stored": true}` with the right server is still refused (`secret-needs-reentry`) while the row names
   another one, because the rule compares with the row. The secret is entered again, or the row is put back.
 
+## Addendum: a repair says so (2026-12-23, #395)
+
+- An update of a row whose tag does not fit its body has the audit action `repaired` in place of `updated`, and
+  the log warns with the name of the resource. The app writes body and tag together, so something else changed the
+  row. This holds whatever the new document is, and says who wrote it, not who changed the row. The answer of
+  the API stays `updated`.
+- A body that is no document counts as none in the difference, so replacing or deleting it is no longer
+  answered with 500 after it was done. `GET` of such a row stays 500.
+- *Limit:* whoever changes the tag as well leaves no trace, and a delete is `deleted` in both cases. This finds
+  mistakes and careless attackers.
+
 ## Addendum: managed as code (2026-12-23, #39)
 
 This closes the first open point. A first version, for the resources that exist in the generic store, the

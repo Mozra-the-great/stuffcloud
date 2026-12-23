@@ -949,8 +949,28 @@
               }
             }
           },
+          "429": {
+            "description": "The account started too many enrolments; see Retry-After, at most a minute",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int64",
+                  "minimum": 0
+                },
+                "description": "Seconds until the next start is accepted"
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
           "503": {
-            "description": "The server cannot encrypt the secret, because its secrets key is not usable (second-factor-unavailable); nothing was stored. From the sixth such answer in a row on, the next ones to the same account come without another look, until Retry-After",
+            "description": "The server cannot encrypt the secret, because its secrets key is not usable (second-factor-unavailable); nothing was stored. After six starts in a row the next ones of the same account get this answer without another look, until Retry-After",
             "content": {
               "application/problem+json": {
                 "schema": {

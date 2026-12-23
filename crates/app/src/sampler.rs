@@ -45,6 +45,28 @@ impl LogSampler {
         self.admit_at(Instant::now())
     }
 
+    /// What was held back since the last line, when there is something and a line about it is due: at
+    /// the end of the interval, or `at_once`. It starts a new interval like [`LogSampler::admit`], and
+    /// counts nothing itself, so the number does not wait for the next event, which may never come
+    /// (#395).
+    pub fn flush(&self, at_once: bool) -> Option<u64> {
+        self.flush_at(at_once, Instant::now())
+    }
+
+    /// [`LogSampler::flush`] at a given time (for tests).
+    pub fn flush_at(&self, at_once: bool, now: Instant) -> Option<u64> {
+        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        let due = at_once
+            || state
+                .last
+                .is_none_or(|last| now.saturating_duration_since(last) >= self.interval);
+        if state.suppressed == 0 || !due {
+            return None;
+        }
+        state.last = Some(now);
+        Some(std::mem::take(&mut state.suppressed))
+    }
+
     /// [`LogSampler::admit`] at a given time (for tests).
     pub fn admit_at(&self, now: Instant) -> Option<u64> {
         let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
@@ -63,6 +85,28 @@ impl LogSampler {
 
 /// How long a [`KeyedLimiter`] admits nothing after the first event that could not be recorded.
 pub const FIRST_PAUSE: Duration = Duration::from_secs(5);
+
+/// What a [`KeyedLimiter`] says about an event.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Admission {
+    /// It is recorded.
+    Admitted,
+    /// One of its key was recorded within the interval: this one is not missing.
+    Repeated,
+    /// Nothing is recorded now, because an event could not be. This one may be one that nobody finds
+    /// later.
+    Paused,
+    /// The table is full of other keys, so this new one is not recorded, and nobody finds it later.
+    Full,
+}
+
+impl Admission {
+    /// Whether the event is missing from the record.
+    #[must_use]
+    pub const fn is_gap(self) -> bool {
+        matches!(self, Self::Paused | Self::Full)
+    }
+}
 
 /// Lets one event per key through per interval, with bounded memory.
 ///
@@ -127,27 +171,35 @@ impl<K: Eq + Hash> KeyedLimiter<K> {
 
     /// Whether an event for `key` may be recorded now.
     pub fn admit(&self, key: K) -> bool {
-        self.admit_at(key, Instant::now())
+        self.ask(key) == Admission::Admitted
     }
 
     /// [`KeyedLimiter::admit`] at a given time (for tests).
     pub fn admit_at(&self, key: K, now: Instant) -> bool {
+        self.ask_at(key, now) == Admission::Admitted
+    }
+
+    /// [`KeyedLimiter::admit`], with the reason when it is not.
+    pub fn ask(&self, key: K) -> Admission {
+        self.ask_at(key, Instant::now())
+    }
+
+    /// [`KeyedLimiter::ask`] at a given time (for tests).
+    pub fn ask_at(&self, key: K, now: Instant) -> Admission {
         let interval = self.interval;
         let fresh = |last: &Instant| now.saturating_duration_since(*last) < interval;
         let mut state = self.state();
-        if state.pause.is_some_and(|pause| pause.holds(now)) {
-            return false;
+        if state.last.get(&key).is_some_and(fresh) {
+            return Admission::Repeated;
         }
-        match state.last.get(&key) {
-            Some(last) if fresh(last) => return false,
-            Some(_expired) => {}
-            None => {
-                if state.last.len() >= self.capacity {
-                    state.last.retain(|_key, last| fresh(last));
-                    if state.last.len() >= self.capacity {
-                        return false;
-                    }
-                }
+        if state.pause.is_some_and(|pause| pause.holds(now)) {
+            return Admission::Paused;
+        }
+        // A key of its own that is no longer fresh goes too, and so makes room for itself.
+        if state.last.len() >= self.capacity {
+            state.last.retain(|_key, last| fresh(last));
+            if state.last.len() >= self.capacity {
+                return Admission::Full;
             }
         }
         // This event is the one try after the pause; the next pause begins with it, so nobody else
@@ -157,18 +209,7 @@ impl<K: Eq + Hash> KeyedLimiter<K> {
             pause.length = pause.length.saturating_mul(2).min(interval);
         }
         let _previous = state.last.insert(key, now);
-        true
-    }
-
-    /// Whether nothing is admitted now because an event could not be recorded: an event refused now
-    /// may be one that nobody finds in the log later.
-    pub fn is_paused(&self) -> bool {
-        self.is_paused_at(Instant::now())
-    }
-
-    /// [`KeyedLimiter::is_paused`] at a given time (for tests).
-    pub fn is_paused_at(&self, now: Instant) -> bool {
-        self.state().pause.is_some_and(|pause| pause.holds(now))
+        Admission::Admitted
     }
 
     /// The event admitted for `key` could not be recorded: the key is free again, after the pause.
@@ -187,9 +228,9 @@ impl<K: Eq + Hash> KeyedLimiter<K> {
         });
     }
 
-    /// An admitted event was recorded: the pauses after a failure are over.
-    pub fn succeeded(&self) {
-        self.state().pause = None;
+    /// An admitted event was recorded: the pauses after a failure are over. Whether there were any.
+    pub fn succeeded(&self) -> bool {
+        self.state().pause.take().is_some()
     }
 }
 
@@ -337,7 +378,7 @@ mod tests {
         // "b" was recorded and keeps its interval.
         assert!(!limiter.admit_at("b", over));
         assert!(limiter.admit_at("a", over));
-        limiter.succeeded();
+        assert!(limiter.succeeded());
         assert!(!limiter.admit_at("a", over));
         assert!(!limiter.admit_at("a", just_before(over + MINUTE)));
         assert!(limiter.admit_at("a", over + MINUTE));
@@ -366,7 +407,7 @@ mod tests {
             at = over;
         }
         // The first one that is recorded ends it, and the next failure starts from the beginning.
-        limiter.succeeded();
+        assert!(limiter.succeeded());
         assert!(limiter.admit_at(-1, at));
         assert!(limiter.admit_at(-2, at));
         limiter.failed_at(&-1, at);
@@ -392,34 +433,67 @@ mod tests {
         assert!(limiter.admit_at("b", over));
     }
 
-    /// #383: whoever is refused during a pause may be missing from the record; a key that had its turn
-    /// is not.
+    /// #383, #395: whoever is refused during a pause, or finds the table full, may be missing from the
+    /// record; a key that had its turn is not, a pause or not.
     #[test]
-    fn a_pause_can_be_seen_until_it_is_over() {
+    fn a_refusal_says_whether_the_event_is_missing() {
         let limiter = KeyedLimiter::new(MINUTE, 2);
         let start = Instant::now();
-        assert!(!limiter.is_paused_at(start));
-        assert!(limiter.admit_at("k", start));
-        assert!(!limiter.admit_at("k", start));
-        assert!(!limiter.is_paused_at(start));
-        limiter.failed_at(&"k", start);
-        assert!(limiter.is_paused_at(start));
-        assert!(limiter.is_paused_at(just_before(start + FIRST_PAUSE)));
-        assert!(!limiter.is_paused_at(start + FIRST_PAUSE));
-        limiter.succeeded();
-        assert!(!limiter.is_paused_at(start));
+        assert_eq!(limiter.ask_at("a", start), Admission::Admitted);
+        assert_eq!(limiter.ask_at("a", start), Admission::Repeated);
+        assert_eq!(limiter.ask_at("b", start), Admission::Admitted);
+        assert_eq!(limiter.ask_at("c", start), Admission::Full);
+        limiter.failed_at(&"b", start);
+        let over = start + FIRST_PAUSE;
+        assert_eq!(limiter.ask_at("a", start), Admission::Repeated);
+        for key in ["b", "c"] {
+            assert_eq!(limiter.ask_at(key, start), Admission::Paused);
+            assert_eq!(limiter.ask_at(key, just_before(over)), Admission::Paused);
+        }
+        assert_eq!(limiter.ask_at("b", over), Admission::Admitted);
+        assert!(limiter.succeeded(), "it ends a pause");
+        assert!(!limiter.succeeded(), "there is none");
+        for (admission, gap) in [
+            (Admission::Admitted, false),
+            (Admission::Repeated, false),
+            (Admission::Paused, true),
+            (Admission::Full, true),
+        ] {
+            assert_eq!(admission.is_gap(), gap, "{admission:?}");
+        }
     }
 
     #[test]
     fn a_failure_by_the_real_clock_starts_a_pause() {
         let limiter = KeyedLimiter::new(MINUTE, 2);
-        let before = Instant::now();
-        assert!(limiter.admit("k"));
-        assert!(!limiter.is_paused());
+        assert_eq!(limiter.ask("k"), Admission::Admitted);
+        assert_eq!(limiter.ask("k"), Admission::Repeated);
         limiter.failed(&"k");
-        assert!(limiter.is_paused());
-        assert!(!limiter.admit_at("k", before));
+        assert_eq!(limiter.ask("k"), Admission::Paused);
         assert!(limiter.admit_at("k", Instant::now() + FIRST_PAUSE));
+    }
+
+    /// #395: what was held back is said when the interval is over or at once, and only once.
+    #[test]
+    fn what_was_held_back_is_flushed() {
+        let sampler = LogSampler::new(INTERVAL);
+        let start = Instant::now();
+        assert_eq!(sampler.flush_at(true, start), None);
+        assert_eq!(sampler.admit_at(start), Some(0));
+        assert_eq!(sampler.flush_at(true, start), None, "nothing was held back");
+        assert_eq!(sampler.admit_at(start), None);
+        assert_eq!(sampler.admit_at(start), None);
+        assert_eq!(sampler.flush_at(false, just_before(start + INTERVAL)), None);
+        assert_eq!(sampler.flush_at(false, start + INTERVAL), Some(2));
+        assert_eq!(sampler.flush_at(true, start + INTERVAL), None);
+        // It was a line: the next one waits an interval, or for a reason not to.
+        assert_eq!(sampler.admit_at(start + INTERVAL), None);
+        assert_eq!(sampler.flush_at(false, start + INTERVAL), None);
+        assert_eq!(sampler.flush_at(true, start + INTERVAL), Some(1));
+        assert_eq!(sampler.admit_at(start + INTERVAL * 2), Some(0));
+        assert_eq!(sampler.admit_at(start + INTERVAL * 2), None);
+        assert_eq!(sampler.flush(true), Some(1));
+        assert_eq!(sampler.flush(true), None);
     }
 
     #[test]

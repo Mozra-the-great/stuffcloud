@@ -106,6 +106,7 @@ use stuffcloud_db::{
 };
 use utoipa::ToSchema;
 
+use crate::access::{Attempt, audit_attempt};
 use crate::accounts::{
     REASON_LOGIN_FAILED, audit_failed_login, caller, client_of, field, logged_in_response,
     or_refund, parse_body, stored_password, throttled, verify_reserved,
@@ -118,7 +119,7 @@ use crate::problem::{Problem, ProblemBody, ProblemKind};
 use crate::resource::rfc3339;
 use crate::sessions::SessionState;
 use crate::state::AppState;
-use crate::throttle::{Reservation, UnopenedKey, account_key, id_key};
+use crate::throttle::{Reservation, account_key, id_key};
 
 /// Route of the second-factor state below `/api/v1`.
 pub const SECOND_FACTOR_PATH: &str = "/account/second-factor";
@@ -389,10 +390,15 @@ pub(crate) fn browser_identity(parts: &Parts) -> Result<(User, Session), Problem
     }
 }
 
-/// Notes that a TOTP secret could not be opened or encrypted: for the limit of such attempts of
-/// `key`, and in the log, at most once a minute.
-fn note_unopened(state: &AppState, key: UnopenedKey, reason: Unavailable, now: i64) {
-    state.accounts().throttles().unopened(key, now);
+/// Notes that a TOTP secret could not be opened, for the limit of such codes of the account and in the
+/// log.
+fn note_unopened(state: &AppState, user_id: i64, reason: Unavailable, now: i64) {
+    state.accounts().throttles().unopened(user_id, now);
+    log_unavailable(state, reason);
+}
+
+/// Says in the log, at most once a minute, that a TOTP secret could not be opened or encrypted.
+fn log_unavailable(state: &AppState, reason: Unavailable) {
     if let Some(suppressed) = state.totp_secret_log().admit() {
         tracing::error!(
             target: "stuffcloud::secrets",
@@ -419,7 +425,7 @@ fn unless_unopened<'a>(
     }
     let now = state.now_millis();
     let throttles = state.accounts().throttles();
-    let Some(wait) = throttles.unopened_wait(UnopenedKey::Code(user_id), now) else {
+    let Some(wait) = throttles.unopened_wait(user_id, now) else {
         return Ok(reservation);
     };
     reservation.refund();
@@ -444,7 +450,7 @@ fn blocked_problem(
         // meet it, and their recovery codes must still get through. What it costs is limited per
         // account instead.
         reservation.refund();
-        note_unopened(state, UnopenedKey::Code(user_id), reason, now);
+        note_unopened(state, user_id, reason, now);
     } else {
         // The attempt still cost a write transaction, so the address pays a failure.
         reservation.blocked(now);
@@ -535,9 +541,15 @@ async fn begin_inner(state: &AppState, request: Request<Body>) -> Result<Respons
     let issuer = state.auth().app_origin.host().to_owned();
     let now = state.now_millis();
     let throttles = state.accounts().throttles();
-    let attempt = UnopenedKey::Enrolment(user_id);
-    if let Some(wait) = throttles.unopened_wait(attempt, now) {
-        return Err(Problem::enrolment_unavailable().retry_in(wait));
+    // Counted before the work starts, whatever comes of it: requests that arrive at once must not
+    // pass together (#395).
+    if let Some(wait) = throttles.enrolment_attempt(user_id, now) {
+        // With a broken key it is the answer that the try would get.
+        return Err(if state.vault().problem().is_some() {
+            Problem::enrolment_unavailable().retry_in(wait)
+        } else {
+            throttled(state, wait, parts.method.as_str())
+        });
     }
     let expires_at = rfc3339(pending_totp_expires_at(now))?;
     let stored = secret.clone();
@@ -556,7 +568,7 @@ async fn begin_inner(state: &AppState, request: Request<Body>) -> Result<Respons
             ));
         }
         Enrolment::Unavailable(reason) => {
-            note_unopened(state, attempt, reason, now);
+            log_unavailable(state, reason);
             return Err(Problem::enrolment_unavailable());
         }
     }
@@ -590,7 +602,9 @@ async fn begin_inner(state: &AppState, request: Request<Body>) -> Result<Respons
         (status = 401, description = "Not authenticated", body = ProblemBody, content_type = "application/problem+json"),
         (status = 403, description = "A browser session is needed (not an API token), and it must have confirmed its password or a passkey recently (step-up-required), or the Origin or CSRF check failed", body = ProblemBody, content_type = "application/problem+json"),
         (status = 409, description = "The account has an active authenticator; remove it first", body = ProblemBody, content_type = "application/problem+json"),
-        (status = 503, description = "The server cannot encrypt the secret, because its secrets key is not usable (second-factor-unavailable); nothing was stored. From the sixth such answer in a row on, the next ones to the same account come without another look, until Retry-After", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 429, description = "The account started too many enrolments; see Retry-After, at most a minute", body = ProblemBody, content_type = "application/problem+json",
+            headers(("Retry-After" = u64, description = "Seconds until the next start is accepted"))),
+        (status = 503, description = "The server cannot encrypt the secret, because its secrets key is not usable (second-factor-unavailable); nothing was stored. After six starts in a row the next ones of the same account get this answer without another look, until Retry-After", body = ProblemBody, content_type = "application/problem+json"),
     ),
 )]
 pub async fn begin_totp(State(state): State<AppState>, request: Request<Body>) -> Response {
@@ -679,7 +693,7 @@ async fn confirm_inner(state: &AppState, request: Request<Body>) -> Result<Respo
         }
         Confirmation::Unavailable(reason) => {
             reservation.refund();
-            note_unopened(state, UnopenedKey::Code(user_id), reason, now);
+            note_unopened(state, user_id, reason, now);
             Err(Problem::second_factor_unavailable())
         }
         Confirmation::WrongCode => {
@@ -1012,6 +1026,7 @@ async fn step_up_inner(state: &AppState, request: Request<Body>) -> Result<Respo
     if !verdict.matches {
         reservation.failed(state.now_millis());
         note_rejection(state, REASON_LOGIN_FAILED, method);
+        audit_attempt(state, user_id, Attempt::StepUpPassword).await;
         return Err(wrong_password());
     }
     let reservation = unless_unopened(state, reservation, user_id, factor.as_ref(), method)?;
@@ -1074,6 +1089,7 @@ async fn step_up_inner(state: &AppState, request: Request<Body>) -> Result<Respo
         StepUpOutcome::PasswordChanged => {
             reservation.failed(now);
             note_rejection(state, REASON_LOGIN_FAILED, method);
+            audit_attempt(state, user_id, Attempt::StepUpPassword).await;
             Err(wrong_password())
         }
         StepUpOutcome::NoSession => {

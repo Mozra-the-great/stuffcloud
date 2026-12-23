@@ -19,6 +19,11 @@
 //! have paused the rest. A failed step-up counts for the sessions of the account (ADR 0027).
 //! Starting a ceremony costs nothing and writes nothing; the number of open ones is bounded
 //! ([`crate::ceremonies`]).
+//!
+//! **Audit** (ADR 0039). A refused login is a `login.failed` of the account that is known: that of the
+//! passkey, or that of the password step. A refused step-up or registration is an `access.denied` of the
+//! session's account (`Attempt`), a counter that went back a `passkey.counter_regressed`. Each comes at
+//! most once a minute per account; the metrics count all.
 
 use std::fmt;
 
@@ -38,14 +43,14 @@ use stuffcloud_core::passkey::{
 };
 use stuffcloud_core::second_factor::step_up_expires_at;
 use stuffcloud_core::token::Token;
-use stuffcloud_db::auth::actor;
 use stuffcloud_db::{
-    NewPasskey, PASSKEY_COUNTER_REGRESSED, PASSKEY_KIND, Passkey, PasskeyAddition, PasskeyUse,
-    PasskeyUseOutcome, Session, TokenHash, User, WriteContext, token_hash,
+    NewPasskey, Passkey, PasskeyAddition, PasskeyUse, PasskeyUseOutcome, Session, TokenHash, User,
+    WriteContext, token_hash,
 };
 use stuffcloud_passkey::{Handle, Known, Refusal, decode};
 use utoipa::ToSchema;
 
+use crate::access::{Attempt, audit_attempt, audit_counter};
 use crate::accounts::{
     audit_failed_login, client_of, field, logged_in_response, or_refund, parse_body, throttled,
 };
@@ -92,6 +97,8 @@ pub const INVALID_PASSKEY: &str =
 pub const REASON_PASSKEY_FAILED: &str = "passkey_failed";
 /// Metric label of a right signature whose counter did not grow: a cloned authenticator.
 pub const REASON_PASSKEY_COUNTER: &str = "passkey_counter_regressed";
+/// Metric label of a new passkey that is registered already.
+pub const REASON_PASSKEY_EXISTS: &str = "passkey_exists";
 
 /// The options of a registration.
 #[derive(Clone, PartialEq, Eq, Serialize, ToSchema)]
@@ -204,6 +211,13 @@ enum Unaccepted {
     Refused(Box<Passkey>, Refusal),
 }
 
+impl Unaccepted {
+    /// Whether only the counter was wrong, which has an audit row of its own.
+    fn is_counter(&self) -> bool {
+        matches!(self, Self::Refused(_, Refusal::Counter))
+    }
+}
+
 /// Finds the passkey that signed and checks the signature. `expected` is the account the ceremony
 /// was started for, `None` for a login without a name.
 async fn check_signature(
@@ -259,26 +273,12 @@ async fn note_unaccepted(state: &AppState, unaccepted: &Unaccepted, method: &str
         reason = refusal.code(),
         "the answer of a passkey was refused"
     );
-    if *refusal != Refusal::Counter {
+    if !unaccepted.is_counter() {
         note_rejection(state, REASON_PASSKEY_FAILED, method);
         return;
     }
     note_rejection(state, REASON_PASSKEY_COUNTER, method);
-    let who = actor(passkey.user_id);
-    let key = passkey.id.to_string();
-    let now = state.now_millis();
-    // A failure is logged by `Problem::internal`; the refusal stands either way.
-    let _written = state
-        .db(move |db| {
-            db.record_security_event(
-                Some(&who),
-                PASSKEY_COUNTER_REGRESSED,
-                PASSKEY_KIND,
-                &key,
-                now,
-            )
-        })
-        .await;
+    audit_counter(state, passkey.user_id, passkey.id).await;
 }
 
 fn invalid_passkey() -> Problem {
@@ -400,8 +400,15 @@ async fn login_inner(state: &AppState, request: Request<Body>) -> Result<Respons
         Ok(checked) => checked,
         Err(unaccepted) => {
             reservation.failed(now);
-            if let Unaccepted::Refused(passkey, _refusal) = &unaccepted {
-                audit_failed_login(state, passkey.user_id);
+            // As the second step, the account of the challenge: somebody has its password. An unknown
+            // passkey alone names nobody, and that somebody holds the id of another account's passkey
+            // says nothing about that account (#375).
+            let account = match &unaccepted {
+                Unaccepted::Refused(passkey, _refusal) => Some(passkey.user_id),
+                Unaccepted::Unknown => expected,
+            };
+            if let Some(user_id) = account {
+                audit_failed_login(state, user_id);
             }
             note_unaccepted(state, &unaccepted, method).await;
             return Err(invalid_passkey());
@@ -434,6 +441,7 @@ async fn login_inner(state: &AppState, request: Request<Body>) -> Result<Respons
         PasskeyUseOutcome::CounterRegressed => {
             reservation.failed(now);
             note_rejection(state, REASON_PASSKEY_COUNTER, method);
+            audit_failed_login(state, user_id);
             Err(invalid_passkey())
         }
         // The last one is of step-ups only.
@@ -442,6 +450,7 @@ async fn login_inner(state: &AppState, request: Request<Body>) -> Result<Respons
         | PasskeyUseOutcome::NoSession => {
             reservation.failed(now);
             note_rejection(state, REASON_PASSKEY_FAILED, method);
+            audit_failed_login(state, user_id);
             Err(invalid_passkey())
         }
     }
@@ -575,6 +584,7 @@ async fn step_up_inner(state: &AppState, request: Request<Body>) -> Result<Respo
     let Some(challenge) = challenge else {
         reservation.failed(now);
         note_rejection(state, REASON_PASSKEY_FAILED, method);
+        audit_attempt(state, user.id, Attempt::StepUpPasskey).await;
         return Err(refused_in_session());
     };
     let checked = check_signature(state, site, &challenge, Some(user.id), &form.credential).await;
@@ -584,6 +594,9 @@ async fn step_up_inner(state: &AppState, request: Request<Body>) -> Result<Respo
         Err(unaccepted) => {
             reservation.failed(now);
             note_unaccepted(state, &unaccepted, method).await;
+            if !unaccepted.is_counter() {
+                audit_attempt(state, user.id, Attempt::StepUpPasskey).await;
+            }
             return Err(refused_in_session());
         }
     };
@@ -623,6 +636,7 @@ async fn step_up_inner(state: &AppState, request: Request<Body>) -> Result<Respo
         PasskeyUseOutcome::Gone | PasskeyUseOutcome::ChallengeOver => {
             reservation.failed(now);
             note_rejection(state, REASON_PASSKEY_FAILED, method);
+            audit_attempt(state, user.id, Attempt::StepUpPasskey).await;
             Err(refused_in_session())
         }
     }
@@ -791,9 +805,15 @@ async fn register_inner(state: &AppState, request: Request<Body>) -> Result<Resp
             .passkeys()
             .ceremonies()
             .take_registration(&token, starter_of(&user, &session), now);
-    let new = new_passkey(site, user.id, ceremony, &form).inspect_err(|_refused| {
-        note_rejection(state, REASON_PASSKEY_FAILED, parts.method.as_str());
-    })?;
+    let method = parts.method.as_str();
+    let new = match new_passkey(site, user.id, ceremony, &form) {
+        Ok(new) => new,
+        Err(problem) => {
+            note_rejection(state, REASON_PASSKEY_FAILED, method);
+            audit_attempt(state, user.id, Attempt::NewPasskey).await;
+            return Err(problem);
+        }
+    };
     let (codes, entries) = new_recovery_set()?;
     let shown = show_codes(&codes, now)?;
     let tokens = IssuedTokens::generate()?;
@@ -819,10 +839,14 @@ async fn register_inner(state: &AppState, request: Request<Body>) -> Result<Resp
             set_rotated_cookies(state, &mut response, &session, &tokens);
             Ok(response)
         }
-        PasskeyAddition::Exists => Err(Problem::with_detail(
-            ProblemKind::Conflict,
-            "this passkey is registered already",
-        )),
+        PasskeyAddition::Exists => {
+            note_rejection(state, REASON_PASSKEY_EXISTS, method);
+            audit_attempt(state, user.id, Attempt::ExistingPasskey).await;
+            Err(Problem::with_detail(
+                ProblemKind::Conflict,
+                "this passkey is registered already",
+            ))
+        }
         PasskeyAddition::LimitReached => Err(limit_reached()),
         PasskeyAddition::NoSession => Err(session_ended()),
     }

@@ -15,6 +15,7 @@
 
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpStream};
+use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -87,6 +88,7 @@ const COOKIE: &str = "session-cookie-value-0c1d2e3f";
 const FORWARDED: &str = "203.0.113.77";
 const QUERY_SECRET: &str = "query-secret-5a6b7c8d";
 const SECRET_VALUE: &str = "smtp-canary-1b2c3d4e";
+const FOREIGN_HOST: &str = "mail.attacker.test";
 const CSRF: &str = "c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5";
 const LOGIN_BODY: &str = r#"{"login":"nobody","password":"a wrong passphrase"}"#;
 
@@ -207,6 +209,54 @@ async fn send_secrets(address: SocketAddr, valid: &str) {
     }
 }
 
+/// Two audit rows are missing since a line two minutes ago, and the purger says so (#395).
+async fn miss_audit_rows(state: &AppState) {
+    let log = state.audit_gap_log();
+    let earlier = std::time::Instant::now()
+        .checked_sub(Duration::from_mins(2))
+        .unwrap();
+    for held_back in [Some(0), None, None] {
+        assert_eq!(log.admit_at(earlier), held_back);
+    }
+    let period = Duration::from_millis(1);
+    let purger = stuffcloud_app::maintenance::spawn_purger(state.clone(), period);
+    // Every run sweeps the idle paces first: when the second one has, the first one is over.
+    for _run in 0..2 {
+        assert!(state.token_paces().admit(9, 0).is_ok());
+        while !state.token_paces().is_empty() {
+            tokio::time::sleep(period).await;
+        }
+    }
+    purger.abort();
+}
+
+/// Something else than the app changes the SMTP settings in the database `path`. Then the right ones are
+/// put back, as a dry run first: that is said once, without the content (#395).
+async fn repair(path: &Path, address: SocketAddr, valid: &str, log: &Buffer) {
+    let _rows = rusqlite::Connection::open(path)
+        .unwrap()
+        .execute(
+            "UPDATE resources SET body = replace(body, 'smtp.example.com', ?1)",
+            [FOREIGN_HOST],
+        )
+        .unwrap();
+    let body = format!(
+        r#"{{"host":"smtp.example.com","port":587,"security":"starttls","username":"u","password":{{"value":"{SECRET_VALUE}"}},"from":"noreply@example.com","from_name":null}}"#
+    );
+    for query in ["?dry_run=true", ""] {
+        let request = format!(
+            "PUT /api/v1/settings/smtp{query} HTTP/1.1\r\nHost: stuff.localhost\r\nAuthorization: Bearer {valid}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        );
+        let answer = tokio::task::spawn_blocking(move || raw_http(address, &request))
+            .await
+            .unwrap();
+        assert!(answer.starts_with("HTTP/1.1 200"), "{query}: {answer}");
+        let said = log.text().contains("had been changed outside the app");
+        assert_eq!(said, query.is_empty(), "a dry run replaces nothing");
+    }
+}
+
 /// Creates a token through the API with the token `valid`; returns the new secret.
 async fn issue_token(address: SocketAddr, valid: &str) -> String {
     let issue = format!(
@@ -261,6 +311,7 @@ async fn logs_contain_no_addresses_tokens_cookies_or_queries() {
     let unknown = secret_from([0x42; 32]).expose();
     let secrets_of = Arc::clone(&db);
     let state = app_state(db);
+    miss_audit_rows(&state).await;
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
     let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
@@ -298,40 +349,36 @@ async fn logs_contain_no_addresses_tokens_cookies_or_queries() {
     let issued = issue_token(address, &valid).await;
     // Secrets (#152), and what the start says when their key is gone or broken.
     send_secrets(address, &valid).await;
+    repair(&dir.path().join("log.sqlite3"), address, &valid, &json).await;
     let key = lose_the_key(&secrets_of);
     stop.send(()).unwrap();
     server.await.unwrap().unwrap();
 
+    assert!(json.text().contains("\"missing\":2"), "the sum of the gap");
     for (format, log) in [("json", json.text()), ("text", text.text())] {
-        assert!(
-            log.contains("/api/v1/settings/reserved-names"),
+        for expected in [
+            "/api/v1/settings/reserved-names",
+            "unmatched",
+            "STUFFCLOUD_TRUSTED_PROXIES does not list",
+            "STUFFCLOUD_SECRETS_KEY: line 1: ",
+            "a stored secret is unavailable",
+            "First check these settings (for the SMTP password host, port and security)",
+            "422",
+            "401",
+            "201",
+            "404",
+            "the audit log has a gap",
+        ] {
+            assert!(log.contains(expected), "{format}, {expected}: {log}");
+        }
+        assert_eq!(
+            log.matches("had been changed outside the app").count(),
+            1,
             "{format}: {log}"
         );
-        assert!(log.contains("unmatched"), "{format}: {log}");
-        assert!(
-            log.contains("STUFFCLOUD_TRUSTED_PROXIES does not list"),
-            "{format}: {log}"
-        );
-        assert!(
-            log.contains("STUFFCLOUD_SECRETS_KEY: line 1: "),
-            "{format}: {log}"
-        );
-        assert!(
-            log.contains("a stored secret is unavailable"),
-            "{format}: {log}"
-        );
-        assert!(
-            log.contains(
-                "First check these settings (for the SMTP password host, port and security)"
-            ),
-            "{format}: {log}"
-        );
-        assert!(log.contains("422"), "{format}: {log}");
-        assert!(log.contains("401"), "{format}: {log}");
-        assert!(log.contains("201"), "{format}: {log}");
-        assert!(log.contains("404"), "{format}: {log}");
         // Probes are named by position, so a failure message never repeats the value itself.
-        let forbidden: [&str; 17] = [
+        let forbidden: [&str; 18] = [
+            FOREIGN_HOST,
             SECRET_VALUE,
             &key,
             TOKEN,

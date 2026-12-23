@@ -269,6 +269,8 @@ gives the seconds until the next attempt is checked; the wait doubles with every
 failure, up to 15 minutes (registrations: one hour). It is a backoff, never a lockout.
 Attempts from a session (a step-up, the confirmation of an authenticator, a password change) have a
 count of their own per account, which failed logins do not raise (ADR 0027).
+Starts of an authenticator enrolment count per account whether they succeed or not: six in a row pass,
+then the next one waits 1 second, doubling up to 1 minute (ADR 0039).
 Wrong second-factor codes have an own, persistent rule (ADR 0020 addendum): after five in a row
 the authenticator app is paused for 1 minute, doubling with every further wrong code up to 6
 hours, and locked at 20 ([second-factor-locked](#second-factor-locked)); the answer says that a
@@ -305,8 +307,9 @@ The server cannot encrypt or open the secret of an authenticator app, because it
 missing, not valid or another one (ADR 0020 addendum, #350). It is a fault of the server and says
 nothing about the code: nothing was checked, and nothing was counted against the account, the
 address or the challenge. From the sixth such answer in a row on, the account's next requests with a
-code of the app, or for a new app, get the same answer without another try, for the seconds in
-`Retry-After` (1, doubling up to 60; ADR 0020 addendum, #373). For the second step of a login and a
+code of the app get the same answer without another try, for the seconds in
+`Retry-After` (1, doubling up to 60; ADR 0020 addendum, #373). Starts of an enrolment have the same numbers
+and a count of their own (ADR 0039). For the second step of a login and a
 step-up, a recovery code or a passkey works and is never held back; an enrolment that waits for its
 first code keeps waiting. Only a request that already holds the password or a session gets this
 answer. The operator finds the reason in the log and with

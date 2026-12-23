@@ -11,7 +11,9 @@ import {
   type PDFObject,
 } from 'pdf-lib';
 import { fitsPixels } from '../../images/limits.ts';
+import { sniffImage, startsWith } from '../../images/sniff.ts';
 import { isBool, isName, isNumber, isStream, lookupAs } from '../../pdf/graph.ts';
+import { inflate } from './inflate.ts';
 import { GREYSCALE, readJpeg2000Header, SRGB } from './jpeg2000.ts';
 
 /**
@@ -67,10 +69,42 @@ function filtersOf(context: PDFContext, dict: PDFDict): (string | undefined)[] {
   return entries.map((entry) => lookupAs(context, entry, isName)?.decodeText());
 }
 
-/** The number `N` of components of the profile of an `ICCBased` colour space. */
-function profileComponents(context: PDFContext, space: PDFArray): number | undefined {
+/** Where the header of a profile names its kind of colours, and what it says for red, green and blue. */
+const PROFILE_COLOURS = 16;
+const PROFILE_RGB = 'RGB ';
+
+/** The most that is unpacked to see the first bytes of a profile: the first block of its Flate stream, which can be all of it. */
+const MAX_PROFILE_BYTES = 4 * 1024 * 1024;
+
+/** The first bytes of a profile, as many as its kind of colours needs; none when it cannot be read. */
+function profileHeader(context: PDFContext, profile: PDFObject | undefined): Uint8Array {
+  const nothing = new Uint8Array(0);
+  const data = bytesOf(context, profile) ?? nothing;
+  if (data instanceof Uint8Array) {
+    return data;
+  }
+  try {
+    return inflate(data, MAX_PROFILE_BYTES, PROFILE_COLOURS + PROFILE_RGB.length);
+  } catch {
+    return nothing;
+  }
+}
+
+/**
+ * How many components the profile of an `ICCBased` colour space has, for the ones the compressor can keep: three when
+ * its header says so too (when it does not, or cannot be read, a reader has to guess what the picture looks like), or
+ * four. A grey profile is not one of them: the new picture has three components, and there is no colour space
+ * that is known to show the same grey with them.
+ */
+function profileComponents(context: PDFContext, space: PDFArray): 3 | 4 | undefined {
   const profile = lookupAs(context, space.get(1), isStream);
-  return lookupAs(context, profile?.dict.get(PDFName.of('N')), isNumber)?.asNumber();
+  const count = lookupAs(context, profile?.dict.get(PDFName.of('N')), isNumber)?.asNumber();
+  if (count === 3) {
+    return startsWith(profileHeader(context, profile), PROFILE_COLOURS, PROFILE_RGB)
+      ? 3
+      : undefined;
+  }
+  return count === 4 ? 4 : undefined;
 }
 
 /** The kind of a colour space written as an array: its first entry. */
@@ -78,10 +112,13 @@ function familyOf(context: PDFContext, space: PDFArray): string | undefined {
   return lookupAs(context, space.get(0), isName)?.decodeText();
 }
 
-/** A colour space the compressor can read, and the samples a pixel has in it: 1 for grey, 3 for red-green-blue, 4 for inks. */
+/** A colour space the compressor can read, and the samples a pixel has in it: 1 for device grey, 3 for red-green-blue, 4 for inks. */
 interface Space {
   readonly components: 1 | 3 | 4;
+  /** The entry that names it, as the file has it: a reference stays one, and nothing of a profile is copied. */
   readonly space: PDFObject;
+  /** Whether it is a colour space of the device: one without a profile or a curve of its own. */
+  readonly device: boolean;
 }
 
 const DEVICE_SPACES: ReadonlyMap<string | undefined, 1 | 3 | 4> = new Map([
@@ -90,24 +127,19 @@ const DEVICE_SPACES: ReadonlyMap<string | undefined, 1 | 3 | 4> = new Map([
   ['DeviceCMYK', 4],
 ]);
 
-function spaceOf(context: PDFContext, entry: PDFObject | undefined): Space | undefined {
-  const space = context.lookup(entry);
-  if (space instanceof PDFName) {
-    const components = DEVICE_SPACES.get(space.decodeText());
-    return components && { components, space };
+function spaceOf(context: PDFContext, space: PDFObject): Space | undefined {
+  const found = context.lookup(space);
+  if (found instanceof PDFName) {
+    const components = DEVICE_SPACES.get(found.decodeText());
+    return components && { components, space, device: true };
   }
-  if (!(space instanceof PDFArray)) {
+  if (!(found instanceof PDFArray)) {
     return undefined;
   }
-  const family = familyOf(context, space);
-  if (family === 'CalRGB') {
-    return { components: 3, space };
-  }
-  if (family === 'CalGray') {
-    return { components: 1, space };
-  }
-  const count = family === 'ICCBased' ? profileComponents(context, space) : undefined;
-  return count === 1 || count === 3 || count === 4 ? { components: count, space } : undefined;
+  const family = familyOf(context, found);
+  const components =
+    family === 'CalRGB' ? 3 : family === 'ICCBased' ? profileComponents(context, found) : undefined;
+  return components && { components, space, device: false };
 }
 
 /** How the samples of a picture become colours that a JPEG in RGB can hold. */
@@ -122,14 +154,13 @@ const GREY: Base = { components: 1, space: RGB.space };
 /**
  * The colour space a new RGB picture is given so that every colour stays what it was: a red-green-blue
  * space stays itself (with its profile), and a device grey is an equal part of device red, green and
- * blue. A grey with a profile or a curve of its own has no such space.
+ * blue. (A grey with a profile or a curve of its own has no such space: `spaceOf` does not take it.)
  */
-function baseOf(context: PDFContext, entry: PDFObject): Base | undefined {
-  const found = spaceOf(context, entry);
+function baseOf(found: Space | undefined): Base | undefined {
   if (found?.components === 3) {
     return { components: 3, space: found.space };
   }
-  return found?.space === PDFName.of('DeviceGray') ? GREY : undefined;
+  return found?.components === 1 ? GREY : undefined;
 }
 
 /** The base and the colours of an `Indexed` colour space; `undefined` for one that is not whole, or whose colours are not grey or RGB. */
@@ -140,7 +171,7 @@ function indexedOf(
   if (!(space instanceof PDFArray) || familyOf(context, space) !== 'Indexed') {
     return undefined;
   }
-  const base = baseOf(context, space.get(1));
+  const base = baseOf(spaceOf(context, space.get(1)));
   const highest = lookupAs(context, space.get(2), isNumber)?.asNumber() ?? -1;
   const lookup = lookupOf(context, context.lookup(space.get(3)));
   if (
@@ -161,21 +192,28 @@ function lookupOf(
   context: PDFContext,
   table: PDFObject | undefined,
 ): Uint8Array | PDFRawStream | undefined {
-  if (table instanceof PDFString || table instanceof PDFHexString) {
-    return table.asBytes();
-  }
-  if (!(table instanceof PDFRawStream)) {
+  return table instanceof PDFString || table instanceof PDFHexString
+    ? table.asBytes()
+    : bytesOf(context, table);
+}
+
+/** What a small stream holds: its bytes, or the stream itself when they are in Flate; `undefined` for any other coding. */
+function bytesOf(
+  context: PDFContext,
+  stream: PDFObject | undefined,
+): Uint8Array | PDFRawStream | undefined {
+  if (!(stream instanceof PDFRawStream)) {
     return undefined;
   }
-  if (!table.dict.has(PDFName.of('Filter'))) {
-    return table.contents;
+  if (!stream.dict.has(PDFName.of('Filter'))) {
+    return stream.contents;
   }
-  const filters = filtersOf(context, table.dict);
-  // A predictor for a table of colours is not worth reading.
+  const filters = filtersOf(context, stream.dict);
+  // A predictor for a table of colours or a profile is not worth reading.
   return filters.length === 1 &&
     filters[0] === 'FlateDecode' &&
-    !table.dict.has(PDFName.of('DecodeParms'))
-    ? table
+    !stream.dict.has(PDFName.of('DecodeParms'))
+    ? stream
     : undefined;
 }
 
@@ -294,20 +332,27 @@ export function candidateOf(
         }
       : undefined;
   }
-  const found = spaceOf(context, entry);
+  const found = entry && spaceOf(context, entry);
   if (depth !== 8 || found === undefined || !decodeIsDefault(context, dict, found.components)) {
     return undefined;
   }
-  const { components, space } = found;
+  if (only === 'FlateDecode' && found.components === 4) {
+    return { ...picture, coding: 'cmyk', components: 4, bits: 8, space: found.space };
+  }
+  const base = baseOf(found);
+  if (base === undefined) {
+    return undefined;
+  }
   if (only === 'FlateDecode') {
-    return components === 4
-      ? { ...picture, coding: 'cmyk', components, bits: 8, space }
-      : { ...picture, coding: 'raw', components, bits: 8, space: RGB.space };
+    return { ...picture, ...base, coding: 'raw', bits: 8 };
   }
   // Parameters of a JPEG (`ColorTransform`) change how its samples are read: not handled. Nor are
-  // inks: the browser turns them into RGB in a way of its own.
-  return only === 'DCTDecode' && components !== 4 && !dict.has(PDFName.of('DecodeParms'))
-    ? { ...picture, coding: 'jpeg', components, bits: 8, space: RGB.space }
+  // inks: the browser turns them into RGB in a way of its own. A JPEG that has another number of
+  // components than the profile is not read in the profile's space by every reader, so it stays too.
+  return only === 'DCTDecode' &&
+    !dict.has(PDFName.of('DecodeParms')) &&
+    (found.device || sniffImage(stream.contents)?.channels === base.components)
+    ? { ...picture, ...base, coding: 'jpeg', bits: 8 }
     : undefined;
 }
 
@@ -332,7 +377,7 @@ function jpeg2000Of(
   const { colour, components } = header;
   const own = colour === SRGB ? RGB : colour === GREYSCALE ? GREY : undefined;
   const named = dict.get(PDFName.of('ColorSpace'));
-  const base = named === undefined ? own : baseOf(context, named);
+  const base = named === undefined ? own : baseOf(spaceOf(context, named));
   if (
     base?.components !== components ||
     (own ?? base).components !== components ||

@@ -53,9 +53,9 @@ export const en = {
       '{count} pictures were kept as they were: the new versions were not clearly smaller or not good enough.',
   },
   'pdfcomp.report.untouched': {
-    one: '{count} picture was left alone: it is in a format this tool does not change, or could not be read.',
+    one: '{count} picture was left alone: it is in a format or has a colour profile this tool does not change, or could not be read.',
     other:
-      '{count} pictures were left alone: they are in formats this tool does not change, or could not be read.',
+      '{count} pictures were left alone: they are in formats or have colour profiles this tool does not change, or could not be read.',
   },
   'pdfcomp.report.none': 'The file has no pictures. Its objects were packed more tightly.',
 } as const satisfies Readonly<Record<string, Message>>;
@@ -106,9 +106,9 @@ export const de: Readonly<Record<keyof typeof en, Message>> = {
       '{count} Bilder blieben, wie sie waren: Die neuen Fassungen waren nicht deutlich kleiner oder nicht gut genug.',
   },
   'pdfcomp.report.untouched': {
-    one: '{count} Bild blieb unangetastet: Es hat ein Format, das dieses Werkzeug nicht ändert, oder war nicht lesbar.',
+    one: '{count} Bild blieb unangetastet: Es hat ein Format oder ein Farbprofil, das dieses Werkzeug nicht ändert, oder war nicht lesbar.',
     other:
-      '{count} Bilder blieben unangetastet: Sie haben Formate, die dieses Werkzeug nicht ändert, oder waren nicht lesbar.',
+      '{count} Bilder blieben unangetastet: Sie haben Formate oder Farbprofile, die dieses Werkzeug nicht ändert, oder waren nicht lesbar.',
   },
   'pdfcomp.report.none': 'Die Datei hat keine Bilder. Ihre Objekte wurden dichter gepackt.',
 };

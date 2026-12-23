@@ -457,6 +457,8 @@ mod tests {
                 (404, "Not found", t("not-found")),
                 (409, "Conflict", t("conflict")),
                 (409, "Limit reached", t("limit-reached")),
+                (409, "Last admin", t("last-admin")),
+                (409, "Own account", t("own-account")),
                 (409, "Mail not configured", t("mail-not-configured")),
                 (405, "Method not allowed", t("method-not-allowed")),
                 (412, "Precondition failed", t("precondition-failed")),

@@ -197,6 +197,7 @@ fn what_is_no_command_prints_the_usage() {
         &["user", "list", "--role", "user", "--role", "admin"],
         &["user", "list", "--scope", "x"],
         &["user", "get"],
+        &["user", "get", "--alice"],
         &["user", "get", "alice", "--dry-run"],
         &["user", "get", "alice", "--role", "user"],
         &["user", "put", "alice", "admin"],

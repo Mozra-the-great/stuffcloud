@@ -1,6 +1,6 @@
 <script lang="ts">
   import { Button, Input, toast } from '@mozra-the-great/kern';
-  import { tick } from 'svelte';
+  import { onMount, tick } from 'svelte';
   import { t } from '../../i18n/pages/second-factor.ts';
   import type { CodeMethod } from '../answers.ts';
   import { failureText } from '../failure.ts';
@@ -44,7 +44,7 @@
   }
 
   // The step takes the place of a button the visitor has pressed: they go on in its field.
-  $effect(() => {
+  onMount(() => {
     focusPassword();
     return (): void => {
       open = false;

@@ -383,7 +383,9 @@ describe('new recovery codes', () => {
     });
     await press(user, 'Make new codes');
     await heading('The second factor is on');
-    expect(alertText()).toMatch(/^Nothing was changed/);
+    await waitFor(() => {
+      expect(alertText()).toMatch(/^Nothing was changed/);
+    });
   });
 
   it('leads to the sign-in when the session has ended', async () => {
@@ -576,6 +578,17 @@ describe('the confirmation of an older session', () => {
     await send(user);
     await waitFor(() => {
       expect(alertText()).toMatch(text);
+    });
+  });
+
+  it('can be tried again when another tab has renewed the session', async () => {
+    const { user } = await ask((s) => {
+      s.on(STEP_UP, problem(401, 'unauthenticated'));
+    });
+    await send(user);
+    await heading('The second factor is on');
+    await waitFor(() => {
+      expect(alertText()).toMatch(/^Nothing was changed/);
     });
   });
 

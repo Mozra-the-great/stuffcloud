@@ -162,8 +162,10 @@
         return;
       case 'signed-out':
         // Another tab may have renewed the session: then the overview is back, and the visitor can try again.
-        say('factor.again');
         await backToOverview('factor.signedOut');
+        if (!unreachable) {
+          say('factor.again');
+        }
         return;
       case 'unreachable':
         say(LOST[action]);
@@ -301,7 +303,7 @@
           notice = next;
         }}
         onconfirmed={() => perform(action)}
-        onsignedout={() => backToOverview('factor.signedOut')}
+        onsignedout={() => refused({ kind: 'signed-out' }, action)}
         oncancel={() => void cancel()}
       />
     {:else if phase.kind === 'enrol'}

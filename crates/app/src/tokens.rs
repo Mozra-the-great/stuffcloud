@@ -445,6 +445,11 @@ pub struct ServiceAccountWritten {
     /// The account after the write; absent after a delete.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub resource: Option<ServiceAccountDocument>,
+    /// After a change of the role: the live tokens this revoked (or would, in a dry run), those that
+    /// tokens of the account made beyond the new role, also for other accounts. The account's own
+    /// stay and only stop granting what the role does not allow. Absent when there are none.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub affected_tokens: Vec<TokenDocument>,
 }
 
 /// Who issues (creates, changes or rotates) a token.
@@ -729,7 +734,7 @@ pub fn token_list(tokens: &[ApiToken]) -> Result<TokenList, Problem> {
 }
 
 /// The documents of the tokens a write revoked besides the one it was about.
-fn cascaded(tokens: &[ApiToken]) -> Result<Vec<TokenDocument>, Problem> {
+pub(crate) fn cascaded(tokens: &[ApiToken]) -> Result<Vec<TokenDocument>, Problem> {
     tokens.iter().map(document).collect()
 }
 
@@ -1048,13 +1053,11 @@ pub fn put_service_account(
         .put_service_account(&parsed, spec.role, preconditions, ctx)
         .map_err(|error| internal(&error))?
     {
-        // The tokens a lower role revoked are audited one by one in the store (#320); the
-        // answer describes the account.
         ServiceWrite::Written {
             change,
             previous,
             current,
-            revoked: _,
+            revoked,
         } => Ok(ServiceAccountWritten {
             result: change.into(),
             dry_run: ctx.dry_run,
@@ -1064,6 +1067,7 @@ pub fn put_service_account(
                 Some(&service_value(&current)),
             ),
             resource: Some(service_document(&current)?),
+            affected_tokens: cascaded(&revoked)?,
         }),
         ServiceWrite::PreconditionFailed => Err(precondition_failed()),
         ServiceWrite::PersonExists => Err(Problem::with_detail(
@@ -1098,6 +1102,7 @@ pub fn delete_service_account(
                 None,
             ),
             resource: None,
+            affected_tokens: Vec::new(),
         }),
         ServiceDelete::NotFound => Err(service_not_found(login)),
         ServiceDelete::PreconditionFailed => Err(precondition_failed()),

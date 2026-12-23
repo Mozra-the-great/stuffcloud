@@ -148,6 +148,12 @@ async fn role_and_state_follow_the_resource_conventions() {
         json!({"sessions": 1, "tokens": 1, "invitations": 0})
     );
     assert_eq!(dry["diff"].as_array().unwrap().len(), 2);
+    // Which tokens that are, with the owner and what they may do.
+    let tokens = dry["affected_tokens"].as_array().unwrap();
+    assert_eq!(tokens.len(), 1);
+    assert_eq!(tokens[0]["meta"]["owner"], "alice");
+    assert_eq!(tokens[0]["meta"]["name"], "laptop");
+    assert_eq!(tokens[0]["scopes"], json!(["account:read"]));
     let unchanged = get(&app, &admin, &format!("{USERS}/alice")).await;
     assert_eq!(unchanged.header("etag"), Some(etag.as_str()));
 
@@ -158,6 +164,7 @@ async fn role_and_state_follow_the_resource_conventions() {
     let written = app.call(Method::PUT, &path, &headers, Some(&body)).await;
     assert_eq!(written.status.as_u16(), 200, "{}", written.text());
     assert_eq!(written.json()["result"], "updated");
+    assert_eq!(written.json()["affected_tokens"], dry["affected_tokens"]);
     assert_eq!(
         written.header("etag"),
         written.json()["resource"]["meta"]["etag"].as_str()
@@ -173,6 +180,7 @@ async fn role_and_state_follow_the_resource_conventions() {
         .call(Method::PUT, &path, &admin.write_headers(), Some(&document))
         .await;
     assert_eq!(same.json()["result"], "unchanged", "{}", same.text());
+    assert!(same.json().get("affected_tokens").is_none());
     assert_eq!(same.json()["diff"], json!([]));
 
     app.call(

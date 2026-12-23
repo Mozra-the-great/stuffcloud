@@ -200,8 +200,9 @@ configuration use only RFC 2606 names.
 ## Open points
 
 - Marking resources as "managed as code" (so the UI can warn before an edit that the next
-  `apply` would revert) is decided with the admin UI (A-09,
-  [#39](https://github.com/Mozra-the-great/stuffcloud/issues/39)).
+  `apply` would revert): decided with the admin UI (A-09,
+  [#39](https://github.com/Mozra-the-great/stuffcloud/issues/39)), see "Addendum: managed as code"
+  below.
 - The tool for the OpenAPI breaking-change check: chosen in A-01, see "Addendum: A-01"
   below; the check becomes active with the first release that contains the API.
 - Repository location of the Ansible collection and the OpenTofu provider: decided when each
@@ -567,3 +568,35 @@ The stored body is compared too, for every resource, as text:
   answered with 500 after it was done. `GET` of such a row stays 500.
 - *Limit:* whoever changes the tag as well leaves no trace, and a delete is `deleted` in both cases. This finds
   mistakes and careless attackers.
+
+## Addendum: managed as code (2026-12-23, #39)
+
+This closes the first open point. A first version, for the resources that exist in the generic store, the
+settings groups; `plan` and `apply` come with H-13.
+
+- **What the mark is.** One bit next to the resource (`resources.managed`, migration 0018): a configuration
+  in code writes this resource, so a change by hand lasts until that runs again. It is not a field of the
+  document: a `PUT` of the document of a `GET` neither sets nor loses it, and the `ETag`, which names the
+  document, does not change with it.
+- **Who sets and clears it.** Whoever may write the resource, with that write: `PUT ...?managed=true` or
+  `?managed=false`; without the parameter the mark stays as it is. On the host `settings put <group>
+  --managed <true|false>`. There is no permission of its own, and a group that asks for a step-up asks for it
+  here too. `apply` will send `managed=true` for what its file lists. `DELETE` removes the mark with the
+  resource; the bootstrap sets none, because it writes only once.
+- **What it does.** `meta.managed` is `true` (absent otherwise), and the web UI is to warn before an edit (the next part of #39).
+  **Nothing refuses a write because of it**: a mark that did would let whoever sets it lock the admins out
+  of a setting, and in an emergency the change by hand has to work first. So the API needs no way around it.
+- **What is written down.** A change of the mark alone is `updated`, with the difference at `/meta/managed`,
+  also in a dry run, and the audit row `managed.set` or `managed.cleared`; a write that changes both has both rows.
+
+*It stays open:* accounts, service accounts and tokens are no rows of the generic store and carry no mark.
+They get one when `apply` writes them. The mark does not say which configuration owns the resource.
+
+*Not taken:* a field `managed` in the document (a hand edit through `GET` and `PUT` would carry it along, and it
+would be in the tag); refusing writes unless a parameter forces them (a script would always force, and a stale
+mark would stand in the way of a repair); telling by the credential that wrote last (a token is not always a
+configuration, and the host command has none).
+
+The tests: `crates/db/src/store.rs`, `crates/core/src/query.rs`, `crates/core/tests/api_properties.rs`,
+`fuzz/fuzz_targets/write_query.rs`, `crates/app/src/cli_settings_tests.rs`,
+`crates/app/tests/integration/conventions.rs`.

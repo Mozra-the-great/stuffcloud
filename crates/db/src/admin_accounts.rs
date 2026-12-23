@@ -29,7 +29,7 @@ use crate::auth::{USER_KIND, audit, audit_change, change_role, end_all, user_fro
 use crate::passkeys::second_step_on;
 use crate::second_factor::forget_challenges;
 use crate::store::{Change, Preconditions, WriteContext, etag_for, finish};
-use crate::tokens::revoke_account_tokens;
+use crate::tokens::{ApiToken, revoke_account_tokens};
 use crate::{Database, DbError, User};
 
 /// Kind of a person's account in entity tags.
@@ -118,6 +118,8 @@ pub enum PersonWrite {
         current: Box<AccountDetails>,
         /// What ended.
         ended: Ended,
+        /// The live tokens counted in it.
+        revoked: Vec<ApiToken>,
     },
     /// No account has this login name.
     NotFound,
@@ -259,13 +261,13 @@ pub(crate) fn revoke_own_invitations(
 }
 
 /// Ends every way into an account that was just disabled, and what it left behind to get in by.
-/// Returns how many sessions and live tokens went.
+/// Returns how many sessions and which live tokens went.
 fn close(
     tx: &Transaction<'_>,
     user_id: i64,
     actor: Option<&str>,
     now: i64,
-) -> Result<(usize, usize), DbError> {
+) -> Result<(usize, Vec<ApiToken>), DbError> {
     let sessions = end_all(tx, user_id, actor, "session.ended_by_disabling", now)?;
     let _challenges = forget_challenges(tx, user_id)?;
     // The links the account issued for others go too: it holds their secrets.
@@ -273,7 +275,7 @@ fn close(
         "DELETE FROM password_resets WHERE user_id = ?1 OR created_by = ?1",
         [user_id],
     )?;
-    let tokens = revoke_account_tokens(tx, user_id, actor, now)?.len();
+    let tokens = revoke_account_tokens(tx, user_id, actor, now)?;
     revoke_own_invitations(tx, user_id, actor, now)?;
     Ok((sessions, tokens))
 }
@@ -443,6 +445,7 @@ impl Database {
                 current: Box::new(previous.clone()),
                 previous: Box::new(previous),
                 ended: Ended::default(),
+                revoked: Vec::new(),
             });
         }
         if takes_the_last_admin(
@@ -458,10 +461,11 @@ impl Database {
         let actor = ctx.actor.as_deref();
         let invitations = pending_invitations(&tx, ctx.now)?;
         let mut ended = Ended::default();
+        let mut revoked = Vec::new();
         if before.role != spec.role {
             let (sessions, tokens) = change_role(&tx, &previous.user, spec.role, actor, ctx.now)?;
             ended.sessions = sessions;
-            ended.tokens = tokens.len();
+            revoked = tokens;
         }
         if before.state != spec.state {
             change_state(&tx, user_id, before.state, spec.state, actor, ctx.now)?;
@@ -469,8 +473,9 @@ impl Database {
         if spec.state == AccountState::Disabled {
             let (sessions, tokens) = close(&tx, user_id, actor, ctx.now)?;
             ended.sessions = ended.sessions.saturating_add(sessions);
-            ended.tokens = ended.tokens.saturating_add(tokens);
+            revoked.extend(tokens);
         }
+        ended.tokens = revoked.len();
         ended.invitations = invitations.saturating_sub(pending_invitations(&tx, ctx.now)?);
         let current = read_details(&tx, user_id)?;
         finish(tx, ctx.dry_run)?;
@@ -479,6 +484,7 @@ impl Database {
             previous: Box::new(previous),
             current: Box::new(current),
             ended,
+            revoked,
         })
     }
 }

@@ -280,7 +280,8 @@ Authorisation (A-07, ADR 0005 addendum "Authorisation")
 - **A former admin** (#388, ADR 0037): an account that was an admin gets reset links only from the host, like an
   admin, until the operator allows them again (`stuffcloud-app user allow-reset-links`). With a lower role the
   invitations the account made are revoked, and a person's API tokens with a scope beyond the role. Service accounts stay; the
-  answer names those to look at (`service_accounts_to_check`).
+  answer names those to look at (`service_accounts_to_check`) and the API tokens that go (`affected_tokens`),
+  in a dry run too.
 - **Account administration** (A-09, ADR 0033): an admin lists the accounts of persons (search in the login
   name and the address, role, state, pages by login name) and sets the role and the state of one,
   `active` or `disabled`. Disabling ends its sessions, API tokens with what they made, sign-in
@@ -664,6 +665,9 @@ configuration can be managed as code.
   mismatch) and `If-None-Match: *` (create only). The web UI always sends `If-Match`.
 - Every write accepts `?dry_run=true`: authentication, authorisation and validation run, the
   response carries a field-level diff, nothing changes.
+- A settings group can carry the mark "managed as code" (ADR 0010 addendum): `PUT ...?managed=true|false` sets
+  or clears it, any other write keeps it, `meta.managed` shows it. The UI warns before an edit (next part of #39); nothing is
+  refused because of it, so it locks nobody out.
 - Errors are RFC 9457 problem details with a stable `type` and every invalid field at once
   (JSON Pointer per field); the types are documented in `docs/api/problems.md`.
 - Secrets are never *returned* by the API. A settings field that needs one (OIDC client secret,
@@ -761,7 +765,8 @@ configuration can be managed as code.
   `service-account list|get|put|delete` (A-08) cover every token and service-account
   operation with the API's JSON documents, and a test keeps them in step with the OpenAPI
   document; so do `user list|get|put` and `reset-link` for the accounts of persons and
-  `settings get|put|delete <group>` for every settings group (A-09, ADR 0038).
+  `settings get|put|delete <group>` for every settings group (A-09, ADR 0038; `put --managed <true|false>` for the mark of section
+  10.2), and `invitation list|create|revoke` for the invitations.
 
 ### 10.6 Declarative configuration
 - A configuration file (`stuffcloud.yaml`, YAML or JSON, with a `version` field) lists the
@@ -772,7 +777,7 @@ configuration can be managed as code.
   server-side dry runs and changes nothing; `stuffcloud apply -f` writes in dependency order,
   each `PUT` with the `If-Match` of its own read (a concurrent change stops the run with exit
   code `3`). A second `apply` reports nothing changed. A failed run stops at the first error
-  and is safe to re-run. Resources not in the file are left alone unless `--prune` is given;
+  and is safe to re-run. It marks what it writes as managed as code (section 10.2). Resources not in the file are left alone unless `--prune` is given;
   the plan shows every deletion.
 
 ```yaml

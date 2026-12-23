@@ -75,6 +75,19 @@ pub struct Stored {
     pub created_at: i64,
     /// Time of the last change, Unix milliseconds.
     pub updated_at: i64,
+    /// Whether it is marked as managed as code. Not part of the entity tag, which names the document.
+    pub managed: bool,
+}
+
+/// What a `put` stores.
+#[derive(Debug, Clone, Copy)]
+pub struct Document<'a> {
+    /// Canonical JSON of the writable shape.
+    pub body: &'a str,
+    /// One entry for each secret field.
+    pub secrets: &'a [SecretWrite],
+    /// Sets or clears the mark "managed as code"; `None` leaves it as it is (off for a new resource).
+    pub managed: Option<bool>,
 }
 
 impl Stored {
@@ -221,7 +234,7 @@ pub fn etag_for(kind: &str, key: &str, body: &str) -> String {
 pub(crate) fn read(conn: &Connection, kind: &str, key: &str) -> Result<Option<Stored>, DbError> {
     Ok(conn
         .query_row(
-            "SELECT id, body, etag, created_at, updated_at FROM resources WHERE kind = ?1 AND key = ?2",
+            "SELECT id, body, etag, created_at, updated_at, managed FROM resources WHERE kind = ?1 AND key = ?2",
             params![kind, key],
             |row| {
                 Ok(Stored {
@@ -230,6 +243,7 @@ pub(crate) fn read(conn: &Connection, kind: &str, key: &str) -> Result<Option<St
                     etag: row.get(2)?,
                     created_at: row.get(3)?,
                     updated_at: row.get(4)?,
+                    managed: row.get(5)?,
                 })
             },
         )
@@ -255,11 +269,11 @@ pub(crate) fn put_in(
     tx: &Transaction<'_>,
     kind: &str,
     key: &str,
-    body: &str,
-    secrets: &[SecretWrite],
+    document: &Document<'_>,
     preconditions: &Preconditions,
     ctx: &WriteContext,
 ) -> Result<PutOutcome, DbError> {
+    let Document { body, secrets, .. } = *document;
     let previous = read(tx, kind, key)?;
     let current_tag = previous.as_ref().and_then(Stored::entity_tag);
     if !preconditions.allow(current_tag.as_ref()) {
@@ -278,35 +292,43 @@ pub(crate) fn put_in(
     let effects = secrets::apply(tx, kind, key, secrets, ctx)?;
     let stored = secrets::of_resource(tx, kind, key, body)?;
     let etag = etag_for(kind, key, &secrets::tagged(body, &stored));
+    let was_managed = previous.as_ref().is_some_and(|old| old.managed);
+    let managed = document.managed.unwrap_or(was_managed);
     let (change, current) = match &previous {
         // Another body under the same tag is replaced, not taken for the same document.
-        Some(old) if old.etag == etag && old.body == body => (Change::Unchanged, old.clone()),
+        Some(old) if old.etag == etag && old.body == body && old.managed == managed => {
+            (Change::Unchanged, old.clone())
+        }
         Some(old) => {
             let _rows = tx.execute(
-                "UPDATE resources SET body = ?1, etag = ?2, updated_at = ?3 WHERE id = ?4",
-                params![body, etag, ctx.now, old.id],
+                "UPDATE resources SET body = ?1, etag = ?2, updated_at = ?3, managed = ?4 WHERE id = ?5",
+                params![body, etag, ctx.now, managed, old.id],
             )?;
             let action = if foreign {
                 REPAIRED
             } else {
                 Change::Updated.as_str()
             };
-            audit(tx, ctx, action, kind, key)?;
+            // Only the mark changed: its own row below says so.
+            if old.etag != etag || old.body != body {
+                audit(tx, ctx, action, kind, key)?;
+            }
             (
                 Change::Updated,
                 Stored {
                     body: body.to_owned(),
                     etag,
                     updated_at: ctx.now,
+                    managed,
                     ..old.clone()
                 },
             )
         }
         None => {
             let _rows = tx.execute(
-                "INSERT INTO resources (kind, key, body, etag, created_at, updated_at)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?5)",
-                params![kind, key, body, etag, ctx.now],
+                "INSERT INTO resources (kind, key, body, etag, created_at, updated_at, managed)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?5, ?6)",
+                params![kind, key, body, etag, ctx.now, managed],
             )?;
             let id = tx.last_insert_rowid();
             audit(tx, ctx, Change::Created.as_str(), kind, key)?;
@@ -318,10 +340,19 @@ pub(crate) fn put_in(
                     etag,
                     created_at: ctx.now,
                     updated_at: ctx.now,
+                    managed,
                 },
             )
         }
     };
+    if managed != was_managed {
+        let action = if managed {
+            "managed.set"
+        } else {
+            "managed.cleared"
+        };
+        audit(tx, ctx, action, kind, key)?;
+    }
     Ok(PutOutcome::Written(Written {
         repaired: foreign,
         change,
@@ -502,8 +533,13 @@ impl Database {
         } else {
             let mut changes = Vec::with_capacity(writes.len());
             for (kind, key, body) in writes {
+                let document = Document {
+                    body,
+                    secrets: &[],
+                    managed: None,
+                };
                 if let PutOutcome::Written(written) =
-                    put_in(&tx, kind, key, body, &[], &Preconditions::default(), &ctx)?
+                    put_in(&tx, kind, key, &document, &Preconditions::default(), &ctx)?
                 {
                     changes.push(written.change);
                 }
@@ -751,6 +787,29 @@ mod tests {
             actions(&db).iter().rev().take(2).collect::<Vec<_>>(),
             ["updated", REPAIRED]
         );
+        // With a new mark in the same write both rows are there.
+        let _rows = db
+            .lock()
+            .unwrap()
+            .execute("UPDATE resources SET body = '{}'", [])
+            .unwrap();
+        let before = actions(&db).len();
+        let document = Document {
+            body: right,
+            secrets: &[],
+            managed: Some(true),
+        };
+        let marked = db
+            .put_document(
+                KIND,
+                KEY,
+                &document,
+                &Preconditions::default(),
+                &ctx(9, false),
+            )
+            .unwrap();
+        assert!(written(marked).repaired);
+        assert_eq!(actions(&db)[before..], [REPAIRED, "managed.set"]);
     }
 
     #[test]
@@ -930,6 +989,94 @@ mod tests {
         assert_eq!(db.audit_log().unwrap()[0].actor.as_deref(), Some("someone"));
     }
 
+    /// The mark "managed as code": set and cleared only when asked for, kept by every other write,
+    /// with an audit row of its own and never a reason to refuse.
+    #[test]
+    fn the_mark_managed_as_code() {
+        let (_dir, db) = db();
+        let put = |body: &str, managed: Option<bool>, now: i64, dry_run: bool| {
+            let document = Document {
+                body,
+                secrets: &[],
+                managed,
+            };
+            let any = Preconditions::default();
+            match db.put_document(KIND, KEY, &document, &any, &ctx(now, dry_run)) {
+                Ok(PutOutcome::Written(written)) => written,
+                other => panic!("{other:?}"),
+            }
+        };
+        let stored = || db.get(KIND, KEY).unwrap().unwrap();
+        let first = put("{}", Some(false), 1, false);
+        assert_eq!(
+            (first.change, first.current.managed),
+            (Change::Created, false)
+        );
+        // A dry run says what would happen and leaves the mark alone.
+        let planned = put("{}", Some(true), 2, true);
+        assert_eq!(
+            (planned.change, planned.current.managed),
+            (Change::Updated, true)
+        );
+        assert!(!stored().managed);
+        let marked = put("{}", Some(true), 3, false);
+        assert_eq!(
+            (marked.change, marked.current.managed),
+            (Change::Updated, true)
+        );
+        assert_eq!(marked.current, stored());
+        assert_eq!(
+            marked.current.etag, first.current.etag,
+            "the document is the same"
+        );
+        assert_eq!(marked.current.updated_at, 3);
+        assert_eq!(put("{}", Some(true), 4, false).change, Change::Unchanged);
+        assert_eq!(put("{}", None, 5, false).change, Change::Unchanged);
+        // Somebody edits it by hand: allowed, and the mark stays.
+        let edited = put("[1]", None, 6, false);
+        assert_eq!(
+            (edited.change, edited.current.managed),
+            (Change::Updated, true)
+        );
+        assert_eq!(edited.current, stored());
+        let cleared = put("[2]", Some(false), 7, false);
+        assert_eq!(cleared.current, stored());
+        assert!(!cleared.current.managed);
+        let any = Preconditions::default();
+        let _gone = db.delete(KIND, KEY, &any, &ctx(8, false)).unwrap();
+        assert!(put("{}", Some(true), 9, false).current.managed);
+        let _gone = db.delete(KIND, KEY, &any, &ctx(10, false)).unwrap();
+        assert!(
+            !put("{}", None, 11, false).current.managed,
+            "it goes with the resource"
+        );
+        let rows: Vec<(i64, String)> = db
+            .audit_log()
+            .unwrap()
+            .into_iter()
+            .map(|row| (row.at, row.action))
+            .collect();
+        let rows: Vec<(i64, &str)> = rows
+            .iter()
+            .map(|(at, action)| (*at, action.as_str()))
+            .collect();
+        assert_eq!(
+            rows,
+            [
+                (1, "created"),
+                (3, "managed.set"),
+                (6, "updated"),
+                (7, "updated"),
+                (7, "managed.cleared"),
+                (8, "deleted"),
+                (9, "created"),
+                (9, "managed.set"),
+                (10, "deleted"),
+                (11, "created"),
+            ]
+        );
+    }
+
     #[test]
     fn stored_entity_tag() {
         let stored = Stored {
@@ -938,6 +1085,7 @@ mod tests {
             etag: "abc".to_owned(),
             created_at: 0,
             updated_at: 0,
+            managed: false,
         };
         assert_eq!(stored.entity_tag(), EntityTag::strong("abc").ok());
         let broken = Stored {

@@ -279,6 +279,41 @@ export interface paths {
         readonly patch?: never;
         readonly trace?: never;
     };
+    readonly "/api/v1/admin/users": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        /** `GET /api/v1/admin/users`. */
+        readonly get: operations["listUsers"];
+        readonly put?: never;
+        readonly post?: never;
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/api/v1/admin/users/{login}": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        /** `GET /api/v1/admin/users/{login}`. */
+        readonly get: operations["getUser"];
+        /** `PUT /api/v1/admin/users/{login}`. */
+        readonly put: operations["putUser"];
+        readonly post?: never;
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
     readonly "/api/v1/admin/users/{login}/password-reset": {
         readonly parameters: {
             readonly query?: never;
@@ -807,6 +842,88 @@ export interface components {
             readonly login: string;
             /** @description Role. */
             readonly role: components["schemas"]["Role"];
+        };
+        /**
+         * @description Whether an account may be used.
+         * @enum {string}
+         */
+        readonly AccountState: "active" | "disabled";
+        /** @description A person's account as `GET` returns it. */
+        readonly AdminAccountDocument: components["schemas"]["AdminAccountSpec"] & {
+            /** @description Read-only facts; ignored when the document is sent back with `PUT`. */
+            readonly meta: components["schemas"]["AdminAccountMeta"];
+        };
+        /** @description What a write ended (or would end). */
+        readonly AdminAccountEnded: {
+            /**
+             * Format: int64
+             * @description Pending invitations the account or one of those tokens made.
+             */
+            readonly invitations: number;
+            /**
+             * Format: int64
+             * @description Browser sessions of the account.
+             */
+            readonly sessions: number;
+            /**
+             * Format: int64
+             * @description API tokens: those of the account and what they made, also for other accounts.
+             */
+            readonly tokens: number;
+        };
+        /** @description A page of accounts. */
+        readonly AdminAccountList: {
+            /** @description The value of `after` for the next page; absent on the last one. */
+            readonly next?: string | null;
+            /** @description The accounts, by login name. */
+            readonly users: readonly components["schemas"]["AdminAccountDocument"][];
+        };
+        /**
+         * @description The read-only part of an account document. It holds no password, hash or secret, only whether
+         *     there is one.
+         */
+        readonly AdminAccountMeta: {
+            /** @description Creation time (RFC 3339, UTC). */
+            readonly created_at: string;
+            /** @description When it was disabled (RFC 3339, UTC); absent while it is active. */
+            readonly disabled_at?: string | null;
+            /** @description The e-mail address; absent when the account has none. */
+            readonly email?: string | null;
+            /** @description The strong entity tag, exactly as in the `ETag` header (with quotes). */
+            readonly etag: string;
+            /** @description Whether the account has a password. */
+            readonly has_password: boolean;
+            /**
+             * Format: int64
+             * @description Internal id: what the audit log names the account by.
+             */
+            readonly id: number;
+            /** @description The login name (the key of the resource). */
+            readonly login: string;
+            /** @description Whether the account has a second factor: an active authenticator app or a passkey. */
+            readonly second_factor: boolean;
+            /** @description When the account changed last (RFC 3339, UTC). */
+            readonly updated_at: string;
+        };
+        /** @description The writable shape of a person's account (`PUT /api/v1/admin/users/{login}`). */
+        readonly AdminAccountSpec: {
+            /** @description The role of the account (`user`, `moderator` or `admin`). */
+            readonly role: components["schemas"]["Role"];
+            /** @description Whether the account may be used (`active` or `disabled`). */
+            readonly state: components["schemas"]["AccountState"];
+        };
+        /** @description The answer to a write of an account. */
+        readonly AdminAccountWritten: {
+            /** @description Every field that changed (or would change). */
+            readonly diff: readonly components["schemas"]["FieldChange"][];
+            /** @description Whether this was a dry run (then nothing was changed). */
+            readonly dry_run: boolean;
+            /** @description What ended with the change (or would end). */
+            readonly ended: components["schemas"]["AdminAccountEnded"];
+            /** @description The account after the write. */
+            readonly resource: components["schemas"]["AdminAccountDocument"];
+            /** @description What happened: `updated` or `unchanged`. */
+            readonly result: components["schemas"]["WriteChange"];
         };
         /**
          * @description Settings group `appearance`: how the web UI looks for every visitor. A group that was never
@@ -3533,6 +3650,233 @@ export interface operations {
             };
             /** @description The account or token lacks the permission admin:tokens:read */
             readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readonly listUsers: {
+        readonly parameters: {
+            readonly query?: {
+                /** @description Continue after this login name (`next` of the page before) */
+                readonly after?: string;
+                /** @description Accounts on the page, 1 to 200 (default 50) */
+                readonly limit?: number;
+                /** @description Only accounts with this role: `user`, `moderator` or `admin` */
+                readonly role?: string;
+                /** @description Only accounts whose login name or e-mail address contains this text (at most 254 bytes, case does not matter, no pattern characters) */
+                readonly search?: string;
+                /** @description Only accounts in this state: `active` or `disabled` */
+                readonly state?: string;
+            };
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description A page of the persons' accounts, by login name; service accounts are not among them */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["AdminAccountList"];
+                };
+            };
+            /** @description Invalid query (an unknown or repeated parameter, a value that is not allowed) */
+            readonly 400: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not authenticated */
+            readonly 401: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The account or token lacks the permission admin:users:read */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readonly getUser: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                /** @description The person's login name */
+                readonly login: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description The account */
+            readonly 200: {
+                headers: {
+                    /** @description Strong entity tag, for If-Match */
+                    readonly ETag?: string;
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["AdminAccountDocument"];
+                };
+            };
+            /** @description Not authenticated */
+            readonly 401: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The account or token lacks the permission admin:users:read */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description No person has this login name */
+            readonly 404: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readonly putUser: {
+        readonly parameters: {
+            readonly query?: {
+                /** @description Validate and report the diff and what would end, change nothing */
+                readonly dry_run?: boolean;
+            };
+            readonly header?: {
+                /** @description Write only if the current ETag matches */
+                readonly "If-Match"?: string | null;
+                /** @description The CSRF token from GET /api/v1/auth/session (required for browser sessions) */
+                readonly "X-CSRF-Token"?: string | null;
+            };
+            readonly path: {
+                /** @description The person's login name */
+                readonly login: string;
+            };
+            readonly cookie?: never;
+        };
+        /** @description The full writable shape; a `meta` member is ignored */
+        readonly requestBody: {
+            readonly content: {
+                readonly "application/json": components["schemas"]["AdminAccountSpec"];
+            };
+        };
+        readonly responses: {
+            /** @description Updated or unchanged (or a dry run). A new role ends the sessions of the account; disabling ends its sessions, API tokens, sign-in challenges, reset link and invitations */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["AdminAccountWritten"];
+                };
+            };
+            /** @description Malformed body, header or query */
+            readonly 400: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not authenticated */
+            readonly 401: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The account lacks the permission admin:users:write, the session needs a step-up (step-up-required), the caller is an API token, or the Origin or CSRF check failed */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description No person has this login name (nothing is created) */
+            readonly 404: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The change would take the last usable admin (last-admin), or it is the caller's own account (own-account) */
+            readonly 409: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description If-Match failed */
+            readonly 412: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Body too large */
+            readonly 413: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Body is not JSON */
+            readonly 415: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Invalid fields */
+            readonly 422: {
                 headers: {
                     readonly [name: string]: unknown;
                 };

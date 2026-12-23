@@ -14,6 +14,8 @@ use stuffcloud_app::mail::{Delivery, Mailer, QUEUE_CAPACITY, Worker};
 use stuffcloud_app::secrets::{KEY_FILE_VARIABLE, Vault};
 use stuffcloud_app::server::router;
 use stuffcloud_app::state::{AppState, Clock};
+use stuffcloud_core::account::Login;
+use stuffcloud_core::admin_account::{AccountState, AdminAccountSpec};
 use stuffcloud_core::api_token::ApiSecret;
 use stuffcloud_core::csrf::Origin;
 use stuffcloud_core::keyring::{KEY_BYTES, key_line};
@@ -23,8 +25,8 @@ use stuffcloud_core::second_factor::SecondFactor;
 use stuffcloud_core::session::{Role, Timeouts, UserKind};
 use stuffcloud_core::token::Token;
 use stuffcloud_db::{
-    Database, NewSession, Preconditions, SecondStep, Session, TokenFields, TokenHash, TokenWrite,
-    WriteContext, token_hash,
+    Database, NewSession, PersonWrite, Preconditions, SecondStep, Session, TokenFields, TokenHash,
+    TokenWrite, WriteContext, token_hash,
 };
 use stuffcloud_mail::Recording;
 use tower::ServiceExt;
@@ -400,6 +402,30 @@ impl TestApp {
             .create_user(login, UserKind::Person, role, None, EPOCH)
             .unwrap();
         self.session_for(user.id)
+    }
+
+    /// Disables the account of a person, as the operator would.
+    pub(crate) fn disable(&self, login: &str) {
+        let login = Login::parse(login).unwrap();
+        let role = self.db.person(&login).unwrap().unwrap().user.role;
+        let written = self
+            .db
+            .put_person(
+                &login,
+                AdminAccountSpec {
+                    role,
+                    state: AccountState::Disabled,
+                },
+                None,
+                &Preconditions::default(),
+                &WriteContext {
+                    now: EPOCH,
+                    actor: None,
+                    dry_run: false,
+                },
+            )
+            .unwrap();
+        assert!(matches!(written, PersonWrite::Written { .. }));
     }
 
     /// An API token named `name` of the account `user_id` with `scopes`, expiring at

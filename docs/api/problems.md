@@ -146,8 +146,22 @@ The request does not fit the current state of the resource. The second factor us
 authenticator that is active already when a new one is started (remove it first), a confirmation
 when no enrolment is pending, and recovery codes when there is no second factor to recover.
 A service account (`PUT /api/v1/admin/service-accounts/{login}`) whose login name a person has
-gets it too: a person never becomes a service account.
+gets it too: a person never becomes a service account. So does a reset link for a disabled account
+(`POST /api/v1/admin/users/{login}/password-reset`): enable it first.
 The `detail` names the state and the way out.
+
+<a id="last-admin"></a>
+## last-admin (409)
+
+The change of a role or a state (`PUT /api/v1/admin/users/{login}`) would leave the instance without
+an admin who can log in: a person with the role `admin`, active, with a password. Service accounts and
+disabled accounts do not count. Make another person an admin first, then retry.
+
+<a id="own-account"></a>
+## own-account (409)
+
+The change of a role or a state (`PUT /api/v1/admin/users/{login}`) is one of the caller's own account.
+Another admin does it, or the operator on the host with `stuffcloud-app user put`.
 
 <a id="limit-reached"></a>
 ## limit-reached (409)

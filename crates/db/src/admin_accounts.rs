@@ -9,7 +9,7 @@
 //! - A disabled account has no session, no API token, no open sign-in challenge, no reset link and
 //!   no invitation it created. They end in the transaction that disables it; nothing brings them
 //!   back when the account is enabled again.
-//! - A disabled account gets none of them: [`is_disabled`] is asked where a session starts
+//! - A disabled account gets none of them: `is_disabled` is asked where a session starts
 //!   (`auth::insert_session`, whatever proved who it is) and where a token is written
 //!   (`tokens`), and the password of a disabled account is read as if it had none
 //!   (`accounts::read_record`, `accounts::stored_password`), so its login fails like one of an

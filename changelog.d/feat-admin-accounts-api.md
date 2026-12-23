@@ -1,0 +1,10 @@
+### Added
+- Account administration, API and command line (A-09, #39): admins list, search and filter the accounts
+  of persons, change a role and disable or enable an account (`GET /api/v1/admin/users`, `GET` and `PUT
+  /api/v1/admin/users/{login}`, on the host `stuffcloud-app user list|get|put`). Disabling ends the
+  account's sessions, API tokens, sign-in challenges, reset link and invitations at once; enabling gives
+  none of them back. The last admin who can log in stays, nobody changes their own account, and a change
+  needs a session that just confirmed its password, never an API token (ADR 0032).
+
+### Changed
+- The audit log keeps the value before and after a change of an account's role or state. (#39)

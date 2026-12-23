@@ -39,6 +39,7 @@ stuffcloud is, an ADR says *why* a core choice was made and what it costs.
 | [0028](0028-session-in-the-browser.md) | The session in the browser: read on the account pages only, one store that drops late answers, a narrow exemption of the privacy check for account pages | Accepted | 2026-12-23 |
 | [0029](0029-keep-author-and-copyright.md) | The image converter keeps author and copyright notice when asked, in a block of its own, and no colour profile | Accepted | 2026-12-23 |
 | [0030](0030-link-secrets-and-password-pages.md) | Secrets of links leave the address before the page draws, what is offered comes from the API, the password page confirms the session itself | Accepted | 2026-12-23 |
+| [0032](0032-account-administration.md) | Account administration: role and state as one resource, the last usable admin stays, disabling ends every way in | Accepted | 2026-12-23 |
 
 ADRs 0001 to 0007 were written together (2026-11-16, issue
 [#8](https://github.com/Mozra-the-great/stuffcloud/issues/8)) from decisions that had already

@@ -16,7 +16,7 @@ referenced below are defined in the private umbrella issue
 | B1 Claude review | `.github/workflows/claude-code-review.yml` | secret `CLAUDE_CODE_OAUTH_TOKEN` (optional) | A full review per push to a PR draws on the Claude 5h/7d budget of the account behind the token; Actions minutes in a private repo |
 | B2 `@claude` mention | `.github/workflows/claude.yml` | same secret (optional) | Runs only on a mention, cheap |
 | B3 CodeQL | none - GitHub *default setup*, see [Scanning](#code-and-secret-scanning) | a repo setting | Public: free. Private: unavailable |
-| B4 Labels as code | `.github/labels.json`, `.github/workflows/labels.yml`, `scripts/ci/labels.py`, `scripts/ci/test_labels.py` | repo variable `LABELS_ENABLED=true` (opt-in) | Many short jobs (every issue/PR event plus a daily cron); only worth it where issues are used |
+| B4 Labels as code | `.github/labels.json`, `.github/workflows/labels.yml`, `scripts/ci/labels.py`, `scripts/ci/test_labels.py` | repo variable `LABELS_ENABLED=true` (opt-in) | Many short jobs (every issue event plus a daily cron, which also labels open PRs); only worth it where issues are used |
 | B5 Dependabot | `.github/dependabot.yml` | nothing | Dependabot runs as Actions jobs: free on public, minutes on private |
 | B6 Secret scan | `.github/workflows/secret-scan.yml`, `.gitleaks.toml` | nothing | One short job per PR |
 | B7 Lint / test | `.github/workflows/ci.yml` (job `build`), `.github/workflows/workflow-lint.yml` (job `workflow-lint`) | uncomment your stack block | 1-3 minutes per run |
@@ -147,8 +147,9 @@ Keep them when you add workflows:
 - **C5** Actions are pinned by full commit SHA with a `# vX.Y.Z` comment;
   Dependabot updates them weekly with a 7-day cooldown.
 - **C6** Event data (`github.event.*`, branch names, PR titles) goes through
-  `env:`, never `${{ }}` inside `run:`. `pull_request_target` only for the
-  labels script, and only checking out the base branch. Default
+  `env:`, never `${{ }}` inside `run:`. No `pull_request_target`: GitHub refuses
+  it on public repositories by default, and no workflow needs it (the labels
+  workflow runs daily instead). Default
   `permissions: contents: read` (or `{}`), and `persist-credentials: false`
   wherever the job does not push. No `secrets.*` in a job-level `if:` (invalid):
   read it into an env var in a step and gate on the result.

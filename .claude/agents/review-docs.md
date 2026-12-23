@@ -15,8 +15,8 @@ You get the repository, PR number, title and description.
    and new values, flag and option names, subcommands, file and directory names,
    environment variables, exit codes, user-visible behaviour.
 2. For each item, Grep the repository for the old name and the old value - in
-   README files, CLAUDE.md files, CONTRIBUTING, CHANGELOG headings for unreleased
-   work, docs/, CLI help texts and docstrings. Search for the value in the forms
+   README files, CLAUDE.md files, CONTRIBUTING, the changelog fragments of unreleased
+   work (changelog.d/), docs/, CLI help texts and docstrings. Search for the value in the forms
    people write it ("30s", "30 s", "30 seconds", "30.0").
 3. Read each hit in context and decide whether the sentence is false now.
 

@@ -86,7 +86,7 @@ How to add one:
 3. Link the SPEC sections and the pull requests or issues the decision comes from.
 4. Add a row to the index above, and, if the decision changes what the SPEC says, update the
    SPEC in the same PR.
-5. Add a line under `[Unreleased]` in `CHANGELOG.md` (CONTRIBUTING.md, "Workflow").
+5. Add a changelog fragment in `changelog.d/` (CONTRIBUTING.md, "Workflow").
 
 Write in English, keep it short, and state facts that can be checked (SPEC section, PR,
 issue). Do not record a decision here that has not been taken elsewhere first.

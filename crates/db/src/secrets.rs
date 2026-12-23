@@ -25,7 +25,9 @@ use rusqlite::{Connection, Row, Transaction, TransactionBehavior, params};
 use stuffcloud_core::keyring::{Place, Sealed};
 use stuffcloud_core::secret::{binding_of, bound_values, changed_binding};
 
-use crate::store::{Preconditions, PutOutcome, Stored, WriteContext, audit, finish, put_in, read};
+use crate::store::{
+    Document, Preconditions, PutOutcome, Stored, WriteContext, audit, finish, put_in, read,
+};
 use crate::{Database, DbError};
 
 /// Audit action: a secret was entered or replaced.
@@ -325,9 +327,30 @@ impl Database {
         preconditions: &Preconditions,
         ctx: &WriteContext,
     ) -> Result<PutOutcome, DbError> {
+        let document = Document {
+            body,
+            secrets,
+            managed: None,
+        };
+        self.put_document(kind, key, &document, preconditions, ctx)
+    }
+
+    /// [`Database::put_with_secrets`] that can also set or clear the mark "managed as code".
+    ///
+    /// # Errors
+    ///
+    /// As [`Database::put_with_secrets`].
+    pub fn put_document(
+        &self,
+        kind: &str,
+        key: &str,
+        document: &Document<'_>,
+        preconditions: &Preconditions,
+        ctx: &WriteContext,
+    ) -> Result<PutOutcome, DbError> {
         let mut conn = self.lock()?;
         let tx = self.begin(&mut conn)?;
-        let outcome = put_in(&tx, kind, key, body, secrets, preconditions, ctx)?;
+        let outcome = put_in(&tx, kind, key, document, preconditions, ctx)?;
         finish(tx, ctx.dry_run)?;
         Ok(outcome)
     }

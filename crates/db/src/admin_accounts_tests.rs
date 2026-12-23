@@ -395,6 +395,7 @@ fn a_write_changes_role_and_state_and_says_what_was() {
             previous: Box::new(before),
             current: Box::new(after),
             ended: Ended::default(),
+            revoked: Vec::new(),
         }
     );
     assert_eq!(
@@ -470,6 +471,7 @@ fn the_same_values_change_nothing_not_even_for_oneself() {
             previous: Box::new(before.clone()),
             current: Box::new(before.clone()),
             ended: Ended::default(),
+            revoked: Vec::new(),
         }
     );
     assert_eq!(read(&db, "root"), before);
@@ -577,8 +579,7 @@ fn disabling_ends_every_way_in_and_enabling_brings_none_back() {
             db.create_invitation(
                 &hash(byte),
                 None,
-                creator.id,
-                "user:9/session",
+                Some((creator.id, "user:9/session")),
                 expires,
                 NOW
             ),
@@ -1097,7 +1098,7 @@ proptest! {
                 // These two need a session or a checked password, which a disabled account lacks.
                 Step::Invite(who) if model[&who].state == AccountState::Active => {
                     let _outcome = db
-                        .create_invitation(&hash(byte), None, people[who].id, "user:9/session", LATER * 2, LATER)
+                        .create_invitation(&hash(byte), None, Some((people[who].id, "user:9/session")), LATER * 2, LATER)
                         .unwrap();
                 }
                 Step::Challenge(who) if model[&who].state == AccountState::Active => {
@@ -1306,7 +1307,7 @@ fn a_lower_role_takes_the_invitations_along() {
         (63, service.id, "user:3/token:8"),
     ] {
         let _id = db
-            .create_invitation(&hash(byte), None, by, actor, LATER + 9, NOW)
+            .create_invitation(&hash(byte), None, Some((by, actor)), LATER + 9, NOW)
             .unwrap();
     }
     let ended = done(&put(&db, "alice", MODERATOR));

@@ -80,8 +80,8 @@ pub use secrets::{
     StoredSecret,
 };
 pub use store::{
-    AuditEntry, BootstrapOutcome, Change, DeleteOutcome, Preconditions, PutOutcome, Stored,
-    WriteContext, Written,
+    AuditEntry, BootstrapOutcome, Change, DeleteOutcome, Document, Preconditions, PutOutcome,
+    Stored, WriteContext, Written,
 };
 pub use tokens::{
     ActingToken, ApiToken, BootstrapToken, IssuedSecret, MAX_TOKENS_PER_ACCOUNT, ServiceDelete,
@@ -332,12 +332,14 @@ pub(crate) mod tests {
             db.check_schema(),
             Err(DbError::SchemaOutdated {
                 found: 0,
-                expected: 17
+                expected: 18
             })
         ));
         assert_eq!(
             db.migrate().unwrap().applied,
-            vec![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17]
+            vec![
+                1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18
+            ]
         );
         db.check_schema().unwrap();
         assert_eq!(db.migrate().unwrap().applied, Vec::<u32>::new());

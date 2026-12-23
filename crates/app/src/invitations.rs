@@ -5,7 +5,7 @@
 //!   one e-mail address, valid for 1 to 720 hours. The answer carries the token once (and a
 //!   link with it); the database keeps only its hash.
 //! - `GET /api/v1/admin/invitations` (`admin:users:read`): the pending invitations, without
-//!   tokens.
+//!   tokens, each with who made it.
 //! - `DELETE /api/v1/admin/invitations/{id}` (`admin:users:write`): revokes one.
 //! - `POST /api/v1/admin/users/{login}/password-reset` (`admin:users:write` **with step-up**, so
 //!   a browser session that confirmed its password or a passkey in the last five minutes: never an API token,
@@ -20,6 +20,9 @@
 //!   account (#147).
 //!   With an SMTP server (A-10, [`crate::mail_api`]) the account asks for the link itself and gets
 //!   it by e-mail; never for an admin account.
+//!
+//! The operator does the same with invitations on the host (`stuffcloud-app invitation ...`,
+//! `crate::cli_invitations`); one of the operator names no maker and ends with nobody's role.
 //!
 //! Links put the token after `#`, so it never reaches a server log or a `Referer` header; the
 //! web pages that read them come with the account UI.
@@ -36,7 +39,7 @@ use stuffcloud_core::account::{Email, InvitationRequest, Login};
 use stuffcloud_core::csrf::Origin;
 use stuffcloud_core::session::HOUR_MS;
 use stuffcloud_core::token::Token;
-use stuffcloud_db::{Invitation, InvitationOutcome, ResetIssue, token_hash};
+use stuffcloud_db::{Database, Invitation, InvitationOutcome, ResetIssue, token_hash};
 use utoipa::ToSchema;
 
 use crate::accounts::{RESET_TTL_MS, parse_body};
@@ -44,6 +47,7 @@ use crate::auth::{Authentication, new_token};
 use crate::problem::{Problem, ProblemBody, ProblemKind};
 use crate::resource::rfc3339;
 use crate::state::AppState;
+use crate::token_api::{run, write};
 
 /// Route of the invitations below `/api/v1`.
 pub const INVITATIONS_PATH: &str = "/admin/invitations";
@@ -83,6 +87,14 @@ pub struct InvitationView {
     pub created_at: String,
     /// Expiry (RFC 3339, UTC).
     pub expires_at: String,
+    /// The login name of the admin who made it. Absent: the operator did, on the host.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub created_by: Option<String>,
+    /// The same with the credential, as the audit log names it: `user:<id>/session` or
+    /// `user:<id>/token:<id>`. Absent for the operator, or when that entry is gone.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(example = "user:1/token:7")]
+    pub actor: Option<String>,
 }
 
 impl InvitationView {
@@ -92,6 +104,8 @@ impl InvitationView {
             email: invitation.email,
             created_at: rfc3339(invitation.created_at)?,
             expires_at: rfc3339(invitation.expires_at)?,
+            created_by: invitation.created_by,
+            actor: invitation.actor,
         })
     }
 }
@@ -157,10 +171,15 @@ fn admin_actor(request_parts: &axum::http::request::Parts) -> Result<(i64, Strin
     }
 }
 
-async fn create_inner(state: &AppState, request: Request<Body>) -> Result<Response, Problem> {
-    let (parts, body) = request.into_parts();
-    let (admin, actor) = admin_actor(&parts)?;
-    let form: InvitationRequest = parse_body(state, &parts, body).await?;
+/// Makes an invitation at `now`. `by` is the admin's internal id and audit actor; `None` for the
+/// operator's command line. The form is valid already.
+pub(crate) fn invite(
+    db: &Database,
+    app: &Origin,
+    form: &InvitationRequest,
+    by: Option<(i64, &str)>,
+    now: i64,
+) -> Result<InvitationCreated, Problem> {
     let email = form
         .email
         .as_deref()
@@ -168,31 +187,70 @@ async fn create_inner(state: &AppState, request: Request<Body>) -> Result<Respon
         .transpose()
         .map_err(|error| Problem::internal(&error))?;
     let token = new_token()?;
-    let hash = token_hash(&token);
-    let now = state.now_millis();
     let expires_at = now.saturating_add(i64::from(form.hours()).saturating_mul(HOUR_MS));
-    let outcome = state
-        .db_as(&Authentication::of(&parts), move |db| {
-            db.create_invitation(&hash, email.as_ref(), admin, &actor, expires_at, now)
-        })
-        .await?;
-    let invitation = match outcome {
-        InvitationOutcome::Created(invitation) => invitation,
-        InvitationOutcome::TooMany => {
-            return Err(Problem::with_detail(
-                ProblemKind::LimitReached,
-                format!(
-                    "{} invitations are pending; revoke some or let them expire",
-                    stuffcloud_db::accounts::MAX_PENDING_INVITATIONS
-                ),
-            ));
-        }
+    let outcome = db
+        .create_invitation(&token_hash(&token), email.as_ref(), by, expires_at, now)
+        .map_err(|error| Problem::database(&error))?;
+    match outcome {
+        InvitationOutcome::Created(invitation) => Ok(InvitationCreated {
+            invitation: InvitationView::of(invitation)?,
+            link: invitation_link(app, &token),
+            token: token.to_hex(),
+        }),
+        InvitationOutcome::TooMany => Err(Problem::with_detail(
+            ProblemKind::LimitReached,
+            format!(
+                "{} invitations are pending; revoke some or let them expire",
+                stuffcloud_db::accounts::MAX_PENDING_INVITATIONS
+            ),
+        )),
+    }
+}
+
+/// The pending invitations at `now`.
+pub(crate) fn pending(db: &Database, now: i64) -> Result<InvitationList, Problem> {
+    let invitations = db
+        .pending_invitations(now)
+        .map_err(|error| Problem::database(&error))?
+        .into_iter()
+        .map(InvitationView::of)
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(InvitationList { invitations })
+}
+
+/// Revokes the invitation with this id, as `actor` (`None`: the operator).
+pub(crate) fn revoke(
+    db: &Database,
+    id: &str,
+    actor: Option<&str>,
+    now: i64,
+) -> Result<(), Problem> {
+    let revoked = match id.parse() {
+        Ok(id) => db
+            .revoke_invitation(id, actor, now)
+            .map_err(|error| Problem::database(&error))?,
+        Err(_not_a_number) => false,
     };
-    let created = InvitationCreated {
-        invitation: InvitationView::of(invitation)?,
-        link: invitation_link(&state.auth().app_origin, &token),
-        token: token.to_hex(),
-    };
+    if revoked {
+        Ok(())
+    } else {
+        Err(Problem::with_detail(
+            ProblemKind::NotFound,
+            format!("invitation {id:?} does not exist"),
+        ))
+    }
+}
+
+async fn create_inner(state: &AppState, request: Request<Body>) -> Result<Response, Problem> {
+    let (parts, body) = request.into_parts();
+    let (admin, actor) = admin_actor(&parts)?;
+    let form: InvitationRequest = parse_body(state, &parts, body).await?;
+    let app = state.auth().app_origin.clone();
+    let now = state.now_millis();
+    let created: InvitationCreated = write(state, &parts, move |db| {
+        invite(db, &app, &form, Some((admin, &actor)), now)
+    })
+    .await?;
     Ok((StatusCode::CREATED, Json(created)).into_response())
 }
 
@@ -224,12 +282,8 @@ pub async fn create_invitation(State(state): State<AppState>, request: Request<B
 
 async fn list_inner(state: &AppState) -> Result<Response, Problem> {
     let now = state.now_millis();
-    let pending = state.db(move |db| db.pending_invitations(now)).await?;
-    let invitations = pending
-        .into_iter()
-        .map(InvitationView::of)
-        .collect::<Result<Vec<_>, _>>()?;
-    Ok(Json(InvitationList { invitations }).into_response())
+    let list: InvitationList = run(state, move |db| pending(db, now)).await?;
+    Ok(Json(list).into_response())
 }
 
 /// `GET /api/v1/admin/invitations`.
@@ -257,24 +311,10 @@ async fn revoke_inner(
 ) -> Result<Response, Problem> {
     let (parts, _body) = request.into_parts();
     let (_admin, actor) = admin_actor(&parts)?;
-    let missing = || {
-        Problem::with_detail(
-            ProblemKind::NotFound,
-            format!("invitation {id:?} does not exist"),
-        )
-    };
-    let id: i64 = id.parse().map_err(|_not_a_number| missing())?;
+    let id = id.to_owned();
     let now = state.now_millis();
-    if state
-        .db_as(&Authentication::of(&parts), move |db| {
-            db.revoke_invitation(id, &actor, now)
-        })
-        .await?
-    {
-        Ok(StatusCode::NO_CONTENT.into_response())
-    } else {
-        Err(missing())
-    }
+    write(state, &parts, move |db| revoke(db, &id, Some(&actor), now)).await?;
+    Ok(StatusCode::NO_CONTENT.into_response())
 }
 
 /// `DELETE /api/v1/admin/invitations/{id}`.
@@ -465,13 +505,15 @@ mod tests {
                 email: None,
                 created_at: "2025-11-19T00:00:00Z".to_owned(),
                 expires_at: "2025-11-20T00:00:00Z".to_owned(),
+                created_by: Some("root".to_owned()),
+                actor: None,
             },
             token: token.to_hex(),
             link: invitation_link(&app, &token),
         };
         assert_eq!(
             format!("{created:?}"),
-            "InvitationCreated { invitation: InvitationView { id: 3, email: None, created_at: \"2025-11-19T00:00:00Z\", expires_at: \"2025-11-20T00:00:00Z\" }, .. }"
+            "InvitationCreated { invitation: InvitationView { id: 3, email: None, created_at: \"2025-11-19T00:00:00Z\", expires_at: \"2025-11-20T00:00:00Z\", created_by: Some(\"root\"), actor: None }, .. }"
         );
         let link = ResetLink {
             token: token.to_hex(),

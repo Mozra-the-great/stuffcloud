@@ -195,8 +195,7 @@ async fn scene() -> Scene {
         .create_invitation(
             &token_hash(&Token::from_bytes([9; 32])),
             None,
-            user.id,
-            "user:1/session",
+            Some((user.id, "user:1/session")),
             EPOCH + 3_600_000,
             EPOCH,
         )

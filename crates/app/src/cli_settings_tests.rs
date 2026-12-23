@@ -112,6 +112,18 @@ fn the_operator_switches_tools_off_and_on() {
 }
 
 #[test]
+fn the_operator_marks_a_group_as_managed_as_code() {
+    let (_dir, env, _db) = instance();
+    let none = json!({"disabled": []});
+    let marked = ok(&["put", "tools", "--managed", "true"], &env, &none);
+    assert_eq!(marked["resource"]["meta"]["managed"], true);
+    let kept = ok(&["put", "tools"], &env, &json!({"disabled": ["jwt"]}));
+    assert_eq!(kept["resource"]["meta"]["managed"], true);
+    let cleared = ok(&["put", "tools", "--managed", "false"], &env, &none);
+    assert!(cleared["resource"]["meta"].get("managed").is_none());
+}
+
+#[test]
 fn a_wrong_document_is_refused_like_in_the_api() {
     let (_dir, env, db) = instance();
     assert_eq!(
@@ -245,6 +257,10 @@ fn what_is_no_command_prints_the_usage() {
         &["get", "tools", "--dry-run"],
         &["put", "tools", "--force"],
         &["put", "tools", "document"],
+        &["put", "tools", "--managed", "yes"],
+        &["put", "tools", "--managed"],
+        &["get", "tools", "--managed", "true"],
+        &["delete", "tools", "--managed", "false"],
     ] {
         let (code, out, err) = call(args, &MapEnvironment::default(), "{}");
         assert_eq!((code, out.as_str()), (EXIT_USAGE, ""), "{args:?}");
@@ -290,7 +306,7 @@ fn every_settings_operation_has_a_host_command() {
     let usage = String::from_utf8(out).unwrap();
     for command in [
         "get <group>",
-        "put <group> [--dry-run]",
+        "put <group> [--managed <true|false>] [--dry-run]",
         "delete <group> [--dry-run]",
     ] {
         assert!(

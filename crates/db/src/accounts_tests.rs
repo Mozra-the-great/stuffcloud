@@ -5,7 +5,7 @@ use stuffcloud_core::session::{Role, Timeouts, UserKind};
 use stuffcloud_core::token::Token;
 
 use super::*;
-use crate::auth::session_actor;
+use crate::auth::{session_actor, token_actor};
 use crate::{BootstrapOutcome, NewSession, SessionLookup, token_hash};
 
 const T: Timeouts = Timeouts {
@@ -192,7 +192,13 @@ fn invitations_are_single_use_and_expire() {
         .create_user("admin", UserKind::Person, Role::Admin, None, 1)
         .unwrap();
     let invitation = match db
-        .create_invitation(&hash(1), None, admin.id, &session_actor(admin.id), 200, 50)
+        .create_invitation(
+            &hash(1),
+            None,
+            Some((admin.id, &session_actor(admin.id))),
+            200,
+            50,
+        )
         .unwrap()
     {
         InvitationOutcome::Created(invitation) => invitation,
@@ -204,7 +210,9 @@ fn invitations_are_single_use_and_expire() {
             id: invitation.id,
             email: None,
             created_at: 50,
-            expires_at: 200
+            expires_at: 200,
+            created_by: Some("admin".to_owned()),
+            actor: Some(session_actor(admin.id)),
         }
     );
     assert_eq!(
@@ -237,14 +245,26 @@ fn invitations_are_single_use_and_expire() {
     );
     // Expired: refused at its expiry, valid one millisecond before.
     let _ = db
-        .create_invitation(&hash(2), None, admin.id, &session_actor(admin.id), 100, 50)
+        .create_invitation(
+            &hash(2),
+            None,
+            Some((admin.id, &session_actor(admin.id))),
+            100,
+            50,
+        )
         .unwrap();
     assert_eq!(
         register(&db, "bob", "bob@example.com", Some(&hash(2))),
         Registration::InvitationInvalid
     );
     let _ = db
-        .create_invitation(&hash(3), None, admin.id, &session_actor(admin.id), 101, 50)
+        .create_invitation(
+            &hash(3),
+            None,
+            Some((admin.id, &session_actor(admin.id))),
+            101,
+            50,
+        )
         .unwrap();
     assert!(matches!(
         register(&db, "bob", "bob@example.com", Some(&hash(3))),
@@ -264,8 +284,7 @@ fn an_invitation_for_an_address_checks_it_before_anything_else() {
         .create_invitation(
             &hash(1),
             Some(&bound),
-            admin.id,
-            &session_actor(admin.id),
+            Some((admin.id, &session_actor(admin.id))),
             1000,
             50,
         )
@@ -299,7 +318,13 @@ fn invitations_can_be_revoked_and_are_capped() {
         .create_user("admin", UserKind::Person, Role::Admin, None, 1)
         .unwrap();
     let InvitationOutcome::Created(first) = db
-        .create_invitation(&hash(1), None, admin.id, &session_actor(admin.id), 500, 10)
+        .create_invitation(
+            &hash(1),
+            None,
+            Some((admin.id, &session_actor(admin.id))),
+            500,
+            10,
+        )
         .unwrap()
     else {
         panic!("not created");
@@ -313,13 +338,13 @@ fn invitations_can_be_revoked_and_are_capped() {
             .collect()
     };
     assert!(
-        db.revoke_invitation(first.id, &session_actor(admin.id), 20)
+        db.revoke_invitation(first.id, Some(&session_actor(admin.id)), 20)
             .unwrap()
     );
     assert_eq!(revoked(&db), vec![(20, first.id.to_string())]);
     // Revoking it again changes nothing and leaves no second entry.
     assert!(
-        !db.revoke_invitation(first.id, &session_actor(admin.id), 21)
+        !db.revoke_invitation(first.id, Some(&session_actor(admin.id)), 21)
             .unwrap()
     );
     assert_eq!(revoked(&db), vec![(20, first.id.to_string())]);
@@ -333,8 +358,7 @@ fn invitations_can_be_revoked_and_are_capped() {
             .create_invitation(
                 &token_hash(&Token::from_bytes(bytes)),
                 None,
-                admin.id,
-                &session_actor(admin.id),
+                Some((admin.id, &session_actor(admin.id))),
                 500,
                 30,
             )
@@ -342,16 +366,84 @@ fn invitations_can_be_revoked_and_are_capped() {
         assert!(matches!(outcome, InvitationOutcome::Created(_)), "{index}");
     }
     assert_eq!(
-        db.create_invitation(&hash(2), None, admin.id, &session_actor(admin.id), 500, 40)
-            .unwrap(),
+        db.create_invitation(
+            &hash(2),
+            None,
+            Some((admin.id, &session_actor(admin.id))),
+            500,
+            40
+        )
+        .unwrap(),
         InvitationOutcome::TooMany
     );
     // Expired ones do not count.
     assert!(matches!(
-        db.create_invitation(&hash(2), None, admin.id, &session_actor(admin.id), 900, 500)
-            .unwrap(),
+        db.create_invitation(
+            &hash(2),
+            None,
+            Some((admin.id, &session_actor(admin.id))),
+            900,
+            500
+        )
+        .unwrap(),
         InvitationOutcome::Created(_)
     ));
+}
+
+/// The operator's invitation names nobody; the list says who made the others, and with which
+/// credential, without reading the audit log (#399).
+#[test]
+fn the_list_says_who_made_an_invitation() {
+    let (_dir, db) = db();
+    let admin = db
+        .create_user("admin", UserKind::Person, Role::Admin, None, 1)
+        .unwrap();
+    let as_token = token_actor(admin.id, 7);
+    let mut made = Vec::new();
+    for (byte, by) in [(1, None), (2, Some((admin.id, as_token.as_str())))] {
+        match db
+            .create_invitation(&hash(byte), None, by, 500, 10)
+            .unwrap()
+        {
+            InvitationOutcome::Created(invitation) => made.push(invitation),
+            InvitationOutcome::TooMany => panic!("too many"),
+        }
+    }
+    let makers: Vec<(Option<&str>, Option<&str>)> = made
+        .iter()
+        .map(|one| (one.created_by.as_deref(), one.actor.as_deref()))
+        .collect();
+    assert_eq!(
+        makers,
+        [(None, None), (Some("admin"), Some(as_token.as_str()))]
+    );
+    assert_eq!(db.pending_invitations(20).unwrap(), made);
+    assert!(db.revoke_invitation(made[0].id, None, 30).unwrap());
+    let rows: Vec<(Option<String>, String)> = actions(&db)
+        .into_iter()
+        .filter(|row| row.2 == "invitation" && row.3 == made[0].id.to_string())
+        .map(|row| (row.0, row.1))
+        .collect();
+    assert_eq!(
+        rows,
+        [
+            (None, "invitation.created".to_owned()),
+            (None, "invitation.revoked".to_owned())
+        ]
+    );
+    let conn = db.lock().unwrap();
+    let mut explain = conn
+        .prepare(&format!("EXPLAIN QUERY PLAN {PENDING_INVITATIONS}"))
+        .unwrap();
+    let plan: Vec<String> = explain
+        .query_map([20], |row| row.get(3))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    assert!(
+        plan.contains(&"SEARCH a USING INDEX audit_log_invitation_creators (key=?)".to_owned()),
+        "{plan:?}"
+    );
 }
 
 #[test]
@@ -554,10 +646,22 @@ fn expired_tokens_are_purged() {
         .create_user("admin", UserKind::Person, Role::Admin, None, 1)
         .unwrap();
     let _ = db
-        .create_invitation(&hash(1), None, admin.id, &session_actor(admin.id), 100, 1)
+        .create_invitation(
+            &hash(1),
+            None,
+            Some((admin.id, &session_actor(admin.id))),
+            100,
+            1,
+        )
         .unwrap();
     let _ = db
-        .create_invitation(&hash(2), None, admin.id, &session_actor(admin.id), 101, 1)
+        .create_invitation(
+            &hash(2),
+            None,
+            Some((admin.id, &session_actor(admin.id))),
+            101,
+            1,
+        )
         .unwrap();
     let _ = db
         .issue_password_reset(&login("admin"), &hash(3), None, 100, 1)
@@ -981,12 +1085,15 @@ fn invitation_and_reset_rows_name_the_credential() {
         .unwrap();
     let as_token = format!("user:{}/token:7", admin.id);
     let InvitationOutcome::Created(invitation) = db
-        .create_invitation(&hash(1), None, admin.id, &as_token, 500, 10)
+        .create_invitation(&hash(1), None, Some((admin.id, &as_token)), 500, 10)
         .unwrap()
     else {
         panic!("too many")
     };
-    assert!(db.revoke_invitation(invitation.id, &as_token, 20).unwrap());
+    assert!(
+        db.revoke_invitation(invitation.id, Some(&as_token), 20)
+            .unwrap()
+    );
     let alice = created(register(&db, "alice", "alice@example.com", None));
     // The reset row names the actor the request had (#317), not a hard-wired session.
     let _ = db

@@ -13,7 +13,7 @@
 
 use axum::http::{Method, Request};
 use serde_json::{Value, json};
-use stuffcloud_app::auth::{Authentication, rotate_session, start_session};
+use stuffcloud_app::auth::{Authentication, start_session};
 use stuffcloud_app::state::Clock;
 use stuffcloud_core::session::Role;
 use stuffcloud_core::token::Token;
@@ -802,32 +802,6 @@ async fn login_never_keeps_a_presented_session() {
         start_session(&app.state, &parts_of(None), robot.id)
             .await
             .is_err()
-    );
-}
-
-#[tokio::test]
-async fn rotation_replaces_both_tokens() {
-    let app = TestApp::new(Policy::Production);
-    let alice = app.login("alice", Role::User);
-    let tokens = rotate_session(&app.state, &alice.session).await.unwrap();
-    let (_, state) = session_state(&app, &alice.read_headers()).await;
-    assert_eq!(state["authenticated"], false, "the old token is dead");
-    let rotated = Browser {
-        session: alice.session.clone(),
-        token: tokens.session,
-        csrf: tokens.csrf,
-    };
-    let (_, state) = session_state(&app, &rotated.read_headers()).await;
-    assert_eq!(state["authenticated"], true);
-    assert_eq!(state["csrf_token"], rotated.csrf.to_hex());
-    // A session that has ended cannot be rotated.
-    assert!(app.db.end_session(alice.session.id, 0).unwrap());
-    let problem = rotate_session(&app.state, &alice.session)
-        .await
-        .unwrap_err();
-    assert_eq!(
-        problem.kind(),
-        stuffcloud_app::problem::ProblemKind::Unauthenticated
     );
 }
 

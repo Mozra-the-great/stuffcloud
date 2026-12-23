@@ -883,6 +883,25 @@ fn the_oldest_sessions_beyond_the_cap_end() {
         active(db.find_session(&hash(5), &T, 31).unwrap()).id,
         fourth.id
     );
+    // #342: the clock is set back. The sessions of the future are the older ones all the same, and
+    // the login that has just answered keeps its session, with a cap of two and of one.
+    let _future = login(&db, &alice, 8, 5000);
+    let behind = capped(&alice, 9, 35, 2);
+    assert_eq!(db.session_count(alice.id).unwrap(), 2);
+    assert_eq!(
+        active(db.find_session(&hash(9), &T, 36).unwrap()).id,
+        behind.id
+    );
+    assert_eq!(
+        db.find_session(&hash(5), &T, 36).unwrap(),
+        SessionLookup::Unknown
+    );
+    let only = capped(&alice, 10, 36, 1);
+    assert_eq!(db.session_count(alice.id).unwrap(), 1);
+    assert_eq!(
+        active(db.find_session(&hash(10), &T, 37).unwrap()).id,
+        only.id
+    );
     // Without a cap nothing is evicted.
     let _ = login(&db, &alice, 6, 40);
     let _ = login(&db, &alice, 7, 40);

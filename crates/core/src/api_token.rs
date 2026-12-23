@@ -499,7 +499,7 @@ pub fn format_timestamp(millis: i64) -> Option<String> {
 }
 
 /// Most scopes one token may list (every permission once).
-pub const MAX_SCOPES: usize = 18;
+pub const MAX_SCOPES: usize = 20;
 
 /// The writable shape of a token resource (`PUT /api/v1/tokens/{name}`): what it may do and
 /// until when. The secret is not part of it: it is made by the server, shown once when the
@@ -1273,7 +1273,7 @@ mod tests {
         let errors = spec(&too_many, None).validate();
         assert_eq!(errors[0].code, FieldErrorCode::TooMany);
         assert_eq!(errors[0].pointer.as_str(), "/scopes");
-        assert_eq!(errors[0].detail, "19 scopes given, at most 18 are allowed");
+        assert_eq!(errors[0].detail, "21 scopes given, at most 20 are allowed");
         assert_eq!(errors.len(), 2, "and the duplicate");
     }
 
@@ -1604,6 +1604,7 @@ mod tests {
                 "admin:settings",
                 "admin:blocklist",
                 "admin:tokens",
+                "admin:audit",
                 "moderation"
             ]
         );

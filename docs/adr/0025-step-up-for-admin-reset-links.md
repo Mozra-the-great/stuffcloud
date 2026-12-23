@@ -1,6 +1,7 @@
 # ADR 0025: Step-up for admin reset links
 
-- Status: Accepted
+- Status: Partly superseded by [ADR 0035](0035-audit-log.md) (the addendum for #320 in part: the row of an
+  invitation is purged by age, later than any invitation lives)
 - Date: 2026-12-10
 - Decided in: issue [#299](https://github.com/Mozra-the-great/stuffcloud/issues/299) (follow-up of
   the A-08 review), [SPEC 6](../SPEC.md#6-users-roles-and-authentication)

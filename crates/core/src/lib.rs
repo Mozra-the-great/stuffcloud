@@ -25,7 +25,8 @@
 //! Local accounts (A-03) add login names, e-mail addresses, the password policy and the
 //! account request documents ([`account`]), the login throttle ([`throttle`]) and the client
 //! address behind trusted proxies ([`client_ip`]). What an admin does with them, the role and the
-//! state, the query of the list and the rule of the last admin, is [`admin_account`] (A-09).
+//! state, the query of the list and the rule of the last admin, is [`admin_account`] (A-09). The
+//! query of the audit log is [`audit`]; what the queries of lists have in common is [`list_query`].
 //!
 //! API tokens (A-08) add the token secret, its name, its writable shape and the rules of issuing
 //! one ([`api_token`]); the per-token request pace is [`throttle::Pace`].
@@ -47,6 +48,7 @@
 pub mod account;
 pub mod admin_account;
 pub mod api_token;
+pub mod audit;
 pub mod authorization;
 pub mod base32;
 pub mod body;
@@ -57,6 +59,7 @@ pub mod etag;
 pub mod field;
 pub mod hosting;
 pub mod keyring;
+pub mod list_query;
 pub mod mail;
 pub mod passkey;
 pub mod path;

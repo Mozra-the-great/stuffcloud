@@ -3,9 +3,10 @@
 
 use proptest::prelude::*;
 use stuffcloud_core::admin_account::{
-    AccountQuery, AccountState, AdminAccountSpec, MAX_AFTER_LEN, MAX_PAGE, MAX_SEARCH_LEN,
+    AccountQuery, AccountState, AdminAccountSpec, MAX_AFTER_LEN, MAX_SEARCH_LEN,
     takes_the_last_admin,
 };
+use stuffcloud_core::list_query::MAX_PAGE;
 use stuffcloud_core::query::MAX_QUERY_LEN;
 use stuffcloud_core::session::Role;
 

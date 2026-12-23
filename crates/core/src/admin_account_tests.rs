@@ -1,7 +1,12 @@
 use super::*;
 use crate::body::{BodyError, parse_writable};
+use crate::query::MAX_QUERY_LEN;
 
-fn parse(query: &str) -> Result<AccountQuery, AccountQueryError> {
+fn invalid(name: &str) -> ListQueryError {
+    ListQueryError::Invalid(find(&PARAMETERS, name).unwrap())
+}
+
+fn parse(query: &str) -> Result<AccountQuery, ListQueryError> {
     AccountQuery::parse(Some(query))
 }
 
@@ -127,13 +132,13 @@ fn limits_of_the_values() {
     assert_eq!(parse(&format!("search={long}")).unwrap().search, Some(long));
     assert_eq!(
         parse(&format!("search={}", "a".repeat(255))),
-        Err(AccountQueryError::Invalid("search"))
+        Err(invalid("search"))
     );
     let key = "k".repeat(64);
     assert_eq!(parse(&format!("after={key}")).unwrap().after, Some(key));
     assert_eq!(
         parse(&format!("after={}", "k".repeat(65))),
-        Err(AccountQueryError::Invalid("after"))
+        Err(invalid("after"))
     );
     for (limit, expected) in [("1", 1), ("200", 200), ("007", 7)] {
         assert_eq!(parse(&format!("limit={limit}")).unwrap().limit, expected);
@@ -141,21 +146,18 @@ fn limits_of_the_values() {
     for limit in ["0", "201", "", "-1", "%2B5", "5.0", "65536", "ten"] {
         assert_eq!(
             parse(&format!("limit={limit}")),
-            Err(AccountQueryError::Invalid("limit")),
+            Err(invalid("limit")),
             "{limit:?}"
         );
     }
     for query in ["role=", "role=Admin", "role=root"] {
-        assert_eq!(parse(query), Err(AccountQueryError::Invalid("role")));
+        assert_eq!(parse(query), Err(invalid("role")));
     }
     for query in ["state", "state=locked"] {
-        assert_eq!(parse(query), Err(AccountQueryError::Invalid("state")));
+        assert_eq!(parse(query), Err(invalid("state")));
     }
-    assert_eq!(
-        parse("search=a%00b"),
-        Err(AccountQueryError::Invalid("search"))
-    );
-    assert_eq!(parse("after=%0a"), Err(AccountQueryError::Invalid("after")));
+    assert_eq!(parse("search=a%00b"), Err(invalid("search")));
+    assert_eq!(parse("after=%0a"), Err(invalid("after")));
 }
 
 #[test]
@@ -164,7 +166,7 @@ fn the_whole_query_is_bounded() {
     assert_eq!(parse(&at_the_bound), Ok(AccountQuery::default()));
     assert_eq!(
         parse(&format!("{at_the_bound}&")),
-        Err(AccountQueryError::TooLong)
+        Err(ListQueryError::TooLong)
     );
 }
 
@@ -179,11 +181,11 @@ fn unknown_repeated_and_broken_parameters_are_refused() {
     ] {
         assert_eq!(
             parse(query),
-            Err(AccountQueryError::Unknown(name.to_owned())),
+            Err(ListQueryError::Unknown(name.to_owned())),
             "{query}"
         );
     }
-    for name in NAMES {
+    for Parameter { name, .. } in PARAMETERS {
         let value = match name {
             "role" => "user",
             "state" => "active",
@@ -191,20 +193,20 @@ fn unknown_repeated_and_broken_parameters_are_refused() {
         };
         assert_eq!(
             parse(&format!("{name}={value}&{name}={value}")),
-            Err(AccountQueryError::Repeated(name))
+            Err(ListQueryError::Repeated(name))
         );
     }
     for broken in ["%", "%4", "%zz", "%4g", "%g4", "%ff", "%c3", "a%"] {
         assert_eq!(
             parse(&format!("search={broken}")),
-            Err(AccountQueryError::BrokenEscape("search")),
+            Err(ListQueryError::BrokenEscape("search")),
             "{broken}"
         );
     }
     let mut query = AccountQuery::default();
     assert_eq!(
         query.set("nope", "x"),
-        Err(AccountQueryError::Unknown("nope".to_owned()))
+        Err(ListQueryError::Unknown("nope".to_owned()))
     );
     assert_eq!(query, AccountQuery::default());
 }
@@ -213,39 +215,39 @@ fn unknown_repeated_and_broken_parameters_are_refused() {
 fn messages_say_what_is_wrong() {
     for (error, message) in [
         (
-            AccountQueryError::TooLong,
+            ListQueryError::TooLong,
             "query string is longer than 1024 bytes",
         ),
         (
-            AccountQueryError::Unknown("q\n".to_owned()),
+            ListQueryError::Unknown("q\n".to_owned()),
             "unknown query parameter \"q\\n\"",
         ),
         (
-            AccountQueryError::Repeated("role"),
+            ListQueryError::Repeated("role"),
             "query parameter \"role\" is given more than once",
         ),
         (
-            AccountQueryError::BrokenEscape("search"),
+            ListQueryError::BrokenEscape("search"),
             "query parameter \"search\" is not valid percent-encoded UTF-8",
         ),
         (
-            AccountQueryError::Invalid("search"),
+            invalid("search"),
             "parameter \"search\" must be at most 254 bytes without control characters",
         ),
         (
-            AccountQueryError::Invalid("role"),
+            invalid("role"),
             "parameter \"role\" must be user, moderator or admin",
         ),
         (
-            AccountQueryError::Invalid("state"),
+            invalid("state"),
             "parameter \"state\" must be active or disabled",
         ),
         (
-            AccountQueryError::Invalid("after"),
+            invalid("after"),
             "parameter \"after\" must be the login name a page continues after",
         ),
         (
-            AccountQueryError::Invalid("limit"),
+            invalid("limit"),
             "parameter \"limit\" must be a number from 1 to 200",
         ),
     ] {

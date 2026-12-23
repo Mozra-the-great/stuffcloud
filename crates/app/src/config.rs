@@ -19,6 +19,7 @@
 //! | `STUFFCLOUD_SESSION_IDLE_MINUTES` | `480` | a session unused this long ends (5 to 10080) |
 //! | `STUFFCLOUD_SESSION_ABSOLUTE_HOURS` | `168` | a session ends this long after login (1 to 2160, at least the idle timeout) |
 //! | `STUFFCLOUD_SESSION_MAX_PER_USER` | `10` | sessions per account; a login beyond it ends the oldest (1 to 1000) |
+//! | `STUFFCLOUD_AUDIT_RETENTION_DAYS` | `365` | rows of the audit log are removed after this many days (90 to 3650). It is no setting of the API on purpose: nobody with an admin session can shorten it (ADR 0035) |
 //! | `STUFFCLOUD_ARGON2_MEMORY_KIB` | `19456` | Argon2id memory per hash in KiB (7168 to 1048576, and at least OWASP's minimum for the iterations: 47104 x 1, 19456 x 2, 12288 x 3, 9216 x 4, 7168 x 5 or more) |
 //! | `STUFFCLOUD_ARGON2_ITERATIONS` | `2` | Argon2id iterations (1 to 10) |
 //! | `STUFFCLOUD_ARGON2_PARALLELISM` | `1` | Argon2id lanes (1 to 16) |
@@ -47,6 +48,7 @@ use stuffcloud_core::account::{
     PasswordContext, PasswordPolicy,
 };
 use stuffcloud_core::api_token::ApiSecret;
+use stuffcloud_core::audit::{DEFAULT_RETENTION_DAYS, MAX_RETENTION_DAYS, MIN_RETENTION_DAYS};
 use stuffcloud_core::client_ip::ProxyList;
 use stuffcloud_core::csrf::Origin;
 use stuffcloud_core::scope::{Level, Permission, Scopes};
@@ -311,6 +313,8 @@ pub struct Config {
     pub limits: Limits,
     /// Session lifetimes.
     pub session: Timeouts,
+    /// How long a row of the audit log is kept, in days.
+    pub audit_retention_days: i64,
     /// Bootstrap configuration file, applied on the first start (SPEC 10.7).
     pub bootstrap_config: Option<PathBuf>,
     /// Local accounts.
@@ -845,6 +849,12 @@ pub fn from_env<E: Environment + ?Sized>(env: &E) -> Result<Config, ConfigErrors
     };
 
     let session = session_timeouts(&mut reader);
+    let audit_retention_days = reader.number(
+        "STUFFCLOUD_AUDIT_RETENTION_DAYS",
+        DEFAULT_RETENTION_DAYS,
+        MIN_RETENTION_DAYS,
+        MAX_RETENTION_DAYS,
+    );
 
     let bootstrap_config = reader.var("STUFFCLOUD_BOOTSTRAP_CONFIG").map(PathBuf::from);
 
@@ -863,6 +873,7 @@ pub fn from_env<E: Environment + ?Sized>(env: &E) -> Result<Config, ConfigErrors
             log_format,
             limits,
             session,
+            audit_retention_days,
             bootstrap_config,
             accounts,
             bootstrap_token,
@@ -1009,6 +1020,26 @@ mod tests {
                 "STUFFCLOUD_SESSION_ABSOLUTE_HOURS: must not be shorter than STUFFCLOUD_SESSION_IDLE_MINUTES"
             ]
         );
+    }
+
+    #[test]
+    fn the_retention_of_the_audit_log_has_bounds() {
+        const NAME: &str = "STUFFCLOUD_AUDIT_RETENTION_DAYS";
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(
+            from_env(&base(dir.path())).unwrap().audit_retention_days,
+            365
+        );
+        for (text, days) in [("90", 90), ("3650", 3650)] {
+            let config = from_env(&base(dir.path()).with(NAME, text)).unwrap();
+            assert_eq!(config.audit_retention_days, days);
+        }
+        for text in ["89", "3651", "0", "-1", "year"] {
+            assert_eq!(
+                errors(&base(dir.path()).with(NAME, text)),
+                vec!["STUFFCLOUD_AUDIT_RETENTION_DAYS: must be a whole number from 90 to 3650"]
+            );
+        }
     }
 
     #[test]
@@ -1458,7 +1489,7 @@ mod tests {
         assert_eq!(token.login.as_str(), DEFAULT_BOOTSTRAP_TOKEN_LOGIN);
         assert_eq!(token.days, DEFAULT_ADMIN_TOKEN_DAYS);
         assert_eq!(token.secret.expose(), boot_secret);
-        assert_eq!(token.scopes.len(), 9);
+        assert_eq!(token.scopes.len(), 10);
         assert!(token.scopes.iter().all(|scope| scope.level == Level::Write));
         assert!(!format!("{token:?}").contains(boot_secret.strip_prefix("sct_").unwrap()));
         // Without the file there is none.

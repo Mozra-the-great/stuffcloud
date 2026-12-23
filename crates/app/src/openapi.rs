@@ -14,6 +14,7 @@ use crate::admin_accounts::{
     self, AdminAccountDocument, AdminAccountEnded, AdminAccountList, AdminAccountMeta,
     AdminAccountWritten,
 };
+use crate::audit_api::{self, AuditList, AuditRow};
 use crate::health::{self, HealthStatus};
 use crate::invitations::{self, InvitationCreated, InvitationList, InvitationView, ResetLink};
 use crate::mail_api::{self, Features};
@@ -99,6 +100,7 @@ use stuffcloud_core::secret::SecretField;
         invitations::list_invitations,
         invitations::revoke_invitation,
         invitations::create_reset_link,
+        audit_api::list_audit_log,
         admin_accounts::list_users,
         admin_accounts::get_user,
         admin_accounts::put_user,
@@ -214,6 +216,8 @@ use stuffcloud_core::secret::SecretField;
         ServiceAccountDocument,
         ServiceAccountList,
         ServiceAccountWritten,
+        AuditRow,
+        AuditList,
         AdminAccountSpec,
         AccountState,
         AdminAccountMeta,
@@ -227,7 +231,7 @@ use stuffcloud_core::secret::SecretField;
         (name = "auth", description = "Sessions, the CSRF token, login with a second factor or a passkey, step-up, registration and password reset (SPEC 5.5 and 6)"),
         (name = "account", description = "The caller's own account: profile, password, authenticator, recovery codes and passkeys (SPEC 6)"),
         (name = "tokens", description = "The caller's own API tokens (SPEC 10.4, ADR 0023)"),
-        (name = "admin", description = "Administration: the accounts of persons, invitations, reset links, every account's API tokens, service accounts and the state of the stored secrets (SPEC 6, 10.2 and 10.4)"),
+        (name = "admin", description = "Administration: the accounts of persons, the audit log, invitations, reset links, every account's API tokens, service accounts and the state of the stored secrets (SPEC 6, 10.2 and 10.4)"),
         (name = "settings", description = "Instance-wide settings groups (SPEC 10.3)"),
     ),
 )]

@@ -908,7 +908,7 @@ mod tests {
              | POST | `/c` | `account:write` with step-up |\n\
              | PUT | `/d` | `tokens:write`, with step-up for a session |\n"
         ));
-        assert_eq!(text.matches("\n| `").count(), 18);
+        assert_eq!(text.matches("\n| `").count(), 20);
     }
 
     #[test]

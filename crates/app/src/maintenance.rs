@@ -6,6 +6,9 @@
 //! rarely has to make room under its lock, the idle keys out of the per-token rate limits
 //! ([`crate::tokens::TokenPaces::sweep`]), and the passkey ceremonies nobody finished
 //! ([`crate::ceremonies::Ceremonies::sweep`]).
+//!
+//! The rows of the audit log go when they are older than the configured retention
+//! (`STUFFCLOUD_AUDIT_RETENTION_DAYS`, 12 months by default, ADR 0035), in batches too.
 
 use std::time::Duration;
 
@@ -20,7 +23,7 @@ pub const PURGE_INTERVAL: Duration = Duration::from_mins(10);
 /// connection alone is not enough: whoever takes it again at once can win against those who wait.
 pub const BATCH_PAUSE: Duration = Duration::from_millis(10);
 
-/// Most batches of API tokens in one run; what is left waits for the next one.
+/// Most batches of API tokens, and of audit rows, in one run; what is left waits for the next one.
 const MAX_BATCHES: usize = 1000;
 
 /// A purge that removed nothing (the usual one) is not worth a log line.
@@ -67,7 +70,34 @@ async fn purge_with<F: AsyncFn()>(state: &AppState, between: F) -> usize {
     purged
 }
 
-/// Runs [`purge_once`] every `period` (the first run after one period) until the task is
+/// Removes the rows of the audit log that are older than the retention, in batches with a pause after
+/// each. Returns how many; a failure is logged and the next run tries again.
+pub async fn purge_audit_once(state: &AppState) -> usize {
+    purge_audit_with(state, async || tokio::time::sleep(BATCH_PAUSE).await).await
+}
+
+/// [`purge_audit_once`] with `between` after each batch, while the database is free.
+async fn purge_audit_with<F: AsyncFn()>(state: &AppState, between: F) -> usize {
+    let cutoff = state.audit_cutoff(state.now_millis());
+    let mut purged: usize = 0;
+    for _batch in 0..MAX_BATCHES {
+        let removed = state
+            .db(move |db| db.purge_audit_log(cutoff))
+            .await
+            .unwrap_or(0);
+        if removed == 0 {
+            break;
+        }
+        purged = purged.saturating_add(removed);
+        between().await;
+    }
+    if worth_logging(purged) {
+        tracing::info!(target: "stuffcloud::maintenance", purged, "old rows of the audit log removed");
+    }
+    purged
+}
+
+/// Runs [`purge_once`] and [`purge_audit_once`] every `period` (the first run after one period) until the task is
 /// aborted or the runtime stops.
 #[must_use]
 pub fn spawn_purger(state: AppState, period: Duration) -> JoinHandle<()> {
@@ -78,6 +108,7 @@ pub fn spawn_purger(state: AppState, period: Duration) -> JoinHandle<()> {
         loop {
             let _tick = ticks.tick().await;
             let _purged = purge_once(&state).await;
+            let _old = purge_audit_once(&state).await;
         }
     })
 }
@@ -240,6 +271,50 @@ mod tests {
         assert_eq!(left.into_inner().unwrap(), [200, 100, 0]);
     }
 
+    /// Rows go one day and a moment after the retention, in batches; the database is free in between.
+    #[tokio::test]
+    async fn old_audit_rows_go_in_batches_and_the_others_stay() {
+        let now = crate::state::tests::state().now_millis();
+        let state = crate::state::tests::state().with_audit_retention(100);
+        let day = stuffcloud_core::api_token::DAY_MS;
+        let batch = stuffcloud_db::AUDIT_PURGE_BATCH;
+        for _row in 0..=batch {
+            state_db(&state)
+                .record_security_event(None, "x", "y", "old", now - 101 * day)
+                .unwrap();
+        }
+        state_db(&state)
+            .record_security_event(None, "x", "y", "young", now - 99 * day)
+            .unwrap();
+        let pauses = std::sync::atomic::AtomicUsize::new(0);
+        let purged = purge_audit_with(&state, async || {
+            let _rows = state.db(|db| Ok(db.audit_log()?.len())).await.unwrap();
+            let _before = pauses.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        })
+        .await;
+        assert_eq!(purged, batch + 1);
+        assert_eq!(pauses.into_inner(), 2);
+        let left: Vec<String> = state_db(&state)
+            .audit_log()
+            .unwrap()
+            .into_iter()
+            .map(|entry| entry.key)
+            .collect();
+        assert_eq!(left, ["young"]);
+        assert_eq!(purge_audit_once(&state).await, 0);
+    }
+
+    #[test]
+    fn the_retention_is_a_year_unless_the_operator_says_otherwise() {
+        let state = crate::state::tests::state();
+        let day = stuffcloud_core::api_token::DAY_MS;
+        assert_eq!(state.audit_cutoff(400 * day), 35 * day);
+        assert_eq!(
+            state.with_audit_retention(90).audit_cutoff(400 * day),
+            310 * day
+        );
+    }
+
     #[test]
     fn a_purge_is_logged_only_when_it_removed_something() {
         assert!(!worth_logging(0));
@@ -251,9 +326,12 @@ mod tests {
     async fn the_purger_runs_periodically() {
         let state = crate::state::tests::state();
         let user = expired_session(&state);
+        // Its audit rows are of 1970, so the same task removes them, all but the newest row.
         let task = spawn_purger(state.clone(), Duration::from_millis(20));
         let mut waited = 0;
-        while state_db(&state).session_count(user).unwrap() > 0 {
+        while state_db(&state).session_count(user).unwrap() > 0
+            || state_db(&state).audit_log().unwrap().len() > 1
+        {
             assert!(waited < 500, "the purger did not run");
             tokio::time::sleep(Duration::from_millis(10)).await;
             waited += 1;

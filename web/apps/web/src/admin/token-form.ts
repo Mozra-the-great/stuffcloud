@@ -22,6 +22,7 @@ export const AREA_TEXTS: Readonly<Record<Area, AdminKey>> = {
   'admin:settings': 'admin.token.area.settings',
   'admin:blocklist': 'admin.token.area.blocklist',
   'admin:tokens': 'admin.token.area.allTokens',
+  'admin:audit': 'admin.token.area.audit',
   moderation: 'admin.token.area.moderation',
 };
 
@@ -38,6 +39,7 @@ export function emptyFields(): TokenFields {
       'admin:settings': '',
       'admin:blocklist': '',
       'admin:tokens': '',
+      'admin:audit': '',
       moderation: '',
     },
   };

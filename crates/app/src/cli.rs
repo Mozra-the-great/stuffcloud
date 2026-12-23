@@ -43,6 +43,10 @@
 //! stuffcloud-app service-account put <login> <user|moderator|admin> [--dry-run]
 //! stuffcloud-app service-account delete <login> [--dry-run]
 //!                            service accounts (tokens only, no password)
+//! stuffcloud-app audit list [--actor <actor>] [--action <action>] [--kind <kind>] [--key <key>]
+//!                          [--category <resource|security>] [--from <time>] [--until <time>]
+//!                          [--limit <n>] [--after <id>]
+//!                            the audit log, newest first (A-09, ADR 0035)
 //! stuffcloud-app secrets generate-key <id>
 //!                            print a new line for the secrets key file (STUFFCLOUD_SECRETS_KEY_FILE);
 //!                            nothing is stored
@@ -63,7 +67,7 @@
 //!
 //! These host commands are the command line of this phase (ADR 0020 point 12, ADR 0023): they
 //! work on the database of the host, so they need a shell on it, and they cover every token,
-//! service-account, account and passkey (but not the ceremonies, which need a browser) operation
+//! service-account, account, audit log and passkey (but not the ceremonies, which need a browser) operation
 //! of the API (tests keep them in step with the OpenAPI document).
 //! The `stuffcloud` client over the API (H-13, #57) takes them over.
 //!
@@ -103,7 +107,7 @@ use crate::secrets::{KEY_FILE_VARIABLE, Stored, Vault, log_problems, protect_tot
 use crate::state::{AppState, Clock, SystemClock};
 use crate::tokens::issued;
 use crate::tokens::{self, Grantor, Owner, TokenRequest, new_secret};
-use crate::{bootstrap, cli_user, openapi, server, telemetry};
+use crate::{bootstrap, cli_audit, cli_user, openapi, server, telemetry};
 
 /// Success.
 pub const EXIT_OK: u8 = 0;
@@ -115,7 +119,7 @@ pub const EXIT_USAGE: u8 = 2;
 /// How long the health check waits for a connection and an answer.
 pub const HEALTHCHECK_TIMEOUT: Duration = Duration::from_secs(3);
 
-const USAGE: &str = "usage: stuffcloud-app [serve | healthcheck | openapi | permissions | reset-link <login> | 2fa-status <login> | 2fa-reset <login> | passkey list <login> | passkey get <login> <id> | passkey rename <login> <id> <name> [--dry-run] | passkey delete <login> <id> [--dry-run] | token list [<login>] | token get <login> <name> | token put <login> <name> [--scope <scope>]... [--expires <time>] [--dry-run] | token rotate <login> <name> [--dry-run] | token revoke <login> <name> [--dry-run] | token revoke-all <login> [--dry-run] | service-account list | service-account get <login> | service-account put <login> <role> [--dry-run] | service-account delete <login> [--dry-run] | user list [--search <text>] [--role <role>] [--state <state>] [--limit <n>] [--after <login>] | user get <login> | user put <login> <role> <state> [--dry-run] | secrets generate-key <id> | secrets status | secrets rewrap [--dry-run] | version]";
+const USAGE: &str = "usage: stuffcloud-app [serve | healthcheck | openapi | permissions | reset-link <login> | 2fa-status <login> | 2fa-reset <login> | passkey list <login> | passkey get <login> <id> | passkey rename <login> <id> <name> [--dry-run] | passkey delete <login> <id> [--dry-run] | token list [<login>] | token get <login> <name> | token put <login> <name> [--scope <scope>]... [--expires <time>] [--dry-run] | token rotate <login> <name> [--dry-run] | token revoke <login> <name> [--dry-run] | token revoke-all <login> [--dry-run] | service-account list | service-account get <login> | service-account put <login> <role> [--dry-run] | service-account delete <login> [--dry-run] | user list [--search <text>] [--role <role>] [--state <state>] [--limit <n>] [--after <login>] | user get <login> | user put <login> <role> <state> [--dry-run] | audit list [--actor <actor>] [--action <action>] [--kind <kind>] [--key <key>] [--category <category>] [--from <time>] [--until <time>] [--limit <n>] [--after <id>] | secrets generate-key <id> | secrets status | secrets rewrap [--dry-run] | version]";
 
 /// Runs the command given by `args` (without the program name).
 pub fn run<E: Environment + ?Sized>(
@@ -162,6 +166,9 @@ pub fn run<E: Environment + ?Sized>(
             resource_command(env, rest, service_account_work, out, err)
         }
         [command, rest @ ..] if command == "secrets" => secrets::command(env, rest, out, err),
+        [command, rest @ ..] if command == "audit" => {
+            opened_command(env, |open| cli_audit::work(open, rest), out, err)
+        }
         [command, rest @ ..] if command == "user" => {
             opened_command(env, |open| cli_user::work(open, rest), out, err)
         }
@@ -934,7 +941,8 @@ pub fn start(config: &Config) -> Result<(), String> {
         Accounts::new(passwords, config.accounts.trusted_proxies.clone()),
         mailer,
     )
-    .with_vault(vault);
+    .with_vault(vault)
+    .with_audit_retention(config.audit_retention_days);
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()

@@ -143,6 +143,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "audit_query"
+path = "fuzz_targets/audit_query.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "user_query"
 path = "fuzz_targets/user_query.rs"
 test = false

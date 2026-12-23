@@ -40,7 +40,7 @@ const TOKEN_REDUCED: &str = "the API token of this request lost permissions whil
 /// The passkey of `alice` in a [`Scene`].
 const PASSKEY: &str = "/api/v1/account/passkeys/0000000000000000000000000000000a";
 
-const ADMIN_SCOPES: [&str; 9] = [
+const ADMIN_SCOPES: [&str; 10] = [
     "sites:write",
     "account:write",
     "tokens:write",
@@ -49,6 +49,7 @@ const ADMIN_SCOPES: [&str; 9] = [
     "admin:settings:write",
     "admin:blocklist:write",
     "admin:tokens:write",
+    "admin:audit:write",
     "moderation:write",
 ];
 

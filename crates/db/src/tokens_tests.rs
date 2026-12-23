@@ -3480,16 +3480,18 @@ fn lowering_a_persons_role_ends_its_tokens_beyond_the_role() {
             NOW,
         );
     }
-    let _ = put(&db, &alice, "expired", &fields(wide, Some(NOW + 1)), 7, NOW);
+    for (name, byte) in [("expired", 7), ("old", 9)] {
+        let _ = put(&db, &alice, name, &fields(wide, Some(NOW + 1)), byte, NOW);
+    }
     let _ = put(&db, &alice, "site", &fields(&["sites:write"], None), 8, NOW);
     let working = |now: i64| {
-        (1..=8)
+        (1..=9)
             .filter(|byte| live(&db, *byte, now))
             .collect::<Vec<_>>()
     };
     // The same role changes nothing.
     let _ = db.set_role(alice.id, Role::Admin, None, NOW).unwrap();
-    assert_eq!(working(NOW), [1, 2, 3, 4, 5, 6, 7, 8]);
+    assert_eq!(working(NOW), [1, 2, 3, 4, 5, 6, 7, 8, 9]);
     let ended = db
         .put_person(
             &login("alice"),
@@ -3505,13 +3507,13 @@ fn lowering_a_persons_role_ends_its_tokens_beyond_the_role() {
     let crate::PersonWrite::Written { ended, .. } = ended else {
         panic!("the role was not changed");
     };
-    assert_eq!(ended.tokens, 4, "without the expired one");
+    assert_eq!(ended.tokens, 4, "without the expired ones");
     assert_eq!(working(NOW + 1), [2, 6, 8]);
     let revoked: Vec<_> = security(&db)
         .into_iter()
         .filter(|entry| entry.1 == "token.revoked")
         .collect();
-    assert_eq!(revoked.len(), 5);
+    assert_eq!(revoked.len(), 6);
     assert!(
         revoked
             .iter()

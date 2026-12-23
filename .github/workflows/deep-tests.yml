@@ -7,7 +7,7 @@ name: Deep tests
 # toolchain (breakage before the next pin bump).
 #
 # Not a required check: it runs nightly on main and on demand. A failed
-# scheduled run is mailed by GitHub to whoever last changed the cron line; treat
+# scheduled run opens an issue (job `report`), and the next green night closes it; treat
 # it like a red PR. Fuzz crashes are attached to the run as artifacts; turn each
 # into a regression test (crates/*/tests/regression.rs) and a seed in fuzz/seeds/.
 
@@ -226,9 +226,28 @@ jobs:
           if-no-files-found: ignore
           retention-days: 30
 
+  # One leg per group of test binaries, grouped by their times (2026-12-22): together they do not
+  # fit into the limit. A new file in crates/core/tests goes into a leg;
+  # scripts/ci/test_deep_tests.py fails when one is in none.
   miri:
+    name: miri (${{ matrix.leg }})
     runs-on: ubuntu-latest
     timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - leg: unit
+            targets: --lib --test account_properties --test api_token_properties --test auth_properties
+            doc: true
+          - leg: mail
+            targets: --test mail_properties --test api_properties
+          - leg: paths
+            targets: --test properties --test policy_properties
+          - leg: secrets
+            targets: --test second_factor_properties --test secret_properties
+          - leg: regression
+            targets: --test regression
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -243,7 +262,16 @@ jobs:
         env:
           MIRIFLAGS: -Zmiri-disable-isolation -Zmiri-strict-provenance
           PROPTEST_CASES: '16'
-        run: cargo +"$NIGHTLY" miri test -p stuffcloud-core --all-features --locked
+          TARGETS: ${{ matrix.targets }}
+        run: |
+          read -ra targets <<< "$TARGETS"
+          cargo +"$NIGHTLY" miri test -p stuffcloud-core --all-features --locked "${targets[@]}"
+      # Cargo does not take --doc together with other targets.
+      - name: Miri, documentation tests
+        if: ${{ matrix.doc }}
+        env:
+          MIRIFLAGS: -Zmiri-disable-isolation -Zmiri-strict-provenance
+        run: cargo +"$NIGHTLY" miri test -p stuffcloud-core --all-features --locked --doc
 
   proptest-deep:
     runs-on: ubuntu-latest
@@ -295,4 +323,48 @@ jobs:
       - name: Tests and lints on beta
         run: |
           cargo +beta test --workspace --all-targets --all-features --locked
-          cargo +beta clippy --workspace --all-targets --all-features --locked -- -D warnings
+          cargo +beta clippy --workspace --all-targets --all-features --locked --keep-going -- -D warnings
+
+  # Makes a red night visible: one open issue, opened by the first red night, updated by the
+  # following ones (an edit of its text, no comment, so no mail every night) and closed by the
+  # next green one. Runs by hand change nothing. The only job that may write issues, so it runs no
+  # code of the repository: no checkout, no action, only `gh` of the runner. Every other job is in
+  # `needs` (scripts/ci/test_deep_tests.py). A job at its time limit counts as `cancelled`, so
+  # everything but `success` is red.
+  report:
+    needs: [fuzz-long, mutants-full, mutation-python, web-mutants-full, miri, proptest-deep, advisories, beta]
+    if: ${{ always() && github.event_name == 'schedule' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    steps:
+      - name: Open, update or close the issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RESULTS: ${{ toJSON(needs) }}
+          TITLE: 'Deep tests: the nightly run is red'
+        run: |
+          set -euo pipefail
+          run_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          red="$(jq -r 'to_entries[] | select(.value.result != "success") | "- `\(.key)`: \(.value.result)"' <<< "$RESULTS")"
+          # Only an issue that this job opened: anybody can open one with the same title.
+          found="$(gh api --method GET "repos/$GITHUB_REPOSITORY/issues" --paginate \
+            -f state=open -f creator='github-actions[bot]' -f per_page=100 \
+            --jq '.[] | select(.title == env.TITLE and .pull_request == null) | .number')"
+          issue="${found%%$'\n'*}"
+          if [ -z "$red" ]; then
+            if [ -n "$issue" ]; then
+              gh api --silent "repos/$GITHUB_REPOSITORY/issues/$issue/comments" -f body="Green again: $run_url"
+              gh api --silent --method PATCH "repos/$GITHUB_REPOSITORY/issues/$issue" -f state=closed
+            fi
+            echo "Every job passed."
+            exit 0
+          fi
+          body="$(printf 'Jobs of the last nightly run that did not pass:\n\n%s\n\nRun: %s\n\nTreat it like a red pull request (CONTRIBUTING.md, "CI"). "cancelled" is also a job at its time limit. Every red night updates this text, the next green night closes the issue.' "$red" "$run_url")"
+          if [ -n "$issue" ]; then
+            gh api --silent --method PATCH "repos/$GITHUB_REPOSITORY/issues/$issue" -f body="$body"
+          else
+            gh api --silent "repos/$GITHUB_REPOSITORY/issues" -f title="$TITLE" -f body="$body"
+          fi
+          echo "$red"

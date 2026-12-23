@@ -39,7 +39,7 @@ fn allowed_password_detail(detail: &str) -> bool {
 fuzz_target!(|data: &[u8]| {
     match parse_writable::<Smtp>(data) {
         Ok(smtp) => {
-            assert!(smtp.validate().is_empty());
+            assert!(smtp.validate().is_empty(), "accepted, but not valid");
             assert!(valid_host(&smtp.host) && no_control(&smtp.host));
             assert!(smtp.port >= 1);
             assert!(smtp.from_address().is_some());

@@ -442,7 +442,10 @@ pub(crate) mod tests {
             .await
             .unwrap_err();
         assert_eq!(refused.kind(), ProblemKind::Forbidden);
-        assert!(state.database().audit_log().unwrap().is_empty());
+        assert!(
+            state.database().audit_log().unwrap().is_empty(),
+            "nothing is audited"
+        );
     }
 
     #[tokio::test]

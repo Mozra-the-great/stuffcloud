@@ -22,7 +22,7 @@ fuzz_target!(|data: &[u8]| {
     let rest = rest.expect("the serialisation starts with its scheme");
     assert!(!rest.contains(['/', '?', '#', '@', '\\', ' ']));
     assert_ne!(origin.port(), 0);
-    assert!(!origin.host().is_empty());
+    assert!(!origin.host().is_empty(), "an origin has a host");
     assert_eq!(
         Origin::parse(&data.to_ascii_uppercase()).as_ref(),
         Ok(&origin),

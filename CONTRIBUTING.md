@@ -39,6 +39,13 @@ docs-only PRs too):
 full mutation run (Rust, the Python CI helpers and the TypeScript logic of `web/`), Miri, 500 000 property-test cases, fresh
 advisories and the beta toolchain. Treat a red run like a red PR.
 
+- **A red night opens an issue:** the job `report` opens "Deep tests: the nightly run is red" with the
+  jobs that did not pass and the run. Later red nights update its text without a comment, the next
+  green night closes it. A run by hand changes nothing there.
+- **Miri** runs `crates/core` in parallel legs, one per group of test binaries. A new file in
+  `crates/core/tests/` goes into a leg of the job `miri`; `scripts/ci/test_deep_tests.py` fails (in
+  `repo-checks`) when a file is in no leg or in two, and when a job is missing in the `needs` of `report`.
+
 ### Tests
 
 Tests are part of the security design (`docs/SPEC.md`, section 14). A change to

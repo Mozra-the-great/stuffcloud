@@ -11,10 +11,12 @@ use stuffcloud_app::access::{AccessPolicy, MatrixPolicy};
 use stuffcloud_app::auth::AuthSettings;
 use stuffcloud_app::config::{Limits, MapEnvironment};
 use stuffcloud_app::mail::{Delivery, Mailer, QUEUE_CAPACITY, Worker};
+use stuffcloud_app::secrets::{KEY_FILE_VARIABLE, Vault};
 use stuffcloud_app::server::router;
 use stuffcloud_app::state::{AppState, Clock};
 use stuffcloud_core::api_token::ApiSecret;
 use stuffcloud_core::csrf::Origin;
+use stuffcloud_core::keyring::{KEY_BYTES, key_line};
 use stuffcloud_core::policy::{Decision, Requirement, Subject};
 use stuffcloud_core::scope::Scopes;
 use stuffcloud_core::second_factor::SecondFactor;
@@ -157,6 +159,26 @@ pub(crate) const TIMEOUTS: Timeouts = Timeouts {
     absolute_ms: 60 * 60_000,
 };
 
+/// The text of a key file with these artificial keys: one byte, 32 times.
+pub(crate) fn key_file(keys: &[(&str, u8)]) -> String {
+    keys.iter()
+        .map(|(id, byte)| key_line(id, &[*byte; KEY_BYTES]).unwrap().to_string())
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// The vault of an app whose key file has these keys.
+pub(crate) fn vault(keys: &[(&str, u8)]) -> Vault {
+    Vault::from_env(
+        &MapEnvironment::default()
+            .with(KEY_FILE_VARIABLE, "/keys")
+            .with_file("/keys", &key_file(keys)),
+    )
+}
+
+/// The keys of every test app that says nothing else.
+pub(crate) const KEYS: [(&str, u8); 1] = [("k1", 1)];
+
 /// An app on a fresh temporary database.
 pub(crate) struct TestApp {
     pub(crate) dir: tempfile::TempDir,
@@ -252,13 +274,39 @@ impl TestApp {
         proxies: &str,
     ) -> Self {
         let dir = tempfile::tempdir().unwrap();
+        let place = (dir, Arc::new(clock));
+        Self::build_at(place, policy, limits, mail_mode, proxies, vault(&KEYS))
+    }
+
+    /// The app started again on the same data with another key file, as an operator would. It has
+    /// a mailer as [`TestApp::with_mail`] has.
+    pub(crate) fn restarted(self, keys: Vault) -> Self {
+        Self::build_at(
+            (self.dir, self.clock),
+            Policy::Production,
+            Limits::default(),
+            MailMode::Working(
+                MapEnvironment::default().with("STUFFCLOUD_SECRET_SMTP", SMTP_PASSWORD),
+            ),
+            "",
+            keys,
+        )
+    }
+
+    fn build_at(
+        (dir, clock): (tempfile::TempDir, Arc<SteppingClock>),
+        policy: Policy,
+        limits: Limits,
+        mail_mode: MailMode,
+        proxies: &str,
+        vault: Vault,
+    ) -> Self {
         let db = Arc::new(Database::open(&dir.path().join("test.sqlite3")).unwrap());
         let _ = db.migrate().unwrap();
         let policy: Arc<dyn AccessPolicy> = match policy {
             Policy::AllowAll => Arc::new(AllowAll),
             Policy::Production => Arc::new(MatrixPolicy),
         };
-        let clock = Arc::new(clock);
         let shared_clock: Arc<dyn Clock> = Arc::<SteppingClock>::clone(&clock);
         let mail = Recording::new();
         let (mailer, worker, stalled) = match mail_mode {
@@ -284,7 +332,8 @@ impl TestApp {
             },
             cheap_accounts_behind(proxies),
             mailer,
-        );
+        )
+        .with_vault(vault);
         if let Some((worker, env)) = worker {
             let _worker = worker.spawn(
                 state.clone(),

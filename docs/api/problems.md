@@ -159,10 +159,26 @@ one account. Revoke or wait for some to expire, then retry.
 ## mail-not-configured (409)
 
 The operation sends mail (`POST /api/v1/auth/password-reset/request`), but the instance has no
-`smtp` settings group, so it has no mail. `GET /api/v1/features` tells beforehand (`mail`). Ask
+`smtp` settings group, or the stored password of the group cannot be opened with the secrets key, so
+it has no mail. `GET /api/v1/features` tells beforehand (`mail`). Ask
 an admin for a reset link instead (`POST /api/v1/admin/users/{login}/password-reset`, or on the
 host `stuffcloud-app reset-link <login>`), or have an admin set up mail
 (`PUT /api/v1/settings/smtp`, from a browser session with a fresh step-up). The answer does not depend on the account that was asked about.
+
+<a id="secrets-not-configured"></a>
+## secrets-not-configured (409)
+
+A secret was sent as a write-only `value` (or `POST /api/v1/admin/secrets/rewrap` was called), but the
+instance has no usable secrets key; nothing was stored. Use a reference (`{"ref":
+"STUFFCLOUD_SECRET_..."}`), or have the operator set `STUFFCLOUD_SECRETS_KEY_FILE` (README, "Secrets
+entered through the API"). `GET /api/v1/admin/secrets` tells beforehand (`writable`, `reason`).
+
+<a id="secret-needs-reentry"></a>
+## secret-needs-reentry (409)
+
+The write keeps a stored secret (`{"stored": true}`) but changes a field that says to whom it is
+presented, for the SMTP password `host` or `port`. The `detail` names the fields. Send the secret
+again as a `value`, or use a `ref`: a stored secret is never sent to another server on its own.
 
 <a id="method-not-allowed"></a>
 ## method-not-allowed (405)

@@ -37,6 +37,11 @@ tokio-rustls = { version = "0.26.4", default-features = false, features = ["ring
 # affected by SHA-1 collisions. RustCrypto crates (MIT OR Apache-2.0) on the digest 0.11 line of sha2.
 hmac = "0.13.0"
 sha1 = { version = "0.11.0", default-features = false }
+# Write-only secrets (#152, ADR 0010 addendum): XChaCha20-Poly1305 of RustCrypto (pure Rust, audited), without its own
+# random source: nonces come from `getrandom` in one place. Base64 of the key file in constant time; memory wiped on drop.
+base64ct = { version = "1.8.3", default-features = false, features = ["alloc"] }
+chacha20poly1305 = { version = "0.11.0", default-features = false, features = ["alloc", "zeroize"] }
+zeroize = { version = "1.9.2", default-features = false, features = ["alloc"] }
 # Password hashing (Argon2id, A-03).
 argon2 = { version = "0.6.0", default-features = false, features = ["alloc", "password-hash", "zeroize"] }
 axum = { version = "0.8.9", default-features = false, features = ["http1", "json", "matched-path", "tokio", "tower-log"] }

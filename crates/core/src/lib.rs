@@ -33,8 +33,12 @@
 //! and what a login, a confirmation and a step-up take and how long they count
 //! ([`second_factor`]).
 //!
-//! The optional mailer (A-10) adds the `smtp` settings group with its secret reference
-//! ([`smtp`]) and the texts and the retry schedule of the mails ([`mail`]).
+//! The optional mailer (A-10) adds the `smtp` settings group ([`smtp`]) and the texts and the
+//! retry schedule of the mails ([`mail`]).
+//!
+//! Secrets in settings (#152) are a field type of their own: a reference, a write-only value or
+//! the stored value ([`secret`]); the key file and the encryption of stored values are in
+//! [`keyring`].
 
 pub mod account;
 pub mod api_token;
@@ -47,6 +51,7 @@ pub mod csrf;
 pub mod etag;
 pub mod field;
 pub mod hosting;
+pub mod keyring;
 pub mod mail;
 pub mod path;
 pub mod policy;
@@ -54,6 +59,7 @@ pub mod query;
 pub mod recovery;
 pub mod scope;
 pub mod second_factor;
+pub mod secret;
 pub mod session;
 pub mod settings;
 pub mod smtp;

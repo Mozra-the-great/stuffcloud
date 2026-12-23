@@ -410,3 +410,49 @@ stops an admin from *exfiltrating* one.
 - **Only references (SF12 option a) or only write-only values (option c):** a is the behaviour
   without a key; c would give up the secret-free declarative file and the choice of operators who
   want no secret in their database at all.
+
+## Addendum: how write-only secrets are built (2026-12-23, #152)
+
+The addendum "write-only secrets" is implemented as decided, with the SMTP password as the first
+field (the OIDC client secret follows with its group, the admin UI with
+[#39](https://github.com/Mozra-the-great/stuffcloud/issues/39)). What it left open:
+
+- **Where things are.** `crates/core/src/keyring.rs`: the key file and the cipher, no I/O and no
+  randomness; `crates/core/src/secret.rs`: `Secret` and the field type; `crates/db/src/secrets.rs`:
+  the table, only ciphertexts; `crates/app/src/secrets.rs`: the vault, the only place that reads the
+  key and draws a nonce (enforced by `scripts/ci/check_crypto.py`).
+- **Associated data.** The tag `stuffcloud-secret-v1`, then owner kind, owner key, field and key id,
+  each after its length as 8 bytes, little-endian. No two places give the same bytes, whatever the
+  names contain.
+- **Version and ETag.** Each value written gets a new version that is never used again, not even
+  after a deletion. The ETag of a resource with secrets is derived from its body and these versions.
+  A rewrap keeps version, time and ETag, so it breaks nobody's `If-Match`.
+- **Who may do what.** Setting, replacing and clearing are writes of the group and need what the
+  group needs. For `smtp` that is a browser session with a fresh step-up, never an API token
+  (ADR 0026). `GET /admin/secrets` needs `admin:settings:read`, the rewrap `admin:settings:write`:
+  it reveals and redirects nothing and can be repeated, so a token may run it on a schedule.
+- **Answers.** `{"stored": true}` without a stored value is a field error at `/<field>/stored`; a
+  changed binding field is `409 secret-needs-reentry`; a `value` without a usable key is
+  `409 secrets-not-configured`, a dry run included. `meta.secrets.<field>` has `state`, `set_at`,
+  `key_id` and, when unavailable, a `reason`: `key_not_configured`, `key_invalid`, `key_missing`
+  (the key id is not in the file) or `cannot_decrypt`. The answer to a write lists per field `set`,
+  `replaced`, `kept` or `cleared`.
+- **A key file that is not valid** counts as no key, as a whole: no line of it is used. The app
+  starts and logs the line number and what is wrong with it, never its text.
+- **An unavailable SMTP password** turns mail off: `GET /features` says `mail: false`, a request for
+  a reset mail is `409 mail-not-configured`, and a mail that is already queued is given up at once
+  instead of retried. A reference that does not resolve is still retried, as before.
+- **The bootstrap file** refuses `value` as every declarative file does, and `stored` as well: at the
+  first start nothing is stored.
+- **The host's command line** has `secrets generate-key|status|rewrap` and nothing that sets a value.
+  Settings groups have no command yet (H-13); that client will read a value from standard input or a
+  file, never from its arguments. The app reads the key file when it starts, so restart it with the
+  new key file *before* the rewrap, or it cannot open what the command has rewritten.
+- **Metric.** `stuffcloud_secrets_unavailable` is counted at each scrape.
+
+Limits: `Secret`, the key, the request body and the mailer's password are zeroised on drop; the
+buffers of the HTTP server and the JSON parser, and the copy inside `lettre`, are not. A
+ciphertext that was replaced stays in the free pages of the database file until SQLite reuses them,
+and in old backups: after a leak of a key, replace the secrets at their providers. Whoever can
+write the database can put an older ciphertext of the same field back. The TOTP secrets (ADR 0020
+decision 4) are not encrypted by this change.

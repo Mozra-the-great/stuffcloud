@@ -14,11 +14,14 @@ use prometheus_client::encoding::EncodeLabelSet;
 use prometheus_client::encoding::text::encode;
 use prometheus_client::metrics::counter::Counter;
 use prometheus_client::metrics::family::Family;
+use prometheus_client::metrics::gauge::Gauge;
 use prometheus_client::metrics::histogram::{Histogram, exponential_buckets};
 use prometheus_client::metrics::info::Info;
 use prometheus_client::registry::Registry;
+use stuffcloud_db::Database;
 
 use crate::problem::Problem;
+use crate::secrets::unavailable;
 use crate::state::AppState;
 
 /// Media type of the OpenMetrics text format.
@@ -77,6 +80,7 @@ pub struct Metrics {
     durations: HistogramFamily,
     rejections: Family<ReasonLabels, Counter>,
     mails: Family<MailLabels, Counter>,
+    secrets_unavailable: Gauge,
 }
 
 impl fmt::Debug for Metrics {
@@ -135,6 +139,12 @@ impl Metrics {
             "Mails of the optional mailer, by result",
             mails.clone(),
         );
+        let secrets_unavailable = Gauge::default();
+        registry.register(
+            "secrets_unavailable",
+            "Stored secrets that cannot be decrypted with the configured secrets key",
+            secrets_unavailable.clone(),
+        );
         registry.register(
             "build",
             "Version of the running build",
@@ -149,7 +159,15 @@ impl Metrics {
             durations,
             rejections,
             mails,
+            secrets_unavailable,
         }
+    }
+
+    /// Records how many stored secrets cannot be used now.
+    pub fn set_secrets_unavailable(&self, count: usize) {
+        let _before = self
+            .secrets_unavailable
+            .set(i64::try_from(count).unwrap_or(i64::MAX));
     }
 
     /// Records what became of one mail. `result` must come from the fixed set of names in
@@ -216,6 +234,12 @@ impl Metrics {
     ),
 )]
 pub async fn render(State(state): State<AppState>) -> Response {
+    // Counted for every scrape: secrets change through the API and the command line. When the
+    // database does not answer, the last count stays, and the other metrics are still there.
+    if let Ok(secrets) = state.db(Database::secrets).await {
+        let count = unavailable(state.vault(), &secrets).len();
+        state.metrics().set_secrets_unavailable(count);
+    }
     match state.metrics().render() {
         Ok(text) => {
             let mut response = text.into_response();
@@ -277,6 +301,17 @@ mod tests {
         )));
         assert!(text.ends_with("# EOF\n"));
         assert_eq!(format!("{metrics:?}"), "Metrics");
+    }
+
+    #[test]
+    fn renders_the_number_of_unavailable_secrets() {
+        let metrics = Metrics::default();
+        let line = |count| format!("\nstuffcloud_secrets_unavailable {count}\n");
+        assert!(metrics.render().unwrap().contains(&line(0)));
+        metrics.set_secrets_unavailable(3);
+        assert!(metrics.render().unwrap().contains(&line(3)));
+        metrics.set_secrets_unavailable(1);
+        assert!(metrics.render().unwrap().contains(&line(1)));
     }
 
     #[test]

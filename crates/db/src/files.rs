@@ -1,7 +1,7 @@
 //! Who can read the database files (ADR 0020 addendum, #284).
 //!
-//! The database holds the TOTP secrets in plain base32 until the secret store of #152 exists
-//! (ADR 0020 decision 4), next to the password hashes. SQLite creates its files with mode 0644
+//! The database holds the TOTP secrets in plain base32 (ADR 0020 decision 4; the secrets of
+//! settings are encrypted, see [`secrets`](crate::Database::secrets)), next to the password hashes. SQLite creates its files with mode 0644
 //! minus the umask, so on a bind mount every user of the host could read them. On Unix,
 //! [`Database::open`](crate::Database::open) therefore
 //!

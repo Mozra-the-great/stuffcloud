@@ -126,3 +126,10 @@ path = "fuzz_targets/api_token.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "secrets_key_file"
+path = "fuzz_targets/secrets_key_file.rs"
+test = false
+doc = false
+bench = false

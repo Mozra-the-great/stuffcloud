@@ -243,7 +243,7 @@ jobs:
   # Sharded: every mutant of the app crate rebuilds it and runs its integration tests
   # (router, sockets, the binary as a process), which is too much for one runner. Each
   # shard tests every n-th mutant (round-robin: the slow ones of the app crate are dealt out evenly);
-  # together they cover all of them. The diff of a PR takes 6 shards, the full run 12.
+  # together they cover all of them. The diff of a PR takes 6 shards, the full run 16.
   # The profile `mutants` (Cargo.toml, .cargo/mutants.toml) builds incrementally. Its
   # CARGO_INCREMENTAL is set per step: the variable wins over the profile, and rust-cache sets it to 0.
   mutants:
@@ -253,7 +253,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: ${{ fromJSON(github.event_name == 'pull_request' && '[0, 1, 2, 3, 4, 5]' || '[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]') }}
+        shard: ${{ fromJSON(github.event_name == 'pull_request' && '[0, 1, 2, 3, 4, 5]' || '[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

@@ -68,10 +68,11 @@ and fails on a survivor, on a mutant without any test, and on an empty run.
   touches `scripts/ci/` or `pyproject.toml`, and on every push to `main`; the job never skips
   itself, on any other PR its steps pass with nothing to do. `deep-tests.yml` runs it
   every night and keeps the report (`mutmut-report`: summary, list of survivors with their diffs,
-  the per-file results) as an artifact. The full run is 4 561 mutants and takes about 22 minutes on
-  the four cores of a hosted runner (about 4.5 mutants per second; 46 mutants are endless loops
-  that end at mutmut's time limit and count as caught), plus about a minute of set-up and
-  coverage. That is why the PR job runs only when the helpers changed, and always the whole directory.
+  the per-file results) as an artifact. The full run is 4 561 mutants and took 10 minutes
+  with four processes (2026-12-23; 22 before). About 45 mutants are endless loops that end at mutmut's time limit
+  and count as caught. The limit is 15 times the time of the tests that reach the mutant, so the two tests that
+  scan the whole repository are left out of this run (`pyproject.toml`) and a new slow test makes it longer
+  than it looks. `ulimit -v` keeps a loop that fills a list from using up the memory of the runner. That is why the PR job runs only when the helpers changed, and always the whole directory.
 - **Locally** (mutmut needs `fork`: Linux, macOS or WSL, not native Windows):
   `python -m pip install --require-hashes --no-deps -r scripts/ci/requirements-mutmut.txt`, then
   `mutmut run && mutmut export-cicd-stats && python scripts/ci/mutation_gate.py` from the repository
@@ -104,6 +105,15 @@ and fails on a survivor, on a mutant without any test, and on an empty run.
   the licenses of every package a Dependabot PR adds before merging.
 - `coverage.py` (installed with mutmut) measures the line and branch coverage of the helpers in the
   same job (floor in `ci.yml`), which shows untested branches before the mutation run starts.
+
+### Mutation testing of the Rust code
+
+`cargo mutants --workspace --all-features` changes the code and expects a test to fail for every change. A pull
+request tests the changed lines (6 shards), a push to `main` and the nightly run test everything (16 shards).
+`.cargo/mutants.toml` selects the profile `mutants` of the root `Cargo.toml`: the test profile, built
+incrementally, without debug data and with optimised dependencies. Rebuilding was two thirds of the
+time: measured on 2026-12-23, the same shard of 216 mutants took 24 minutes instead of 51 with the same result for
+every mutant. `CARGO_INCREMENTAL=0` in the environment wins over the profile, so set it to 1 (CI does).
 
 ### Mutation testing of the TypeScript logic
 

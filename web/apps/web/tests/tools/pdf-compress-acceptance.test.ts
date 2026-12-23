@@ -95,8 +95,10 @@ describe('the scan-heavy file', () => {
 });
 
 describe('a scanned page of text in grey with a profile (issue #353)', () => {
-  it('becomes at least 60 percent smaller with every preset, and the letters stay above the floor of their preset', async () => {
-    const size = { width: 620, height: 874 };
+  const size = { width: 620, height: 874 };
+
+  /** The PDF with the page in it, and the page as a picture. */
+  async function greyScan(): Promise<{ original: Uint8Array<ArrayBuffer>; source: Raster }> {
     const page = scanPicture({ ...size, seed: 7001, gray: true });
     const samples = page.data.filter((_, at) => at % 4 === 0);
     const document = await PDFDocument.create();
@@ -125,21 +127,28 @@ describe('a scanned page of text in grey with a profile (issue #353)', () => {
         at % 4 === 3 ? 255 : (samples[at >> 2] ?? 0),
       ),
     };
-    for (const id of PRESET_IDS) {
+    return { original, source };
+  }
+  const scan = greyScan();
+
+  it.each(PRESET_IDS)(
+    'becomes at least 60 percent smaller with the preset %s, and the letters stay above its floor',
+    async (id) => {
+      const { original, source } = await scan;
       const output = await compressPdf(new Blob([original]), id, { codec: nodeCodec }, vi.fn());
       if (!output.ok) {
         throw new Error(output.issue);
       }
-      expect(output.bytes.length, id).toBeLessThanOrEqual(original.length * 0.4);
+      expect(output.bytes.length).toBeLessThanOrEqual(original.length * 0.4);
       const [after] = await decodedPictures(output.bytes);
-      expect(after, id).toBeDefined();
+      expect(after).toBeDefined();
       if (after !== undefined) {
         const reference = resizeRaster(source, after.width, after.height);
-        expect(psnr(reference, after), id).toBeGreaterThanOrEqual(PRESETS[id].minPsnr);
-        expect((after.width / size.width) * 300, id).toBeLessThanOrEqual(PRESETS[id].dpi + 1);
+        expect(psnr(reference, after)).toBeGreaterThanOrEqual(PRESETS[id].minPsnr);
+        expect((after.width / size.width) * 300).toBeLessThanOrEqual(PRESETS[id].dpi + 1);
       }
-    }
-  });
+    },
+  );
 });
 
 describe('the mixed file', () => {

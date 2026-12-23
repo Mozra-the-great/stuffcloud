@@ -269,3 +269,19 @@ of the addendum before this one are made more exact.
    would hold back honest people behind a NAT, and sparing them would take a second set of hashes in
    memory, for sessions that change with every login and rotation. Floods of whole requests are the
    business of the reverse proxy, which sees them before they cost anything.
+
+## Addendum: tokens that go with a create, and the command line before the first start (#348, 2026-12-23)
+
+1. **A create names the live tokens it ends.** It deletes the account's expired tokens with what they made
+   (point 1 of the addendum before this one). A child whose expiry a session had lifted outlives its
+   issuer on paper and still worked; it went with it without a word. It is now in `cascaded` of the
+   answer and of the dry run. The audit log had it already (`token.expired`).
+2. **The host's command line writes no token and no service account before the first start has
+   succeeded.** The bootstrap fills only an empty database. A `service-account put` after a first start
+   that had stopped at its bootstrap file made the database count as used, and the corrected start
+   left the instance without its first admin, its token and its settings. The commands now refuse as
+   long as the bootstrap is still to come, a dry run included; they still read. A database that holds
+   data, with or without the record of a bootstrap, can be written as before, so a repair stays
+   possible, and `reset-link` and `2fa-reset` need an account and thus never meet this case.
+   *Rejected:* only naming the consequence in the error of the failed start, because whoever does not
+   read it ends up without an admin all the same.

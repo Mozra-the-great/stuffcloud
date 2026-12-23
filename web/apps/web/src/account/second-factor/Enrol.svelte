@@ -114,7 +114,7 @@
 
   p {
     margin: 0 0 var(--k-space-3);
-    max-width: 60ch;
+    max-width: var(--k-prose-measure);
   }
 
   svg {

@@ -216,13 +216,13 @@
 
   .hint {
     margin: 0;
-    max-width: 60ch;
+    max-width: var(--k-prose-measure);
     font-size: var(--k-text-sm);
     color: var(--k-fg-muted);
   }
 
   p a {
     text-decoration: underline;
-    text-underline-offset: 3px;
+    text-underline-offset: var(--k-space-1);
   }
 </style>

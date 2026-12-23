@@ -285,3 +285,13 @@ of the addendum before this one are made more exact.
    possible, and `reset-link` and `2fa-reset` need an account and thus never meet this case.
    *Rejected:* only naming the consequence in the error of the failed start, because whoever does not
    read it ends up without an admin all the same.
+
+## Addendum: revoking or rotating an expired token (#357, 2026-12-23)
+
+1. **"Not found" has no side effect.** Revoking or rotating an expired token answered 404 and deleted it
+   with everything it had made, also a child that still worked because a session had lifted its expiry.
+   The row now stays for the purge or for the next create of the account, which names such a child.
+   Until then the expired token is refused, is in no list, and takes neither its name nor a place.
+2. **`cascaded` may name a token of another account**, in the answer of a create too, when the caller's
+   expired token had made it (an admin's token makes tokens of service accounts). That is meant: the
+   caller's write ended that token, and the answer to a revocation names the same ones.

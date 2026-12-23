@@ -166,7 +166,11 @@ pub struct SecondFactorState {
     /// When it was activated (RFC 3339, UTC); only when active.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub enabled_at: Option<String>,
-    /// How many passkeys the account has: with one, logging in needs it, or the password and a second factor.
+    /// How many passkeys the account has: with one, logging in needs it, or the password and a
+    /// second factor.
+    /// Always sent; optional in the schema because it came later (a client reads a missing one as
+    /// 0).
+    #[schema(required = false)]
     pub passkeys: u64,
     /// How many recovery codes are unused.
     pub recovery_codes_remaining: u64,

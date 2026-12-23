@@ -44,6 +44,9 @@ pub struct Features {
     pub mail: bool,
     /// Whether passkeys work at the app address: not when it is an IP address, or `http` anywhere
     /// but on localhost.
+    /// Always sent; optional in the schema because it came later (a client reads a missing one as
+    /// no passkeys).
+    #[schema(required = false)]
     pub passkeys: bool,
 }
 

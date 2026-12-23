@@ -1277,12 +1277,11 @@ fn the_operator_takes_the_mark_away() {
     assert_eq!(change, Change::Updated);
     assert_eq!(account, read(&db, "alice"));
     assert_eq!((account.admin_until, account.updated_at), (None, LATER));
+    let audited = [format!(" user.reset_allowed user:{} >", alice.id)];
+    assert_eq!(trail(&db, rows), audited);
     let (change, account) = allow("alice", false).unwrap();
     assert_eq!((change, account.updated_at), (Change::Unchanged, LATER));
-    assert_eq!(
-        trail(&db, rows),
-        [format!(" user.reset_allowed user:{} >", alice.id)]
-    );
+    assert_eq!(trail(&db, rows), audited, "nothing to tell");
     assert!(allow("robot", false).is_none() && allow("nobody", false).is_none());
     assert!(matches!(
         asked(&db, "alice", LATER).0,

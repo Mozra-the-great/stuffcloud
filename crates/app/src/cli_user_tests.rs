@@ -257,27 +257,29 @@ fn a_service_account_with_a_sleeping_token_is_one_to_check() {
 fn a_service_account_made_at_the_same_moment_is_not_missed() {
     let (_dir, env, db) = instance();
     let path = from_env(&env).unwrap().database_path();
-    let done = std::sync::atomic::AtomicBool::new(false);
-    let order = std::sync::atomic::Ordering::SeqCst;
-    let answers: Vec<Vec<String>> = std::thread::scope(|scope| {
+    // Both sides run the same number of rounds and panic only after them, so none waits for ever.
+    let start = std::sync::Barrier::new(2);
+    let answers: Vec<_> = std::thread::scope(|scope| {
         let _maker = scope.spawn(|| {
-            let other = Database::open(&path).unwrap();
-            for number in 0.. {
-                if done.load(order) {
-                    break;
+            let other = Database::open(&path);
+            let mut results = Vec::new();
+            for round in 0..20 {
+                let _leader = start.wait();
+                for number in 0..3 {
+                    let login = Login::parse(&format!("robot-{round}-{number}"));
+                    if let (Ok(other), Ok(login)) = (&other, login) {
+                        results.push(other.put_service_account(
+                            &login,
+                            Role::Admin,
+                            &Preconditions::default(),
+                            &operator_context(false),
+                        ));
+                    }
                 }
-                let login = Login::parse(&format!("robot-{number}")).unwrap();
-                let _made = other
-                    .put_service_account(
-                        &login,
-                        Role::Admin,
-                        &Preconditions::default(),
-                        &operator_context(false),
-                    )
-                    .unwrap();
             }
+            assert_eq!(results.iter().filter(|result| result.is_ok()).count(), 60);
         });
-        let mut put = |role| {
+        let put = |role| {
             let spec = AdminAccountSpec {
                 role,
                 state: AccountState::Active,
@@ -290,18 +292,19 @@ fn a_service_account_made_at_the_same_moment_is_not_missed() {
                 &Preconditions::default(),
                 &operator_context(false),
             )
-            .unwrap()
-            .service_accounts_to_check
         };
-        let answers = (0..20)
+        (0..20)
             .map(|_round| {
-                let _raised = put(Role::Admin);
-                put(Role::User)
+                let raised = put(Role::Admin);
+                let _leader = start.wait();
+                raised.and_then(|_raised| put(Role::User))
             })
-            .collect();
-        done.store(true, order);
-        answers
+            .collect()
     });
+    let answers: Vec<Vec<String>> = answers
+        .into_iter()
+        .map(|answer| answer.unwrap().service_accounts_to_check)
+        .collect();
     let mut made = 0;
     let mut expected = Vec::new();
     for row in db.audit_log().unwrap() {

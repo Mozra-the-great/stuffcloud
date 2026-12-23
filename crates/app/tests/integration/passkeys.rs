@@ -643,6 +643,7 @@ async fn every_refused_login_is_the_same_answer() {
     // A credential nobody has.
     let mut unknown = Authenticator::synced(APP_ORIGIN);
     unknown.user_handle = alice.key.user_handle.clone();
+    unknown.user_handle = alice.key.user_handle.clone();
     assert_refused(&log_in(&app, &mut unknown).await, "unknown credential");
     // An id that is no base64url.
     let options = login_options(&app, None).await;
@@ -948,6 +949,7 @@ async fn a_wrong_passkey_after_the_right_password_is_always_recorded() {
     let mut refused = alice.key.clone();
     refused.key = Key::es256();
     let mut unknown = Authenticator::synced(APP_ORIGIN);
+    unknown.user_handle = alice.key.user_handle.clone();
     for key in [&mut refused, &mut unknown] {
         let options = login_options(&app, challenge).await;
         let body = answer(&options, key);

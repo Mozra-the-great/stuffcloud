@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { readFileSync, statSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { readJpeg2000Header } from '../../src/tools/pdf-compress/jpeg2000.ts';
@@ -174,13 +174,12 @@ const compiled = compileFile(OPENJPEG_WASM_PATH);
 
 describe('the OpenJPEG file', () => {
   it('is the one of the installed package, with its size and its row in the register', () => {
-    expect(OPENJPEG_WASM_BYTES).toBe(statSync(OPENJPEG_WASM_PATH).size);
+    const file = readFileSync(OPENJPEG_WASM_PATH);
+    expect(OPENJPEG_WASM_BYTES).toBe(file.length);
     const row = readRepoFile('docs/THIRD-PARTY-ASSETS.md')
       .split('\n')
       .find((line) => line.includes('`openjpeg.wasm`'));
-    expect(row).toContain(
-      createHash('sha256').update(readFileSync(OPENJPEG_WASM_PATH)).digest('hex'),
-    );
+    expect(row).toContain(createHash('sha256').update(file).digest('hex'));
     expect(row).toContain('220 817');
     const { version } = JSON.parse(
       readFileSync(join(dirname(OPENJPEG_WASM_PATH), '..', 'package.json'), 'utf8'),

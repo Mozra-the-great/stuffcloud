@@ -242,6 +242,9 @@ describe('loading', () => {
       '/tools',
       '/login',
       '/account',
+      '/account/password',
+      '/register',
+      '/password-reset',
       '/tools/a',
     ]);
     expect(routes.map((route) => route.id)).toEqual([
@@ -249,9 +252,12 @@ describe('loading', () => {
       'tools',
       'login',
       'account',
+      'password',
+      'register',
+      'password-reset',
       'tool:a',
     ]);
-    for (const route of [...routes.slice(0, 4), notFound]) {
+    for (const route of [...routes.slice(0, 7), notFound]) {
       const module = await route.load();
       expect(typeof module.default).toBe('function');
     }

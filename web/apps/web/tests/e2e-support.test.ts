@@ -608,7 +608,13 @@ describe('the exemption for the account pages (#141, ADR 0028)', () => {
     rules(inspect(made, ORIGIN, [], new Navigations(), allowed));
 
   it('lets the account pages, and no others, call the API', () => {
-    expect(ACCOUNT_PAGES).toEqual(['/login', '/account']);
+    expect(ACCOUNT_PAGES).toEqual([
+      '/login',
+      '/register',
+      '/password-reset',
+      '/account',
+      '/account/password',
+    ]);
     for (const path of ACCOUNT_PAGES) {
       expect(check(call({ page: `${ORIGIN}${path}` })), path).toEqual([]);
     }

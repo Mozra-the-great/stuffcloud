@@ -152,6 +152,11 @@ grow by 4 to 7.4 KiB gzip (production, 67114 B to between 71146 and 74545 B), wh
 grows by 492 B (the header entry in two languages, two routes and the check of the login target) and has about 0.2 KiB left under the rule. `image-edit`
 needs no raise of its own: the 41 KiB of the #279 follow-ups cover it (41367 B in the unit-test build with both changes).
 
+Raised with the registration and password pages of #141 ([ADR 0030](adr/0030-link-secrets-and-password-pages.md)): the shell script from 75
+to 76 KiB, no tool. The unit-test build measures 76463 B before and 76820 B after, 20 B over the old budget; the production build
+67100 B before and 67466 B (65.88 KiB) after. The 0.35 KiB are the three routes, their paths and the names of the chunks and
+styles they load; the pages, their forms and all their texts are lazy chunks. The rule is the one above (76820 B plus 140 B, rounded up to a whole KiB).
+
 Raised for the picture kinds of #294 ([ADR 0022](adr/0022-pdf-compress.md), addendum): the assets of `pdf-compress` from 179 to 251 KiB. The
 tool reads JPEG 2000 now, which no browser but Safari does, with `openjpeg.wasm` of the installed `pdfjs-dist` (220817 B, 70345 B gzip); the rest is
 about 3 KiB of worker code (the readers for JPEG 2000 headers, indexed and CMYK pictures). `pnpm perf:build` measures 256401 B (250.39 KiB); plus the

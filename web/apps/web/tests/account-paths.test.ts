@@ -20,10 +20,25 @@ describe('the addresses of the account pages', () => {
   });
 
   it('mark the header entry on the login page and on everything of the account', () => {
-    for (const path of ['/login', '/account', '/account/password']) {
+    for (const path of [
+      '/login',
+      '/register',
+      '/password-reset',
+      '/account',
+      '/account/password',
+    ]) {
       expect(isAccountArea(path), path).toBe(true);
     }
-    for (const path of ['/', '/tools', '/accounts', '/login/x', '/tools/account', '/x/account/']) {
+    for (const path of [
+      '/',
+      '/tools',
+      '/accounts',
+      '/login/x',
+      '/register/x',
+      '/password-resets',
+      '/tools/account',
+      '/x/account/',
+    ]) {
       expect(isAccountArea(path), path).toBe(false);
     }
   });

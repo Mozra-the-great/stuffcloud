@@ -29,6 +29,8 @@ pub struct Parameter {
 }
 
 impl Parameter {
+    /// A parameter with its name and the rule of its value.
+    #[must_use]
     pub const fn new(name: &'static str, rule: &'static str) -> Self {
         Self { name, rule }
     }

@@ -1273,7 +1273,7 @@ mod tests {
         let errors = spec(&too_many, None).validate();
         assert_eq!(errors[0].code, FieldErrorCode::TooMany);
         assert_eq!(errors[0].pointer.as_str(), "/scopes");
-        assert_eq!(errors[0].detail, "19 scopes given, at most 18 are allowed");
+        assert_eq!(errors[0].detail, "21 scopes given, at most 20 are allowed");
         assert_eq!(errors.len(), 2, "and the duplicate");
     }
 

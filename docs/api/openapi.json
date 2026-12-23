@@ -1114,6 +1114,143 @@
         }
       }
     },
+    "/api/v1/admin/audit": {
+      "get": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "`GET /api/v1/admin/audit`.",
+        "operationId": "listAuditLog",
+        "parameters": [
+          {
+            "name": "actor",
+            "in": "query",
+            "description": "Only rows of this actor and of its sessions and tokens (`user:7`, `user:7/token:3`); `none`: rows without an actor",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "action",
+            "in": "query",
+            "description": "Only rows with this action, such as `user.disabled`",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "kind",
+            "in": "query",
+            "description": "Only rows about this kind of object, such as `user` or `settings`",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "key",
+            "in": "query",
+            "description": "Only rows about the object with this key",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "category",
+            "in": "query",
+            "description": "Only rows of this category: `resource` or `security`",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "from",
+            "in": "query",
+            "description": "Only rows from this time on (`2026-01-31T00:00:00Z`)",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "until",
+            "in": "query",
+            "description": "Only rows before this time",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Rows on the page, 1 to 200 (default 50)",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "after",
+            "in": "query",
+            "description": "Continue after the row with this id (`next` of the page before)",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A page of the audit log, newest first",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuditList"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid query (an unknown or repeated parameter, a value that is not allowed)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The account or token lacks the permission admin:audit:read",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/admin/invitations": {
       "get": {
         "tags": [
@@ -6681,6 +6818,90 @@
           }
         }
       },
+      "AuditList": {
+        "type": "object",
+        "description": "A page of the audit log.",
+        "required": [
+          "entries"
+        ],
+        "properties": {
+          "entries": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AuditRow"
+            },
+            "description": "The rows, newest first."
+          },
+          "next": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The value of `after` for the next page (older rows); absent on the last one."
+          }
+        }
+      },
+      "AuditRow": {
+        "type": "object",
+        "description": "A row of the audit log.",
+        "required": [
+          "id",
+          "at",
+          "action",
+          "kind",
+          "key",
+          "category"
+        ],
+        "properties": {
+          "action": {
+            "type": "string",
+            "description": "What happened, such as `updated` or `user.disabled`."
+          },
+          "actor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Who acted: `user:<id>`, with `/session` or `/token:<id>` when that is known, or `bootstrap`.\nAbsent: the operator on the host, or the app itself."
+          },
+          "after": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The value after it."
+          },
+          "at": {
+            "type": "string",
+            "description": "When it was written (RFC 3339, UTC)."
+          },
+          "before": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The value before a change of a role or a state."
+          },
+          "category": {
+            "type": "string",
+            "description": "`resource` (a resource changed) or `security` (logins, sessions, credentials, roles,\nrefusals)."
+          },
+          "id": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Row id; a later row has a higher one."
+          },
+          "key": {
+            "type": "string",
+            "description": "The key of the object: an internal id, or the name of a settings group."
+          },
+          "kind": {
+            "type": "string",
+            "description": "What it happened to: the kind of the object."
+          }
+        }
+      },
       "AuthenticatorRequirements": {
         "type": "object",
         "description": "What the authenticator has to be able to do.",
@@ -9350,7 +9571,7 @@
     },
     {
       "name": "admin",
-      "description": "Administration: the accounts of persons, invitations, reset links, every account's API tokens, service accounts and the state of the stored secrets (SPEC 6, 10.2 and 10.4)"
+      "description": "Administration: the accounts of persons, the audit log, invitations, reset links, every account's API tokens, service accounts and the state of the stored secrets (SPEC 6, 10.2 and 10.4)"
     },
     {
       "name": "settings",

@@ -157,6 +157,23 @@ export interface paths {
         readonly patch?: never;
         readonly trace?: never;
     };
+    readonly "/api/v1/admin/audit": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        /** `GET /api/v1/admin/audit`. */
+        readonly get: operations["listAuditLog"];
+        readonly put?: never;
+        readonly post?: never;
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
     readonly "/api/v1/admin/invitations": {
         readonly parameters: {
             readonly query?: never;
@@ -956,6 +973,46 @@ export interface components {
             readonly clientDataJSON: string;
             /** @description How the authenticator can be reached; unknown names are ignored. */
             readonly transports?: readonly string[];
+        };
+        /** @description A page of the audit log. */
+        readonly AuditList: {
+            /** @description The rows, newest first. */
+            readonly entries: readonly components["schemas"]["AuditRow"][];
+            /**
+             * Format: int64
+             * @description The value of `after` for the next page (older rows); absent on the last one.
+             */
+            readonly next?: number | null;
+        };
+        /** @description A row of the audit log. */
+        readonly AuditRow: {
+            /** @description What happened, such as `updated` or `user.disabled`. */
+            readonly action: string;
+            /**
+             * @description Who acted: `user:<id>`, with `/session` or `/token:<id>` when that is known, or `bootstrap`.
+             *     Absent: the operator on the host, or the app itself.
+             */
+            readonly actor?: string | null;
+            /** @description The value after it. */
+            readonly after?: string | null;
+            /** @description When it was written (RFC 3339, UTC). */
+            readonly at: string;
+            /** @description The value before a change of a role or a state. */
+            readonly before?: string | null;
+            /**
+             * @description `resource` (a resource changed) or `security` (logins, sessions, credentials, roles,
+             *     refusals).
+             */
+            readonly category: string;
+            /**
+             * Format: int64
+             * @description Row id; a later row has a higher one.
+             */
+            readonly id: number;
+            /** @description The key of the object: an internal id, or the name of a settings group. */
+            readonly key: string;
+            /** @description What it happened to: the kind of the object. */
+            readonly kind: string;
         };
         /** @description What the authenticator has to be able to do. */
         readonly AuthenticatorRequirements: {
@@ -3059,6 +3116,72 @@ export interface operations {
             };
             /** @description The server cannot open the secret of the authenticator app, because its secrets key is missing or another one (second-factor-unavailable): the code was not checked, nothing was counted */
             readonly 503: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readonly listAuditLog: {
+        readonly parameters: {
+            readonly query?: {
+                /** @description Only rows with this action, such as `user.disabled` */
+                readonly action?: string;
+                /** @description Only rows of this actor and of its sessions and tokens (`user:7`, `user:7/token:3`); `none`: rows without an actor */
+                readonly actor?: string;
+                /** @description Continue after the row with this id (`next` of the page before) */
+                readonly after?: number;
+                /** @description Only rows of this category: `resource` or `security` */
+                readonly category?: string;
+                /** @description Only rows from this time on (`2026-01-31T00:00:00Z`) */
+                readonly from?: string;
+                /** @description Only rows about the object with this key */
+                readonly key?: string;
+                /** @description Only rows about this kind of object, such as `user` or `settings` */
+                readonly kind?: string;
+                /** @description Rows on the page, 1 to 200 (default 50) */
+                readonly limit?: number;
+                /** @description Only rows before this time */
+                readonly until?: string;
+            };
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description A page of the audit log, newest first */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["AuditList"];
+                };
+            };
+            /** @description Invalid query (an unknown or repeated parameter, a value that is not allowed) */
+            readonly 400: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not authenticated */
+            readonly 401: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The account or token lacks the permission admin:audit:read */
+            readonly 403: {
                 headers: {
                     readonly [name: string]: unknown;
                 };

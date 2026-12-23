@@ -1489,7 +1489,7 @@ mod tests {
         assert_eq!(token.login.as_str(), DEFAULT_BOOTSTRAP_TOKEN_LOGIN);
         assert_eq!(token.days, DEFAULT_ADMIN_TOKEN_DAYS);
         assert_eq!(token.secret.expose(), boot_secret);
-        assert_eq!(token.scopes.len(), 9);
+        assert_eq!(token.scopes.len(), 10);
         assert!(token.scopes.iter().all(|scope| scope.level == Level::Write));
         assert!(!format!("{token:?}").contains(boot_secret.strip_prefix("sct_").unwrap()));
         // Without the file there is none.

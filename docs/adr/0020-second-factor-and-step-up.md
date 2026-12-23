@@ -621,3 +621,37 @@ gaps and are recorded here.
 - **No secret in `Debug`.** The requests and answers that carry a secret, a code, a challenge or a
   CSRF token print their other fields only, with a test for each type.
 - **One answer for a session that ended meanwhile**: 401 "the session has ended" from the step-up too.
+
+## Addendum: the later wait, proofs and pauses from the future (2026-12-23, #291, #331)
+
+- **Cap and pause: the wait that ends later is the answer** (refines the order of the #289 addendum:
+  locked, capped, paused). With 11 wrong codes in a row the pause can be 32 minutes while the
+  tenth-newest wrong code is a day old in one; the answer promised a check after a minute and the retry
+  ran into the pause. The lock still comes first, and an equal wait is reported as the cap.
+- **A reused right code counts as a wrong one**, in a row and in the rolling window. A code whose time
+  step was used already (a double click, a replay by somebody who saw it) is refused like any
+  wrong code and writes the same row. It is the conservative side: the server cannot tell the two
+  apart, and an exemption would tell a guesser that the code had been right.
+- **A proof from the future is withdrawn.** The #305 addendum says that a login in the future proves
+  nothing. It did again when its time came: a session begun while the clock ran ahead became fresh
+  for five minutes on that day, for whoever held it. A lookup that finds the deciding time (the
+  step-up, or the login when there is none) after now replaces it by a mark that never counts
+  (`NO_PROOF`), and the person steps up again. There is no tolerance: a clock that was corrected by a
+  second costs one step-up. *Limit:* only a lookup can see it. A session that nobody uses between the
+  correction and the time of its login is fresh then, for five minutes. Accepted: "log out everywhere"
+  ends it, and any request made with it before withdraws the proof.
+- **A wait is never longer than its rule**, also when the last failure lies in the future: it counts as
+  one of now, in memory and in the database, so the wait runs down from the next attempt. Before, a
+  clock that had run a year ahead kept an account or an app waiting for a year. The rows of the
+  rolling window keep their times: at most ten wrong codes made under a wrong clock hold the app back
+  until those times are a day old, and a recovery code or `2fa-reset` works.
+- **What "costs nothing" means** (corrects the #305 addendum in two details). An attempt that ends in an
+  error *answer* of the server costs neither the code nor a try. A client that hangs up or runs into
+  the time limit while the transaction is written gets no answer: the transaction may still commit,
+  so the code can be used up and the session started or rotated, and the attempt counts as a failure
+  in the throttles. And not every timestamp is made before the commit: the times of the new session
+  in the answer of a login are formatted after it. They come from the clock and the configured
+  timeouts, so it fails only for a clock beyond the year 9999.
+
+The tests: `crates/core/src/second_factor.rs` and `throttle.rs`, `crates/db/src/second_factor_tests.rs`
+and `auth_tests.rs`, `crates/app/src/throttle_tests.rs`, `crates/app/tests/integration/second_factor.rs`.

@@ -6,7 +6,8 @@
 //!   the session: a new token for a session is stored only when the request may bind one
 //!   ([`crate::auth::may_bind_csrf`]: same-origin, from the user, or without `Sec-Fetch-Site`).
 //! - `DELETE /auth/session` ends the current session (logout).
-//! - `DELETE /auth/sessions` ends every session of the account (logout everywhere);
+//! - `DELETE /auth/sessions` ends every session of the account (logout everywhere) and forgets the
+//!   failed step-ups they made ([`crate::throttle::Throttles::forget_sessions`], #331);
 //!   `?revoke_tokens=true` also revokes every API token of the account and what they made
 //!   (ADR 0023 addendum, #299). Tokens are kept by default: they are the account's automation, and
 //!   ending the sessions does not say they leaked.
@@ -270,6 +271,8 @@ async fn end_all_sessions(state: &AppState, request: Request<Body>) -> Result<Re
             }
         })
         .await?;
+    // Whoever made wrong attempts from one of them is out; the owner's next session starts clean.
+    state.accounts().throttles().forget_sessions(user_id);
     let mut response = Json(EndedSessions {
         ended: u64::try_from(ended).unwrap_or(u64::MAX),
         revoked_tokens: u64::try_from(revoked).unwrap_or(u64::MAX),

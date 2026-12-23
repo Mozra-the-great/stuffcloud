@@ -42,8 +42,8 @@ pub use accounts::{
     PasswordChange, PasswordLogin, PasswordRecord, Profile, Registration, ResetIssue, ResetOrigin,
 };
 pub use auth::{
-    NewSession, RoleChange, Rotation, Session, SessionLookup, TOUCH_INTERVAL_MS, TokenHash, User,
-    token_hash,
+    NewSession, PresentedSession, RoleChange, Rotation, Session, SessionLookup, TOUCH_INTERVAL_MS,
+    TokenHash, User, token_hash,
 };
 pub use caller::{ActingSession, Credential, CredentialKind};
 pub use migrate::{MIGRATIONS, Migration, MigrationReport};
@@ -132,6 +132,10 @@ pub enum DbError {
     /// The credential of the caller ended while the request ran ([`caller`]); nothing was written.
     #[error("the {} of the request has ended", .0.as_str())]
     CredentialEnded(CredentialKind),
+    /// The API token of the caller lost a permission while the request ran: its scopes were narrowed
+    /// or the role of its account was lowered ([`caller`]); nothing was written.
+    #[error("the API token of the request may do less than when the request was sent")]
+    PermissionsReduced,
     /// A thread panicked while it held the connection.
     #[error("the database connection is unusable after a panic")]
     Poisoned,
@@ -231,8 +235,39 @@ impl Database {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
+    use proptest::prelude::ProptestConfig;
+
     use super::*;
+
+    /// The configuration of a property test that opens a database file for every case: at least
+    /// `cases` of them, and more with `PROPTEST_CASES`, so CI and the nightly run reach these tests
+    /// too (#291). A case costs a thousand times one without a database, so they grow with the square
+    /// root: 4096 (a pull request, 16 times the 256 of proptest) means 4 times `cases`, 500 000 (the
+    /// nightly run) 44 times.
+    pub(crate) fn database_cases(cases: u32) -> ProptestConfig {
+        let config = ProptestConfig::default();
+        ProptestConfig {
+            cases: scaled(cases, config.cases),
+            ..config
+        }
+    }
+
+    /// `cases` times the square root of `wanted` / 256, at least `cases`.
+    fn scaled(cases: u32, wanted: u32) -> u32 {
+        cases.saturating_mul((wanted / 256).isqrt().max(1))
+    }
+
+    #[test]
+    fn the_cases_of_a_database_property_test_follow_the_environment() {
+        assert_eq!(scaled(24, 1), 24);
+        assert_eq!(scaled(24, 256), 24);
+        assert_eq!(scaled(24, 4096), 96);
+        assert_eq!(scaled(12, 500_000), 528);
+        assert_eq!(scaled(u32::MAX, 4096), u32::MAX);
+        let config = database_cases(24);
+        assert_eq!(config.cases, scaled(24, ProptestConfig::default().cases));
+    }
 
     #[test]
     fn opens_in_wal_mode_and_migrates() {
@@ -331,6 +366,10 @@ mod tests {
         assert_eq!(
             DbError::CredentialEnded(CredentialKind::Token).to_string(),
             "the API token of the request has ended"
+        );
+        assert_eq!(
+            DbError::PermissionsReduced.to_string(),
+            "the API token of the request may do less than when the request was sent"
         );
         assert_eq!(
             DbError::Corrupt("unknown role").to_string(),

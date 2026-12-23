@@ -11,10 +11,19 @@
 //!
 //! A credential is selected by its id **and** the hash of the token the request presented, as a
 //! token's own writes are since #317: a request made with an old token does nothing after a rotation.
+//!
+//! A token can also lose permissions and live on: its scopes are narrowed, or the role of its
+//! account is lowered. The request was let in with what the token could do then, so it carries those
+//! permissions ([`Credential::Token`]), and a write is refused with [`DbError::PermissionsReduced`]
+//! when the token no longer has every one of them (#334). Without it a service account could send
+//! `role: admin` for itself, hold the request open while it is demoted, and undo the demotion. A
+//! session needs no such list: a change of the role ends every session of the account in the same
+//! transaction ([`Database::set_role`]).
 
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
+use stuffcloud_core::scope::{Scopes, beyond};
 
-use crate::tokens::{ActingToken, acting_row};
+use crate::tokens::{ActingToken, acting_row, effective_scopes};
 use crate::{Database, DbError, TokenHash};
 
 /// The browser session that sends a write.
@@ -29,12 +38,18 @@ pub struct ActingSession {
 }
 
 /// What a request authenticated with.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Credential {
     /// A browser session.
     Session(ActingSession),
     /// An API token.
-    Token(ActingToken),
+    Token {
+        /// The token and the secret the request presented.
+        token: ActingToken,
+        /// What the token was allowed to do when the request was authenticated: its scopes within
+        /// the role of its account.
+        permissions: Scopes,
+    },
 }
 
 /// Which kind of credential ended while its request ran.
@@ -58,19 +73,18 @@ impl CredentialKind {
 }
 
 /// The caller of a handle and the time of its write.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub(crate) struct Acting {
     credential: Credential,
     now: i64,
 }
 
 impl Acting {
-    /// Refuses when the credential no longer holds.
+    /// Refuses when the credential no longer holds, or no longer allows what it did.
     fn check(&self, conn: &Connection) -> Result<(), DbError> {
-        let (kind, holds) = match &self.credential {
-            Credential::Session(session) => (
-                CredentialKind::Session,
-                self.now < session.expires_at
+        match &self.credential {
+            Credential::Session(session) => {
+                let holds = self.now < session.expires_at
                     && conn
                         .query_row(
                             "SELECT 1 FROM sessions WHERE id = ?1 AND token_hash = ?2",
@@ -78,17 +92,23 @@ impl Acting {
                             |_row| Ok(()),
                         )
                         .optional()?
-                        .is_some(),
-            ),
-            Credential::Token(token) => (
-                CredentialKind::Token,
-                acting_row(conn, token, self.now)?.is_some(),
-            ),
-        };
-        if holds {
-            Ok(())
-        } else {
-            Err(DbError::CredentialEnded(kind))
+                        .is_some();
+                if holds {
+                    Ok(())
+                } else {
+                    Err(DbError::CredentialEnded(CredentialKind::Session))
+                }
+            }
+            Credential::Token { token, permissions } => {
+                let row = acting_row(conn, token, self.now)?
+                    .ok_or(DbError::CredentialEnded(CredentialKind::Token))?;
+                let may = effective_scopes(&row.owner, &row.scopes);
+                if beyond(may.as_set(), permissions.iter()).is_empty() {
+                    Ok(())
+                } else {
+                    Err(DbError::PermissionsReduced)
+                }
+            }
         }
     }
 }
@@ -96,7 +116,8 @@ impl Acting {
 impl Database {
     /// The same database for the writes of a request that `credential` authenticated, at `now`:
     /// each of them is refused with [`DbError::CredentialEnded`], and changes nothing, when the
-    /// credential has ended by then (see the module documentation). Reads are not checked.
+    /// credential has ended by then, and with [`DbError::PermissionsReduced`] when it is a token
+    /// that may do less than it did (see the module documentation). Reads are not checked.
     #[must_use]
     pub fn acting_as(&self, credential: Credential, now: i64) -> Self {
         Self {

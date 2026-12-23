@@ -5,6 +5,7 @@ import { i18n } from '../i18n/index.ts';
 import { t } from '../i18n/pages/admin.ts';
 import { every, ROLES, stopOf, timeOf, type Role, type Stop } from './resources.ts';
 import { refusalOf, type Refusal } from './settings.ts';
+import { tokenOf, type ApiToken } from './tokens.ts';
 
 /** The accounts of people (#39, ADR 0033): the list, and changing the role or the state of one. */
 
@@ -12,6 +13,8 @@ export type State = components['schemas']['AccountState'];
 export const STATES = ['active', 'disabled'] as const satisfies readonly State[];
 
 export interface Person {
+  /** What the audit log names the account by. */
+  readonly id: number;
   readonly login: string;
   readonly email: string | undefined;
   readonly role: Role;
@@ -46,11 +49,15 @@ function personOf(entry: Readonly<Record<string, unknown>>): Person | undefined 
   if (role === undefined || state === undefined || !isRecord(meta)) {
     return undefined;
   }
-  const { login, etag, email } = meta;
+  const { id, login, etag, email } = meta;
   const created = timeOf(meta['created_at']);
-  return typeof login !== 'string' || typeof etag !== 'string' || created === undefined
+  return typeof id !== 'number' ||
+    typeof login !== 'string' ||
+    typeof etag !== 'string' ||
+    created === undefined
     ? undefined
     : {
+        id,
         login,
         email: typeof email === 'string' ? email : undefined,
         role,
@@ -130,6 +137,8 @@ export interface Outcome {
    * their tokens stay, also those this admin made (#399).
    */
   readonly toCheck: readonly string[];
+  /** The API tokens that `ended` counts. */
+  readonly tokens: readonly ApiToken[];
 }
 
 export type ChangeResult =
@@ -138,7 +147,9 @@ export type ChangeResult =
 function outcomeOf(reply: Reply | undefined): Outcome | undefined {
   const data = isRecord(reply?.data) ? reply.data : {};
   const { ended, service_accounts_to_check: toCheck } = data;
-  if (!isRecord(ended)) {
+  // Missing when there are none.
+  const revoked = every(data['affected_tokens'] ?? [], tokenOf);
+  if (!isRecord(ended) || revoked === undefined) {
     return undefined;
   }
   const { sessions, tokens, invitations } = ended;
@@ -149,6 +160,7 @@ function outcomeOf(reply: Reply | undefined): Outcome | undefined {
         kind: 'done',
         ended: { sessions, tokens, invitations },
         toCheck: Array.isArray(toCheck) ? toCheck.map(String) : [],
+        tokens: revoked,
       }
     : undefined;
 }

@@ -35,7 +35,7 @@ const accounts = (...roles: string[]): Response =>
   json({
     service_accounts: roles.map((role) => ({
       role,
-      meta: { login: 'backup-bot', etag: `"${role}"`, created_at: CREATED },
+      meta: { id: 7, login: 'backup-bot', etag: `"${role}"`, created_at: CREATED },
     })),
   });
 const token = (name: string, prefix = 'sct_11111111', owner = 'backup-bot'): object => ({
@@ -450,22 +450,38 @@ describe('service accounts', () => {
   it('changes the role of the version it shows', async () => {
     const opened = await list(
       (server) => {
-        server.on(`PUT ${PATH}`, 'lost', 'lost', STALE, json({ result: 'updated' }));
+        const asked = json({ result: 'updated', dry_run: true });
+        server.on(
+          `PUT ${PATH}`,
+          ...[asked, 'lost' as const, asked, 'lost' as const, asked, STALE],
+          json({ affected_tokens: [token('child', 'sct_22222222', 'bob')] }),
+          json({ result: 'updated' }),
+          STALE,
+        );
       },
       accounts('user'),
       accounts('user'),
       accounts('admin'),
+      accounts('moderator'),
       accounts('user'),
-      accounts('admin'),
+      accounts('user'),
     );
-    const change = async (): Promise<void> => {
+    const choose = async (role: string): Promise<void> => {
       await press(opened.user, 'Change role of backup-bot');
       expect(document.activeElement).toBe(await heading('Change role of backup-bot'));
-      await opened.user.selectOptions(screen.getByRole('combobox', { name: 'Role' }), 'admin');
-      await press(opened.user, 'Save');
+      await opened.user.selectOptions(screen.getByRole('combobox', { name: 'New role' }), role);
+      await press(opened.user, 'Continue');
+    };
+    const change = async (role = 'admin'): Promise<void> => {
+      await choose(role);
+      await screen.findByRole('heading', { level: 2, name: /^Give backup-bot the role/ });
+      await press(opened.user, 'Change role');
       await heading('Service accounts');
     };
     await press(opened.user, 'Change role of backup-bot');
+    await press(opened.user, 'Continue');
+    await screen.findByText('This is the role the account has.');
+    expect(document.activeElement).toBe(screen.getByRole('combobox', { name: 'New role' }));
     await press(opened.user, 'Cancel');
     await heading('Service accounts');
     expect(writes(opened)).toEqual([]);
@@ -474,13 +490,30 @@ describe('service accounts', () => {
     expect(opened.server.seen.at(-2)?.based).toBe('"user"');
     await change();
     await said('The role of backup-bot is changed.');
-    await change();
+    await change('user');
     await said(/changed in the meantime/);
-    await change();
+    // A lower role: which tokens go is known, which of its own lose rights is not.
+    await choose('user');
+    expect(document.activeElement).toBe(await heading('Give backup-bot the role User?'));
+    expect(screen.getByText(/^Its own tokens stay, but can do no more/)).toBeTruthy();
+    expect(
+      within(screen.getByRole('table', { name: 'These API tokens are revoked' })).getByText('bob'),
+    ).toBeTruthy();
+    expect(opened.server.seen.at(-1)).toMatchObject({
+      based: '"moderator"',
+      body: '{"role":"user"}',
+      url: expect.stringMatching(/\?dry_run=true$/) as string,
+    });
+    await press(opened.user, 'Change role');
     await waitFor(() => {
       expect(status()).toBe('The role of backup-bot is changed.');
     });
+    expect(opened.server.seen.at(-2)?.url).not.toContain('?');
     expect(alertText()).toBe('');
+    // The question is not asked about another version than the page shows.
+    await choose('admin');
+    await said(/changed in the meantime/);
+    await heading('Service accounts');
   });
 
   it('deletes one after a question', async () => {
@@ -532,7 +565,8 @@ describe('service accounts', () => {
         'PUT',
         async ({ user }: Opened): Promise<void> => {
           await press(user, 'Change role of backup-bot');
-          await press(user, 'Save');
+          await user.selectOptions(screen.getByRole('combobox', { name: 'New role' }), 'admin');
+          await press(user, 'Continue');
         },
       ],
       [

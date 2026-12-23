@@ -64,6 +64,9 @@ function scopeNameOf(path: string): string | undefined {
   if (parts[0] === 'account') {
     return 'pages/account';
   }
+  if (/^admin[\\/](?:audit\.ts|pages[\\/]AuditLog\.svelte)$/.test(relative(srcRoot, path))) {
+    return 'pages/audit';
+  }
   if (parts[0] === 'admin') {
     return 'pages/admin';
   }

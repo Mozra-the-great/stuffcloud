@@ -1,0 +1,21 @@
+import { t } from '../i18n/pages/admin.ts';
+
+/**
+ * Who did something, as the audit log names it (ADR 0035): `user:7`, with `/session` or `/token:3` when the
+ * credential is known, in words. What this page does not know is shown as it is.
+ */
+
+const ACTOR = /^user:(\d+)(?:\/(session)|\/token:(\d+))?$/;
+
+/** `name`: who the account is, when the page knows it; otherwise its number stands for it. */
+export function actorText(actor: string, name?: string): string {
+  const [, id, session, token] = ACTOR.exec(actor) ?? [];
+  if (id === undefined) {
+    return actor === 'bootstrap' ? t('admin.actor.bootstrap') : actor;
+  }
+  const who = name ?? t('admin.actor.account', { id });
+  if (token !== undefined) {
+    return t('admin.actor.token', { who, token });
+  }
+  return session === undefined ? who : t('admin.actor.session', { who });
+}

@@ -38,6 +38,8 @@ export interface Version<Value> {
   readonly value: Value | undefined;
   readonly etag: string | undefined;
   readonly changed: Date | undefined;
+  /** Whether it is managed as code: then a change by hand lasts until that is applied again (ADR 0010). */
+  readonly managed: boolean;
 }
 
 /** The server does not let this account do it. */
@@ -60,6 +62,8 @@ export type WriteResult<Value> =
       readonly change: Change;
       /** The group after the write (after a dry run: as it would be). */
       readonly version: Version<Value>;
+      /** The mark "managed as code" as the write left it; `undefined` when it did not change it. */
+      readonly marked: boolean | undefined;
     }
   /** The group is no longer the version the write was based on. */
   | { readonly kind: 'conflict' }
@@ -79,7 +83,21 @@ const CHANGES: readonly unknown[] = [
   'deleted',
 ] satisfies Change[];
 
-const NEVER_WRITTEN = { value: undefined, etag: undefined, changed: undefined } as const;
+const NEVER_WRITTEN = {
+  value: undefined,
+  etag: undefined,
+  changed: undefined,
+  managed: false,
+} as const;
+
+const MARK = '/meta/managed';
+
+/** What the differences of a write say about the mark "managed as code". */
+function markOf(diff: unknown): boolean | undefined {
+  const changes: readonly unknown[] = Array.isArray(diff) ? diff : [];
+  const mark = changes.find((change) => isRecord(change) && change['pointer'] === MARK);
+  return isRecord(mark) ? mark['after'] === true : undefined;
+}
 
 function versionOf<Value>(api: SettingsApi<Value>, data: unknown): Version<Value> | undefined {
   if (!isRecord(data) || !isRecord(data['meta']) || typeof data['meta']['etag'] !== 'string') {
@@ -93,6 +111,7 @@ function versionOf<Value>(api: SettingsApi<Value>, data: unknown): Version<Value
         value,
         etag: data['meta']['etag'],
         changed: Number.isNaN(changed.getTime()) ? undefined : changed,
+        managed: data['meta']['managed'] === true,
       };
 }
 
@@ -143,7 +162,7 @@ export async function writeSettings<Value>(
     const header = { 'If-Match': etag };
     reply = await session.write((client) => api.remove(client, { header, ...query }));
   } else {
-    return { kind: 'written', change: 'unchanged', version: base };
+    return { kind: 'written', change: 'unchanged', version: base, marked: undefined };
   }
   if (isProblem(reply?.error, 'step-up-required')) {
     return { kind: 'step-up-needed' };
@@ -161,7 +180,7 @@ export async function writeSettings<Value>(
     const change = data['result'] as Change;
     const version = change === 'deleted' ? NEVER_WRITTEN : versionOf(api, data['resource']);
     if (version !== undefined) {
-      return { kind: 'written', change, version };
+      return { kind: 'written', change, version, marked: markOf(data['diff']) };
     }
   }
   return refusalOf(reply);

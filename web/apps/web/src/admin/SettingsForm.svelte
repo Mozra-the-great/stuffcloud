@@ -165,12 +165,23 @@
     }
   }
 
-  function done(intent: Intent, version: Version<Value>, unchanged = false): void {
+  /** `marked`: what the write made of the mark "managed as code", when it changed it. */
+  function done(
+    intent: Intent,
+    version: Version<Value>,
+    unchanged = false,
+    marked?: boolean,
+  ): void {
+    // A reset removes the mark with the setting.
+    const mark = intent === 'reset' && base?.managed === true ? false : marked;
     clear();
     adopt(version);
     previewed = false;
     result = () =>
-      t(unchanged ? 'admin.unchanged' : intent === 'reset' ? 'admin.resetDone' : 'admin.saved');
+      [
+        t(unchanged ? 'admin.unchanged' : intent === 'reset' ? 'admin.resetDone' : 'admin.saved'),
+        ...(mark === undefined ? [] : [t(mark ? 'admin.managed.set' : 'admin.managed.cleared')]),
+      ].join(' ');
   }
 
   /** Shows what the server did not take; the field to go on in. Without a field it is no mistake of the visitor. */
@@ -203,7 +214,7 @@
         phase = 'form';
       } else {
         const back = phase !== 'form';
-        done(intent, answer.version, answer.change === 'unchanged');
+        done(intent, answer.version, answer.change === 'unchanged', answer.marked);
         if (back) {
           await show('form');
         }
@@ -337,6 +348,9 @@
     {:else if phase === 'ask-reset'}
       <h2 tabindex="-1" bind:this={heading}>{t('admin.askReset')}</h2>
       <p>{t(resetWhat)}</p>
+      {#if base.managed}
+        <p>{t('admin.managed.reset')}</p>
+      {/if}
       <div class="actions">
         <Button
           variant="danger"
@@ -381,6 +395,9 @@
               date: i18n.date(base.changed, { dateStyle: 'medium', timeStyle: 'short' }),
             })}
       </p>
+      {#if base.managed}
+        <p>{t('admin.managed.hint')}</p>
+      {/if}
       <AccountForm
         labelledby={headingId}
         submit={t('admin.save')}

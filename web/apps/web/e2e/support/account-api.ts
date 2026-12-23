@@ -34,6 +34,8 @@ export interface MockToken {
   readonly expires: string | null;
   /** The name of the token (of the same account) that made it. */
   readonly madeBy?: string;
+  /** The login name of the other account whose credential made it. */
+  readonly maker?: string;
   readonly prefix?: string;
   readonly version?: number;
 }
@@ -124,6 +126,9 @@ export interface MockPerson {
   readonly former?: boolean;
 }
 
+/** A row of the audit log. */
+export type MockEntry = Body<'AuditEntryDocument'>;
+
 interface NewPasskey {
   readonly ceremony: string;
   readonly name: string;
@@ -154,6 +159,8 @@ export class AccountApi {
   smtpMoved = false;
   /** The numbers of the pending invitations, and whom they are for. */
   readonly invitations = new Map<number, string | undefined>();
+  /** Who made them, where it was no operator on the host. */
+  readonly invitedBy = new Map<number, { created_by: string; actor: string }>();
   /** The service accounts: their role, and the version of it. */
   readonly services = new Map<string, { role: Body<'Role'>; version: number }>();
   /** The accounts of people, and how many of them the server puts on a page. */
@@ -171,6 +178,11 @@ export class AccountApi {
   peoplePerPage = 50;
   /** The API tokens of all accounts. */
   tokens: MockToken[] = [];
+  /** The audit log, newest first, and how many of its rows the server looks at for one answer. */
+  audit: MockEntry[] = [];
+  auditScan = 1000;
+  /** The settings groups that a configuration file holds. */
+  readonly managed = new Set<Group>();
   /** Whether the instance sends mail. */
   mail = true;
   /** Whether the session has confirmed its password or a passkey lately; a password change needs that. */
@@ -294,7 +306,7 @@ export class AccountApi {
     if (method !== undefined && group !== undefined) {
       return this.#setting(method, group as Group, request);
     }
-    if (/^[A-Z]+ \/admin\/(?:invitations|service-accounts|tokens|users)\b/.test(operation)) {
+    if (/^[A-Z]+ \/admin\/(?:audit|invitations|service-accounts|tokens|users)\b/.test(operation)) {
       return this.#administer(operation, request);
     }
     switch (operation) {
@@ -362,6 +374,9 @@ export class AccountApi {
     }
     const [method = '', path = ''] = operation.split(' ');
     const [, , area, first = '', , name, rotate] = path.split('/');
+    if (area === 'audit') {
+      return this.#log(new URL(request.url()).searchParams);
+    }
     if (area === 'invitations') {
       return this.#invite(method, first, request);
     }
@@ -378,13 +393,70 @@ export class AccountApi {
       const listed = this.tokens.filter(({ owner }) => area === 'tokens' || owner === first);
       return { status: 200, body: { tokens: listed.map((token) => this.#token(token)) } };
     }
-    return this.#changeToken(method, first, name ?? '', rotate !== undefined, request);
+    if (name === undefined) {
+      return this.#revokeAll(first, request);
+    }
+    return this.#changeToken(method, first, name, rotate !== undefined, request);
+  }
+
+  /** The number of an account, as the audit log has it. */
+  #id(login: string): number {
+    const person = this.people.findIndex((one) => one.login === login);
+    return person >= 0 ? person + 1 : [...this.services.keys()].indexOf(login) + 21;
+  }
+
+  /** The audit log (ADR 0035): an answer ends after `auditScan` rows, found or not. */
+  #log(query: URLSearchParams): Answer {
+    const [actor, from, until, after] = ['actor', 'from', 'until', 'after'].map(
+      (name) => query.get(name) ?? '',
+    );
+    const rest = this.audit.filter(({ id }) => after === '' || id < Number(after));
+    const seen = rest.slice(0, this.auditScan);
+    const found = seen.filter(
+      (row) =>
+        (actor === '' ||
+          (actor === 'none'
+            ? (row.actor ?? '') === ''
+            : `${row.actor ?? ''}/`.startsWith(`${actor ?? ''}/`))) &&
+        (['action', 'kind', 'key', 'category'] as const).every((name) =>
+          [null, row[name]].includes(query.get(name)),
+        ) &&
+        (from === '' || row.at >= (from ?? '')) &&
+        (until === '' || row.at < (until ?? '')),
+    );
+    const last = seen.at(-1);
+    return {
+      status: 200,
+      body: { entries: found, ...(rest.length > seen.length && last ? { next: last.id } : {}) },
+    };
+  }
+
+  /** The tokens that the account made for others: they go with its rights. */
+  #affected(login: string, dry: boolean): object {
+    const gone = this.tokens.filter(({ maker }) => maker === login);
+    if (!dry) {
+      this.tokens = this.tokens.filter((one) => !gone.includes(one));
+    }
+    return gone.length === 0 ? {} : { affected_tokens: gone.map((one) => this.#token(one)) };
+  }
+
+  #revokeAll(owner: string, request: Request): Answer {
+    const dry = new URL(request.url()).searchParams.get('dry_run') === 'true';
+    const gone = this.tokens.filter((one) => one.owner === owner || one.maker === owner);
+    if (!dry) {
+      this.tokens = this.tokens.filter((one) => !gone.includes(one));
+    }
+    return {
+      status: 200,
+      body: { dry_run: dry, revoked: gone.length, tokens: gone.map((one) => this.#token(one)) },
+    };
   }
 
   #invite(method: string, id: string, request: Request): Answer {
     const view = ([number, email]: readonly [number, string | undefined]): object => ({
       id: number,
       ...(email === undefined ? {} : { email }),
+      ...this.invitedBy.get(number),
       created_at: '2026-12-22T12:00:00Z',
       expires_at: '2026-12-29T12:00:00Z',
     });
@@ -400,6 +472,10 @@ export class AccountApi {
     }
     const number = Math.max(0, ...this.invitations.keys()) + 1;
     this.invitations.set(number, email ?? undefined);
+    this.invitedBy.set(number, {
+      created_by: ALICE.login,
+      actor: `user:${String(this.#id(ALICE.login))}/session`,
+    });
     return {
       status: 201,
       body: {
@@ -478,6 +554,7 @@ export class AccountApi {
         dry_run: dry,
         diff: [],
         ended: { sessions: stored.sessions, tokens: 0, invitations: 0 },
+        ...this.#affected(login, dry),
         resource: this.#account(written),
         ...(leaving && toCheck.length > 0
           ? { service_accounts_to_check: toCheck.map(([name]) => name) }
@@ -491,7 +568,7 @@ export class AccountApi {
       role,
       state,
       meta: {
-        id: 9,
+        id: this.#id(login),
         login,
         etag: `"v${String(version)}"`,
         ...(email === undefined ? {} : { email }),
@@ -538,12 +615,17 @@ export class AccountApi {
     const view = (one: string): object => ({
       role: this.services.get(one)?.role,
       meta: {
-        id: 7,
+        id: this.#id(one),
         login: one,
         etag: `"v${String(this.services.get(one)?.version)}"`,
         created_at: '2026-12-20T12:00:00Z',
       },
     });
+    if (method === 'GET' && login !== '') {
+      return this.services.has(login)
+        ? { status: 200, body: view(login) }
+        : problem(404, 'not-found');
+    }
     if (method === 'GET') {
       return { status: 200, body: { service_accounts: [...this.services.keys()].map(view) } };
     }
@@ -560,6 +642,17 @@ export class AccountApi {
       return { status: 200, body: { result: 'deleted', dry_run: false, diff: [] } };
     }
     const { role } = request.postDataJSON() as Body<'ServiceAccountSpec'>;
+    const dry = new URL(request.url()).searchParams.get('dry_run') === 'true';
+    const affected =
+      stored !== undefined && role !== 'admin' && role !== stored.role
+        ? this.#affected(login, dry)
+        : {};
+    if (dry) {
+      return {
+        status: 200,
+        body: { result: 'updated', dry_run: true, diff: [], resource: view(login), ...affected },
+      };
+    }
     this.services.set(login, { role, version: (stored?.version ?? 0) + 1 });
     return {
       status: stored === undefined ? 201 : 200,
@@ -568,6 +661,7 @@ export class AccountApi {
         dry_run: false,
         diff: [],
         resource: view(login),
+        ...affected,
       },
     };
   }
@@ -613,6 +707,35 @@ export class AccountApi {
       const beyond = scopes.findIndex((scope) => scope.startsWith('admin:') && !allowed);
       if (beyond >= 0) {
         return wrongField(`scopes/${String(beyond)}`);
+      }
+      if (stored !== undefined) {
+        const narrowed = this.tokens.filter(
+          (one) =>
+            one.owner === owner &&
+            one.madeBy === name &&
+            one.scopes.some((scope) => !scopes.includes(scope)),
+        );
+        const changed: MockToken = {
+          ...stored,
+          scopes,
+          expires: expires ?? null,
+          version: (stored.version ?? 1) + 1,
+        };
+        if (!dry) {
+          this.tokens = this.tokens
+            .filter((one) => !narrowed.includes(one))
+            .map((one) => (one === stored ? changed : one));
+        }
+        return {
+          status: 200,
+          body: {
+            result: 'updated',
+            dry_run: dry,
+            diff: [],
+            resource: this.#token(changed),
+            ...(narrowed.length === 0 ? {} : { cascaded: narrowed.map((one) => this.#token(one)) }),
+          },
+        };
       }
       const made: MockToken = { owner, name, scopes, expires: expires ?? null };
       this.tokens = [...this.tokens, made];
@@ -728,6 +851,7 @@ export class AccountApi {
               },
             }
           : {}),
+        ...(this.managed.has(group) ? { managed: true } : {}),
         id: 'e'.repeat(8),
         etag: `"v${String(value.version)}"`,
         created_at: '2026-12-01T08:00:00Z',
@@ -763,6 +887,7 @@ export class AccountApi {
     const dry = new URL(request.url()).searchParams.get('dry_run') === 'true';
     if (method === 'DELETE') {
       if (!dry) {
+        this.managed.delete(group);
         this.write(group, undefined);
       }
       return { status: 200, body: { result: 'deleted', dry_run: dry, diff: [] } };

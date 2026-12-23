@@ -28,6 +28,7 @@
   } from '../people.ts';
   import { ROLE_TEXTS, ROLES, type Role } from '../resources.ts';
   import Step from '../Step.svelte';
+  import TokenTable from '../TokenTable.svelte';
 
   /** The accounts of people: finding one, its role, and whether it can be used. */
   let { session, login, onsignedout, onforbidden }: AdminPageProps = $props();
@@ -263,6 +264,7 @@
             { key: 'state', label: t('admin.people.state') },
             { key: 'factor', label: t('admin.people.factor') },
             { key: 'created', label: t('admin.list.created') },
+            { key: 'id', label: t('admin.list.id') },
             { key: 'person', label: t('admin.list.actions'), labelHidden: true },
           ]}
           rows={items.map((person) => ({
@@ -274,6 +276,7 @@
             state: t(STATE_TEXTS[person.state]),
             factor: t(person.secondFactor ? 'admin.people.yes' : 'admin.people.no'),
             created: i18n.date(person.created, { dateStyle: 'medium' }),
+            id: String(person.id),
             person,
           }))}
         >
@@ -408,6 +411,9 @@
         </p>
         {#if outcome.ended.tokens > 0}
           <p>{t('admin.people.tokensWhat')}</p>
+        {/if}
+        {#if outcome.tokens.length > 0}
+          <TokenTable caption={t('admin.people.willGo')} tokens={outcome.tokens} />
         {/if}
         {#if isDemotion(change)}
           <p>{t('admin.people.hostOnly', { login: change.person.login })}</p>

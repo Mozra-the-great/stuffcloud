@@ -69,13 +69,18 @@ async fn an_admin_reads_filters_and_pages() {
     assert!(whole.get("next").is_none());
     let mut paged = Vec::new();
     let mut query = "?limit=2".to_owned();
-    loop {
+    let mut ended = false;
+    for _page in 0..=whole["entries"].as_array().unwrap().len() {
         let page = read(&query).await.json();
         paged.extend(page["entries"].as_array().unwrap().clone());
-        let Some(next) = page.get("next") else { break };
+        let Some(next) = page.get("next") else {
+            ended = true;
+            break;
+        };
         query = format!("?limit=2&after={next}");
         let _more = login(&app, "alice", "a wrong passphrase").await;
     }
+    assert!(ended, "the pages do not end");
     assert_eq!(Value::Array(paged), whole["entries"]);
     // Ids and fixed names only.
     for private in ["alice", "example.com", "root", "argon2"] {

@@ -369,15 +369,19 @@ proptest! {
             limit,
         };
         let mut found = Vec::new();
-        loop {
+        let mut ended = false;
+        // Every page but the last moves on by at least one id, so the end is never far.
+        for _page in 0..=rows.len() {
             let page = db.audit_page_within(&query, span).unwrap();
             prop_assert!(page.entries.len() <= usize::from(limit));
             found.extend(page.entries.iter().map(|entry| entry.id));
-            if page.next.is_none() {
+            ended = page.next.is_none();
+            if ended {
                 break;
             }
             query.after = page.next;
         }
+        prop_assert!(ended, "the pages do not end");
         prop_assert_eq!(found, expected);
     }
 }

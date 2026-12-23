@@ -176,6 +176,10 @@ describe('what is shown', () => {
     expect(scene === undefined ? undefined : scanTest(scene, URI)).toBe(true);
   });
 
+  it('draws it plain, the background and the modules only: no mascot takes room from the code', () => {
+    expect(qrScene(URI)?.layers).toHaveLength(2);
+  });
+
   it('has no picture for what does not fit', () => {
     expect(qrScene('x'.repeat(4001))).toBeUndefined();
   });

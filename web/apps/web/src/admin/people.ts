@@ -121,14 +121,23 @@ export type Ended = components['schemas']['AdminAccountEnded'];
 /** Rules that protect the instance and the person who works here (docs/api/problems.md). */
 const RULES = [{ kind: 'last-admin' }, { kind: 'own-account' }] as const;
 
-export type ChangeResult =
-  | { readonly kind: 'done'; readonly ended: Ended }
-  | { readonly kind: 'last-admin' }
-  | { readonly kind: 'own-account' }
-  | Stop;
+/** What the server says about a change it made, or would make. */
+export interface Outcome {
+  readonly kind: 'done';
+  readonly ended: Ended;
+  /**
+   * When an admin loses the role or is disabled: the service accounts with more than the role `user`. They and
+   * their tokens stay, also those this admin made (#399).
+   */
+  readonly toCheck: readonly string[];
+}
 
-function endedOf(reply: Reply | undefined): Ended | undefined {
-  const ended = isRecord(reply?.data) ? reply.data['ended'] : undefined;
+export type ChangeResult =
+  Outcome | { readonly kind: 'last-admin' } | { readonly kind: 'own-account' } | Stop;
+
+function outcomeOf(reply: Reply | undefined): Outcome | undefined {
+  const data = isRecord(reply?.data) ? reply.data : {};
+  const { ended, service_accounts_to_check: toCheck } = data;
   if (!isRecord(ended)) {
     return undefined;
   }
@@ -136,7 +145,11 @@ function endedOf(reply: Reply | undefined): Ended | undefined {
   return typeof sessions === 'number' &&
     typeof tokens === 'number' &&
     typeof invitations === 'number'
-    ? { sessions, tokens, invitations }
+    ? {
+        kind: 'done',
+        ended: { sessions, tokens, invitations },
+        toCheck: Array.isArray(toCheck) ? toCheck.map(String) : [],
+      }
     : undefined;
 }
 
@@ -156,12 +169,16 @@ export async function changePerson(
       body: { role, state },
     }),
   );
-  const ended = endedOf(reply);
-  if (ended !== undefined) {
-    return { kind: 'done', ended };
+  const outcome = outcomeOf(reply);
+  if (outcome !== undefined) {
+    return outcome;
   }
   const rule = RULES.find(({ kind }) => isProblem(reply?.error, kind));
   return rule ?? stopOf(reply);
+}
+
+function listed(parts: readonly string[]): string {
+  return new Intl.ListFormat(i18n.locale, { style: 'long', type: 'conjunction' }).format(parts);
 }
 
 /** What ends, in words; `undefined` when nothing does. */
@@ -171,22 +188,15 @@ export function endedText({ sessions, tokens, invitations }: Ended): string | un
     ...(tokens === 0 ? [] : [t('admin.people.tokens', { count: tokens })]),
     ...(invitations === 0 ? [] : [t('admin.people.invitations', { count: invitations })]),
   ];
-  return parts.length === 0
-    ? undefined
-    : new Intl.ListFormat(i18n.locale, { style: 'long', type: 'conjunction' }).format(parts);
+  return parts.length === 0 ? undefined : listed(parts);
+}
+
+/** The service accounts to look at, in words; `undefined` when there are none. */
+export function toCheckText(logins: readonly string[]): string | undefined {
+  return logins.length === 0 ? undefined : t('admin.people.services', { logins: listed(logins) });
 }
 
 /** Whether the change takes the role admin away. */
 export function isDemotion({ person, role }: Change): boolean {
   return person.role === 'admin' && role !== 'admin';
-}
-
-/**
- * Whether the person may have made service accounts that outlive the change (#399): only an admin can make
- * one, and neither a lower role nor disabling the account ends it.
- */
-export function leavesServices(change: Change): boolean {
-  const { person, state } = change;
-  const disabling = person.state === 'active' && state === 'disabled';
-  return isDemotion(change) || (disabling && (person.role === 'admin' || person.formerAdmin));
 }

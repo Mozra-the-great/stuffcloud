@@ -307,6 +307,7 @@ export const en = {
   'admin.people.previous': 'Previous page',
   'admin.people.next': 'Next page',
   'admin.people.email': 'E-mail address',
+  'admin.people.noEmail': 'None',
   'admin.people.factor': 'Second factor',
   'admin.people.yes': 'Yes',
   'admin.people.no': 'No',
@@ -345,7 +346,7 @@ export const en = {
   'admin.people.hostOnly':
     'From then on, a link for a new password comes only from the operator, on the machine of the server: stuffcloud-app reset-link {login}. Neither this page nor a mail makes one, until the operator allows it again: stuffcloud-app user allow-reset-links {login}.',
   'admin.people.services':
-    'Service accounts this person has made stay, with their tokens, and can still do what their role allows. If somebody else got into the account, look at them too.',
+    'These service accounts and their tokens stay, even if this person made them: {logins}. If somebody else may have got into the account, check them.',
   'admin.people.toServices': 'To the service accounts',
   'admin.people.roleDone': '{login} has the role {role} now.',
   'admin.people.disableDone': '{login} is disabled.',
@@ -740,6 +741,7 @@ export const de: Readonly<Record<keyof typeof en, Message>> = {
   'admin.people.previous': 'Vorige Seite',
   'admin.people.next': 'Nächste Seite',
   'admin.people.email': 'E-Mail-Adresse',
+  'admin.people.noEmail': 'Keine',
   'admin.people.factor': 'Zweiter Faktor',
   'admin.people.yes': 'Ja',
   'admin.people.no': 'Nein',
@@ -778,7 +780,7 @@ export const de: Readonly<Record<keyof typeof en, Message>> = {
   'admin.people.hostOnly':
     'Einen Link für ein neues Passwort gibt es ab dann nur noch vom Betreiber, auf dem Rechner des Servers: stuffcloud-app reset-link {login}. Weder diese Seite noch eine Mail erstellt einen, bis der Betreiber es wieder erlaubt: stuffcloud-app user allow-reset-links {login}.',
   'admin.people.services':
-    'Dienstkonten, die diese Person erstellt hat, bleiben mit ihren Tokens und können weiter, was ihre Rolle erlaubt. Wenn jemand anderes in das Konto gekommen ist, sieh dir auch diese an.',
+    'Diese Dienstkonten und ihre Tokens bleiben, auch wenn diese Person sie erstellt hat: {logins}. Prüfe sie, wenn vielleicht jemand anderes in das Konto gekommen ist.',
   'admin.people.toServices': 'Zu den Dienstkonten',
   'admin.people.roleDone': '{login} hat jetzt die Rolle {role}.',
   'admin.people.disableDone': '{login} ist gesperrt.',

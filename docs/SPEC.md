@@ -427,7 +427,7 @@ Authentication
   answer is looked up the same way. "Preview" is a dry run, "Reset to the default" is the `DELETE`, after a question. The
   password of the mail server is a reference, a new value, the stored one or none; only the time it was set is shown,
   what is typed is in the memory of the page only, and without a key for secrets the field is off and says why.
-  The pages for the user list and the audit log (their API exists) are not built yet.
+  The page for the audit log (its API exists) is not built yet.
 - Admin area, part 2 (#39): `/admin/invitations` (list, create, withdraw), `/admin/reset-link` (a link for one account, by its
   login name), `/admin/service-accounts` (list, create, role, delete, and the tokens of one: create, rotate, revoke) and
   `/admin/tokens` (the tokens of all accounts, which can only be revoked there). A link or secret is shown once, in the step
@@ -435,6 +435,11 @@ Authentication
   is another one (`412`) nothing is done and the list is read again. Before a token is revoked or rotated, a dry run says
   which others go with it. After a lost answer the list says what became of it, and when a link or secret was made that
   nobody has, the page says so.
+- Admin area, part 3 (#39): `/admin/users` lists the accounts of persons (search, role, state, page by page), gives a role,
+  disables and enables. Every change is a dry run first, after the step-up: the page says what ends, that the reset links of a
+  former admin come only from the host (ADR 0037) and which service accounts stay and should be looked at
+  (`service_accounts_to_check`, #399). The own account has no buttons, and the refusal for the last admin is explained. After
+  a lost answer the account itself is read. `/admin/tools` has a switch per tool of the build (settings group `tools`, ADR 0038).
 - A request writes only while its session or API token still holds: the write transaction looks it
   up again, and one that was ended, revoked, rotated or expired while the request ran (its body
   arrived slowly, say) gets 401 and changes nothing, an idempotent write or a dry run included (#327).
@@ -474,8 +479,8 @@ and search keywords, sticker, lazy-loaded entry, `runsIn: client|server`, requir
 capabilities, size budget; ADR 0012). The registry builds navigation, search and routes from the
 manifests, and a manifest that breaks the schema fails the build. Tools can be switched off,
 for a build in `tools.config.json` and by an admin in the settings group `tools` (`disabled`: a list of ids, public `GET`,
-`admin:settings:write` to change it; ADR 0038). Both only take tools away, and the app never waits for the setting (it does
-not read it yet). All v1 tools run **client-side**; nothing is
+`admin:settings:write` to change it; ADR 0038). Both only take tools away, and the app never waits for the setting: it
+draws with the last answer it knows and asks once after that. All v1 tools run **client-side**; nothing is
 uploaded: the schema requires `fileContent: "stays-in-browser"` and refuses `runsIn: "server"`.
 
 Library candidates (license must be verified per version before adoption):
@@ -937,7 +942,7 @@ On every PR and push (`ci.yml`):
 | `mutation-python` | `mutmut` over every `scripts/ci/*.py` (when a PR touches them, and on `main`), with line and branch coverage of the helpers first; `scripts/ci/mutation_gate.py` fails on a surviving mutant (ADR 0007, addendum) |
 | `web-mutants` | StrykerJS over the scoped `.ts` files of `web/apps/web` (`src/tools`, `src/pdf`, `src/images`, `src/account`) and `web/packages/tools` that the PR changes, with `--incremental`; any surviving mutant fails; never skips itself (ADR 0007, addendum) |
 | `fuzz` | every cargo-fuzz target for 2 minutes with AddressSanitizer, starting from the committed seeds and the nightly corpus |
-| `e2e` | Playwright in Chromium and Firefox against the built app: app shell, tool registry, worker pool in a real browser, and the privacy test (no request carries file content, no request leaves the own origin or is anything but a `GET` of an own asset, apart from the three narrow exemptions of the offline service worker, ADR 0017, the page's `fetch` of the season setting `/api/v1/settings/appearance`, ADR 0016 addendum, and the calls of the account pages to the mocked API, ADR 0028); no retries; axe joins with T-05 |
+| `e2e` | Playwright in Chromium and Firefox against the built app: app shell, tool registry, worker pool in a real browser, and the privacy test (no request carries file content, no request leaves the own origin or is anything but a `GET` of an own asset, apart from the three narrow exemptions of the offline service worker, ADR 0017, the page's `fetch` of the season setting `/api/v1/settings/appearance`, ADR 0016 addendum, and of the tool switches `/api/v1/settings/tools`, ADR 0038, and the calls of the account pages to the mocked API, ADR 0028); no retries; axe joins with T-05 |
 | `perf-budgets` | gzip size of the shell (first-load JavaScript, CSS, fonts) and of every tool (its lazy code, and what its workers can download) against the budgets in `perf-budgets.json` and the tool manifests; exact numbers in the job summary, fails with the files and the overshoot ([`docs/PERFORMANCE.md`](PERFORMANCE.md), T-25) |
 | `lighthouse` | Lighthouse on the shell of the production build, median of 5 runs in a pinned Chromium: performance, accessibility and best practices at least 95; the minimum is never lowered (T-25) |
 | `codeql` | CodeQL `security-extended` for Rust, Python and the workflows (JavaScript/TypeScript with `web/`); fails on any result, also weekly on `main` |

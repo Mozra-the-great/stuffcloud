@@ -190,6 +190,7 @@ describe('errorsOf', () => {
 describe('the pages of the admin area', () => {
   it('have an address each, and a component', async () => {
     expect(ADMIN_PAGES.map(adminPath)).toEqual([
+      '/admin/users',
       '/admin/sign-up',
       '/admin/invitations',
       '/admin/reset-link',
@@ -199,10 +200,12 @@ describe('the pages of the admin area', () => {
       '/admin/service-accounts',
       '/admin/tokens',
       '/admin/token-limits',
+      '/admin/tools',
       '/admin/season',
     ]);
     expect(ADMIN_PAGES.map(({ title, about }) => [title, about])).toEqual(
       [
+        'people',
         'signup',
         'invite',
         'resetLink',
@@ -212,6 +215,7 @@ describe('the pages of the admin area', () => {
         'service',
         'token',
         'tokens',
+        'tools',
         'season',
       ].map((name) => [`admin.${name}.title`, `admin.${name}.about`]),
     );

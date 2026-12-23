@@ -14,15 +14,15 @@
     endedText,
     isDemotion,
     isSearch,
-    leavesServices,
     NO_FILTER,
     readPeople,
     readPerson,
     STATES,
+    toCheckText,
     type Change,
     type ChangeResult,
-    type Ended,
     type Filter,
+    type Outcome,
     type Person,
     type State,
   } from '../people.ts';
@@ -36,7 +36,7 @@
     | 'list'
     | { readonly kind: 'role'; readonly person: Person }
     | { readonly kind: 'step-up'; readonly change: Change }
-    | { readonly kind: 'confirm'; readonly change: Change; readonly ended: Ended };
+    | { readonly kind: 'confirm'; readonly change: Change; readonly outcome: Outcome };
 
   const STATE_TEXTS: Readonly<Record<State, AdminKey>> = {
     active: 'admin.people.active',
@@ -115,7 +115,7 @@
       return;
     }
     if (answer.kind === 'done') {
-      await show({ kind: 'confirm', change, ended: answer.ended });
+      await show({ kind: 'confirm', change, outcome: answer });
     } else if (answer.kind === 'step-up-needed') {
       phase = { kind: 'step-up', change };
     } else {
@@ -123,7 +123,7 @@
     }
   }
 
-  function doneText({ person, role: given, state }: Change, ended?: Ended): Text {
+  function doneText({ person, role: given, state }: Change, outcome?: Outcome): Text {
     const { login: name } = person;
     return () => {
       const done =
@@ -132,8 +132,11 @@
               login: name,
             })
           : t('admin.people.roleDone', { login: name, role: t(ROLE_TEXTS[given]) });
-      const what = ended === undefined ? undefined : endedText(ended);
-      return what === undefined ? done : `${done} ${t('admin.people.ended', { what })}`;
+      const what = outcome === undefined ? undefined : endedText(outcome.ended);
+      const ended = what === undefined ? undefined : t('admin.people.ended', { what });
+      return [done, ended, toCheckText(outcome?.toCheck ?? [])]
+        .filter((text) => text !== undefined)
+        .join(' ');
     };
   }
 
@@ -143,7 +146,7 @@
       return;
     }
     if (answer.kind === 'done') {
-      desk.result = doneText(change, answer.ended);
+      desk.result = doneText(change, answer);
       await desk.load();
       await show('list');
     } else if (answer.kind === 'step-up-needed') {
@@ -264,7 +267,7 @@
           ]}
           rows={items.map((person) => ({
             login: person.login,
-            email: person.email ?? t('admin.none'),
+            email: person.email ?? t('admin.people.noEmail'),
             role: person.formerAdmin
               ? t('admin.people.formerRole', { role: t(ROLE_TEXTS[person.role]) })
               : t(ROLE_TEXTS[person.role]),
@@ -388,8 +391,9 @@
         oncancel={back}
       />
     {:else}
-      {@const { change, ended } = phase}
-      {@const what = endedText(ended)}
+      {@const { change, outcome } = phase}
+      {@const what = endedText(outcome.ended)}
+      {@const toCheck = toCheckText(outcome.toCheck)}
       <Ask
         {desk}
         title={question(change)}
@@ -402,14 +406,14 @@
         <p>
           {what === undefined ? t('admin.people.endsNothing') : t('admin.people.ends', { what })}
         </p>
-        {#if ended.tokens > 0}
+        {#if outcome.ended.tokens > 0}
           <p>{t('admin.people.tokensWhat')}</p>
         {/if}
         {#if isDemotion(change)}
           <p>{t('admin.people.hostOnly', { login: change.person.login })}</p>
         {/if}
-        {#if leavesServices(change)}
-          <p>{t('admin.people.services')}</p>
+        {#if toCheck !== undefined}
+          <p>{toCheck}</p>
           <p>
             <a href="{ADMIN_PATH}/service-accounts">{t('admin.people.toServices')}</a>
           </p>

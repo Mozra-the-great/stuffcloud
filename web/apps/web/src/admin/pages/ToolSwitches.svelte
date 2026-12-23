@@ -2,6 +2,7 @@
   import { StatusMessage, Switch } from '@mozra-the-great/kern';
   import { getTools } from '../../app/context.ts';
   import { LEFT_OUT } from '../../app/tool-entries.ts';
+  import { switchOff } from '../../app/tool-switches.ts';
   import { CATEGORY_LABELS, toolsInCategory, usedCategories } from '../../app/tools.ts';
   import { i18n } from '../../i18n/index.ts';
   import { t } from '../../i18n/pages/admin.ts';
@@ -24,7 +25,7 @@
   {group}
   resetWhat="admin.tools.reset"
   onversion={(value: { readonly disabled: readonly string[] } | undefined) => {
-    tools.take(value?.disabled ?? []);
+    switchOff(tools, value?.disabled ?? []);
   }}
 >
   {#snippet fields(draft: Switches, errors: FieldErrors, edited: (name: string) => void)}

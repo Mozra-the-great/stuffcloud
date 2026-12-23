@@ -13,9 +13,13 @@
 
   // After the first drawing, which never waits for the answer (ADR 0038).
   onMount(() => {
-    void tools.update().then(() => {
-      router.retry();
-    });
+    void import('./app/tool-switches.ts')
+      .then(({ follow }) => follow(tools, window.location.origin))
+      .then(() => {
+        router.retry();
+      })
+      // The chunk did not arrive: the last answer holds.
+      .catch(() => undefined);
   });
 </script>
 

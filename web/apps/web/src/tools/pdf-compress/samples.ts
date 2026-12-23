@@ -1,52 +1,14 @@
-import {
-  decodePDFRawStream,
-  PDFArray,
-  type PDFContext,
-  type PDFDict,
-  PDFName,
-  type PDFRawStream,
-} from 'pdf-lib';
+import { PDFArray, type PDFContext, type PDFDict, PDFName } from 'pdf-lib';
 import type { Raster } from '../../images/raster.ts';
 import { isDict, lookupAs } from '../../pdf/graph.ts';
 import { numberOf, type Candidate } from './images.ts';
+import { inflate } from './inflate.ts';
 
 /**
  * The pixels of the pictures whose samples the PDF stores itself, in one Flate stream (ADR 0022):
  * 8-bit grey and RGB, the indexed pictures (a number of a colour a pixel, 2, 4 or 8 bits each) and
  * CMYK. What a file says about its pictures is not trusted: a stream may hold more than it says.
  */
-
-/** A stream inflates to more than its picture can need (a decompression bomb, or a broken file). */
-export class TooMuchDataError extends Error {
-  constructor() {
-    super('the stream holds more than the picture needs');
-    this.name = 'TooMuchDataError';
-  }
-}
-
-/** The part of pdf-lib's decoders that makes room for what they write. */
-interface Growing {
-  ensureBuffer: (size: number) => Uint8Array;
-}
-
-/**
- * What the stream holds once its Flate coding is undone, as long as that is about `limit` bytes:
- * the decoder is stopped when it asks for a buffer larger than that, so a few kilobytes that
- * inflate to gigabytes never do. (The buffer doubles as it grows, so a little more may get through;
- * the callers check the exact length.)
- */
-export function inflate(stream: PDFRawStream, limit: number): Uint8Array {
-  const decoder = decodePDFRawStream(stream);
-  const growing = decoder as unknown as Growing;
-  const grow = growing.ensureBuffer.bind(decoder);
-  growing.ensureBuffer = (size) => {
-    if (size > limit) {
-      throw new TooMuchDataError();
-    }
-    return grow(size);
-  };
-  return decoder.decode();
-}
 
 /** The most a stream of colours may inflate to: 256 colours of three bytes, and room for what some programs write behind them. */
 export const MAX_PALETTE_BYTES = 1024;

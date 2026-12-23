@@ -20,6 +20,7 @@ import {
   type Candidate,
 } from '../../src/tools/pdf-compress/images.ts';
 import { rawRaster } from '../../src/tools/pdf-compress/samples.ts';
+import { iccProfile } from '../metadata-builders.ts';
 import { random, whole } from '../raster-helpers.ts';
 
 /** What a test puts in the dictionary of a picture: names and numbers as plain values, anything else as an object of pdf-lib; `undefined` leaves the entry out. */
@@ -83,6 +84,14 @@ class Pictures {
   }
 }
 
+/** The start of a JPEG of 64 x 64 pixels with this many components, and enough bytes behind it to matter. */
+function jpegHeader(channels: number): Uint8Array {
+  const body = new Uint8Array(MIN_STREAM_BYTES);
+  const parts = Array.from({ length: channels }, (_, n) => [n + 1, 0x11, 0]).flat();
+  body.set([0xff, 0xd8, 0xff, 0xc0, 0, 8 + parts.length, 8, 0, 64, 0, 64, channels, ...parts]);
+  return body;
+}
+
 describe('candidateOf: what is taken on', () => {
   const pictures = new Pictures();
 
@@ -113,15 +122,15 @@ describe('candidateOf: what is taken on', () => {
     expect(await pictures.candidate({ DecodeParms: { ColorTransform: 0 } })).toBeUndefined();
   });
 
-  it('knows the colour spaces that are red-green-blue or grey in a profile or calibrated', async () => {
+  it('knows the colour spaces whose colours a new picture can keep: device grey, and red-green-blue in any form', async () => {
     const { context } = await pictures.document;
     const profile = (count: number): PDFRef =>
-      context.register(context.stream(new Uint8Array(4), { N: count }));
+      context.register(context.stream(iccProfile(), { N: count }));
     const cases: [Entry, 1 | 3 | undefined][] = [
       [context.obj(['CalRGB', {}]), 3],
-      [context.obj(['CalGray', {}]), 1],
+      [context.obj(['CalGray', {}]), undefined],
       [context.obj(['ICCBased', profile(3)]), 3],
-      [context.obj(['ICCBased', profile(1)]), 1],
+      [context.obj(['ICCBased', profile(1)]), undefined],
       [context.obj(['ICCBased', profile(4)]), undefined],
       [context.obj(['ICCBased', profile(2)]), undefined],
       [context.obj(['ICCBased']), undefined],
@@ -140,11 +149,122 @@ describe('candidateOf: what is taken on', () => {
       [undefined, undefined],
       [12, undefined],
     ];
+    const cmyk = 4;
     for (const [index, [space, components]] of cases.entries()) {
-      const found = await pictures.candidate({ ColorSpace: space });
-      expect(found === undefined, `case ${String(index)}`).toBe(components === undefined);
-      expect(found?.components, `case ${String(index)}`).toBe(components);
+      for (const picture of [{ Filter: 'FlateDecode' }, { body: jpegHeader(3) }] as const) {
+        const { body, ...entries } = { body: undefined, ...picture };
+        const found = await pictures.candidate(
+          { ColorSpace: space, ...entries },
+          body === undefined ? {} : { body },
+        );
+        const name = `case ${String(index)}`;
+        if (space === 'DeviceCMYK' || index === cmyk) {
+          // Inks are a kind of their own, and only in Flate (pdf-compress-kinds.test.ts).
+          expect(found?.coding, name).toBe(body === undefined ? 'cmyk' : undefined);
+          continue;
+        }
+        expect(found?.components, name).toBe(components);
+        // What the numbers mean stays: the entry itself, or device RGB for a device grey.
+        expect(found?.space, name).toBe(
+          components === undefined
+            ? undefined
+            : space instanceof PDFObject
+              ? space
+              : PDFName.of('DeviceRGB'),
+        );
+      }
     }
+  });
+
+  it('keeps a reference to a colour space as it is', async () => {
+    const { context } = await pictures.document;
+    const icc = context.register(
+      context.obj(['ICCBased', context.register(context.stream(iccProfile(), { N: 3 }))]),
+    );
+    const raw = await pictures.candidate({ Filter: 'FlateDecode', ColorSpace: icc });
+    expect(raw?.space).toBe(icc);
+    const grey = context.register(PDFName.of('DeviceGray'));
+    const plain = await pictures.candidate({ Filter: 'FlateDecode', ColorSpace: grey });
+    expect(plain).toMatchObject({ components: 1, space: PDFName.of('DeviceRGB') });
+  });
+
+  it('takes a profile of three components only when its header says red, green and blue', async () => {
+    const { context } = await pictures.document;
+    const over = (
+      content: Uint8Array,
+      entries: Record<string, string | string[] | Record<string, number>> = {},
+    ): Promise<Candidate | undefined> =>
+      pictures.candidate({
+        Filter: 'FlateDecode',
+        ColorSpace: context.obj([
+          'ICCBased',
+          context.register(context.stream(content, { N: 3, ...entries })),
+        ]),
+      });
+    const profile = iccProfile();
+    const packed = new Uint8Array(deflateSync(profile));
+    const flate = { Filter: 'FlateDecode' };
+    expect(await over(profile)).toBeDefined();
+    expect(await over(packed, flate)).toBeDefined();
+    expect(await over(packed, { Filter: ['FlateDecode'] })).toBeDefined();
+    // The header alone decides; the rest is for the reader of the PDF.
+    expect(await over(profile.slice(0, 20))).toBeDefined();
+    expect(await over(profile.slice(0, 19))).toBeUndefined();
+    expect(await over(new Uint8Array(0))).toBeUndefined();
+    for (const kind of ['GRAY', 'CMYK', 'Lab ', 'RGBx']) {
+      const other = profile.slice();
+      other.set(Buffer.from(kind), 16);
+      expect(await over(other), kind).toBeUndefined();
+      expect(await over(new Uint8Array(deflateSync(other)), flate), kind).toBeUndefined();
+    }
+    // Codings that are not read, and a stream that is not what it says.
+    expect(await over(profile, flate)).toBeUndefined();
+    expect(await over(packed, { Filter: 'LZWDecode' })).toBeUndefined();
+    expect(await over(packed, { Filter: ['FlateDecode', 'FlateDecode'] })).toBeUndefined();
+    expect(await over(packed, { ...flate, DecodeParms: { Predictor: 15 } })).toBeUndefined();
+  });
+
+  it('unpacks a large profile, and stops at a bomb', async () => {
+    // A document of its own: the others stay small.
+    const own = new Pictures();
+    const { context } = await own.document;
+    const over = (content: Uint8Array): Promise<Candidate | undefined> => {
+      content.set(iccProfile());
+      // The largest blocks: one of a bomb unpacks to 8 MiB.
+      const profile = context.stream(new Uint8Array(deflateSync(content, { memLevel: 9 })), {
+        N: 3,
+        Filter: 'FlateDecode',
+      });
+      return own.candidate({
+        Filter: 'FlateDecode',
+        ColorSpace: context.obj(['ICCBased', context.register(profile)]),
+      });
+    };
+    const next = random(9);
+    const large = Uint8Array.from({ length: 3 * 1024 * 1024 }, () => whole(next, 0, 255));
+    expect(await over(large)).toBeDefined();
+    expect((await over(new Uint8Array(100 * 1024 * 1024))) === undefined).toBe(true);
+  });
+
+  it('takes a JPEG over a profile only when it has the three components the profile has', async () => {
+    const { context } = await pictures.document;
+    const icc = context.obj(['ICCBased', context.register(context.stream(iccProfile(), { N: 3 }))]);
+    const over = (space: Entry, body: Uint8Array): Promise<Candidate | undefined> =>
+      pictures.candidate({ ColorSpace: space }, { body });
+    // (By identity: a comparison by content walks through the whole document.)
+    expect((await over(icc, jpegHeader(3)))?.space).toBe(icc);
+    for (const channels of [1, 2, 4]) {
+      expect(await over(icc, jpegHeader(channels)), String(channels)).toBeUndefined();
+    }
+    // A calibrated space has no profile but says the same: three components.
+    const calibrated = context.obj(['CalRGB', {}]);
+    expect((await over(calibrated, jpegHeader(3)))?.space).toBe(calibrated);
+    expect(await over(calibrated, jpegHeader(1))).toBeUndefined();
+    // No JPEG at all.
+    expect(await over(icc, new Uint8Array(MIN_STREAM_BYTES))).toBeUndefined();
+    // In device colours every reader goes by the file.
+    expect(await over('DeviceRGB', jpegHeader(1))).toMatchObject({ coding: 'jpeg' });
+    expect(await over('DeviceGray', jpegHeader(3))).toMatchObject({ coding: 'jpeg' });
   });
 });
 

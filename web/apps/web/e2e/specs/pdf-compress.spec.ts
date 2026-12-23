@@ -153,7 +153,7 @@ test.describe('pdf-compress', () => {
     await expect(page.getByText(/3 pictures were made smaller: /)).toBeVisible();
     await expect(
       page.getByText(
-        '2 pictures were left alone: they are in formats this tool does not change, or could not be read.',
+        '2 pictures were left alone: they are in formats or have colour profiles this tool does not change, or could not be read.',
       ),
     ).toBeVisible();
     await a11y.check(page, 'pdf-compress kinds');

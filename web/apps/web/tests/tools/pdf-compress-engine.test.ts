@@ -22,6 +22,7 @@ import {
 import { PRESETS, type Preset } from '../../src/tools/pdf-compress/presets.ts';
 import { psnr } from '../../src/tools/pdf-compress/quality.ts';
 import { makeEncryptedPdf } from '../pdf-fixtures.ts';
+import { iccProfile } from '../metadata-builders.ts';
 import { item, random } from '../raster-helpers.ts';
 import { nodeCodec } from '../pdf-compress-codec.ts';
 import {
@@ -706,14 +707,15 @@ describe('compressPdf: what the file holds besides the pictures', () => {
     expect(output).toMatchObject({ ok: true, report: { pictures: 1, untouched: 1 } });
   });
 
-  it('drops the colour profile of a picture it replaced, and keeps the one a picture it kept still uses', async () => {
-    const profileSize = 3333;
+  it('keeps the one colour profile two replaced pictures share, once', async () => {
+    const profileBytes = iccProfile();
+    const profileSize = profileBytes.length;
     const original = await pdfWith(
       [{ flate: true }, { flate: true, seed: 8 }],
       (document, refs) => {
         const { context } = document;
         const profile = context.register(
-          context.stream(new Uint8Array(profileSize), { N: 3, Alternate: 'DeviceRGB' }),
+          context.stream(profileBytes, { N: 3, Alternate: 'DeviceRGB' }),
         );
         for (const ref of refs) {
           context
@@ -735,7 +737,7 @@ describe('compressPdf: what the file holds besides the pictures', () => {
     expect(await profiles(original)).toBe(1);
     const output = await compressPdf(new Blob([original]), 'medium', { codec }, vi.fn());
     expect(output).toMatchObject({ ok: true, report: { recompressed: 2 } });
-    expect(await profiles(output.ok ? output.bytes : new Uint8Array())).toBe(0);
+    expect(await profiles(output.ok ? output.bytes : new Uint8Array())).toBe(1);
   });
 
   it('packs the objects into object streams', async () => {

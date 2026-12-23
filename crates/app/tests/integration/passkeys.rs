@@ -1509,7 +1509,7 @@ async fn an_address_without_a_name_has_no_passkeys() {
         let app = TestApp::at(origin);
         assert_eq!(
             app.get("/api/v1/features").await.json(),
-            json!({"mail": false, "passkeys": false})
+            json!({"mail": false, "passkeys": false, "password_min_length": 12})
         );
         let refused = post(&app, LOGIN_OPTIONS, &headers_at(origin), Some(&json!({}))).await;
         let problem = refused.problem(409, "passkeys-unavailable");

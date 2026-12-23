@@ -79,7 +79,7 @@ async function confirm({ user }: Opened): Promise<void> {
 }
 
 const writes = ({ server }: Opened): string[] =>
-  server.operations().filter((one) => !/^GET |step-up/.test(one));
+  server.operations().filter((one) => !/^(?:GET |POST \/auth\/step-up$)/.test(one));
 
 beforeEach(() => {
   i18n.setLocale('en');

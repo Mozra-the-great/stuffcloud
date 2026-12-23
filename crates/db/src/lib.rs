@@ -8,6 +8,8 @@
 //!   one-time bootstrap.
 //! - [`auth`] holds accounts and sessions (A-02): hashed session and CSRF tokens, timeouts,
 //!   rotation, logout, the session cap, and the security events of the audit log.
+//! - [`account_data`] names what is stored about an account, table by table, and reads it for its owner;
+//!   [`account_deletion`] deletes it (A-11).
 //! - [`accounts`] holds local accounts (A-03): passwords, registration, invitations and
 //!   password reset tokens.
 //! - [`admin_accounts`] is what an admin does with the accounts of persons (A-09): the list, the
@@ -31,6 +33,8 @@
 //! `tokio::task::spawn_blocking`, never on an async worker. The crate reads no clock: every
 //! write takes the time as an argument, which keeps it deterministic under test.
 
+pub mod account_data;
+pub mod account_deletion;
 pub mod accounts;
 pub mod admin_accounts;
 pub mod audit_log;
@@ -53,6 +57,11 @@ use std::time::Duration;
 use rusqlite::{Connection, OpenFlags};
 use stuffcloud_core::keyring::SecretCipher;
 
+pub use account_data::{
+    ACCOUNT_EXPORTED, AccountData, Column, LinkedIdentity, SessionTimes, StoredTable, TABLES,
+    Validity,
+};
+pub use account_deletion::{DeletedPerson, PersonDeletion};
 pub use accounts::{
     CheckedLogin, Invitation, InvitationOutcome, MAX_MAILED_PER_HOUR, MailedReset, NewAccount,
     PasswordChange, PasswordLogin, PasswordRecord, Profile, Registration, ResetIssue, ResetOrigin,

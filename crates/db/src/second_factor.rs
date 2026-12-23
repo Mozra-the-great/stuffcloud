@@ -808,6 +808,55 @@ fn count_against_challenge(tx: &Transaction<'_>, id: i64, failures: u32) -> Resu
     Ok(())
 }
 
+/// [`Database::second_factor_status`] on a connection.
+pub(crate) fn status(
+    conn: &Connection,
+    user_id: i64,
+    now: i64,
+) -> Result<SecondFactorStatus, DbError> {
+    let credential: Option<(Option<i64>, i64, Option<i64>, i64)> = conn
+        .query_row(
+            "SELECT confirmed_at, failed_attempts, last_failed_at, created_at FROM credentials
+             WHERE user_id = ?1 AND kind = 'totp'",
+            [user_id],
+            |row| {
+                Ok((
+                    row.get::<_, Option<i64>>(0)?,
+                    row.get::<_, i64>(1)?,
+                    row.get::<_, Option<i64>>(2)?,
+                    row.get::<_, i64>(3)?,
+                ))
+            },
+        )
+        .optional()?
+        // A pending credential that ran out is as good as none.
+        .filter(|(confirmed_at, _failures, _last, started)| {
+            confirmed_at.is_some() || !pending_totp_expired(*started, now)
+        });
+    let (totp, enabled_at, failed_attempts, last_failed_at) = match credential {
+        None => (TotpState::Off, None, 0, None),
+        Some((None, failures, last, _started)) => (TotpState::Pending, None, failures, last),
+        Some((Some(at), failures, last, _started)) => {
+            (TotpState::Active, Some(at), failures, last)
+        }
+    };
+    let generated_at: Option<i64> = conn.query_row(
+        "SELECT MAX(created_at) FROM recovery_codes WHERE user_id = ?1",
+        [user_id],
+        |row| row.get(0),
+    )?;
+    Ok(SecondFactorStatus {
+        totp,
+        enabled_at,
+        recovery_codes_remaining: remaining_codes(conn, user_id)?,
+        recovery_codes_generated_at: generated_at,
+        failed_attempts: u32::try_from(failed_attempts)
+            .map_err(|_range| DbError::Corrupt("a stored failure count is out of range"))?,
+        last_failed_at,
+        passkeys: count_passkeys(conn, user_id)?,
+    })
+}
+
 impl Database {
     /// What the account shows about its second factor at `now`. A pending authenticator that
     /// waited longer than [`PENDING_TOTP_TTL_MS`] counts as none: it can no longer be confirmed.
@@ -820,48 +869,7 @@ impl Database {
         user_id: i64,
         now: i64,
     ) -> Result<SecondFactorStatus, DbError> {
-        let conn = self.lock()?;
-        let credential: Option<(Option<i64>, i64, Option<i64>, i64)> = conn
-            .query_row(
-                "SELECT confirmed_at, failed_attempts, last_failed_at, created_at FROM credentials
-                 WHERE user_id = ?1 AND kind = 'totp'",
-                [user_id],
-                |row| {
-                    Ok((
-                        row.get::<_, Option<i64>>(0)?,
-                        row.get::<_, i64>(1)?,
-                        row.get::<_, Option<i64>>(2)?,
-                        row.get::<_, i64>(3)?,
-                    ))
-                },
-            )
-            .optional()?
-            // A pending credential that ran out is as good as none.
-            .filter(|(confirmed_at, _failures, _last, started)| {
-                confirmed_at.is_some() || !pending_totp_expired(*started, now)
-            });
-        let (totp, enabled_at, failed_attempts, last_failed_at) = match credential {
-            None => (TotpState::Off, None, 0, None),
-            Some((None, failures, last, _started)) => (TotpState::Pending, None, failures, last),
-            Some((Some(at), failures, last, _started)) => {
-                (TotpState::Active, Some(at), failures, last)
-            }
-        };
-        let generated_at: Option<i64> = conn.query_row(
-            "SELECT MAX(created_at) FROM recovery_codes WHERE user_id = ?1",
-            [user_id],
-            |row| row.get(0),
-        )?;
-        Ok(SecondFactorStatus {
-            totp,
-            enabled_at,
-            recovery_codes_remaining: remaining_codes(&conn, user_id)?,
-            recovery_codes_generated_at: generated_at,
-            failed_attempts: u32::try_from(failed_attempts)
-                .map_err(|_range| DbError::Corrupt("a stored failure count is out of range"))?,
-            last_failed_at,
-            passkeys: count_passkeys(&conn, user_id)?,
-        })
+        status(&*self.lock()?, user_id, now)
     }
 
     /// The wrong codes of the authenticator app of the account in the rolling window at `now`

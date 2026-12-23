@@ -1,0 +1,529 @@
+//! Tests of [`crate::account_deletion`].
+
+use std::path::Path;
+
+use proptest::prelude::*;
+use rusqlite::types::Value;
+use stuffcloud_core::admin_account::{AccountState, AdminAccountSpec};
+use stuffcloud_core::scope::Scopes;
+use stuffcloud_core::session::Timeouts;
+use stuffcloud_core::token::Token;
+
+use super::*;
+use crate::account_data::tests::{NOW, ctx, db, everything, fill, hashes, rows_of, texts};
+use crate::{
+    Credential, CredentialKind, IssuedSecret, NewSession, PersonWrite, TABLES, TokenFields,
+    User, token_hash,
+};
+
+const WANDA: &str = "personal-wanda";
+const ROOT: &str = "rootadmin";
+
+const NOBODY: Preconditions = Preconditions {
+    if_match: None,
+    if_none_match: None,
+};
+
+fn login(name: &str) -> Login {
+    Login::parse(name).unwrap()
+}
+
+fn delete(db: &Database, name: &str, dry_run: bool) -> PersonDeletion {
+    db.delete_person(&login(name), None, &NOBODY, &ctx(dry_run))
+        .unwrap()
+}
+
+/// What went, of a deletion that has to go ahead.
+fn gone(outcome: PersonDeletion) -> DeletedPerson {
+    match outcome {
+        PersonDeletion::Deleted(deleted) => *deleted,
+        _ => panic!("the account was not deleted"),
+    }
+}
+
+/// Where the database still has one of the texts or hashes.
+fn found_in_rows(db: &Database, texts: &[String], hashes: &[Vec<u8>]) -> Vec<String> {
+    everything(db)
+        .into_iter()
+        .filter(|(_place, value)| match value {
+            Value::Text(text) => texts.iter().any(|needle| text.contains(needle.as_str())),
+            Value::Blob(bytes) => hashes.iter().any(|needle| holds(bytes, needle)),
+            Value::Null | Value::Integer(_) | Value::Real(_) => false,
+        })
+        .map(|(place, _value)| place)
+        .collect()
+}
+
+fn holds(bytes: &[u8], needle: &[u8]) -> bool {
+    bytes.windows(needle.len()).any(|window| window == needle)
+}
+
+/// Which files of the database still have one of the texts or hashes.
+fn found_in_files(dir: &Path, texts: &[String], hashes: &[Vec<u8>]) -> Vec<String> {
+    let mut files: Vec<String> = std::fs::read_dir(dir)
+        .unwrap()
+        .map(|file| file.unwrap())
+        .filter(|file| {
+            let bytes = std::fs::read(file.path()).unwrap();
+            texts
+                .iter()
+                .map(String::as_bytes)
+                .chain(hashes.iter().map(Vec::as_slice))
+                .any(|needle| holds(&bytes, needle))
+        })
+        .map(|file| file.file_name().into_string().unwrap())
+        .collect();
+    files.sort();
+    files
+}
+
+/// The acceptance of #41: nothing of the person is left, in any column of any table, and after the clean-up
+/// in no byte of the files either. The table of what is stored ([`TABLES`]) says where to look, and a new
+/// table without a row in the fixture fails here.
+#[test]
+fn nothing_personal_is_left_of_a_deleted_account() {
+    let (dir, db) = db();
+    let root = fill(&db, ROOT, Role::Admin, 100);
+    let wanda = fill(&db, WANDA, Role::User, 1);
+    // More rows, so that pages were split and rewritten before the deletion.
+    for number in 0..200_u8 {
+        let _user = db
+            .create_user(
+                &format!("{WANDA}-{number}"),
+                UserKind::Person,
+                Role::User,
+                None,
+                NOW,
+            )
+            .unwrap();
+    }
+    for table in TABLES {
+        assert_ne!(
+            rows_of(&db, table, wanda.id),
+            Some(0),
+            "the fixture has no row in {}",
+            table.name
+        );
+    }
+    let before: Vec<Option<i64>> = TABLES
+        .iter()
+        .map(|table| rows_of(&db, table, root.id))
+        .collect();
+    let (texts, hashes) = (texts(WANDA), hashes(1));
+    assert!(found_in_rows(&db, &texts, &hashes).len() > 15);
+
+    for number in 0..200_u8 {
+        let _gone = gone(delete(&db, &format!("{WANDA}-{number}"), false));
+    }
+    let _gone = gone(delete(&db, WANDA, false));
+
+    for table in TABLES {
+        assert!(
+            matches!(rows_of(&db, table, wanda.id), None | Some(0)),
+            "{}",
+            table.name
+        );
+    }
+    assert_eq!(found_in_rows(&db, &texts, &hashes), Vec::<String>::new());
+    // The log still has the old pages: this is what the clean-up is for.
+    assert!(!found_in_files(dir.path(), &texts, &hashes).is_empty());
+    assert!(!db.remove_traces().unwrap());
+    assert_eq!(
+        found_in_files(dir.path(), &texts, &hashes),
+        Vec::<String>::new()
+    );
+    // Nobody else lost anything.
+    let after: Vec<Option<i64>> = TABLES
+        .iter()
+        .map(|table| rows_of(&db, table, root.id))
+        .collect();
+    assert_eq!(before, after);
+}
+
+#[test]
+fn a_deletion_says_what_went() {
+    let (_dir, db) = db();
+    let _root = fill(&db, ROOT, Role::Admin, 100);
+    let wanda = fill(&db, WANDA, Role::User, 1);
+    let account = db.person(&login(WANDA)).unwrap().unwrap();
+    let tokens = db.tokens_of(wanda.id, NOW).unwrap();
+    let skip = db.audit_log().unwrap().len();
+    let expected = DeletedPerson {
+        account,
+        ended: Ended {
+            sessions: 1,
+            tokens: 1,
+            // Its own and the one for its address.
+            invitations: 2,
+            reset_links: 1,
+        },
+        revoked: tokens,
+        passkeys: 1,
+        authenticator_app: true,
+        recovery_codes: 1,
+        identities: 1,
+        sign_in_changes: 1,
+        service_accounts_to_check: Vec::new(),
+    };
+    // A dry run says the same and changes nothing.
+    assert_eq!(gone(delete(&db, WANDA, true)), expected);
+    assert_eq!(db.audit_log().unwrap().len(), skip);
+    assert!(db.person(&login(WANDA)).unwrap().is_some());
+    assert_eq!(traces(&db.lock().unwrap()).unwrap(), (0, false));
+    assert_eq!(gone(delete(&db, WANDA, false)), expected);
+    assert_eq!(traces(&db.lock().unwrap()).unwrap(), (1, true));
+
+    let rows: Vec<String> = db
+        .audit_log()
+        .unwrap()
+        .into_iter()
+        .skip(skip)
+        .map(|row| format!("{} {}", row.action, row.kind))
+        .collect();
+    assert_eq!(
+        rows,
+        [
+            "session.ended_by_deletion user",
+            "token.revoked token",
+            "invitation.revoked invitation",
+            "invitation.revoked invitation",
+            "user.deleted user",
+        ]
+    );
+    let last = db.audit_log().unwrap().pop().unwrap();
+    assert_eq!(last.key, wanda.id.to_string());
+    assert_eq!(delete(&db, WANDA, false), PersonDeletion::NotFound);
+}
+
+#[test]
+fn an_account_without_anything_goes_too() {
+    let (_dir, db) = db();
+    let bare = db
+        .create_user("bare", UserKind::Person, Role::User, None, NOW)
+        .unwrap();
+    let deleted = gone(delete(&db, "bare", false));
+    assert_eq!(deleted.account.user, bare);
+    assert_eq!(deleted.ended, Ended::default());
+    assert!(!deleted.authenticator_app);
+    assert_eq!(deleted.passkeys + deleted.recovery_codes, 0);
+}
+
+#[test]
+fn a_deletion_is_refused_for_nobody_a_service_account_and_an_old_tag() {
+    let (_dir, db) = db();
+    let _root = fill(&db, ROOT, Role::Admin, 100);
+    let robot = db
+        .create_user("robot", UserKind::Service, Role::User, None, NOW)
+        .unwrap();
+    assert_eq!(delete(&db, "nobody", false), PersonDeletion::NotFound);
+    assert_eq!(delete(&db, "robot", false), PersonDeletion::ServiceAccount);
+    assert_eq!(
+        db.delete_own_account(robot.id, &ctx(false)).unwrap(),
+        PersonDeletion::ServiceAccount
+    );
+    assert!(matches!(
+        db.delete_own_account(99, &ctx(false)),
+        Err(DbError::UnknownUser(99))
+    ));
+    let _wanda = fill(&db, WANDA, Role::User, 1);
+    let tagged = |tag: &str| Preconditions {
+        if_match: Some(
+            stuffcloud_core::etag::Condition::parse(&format!("\"{tag}\"")).unwrap(),
+        ),
+        if_none_match: None,
+    };
+    let old = db.person(&login(WANDA)).unwrap().unwrap().etag();
+    assert_eq!(
+        db.delete_person(&login(WANDA), None, &tagged("other"), &ctx(false))
+            .unwrap(),
+        PersonDeletion::PreconditionFailed
+    );
+    let _gone = gone(
+        db.delete_person(&login(WANDA), None, &tagged(&old), &ctx(false))
+            .unwrap(),
+    );
+    // Somebody else takes the name: the tag of the old account allows nothing with the new one.
+    let _newcomer = db
+        .create_user(WANDA, UserKind::Person, Role::User, None, NOW)
+        .unwrap();
+    assert_eq!(
+        db.delete_person(&login(WANDA), None, &tagged(&old), &ctx(false))
+            .unwrap(),
+        PersonDeletion::PreconditionFailed
+    );
+    let admin = AdminAccountSpec {
+        role: Role::Admin,
+        state: AccountState::Active,
+    };
+    assert_eq!(
+        db.put_person(&login(WANDA), admin, None, &tagged(&old), &ctx(false))
+            .unwrap(),
+        PersonWrite::PreconditionFailed
+    );
+}
+
+#[test]
+fn the_last_usable_admin_stays_and_no_admin_deletes_the_own_account_as_one() {
+    let (_dir, db) = db();
+    let root = fill(&db, ROOT, Role::Admin, 100);
+    assert_eq!(delete(&db, ROOT, false), PersonDeletion::LastAdmin);
+    assert_eq!(
+        db.delete_own_account(root.id, &ctx(false)).unwrap(),
+        PersonDeletion::LastAdmin
+    );
+    assert_eq!(delete(&db, ROOT, true), PersonDeletion::LastAdmin);
+    let wanda = fill(&db, WANDA, Role::Admin, 1);
+    assert_eq!(
+        db.delete_person(&login(WANDA), Some(wanda.id), &NOBODY, &ctx(false))
+            .unwrap(),
+        PersonDeletion::OwnAccount
+    );
+    let robot = db
+        .create_user("robot", UserKind::Service, Role::Admin, None, NOW)
+        .unwrap();
+    // As its owner it goes, now that there is another one; its service accounts are named, and stay.
+    let deleted = match db.delete_own_account(wanda.id, &ctx(false)).unwrap() {
+        PersonDeletion::Deleted(deleted) => deleted,
+        _ => panic!("the account was not deleted"),
+    };
+    assert_eq!(deleted.service_accounts_to_check, ["robot"]);
+    assert_eq!(db.user(robot.id).unwrap(), Some(robot));
+    assert_eq!(delete(&db, ROOT, false), PersonDeletion::LastAdmin);
+}
+
+#[test]
+fn a_disabled_admin_can_be_deleted_whoever_is_left() {
+    let (_dir, db) = db();
+    let _root = fill(&db, ROOT, Role::Admin, 100);
+    let _wanda = fill(&db, WANDA, Role::Admin, 1);
+    let off = AdminAccountSpec {
+        role: Role::Admin,
+        state: AccountState::Disabled,
+    };
+    let _written = db
+        .put_person(&login(WANDA), off, None, &NOBODY, &ctx(false))
+        .unwrap();
+    let _gone = gone(
+        db.delete_person(&login(WANDA), None, &NOBODY, &ctx(false))
+            .unwrap(),
+    );
+}
+
+/// What a token of the account made for others goes with it.
+#[test]
+fn tokens_that_its_tokens_made_go_too() {
+    let (_dir, db) = db();
+    let root = fill(&db, ROOT, Role::Admin, 100);
+    let wanda = fill(&db, WANDA, Role::Admin, 1);
+    let own = db.tokens_of(wanda.id, NOW).unwrap().remove(0);
+    let _rows = db
+        .lock()
+        .unwrap()
+        .execute(
+            "INSERT INTO api_tokens (user_id, name, token_hash, prefix, scopes, created_at, updated_at,
+                                     issued_by_token_id)
+             VALUES (?1, 'child', ?2, 'sct_childchi', '', 1, 1, ?3)",
+            params![
+                root.id,
+                &token_hash(&Token::from_bytes([250; 32]))[..],
+                own.id
+            ],
+        )
+        .unwrap();
+    let deleted = gone(delete(&db, WANDA, false));
+    assert_eq!(deleted.ended.tokens, 2);
+    let names: Vec<&str> = deleted
+        .revoked
+        .iter()
+        .map(|token| token.name.as_str())
+        .collect();
+    assert_eq!(names, ["personal-wanda-laptop", "child"]);
+    assert_eq!(db.tokens_of(root.id, NOW).unwrap().len(), 1);
+}
+
+fn session(db: &Database, user: &User, byte: u8) -> Credential {
+    let timeouts = Timeouts {
+        idle_ms: 1_000_000,
+        absolute_ms: 10_000_000,
+    };
+    let hash = token_hash(&Token::from_bytes([byte; 32]));
+    let session = db
+        .create_session(
+            &NewSession {
+                user_id: user.id,
+                token_hash: hash,
+                csrf_hash: hash,
+                replaces: None,
+                max_per_user: None,
+            },
+            &timeouts,
+            NOW,
+        )
+        .unwrap();
+    Credential::Session(crate::ActingSession {
+        id: session.id,
+        token_hash: hash,
+        expires_at: NOW + 1_000_000,
+    })
+}
+
+/// A request of the account that was let in before the deletion writes nothing after it, and neither does
+/// one for an account that took the name.
+#[test]
+fn a_request_from_before_the_deletion_does_nothing_after_it() {
+    let (_dir, db) = db();
+    let _root = fill(&db, ROOT, Role::Admin, 100);
+    let wanda = fill(&db, WANDA, Role::User, 1);
+    let acting = db.acting_as(session(&db, &wanda, 200), NOW);
+    let _gone = gone(delete(&db, WANDA, false));
+    let newcomer = db
+        .create_user(WANDA, UserKind::Person, Role::User, None, NOW)
+        .unwrap();
+    assert_ne!(newcomer.id, wanda.id);
+    let ended = |error: DbError| {
+        matches!(
+            error,
+            DbError::CredentialEnded(CredentialKind::Session)
+        )
+    };
+    assert!(ended(
+        acting.delete_own_account(wanda.id, &ctx(false)).unwrap_err()
+    ));
+    assert!(ended(
+        acting.export_account(wanda.id, &ctx(false)).unwrap_err()
+    ));
+    assert!(ended(acting.remove_traces().unwrap_err()));
+    let written = acting.put_token(
+        wanda.id,
+        "late",
+        &TokenFields {
+            scopes: Scopes::none(),
+            expires_at: None,
+            issued_by: None,
+        },
+        &IssuedSecret {
+            hash: token_hash(&Token::from_bytes([201; 32])),
+            prefix: "sct_00000000".to_owned(),
+        },
+        &NOBODY,
+        &ctx(false),
+    );
+    assert!(ended(written.unwrap_err()));
+}
+
+#[test]
+fn a_newcomer_with_the_name_and_address_has_nothing_of_the_old_account() {
+    let (_dir, db) = db();
+    let _root = fill(&db, ROOT, Role::Admin, 100);
+    let old = fill(&db, WANDA, Role::User, 1);
+    let _gone = gone(delete(&db, WANDA, false));
+    let newcomer = db
+        .create_user(WANDA, UserKind::Person, Role::User, None, NOW + 5)
+        .unwrap();
+    assert!(newcomer.id > old.id);
+    let _rows = db
+        .lock()
+        .unwrap()
+        .execute(
+            "UPDATE users SET email = ?1 WHERE id = ?2",
+            params![format!("{WANDA}@example.org"), newcomer.id],
+        )
+        .unwrap();
+    for table in TABLES.iter().filter(|table| table.name != "users") {
+        assert!(
+            matches!(rows_of(&db, table, newcomer.id), None | Some(0)),
+            "{}",
+            table.name
+        );
+    }
+    let before = i64::try_from(db.audit_log().unwrap().len()).unwrap() + 1;
+    let rows = db.account_audit_page(newcomer.id, before).unwrap().entries;
+    let actions: Vec<&str> = rows.iter().map(|row| row.action.as_str()).collect();
+    assert_eq!(actions, ["user.created"]);
+}
+
+#[test]
+fn the_file_is_cleaned_once_for_all_deletions_and_again_when_it_was_busy() {
+    let (dir, db) = db();
+    assert!(!db.remove_traces().unwrap(), "nothing to do");
+    assert_eq!(traces(&db.lock().unwrap()).unwrap(), (0, false));
+    let _root = fill(&db, ROOT, Role::Admin, 100);
+    let _wanda = fill(&db, WANDA, Role::User, 1);
+    let _bare = db
+        .create_user("bare", UserKind::Person, Role::User, None, NOW)
+        .unwrap();
+    let _gone = gone(delete(&db, "bare", false));
+    let _gone = gone(delete(&db, WANDA, false));
+    assert_eq!(traces(&db.lock().unwrap()).unwrap(), (2, true));
+    // Another process is reading: the log cannot be emptied.
+    db.lock().unwrap().busy_timeout(std::time::Duration::ZERO).unwrap();
+    let mut reader = Connection::open(dir.path().join("personal.sqlite3")).unwrap();
+    {
+        let tx = reader.transaction().unwrap();
+        let _rows: i64 = tx
+            .query_row("SELECT COUNT(*) FROM users", [], |row| row.get(0))
+            .unwrap();
+        assert!(db.remove_traces().unwrap());
+        assert_eq!(traces(&db.lock().unwrap()).unwrap(), (2, true));
+    }
+    drop(reader);
+    assert!(!db.remove_traces().unwrap());
+    assert_eq!(traces(&db.lock().unwrap()).unwrap(), (2, false));
+    let _carl = db
+        .create_user("carl", UserKind::Person, Role::User, None, NOW)
+        .unwrap();
+    let _gone = gone(delete(&db, "carl", false));
+    assert_eq!(traces(&db.lock().unwrap()).unwrap(), (3, true));
+}
+
+proptest! {
+    #![proptest_config(crate::tests::database_cases(24))]
+
+    /// Whoever deletes whom, as the operator, an admin or oneself, in any order: a usable admin is left, and a
+    /// refusal or a dry run deletes nobody.
+    #[test]
+    fn no_order_of_deletions_takes_the_last_admin(
+        admins in proptest::collection::vec(any::<bool>(), 4),
+        steps in proptest::collection::vec((0..5_usize, 0..3_u8, any::<bool>()), 1..12),
+    ) {
+        let (_dir, db) = db();
+        let mut left: std::collections::BTreeMap<usize, (User, bool)> = (0_u8..)
+            .zip(std::iter::once(&true).chain(&admins))
+            .enumerate()
+            .map(|(index, (byte, admin))| {
+                let role = if *admin { Role::Admin } else { Role::User };
+                (index, (fill(&db, &format!("person-{index}"), role, 1 + byte * 12), *admin))
+            })
+            .collect();
+        for (who, how, dry_run) in steps {
+            let name = format!("person-{who}");
+            let known = left.get(&who).cloned();
+            let outcome = match (how, &known) {
+                (0, Some((user, _))) => db.delete_own_account(user.id, &ctx(dry_run)).unwrap(),
+                (1, Some((user, _))) => db
+                    .delete_person(&login(&name), Some(user.id), &NOBODY, &ctx(dry_run))
+                    .unwrap(),
+                _ => delete(&db, &name, dry_run),
+            };
+            let usable = left.values().filter(|(_, admin)| *admin).count();
+            match known {
+                None => prop_assert!(outcome == PersonDeletion::NotFound),
+                Some(_) if how == 1 => prop_assert!(outcome == PersonDeletion::OwnAccount),
+                Some((_, true)) if usable == 1 => {
+                    prop_assert!(outcome == PersonDeletion::LastAdmin);
+                }
+                Some(_) => {
+                    prop_assert!(matches!(outcome, PersonDeletion::Deleted(_)));
+                    if !dry_run {
+                        let _gone = left.remove(&who);
+                    }
+                }
+            }
+            for index in 0..5 {
+                let there = db.person(&login(&format!("person-{index}"))).unwrap().is_some();
+                prop_assert_eq!(there, left.contains_key(&index));
+            }
+            prop_assert!(another_usable_admin(&db.lock().unwrap(), 0).unwrap());
+        }
+    }
+}

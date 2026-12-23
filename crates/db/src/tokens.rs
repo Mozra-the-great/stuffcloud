@@ -11,14 +11,15 @@
 //!   row. Every lookup reads the database ([`Database::find_token`]), so a revoked or expired
 //!   token is refused at its next request; nothing is cached.
 //! - An expired token counts as gone everywhere: reads skip it, a `PUT` of its name creates a
-//!   new token (with a new secret: an expired secret never comes back to life), and the periodic
-//!   purge deletes it, a batch at a time ([`Database::purge_expired_api_tokens`]).
+//!   new token (with a new secret: an expired secret never comes back to life), a rotation or
+//!   revocation finds nothing and changes nothing (#357), and the periodic purge deletes it, a batch
+//!   at a time ([`Database::purge_expired_api_tokens`]).
 //! - An account never has more than [`MAX_TOKENS_PER_ACCOUNT`] rows, expired ones included (#337):
 //!   every create first deletes the account's expired tokens and then counts what is left. So an
 //!   expired token takes no place (#306), and nobody fills the table with tokens that live for a
 //!   second. The one exception are expired tokens that the sending token descends from: they
 //!   would take the sender with them, so they stay until the purge and take a place.
-//! - `last_used_at` is written at most every [`TOUCH_INTERVAL_MS`] per token, so a busy client
+//! - `last_used_at` is written at most every [`crate::TOUCH_INTERVAL_MS`] per token, so a busy client
 //!   does not turn every request into a write, and an unknown or expired token never writes.
 //!   That write is best effort: when it fails (a full disk, a lock of another process) the token
 //!   is still accepted, and the caller is told ([`Database::find_token`], #306). It never waits for
@@ -68,8 +69,7 @@ use stuffcloud_core::session::{Role, UserKind};
 use crate::accounts::{INVITATION_KIND, read_record};
 use crate::admin_accounts::is_disabled;
 use crate::auth::{
-    TOUCH_INTERVAL_MS, USER_KIND, User, audit, audit_role, end_all, read_user, token_actor,
-    user_from,
+    USER_KIND, User, audit, audit_role, end_all, read_user, token_actor, touch_due, user_from,
 };
 use crate::store::{Change, Preconditions, WriteContext, etag_for, finish};
 use crate::{Database, DbError, TokenHash, without_waiting};
@@ -713,10 +713,22 @@ fn within_acting(issuer: Option<&ApiToken>, scopes: &Scopes, expires_at: Option<
     })
 }
 
-/// The live token of an owner with this name; an expired one is deleted on the way (inside the
-/// caller's write transaction) and counts as none. The live tokens that went with it are added to
-/// `lost`.
-fn live_named(
+/// The live token of an owner with this name; an expired one counts as none and stays for the purge
+/// or the next create. So an operation that finds nothing changes nothing: with the expired token
+/// would go what it made, and a child whose expiry was lifted still works (#357).
+fn find_live_named(
+    conn: &Connection,
+    owner_id: i64,
+    name: &str,
+    now: i64,
+) -> Result<Option<ApiToken>, DbError> {
+    Ok(read_named(conn, owner_id, name)?.filter(|token| !token.is_expired(now)))
+}
+
+/// Makes room for a write of the token of an owner with this name: returns the live one; an expired
+/// one is deleted (inside the caller's write transaction) and counts as none. The live tokens that
+/// went with it are added to `lost`.
+fn free_name(
     conn: &Transaction<'_>,
     owner_id: i64,
     name: &str,
@@ -871,7 +883,7 @@ fn insert_service(
 
 /// Whether the last use of a token is due to be recorded at `now`.
 fn use_due(last_used_at: Option<i64>, now: i64) -> bool {
-    last_used_at.is_none_or(|at| now.saturating_sub(at) >= TOUCH_INTERVAL_MS)
+    last_used_at.is_none_or(|at| touch_due(at, now))
 }
 
 impl Database {
@@ -881,7 +893,7 @@ impl Database {
     ///
     /// [`DbError::Sqlite`], [`DbError::Corrupt`] or [`DbError::Poisoned`].
     pub fn token(&self, owner_id: i64, name: &str, now: i64) -> Result<Option<ApiToken>, DbError> {
-        Ok(read_named(&*self.lock()?, owner_id, name)?.filter(|token| !token.is_expired(now)))
+        find_live_named(&*self.lock()?, owner_id, name, now)
     }
 
     /// The live tokens of an account, by name.
@@ -947,7 +959,7 @@ impl Database {
         // Before the issuer is read: an expired token of the name takes everything it made with
         // it, and the token that sends the write may be one of those.
         let mut revoked = Vec::new();
-        let previous = live_named(&tx, owner_id, name, ctx.now, &mut revoked)?;
+        let previous = free_name(&tx, owner_id, name, ctx.now, &mut revoked)?;
         let issuer = match &fields.issued_by {
             None => None,
             Some(acting) => match acting_row(&tx, acting, ctx.now)? {
@@ -1065,10 +1077,7 @@ impl Database {
                 found => found,
             },
         };
-        // An expired token is not found; nothing is committed then, so nothing is lost either.
-        let Some(token) = live_named(&tx, owner_id, name, ctx.now, &mut Vec::new())? else {
-            // An expired token found on the way is deleted (not in a dry run).
-            finish(tx, ctx.dry_run)?;
+        let Some(token) = find_live_named(&tx, owner_id, name, ctx.now)? else {
             return Ok(TokenRotate::NotFound);
         };
         if let Some(row) = &issuer
@@ -1141,9 +1150,7 @@ impl Database {
     ) -> Result<TokenRevoke, DbError> {
         let mut conn = self.lock()?;
         let tx = self.begin(&mut conn)?;
-        // An expired token is not found; nothing is committed then, so nothing is lost either.
-        let Some(token) = live_named(&tx, owner_id, name, ctx.now, &mut Vec::new())? else {
-            finish(tx, ctx.dry_run)?;
+        let Some(token) = find_live_named(&tx, owner_id, name, ctx.now)? else {
             return Ok(TokenRevoke::NotFound);
         };
         if !preconditions.allow(token.entity_tag().as_ref()) {
@@ -1204,7 +1211,7 @@ impl Database {
     }
 
     /// Looks a token up by the hash of its secret at `now`. A valid token's use is recorded at
-    /// most every [`TOUCH_INTERVAL_MS`]; an unknown or expired one writes nothing, so a client
+    /// most every [`crate::TOUCH_INTERVAL_MS`]; an unknown or expired one writes nothing, so a client
     /// that sends random or old tokens cannot make the server write.
     ///
     /// Recording the use is best effort (#306): when that write fails, the token is valid all the

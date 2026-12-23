@@ -112,6 +112,39 @@ fn the_operator_manages_service_accounts() {
     );
 }
 
+/// #357: the command that the log names after the example secret was revoked works as it stands,
+/// also for an admin scope, which needs `--expires`.
+#[test]
+fn the_command_named_for_a_new_token_works() {
+    let (_dir, env, db) = instance();
+    let _ = ok(&["service-account", "put", "robot", "admin"], &env);
+    let expires = stuffcloud_core::api_token::format_timestamp(
+        SystemClock
+            .now_millis()
+            .saturating_add(stuffcloud_core::api_token::DAY_MS),
+    )
+    .unwrap();
+    let (_text, command) = EXAMPLE_SECRET_REVOKED
+        .split_once("stuffcloud-app ")
+        .unwrap();
+    let args: Vec<&str> = command
+        .split(' ')
+        .map(|word| match word {
+            "<account>" => "robot",
+            "<name>" => "new",
+            "<scope>" => "admin:users:write",
+            "<YYYY-MM-DDTHH:MM:SSZ>" => expires.as_str(),
+            word => word,
+        })
+        .collect();
+    let made = secret_of(&ok(&args, &env));
+    assert!(active(&db, &made));
+    // Without the expiry the same command is refused.
+    let (without, _expiry) = args.split_at(args.len() - 2);
+    let (code, _out, _err) = call(without, &env);
+    assert_eq!(code, EXIT_FAILURE);
+}
+
 #[test]
 fn the_operator_issues_rotates_and_revokes_tokens() {
     let (_dir, env, db) = instance();

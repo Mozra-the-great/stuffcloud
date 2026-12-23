@@ -423,6 +423,8 @@ class RepositoryTest(unittest.TestCase):
             self.write(root, "web/packages/x/coverage/lcov-report/theme.js", "document.cookie = 'a=b';\n")
             self.write(root, "docs/notes.md", "Set-Cookie: a=b; Domain=example.org\n")
             self.write(root, "scripts/x.py", "H = 'Set-Cookie'\n")
+            self.write(root, "scripts/x.js", "document.cookie = 'a=b';\n")
+            self.write(root, "web/README.md", "document.cookie = 'a=b';\n")
             found = sorted(finding.split(":")[0] for finding in check_cookies.check(root))
             self.assertEqual(
                 found,

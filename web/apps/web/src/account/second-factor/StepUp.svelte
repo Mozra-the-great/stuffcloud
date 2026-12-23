@@ -97,6 +97,7 @@
         );
         return false;
       case 'locked':
+      case 'app-unavailable':
       case 'unreachable':
       case 'refused':
         notify(() => failureText(result));

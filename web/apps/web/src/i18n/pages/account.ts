@@ -40,6 +40,8 @@ export const en = {
   'login.orRecovery': 'A recovery code may work before that.',
   'login.locked':
     'The authenticator app is locked after too many wrong codes. Use a recovery code.',
+  'login.appUnavailable':
+    'The server cannot check codes of the authenticator app at the moment. Your code was not the problem. Use a recovery code.',
   'login.codesLeft': {
     one: 'You used a recovery code. {count} is left.',
     other: 'You used a recovery code. {count} are left.',
@@ -200,6 +202,8 @@ export const de: Readonly<Record<keyof typeof en, Message>> = {
   'login.orRecovery': 'Ein Wiederherstellungscode geht eventuell schon vorher.',
   'login.locked':
     'Die Authenticator-App ist nach zu vielen falschen Codes gesperrt. Verwende einen Wiederherstellungscode.',
+  'login.appUnavailable':
+    'Der Server kann Codes der Authenticator-App gerade nicht prüfen. An deinem Code lag es nicht. Verwende einen Wiederherstellungscode.',
   'login.codesLeft': {
     one: 'Du hast einen Wiederherstellungscode verwendet. {count} ist noch übrig.',
     other: 'Du hast einen Wiederherstellungscode verwendet. {count} sind noch übrig.',

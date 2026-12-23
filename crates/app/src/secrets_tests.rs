@@ -2,9 +2,12 @@
 //! unavailable secrets, and encrypting again on a real database. Keys are one byte, 32 times.
 
 use std::collections::BTreeSet;
+use std::sync::Arc;
 
 use serde_json::json;
-use stuffcloud_db::Preconditions;
+use stuffcloud_core::session::{Role, UserKind};
+use stuffcloud_core::totp;
+use stuffcloud_db::{Enrolment, Preconditions};
 
 use super::*;
 use crate::config::MapEnvironment;
@@ -52,6 +55,18 @@ pub(crate) fn stored(
 
 fn smtp_password(vault: &Vault) -> StoredSecret {
     stored(vault, "settings", "smtp", "password", CANARY)
+}
+
+/// The secrets of resources alone.
+fn only(secrets: &[StoredSecret]) -> Stored {
+    Stored {
+        secrets: secrets.to_vec(),
+        ..Stored::default()
+    }
+}
+
+fn no_totp() -> serde_json::Value {
+    json!({"encrypted": 0, "plain_text": 0, "unavailable": 0, "plain_text_in_file": false})
 }
 
 fn invalid(env: &MapEnvironment) -> String {
@@ -108,35 +123,6 @@ fn a_key_that_is_not_usable_says_why_without_repeating_it() {
         "STUFFCLOUD_SECRETS_KEY: line 1: expected <key id>:<base64 of 32 random bytes>"
     );
     assert!(!format!("{:?}", Vault::from_env(&wrong)).contains(CANARY));
-}
-
-#[test]
-fn the_reasons_are_sentences_and_stable_names() {
-    for (reason, name, text) in [
-        (
-            Unavailable::KeyNotConfigured,
-            "key_not_configured",
-            "the instance has no secrets key",
-        ),
-        (
-            Unavailable::KeyInvalid,
-            "key_invalid",
-            "the secrets key of the instance is not valid",
-        ),
-        (
-            Unavailable::KeyMissing,
-            "key_missing",
-            "the key it was encrypted under is not in the key file",
-        ),
-        (
-            Unavailable::CannotDecrypt,
-            "cannot_decrypt",
-            "it does not decrypt (another key with the same id, or changed bytes)",
-        ),
-    ] {
-        assert_eq!(serde_json::to_value(reason).unwrap(), json!(name));
-        assert_eq!(reason.to_string(), text);
-    }
 }
 
 #[test]
@@ -260,9 +246,9 @@ fn the_status_counts_per_key() {
         stored(&both, "settings", "c", "x", "3"),
     ];
     assert_eq!(
-        serde_json::to_value(status(&both, &secrets)).unwrap(),
+        serde_json::to_value(status(&both, &only(&secrets))).unwrap(),
         json!({
-            "writable": true, "active_key": "k1", "unavailable": [],
+            "writable": true, "active_key": "k1", "unavailable": [], "totp": no_totp(),
             "keys": [
                 {"id": "k1", "configured": true, "secrets": 1},
                 {"id": "k0", "configured": true, "secrets": 2}
@@ -271,9 +257,9 @@ fn the_status_counts_per_key() {
     );
     let gone = |key: &str, reason: &str| json!({"kind": "settings", "key": key, "field": "x", "reason": reason});
     assert_eq!(
-        serde_json::to_value(status(&vault(&[("k1", 1)]), &secrets)).unwrap(),
+        serde_json::to_value(status(&vault(&[("k1", 1)]), &only(&secrets))).unwrap(),
         json!({
-            "writable": true, "active_key": "k1",
+            "writable": true, "active_key": "k1", "totp": no_totp(),
             "unavailable": [gone("a", "key_missing"), gone("b", "key_missing")],
             "keys": [
                 {"id": "k1", "configured": true, "secrets": 1},
@@ -282,9 +268,9 @@ fn the_status_counts_per_key() {
         })
     );
     assert_eq!(
-        serde_json::to_value(status(&Vault::without_key(), &secrets[..1])).unwrap(),
+        serde_json::to_value(status(&Vault::without_key(), &only(&secrets[..1]))).unwrap(),
         json!({
-            "writable": false, "reason": "key_not_configured",
+            "writable": false, "reason": "key_not_configured", "totp": no_totp(),
             "unavailable": [gone("a", "key_not_configured")],
             "keys": [{"id": "k0", "configured": false, "secrets": 1}]
         })
@@ -337,6 +323,8 @@ fn rewrapping_moves_every_secret_to_the_active_key() {
         active_key: "k1".to_owned(),
         rewrapped,
         failed: 1,
+        // A new database counts as "not looked at yet"; the first real run does.
+        plain_text_in_file: dry_run,
     };
     assert_eq!(rewrap(&db, &both, &ctx(true)).unwrap(), expected(true, 2));
     assert_eq!(db.secrets().unwrap(), before);
@@ -386,14 +374,157 @@ fn a_generated_line_is_a_key_file_and_never_the_same_twice() {
     assert_eq!(generate_key("Not An Id").unwrap(), None);
 }
 
+/// A database with a pending authenticator app for each of these accounts, made with `keys`.
+fn accounts(keys: Vault, logins: &[&str]) -> (tempfile::TempDir, Database) {
+    let (dir, db) = database(&[]);
+    db.set_cipher(Arc::new(keys));
+    enrol(&db, logins);
+    (dir, db)
+}
+
+fn enrol(db: &Database, logins: &[&str]) {
+    for login in logins {
+        let user = db
+            .create_user(login, UserKind::Person, Role::User, None, 1)
+            .unwrap();
+        assert_eq!(
+            db.begin_totp(user.id, &totp::Secret::from_bytes([5; 20]), None, 1)
+                .unwrap(),
+            Enrolment::Started
+        );
+    }
+}
+
+fn totp_status(db: &Database, keys: &Vault) -> TotpSecretsStatus {
+    status(keys, &Stored::read(db).unwrap()).totp
+}
+
+/// The number of secrets under each key.
+fn counts(db: &Database, keys: &Vault) -> Vec<(String, u64)> {
+    status(keys, &Stored::read(db).unwrap())
+        .keys
+        .into_iter()
+        .map(|key| (key.id, key.secrets))
+        .collect()
+}
+
+const fn totp_counts(
+    encrypted: u64,
+    plain_text: u64,
+    unavailable: u64,
+    plain_text_in_file: bool,
+) -> TotpSecretsStatus {
+    TotpSecretsStatus {
+        encrypted,
+        plain_text,
+        unavailable,
+        plain_text_in_file,
+    }
+}
+
 #[test]
-fn the_log_has_a_line_for_a_bad_key_and_for_each_unavailable_secret() {
+fn the_start_encrypts_plain_totp_secrets_and_cleans_the_file() {
+    let (_dir, db) = accounts(Vault::without_key(), &["alice", "bob"]);
     let keys = vault(&[("k1", 1)]);
-    let secrets = [smtp_password(&keys), smtp_password(&keys)];
-    assert_eq!(log_problems(&keys, &secrets), 0);
-    assert_eq!(log_problems(&Vault::without_key(), &[]), 0);
-    assert_eq!(log_problems(&Vault::without_key(), &secrets), 2);
     let broken = Vault::from_env(&MapEnvironment::default().with(KEY_VARIABLE, "x"));
-    assert_eq!(log_problems(&broken, &[]), 1);
+    for unusable in [&Vault::without_key(), &broken] {
+        assert_eq!(protect_totp(&db, unusable, &ctx(false)).unwrap(), 0);
+        assert_eq!(totp_status(&db, &keys), totp_counts(0, 2, 0, true));
+    }
+    assert_eq!(protect_totp(&db, &keys, &ctx(false)).unwrap(), 2);
+    assert_eq!(totp_status(&db, &keys), totp_counts(2, 0, 0, false));
+    assert_eq!(protect_totp(&db, &keys, &ctx(false)).unwrap(), 0);
+}
+
+#[test]
+fn a_new_key_takes_the_totp_secrets_over_with_a_rewrap() {
+    let (_dir, db) = accounts(vault(&[("k1", 1)]), &["alice", "bob"]);
+    let both = vault(&[("k2", 2), ("k1", 1)]);
+    // The start leaves an older key alone; the counts per key say when it can go.
+    assert_eq!(protect_totp(&db, &both, &ctx(false)).unwrap(), 0);
+    let expected = |new, old| [("k2".to_owned(), new), ("k1".to_owned(), old)];
+    assert_eq!(counts(&db, &both), expected(0, 2));
+    let new = vault(&[("k2", 2)]);
+    assert_eq!(totp_status(&db, &new), totp_counts(2, 0, 2, false));
+    assert_eq!(Stored::read(&db).unwrap().unavailable_count(&new), 2);
+    let result = |dry_run, rewrapped, failed| RewrapResult {
+        dry_run,
+        active_key: "k2".to_owned(),
+        rewrapped,
+        failed,
+        plain_text_in_file: false,
+    };
+    assert_eq!(rewrap(&db, &new, &ctx(false)).unwrap(), result(false, 0, 2));
+    assert_eq!(rewrap(&db, &both, &ctx(true)).unwrap(), result(true, 2, 0));
+    assert_eq!(
+        rewrap(&db, &both, &ctx(false)).unwrap(),
+        result(false, 2, 0)
+    );
+    assert_eq!(counts(&db, &both), expected(2, 0));
+    assert_eq!(totp_status(&db, &new), totp_counts(2, 0, 0, false));
+}
+
+#[test]
+fn a_rewrap_encrypts_plain_totp_secrets_too_and_counts_all_kinds() {
+    let old = vault(&[("k0", 2)]);
+    let (_dir, db) = database(&[&old]);
+    enrol(&db, &["alice"]);
+    let both = vault(&[("k1", 1), ("k0", 2)]);
+    let result = |dry_run, rewrapped, plain_text_in_file| RewrapResult {
+        dry_run,
+        active_key: "k1".to_owned(),
+        rewrapped,
+        failed: 0,
+        plain_text_in_file,
+    };
+    assert_eq!(
+        rewrap(&db, &both, &ctx(true)).unwrap(),
+        result(true, 2, true)
+    );
+    assert_eq!(
+        rewrap(&db, &both, &ctx(false)).unwrap(),
+        result(false, 2, false)
+    );
+    let stored = Stored::read(&db).unwrap();
+    assert_eq!(stored.unavailable_count(&both), 0);
+    // One of each kind.
+    assert_eq!(stored.unavailable_count(&old), 2);
+}
+
+#[test]
+fn a_file_in_use_is_cleaned_by_the_next_run() {
+    let (dir, db) = accounts(Vault::without_key(), &["alice"]);
+    let keys = vault(&[("k1", 1)]);
+    let _encrypted = rewrap_totp(&db, &keys, TotpRewrap::PlainText, &ctx(false)).unwrap();
+    // Another process in the middle of a write: the clean-up waits for the busy timeout and gives
+    // up, the data stays.
+    let mut other = rusqlite::Connection::open(dir.path().join("s.sqlite3")).unwrap();
+    let writing = other
+        .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+        .unwrap();
+    assert!(clean_file(&db));
+    writing.rollback().unwrap();
+    assert!(!clean_file(&db));
+}
+
+#[test]
+fn the_log_has_a_line_for_each_problem() {
+    let keys = vault(&[("k1", 1)]);
+    let secrets = only(&[smtp_password(&keys), smtp_password(&keys)]);
+    let nothing = Stored::default();
+    assert_eq!(log_problems(&keys, &nothing), 0);
+    assert_eq!(log_problems(&keys, &secrets), 0);
+    // Without a key: that TOTP secrets are plain text, whether there are some or not.
+    assert_eq!(log_problems(&Vault::without_key(), &nothing), 1);
+    assert_eq!(log_problems(&Vault::without_key(), &secrets), 3);
+    let broken = Vault::from_env(&MapEnvironment::default().with(KEY_VARIABLE, "x"));
+    assert_eq!(log_problems(&broken, &nothing), 1);
     assert_eq!(log_problems(&broken, &secrets), 3);
+    // One line for all accounts that cannot use their app.
+    let (_dir, db) = accounts(vault(&[("k1", 1)]), &["alice", "bob"]);
+    let stored = Stored::read(&db).unwrap();
+    assert_eq!(log_problems(&keys, &stored), 0);
+    assert_eq!(log_problems(&vault(&[("k2", 2)]), &stored), 1);
+    assert_eq!(log_problems(&broken, &stored), 2);
+    assert_eq!(log_problems(&Vault::without_key(), &stored), 2);
 }

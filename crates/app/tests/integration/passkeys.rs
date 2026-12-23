@@ -11,21 +11,27 @@
 //! - a step-up with a passkey, bound to the session;
 //! - the passkeys as resources: `ETag`, dry run, a rename, a removal that never takes the last way
 //!   to log in;
+//! - all of it while the server cannot open the secret of the authenticator app (#350);
 //! - what a password change, "log out everywhere", a role change and a new app address do;
 //! - no key, handle, challenge or token in the audit log.
 
 use axum::body::Body;
 use axum::http::{Method, Request};
 use serde_json::{Value, json};
+use stuffcloud_app::secrets::Vault;
 use stuffcloud_core::session::Role;
 use stuffcloud_core::token::Token;
 use stuffcloud_db::User;
 
 use crate::accounts::{account, browser_of, cookie, login, login_from, request_from};
 use crate::authenticator::{Authenticator, BS, Key, UP, UV, b64};
-use crate::common::{APP_ORIGIN, Browser, Policy, Reply, TestApp, bearer, csrf_headers};
+use crate::common::{
+    APP_ORIGIN, Browser, KEYS, Policy, Reply, TestApp, bearer, csrf_headers, vault,
+};
 use crate::ended::{json_request, while_waiting_to_write};
-use crate::second_factor::{PASSPHRASE, STEP_MS, enrol, now_digits};
+use crate::second_factor::{
+    PASSPHRASE, STEP_MS, challenge_of, enrol, failed_attempts, now_digits, second,
+};
 
 const PASSKEYS: &str = "/api/v1/account/passkeys";
 const NEW: &str = "/api/v1/account/passkeys/options";
@@ -892,6 +898,57 @@ async fn an_account_with_an_app_and_a_passkey_can_use_either() {
     assert_eq!(state["recovery_codes_remaining"], 10);
     let step = password_step(&app, "alice").await;
     assert_eq!(step["methods"], json!(["passkey", "recovery_code"]));
+}
+
+/// #350: the server cannot open the secret of the authenticator app (its key is gone). No code can
+/// be judged, but a passkey needs none: the login, the second step and the step-up work, and none
+/// of them counts or changes anything about the app.
+#[tokio::test]
+async fn a_passkey_works_while_the_secret_of_the_app_cannot_be_opened() {
+    let app = TestApp::frozen(Policy::Production);
+    let alice = enrol(&app, "alice").await;
+    let mut key = Authenticator::synced(APP_ORIGIN);
+    let (_body, mut browser) = register(&app, &alice.browser, &mut key, "Phone").await;
+    let mut app = app;
+    for keys in [Vault::without_key(), vault(&[("k2", 2)])] {
+        app = app.restarted(keys);
+        app.clock.advance(FIVE_MINUTES);
+        // The scene is right: a code is not judged.
+        let step = password_step(&app, "alice").await;
+        assert_eq!(step["methods"], json!(["totp", "passkey", "recovery_code"]));
+        let challenge = step["challenge"].as_str().unwrap();
+        second(&app, challenge, &now_digits(&app, &alice.secret))
+            .await
+            .assert_problem(503, "second-factor-unavailable");
+        // The same password step ends with the passkey.
+        let options = login_options(&app, Some(challenge)).await;
+        let body = answer(&options, &mut key);
+        let reply = post(&app, LOGIN, &csrf_headers(), Some(&body)).await;
+        assert_eq!(ok(&reply, 200)["user"]["login"], "alice");
+        // The passkey alone.
+        let _session = ok(&log_in(&app, &mut key).await, 200);
+        // The step-up of an old session.
+        post(&app, NEW, &browser.write_headers(), None)
+            .await
+            .assert_problem(403, "step-up-required");
+        let options = ok(
+            &post(&app, STEP_UP_OPTIONS, &browser.write_headers(), None).await,
+            200,
+        );
+        let body = answer(&options, &mut key);
+        let reply = post(&app, STEP_UP, &browser.write_headers(), Some(&body)).await;
+        let _granted = ok(&reply, 200);
+        browser = rotated(&browser, &reply);
+        let _options = ok(&post(&app, NEW, &browser.write_headers(), None).await, 200);
+        assert_eq!(failed_attempts(&app, alice.user.id), 0);
+        assert_eq!(rejections(&app, "passkey_failed").await, 0);
+    }
+    // The key is back: the app is as it was.
+    let app = app.restarted(vault(&KEYS));
+    app.clock.advance(STEP_MS);
+    let challenge = challenge_of(&app, "alice").await;
+    let done = second(&app, &challenge, &now_digits(&app, &alice.secret)).await;
+    let _session = ok(&done, 200);
 }
 
 #[tokio::test]

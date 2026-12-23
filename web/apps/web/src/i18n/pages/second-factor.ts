@@ -69,6 +69,8 @@ export const en = {
     'The second factor is on, but its recovery codes were not shown. Make new ones now.',
   'factor.changed':
     'This was changed in the meantime, in another tab or on another device. This is how it is now.',
+  'factor.appUnavailable':
+    'The server cannot set up authenticator apps at the moment. Nothing was changed. Try again later.',
   'factor.expired':
     'This set-up has ended: it waited too long, or it was started again somewhere else. Start again.',
   'factor.again':
@@ -154,6 +156,8 @@ export const de: Readonly<Record<keyof typeof en, Message>> = {
     'Der zweite Faktor ist an, aber seine Wiederherstellungscodes wurden nicht gezeigt. Erstelle jetzt neue.',
   'factor.changed':
     'Das wurde inzwischen in einem anderen Tab oder auf einem anderen Gerät geändert. So ist der Stand jetzt.',
+  'factor.appUnavailable':
+    'Der Server kann gerade keine Authenticator-App einrichten. Es wurde nichts geändert. Versuche es später noch einmal.',
   'factor.expired':
     'Diese Einrichtung ist beendet: Sie hat zu lange gewartet oder wurde anderswo neu begonnen. Beginne von vorn.',
   'factor.again':

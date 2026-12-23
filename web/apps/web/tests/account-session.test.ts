@@ -246,6 +246,7 @@ describe('signing in', () => {
     ],
     ['429 without a time', problem(429, 'too-many-requests'), { kind: 'wait', seconds: undefined }],
     ['403 locked', problem(403, 'second-factor-locked'), { kind: 'locked' }],
+    ['503 without the key', problem(503, 'second-factor-unavailable'), { kind: 'app-unavailable' }],
     ['403', problem(403, 'csrf-rejected', {}, 'foreign origin'), { kind: 'refused' }],
     ['400', problem(400, 'malformed-body'), { kind: 'refused' }],
     ['499', problem(499, 'odd'), { kind: 'refused' }],

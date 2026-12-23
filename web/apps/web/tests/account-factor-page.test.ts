@@ -226,6 +226,29 @@ describe('the set-up', () => {
     expect(alertText()).toMatch(text);
   });
 
+  it('says that it is the server when it cannot keep or open the secret', async () => {
+    const text =
+      'The server cannot set up authenticator apps at the moment. Nothing was changed. Try again later.';
+    const unavailable = (): Response => problem(503, 'second-factor-unavailable');
+    const { user } = await start('off', (s) => {
+      s.on(START, unavailable(), started());
+      s.on(CONFIRM, unavailable());
+    });
+    await press(user, 'Set up');
+    await waitFor(() => {
+      expect(alertText()).toBe(text);
+    });
+    await press(user, 'Set up');
+    await heading('Connect your authenticator app');
+    expect(alertText()).toBe('');
+    await enter(user);
+    await waitFor(() => {
+      expect(alertText()).toBe(text);
+    });
+    // The step stays: the same secret works once the server has its key again.
+    expect(screen.getByText('ABCD EFGH ABCD EFGH ABCD EFGH ABCD EFGH')).toBeTruthy();
+  });
+
   it('waits when there were too many wrong codes', async () => {
     const { user } = await enrol((s) => {
       s.on(CONFIRM, problem(429, 'too-many-requests', { 'retry-after': '30' }));
@@ -525,6 +548,7 @@ describe('the confirmation of an older session', () => {
         wrongFields({ code: 'invalid_value' }),
         problem(429, 'too-many-requests', { 'retry-after': '60' }),
         problem(403, 'second-factor-locked'),
+        problem(503, 'second-factor-unavailable'),
         fresh({ recovery_codes_remaining: 6 }),
       );
     });
@@ -543,6 +567,10 @@ describe('the confirmation of an older session', () => {
     await user.keyboard('{Enter}');
     await waitFor(() => {
       expect(alertText()).toMatch(/is locked/);
+    });
+    await user.keyboard('{Enter}');
+    await waitFor(() => {
+      expect(alertText()).toMatch(/^The server cannot check codes .* Use a recovery code\.$/);
     });
     await press(user, 'Use a recovery code');
     expect(alertText()).toBe('');

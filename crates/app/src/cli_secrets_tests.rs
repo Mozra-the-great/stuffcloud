@@ -4,7 +4,9 @@
 use std::collections::BTreeSet;
 
 use serde_json::{Value, json};
-use stuffcloud_db::{Database, Preconditions, SecretAction, SecretWrite};
+use stuffcloud_core::session::{Role, UserKind};
+use stuffcloud_core::totp::Secret;
+use stuffcloud_db::{Database, Preconditions, SecretAction, SecretWrite, TotpForm};
 
 use super::super::{
     EXIT_FAILURE, EXIT_OK, EXIT_USAGE, USAGE, load_vault, operator_context, run,
@@ -32,7 +34,7 @@ fn call(args: &[&str], env: &MapEnvironment) -> (u8, String, String) {
     )
 }
 
-/// A database with one secret under the key `k0`, and its configuration without a key.
+/// A database with one secret under the key `k0` and a TOTP secret in plain text, and its configuration without a key.
 fn instance() -> (tempfile::TempDir, Database, MapEnvironment) {
     let dir = tempfile::tempdir().unwrap();
     let env = MapEnvironment::default()
@@ -54,6 +56,13 @@ fn instance() -> (tempfile::TempDir, Database, MapEnvironment) {
             &Preconditions::default(),
             &operator_context(false),
         )
+        .unwrap();
+    // An authenticator app from the time without a key: its secret is plain text.
+    let alice = db
+        .create_user("alice", UserKind::Person, Role::User, None, 1)
+        .unwrap();
+    let _started = db
+        .begin_totp(alice.id, &Secret::from_bytes([5; 20]), None, 1)
         .unwrap();
     (dir, db, env)
 }
@@ -127,6 +136,7 @@ fn the_status_tells_the_counts_and_never_a_value() {
         serde_json::from_str::<Value>(&out).unwrap(),
         json!({
             "writable": true, "active_key": "k1", "unavailable": [],
+            "totp": {"encrypted": 0, "plain_text": 1, "unavailable": 0, "plain_text_in_file": true},
             "keys": [
                 {"id": "k1", "configured": true, "secrets": 0},
                 {"id": "k0", "configured": true, "secrets": 1}
@@ -157,10 +167,10 @@ fn a_key_is_replaced_without_entering_the_secret_again() {
         assert_eq!((code, err.as_str()), (EXIT_OK, ""));
         serde_json::from_str::<Value>(&out).unwrap()
     };
-    let expected = |dry_run: bool, rewrapped: u64| json!({"dry_run": dry_run, "active_key": "k1", "rewrapped": rewrapped, "failed": 0});
-    assert_eq!(answer(&["rewrap", "--dry-run"], &both), expected(true, 1));
+    let expected = |dry_run: bool, rewrapped: u64| json!({"dry_run": dry_run, "active_key": "k1", "rewrapped": rewrapped, "failed": 0, "plain_text_in_file": dry_run});
+    assert_eq!(answer(&["rewrap", "--dry-run"], &both), expected(true, 2));
     assert_eq!(db.secrets().unwrap(), before);
-    assert_eq!(answer(&["rewrap"], &both), expected(false, 1));
+    assert_eq!(answer(&["rewrap"], &both), expected(false, 2));
     assert_eq!(answer(&["rewrap"], &both), expected(false, 0));
     let new = vault(&[("k1", 1)]);
     assert_eq!(
@@ -201,22 +211,59 @@ fn a_rewrap_that_cannot_work_fails_and_changes_nothing() {
     }
 }
 
+#[test]
+fn a_file_that_cannot_be_cleaned_makes_the_command_fail() {
+    let (dir, db, env) = instance();
+    let mut other = rusqlite::Connection::open(dir.path().join("stuffcloud.sqlite3")).unwrap();
+    // A reader of the state before keeps the write-ahead log from being emptied.
+    let reading = other.transaction().unwrap();
+    let _users: i64 = reading
+        .query_row("SELECT count(*) FROM users", [], |row| row.get(0))
+        .unwrap();
+    let both = with_keys(&env, &[("k1", 1), ("k0", 2)]);
+    let (code, _, err) = call(&["rewrap", "--dry-run"], &both);
+    assert_eq!((code, err.as_str()), (EXIT_OK, ""));
+    let (code, out, err) = call(&["rewrap"], &both);
+    assert_eq!(code, EXIT_FAILURE);
+    assert!(out.contains("\"plain_text_in_file\": true"));
+    assert_eq!(err.trim_end(), super::PLAIN_TEXT_LEFT);
+    assert!(db.has_plain_text().unwrap());
+    reading.commit().unwrap();
+    let (code, _, err) = call(&["rewrap"], &both);
+    assert_eq!((code, err.as_str()), (EXIT_OK, ""));
+    assert!(!db.has_plain_text().unwrap());
+}
+
 /// What the start does with the key file.
 #[test]
 fn the_start_reads_the_keys_and_goes_on_with_broken_ones() {
     let (dir, db, env) = instance();
     let secret = db.secrets().unwrap().remove(0);
+    assert!(load_vault(&env, &db).unwrap().open(&secret).is_err());
+    assert_eq!(db.totp_secrets().unwrap()[0].form, TotpForm::Plain);
     let vault = load_vault(&with_keys(&env, &[("k0", 2)]), &db).unwrap();
+    assert!(matches!(
+        db.totp_secrets().unwrap()[0].form,
+        TotpForm::Sealed(_)
+    ));
     assert_eq!(vault.open(&secret).unwrap().expose(), CANARY);
     assert!(load_vault(&env, &db).unwrap().open(&secret).is_err());
     let broken = env.with(KEY_FILE_VARIABLE, "/keys").with_file("/keys", "x");
     assert!(load_vault(&broken, &db).unwrap().problem().is_some());
     let empty = Database::open(&dir.path().join("empty.sqlite3")).unwrap();
-    let error = load_vault(&MapEnvironment::default(), &empty).unwrap_err();
-    assert!(
-        error.starts_with("cannot read the stored secrets: "),
-        "{error}"
-    );
+    for (env, expected) in [
+        (
+            MapEnvironment::default(),
+            "cannot read the stored secrets: ",
+        ),
+        (
+            with_keys(&MapEnvironment::default(), &[("k1", 1)]),
+            "cannot encrypt the TOTP secrets: ",
+        ),
+    ] {
+        let error = load_vault(&env, &empty).unwrap_err();
+        assert!(error.starts_with(expected), "{error}");
+    }
 }
 
 #[test]

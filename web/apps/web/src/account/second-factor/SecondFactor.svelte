@@ -174,6 +174,10 @@
       case 'fields':
         notice = () => failureText({ kind: 'refused' });
         return;
+      case 'app-unavailable':
+        // Not the text of the login: whoever sets the app up has no recovery code yet.
+        say('factor.appUnavailable');
+        return;
       case 'wait':
       case 'locked':
       case 'refused':

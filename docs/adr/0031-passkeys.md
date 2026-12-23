@@ -139,6 +139,11 @@ same reason a passkey works while wrong passwords or codes of others have paused
 step-up counts for the sessions of the account (ADR 0027). A right passkey clears the wrong codes in
 a row (not the cap of a day).
 
+A passkey needs no secret of the server, only the stored public key. So while the server cannot open the
+secret of an authenticator app (its secrets key is lost or wrong: `503 second-factor-unavailable`,
+[ADR 0020](0020-second-factor-and-step-up.md) addendum, #350), a login, a second step and a step-up with
+a passkey work as always, and none of them touches that secret.
+
 Audit, internal ids only: `passkey.added`, `passkey.renamed`, `passkey.removed`, `passkey.login`,
 `passkey.step_up`, `passkey.counter_regressed`; and `login.failed` (at most once a minute) when the
 passkey was known. Metric reasons: `passkey_failed`, `passkey_counter_regressed`.

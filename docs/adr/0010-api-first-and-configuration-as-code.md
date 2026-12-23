@@ -456,3 +456,7 @@ ciphertext that was replaced stays in the free pages of the database file until 
 and in old backups: after a leak of a key, replace the secrets at their providers. Whoever can
 write the database can put an older ciphertext of the same field back. The TOTP secrets (ADR 0020
 decision 4) are not encrypted by this change.
+
+*Addendum 2026-12-23 (#350):* the TOTP secrets are encrypted with the same keys now, and replaced or
+deleted rows are overwritten in the file (`secure_delete`): ADR 0020, addendum "encrypted TOTP
+secrets".

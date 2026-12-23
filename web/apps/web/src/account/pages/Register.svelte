@@ -59,6 +59,7 @@
         return t('register.unreachable');
       case 'wait':
       case 'locked':
+      case 'app-unavailable':
       case 'refused':
         return failureText(reason);
     }

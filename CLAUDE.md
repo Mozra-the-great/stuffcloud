@@ -41,6 +41,7 @@ crates/db/      SQLite (rusqlite, WAL): migrations/ + runner, resource store, au
                 second_factor.rs (TOTP credential with replay guard, per-code salted recovery codes, sign-in challenges,
                 step-up mark, pending enrolment bound to a session and expiring, wrong-code count),
                 secrets.rs (write-only secrets: ciphertexts only, written with their resource, versions in the ETag, rewrap),
+                totp_secrets.rs (TOTP secrets under the same keys through core's `SecretCipher`, plain without a key, rewrap, removing old plain text),
                 files.rs (database files owner-only on Unix, `exposed_files` for the warning at `serve`)
 crates/mail/    optional mailer, delivery side (lettre): message.rs (the message, injection-proof), transport.rs
                 (`Transport` seam, errors without server text, `Recording` for tests), smtp.rs (STARTTLS/TLS with

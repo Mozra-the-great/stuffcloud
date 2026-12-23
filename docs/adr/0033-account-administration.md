@@ -40,7 +40,8 @@ first. Three things can go wrong here for good: an instance without an admin who
    own account back unchanged is `unchanged`, as for every resource. When both rules apply, the answer
    names the last admin, because that is the one that needs another person first.
 4. **Disabling ends everything at once**, in the transaction that disables: the sessions, the API
-   tokens with everything they made (also for other accounts), open sign-in challenges, the reset link
+   tokens with everything they made (also for other accounts), open sign-in challenges, the reset link, the
+   reset links the account issued for others (whoever holds one gets into that account)
    and the pending invitations the account created. What it made with a session and what belongs to the
    instance, such as service accounts and their tokens, stays. **Enabling gives nothing of it back**:
    the password, the authenticator and the passkeys work again, everything else is made anew.
@@ -60,7 +61,8 @@ first. Three things can go wrong here for good: an instance without an admin who
    for the reason of ADR 0026: one requirement per route, no rule inside a handler. Reading needs
    `admin:users:read`, which a token may have.
 7. **The role change follows the rules that exist** (ADR 0023, 0025, #307, #320): sessions and
-   challenges end, a reset link that is not the operator's goes on a promotion to admin, and tokens
+   challenges end, a reset link that is not the operator's goes on a promotion to admin, the links an admin
+   issued for others go with the role, and tokens
    made beyond the lower role go. A dry run runs all of it and rolls back, so its answer says how many
    sessions, tokens and invitations would end.
 8. **The list** is a page of at most 200, ordered by login name, continued with `after=<login>` and not

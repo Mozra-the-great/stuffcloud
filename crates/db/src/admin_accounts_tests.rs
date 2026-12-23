@@ -700,6 +700,37 @@ fn a_disabled_account_gets_no_way_in() {
     ));
 }
 
+/// A reset link lets its issuer into the account it is for, so it ends with the issuer's role or
+/// account; one of another admin stays.
+#[test]
+fn the_reset_links_an_admin_issued_end_with_the_admin() {
+    for spec in [off(Role::Admin), USER] {
+        let (_dir, db) = db();
+        let root = person(&db, "root", Role::Admin);
+        let alice = person(&db, "alice", Role::Admin);
+        for (name, issuer, byte) in [("bob", &alice, 30), ("cleo", &root, 31)] {
+            let _account = person(&db, name, Role::User);
+            assert!(matches!(
+                db.issue_password_reset(
+                    &login(name),
+                    &hash(byte),
+                    Some((issuer.id, "user:9/session")),
+                    NOW + 9_000,
+                    NOW
+                ),
+                Ok(ResetIssue::Issued(_))
+            ));
+        }
+        let _ended = done(&put(&db, "alice", spec));
+        let redeemed = |byte| {
+            db.redeem_password_reset(&hash(byte), "new", LATER)
+                .unwrap()
+                .is_some()
+        };
+        assert_eq!([redeemed(30), redeemed(31)], [false, true], "{spec:?}");
+    }
+}
+
 /// The passkey of a disabled account stays, logs nobody in and changes nothing, not even its
 /// counter; the operator can still remove it.
 #[test]

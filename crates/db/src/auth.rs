@@ -658,6 +658,12 @@ pub(crate) fn change_role(
             "DELETE FROM password_resets WHERE user_id = ?1 AND origin <> 'operator'",
             [user.id],
         )?;
+    } else {
+        // Nor does a demoted admin keep a link into somebody else's account.
+        let _links = tx.execute(
+            "DELETE FROM password_resets WHERE created_by = ?1",
+            [user.id],
+        )?;
     }
     // What the account's tokens made beyond what they may do under the new role goes, also
     // for other accounts (#320).

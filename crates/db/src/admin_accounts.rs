@@ -6,8 +6,8 @@
 //!
 //! - An instance that has a usable admin keeps one ([`takes_the_last_admin`]): a person with the
 //!   role `admin`, active, with a password.
-//! - A disabled account has no session, no API token, no open sign-in challenge, no reset link and
-//!   no invitation it created. They end in the transaction that disables it; nothing brings them
+//! - A disabled account has no session, no API token, no open sign-in challenge, no reset link (for
+//!   it or issued by it) and no invitation it created. They end in the transaction that disables it; nothing brings them
 //!   back when the account is enabled again.
 //! - A disabled account gets none of them: `is_disabled` is asked where a session starts
 //!   (`auth::insert_session`, whatever proved who it is) and where a token is written
@@ -251,7 +251,11 @@ fn close(
 ) -> Result<(usize, usize), DbError> {
     let sessions = end_all(tx, user_id, actor, "session.ended_by_disabling", now)?;
     let _challenges = forget_challenges(tx, user_id)?;
-    let _links = tx.execute("DELETE FROM password_resets WHERE user_id = ?1", [user_id])?;
+    // The links the account issued for others go too: it holds their secrets.
+    let _links = tx.execute(
+        "DELETE FROM password_resets WHERE user_id = ?1 OR created_by = ?1",
+        [user_id],
+    )?;
     let tokens = revoke_account_tokens(tx, user_id, actor, now)?.len();
     revoke_own_invitations(tx, user_id, actor, now)?;
     Ok((sessions, tokens))

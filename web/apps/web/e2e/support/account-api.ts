@@ -538,9 +538,7 @@ export class AccountApi {
             secrets: stored && id === this.smtpKey ? 1 : 0,
           })),
           unavailable:
-            stored && !usable
-              ? [{ kind: 'settings', key: 'smtp', field: 'password', reason }]
-              : [],
+            stored && !usable ? [{ kind: 'settings', key: 'smtp', field: 'password', reason }] : [],
         },
       };
     }

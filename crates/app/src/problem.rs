@@ -486,6 +486,11 @@ mod tests {
                 (403, "Cross-site request refused", t("csrf-rejected")),
                 (403, "Sign-up closed", t("signup-closed")),
                 (403, "Second factor locked", t("second-factor-locked")),
+                (
+                    503,
+                    "Second factor unavailable",
+                    t("second-factor-unavailable"),
+                ),
                 (404, "Not found", t("not-found")),
                 (409, "Conflict", t("conflict")),
                 (409, "Limit reached", t("limit-reached")),

@@ -496,13 +496,8 @@ impl Database {
             change_state(&tx, user_id, before.state, spec.state, actor, ctx.now)?;
         }
         if spec.state == AccountState::Disabled {
-            let (sessions, tokens) = close(
-                &tx,
-                user_id,
-                actor,
-                "session.ended_by_disabling",
-                ctx.now,
-            )?;
+            let (sessions, tokens) =
+                close(&tx, user_id, actor, "session.ended_by_disabling", ctx.now)?;
             ended.sessions = ended.sessions.saturating_add(sessions);
             revoked.extend(tokens);
         }

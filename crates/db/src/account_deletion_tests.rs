@@ -12,8 +12,8 @@ use stuffcloud_core::token::Token;
 use super::*;
 use crate::account_data::tests::{NOW, ctx, db, everything, fill, hashes, rows_of, texts};
 use crate::{
-    Credential, CredentialKind, IssuedSecret, NewSession, PersonWrite, TABLES, TokenFields,
-    User, token_hash,
+    Credential, CredentialKind, IssuedSecret, NewSession, PersonWrite, TABLES, TokenFields, User,
+    token_hash,
 };
 
 const WANDA: &str = "personal-wanda";
@@ -227,9 +227,7 @@ fn a_deletion_is_refused_for_nobody_a_service_account_and_an_old_tag() {
     ));
     let _wanda = fill(&db, WANDA, Role::User, 1);
     let tagged = |tag: &str| Preconditions {
-        if_match: Some(
-            stuffcloud_core::etag::Condition::parse(&format!("\"{tag}\"")).unwrap(),
-        ),
+        if_match: Some(stuffcloud_core::etag::Condition::parse(&format!("\"{tag}\"")).unwrap()),
         if_none_match: None,
     };
     let old = db.person(&login(WANDA)).unwrap().unwrap().etag();
@@ -380,14 +378,11 @@ fn a_request_from_before_the_deletion_does_nothing_after_it() {
         .create_user(WANDA, UserKind::Person, Role::User, None, NOW)
         .unwrap();
     assert_ne!(newcomer.id, wanda.id);
-    let ended = |error: DbError| {
-        matches!(
-            error,
-            DbError::CredentialEnded(CredentialKind::Session)
-        )
-    };
+    let ended = |error: DbError| matches!(error, DbError::CredentialEnded(CredentialKind::Session));
     assert!(ended(
-        acting.delete_own_account(wanda.id, &ctx(false)).unwrap_err()
+        acting
+            .delete_own_account(wanda.id, &ctx(false))
+            .unwrap_err()
     ));
     assert!(ended(
         acting.export_account(wanda.id, &ctx(false)).unwrap_err()
@@ -456,7 +451,10 @@ fn the_file_is_cleaned_once_for_all_deletions_and_again_when_it_was_busy() {
     let _gone = gone(delete(&db, WANDA, false));
     assert_eq!(traces(&db.lock().unwrap()).unwrap(), (2, true));
     // Another process is reading: the log cannot be emptied.
-    db.lock().unwrap().busy_timeout(std::time::Duration::ZERO).unwrap();
+    db.lock()
+        .unwrap()
+        .busy_timeout(std::time::Duration::ZERO)
+        .unwrap();
     let mut reader = Connection::open(dir.path().join("personal.sqlite3")).unwrap();
     {
         let tx = reader.transaction().unwrap();

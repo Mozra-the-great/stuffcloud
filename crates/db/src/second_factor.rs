@@ -836,9 +836,7 @@ pub(crate) fn status(
     let (totp, enabled_at, failed_attempts, last_failed_at) = match credential {
         None => (TotpState::Off, None, 0, None),
         Some((None, failures, last, _started)) => (TotpState::Pending, None, failures, last),
-        Some((Some(at), failures, last, _started)) => {
-            (TotpState::Active, Some(at), failures, last)
-        }
+        Some((Some(at), failures, last, _started)) => (TotpState::Active, Some(at), failures, last),
     };
     let generated_at: Option<i64> = conn.query_row(
         "SELECT MAX(created_at) FROM recovery_codes WHERE user_id = ?1",

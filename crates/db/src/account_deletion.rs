@@ -112,7 +112,11 @@ fn erase(
 ) -> Result<DeletedPerson, DbError> {
     let user_id = account.user.id;
     let actor = ctx.actor.as_deref();
-    let passkeys = count(tx, "SELECT COUNT(*) FROM passkeys WHERE user_id = ?1", user_id)?;
+    let passkeys = count(
+        tx,
+        "SELECT COUNT(*) FROM passkeys WHERE user_id = ?1",
+        user_id,
+    )?;
     let authenticators = count(
         tx,
         "SELECT COUNT(*) FROM credentials WHERE user_id = ?1 AND kind = 'totp'",
@@ -141,14 +145,7 @@ fn erase(
     let (invitations_left, reset_links_left) = live_links(tx, ctx.now)?;
     // Whatever else refers to the account goes with this row.
     let _rows = tx.execute("DELETE FROM users WHERE id = ?1", [user_id])?;
-    audit(
-        tx,
-        ctx.now,
-        actor,
-        DELETED,
-        USER_KIND,
-        &user_id.to_string(),
-    )?;
+    audit(tx, ctx.now, actor, DELETED, USER_KIND, &user_id.to_string())?;
     let _rows = tx.execute(
         "INSERT INTO instance_state (name, value) VALUES (?1, '1')
          ON CONFLICT (name) DO UPDATE SET value = CAST(value AS INTEGER) + 1",

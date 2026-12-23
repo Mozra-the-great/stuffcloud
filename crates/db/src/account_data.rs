@@ -126,9 +126,7 @@ pub const TABLES: &[StoredTable] = &[
             ("created_at", Shown),
             ("expires_at", Shown),
         ],
-        rows: Some(
-            "created_by = ?1 OR email = (SELECT email FROM users WHERE id = ?1)",
-        ),
+        rows: Some("created_by = ?1 OR email = (SELECT email FROM users WHERE id = ?1)"),
     },
     StoredTable {
         name: "oidc_identities",
@@ -504,11 +502,10 @@ impl Database {
         span: i64,
     ) -> Result<AuditPage, DbError> {
         let conn = self.lock()?;
-        let oldest: i64 = conn.query_row(
-            "SELECT COALESCE(MIN(id), 0) FROM audit_log",
-            [],
-            |row| row.get(0),
-        )?;
+        let oldest: i64 =
+            conn.query_row("SELECT COALESCE(MIN(id), 0) FROM audit_log", [], |row| {
+                row.get(0)
+            })?;
         let floor = before.saturating_sub(span);
         let name = actor(user_id);
         // `NOT INDEXED` and the range of names as in `audit_log::statement`.

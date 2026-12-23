@@ -33,7 +33,9 @@ fn hash(byte: u8) -> TokenHash {
 
 /// The hashes that [`fill`] stores for an account, from `first` on.
 pub(crate) fn hashes(first: u8) -> Vec<Vec<u8>> {
-    (first..first + 10).map(|byte| hash(byte)[..].to_vec()).collect()
+    (first..first + 10)
+        .map(|byte| hash(byte)[..].to_vec())
+        .collect()
 }
 
 /// What [`fill`] stores of the account `name` as text.
@@ -310,7 +312,12 @@ fn an_account_is_read_with_all_that_is_stored_about_it() {
     let _other = fill(&db, "other-person", Role::Admin, 100);
     let user = fill(&db, "personal-wanda", Role::User, 1);
     let data = db.export_account(user.id, &ctx(false)).unwrap().unwrap();
-    assert_eq!(data.account, db.person(&stuffcloud_core::account::Login::parse("personal-wanda").unwrap()).unwrap().unwrap());
+    assert_eq!(
+        data.account,
+        db.person(&stuffcloud_core::account::Login::parse("personal-wanda").unwrap())
+            .unwrap()
+            .unwrap()
+    );
     assert_eq!(data.password_set_at, Some(NOW + 3));
     assert_eq!(data.password_last_used_at, Some(NOW + 4));
     assert_eq!(data.totp_last_used_at, Some(NOW + 6));

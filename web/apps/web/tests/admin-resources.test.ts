@@ -31,6 +31,7 @@ import {
   type ApiToken,
 } from '../src/admin/tokens.ts';
 import { i18n } from '../src/i18n/index.ts';
+import { t } from '../src/i18n/pages/admin.ts';
 import {
   fakeServer,
   json,
@@ -192,6 +193,11 @@ describe('the lists', () => {
     const [list] = LISTS;
     const dates = { created: new Date(CREATED), expires: new Date(EXPIRES) };
     expect(await only(list, invitation)).toEqual({ id: 4, email: undefined, ...dates });
+    expect(await only(list, { ...invitation, email: 7 })).toEqual({
+      id: 4,
+      email: undefined,
+      ...dates,
+    });
     expect(await only(list, { ...invitation, email: 'bob@example.com' })).toEqual({
       id: 4,
       email: 'bob@example.com',
@@ -431,6 +437,20 @@ describe('what is checked before anything is sent', () => {
 });
 
 describe('the form of a token', () => {
+  it('has a name for every area', () => {
+    expect(AREAS.map((area) => t(AREA_TEXTS[area]))).toEqual([
+      'Sites',
+      'Own account',
+      'Own API tokens',
+      'Admin: domains',
+      'Admin: accounts',
+      'Admin: settings',
+      'Admin: blocklist',
+      'Admin: API tokens of all accounts',
+      'Moderation',
+    ]);
+  });
+
   const filled = (): ReturnType<typeof emptyFields> => {
     const fields = emptyFields();
     fields.name = 'nightly';

@@ -93,10 +93,11 @@ export class Desk<Item> {
   ): Promise<void> {
     if (stop.kind === 'unreachable' && lost !== undefined) {
       const before = this.items ?? [];
-      const found = await this.load();
-      const now = this.items ?? [];
+      await this.load();
       if (!this.closed()) {
-        this.notice = found ? lost(before, now) : (): string => t('admin.list.lost');
+        // Without an answer to that either there is no list.
+        const now = this.items;
+        this.notice = now === undefined ? (): string => t('admin.list.lost') : lost(before, now);
       }
     } else if (stop.kind === 'changed' || stop.kind === 'gone') {
       if (await this.load()) {

@@ -127,7 +127,7 @@ test('a reset link, with the keyboard alone', async ({ page, api, a11y }, testIn
   expect(api.unknown).toEqual([]);
 });
 
-test('a service account and its tokens, with the keyboard alone', async ({
+test('a new service account and its first token, with the keyboard alone', async ({
   page,
   api,
   a11y,
@@ -176,15 +176,22 @@ test('a service account and its tokens, with the keyboard alone', async ({
   await expect(page.getByRole('row', { name: /nightly/ })).toContainText('sites:write');
   await expect(page.getByText(API_SECRET, { exact: true })).toHaveCount(0);
   await a11y.check(page, 'tokens of an account');
+  expect(api.unknown).toEqual([]);
+});
 
-  // Rotating takes the tokens it made with it.
-  api.tokens.push({
-    owner: 'backup-bot',
-    name: 'child',
-    scopes: ['sites:read'],
-    expires: null,
-    madeBy: 'nightly',
-  });
+test('a new secret for a token takes the tokens it made with it, with the keyboard alone', async ({
+  page,
+  api,
+  a11y,
+}) => {
+  const token = { owner: 'backup-bot', scopes: ['sites:read'], expires: null };
+  api.services.set('backup-bot', { role: 'user', version: 1 });
+  api.tokens = [
+    { ...token, name: 'nightly' },
+    { ...token, name: 'child', madeBy: 'nightly' },
+  ];
+  await page.goto('/admin/service-accounts');
+  await hit(page, 'Tokens of backup-bot');
   await hit(page, 'New secret for nightly');
   await expect(step(page, 'Make a new secret for nightly of backup-bot?')).toBeFocused();
   await expect(page.getByRole('table', { name: /These tokens are revoked with it/ })).toContainText(
@@ -192,6 +199,7 @@ test('a service account and its tokens, with the keyboard alone', async ({
   );
   await a11y.check(page, 'tokens of an account, question');
   await hit(page, 'New secret');
+  await confirm(page);
   await expect(page.getByText(NEXT_API_SECRET, { exact: true })).toBeVisible();
   await expect(page.getByRole('table', { name: 'These tokens were revoked' })).toContainText(
     'child',
@@ -204,6 +212,16 @@ test('a service account and its tokens, with the keyboard alone', async ({
 
   await hit(page, 'Back to the service accounts');
   await expect(step(page, 'Service accounts')).toBeFocused();
+  expect(api.unknown).toEqual([]);
+});
+
+test('the role of a service account and its end, with the keyboard alone', async ({
+  page,
+  api,
+  a11y,
+}) => {
+  api.services.set('backup-bot', { role: 'user', version: 1 });
+  await page.goto('/admin/service-accounts');
   await hit(page, 'Change role of backup-bot');
   await page.getByRole('combobox', { name: 'Role' }).selectOption({ label: 'Moderator' });
   await a11y.check(page, 'service accounts, role');

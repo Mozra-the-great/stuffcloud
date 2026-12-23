@@ -84,7 +84,7 @@ export interface TokenDraft {
 
 /** A time as the server takes it: UTC, whole seconds. */
 export function timestamp(time: Date): string {
-  return time.toISOString().replace(/\.\d+Z$/, 'Z');
+  return time.toISOString().replace(/\.\d+Z/, 'Z');
 }
 
 /** Creates a token for a service account; one that is there already is never changed (`changed`). */

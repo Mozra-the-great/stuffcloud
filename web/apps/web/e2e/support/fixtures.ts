@@ -1,4 +1,5 @@
 import { test as base, expect, type Page, type TestInfo } from '@playwright/test';
+import { AccountApi } from './account-api.ts';
 import { createA11yGate, type A11yGate } from './a11y.ts';
 import { createAxeRunner } from './axe.ts';
 import { APPEARANCE_SETTING, NetworkRecorder, type ServerLog } from './network.ts';
@@ -32,6 +33,12 @@ interface Fixtures {
   /** Uncaught errors of the page; a test fails when there are any. */
   pageErrors: string[];
   a11y: A11yGate;
+  /**
+   * The mocked API for a spec of the account pages (`account-api.ts`). A test that asks for it may see
+   * those pages call `/api/v1/…`; every other page keeps the strict rule. An operation the mock does
+   * not know fails the test.
+   */
+  api: AccountApi;
 }
 
 /** The app origin, as in `baseURL` of the config. */
@@ -79,6 +86,14 @@ export const test = base.extend<Fixtures & Options>({
     },
     { auto: true },
   ],
+
+  api: async ({ context, baseURL, net }, use) => {
+    net.allowAccountApi();
+    const api = new AccountApi(originOf(baseURL));
+    await api.install(context);
+    await use(api);
+    expect(api.unknown, 'calls the mocked API does not know').toEqual([]);
+  },
 
   pageErrors: [
     async ({ context }, use) => {

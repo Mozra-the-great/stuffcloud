@@ -22,7 +22,8 @@ is the production app with one difference: `e2e/vite.config.ts` swaps `src/app/t
 
 - the sample tool of the registry tests (`tests/fixtures/sample-tool`),
 - `worker-lab`: hashes files in a pool of two workers, can start a job that never ends, downloads a report,
-- `leaky-tool`: sends file content away five ways (POST, URL, beacon, worker, the address of a frame) on purpose.
+- `leaky-tool`: sends file content away five ways (POST, URL, beacon, worker, the address of a frame) on purpose, and calls the API
+  like an account page would.
 
 The test-only tools live in `e2e/app/tools/`, outside `src/tools`, so they are never part of the shipped
 app (the source scan of `tests/tool-rules.test.ts` and the rule that generic components go to kern, #121, do not apply to them).
@@ -33,10 +34,11 @@ Their texts are in `e2e/app/messages.ts`.
 - Import `test` and `expect` from `../support/fixtures.ts`. Two things then happen on their own:
   - **Privacy** (SPEC 14): when the test ends it fails if the page sent anything except a `GET` of
     its own `/assets/...` (no query string), the page itself (any route, and no query string except the
-    tool list's `/tools?category=<id>` with a known category), one of the three narrow exemptions of the
+    tool list's `/tools?category=<id>` with a known category and the login page's `/login?next=<account page>`), one of the three narrow exemptions of the
     offline service worker (`/sw.js`, the worker's `fetch` of `/`, the navigations it passes on, one per navigation; see "The offline
     service worker" below) or the page's one API read, a `fetch` of `/api/v1/settings/appearance` without a query
-    (the season setting, SPEC 12), if anything went to another origin,
+    (the season setting, SPEC 12) or a call of an account page to the mocked API (see "Account pages
+    and the mocked API" below), if anything went to another origin,
     if a WebSocket was opened, or if a piece of a file registered with `net.watch(buffer)` is in a URL,
     header or body (raw, hex, base64, base64url, percent-escaped). Workers are recorded too. The rules
     are in `support/network.ts` and tested without a browser in `tests/e2e-support.test.ts`.
@@ -65,6 +67,27 @@ Their texts are in `e2e/app/messages.ts`.
   the PDF tools come from `support/pdf.ts` (built with pdf-lib: page `n` is `100 + n` points wide, so
   the order of a saved file can be read from its page widths; `drawnPages` checks that a picture was
   really drawn). `pdf-compress` needs pictures, so its spec uses `tests/pdf-compress-fixtures.ts` (the scan of ADR 0022: a 300 dpi JPEG page with text and a photograph, the same bytes every run) and has the browser decode the picture of the saved copy and compare it with the original's. The measurement with a 100 MB PDF is not a test but a script: `node perf/pdf-large.ts` (`node perf/image-large.ts` for a 20-megapixel picture in the image editor, `node perf/image-memory.ts` for the memory of one and of two 50-megapixel edits).
+
+## Account pages and the mocked API
+
+The account pages (`/login`, `/account`) sign in, sign out and read the session, so they send what a tool never
+may. A spec for them asks for the fixture `api` (`support/account-api.ts`): a mock of the API with one account
+(`ALICE`) that checks the CSRF token of every write. `api.plan('POST /auth/login', problem(429, ...))` puts an answer in
+front of the usual one, `'lost'` cuts the connection, `api.operations()` lists the calls. An operation the
+mock does not know fails the test; add it there when a page needs it.
+
+Asking for `api` also switches on the one exemption of the privacy check (ADR 0028, `isAccountCall` in
+`support/network.ts`). It covers a request only if **all** of this is true:
+
+- it is a `fetch` of the page itself, not of the service worker;
+- the address of the page at that moment is in `ACCOUNT_PAGES`, a closed list (a new account page is added there, a
+  tool never is);
+- it goes to the own origin, below `/api/v1/`, without a query string.
+
+Everything else stays a violation, on account pages too: another origin, another path, data in a query string, and a
+piece of a file registered with `net.watch`. On every other page an API call fails the test even with `api` in use:
+`specs/privacy.spec.ts` ("a tool that calls the API") proves it with `leaky-tool`, and
+`tests/e2e-support.test.ts` checks each condition alone.
 
 ## Firefox, axe and the download link
 
@@ -121,6 +144,11 @@ shell and then takes over the page. What follows from it:
   the network. A spec that aborts a chunk with `page.route` to show an error state blocks the worker for that test
   (`test.use({ serviceWorkers: 'block' })`) and says why next to it.
 - `waitForServiceWorker(page)` waits until the page is controlled by the active worker.
+
+## Two checkouts on one machine
+
+The preview server listens on port 4173 and a local run reuses a server that is already there, which may be the
+build of another checkout. Set `E2E_PORT` (1024 to 65535) to give a run its own port.
 
 ## A machine that injects traffic
 

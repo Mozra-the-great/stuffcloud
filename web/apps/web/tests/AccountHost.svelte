@@ -1,0 +1,30 @@
+<script lang="ts">
+  import { LiveAnnouncer, Toaster } from '@mozra-the-great/kern';
+  import { untrack } from 'svelte';
+  import Account from '../src/account/pages/Account.svelte';
+  import Login from '../src/account/pages/Login.svelte';
+  import type { SessionStore } from '../src/account/session.ts';
+  import { provideNavigate } from '../src/app/context.ts';
+  import type { Router } from '../src/app/router/router.svelte.ts';
+
+  /** An account page with a store of its own, and the parts of the shell it needs. */
+  interface Props {
+    page: 'login' | 'account';
+    session: SessionStore;
+    router: Router;
+    query?: string;
+  }
+
+  let { page, session, router, query = '' }: Props = $props();
+  provideNavigate(() => untrack(() => router));
+</script>
+
+<LiveAnnouncer />
+<main>
+  {#if page === 'login'}
+    <Login {session} params={{}} query={new URLSearchParams(query)} />
+  {:else}
+    <Account {session} />
+  {/if}
+</main>
+<Toaster label="Notifications" dismissLabel="Dismiss" />

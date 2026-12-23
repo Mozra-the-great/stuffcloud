@@ -95,6 +95,7 @@ const SUBDOMAIN_ATTACKS: &[&str] = &[
     "wpad",
     "autodiscover",
     "mta-sts",
+    "openpgpkey",
     "a.b",
     "a_b",
     "-ab",

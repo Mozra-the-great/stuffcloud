@@ -84,7 +84,7 @@ fn run_rewrap<E: Environment + ?Sized>(env: &E, dry_run: bool) -> Result<Answer,
         .map_err(|error| CommandError::Failed(super::problem_text(&Problem::from(error))))?;
     let complaint = if result.failed > 0 {
         Some(format!(
-            "{} stored secret(s) could not be opened and are unchanged; see: stuffcloud-app secrets status",
+            "{} stored secret(s) could not be opened and are unchanged: configure the key they were encrypted under, or enter them again; see: stuffcloud-app secrets status",
             result.failed
         ))
     } else if result.plain_text_in_file && !dry_run {

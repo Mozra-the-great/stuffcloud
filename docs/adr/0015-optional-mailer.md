@@ -191,5 +191,6 @@ addendum records what that means for decision 2; it changes none of the decision
 
 Decision 3 is completed as it announced: the password of the `smtp` group is a reference, or a
 write-only value that is stored encrypted (ADR 0010, addendum "how write-only secrets are built").
-It is bound to `host` and `port`: whoever changes one of them enters the password again. A stored
-password that cannot be opened turns mail off, and a queued mail that needs it is not retried.
+It is bound to `host`, `port` and `security`: whoever changes one of them enters the password again, and a
+change made in the database makes it unusable (`security` and the second half since #366, ADR 0010,
+addendum "a stored secret is bound to its server"). A stored password that cannot be opened turns mail off, and a queued mail that needs it is not retried.

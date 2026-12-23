@@ -187,9 +187,9 @@ configuration, and every example uses the RFC 2606 names (`example.com`, `exampl
   labels and no homograph look-alikes; ASCII only. User input is trimmed and
   lowercased before the check, nothing else is transliterated.
 - Reserved names, all applied together: the built-in list in `core` (`www`, `app`,
-  `admin`, `api`, `mail`, `wpad`, `autoconfig`, `mta-sts`, ...), the instance-wide list
-  (admin settings), the zone's own list, and the app address's label when the app lies
-  inside that site base.
+  `admin`, `api`, `mail`, `wpad`, `autoconfig`, `mta-sts`,
+  `openpgpkey`, ...), the instance-wide list (admin settings), the zone's own list, and the
+  app address's label when the app lies inside that site base.
 - A name is unique per site base. Each site is its own origin.
 
 ### 5.4 Listeners, split-horizon DNS and the tunnel
@@ -639,7 +639,9 @@ configuration can be managed as code.
   ([#152](https://github.com/Mozra-the-great/stuffcloud/issues/152)): `GET /api/v1/admin/secrets`
   (`secrets status`) says whether a value can be stored, how many secrets are under which key and
   which are unavailable and why; `POST /api/v1/admin/secrets/rewrap` (`secrets rewrap`) encrypts
-  all of them under the active key, the TOTP secrets of accounts (#350) included. Setting, replacing and clearing one is a write of its group.
+  all of them under the active key, the TOTP secrets of accounts (#350) included, and counts the ones
+  that do not open. A stored password is authenticated with the host, the port and the security it was
+  entered for, so a server changed in the database does not get it (#366). Setting, replacing and clearing one is a write of its group.
 
 ### 10.3 Zones and settings as resources
 - A zone resource carries the policy of section 5.2: `domain` (key), `sub_level`, `enabled`,
@@ -970,7 +972,7 @@ Test layers and what each must cover:
 - **Secret tests** ([#152](https://github.com/Mozra-the-great/stuffcloud/issues/152); exports and
   `plan` join with their issues): a distinctive canary value set through the API must be absent from every response, log line,
   metric, audit row, export, problem detail and `plan`/dry-run output, and from the database file
-  and its write-ahead log except as ciphertext; a ciphertext moved to another field does not decrypt; rotation keeps every
+  and its write-ahead log except as ciphertext; a ciphertext moved to another field, or whose server was changed in the database, does not decrypt; rotation keeps every
   secret working, also one that is written meanwhile; a missing or wrong key leaves the app running
   with the affected features failing closed; the key file has the fuzz target `secrets_key_file`.
 - **Operator-domain check** (SC-D, owner answer SF11): `scripts/ci/check_operator_domains.py`

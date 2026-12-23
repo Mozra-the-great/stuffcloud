@@ -1090,7 +1090,7 @@ mod tests {
         let config = config::from_env(&env).unwrap();
         let first = start(&config).unwrap_err();
         assert!(
-            first.contains("the file \"/run/secrets/token\" is empty"),
+            first.contains("STUFFCLOUD_BOOTSTRAP_TOKEN_FILE: the file it names is empty"),
             "{first}"
         );
         let db = bootstrapped_with_the_example(&config.database_path());

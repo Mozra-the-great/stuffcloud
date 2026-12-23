@@ -1,4 +1,4 @@
-//! What the library accepts and we do not (ADR 0031, addendum): each ceremony here is right in
+//! What the library accepts and we do not (ADR 0034): each ceremony here is right in
 //! every other respect and correctly signed. Beside each refusal is the same ceremony without the
 //! one thing, which passes.
 

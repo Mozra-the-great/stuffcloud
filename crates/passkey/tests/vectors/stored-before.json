@@ -1,5 +1,5 @@
 {
- "source": "Ceremonies signed with keys made for this file and thrown away; \"stored\" is what passkey-auth 0.3.2 made of the registration, the library before webauthn-rs (ADR 0031, addendum); values in base64url",
+ "source": "Ceremonies signed with keys made for this file and thrown away; \"stored\" is what passkey-auth 0.3.2 made of the registration, the library before webauthn-rs (ADR 0034); values in base64url",
  "passkeys": [
   {
    "name": "ES256",

@@ -49,7 +49,7 @@ crates/mail/    optional mailer, delivery side (lettre): message.rs (the message
                 (`Transport` seam, errors without server text, `Recording` for tests), smtp.rs (STARTTLS/TLS with
                 rustls + ring, system roots; ring has no post-quantum key exchange and stays on purpose, ADR 0015
                 addendum 2026-12-09; never call the deprecated `ring::default_provider()`); tests/transport (fake SMTP servers)
-crates/passkey/ check of WebAuthn answers (`webauthn-rs-core` behind one seam, plus a strict reader of our own, ADR 0031), no clock, randomness or storage;
+crates/passkey/ check of WebAuthn answers (`webauthn-rs-core` behind one seam, plus a strict reader of our own, ADR 0034), no clock, randomness or storage;
                 tests/authenticator: software authenticator, shared with app
 crates/app/     LAN API (axum): config (env + _FILE), resource conventions (resource.rs), problem
                 details, access.rs (every route is registered with its requirement; guard, startup

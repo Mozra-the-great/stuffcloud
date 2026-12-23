@@ -110,7 +110,7 @@ Components
   Proxmox; images published to GHCR; Ansible role in `homelab-infra` later.
 
 Repository layout (Cargo workspace): `crates/core`, `crates/db`, `crates/mail` (the optional
-SMTP transport and message builder, ADR 0015), `crates/passkey` (the check of WebAuthn answers with `webauthn-rs-core`, ADR 0031 and its addendum), `crates/app`, `crates/edge`, `crates/cli`; `fuzz/` (cargo-fuzz targets, own workspace);
+SMTP transport and message builder, ADR 0015), `crates/passkey` (the check of WebAuthn answers with `webauthn-rs-core`, ADR 0034), `crates/app`, `crates/edge`, `crates/cli`; `fuzz/` (cargo-fuzz targets, own workspace);
 `web/` (pnpm workspace: `apps/web` Svelte + Vite SPA, `packages/tools`,
 `packages/api-client`). `crates/core`, `crates/db`, `crates/mail`, `crates/passkey`, `crates/app`, `fuzz/` and the
 `web/` scaffold exist so far; `edge` and `cli` are added in the phase that needs them
@@ -979,7 +979,7 @@ Test layers and what each must cover:
   reason and exact count; MD5, MD4 and the legacy SHA-1 crates fail in code and in every
   manifest; `sha1` is allowed only for the HMAC-SHA1 of TOTP (ADR 0020) at the listed call site and
   manifests. As a dependency `cargo deny` bans `md5` and `sha1` too, except, unused, below `crypto-glue`
-  (and its `x509-cert`), which only `webauthn-rs-core` brings (ADR 0031 addendum) (the `SHA1_FOR_LEGACY_USE_ONLY` constants of `ring` count as `sha1`).
+  (and its `x509-cert`), which only `webauthn-rs-core` brings (ADR 0034) (the `SHA1_FOR_LEGACY_USE_ONLY` constants of `ring` count as `sha1`).
 - **Secret tests** ([#152](https://github.com/Mozra-the-great/stuffcloud/issues/152); exports and
   `plan` join with their issues): a distinctive canary value set through the API must be absent from every response, log line,
   metric, audit row, export, problem detail and `plan`/dry-run output, and from the database file

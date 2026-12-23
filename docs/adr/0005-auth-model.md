@@ -785,5 +785,3 @@ that holds one can bring it into a log.
 
 Closes the first open point: the library is `passkey-auth`, behind the crate `crates/passkey`. The
 comparison, what a passkey proves and what happens to it are in [ADR 0031](0031-passkeys.md).
-
-*Later the same day:* `webauthn-rs-core` replaces it behind the same crate (ADR 0031, addendum).

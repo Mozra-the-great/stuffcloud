@@ -489,7 +489,7 @@ class DenyTomlTest(unittest.TestCase):
                 self.assertTrue(bans[name]["reason"])
 
     def test_the_way_in_of_the_webauthn_library_is_open_for_nothing_else(self) -> None:
-        # ADR 0031, addendum: whatever may bring a weak hash comes in only below the one before it,
+        # ADR 0034: whatever may bring a weak hash comes in only below the one before it,
         # and the last one is our crate that checks passkeys.
         bans = self.bans()
         for name, wrappers in {
@@ -500,9 +500,9 @@ class DenyTomlTest(unittest.TestCase):
         }.items():
             with self.subTest(name):
                 self.assertEqual(bans[name]["wrappers"], wrappers)
-                self.assertIn("ADR 0031", str(bans[name]["reason"]))
+                self.assertIn("ADR 0034", str(bans[name]["reason"]))
         for name in ("md5", check_crypto.SHA1_NAMES):
-            self.assertIn("ADR 0031", str(bans[name]["reason"]))
+            self.assertIn("ADR 0034", str(bans[name]["reason"]))
 
     def test_sha1_is_banned_except_below_the_crate_that_computes_totp(self) -> None:
         entry = self.bans()[check_crypto.SHA1_NAMES]

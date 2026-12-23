@@ -39,7 +39,7 @@ tokio-rustls = { version = "0.26.4", default-features = false, features = ["ring
 # affected by SHA-1 collisions. RustCrypto crates (MIT OR Apache-2.0) on the digest 0.11 line of sha2.
 hmac = "0.13.0"
 sha1 = { version = "0.11.0", default-features = false }
-# Passkeys (A-04, ADR 0031 and its addendum): the WebAuthn ceremonies of webauthn-rs, pure Rust (RustCrypto, no
+# Passkeys (A-04, ADR 0031 and 0034): the WebAuthn ceremonies of webauthn-rs, pure Rust (RustCrypto, no
 # OpenSSL). Pinned exactly: the constructor we use may change within a minor version, so every update is read before
 # it is taken. Used only by crates/passkey, like the two below it: the types of its interface (`Value` of a COSE
 # key, `Url` of an origin).

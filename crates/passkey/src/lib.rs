@@ -50,7 +50,7 @@ use webauthn_rs_core::proto::{
 
 /// The signature algorithms a passkey may use (COSE numbers), the preferred first: ECDSA with P-256
 /// (what nearly every authenticator has) and RSA with SHA-256 and 2048 bits (older Windows Hello).
-/// The library cannot check Ed25519, so it is not offered (ADR 0031, addendum).
+/// The library cannot check Ed25519, so it is not offered (ADR 0034).
 pub const ALGORITHMS: [i64; 2] = [-7, -257];
 
 /// Bytes as unpadded base64url, how WebAuthn writes them in JSON.

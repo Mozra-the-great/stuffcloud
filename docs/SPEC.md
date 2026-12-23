@@ -807,9 +807,9 @@ zones:
   holds one or more `<id>:<base64 key>` lines (first = active); `stuffcloud-app secrets
   generate-key|status|rewrap` creates, inspects and rotates. Keep the key apart from the database
   backup: a backup holds only ciphertext, and old backups need the key they were written under.
-  A lost key means the stored secrets must be entered again and nobody can use an authenticator app
-  until it is set up again (recovery codes and `2fa-reset` work); without a key write-only secrets
-  are off and TOTP secrets are plain text.
+  A lost key means the stored secrets must be entered again (after a look at the server they are sent
+  to) and nobody can use an authenticator app until it is set up again, under a new key (recovery codes
+  and `2fa-reset` work); without a key write-only secrets are off and TOTP secrets are plain text.
 - Behind a reverse proxy the deployment sets `STUFFCLOUD_TRUSTED_PROXIES` to the proxy's
   address or network, so the login throttles see each client (the app warns when it is missing).
   Bootstrap secrets come from `_FILE` variables and leave the deployment after the first start.

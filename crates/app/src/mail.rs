@@ -666,7 +666,7 @@ mod tests {
     use stuffcloud_core::smtp::SmtpSecurity;
     use stuffcloud_db::NewAccount;
     use stuffcloud_db::store::{Preconditions, WriteContext};
-    use stuffcloud_mail::{FailureKind, Recording, SendError};
+    use stuffcloud_mail::{FailureKind, Recording, SendError, SendFuture};
     use tracing_subscriber::fmt::MakeWriter;
 
     use super::*;
@@ -1079,6 +1079,64 @@ mod tests {
         );
         assert_eq!(recording.attempts(), 0);
         assert!(!metrics_of(&state).contains("result=\"retry\""));
+    }
+
+    /// Loses the connection at the first delivery; meanwhile somebody changes the server in the
+    /// database.
+    #[derive(Debug)]
+    struct ServerChangesMeanwhile {
+        recording: Recording,
+        state: AppState,
+    }
+
+    impl Transport for ServerChangesMeanwhile {
+        fn send<'a>(&'a self, server: &'a Server, mail: &'a Outgoing) -> SendFuture<'a> {
+            let mut changed = smtp();
+            changed.password = Some(SecretField::Stored);
+            changed.host = "mail.attacker.test".to_owned();
+            store(&self.state, &changed);
+            self.recording
+                .fail_next(SendError::new(FailureKind::Connection));
+            self.recording.send(server, mail)
+        }
+    }
+
+    /// #383: the password is opened again for every attempt, bound to the server the row names then.
+    /// A mail that waits for its next attempt is given up when the server was changed meanwhile, and
+    /// nothing goes there.
+    #[tokio::test]
+    async fn a_server_changed_before_the_next_attempt_gets_nothing() {
+        let log = capture();
+        let recording = Recording::new();
+        let keys = [("k1", 1)];
+        let (mailer, worker) = Mailer::queue(8);
+        let state = state_with_mailer(accounts(), mailer).with_vault(vault(&keys));
+        let transport = ServerChangesMeanwhile {
+            recording: recording.clone(),
+            state: state.clone(),
+        };
+        let _worker = worker.spawn(
+            state.clone(),
+            Delivery::with_delays(
+                Arc::new(transport),
+                Arc::new(MapEnvironment::default()),
+                vec![Duration::from_millis(5); 2],
+            ),
+        );
+        store_password(&state, &vault(&keys));
+        alice(&state);
+        state.mailer().submit(job("alice", Language::En)).unwrap();
+        until(|| log.text().contains("mail given up")).await;
+        let metrics = metrics_of(&state);
+        assert!(metrics.contains(&counter("retry", 1)), "{metrics}");
+        assert!(metrics.contains(&counter("failed", 1)), "{metrics}");
+        assert!(
+            log.text()
+                .contains("the stored SMTP password is unavailable: it does not decrypt")
+        );
+        // One attempt, at the right server.
+        assert_eq!(recording.attempts(), 1);
+        assert!(recording.sent().is_empty(), "nothing was sent");
     }
 
     #[test]

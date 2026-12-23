@@ -244,6 +244,8 @@ jobs:
   # (router, sockets, the binary as a process), which is too much for one runner. Each
   # shard tests every n-th mutant (round-robin: the slow ones of the app crate are dealt out evenly);
   # together they cover all of them. The diff of a PR takes 6 shards, the full run 16.
+  # The profile `mutants` (Cargo.toml, .cargo/mutants.toml) builds incrementally. Its
+  # CARGO_INCREMENTAL is set per step: the variable wins over the profile, and rust-cache sets it to 0.
   mutants:
     name: mutants (${{ matrix.shard }}/${{ strategy.job-total }})
     runs-on: ubuntu-latest
@@ -270,6 +272,7 @@ jobs:
         env:
           BASE_REF: ${{ github.base_ref }}
           SHARD: ${{ matrix.shard }}/${{ strategy.job-total }}
+          CARGO_INCREMENTAL: 1
         run: |
           git diff "origin/${BASE_REF}...HEAD" > pr.diff
           cargo mutants --workspace --all-features --in-diff pr.diff --no-shuffle -vV --shard "$SHARD" --sharding round-robin
@@ -277,6 +280,7 @@ jobs:
         if: ${{ github.event_name != 'pull_request' }}
         env:
           SHARD: ${{ matrix.shard }}/${{ strategy.job-total }}
+          CARGO_INCREMENTAL: 1
         run: cargo mutants --workspace --all-features --no-shuffle -vV --shard "$SHARD" --sharding round-robin
       - name: Upload mutants report
         if: ${{ failure() }}
@@ -795,7 +799,11 @@ jobs:
           python -m coverage report
       - name: Mutation run
         if: ${{ steps.scope.outputs.run == 'true' }}
-        run: mutmut run
+        # A mutant that loops for ever often fills a list for ever: four at once took the 16 GB of the
+        # runner, which then shut down. With 2 GiB per process its test fails with a MemoryError.
+        run: |
+          ulimit -v 2097152
+          mutmut run
       - name: Survivors
         if: ${{ steps.scope.outputs.run == 'true' }}
         run: |

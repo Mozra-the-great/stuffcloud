@@ -412,3 +412,34 @@ async fn admins_who_disable_each_other_at_once_leave_one() {
         assert_eq!(admins.accounts.len(), 1);
     }
 }
+
+/// #388: a reset link may not reach an admin account (#147), and lowering its role first is no way
+/// round that, not later either. The link of the host still works.
+#[tokio::test]
+async fn a_demotion_opens_no_way_into_the_account_of_another_admin() {
+    let app = TestApp::new(Policy::Production);
+    let admin = root(&app).await;
+    let alice = person(&app, "alice", Role::Admin).await;
+    for role in ["user", "moderator", "user"] {
+        let changed = put(&app, &admin, "alice", role, "active").await;
+        assert_eq!(changed.status.as_u16(), 200, "{}", changed.text());
+        let refused = issue(&app, &admin).await.problem(403, "forbidden");
+        assert_eq!(
+            refused["detail"],
+            "this account was an admin, so its reset links are issued only on the host: stuffcloud-app reset-link <login>"
+        );
+    }
+    let back = put(&app, &admin, "alice", "admin", "active").await;
+    assert_eq!(back.status.as_u16(), 200, "{}", back.text());
+    let issued = app
+        .db
+        .audit_log()
+        .unwrap()
+        .iter()
+        .filter(|entry| entry.action == "password.reset_issued")
+        .count();
+    assert_eq!(issued, 0);
+    let session = login(&app, "alice", PASSPHRASE).await;
+    assert_eq!(session.status.as_u16(), 200, "her password is the one she set");
+    assert_eq!(app.db.user(alice).unwrap().unwrap().role, Role::Admin);
+}

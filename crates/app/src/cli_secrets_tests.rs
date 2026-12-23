@@ -90,6 +90,19 @@ fn anything_else_is_a_usage_error() {
     }
 }
 
+/// The words after the command are valid, the command is not: no other name reaches the secrets.
+#[test]
+fn only_the_command_secrets_makes_a_key() {
+    for command in ["secret", "Secrets", "keys", ""] {
+        let args = [command, "generate-key", "k1"].map(str::to_owned);
+        let (mut out, mut err) = (Vec::new(), Vec::new());
+        let code = run(&args, &MapEnvironment::default(), &mut out, &mut err);
+        assert_eq!(code, EXIT_USAGE, "{command:?}");
+        assert!(out.is_empty(), "{command:?} printed something");
+        assert_eq!(String::from_utf8(err).unwrap().trim_end(), USAGE);
+    }
+}
+
 #[test]
 fn a_generated_key_is_one_line_that_works() {
     // No configuration is needed: it is made before the instance has one.

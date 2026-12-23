@@ -542,15 +542,19 @@ async fn confirm_inner(state: &AppState, request: Request<Body>) -> Result<Respo
     let tokens = IssuedTokens::generate()?;
     let rotation = tokens.rotation();
     let session_id = session.id;
-    let reservation = state
+    let attempt = state
         .accounts()
         .throttles()
         .reserve_in_session(client.bucket, user_id, now)
-        .map_err(|wait| throttled(state, wait, method))?;
-    // The code is checked inside the transaction, which looks the session up first: a request
-    // whose session has ended guesses nothing here either (#342).
+        .map_err(|wait| throttled(state, wait, method))?
+        .unchecked();
+    // A hang-up up to here gives the place back; the code is checked inside the transaction, so
+    // from its start on one counts (#354). The transaction looks the session up again (#342).
+    let caller = Authentication::of(&parts);
+    state.still_admits(&caller).await?;
+    let reservation = attempt.checking();
     let confirmed = state
-        .db_as(&Authentication::of(&parts), move |db| {
+        .db_as(&caller, move |db| {
             db.confirm_totp(
                 user_id,
                 &code,
@@ -892,18 +896,19 @@ async fn step_up_inner(state: &AppState, request: Request<Body>) -> Result<Respo
     let client = client_of(state, &parts);
     let method = parts.method.as_str();
     let user_id = session.user.id;
-    let reservation = state
+    let attempt = state
         .accounts()
         .throttles()
         .reserve_in_session(client.bucket, user_id, state.now_millis())
-        .map_err(|wait| throttled(state, wait, method))?;
+        .map_err(|wait| throttled(state, wait, method))?
+        .unchecked();
+    // Until the password is checked, whatever ends the request gives the place back (#354).
     let caller = Authentication::of(&parts);
-    let (reservation, ()) = or_refund(reservation, state.still_admits(&caller).await)?;
-    let stored = stored_password(state, user_id).await;
-    let (reservation, stored) = or_refund(reservation, stored)?;
+    state.still_admits(&caller).await?;
+    let stored = stored_password(state, user_id).await?;
     let (reservation, verdict) = verify_reserved(
         state,
-        reservation,
+        attempt.checking(),
         &form.password,
         stored.as_deref(),
         method,

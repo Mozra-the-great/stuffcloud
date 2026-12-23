@@ -21,7 +21,8 @@ use stuffcloud_db::{Database, Preconditions, SecretAction, SecretWrite, WriteCon
 
 use crate::common::{Browser, Policy, Reply, TestApp, bearer, key_file, vault};
 use crate::mail::{
-    FEATURES, METRICS, REQUEST, SMTP, account, admin, ask, configure, smtp_body, until,
+    FEATURES, METRICS, REQUEST, SMTP, account, admin, ask, configure, features_body, smtp_body,
+    until,
 };
 
 const STATUS: &str = "/api/v1/admin/secrets";
@@ -302,7 +303,7 @@ async fn without_its_key_mail_is_off_and_says_why_and_the_rest_works() {
         let document = read(&app, &admin, SMTP).await;
         assert_eq!(document["host"], "smtp.example.com");
         assert_eq!(document["meta"]["secrets"]["password"]["reason"], reason);
-        assert_eq!(app.get(FEATURES).await.json(), json!({"mail": false}));
+        assert_eq!(app.get(FEATURES).await.json(), features_body(false));
         ask(&app, "alice")
             .await
             .assert_problem(409, "mail-not-configured");
@@ -331,13 +332,13 @@ async fn without_its_key_mail_is_off_and_says_why_and_the_rest_works() {
     assert!(app.mail.servers().is_empty());
     // The right key again: nothing was lost.
     app = app.restarted(vault(&crate::common::KEYS));
-    assert_eq!(app.get(FEATURES).await.json(), json!({"mail": true}));
+    assert_eq!(app.get(FEATURES).await.json(), features_body(true));
     assert_eq!(ask(&app, "alice").await.status, 202);
     until(|| app.mail.sent().len() == 1).await;
     // Without any key a reference works as before.
     app = app.restarted(Vault::without_key());
     assert_eq!(put(&app, &admin, &smtp_body()).await.status, 200);
-    assert_eq!(app.get(FEATURES).await.json(), json!({"mail": true}));
+    assert_eq!(app.get(FEATURES).await.json(), features_body(true));
 }
 
 #[tokio::test]
@@ -410,7 +411,7 @@ async fn a_key_is_replaced_without_entering_the_value_again() {
     assert_eq!(after["meta"]["secrets"]["password"]["key_id"], "k2");
     // Step two: the old key is gone.
     let app = app.restarted(vault(&[("k2", 2)]));
-    assert_eq!(app.get(FEATURES).await.json(), json!({"mail": true}));
+    assert_eq!(app.get(FEATURES).await.json(), features_body(true));
     assert_eq!(opened(&app, &vault(&[("k2", 2)])), CANARY);
     let rows = app.audit_actions();
     let rewraps = rows.iter().filter(|row| *row == "secret.rewrap").count();
@@ -555,7 +556,7 @@ async fn a_reference_is_not_judged_by_the_features() {
     let app = TestApp::with_mail(Policy::Production).restarted(Vault::without_key());
     let admin = admin(&app).await;
     configure(&app, &admin).await;
-    assert_eq!(app.get(FEATURES).await.json(), json!({"mail": true}));
+    assert_eq!(app.get(FEATURES).await.json(), features_body(true));
     let reply = app
         .call(
             Method::POST,

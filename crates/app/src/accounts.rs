@@ -831,14 +831,16 @@ async fn change_inner(state: &AppState, request: Request<Body>) -> Result<Respon
     let method = parts.method.as_str();
     // The route needs a session with a step-up, so the attempt counts with those of the
     // account's sessions: strangers who fail logins cannot hold it back (#305).
-    let reservation = state
+    let attempt = state
         .accounts()
         .throttles()
         .reserve_in_session(client.bucket, user.id, state.now_millis())
-        .map_err(|wait| throttled(state, wait, method))?;
-    let (reservation, ()) = or_refund(reservation, state.still_admits(&authentication).await)?;
+        .map_err(|wait| throttled(state, wait, method))?
+        .unchecked();
+    // Until the password is checked, whatever ends the request gives the place back: an ended
+    // session, an error of the server or a client that hangs up (#354).
+    state.still_admits(&authentication).await?;
     let user_id = user.id;
-    // An error of the server is no wrong password: it is refunded, like in the second factor.
     let profile = state
         .db(move |db| db.profile(user_id))
         .await
@@ -846,13 +848,11 @@ async fn change_inner(state: &AppState, request: Request<Body>) -> Result<Respon
             profile.ok_or_else(|| {
                 Problem::with_detail(ProblemKind::NotFound, "the account does not exist")
             })
-        });
-    let (reservation, profile) = or_refund(reservation, profile)?;
-    let stored = stored_password(state, user_id).await;
-    let (reservation, stored) = or_refund(reservation, stored)?;
+        })?;
+    let stored = stored_password(state, user_id).await?;
     let (reservation, verdict) = verify_reserved(
         state,
-        reservation,
+        attempt.checking(),
         &form.current_password,
         stored.as_deref(),
         method,

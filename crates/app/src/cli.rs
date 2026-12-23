@@ -776,6 +776,9 @@ fn load_vault<E: Environment + ?Sized>(env: &E, db: &Database) -> Result<Vault, 
     Ok(vault)
 }
 
+/// What the log says when [`revoke_documented_secret`] found one.
+const EXAMPLE_SECRET_REVOKED: &str = "an API token had the example secret of the documentation, which everybody can read; it was revoked together with the tokens and invitations it made. Check the audit log for writes of this token, then make a new one on the host (an admin scope needs --expires): stuffcloud-app token put <account> <name> --scope <scope> --expires <YYYY-MM-DDTHH:MM:SSZ>";
+
 /// Revokes the token whose secret is the example of the API documentation (#337): releases before
 /// #300 accepted it as the bootstrap token, so an instance may have an admin token that everybody
 /// knows. It is revoked and not a reason to refuse the start: the instance is safe at once, and the
@@ -792,7 +795,7 @@ fn revoke_documented_secret(db: &Database, now: i64) -> Result<bool, DbError> {
         account = %token.owner.login,
         name = %token.name,
         cascaded,
-        "an API token had the example secret of the documentation, which everybody can read; it was revoked together with the tokens and invitations it made. Check the audit log for writes of this token, then make a new one on the host (an admin scope needs --expires): stuffcloud-app token put <account> <name> --scope <scope> --expires <YYYY-MM-DDTHH:MM:SSZ>"
+        "{EXAMPLE_SECRET_REVOKED}"
     );
     Ok(true)
 }

@@ -462,7 +462,10 @@ Connection: close
                 address,
                 "GET /api/v1/features HTTP/1.1\r\nHost: stuff.localhost\r\nConnection: close\r\n\r\n",
             );
-            assert!(answer.contains(r#"{"mail":false}"#), "{answer}");
+            assert!(
+                answer.contains(r#"{"mail":false,"password_min_length":12}"#),
+                "{answer}"
+            );
             let (code, lines) = stop(child);
             assert_eq!(code, Some(0));
             let log = messages(&lines);

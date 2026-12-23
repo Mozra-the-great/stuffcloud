@@ -22,6 +22,8 @@
 //! session needs no such list: a change of the role ends every session of the account in the same
 //! transaction ([`Database::set_role`]).
 
+use std::sync::atomic::{AtomicBool, Ordering};
+
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 use stuffcloud_core::scope::{Scopes, beyond};
 
@@ -75,10 +77,12 @@ impl CredentialKind {
 }
 
 /// The caller of a handle and the time of its write.
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 pub(crate) struct Acting {
     credential: Credential,
     now: i64,
+    /// Whether a check found that the token may do less ([`Database::lost_permissions`]).
+    reduced: AtomicBool,
 }
 
 impl Acting {
@@ -108,6 +112,7 @@ impl Acting {
                 if beyond(may.as_set(), permissions.iter()).is_empty() {
                     Ok(())
                 } else {
+                    self.reduced.store(true, Ordering::Relaxed);
                     Err(DbError::PermissionsReduced)
                 }
             }
@@ -124,7 +129,11 @@ impl Database {
     pub fn acting_as(&self, credential: Credential, now: i64) -> Self {
         Self {
             conn: std::sync::Arc::clone(&self.conn),
-            acting: Some(Acting { credential, now }),
+            acting: Some(Acting {
+                credential,
+                now,
+                reduced: AtomicBool::new(false),
+            }),
             cipher: std::sync::Arc::clone(&self.cipher),
         }
     }
@@ -142,6 +151,17 @@ impl Database {
         self.acting
             .as_ref()
             .map_or(Ok(()), |acting| acting.check(&conn))
+    }
+
+    /// Whether something this handle was asked to do was refused with
+    /// [`DbError::PermissionsReduced`]. Whoever records such refusals asks the handle, because the
+    /// operation may have turned the error into one of its own (#354). Never for a handle without
+    /// a caller.
+    #[must_use]
+    pub fn lost_permissions(&self) -> bool {
+        self.acting
+            .as_ref()
+            .is_some_and(|acting| acting.reduced.load(Ordering::Relaxed))
     }
 
     /// Opens a write transaction: the only way the operations of this crate do it, because it is

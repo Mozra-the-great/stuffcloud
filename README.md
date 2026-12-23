@@ -82,7 +82,7 @@ curl -s http://127.0.0.1:8000/readyz
 ```
 
 **Mail.** E-mail is optional (ADR 0015): without the settings group `smtp` the app sends nothing,
-`GET /api/v1/features` says `{"mail": false}` and an admin hands out reset links. In the dev stack the
+`GET /api/v1/features` says `"mail": false` and an admin hands out reset links. In the dev stack the
 group points at Mailpit, so a reset mail can be tried end to end: register an account (sign-up is open
 in the dev stack), `POST /api/v1/auth/password-reset/request` with `{"login": "<name or address>",
 "language": "de"}` (with the CSRF headers of every anonymous write), open Mailpit, copy the link; the

@@ -33,6 +33,7 @@ use serde_json::Value;
 use stuffcloud_core::policy::{self, Decision, Denial, Requirement, Subject, grant};
 use stuffcloud_core::scope::Permission;
 use stuffcloud_core::session::Role;
+use stuffcloud_db::Database;
 use stuffcloud_db::auth::{ACCESS_DENIED, actor};
 use utoipa::openapi::OpenApi as Document;
 
@@ -273,7 +274,9 @@ async fn audit_denial(state: &AppState, user_id: i64, requirement: Requirement, 
     let key = format!("{level}:{}", denial.code());
     let who = actor(user_id);
     let now = state.now_millis();
-    // A failure is logged by `Problem::internal`; the refusal stands either way.
+    // It waits for the write lock like every write that must not get lost: a skipped row would be a
+    // refusal nobody finds later (ADR 0005, #357). A failure is logged by `Problem::internal`; the
+    // refusal stands either way.
     let _written = state
         .db(move |db| db.record_security_event(Some(&who), ACCESS_DENIED, kind, &key, now))
         .await;
@@ -284,8 +287,10 @@ async fn audit_denial(state: &AppState, user_id: i64, requirement: Requirement, 
 pub const PERMISSIONS_REDUCED: &str = "permissions_reduced";
 
 /// Counts such a refusal and writes it to the audit log, with the limit of every other refusal: once
-/// a minute per account and rule, whatever the number of its tokens and routes (#342).
-pub(crate) async fn note_reduced(state: &AppState, user_id: i64) {
+/// a minute per account and rule, whatever the number of its tokens and routes (#342). It runs in the
+/// blocking job of the write, with the plain handle `db`, so a client that hangs up leaves the same
+/// trace (#354).
+pub(crate) fn note_reduced(state: &AppState, db: &Database, user_id: i64) {
     state.metrics().record_rejection(PERMISSIONS_REDUCED);
     if !state
         .denial_audit()
@@ -293,12 +298,18 @@ pub(crate) async fn note_reduced(state: &AppState, user_id: i64) {
     {
         return;
     }
-    let who = actor(user_id);
-    let now = state.now_millis();
     let key = format!("use:{PERMISSIONS_REDUCED}");
-    let _written = state
-        .db(move |db| db.record_security_event(Some(&who), ACCESS_DENIED, "token", &key, now))
-        .await;
+    let written = db.record_security_event(
+        Some(&actor(user_id)),
+        ACCESS_DENIED,
+        "token",
+        &key,
+        state.now_millis(),
+    );
+    if let Err(error) = written {
+        // Logs it; the refusal stands either way.
+        let _logged = Problem::database(&error);
+    }
 }
 
 /// The problem document for a refusal. The detail names the permission, which is public

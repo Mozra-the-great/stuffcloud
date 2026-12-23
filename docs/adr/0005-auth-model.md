@@ -722,3 +722,40 @@ logout, reset) keeps the 5 seconds and is an error when it fails; none is skippe
 
 **The hash of a token is a type of its own** whose debug output is `TokenHash(<redacted>)`, so no struct
 that holds one can bring it into a log.
+
+## Addendum: where a refusal is recorded, and which writes skip the check (2026-12-23, #354)
+
+- **A write refused for a lost permission is recorded where the check refuses it.** The addendum for #342
+  says that every such write is counted and audited, but the routes of tokens and service accounts left no
+  trace: their operations turn a database error into an answer of their own, and the record looked at the
+  error. The handle of the caller now remembers the refusal (`Database::lost_permissions`), and
+  `AppState::db_as` records it in the same blocking job: once per operation, a dry run included, and also
+  when the client has hung up. The limits stay: each one in the metrics, one audit row a minute per
+  account. The command line and anonymous requests have no caller to check and record nothing.
+- **Corrects "the last use of a token is the one write that does not"** go through `Database::begin`:
+  three do not. The use of a token is noted and a session is settled (touched, deleted, its proof
+  withdrawn) during the authentication, when there is no caller yet, and the migrations run before
+  anybody can ask for anything. The test of the sources now sees every function with a connection among
+  its parameters, `&mut Connection` included, and lists these three with their reasons.
+
+## Addendum: uses from the future, and writes that keep waiting (2026-12-23, #357)
+
+- **A recorded use from the future is put right.** A session used while the clock ran ahead kept that time
+  after the clock was corrected, and its idle timeout was longer by as much. A lookup now records the
+  use also when the recorded one lies more than a minute ahead; the next requests write nothing. The
+  same holds for the last use of an API token. A session that nobody uses until its recorded use is
+  less than a minute ahead or past keeps the longer timeout: nothing tells that use from a real one.
+- **A proof from the future: also for a session in use.** The addendum for #348 says that such a login or
+  step-up can count later only for a session that nobody used meanwhile. It can also do so for one in
+  use, when no lookup could write until the clock had caught up. It then counts for the step-up window
+  from its own time on, and never while it lies ahead. Accepted for the same reason.
+- **Two writes that a request could seem to do without keep the 5 seconds.** *The audit row of a refusal:*
+  skipped, it is a refusal that nobody finds later, and the row is worth more than the wait. It is
+  written at most once a minute per account, permission and rule, so it cannot hold the connection at
+  every request. *The CSRF token that `GET /auth/session` binds* when the browser has no CSRF cookie:
+  an answer with a token that is not bound would make every write of the page fail, and an error at once
+  would break a page load for a lock that lasts milliseconds. A browser that gets the cookie does not
+  come back for another one.
+- **An operation that finds nothing changes nothing.** What is deleted or counted although the answer is a
+  refusal is meant: an expired session and an expired sign-in challenge (they are dead themselves and
+  nothing live hangs on them), and a wrong or blocked code (the count is the protection).

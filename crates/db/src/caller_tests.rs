@@ -342,6 +342,29 @@ fn a_token_writes_while_it_may_do_everything_the_request_was_let_in_with() {
     assert_ended(&db, &held, NOW, CredentialKind::Token);
 }
 
+/// #354: the handle remembers that a check refused it for a lost permission, whatever became of
+/// the error; another handle, another reason or a write that goes through leave no mark.
+#[test]
+fn a_handle_knows_that_its_token_lost_a_permission() {
+    let (_dir, db) = db();
+    let (robot, id) = robot(&db, Role::Admin, &["admin:users:write"]);
+    let held = admitted(id, &["admin:users:write"]);
+    let attempt = |credential: &Credential| {
+        let acting = db.acting_as(credential.clone(), NOW);
+        assert!(!acting.lost_permissions());
+        let written = acting.set_role(robot.id, Role::Admin, None, NOW).is_ok();
+        let checked = acting.check_caller().is_ok();
+        assert_eq!(written, checked);
+        (written, acting.lost_permissions())
+    };
+    assert_eq!(attempt(&held), (true, false));
+    set_scopes(&db, id, "admin:users:read");
+    assert_eq!(attempt(&held), (false, true));
+    let _revoked = db.revoke_all_tokens(robot.id, &ctx(false)).unwrap();
+    assert_eq!(attempt(&held), (false, false));
+    assert!(!db.lost_permissions());
+}
+
 /// #342: the check without a write, for a request that is about to check a password.
 #[test]
 fn a_caller_can_be_checked_without_a_write() {
@@ -488,10 +511,57 @@ fn the_functions_of_a_source_are_told_apart() {
     assert_eq!(found[0].1, "fn a() {\n    x\n}\n");
 }
 
-/// A function that takes the connection and writes goes through `Database::begin`. The one that does
-/// not is no write of a caller: the use of a token, noted while it is authenticated. A helper
-/// that writes takes a `Transaction`, so the compiler keeps the plain connection away from it; that
-/// no helper writes on a `Connection` is checked here too.
+/// Whether a signature (without white space) has a parameter that is a connection: borrowed, `&mut`,
+/// with a lifetime or behind a guard, but not a function that is given one.
+fn takes_connection(signature: &str) -> bool {
+    let parameters = signature.split("->").next().unwrap();
+    parameters.match_indices("Connection").any(|(at, _)| {
+        let before = parameters.get(..at).unwrap();
+        !before.ends_with("FnOnce(&mut") && !before.ends_with("FnOnce(&")
+    })
+}
+
+#[test]
+fn a_connection_is_found_in_every_form() {
+    for signature in [
+        "fna(conn:&Connection)->()",
+        "fna(conn:&mutConnection,x:u8)",
+        "fna<'c>(conn:&'cmutConnection)",
+        "fna(conn:MutexGuard<'_,Connection>)",
+        "fna(conn:&rusqlite::Connection)",
+        "fna(run:implFnOnce(&mutConnection),conn:&mutConnection)",
+    ] {
+        assert!(takes_connection(signature), "{signature}");
+    }
+    for signature in [
+        "fna(conn:&Transaction<'_>)",
+        "fna(path:&Path)->Connection",
+        "fna(run:implFnOnce(&mutConnection)->u8)",
+    ] {
+        assert!(!takes_connection(signature), "{signature}");
+    }
+}
+
+/// The functions that write without `Database::begin`, and why none of them is a write of a caller.
+const UNCHECKED_WRITES: [(&str, &str); 3] = [
+    (
+        "auth.rs settle_session",
+        "the lookup of a session is the authentication itself: there is no caller yet",
+    ),
+    (
+        "migrate.rs migrate",
+        "the schema is brought up to date before anybody can ask for anything",
+    ),
+    (
+        "tokens.rs find_token_noting",
+        "the last use of a token, noted while it is authenticated",
+    ),
+];
+
+/// A function that gets at the connection and writes goes through `Database::begin`, but for
+/// [`UNCHECKED_WRITES`]. A helper that writes takes a `Transaction`, so the compiler keeps the plain
+/// connection away from it; that no helper writes on a `Connection`, shared or `&mut` (#354), is
+/// checked here too.
 #[test]
 fn a_function_that_locks_and_writes_begins_a_checked_transaction() {
     let mut unchecked = Vec::new();
@@ -502,7 +572,7 @@ fn a_function_that_locks_and_writes_begins_a_checked_transaction() {
             let locks = compact.contains(".lock()")
                 || compact
                     .split_once('{')
-                    .is_some_and(|(signature, _)| signature.contains("&Connection"));
+                    .is_some_and(|(signature, _)| takes_connection(signature));
             let writes = [
                 "execute(",
                 "execute_batch(",
@@ -521,6 +591,6 @@ fn a_function_that_locks_and_writes_begins_a_checked_transaction() {
         }
     }
     unchecked.sort();
-    assert_eq!(unchecked, ["tokens.rs find_token_noting"]);
+    assert_eq!(unchecked, UNCHECKED_WRITES.map(|(function, _why)| function));
     assert!(checked >= 25, "{checked}");
 }

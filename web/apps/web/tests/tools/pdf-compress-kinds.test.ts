@@ -22,17 +22,17 @@ import {
   MIN_STREAM_BYTES,
   type Candidate,
 } from '../../src/tools/pdf-compress/images.ts';
+import { inflate, TooMuchDataError } from '../../src/tools/pdf-compress/inflate.ts';
+import { iccProfile, WIDE } from '../metadata-builders.ts';
 import { PRESET_IDS, PRESETS } from '../../src/tools/pdf-compress/presets.ts';
 import { psnr } from '../../src/tools/pdf-compress/quality.ts';
 import {
   indexedRaster,
-  inflate,
   joinInks,
   MAX_PALETTE_BYTES,
   rasterOf,
   rawRaster,
   readInks,
-  TooMuchDataError,
 } from '../../src/tools/pdf-compress/samples.ts';
 import { nodeCodec } from '../pdf-compress-codec.ts';
 import { jpegOf, placeImage, rawRgb, scanPicture } from '../pdf-compress-fixtures.ts';
@@ -107,7 +107,7 @@ function noise(length: number, seed = 1, highest = 255): Uint8Array {
 }
 
 const profile = (count: number): PDFArray =>
-  context.obj(['ICCBased', context.register(context.stream(new Uint8Array(4), { N: count }))]);
+  context.obj(['ICCBased', context.register(context.stream(iccProfile(), { N: count }))]);
 
 const indexed = (base: PDFObject, highest: PDFObject, lookup: PDFObject): PDFArray => {
   const space = PDFArray.withContext(context);
@@ -169,7 +169,10 @@ describe('indexed pictures: what is taken on', () => {
     const icc = profile(3);
     const calibrated = context.obj([PDFName.of('CalRGB'), {}]);
     expect(over(icc)).toMatchObject({ space: icc, palette: { components: 3, count: 2 } });
-    expect(over(context.register(icc))?.space).toBe(icc);
+    // A reference stays one: nothing of the colour space is copied.
+    const shared = context.register(icc);
+    expect(over(shared)?.space).toBe(shared);
+    expect(over(context.register(GREY))?.space).toBe(RGB);
     expect(over(calibrated)?.space).toBe(calibrated);
     expect(over(GREY)).toMatchObject({ space: RGB, palette: { components: 1 } });
     for (const base of [
@@ -393,6 +396,13 @@ describe('inflate', () => {
     expect(() => inflate(flateStream(noise(65_536)), 65_535)).toThrow(
       'the stream holds more than the picture needs',
     );
+  });
+
+  it('reads only the start when asked to', () => {
+    const bytes = noise(65_536);
+    const start = inflate(flateStream(bytes), 65_536, 20);
+    expect(Buffer.from(start).equals(bytes.subarray(0, 20))).toBe(true);
+    expect(inflate(flateStream(bytes.subarray(0, 5)), 65_536, 20)).toHaveLength(5);
   });
 
   it('names its error', () => {
@@ -683,7 +693,7 @@ describe('compressPdf: the kinds of issue #294', () => {
           Filter: 'FlateDecode',
           ColorSpace: target.obj([
             'Indexed',
-            ['ICCBased', target.register(target.stream(new Uint8Array(777), { N: 3 }))],
+            ['ICCBased', target.register(target.stream(iccProfile(WIDE), { N: 3 }))],
             255,
             hex(own),
           ]),
@@ -694,7 +704,9 @@ describe('compressPdf: the kinds of issue #294', () => {
     const { streams, own: written } = await streamsOf(bytes);
     const space = written.lookup(item(streams, 0).dict.get(PDFName.of('ColorSpace')), PDFArray);
     expect(space.get(0)).toBe(PDFName.of('ICCBased'));
-    expect(written.lookup(space.get(1), PDFStream).getContentsSize()).toBe(777);
+    expect(
+      Buffer.from(written.lookup(space.get(1), PDFStream).getContents()).equals(iccProfile(WIDE)),
+    ).toBe(true);
   });
 
   it('shrinks a CMYK picture with its inks: the same space, no loss but the resolution', async () => {

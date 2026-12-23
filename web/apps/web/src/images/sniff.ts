@@ -30,12 +30,14 @@ export interface ImageInfo {
 export class ShortRead extends Error {}
 
 export class Reader {
+  readonly bytes: Uint8Array;
+  readonly little: boolean;
   readonly #view: DataView;
 
-  constructor(
-    readonly bytes: Uint8Array,
-    readonly little: boolean,
-  ) {
+  // Plain fields, not parameter properties: Node runs the scripts in perf/ without a TypeScript build.
+  constructor(bytes: Uint8Array, little: boolean) {
+    this.bytes = bytes;
+    this.little = little;
     this.#view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   }
 

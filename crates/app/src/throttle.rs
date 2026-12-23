@@ -55,7 +55,9 @@
 //! [`Reservation`] is settled when the answer is known: a failure is booked, a success refunds
 //! the place (and forgets the account's failures), and an attempt that was never checked (the
 //! hashing queue was full) is refunded. A reservation that is dropped unsettled (an error, a
-//! cancelled request) counts as a failure.
+//! cancelled request) counts as a failure. Only while the request still looks up whether there is
+//! anything to check, it is an [`UncheckedAttempt`], which is refunded when it is dropped (#354); the
+//! check itself takes a [`Reservation`], so nobody gets a free guess by hanging up.
 //!
 //! Each table holds at most [`CAPACITY`] keys. A full table makes room for a new key by
 //! dropping a sixteenth of itself at once ([`EVICTION_SHARE`]; the scan runs once per that many
@@ -415,9 +417,33 @@ pub struct Reservation<'a> {
     exemptions: bool,
     at: i64,
     settled: bool,
+    /// How it is booked when it is dropped unsettled.
+    on_drop: Outcome,
 }
 
-impl Reservation<'_> {
+/// A [`Reservation`] whose password or code is not checked yet: it holds the same places, and
+/// dropping it gives them back.
+#[derive(Debug)]
+#[must_use = "dropping it gives the place back, so nothing may be checked with it"]
+pub struct UncheckedAttempt<'a>(Reservation<'a>);
+
+impl<'a> UncheckedAttempt<'a> {
+    /// The check begins: from here on a drop counts as a failure.
+    pub fn checking(self) -> Reservation<'a> {
+        let mut reservation = self.0;
+        reservation.on_drop = Outcome::Failed;
+        reservation
+    }
+}
+
+impl<'a> Reservation<'a> {
+    /// Nothing is checked before [`UncheckedAttempt::checking`]: until then a request that ends
+    /// or is cancelled has guessed nothing, and its place is given back.
+    pub const fn unchecked(mut self) -> UncheckedAttempt<'a> {
+        self.on_drop = Outcome::Refunded;
+        UncheckedAttempt(self)
+    }
+
     /// Adds an account key to the attempt. A client address that logged in to the account
     /// within [`KNOWN_FOR_MS`] skips its rule (when exemptions are allowed for this attempt),
     /// but a failure still counts on it.
@@ -507,7 +533,7 @@ impl Reservation<'_> {
 impl Drop for Reservation<'_> {
     fn drop(&mut self) {
         let at = self.at;
-        self.settle(Outcome::Failed, Outcome::Failed, at);
+        self.settle(self.on_drop, self.on_drop, at);
     }
 }
 
@@ -628,6 +654,7 @@ impl Throttles {
             exemptions: false,
             at: now,
             settled: false,
+            on_drop: Outcome::Failed,
         })
     }
 

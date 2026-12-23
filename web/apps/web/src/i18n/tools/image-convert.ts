@@ -61,9 +61,21 @@ export const en = {
   'imgconv.jpegNote': 'A JPG cannot be transparent: transparent parts become white.',
   'imgconv.privacy': 'Metadata',
   'imgconv.privacy.text':
-    'The new files carry no metadata: no camera or phone data (EXIF), no location (GPS), no time, no text notes or XMP, no thumbnail and no colour profile. A picture that was stored sideways is turned upright first, so it does not change its look. This cannot be switched off: the tool saves what you see, nothing else.',
+    'The new files carry no metadata: no camera or phone data (EXIF), no location (GPS), no time, no text notes or XMP, no thumbnail and no colour profile. A picture that was stored sideways is turned upright first, so it does not change its look. Only what you tick here is kept.',
+  'imgconv.keep': 'Keep from the original',
+  'imgconv.keep.author': 'Author',
+  'imgconv.keep.copyright': 'Copyright notice',
+  'imgconv.keep.hint':
+    'If the original names an author or a copyright notice (in EXIF, XMP, IPTC or PNG text), the tool writes that text into the new file, up to {max} characters, and shows it to you. This works for PNG, JPG, WebP and AVIF results; GIF and BMP originals hold no such text. Everything else stays out, also when it stands right next to it: location, device and serial number, time, thumbnail, other notes.',
+  'imgconv.kept.both': 'Kept: author “{author}” and copyright notice “{copyright}”.',
+  'imgconv.kept.author': 'Kept: author “{author}”.',
+  'imgconv.kept.copyright': 'Kept: copyright notice “{copyright}”.',
+  'imgconv.missing.both':
+    'The original names no author and no copyright notice, so nothing was kept.',
+  'imgconv.missing.author': 'The original names no author.',
+  'imgconv.missing.copyright': 'The original has no copyright notice.',
   'imgconv.privacy.colour':
-    'Colours are converted to sRGB, the colour space of web pages and most programs, and the file does not name a profile. A picture that came in another colour space (such as Display P3) keeps its look in browsers but may show its colours slightly differently in programs that expect a profile.',
+    'Colours are converted to sRGB, the colour space of web pages and most programs, and the file does not name a profile. A picture that came in another colour space (such as Display P3) keeps its look in browsers but may show its colours slightly differently in programs that expect a profile. The old profile cannot be kept: it describes the old colour values, and with the new ones it would show wrong colours.',
   'imgconv.compare': 'Before and after',
   'imgconv.compare.file': 'Picture to compare',
   'imgconv.compare.drawing': 'Converting for the preview…',
@@ -105,6 +117,11 @@ export const en = {
     one: '{count} could not be converted.',
     other: '{count} could not be converted.',
   },
+  'imgconv.done.kept': {
+    one: '{count} file carries the author or copyright notice you wanted to keep.',
+    other: '{count} files carry the author or copyright notice you wanted to keep.',
+  },
+  'imgconv.done.keptNone': 'No original names what you wanted to keep.',
   'imgconv.cancelled': 'Cancelled.',
   'imgconv.reset': 'The settings changed, so the converted images were discarded.',
   'imgconv.zip': 'Download all as ZIP ({size})',
@@ -167,9 +184,21 @@ export const de: Readonly<Record<keyof typeof en, Message>> = {
   'imgconv.jpegNote': 'Ein JPG kann nicht transparent sein: Transparente Stellen werden weiß.',
   'imgconv.privacy': 'Metadaten',
   'imgconv.privacy.text':
-    'Die neuen Dateien tragen keine Metadaten: keine Kamera- oder Handydaten (EXIF), keinen Ort (GPS), keine Zeit, keine Textnotizen oder XMP, keine Vorschaubilder und kein Farbprofil. Ein Bild, das seitlich gespeichert war, wird zuerst aufgerichtet und sieht daher nicht anders aus. Das lässt sich nicht abschalten: Das Werkzeug speichert, was du siehst, sonst nichts.',
+    'Die neuen Dateien tragen keine Metadaten: keine Kamera- oder Handydaten (EXIF), keinen Ort (GPS), keine Zeit, keine Textnotizen oder XMP, keine Vorschaubilder und kein Farbprofil. Ein Bild, das seitlich gespeichert war, wird zuerst aufgerichtet und sieht daher nicht anders aus. Behalten wird nur, was du hier ankreuzt.',
+  'imgconv.keep': 'Aus dem Original behalten',
+  'imgconv.keep.author': 'Urheber',
+  'imgconv.keep.copyright': 'Copyright-Hinweis',
+  'imgconv.keep.hint':
+    'Nennt das Original einen Urheber oder einen Copyright-Hinweis (in EXIF, XMP, IPTC oder PNG-Text), schreibt das Werkzeug diesen Text in die neue Datei, höchstens {max} Zeichen, und zeigt ihn dir. Das geht bei PNG, JPG, WebP und AVIF als Ergebnis; GIF- und BMP-Originale enthalten keinen solchen Text. Alles andere bleibt draußen, auch wenn es direkt daneben steht: Ort, Gerät und Seriennummer, Zeit, Vorschaubild, andere Notizen.',
+  'imgconv.kept.both': 'Behalten: Urheber „{author}“ und Copyright-Hinweis „{copyright}“.',
+  'imgconv.kept.author': 'Behalten: Urheber „{author}“.',
+  'imgconv.kept.copyright': 'Behalten: Copyright-Hinweis „{copyright}“.',
+  'imgconv.missing.both':
+    'Das Original nennt weder Urheber noch Copyright-Hinweis, es wurde also nichts behalten.',
+  'imgconv.missing.author': 'Das Original nennt keinen Urheber.',
+  'imgconv.missing.copyright': 'Das Original hat keinen Copyright-Hinweis.',
   'imgconv.privacy.colour':
-    'Die Farben werden nach sRGB umgerechnet, den Farbraum von Webseiten und den meisten Programmen, und die Datei nennt kein Profil. Ein Bild aus einem anderen Farbraum (etwa Display P3) sieht im Browser gleich aus, kann in Programmen, die ein Profil erwarten, aber etwas andere Farben zeigen.',
+    'Die Farben werden nach sRGB umgerechnet, den Farbraum von Webseiten und den meisten Programmen, und die Datei nennt kein Profil. Ein Bild aus einem anderen Farbraum (etwa Display P3) sieht im Browser gleich aus, kann in Programmen, die ein Profil erwarten, aber etwas andere Farben zeigen. Das alte Profil lässt sich nicht behalten: Es beschreibt die alten Farbwerte und würde mit den neuen falsche Farben zeigen.',
   'imgconv.compare': 'Vorher und nachher',
   'imgconv.compare.file': 'Bild zum Vergleichen',
   'imgconv.compare.drawing': 'Wird für die Vorschau umgewandelt …',
@@ -212,6 +241,11 @@ export const de: Readonly<Record<keyof typeof en, Message>> = {
     one: '{count} ließ sich nicht umwandeln.',
     other: '{count} ließen sich nicht umwandeln.',
   },
+  'imgconv.done.kept': {
+    one: '{count} Datei trägt den Urheber oder Copyright-Hinweis, den du behalten wolltest.',
+    other: '{count} Dateien tragen den Urheber oder Copyright-Hinweis, den du behalten wolltest.',
+  },
+  'imgconv.done.keptNone': 'Kein Original nennt, was du behalten wolltest.',
   'imgconv.cancelled': 'Abgebrochen.',
   'imgconv.reset':
     'Die Einstellungen haben sich geändert, die umgewandelten Bilder wurden verworfen.',

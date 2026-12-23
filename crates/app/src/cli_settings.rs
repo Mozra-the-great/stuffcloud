@@ -29,11 +29,14 @@ struct Host<'a> {
     group: &'static str,
 }
 
+/// `put`: the document, `--managed` and `--dry-run`.
+type Put = fn(&Host<'_>, &[u8], Option<bool>, bool) -> Result<String, CommandError>;
+
 /// The commands of one settings group.
 struct Group {
     name: &'static str,
     get: fn(&Host<'_>) -> Result<String, CommandError>,
-    put: fn(&Host<'_>, &[u8], Option<bool>, bool) -> Result<String, CommandError>,
+    put: Put,
     delete: fn(&Host<'_>, bool) -> Result<String, CommandError>,
 }
 

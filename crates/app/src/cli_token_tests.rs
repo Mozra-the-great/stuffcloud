@@ -354,53 +354,6 @@ fn a_database_with_data_can_be_repaired_without_a_bootstrap() {
     assert!(active(&db, &secret_of(&made)));
 }
 
-/// A dry run of a lower role names the tokens it would revoke.
-#[test]
-fn a_role_change_of_a_service_account_names_the_tokens() {
-    let (_dir, env, _db) = instance();
-    let _ = ok(&["service-account", "put", "robot", "admin"], &env);
-    let in_30_days = stuffcloud_core::api_token::format_timestamp(
-        SystemClock
-            .now_millis()
-            .saturating_add(30_i64.saturating_mul(stuffcloud_core::api_token::DAY_MS)),
-    )
-    .unwrap();
-    for (name, scope) in [("high", "admin:settings:write"), ("low", "sites:read")] {
-        let _ = ok(
-            &[
-                "token",
-                "put",
-                "robot",
-                name,
-                "--scope",
-                scope,
-                "--expires",
-                &in_30_days,
-            ],
-            &env,
-        );
-    }
-    let lower = ["service-account", "put", "robot", "user"];
-    let dry = ok(&[&lower[..], &["--dry-run"]].concat(), &env);
-    assert_eq!(dry["dry_run"], true);
-    let listed = ok(&["token", "list", "robot"], &env);
-    assert_eq!(listed["tokens"].as_array().unwrap().len(), 2);
-    let done = ok(&lower, &env);
-    for answer in [&dry, &done] {
-        let named: Vec<&str> = answer["affected_tokens"]
-            .as_array()
-            .map(|tokens| {
-                tokens
-                    .iter()
-                    .map(|token| token["meta"]["name"].as_str().unwrap())
-                    .collect()
-            })
-            .unwrap_or_default();
-        assert_eq!(named, ["high"]);
-    }
-    assert!(ok(&lower, &env).get("affected_tokens").is_none());
-}
-
 #[test]
 fn token_commands_need_their_words_and_a_ready_database() {
     let (_dir, env, _db) = instance();

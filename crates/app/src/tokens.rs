@@ -445,9 +445,9 @@ pub struct ServiceAccountWritten {
     /// The account after the write; absent after a delete.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub resource: Option<ServiceAccountDocument>,
-    /// After a change of the role: the live tokens this revoked (or would, in a dry run): those of the
-    /// account beyond the new role, and what its tokens made beyond it, also for other accounts. Absent
-    /// when there are none.
+    /// After a change of the role: the live tokens this revoked (or would, in a dry run), those that
+    /// tokens of the account made beyond the new role, also for other accounts. The account's own
+    /// stay and only stop granting what the role does not allow. Absent when there are none.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub affected_tokens: Vec<TokenDocument>,
 }

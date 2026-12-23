@@ -130,7 +130,8 @@ Negative
 
 - The answer to a change of a role or state counted the tokens it ends. It names them now
   (`affected_tokens`: owner, name, scopes, never a secret), also in a dry run, so an admin sees before the
-  change whose automation stops. A change of the role of a service account does the same.
+  change whose automation stops. A change of the role of a service account names the tokens
+  that its tokens made beyond the new role; its own stay, asleep where the role does not reach (ADR 0025).
 - The list of invitations says who made each one: `created_by`, the login name, and `actor`, the credential as
   the audit log names it. Whoever reads it has `admin:users:read` and sees the accounts anyway; the token is
   named by its internal id only.

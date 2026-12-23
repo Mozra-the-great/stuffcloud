@@ -135,7 +135,7 @@ fn wrong_values_are_refused_like_in_the_api() {
         failed(&["revoke", "x"], &env),
         "Not found (404): invitation \"x\" does not exist"
     );
-    assert!(db.pending_invitations(0).unwrap().is_empty());
+    assert_eq!(db.pending_invitations(0).unwrap().len(), 0);
 }
 
 #[test]
@@ -143,7 +143,7 @@ fn nothing_is_made_before_the_first_start() {
     let (_dir, env, db) = instance(false);
     assert!(failed(&["create"], &env).starts_with("nothing was written: "));
     assert!(failed(&["revoke", "1"], &env).starts_with("nothing was written: "));
-    assert!(db.pending_invitations(0).unwrap().is_empty());
+    assert_eq!(db.pending_invitations(0).unwrap().len(), 0);
 }
 
 #[test]
@@ -169,7 +169,7 @@ fn other_arguments_print_the_usage() {
         assert!(out.is_empty(), "{args:?} answered");
         assert!(err.starts_with("usage: "), "{args:?}");
     }
-    assert!(db.pending_invitations(0).unwrap().is_empty());
+    assert_eq!(db.pending_invitations(0).unwrap().len(), 0);
 }
 
 /// Every operation on invitations, and the host command that does it.

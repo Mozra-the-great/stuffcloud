@@ -1351,6 +1351,50 @@ async fn a_token_rotates_and_changes_only_itself_and_what_it_made() {
     assert!(alive(&app, &peer).await);
 }
 
+/// A lower role of a service account names what its tokens made beyond it, before and after (#39). Its
+/// own tokens stay, so they are not named.
+#[tokio::test]
+async fn a_role_change_of_a_service_account_names_the_tokens() {
+    let app = TestApp::new(Policy::Production);
+    let admin = app.login("root", Role::Admin);
+    let ops = app.service_token(
+        "ops",
+        Role::Admin,
+        &["tokens:write", "sites:read", "admin:settings:read"],
+    );
+    let expiry = format_timestamp(app.state.now_millis() + DAY_MS).unwrap();
+    for (name, scope) in [("high", "admin:settings:read"), ("low", "sites:read")] {
+        let made = app
+            .call(
+                Method::PUT,
+                &format!("{TOKENS}/{name}"),
+                &[bearer(&ops)],
+                Some(&json!({"scopes": [scope], "expires_at": expiry})),
+            )
+            .await;
+        assert_eq!(made.status.as_u16(), 201, "{name}");
+    }
+    let lower = async |query: &str| {
+        app.call(
+            Method::PUT,
+            &format!("/api/v1/admin/service-accounts/ops{query}"),
+            &admin.write_headers(),
+            Some(&json!({"role": "user"})),
+        )
+        .await
+        .json()
+    };
+    for query in ["?dry_run=true", ""] {
+        let answer = lower(query).await;
+        assert_eq!(answer["result"], "updated", "{query:?}");
+        let tokens = answer["affected_tokens"].as_array().unwrap();
+        assert_eq!(tokens.len(), 1, "{query:?}");
+        assert_eq!(tokens[0]["meta"]["name"], "high");
+        assert_eq!(tokens[0]["meta"]["owner"], "ops");
+    }
+    assert!(lower("").await.get("affected_tokens").is_none());
+}
+
 /// Regression of #317, the admin route: a token with `admin:tokens:write` rotated and changed a
 /// service account's token that it did not make.
 #[tokio::test]

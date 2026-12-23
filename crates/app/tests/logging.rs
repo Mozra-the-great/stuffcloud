@@ -209,6 +209,27 @@ async fn send_secrets(address: SocketAddr, valid: &str) {
     }
 }
 
+/// Two audit rows are missing since a line two minutes ago, and the purger says so (#395).
+async fn miss_audit_rows(state: &AppState) {
+    let log = state.audit_gap_log();
+    let earlier = std::time::Instant::now()
+        .checked_sub(Duration::from_mins(2))
+        .unwrap();
+    for held_back in [Some(0), None, None] {
+        assert_eq!(log.admit_at(earlier), held_back);
+    }
+    let period = Duration::from_millis(1);
+    let purger = stuffcloud_app::maintenance::spawn_purger(state.clone(), period);
+    // Every run sweeps the idle paces first: when the second one has, the first one is over.
+    for _run in 0..2 {
+        assert!(state.token_paces().admit(9, 0).is_ok());
+        while !state.token_paces().is_empty() {
+            tokio::time::sleep(period).await;
+        }
+    }
+    purger.abort();
+}
+
 /// Something else than the app changes the SMTP settings in the database `path`. Then the right ones are
 /// put back, as a dry run first: that is said once, without the content (#395).
 async fn repair(path: &Path, address: SocketAddr, valid: &str) {
@@ -288,6 +309,7 @@ async fn logs_contain_no_addresses_tokens_cookies_or_queries() {
     let unknown = secret_from([0x42; 32]).expose();
     let secrets_of = Arc::clone(&db);
     let state = app_state(db);
+    miss_audit_rows(&state).await;
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
     let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
@@ -330,6 +352,7 @@ async fn logs_contain_no_addresses_tokens_cookies_or_queries() {
     stop.send(()).unwrap();
     server.await.unwrap().unwrap();
 
+    assert!(json.text().contains("\"missing\":2"), "the sum of the gap");
     for (format, log) in [("json", json.text()), ("text", text.text())] {
         for expected in [
             "/api/v1/settings/reserved-names",
@@ -342,6 +365,7 @@ async fn logs_contain_no_addresses_tokens_cookies_or_queries() {
             "401",
             "201",
             "404",
+            "the audit log has a gap",
         ] {
             assert!(log.contains(expected), "{format}, {expected}: {log}");
         }

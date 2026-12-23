@@ -753,7 +753,8 @@ zones:
   (`/metrics`, OpenMetrics), structured logs **without IP
   addresses**, optional OpenTelemetry tracing, **Wazuh integration** via log
   decoders/rules for auth failures, takedowns and rate-limit hits.
-- Upgrades: versioned migrations, release notes in `CHANGELOG.md`.
+- Upgrades: versioned migrations, release notes in `CHANGELOG.md`,
+  collected at the release from the fragments in `changelog.d/`.
 
 ## 12. Design and UX
 

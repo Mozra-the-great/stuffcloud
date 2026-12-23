@@ -98,6 +98,7 @@ describe('who gets into the admin area', () => {
       '/admin/tokens',
       '/admin/token-limits',
       '/admin/tools',
+      '/admin/audit',
       '/admin/season',
       '/account',
     ]);
@@ -311,6 +312,43 @@ describe('a settings form', () => {
     expect(alertText()).toBe('');
     expect(days().value).toBe('90');
     expect(opened.server.seen.at(-1)).toMatchObject({ based: '"v1"', body: '' });
+  });
+
+  it('warns when the setting is managed as code, and says what became of that', async () => {
+    const mark = (after: boolean): Response =>
+      json({
+        result: 'updated',
+        diff: [{ pointer: '/meta/managed', before: !after, after }],
+        resource: { admin_max_days: 30, meta: { etag: '"v2"', managed: after } },
+      });
+    const hint = /^This setting is managed as code\./;
+    const opened = await limits(
+      json({ admin_max_days: 30, meta: { etag: '"v1"', managed: true } }),
+      (server) => {
+        server.on(`PUT ${DAYS}`, mark(false), mark(true));
+        server.on(
+          `DELETE ${DAYS}`,
+          json({ result: 'deleted', diff: [{ pointer: '/meta/managed', before: true }] }),
+        );
+      },
+    );
+    expect(screen.getByText(hint)).toBeTruthy();
+    // It is a hint and no lock.
+    await press(opened.user, 'Save');
+    await waitFor(() => {
+      expect(status()).toBe('Saved. It is no longer managed as code.');
+    });
+    expect(screen.queryByText(hint)).toBeNull();
+    await press(opened.user, 'Save');
+    await waitFor(() => {
+      expect(status()).toBe('Saved. It is managed as code from now on.');
+    });
+    await press(opened.user, 'Reset to the default');
+    await heading('Reset this setting?');
+    expect(screen.getByText(/^It also loses the mark "managed as code"/)).toBeTruthy();
+    await press(opened.user, 'Reset');
+    await heading('Setting');
+    expect(status()).toBe('The default applies again. It is no longer managed as code.');
   });
 
   it('asks for the password where the server wants it, and goes on', async () => {

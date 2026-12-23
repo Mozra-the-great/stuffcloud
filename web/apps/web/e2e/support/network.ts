@@ -135,6 +135,7 @@ export const ACCOUNT_PAGES: readonly string[] = [
   '/admin/tokens',
   '/admin/token-limits',
   '/admin/tools',
+  '/admin/audit',
   '/admin/season',
 ];
 
@@ -143,6 +144,10 @@ const SETTINGS_PREFIX = `${API_PREFIX}settings/`;
 const REWRAP = `${API_PREFIX}admin/secrets/rewrap`;
 /** One token of an account, and its rotation: the two names have no character that needs an escape. */
 const TOKEN_CALL = /^\/api\/v1\/admin\/users\/[a-z0-9._-]+\/tokens\/[a-z0-9._-]+(?:\/rotate)?$/;
+/** All tokens of an account at once. */
+const TOKENS_CALL = /^\/api\/v1\/admin\/users\/[a-z0-9._-]+\/tokens$/;
+/** One service account. */
+const SERVICE_ACCOUNT = /^\/api\/v1\/admin\/service-accounts\/[a-z0-9._-]+$/;
 const DRY_RUN = '?dry_run=true';
 
 /** The list of the accounts of people, and one of them. */
@@ -157,15 +162,36 @@ const PEOPLE_FILTERS: Readonly<Record<string, RegExp>> = {
   after: /^[a-z0-9._-]+$/,
 };
 
-/** Whether `url` is the list of the accounts with a filter, asked for by the page of the accounts. */
-function isPeopleSearch(request: RecordedRequest, url: URL, page: URL): boolean {
+/** The audit log (ADR 0035), its page, and what that may filter it by; `actor` and `key` are what the admin typed. */
+const AUDIT = `${API_PREFIX}admin/audit`;
+const AUDIT_PAGE = '/admin/audit';
+const TIME = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/;
+const AUDIT_FILTERS: Readonly<Record<string, RegExp>> = {
+  actor: /^.{1,256}$/,
+  action: /^[a-z0-9_.]{1,64}$/,
+  kind: /^[a-z0-9_:-]{1,64}$/,
+  key: /^.{1,256}$/,
+  category: /^(?:resource|security)$/,
+  from: TIME,
+  until: TIME,
+  after: /^\d{1,19}$/,
+};
+
+/** Whether every parameter of `url` is one of `known`, once, with a value it takes. */
+function hasOnly(url: URL, known: Readonly<Record<string, RegExp>>): boolean {
   const filters = [...url.searchParams];
   return (
-    request.method === 'GET' &&
-    page.pathname === PEOPLE_PAGE &&
-    url.pathname === PEOPLE &&
     new Set(filters.map(([name]) => name)).size === filters.length &&
-    filters.every(([name, value]) => PEOPLE_FILTERS[name]?.test(value) === true)
+    filters.every(([name, value]) => known[name]?.test(value) === true)
+  );
+}
+
+/** Whether `url` is the list of the accounts or the audit log with a filter, asked for by the page of that list. */
+function isListSearch(request: RecordedRequest, url: URL, page: URL): boolean {
+  return (
+    request.method === 'GET' &&
+    ((page.pathname === PEOPLE_PAGE && url.pathname === PEOPLE && hasOnly(url, PEOPLE_FILTERS)) ||
+      (page.pathname === AUDIT_PAGE && url.pathname === AUDIT && hasOnly(url, AUDIT_FILTERS)))
   );
 }
 
@@ -274,8 +300,8 @@ function exempt(request: RecordedRequest, url: URL, navigations: Navigations): b
 /**
  * The exemption for the account pages (#141, ADR 0028): a `fetch` of a page whose own address is one of
  * `ACCOUNT_PAGES`, to `/api/v1/…` of the same origin, without a query string (an admin page may add
- * exactly `?dry_run=true` to a write of a settings group, of the stored secrets, of one account or of one API token,
- * and the page of the accounts may filter their list, `isPeopleSearch`). It may
+ * exactly `?dry_run=true` to a write of a settings group, of the stored secrets, of one account or of its API
+ * tokens, and the pages of the accounts and of the audit log may filter their list, `isListSearch`). It may
  * be a write with a body. A tool page, a frame inside one, the service worker, another origin, another path and a query
  * string stay violations, and a watched file must not be in such a request either.
  */
@@ -290,11 +316,13 @@ function isAccountCall(request: RecordedRequest, url: URL, appOrigin: string): b
     url.origin === appOrigin &&
     url.pathname.startsWith(API_PREFIX) &&
     (url.search === '' ||
-      isPeopleSearch(request, url, page) ||
+      isListSearch(request, url, page) ||
       (url.search === DRY_RUN &&
         (url.pathname.startsWith(SETTINGS_PREFIX) ||
           url.pathname === REWRAP ||
           PERSON.test(url.pathname) ||
+          SERVICE_ACCOUNT.test(url.pathname) ||
+          TOKENS_CALL.test(url.pathname) ||
           TOKEN_CALL.test(url.pathname)) &&
         page.pathname.startsWith('/admin/') &&
         request.method !== 'GET'))

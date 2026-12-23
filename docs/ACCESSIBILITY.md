@@ -142,6 +142,9 @@ key (WCAG 2.1.4); the one global shortcut uses a modifier.
   list is gone, the focus goes to the heading instead of being lost. Copying a link or secret never says it aloud.
   Turning a page of the list of people moves the focus to its heading, which names the page; a search leaves the focus where it is
   and the status region says how many accounts were found.
+  The audit log can take several requests: a second status region says that it is searching and how much it has, one button in one
+  place shows older entries, stops the search and goes on with it, so the focus stays on it; when the log ends, the button is gone
+  and the focus goes to the heading. The fields for a time are the browser's own, with several stops for Tab in each.
 - **Switched-off tools** (ADR 0038): when the answer about them arrives after the page, nothing moves: a tool that is open stays, the focus stays,
   and only the list and the search get shorter.
 

@@ -17,15 +17,26 @@ export interface Invitation {
   readonly email: string | undefined;
   readonly created: Date;
   readonly expires: Date;
+  /** The login name of the admin who made it; `undefined`: the operator did, on the host. */
+  readonly by: string | undefined;
+  /** The same as the audit log names it, with the session or the token; not always known. */
+  readonly actor: string | undefined;
 }
 
 function invitationOf(entry: Readonly<Record<string, unknown>>): Invitation | undefined {
-  const { id, email } = entry;
+  const { id, email, created_by: by, actor } = entry;
   const created = timeOf(entry['created_at']);
   const expires = timeOf(entry['expires_at']);
   return typeof id !== 'number' || created === undefined || expires === undefined
     ? undefined
-    : { id, email: typeof email === 'string' ? email : undefined, created, expires };
+    : {
+        id,
+        email: typeof email === 'string' ? email : undefined,
+        created,
+        expires,
+        by: typeof by === 'string' ? by : undefined,
+        actor: typeof actor === 'string' ? actor : undefined,
+      };
 }
 
 export function readInvitations(session: SessionStore): Promise<ListResult<Invitation>> {

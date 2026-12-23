@@ -88,3 +88,13 @@ filled:
   comes while a page is open leads to the same explanation.
 - **Decision 7, one query string.** A write of a settings group, `POST /admin/secrets/rewrap` and the revocation or
   rotation of one API token (`/admin/users/{login}/tokens/{name}`) may carry exactly `?dry_run=true` (SPEC 10.2) when it comes from an admin page. Every other query stays a violation, there too.
+
+## Addendum: lists that are searched (2026-12-23, #39)
+
+Decision 7 left no query but a dry run. The admin area has two lists that the server searches, and one more kind of dry run:
+
+- `GET /admin/users` may carry `search`, `role`, `state` and `after` from `/admin/users`, and `GET /admin/audit` may carry `actor`,
+  `action`, `kind`, `key`, `category`, `from`, `until` and `after` from `/admin/audit`; each once, with a value of the right form.
+- `?dry_run=true` is also possible for a change of one account or service account, of one API token, and for revoking all tokens of an account.
+
+What an admin types into such a search is about accounts and the log of the instance, never a file; the content rule holds there too.

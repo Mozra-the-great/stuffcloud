@@ -17,12 +17,13 @@ import {
 } from './account-helpers.ts';
 
 const PATH = '/settings/signup';
-const NEVER = { value: undefined, etag: undefined, changed: undefined };
+const NEVER = { value: undefined, etag: undefined, changed: undefined, managed: false };
 const OPEN = { mode: 'open' } as const;
 const BASE: Version<typeof OPEN> = {
   value: { mode: 'open' },
   etag: '"v1"',
   changed: undefined,
+  managed: false,
 };
 
 function store(prepare: (server: FakeServer) => void): [SessionStore, FakeServer] {
@@ -48,6 +49,7 @@ describe('readSettings', () => {
         value: { mode: 'open' },
         etag: '"v1"',
         changed: new Date('2026-12-20T08:00:00Z'),
+        managed: false,
       },
     });
     expect(await read(group({ mode: 'open' }, '"v1"', 'soon'))).toMatchObject({
@@ -94,7 +96,9 @@ describe('writeSettings', () => {
         value: { mode: 'oidc-only' },
         etag: '"v2"',
         changed: new Date('2026-12-21T08:00:00Z'),
+        managed: false,
       },
+      marked: undefined,
     });
     expect(server.seen.at(-1)).toEqual({
       operation: `PUT ${PATH}`,
@@ -103,6 +107,34 @@ describe('writeSettings', () => {
       body: '{"mode":"oidc-only"}',
       based: '"v1"',
     });
+  });
+
+  it('says what it made of the mark "managed as code"', async () => {
+    const marked = async (diff: unknown, managed?: unknown): Promise<unknown> => {
+      const [session] = store((fake) => {
+        fake.on(
+          `PUT ${PATH}`,
+          json({
+            result: 'updated',
+            diff,
+            resource: { mode: 'open', meta: { etag: '"v1"', managed } },
+          }),
+        );
+      });
+      const found = await writeSettings(session, signup.api, OPEN, BASE, false);
+      return found.kind === 'written' ? [found.marked, found.version.managed] : found.kind;
+    };
+    const other = { pointer: '/mode', before: 'open', after: true };
+    expect(await marked([other, { pointer: '/meta/managed', after: true }], true)).toEqual([
+      true,
+      true,
+    ]);
+    expect(await marked([null, { pointer: '/meta/managed', before: true, after: false }])).toEqual([
+      false,
+      false,
+    ]);
+    expect(await marked([other], true)).toEqual([undefined, true]);
+    expect(await marked('x', 'true')).toEqual([undefined, false]);
   });
 
   it('creates a group only while there is none', async () => {
@@ -127,6 +159,7 @@ describe('writeSettings', () => {
       kind: 'written',
       change: 'deleted',
       version: NEVER,
+      marked: undefined,
     });
     expect(server.seen.at(-1)).toMatchObject({
       based: '"v1"',
@@ -143,6 +176,7 @@ describe('writeSettings', () => {
       kind: 'written',
       change: 'unchanged',
       version: NEVER,
+      marked: undefined,
     });
     expect(server.seen).toEqual([]);
   });

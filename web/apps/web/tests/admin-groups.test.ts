@@ -201,6 +201,7 @@ describe('the pages of the admin area', () => {
       '/admin/tokens',
       '/admin/token-limits',
       '/admin/tools',
+      '/admin/audit',
       '/admin/season',
     ]);
     expect(ADMIN_PAGES.map(({ title, about }) => [title, about])).toEqual(
@@ -216,6 +217,7 @@ describe('the pages of the admin area', () => {
         'token',
         'tokens',
         'tools',
+        'audit',
         'season',
       ].map((name) => [`admin.${name}.title`, `admin.${name}.about`]),
     );

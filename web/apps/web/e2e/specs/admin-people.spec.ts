@@ -80,6 +80,9 @@ test('a demotion says what stays and what only the operator can do', async ({
 }, testInfo) => {
   api.fresh = true;
   api.services.set('backup-bot', { role: 'admin', version: 1 });
+  api.tokens = [
+    { owner: 'backup-bot', name: 'nightly', scopes: ['sites:read'], expires: null, maker: 'bob' },
+  ];
   api.people = [person(ALICE.login, { role: 'admin' }), person('bob', { role: 'admin' })];
   await page.goto('/admin/users');
   await hit(page, 'Change role of bob');
@@ -88,6 +91,9 @@ test('a demotion says what stays and what only the operator can do', async ({
   await expect(step(page, 'Give bob the role User?')).toBeFocused();
   await expect(page.getByText('stuffcloud-app reset-link bob')).toBeVisible();
   await expect(page.getByText('even if this person made them: backup-bot.')).toBeVisible();
+  await expect(page.getByRole('table', { name: 'These API tokens are revoked' })).toContainText(
+    'nightly',
+  );
   await a11y.check(page, 'people, demotion');
   await attachScreenshot(page, testInfo, 'admin-people-demotion');
   await expectNoHorizontalScroll(page);

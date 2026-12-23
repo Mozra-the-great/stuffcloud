@@ -35,7 +35,7 @@ const accounts = (...roles: string[]): Response =>
   json({
     service_accounts: roles.map((role) => ({
       role,
-      meta: { login: 'backup-bot', etag: `"${role}"`, created_at: CREATED },
+      meta: { id: 7, login: 'backup-bot', etag: `"${role}"`, created_at: CREATED },
     })),
   });
 const token = (name: string, prefix = 'sct_11111111', owner = 'backup-bot'): object => ({
@@ -126,6 +126,29 @@ describe('invitations', () => {
       expect(rows()).toHaveLength(1);
     });
     expect(field('Only for this e-mail address').value).toBe('');
+  });
+
+  it('says who made each one', async () => {
+    const one = (id: number, more: object): object => ({
+      id,
+      created_at: CREATED,
+      expires_at: CREATED,
+      ...more,
+    });
+    await list(
+      () => undefined,
+      json({
+        invitations: [
+          one(1, {}),
+          one(2, { created_by: 'alice' }),
+          one(3, { created_by: 'alice', actor: 'user:1/token:7' }),
+        ],
+      }),
+    );
+    const [operator, alice, token] = rows();
+    expect(operator).toContain('The operator, on the machine of the server');
+    expect(alice).toMatch(/alice(?!,)/);
+    expect(token).toContain('alice, with API token 7');
   });
 
   it.each(['0', '721', 'x', ''])('sends nothing for %j hours', async (hours) => {
@@ -450,22 +473,38 @@ describe('service accounts', () => {
   it('changes the role of the version it shows', async () => {
     const opened = await list(
       (server) => {
-        server.on(`PUT ${PATH}`, 'lost', 'lost', STALE, json({ result: 'updated' }));
+        const asked = json({ result: 'updated', dry_run: true });
+        server.on(
+          `PUT ${PATH}`,
+          ...[asked, 'lost' as const, asked, 'lost' as const, asked, STALE],
+          json({ affected_tokens: [token('child', 'sct_22222222', 'bob')] }),
+          json({ result: 'updated' }),
+          STALE,
+        );
       },
       accounts('user'),
       accounts('user'),
       accounts('admin'),
+      accounts('moderator'),
       accounts('user'),
-      accounts('admin'),
+      accounts('user'),
     );
-    const change = async (): Promise<void> => {
+    const choose = async (role: string): Promise<void> => {
       await press(opened.user, 'Change role of backup-bot');
       expect(document.activeElement).toBe(await heading('Change role of backup-bot'));
-      await opened.user.selectOptions(screen.getByRole('combobox', { name: 'Role' }), 'admin');
-      await press(opened.user, 'Save');
+      await opened.user.selectOptions(screen.getByRole('combobox', { name: 'New role' }), role);
+      await press(opened.user, 'Continue');
+    };
+    const change = async (role = 'admin'): Promise<void> => {
+      await choose(role);
+      await screen.findByRole('heading', { level: 2, name: /^Give backup-bot the role/ });
+      await press(opened.user, 'Change role');
       await heading('Service accounts');
     };
     await press(opened.user, 'Change role of backup-bot');
+    await press(opened.user, 'Continue');
+    await screen.findByText('This is the role the account has.');
+    expect(document.activeElement).toBe(screen.getByRole('combobox', { name: 'New role' }));
     await press(opened.user, 'Cancel');
     await heading('Service accounts');
     expect(writes(opened)).toEqual([]);
@@ -474,13 +513,30 @@ describe('service accounts', () => {
     expect(opened.server.seen.at(-2)?.based).toBe('"user"');
     await change();
     await said('The role of backup-bot is changed.');
-    await change();
+    await change('user');
     await said(/changed in the meantime/);
-    await change();
+    // A lower role: which tokens go is known, which of its own lose rights is not.
+    await choose('user');
+    expect(document.activeElement).toBe(await heading('Give backup-bot the role User?'));
+    expect(screen.getByText(/^Its own tokens stay, but can do no more/)).toBeTruthy();
+    expect(
+      within(screen.getByRole('table', { name: 'These API tokens are revoked' })).getByText('bob'),
+    ).toBeTruthy();
+    expect(opened.server.seen.at(-1)).toMatchObject({
+      based: '"moderator"',
+      body: '{"role":"user"}',
+      url: expect.stringMatching(/\?dry_run=true$/) as string,
+    });
+    await press(opened.user, 'Change role');
     await waitFor(() => {
       expect(status()).toBe('The role of backup-bot is changed.');
     });
+    expect(opened.server.seen.at(-2)?.url).not.toContain('?');
     expect(alertText()).toBe('');
+    // The question is not asked about another version than the page shows.
+    await choose('admin');
+    await said(/changed in the meantime/);
+    await heading('Service accounts');
   });
 
   it('deletes one after a question', async () => {
@@ -532,7 +588,8 @@ describe('service accounts', () => {
         'PUT',
         async ({ user }: Opened): Promise<void> => {
           await press(user, 'Change role of backup-bot');
-          await press(user, 'Save');
+          await user.selectOptions(screen.getByRole('combobox', { name: 'New role' }), 'admin');
+          await press(user, 'Continue');
         },
       ],
       [
@@ -795,6 +852,253 @@ describe('API tokens', () => {
       expect(status()).toBe('The token nightly is revoked.');
     });
     expect(document.activeElement).toBe(await heading('API tokens'));
+  });
+
+  const rich = (more: object = {}, etag = '"v1"'): object => ({
+    scopes: ['sites:write', 'admin:new:read'],
+    expires_at: null,
+    ...more,
+    meta: { owner: 'backup-bot', name: 'nightly', prefix: 'sct_11111111', etag },
+  });
+  const cells = (name: string): string[] =>
+    within(screen.getByRole('table', { name }))
+      .getAllByRole('row')
+      .slice(1)
+      .map((row) => row.textContent.replace(/\s+/g, ' ').trim());
+
+  it('changes what one may do and when it ends, after a question', async () => {
+    const narrow = json({ result: 'updated', cascaded: [token('child')] });
+    const opened = await own(
+      (server) => {
+        server.on(`PUT ${ONE}`, STEP_UP, narrow, json({ result: 'updated' }));
+      },
+      tokens(rich()),
+      tokens(rich({ scopes: ['sites:read', 'admin:new:read'] }, '"v2"')),
+    );
+    const { user, server } = opened;
+    await press(user, 'Change nightly');
+    expect(document.activeElement).toBe(await heading('Change nightly of backup-bot'));
+    expect(screen.queryByRole('textbox', { name: 'Name' })).toBeNull();
+    expect(screen.queryByRole('textbox', { name: 'Valid for days' })).toBeNull();
+    expect(screen.getByText(/does not know: admin:new:read\./)).toBeTruthy();
+    const sites = screen.getByRole<HTMLSelectElement>('combobox', { name: 'Sites' });
+    expect(sites.value).toBe('write');
+    await press(user, 'Continue');
+    await screen.findByText(/^This is what the token has already/);
+    expect(writes(opened)).toEqual([]);
+    await user.selectOptions(sites, 'read');
+    expect(screen.queryByText(/^This is what the token has already/)).toBeNull();
+    await press(user, 'Continue');
+    await confirm(opened);
+    const question = 'Change nightly of backup-bot?';
+    expect(document.activeElement).toBe(await heading(question));
+    expect(cells(question)).toEqual([
+      expect.stringMatching(
+        /sites:write, admin:new:read.*sites:read, admin:new:read/,
+      ) as unknown as string,
+      expect.stringMatching(/Never.*Never/) as unknown as string,
+    ]);
+    expect(cells('These tokens are revoked, because they go beyond what is left')).toHaveLength(1);
+    expect(server.seen.at(-1)).toMatchObject({
+      based: '"v1"',
+      url: expect.stringMatching(/\?dry_run=true$/) as string,
+    });
+    await press(user, 'Change');
+    await waitFor(() => {
+      expect(status()).toBe('The token nightly is changed.');
+    });
+    expect(server.seen.find(({ url }) => url.endsWith('/nightly'))).toMatchObject({
+      based: '"v1"',
+      body: '{"scopes":["sites:read","admin:new:read"],"expires_at":null}',
+    });
+    expect(document.activeElement).toBe(await heading('API tokens of backup-bot'));
+  });
+
+  it('counts a new expiry from today, and can be left at every step', async () => {
+    const opened = await own(
+      (server) => {
+        server.on(`PUT ${ONE}`, json({ result: 'updated' }));
+      },
+      tokens(rich({ expires_at: CREATED })),
+    );
+    const { user, server } = opened;
+    await press(user, 'Change nightly');
+    await press(user, 'Cancel');
+    await heading('API tokens of backup-bot');
+    await press(user, 'Change nightly');
+    await press(user, 'Continue');
+    await screen.findByText(/^This is what the token has already/);
+    await user.click(screen.getByRole('radio', { name: /^Count again from today/ }));
+    expect(screen.queryByText(/^This is what the token has already/)).toBeNull();
+    await user.clear(field('Valid for days'));
+    await user.type(field('Valid for days'), '7');
+    const before = Date.now();
+    await press(user, 'Continue');
+    await heading('Change nightly of backup-bot?');
+    const { expires_at: expires } = JSON.parse(String(server.seen.at(-1)?.body)) as {
+      expires_at: string;
+    };
+    expect((Date.parse(expires) - before) / 86_400_000).toBeCloseTo(7, 2);
+    await press(user, 'Cancel');
+    await heading('API tokens of backup-bot');
+  });
+
+  it('leads to the field of a change that the server does not take', async () => {
+    const opened = await own(
+      (server) => {
+        server.on(
+          `PUT ${ONE}`,
+          STEP_UP,
+          wrongFields({ 'scopes/0': 'invalid_value' }),
+          wrongFields({ expires_at: 'invalid_value' }),
+          wrongFields({ expires_at: 'invalid_value' }),
+          STALE,
+        );
+      },
+      tokens(rich({ expires_at: CREATED })),
+    );
+    const { user } = opened;
+    await press(user, 'Change nightly');
+    const sites = (): HTMLElement => screen.getByRole('combobox', { name: 'Sites' });
+    await user.selectOptions(sites(), 'read');
+    await press(user, 'Continue');
+    await confirm(opened);
+    await screen.findByText('The role of the account does not allow this.');
+    await waitFor(() => {
+      expect(document.activeElement).toBe(sites());
+    });
+    // An expiry that stays may be one that the rules of today refuse.
+    await press(user, 'Continue');
+    await screen.findByText(/^The server does not take this expiry/);
+    expect(document.activeElement).toBe(screen.getByRole('radio', { name: /^As before/ }));
+    await user.click(screen.getByRole('radio', { name: /^Count again/ }));
+    expect(screen.queryByText(/^The server does not take this expiry/)).toBeNull();
+    await press(user, 'Continue');
+    await screen.findByText(/^The server does not take this expiry/);
+    expect(document.activeElement).toBe(field('Valid for days'));
+    await press(user, 'Continue');
+    await said(/changed in the meantime/);
+    await heading('API tokens of backup-bot');
+  });
+
+  it('looks up what became of a lost change', async () => {
+    const opened = await own(
+      (server) => {
+        const asked = json({ result: 'updated' });
+        server.on(`PUT ${ONE}`, asked, 'lost', asked, 'lost', asked, 'lost');
+      },
+      tokens(rich()),
+      tokens(rich()),
+      tokens(rich({ scopes: ['sites:read'] }, '"v2"')),
+      tokens(rich({ scopes: ['sites:read'] }, '"v3"')),
+    );
+    for (const text of [/nothing has changed so far/, /changed/, 'The token nightly is changed.']) {
+      await press(opened.user, 'Change nightly');
+      await opened.user.selectOptions(screen.getByRole('combobox', { name: 'Sites' }), 'read');
+      if (text !== 'The token nightly is changed.') {
+        await press(opened.user, 'Continue');
+      } else {
+        await opened.user.click(screen.getByRole('radio', { name: /^Count again/ }));
+        await opened.user.clear(field('Valid for days'));
+        await press(opened.user, 'Continue');
+      }
+      await heading('Change nightly of backup-bot?');
+      await press(opened.user, 'Change');
+      await said(text);
+    }
+  });
+
+  it('revokes all of an account at once', async () => {
+    const opened = await own(
+      (server) => {
+        server.on(
+          `DELETE ${TOKENS_OF}`,
+          json({ tokens: [token('nightly'), token('child', 'sct_22222222', 'bob')] }),
+          json({ tokens: [token('nightly'), token('child', 'sct_22222222', 'bob')] }),
+        );
+      },
+      tokens(token('nightly')),
+      tokens(),
+    );
+    await press(opened.user, 'Revoke all tokens');
+    expect(document.activeElement).toBe(await heading('Revoke all tokens of backup-bot?'));
+    expect(cells('These tokens are revoked')).toHaveLength(2);
+    await press(opened.user, 'Cancel');
+    await heading('API tokens of backup-bot');
+    await press(opened.user, 'Revoke all tokens');
+    await heading('Revoke all tokens of backup-bot?');
+    await press(opened.user, 'Revoke all tokens');
+    await waitFor(() => {
+      expect(status()).toBe('2 tokens are revoked.');
+    });
+    expect(screen.queryByRole('button', { name: 'Revoke all tokens' })).toBeNull();
+    const last = opened.server.seen.filter(({ operation }) => operation.startsWith('DELETE'));
+    expect(last.map(({ url }) => new URL(url).search)).toEqual([
+      '?dry_run=true',
+      '?dry_run=true',
+      '',
+    ]);
+  });
+
+  it('asks whose tokens where the list has those of all, and looks up a lost answer', async () => {
+    const OF_BOB = '/admin/users/bob/tokens';
+    const both = tokens(token('nightly'), token('home', 'sct_22222222', 'bob'));
+    const opened = admin('tokens', (server) => {
+      const asked = json({ tokens: [token('home', 'sct_22222222', 'bob')] });
+      server.on('GET /admin/tokens', both, both, tokens(token('nightly')));
+      server.on(`DELETE ${OF_BOB}`, GONE, asked, 'lost', asked, 'lost');
+    });
+    await heading('API tokens');
+    const account = (): HTMLSelectElement => screen.getByRole('combobox', { name: 'Account' });
+    expect(account().value).toBe('backup-bot');
+    expect([...account().options].map(({ value }) => value)).toEqual(['backup-bot', 'bob']);
+    await opened.user.selectOptions(account(), 'bob');
+    await press(opened.user, 'Continue');
+    await said(/not there any more/);
+    // That answer read the list again: the last one is there already.
+    opened.server.on('GET /admin/tokens', both, tokens(token('nightly')));
+    for (const text of [/nothing has changed so far/, '1 token is revoked.']) {
+      await opened.user.selectOptions(account(), 'bob');
+      await press(opened.user, 'Continue');
+      await heading('Revoke all tokens of bob?');
+      await press(opened.user, 'Revoke all tokens');
+      await said(text);
+    }
+    expect(account().value).toBe('backup-bot');
+  });
+
+  it('does nothing any more when the visitor has left a question', async () => {
+    const all = `DELETE ${TOKENS_OF}`;
+    const change = `PUT ${ONE}`;
+    const ask = async ({ user }: Opened, name: string): Promise<void> => {
+      await press(user, name);
+      if (name === 'Change nightly') {
+        await user.selectOptions(screen.getByRole('combobox', { name: 'Sites' }), 'read');
+        await press(user, 'Continue');
+      }
+    };
+    for (const [operation, button, action] of [
+      [all, 'Revoke all tokens', undefined],
+      [all, 'Revoke all tokens', 'Revoke all tokens'],
+      [change, 'Change nightly', undefined],
+      [change, 'Change nightly', 'Change'],
+    ] as const) {
+      const wait = later();
+      const opened = await own((server) => {
+        const first = json({ result: 'updated', tokens: [] });
+        server.on(operation, ...(action === undefined ? [wait.answer] : [first, wait.answer]));
+      }, tokens(rich()));
+      await ask(opened, button);
+      if (action !== undefined) {
+        await screen.findByRole('heading', { level: 2, name: /\?$/ });
+        await press(opened.user, action);
+      }
+      const before = opened.server.seen.length;
+      opened.unmount();
+      wait.send(json({ result: 'updated', tokens: [] }));
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      expect(opened.server.seen).toHaveLength(before);
+    }
   });
 
   it('leaves with the session and with the role', async () => {

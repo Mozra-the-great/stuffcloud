@@ -722,7 +722,11 @@ async fn reset_inner(state: &AppState, request: Request<Body>) -> Result<Respons
         .db(move |db| db.redeem_password_reset(&hash, &new_hash, now))
         .await?
     {
-        Some(_user) => Ok(StatusCode::NO_CONTENT.into_response()),
+        Some(user) => {
+            // Every session of the account has ended, and its failed attempts with it (#331).
+            state.accounts().throttles().forget_sessions(user.id);
+            Ok(StatusCode::NO_CONTENT.into_response())
+        }
         // Redeemed or expired in between.
         None => Err(invalid_reset_token()),
     }

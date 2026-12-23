@@ -20,7 +20,12 @@ import { flat } from '../raster-helpers.ts';
 import { talkToWorkerDetailed } from '../worker-entry.ts';
 
 const blob = new Blob(['x']);
-const settings: ConvertSettings = { format: 'avif', quality: 60, optimisePng: true };
+const settings: ConvertSettings = {
+  format: 'avif',
+  quality: 60,
+  optimisePng: true,
+  keep: { author: false, copyright: false },
+};
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -77,6 +82,8 @@ describe('isConvertJob', () => {
       { quality: 1 },
       { quality: 100 },
       { optimisePng: false },
+      { keep: { author: true, copyright: false } },
+      { keep: { author: false, copyright: true } },
     ];
     for (const changes of accepted) {
       expect(isConvertJob(job(changes)), JSON.stringify(changes)).toBe(true);
@@ -94,6 +101,14 @@ describe('isConvertJob', () => {
       { optimisePng: undefined },
       { optimisePng: 1 },
       { optimisePng: 'yes' },
+      { keep: undefined },
+      { keep: null },
+      { keep: true },
+      { keep: {} },
+      { keep: { author: true } },
+      { keep: { copyright: true } },
+      { keep: { author: 'yes', copyright: true } },
+      { keep: { author: true, copyright: 1 } },
     ];
     for (const changes of refused) {
       expect(isConvertJob(job(changes)), JSON.stringify(changes)).toBe(false);
@@ -136,7 +151,12 @@ describe('createConvertTask', () => {
       {
         kind: 'convert',
         file: new Blob([png(4, 2)]),
-        settings: { format: 'avif', quality: 50, optimisePng: false },
+        settings: {
+          format: 'avif',
+          quality: 50,
+          optimisePng: false,
+          keep: { author: false, copyright: false },
+        },
         compare: null,
       },
       { progress },
@@ -175,6 +195,7 @@ describe('transferOf', () => {
         width: 2,
         height: 2,
         crc32: 0,
+        kept: {},
         comparison,
       }),
     ).toEqual([
@@ -190,6 +211,7 @@ describe('transferOf', () => {
       width: 1,
       height: 1,
       crc32: 0,
+      kept: {},
     } as const;
     expect(transferOf(plain)).toEqual([]);
     expect(transferOf({ ...plain, comparison: undefined })).toEqual([]);
@@ -363,16 +385,44 @@ describe('worker.ts', () => {
       const replies = await talkToWorkerDetailed(
         () => import('../../src/tools/image-convert/worker.ts'),
         [
-          { type: 'run', id: 1, input: job({ format: 'png', quality: 80, optimisePng: true }, 4) },
+          {
+            type: 'run',
+            id: 1,
+            input: job(
+              {
+                format: 'png',
+                quality: 80,
+                optimisePng: true,
+                keep: { author: false, copyright: false },
+              },
+              4,
+            ),
+          },
           {
             type: 'run',
             id: 2,
-            input: job({ format: 'avif', quality: 60, optimisePng: false }, null),
+            input: job(
+              {
+                format: 'avif',
+                quality: 60,
+                optimisePng: false,
+                keep: { author: false, copyright: false },
+              },
+              null,
+            ),
           },
           {
             type: 'run',
             id: 3,
-            input: job({ format: 'png', quality: 80, optimisePng: false }, null),
+            input: job(
+              {
+                format: 'png',
+                quality: 80,
+                optimisePng: false,
+                keep: { author: false, copyright: false },
+              },
+              null,
+            ),
           },
         ],
         12,

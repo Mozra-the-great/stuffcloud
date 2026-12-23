@@ -13,7 +13,7 @@ use stuffcloud_core::field::FieldError;
 use stuffcloud_db::{CredentialKind, DbError};
 use utoipa::ToSchema;
 
-use crate::auth::{session_ended, token_ended};
+use crate::auth::{session_ended, token_ended, token_reduced};
 
 /// Media type of problem documents.
 pub const PROBLEM_JSON: &str = "application/problem+json";
@@ -337,13 +337,14 @@ impl Problem {
     }
 
     /// The answer to an error of the database: 401 when the credential of the request ended while it
-    /// ran ([`DbError::CredentialEnded`], the one place that maps it, #327), otherwise an internal
-    /// error.
+    /// ran ([`DbError::CredentialEnded`], the one place that maps it, #327), 403 when its API token
+    /// lost a permission meanwhile ([`DbError::PermissionsReduced`], #334), otherwise an internal error.
     #[must_use]
     pub fn database(error: &DbError) -> Self {
         match error {
             DbError::CredentialEnded(CredentialKind::Session) => session_ended(),
             DbError::CredentialEnded(CredentialKind::Token) => token_ended(),
+            DbError::PermissionsReduced => token_reduced(),
             other => Self::internal(other),
         }
     }
@@ -637,6 +638,14 @@ mod tests {
             assert_eq!(problem.kind(), ProblemKind::Unauthenticated);
             assert_eq!(problem.body().detail.as_deref(), Some(detail));
         }
+        let reduced = Problem::database(&DbError::PermissionsReduced);
+        assert_eq!(reduced.kind(), ProblemKind::Forbidden);
+        assert_eq!(
+            reduced.body().detail.as_deref(),
+            Some(
+                "the API token of this request lost permissions while it ran (its scopes were narrowed or the role of its account was lowered); nothing was changed"
+            )
+        );
         let other = Problem::database(&DbError::UnknownUser(3));
         assert_eq!(other.kind(), ProblemKind::Internal);
         assert_eq!(other.body().detail, None);

@@ -3062,7 +3062,7 @@ export interface operations {
                     readonly "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description Too many failed attempts, or the authenticator app is paused after wrong codes in a row (a recovery code still works); see Retry-After */
+            /** @description Too many failed attempts, the authenticator app is paused after wrong codes in a row, or ten wrong codes were given in the last 24 hours (a recovery code still works in both cases); see Retry-After, which is the longer wait when both hold */
             readonly 429: {
                 headers: {
                     /** @description Seconds until the next attempt is checked */
@@ -3488,7 +3488,7 @@ export interface operations {
                     readonly "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description Too many wrong attempts, or the authenticator app is paused after wrong codes in a row (a recovery code still works); see Retry-After */
+            /** @description Too many wrong attempts, the authenticator app is paused after wrong codes in a row, or ten wrong codes were given in the last 24 hours (a recovery code still works in both cases); see Retry-After, which is the longer wait when both hold */
             readonly 429: {
                 headers: {
                     /** @description Seconds until the next attempt is checked */

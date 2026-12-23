@@ -633,3 +633,48 @@ through the handlers with a held hashing slot in `crates/app/src/accounts.rs`; e
 requests that wait for the write lock while their credential ends, in
 `crates/app/tests/integration/ended.rs`; for the proxy rule unit, property and regression tests, the
 fuzz target `forwarded_for` and five seeds.
+
+## Addendum: a token has to hold what it was let in with (2026-12-23, #334)
+
+The verification of #327 left six points. The first narrows a limit that addendum accepted, the others
+make it precise.
+
+- **A write of a token is refused when the token may do less than at its authentication.** The check
+  of #327 asked only whether the token was still there. A service account with `admin:users:write`
+  could send `role: admin` for itself, hold the last byte back until an admin had demoted it, and so
+  undo the demotion: a demotion keeps the tokens that still fit the new role. The credential handed to
+  the store now carries the permissions the request was let in with (the token's scopes within the
+  role of its account), and every write transaction compares them with what the token may do then.
+  When one is missing, the answer is 403 "the API token of this request lost permissions while it
+  ran" and nothing is written, a dry run included; sent again, the request is judged by what is
+  left. *Every* permission counts, not only the one of the route: the store does not know the
+  route, a check there cannot be forgotten by a new one, and the only cost is one repeated request.
+  More permissions than before are no reason to refuse. Sessions need no such list, because a change of
+  the role ends all sessions of the account in its own transaction. *Still not checked again:* the
+  age of the step-up, which only runs out.
+- **A login replaces only the session it presented.** It ended the previous session by its id. A login
+  sent with a token that was rotated away meanwhile (a step-up in another tab, or by the owner after
+  a theft) ended the rotated session. It is now selected by its id and the hash of the presented
+  token, as in every other write.
+- **A password change or a step-up that overlaps a login can fail although the password is right.** A
+  login with outdated Argon2 parameters stores the same password under a new hash. A password change
+  whose check began before that answers 401, and a step-up "wrong password"; both change nothing, and a
+  retry works. It happens once per account after a change of the parameters. Accepted, because the
+  comparison of the hashes is what makes both safe against a reset.
+- **What the proxy rule cannot see.** An unlisted proxy in front of a listed one is recognised only
+  when the listed one passes the chain in `X-Forwarded-For` on. Caddy does not by default: without
+  `trusted_proxies` it drops the header it received and names its own peer, the outer proxy, which the
+  app takes for the client. Nothing in the request tells the two apart. The README says what to
+  configure: the outer proxy in the inner one's trusted proxies, and both in
+  `STUFFCLOUD_TRUSTED_PROXIES`.
+- **The development stack trusts Caddy and not its network** (corrects the A-03 addendum): Caddy has a
+  fixed address outside the range Docker hands out, and only that address is listed, so another
+  container of the stack cannot name a client.
+- **The guard of the write transactions reads the directory** instead of a list of six files, knows the
+  other ways to open a transaction, and a second test finds a function that locks the connection and
+  writes without `Database::begin`. The two exceptions (the last use of a token, the audit row of a
+  refused request) are named there.
+
+The tests: `crates/db/src/caller_tests.rs`, `auth_tests.rs`; every route a token can write with, and the
+request that waits for the write lock while its account is demoted, in
+`crates/app/tests/integration/ended.rs`.

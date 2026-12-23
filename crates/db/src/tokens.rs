@@ -586,7 +586,7 @@ where
 /// What a token with `scopes` of `owner` may do: its scopes within the owner's role as given
 /// (the role as stored now, read in the same query as the token, #320). A `write` scope brings
 /// the `read` of its area, as everywhere.
-fn effective_scopes(owner: &User, scopes: &Scopes) -> Scopes {
+pub(crate) fn effective_scopes(owner: &User, scopes: &Scopes) -> Scopes {
     Scopes::of(effective(&Subject::Token {
         owner: Account {
             login: &owner.login,

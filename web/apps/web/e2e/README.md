@@ -109,6 +109,12 @@ tool had produced a file, in `pdf-metadata` and `pdf-protect` (T-12). It was fou
 So: **after the click, wait for the status message, then look the link up**; the axe check stays, Firefox stays, there
 are no retries. The status message is also what a screen-reader user perceives first. Not reproducible on Windows.
 
+## Firefox and colour profiles
+
+Playwright's Firefox is built with colour management switched off (`gfx.color_management.mode` 0 in its `playwright.cfg`), so a picture with a
+colour profile shows its stored numbers there. A real Firefox converts such pictures (mode 2, the same numbers as Chromium). A spec about colours
+sets the preference in a file of its own (`specs/image-convert-colour.spec.ts`), because it belongs to the browser and not to a page.
+
 ## The offline service worker
 
 The build registers `/sw.js` after `load` (ADR 0017), so every spec runs with a service worker that precaches the

@@ -232,6 +232,7 @@ pub enum Blocked {
     /// [`CAP_WRONG_CODES`] wrong codes were given within [`CAP_WINDOW_MS`], whatever the right
     /// second factors in between did to the count in a row: no code is checked for this many more
     /// milliseconds (at least 1), until the oldest of them is a day old. A recovery code works.
+    /// When a pause that ends later holds as well, the answer is [`Blocked::Paused`].
     Capped {
         /// Milliseconds until the next code is checked.
         wait_ms: i64,
@@ -541,27 +542,36 @@ fn note_window_failure(tx: &Transaction<'_>, credential_id: i64, now: i64) -> Re
 }
 
 /// Why a code of the authenticator app is not checked at `now`, if it is not: locked (the count
-/// in a row), then capped (the rolling window), then paused (the wait after the latest wrong
-/// code). The most final answer wins, so the way out it names is the one that works.
+/// in a row), or capped (the rolling window) or paused (the wait after the latest wrong code),
+/// whichever ends later (#291): a retry after the wait of the answer is checked. An equal wait is
+/// the cap.
+///
+/// A latest wrong code in the future (the clock was set back since) becomes one at `now`, also in
+/// the database, so its pause runs down from here and is never longer than the rule says (#331).
 fn blocked_totp(
-    conn: &Connection,
+    tx: &Transaction<'_>,
     credential: &Credential,
     now: i64,
 ) -> Result<Option<Blocked>, DbError> {
-    let held = standing(
+    let _rows = tx.execute(
+        "UPDATE credentials SET last_failed_at = ?1 WHERE id = ?2 AND last_failed_at > ?1",
+        params![now, credential.id],
+    )?;
+    let pause = match standing(
         credential.failures,
         credential.last_failed_at.unwrap_or(0),
         now,
-    );
-    if held == Standing::Locked {
-        return Ok(Some(Blocked::Locked));
-    }
-    if let Some(wait_ms) = in_window(&window_failures(conn, credential.id)?, now).wait_ms {
-        return Ok(Some(Blocked::Capped { wait_ms }));
-    }
-    Ok(match held {
-        Standing::Paused { wait_ms } => Some(Blocked::Paused { wait_ms }),
-        Standing::Open | Standing::Locked => None,
+    ) {
+        Standing::Locked => return Ok(Some(Blocked::Locked)),
+        Standing::Paused { wait_ms } => Some(wait_ms),
+        Standing::Open => None,
+    };
+    let cap = in_window(&window_failures(tx, credential.id)?, now).wait_ms;
+    Ok(match (cap, pause) {
+        (Some(cap), Some(pause)) if pause > cap => Some(Blocked::Paused { wait_ms: pause }),
+        (Some(wait_ms), _) => Some(Blocked::Capped { wait_ms }),
+        (None, Some(wait_ms)) => Some(Blocked::Paused { wait_ms }),
+        (None, None) => None,
     })
 }
 
@@ -1129,7 +1139,11 @@ impl Database {
                     tx.commit()?;
                     return Ok(StepUpOutcome::Rejected(failure));
                 }
-                FactorOutcome::Blocked(blocked) => return Ok(StepUpOutcome::Blocked(blocked)),
+                FactorOutcome::Blocked(blocked) => {
+                    // Nothing was counted; what is kept is a corrected time (`blocked_totp`).
+                    tx.commit()?;
+                    return Ok(StepUpOutcome::Blocked(blocked));
+                }
             }
         }
         let marked = tx.execute(

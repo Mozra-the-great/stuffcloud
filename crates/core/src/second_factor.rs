@@ -234,6 +234,20 @@ pub fn fresh_until(created_at: i64, stepped_up_at: Option<i64>, now: i64) -> Opt
     step_up_active(Some(proof), now).then(|| step_up_expires_at(proof))
 }
 
+/// The step-up mark of a session whose login and step-ups prove nothing any more: a time so long
+/// ago that [`step_up_active`] is never true for it. It is a mark and not `None`, because without
+/// one the login counts.
+pub const NO_PROOF: i64 = i64::MIN;
+
+/// Whether the proof that [`fresh_until`] looks at lies after `now`: it was made while the clock
+/// ran ahead, and the clock was corrected since. It does not count now, but it would again when
+/// the time comes, five minutes long and for whoever holds the session then; a lookup that sees
+/// it replaces it with [`NO_PROOF`] (#331).
+#[must_use]
+pub fn proof_is_ahead(created_at: i64, stepped_up_at: Option<i64>, now: i64) -> bool {
+    stepped_up_at.unwrap_or(created_at) > now
+}
+
 /// What a person types as the second factor.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SecondFactor {
@@ -432,6 +446,20 @@ mod tests {
     }
 
     #[test]
+    fn a_proof_in_the_future_is_ahead_and_no_proof_never_counts() {
+        // The login counts while there is no mark, the mark alone once there is one.
+        assert!(!proof_is_ahead(100, None, 100));
+        assert!(proof_is_ahead(101, None, 100));
+        assert!(!proof_is_ahead(101, Some(100), 100));
+        assert!(proof_is_ahead(100, Some(101), 100));
+        // Withdrawn: never ahead, and never fresh, not even for a login a moment ago.
+        for now in [i64::MIN + STEP_UP_MS, 0, 100, i64::MAX] {
+            assert!(!proof_is_ahead(now, Some(NO_PROOF), now), "{now}");
+            assert_eq!(fresh_until(now, Some(NO_PROOF), now), None, "{now}");
+        }
+    }
+
+    #[test]
     fn the_numbers_of_the_failure_rule() {
         assert_eq!(FREE_FAILURES, 5);
         assert_eq!(FAILURE_WAIT_BASE_MS, 60_000);
@@ -496,11 +524,15 @@ mod tests {
         );
         assert_eq!(standing(six, LAST, LAST + 60_000), Standing::Open);
         assert_eq!(standing(six, LAST, LAST + 60_001), Standing::Open);
-        // A clock that went back lengthens the wait, it does not open the account.
-        assert_eq!(
-            standing(six, LAST, LAST - 10),
-            Standing::Paused { wait_ms: 60_010 }
-        );
+        // A clock that went back does not open the account, and the wait is never longer than the
+        // one after a failure right now.
+        for back in [1, 10, YEAR] {
+            assert_eq!(
+                standing(six, LAST, LAST - back),
+                Standing::Paused { wait_ms: 60_000 },
+                "{back}"
+            );
+        }
         // Time never forgives a failure: a year later the count is still there.
         assert_eq!(
             standing(LOCK_AFTER_FAILURES - 1, LAST, LAST + YEAR),

@@ -165,7 +165,7 @@ otherwise, so for most visitors the download grows by the 3 KiB only. The script
 
 Raised for the colour profiles of #345 ([ADR 0022](adr/0022-pdf-compress.md), addendum): the assets of `pdf-compress` from 251 to 252 KiB. The
 worker reads the header of a profile and of a JPEG over one (`src/images/sniff.ts`, the reader the image tools have) before it takes a picture on:
-1178 B more, 257579 B (251.54 KiB) in `pnpm perf:build`; plus the 140 B a Linux CI build adds and rounded up to a whole KiB that is 252. Script: 19773 B, within its 22 KiB.
+1164 B more, 257565 B (251.53 KiB) in `pnpm perf:build`; plus the 140 B a Linux CI build adds and rounded up to a whole KiB that is 252. Script: 19749 B, within its 22 KiB.
 
 Raised with the npm minor/patch group of #324 (marked 18.4.1, svelte 5.60.2 and eleven more): `markdown` from 43 to 50 KiB. The tool grows by 686 B gzip in
 `pnpm perf:build` (41919 to 42605 B) while the other tools stay level or shrink by a few bytes, except `image-edit`, whose own code changed since that `main` build;

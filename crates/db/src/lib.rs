@@ -159,6 +159,21 @@ fn enable_wal(conn: &Connection) -> Result<(), DbError> {
     }
 }
 
+/// Runs a write that a request can do without, such as the time of the last use of its credential:
+/// while another connection holds the write lock it fails at once instead of after
+/// [`BUSY_TIMEOUT`], because every request needs this one connection and each would wait in turn
+/// (#337, #348). The outer error is that of the timeout, which holds again afterwards whatever
+/// `write` returned; the inner one is that of `write`.
+fn without_waiting<T>(
+    conn: &mut Connection,
+    write: impl FnOnce(&mut Connection) -> Result<T, DbError>,
+) -> Result<Result<T, DbError>, DbError> {
+    conn.busy_timeout(Duration::ZERO)?;
+    let outcome = write(conn);
+    conn.busy_timeout(BUSY_TIMEOUT)?;
+    Ok(outcome)
+}
+
 /// The database: one connection behind a mutex.
 #[derive(Debug)]
 pub struct Database {

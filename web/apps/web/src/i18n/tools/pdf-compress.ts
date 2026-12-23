@@ -33,7 +33,7 @@ export const en = {
   'pdfcomp.preset.high.hint':
     'The smallest file. Pictures are reduced to {dpi} dpi and saved with JPEG quality {quality}; fine detail in pictures is lost.',
   'pdfcomp.how':
-    'Pictures are saved again as JPEG at the resolution they are shown at; text, fonts, links and bookmarks are not touched. The file never leaves this browser.',
+    'Pictures are saved again as JPEG at the resolution they are shown at (pictures in CMYK keep their inks and are only reduced); text, fonts, links and bookmarks are not touched. The file never leaves this browser.',
   'pdfcomp.start': 'Compress',
   'pdfcomp.working': 'Compressing…',
   'pdfcomp.cancelled': 'Cancelled.',
@@ -53,8 +53,9 @@ export const en = {
       '{count} pictures were kept as they were: the new versions were not clearly smaller or not good enough.',
   },
   'pdfcomp.report.untouched': {
-    one: '{count} picture was left alone: it is in a format this tool does not change.',
-    other: '{count} pictures were left alone: they are in formats this tool does not change.',
+    one: '{count} picture was left alone: it is in a format this tool does not change, or could not be read.',
+    other:
+      '{count} pictures were left alone: they are in formats this tool does not change, or could not be read.',
   },
   'pdfcomp.report.none': 'The file has no pictures. Its objects were packed more tightly.',
 } as const satisfies Readonly<Record<string, Message>>;
@@ -85,7 +86,7 @@ export const de: Readonly<Record<keyof typeof en, Message>> = {
   'pdfcomp.preset.high.hint':
     'Die kleinste Datei. Bilder werden auf {dpi} dpi verkleinert und mit JPEG-Qualität {quality} gespeichert; feine Details in Bildern gehen verloren.',
   'pdfcomp.how':
-    'Bilder werden in der Auflösung, in der sie angezeigt werden, neu als JPEG gespeichert; Text, Schriften, Links und Lesezeichen bleiben unberührt. Die Datei verlässt diesen Browser nie.',
+    'Bilder werden in der Auflösung, in der sie angezeigt werden, neu als JPEG gespeichert (Bilder in CMYK behalten ihre Druckfarben und werden nur verkleinert); Text, Schriften, Links und Lesezeichen bleiben unberührt. Die Datei verlässt diesen Browser nie.',
   'pdfcomp.start': 'Komprimieren',
   'pdfcomp.working': 'Wird komprimiert…',
   'pdfcomp.cancelled': 'Abgebrochen.',
@@ -105,9 +106,9 @@ export const de: Readonly<Record<keyof typeof en, Message>> = {
       '{count} Bilder blieben, wie sie waren: Die neuen Fassungen waren nicht deutlich kleiner oder nicht gut genug.',
   },
   'pdfcomp.report.untouched': {
-    one: '{count} Bild blieb unangetastet: Es hat ein Format, das dieses Werkzeug nicht ändert.',
+    one: '{count} Bild blieb unangetastet: Es hat ein Format, das dieses Werkzeug nicht ändert, oder war nicht lesbar.',
     other:
-      '{count} Bilder blieben unangetastet: Sie haben Formate, die dieses Werkzeug nicht ändert.',
+      '{count} Bilder blieben unangetastet: Sie haben Formate, die dieses Werkzeug nicht ändert, oder waren nicht lesbar.',
   },
   'pdfcomp.report.none': 'Die Datei hat keine Bilder. Ihre Objekte wurden dichter gepackt.',
 };

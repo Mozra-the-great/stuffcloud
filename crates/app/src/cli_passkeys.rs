@@ -1,6 +1,7 @@
 //! `stuffcloud-app passkey ...`: the passkeys of any account, as the operator with a shell on the
 //! host (A-04, ADR 0031): the documents of the API as JSON. A passkey cannot be added here: that
-//! takes the browser and the authenticator of the person.
+//! takes the browser and the authenticator of the person. A write needs an account, and an instance
+//! that has one is past its bootstrap, so none of these asks for it (as `2fa-reset`).
 
 use stuffcloud_core::account::Login;
 use stuffcloud_core::body::Writable;
@@ -8,8 +9,8 @@ use stuffcloud_core::passkey::{PasskeySpec, RelyingParty};
 use stuffcloud_db::{Database, Preconditions, User};
 
 use super::{
-    Arguments, CommandError, Environment, config, json, open_database, operator_context,
-    problem_text,
+    Arguments, CommandError, Environment, config, json, open_database, open_for_writing,
+    operator_context, problem_text,
 };
 use crate::passkeys;
 use crate::problem::Problem;

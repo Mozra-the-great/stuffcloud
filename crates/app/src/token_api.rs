@@ -362,7 +362,7 @@ pub async fn get_own_token(
     request_body(content = TokenSpec, description = "The full writable shape; a `meta` member is ignored"),
     responses(
         (status = 200, description = "Updated or unchanged (or a dry run); no secret. A change that narrows the token revokes the children it no longer covers and what they made (`cascaded`)", body = TokenWritten),
-        (status = 201, description = "Created; the secret is shown only now", body = TokenWritten),
+        (status = 201, description = "Created; the secret is shown only now. The account's expired tokens are deleted, with any live token they had made (`cascaded`)", body = TokenWritten),
         (status = 400, description = "Malformed body, header, query or name", body = ProblemBody, content_type = "application/problem+json"),
         (status = 401, description = "Not authenticated", body = ProblemBody, content_type = "application/problem+json"),
         (status = 403, description = "The account or token lacks tokens:write, asks for scopes it does not have itself, changes a token it did not make (a token changes only itself and the tokens it made), the session needs a fresh step-up (step-up-required), or the Origin or CSRF check failed", body = ProblemBody, content_type = "application/problem+json"),
@@ -557,7 +557,7 @@ pub async fn get_user_token(
     request_body(content = TokenSpec, description = "The full writable shape; a `meta` member is ignored"),
     responses(
         (status = 200, description = "Updated or unchanged (or a dry run); no secret. A change that narrows the token revokes the children it no longer covers and what they made (`cascaded`)", body = TokenWritten),
-        (status = 201, description = "Created; the secret is shown only now", body = TokenWritten),
+        (status = 201, description = "Created; the secret is shown only now. The account's expired tokens are deleted, with any live token they had made (`cascaded`)", body = TokenWritten),
         (status = 400, description = "Malformed body, header, query or name", body = ProblemBody, content_type = "application/problem+json"),
         (status = 401, description = "Not authenticated", body = ProblemBody, content_type = "application/problem+json"),
         (status = 403, description = "The account or token lacks admin:tokens:write, asks for scopes it does not have itself, changes a token it did not make (a token changes only itself and the tokens it made), the account is a person's, the session needs a fresh step-up (step-up-required), or the Origin or CSRF check failed", body = ProblemBody, content_type = "application/problem+json"),

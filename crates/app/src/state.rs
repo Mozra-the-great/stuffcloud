@@ -51,6 +51,10 @@ pub const DENIAL_AUDIT_INTERVAL: Duration = Duration::from_mins(1);
 /// written down (#306): it can fail for every request.
 pub const TOKEN_USE_LOG_INTERVAL: Duration = Duration::from_mins(1);
 
+/// At most one log line per this interval says that the lookup of a session could not write what was
+/// due (#348): it can fail for every request.
+pub const SESSION_WRITE_LOG_INTERVAL: Duration = Duration::from_mins(1);
+
 /// How many (account, rule) pairs the denial audit remembers; beyond it, new pairs are not
 /// audited until old ones age out.
 pub const DENIAL_AUDIT_CAPACITY: usize = 4096;
@@ -77,6 +81,7 @@ struct Inner {
     token_paces: TokenPaces,
     live_tokens: LiveTokens,
     token_use_log: LogSampler,
+    session_write_log: LogSampler,
 }
 
 impl AppState {
@@ -107,6 +112,7 @@ impl AppState {
                 token_paces: TokenPaces::new(TOKEN_PACE),
                 live_tokens: LiveTokens::default(),
                 token_use_log: LogSampler::new(TOKEN_USE_LOG_INTERVAL),
+                session_write_log: LogSampler::new(SESSION_WRITE_LOG_INTERVAL),
             }),
         }
     }
@@ -157,6 +163,12 @@ impl AppState {
     #[must_use]
     pub fn token_use_log(&self) -> &LogSampler {
         &self.inner.token_use_log
+    }
+
+    /// The rate limit of the log line for a lookup of a session that could not write.
+    #[must_use]
+    pub fn session_write_log(&self) -> &LogSampler {
+        &self.inner.session_write_log
     }
 
     /// The rate limit of the log lines for refused requests.

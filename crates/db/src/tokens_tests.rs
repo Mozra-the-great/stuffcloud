@@ -8,7 +8,7 @@ use stuffcloud_core::token::Token;
 
 use super::*;
 use crate::store::BootstrapOutcome;
-use crate::{AuditEntry, token_hash};
+use crate::{AuditEntry, BUSY_TIMEOUT, token_hash};
 
 const NOW: i64 = 1_800_000_000_000;
 
@@ -675,7 +675,10 @@ fn the_last_use_is_written_at_most_once_a_minute() {
         panic!("not active")
     };
     assert_eq!(token.owner.role, Role::Admin);
-    assert_eq!(db.find_token(&[0; 32], NOW).unwrap(), TokenLookup::Unknown);
+    assert_eq!(
+        db.find_token(&[0; 32].into(), NOW).unwrap(),
+        TokenLookup::Unknown
+    );
 }
 
 #[test]
@@ -1318,8 +1321,8 @@ fn service_accounts_are_resources_keyed_by_login() {
         db.create_session(
             &crate::NewSession {
                 user_id: admin.id,
-                token_hash: [1; 32],
-                csrf_hash: [2; 32],
+                token_hash: [1; 32].into(),
+                csrf_hash: [2; 32].into(),
                 replaces: None,
                 max_per_user: None,
             },
@@ -1511,7 +1514,7 @@ fn no_audit_row_holds_a_name_a_prefix_or_a_hash() {
 /// The token `id` as the sender of a write, with the hash of its current secret: what a
 /// request that authenticated with it carries.
 fn acting(db: &Database, id: i64) -> ActingToken {
-    let hash: Vec<u8> = db
+    let hash = db
         .lock()
         .unwrap()
         .query_row(
@@ -1520,10 +1523,7 @@ fn acting(db: &Database, id: i64) -> ActingToken {
             |row| row.get(0),
         )
         .unwrap();
-    ActingToken {
-        id,
-        hash: hash.try_into().unwrap(),
-    }
+    ActingToken { id, hash }
 }
 
 /// Fields written by the token `issued_by` (with its current secret).
@@ -2225,8 +2225,8 @@ fn logging_out_everywhere_can_take_the_tokens_along() {
     let bob = person(&db, "bob", Role::User);
     let session = |user: i64, byte: u8| crate::NewSession {
         user_id: user,
-        token_hash: [byte; 32],
-        csrf_hash: [byte.saturating_add(1); 32],
+        token_hash: [byte; 32].into(),
+        csrf_hash: [byte.saturating_add(1); 32].into(),
         replaces: None,
         max_per_user: None,
     };
@@ -2438,6 +2438,71 @@ fn purging_an_expired_token_takes_what_it_made_each_audited() {
         expired, wanted,
         "each token once, none by the cascade alone"
     );
+}
+
+/// #348: a create deletes the account's expired tokens, and with each what it made. A child whose
+/// expiry was lifted still worked, so the answer (and a dry run) names it.
+#[test]
+fn a_create_lists_the_live_tokens_that_go_with_an_expired_one() {
+    let (_dir, db) = db();
+    let alice = person(&db, "alice", Role::User);
+    for (parent, child, byte) in [("p1", "lifted-1", 1_u8), ("p2", "lifted-2", 11)] {
+        let (_, _, made) = put(
+            &db,
+            &alice,
+            parent,
+            &fields(&["sites:read"], Some(NOW + 10)),
+            byte,
+            NOW,
+        );
+        for (name, next) in [(child, 1), ("early", 2)] {
+            let _ = put(
+                &db,
+                &alice,
+                &format!("{name}-{parent}"),
+                &fields_by(&db, &["sites:read"], Some(NOW + 5), made.id),
+                byte.saturating_add(next),
+                NOW,
+            );
+        }
+        let _ = put(
+            &db,
+            &alice,
+            &format!("{child}-{parent}"),
+            &fields(&["sites:read"], None),
+            byte,
+            NOW + 1,
+        );
+    }
+    let create = |name: &str, byte: u8, dry_run: bool| {
+        let outcome = db
+            .put_token(
+                alice.id,
+                name,
+                &fields(&["sites:read"], None),
+                &secret(byte),
+                &Preconditions::default(),
+                &ctx(NOW + 10, dry_run),
+            )
+            .unwrap();
+        let TokenWrite::Written(written) = outcome else {
+            panic!("{outcome:?}")
+        };
+        assert_eq!(written.change, Change::Created);
+        names(&written.revoked)
+    };
+    // The name of an expired token is taken again: that one goes first, then the other. The
+    // children that have expired too were in no list before, so they are in none now.
+    let lost = [pair("alice", "lifted-1-p1"), pair("alice", "lifted-2-p2")];
+    assert!(live(&db, 2, NOW + 10) && live(&db, 12, NOW + 10));
+    assert_eq!(create("p1", 21, true), lost);
+    assert!(live(&db, 2, NOW + 10) && live(&db, 12, NOW + 10));
+    // A new name finds both among the account's expired tokens.
+    assert_eq!(create("new", 21, true), lost);
+    assert_eq!(create("p1", 21, false), lost);
+    assert!(!live(&db, 2, NOW + 10) && !live(&db, 12, NOW + 10));
+    // Nothing is left to go with the next one.
+    assert_eq!(create("new", 22, false), []);
 }
 
 /// For each token: whether it survives revoking `target`, i.e. whether its chain of issuers

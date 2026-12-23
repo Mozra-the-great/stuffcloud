@@ -646,7 +646,8 @@ configuration can be managed as code.
 - Provenance (#299, ADR 0023 addendum): a token made by a token records it (`meta.issued_by`, the
   issuer's `meta.id`); revoking or rotating the issuer, or narrowing it below what a child holds
   (fewer scopes, an earlier expiry), revokes the children and what they made, and the answer
-  lists them (`cascaded`). `DELETE /api/v1/tokens` and `DELETE /api/v1/admin/users/{login}/tokens`
+  lists them (`cascaded`); so does a create, for live tokens that an expired one of the account had
+  made and that go with it. `DELETE /api/v1/tokens` and `DELETE /api/v1/admin/users/{login}/tokens`
   revoke every token of an account with what they made (`tokens:write`, `admin:tokens:write`;
   `stuffcloud-app token revoke-all <login>`). Every write of the token and admin areas is
   audited with the account and the credential: `user:<id>/session` or `user:<id>/token:<id>`.
@@ -719,7 +720,8 @@ zones:
   example secret of the documentation is refused, and a token that has it is revoked at the start,
   #337),
   and applies an optional bootstrap configuration file once (it may set the `tokens` group).
-  Later starts ignore these inputs with a log line.
+  Later starts ignore these inputs with a log line. Until the first start has succeeded, the token and
+  service-account commands of the host write nothing: the database would no longer be empty (#348).
 - The first-run setup in the UI uses the same API and is never the only path.
 
 ### 10.8 Ansible and OpenTofu

@@ -457,6 +457,7 @@ async fn step_up_options_inner(
 ) -> Result<Response, Problem> {
     let (parts, _body) = request.into_parts();
     let (user, session) = browser_identity(&parts)?;
+    state.still_admits(&Authentication::of(&parts)).await?;
     let site = state.passkeys().site()?;
     let user_id = user.id;
     let stored = state.db(move |db| db.passkeys(user_id)).await?;
@@ -655,6 +656,7 @@ async fn registration_options_inner(
 ) -> Result<Response, Problem> {
     let (parts, _body) = request.into_parts();
     let (user, session) = browser_identity(&parts)?;
+    state.still_admits(&Authentication::of(&parts)).await?;
     let site = state.passkeys().site()?;
     let user_id = user.id;
     let stored = state.db(move |db| db.passkeys(user_id)).await?;
@@ -767,6 +769,8 @@ async fn register_inner(state: &AppState, request: Request<Body>) -> Result<Resp
     let (user, session) = browser_identity(&parts)?;
     let form: PasskeyRegistrationRequest = parse_body(state, &parts, body).await?;
     let site = state.passkeys().site()?;
+    let caller = Authentication::of(&parts);
+    state.still_admits(&caller).await?;
     let now = state.now_millis();
     let token = hash_of(&form.ceremony)?;
     let ceremony = state.passkeys().ceremonies().take_in_session(&token, now);
@@ -779,7 +783,7 @@ async fn register_inner(state: &AppState, request: Request<Body>) -> Result<Resp
     let rotation = tokens.rotation();
     let session_id = session.id;
     let added = state
-        .db_as(&Authentication::of(&parts), move |db| {
+        .db_as(&caller, move |db| {
             db.add_passkey(&new, &entries, session_id, &rotation, now)
         })
         .await?;

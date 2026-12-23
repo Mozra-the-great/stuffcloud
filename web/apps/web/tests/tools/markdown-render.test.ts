@@ -3,10 +3,10 @@ import {
   ALLOWED,
   MAX_MARKDOWN_CHARS,
   previewLevels,
-  renderMarkdown,
   toPreview,
   type PreviewLabels,
 } from '../../src/tools/markdown/render.ts';
+import { renderMarkdown } from './markdown-helpers.ts';
 import { PAYLOADS } from '../../e2e/support/xss-payloads.ts';
 
 const labels: PreviewLabels = {

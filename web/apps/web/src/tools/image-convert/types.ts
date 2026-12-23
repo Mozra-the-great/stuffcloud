@@ -23,7 +23,7 @@ export interface ConvertSettings {
   readonly quality: number;
   /** Rewrite a PNG with the optimiser (the same pixels, a smaller file, slower). */
   readonly optimisePng: boolean;
-  /** The details of the original to write into the result (ADR 0028); nothing is the default. */
+  /** The details of the original to write into the result (ADR 0029); nothing is the default. */
   readonly keep: KeepCredits;
 }
 

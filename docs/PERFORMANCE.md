@@ -330,7 +330,7 @@ about 10 s and 0.7 GB of memory, optimising 25 MP of PNG about 11 s and 1.4 GB, 
 these two with a sentence (the other formats go up to the 50 MP of the image editor). A 640 x 480 test picture (the set of ADR 0021)
 took 46 to 285 ms through oxipng.
 
-Raised with the choice to keep author and copyright notice (#285, [ADR 0028](adr/0028-keep-author-and-copyright.md)), by the same rule (the
+Raised with the choice to keep author and copyright notice (#285, [ADR 0029](adr/0029-keep-author-and-copyright.md)), by the same rule (the
 larger build plus 140 B, rounded up to a whole KiB):
 
 | Part                  | Unit-test build | Production build (`pnpm perf:build`) | Budget before | Budget after |

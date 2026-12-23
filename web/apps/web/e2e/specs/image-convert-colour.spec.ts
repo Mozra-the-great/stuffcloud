@@ -7,7 +7,7 @@ import { bytes } from '../../tests/image-fixtures.ts';
 import { iccProfile, pngPicture, WIDE } from '../../tests/metadata-builders.ts';
 import { decodePng } from '../../tests/png-decode.ts';
 
-// Why the converter does not offer to keep a colour profile (#285, ADR 0028): the saved numbers are not the
+// Why the converter does not offer to keep a colour profile (#285, ADR 0029): the saved numbers are not the
 // numbers the profile describes. Playwright's Firefox is built with colour management switched off
 // (`gfx.color_management.mode` 0 in its playwright.cfg); a real Firefox has 2 (pictures with a profile are
 // converted), so this file starts it with that. The setting belongs to the browser and not to a page, hence the file of its own.

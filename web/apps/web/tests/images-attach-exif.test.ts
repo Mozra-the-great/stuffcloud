@@ -15,7 +15,7 @@ import { flat, numbered } from './raster-helpers.ts';
 import { AVIF_WASM_PATH, avifGlue, compileFile } from './wasm-helpers.ts';
 
 /**
- * The new EXIF block in a finished file (issue #285, ADR 0028). What stands in the file afterwards is
+ * The new EXIF block in a finished file (issue #285, ADR 0029). What stands in the file afterwards is
  * read by `metadata-reader.ts`, which shares no code with the writer.
  */
 

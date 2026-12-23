@@ -22,7 +22,7 @@ import {
 } from './credit-builders.ts';
 import { bytes, u16, u32 } from './image-fixtures.ts';
 
-/** The texts a visitor can keep when a picture is converted (issue #285, ADR 0028): reading them from the three kinds of blocks, and the new EXIF block. */
+/** The texts a visitor can keep when a picture is converted (issue #285, ADR 0029): reading them from the three kinds of blocks, and the new EXIF block. */
 
 const NAMES = { author: 'Jane Example', copyright: '© 2026 Jane Example' } as const;
 const utf8 = (text: string): Uint8Array => new TextEncoder().encode(text);

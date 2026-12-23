@@ -1,6 +1,6 @@
 /**
  * The two details of a picture a visitor can choose to keep when it is converted: who made it and
- * who holds the rights (issue #285, ADR 0028). They are read as text and written into a new block of
+ * who holds the rights (issue #285, ADR 0029). They are read as text and written into a new block of
  * their own (`exif-credits.ts`), never copied as bytes, so nothing that stood next to them comes along.
  */
 

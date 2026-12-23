@@ -19,7 +19,7 @@ import { bmp, bytes, gif, jpeg, png, segment, u32 } from './image-fixtures.ts';
 import { box, fullBox } from './metadata-builders.ts';
 import { noise, random, whole } from './raster-helpers.ts';
 
-/** Finding the metadata blocks of a file nobody can trust (issue #285, ADR 0028). */
+/** Finding the metadata blocks of a file nobody can trust (issue #285, ADR 0029). */
 
 const BOTH = { author: true, copyright: true } as const;
 const EXIF = exifWith({ author: 'From Exif' });

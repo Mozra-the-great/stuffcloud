@@ -25,7 +25,7 @@ import { jpegWith, plainWebp, pngOf, pngWith, webpWith } from '../metadata-build
 import { readMetadata } from '../metadata-reader.ts';
 import { flat, random, whole } from '../raster-helpers.ts';
 
-/** Keeping author and copyright through a conversion (issue #285, ADR 0028), and what the page says about it. */
+/** Keeping author and copyright through a conversion (issue #285, ADR 0029), and what the page says about it. */
 
 const NAMES = { author: 'Jane Example', copyright: '© 2026 Jane Example' } as const;
 const BOTH = { author: true, copyright: true } as const;

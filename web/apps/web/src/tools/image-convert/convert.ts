@@ -39,7 +39,7 @@ import type {
  * stay behind. The decoder has turned a picture that was stored sideways upright and converted its
  * colours to sRGB before that, so the result shows what the original showed (ADR 0021). When the visitor
  * asked to keep the author or the copyright notice, these texts are read from the original and written into
- * a new block of the finished file (ADR 0028); nothing else of the original is looked at.
+ * a new block of the finished file (ADR 0029); nothing else of the original is looked at.
  */
 
 export interface ConvertDeps {

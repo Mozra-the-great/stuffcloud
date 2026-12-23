@@ -5,7 +5,7 @@ import { box, fullBox } from './metadata-builders.ts';
 /**
  * Pictures that name an author and a copyright right next to things nobody asked to keep (a place, a
  * device, a serial number, a time, a thumbnail), for the tests of the choice "keep from the original"
- * (issue #285, ADR 0028). Written for the tests; what is kept is read back by `metadata-reader.ts`.
+ * (issue #285, ADR 0029). Written for the tests; what is kept is read back by `metadata-reader.ts`.
  */
 
 export interface Names {

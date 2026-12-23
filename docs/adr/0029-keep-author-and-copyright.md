@@ -1,4 +1,4 @@
-# ADR 0028: The image converter keeps author and copyright notice when asked, in a block of its own, and no colour profile
+# ADR 0029: The image converter keeps author and copyright notice when asked, in a block of its own, and no colour profile
 
 - Status: Accepted
 - Date: 2026-12-23

@@ -1,6 +1,6 @@
 import { ShortRead } from './sniff.ts';
 
-/** Small helpers to take blocks out of a file and to write new ones (ADR 0028). */
+/** Small helpers to take blocks out of a file and to write new ones (ADR 0029). */
 
 /** `length` bytes from `at` on (a view, not a copy); throws `ShortRead` when they are not all there. */
 export function take(bytes: Uint8Array, at: number, length: number): Uint8Array {

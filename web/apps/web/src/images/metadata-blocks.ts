@@ -75,7 +75,7 @@ function afterZero(data: Uint8Array, from: number): number {
   return zero === -1 ? data.length : zero + 1;
 }
 
-/** The text of a `tEXt` or `iTXt` chunk whose keyword counts; a compressed one is not read (ADR 0028). */
+/** The text of a `tEXt` or `iTXt` chunk whose keyword counts; a compressed one is not read (ADR 0029). */
 function pngText(data: Uint8Array, international: boolean, add: Add): void {
   let start = afterZero(data, 0);
   const keyword = String.fromCharCode(...data.subarray(0, Math.min(start - 1, 79)));

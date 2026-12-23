@@ -33,12 +33,13 @@ use serde_json::Value;
 use stuffcloud_core::policy::{self, Decision, Denial, Requirement, Subject, grant};
 use stuffcloud_core::scope::Permission;
 use stuffcloud_core::session::Role;
-use stuffcloud_db::Database;
 use stuffcloud_db::auth::{ACCESS_DENIED, actor, token_actor};
+use stuffcloud_db::{Database, PASSKEY_COUNTER_REGRESSED, PASSKEY_KIND};
 use utoipa::openapi::OpenApi as Document;
 
 use crate::auth::{Authentication, note_rejection};
 use crate::problem::{Problem, ProblemKind};
+use crate::sampler::Admission;
 use crate::state::AppState;
 
 /// Decides whether a subject may do what a route requires. [`MatrixPolicy`] is the production
@@ -296,53 +297,148 @@ async fn audit_denial(
         return;
     }
     let (kind, level) = audit_subject(requirement);
-    let text = format!("{level}:{}", denial.code());
+    let row = Row {
+        actor: refused.actor,
+        action: ACCESS_DENIED,
+        kind,
+        key: format!("{level}:{}", denial.code()),
+    };
+    write_admitted(state, key, row).await;
+}
+
+/// A security event of a known account, as the audit log takes it.
+struct Row {
+    actor: String,
+    action: &'static str,
+    kind: &'static str,
+    key: String,
+}
+
+/// Writes a row that the limit admitted under `key`, in a job of its own. It waits for the write lock
+/// like every write that must not get lost: a skipped row would be a refusal nobody finds later
+/// (ADR 0005, #357).
+async fn write_admitted(state: &AppState, key: DenialKey, row: Row) {
     let in_job = state.clone();
-    // It waits for the write lock like every write that must not get lost: a skipped row would be a
-    // refusal nobody finds later (ADR 0005, #357).
     let _written = state
         .db(move |db| {
-            write_denial(&in_job, db, &key, &refused.actor, kind, &text);
+            write_denial(&in_job, db, &key, &row);
             Ok(())
         })
         .await;
 }
 
-/// Whether the limit admits an audit row for `key`. One that is not written because an earlier one
-/// failed is noted ([`note_audit_gap`]).
-fn admit_denial(state: &AppState, key: DenialKey) -> bool {
-    let limit = state.denial_audit();
-    let admitted = limit.admit(key);
-    if !admitted && limit.is_paused() {
-        note_audit_gap(state);
-    }
-    admitted
+/// A password or a passkey that a session of the account gave and that was refused (#375, ADR 0039).
+/// The session may be a stolen one, so its owner has to find it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Attempt {
+    /// A step-up with a wrong password.
+    StepUpPassword,
+    /// A step-up with a passkey that was refused, or with a ceremony that is not its own.
+    StepUpPasskey,
+    /// A password change with a wrong current password.
+    PasswordChange,
+    /// A new passkey that was refused, or one for a ceremony that is not its own.
+    NewPasskey,
+    /// A new passkey that is registered already, here or for another account.
+    ExistingPasskey,
 }
 
-/// Says in the log, at most once a minute, that the audit log has a gap: the row of a refusal or of a
-/// failed login could not be written, or was not tried in the pause after that (#383).
+impl Attempt {
+    /// The audit `kind` and `key`; fixed names, nothing from the request.
+    const fn subject(self) -> (&'static str, &'static str) {
+        match self {
+            Self::StepUpPassword => ("session", "step_up:wrong_password"),
+            Self::StepUpPasskey => ("session", "step_up:passkey_failed"),
+            Self::PasswordChange => ("session", "password:wrong_password"),
+            Self::NewPasskey => (PASSKEY_KIND, "add:passkey_failed"),
+            Self::ExistingPasskey => (PASSKEY_KIND, "add:passkey_exists"),
+        }
+    }
+}
+
+/// Writes a refused attempt of a session of the account `user_id` to the audit log, with the limit of
+/// every other refusal: once a minute per account and kind of attempt. The caller counts it in the
+/// metrics.
+pub(crate) async fn audit_attempt(state: &AppState, user_id: i64, attempt: Attempt) {
+    let (kind, text) = attempt.subject();
+    let key = (user_id, None, text);
+    if admit_denial(state, key) {
+        let row = Row {
+            actor: actor(user_id),
+            action: ACCESS_DENIED,
+            kind,
+            key: text.to_owned(),
+        };
+        write_admitted(state, key, row).await;
+    }
+}
+
+/// Writes to the audit log that the counter of the passkey `passkey_id` of the account went back: once a
+/// minute per account, like a refusal (#375).
+pub(crate) async fn audit_counter(state: &AppState, user_id: i64, passkey_id: i64) {
+    let key = (user_id, None, PASSKEY_COUNTER_REGRESSED);
+    if admit_denial(state, key) {
+        let row = Row {
+            actor: actor(user_id),
+            action: PASSKEY_COUNTER_REGRESSED,
+            kind: PASSKEY_KIND,
+            key: passkey_id.to_string(),
+        };
+        write_admitted(state, key, row).await;
+    }
+}
+
+/// Whether the limit admits an audit row for `key`; one that will be missing is noted.
+fn admit_denial(state: &AppState, key: DenialKey) -> bool {
+    admitted(state, state.denial_audit().ask(key))
+}
+
+/// Whether a limit admitted a row. One that will be missing from the audit log, because an earlier one
+/// failed or because the table is full of other accounts, is noted ([`note_audit_gap`]).
+pub(crate) fn admitted(state: &AppState, admission: Admission) -> bool {
+    if admission.is_gap() {
+        note_audit_gap(state);
+    }
+    admission == Admission::Admitted
+}
+
+/// Notes that the audit log has a gap: the row of a refusal or of a failed login could not be written, or
+/// was not tried, in the pause after that (#383) or because too many accounts were refused within the
+/// same minute (#395). The log says so at most once a minute.
 pub(crate) fn note_audit_gap(state: &AppState) {
     if let Some(suppressed) = state.audit_gap_log().admit() {
-        tracing::error!(
-            target: "stuffcloud::security",
-            missing = suppressed.saturating_add(1),
-            "the audit log has a gap: refused requests or failed logins were not recorded, because a write to the database failed (its cause is in an \"internal error\" line); `missing` is at most how many since the last line like this, and every one is counted in stuffcloud_auth_rejections_total"
-        );
+        log_audit_gap(suppressed.saturating_add(1));
     }
+}
+
+/// Says how many rows are missing since the last line about it, so that the sum does not wait for the
+/// next gap (#395): `at_once` when a pause has just ended, otherwise when a line is due. It is asked
+/// after every row that was written and with the periodic purge.
+pub(crate) fn flush_audit_gap(state: &AppState, at_once: bool) {
+    if let Some(missing) = state.audit_gap_log().flush(at_once) {
+        log_audit_gap(missing);
+    }
+}
+
+fn log_audit_gap(missing: u64) {
+    tracing::error!(
+        target: "stuffcloud::security",
+        missing,
+        "the audit log has a gap: refused requests or failed logins were not recorded, because a write to the database failed (its cause is in an \"internal error\" line) or too many accounts were refused within a minute; `missing` is at most how many since the last line like this, and every one is counted in stuffcloud_auth_rejections_total"
+    );
 }
 
 /// Writes the audit row of a refusal that the limit admitted under `key`, and tells the limit what
 /// became of it: a row that was not written gives the key back (#367). The refusal stands either way.
-fn write_denial(
-    state: &AppState,
-    db: &Database,
-    key: &DenialKey,
-    who: &str,
-    kind: &str,
-    text: &str,
-) {
-    match db.record_security_event(Some(who), ACCESS_DENIED, kind, text, state.now_millis()) {
-        Ok(()) => state.denial_audit().succeeded(),
+fn write_denial(state: &AppState, db: &Database, key: &DenialKey, row: &Row) {
+    match db.record_security_event(
+        Some(&row.actor),
+        row.action,
+        row.kind,
+        &row.key,
+        state.now_millis(),
+    ) {
+        Ok(()) => flush_audit_gap(state, state.denial_audit().succeeded()),
         Err(error) => {
             state.denial_audit().failed(key);
             // Logs the cause.
@@ -401,8 +497,13 @@ pub(crate) fn note_refused_write(
     let key = (refused.user_id, None, rule);
     if admit_denial(state, key) {
         let (kind, level) = refused_subject(rule);
-        let text = format!("{level}:{rule}");
-        write_denial(state, db, &key, &refused.actor, kind, &text);
+        let row = Row {
+            actor: refused.actor.clone(),
+            action: ACCESS_DENIED,
+            kind,
+            key: format!("{level}:{rule}"),
+        };
+        write_denial(state, db, &key, &row);
     }
 }
 
@@ -634,6 +735,16 @@ mod tests {
         );
     }
 
+    /// The row of a token that is not the caller's.
+    fn row(actor: &str) -> Row {
+        Row {
+            actor: actor.to_owned(),
+            action: ACCESS_DENIED,
+            kind: "token",
+            key: "use:foreign_token".to_owned(),
+        }
+    }
+
     /// #367: a row that could not be written gives its key back, and the first one that is written ends
     /// the pause that this starts.
     #[test]
@@ -644,24 +755,10 @@ mod tests {
         let key: DenialKey = (7, None, FOREIGN_TOKEN);
         assert!(state.denial_audit().admit(key));
         // There is no table yet.
-        write_denial(
-            &state,
-            &db,
-            &key,
-            "user:7/token:3",
-            "token",
-            "use:foreign_token",
-        );
+        write_denial(&state, &db, &key, &row("user:7/token:3"));
         assert!(!state.denial_audit().admit_at(key, before));
         let _version = db.migrate().unwrap();
-        write_denial(
-            &state,
-            &db,
-            &key,
-            "user:7/token:3",
-            "token",
-            "use:foreign_token",
-        );
+        write_denial(&state, &db, &key, &row("user:7/token:3"));
         let rows: Vec<_> = db
             .audit_log()
             .unwrap()
@@ -703,6 +800,92 @@ mod tests {
         assert_eq!(db.audit_log().unwrap().len(), 1);
     }
 
+    /// #395: with as many accounts refused within a minute as the limit remembers, the next one has no
+    /// row and no pause either. That is a gap like any other.
+    #[test]
+    fn a_row_that_finds_the_limit_full_is_a_noted_gap() {
+        let state = crate::state::tests::state();
+        let first = i64::try_from(crate::state::DENIAL_AUDIT_CAPACITY).unwrap();
+        for user_id in 0..first {
+            assert!(admit_denial(&state, (user_id, None, FOREIGN_TOKEN)));
+        }
+        assert!(!admit_denial(&state, (0, None, FOREIGN_TOKEN)));
+        let log = state.audit_gap_log();
+        assert_eq!(log.flush(true), None, "nothing is missing yet");
+        assert!(!admit_denial(&state, (first, None, FOREIGN_TOKEN)));
+        assert!(!admit_denial(&state, (first, None, FOREIGN_TOKEN)));
+        assert_eq!(log.flush(true), Some(1), "the first one had its line");
+    }
+
+    /// #395: the first line says 1. What is missed after it is said when the pause ends, not with the
+    /// next gap, which may never come.
+    #[test]
+    fn the_end_of_a_pause_says_how_many_rows_are_missing() {
+        let state = crate::state::tests::state();
+        let db = state.database();
+        let key = |user_id| (user_id, None, FOREIGN_TOKEN);
+        state.denial_audit().failed(&key(1));
+        for user_id in 2..5 {
+            assert!(!admit_denial(&state, key(user_id)));
+        }
+        write_denial(&state, &db, &key(1), &row("user:1"));
+        assert_eq!(state.audit_gap_log().flush(true), None, "it was said");
+        // Without a pause that ended, the next line waits for its minute.
+        note_audit_gap(&state);
+        write_denial(&state, &db, &key(1), &row("user:1"));
+        assert_eq!(state.audit_gap_log().flush(true), Some(1));
+    }
+
+    /// ADR 0036, addendum for #395: the row of a minute names the token that was refused first in it.
+    /// While one is refused all the time, another one of the account is counted and not named.
+    #[test]
+    fn a_token_that_is_refused_all_the_time_hides_another_one_of_the_account() {
+        let state = crate::state::tests::state();
+        let db = state.database();
+        let refuse = |token_id| {
+            let refused = Refused {
+                user_id: 7,
+                actor: token_actor(7, token_id),
+            };
+            note_refused_write(&state, &db, &refused, FOREIGN_TOKEN);
+        };
+        // The minute is over: the key is free again, without a pause.
+        let next_minute = || {
+            state.denial_audit().failed(&(7, None, FOREIGN_TOKEN));
+            let _paused = state.denial_audit().succeeded();
+        };
+        for _ in 0..2 {
+            refuse(3);
+            refuse(4);
+            next_minute();
+        }
+        refuse(4);
+        let actors: Vec<_> = db
+            .audit_log()
+            .unwrap()
+            .into_iter()
+            .filter_map(|row| row.actor)
+            .collect();
+        assert_eq!(actors, ["user:7/token:3", "user:7/token:3", "user:7/token:4"]);
+        assert_eq!(state.audit_gap_log().admit(), Some(0), "no gap was noted");
+    }
+
+    #[test]
+    fn what_is_audited_about_a_refused_attempt() {
+        for (attempt, subject) in [
+            (Attempt::StepUpPassword, ("session", "step_up:wrong_password")),
+            (Attempt::StepUpPasskey, ("session", "step_up:passkey_failed")),
+            (
+                Attempt::PasswordChange,
+                ("session", "password:wrong_password"),
+            ),
+            (Attempt::NewPasskey, ("passkey", "add:passkey_failed")),
+            (Attempt::ExistingPasskey, ("passkey", "add:passkey_exists")),
+        ] {
+            assert_eq!(attempt.subject(), subject);
+        }
+    }
+
     /// The write that fails is a gap too, before anybody meets the pause.
     #[test]
     fn a_row_that_could_not_be_written_is_a_noted_gap() {
@@ -712,7 +895,7 @@ mod tests {
         ] {
             let key: DenialKey = (7, None, FOREIGN_TOKEN);
             let db = state.database();
-            write_denial(&state, &db, &key, "user:7", "token", "use:foreign_token");
+            write_denial(&state, &db, &key, &row("user:7"));
             assert_eq!(state.audit_gap_log().admit().is_none(), gap);
         }
     }

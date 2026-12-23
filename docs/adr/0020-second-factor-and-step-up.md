@@ -1,8 +1,10 @@
 # ADR 0020: Second factor: TOTP, recovery codes and step-up re-authentication
 
 - Status: Partly superseded by [ADR 0025](0025-step-up-for-admin-reset-links.md) (decision 10, the
-  reset link without step-up) and [ADR 0027](0027-throttle-count-of-a-session.md) (decision 9, the
-  throttle count of a step-up and of the enrolment confirmation); the rest stays accepted
+  reset link without step-up), [ADR 0027](0027-throttle-count-of-a-session.md) (decision 9, the
+  throttle count of a step-up and of the enrolment confirmation) and
+  [ADR 0039](0039-attempts-of-a-session.md) (addendum for #373, the limit on starts of an enrolment);
+  the rest stays accepted
 - Date: 2026-12-09
 - Decided in: issue [#35](https://github.com/Mozra-the-great/stuffcloud/issues/35) (A-05),
   [SPEC 6](../SPEC.md#6-users-roles-and-authentication)
@@ -761,7 +763,8 @@ Now the server counts these answers per account, in memory:
   password throttles stay untouched. A stranger never reaches it: the password or a session comes first. A
   repaired key needs a restart, which empties the count.
 - Attempts that run at the same time are not counted before they end, so a healthy account never meets this
-  limit. How many run at once is bounded by the throttles of the account.
+  limit. How many codes run at once is bounded by the throttles of the account. Starts of an enrolment were not
+  bounded by anything; they have a limit of their own since [ADR 0039](0039-attempts-of-a-session.md).
 - The line in the log comes at most once a minute, with the number of those held back.
 
 **Plain rows while a key is configured.** They open, and the next start encrypts them. Whoever can write the
@@ -783,3 +786,17 @@ key with a new name, a restart, then recovery code, removal, new set-up.
 
 The tests: `crates/app/src/throttle_tests.rs`, `secrets_tests.rs` and `cli_secrets_tests.rs`,
 `crates/db/src/totp_secrets_tests.rs`, `crates/app/tests/integration/totp_secrets.rs`.
+
+## Addendum: the number of a credential can come again (2026-12-23, #395)
+
+The addendum for #350 says that SQLite can give the id of a deleted credential to the next one. It did not say
+what follows: when the *newest* credential of the table is removed and the same account sets up an
+authenticator before anybody else does, the new one has the same id and thus the same associated data. A
+ciphertext from before the removal opens in its place, and no warning about plain text comes, because it is
+none. Whoever can write the database and has kept the old text (from a backup) and the old app has a second
+factor of the account again, also when it was removed because the phone was stolen.
+
+It stays so. The same person can write a password hash and delete the credential instead, and needs neither
+the old text nor the old app. Ids that never return would need the table rebuilt with `AUTOINCREMENT`, or a
+new form of the associated data for every stored secret. A new key with a new name, a rewrap and the removal of the old key from the key file make
+every old text useless. The test is `an_old_text_opens_again_when_the_number_of_its_credential_does`.

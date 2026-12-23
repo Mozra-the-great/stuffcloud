@@ -87,6 +87,7 @@ const COOKIE: &str = "session-cookie-value-0c1d2e3f";
 const FORWARDED: &str = "203.0.113.77";
 const QUERY_SECRET: &str = "query-secret-5a6b7c8d";
 const SECRET_VALUE: &str = "smtp-canary-1b2c3d4e";
+const FOREIGN_HOST: &str = "mail.attacker.test";
 const CSRF: &str = "c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5";
 const LOGIN_BODY: &str = r#"{"login":"nobody","password":"a wrong passphrase"}"#;
 
@@ -207,6 +208,23 @@ async fn send_secrets(address: SocketAddr, valid: &str) {
     }
 }
 
+/// Puts the right SMTP settings back, as a dry run first.
+async fn send_secrets_again(address: SocketAddr, valid: &str) {
+    let body = format!(
+        r#"{{"host":"smtp.example.com","port":587,"security":"starttls","username":"u","password":{{"value":"{SECRET_VALUE}"}},"from":"noreply@example.com","from_name":null}}"#
+    );
+    for query in ["?dry_run=true", ""] {
+        let request = format!(
+            "PUT /api/v1/settings/smtp{query} HTTP/1.1\r\nHost: stuff.localhost\r\nAuthorization: Bearer {valid}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        );
+        let answer = tokio::task::spawn_blocking(move || raw_http(address, &request))
+            .await
+            .unwrap();
+        assert!(answer.starts_with("HTTP/1.1 200"), "{query}: {answer}");
+    }
+}
+
 /// Creates a token through the API with the token `valid`; returns the new secret.
 async fn issue_token(address: SocketAddr, valid: &str) -> String {
     let issue = format!(
@@ -298,6 +316,15 @@ async fn logs_contain_no_addresses_tokens_cookies_or_queries() {
     let issued = issue_token(address, &valid).await;
     // Secrets (#152), and what the start says when their key is gone or broken.
     send_secrets(address, &valid).await;
+    // Something else writes to the database: replacing that is said once, without the content (#395).
+    let _rows = rusqlite::Connection::open(dir.path().join("log.sqlite3"))
+        .unwrap()
+        .execute(
+            "UPDATE resources SET body = replace(body, 'smtp.example.com', ?1)",
+            [FOREIGN_HOST],
+        )
+        .unwrap();
+    send_secrets_again(address, &valid).await;
     let key = lose_the_key(&secrets_of);
     stop.send(()).unwrap();
     server.await.unwrap().unwrap();
@@ -326,12 +353,18 @@ async fn logs_contain_no_addresses_tokens_cookies_or_queries() {
             ),
             "{format}: {log}"
         );
+        assert_eq!(
+            log.matches("had been changed outside the app").count(),
+            1,
+            "{format}: {log}"
+        );
         assert!(log.contains("422"), "{format}: {log}");
         assert!(log.contains("401"), "{format}: {log}");
         assert!(log.contains("201"), "{format}: {log}");
         assert!(log.contains("404"), "{format}: {log}");
         // Probes are named by position, so a failure message never repeats the value itself.
-        let forbidden: [&str; 17] = [
+        let forbidden: [&str; 18] = [
+            FOREIGN_HOST,
             SECRET_VALUE,
             &key,
             TOKEN,

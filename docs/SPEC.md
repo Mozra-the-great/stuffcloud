@@ -275,7 +275,8 @@ Authorisation (A-07, ADR 0005 addendum "Authorisation")
   counted (`stuffcloud_auth_rejections_total{reason}`); a refusal of an authenticated account is
   also written to the audit log (internal ids only, no login name or address, at most once a
   minute per account and rule). So is a request to issue a token that is refused because of who
-  asks (ADR 0023). A role change ends every session of the account.
+  asks (ADR 0023), and a step-up, a password change or a new passkey of a session that is refused
+  (ADR 0039). A role change ends every session of the account.
 - **Account administration** (A-09, ADR 0033): an admin lists the accounts of persons (search in the login
   name and the address, role, state, pages by login name) and sets the role and the state of one,
   `active` or `disabled`. Disabling ends its sessions, API tokens with what they made, sign-in
@@ -310,7 +311,8 @@ Authentication
   Without a secrets key it is stored as text, with a warning at every start; the first start with a
   key encrypts what is there and removes the text from the file. When the key is lost, a code is
   answered `503 second-factor-unavailable` and nothing is counted; recovery codes and the operator's
-  reset work (ADR 0020 addendum, #350). Login: a right password for an account with a second factor
+  reset work (ADR 0020 addendum, #350). An account can start six enrolments in a row, then it waits, at
+  most a minute (ADR 0039). Login: a right password for an account with a second factor
   answers `202` with a challenge (5 minutes, 5 wrong codes, single use; a password change, a
   password reset or a change of role ends it) and starts no session;
   `POST /api/v1/auth/login/second-factor` completes it (the use of the code and the new session are one transaction, and an error of the server costs neither the code nor a try, #305; the answer says how many recovery codes are left when one was used, a step-up's too; a wrong code, or an unknown, used-up or expired challenge, is one `401 invalid-credentials`; a paused app is `429` with `Retry-After`, a locked one `403 second-factor-locked`). Wrong codes
@@ -343,7 +345,7 @@ Authentication
   only origin come from the app address, never from a header; on an IP address or plain `http` (except
   `localhost`) the feature is off (`passkeys` in `GET /api/v1/features`), and after a change of the host
   the old passkeys are listed as not usable while the second step stays on. A signature counter that
-  goes back is refused and audited. A password reset keeps passkeys; `2fa-reset` removes them;
+  goes back is refused and audited, at most once a minute per account. A password reset keeps passkeys; `2fa-reset` removes them;
   `stuffcloud-app passkey list|get|rename|delete` works on the host.
 - **OIDC**, generic, with **authentik as the primary and only tested provider**.
   In the homelab OIDC is the preferred login. Roles come from group claims

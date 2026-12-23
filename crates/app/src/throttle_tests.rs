@@ -1056,12 +1056,12 @@ fn a_full_token_guess_table_stays_bounded() {
 }
 
 /// #373: what no key can open is tried six times, then after a wait that doubles up to a minute, for
-/// each account and each of the two things on its own.
+/// each account on its own.
 #[test]
 fn what_no_key_opens_is_held_back_per_account() {
     let throttles = Throttles::default();
-    let code = UnopenedKey::Code(1);
-    let others = [UnopenedKey::Code(2), UnopenedKey::Enrolment(1)];
+    let code = 1;
+    let others = [2, 3];
     for _ in 0..5 {
         throttles.unopened(code, 1000);
         assert_eq!(throttles.unopened_wait(code, 1000), None);
@@ -1100,11 +1100,39 @@ fn what_no_key_opens_is_held_back_per_account() {
 #[test]
 fn a_clock_that_was_set_back_does_not_prolong_the_wait_for_a_key() {
     let throttles = Throttles::default();
-    let code = UnopenedKey::Code(1);
+    let code = 1;
     for _ in 0..6 {
         throttles.unopened(code, HOUR_MS / 2);
     }
     assert_eq!(throttles.unopened_wait(code, 0), Some(1000));
     assert_eq!(throttles.unopened_wait(code, 999), Some(1));
     assert_eq!(throttles.unopened_wait(code, 1000), None);
+}
+
+/// #395: every start of an enrolment counts at once, for its account only, and with the sessions of the
+/// account the count goes.
+#[test]
+fn starts_of_an_enrolment_are_held_back_per_account() {
+    let throttles = Throttles::default();
+    for _ in 0..6 {
+        assert_eq!(throttles.enrolment_attempt(1, 0), None);
+    }
+    let mut now = 0;
+    for wait in [1, 2, 4, 8, 16, 32, 60, 60] {
+        assert_eq!(throttles.enrolment_attempt(1, now), Some(wait * 1000));
+        now += wait * 1000;
+        assert_eq!(throttles.enrolment_attempt(1, now - 1), Some(1));
+        assert_eq!(throttles.enrolment_attempt(1, now), None);
+    }
+    // Nobody else and nothing else is held back by it.
+    assert_eq!(throttles.enrolment_attempt(2, now), None);
+    assert_eq!(throttles.unopened_wait(1, now), None);
+    assert_eq!(throttles.sizes(), [0; 5]);
+    throttles.forget_unopened(1);
+    assert_eq!(throttles.enrolment_attempt(1, now), Some(MINUTE_MS));
+    // The owner who ended every session does not wait for what a thief started.
+    throttles.forget_sessions(1);
+    assert_eq!(throttles.enrolment_attempt(1, now), None);
+    assert_eq!(throttles.sweep(now + HOUR_MS - 1), 0);
+    assert_eq!(throttles.sweep(now + HOUR_MS), 2);
 }

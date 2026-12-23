@@ -39,3 +39,11 @@ revoke. The rows of writes have named the token since #299.
 ## Links
 
 - `crates/app/src/access.rs` (`Refused`), tests in `crates/app/tests/integration/ended.rs` and `authz.rs`
+
+## Addendum: a second token may never be named (2026-12-23, #395)
+
+"It is named when it goes on" is not certain. The one row of a minute names the token that is refused first in
+it. A token that is refused all the time can take every row, and another token of the account that is refused
+by the same rule is then only counted. The decision stays, for the reason of decision 3: the first token is in the
+log, and once it is revoked the next row names the other one. The test is
+`a_token_that_is_refused_all_the_time_hides_another_one_of_the_account`.

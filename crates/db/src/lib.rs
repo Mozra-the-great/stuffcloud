@@ -80,8 +80,8 @@ pub use secrets::{
     StoredSecret,
 };
 pub use store::{
-    AuditEntry, BootstrapOutcome, Change, DeleteOutcome, Preconditions, PutOutcome, Stored,
-    WriteContext, Written,
+    AuditEntry, BootstrapOutcome, Change, DeleteOutcome, Preconditions, PutOutcome, REPAIRED,
+    Stored, WriteContext, Written,
 };
 pub use tokens::{
     ActingToken, ApiToken, BootstrapToken, IssuedSecret, MAX_TOKENS_PER_ACCOUNT, ServiceDelete,

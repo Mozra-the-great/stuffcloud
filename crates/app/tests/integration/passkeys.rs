@@ -18,6 +18,7 @@
 use axum::body::Body;
 use axum::http::{Method, Request};
 use serde_json::{Value, json};
+use stuffcloud_app::sampler::{Admission, FIRST_PAUSE};
 use stuffcloud_app::secrets::Vault;
 use stuffcloud_core::session::Role;
 use stuffcloud_core::token::Token;
@@ -190,6 +191,36 @@ async fn wait_for_audit(app: &TestApp, action: &str, count: usize) {
         tokio::time::sleep(std::time::Duration::from_millis(10)).await;
     }
     assert_eq!(audited(app, action), count, "{action}");
+}
+
+/// The refusals in the audit log: whose, what about and which.
+fn denied(app: &TestApp) -> Vec<(i64, String, String)> {
+    app.db
+        .audit_log()
+        .unwrap()
+        .into_iter()
+        .filter(|entry| entry.action == "access.denied")
+        .map(|entry| {
+            assert_eq!(entry.category, "security");
+            let actor = entry.actor.unwrap();
+            let user_id = actor.strip_prefix("user:").unwrap().parse().unwrap();
+            (user_id, entry.kind, entry.key)
+        })
+        .collect()
+}
+
+fn failed_logins(app: &TestApp) -> Vec<i64> {
+    app.db
+        .audit_log()
+        .unwrap()
+        .into_iter()
+        .filter(|entry| entry.action == "login.failed")
+        .map(|entry| entry.key.parse().unwrap())
+        .collect()
+}
+
+fn denial(user: &User, kind: &str, key: &str) -> (i64, String, String) {
+    (user.id, kind.to_owned(), key.to_owned())
 }
 
 async fn rejections(app: &TestApp, reason: &str) -> u32 {
@@ -366,7 +397,7 @@ async fn finish(app: &TestApp, browser: &Browser, options: &Value, credential: &
 async fn a_registration_belongs_to_its_session_and_works_once() {
     let app = TestApp::frozen(Policy::Production);
     let (user, browser) = person(&app, "alice").await;
-    let (_bob, stranger) = person(&app, "bob").await;
+    let (bob, stranger) = person(&app, "bob").await;
     let second = app.session_for(user.id);
     let mut key = Authenticator::synced(APP_ORIGIN);
     // Another account, and another session of the same account; the ceremony is over after each.
@@ -383,6 +414,9 @@ async fn a_registration_belongs_to_its_session_and_works_once() {
         );
     }
     assert_eq!(rejections(&app, "passkey_failed").await, 4);
+    // #375: a row for each account that tried, once a minute.
+    let failed = |user| denial(user, "passkey", "add:passkey_failed");
+    assert_eq!(denied(&app), [failed(&bob), failed(&user)]);
     // Too late, and just in time.
     let options = ok(&post(&app, NEW, &browser.write_headers(), None).await, 200);
     let credential = key.create(&options["public_key"]);
@@ -406,6 +440,11 @@ async fn a_registration_belongs_to_its_session_and_works_once() {
     assert_eq!(
         twice.problem(409, "conflict")["detail"],
         "this passkey is registered already"
+    );
+    assert_eq!(rejections(&app, "passkey_exists").await, 1);
+    assert_eq!(
+        denied(&app).last().unwrap(),
+        &denial(&user, "passkey", "add:passkey_exists")
     );
     assert_eq!(passkeys_of(&app, &browser).await.len(), 1);
     // The name has rules, and no ceremony is no registration.
@@ -484,6 +523,8 @@ async fn an_account_has_at_most_twenty() {
     let credential = Authenticator::synced(APP_ORIGIN).create(&options["public_key"]);
     let late = finish(&app, &alice.browser, &options, &credential).await;
     assert_eq!(late.problem(409, "limit-reached")["detail"], detail);
+    // No sign of somebody else.
+    assert_eq!(denied(&app), []);
 }
 
 #[tokio::test]
@@ -745,6 +786,7 @@ async fn a_login_is_checked_again_when_it_is_written() {
         assert_eq!(status, 401, "{change}: {text}");
         assert!(text.contains(REFUSED), "{text}");
         assert_eq!(rejections(&app, reason).await, 1, "{change}");
+        wait_for_audit(&app, "login.failed", 1).await;
         assert_eq!(app.db.session_count(user.id).unwrap(), 1);
     }
 }
@@ -762,7 +804,7 @@ async fn a_step_up_is_checked_again_when_it_is_written() {
         ("DELETE FROM sessions", 401, None),
     ] {
         let app = TestApp::frozen(Policy::Production);
-        let (_user, browser) = person(&app, "alice").await;
+        let (user, browser) = person(&app, "alice").await;
         let mut stick = Authenticator::security_key(APP_ORIGIN);
         let (_body, browser) = register(&app, &browser, &mut stick, "Key").await;
         let options = ok(
@@ -777,6 +819,9 @@ async fn a_step_up_is_checked_again_when_it_is_written() {
         );
         let (answered, text) = while_waiting_to_write(&app, request, change).await;
         assert_eq!(answered, status, "{change}: {text}");
+        let row = denial(&user, "session", "step_up:passkey_failed");
+        let row = (reason == Some("passkey_failed")).then_some(row);
+        assert_eq!(denied(&app), Vec::from_iter(row), "{change}");
         if let Some(reason) = reason {
             assert_eq!(rejections(&app, reason).await, 1, "{change}");
         } else {
@@ -817,6 +862,10 @@ async fn a_passkey_is_the_second_step_after_the_password() {
     )
     .await;
     assert_refused(&foreign, "foreign passkey");
+    // #375: somebody has the password of the account, so the row is hers; nothing was shown about the
+    // owner of the passkey.
+    wait_for_audit(&app, "login.failed", 1).await;
+    assert_eq!(failed_logins(&app), [alice.user.id]);
     // A security key that does not name the user handle may answer here.
     let options = login_options(&app, Some(challenge)).await;
     alice.key.names_user = false;
@@ -865,6 +914,7 @@ async fn a_second_step_ends_with_its_password_step() {
     )
     .await;
     assert_refused(&reply, "the password step is over");
+    wait_for_audit(&app, "login.failed", 1).await;
     assert_eq!(rejections(&app, "passkey_failed").await, 1);
     assert_eq!(app.db.session_count(alice.user.id).unwrap(), 1);
 }
@@ -1065,6 +1115,24 @@ async fn a_step_up_belongs_to_its_session_and_its_account() {
     let reply = post(&app, STEP_UP, &alice.browser.write_headers(), Some(&body)).await;
     assert_refused_in_session(&reply, "ceremony of a registration");
     assert_eq!(rejections(&app, "passkey_failed").await, 6);
+    // #375: one row for each account, whose session it was; not one for each request.
+    let failed = |user| denial(user, "session", "step_up:passkey_failed");
+    assert_eq!(denied(&app), [failed(&alice.user), failed(&bob.user)]);
+    // A signature that is refused, and a ceremony nobody started, are enough on their own.
+    for case in 0..2 {
+        app.state.denial_audit().failed(&(alice.user.id, None, "step_up:passkey_failed"));
+        let _ended = app.state.denial_audit().succeeded();
+        let mut options = start().await;
+        let mut lazy = alice.key.clone();
+        lazy.flags &= !UV;
+        if case == 1 {
+            options["ceremony"] = json!("0".repeat(64));
+        }
+        let body = answer(&options, &mut lazy);
+        let reply = post(&app, STEP_UP, &alice.browser.write_headers(), Some(&body)).await;
+        assert_refused_in_session(&reply, "alone");
+        assert_eq!(denied(&app).len(), 3 + case);
+    }
     assert_eq!(audited(&app, "passkey.step_up"), 0);
     // A failed step-up is no failed login.
     assert_eq!(audited(&app, "login.failed"), 0);
@@ -1093,6 +1161,37 @@ async fn a_counter_that_goes_back_is_refused_in_a_step_up_too() {
     assert_refused_in_session(&reply, "counter");
     assert_eq!(rejections(&app, "passkey_counter_regressed").await, 1);
     assert_eq!(audited(&app, "passkey.counter_regressed"), 1);
+    // It has that row and no second one. Again within the minute, it is only counted (#375).
+    assert_eq!(denied(&app), []);
+    let options = ok(
+        &post(&app, STEP_UP_OPTIONS, &browser.write_headers(), None).await,
+        200,
+    );
+    let body = answer(&options, &mut stick);
+    let reply = post(&app, STEP_UP, &browser.write_headers(), Some(&body)).await;
+    assert_refused_in_session(&reply, "counter again");
+    assert_eq!(rejections(&app, "passkey_counter_regressed").await, 2);
+    assert_eq!(audited(&app, "passkey.counter_regressed"), 1);
+}
+
+/// #375: a row about a counter that could not be written was lost without a word.
+#[tokio::test]
+async fn a_counter_whose_row_cannot_be_written_is_a_gap_and_is_tried_again() {
+    let app = TestApp::frozen(Policy::Production);
+    let (user, browser) = person(&app, "alice").await;
+    let mut stick = Authenticator::security_key(APP_ORIGIN);
+    let (_body, _browser) = register(&app, &browser, &mut stick, "Key").await;
+    stick.step = 0;
+    app.sql(
+        "CREATE TRIGGER injected BEFORE INSERT ON audit_log
+         BEGIN SELECT RAISE(ABORT, 'injected failure'); END;",
+    );
+    assert_refused(&log_in(&app, &mut stick).await, "counter");
+    let key = (user.id, None, "passkey.counter_regressed");
+    let audit = app.state.denial_audit();
+    assert_eq!(audit.ask(key), Admission::Paused);
+    assert_eq!(app.state.audit_gap_log().admit(), None, "it had its line");
+    assert!(audit.admit_at(key, std::time::Instant::now() + FIRST_PAUSE));
 }
 
 #[tokio::test]

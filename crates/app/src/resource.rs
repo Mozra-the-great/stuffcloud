@@ -201,10 +201,11 @@ pub fn diff(fields: &[&str], before: Option<&Value>, after: Option<&Value>) -> V
         .collect()
 }
 
-fn parse_stored(stored: Option<&Stored>) -> Result<Option<Value>, Problem> {
-    stored
-        .map(|stored| serde_json::from_str(&stored.body).map_err(|error| Problem::internal(&error)))
-        .transpose()
+/// The stored body before a write, for its difference. A body that is no JSON was not written by the
+/// app; it counts as none, so that the write which replaces or removes it is not answered with an
+/// error after it was done (#395).
+fn parse_stored(stored: Option<&Stored>) -> Option<Value> {
+    serde_json::from_str(&stored?.body).ok()
 }
 
 /// Reads one precondition header; repeated header lines form one list (RFC 9110, 5.3).
@@ -391,7 +392,16 @@ pub async fn put<T: Writable + ToSchema + Send + 'static>(
         PutOutcome::PreconditionFailed { .. } => return Err(precondition_failed()),
         PutOutcome::SecretRefused(refusal) => return Err(refused(&refusal)),
     };
-    let before = parse_stored(written.previous.as_ref())?;
+    if written.repaired && !query.dry_run {
+        // The audit row says it too (`repaired`), with who did it.
+        tracing::warn!(
+            target: "stuffcloud::security",
+            kind,
+            key,
+            "a stored resource had been changed outside the app, and this write replaced it: somebody or something else writes to the database"
+        );
+    }
+    let before = parse_stored(written.previous.as_ref());
     let result = WriteResult {
         result: written.change.into(),
         dry_run: query.dry_run,
@@ -414,15 +424,17 @@ pub async fn put<T: Writable + ToSchema + Send + 'static>(
     ))
 }
 
-/// The secrets that go when the resource is deleted.
-fn cleared_with<T: Writable>(previous: &Stored) -> Result<Vec<SecretFieldChange>, Problem> {
-    let body: T =
-        serde_json::from_str(&previous.body).map_err(|error| Problem::internal(&error))?;
-    Ok(T::SECRETS
+/// The secrets that go when the resource is deleted; none are named for a body that is no document of
+/// `T` ([`parse_stored`]).
+fn cleared_with<T: Writable>(previous: &Stored) -> Vec<SecretFieldChange> {
+    let Ok(body) = serde_json::from_str::<T>(&previous.body) else {
+        return Vec::new();
+    };
+    T::SECRETS
         .iter()
         .filter(|slot| matches!((slot.get)(&body), Some(SecretField::Stored)))
         .map(|slot| SecretFieldChange::new(slot.field, SecretWriteChange::Cleared))
-        .collect())
+        .collect()
 }
 
 /// `DELETE` of a resource.
@@ -454,12 +466,12 @@ pub async fn delete<T: Writable + ToSchema + Send + 'static>(
         DeleteOutcome::NotFound => return Err(not_found(kind, key)),
         DeleteOutcome::PreconditionFailed { .. } => return Err(precondition_failed()),
     };
-    let before = parse_stored(Some(&previous))?;
+    let before = parse_stored(Some(&previous));
     let result: WriteResult<T> = WriteResult {
         result: WriteChange::Deleted,
         dry_run: query.dry_run,
         diff: diff(T::FIELDS, before.as_ref(), None),
-        secrets: cleared_with::<T>(&previous)?,
+        secrets: cleared_with::<T>(&previous),
         resource: None,
     };
     Ok(axum::Json(result).into_response())
@@ -549,11 +561,14 @@ mod tests {
                 .kind(),
             ProblemKind::Internal
         );
+        // Before a write such a body counts as none (#395).
+        assert_eq!(parse_stored(Some(&corrupt)), None);
+        assert_eq!(cleared_with::<ReservedNames>(&corrupt), []);
+        assert_eq!(parse_stored(None), None);
         assert_eq!(
-            parse_stored(Some(&corrupt)).unwrap_err().kind(),
-            ProblemKind::Internal
+            parse_stored(Some(&stored("abc", 0, 0))),
+            Some(json!({"names": ["intranet"]}))
         );
-        assert_eq!(parse_stored(None).unwrap(), None);
     }
 
     #[test]

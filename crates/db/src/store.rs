@@ -98,6 +98,9 @@ pub enum Change {
     Deleted,
 }
 
+/// Audit action of an update that replaced a row which something else than the app had changed.
+pub const REPAIRED: &str = "repaired";
+
 impl Change {
     /// The name used in API responses and audit rows.
     #[must_use]
@@ -124,6 +127,9 @@ pub struct Written {
     pub effects: Vec<SecretEffect>,
     /// Its stored secrets after the write.
     pub secrets: Vec<StoredSecret>,
+    /// Whether the row before was not as the app had left it (its tag did not fit its body), and was
+    /// replaced. Its audit row is [`REPAIRED`].
+    pub repaired: bool,
 }
 
 /// Result of [`Database::put`].
@@ -166,7 +172,7 @@ pub struct AuditEntry {
     pub at: i64,
     /// Who acted (`None` until accounts exist).
     pub actor: Option<String>,
-    /// `created`, `updated`, `deleted` or `bootstrap` for resources; `session.*` and
+    /// `created`, `updated`, `repaired`, `deleted` or `bootstrap` for resources; `session.*` and
     /// `user.*` for security events ([`crate::auth`]).
     pub action: String,
     /// Resource kind.
@@ -264,20 +270,28 @@ pub(crate) fn put_in(
     if let Some(refusal) = secrets::refusal(&stored, before, body, secrets) {
         return Ok(PutOutcome::SecretRefused(refusal));
     }
+    // The tag covers the body and the version of every secret, and the app never writes one without the
+    // other: a body that does not fit its tag was put there by somebody else (#383, #395).
+    let foreign = previous
+        .as_ref()
+        .is_some_and(|old| old.etag != etag_for(kind, key, &secrets::tagged(&old.body, &stored)));
     let effects = secrets::apply(tx, kind, key, secrets, ctx)?;
     let stored = secrets::of_resource(tx, kind, key, body)?;
     let etag = etag_for(kind, key, &secrets::tagged(body, &stored));
     let (change, current) = match &previous {
-        // The tag covers the body and the version of every secret. The app never writes one without
-        // the other, so another body under the same tag was put there by somebody else: it is
-        // replaced (#383).
+        // Another body under the same tag is replaced, not taken for the same document.
         Some(old) if old.etag == etag && old.body == body => (Change::Unchanged, old.clone()),
         Some(old) => {
             let _rows = tx.execute(
                 "UPDATE resources SET body = ?1, etag = ?2, updated_at = ?3 WHERE id = ?4",
                 params![body, etag, ctx.now, old.id],
             )?;
-            audit(tx, ctx, Change::Updated.as_str(), kind, key)?;
+            let action = if foreign {
+                REPAIRED
+            } else {
+                Change::Updated.as_str()
+            };
+            audit(tx, ctx, action, kind, key)?;
             (
                 Change::Updated,
                 Stored {
@@ -309,6 +323,7 @@ pub(crate) fn put_in(
         }
     };
     Ok(PutOutcome::Written(Written {
+        repaired: foreign,
         change,
         previous,
         current,
@@ -709,14 +724,27 @@ mod tests {
                 assert_eq!(repaired.change, Change::Updated, "{foreign}");
                 assert_eq!(repaired.previous.unwrap().body, foreign);
                 assert_eq!(repaired.current.body, right);
+                assert!(repaired.repaired, "{foreign}");
                 // The tag is the one of the document, as ever.
                 assert_eq!(repaired.current.etag, created.etag);
             }
             assert_eq!(db.get(KIND, KEY).unwrap().unwrap().body, right);
-            assert_eq!(actions(&db).len(), before + 1, "one audit row");
-            assert_eq!(put(right, false).change, Change::Unchanged);
+            // One audit row, which says that it was no ordinary update (#395).
+            assert_eq!(actions(&db)[before..], [REPAIRED]);
+            let again = put(right, false);
+            assert_eq!((again.change, again.repaired), (Change::Unchanged, false));
             assert_eq!(actions(&db).len(), before + 1);
         }
+        // Also when the new document is another one than the app had stored.
+        let _rows = db
+            .lock()
+            .unwrap()
+            .execute("UPDATE resources SET body = '{'", [])
+            .unwrap();
+        assert!(put("{\"a\":3}", false).repaired);
+        let ordinary = put(right, false);
+        assert_eq!((ordinary.change, ordinary.repaired), (Change::Updated, false));
+        assert_eq!(actions(&db).iter().rev().take(2).collect::<Vec<_>>(), ["updated", REPAIRED]);
     }
 
     #[test]

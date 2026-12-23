@@ -1,6 +1,7 @@
 # ADR 0031: Passkeys (WebAuthn): the library, what a passkey proves, and the last way to log in
 
-- Status: Accepted
+- Status: Partly superseded by [ADR 0039](0039-attempts-of-a-session.md) (decision 7, a counter that went back is
+  in the audit log once a minute per account; decision 8, which refusals are audited); the rest stays accepted
 - Date: 2026-12-23
 - Decided in: issue [#34](https://github.com/Mozra-the-great/stuffcloud/issues/34) (A-04); fills the
   open points of ADR 0005 (the library) and ADR 0020 (passkeys as first or second factor)

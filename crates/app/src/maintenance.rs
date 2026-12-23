@@ -14,6 +14,7 @@ use std::time::Duration;
 
 use tokio::task::JoinHandle;
 
+use crate::access::flush_audit_gap;
 use crate::state::AppState;
 
 /// How often the purge runs.
@@ -109,6 +110,7 @@ pub fn spawn_purger(state: AppState, period: Duration) -> JoinHandle<()> {
             let _tick = ticks.tick().await;
             let _purged = purge_once(&state).await;
             let _old = purge_audit_once(&state).await;
+            flush_audit_gap(&state, false);
         }
     })
 }

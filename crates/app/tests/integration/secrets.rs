@@ -454,9 +454,55 @@ async fn putting_the_right_document_repairs_a_changed_row() {
             "{group}: the tag names the document"
         );
         assert_ne!(body_of(), wrong_body, "{group}");
-        assert_eq!(app.audit_actions().len(), audit + 1, "{group}");
+        assert_eq!(app.audit_actions()[audit..], ["repaired"], "{group}");
         assert_eq!(put(&right, "").await["result"], "unchanged", "{group}");
         assert_eq!(app.audit_actions().len(), audit + 1, "{group}");
+    }
+}
+
+/// #395: a body that is no document at all was replaced, and the answer was an error of the server, for
+/// a dry run and for the delete too.
+#[tokio::test]
+async fn a_row_that_is_no_document_can_be_replaced_and_deleted() {
+    let app = TestApp::with_mail(Policy::Production);
+    let admin = admin(&app).await;
+    let headers = admin.write_headers();
+    let path = "/api/v1/settings/signup";
+    let right = json!({"mode": "invite-only"});
+    let send = async |method: Method, query: &str, body: Option<&Value>| {
+        app.call(method, &format!("{path}{query}"), &headers, body)
+            .await
+    };
+    assert_eq!(send(Method::PUT, "", Some(&right)).await.status, 201);
+    for broken in ["{", "[]", "{}"] {
+        let destroy = || {
+            app.sql(&format!(
+                "UPDATE resources SET body = '{broken}' WHERE key = 'signup'"
+            ));
+        };
+        destroy();
+        // Reading it stays an error: there is nothing to show.
+        assert_eq!(send(Method::GET, "", None).await.status, 500, "{broken}");
+        for query in ["?dry_run=true", ""] {
+            let reply = send(Method::PUT, query, Some(&right)).await;
+            assert_eq!(reply.status, 200, "{broken}{query}: {}", reply.text());
+            let written = reply.json();
+            assert_eq!(written["result"], "updated", "{broken}{query}");
+            assert_eq!(
+                written["diff"],
+                json!([{"pointer": "/mode", "after": "invite-only"}]),
+                "{broken}{query}"
+            );
+        }
+        assert_eq!(send(Method::GET, "", None).await.json()["mode"], "invite-only");
+        destroy();
+        for query in ["?dry_run=true", ""] {
+            let reply = send(Method::DELETE, query, None).await;
+            assert_eq!(reply.status, 200, "{broken}{query}: {}", reply.text());
+            assert_eq!(reply.json()["diff"], json!([]), "{broken}{query}");
+        }
+        assert_eq!(send(Method::GET, "", None).await.status, 404, "{broken}");
+        assert_eq!(send(Method::PUT, "", Some(&right)).await.status, 201);
     }
 }
 

@@ -1,6 +1,6 @@
 //! Secrets in settings documents (ADR 0010 decision 4 and its addendum "write-only secrets", #152).
 //!
-//! A settings field that holds a secret (the SMTP password, later the OIDC client secret) is a
+//! A settings field that holds a secret (the SMTP password, the OIDC client secret) is a
 //! [`SecretField`], a tagged object with exactly one member:
 //!
 //! - `{"ref": "STUFFCLOUD_SECRET_SMTP"}`: the secret is a variable of the deployment
@@ -29,6 +29,7 @@ use zeroize::Zeroizing;
 
 use crate::body::Writable;
 use crate::field::{FieldError, FieldErrorCode, JsonPointer};
+use crate::oidc::Oidc;
 use crate::smtp::Smtp;
 use crate::token::constant_time_eq;
 
@@ -304,10 +305,16 @@ pub fn bound_values(body: &str, binding: &[&'static str]) -> String {
 /// field that is missing here never opens, because it was encrypted with its own binding.
 #[must_use]
 pub fn binding_of(kind: &str, key: &str, field: &str) -> &'static [&'static str] {
-    if (kind, key) != ("settings", Smtp::GROUP) {
-        return &[];
+    match (kind, key) {
+        ("settings", Smtp::GROUP) => binding_in::<Smtp>(field),
+        ("settings", Oidc::GROUP) => binding_in::<Oidc>(field),
+        _ => &[],
     }
-    Smtp::SECRETS
+}
+
+/// The binding of the secret field `field` of the resource type `T`.
+fn binding_in<T: Writable>(field: &str) -> &'static [&'static str] {
+    T::SECRETS
         .iter()
         .find(|slot| slot.field == field)
         .map_or(&[], |slot| slot.binding)

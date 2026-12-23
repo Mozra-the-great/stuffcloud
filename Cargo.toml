@@ -2,7 +2,7 @@
 #
 # crates/core: domain types and validation without I/O; crates/db: SQLite (WAL), migrations
 # and the resource store; crates/mail: the optional SMTP transport and message builder;
-# crates/passkey: the WebAuthn ceremonies;
+# crates/passkey: the WebAuthn ceremonies; crates/oidc: the checks of what an OpenID provider answers;
 # crates/app: the LAN API (axum). edge (public endpoints) and cli join them in phases 3 and later.
 # fuzz/ is a separate workspace because cargo-fuzz needs a nightly toolchain.
 
@@ -47,9 +47,15 @@ webauthn-rs-core = "=0.6.3"
 serde_cbor_2 = "0.13.0"
 url = "2.5.7"
 base64 = "0.23.1"
+# Single sign-on (A-06, ADR 0043): the signature of an ID token, with RustCrypto (no OpenSSL, no aws-lc). Used only by
+# crates/oidc, which reads header and claims itself.
+jsonwebtoken = { version = "12.0.0", default-features = false, features = ["rust_crypto"] }
 # Test-only: the keys of the software authenticator (the versions webauthn-rs verifies with); Ed25519 is there to be refused.
 p256 = { version = "0.14.0", features = ["ecdsa"] }
 ed25519-dalek = "3.0.0"
+# Test-only: the RSA key of the software provider (the version jsonwebtoken verifies with) and its random source.
+rsa = "0.10.0"
+rand_core = "0.10.0"
 # Write-only secrets (#152, ADR 0010 addendum): XChaCha20-Poly1305 of RustCrypto (pure Rust, audited), without its own
 # random source: nonces come from `getrandom` in one place. Base64 of the key file in constant time; memory wiped on drop.
 base64ct = { version = "1.8.3", default-features = false, features = ["alloc"] }

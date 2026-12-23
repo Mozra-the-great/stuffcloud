@@ -61,6 +61,27 @@ describe('encodeGreyJpeg', () => {
     expect(sniffImage(bytes)).toMatchObject({ width: 300, height: 258, channels: 1 });
   });
 
+  it('writes each block once, and nothing for what lies past the picture', () => {
+    // A block of middle grey is "no difference" (00) and "the rest is zero" (1010); ones fill the last byte.
+    const data = (width: number, height: number): number[] | undefined =>
+      segmentsOf(
+        encodeGreyJpeg(
+          grey(width, height, () => 128),
+          50,
+        ),
+      ).at(-1)?.content;
+    expect(data(8, 8)).toEqual([0b00101011, 0xff, 0xd9]);
+    expect(data(1, 1)).toEqual([0b00101011, 0xff, 0xd9]);
+    for (const [width, height] of [
+      [16, 8],
+      [8, 16],
+      [9, 8],
+      [8, 9],
+    ] as const) {
+      expect(data(width, height)).toEqual([0b00101000, 0b10101111, 0xff, 0xd9]);
+    }
+  });
+
   it('has the tables of the standard for luminance at every quality', () => {
     const picture = grey(8, 8, () => 90);
     for (const quality of [1, 2, 10, 25, 49, 50, 51, 60, 75, 85, 99, 100]) {

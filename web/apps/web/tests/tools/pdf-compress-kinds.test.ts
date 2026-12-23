@@ -459,6 +459,7 @@ describe('CMYK pictures', () => {
       components: 4,
       bits: 8,
       space: PDFName.of('DeviceCMYK'),
+      grey: false,
     });
     const icc = profile(4);
     expect(candidate({ ColorSpace: icc })).toMatchObject({ coding: 'cmyk', space: icc });
@@ -534,8 +535,8 @@ describe('JPEG 2000 pictures: what is taken on', () => {
   });
 
   it('takes the colours of the file when the PDF names none', () => {
-    expect(taken({}, file(3, 16))).toMatchObject({ components: 3, space: RGB });
-    expect(taken({}, file(1, 17))).toMatchObject({ components: 1, space: RGB });
+    expect(taken({}, file(3, 16))).toMatchObject({ components: 3, space: RGB, grey: false });
+    expect(taken({}, file(1, 17))).toMatchObject({ components: 1, space: RGB, grey: false });
     // Nothing says what the colours are, or the file has another number of components.
     expect(taken({}, file(3))).toBeUndefined();
     expect(taken({}, file(1))).toBeUndefined();

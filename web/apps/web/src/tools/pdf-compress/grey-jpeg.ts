@@ -10,8 +10,8 @@ import type { Raster } from '../../images/raster.ts';
 /** The order in which the 64 coefficients of a block are stored: from the coarsest to the finest detail. */
 const ZIGZAG: readonly number[] = Array.from({ length: 64 }, (_, at) => at).sort((a, b) => {
   const [diagonalA, diagonalB] = [(a >> 3) + (a & 7), (b >> 3) + (b & 7)];
-  // Every other diagonal runs up instead of down.
-  return diagonalA - diagonalB || (diagonalA % 2 === 0 ? b - a : a - b);
+  // Every other diagonal runs up; the rest stay in the order they are in, which is down.
+  return diagonalA - diagonalB || (diagonalA % 2 === 0 ? b - a : 0);
 });
 
 /** Table K.1, row by row. */
@@ -28,7 +28,9 @@ interface HuffmanTable {
 }
 
 const hex = (text: string): Uint8Array =>
-  Uint8Array.from(text.match(/../g) ?? [], (pair) => Number.parseInt(pair, 16));
+  Uint8Array.from({ length: text.length / 2 }, (_, at) =>
+    Number.parseInt(text.slice(at * 2, at * 2 + 2), 16),
+  );
 
 /** Table K.3: the size of the difference of two averages. */
 const DC: HuffmanTable = {
@@ -64,6 +66,7 @@ function codesOf({ counts, symbols }: HuffmanTable): Uint32Array {
 
 /** The step of each coefficient at `quality` (1 to 100): 50 is the table itself, 100 is a step of 1. */
 function stepsOf(quality: number): Uint8Array {
+  // Stryker disable next-line EqualityOperator: at 50 both sides give 100.
   const percent = quality < 50 ? 5000 / quality : 200 - quality * 2;
   return Uint8Array.from(QUANTISATION, (step) =>
     Math.min(255, Math.max(1, Math.floor((step * percent + 50) / 100))),
@@ -79,9 +82,11 @@ const COSINES = Float64Array.from({ length: 64 }, (_, at) => {
 /** The frequencies of the eight rows of `block`, turned: rows become columns, so two passes give the whole transform. */
 function transform(block: Float64Array, out: Float64Array): void {
   for (let row = 0; row < 8; row += 1) {
+    // Stryker disable next-line EqualityOperator: at `u = 8` the write goes past the end of the typed array, where it is ignored.
     for (let u = 0; u < 8; u += 1) {
       let sum = 0;
       for (let x = 0; x < 8; x += 1) {
+        // Stryker disable next-line AssignmentOperator: the transform runs twice, so with `-=` both signs change and the result is the same.
         sum += (block[row * 8 + x] ?? 0) * (COSINES[u * 8 + x] ?? 0);
       }
       out[u * 8 + row] = sum;
@@ -140,6 +145,7 @@ const AC_CODES = codesOf(AC);
 function put(out: Output, codes: Uint32Array, symbol: number, value: number): void {
   const code = codes[symbol] ?? 0;
   out.bits(code >> 5, code & 31);
+  // Stryker disable next-line EqualityOperator: the symbol of a 0 asks for no bits, so what is written of it does not matter.
   out.bits(value < 0 ? value - 1 : value, symbol & 15);
 }
 
@@ -168,6 +174,7 @@ export function encodeGreyJpeg(raster: Raster, quality: number): Uint8Array<Arra
   let average = 0;
   for (let top = 0; top < height; top += 8) {
     for (let left = 0; left < width; left += 8) {
+      // Stryker disable next-line EqualityOperator: at 64 the write goes past the end of the typed array, where it is ignored.
       for (let at = 0; at < 64; at += 1) {
         // Past the edge the last row and column go on.
         const y = Math.min(height - 1, top + (at >> 3));

@@ -752,7 +752,8 @@ impl Database {
     /// read decides: an expired session is refused, a login or step-up in the future counts for
     /// nothing, and any other session is valid with its last use as it was. The next lookup tries
     /// again. So a session in use can end by the idle timeout only when no lookup could write for
-    /// that long, less [`TOUCH_INTERVAL_MS`]: it ends too early then, never too late.
+    /// that long, less [`TOUCH_INTERVAL_MS`]: it ends too early then. It ends too late only when
+    /// its recorded use lies ahead (the clock was set back since) and no lookup can write that right.
     /// [`Database::find_session_noting`] says what went wrong.
     ///
     /// # Errors

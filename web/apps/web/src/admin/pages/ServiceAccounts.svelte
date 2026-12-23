@@ -1,0 +1,286 @@
+<script lang="ts">
+  import { Button, Input, Select, Table } from '@mozra-the-great/kern';
+  import AccountForm from '../../account/pages/AccountForm.svelte';
+  import { i18n } from '../../i18n/index.ts';
+  import { t, type AdminKey } from '../../i18n/pages/admin.ts';
+  import Ask from '../Ask.svelte';
+  import { Desk } from '../desk.svelte.ts';
+  import DeskFrame from '../DeskFrame.svelte';
+  import type { AdminPageProps } from '../pages.ts';
+  import { isLogin, ROLES, type Role } from '../resources.ts';
+  import {
+    deleteServiceAccount,
+    putServiceAccount,
+    readServiceAccounts,
+    type ServiceAccount,
+  } from '../service-accounts.ts';
+  import Step from '../Step.svelte';
+  import TokenDesk from '../TokenDesk.svelte';
+
+  /** The accounts of programs: their role, and the tokens they work with. */
+  let props: AdminPageProps = $props();
+  const { session, onsignedout, onforbidden } = $derived(props);
+
+  type Phase =
+    'list' | { readonly kind: 'role' | 'remove' | 'tokens'; readonly account: ServiceAccount };
+
+  const ROLE_TEXTS: Readonly<Record<Role, AdminKey>> = {
+    user: 'admin.role.user',
+    moderator: 'admin.role.moderator',
+    admin: 'admin.role.admin',
+  };
+
+  const uid = $props.id();
+  const desk = new Desk<ServiceAccount>(
+    () => readServiceAccounts(session),
+    () => ({ onsignedout, onforbidden }),
+  );
+
+  let phase = $state.raw<Phase>('list');
+  let name = $state('');
+  let role = $state<Role>('user');
+  /** The role in the form that changes one. */
+  let next = $state<Role>('user');
+  let error = $state<AdminKey | undefined>();
+
+  const roles = $derived(ROLES.map((value) => ({ value, label: t(ROLE_TEXTS[value]) })));
+  const find = (items: readonly ServiceAccount[], login: string): ServiceAccount | undefined =>
+    items.find((one) => one.login === login);
+
+  async function show(to: Phase): Promise<void> {
+    phase = to;
+    await desk.arrive();
+  }
+
+  async function create(): Promise<string | undefined> {
+    desk.clear();
+    const login = name.trim();
+    const answer = await putServiceAccount(session, login, role);
+    if (desk.closed()) {
+      return undefined;
+    }
+    if (answer.kind === 'done') {
+      name = '';
+      desk.result = () => t('admin.service.created', { login });
+      await desk.load();
+      return undefined;
+    }
+    if (answer.kind === 'changed' || answer.kind === 'conflict') {
+      error = answer.kind === 'changed' ? 'admin.service.taken' : 'admin.service.person';
+      return 'login';
+    }
+    await desk.stop(
+      answer,
+      {},
+      (_before, now) => () =>
+        find(now, login) === undefined
+          ? t('admin.list.notDone')
+          : t('admin.service.created', { login }),
+    );
+    return undefined;
+  }
+
+  async function changeRole(account: ServiceAccount): Promise<undefined> {
+    desk.clear();
+    const { login } = account;
+    const wanted = next;
+    const answer = await putServiceAccount(session, login, wanted, account);
+    const done = (): string => t('admin.service.changed', { login });
+    if (desk.closed()) {
+      return;
+    }
+    if (answer.kind === 'done') {
+      desk.result = done;
+      await desk.load();
+    } else {
+      await desk.stop(
+        answer,
+        {},
+        (_before, now) => () =>
+          find(now, login)?.role === wanted ? done() : t('admin.list.notDone'),
+      );
+    }
+    await show('list');
+  }
+
+  async function remove(account: ServiceAccount): Promise<void> {
+    const { login } = account;
+    const answer = await deleteServiceAccount(session, account);
+    const done = (): string => t('admin.service.deleted', { login });
+    if (desk.closed()) {
+      return;
+    }
+    if (answer.kind === 'done') {
+      desk.result = done;
+      await desk.load();
+    } else {
+      await desk.stop(
+        answer,
+        {},
+        (_before, now) => () => (find(now, login) === undefined ? done() : t('admin.list.notDone')),
+      );
+    }
+    await show('list');
+  }
+</script>
+
+{#snippet back(label: string)}
+  <div>
+    <Button
+      variant="secondary"
+      disabled={desk.working}
+      onclick={() => {
+        desk.clear();
+        void show('list');
+      }}
+    >
+      {label}
+    </Button>
+  </div>
+{/snippet}
+
+<DeskFrame {desk}>
+  {#snippet children(items: readonly ServiceAccount[])}
+    {#if phase === 'list'}
+      <Step {desk} title={t('admin.service.list')}>
+        <Table
+          stack
+          caption={t('admin.service.list')}
+          captionHidden
+          empty={t('admin.service.none')}
+          columns={[
+            { key: 'login', label: t('admin.service.login'), rowHeader: true },
+            { key: 'role', label: t('admin.service.role') },
+            { key: 'created', label: t('admin.list.created') },
+            { key: 'account', label: t('admin.list.actions'), labelHidden: true },
+          ]}
+          rows={items.map((account) => ({
+            login: account.login,
+            role: t(ROLE_TEXTS[account.role]),
+            created: i18n.date(account.created, { dateStyle: 'medium' }),
+            account,
+          }))}
+        >
+          {#snippet cell({ row, column, value })}
+            {#if column.key === 'account'}
+              {@const account: ServiceAccount = row.account}
+              <div class="actions">
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  aria-label={t('admin.service.tokensOf', { login: account.login })}
+                  onclick={() => {
+                    desk.clear();
+                    void show({ kind: 'tokens', account });
+                  }}
+                >
+                  {t('admin.service.tokens')}
+                </Button>
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  aria-label={t('admin.service.roleOf', { login: account.login })}
+                  onclick={() => {
+                    desk.clear();
+                    next = account.role;
+                    void show({ kind: 'role', account });
+                  }}
+                >
+                  {t('admin.service.changeRole')}
+                </Button>
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  aria-label={t('admin.service.deleteOne', { login: account.login })}
+                  onclick={() => {
+                    desk.clear();
+                    void show({ kind: 'remove', account });
+                  }}
+                >
+                  {t('admin.service.delete')}
+                </Button>
+              </div>
+            {:else}
+              {value}
+            {/if}
+          {/snippet}
+        </Table>
+        <h2 id="{uid}-new">{t('admin.service.new')}</h2>
+        <AccountForm
+          labelledby="{uid}-new"
+          submit={t('admin.service.create')}
+          working={t('factor.working')}
+          check={() => {
+            error = isLogin(name.trim()) ? undefined : 'admin.service.invalid';
+            return error === undefined ? undefined : 'login';
+          }}
+          send={create}
+        >
+          <Input
+            keepHint
+            label={t('admin.service.login')}
+            hint={t('admin.service.loginHint')}
+            name="login"
+            autocomplete="off"
+            autocapitalize="none"
+            spellcheck="false"
+            error={error === undefined ? '' : t(error)}
+            oninput={() => {
+              error = undefined;
+            }}
+            bind:value={name}
+          />
+          <Select
+            label={t('admin.service.role')}
+            hint={t('admin.service.roleHint')}
+            name="role"
+            options={roles}
+            bind:value={role}
+          />
+        </AccountForm>
+      </Step>
+    {:else if phase.kind === 'role'}
+      {@const { account } = phase}
+      <Step {desk} title={t('admin.service.roleOf', { login: account.login })}>
+        <p id="{uid}-role">{t('admin.service.roleWhat')}</p>
+        <AccountForm
+          labelledby="{uid}-role"
+          submit={t('admin.save')}
+          working={t('factor.working')}
+          check={() => undefined}
+          send={() => changeRole(account)}
+        >
+          <Select label={t('admin.service.role')} name="next" options={roles} bind:value={next} />
+        </AccountForm>
+        {@render back(t('factor.cancel'))}
+      </Step>
+    {:else if phase.kind === 'remove'}
+      {@const { account } = phase}
+      <Ask
+        {desk}
+        title={t('admin.service.ask', { login: account.login })}
+        what={t('admin.service.askWhat')}
+        action={t('admin.service.delete')}
+        onconfirm={() => remove(account)}
+        oncancel={() => void show('list')}
+      />
+    {:else}
+      <TokenDesk {...props} owner={phase.account.login} />
+      {@render back(t('admin.service.back'))}
+    {/if}
+  {/snippet}
+</DeskFrame>
+
+<style>
+  h2 {
+    margin: 0;
+    font-size: var(--k-text-xl);
+    font-weight: 500;
+  }
+
+  .actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--k-space-2);
+  }
+</style>

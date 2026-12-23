@@ -96,8 +96,11 @@ function versionOf<Value>(api: SettingsApi<Value>, data: unknown): Version<Value
       };
 }
 
+/** Why nothing came of a request, whatever it was about. */
+export type Refusal = SignedOut | Forbidden | WrongFields | Failure;
+
 /** An answer that is no success; one of something else than this API is no answer. */
-export function refusalOf(reply: Reply | undefined): SignedOut | Forbidden | WrongFields | Failure {
+export function refusalOf(reply: Reply | undefined): Refusal {
   return isProblem(reply?.error, 'forbidden')
     ? { kind: 'forbidden' }
     : outcomeOf(reply?.data === undefined ? reply : undefined);

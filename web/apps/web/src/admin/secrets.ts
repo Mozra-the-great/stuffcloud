@@ -1,9 +1,8 @@
 import type { components } from '@stuffcloud/api-client';
 import { isProblem, isRecord } from '../account/answers.ts';
-import type { SignedOut, WrongFields } from '../account/outcomes.ts';
-import type { Failure, SessionStore } from '../account/session.ts';
+import type { SessionStore } from '../account/session.ts';
 import { t, type AdminKey } from '../i18n/pages/admin.ts';
-import { refusalOf, type Forbidden } from './settings.ts';
+import { refusalOf, type Refusal } from './settings.ts';
 
 /** Stored secrets (#152, ADR 0010): what the server says about them, which is never what they are. */
 
@@ -56,8 +55,6 @@ function isStatus(data: unknown): data is SecretsStatus {
     Array.isArray(data['unavailable'])
   );
 }
-
-type Refusal = SignedOut | Forbidden | WrongFields | Failure;
 
 export type StatusResult = { readonly kind: 'read'; readonly status: SecretsStatus } | Refusal;
 

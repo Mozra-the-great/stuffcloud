@@ -796,3 +796,8 @@ comparison, what a passkey proves and what happens to it are in [ADR 0031](0031-
   that the audit log has a gap and how many events at most it misses since the last such line. "At most",
   because the sampled count also holds refusals of an account whose row would not have been due. Who they
   were is not in the line; `stuffcloud_auth_rejections_total` counts them by reason.
+
+## Addendum: another passkey library (2026-12-23, #34)
+
+`webauthn-rs-core` with a strict reader of our own replaced `passkey-auth`, behind the same crate:
+[ADR 0034](0034-passkey-library.md).

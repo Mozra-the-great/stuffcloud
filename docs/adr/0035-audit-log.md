@@ -68,6 +68,9 @@ Negative
   newest row. That needs control of the host, or a broken time source; a backup is the way back.
   If the clock is then set back, an invitation can be valid again whose row is gone, and revoking the token that
   made it no longer takes it back; an admin can revoke the invitation itself.
+- A clock that was behind has the same effect later: rows written in that time (dated 1970, for example) are older than any
+  retention once the clock is right, and the next purge removes them, all but the newest row. A backup from before the purge
+  has them (#399).
 - A rare filter on a long log takes several requests.
 
 ## Alternatives considered

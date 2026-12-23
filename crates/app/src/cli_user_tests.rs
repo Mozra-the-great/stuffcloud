@@ -157,6 +157,41 @@ fn the_operator_changes_role_and_state() {
     ));
 }
 
+/// #399: service accounts outlive the admin who made them, so an answer that takes an admin's powers
+/// names them, and no other one does.
+#[test]
+fn an_admin_who_goes_leaves_service_accounts_to_check() {
+    let (_dir, env, _db) = instance();
+    for (login, role) in [
+        ("robot", "admin"),
+        ("helper", "moderator"),
+        ("reader", "user"),
+    ] {
+        let _made = ok(&["service-account", "put", login, role], &env);
+    }
+    for (role, state, named) in [
+        ("moderator", "active", false),
+        ("admin", "active", false),
+        ("admin", "active", false),
+        ("admin", "disabled", true),
+        ("admin", "disabled", false),
+        ("admin", "active", false),
+        ("moderator", "active", true),
+        ("user", "active", false),
+        ("user", "disabled", false),
+        ("admin", "disabled", false),
+        ("user", "disabled", true),
+    ] {
+        let answer = ok(&["user", "put", "alice", role, state], &env);
+        let expected = named.then(|| serde_json::json!(["helper", "robot"]));
+        assert_eq!(
+            answer.get("service_accounts_to_check"),
+            expected.as_ref(),
+            "{role} {state}"
+        );
+    }
+}
+
 #[test]
 fn wrong_values_and_service_accounts_are_named() {
     let (_dir, env, _db) = instance();

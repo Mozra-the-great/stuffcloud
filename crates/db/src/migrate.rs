@@ -108,6 +108,11 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "former_admins",
         sql: include_str!("../migrations/0016_former_admins.sql"),
     },
+    Migration {
+        version: 17,
+        name: "invitation_creators",
+        sql: include_str!("../migrations/0017_invitation_creators.sql"),
+    },
 ];
 
 /// What [`migrate`] did.
@@ -487,7 +492,7 @@ mod tests {
             )
             .unwrap();
         let report = migrate(&mut conn, MIGRATIONS).unwrap();
-        assert_eq!(report.applied, vec![9, 10, 11, 12, 13, 14, 15, 16]);
+        assert_eq!(report.applied, vec![9, 10, 11, 12, 13, 14, 15, 16, 17]);
         let provenance: Option<i64> = conn
             .query_row(
                 "SELECT issued_by_token_id FROM api_tokens WHERE name = 'old'",
@@ -551,7 +556,7 @@ mod tests {
         let _ = conn.execute(link, params![2, 1]).unwrap();
         let _ = conn.execute(link, params![3, None::<i64>]).unwrap();
         let report = migrate(&mut conn, MIGRATIONS).unwrap();
-        assert_eq!(report.applied, vec![10, 11, 12, 13, 14, 15, 16]);
+        assert_eq!(report.applied, vec![10, 11, 12, 13, 14, 15, 16, 17]);
         let origins: Vec<(i64, String)> = {
             let mut statement = conn
                 .prepare("SELECT user_id, origin FROM password_resets ORDER BY user_id")
@@ -628,7 +633,7 @@ mod tests {
                 )
                 .unwrap();
         }
-        assert_eq!(migrate(&mut conn, MIGRATIONS).unwrap().version, 16);
+        assert_eq!(migrate(&mut conn, &MIGRATIONS[..16]).unwrap().version, 16);
         let marks: Vec<Option<i64>> = conn
             .prepare("SELECT admin_until FROM users ORDER BY id")
             .unwrap()

@@ -3680,6 +3680,29 @@ fn invitation_rows(db: &Database, action: &str) -> Vec<(Option<String>, String)>
         .collect()
 }
 
+/// #399: the look for the creators runs once for each token that ends, so it must not read the audit
+/// log, only the row of each invitation.
+#[test]
+fn the_creators_of_invitations_are_found_without_reading_the_log() {
+    let (_dir, db) = db();
+    let conn = db.lock().unwrap();
+    let mut explain = conn
+        .prepare(&format!("EXPLAIN QUERY PLAN {INVITATION_CREATORS}"))
+        .unwrap();
+    let plan: Vec<String> = explain
+        .query_map([INVITATION_KIND], |row| row.get(3))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    assert_eq!(
+        plan,
+        [
+            "SCAN i",
+            "SEARCH a USING INDEX audit_log_invitation_creators (key=?)"
+        ]
+    );
+}
+
 /// #320: revoking a token (with what it made), rotating it, revoking every token of an account,
 /// and a lower role that revokes a child each revoke the invitations the gone tokens created
 /// and nobody redeemed; invitations of a session and of other tokens stay. A dry run keeps

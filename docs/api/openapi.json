@@ -2249,7 +2249,7 @@
         },
         "responses": {
           "200": {
-            "description": "Updated or unchanged (or a dry run). A new role ends the sessions of the account; disabling ends its sessions, API tokens, sign-in challenges, reset link and invitations",
+            "description": "Updated or unchanged (or a dry run). A new role ends the sessions of the account; disabling ends its sessions, API tokens, sign-in challenges, reset link and invitations. Service accounts stay: service_accounts_to_check names those to look at when an admin loses the role or is disabled",
             "content": {
               "application/json": {
                 "schema": {
@@ -7020,7 +7020,7 @@
           },
           "ended": {
             "$ref": "#/components/schemas/AdminAccountEnded",
-            "description": "What ended with the change (or would end)."
+            "description": "What ended with the change (or would end). Service accounts are not part of it, see\n`service_accounts_to_check`."
           },
           "resource": {
             "$ref": "#/components/schemas/AdminAccountDocument",
@@ -7029,6 +7029,13 @@
           "result": {
             "$ref": "#/components/schemas/WriteChange",
             "description": "What happened: `updated` or `unchanged`."
+          },
+          "service_accounts_to_check": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "When an admin is demoted or disabled: the login names of the service accounts with more than\nthe role `user`. They and their tokens stay, also when this admin made them, so check them if\nthe account may have leaked. Absent when there are none, and for every other change."
           }
         }
       },

@@ -125,3 +125,15 @@ Negative
   `crates/db/migrations/0014_account_administration.sql`, `crates/app/src/admin_accounts.rs`,
   `crates/app/src/cli_user.rs`, `crates/app/tests/integration/users.rs`, `docs/api/problems.md`
   (`last-admin`, `own-account`), `docs/api/permissions.md`
+
+## Addendum: what a change names, and invitations (2026-12-23, #39)
+
+- The answer to a change of a role or state counted the tokens it ends. It names them now
+  (`affected_tokens`: owner, name, scopes, never a secret), also in a dry run, so an admin sees before the
+  change whose automation stops. A change of the role of a service account does the same.
+- The list of invitations says who made each one: `created_by`, the login name, and `actor`, the credential as
+  the audit log names it. Whoever reads it has `admin:users:read` and sees the accounts anyway; the token is
+  named by its internal id only.
+- The operator makes, lists and revokes invitations on the host (`stuffcloud-app invitation ...`). Such an
+  invitation has no maker, so no demotion or disabling takes it along; it ends by its expiry or by hand.
+- The mark "managed as code" of the open points is decided in ADR 0010, addendum "managed as code".

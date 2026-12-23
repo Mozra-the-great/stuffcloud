@@ -494,7 +494,10 @@ async fn a_row_that_is_no_document_can_be_replaced_and_deleted() {
                 "{broken}{query}"
             );
         }
-        assert_eq!(send(Method::GET, "", None).await.json()["mode"], "invite-only");
+        assert_eq!(
+            send(Method::GET, "", None).await.json()["mode"],
+            "invite-only"
+        );
         destroy();
         for query in ["?dry_run=true", ""] {
             let reply = send(Method::DELETE, query, None).await;

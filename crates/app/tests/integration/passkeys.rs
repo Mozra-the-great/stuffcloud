@@ -1120,7 +1120,9 @@ async fn a_step_up_belongs_to_its_session_and_its_account() {
     assert_eq!(denied(&app), [failed(&alice.user), failed(&bob.user)]);
     // A signature that is refused, and a ceremony nobody started, are enough on their own.
     for case in 0..2 {
-        app.state.denial_audit().failed(&(alice.user.id, None, "step_up:passkey_failed"));
+        app.state
+            .denial_audit()
+            .failed(&(alice.user.id, None, "step_up:passkey_failed"));
         let _ended = app.state.denial_audit().succeeded();
         let mut options = start().await;
         let mut lazy = alice.key.clone();

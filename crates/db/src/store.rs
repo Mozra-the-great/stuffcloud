@@ -743,8 +743,14 @@ mod tests {
             .unwrap();
         assert!(put("{\"a\":3}", false).repaired);
         let ordinary = put(right, false);
-        assert_eq!((ordinary.change, ordinary.repaired), (Change::Updated, false));
-        assert_eq!(actions(&db).iter().rev().take(2).collect::<Vec<_>>(), ["updated", REPAIRED]);
+        assert_eq!(
+            (ordinary.change, ordinary.repaired),
+            (Change::Updated, false)
+        );
+        assert_eq!(
+            actions(&db).iter().rev().take(2).collect::<Vec<_>>(),
+            ["updated", REPAIRED]
+        );
     }
 
     #[test]

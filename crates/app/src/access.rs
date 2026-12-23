@@ -866,15 +866,24 @@ mod tests {
             .into_iter()
             .filter_map(|row| row.actor)
             .collect();
-        assert_eq!(actors, ["user:7/token:3", "user:7/token:3", "user:7/token:4"]);
+        assert_eq!(
+            actors,
+            ["user:7/token:3", "user:7/token:3", "user:7/token:4"]
+        );
         assert_eq!(state.audit_gap_log().admit(), Some(0), "no gap was noted");
     }
 
     #[test]
     fn what_is_audited_about_a_refused_attempt() {
         for (attempt, subject) in [
-            (Attempt::StepUpPassword, ("session", "step_up:wrong_password")),
-            (Attempt::StepUpPasskey, ("session", "step_up:passkey_failed")),
+            (
+                Attempt::StepUpPassword,
+                ("session", "step_up:wrong_password"),
+            ),
+            (
+                Attempt::StepUpPasskey,
+                ("session", "step_up:passkey_failed"),
+            ),
             (
                 Attempt::PasswordChange,
                 ("session", "password:wrong_password"),

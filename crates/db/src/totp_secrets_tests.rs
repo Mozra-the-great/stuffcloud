@@ -349,7 +349,10 @@ fn an_old_text_opens_again_when_the_number_of_its_credential_does() {
     set_data(&db, &alice, &old);
     assert_eq!(db.foreign_plain_totp().unwrap(), [0_i64; 0]);
     let entered = confirm(&db, &alice, code(&secret(1), NOW));
-    assert!(matches!(entered, Confirmation::Confirmed { .. }), "{entered:?}");
+    assert!(
+        matches!(entered, Confirmation::Confirmed { .. }),
+        "{entered:?}"
+    );
 }
 
 /// #373: plain text that turns up after all of it was encrypted was not written by the app.

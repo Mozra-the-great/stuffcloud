@@ -48,10 +48,10 @@
 //!   word: `crate::auth` still lets the live tokens behind that address through
 //!   ([`crate::tokens::LiveTokens`]), so a stranger cannot lock them out.
 //!
-//! - **Codes that no key can open, per account** ([`UNOPENED_RULE`], #373): while the secrets key is not usable, a code of the authenticator app
-//!   cannot be judged. Such an attempt costs the address and the account nothing, because it is the
-//!   fault of the server and everybody behind the address may meet it; but each one opens a write
-//!   transaction. 5 are free; from the 6th on the account's next ones get the same answer without it,
+//! - **Codes that no key can open, per account** ([`UNOPENED_RULE`], #373): while the secrets key
+//!   is not usable, a code of the authenticator app cannot be judged. Such an attempt costs the
+//!   address and the account nothing, because it is the fault of the server and everybody behind the
+//!   address may meet it; but each one opens a write transaction. 5 are free; from the 6th on the account's next ones get the same answer without it,
 //!   for a wait of 1 second that doubles up to 1 minute. Nobody is locked out by that: what is held back
 //!   would have been refused anyway, and a recovery code is never asked about here.
 //!
@@ -679,8 +679,8 @@ impl Throttles {
     }
 
     /// Forgets the failures that the sessions of the account `user_id` made, and the enrolments they
-    /// started; call it when all of them have ended. Attempts that are still running keep their places and are booked when they
-    /// end, and the count of the logins ([`AccountKey::Id`]) stays: guesses at the password are
+    /// started; call it when all of them have ended. Attempts that are still running keep
+    /// their places and are booked when they end, and the count of the logins ([`AccountKey::Id`]) stays: guesses at the password are
     /// guesses, whoever made them.
     pub fn forget_sessions(&self, user_id: i64) {
         self.accounts
@@ -748,8 +748,8 @@ impl Throttles {
     }
 
     /// How long a code of the account `user_id` is answered without trying, because the ones before
-    /// failed for want of a key. Attempts that run at the same time do not count: with a key that works they are
-    /// judged, and the account rules bound how many run at once.
+    /// failed for want of a key. Attempts that run at the same time do not count: with
+    /// a key that works they are judged, and the account rules bound how many run at once.
     #[must_use]
     pub fn unopened_wait(&self, user_id: i64, now: i64) -> Option<i64> {
         self.unopened.wait(user_id, now)

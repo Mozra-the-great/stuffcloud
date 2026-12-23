@@ -39,8 +39,8 @@ use stuffcloud_core::passkey::{
 use stuffcloud_core::second_factor::step_up_expires_at;
 use stuffcloud_core::token::Token;
 use stuffcloud_db::{
-    NewPasskey, Passkey, PasskeyAddition, PasskeyUse,
-    PasskeyUseOutcome, TokenHash, User, WriteContext, token_hash,
+    NewPasskey, Passkey, PasskeyAddition, PasskeyUse, PasskeyUseOutcome, TokenHash, User,
+    WriteContext, token_hash,
 };
 use stuffcloud_passkey::{Handle, Known, Refusal, decode};
 use utoipa::ToSchema;

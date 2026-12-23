@@ -736,6 +736,25 @@ export interface paths {
         readonly patch?: never;
         readonly trace?: never;
     };
+    readonly "/api/v1/settings/tools": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        /** `GET /api/v1/settings/tools`. */
+        readonly get: operations["getToolSwitches"];
+        /** `PUT /api/v1/settings/tools`. */
+        readonly put: operations["putToolSwitches"];
+        readonly post?: never;
+        /** `DELETE /api/v1/settings/tools` (reset to the defaults). */
+        readonly delete: operations["deleteToolSwitches"];
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
     readonly "/api/v1/tokens": {
         readonly parameters: {
             readonly query?: never;
@@ -1159,6 +1178,20 @@ export interface components {
              * @example 90
              */
             readonly admin_max_days: number;
+        } & {
+            /** @description Read-only facts; ignored when the document is sent back with `PUT`. */
+            readonly meta: components["schemas"]["ResourceMeta"];
+        };
+        /** @description A resource as `GET` returns it: the writable shape plus `meta`. */
+        readonly Envelope_ToolSwitches: {
+            /**
+             * @description The ids of the tools that are switched off, in the order they were written.
+             * @example [
+             *       "jwt",
+             *       "pdf-protect"
+             *     ]
+             */
+            readonly disabled: readonly components["schemas"]["ToolId"][];
         } & {
             /** @description Read-only facts; ignored when the document is sent back with `PUT`. */
             readonly meta: components["schemas"]["ResourceMeta"];
@@ -2091,6 +2124,30 @@ export interface components {
             readonly secret?: string | null;
         };
         /**
+         * @description The id of a tool. A read may also return the id of a tool that a newer version no longer has; ignore an id you do not know
+         * @enum {string}
+         */
+        readonly ToolId: "base64" | "color" | "cron" | "diff" | "hash" | "image-background" | "image-convert" | "image-edit" | "image-pixelate" | "images-to-pdf" | "json-formatter" | "json-yaml-xml" | "jwt" | "lorem" | "mac" | "markdown" | "password" | "pdf-compress" | "pdf-merge" | "pdf-metadata" | "pdf-pages" | "pdf-protect" | "pdf-split" | "pdf-to-images" | "qr" | "regex" | "sql-formatter" | "subnet" | "textops" | "timestamp" | "unit-converter" | "url" | "user-agent" | "uuid";
+        /**
+         * @description Settings group `tools`: the tools an admin switched off. A group that was never written means
+         *     that none is. Its `GET` is public: the web app reads it before anyone logs in, and it holds
+         *     nothing private.
+         *
+         *     A write takes only ids of [`TOOL_IDS`], each once: a typo must not leave a tool switched on. The
+         *     ids are kept as text, so a stored list still reads after an update that dropped a tool; who
+         *     reads it ignores ids it does not know.
+         */
+        readonly ToolSwitches: {
+            /**
+             * @description The ids of the tools that are switched off, in the order they were written.
+             * @example [
+             *       "jwt",
+             *       "pdf-protect"
+             *     ]
+             */
+            readonly disabled: readonly components["schemas"]["ToolId"][];
+        };
+        /**
          * @description `POST /api/v1/account/totp/confirm`: the one time the recovery codes are shown, and the new
          *     CSRF token of the session that confirmed (its tokens were rotated).
          */
@@ -2271,6 +2328,21 @@ export interface components {
             /** @description Whether this was a dry run (then nothing was changed). */
             readonly dry_run: boolean;
             readonly resource?: components["schemas"]["Envelope_TokenLimits"] | null;
+            /** @description What happened. */
+            readonly result: components["schemas"]["WriteChange"];
+            /**
+             * @description What happened (or would happen) to each stored secret; absent when none was touched. A new
+             *     value is always `set` or `replaced`, never compared with the stored one.
+             */
+            readonly secrets?: readonly components["schemas"]["SecretFieldChange"][];
+        };
+        /** @description The answer to a write. */
+        readonly WriteResult_ToolSwitches: {
+            /** @description Every field that changed (or would change). */
+            readonly diff: readonly components["schemas"]["FieldChange"][];
+            /** @description Whether this was a dry run (then nothing was changed). */
+            readonly dry_run: boolean;
+            readonly resource?: components["schemas"]["Envelope_ToolSwitches"] | null;
             /** @description What happened. */
             readonly result: components["schemas"]["WriteChange"];
             /**
@@ -6561,6 +6633,213 @@ export interface operations {
                 };
                 content: {
                     readonly "application/json": components["schemas"]["WriteResult_TokenLimits"];
+                };
+            };
+            /** @description Malformed header or query */
+            readonly 400: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not authenticated */
+            readonly 401: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Authenticated, but the account or token lacks the permission admin:settings:write (docs/api/permissions.md) */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Never written */
+            readonly 404: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description If-Match failed */
+            readonly 412: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readonly getToolSwitches: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description The tools that are switched off for every visitor */
+            readonly 200: {
+                headers: {
+                    /** @description Strong entity tag, for If-Match */
+                    readonly ETag?: string;
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["Envelope_ToolSwitches"];
+                };
+            };
+            /** @description Never written; no tool is switched off */
+            readonly 404: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readonly putToolSwitches: {
+        readonly parameters: {
+            readonly query?: {
+                /** @description Validate and report the diff, change nothing */
+                readonly dry_run?: boolean;
+            };
+            readonly header?: {
+                /** @description Write only if the current ETag matches */
+                readonly "If-Match"?: string | null;
+                /** @description `*`: create only */
+                readonly "If-None-Match"?: string | null;
+            };
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        /** @description The full writable shape; a `meta` member is ignored */
+        readonly requestBody: {
+            readonly content: {
+                readonly "application/json": components["schemas"]["ToolSwitches"];
+            };
+        };
+        readonly responses: {
+            /** @description Updated or unchanged (or a dry run) */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["WriteResult_ToolSwitches"];
+                };
+            };
+            /** @description Created */
+            readonly 201: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["WriteResult_ToolSwitches"];
+                };
+            };
+            /** @description Malformed body, header or query */
+            readonly 400: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not authenticated */
+            readonly 401: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Authenticated, but the account or token lacks the permission admin:settings:write (docs/api/permissions.md) */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description If-Match / If-None-Match failed */
+            readonly 412: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Body too large */
+            readonly 413: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Body is not JSON */
+            readonly 415: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Invalid fields (an unknown tool id among them), all of them listed */
+            readonly 422: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readonly deleteToolSwitches: {
+        readonly parameters: {
+            readonly query?: {
+                /** @description Report what would be deleted, change nothing */
+                readonly dry_run?: boolean;
+            };
+            readonly header?: {
+                /** @description Delete only if the current ETag matches */
+                readonly "If-Match"?: string | null;
+            };
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description Deleted (or a dry run) */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["WriteResult_ToolSwitches"];
                 };
             };
             /** @description Malformed header or query */

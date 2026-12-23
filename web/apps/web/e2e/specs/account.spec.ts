@@ -129,6 +129,45 @@ test.describe('signing in', () => {
     await expectAccount(page);
   });
 
+  test('a code that is pasted or filled in, and the message about half a code', async ({
+    page,
+    api,
+    a11y,
+  }) => {
+    api.secondFactor = true;
+    await open(page, '/login', 'Sign in');
+    // To the clipboard with the keyboard, as somebody copies a code out of a message.
+    await name(page).fill('123 456');
+    await name(page).press('ControlOrMeta+a');
+    await name(page).press('ControlOrMeta+c');
+    await signIn(page);
+    await expect(code(page)).toBeFocused();
+    await expect(code(page)).toHaveAttribute('autocomplete', 'one-time-code');
+    await expect(code(page)).toHaveAccessibleDescription('Six digits.');
+
+    await page.keyboard.type('12');
+    await page.keyboard.press('Enter');
+    await expect(code(page)).toHaveAttribute('aria-invalid', 'true');
+    await expect(code(page)).toHaveAccessibleDescription('The code has six digits.');
+    await expect(code(page)).toBeFocused();
+    await expect(code(page)).toHaveValue('12');
+
+    // A whole code takes the place of what is there; the sixth digit sends nothing by itself.
+    await page.keyboard.press('ControlOrMeta+v');
+    await expect(code(page)).toHaveValue(ALICE.code);
+    await expect(code(page)).toHaveAccessibleDescription('Six digits.');
+    await a11y.check(page, 'second step, whole code');
+    await page.keyboard.press('ControlOrMeta+a');
+    await page.keyboard.press('Delete');
+    await expect(code(page)).toHaveValue('');
+    // A password manager sets the text at once, separator included.
+    await code(page).fill('123-456');
+    await expect(code(page)).toHaveValue(ALICE.code);
+    expect(api.operations()).not.toContain('POST /auth/login/second-factor');
+    await page.keyboard.press('Enter');
+    await expectAccount(page);
+  });
+
   test('with a recovery code, and what is left of them', async ({ page, api, a11y, net }) => {
     api.secondFactor = true;
     await open(page, '/login?next=%2Faccount', 'Sign in');

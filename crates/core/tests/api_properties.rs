@@ -8,6 +8,7 @@ use stuffcloud_core::etag::{Condition, EntityTag, MAX_TAGS};
 use stuffcloud_core::field::JsonPointer;
 use stuffcloud_core::query::{QueryError, SessionsQuery, WriteQuery};
 use stuffcloud_core::settings::{Appearance, ReservedNames, SeasonChoice};
+use stuffcloud_core::tool_switches::{TOOL_IDS, ToolSwitches};
 
 /// Opaque entity tag values: the allowed characters, commas and slashes included.
 fn opaque() -> impl Strategy<Value = String> {
@@ -129,6 +130,37 @@ proptest! {
                     let target: Option<&Value> = document.pointer(error.pointer.as_str());
                     prop_assert!(target.is_some(), "{:?} points nowhere in {document}", error.pointer);
                 }
+            }
+            Err(other) => prop_assert!(false, "{other:?}"),
+        }
+    }
+
+    /// A list of switched-off tools is accepted when every entry is a tool and none is there twice, and
+    /// every other entry is named.
+    #[test]
+    fn tool_switches_name_every_entry_that_is_no_tool_or_repeated(
+        ids in prop::collection::vec(
+            prop_oneof![
+                4 => prop::sample::select(TOOL_IDS.to_vec()).prop_map(str::to_owned),
+                1 => "[a-z0-9-]{0,8}",
+            ],
+            0..12,
+        ),
+    ) {
+        let wrong: Vec<String> = ids
+            .iter()
+            .enumerate()
+            .filter(|(index, id)| !TOOL_IDS.contains(&id.as_str()) || ids[..*index].contains(id))
+            .map(|(index, _id)| format!("/disabled/{index}"))
+            .collect();
+        match parse_writable::<ToolSwitches>(json!({ "disabled": ids }).to_string().as_bytes()) {
+            Ok(document) => {
+                prop_assert_eq!(wrong, Vec::<String>::new());
+                prop_assert_eq!(document.disabled, ids);
+            }
+            Err(stuffcloud_core::body::BodyError::Invalid(errors)) => {
+                let named: Vec<&str> = errors.iter().map(|error| error.pointer.as_str()).collect();
+                prop_assert_eq!(named, wrong);
             }
             Err(other) => prop_assert!(false, "{other:?}"),
         }

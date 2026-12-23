@@ -299,7 +299,7 @@
 
   .form {
     width: 100%;
-    max-width: var(--sc-form-width);
+    max-width: var(--k-width-form);
   }
 
   p a {

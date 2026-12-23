@@ -50,6 +50,7 @@ pub mod bootstrap;
 pub mod ceremonies;
 pub mod cli;
 mod cli_audit;
+mod cli_settings;
 mod cli_user;
 pub mod config;
 pub mod health;

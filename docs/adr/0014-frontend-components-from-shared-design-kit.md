@@ -395,6 +395,21 @@ editor (ADR 0019) uses it in place of the crop frame it first had of its own (a 
 group, the presets, the plan and the resampling stay local. Because the editor's worker imports the geometry, the worker
 build runs the Svelte plugin too (kern's index file re-exports the components).
 
+## Addendum: kern 0.19.0, the code field and the layout widths (2026-12-23, kern#246, kern#250, #382)
+
+kern 0.19.0 closes the two gaps the account pages had filed. The tarball's sha256 and sha512 match the release's
+checksum files and the `integrity` in the lockfile; the diff is one URL in `package.json` and the lockfile entry.
+
+- `CodeField` with `groups={[3, 3]}` replaces the plain input for the six digits in its two places: `CodeStep` (login,
+  password change and every confirmation of an older session) and the set-up of the authenticator app. It stays one real
+  input with one label. It does not send the form when the last digit is there: the visitor presses Enter or the button.
+  Characters that are not digits are dropped as they are typed. Recovery codes keep the `Input`.
+- `--k-width-form`, `--k-width-content` and `--k-width-page` replace `--sc-form-width`, `--sc-content-width` and the same
+  widths written as numbers in the shell and in 21 tools. No app-local token is left. The content width of the account and
+  admin pages was 40rem and is 760px now, so lists there are wider; the recovery codes keep their two columns.
+- The **BREAKING** items concern the custom elements, which the app does not use, and Enter with invalid text in
+  `ColorPicker` and `NumberInput`: both are used only outside forms here, so nothing changes.
+
 ## Links
 
 - Issue [#121](https://github.com/Mozra-the-great/stuffcloud/issues/121), kern

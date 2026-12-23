@@ -140,6 +140,9 @@ class PatternTest(unittest.TestCase):
         self.assertEqual(check_crypto.check_file(PRODUCT, "#[cfg(test)]\n#[path"), [])
         self.assertEqual(check_crypto.without_test_items("#[cfg(test)]"), " " * 12)
 
+    def test_the_code_before_a_test_item_stays(self) -> None:
+        self.assertEqual(check_crypto.without_test_items("a();\n#[cfg(test)]\nmod t;\nb();"), f"a();\n{' ' * 12}\n{' ' * 6}\nb();")
+
 
 class AllowlistTest(unittest.TestCase):
     def test_every_entry_has_a_reason_and_a_count(self) -> None:

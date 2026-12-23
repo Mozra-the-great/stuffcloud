@@ -332,7 +332,7 @@ come from neither package manager are in
 | @jridgewell/trace-mapping | 0.3.31 | MIT | [npm](https://www.npmjs.com/package/@jridgewell/trace-mapping/v/0.3.31) |
 | @jsquash/avif | 2.1.1 | Apache-2.0 | [npm](https://www.npmjs.com/package/@jsquash/avif/v/2.1.1) |
 | @jsquash/oxipng | 2.3.0 | Apache-2.0 | [npm](https://www.npmjs.com/package/@jsquash/oxipng/v/2.3.0) |
-| @mozra-the-great/kern | 0.18.0 | GPL-3.0-or-later | [release](https://github.com/Mozra-the-great/kern/releases/download/v0.18.0/mozra-the-great-kern-0.18.0.tgz) |
+| @mozra-the-great/kern | 0.19.0 | GPL-3.0-or-later | [release](https://github.com/Mozra-the-great/kern/releases/download/v0.19.0/mozra-the-great-kern-0.19.0.tgz) |
 | @neslinesli93/qpdf-wasm | 0.3.1 | ISC | [npm](https://www.npmjs.com/package/@neslinesli93/qpdf-wasm/v/0.3.1) |
 | @pdf-lib/standard-fonts | 1.0.0 | MIT | [npm](https://www.npmjs.com/package/@pdf-lib/standard-fonts/v/1.0.0) |
 | @pdf-lib/upng | 1.0.1 | MIT | [npm](https://www.npmjs.com/package/@pdf-lib/upng/v/1.0.1) |

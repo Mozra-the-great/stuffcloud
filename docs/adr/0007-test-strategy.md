@@ -201,6 +201,23 @@ T-12 it also lists `apps/web/src/wasm/**/*.ts` (the shared asset loader, first u
 the same exclusions; the scope is in `web/apps/web/stryker.config.mjs`. Since #141 (2026-12-23) it lists
 `apps/web/src/account/**/*.ts` too: the session store and the rules of the account pages (ADR 0028).
 
+## Addendum: cheaper mutation runs (2026-12-23)
+
+The full run of `cargo mutants` on a push to `main` passed the limit of its jobs (60 minutes) and `mutation-python`
+came close to its own (30 minutes) or took the memory of the runner. The decisions stand: the same mutants, limits,
+shards and gates. What changed is how a mutant is built and tested:
+
+- **Rust:** the profile `mutants` (`Cargo.toml`, `.cargo/mutants.toml`) inherits the test profile, builds incrementally,
+  writes no debug data and optimises the dependencies. One shard of 216 mutants: 51 minutes before, 24 after, with the
+  same result for every mutant.
+- **Python:** 46 endless-loop mutants were 86 % of the work, because mutmut's time limit is a multiple of the time of the
+  tests, and two tests scan the whole repository. These two are left out of the mutation run (they still run in
+  `repo-checks`); the two mutants that only they noticed have tests of their own now. Each process gets
+  2 GiB of address space, so a loop that fills a list fails its test instead of the runner.
+- **Alternatives considered:** a lower `timeout_multiplier` (rejected: a timeout counts as caught, so a limit that is too
+  tight would hide a survivor); more shards (not needed now); the full run only at night (would change decision 2, not
+  needed now).
+
 ## Links
 
 - [SPEC 4](../SPEC.md#4-architecture-overview), [14](../SPEC.md#14-quality-ci-and-testing), [15](../SPEC.md#15-phases)

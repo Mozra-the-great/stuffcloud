@@ -35,7 +35,8 @@ crates/core/    domain types + validation (SafeRelPath, Subdomain), API building
                 passkey (relying party of the app address, passkey ids and names, request documents),
                 account administration (admin_account: role + state of a person, the query of the list, the rule of the
                 last usable admin; ADR 0033), audit (the query of the audit log, its retention; ADR 0035), list_query (what the
-                queries of lists share: strict, percent-decoded), no I/O
+                queries of lists share: strict, percent-decoded), tool_switches (the settings group `tools` + `TOOL_IDS`, one line
+                per tool; ADR 0038), no I/O
   tests/        properties.rs, api_properties.rs, auth_properties.rs, policy_properties.rs, account_properties.rs, mail_properties.rs, second_factor_properties.rs, api_token_properties.rs, secret_properties.rs, passkey_properties.rs, admin_account_properties.rs, audit_properties.rs (proptest), regression.rs (attack corpus)
 crates/db/      SQLite (rusqlite, WAL): migrations/ + runner, resource store, audit log, bootstrap,
                 caller.rs (`acting_as`: every write transaction checks the caller's session or token first; the
@@ -72,7 +73,7 @@ crates/app/     LAN API (axum): config (env + _FILE), resource conventions (reso
                 passkeys.rs (relying party, passkey operations shared by routes and CLI), passkey_api.rs (their routes), cli_passkeys.rs, admin_accounts.rs (the accounts of persons for an
                 admin, shared by the routes and `cli_user.rs`), audit_api.rs (reading the audit log, shared with `cli_audit.rs`), health/metrics, telemetry, bootstrap (+ the bootstrap token),
                 OpenAPI (utoipa), CLI (`serve`, `healthcheck`, `openapi`, `permissions`, `reset-link`, `2fa-status`, `2fa-reset`,
-                `token ...`, `service-account ...`, `passkey ...`, `user ...`, `audit list`, `secrets generate-key|status|rewrap`; cli_token_tests.rs, cli_user_tests.rs: their tests + the CLI/OpenAPI parity of tokens);
+                `token ...`, `service-account ...`, `passkey ...`, `user ...`, `settings get|put|delete <group>`, `audit list`, `secrets generate-key|status|rewrap`; cli_token_tests.rs, cli_user_tests.rs: their tests + the CLI/OpenAPI parity of tokens);
                 tests/integration (router, auth: cookies/CSRF of every route, authz: permission matrix of
                 every route x caller, accounts: enumeration, sign-up modes, throttles, reset, mail: the
                 reset mail end to end + the `smtp` group, tokens: API tokens end to end, secrets: canary, rotation, missing key, races, users: account administration, audit: the audit log, log redaction, process)
@@ -186,7 +187,7 @@ Tests are part of the security design; err on the side of too many (SPEC section
 ## CI
 
 `ci.yml` job `build` is the required check: an aggregate over fmt, clippy, test (two legs, debug and release),
-docs, coverage, mutants (6 shards on the diff of a pull request, 16 on a push to main; round-robin), mutation-python (mutmut over `scripts/ci/*.py`, gate in `mutation_gate.py`), web-mutants (StrykerJS over the scoped `.ts` files the PR changes, 2 legs: `apps/web`, `packages/tools`), fuzz, web (lint, typecheck, test, build of `web/`), e2e (Playwright +
+docs, coverage, mutants (6 shards on the diff of a pull request, 16 on a push to main; round-robin; built with the profile `mutants`, `.cargo/mutants.toml`), mutation-python (mutmut over `scripts/ci/*.py`, gate in `mutation_gate.py`), web-mutants (StrykerJS over the scoped `.ts` files the PR changes, 2 legs: `apps/web`, `packages/tools`), fuzz, web (lint, typecheck, test, build of `web/`), e2e (Playwright +
 axe a11y gate, no retries; two parallel legs, one per browser, `e2e (chromium)` and `e2e (firefox)`, each 20 minutes at most), perf-budgets (gzip size of the shell and every tool against `perf-budgets.json` and the manifests' `budget`, `docs/PERFORMANCE.md`), lighthouse (median of 5 runs on the shell: performance, accessibility, best practices >= 95), openapi (committed OpenAPI document and generated TS client match the
 handlers), licenses (npm
 license gate + THIRD-PARTY.md freshness), dev-stack (container hardening gate on every compose file

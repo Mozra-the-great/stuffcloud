@@ -151,7 +151,7 @@
     flex-direction: column;
     gap: var(--k-space-4);
     width: 100%;
-    max-width: 420px;
+    max-width: var(--sc-form-width);
   }
 
   ul {

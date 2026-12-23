@@ -1,0 +1,278 @@
+//! Deleting the account of a person (A-11, ADR 0045): `DELETE /api/v1/account` by its owner,
+//! `DELETE /api/v1/admin/users/{login}` by an admin and `stuffcloud-app user delete <login>` on the host. The
+//! rules and what goes live in `stuffcloud_db::account_deletion`.
+//!
+//! - Both routes are `Requirement::StepUp`: a deletion cannot be undone, so no API token may ask for one, and a
+//!   session only right after its owner confirmed it.
+//! - `?dry_run=true` answers with what would go.
+//! - `forget` takes what the process remembers of the account (open ceremonies, known addresses, counts) and
+//!   sends the last mail, in the job of the deletion, so a client that hangs up changes nothing about it. The
+//!   host command is another process: there these things run out by themselves, and no mail is sent.
+
+use axum::Json;
+use axum::body::Body;
+use axum::extract::{Path, State};
+use axum::http::Request;
+use axum::response::{IntoResponse, Response};
+use serde::Serialize;
+use stuffcloud_core::account::{Email, Login};
+use stuffcloud_db::{
+    Database, DbError, DeletedPerson, PersonDeletion, Preconditions, WriteContext,
+};
+use utoipa::ToSchema;
+
+use crate::access::{LAST_ADMIN, OWN_ACCOUNT};
+use crate::mail::DeletedJob;
+use crate::problem::{Problem, ProblemBody, ProblemKind};
+use crate::resource::preconditions;
+use crate::sessions::clear_cookies;
+use crate::state::AppState;
+use crate::token_api::{caller, write, write_context};
+use crate::tokens::{TokenDocument, cascaded, precondition_failed};
+
+/// What went with an account.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
+pub struct DeletedData {
+    /// The e-mail address of the account, when it had one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub email: Option<String>,
+    /// Whether it had a password.
+    pub password: bool,
+    /// Whether it had an authenticator app.
+    pub authenticator_app: bool,
+    /// Recovery codes.
+    pub recovery_codes: u64,
+    /// Passkeys.
+    pub passkeys: u64,
+    /// Links to identity providers.
+    pub identities: u64,
+    /// Browser sessions.
+    pub sessions: u64,
+    /// API tokens: those of the account and what they made, also for other accounts.
+    pub tokens: u64,
+    /// Pending invitations: those the account or one of its tokens made, and those for its address.
+    pub invitations: u64,
+    /// Password reset links that still worked: the one for the account and those it made for others.
+    pub reset_links: u64,
+    /// The recorded changes to the ways to log in.
+    pub sign_in_changes: u64,
+}
+
+/// The answer to the deletion of an account.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
+pub struct AccountDeleted {
+    /// Whether this was a dry run (then nothing was deleted).
+    pub dry_run: bool,
+    /// The login name of the account. It is free again.
+    pub login: String,
+    /// What went with it (or would go). The rows of the audit log stay until they are old; they name the
+    /// account only by a number that leads to nobody any more.
+    pub deleted: DeletedData,
+    /// The API tokens counted in it, with their owners and scopes; never a secret. Absent when there
+    /// are none.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub affected_tokens: Vec<TokenDocument>,
+    /// When it was an admin: the login names of the service accounts with more than the role `user`, or with a
+    /// live token that has a scope beyond the role. They and their tokens stay, also when this admin made
+    /// them. Absent when there are none.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub service_accounts_to_check: Vec<String>,
+}
+
+fn document(deleted: &DeletedPerson, dry_run: bool) -> Result<AccountDeleted, Problem> {
+    let count = |number: usize| u64::try_from(number).unwrap_or(u64::MAX);
+    Ok(AccountDeleted {
+        dry_run,
+        login: deleted.account.user.login.clone(),
+        deleted: DeletedData {
+            email: deleted.account.email.clone(),
+            password: deleted.account.has_password,
+            authenticator_app: deleted.authenticator_app,
+            recovery_codes: deleted.recovery_codes,
+            passkeys: deleted.passkeys,
+            identities: deleted.identities,
+            sessions: count(deleted.ended.sessions),
+            tokens: count(deleted.ended.tokens),
+            invitations: count(deleted.ended.invitations),
+            reset_links: count(deleted.ended.reset_links),
+            sign_in_changes: deleted.sign_in_changes,
+        },
+        affected_tokens: cascaded(&deleted.revoked)?,
+        service_accounts_to_check: deleted.service_accounts_to_check.clone(),
+    })
+}
+
+/// The answer to `outcome`, after `done` was told of a deletion that really happened.
+fn answer(
+    outcome: Result<PersonDeletion, DbError>,
+    login: &str,
+    dry_run: bool,
+    done: impl FnOnce(&DeletedPerson),
+) -> Result<AccountDeleted, Problem> {
+    let unknown = |detail: String| Problem::with_detail(ProblemKind::NotFound, detail);
+    match outcome.map_err(|error| Problem::database(&error))? {
+        PersonDeletion::Deleted(deleted) => {
+            if !dry_run {
+                done(&deleted);
+            }
+            document(&deleted, dry_run)
+        }
+        PersonDeletion::NotFound => Err(unknown(format!("no person has the login name {login:?}"))),
+        PersonDeletion::ServiceAccount => Err(unknown(format!(
+            "{login:?} is a service account; it is deleted as one"
+        ))),
+        PersonDeletion::PreconditionFailed => Err(precondition_failed()),
+        PersonDeletion::LastAdmin => Err(Problem::with_detail(
+            ProblemKind::LastAdmin,
+            format!(
+                "{login:?} is the only active admin with a password; make another person an admin first"
+            ),
+        )
+        .refused_by(LAST_ADMIN)),
+        PersonDeletion::OwnAccount => Err(Problem::with_detail(
+            ProblemKind::OwnAccount,
+            "nobody deletes their own account as an admin; its owner does, with DELETE /api/v1/account",
+        )
+        .refused_by(OWN_ACCOUNT)),
+    }
+}
+
+/// Deletes the account of a person. `own_id` is the account that sends the request (`None` for the operator's
+/// command line); `done` is told of a deletion that really happened.
+///
+/// # Errors
+///
+/// 404 (also for a service account), 409 (the last usable admin, the caller's own account; both are
+/// marked for the audit log), 412, 500.
+pub fn delete_person(
+    db: &Database,
+    login: &str,
+    own_id: Option<i64>,
+    preconditions: &Preconditions,
+    ctx: &WriteContext,
+    done: impl FnOnce(&DeletedPerson),
+) -> Result<AccountDeleted, Problem> {
+    let outcome = match Login::parse(login) {
+        Ok(parsed) => db.delete_person(&parsed, own_id, preconditions, ctx),
+        Err(_not_a_login) => Ok(PersonDeletion::NotFound),
+    };
+    answer(outcome, login, ctx.dry_run, done)
+}
+
+/// Forgets what the process remembers of an account that is gone, and writes to its owner once more.
+fn forget(state: &AppState, deleted: &DeletedPerson, now: i64) {
+    let user = &deleted.account.user;
+    let email = deleted.account.email.as_deref();
+    let throttles = state.accounts().throttles();
+    throttles.forget_account(user.id, &user.login, email);
+    state.passkeys().ceremonies().forget_account(user.id);
+    // An address nobody confirmed can belong to anybody: whoever makes and deletes accounts with it must not
+    // be able to fill a mailbox.
+    let Some(to) = email.and_then(|email| Email::parse(email).ok()) else {
+        return;
+    };
+    if throttles.farewell_attempt(to.as_str(), now).is_none() {
+        // Without a mailer, or with a full queue, there is no mail; the deletion does not depend on it.
+        let _queued = state.mailer().submit_deleted(DeletedJob {
+            user_id: user.id,
+            to,
+            login: user.login.clone(),
+            at: now,
+        });
+    }
+}
+
+async fn delete_own_inner(state: &AppState, request: Request<Body>) -> Result<Response, Problem> {
+    let (parts, _body) = request.into_parts();
+    let user = caller(&parts)?;
+    let ctx = write_context(state, &parts)?;
+    let dry_run = ctx.dry_run;
+    let in_job = state.clone();
+    let deleted = write(state, &parts, move |db| {
+        let outcome = db.delete_own_account(user.id, &ctx);
+        answer(outcome, &user.login, ctx.dry_run, |deleted| {
+            forget(&in_job, deleted, ctx.now);
+        })
+    })
+    .await?;
+    let mut response = Json(deleted).into_response();
+    if !dry_run {
+        clear_cookies(&mut response);
+    }
+    Ok(response)
+}
+
+/// `DELETE /api/v1/account`.
+#[utoipa::path(
+    delete,
+    path = "/api/v1/account",
+    tag = "account",
+    operation_id = "deleteAccount",
+    params(
+        ("dry_run" = Option<bool>, Query, description = "Report what would go, delete nothing"),
+        ("X-CSRF-Token" = Option<String>, Header, description = "The CSRF token from GET /api/v1/auth/session (required for browser sessions)"),
+    ),
+    responses(
+        (status = 200, description = "The account and everything stored about it is gone, for good (or a dry run); both cookies are deleted. A last mail says so when the instance sends mail. Copies in backups are the operator's", body = AccountDeleted),
+        (status = 400, description = "Malformed query", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 401, description = "Not authenticated", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 403, description = "The session needs a step-up (step-up-required), the caller is an API token, or the Origin or CSRF check failed", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 409, description = "The account is the last usable admin (last-admin)", body = ProblemBody, content_type = "application/problem+json"),
+    ),
+)]
+pub async fn delete_account(State(state): State<AppState>, request: Request<Body>) -> Response {
+    delete_own_inner(&state, request)
+        .await
+        .unwrap_or_else(IntoResponse::into_response)
+}
+
+async fn delete_user_inner(
+    state: &AppState,
+    login: String,
+    request: Request<Body>,
+) -> Result<Response, Problem> {
+    let (parts, _body) = request.into_parts();
+    let own_id = caller(&parts)?.id;
+    let ctx = write_context(state, &parts)?;
+    let preconditions = preconditions(&parts.headers)?;
+    let in_job = state.clone();
+    let deleted = write(state, &parts, move |db| {
+        delete_person(db, &login, Some(own_id), &preconditions, &ctx, |deleted| {
+            forget(&in_job, deleted, ctx.now)
+        })
+    })
+    .await?;
+    Ok(Json(deleted).into_response())
+}
+
+/// `DELETE /api/v1/admin/users/{login}`.
+#[utoipa::path(
+    delete,
+    path = "/api/v1/admin/users/{login}",
+    tag = "admin",
+    operation_id = "deleteUser",
+    params(
+        ("login" = String, Path, description = "The person's login name"),
+        ("dry_run" = Option<bool>, Query, description = "Report what would go, delete nothing"),
+        ("If-Match" = Option<String>, Header, description = "Delete only if the current ETag matches"),
+        ("X-CSRF-Token" = Option<String>, Header, description = "The CSRF token from GET /api/v1/auth/session (required for browser sessions)"),
+    ),
+    responses(
+        (status = 200, description = "The account and everything stored about it is gone, for good (or a dry run). Its login name is free again. Service accounts stay: service_accounts_to_check names those to look at when it was an admin", body = AccountDeleted),
+        (status = 400, description = "Malformed header or query", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 401, description = "Not authenticated", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 403, description = "The account lacks the permission admin:users:write, the session needs a step-up (step-up-required), the caller is an API token, or the Origin or CSRF check failed", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 404, description = "No person has this login name", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 409, description = "It is the last usable admin (last-admin), or the caller's own account (own-account)", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 412, description = "If-Match failed", body = ProblemBody, content_type = "application/problem+json"),
+    ),
+)]
+pub async fn delete_user(
+    State(state): State<AppState>,
+    Path(login): Path<String>,
+    request: Request<Body>,
+) -> Response {
+    delete_user_inner(&state, login, request)
+        .await
+        .unwrap_or_else(IntoResponse::into_response)
+}

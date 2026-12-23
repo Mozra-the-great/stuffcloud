@@ -54,6 +54,7 @@ What is over is removed every 10 minutes.
 | Where | What | Until |
 |---|---|---|
 | Memory of the app | client addresses: failed logins 1 hour, registrations and requests for a reset link 6 hours; up to 16 addresses an account logged in from, 30 days | those times, a restart, or for the known addresses the deletion |
+| Memory of the app | how often a copy of the account was asked for | 6 hours after the last one, or the deletion |
 | Memory of the app | hash of the address of a deleted account, so that nobody can have mails sent to it again and again | 24 hours |
 | The last mail | says that the account was deleted; its address is only in memory after the deletion | delivered, or 22 minutes |
 | Free space of the database file, write-ahead log | old pages | rewritten within about 10 minutes after a deletion while the app runs, or 10 minutes after its next start; later while another program reads the database |

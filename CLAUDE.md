@@ -51,7 +51,9 @@ crates/db/      SQLite (rusqlite, WAL): migrations/ + runner, resource store, au
                 sign_in_changes.rs (what the owner is told about a changed way to log in or API token: written in the transaction of the change, limits per kind, due mails and their retries, accounts take turns; ADR 0040, ADR 0042),
                 admin_accounts.rs (what an admin does with persons: list, role, disabling; the last usable admin stays;
                 `is_disabled` guards every start of a session and every token write; ADR 0033),
-                audit_log.rs (pages of the audit log with filters, the purge by age),
+                audit_log.rs (pages of the audit log with filters, the purge by age), account_data.rs (`TABLES`: every column, what the
+                export does with it, whose the row is; a new table or column is added there), account_deletion.rs (deleting a
+                person, cleaning the file afterwards; ADR 0045),
                 files.rs (database files owner-only on Unix, `exposed_files` for the warning at `serve`)
 crates/mail/    optional mailer, delivery side (lettre): message.rs (the message, injection-proof), transport.rs
                 (`Transport` seam, errors without server text, `Recording` for tests), smtp.rs (STARTTLS/TLS with
@@ -72,7 +74,7 @@ crates/app/     LAN API (axum): config (env + _FILE), resource conventions (reso
                 the routes and the CLI), token_api.rs (their routes), secrets.rs (the vault: the only place that reads the
                 secrets key, draws a nonce and decrypts), secrets_api.rs (status, rewrap), ceremonies.rs (open passkey ceremonies, in memory, each answered once),
                 passkeys.rs (relying party, passkey operations shared by routes and CLI), passkey_api.rs (their routes), cli_passkeys.rs, sign_in_changes.rs (what changed about the own login: route + CLI; the mails are sent by mail.rs), admin_accounts.rs (the accounts of persons for an
-                admin, shared by the routes and `cli_user.rs`), audit_api.rs (reading the audit log, shared with `cli_audit.rs`), health/metrics, telemetry, bootstrap (+ the bootstrap token),
+                admin, shared by the routes and `cli_user.rs`), audit_api.rs (reading the audit log, shared with `cli_audit.rs`), account_data.rs (the export, sent while it is read), account_deletion.rs (ADR 0045), health/metrics, telemetry, bootstrap (+ the bootstrap token),
                 OpenAPI (utoipa), CLI (`serve`, `healthcheck`, `openapi`, `permissions`, `reset-link`, `2fa-status`, `2fa-reset`, `sign-in-changes`,
                 `token ...`, `service-account ...`, `passkey ...`, `user ...`, `settings get|put|delete <group>`, `invitation list|create|revoke`, `audit list`, `secrets generate-key|status|rewrap`; cli_token_tests.rs, cli_user_tests.rs: their tests + the CLI/OpenAPI parity of tokens);
                 tests/integration (router, auth: cookies/CSRF of every route, authz: permission matrix of
@@ -114,7 +116,7 @@ scripts/ci/     label script (opt-in via LABELS_ENABLED), npm license gate (lice
 changelog.d/    one changelog fragment per PR, collected into CHANGELOG.md at a release; README.md: format and rules
 compose.dev.yml local dev stack (Caddy, app, Mailpit; `edge` joins with H-19); docker/caddy/
                 Caddyfile.dev, placeholder site, Dockerfile (web build baked in); .env.example
-docs/           SPEC.md, ACCESSIBILITY.md (a11y gate, keyboard map), adr/ (architecture decision
+docs/           SPEC.md, ACCOUNT-DATA.md (what is stored about an account, table by table; a test compares it), ACCESSIBILITY.md (a11y gate, keyboard map), adr/ (architecture decision
                 records), api/ (openapi.json generated from `app`, problems.md: the problem types),
                 security/hosting.md (threat model, header sets and content-type table; a change there changes code and tests in the same PR),
                 THIRD-PARTY.md (generated),

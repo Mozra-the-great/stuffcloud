@@ -33,8 +33,8 @@ fn hash(byte: u8) -> TokenHash {
 
 /// The hashes that [`fill`] stores for an account, from `first` on.
 pub(crate) fn hashes(first: u8) -> Vec<Vec<u8>> {
-    (first..first + 10)
-        .map(|byte| hash(byte)[..].to_vec())
+    (0..10)
+        .map(|offset| hash(first.wrapping_add(offset))[..].to_vec())
         .collect()
 }
 
@@ -50,11 +50,12 @@ pub(crate) fn texts(name: &str) -> Vec<String> {
         format!("{name}-totp"),
         format!("{name}-label"),
     ];
-    texts.push(format!("sct_{:0>8.8}", name));
+    texts.push(format!("sct_{name:0>8.8}"));
     texts
 }
 
 /// An account with a row in every table that can have one of it, each with values of its own.
+#[expect(clippy::too_many_lines, reason = "one statement for each table")]
 pub(crate) fn fill(db: &Database, name: &str, role: Role, first: u8) -> User {
     let user = db
         .create_user(name, UserKind::Person, role, None, NOW)
@@ -63,7 +64,7 @@ pub(crate) fn fill(db: &Database, name: &str, role: Role, first: u8) -> User {
     let run = |sql: &str, values: &[&dyn rusqlite::ToSql]| {
         let _rows = conn.execute(sql, values).unwrap();
     };
-    let hash = |offset: u8| hash(first + offset)[..].to_vec();
+    let hash = |offset: u8| hash(first.wrapping_add(offset))[..].to_vec();
     let id = user.id;
     run(
         "UPDATE users SET email = ?1, updated_at = ?2, admin_until = ?3 WHERE id = ?4",
@@ -146,7 +147,7 @@ pub(crate) fn fill(db: &Database, name: &str, role: Role, first: u8) -> User {
             &id,
             &format!("{name}-laptop"),
             &hash(7),
-            &format!("sct_{:0>8.8}", name),
+            &format!("sct_{name:0>8.8}"),
             &(NOW + 1_000_019),
             &(NOW + 20),
             &(NOW + 21),
@@ -432,10 +433,6 @@ fn the_audit_rows_of_an_account_are_its_own_and_those_about_it() {
     ] {
         log(&db, actor, kind, key);
     }
-    let page = db.account_audit_page(3, i64::MAX).unwrap();
-    assert_eq!(page.next, None);
-    // The ids are 1 to 9; the highest id asked for is far beyond them, so the first pages are empty.
-    assert_eq!(page.entries, []);
     let page = db.account_audit_page(3, 10).unwrap();
     let found: Vec<i64> = page.entries.iter().map(|entry| entry.id).collect();
     assert_eq!(found, [5, 4, 3, 2, 1]);

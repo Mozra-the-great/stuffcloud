@@ -51,6 +51,7 @@ stuffcloud is, an ADR says *why* a core choice was made and what it costs.
 | [0040](0040-notices-of-sign-in-changes.md) | The owner of an account is told by mail and on the account page when a way to log in changes; limits per kind of change | Partly superseded by ADR 0042 (decision 1, API tokens are told too; decisions 7 and 8, the delivery) | 2026-12-23 |
 | [0041](0041-second-step-with-a-wrong-passkey.md) | A wrong passkey after the right password has an audit row that nothing holds back, and the fifth ends the password step | Accepted | 2026-12-23 |
 | [0042](0042-notices-of-tokens-and-their-delivery.md) | New and widened API tokens are told too; notices wait in the database and nobody else can delay them; a passkey is renamed only with a step-up; the last usable second factor stays | Accepted | 2026-12-23 |
+| [0045](0045-export-and-deletion-of-an-account.md) | A copy of an account as one JSON document, and its deletion: one list of every column, audit rows stay with a number that leads to nobody, the login name is free at once | Accepted | 2026-12-24 |
 
 ADRs 0001 to 0007 were written together (2026-11-16, issue
 [#8](https://github.com/Mozra-the-great/stuffcloud/issues/8)) from decisions that had already

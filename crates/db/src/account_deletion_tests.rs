@@ -276,16 +276,13 @@ fn the_last_usable_admin_stays_and_no_admin_deletes_the_own_account_as_one() {
             .unwrap(),
         PersonDeletion::OwnAccount
     );
-    let robot = db
+    let service = db
         .create_user("robot", UserKind::Service, Role::Admin, None, NOW)
         .unwrap();
     // As its owner it goes, now that there is another one; its service accounts are named, and stay.
-    let deleted = match db.delete_own_account(wanda.id, &ctx(false)).unwrap() {
-        PersonDeletion::Deleted(deleted) => deleted,
-        _ => panic!("the account was not deleted"),
-    };
+    let deleted = gone(db.delete_own_account(wanda.id, &ctx(false)).unwrap());
     assert_eq!(deleted.service_accounts_to_check, ["robot"]);
-    assert_eq!(db.user(robot.id).unwrap(), Some(robot));
+    assert_eq!(db.user(service.id).unwrap(), Some(service));
     assert_eq!(delete(&db, ROOT, false), PersonDeletion::LastAdmin);
 }
 
@@ -490,7 +487,7 @@ proptest! {
             .enumerate()
             .map(|(index, (byte, admin))| {
                 let role = if *admin { Role::Admin } else { Role::User };
-                (index, (fill(&db, &format!("person-{index}"), role, 1 + byte * 12), *admin))
+                (index, (fill(&db, &format!("person-{index}"), role, byte.wrapping_mul(12)), *admin))
             })
             .collect();
         for (who, how, dry_run) in steps {

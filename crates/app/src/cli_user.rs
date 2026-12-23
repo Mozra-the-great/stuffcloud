@@ -2,6 +2,8 @@
 //! documents and rules as the API ([`crate::admin_accounts`]), except that the operator has no
 //! account and so no own one to protect; the last usable admin stays here too.
 
+use std::io::Write;
+
 use stuffcloud_core::admin_account::{AccountQuery, AccountState, AdminAccountSpec, PARAMETERS};
 use stuffcloud_core::list_query::Parameter;
 use stuffcloud_core::session::Role;
@@ -9,6 +11,7 @@ use stuffcloud_db::Preconditions;
 
 use crate::admin_accounts;
 use crate::cli::{CommandError, Opener, json, operator_context, problem_text};
+use crate::{account_data, account_deletion};
 
 /// The arguments of a command with a list: words, the filters of the list and `--dry-run`.
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -79,12 +82,41 @@ pub(crate) fn work(open: &Opener<'_>, args: &[String]) -> Result<String, Command
                 .map_err(failed)?,
             )
         }
+        (["delete", login], [], dry_run) => json(
+            &account_deletion::delete_person(
+                &(open.write)()?,
+                login,
+                None,
+                &Preconditions::default(),
+                &operator_context(dry_run),
+                |_deleted| (),
+            )
+            .map_err(failed)?,
+        ),
         (["allow-reset-links", login], [], dry_run) => json(
             &admin_accounts::allow_reset_links(&(open.write)()?, login, &operator_context(dry_run))
                 .map_err(failed)?,
         ),
         _ => Err(CommandError::Usage),
     }
+}
+
+/// `user export <login>`: the copy of the account, written while it is read.
+pub(crate) fn export(
+    open: &Opener<'_>,
+    login: &str,
+    out: &mut dyn Write,
+) -> Result<(), CommandError> {
+    let failed = |problem| CommandError::Failed(problem_text(&problem));
+    let db = (open.write)()?;
+    let mut pieces =
+        account_data::begin_for(&db, login, &operator_context(false)).map_err(failed)?;
+    while let Some(piece) = pieces.next_piece(&db).map_err(failed)? {
+        out.write_all(piece.as_bytes())
+            .map_err(|error| format!("the copy is not complete: {error}"))?;
+    }
+    writeln!(out).map_err(|error| format!("the copy is not complete: {error}"))?;
+    Ok(())
 }
 
 #[cfg(test)]

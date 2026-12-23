@@ -738,7 +738,7 @@ configuration can be managed as code.
   token has a pace of 10 requests a second, up to 300 at once (429 beyond). Service accounts are
   `/api/v1/admin/service-accounts/{login}` (`admin:users:*`, the writable shape is the role);
   deleting one revokes its tokens. Persons are `/api/v1/admin/users/{login}` (ADR 0033; the writable
-  shape is the role and the state; `PUT` never creates one).
+  shape is the role and the state; `PUT` never creates one, `DELETE` deletes the account with its data, ADR 0045).
 - Provenance (#299, ADR 0023 addendum): a token made by a token records it (`meta.issued_by`, the
   issuer's `meta.id`); revoking or rotating the issuer, or narrowing it below what a child holds
   (fewer scopes, an earlier expiry), revokes the children and what they made, and the answer
@@ -860,7 +860,9 @@ zones:
   directory: grant it to the service account only. Keep a restored backup at 0600 too. A second
   process that opens the database (the planned `edge`, ADR 0006) runs as the same user, or the
   operator widens the mode knowingly and accepts the warning. Built-in **per-user export**
-  (ZIP of sites and account data) and account deletion.
+  (the account data as one JSON document; a ZIP with the sites when they exist) and account deletion
+  ([ADR 0045](adr/0045-export-and-deletion-of-an-account.md)); a deletion does not reach backups. What is stored about an account and for
+  how long: [ACCOUNT-DATA.md](ACCOUNT-DATA.md).
 - Observability: `/healthz` (liveness), `/readyz` (database ready), Prometheus metrics
   (`/metrics`, OpenMetrics), structured logs **without IP
   addresses**, optional OpenTelemetry tracing, **Wazuh integration** via log
@@ -928,7 +930,7 @@ zones:
   every navigation; 404, error and offline states (ADR 0011).
 - No third-party trackers or analytics; no IP storage; only technically necessary
   cookies (no consent banner); privacy-policy template included; data export and
-  deletion on request.
+  deletion by the person (`POST /api/v1/account/export`, `DELETE /api/v1/account`, ADR 0045).
 
 ## 14. Quality, CI and testing
 

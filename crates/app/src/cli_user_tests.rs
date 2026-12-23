@@ -389,7 +389,11 @@ fn what_is_no_command_prints_the_usage() {
         &["user", "get", "alice", "--role", "user"],
         &["user", "put", "alice", "admin"],
         &["user", "put", "alice", "admin", "active", "--limit", "1"],
-        &["user", "delete", "alice"],
+        &["user", "delete"],
+        &["user", "delete", "alice", "--limit", "1"],
+        &["user", "delete", "alice", "bob"],
+        &["user", "export"],
+        &["user", "export", "alice", "--dry-run"],
         &["user", "allow-reset-links"],
         &["user", "allow-reset-links", "alice", "--limit", "1"],
     ] {
@@ -400,8 +404,76 @@ fn what_is_no_command_prints_the_usage() {
     }
 }
 
+#[test]
+fn the_operator_exports_an_account() {
+    let (_dir, env, db) = instance();
+    let copy = ok(&["user", "export", "alice"], &env);
+    assert_eq!(copy["format"], 1);
+    assert_eq!(copy["profile"]["login"], "alice");
+    assert_eq!(copy["profile"]["email"], "alice@example.com");
+    assert_eq!(copy["audit_log"][0]["action"], "user.exported");
+    assert_eq!(copy["audit_log"][0]["by"], "server");
+    assert!(!copy.to_string().contains("stored-password"));
+    let exported = |db: &Database| {
+        let log = db.audit_log().unwrap();
+        log.iter()
+            .filter(|row| row.action == "user.exported")
+            .count()
+    };
+    assert_eq!(exported(&db), 1);
+    assert_eq!(
+        failed(&["user", "export", "nobody"], &env),
+        "stuffcloud-app: not found: no person has the login name \"nobody\""
+    );
+    // A pipe that closes is a copy that is not whole.
+    let args = ["user", "export", "alice"].map(str::to_owned);
+    let mut err = Vec::new();
+    let code = run(&args, &env, &mut Closed, &mut err);
+    assert_eq!(code, EXIT_FAILURE);
+    let err = String::from_utf8(err).unwrap();
+    assert!(err.contains("the copy is not complete: "), "{err}");
+}
+
+/// An output nobody reads any more.
+struct Closed;
+
+impl Write for Closed {
+    fn write(&mut self, _data: &[u8]) -> std::io::Result<usize> {
+        Err(std::io::ErrorKind::BrokenPipe.into())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+#[test]
+fn the_operator_deletes_an_account() {
+    let (_dir, env, db) = instance();
+    let alice = db.person(&Login::parse("alice").unwrap()).unwrap().unwrap();
+    let dry = ok(&["user", "delete", "alice", "--dry-run"], &env);
+    assert_eq!(dry["dry_run"], true);
+    assert_eq!(dry["deleted"]["email"], "alice@example.com");
+    assert!(db.user(alice.user.id).unwrap().is_some());
+    let gone = ok(&["user", "delete", "alice"], &env);
+    assert_eq!(gone["dry_run"], false);
+    assert_eq!(gone["login"], "alice");
+    assert_eq!(db.user(alice.user.id).unwrap(), None);
+    for (name, wanted) in [
+        ("alice", "no person has the login name \"alice\""),
+        (
+            "root",
+            "\"root\" is the only active admin with a password; make another person an admin first",
+        ),
+    ] {
+        let refused = failed(&["user", "delete", name], &env);
+        assert!(refused.ends_with(wanted), "{refused}");
+    }
+}
+
 /// Every operation on the accounts of persons, and the host command that does it.
-const PARITY: [(&str, &str); 4] = [
+const PARITY: [(&str, &str); 5] = [
+    ("deleteUser", "user delete <login>"),
     ("listUsers", "user list ["),
     ("getUser", "user get <login>"),
     ("putUser", "user put <login> <role> <state>"),
@@ -423,7 +495,12 @@ fn every_account_operation_has_a_host_command() {
     let covered: BTreeSet<String> = PARITY.iter().map(|(id, _)| (*id).to_owned()).collect();
     assert_eq!(documented, covered);
     let (_code, usage, _err) = call(&["help"], &MapEnvironment::default());
-    for (id, command) in PARITY {
+    // What a person does with the own account, the operator does for them.
+    let own = [
+        ("deleteAccount", "user delete <login>"),
+        ("exportAccount", "user export <login>"),
+    ];
+    for (id, command) in PARITY.into_iter().chain(own) {
         assert!(usage.contains(command), "{id}: {command}");
     }
 }

@@ -108,7 +108,7 @@
   .frame {
     display: flex;
     flex-direction: column;
-    max-width: 1240px;
+    max-width: var(--k-width-page);
     min-height: 100vh;
     margin: 0 auto;
     border-left: 1px solid var(--k-line);

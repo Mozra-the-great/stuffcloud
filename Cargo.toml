@@ -100,6 +100,18 @@ print_stdout = "warn"
 print_stderr = "warn"
 allow_attributes_without_reason = "warn"
 
+# The build of `cargo mutants` (`.cargo/mutants.toml`): the test profile (same code, same overflow
+# checks), only cheaper. Every mutant rebuilds a crate and what depends on it, so the build keeps its
+# incremental state and writes no debug data; the dependencies are built once and optimised,
+# which makes the tests that hash and open databases faster.
+[profile.mutants]
+inherits = "test"
+debug = 0
+incremental = true
+
+[profile.mutants.package."*"]
+opt-level = 1
+
 [profile.release]
 # Integer overflow is a bug, not a wrap-around, in release builds too.
 overflow-checks = true

@@ -626,7 +626,7 @@
     padding: 0;
     list-style: none;
     width: 100%;
-    max-width: var(--sc-content-width);
+    max-width: var(--k-width-content);
   }
 
   li {

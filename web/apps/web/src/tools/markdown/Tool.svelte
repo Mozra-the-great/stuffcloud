@@ -154,7 +154,7 @@
 
   .note {
     margin: 0;
-    max-width: 760px;
+    max-width: var(--k-width-content);
     font: 13px/1.5 var(--k-font-mono);
     color: var(--k-fg-muted);
   }

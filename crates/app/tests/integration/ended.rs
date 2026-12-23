@@ -201,13 +201,12 @@ async fn scene() -> Scene {
             EPOCH,
         )
         .unwrap();
-    app.sql(&format!(
+    app.sql(
         "INSERT INTO passkeys (user_id, public_id, credential_id, public_key, user_handle, rp_id,
              name, sign_count, backup_eligible, backed_up, transports, created_at, updated_at)
-         VALUES ({}, '0000000000000000000000000000000a', x'01', x'02', zeroblob(64),
-             'app.example.com', 'Phone', 0, 1, 1, '', 0, 0)",
-        user.id
-    ));
+         SELECT id, '0000000000000000000000000000000a', x'01', x'02', zeroblob(64),
+             'app.example.com', 'Phone', 0, 1, 1, '', 0, 0 FROM users WHERE login = 'alice'",
+    );
     let admin = app.session_for(user.id);
     for group in declared_routes() {
         if group.method == Method::PUT && group.path.starts_with("/api/v1/settings/") {

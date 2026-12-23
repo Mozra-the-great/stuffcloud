@@ -275,7 +275,11 @@ describe('the second step', () => {
     expect(document.activeElement).toBe(codeField());
     expect(codeField().autocomplete).toBe('one-time-code');
     expect(codeField().inputMode).toBe('numeric');
-    expect(codeField().placeholder).toBe('000-000');
+    // Six cells, shown as 000-000, that only the eye sees: the one field says it all.
+    const cells = [...must(codeField().parentElement).querySelectorAll('span')];
+    expect(cells.map((cell) => cell.textContent.trim())).toEqual(['', '', '', '-', '', '', '']);
+    expect(cells.every((cell) => cell.getAttribute('aria-hidden') === 'true')).toBe(true);
+    expect(codeField().getAttribute('aria-describedby')).not.toBeNull();
     expect(must(codeField().form).method).toBe('post');
   });
 
@@ -292,6 +296,14 @@ describe('the second step', () => {
       code: '123456',
     });
     expect(screen.queryByText(/recovery code\. /)).toBeNull();
+  });
+
+  it('waits for the button or Enter, also with all six digits, and takes no other characters', async () => {
+    const { server, user } = await toSecondStep();
+    await user.type(codeField(), 'a1b2-3 456789');
+    expect(codeField().value).toBe('123456');
+    await settle();
+    expect(server.operations()).not.toContain(CONFIRM);
   });
 
   it('spends no attempt on a text that cannot be a code', async () => {

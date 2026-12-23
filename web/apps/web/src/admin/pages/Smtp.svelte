@@ -28,10 +28,15 @@
   });
 
   /** Who gets a password that is typed in: somebody else may have changed the server (#383). */
-  function receiver({ host, port, security }: SmtpDraft): string {
-    return host.trim() === ''
+  function receiver(draft: SmtpDraft): string {
+    const { host, security } = smtp.toValue(draft);
+    return host === ''
       ? ''
-      : t('admin.smtp.valueHint', { host, port, security: t(SECURITY_TEXTS[security]) });
+      : t('admin.smtp.valueHint', {
+          host,
+          port: draft.port,
+          security: t(SECURITY_TEXTS[security]),
+        });
   }
 
   function passwordOptions(

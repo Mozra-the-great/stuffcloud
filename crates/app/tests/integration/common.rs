@@ -233,6 +233,23 @@ impl TestApp {
         )
     }
 
+    /// A test app at the address `origin`, with the production policy and a clock that stands
+    /// still.
+    pub(crate) fn at(origin: &str) -> Self {
+        let frozen = SteppingClock {
+            offset: AtomicI64::new(0),
+            step: 0,
+        };
+        Self::build_at(
+            origin,
+            Policy::Production,
+            Limits::default(),
+            frozen,
+            MailMode::Off,
+            "",
+        )
+    }
+
     pub(crate) fn with_limits(policy: Policy, limits: Limits) -> Self {
         Self::build(policy, limits, SteppingClock::default())
     }
@@ -273,16 +290,36 @@ impl TestApp {
         mail_mode: MailMode,
         proxies: &str,
     ) -> Self {
+        Self::build_at(APP_ORIGIN, policy, limits, clock, mail_mode, proxies)
+    }
+
+    fn build_at(
+        origin: &str,
+        policy: Policy,
+        limits: Limits,
+        clock: SteppingClock,
+        mail_mode: MailMode,
+        proxies: &str,
+    ) -> Self {
         let dir = tempfile::tempdir().unwrap();
         let place = (dir, Arc::new(clock));
-        Self::build_at(place, policy, limits, mail_mode, proxies, vault(&KEYS))
+        Self::start(
+            place,
+            origin,
+            policy,
+            limits,
+            mail_mode,
+            proxies,
+            vault(&KEYS),
+        )
     }
 
     /// The app started again on the same data with another key file, as an operator would. It has
     /// a mailer as [`TestApp::with_mail`] has.
     pub(crate) fn restarted(self, keys: Vault) -> Self {
-        Self::build_at(
+        Self::start(
             (self.dir, self.clock),
+            APP_ORIGIN,
             Policy::Production,
             Limits::default(),
             MailMode::Working(
@@ -293,8 +330,9 @@ impl TestApp {
         )
     }
 
-    fn build_at(
+    fn start(
         (dir, clock): (tempfile::TempDir, Arc<SteppingClock>),
+        origin: &str,
         policy: Policy,
         limits: Limits,
         mail_mode: MailMode,
@@ -326,7 +364,7 @@ impl TestApp {
             shared_clock,
             limits,
             AuthSettings {
-                app_origin: Origin::parse(APP_ORIGIN.as_bytes()).unwrap(),
+                app_origin: Origin::parse(origin.as_bytes()).unwrap(),
                 timeouts: TIMEOUTS,
                 max_sessions: 10,
             },

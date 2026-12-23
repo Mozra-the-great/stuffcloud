@@ -17,6 +17,60 @@ export interface paths {
         readonly patch?: never;
         readonly trace?: never;
     };
+    readonly "/api/v1/account/passkeys": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        /** `GET /api/v1/account/passkeys`. */
+        readonly get: operations["listPasskeys"];
+        readonly put?: never;
+        /** `POST /api/v1/account/passkeys`. */
+        readonly post: operations["addPasskey"];
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/api/v1/account/passkeys/{id}": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        /** `GET /api/v1/account/passkeys/{id}`. */
+        readonly get: operations["getPasskey"];
+        /** `PUT /api/v1/account/passkeys/{id}`. */
+        readonly put: operations["putPasskey"];
+        readonly post?: never;
+        /** `DELETE /api/v1/account/passkeys/{id}`. */
+        readonly delete: operations["deletePasskey"];
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/api/v1/account/passkeys/options": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        readonly put?: never;
+        /** `POST /api/v1/account/passkeys/options`. */
+        readonly post: operations["beginPasskeyRegistration"];
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
     readonly "/api/v1/account/password": {
         readonly parameters: {
             readonly query?: never;
@@ -330,6 +384,40 @@ export interface paths {
         readonly patch?: never;
         readonly trace?: never;
     };
+    readonly "/api/v1/auth/passkey": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        readonly put?: never;
+        /** `POST /api/v1/auth/passkey`. */
+        readonly post: operations["loginPasskey"];
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/api/v1/auth/passkey/options": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        readonly put?: never;
+        /** `POST /api/v1/auth/passkey/options`. */
+        readonly post: operations["beginPasskeyLogin"];
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
     readonly "/api/v1/auth/password-reset": {
         readonly parameters: {
             readonly query?: never;
@@ -427,6 +515,40 @@ export interface paths {
         readonly put?: never;
         /** `POST /api/v1/auth/step-up`. */
         readonly post: operations["stepUp"];
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/api/v1/auth/step-up/passkey": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        readonly put?: never;
+        /** `POST /api/v1/auth/step-up/passkey`. */
+        readonly post: operations["stepUpPasskey"];
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/api/v1/auth/step-up/passkey/options": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        readonly put?: never;
+        /** `POST /api/v1/auth/step-up/passkey/options`. */
+        readonly post: operations["beginPasskeyStepUp"];
         readonly delete?: never;
         readonly options?: never;
         readonly head?: never;
@@ -698,6 +820,69 @@ export interface components {
              */
             readonly season: components["schemas"]["SeasonChoice"];
         };
+        /** @description The answer of an authenticator that signed (`AuthenticatorAssertionResponseJSON`). */
+        readonly AssertionAnswer: {
+            /** @description The authenticator data, base64url. */
+            readonly authenticatorData: string;
+            /** @description The client data, base64url. */
+            readonly clientDataJSON: string;
+            /** @description The signature, base64url. */
+            readonly signature: string;
+            /** @description The user handle, base64url: how a login without a name finds the account. */
+            readonly userHandle?: string | null;
+        };
+        /** @description The answer of an authenticator that made a passkey (`AuthenticatorAttestationResponseJSON`). */
+        readonly AttestationAnswer: {
+            /** @description The attestation object, base64url. */
+            readonly attestationObject: string;
+            /** @description The client data, base64url. */
+            readonly clientDataJSON: string;
+            /** @description How the authenticator can be reached; unknown names are ignored. */
+            readonly transports?: readonly string[];
+        };
+        /** @description What the authenticator has to be able to do. */
+        readonly AuthenticatorRequirements: {
+            /** @description Always `true`: the same for browsers that know only this member. */
+            readonly requireResidentKey: boolean;
+            /** @description Always `required`: the login does not ask for a name. */
+            readonly residentKey: string;
+            /** @description Always `required`: a PIN, a fingerprint or a face. */
+            readonly userVerification: string;
+        };
+        /**
+         * @description `PublicKeyCredentialCreationOptionsJSON`: hand it to
+         *     `PublicKeyCredential.parseCreationOptionsFromJSON()`.
+         */
+        readonly CreationOptions: {
+            /** @description Always `none`: we do not ask who made the authenticator. */
+            readonly attestation: string;
+            /** @description What the authenticator has to be able to do. */
+            readonly authenticatorSelection: components["schemas"]["AuthenticatorRequirements"];
+            /** @description The challenge, base64url. */
+            readonly challenge: string;
+            /** @description The passkeys the account has: an authenticator with one of them makes no second one. */
+            readonly excludeCredentials: readonly components["schemas"]["CredentialReference"][];
+            /** @description The key types, the preferred first. */
+            readonly pubKeyCredParams: readonly components["schemas"]["KeyParameters"][];
+            /** @description The relying party. */
+            readonly rp: components["schemas"]["RelyingPartyEntity"];
+            /**
+             * Format: int64
+             * @description Milliseconds the browser waits.
+             */
+            readonly timeout: number;
+            /** @description The account. */
+            readonly user: components["schemas"]["PasskeyUser"];
+        };
+        /** @description A passkey the browser is told about. */
+        readonly CredentialReference: {
+            /** @description The credential id, base64url. */
+            readonly id: string;
+            /** @description How its authenticator can be reached. */
+            readonly transports: readonly string[];
+            /** @description Always `public-key`. */
+            readonly type: string;
+        };
         /** @description `DELETE /api/v1/auth/sessions`. */
         readonly EndedSessions: {
             /**
@@ -803,6 +988,13 @@ export interface components {
              */
             readonly mail: boolean;
             /**
+             * @description Whether passkeys work at the app address: not when it is an IP address, or `http` anywhere
+             *     but on localhost.
+             *     Always sent; optional in the schema because it came later (a client reads a missing one as
+             *     no passkeys).
+             */
+            readonly passkeys?: boolean;
+            /**
              * @description The shortest new password the instance takes, in characters (8 to 128, set by the
              *     operator with `STUFFCLOUD_PASSWORD_MIN_LENGTH`). The other rules of a new password show
              *     only in the answer to it.
@@ -880,6 +1072,17 @@ export interface components {
              */
             readonly id: number;
         };
+        /** @description A key type a new passkey may have. */
+        readonly KeyParameters: {
+            /**
+             * Format: int64
+             * @description The COSE number of the algorithm.
+             * @example -7
+             */
+            readonly alg: number;
+            /** @description Always `public-key`. */
+            readonly type: string;
+        };
         /** @description How many secrets are encrypted under a key. */
         readonly KeyStatus: {
             /** @description Whether the key is in the key file. Secrets under a key that is not are unavailable. */
@@ -907,6 +1110,154 @@ export interface components {
             readonly login: string;
             /** @description The password. */
             readonly password: string;
+        };
+        /** @description A new passkey as `PublicKeyCredential.toJSON()` returns it; other members are ignored. */
+        readonly NewCredential: {
+            /** @description The credential id, base64url. */
+            readonly id: string;
+            /** @description What the authenticator answered. */
+            readonly response: components["schemas"]["AttestationAnswer"];
+            /**
+             * @description Always `public-key`.
+             * @example public-key
+             */
+            readonly type: string;
+        };
+        /** @description `POST /api/v1/account/passkeys`: the new passkey and the new CSRF token of the session. */
+        readonly PasskeyAdded: {
+            /**
+             * @description Send this in the `X-CSRF-Token` header of every write from now on; the matching cookie
+             *     is set by this answer. The CSRF token of the request no longer works.
+             * @example 0f1e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c4b5a69788796a5b4c3d2e1f0
+             */
+            readonly csrf_token: string;
+            /** @description The passkey. */
+            readonly passkey: components["schemas"]["PasskeyDocument"];
+            readonly recovery_codes?: components["schemas"]["RecoveryCodes"] | null;
+        };
+        /**
+         * @description `POST /api/v1/auth/passkey` and `POST /api/v1/auth/step-up/passkey`: the signature that
+         *     finishes the ceremony.
+         */
+        readonly PasskeyAssertionRequest: {
+            /** @description The `ceremony` of the options. */
+            readonly ceremony: string;
+            /** @description What `navigator.credentials.get()` returned, as `toJSON()` writes it. */
+            readonly credential: components["schemas"]["SignedCredential"];
+        };
+        /** @description `GET /api/v1/account/passkeys/{id}`: never a key. */
+        readonly PasskeyDocument: components["schemas"]["PasskeySpec"] & {
+            /** @description What the server adds. */
+            readonly meta: components["schemas"]["PasskeyMeta"];
+        };
+        /** @description `GET /api/v1/account/passkeys`. */
+        readonly PasskeyList: {
+            /** @description The passkeys, oldest first. */
+            readonly passkeys: readonly components["schemas"]["PasskeyDocument"][];
+        };
+        /** @description `POST /api/v1/auth/passkey/options`: starts a login with a passkey. */
+        readonly PasskeyLoginOptionsRequest: {
+            /**
+             * @description The challenge of the password step (the 202 answer of `POST /api/v1/auth/login`), when the
+             *     passkey is its second step. Left out for a login with a passkey alone.
+             */
+            readonly challenge?: string | null;
+        };
+        /** @description What the server says about a passkey; a client cannot write it. */
+        readonly PasskeyMeta: {
+            /** @description When it was added (RFC 3339, UTC). */
+            readonly created_at: string;
+            /** @description The strong entity tag, for `If-Match`. */
+            readonly etag: string;
+            /**
+             * @description The key of the resource: 32 hexadecimal digits.
+             * @example 0f1e2d3c4b5a69788796a5b4c3d2e1f0
+             */
+            readonly id: string;
+            /** @description The last login or step-up with it (RFC 3339, UTC). */
+            readonly last_used_at?: string | null;
+            /**
+             * @description The host it was made for.
+             * @example app.example.com
+             */
+            readonly rp_id: string;
+            /**
+             * @description Whether it was synced between devices (a cloud keychain) at its last use; a passkey that is
+             *     not is lost with its device.
+             */
+            readonly synced: boolean;
+            /** @description When it was last renamed (RFC 3339, UTC). */
+            readonly updated_at: string;
+            /** @description Whether it works at the current app address: false after the host of the address changed. */
+            readonly usable: boolean;
+        };
+        /** @description The options of a registration. */
+        readonly PasskeyRegistrationOptions: {
+            /**
+             * @description Send it with the answer of the browser. It works once.
+             * @example 0f1e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c4b5a69788796a5b4c3d2e1f0
+             */
+            readonly ceremony: string;
+            /** @description When the ceremony ends (RFC 3339, UTC). */
+            readonly expires_at: string;
+            /** @description For `navigator.credentials.create()`. */
+            readonly public_key: components["schemas"]["CreationOptions"];
+        };
+        /** @description `POST /api/v1/account/passkeys`: the new passkey that finishes the registration. */
+        readonly PasskeyRegistrationRequest: {
+            /** @description The `ceremony` of the options. */
+            readonly ceremony: string;
+            /** @description What `navigator.credentials.create()` returned, as `toJSON()` writes it. */
+            readonly credential: components["schemas"]["NewCredential"];
+            /**
+             * @description What the person calls the passkey: 1 to 64 characters.
+             * @example Phone
+             */
+            readonly name: string;
+        };
+        /** @description The options of a login or a step-up. */
+        readonly PasskeyRequestOptions: {
+            /**
+             * @description Send it with the answer of the browser. It works once.
+             * @example 0f1e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c4b5a69788796a5b4c3d2e1f0
+             */
+            readonly ceremony: string;
+            /** @description When the ceremony ends (RFC 3339, UTC). */
+            readonly expires_at: string;
+            /** @description For `navigator.credentials.get()`. */
+            readonly public_key: components["schemas"]["RequestOptions"];
+        };
+        /** @description `PUT /api/v1/account/passkeys/{id}`: what can be changed about a passkey. */
+        readonly PasskeySpec: {
+            /**
+             * @description What the person calls it: 1 to 64 characters.
+             * @example Phone
+             */
+            readonly name: string;
+        };
+        /** @description The account in the options of a registration. */
+        readonly PasskeyUser: {
+            /** @description The login name. */
+            readonly displayName: string;
+            /** @description The user handle, base64url: random, the same for every passkey of the account. */
+            readonly id: string;
+            /** @description The login name, for the list of accounts of the authenticator. */
+            readonly name: string;
+        };
+        /** @description The answer to a change of a passkey. */
+        readonly PasskeyWritten: {
+            /**
+             * @description After a removal: send this in the `X-CSRF-Token` header of every write from now on; the
+             *     matching cookie is set by the answer. The CSRF token of the request no longer works.
+             */
+            readonly csrf_token?: string | null;
+            /** @description The fields that changed. */
+            readonly diff: readonly components["schemas"]["FieldChange"][];
+            /** @description Whether nothing was changed because it was a dry run. */
+            readonly dry_run: boolean;
+            readonly resource?: components["schemas"]["PasskeyDocument"] | null;
+            /** @description What happened (or would, in a dry run). */
+            readonly result: components["schemas"]["WriteChange"];
         };
         /** @description `POST /api/v1/account/password`. */
         readonly PasswordChangeRequest: {
@@ -967,6 +1318,41 @@ export interface components {
             readonly login: string;
             /** @description The password. */
             readonly password: string;
+        };
+        /** @description The relying party in the options of a registration. */
+        readonly RelyingPartyEntity: {
+            /**
+             * @description The relying party id: the host of the app address.
+             * @example app.example.com
+             */
+            readonly id: string;
+            /** @description What the browser shows: the same host. */
+            readonly name: string;
+        };
+        /**
+         * @description `PublicKeyCredentialRequestOptionsJSON`: hand it to
+         *     `PublicKeyCredential.parseRequestOptionsFromJSON()`.
+         */
+        readonly RequestOptions: {
+            /**
+             * @description The passkeys that may answer; empty for a login without a name (the browser offers those it
+             *     has).
+             */
+            readonly allowCredentials: readonly components["schemas"]["CredentialReference"][];
+            /** @description The challenge, base64url. */
+            readonly challenge: string;
+            /**
+             * @description The relying party id.
+             * @example app.example.com
+             */
+            readonly rpId: string;
+            /**
+             * Format: int64
+             * @description Milliseconds the browser waits.
+             */
+            readonly timeout: number;
+            /** @description Always `required`. */
+            readonly userVerification: string;
         };
         /**
          * @description Settings group `reserved-names`: site names nobody may claim in any zone, on top of the
@@ -1096,7 +1482,7 @@ export interface components {
             readonly challenge: string;
             /** @description When the challenge ends (RFC 3339, UTC). */
             readonly expires_at: string;
-            /** @description What the person may give: `totp` (six digits) or `recovery_code`. */
+            /** @description What the person may give, as far as the account has it: `totp` (six digits), `passkey` (start with `POST /api/v1/auth/passkey/options` and the challenge) or `recovery_code`. */
             readonly methods: readonly string[];
             /** @description Always `true`: tells this answer from a started session. */
             readonly second_factor_required: boolean;
@@ -1122,6 +1508,14 @@ export interface components {
             readonly failed_attempts: number;
             /** @description When the latest wrong code was given (RFC 3339, UTC); only while `failed_attempts` is above 0. */
             readonly last_failed_at?: string | null;
+            /**
+             * Format: int64
+             * @description How many passkeys the account has: with one, logging in needs it, or the password and a
+             *     second factor.
+             *     Always sent; optional in the schema because it came later (a client reads a missing one as
+             *     0).
+             */
+            readonly passkeys?: number;
             /** @description When the current set of recovery codes was made (RFC 3339, UTC). */
             readonly recovery_codes_generated_at?: string | null;
             /**
@@ -1271,6 +1665,21 @@ export interface components {
             readonly login: string;
             /** @description Role. */
             readonly role: components["schemas"]["Role"];
+        };
+        /**
+         * @description A signature of a passkey as `PublicKeyCredential.toJSON()` returns it; other members are
+         *     ignored.
+         */
+        readonly SignedCredential: {
+            /** @description The credential id, base64url. */
+            readonly id: string;
+            /** @description What the authenticator answered. */
+            readonly response: components["schemas"]["AssertionAnswer"];
+            /**
+             * @description Always `public-key`.
+             * @example public-key
+             */
+            readonly type: string;
         };
         /**
          * @description Settings group `signup`. A group that was never written means the default mode,
@@ -1733,6 +2142,436 @@ export interface operations {
             };
         };
     };
+    readonly listPasskeys: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description The caller's passkeys, oldest first (never a key) */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["PasskeyList"];
+                };
+            };
+            /** @description Not authenticated */
+            readonly 401: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The token lacks the scope account:read */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readonly addPasskey: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header: {
+                /** @description The CSRF token from GET /api/v1/auth/session */
+                readonly "X-CSRF-Token": string;
+            };
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        /** @description The ceremony of the options, a name, and what navigator.credentials.create() returned */
+        readonly requestBody: {
+            readonly content: {
+                readonly "application/json": components["schemas"]["PasskeyRegistrationRequest"];
+            };
+        };
+        readonly responses: {
+            /** @description Added. From now on the password alone does not log in. Every other session of the account has ended, and this session got new tokens (both cookies are set, the new CSRF token is in the body). `recovery_codes` are shown now, once, when it is the first second factor of the account */
+            readonly 201: {
+                headers: {
+                    /** @description Strong entity tag of the passkey */
+                    readonly ETag?: string;
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["PasskeyAdded"];
+                };
+            };
+            /** @description Malformed body */
+            readonly 400: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not authenticated, or the session ended while the request was handled (nothing was changed) */
+            readonly 401: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A browser session is needed (not an API token), or the Origin or CSRF check failed */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The passkey is registered already, the account has the most it may (limit-reached), or the app address cannot have passkeys (passkeys-unavailable) */
+            readonly 409: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Body too large */
+            readonly 413: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Body is not JSON */
+            readonly 415: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Invalid fields: the name, the shape of the credential, or a passkey that was refused or a ceremony that is unknown, answered, expired or of another session (field `credential`) */
+            readonly 422: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readonly getPasskey: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                /** @description The passkey's id */
+                readonly id: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description The passkey (never its key) */
+            readonly 200: {
+                headers: {
+                    /** @description Strong entity tag, for If-Match */
+                    readonly ETag?: string;
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["PasskeyDocument"];
+                };
+            };
+            /** @description Not authenticated */
+            readonly 401: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The token lacks the scope account:read */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The account has no passkey with this id */
+            readonly 404: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readonly putPasskey: {
+        readonly parameters: {
+            readonly query?: {
+                /** @description Validate and report the diff, change nothing */
+                readonly dry_run?: boolean;
+            };
+            readonly header?: {
+                /** @description Write only if the current ETag matches */
+                readonly "If-Match"?: string | null;
+                /** @description Write only if the current ETag does not match */
+                readonly "If-None-Match"?: string | null;
+                /** @description The CSRF token from GET /api/v1/auth/session (required for browser sessions) */
+                readonly "X-CSRF-Token"?: string | null;
+            };
+            readonly path: {
+                /** @description The passkey's id */
+                readonly id: string;
+            };
+            readonly cookie?: never;
+        };
+        /** @description The full writable shape; a `meta` member is ignored. A passkey is never created here: that takes the ceremony of a browser */
+        readonly requestBody: {
+            readonly content: {
+                readonly "application/json": components["schemas"]["PasskeySpec"];
+            };
+        };
+        readonly responses: {
+            /** @description Renamed or unchanged (or a dry run) */
+            readonly 200: {
+                headers: {
+                    /** @description Strong entity tag after the write */
+                    readonly ETag?: string;
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["PasskeyWritten"];
+                };
+            };
+            /** @description Malformed body, header or query */
+            readonly 400: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not authenticated */
+            readonly 401: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The token lacks the scope account:write, or the Origin or CSRF check failed */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The account has no passkey with this id */
+            readonly 404: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description If-Match / If-None-Match failed */
+            readonly 412: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Body too large */
+            readonly 413: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Body is not JSON */
+            readonly 415: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Invalid fields: the name */
+            readonly 422: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readonly deletePasskey: {
+        readonly parameters: {
+            readonly query?: {
+                /** @description Check and report, change nothing */
+                readonly dry_run?: boolean;
+            };
+            readonly header: {
+                /** @description Remove only if the current ETag matches */
+                readonly "If-Match"?: string | null;
+                /** @description The CSRF token from GET /api/v1/auth/session */
+                readonly "X-CSRF-Token": string;
+            };
+            readonly path: {
+                /** @description The passkey's id */
+                readonly id: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description Removed (or a dry run). Every other session of the account has ended, and this session got new tokens (both cookies are set, the new CSRF token is in the body). With the last second factor the recovery codes are gone too */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["PasskeyWritten"];
+                };
+            };
+            /** @description Malformed header or query */
+            readonly 400: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not authenticated, or the session ended while the request was handled (nothing was changed) */
+            readonly 401: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A browser session is needed (not an API token), and it must have confirmed its password or a passkey recently (step-up-required), or the Origin or CSRF check failed */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The account has no passkey with this id */
+            readonly 404: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description It is the only way left to log in (last-login-method) */
+            readonly 409: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description If-Match failed */
+            readonly 412: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readonly beginPasskeyRegistration: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header: {
+                /** @description The CSRF token from GET /api/v1/auth/session */
+                readonly "X-CSRF-Token": string;
+            };
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description The options for navigator.credentials.create(). Only this session can finish the ceremony, once, within five minutes */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["PasskeyRegistrationOptions"];
+                };
+            };
+            /** @description Not authenticated */
+            readonly 401: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A browser session is needed (not an API token), and it must have confirmed its password or a passkey recently (step-up-required), or the Origin or CSRF check failed */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The account has the most passkeys it may (limit-reached), or the app address cannot have passkeys (passkeys-unavailable) */
+            readonly 409: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     readonly changePassword: {
         readonly parameters: {
             readonly query?: never;
@@ -1775,7 +2614,7 @@ export interface operations {
                     readonly "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description The token lacks the scope account:write, a token was used (this operation needs a browser session with a recent step-up), the session has not confirmed its password recently (step-up-required), or the Origin or CSRF check failed */
+            /** @description The token lacks the scope account:write, a token was used (this operation needs a browser session with a recent step-up), the session has not confirmed its password or a passkey recently (step-up-required), or the Origin or CSRF check failed */
             readonly 403: {
                 headers: {
                     readonly [name: string]: unknown;
@@ -1845,7 +2684,7 @@ export interface operations {
                     readonly "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description A browser session is needed (not an API token), and it must have confirmed the password recently (step-up-required), or the Origin or CSRF check failed */
+            /** @description A browser session is needed (not an API token), and it must have confirmed its password or a passkey recently (step-up-required), or the Origin or CSRF check failed */
             readonly 403: {
                 headers: {
                     readonly [name: string]: unknown;
@@ -1854,7 +2693,7 @@ export interface operations {
                     readonly "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description The account has no active authenticator */
+            /** @description The account has no active authenticator and no passkey */
             readonly 409: {
                 headers: {
                     readonly [name: string]: unknown;
@@ -1933,7 +2772,7 @@ export interface operations {
                     readonly "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description A browser session is needed (not an API token), and it must have confirmed the password recently (step-up-required), or the Origin or CSRF check failed */
+            /** @description A browser session is needed (not an API token), and it must have confirmed its password or a passkey recently (step-up-required), or the Origin or CSRF check failed */
             readonly 403: {
                 headers: {
                     readonly [name: string]: unknown;
@@ -1974,7 +2813,7 @@ export interface operations {
         };
         readonly requestBody?: never;
         readonly responses: {
-            /** @description The authenticator and the recovery codes are removed; every other session of the account has ended when it was active, and this session got new tokens (both cookies are set, the new CSRF token is in the body; the old session token and CSRF token are dead) */
+            /** @description The authenticator and, without a passkey, the recovery codes are removed; every other session of the account has ended when it was active, and this session got new tokens (both cookies are set, the new CSRF token is in the body; the old session token and CSRF token are dead) */
             readonly 200: {
                 headers: {
                     readonly [name: string]: unknown;
@@ -1992,7 +2831,7 @@ export interface operations {
                     readonly "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description A browser session is needed (not an API token), and it must have confirmed the password recently (step-up-required), or the Origin or CSRF check failed */
+            /** @description A browser session is needed (not an API token), and it must have confirmed its password or a passkey recently (step-up-required), or the Origin or CSRF check failed */
             readonly 403: {
                 headers: {
                     readonly [name: string]: unknown;
@@ -3250,7 +4089,7 @@ export interface operations {
                     readonly "application/json": components["schemas"]["SessionState"];
                 };
             };
-            /** @description The password is right and the account has a second factor: nothing is logged in yet. Send the challenge with a code to POST /api/v1/auth/login/second-factor */
+            /** @description The password is right and the account has a second factor: nothing is logged in yet. Send the challenge with a code to POST /api/v1/auth/login/second-factor, or, when `methods` lists `passkey`, to POST /api/v1/auth/passkey/options */
             readonly 202: {
                 headers: {
                     readonly [name: string]: unknown;
@@ -3402,6 +4241,201 @@ export interface operations {
             /** @description The server cannot open the secret of the authenticator app, because its secrets key is missing or another one (second-factor-unavailable): the code was not checked, nothing was counted; a recovery code works. From the sixth such answer in a row on, the next ones to the same account come without another look, until Retry-After */
             readonly 503: {
                 headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readonly loginPasskey: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header: {
+                /** @description The CSRF token from GET /api/v1/auth/session */
+                readonly "X-CSRF-Token": string;
+            };
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        /** @description The ceremony of the options and what navigator.credentials.get() returned */
+        readonly requestBody: {
+            readonly content: {
+                readonly "application/json": components["schemas"]["PasskeyAssertionRequest"];
+            };
+        };
+        readonly responses: {
+            /** @description Logged in, no further step: the new session and its CSRF token (sets both cookies; the previous session of the browser has ended) */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["SessionState"];
+                };
+            };
+            /** @description Malformed body */
+            readonly 400: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The passkey is unknown or was refused, or the ceremony is unknown, answered or expired: the same answer for all of them. Start again with new options */
+            readonly 401: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Origin or CSRF check failed */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The app address cannot have passkeys (passkeys-unavailable) */
+            readonly 409: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Body too large */
+            readonly 413: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Body is not JSON */
+            readonly 415: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Invalid fields: the shape of the credential */
+            readonly 422: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Too many failed attempts; see Retry-After */
+            readonly 429: {
+                headers: {
+                    /** @description Seconds until the next attempt is checked */
+                    readonly "Retry-After"?: number;
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readonly beginPasskeyLogin: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header: {
+                /** @description The CSRF token from GET /api/v1/auth/session */
+                readonly "X-CSRF-Token": string;
+            };
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        /** @description `{}` for a login with a passkey alone; the challenge of the password step when the passkey is its second step */
+        readonly requestBody: {
+            readonly content: {
+                readonly "application/json": components["schemas"]["PasskeyLoginOptionsRequest"];
+            };
+        };
+        readonly responses: {
+            /** @description The options for navigator.credentials.get(). Without a challenge they are the same for everybody and list no passkey */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["PasskeyRequestOptions"];
+                };
+            };
+            /** @description Malformed body */
+            readonly 400: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The challenge of the password step is unknown, used up or expired */
+            readonly 401: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Origin or CSRF check failed */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The app address cannot have passkeys (passkeys-unavailable) */
+            readonly 409: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Body is not JSON */
+            readonly 415: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Invalid fields: the challenge is not a token */
+            readonly 422: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Too many failed attempts (only with a challenge); see Retry-After */
+            readonly 429: {
+                headers: {
+                    /** @description Seconds until the next attempt is checked */
+                    readonly "Retry-After"?: number;
                     readonly [name: string]: unknown;
                 };
                 content: {
@@ -3836,6 +4870,158 @@ export interface operations {
             };
             /** @description The server cannot open the secret of the authenticator app, because its secrets key is missing or another one (second-factor-unavailable): the code was not checked, nothing was counted; a recovery code works. From the sixth such answer in a row on, the next ones to the same account come without another look, until Retry-After */
             readonly 503: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readonly stepUpPasskey: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header: {
+                /** @description The CSRF token from GET /api/v1/auth/session */
+                readonly "X-CSRF-Token": string;
+            };
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        /** @description The ceremony of the options and what navigator.credentials.get() returned */
+        readonly requestBody: {
+            readonly content: {
+                readonly "application/json": components["schemas"]["PasskeyAssertionRequest"];
+            };
+        };
+        readonly responses: {
+            /** @description The session counts as freshly authenticated until `expires_at`, and it got new tokens (both cookies are set, the new CSRF token is in the body; the old session token and CSRF token are dead). No password and no code is needed */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["StepUpState"];
+                };
+            };
+            /** @description Malformed body */
+            readonly 400: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not authenticated, or the session ended while the request was handled (nothing was changed) */
+            readonly 401: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A browser session is needed (not an API token), or the Origin or CSRF check failed */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The app address cannot have passkeys (passkeys-unavailable) */
+            readonly 409: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Body too large */
+            readonly 413: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Body is not JSON */
+            readonly 415: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Invalid fields: the shape of the credential, or a passkey that was refused or a ceremony that is unknown, answered or expired (field `credential`) */
+            readonly 422: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Too many failed attempts; see Retry-After */
+            readonly 429: {
+                headers: {
+                    /** @description Seconds until the next attempt is checked */
+                    readonly "Retry-After"?: number;
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readonly beginPasskeyStepUp: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header: {
+                /** @description The CSRF token from GET /api/v1/auth/session */
+                readonly "X-CSRF-Token": string;
+            };
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description The options for navigator.credentials.get(), with the passkeys of the account */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["PasskeyRequestOptions"];
+                };
+            };
+            /** @description Not authenticated */
+            readonly 401: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A browser session is needed (not an API token), or the Origin or CSRF check failed */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The account has no passkey that works at this address, or the app address cannot have passkeys (passkeys-unavailable) */
+            readonly 409: {
                 headers: {
                     readonly [name: string]: unknown;
                 };
@@ -4388,7 +5574,7 @@ export interface operations {
                     readonly "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description Authenticated, but the account lacks the permission admin:settings:write, the request is an API token's (only a browser session may change this group, ADR 0026), or the session has not confirmed its password recently (step-up-required) (docs/api/permissions.md) */
+            /** @description Authenticated, but the account lacks the permission admin:settings:write, the request is an API token's (only a browser session may change this group, ADR 0026), or the session has not confirmed its password or a passkey recently (step-up-required) (docs/api/permissions.md) */
             readonly 403: {
                 headers: {
                     readonly [name: string]: unknown;
@@ -4477,7 +5663,7 @@ export interface operations {
                     readonly "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description Authenticated, but the account lacks the permission admin:settings:write, the request is an API token's (only a browser session may change this group, ADR 0026), or the session has not confirmed its password recently (step-up-required) (docs/api/permissions.md) */
+            /** @description Authenticated, but the account lacks the permission admin:settings:write, the request is an API token's (only a browser session may change this group, ADR 0026), or the session has not confirmed its password or a passkey recently (step-up-required) (docs/api/permissions.md) */
             readonly 403: {
                 headers: {
                     readonly [name: string]: unknown;
@@ -4613,7 +5799,7 @@ export interface operations {
                     readonly "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description Authenticated, but the account lacks the permission admin:settings:write, the request is an API token's (only a browser session may change this group, ADR 0026), or the session has not confirmed its password recently (step-up-required) (docs/api/permissions.md) */
+            /** @description Authenticated, but the account lacks the permission admin:settings:write, the request is an API token's (only a browser session may change this group, ADR 0026), or the session has not confirmed its password or a passkey recently (step-up-required) (docs/api/permissions.md) */
             readonly 403: {
                 headers: {
                     readonly [name: string]: unknown;
@@ -4711,7 +5897,7 @@ export interface operations {
                     readonly "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description Authenticated, but the account lacks the permission admin:settings:write, the request is an API token's (only a browser session may change this group, ADR 0026), or the session has not confirmed its password recently (step-up-required) (docs/api/permissions.md) */
+            /** @description Authenticated, but the account lacks the permission admin:settings:write, the request is an API token's (only a browser session may change this group, ADR 0026), or the session has not confirmed its password or a passkey recently (step-up-required) (docs/api/permissions.md) */
             readonly 403: {
                 headers: {
                     readonly [name: string]: unknown;

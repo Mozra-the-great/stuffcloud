@@ -23,6 +23,12 @@ use crate::mail_api::{FEATURES_PATH, RESET_REQUEST_PATH, get_features, request_p
 use crate::middleware::{
     observe, panic_response, problems_for_bare_errors, security_headers, timeout,
 };
+use crate::passkey_api::{
+    PASSKEY_LOGIN_OPTIONS_PATH, PASSKEY_LOGIN_PATH, PASSKEY_OPTIONS_PATH, PASSKEY_PATH,
+    PASSKEY_STEP_UP_OPTIONS_PATH, PASSKEY_STEP_UP_PATH, PASSKEYS_PATH, add_passkey,
+    begin_passkey_login, begin_passkey_registration, begin_passkey_step_up, delete_passkey,
+    get_passkey, list_passkeys, login_passkey, put_passkey, step_up_passkey,
+};
 use crate::problem::{Problem, ProblemKind};
 use crate::second_factor::{
     LOGIN_SECOND_FACTOR_PATH, RECOVERY_CODES_PATH, SECOND_FACTOR_PATH, STEP_UP_PATH,
@@ -84,7 +90,7 @@ fn v1(path: &str) -> String {
 ///
 /// A password reset link for an account is `Requirement::StepUp(admin:users:write)` (#299): it
 /// turns whoever holds it into a lasting interactive session of a person, so only a browser
-/// session that entered its password a moment ago may ask, never a time-limited API token.
+/// session that confirmed its password or a passkey a moment ago may ask, never a time-limited API token.
 ///
 /// For the same reason every write of the settings groups `smtp` and `signup` is
 /// `Requirement::StepUp(admin:settings:write)` (#320, ADR 0026): the `smtp` group decides where
@@ -171,7 +177,43 @@ fn table(endpoints: Endpoints) -> Endpoints {
         .get(&v1(APPEARANCE_PATH), Requirement::Public, get_appearance)
         .put(&v1(APPEARANCE_PATH), write_settings, put_appearance)
         .delete(&v1(APPEARANCE_PATH), write_settings, delete_appearance);
-    token_table(endpoints)
+    token_table(passkey_table(endpoints))
+}
+
+/// The routes of passkeys (A-04, ADR 0031). A login is public like the one with a password. Adding
+/// or removing a passkey changes how the account is protected: the start of a registration and a
+/// removal need a fresh step-up, and only the session that started a registration can finish it.
+fn passkey_table(endpoints: Endpoints) -> Endpoints {
+    let read_account = Requirement::Permit(Permission::new(Area::Account, Level::Read));
+    let write_account = Requirement::Permit(Permission::new(Area::Account, Level::Write));
+    let step_up_account = Requirement::StepUp(Permission::new(Area::Account, Level::Write));
+    endpoints
+        .post(
+            &v1(PASSKEY_LOGIN_OPTIONS_PATH),
+            Requirement::Public,
+            begin_passkey_login,
+        )
+        .post(&v1(PASSKEY_LOGIN_PATH), Requirement::Public, login_passkey)
+        .post(
+            &v1(PASSKEY_STEP_UP_OPTIONS_PATH),
+            Requirement::Session,
+            begin_passkey_step_up,
+        )
+        .post(
+            &v1(PASSKEY_STEP_UP_PATH),
+            Requirement::Session,
+            step_up_passkey,
+        )
+        .post(
+            &v1(PASSKEY_OPTIONS_PATH),
+            step_up_account,
+            begin_passkey_registration,
+        )
+        .post(&v1(PASSKEYS_PATH), Requirement::Session, add_passkey)
+        .get(&v1(PASSKEYS_PATH), read_account, list_passkeys)
+        .get(&v1(PASSKEY_PATH), read_account, get_passkey)
+        .put(&v1(PASSKEY_PATH), write_account, put_passkey)
+        .delete(&v1(PASSKEY_PATH), step_up_account, delete_passkey)
 }
 
 /// The routes of API tokens and service accounts (A-08, ADR 0023): creating, changing and

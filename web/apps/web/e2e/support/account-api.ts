@@ -118,7 +118,7 @@ export class AccountApi {
   smtpMoved = false;
   /** Whether the instance sends mail. */
   mail = true;
-  /** Whether the session has confirmed its password lately; a password change needs that. */
+  /** Whether the session has confirmed its password or a passkey lately; a password change needs that. */
   fresh = false;
   /** The password that works right now. */
   password: string = ALICE.password;

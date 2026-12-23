@@ -112,9 +112,9 @@ export type PasswordResult = PasswordOutcome & {
 };
 
 /**
- * Changes the password. The server takes that only from a session that has confirmed its password in the
- * last five minutes (ADR 0020). The form has the current password, so an older session is confirmed with
- * it here, and only an account with a second factor is asked for more.
+ * Changes the password. The server takes that only from a session that has confirmed its password or a
+ * passkey in the last five minutes (ADR 0020). The form has the current password, so an older session is
+ * confirmed with it here, and only an account with a second factor is asked for more.
  */
 export async function changePassword(
   session: SessionStore,

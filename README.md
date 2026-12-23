@@ -87,7 +87,7 @@ group points at Mailpit, so a reset mail can be tried end to end: register an ac
 in the dev stack), `POST /api/v1/auth/password-reset/request` with `{"login": "<name or address>",
 "language": "de"}` (with the CSRF headers of every anonymous write), open Mailpit, copy the link; the
 smoke test does exactly this. For a real server write the group with `PUT /api/v1/settings/smtp`
-from a browser session that confirmed its password in the last five minutes (never with an API token,
+from a browser session that confirmed its password or a passkey in the last five minutes (never with an API token,
 ADR 0026; or in the bootstrap file) (`security` `starttls` or `tls`; the password as `{"ref": "STUFFCLOUD_SECRET_SMTP"}`, the name of a
 variable or, with `_FILE`, a file in the app's environment, or as `{"value": "..."}`, see the next
 paragraph; a private CA goes into `SSL_CERT_FILE`).
@@ -117,8 +117,8 @@ server cannot check codes" (`second-factor-unavailable`). The ways back, best fi
 
 - Restore the key file and restart: nothing is lost.
 - The key is gone for good: **first** make a new one, with a name that no key had before (step 1), put
-  it into the key file and restart. Only then does each person sign in with a recovery code, remove the
-  authenticator and set it up again. While `STUFFCLOUD_SECRETS_KEY_FILE` names a file that is missing
+  it into the key file and restart. Only then does each person sign in with a recovery code or a passkey, remove
+  the authenticator and set it up again. While `STUFFCLOUD_SECRETS_KEY_FILE` names a file that is missing
   or not valid, nobody can set one up, so whoever removed theirs would be left without a second factor.
 - For somebody without recovery codes, `stuffcloud-app 2fa-reset <login>` on the host switches the
   second factor off. It needs no key; a new authenticator does.

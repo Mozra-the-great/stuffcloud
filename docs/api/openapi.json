@@ -51,6 +51,592 @@
         }
       }
     },
+    "/api/v1/account/passkeys": {
+      "get": {
+        "tags": [
+          "account"
+        ],
+        "summary": "`GET /api/v1/account/passkeys`.",
+        "operationId": "listPasskeys",
+        "responses": {
+          "200": {
+            "description": "The caller's passkeys, oldest first (never a key)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PasskeyList"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token lacks the scope account:read",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "account"
+        ],
+        "summary": "`POST /api/v1/account/passkeys`.",
+        "operationId": "addPasskey",
+        "parameters": [
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "description": "The CSRF token from GET /api/v1/auth/session",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "description": "The ceremony of the options, a name, and what navigator.credentials.create() returned",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PasskeyRegistrationRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Added. From now on the password alone does not log in. Every other session of the account has ended, and this session got new tokens (both cookies are set, the new CSRF token is in the body). `recovery_codes` are shown now, once, when it is the first second factor of the account",
+            "headers": {
+              "ETag": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Strong entity tag of the passkey"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PasskeyAdded"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Malformed body",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated, or the session ended while the request was handled (nothing was changed)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A browser session is needed (not an API token), or the Origin or CSRF check failed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The passkey is registered already, the account has the most it may (limit-reached), or the app address cannot have passkeys (passkeys-unavailable)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Body too large",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Body is not JSON",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid fields: the name, the shape of the credential, or a passkey that was refused or a ceremony that is unknown, answered, expired or of another session (field `credential`)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/account/passkeys/options": {
+      "post": {
+        "tags": [
+          "account"
+        ],
+        "summary": "`POST /api/v1/account/passkeys/options`.",
+        "operationId": "beginPasskeyRegistration",
+        "parameters": [
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "description": "The CSRF token from GET /api/v1/auth/session",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The options for navigator.credentials.create(). Only this session can finish the ceremony, once, within five minutes",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PasskeyRegistrationOptions"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A browser session is needed (not an API token), and it must have confirmed its password or a passkey recently (step-up-required), or the Origin or CSRF check failed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The account has the most passkeys it may (limit-reached), or the app address cannot have passkeys (passkeys-unavailable)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/account/passkeys/{id}": {
+      "get": {
+        "tags": [
+          "account"
+        ],
+        "summary": "`GET /api/v1/account/passkeys/{id}`.",
+        "operationId": "getPasskey",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The passkey's id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The passkey (never its key)",
+            "headers": {
+              "ETag": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Strong entity tag, for If-Match"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PasskeyDocument"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token lacks the scope account:read",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The account has no passkey with this id",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "account"
+        ],
+        "summary": "`PUT /api/v1/account/passkeys/{id}`.",
+        "operationId": "putPasskey",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The passkey's id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "dry_run",
+            "in": "query",
+            "description": "Validate and report the diff, change nothing",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "description": "Write only if the current ETag matches",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "If-None-Match",
+            "in": "header",
+            "description": "Write only if the current ETag does not match",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "description": "The CSRF token from GET /api/v1/auth/session (required for browser sessions)",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "requestBody": {
+          "description": "The full writable shape; a `meta` member is ignored. A passkey is never created here: that takes the ceremony of a browser",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PasskeySpec"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Renamed or unchanged (or a dry run)",
+            "headers": {
+              "ETag": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Strong entity tag after the write"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PasskeyWritten"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Malformed body, header or query",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token lacks the scope account:write, or the Origin or CSRF check failed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The account has no passkey with this id",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
+            "description": "If-Match / If-None-Match failed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Body too large",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Body is not JSON",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid fields: the name",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "account"
+        ],
+        "summary": "`DELETE /api/v1/account/passkeys/{id}`.",
+        "operationId": "deletePasskey",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The passkey's id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "dry_run",
+            "in": "query",
+            "description": "Check and report, change nothing",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "description": "Remove only if the current ETag matches",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "description": "The CSRF token from GET /api/v1/auth/session",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Removed (or a dry run). Every other session of the account has ended, and this session got new tokens (both cookies are set, the new CSRF token is in the body). With the last second factor the recovery codes are gone too",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PasskeyWritten"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Malformed header or query",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated, or the session ended while the request was handled (nothing was changed)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A browser session is needed (not an API token), and it must have confirmed its password or a passkey recently (step-up-required), or the Origin or CSRF check failed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The account has no passkey with this id",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "It is the only way left to log in (last-login-method)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
+            "description": "If-Match failed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/account/password": {
       "post": {
         "tags": [
@@ -108,7 +694,7 @@
             }
           },
           "403": {
-            "description": "The token lacks the scope account:write, a token was used (this operation needs a browser session with a recent step-up), the session has not confirmed its password recently (step-up-required), or the Origin or CSRF check failed",
+            "description": "The token lacks the scope account:write, a token was used (this operation needs a browser session with a recent step-up), the session has not confirmed its password or a passkey recently (step-up-required), or the Origin or CSRF check failed",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -200,7 +786,7 @@
             }
           },
           "403": {
-            "description": "A browser session is needed (not an API token), and it must have confirmed the password recently (step-up-required), or the Origin or CSRF check failed",
+            "description": "A browser session is needed (not an API token), and it must have confirmed its password or a passkey recently (step-up-required), or the Origin or CSRF check failed",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -210,7 +796,7 @@
             }
           },
           "409": {
-            "description": "The account has no active authenticator",
+            "description": "The account has no active authenticator and no passkey",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -303,7 +889,7 @@
             }
           },
           "403": {
-            "description": "A browser session is needed (not an API token), and it must have confirmed the password recently (step-up-required), or the Origin or CSRF check failed",
+            "description": "A browser session is needed (not an API token), and it must have confirmed its password or a passkey recently (step-up-required), or the Origin or CSRF check failed",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -353,7 +939,7 @@
         ],
         "responses": {
           "200": {
-            "description": "The authenticator and the recovery codes are removed; every other session of the account has ended when it was active, and this session got new tokens (both cookies are set, the new CSRF token is in the body; the old session token and CSRF token are dead)",
+            "description": "The authenticator and, without a passkey, the recovery codes are removed; every other session of the account has ended when it was active, and this session got new tokens (both cookies are set, the new CSRF token is in the body; the old session token and CSRF token are dead)",
             "content": {
               "application/json": {
                 "schema": {
@@ -373,7 +959,7 @@
             }
           },
           "403": {
-            "description": "A browser session is needed (not an API token), and it must have confirmed the password recently (step-up-required), or the Origin or CSRF check failed",
+            "description": "A browser session is needed (not an API token), and it must have confirmed its password or a passkey recently (step-up-required), or the Origin or CSRF check failed",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -2100,7 +2686,7 @@
             }
           },
           "202": {
-            "description": "The password is right and the account has a second factor: nothing is logged in yet. Send the challenge with a code to POST /api/v1/auth/login/second-factor",
+            "description": "The password is right and the account has a second factor: nothing is logged in yet. Send the challenge with a code to POST /api/v1/auth/login/second-factor, or, when `methods` lists `passkey`, to POST /api/v1/auth/passkey/options",
             "content": {
               "application/json": {
                 "schema": {
@@ -2294,6 +2880,262 @@
           },
           "503": {
             "description": "The server cannot open the secret of the authenticator app, because its secrets key is missing or another one (second-factor-unavailable): the code was not checked, nothing was counted; a recovery code works. From the sixth such answer in a row on, the next ones to the same account come without another look, until Retry-After",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/auth/passkey": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "`POST /api/v1/auth/passkey`.",
+        "operationId": "loginPasskey",
+        "parameters": [
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "description": "The CSRF token from GET /api/v1/auth/session",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "description": "The ceremony of the options and what navigator.credentials.get() returned",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PasskeyAssertionRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Logged in, no further step: the new session and its CSRF token (sets both cookies; the previous session of the browser has ended)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionState"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Malformed body",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The passkey is unknown or was refused, or the ceremony is unknown, answered or expired: the same answer for all of them. Start again with new options",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Origin or CSRF check failed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The app address cannot have passkeys (passkeys-unavailable)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Body too large",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Body is not JSON",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid fields: the shape of the credential",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many failed attempts; see Retry-After",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int64",
+                  "minimum": 0
+                },
+                "description": "Seconds until the next attempt is checked"
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/auth/passkey/options": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "`POST /api/v1/auth/passkey/options`.",
+        "operationId": "beginPasskeyLogin",
+        "parameters": [
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "description": "The CSRF token from GET /api/v1/auth/session",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "description": "`{}` for a login with a passkey alone; the challenge of the password step when the passkey is its second step",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PasskeyLoginOptionsRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The options for navigator.credentials.get(). Without a challenge they are the same for everybody and list no passkey",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PasskeyRequestOptions"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Malformed body",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The challenge of the password step is unknown, used up or expired",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Origin or CSRF check failed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The app address cannot have passkeys (passkeys-unavailable)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Body is not JSON",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid fields: the challenge is not a token",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many failed attempts (only with a challenge); see Retry-After",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int64",
+                  "minimum": 0
+                },
+                "description": "Seconds until the next attempt is checked"
+              }
+            },
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -2863,6 +3705,201 @@
           },
           "503": {
             "description": "The server cannot open the secret of the authenticator app, because its secrets key is missing or another one (second-factor-unavailable): the code was not checked, nothing was counted; a recovery code works. From the sixth such answer in a row on, the next ones to the same account come without another look, until Retry-After",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/auth/step-up/passkey": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "`POST /api/v1/auth/step-up/passkey`.",
+        "operationId": "stepUpPasskey",
+        "parameters": [
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "description": "The CSRF token from GET /api/v1/auth/session",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "description": "The ceremony of the options and what navigator.credentials.get() returned",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PasskeyAssertionRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The session counts as freshly authenticated until `expires_at`, and it got new tokens (both cookies are set, the new CSRF token is in the body; the old session token and CSRF token are dead). No password and no code is needed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StepUpState"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Malformed body",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated, or the session ended while the request was handled (nothing was changed)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A browser session is needed (not an API token), or the Origin or CSRF check failed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The app address cannot have passkeys (passkeys-unavailable)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Body too large",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Body is not JSON",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid fields: the shape of the credential, or a passkey that was refused or a ceremony that is unknown, answered or expired (field `credential`)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many failed attempts; see Retry-After",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int64",
+                  "minimum": 0
+                },
+                "description": "Seconds until the next attempt is checked"
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/auth/step-up/passkey/options": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "`POST /api/v1/auth/step-up/passkey/options`.",
+        "operationId": "beginPasskeyStepUp",
+        "parameters": [
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "description": "The CSRF token from GET /api/v1/auth/session",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The options for navigator.credentials.get(), with the passkeys of the account",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PasskeyRequestOptions"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A browser session is needed (not an API token), or the Origin or CSRF check failed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The account has no passkey that works at this address, or the app address cannot have passkeys (passkeys-unavailable)",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -3600,7 +4637,7 @@
             }
           },
           "403": {
-            "description": "Authenticated, but the account lacks the permission admin:settings:write, the request is an API token's (only a browser session may change this group, ADR 0026), or the session has not confirmed its password recently (step-up-required) (docs/api/permissions.md)",
+            "description": "Authenticated, but the account lacks the permission admin:settings:write, the request is an API token's (only a browser session may change this group, ADR 0026), or the session has not confirmed its password or a passkey recently (step-up-required) (docs/api/permissions.md)",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -3712,7 +4749,7 @@
             }
           },
           "403": {
-            "description": "Authenticated, but the account lacks the permission admin:settings:write, the request is an API token's (only a browser session may change this group, ADR 0026), or the session has not confirmed its password recently (step-up-required) (docs/api/permissions.md)",
+            "description": "Authenticated, but the account lacks the permission admin:settings:write, the request is an API token's (only a browser session may change this group, ADR 0026), or the session has not confirmed its password or a passkey recently (step-up-required) (docs/api/permissions.md)",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -3896,7 +4933,7 @@
             }
           },
           "403": {
-            "description": "Authenticated, but the account lacks the permission admin:settings:write, the request is an API token's (only a browser session may change this group, ADR 0026), or the session has not confirmed its password recently (step-up-required) (docs/api/permissions.md)",
+            "description": "Authenticated, but the account lacks the permission admin:settings:write, the request is an API token's (only a browser session may change this group, ADR 0026), or the session has not confirmed its password or a passkey recently (step-up-required) (docs/api/permissions.md)",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -4018,7 +5055,7 @@
             }
           },
           "403": {
-            "description": "Authenticated, but the account lacks the permission admin:settings:write, the request is an API token's (only a browser session may change this group, ADR 0026), or the session has not confirmed its password recently (step-up-required) (docs/api/permissions.md)",
+            "description": "Authenticated, but the account lacks the permission admin:settings:write, the request is an API token's (only a browser session may change this group, ADR 0026), or the session has not confirmed its password or a passkey recently (step-up-required) (docs/api/permissions.md)",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -5061,6 +6098,165 @@
         },
         "additionalProperties": false
       },
+      "AssertionAnswer": {
+        "type": "object",
+        "description": "The answer of an authenticator that signed (`AuthenticatorAssertionResponseJSON`).",
+        "required": [
+          "clientDataJSON",
+          "authenticatorData",
+          "signature"
+        ],
+        "properties": {
+          "authenticatorData": {
+            "type": "string",
+            "description": "The authenticator data, base64url."
+          },
+          "clientDataJSON": {
+            "type": "string",
+            "description": "The client data, base64url."
+          },
+          "signature": {
+            "type": "string",
+            "description": "The signature, base64url."
+          },
+          "userHandle": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The user handle, base64url: how a login without a name finds the account."
+          }
+        }
+      },
+      "AttestationAnswer": {
+        "type": "object",
+        "description": "The answer of an authenticator that made a passkey (`AuthenticatorAttestationResponseJSON`).",
+        "required": [
+          "clientDataJSON",
+          "attestationObject"
+        ],
+        "properties": {
+          "attestationObject": {
+            "type": "string",
+            "description": "The attestation object, base64url."
+          },
+          "clientDataJSON": {
+            "type": "string",
+            "description": "The client data, base64url."
+          },
+          "transports": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "How the authenticator can be reached; unknown names are ignored."
+          }
+        }
+      },
+      "AuthenticatorRequirements": {
+        "type": "object",
+        "description": "What the authenticator has to be able to do.",
+        "required": [
+          "residentKey",
+          "requireResidentKey",
+          "userVerification"
+        ],
+        "properties": {
+          "requireResidentKey": {
+            "type": "boolean",
+            "description": "Always `true`: the same for browsers that know only this member."
+          },
+          "residentKey": {
+            "type": "string",
+            "description": "Always `required`: the login does not ask for a name."
+          },
+          "userVerification": {
+            "type": "string",
+            "description": "Always `required`: a PIN, a fingerprint or a face."
+          }
+        }
+      },
+      "CreationOptions": {
+        "type": "object",
+        "description": "`PublicKeyCredentialCreationOptionsJSON`: hand it to\n`PublicKeyCredential.parseCreationOptionsFromJSON()`.",
+        "required": [
+          "rp",
+          "user",
+          "challenge",
+          "pubKeyCredParams",
+          "timeout",
+          "excludeCredentials",
+          "authenticatorSelection",
+          "attestation"
+        ],
+        "properties": {
+          "attestation": {
+            "type": "string",
+            "description": "Always `none`: we do not ask who made the authenticator."
+          },
+          "authenticatorSelection": {
+            "$ref": "#/components/schemas/AuthenticatorRequirements",
+            "description": "What the authenticator has to be able to do."
+          },
+          "challenge": {
+            "type": "string",
+            "description": "The challenge, base64url."
+          },
+          "excludeCredentials": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CredentialReference"
+            },
+            "description": "The passkeys the account has: an authenticator with one of them makes no second one."
+          },
+          "pubKeyCredParams": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/KeyParameters"
+            },
+            "description": "The key types, the preferred first."
+          },
+          "rp": {
+            "$ref": "#/components/schemas/RelyingPartyEntity",
+            "description": "The relying party."
+          },
+          "timeout": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Milliseconds the browser waits."
+          },
+          "user": {
+            "$ref": "#/components/schemas/PasskeyUser",
+            "description": "The account."
+          }
+        }
+      },
+      "CredentialReference": {
+        "type": "object",
+        "description": "A passkey the browser is told about.",
+        "required": [
+          "type",
+          "id",
+          "transports"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "The credential id, base64url."
+          },
+          "transports": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "How its authenticator can be reached."
+          },
+          "type": {
+            "type": "string",
+            "description": "Always `public-key`."
+          }
+        }
+      },
       "EndedSessions": {
         "type": "object",
         "description": "`DELETE /api/v1/auth/sessions`.",
@@ -5308,6 +6504,10 @@
             "type": "boolean",
             "description": "Whether the instance can send mail (the settings group `smtp` exists and a\nstored password can be opened): with it an account\ncan ask for a password reset link itself, without it an admin issues the link."
           },
+          "passkeys": {
+            "type": "boolean",
+            "description": "Whether passkeys work at the app address: not when it is an IP address, or `http` anywhere\nbut on localhost.\nAlways sent; optional in the schema because it came later (a client reads a missing one as\nno passkeys)."
+          },
           "password_min_length": {
             "type": "integer",
             "description": "The shortest new password the instance takes, in characters (8 to 128, set by the\noperator with `STUFFCLOUD_PASSWORD_MIN_LENGTH`). The other rules of a new password show\nonly in the answer to it.",
@@ -5483,6 +6683,26 @@
           }
         }
       },
+      "KeyParameters": {
+        "type": "object",
+        "description": "A key type a new passkey may have.",
+        "required": [
+          "type",
+          "alg"
+        ],
+        "properties": {
+          "alg": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The COSE number of the algorithm.",
+            "example": -7
+          },
+          "type": {
+            "type": "string",
+            "description": "Always `public-key`."
+          }
+        }
+      },
       "KeyStatus": {
         "type": "object",
         "description": "How many secrets are encrypted under a key.",
@@ -5535,6 +6755,337 @@
           }
         },
         "additionalProperties": false
+      },
+      "NewCredential": {
+        "type": "object",
+        "description": "A new passkey as `PublicKeyCredential.toJSON()` returns it; other members are ignored.",
+        "required": [
+          "id",
+          "type",
+          "response"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "The credential id, base64url."
+          },
+          "response": {
+            "$ref": "#/components/schemas/AttestationAnswer",
+            "description": "What the authenticator answered."
+          },
+          "type": {
+            "type": "string",
+            "description": "Always `public-key`.",
+            "example": "public-key"
+          }
+        }
+      },
+      "PasskeyAdded": {
+        "type": "object",
+        "description": "`POST /api/v1/account/passkeys`: the new passkey and the new CSRF token of the session.",
+        "required": [
+          "passkey",
+          "csrf_token"
+        ],
+        "properties": {
+          "csrf_token": {
+            "type": "string",
+            "description": "Send this in the `X-CSRF-Token` header of every write from now on; the matching cookie\nis set by this answer. The CSRF token of the request no longer works.",
+            "example": "0f1e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c4b5a69788796a5b4c3d2e1f0"
+          },
+          "passkey": {
+            "$ref": "#/components/schemas/PasskeyDocument",
+            "description": "The passkey."
+          },
+          "recovery_codes": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/RecoveryCodes",
+                "description": "The recovery codes, shown now, once: only when the passkey is the first second factor of\nthe account."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "PasskeyAssertionRequest": {
+        "type": "object",
+        "description": "`POST /api/v1/auth/passkey` and `POST /api/v1/auth/step-up/passkey`: the signature that\nfinishes the ceremony.",
+        "required": [
+          "ceremony",
+          "credential"
+        ],
+        "properties": {
+          "ceremony": {
+            "type": "string",
+            "description": "The `ceremony` of the options."
+          },
+          "credential": {
+            "$ref": "#/components/schemas/SignedCredential",
+            "description": "What `navigator.credentials.get()` returned, as `toJSON()` writes it."
+          }
+        },
+        "additionalProperties": false
+      },
+      "PasskeyDocument": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/PasskeySpec",
+            "description": "The writable shape."
+          },
+          {
+            "type": "object",
+            "required": [
+              "meta"
+            ],
+            "properties": {
+              "meta": {
+                "$ref": "#/components/schemas/PasskeyMeta",
+                "description": "What the server adds."
+              }
+            }
+          }
+        ],
+        "description": "`GET /api/v1/account/passkeys/{id}`: never a key."
+      },
+      "PasskeyList": {
+        "type": "object",
+        "description": "`GET /api/v1/account/passkeys`.",
+        "required": [
+          "passkeys"
+        ],
+        "properties": {
+          "passkeys": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PasskeyDocument"
+            },
+            "description": "The passkeys, oldest first."
+          }
+        }
+      },
+      "PasskeyLoginOptionsRequest": {
+        "type": "object",
+        "description": "`POST /api/v1/auth/passkey/options`: starts a login with a passkey.",
+        "properties": {
+          "challenge": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The challenge of the password step (the 202 answer of `POST /api/v1/auth/login`), when the\npasskey is its second step. Left out for a login with a passkey alone."
+          }
+        },
+        "additionalProperties": false
+      },
+      "PasskeyMeta": {
+        "type": "object",
+        "description": "What the server says about a passkey; a client cannot write it.",
+        "required": [
+          "id",
+          "etag",
+          "created_at",
+          "updated_at",
+          "synced",
+          "rp_id",
+          "usable"
+        ],
+        "properties": {
+          "created_at": {
+            "type": "string",
+            "description": "When it was added (RFC 3339, UTC)."
+          },
+          "etag": {
+            "type": "string",
+            "description": "The strong entity tag, for `If-Match`."
+          },
+          "id": {
+            "type": "string",
+            "description": "The key of the resource: 32 hexadecimal digits.",
+            "example": "0f1e2d3c4b5a69788796a5b4c3d2e1f0"
+          },
+          "last_used_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The last login or step-up with it (RFC 3339, UTC)."
+          },
+          "rp_id": {
+            "type": "string",
+            "description": "The host it was made for.",
+            "example": "app.example.com"
+          },
+          "synced": {
+            "type": "boolean",
+            "description": "Whether it was synced between devices (a cloud keychain) at its last use; a passkey that is\nnot is lost with its device."
+          },
+          "updated_at": {
+            "type": "string",
+            "description": "When it was last renamed (RFC 3339, UTC)."
+          },
+          "usable": {
+            "type": "boolean",
+            "description": "Whether it works at the current app address: false after the host of the address changed."
+          }
+        }
+      },
+      "PasskeyRegistrationOptions": {
+        "type": "object",
+        "description": "The options of a registration.",
+        "required": [
+          "ceremony",
+          "expires_at",
+          "public_key"
+        ],
+        "properties": {
+          "ceremony": {
+            "type": "string",
+            "description": "Send it with the answer of the browser. It works once.",
+            "example": "0f1e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c4b5a69788796a5b4c3d2e1f0"
+          },
+          "expires_at": {
+            "type": "string",
+            "description": "When the ceremony ends (RFC 3339, UTC)."
+          },
+          "public_key": {
+            "$ref": "#/components/schemas/CreationOptions",
+            "description": "For `navigator.credentials.create()`."
+          }
+        }
+      },
+      "PasskeyRegistrationRequest": {
+        "type": "object",
+        "description": "`POST /api/v1/account/passkeys`: the new passkey that finishes the registration.",
+        "required": [
+          "ceremony",
+          "name",
+          "credential"
+        ],
+        "properties": {
+          "ceremony": {
+            "type": "string",
+            "description": "The `ceremony` of the options."
+          },
+          "credential": {
+            "$ref": "#/components/schemas/NewCredential",
+            "description": "What `navigator.credentials.create()` returned, as `toJSON()` writes it."
+          },
+          "name": {
+            "type": "string",
+            "description": "What the person calls the passkey: 1 to 64 characters.",
+            "example": "Phone"
+          }
+        },
+        "additionalProperties": false
+      },
+      "PasskeyRequestOptions": {
+        "type": "object",
+        "description": "The options of a login or a step-up.",
+        "required": [
+          "ceremony",
+          "expires_at",
+          "public_key"
+        ],
+        "properties": {
+          "ceremony": {
+            "type": "string",
+            "description": "Send it with the answer of the browser. It works once.",
+            "example": "0f1e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c4b5a69788796a5b4c3d2e1f0"
+          },
+          "expires_at": {
+            "type": "string",
+            "description": "When the ceremony ends (RFC 3339, UTC)."
+          },
+          "public_key": {
+            "$ref": "#/components/schemas/RequestOptions",
+            "description": "For `navigator.credentials.get()`."
+          }
+        }
+      },
+      "PasskeySpec": {
+        "type": "object",
+        "description": "`PUT /api/v1/account/passkeys/{id}`: what can be changed about a passkey.",
+        "required": [
+          "name"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "What the person calls it: 1 to 64 characters.",
+            "example": "Phone"
+          }
+        },
+        "additionalProperties": false
+      },
+      "PasskeyUser": {
+        "type": "object",
+        "description": "The account in the options of a registration.",
+        "required": [
+          "id",
+          "name",
+          "displayName"
+        ],
+        "properties": {
+          "displayName": {
+            "type": "string",
+            "description": "The login name."
+          },
+          "id": {
+            "type": "string",
+            "description": "The user handle, base64url: random, the same for every passkey of the account."
+          },
+          "name": {
+            "type": "string",
+            "description": "The login name, for the list of accounts of the authenticator."
+          }
+        }
+      },
+      "PasskeyWritten": {
+        "type": "object",
+        "description": "The answer to a change of a passkey.",
+        "required": [
+          "result",
+          "dry_run",
+          "diff"
+        ],
+        "properties": {
+          "csrf_token": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "After a removal: send this in the `X-CSRF-Token` header of every write from now on; the\nmatching cookie is set by the answer. The CSRF token of the request no longer works."
+          },
+          "diff": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FieldChange"
+            },
+            "description": "The fields that changed."
+          },
+          "dry_run": {
+            "type": "boolean",
+            "description": "Whether nothing was changed because it was a dry run."
+          },
+          "resource": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/PasskeyDocument",
+                "description": "The passkey after the write; absent after a removal."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "result": {
+            "$ref": "#/components/schemas/WriteChange",
+            "description": "What happened (or would, in a dry run)."
+          }
+        }
       },
       "PasswordChangeRequest": {
         "type": "object",
@@ -5666,6 +7217,63 @@
           }
         },
         "additionalProperties": false
+      },
+      "RelyingPartyEntity": {
+        "type": "object",
+        "description": "The relying party in the options of a registration.",
+        "required": [
+          "id",
+          "name"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "The relying party id: the host of the app address.",
+            "example": "app.example.com"
+          },
+          "name": {
+            "type": "string",
+            "description": "What the browser shows: the same host."
+          }
+        }
+      },
+      "RequestOptions": {
+        "type": "object",
+        "description": "`PublicKeyCredentialRequestOptionsJSON`: hand it to\n`PublicKeyCredential.parseRequestOptionsFromJSON()`.",
+        "required": [
+          "challenge",
+          "timeout",
+          "rpId",
+          "allowCredentials",
+          "userVerification"
+        ],
+        "properties": {
+          "allowCredentials": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CredentialReference"
+            },
+            "description": "The passkeys that may answer; empty for a login without a name (the browser offers those it\nhas)."
+          },
+          "challenge": {
+            "type": "string",
+            "description": "The challenge, base64url."
+          },
+          "rpId": {
+            "type": "string",
+            "description": "The relying party id.",
+            "example": "app.example.com"
+          },
+          "timeout": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Milliseconds the browser waits."
+          },
+          "userVerification": {
+            "type": "string",
+            "description": "Always `required`."
+          }
+        }
       },
       "ReservedNames": {
         "type": "object",
@@ -5886,7 +7494,7 @@
             "items": {
               "type": "string"
             },
-            "description": "What the person may give: `totp` (six digits) or `recovery_code`."
+            "description": "What the person may give, as far as the account has it: `totp` (six digits), `passkey` (start with `POST /api/v1/auth/passkey/options` and the challenge) or `recovery_code`."
           },
           "second_factor_required": {
             "type": "boolean",
@@ -5942,6 +7550,12 @@
               "null"
             ],
             "description": "When the latest wrong code was given (RFC 3339, UTC); only while `failed_attempts` is above 0."
+          },
+          "passkeys": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many passkeys the account has: with one, logging in needs it, or the password and a\nsecond factor.\nAlways sent; optional in the schema because it came later (a client reads a missing one as\n0).",
+            "minimum": 0
           },
           "recovery_codes_generated_at": {
             "type": [
@@ -6350,6 +7964,30 @@
           "role": {
             "$ref": "#/components/schemas/Role",
             "description": "Role."
+          }
+        }
+      },
+      "SignedCredential": {
+        "type": "object",
+        "description": "A signature of a passkey as `PublicKeyCredential.toJSON()` returns it; other members are\nignored.",
+        "required": [
+          "id",
+          "type",
+          "response"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "The credential id, base64url."
+          },
+          "response": {
+            "$ref": "#/components/schemas/AssertionAnswer",
+            "description": "What the authenticator answered."
+          },
+          "type": {
+            "type": "string",
+            "description": "Always `public-key`.",
+            "example": "public-key"
           }
         }
       },
@@ -7172,11 +8810,11 @@
     },
     {
       "name": "auth",
-      "description": "Sessions, the CSRF token, login with a second factor, step-up, registration and password reset (SPEC 5.5 and 6)"
+      "description": "Sessions, the CSRF token, login with a second factor or a passkey, step-up, registration and password reset (SPEC 5.5 and 6)"
     },
     {
       "name": "account",
-      "description": "The caller's own account: profile, password, authenticator and recovery codes (SPEC 6)"
+      "description": "The caller's own account: profile, password, authenticator, recovery codes and passkeys (SPEC 6)"
     },
     {
       "name": "tokens",

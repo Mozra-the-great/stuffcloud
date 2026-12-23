@@ -12,6 +12,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use proptest::prelude::*;
 use stuffcloud_core::keyring::{KEY_BYTES, Keyring, NONCE_BYTES, OpenError, key_line};
+use stuffcloud_core::passkey::{PasskeyId, PasskeyName};
 use stuffcloud_core::recovery::{CODE_BYTES, RecoveryCode, SALT_BYTES};
 use stuffcloud_core::second_factor::SecondFactor;
 use stuffcloud_core::session::{Role, Timeouts, UserKind};
@@ -21,8 +22,9 @@ use stuffcloud_core::totp::{Code, code_at, step_at};
 use super::*;
 use crate::tests::database_cases;
 use crate::{
-    Blocked, Confirmation, Enrolment, NewSession, SecondStep, StepUpOutcome, TotpState, Used, User,
-    recovery_entry, token_hash,
+    Blocked, Confirmation, Enrolment, NewPasskey, NewSession, PasskeyAddition, PasskeyUse,
+    PasskeyUseOutcome, Rotation, SecondStep, StepUpOutcome, TotpState, Used, User, recovery_entry,
+    token_hash,
 };
 
 /// 2025-11-19T00:00:00Z in milliseconds: a time step of 30 seconds starts at it.
@@ -462,6 +464,106 @@ fn a_lost_or_wrong_key_checks_and_counts_nothing_and_a_recovery_code_works() {
     db.set_cipher(keys(&[("k3", 3)]));
     assert!(db.reset_second_factor(alice.id, later).unwrap());
     assert_eq!(db.totp_secrets().unwrap(), []);
+}
+
+/// A passkey needs no secret of the authenticator app: the login, the second step and the step-up
+/// work with every fault of the key, and leave the stored secret and the counts alone.
+#[test]
+fn a_passkey_works_while_the_secret_does_not_open() {
+    let (_dir, db) = db();
+    db.set_cipher(keys(&[("k1", 1)]));
+    let alice = enrolled(&db, "alice", &secret(1));
+    let later = NOW + STEP_MS;
+    let hash = |byte: u8| token_hash(&Token::from_bytes([byte; 32]));
+    let new = |byte: u8| NewSession {
+        user_id: alice.id,
+        token_hash: hash(byte),
+        csrf_hash: hash(byte + 100),
+        replaces: None,
+        max_per_user: None,
+    };
+    let rotation = |byte: u8| Rotation {
+        token_hash: hash(byte),
+        csrf_hash: hash(byte + 100),
+    };
+    let session = db.create_session(&new(1), &T, later).unwrap().id;
+    let passkey = NewPasskey {
+        user_id: alice.id,
+        public_id: PasskeyId::from_bytes([1; 16]),
+        credential_id: vec![1; 16],
+        public_key: vec![1],
+        user_handle: vec![7; 64],
+        rp_id: "app.example.com".to_owned(),
+        name: PasskeyName::parse("Phone").unwrap(),
+        sign_count: 0,
+        backup_eligible: true,
+        backed_up: true,
+        transports: vec!["internal"],
+    };
+    let added = db
+        .add_passkey(&passkey, &[], session, &rotation(2), later)
+        .unwrap();
+    let PasskeyAddition::Added { passkey, .. } = added else {
+        panic!("{added:?}");
+    };
+    let used = PasskeyUse {
+        passkey_id: passkey.id,
+        user_id: alice.id,
+        sign_count: 0,
+        backed_up: true,
+    };
+    let sealed = data(&db, &alice);
+    let right = SecondFactor::Totp(code(&secret(1), later));
+    for (number, (cipher, reason)) in (1..).zip([
+        (
+            cipher_of(Err(Unavailable::KeyNotConfigured)),
+            Unavailable::KeyNotConfigured,
+        ),
+        (
+            cipher_of(Err(Unavailable::KeyInvalid)),
+            Unavailable::KeyInvalid,
+        ),
+        (keys(&[("k2", 2)]), Unavailable::KeyMissing),
+        (keys(&[("k1", 2)]), Unavailable::CannotDecrypt),
+    ]) {
+        db.set_cipher(cipher);
+        let byte = 10 * number;
+        // The password step that a code cannot complete now is completed by the passkey.
+        let challenge = hash(byte);
+        let _expires = db.create_challenge(alice.id, &challenge, later).unwrap();
+        assert_eq!(
+            db.complete_second_step(&challenge, &right, &new(byte + 1), &T, later)
+                .unwrap(),
+            SecondStep::Blocked(Blocked::Unavailable(reason))
+        );
+        for (challenge, token) in [(Some(&challenge), byte + 2), (None, byte + 3)] {
+            let outcome = db
+                .complete_passkey_login(&used, challenge, &new(token), &T, later)
+                .unwrap();
+            let PasskeyUseOutcome::Accepted(session) = outcome else {
+                panic!("{outcome:?}");
+            };
+            assert_eq!(session.user.id, alice.id);
+        }
+        assert_eq!(
+            db.step_up_with_passkey(session, &used, &rotation(byte + 4), later)
+                .unwrap(),
+            PasskeyUseOutcome::Accepted(())
+        );
+        let status = db.second_factor_status(alice.id, later).unwrap();
+        assert_eq!(status.totp, TotpState::Active);
+        assert_eq!((status.failed_attempts, status.last_failed_at), (0, None));
+        assert_eq!(data(&db, &alice), sealed);
+    }
+    // The key is back: the code that was never judged still works.
+    db.set_cipher(keys(&[("k1", 1)]));
+    assert!(matches!(
+        login(&db, &alice, &right, 1, later),
+        SecondStep::LoggedIn {
+            used: Used::Totp,
+            ..
+        }
+    ));
 }
 
 #[test]

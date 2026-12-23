@@ -2,8 +2,8 @@
 - The audit row of a refused request with an API token names the token (`user:<id>/token:<token id>`), so that
   its owner knows which one to revoke. (#383)
 - While the secrets key is not usable, codes of an authenticator app and new enrolments are answered from the
-  sixth attempt of an account on without another try, for 1 to 60 seconds (`Retry-After`). Recovery codes and
-  other people behind the same address are not held back, and the log has one line a minute. (#373)
+  sixth attempt of an account on without another try, for 1 to 60 seconds (`Retry-After`). Recovery codes,
+  passkeys and other people behind the same address are not held back, and the log has one line a minute. (#373)
 - The start and `stuffcloud-app secrets rewrap` warn when TOTP secrets in plain text turn up that the app did not
   write. (#373)
 

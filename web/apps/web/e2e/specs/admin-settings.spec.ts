@@ -183,6 +183,8 @@ test('the mail server with a password, with the keyboard alone', async ({
   await page.keyboard.type(SMTP.from);
   await a11y.check(page, 'mail server, filled in');
   await hit(page, 'Save');
+  // Asked for once the server has answered; the field has the focus from its first frame.
+  await expect(page.getByLabel('Current password', { exact: true })).toBeFocused();
   await page.keyboard.type(ALICE.password);
   await page.keyboard.press('Enter');
   await expect(status(page)).toHaveText('Saved.');

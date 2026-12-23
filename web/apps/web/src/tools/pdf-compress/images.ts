@@ -1,26 +1,36 @@
 import {
-  decodePDFRawStream,
   PDFArray,
   type PDFContext,
   type PDFDict,
+  PDFHexString,
   PDFName,
   PDFNumber,
   PDFRawStream,
   PDFRef,
+  PDFString,
   type PDFObject,
 } from 'pdf-lib';
 import { fitsPixels } from '../../images/limits.ts';
-import { isBool, isDict, isName, isNumber, isStream, lookupAs } from '../../pdf/graph.ts';
-import type { Raster } from '../../images/raster.ts';
+import { isBool, isName, isNumber, isStream, lookupAs } from '../../pdf/graph.ts';
+import { GREYSCALE, readJpeg2000Header, SRGB } from './jpeg2000.ts';
 
 /**
- * Which pictures of a PDF the compressor takes on, and how it reads their pixels (ADR 0022). It
- * takes the two kinds that make up almost all the weight of a scanned or exported document: a
- * JPEG (`DCTDecode`) and raw 8-bit grey or RGB pixels in a Flate stream (with or without a
- * predictor), in a plain colour space, without a mask or a transfer function. Everything else
- * (black-and-white scans in CCITT or JBIG2, JPEG 2000, indexed colours, CMYK, stencils, 16 bits)
- * is left as it is, byte for byte.
+ * Which pictures of a PDF the compressor takes on (ADR 0022 and its addendum on issue #294): JPEG
+ * (`DCTDecode`), JPEG 2000 (`JPXDecode`) and samples in a Flate stream (8-bit grey, RGB and CMYK, and
+ * indexed ones of 2, 4 or 8 bits), in a colour space whose colours the new picture can keep, without
+ * a mask or a transfer function. Everything else (black-and-white scans in CCITT or JBIG2 and every
+ * other picture of one bit, CMYK in a JPEG, stencils, 16 bits) is left as it is, byte for byte.
  */
+
+/** The colours of an indexed picture. */
+export interface Palette {
+  /** Bytes a colour: 1 (grey) or 3 (red, green, blue). */
+  readonly components: 1 | 3;
+  /** How many colours there are. */
+  readonly count: number;
+  /** Their bytes, or the Flate stream that holds them. */
+  readonly lookup: Uint8Array | PDFRawStream;
+}
 
 /** A picture the compressor can read. */
 export interface Candidate {
@@ -29,10 +39,19 @@ export interface Candidate {
   readonly stream: PDFRawStream;
   readonly width: number;
   readonly height: number;
-  /** `jpeg`: the stream is a JPEG file; `raw`: the stream holds `components` bytes a pixel after its Flate coding is undone. */
-  readonly coding: 'jpeg' | 'raw';
-  /** Samples a pixel: 1 (grey) or 3 (red, green, blue). */
-  readonly components: 1 | 3;
+  /**
+   * `jpeg`, `jpeg2000`: the stream is a file of that kind; `raw`: it holds grey or RGB samples once its
+   * Flate coding is undone, `cmyk`: the four inks, `indexed`: numbers of colours in `palette`.
+   */
+  readonly coding: 'jpeg' | 'jpeg2000' | 'raw' | 'indexed' | 'cmyk';
+  /** Samples a pixel: 1 (grey, or the number of a colour), 3 (red, green, blue) or 4 (inks). */
+  readonly components: 1 | 3 | 4;
+  /** Bits a sample. */
+  readonly bits: 2 | 4 | 8;
+  /** The colour space of the new picture: the numbers its pixels hold mean in it what they meant before. */
+  readonly space: PDFObject;
+  /** Only for `indexed`. */
+  readonly palette?: Palette;
 }
 
 /** Streams below this size are not worth a decode and an encode: the most they can give is a few KiB. */
@@ -48,33 +67,117 @@ function filtersOf(context: PDFContext, dict: PDFDict): (string | undefined)[] {
   return entries.map((entry) => lookupAs(context, entry, isName)?.decodeText());
 }
 
-/** The number of samples a pixel of a colour space has when the compressor can read it: 1 for grey, 3 for red-green-blue. */
-function componentsOf(context: PDFContext, dict: PDFDict): 1 | 3 | undefined {
-  const space = context.lookup(dict.get(PDFName.of('ColorSpace')));
-  if (space instanceof PDFName) {
-    const name = space.decodeText();
-    return name === 'DeviceRGB' ? 3 : name === 'DeviceGray' ? 1 : undefined;
-  }
-  if (!(space instanceof PDFArray)) {
-    return undefined;
-  }
-  const kind = lookupAs(context, space.get(0), isName)?.decodeText();
-  if (kind === 'CalRGB') {
-    return 3;
-  }
-  if (kind === 'CalGray') {
-    return 1;
-  }
-  if (kind === 'ICCBased') {
-    const profile = lookupAs(context, space.get(1), isStream);
-    const count = lookupAs(context, profile?.dict.get(PDFName.of('N')), isNumber)?.asNumber();
-    return count === 3 ? 3 : count === 1 ? 1 : undefined;
-  }
-  return undefined;
+/** The number `N` of components of the profile of an `ICCBased` colour space. */
+function profileComponents(context: PDFContext, space: PDFArray): number | undefined {
+  const profile = lookupAs(context, space.get(1), isStream);
+  return lookupAs(context, profile?.dict.get(PDFName.of('N')), isNumber)?.asNumber();
 }
 
-/** Whether the `Decode` array maps the samples straight (`[0 1]` per component), which is what a missing one means. */
-function decodeIsDefault(context: PDFContext, dict: PDFDict, components: number): boolean {
+/** What a colour space is called: its name, or the first entry of its array. */
+function familyOf(context: PDFContext, space: PDFObject | undefined): string | undefined {
+  const name = space instanceof PDFArray ? space.get(0) : space;
+  return lookupAs(context, name, isName)?.decodeText();
+}
+
+/** The number of samples a pixel of a colour space has when the compressor can read it: 1 for grey, 3 for red-green-blue, 4 for inks. */
+function componentsOf(context: PDFContext, space: PDFObject | undefined): 1 | 3 | 4 | undefined {
+  const family = familyOf(context, space);
+  if (!(space instanceof PDFArray)) {
+    return family === 'DeviceRGB'
+      ? 3
+      : family === 'DeviceGray'
+        ? 1
+        : family === 'DeviceCMYK'
+          ? 4
+          : undefined;
+  }
+  if (family === 'CalRGB') {
+    return 3;
+  }
+  if (family === 'CalGray') {
+    return 1;
+  }
+  const count = family === 'ICCBased' ? profileComponents(context, space) : undefined;
+  return count === 1 || count === 3 || count === 4 ? count : undefined;
+}
+
+/** How the samples of a picture become colours that a JPEG in RGB can hold. */
+interface Base {
+  readonly components: 1 | 3;
+  readonly space: PDFObject;
+}
+
+const RGB: Base = { components: 3, space: PDFName.of('DeviceRGB') };
+const GREY: Base = { components: 1, space: PDFName.of('DeviceRGB') };
+
+/**
+ * The colour space a new RGB picture is given so that every colour stays what it was: a red-green-blue
+ * space stays itself (with its profile), and a device grey is an equal part of device red, green and
+ * blue. A grey with a profile or a curve of its own has no such space.
+ */
+function baseOf(context: PDFContext, entry: PDFObject | undefined): Base | undefined {
+  const space = context.lookup(entry);
+  const components = componentsOf(context, space);
+  if (entry !== undefined && components === 3) {
+    return { components, space: entry };
+  }
+  return space === PDFName.of('DeviceGray') ? GREY : undefined;
+}
+
+/** The base and the colours of an `Indexed` colour space; `undefined` for one that is not whole, or whose colours are not grey or RGB. */
+function indexedOf(
+  context: PDFContext,
+  space: PDFObject | undefined,
+): { readonly base: Base; readonly palette: Palette } | undefined {
+  if (!(space instanceof PDFArray) || familyOf(context, space) !== 'Indexed') {
+    return undefined;
+  }
+  const base = baseOf(context, space.get(1));
+  const highest = lookupAs(context, space.get(2), isNumber)?.asNumber() ?? -1;
+  const lookup = lookupOf(context, context.lookup(space.get(3)));
+  if (
+    base === undefined ||
+    lookup === undefined ||
+    !isWhole(highest) ||
+    highest < 0 ||
+    highest > 255
+  ) {
+    return undefined;
+  }
+  const { components } = base;
+  return { base, palette: { components, count: highest + 1, lookup } };
+}
+
+/** The bytes of a table of colours: a string, or a stream that is not coded or in Flate only. */
+function lookupOf(
+  context: PDFContext,
+  table: PDFObject | undefined,
+): Uint8Array | PDFRawStream | undefined {
+  if (table instanceof PDFString || table instanceof PDFHexString) {
+    return table.asBytes();
+  }
+  if (!(table instanceof PDFRawStream)) {
+    return undefined;
+  }
+  if (!table.dict.has(PDFName.of('Filter'))) {
+    return table.contents;
+  }
+  const filters = filtersOf(context, table.dict);
+  // A predictor for a table of colours is not worth reading.
+  return filters.length === 1 &&
+    filters[0] === 'FlateDecode' &&
+    !table.dict.has(PDFName.of('DecodeParms'))
+    ? table
+    : undefined;
+}
+
+/** Whether the `Decode` array maps the samples straight (`[0 highest]` per component), which is what a missing one means. */
+function decodeIsDefault(
+  context: PDFContext,
+  dict: PDFDict,
+  components: number,
+  highest = 1,
+): boolean {
   const entry = context.lookup(dict.get(PDFName.of('Decode')));
   if (entry === undefined) {
     return true;
@@ -84,7 +187,7 @@ function decodeIsDefault(context: PDFContext, dict: PDFDict, components: number)
   }
   return entry.asArray().every((item, at) => {
     const number = context.lookup(item);
-    return number instanceof PDFNumber && number.asNumber() === at % 2;
+    return number instanceof PDFNumber && number.asNumber() === (at % 2) * highest;
   });
 }
 
@@ -119,7 +222,7 @@ function isWhole(value: number | undefined): value is number {
 }
 
 /** The whole number an entry holds, `undefined` when it is missing, no number or not whole. */
-function numberOf(context: PDFContext, dict: PDFDict, key: string): number | undefined {
+export function numberOf(context: PDFContext, dict: PDFDict, key: string): number | undefined {
   const value = lookupAs(context, dict.get(PDFName.of(key)), isNumber)?.asNumber();
   return isWhole(value) ? value : undefined;
 }
@@ -156,140 +259,89 @@ export function candidateOf(
   if (stencil?.asBoolean() === true || dict.has(PDFName.of('Mask')) || hasMatte(context, dict)) {
     return undefined;
   }
-  const depth = numberOf(context, dict, 'BitsPerComponent');
-  const components = componentsOf(context, dict);
-  if (depth !== 8 || components === undefined || !decodeIsDefault(context, dict, components)) {
-    return undefined;
-  }
   const filters = filtersOf(context, dict);
   const [only] = filters;
   if (filters.length !== 1) {
     return undefined;
   }
-  if (only === 'DCTDecode') {
-    // Parameters of a JPEG (`ColorTransform`) change how its samples are read: not handled.
-    return dict.has(PDFName.of('DecodeParms'))
-      ? undefined
-      : { ref, stream, width, height, coding: 'jpeg', components };
+  const picture = { ref, stream, width, height };
+  if (only === 'JPXDecode') {
+    return jpeg2000Of(context, picture);
   }
-  return only === 'FlateDecode'
-    ? { ref, stream, width, height, coding: 'raw', components }
+  const space = context.lookup(dict.get(PDFName.of('ColorSpace')));
+  const depth = numberOf(context, dict, 'BitsPerComponent');
+  const indexed = indexedOf(context, space);
+  if (indexed !== undefined) {
+    const bits = depth === 2 || depth === 4 || depth === 8 ? depth : undefined;
+    return only === 'FlateDecode' &&
+      bits !== undefined &&
+      decodeIsDefault(context, dict, 1, 2 ** bits - 1)
+      ? {
+          ...picture,
+          coding: 'indexed',
+          components: 1,
+          bits,
+          space: indexed.base.space,
+          palette: indexed.palette,
+        }
+      : undefined;
+  }
+  const components = componentsOf(context, space);
+  if (
+    depth !== 8 ||
+    space === undefined ||
+    components === undefined ||
+    !decodeIsDefault(context, dict, components)
+  ) {
+    return undefined;
+  }
+  if (only === 'FlateDecode') {
+    return components === 4
+      ? { ...picture, coding: 'cmyk', components, bits: 8, space }
+      : { ...picture, coding: 'raw', components, bits: 8, space: RGB.space };
+  }
+  // Parameters of a JPEG (`ColorTransform`) change how its samples are read: not handled. Nor are
+  // inks: the browser turns them into RGB in a way of its own.
+  return only === 'DCTDecode' && components !== 4 && !dict.has(PDFName.of('DecodeParms'))
+    ? { ...picture, coding: 'jpeg', components, bits: 8, space: RGB.space }
     : undefined;
 }
 
-/** The `DecodeParms` of a Flate stream: a dictionary, or an array of one (the shape of a filter array with one filter). */
-function parametersOf(context: PDFContext, dict: PDFDict): PDFDict | undefined {
-  const entry = context.lookup(dict.get(PDFName.of('DecodeParms')));
-  return lookupAs(context, entry instanceof PDFArray ? entry.get(0) : entry, isDict);
-}
-
-/** The Paeth predictor of PNG: the neighbour (left, above, upper left) closest to `left + above - upperLeft`. */
-function paeth(left: number, above: number, upperLeft: number): number {
-  const estimate = left + above - upperLeft;
-  const toLeft = Math.abs(estimate - left);
-  const toAbove = Math.abs(estimate - above);
-  const toUpperLeft = Math.abs(estimate - upperLeft);
-  // Stryker disable next-line EqualityOperator: `toLeft === toAbove` with different values means the upper left value is the estimate itself (distance 0), so `toLeft <= toUpperLeft` fails; with equal values the answer is the same either way.
-  if (toLeft <= toAbove && toLeft <= toUpperLeft) {
-    return left;
-  }
-  return toAbove <= toUpperLeft ? above : upperLeft;
-}
-
 /**
- * Undoes the predictor of a Flate stream (PDF 32000-1, 7.4.4.4) in `data`, which the caller no
- * longer needs: none, TIFF 2 (each sample is the difference to the one a pixel to the left) and the
- * PNG ones (10 to 15, a filter byte in front of every row). `undefined` for a predictor or a layout
- * that is not one of these, or a PNG stream of the wrong length (the caller checks the length of
- * the rest).
+ * A JPEG 2000 picture, when its header agrees with the PDF and its colours are known: from the PDF,
+ * whose colour space counts before the one of the file, or from the file when the PDF has none. A file
+ * that names another kind of colours than the PDF (or luminance and colour differences) is left alone.
  */
-function unpredict(
-  parameters: PDFDict,
+function jpeg2000Of(
   context: PDFContext,
-  data: Uint8Array,
-  width: number,
-  height: number,
-  components: number,
-): Uint8Array | undefined {
-  const predictor = numberOf(context, parameters, 'Predictor') ?? 1;
-  if (predictor === 1) {
-    return data;
-  }
-  const columns = numberOf(context, parameters, 'Columns') ?? 1;
-  const colors = numberOf(context, parameters, 'Colors') ?? 1;
-  const depth = numberOf(context, parameters, 'BitsPerComponent') ?? 8;
-  if (columns !== width || colors !== components || depth !== 8) {
+  picture: Pick<Candidate, 'ref' | 'stream' | 'width' | 'height'>,
+): Candidate | undefined {
+  const { dict, contents } = picture.stream;
+  const header = readJpeg2000Header(contents);
+  if (
+    header?.width !== picture.width ||
+    header.height !== picture.height ||
+    (numberOf(context, dict, 'SMaskInData') ?? 0) !== 0
+  ) {
     return undefined;
   }
-  const row = width * components;
-  if (predictor === 2) {
-    // Stryker disable next-line EqualityOperator: a write past the end of a typed array is ignored.
-    for (let at = 0; at < data.length; at += 1) {
-      if (at % row >= components) {
-        data[at] = ((data[at] ?? 0) + (data[at - components] ?? 0)) & 255;
-      }
-    }
-    return data;
-  }
-  if (predictor < 10 || predictor > 15 || data.length !== (row + 1) * height) {
+  const { colour, components } = header;
+  const own = colour === SRGB ? RGB : colour === GREYSCALE ? GREY : undefined;
+  const named = dict.get(PDFName.of('ColorSpace'));
+  const base = named === undefined ? own : baseOf(context, named);
+  if (
+    base?.components !== components ||
+    (own ?? base).components !== components ||
+    (typeof colour === 'number' && own === undefined) ||
+    !decodeIsDefault(context, dict, components)
+  ) {
     return undefined;
   }
-  const out = new Uint8Array(row * height);
-  for (let y = 0; y < height; y += 1) {
-    const kind = data[y * (row + 1)];
-    // Stryker disable next-line EqualityOperator: at `x = row` the write goes to the first sample of the next row, which that row writes again, or past the end of the array, where it is ignored.
-    for (let x = 0; x < row; x += 1) {
-      const raw = data[y * (row + 1) + 1 + x] ?? 0;
-      const left = x >= components ? (out[y * row + x - components] ?? 0) : 0;
-      // In the first row the index is negative: no such element, so 0.
-      const above = out[(y - 1) * row + x] ?? 0;
-      const upperLeft = x >= components ? (out[(y - 1) * row + x - components] ?? 0) : 0;
-      let predicted: number;
-      if (kind === 0) {
-        predicted = 0;
-      } else if (kind === 1) {
-        predicted = left;
-      } else if (kind === 2) {
-        predicted = above;
-      } else if (kind === 3) {
-        predicted = (left + above) >> 1;
-      } else if (kind === 4) {
-        predicted = paeth(left, above, upperLeft);
-      } else {
-        return undefined;
-      }
-      out[y * row + x] = (raw + predicted) & 255;
-    }
-  }
-  return out;
-}
-
-/**
- * The pixels of a picture the stream stores as raw samples. `undefined` when what the stream holds
- * is not `width x height x components` bytes once the predictor is undone (a predictor of another
- * kind, a layout that differs from the picture's). A stream that does not inflate throws.
- */
-export function rawRaster(candidate: Candidate, context: PDFContext): Raster | undefined {
-  const { width, height, components } = candidate;
-  const inflated = decodePDFRawStream(candidate.stream).decode();
-  const parameters = parametersOf(context, candidate.stream.dict);
-  const samples =
-    parameters === undefined
-      ? inflated
-      : unpredict(parameters, context, inflated, width, height, components);
-  if (samples?.length !== width * height * components) {
-    return undefined;
-  }
-  const data = new Uint8ClampedArray(width * height * 4);
-  // Stryker disable next-line EqualityOperator: a write past the end of a typed array is ignored.
-  for (let pixel = 0; pixel < width * height; pixel += 1) {
-    const from = pixel * components;
-    const to = pixel * 4;
-    const red = samples[from] ?? 0;
-    data[to] = red;
-    data[to + 1] = components === 3 ? (samples[from + 1] ?? 0) : red;
-    data[to + 2] = components === 3 ? (samples[from + 2] ?? 0) : red;
-    data[to + 3] = 255;
-  }
-  return { width, height, data };
+  return {
+    ...picture,
+    coding: 'jpeg2000',
+    components: base.components,
+    bits: 8,
+    space: base.space,
+  };
 }

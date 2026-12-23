@@ -490,7 +490,7 @@ describe('the page of the mail server', () => {
     await opened.user.type(host, 'mail.example.com');
     await press(opened.user, 'Save');
     await confirm(opened);
-    await screen.findByText(/^The stored password belongs to the host and port/);
+    await screen.findByText(/^The stored password belongs to the host, port and encryption/);
     await waitFor(() => {
       expect(document.activeElement).toBe(radio(/^Keep the stored password/));
     });
@@ -498,7 +498,9 @@ describe('the page of the mail server', () => {
       'mail.example.com',
     );
     await opened.user.click(radio(/^From a variable/));
-    expect(screen.queryByText(/^The stored password belongs to the host and port/)).toBeNull();
+    expect(
+      screen.queryByText(/^The stored password belongs to the host, port and encryption/),
+    ).toBeNull();
     await opened.user.type(screen.getByRole('textbox', { name: 'Name of the variable' }), REF);
     opened.server.on('PUT /settings/smtp', saved({ password: { ref: REF } }));
     await press(opened.user, 'Save');

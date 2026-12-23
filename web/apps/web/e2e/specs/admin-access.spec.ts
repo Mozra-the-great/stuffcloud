@@ -39,7 +39,7 @@ test.beforeEach(({ api }) => {
   api.role = 'admin';
 });
 
-test('an invitation, with the keyboard alone', async ({ page, api, a11y }, testInfo) => {
+test('a new invitation, with the keyboard alone', async ({ page, api, a11y }, testInfo) => {
   api.invitations.set(4, 'bob@example.com');
   await page.goto('/admin/invitations');
   await expect(page.getByRole('row', { name: /bob@example\.com/ })).toBeVisible();
@@ -67,7 +67,13 @@ test('an invitation, with the keyboard alone', async ({ page, api, a11y }, testI
   await expect(step(page, 'Pending invitations')).toBeFocused();
   await expect(page.getByText(INVITATION)).toHaveCount(0);
   await expect(page.getByRole('row', { name: /Everybody who has the link/ })).toBeVisible();
+  expect(api.unknown).toEqual([]);
+});
 
+test('withdrawing an invitation, with the keyboard alone', async ({ page, api, a11y }) => {
+  api.invitations.set(4, 'bob@example.com');
+  api.invitations.set(5, undefined);
+  await page.goto('/admin/invitations');
   await hit(page, 'Withdraw invitation 5');
   await expect(step(page, 'Withdraw invitation 5?')).toBeFocused();
   await a11y.check(page, 'invitations, question');
@@ -92,7 +98,7 @@ test('an invitation, with the keyboard alone', async ({ page, api, a11y }, testI
   expect(api.unknown).toEqual([]);
 });
 
-test('a reset link, with the keyboard alone', async ({ page, api, a11y }, testInfo) => {
+test('a name without a reset link, with the keyboard alone', async ({ page, api, a11y }) => {
   await page.goto('/admin/reset-link');
   const account = box(page, 'Login name of the account');
   await expect(account).toBeVisible();
@@ -105,6 +111,7 @@ test('a reset link, with the keyboard alone', async ({ page, api, a11y }, testIn
   await expect(account).toBeFocused();
   await account.fill('nobody');
   await page.keyboard.press('Enter');
+  await expect(page.getByLabel('Current password', { exact: true })).toBeFocused();
   await a11y.check(page, 'reset link, password');
   await confirm(page);
   await expect(page.getByText('No account has this login name.')).toBeVisible();
@@ -114,8 +121,15 @@ test('a reset link, with the keyboard alone', async ({ page, api, a11y }, testIn
   await page.keyboard.press('Enter');
   await expect(alert(page)).toContainText('stuffcloud-app reset-link');
   await a11y.check(page, 'reset link, an admin');
+  expect(api.unknown).toEqual([]);
+});
+
+test('a reset link, with the keyboard alone', async ({ page, api, a11y }, testInfo) => {
+  await page.goto('/admin/reset-link');
+  const account = box(page, 'Login name of the account');
   await account.fill('bob');
   await page.keyboard.press('Enter');
+  await confirm(page);
   await expect(step(page, 'The link for bob is ready')).toBeFocused();
   await expect(page.getByText(`/password-reset#token=${RESET_LINK}`)).toBeVisible();
   await a11y.check(page, 'reset link, the link');
@@ -127,11 +141,7 @@ test('a reset link, with the keyboard alone', async ({ page, api, a11y }, testIn
   expect(api.unknown).toEqual([]);
 });
 
-test('a new service account and its first token, with the keyboard alone', async ({
-  page,
-  api,
-  a11y,
-}, testInfo) => {
+test('a new service account, with the keyboard alone', async ({ page, api, a11y }, testInfo) => {
   await page.goto('/admin/service-accounts');
   await expect(page.getByText('There is no service account.')).toBeVisible();
   await a11y.check(page, 'service accounts, none');
@@ -147,7 +157,16 @@ test('a new service account and its first token, with the keyboard alone', async
   await expect(status(page)).toHaveText('The account backup-bot is there. It still needs a token.');
   await a11y.check(page, 'service accounts, created');
   await attachScreenshot(page, testInfo, 'admin-service-accounts');
+  expect(api.unknown).toEqual([]);
+});
 
+test('the first token of a service account, with the keyboard alone', async ({
+  page,
+  api,
+  a11y,
+}, testInfo) => {
+  api.services.set('backup-bot', { role: 'user', version: 1 });
+  await page.goto('/admin/service-accounts');
   await hit(page, 'Tokens of backup-bot');
   await expect(page.getByText('There is no token.')).toBeVisible();
   await a11y.check(page, 'tokens of an account, none');
@@ -193,13 +212,14 @@ test('a new secret for a token takes the tokens it made with it, with the keyboa
   await page.goto('/admin/service-accounts');
   await hit(page, 'Tokens of backup-bot');
   await hit(page, 'New secret for nightly');
+  // The preview of what goes with it already needs the password.
+  await confirm(page);
   await expect(step(page, 'Make a new secret for nightly of backup-bot?')).toBeFocused();
   await expect(page.getByRole('table', { name: /These tokens are revoked with it/ })).toContainText(
     'child',
   );
   await a11y.check(page, 'tokens of an account, question');
   await hit(page, 'New secret');
-  await confirm(page);
   await expect(page.getByText(NEXT_API_SECRET, { exact: true })).toBeVisible();
   await expect(page.getByRole('table', { name: 'These tokens were revoked' })).toContainText(
     'child',

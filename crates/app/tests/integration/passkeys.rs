@@ -810,6 +810,39 @@ async fn a_login_is_checked_again_when_it_is_written() {
     }
 }
 
+/// #414: the same after the right password: the row that nothing holds back, once, and a try of the password
+/// step. A stranger's wrong password before it does not hide it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_second_step_is_checked_again_when_it_is_written() {
+    for change in [
+        "UPDATE passkeys SET sign_count = 100",
+        "DELETE FROM passkeys",
+    ] {
+        let app = TestApp::frozen(Policy::Production);
+        let (_user, browser) = person(&app, "alice").await;
+        let mut stick = Authenticator::security_key(APP_ORIGIN);
+        let (_body, _browser) = register(&app, &browser, &mut stick, "Key").await;
+        login(&app, "alice", "wrong")
+            .await
+            .assert_problem(401, "invalid-credentials");
+        wait_for_audit(&app, "login.failed", 1).await;
+        let step = password_step(&app, "alice").await;
+        let options = login_options(&app, step["challenge"].as_str()).await;
+        let request = json_request(
+            Method::POST,
+            LOGIN,
+            &csrf_headers(),
+            &answer(&options, &mut stick),
+        );
+        let (status, text) = while_waiting_to_write(&app, request, change).await;
+        assert_eq!(status, 401, "{change}: {text}");
+        assert_eq!(audited(&app, SECOND_PASSKEY_FAILED), 1, "{change}");
+        assert_eq!(audited(&app, "login.failed"), 1, "{change}");
+        // The password step is still open.
+        let _options = login_options(&app, step["challenge"].as_str()).await;
+    }
+}
+
 /// The same for a step-up, and for a session that ends meanwhile.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_step_up_is_checked_again_when_it_is_written() {

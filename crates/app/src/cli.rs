@@ -19,6 +19,10 @@
 //!                            clear its count of wrong codes and end its sessions (break-glass:
 //!                            the person lost the app, the passkeys and the recovery codes, or
 //!                            the app is locked)
+//! stuffcloud-app sign-in-changes <login>
+//!                            the last changes to the passkeys, the authenticator app, the
+//!                            recovery codes and the password of an account (ADR 0040), as its
+//!                            owner sees them on the account page
 //! stuffcloud-app passkey list <login>
 //! stuffcloud-app passkey get <login> <id>
 //! stuffcloud-app passkey rename <login> <id> <name> [--dry-run]
@@ -124,7 +128,8 @@ use crate::state::{AppState, Clock, SystemClock};
 use crate::tokens::issued;
 use crate::tokens::{self, Grantor, Owner, TokenRequest, new_secret};
 use crate::{
-    bootstrap, cli_audit, cli_invitations, cli_settings, cli_user, openapi, server, telemetry,
+    bootstrap, cli_audit, cli_invitations, cli_settings, cli_sign_in_changes, cli_user, openapi,
+    server, telemetry,
 };
 
 /// Success.
@@ -137,7 +142,7 @@ pub const EXIT_USAGE: u8 = 2;
 /// How long the health check waits for a connection and an answer.
 pub const HEALTHCHECK_TIMEOUT: Duration = Duration::from_secs(3);
 
-const USAGE: &str = "usage: stuffcloud-app [serve | healthcheck | openapi | permissions | reset-link <login> | 2fa-status <login> | 2fa-reset <login> | passkey list <login> | passkey get <login> <id> | passkey rename <login> <id> <name> [--dry-run] | passkey delete <login> <id> [--dry-run] | token list [<login>] | token get <login> <name> | token put <login> <name> [--scope <scope>]... [--expires <time>] [--dry-run] | token rotate <login> <name> [--dry-run] | token revoke <login> <name> [--dry-run] | token revoke-all <login> [--dry-run] | service-account list | service-account get <login> | service-account put <login> <role> [--dry-run] | service-account delete <login> [--dry-run] | user list [--search <text>] [--role <role>] [--state <state>] [--limit <n>] [--after <login>] | user get <login> | user put <login> <role> <state> [--dry-run] | user allow-reset-links <login> [--dry-run] | invitation list | invitation create [--email <address>] [--hours <n>] | invitation revoke <id> | audit list [--actor <actor>] [--action <action>] [--kind <kind>] [--key <key>] [--category <category>] [--from <time>] [--until <time>] [--limit <n>] [--after <id>] | settings get <group> | settings put <group> [--managed <true|false>] [--dry-run] < <document> | settings delete <group> [--dry-run] | secrets generate-key <id> | secrets status | secrets rewrap [--dry-run] | version]";
+const USAGE: &str = "usage: stuffcloud-app [serve | healthcheck | openapi | permissions | reset-link <login> | 2fa-status <login> | 2fa-reset <login> | sign-in-changes <login> | passkey list <login> | passkey get <login> <id> | passkey rename <login> <id> <name> [--dry-run] | passkey delete <login> <id> [--dry-run] | token list [<login>] | token get <login> <name> | token put <login> <name> [--scope <scope>]... [--expires <time>] [--dry-run] | token rotate <login> <name> [--dry-run] | token revoke <login> <name> [--dry-run] | token revoke-all <login> [--dry-run] | service-account list | service-account get <login> | service-account put <login> <role> [--dry-run] | service-account delete <login> [--dry-run] | user list [--search <text>] [--role <role>] [--state <state>] [--limit <n>] [--after <login>] | user get <login> | user put <login> <role> <state> [--dry-run] | user allow-reset-links <login> [--dry-run] | invitation list | invitation create [--email <address>] [--hours <n>] | invitation revoke <id> | audit list [--actor <actor>] [--action <action>] [--kind <kind>] [--key <key>] [--category <category>] [--from <time>] [--until <time>] [--limit <n>] [--after <id>] | settings get <group> | settings put <group> [--managed <true|false>] [--dry-run] < <document> | settings delete <group> [--dry-run] | secrets generate-key <id> | secrets status | secrets rewrap [--dry-run] | version]";
 
 /// Runs the command given by `args` (without the program name).
 pub fn run<E: Environment + ?Sized>(
@@ -172,6 +177,9 @@ pub fn run<E: Environment + ?Sized>(
         }
         [command, login] if command == "2fa-reset" => {
             second_factor_command(env, login, SecondFactorAction::Reset, out, err)
+        }
+        [command, login] if command == "sign-in-changes" => {
+            opened_command(env, |open| cli_sign_in_changes::work(open, login), out, err)
         }
         [command, rest @ ..] if command == "passkey" => match arguments(rest) {
             None => usage(err),

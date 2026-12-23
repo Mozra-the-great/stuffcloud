@@ -849,6 +849,47 @@
         }
       }
     },
+    "/api/v1/account/sign-in-changes": {
+      "get": {
+        "tags": [
+          "account"
+        ],
+        "summary": "`GET /api/v1/account/sign-in-changes`.",
+        "operationId": "listSignInChanges",
+        "responses": {
+          "200": {
+            "description": "The last changes to the ways the account is logged in to (passkeys, the authenticator app, the recovery codes, the password), newest first, a few of each kind: what and when, nothing else",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SignInChanges"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token lacks the scope account:read",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/account/totp": {
       "post": {
         "tags": [
@@ -9128,6 +9169,54 @@
           "role": {
             "$ref": "#/components/schemas/Role",
             "description": "Role."
+          }
+        }
+      },
+      "SignInChange": {
+        "type": "string",
+        "description": "What changed.",
+        "enum": [
+          "passkey_added",
+          "passkey_removed",
+          "totp_on",
+          "totp_off",
+          "recovery_codes_renewed",
+          "password_changed",
+          "password_reset",
+          "second_factor_reset"
+        ]
+      },
+      "SignInChangeEntry": {
+        "type": "object",
+        "description": "A change to a way the account is logged in to.",
+        "required": [
+          "kind",
+          "at"
+        ],
+        "properties": {
+          "at": {
+            "type": "string",
+            "description": "When (RFC 3339, UTC)."
+          },
+          "kind": {
+            "$ref": "#/components/schemas/SignInChange",
+            "description": "What changed."
+          }
+        }
+      },
+      "SignInChanges": {
+        "type": "object",
+        "description": "`GET /api/v1/account/sign-in-changes`.",
+        "required": [
+          "changes"
+        ],
+        "properties": {
+          "changes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SignInChangeEntry"
+            },
+            "description": "The changes, newest first: the last few of each kind."
           }
         }
       },

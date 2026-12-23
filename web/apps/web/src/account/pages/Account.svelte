@@ -19,6 +19,7 @@
     PASSWORD_PATH,
     SECOND_FACTOR_PATH,
   } from '../paths.ts';
+  import { readSignInChanges, type ChangeGroup } from '../sign-in-changes.ts';
   import { sharedSession, type SessionStore, type SignOutResult } from '../session.ts';
 
   interface Props {
@@ -37,6 +38,8 @@
   let profile = $state.raw<Profile | undefined>();
   let factor = $state.raw<SecondFactor | undefined>();
   let profileMissing = $state(false);
+  let changes = $state.raw<readonly ChangeGroup[] | undefined>();
+  let changesMissing = $state(false);
   let unreachable = $state(false);
   let working = $state<Scope | undefined>();
   let failure = $state<'unreachable' | 'refused' | undefined>();
@@ -60,10 +63,16 @@
       unreachable = true;
     } else if (now.kind === 'signed-in') {
       view = now;
-      const [found, second] = await Promise.all([readProfile(session), readSecondFactor(session)]);
+      const [found, second, changed] = await Promise.all([
+        readProfile(session),
+        readSecondFactor(session),
+        readSignInChanges(session),
+      ]);
       profile = found;
       profileMissing = found === undefined;
       factor = second;
+      changes = changed;
+      changesMissing = changed === undefined;
     } else {
       navigate(loginPath(ACCOUNT_PATH), { replace: true });
     }
@@ -199,6 +208,24 @@
       </div>
       <p class="hint" id={hintId}>{t('account.everywhereHint')}</p>
       <StatusMessage kind="alert" {message} />
+      {#if changes !== undefined || changesMissing}
+        <h2>{t('changes.title')}</h2>
+        {#if changes === undefined}
+          <p class="hint">{t('changes.missing')}</p>
+        {:else if changes.length === 0}
+          <p class="hint">{t('changes.none')}</p>
+        {:else}
+          <dl class="changes">
+            {#each changes as change (change.text)}
+              <dt>{t(change.text)}</dt>
+              {#each change.times as time, n (n)}
+                <dd>{i18n.date(time, { dateStyle: 'medium', timeStyle: 'short' })}</dd>
+              {/each}
+            {/each}
+          </dl>
+          <p class="hint">{t('changes.hint')}</p>
+        {/if}
+      {/if}
     {:else}
       <p class="hint">{t('account.checking')}</p>
     {/if}
@@ -217,9 +244,24 @@
     color: var(--k-fg-muted);
   }
 
+  h2 {
+    margin: 0;
+    font-size: var(--k-text-lg);
+  }
+
   dd {
+    grid-column: 2;
     margin: 0;
     overflow-wrap: anywhere;
+  }
+
+  /* The names of the changes are long: on a small screen no room is left beside them. */
+  .changes {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .changes dd {
+    grid-column: 1;
   }
 
   .actions {

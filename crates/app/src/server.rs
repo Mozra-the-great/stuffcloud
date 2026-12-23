@@ -46,6 +46,7 @@ use crate::settings::{
     get_smtp, get_token_settings, get_tool_switches, put_appearance, put_reserved_names,
     put_signup, put_smtp, put_token_settings, put_tool_switches,
 };
+use crate::sign_in_changes::{SIGN_IN_CHANGES_PATH, list_sign_in_changes};
 use crate::state::AppState;
 use crate::token_api::{
     ADMIN_TOKENS_PATH, SERVICE_ACCOUNT_PATH, SERVICE_ACCOUNTS_PATH, TOKEN_PATH, TOKEN_ROTATE_PATH,
@@ -144,6 +145,11 @@ fn table(endpoints: Endpoints) -> Endpoints {
         .get(&v1(ACCOUNT_PATH), read_account, get_account)
         .post(&v1(PASSWORD_PATH), step_up_account, change_password)
         .get(&v1(SECOND_FACTOR_PATH), read_account, get_second_factor)
+        .get(
+            &v1(SIGN_IN_CHANGES_PATH),
+            read_account,
+            list_sign_in_changes,
+        )
         .post(&v1(TOTP_PATH), step_up_account, begin_totp)
         .post(&v1(TOTP_CONFIRM_PATH), Requirement::Session, confirm_totp)
         .delete(&v1(TOTP_PATH), step_up_account, disable_totp)

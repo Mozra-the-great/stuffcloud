@@ -486,6 +486,7 @@ describe('the account page', () => {
   it('shows the profile and the way to the password', async () => {
     await openAccount((server) => {
       server.on('GET /account', profile());
+      server.on('GET /account/sign-in-changes', json({ changes: [] }));
     });
     expect(await screen.findByText('alice@example.com')).toBeTruthy();
     expect(screen.getByText('User')).toBeTruthy();
@@ -543,6 +544,51 @@ describe('the account page', () => {
       await screen.findByText('The other details of the account could not be loaded.'),
     ).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Sign out' })).toBeTruthy();
+  });
+
+  const CHANGES = 'GET /account/sign-in-changes';
+  const change = (kind: string, at: string): { kind: string; at: string } => ({ kind, at });
+  const shown = (at: string): string =>
+    i18n.date(new Date(at), { dateStyle: 'medium', timeStyle: 'short' });
+
+  it('lists the last changes of the sign-in by kind, so that none is pushed out of sight', async () => {
+    await openAccount((server) => {
+      server.on(
+        CHANGES,
+        json({
+          changes: [
+            change('password_changed', '2026-12-23T10:00:00Z'),
+            change('passkey_added', '2026-12-22T09:00:00Z'),
+            change('password_changed', '2026-12-21T08:00:00Z'),
+          ],
+        }),
+      );
+    });
+    const title = await screen.findByRole('heading', {
+      level: 2,
+      name: 'Last changes to how you sign in',
+    });
+    const list = must(title.nextElementSibling);
+    expect([...list.children].map((one) => [one.localName, one.textContent])).toEqual([
+      ['dt', 'Password changed'],
+      ['dd', shown('2026-12-23T10:00:00Z')],
+      ['dd', shown('2026-12-21T08:00:00Z')],
+      ['dt', 'Passkey added'],
+      ['dd', shown('2026-12-22T09:00:00Z')],
+    ]);
+    expect(screen.getByText(/^If you do not recognise one, somebody else can use/)).toBeTruthy();
+    expect(screen.queryByText('The last changes could not be loaded.')).toBeNull();
+  });
+
+  it.each([
+    ['there is none', json({ changes: [] }), 'None so far.'],
+    ['they do not load', 'lost' as const, 'The last changes could not be loaded.'],
+  ])('says when %s', async (_name, step, text) => {
+    await openAccount((server) => {
+      server.on(CHANGES, step);
+    });
+    expect(await screen.findByText(text)).toBeTruthy();
+    expect(screen.queryByText(/^If you do not recognise one/)).toBeNull();
   });
 
   it('leaves the time out when the server gives none', async () => {

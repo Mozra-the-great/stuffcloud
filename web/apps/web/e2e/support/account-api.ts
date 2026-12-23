@@ -153,6 +153,8 @@ export class AccountApi {
   password: string = ALICE.password;
   /** The passkeys of the account: each is a second factor too (ADR 0031). */
   readonly passkeys: KnownPasskey[] = [];
+  /** What changed about how the account is signed in to, newest first. */
+  changes: Body<'SignInChanges'>['changes'] = [];
   /** Whether the instance has passkeys at its address. */
   passkeysOffered = true;
   /** Whether the account can sign in without its passkeys. */
@@ -283,6 +285,10 @@ export class AccountApi {
         };
       case 'GET /account':
         return this.#profile();
+      case 'GET /account/sign-in-changes':
+        return this.signedIn
+          ? { status: 200, body: { changes: this.changes } satisfies Body<'SignInChanges'> }
+          : problem(401, 'unauthenticated');
       case 'GET /account/second-factor':
       case 'POST /account/totp':
       case 'POST /account/totp/confirm':

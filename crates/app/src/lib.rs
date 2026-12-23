@@ -27,6 +27,7 @@
 //! - [`admin_accounts`]: the accounts of persons for an admin (A-09): the list, the role, disabling
 //!   and enabling.
 //! - [`audit_api`]: the audit log for an admin (A-09): one route that reads, with filters and pages.
+//! - [`sign_in_changes`]: the last changes to the ways the own account is logged in to (ADR 0040).
 //! - [`mail`]: the optional mailer (A-10): a bounded queue in memory, a worker that issues the reset
 //!   token and delivers the mail with retries; [`mail_api`]: `GET /api/v1/features` and the request
 //!   for a reset link by e-mail.
@@ -36,7 +37,7 @@
 //!   without client addresses or tokens.
 //! - [`bootstrap`]: the one-time bootstrap from a configuration file.
 //! - [`openapi`]: the OpenAPI document generated from the handlers.
-//! - [`cli`]: the `stuffcloud-app` command line (`serve`, `healthcheck`, `openapi`, `permissions`, `reset-link`, `2fa-status`, `2fa-reset`, `passkey`, `token`, `service-account`, `user`, `audit`, `secrets`).
+//! - [`cli`]: the `stuffcloud-app` command line (`serve`, `healthcheck`, `openapi`, `permissions`, `reset-link`, `2fa-status`, `2fa-reset`, `sign-in-changes`, `passkey`, `token`, `service-account`, `user`, `audit`, `secrets`).
 //!
 //! Database work runs on the blocking thread pool ([`state::AppState::db`]), never on an
 //! async worker.
@@ -52,6 +53,7 @@ pub mod cli;
 mod cli_audit;
 mod cli_invitations;
 mod cli_settings;
+mod cli_sign_in_changes;
 mod cli_user;
 pub mod config;
 pub mod health;
@@ -74,6 +76,7 @@ pub mod secrets_api;
 pub mod server;
 pub mod sessions;
 pub mod settings;
+pub mod sign_in_changes;
 pub mod state;
 pub mod telemetry;
 pub mod throttle;

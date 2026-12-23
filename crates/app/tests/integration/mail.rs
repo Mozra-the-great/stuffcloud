@@ -147,7 +147,7 @@ async fn settle() {
     tokio::time::sleep(Duration::from_millis(300)).await;
 }
 
-fn token_of(text: &str) -> String {
+pub(crate) fn token_of(text: &str) -> String {
     let (_, rest) = text.split_once("/password-reset#token=").unwrap();
     rest.lines().next().unwrap().to_owned()
 }

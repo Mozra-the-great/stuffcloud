@@ -47,6 +47,7 @@ stuffcloud is, an ADR says *why* a core choice was made and what it costs.
 | [0036](0036-refusals-name-the-token.md) | The audit row of a refusal names the API token | Accepted | 2026-12-23 |
 | [0037](0037-former-admins.md) | An account that was an admin gets reset links only from the host; its tokens beyond the role and its invitations end with the role | Accepted | 2026-12-23 |
 | [0038](0038-tool-switches.md) | Tools are switched off by a settings group that can only take tools away; host command for all settings groups | Accepted | 2026-12-23 |
+| [0040](0040-notices-of-sign-in-changes.md) | The owner of an account is told by mail and on the account page when a way to log in changes; limits per kind of change | Accepted | 2026-12-23 |
 
 ADRs 0001 to 0007 were written together (2026-11-16, issue
 [#8](https://github.com/Mozra-the-great/stuffcloud/issues/8)) from decisions that had already

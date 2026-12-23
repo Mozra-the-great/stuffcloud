@@ -57,20 +57,20 @@ const GROUPS: [Group; 6] = [
     Group::new::<ToolSwitches>(ToolSwitches::GROUP),
 ];
 
-fn failed(problem: Problem) -> CommandError {
-    CommandError::Failed(problem_text(&problem))
+fn failed(problem: &Problem) -> CommandError {
+    CommandError::Failed(problem_text(problem))
 }
 
-fn database(error: DbError) -> CommandError {
-    failed(Problem::database(&error))
+fn database(error: &DbError) -> CommandError {
+    failed(&Problem::database(error))
 }
 
 fn get<T: Writable + Serialize + ToSchema>(host: &Host<'_>) -> Result<String, CommandError> {
     let (stored, secrets) = (host.open.read)()?
         .get_with_secrets(KIND, host.group)
-        .map_err(database)?
-        .ok_or_else(|| failed(not_found(KIND, host.group)))?;
-    json(&envelope::<T>(host.vault, &stored, &secrets).map_err(failed)?)
+        .map_err(|error| database(&error))?
+        .ok_or_else(|| failed(&not_found(KIND, host.group)))?;
+    json(&envelope::<T>(host.vault, &stored, &secrets).map_err(|problem| failed(&problem))?)
 }
 
 fn put<T: Writable + Serialize + ToSchema>(
@@ -78,7 +78,8 @@ fn put<T: Writable + Serialize + ToSchema>(
     document: &[u8],
     dry_run: bool,
 ) -> Result<String, CommandError> {
-    let draft = draft::<T>(host.vault, KIND, host.group, document).map_err(failed)?;
+    let draft =
+        draft::<T>(host.vault, KIND, host.group, document).map_err(|problem| failed(&problem))?;
     let outcome = (host.open.write)()?
         .put_with_secrets(
             KIND,
@@ -88,9 +89,9 @@ fn put<T: Writable + Serialize + ToSchema>(
             &Preconditions::default(),
             &operator_context(dry_run),
         )
-        .map_err(database)?;
-    let (result, _stored) =
-        written::<T>(host.vault, outcome, &draft.after, dry_run).map_err(failed)?;
+        .map_err(|error| database(&error))?;
+    let (result, _stored) = written::<T>(host.vault, outcome, &draft.after, dry_run)
+        .map_err(|problem| failed(&problem))?;
     json(&result)
 }
 
@@ -105,8 +106,8 @@ fn delete<T: Writable + Serialize + ToSchema>(
             &Preconditions::default(),
             &operator_context(dry_run),
         )
-        .map_err(database)?;
-    json(&deleted::<T>(outcome, KIND, host.group, dry_run).map_err(failed)?)
+        .map_err(|error| database(&error))?;
+    json(&deleted::<T>(outcome, KIND, host.group, dry_run).map_err(|problem| failed(&problem))?)
 }
 
 /// Reads the document, at most as much as the API takes by default.

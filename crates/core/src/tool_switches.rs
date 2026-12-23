@@ -201,6 +201,6 @@ mod tests {
         use utoipa::PartialSchema;
         let schema = serde_json::to_value(schema::ToolId::schema()).unwrap();
         assert_eq!(schema["type"], "string");
-        assert_eq!(schema["enum"], json!(TOOL_IDS));
+        assert_eq!(schema["enum"], json!(TOOL_IDS.to_vec()));
     }
 }

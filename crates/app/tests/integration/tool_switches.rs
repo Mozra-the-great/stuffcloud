@@ -92,7 +92,7 @@ async fn ids_of_tools_only_and_a_dry_run_changes_nothing() {
     let dry = app
         .put_json(
             &format!("{PATH}?dry_run=true"),
-            &json!({"disabled": TOOL_IDS}),
+            &json!({"disabled": TOOL_IDS.to_vec()}),
             &[],
         )
         .await;
@@ -100,7 +100,7 @@ async fn ids_of_tools_only_and_a_dry_run_changes_nothing() {
     assert_eq!(app.get(PATH).await.status, 404);
     // Every tool can be switched off, and the document that was read is one to write.
     let _ = app
-        .put_json(PATH, &json!({"disabled": TOOL_IDS}), &[])
+        .put_json(PATH, &json!({"disabled": TOOL_IDS.to_vec()}), &[])
         .await;
     let read = app.get(PATH).await.json();
     let again = app.put_json(PATH, &read, &[]).await;

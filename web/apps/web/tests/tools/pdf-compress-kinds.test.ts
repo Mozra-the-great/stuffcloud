@@ -716,6 +716,46 @@ describe('compressPdf: the kinds of issue #294', () => {
     ).toBe(true);
   });
 
+  it('leaves the colours of a replaced indexed picture out of the copy, and keeps those of one that stays', async () => {
+    const small = own.slice(0, 48);
+    const colours = (table: Uint8Array): Placed['entries'] => {
+      return (target) => ({
+        Filter: 'FlateDecode',
+        ColorSpace: target.obj([
+          'Indexed',
+          'DeviceRGB',
+          table.length / 3 - 1,
+          target.register(target.stream(Uint8Array.from(table))),
+        ]),
+      });
+    };
+    const original = await pdfOf([
+      { ...indexedPhoto, entries: colours(own) },
+      // Too small to be worth it: it stays, and so do its colours.
+      {
+        width: 16,
+        height: 1,
+        body: flate(Uint8Array.from({ length: 16 }, (_, at) => at)),
+        entries: colours(small),
+      },
+    ]);
+    const tables = async (bytes: Uint8Array): Promise<number[]> => {
+      const { context } = await PDFDocument.load(bytes, { updateMetadata: false });
+      return context
+        .enumerateIndirectObjects()
+        .flatMap(([, object]) =>
+          object instanceof PDFRawStream && !object.dict.has(PDFName.of('Subtype'))
+            ? [object.contents.length]
+            : [],
+        )
+        .filter((length) => length === own.length || length === small.length);
+    };
+    expect(await tables(original)).toEqual([own.length, small.length]);
+    const { bytes, report } = await run(original, 'medium');
+    expect(report).toMatchObject({ pictures: 2, recompressed: 1 });
+    expect(await tables(bytes)).toEqual([small.length]);
+  });
+
   it('shrinks a CMYK picture with its inks: the same space, no loss but the resolution', async () => {
     const original = await pdfOf([cmykPhoto]);
     const output = await run(original, 'medium');

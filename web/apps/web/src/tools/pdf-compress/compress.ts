@@ -347,7 +347,7 @@ export async function compressPdf(
         kept += 1;
       }
     }
-    // A colour profile or a mask only a replaced picture used has no reader now.
+    // What only the old coding of a replaced picture used (the table of colours of an indexed one) has no reader now.
     removeUnreachable(document.context);
     // The document has pages (checked above), so no page is added.
     // Stryker disable next-line ObjectLiteral: `useObjectStreams` is true by default in pdf-lib, and `objectsPerTick` only decides how often `save` yields to the event loop, so the bytes are the same without both.

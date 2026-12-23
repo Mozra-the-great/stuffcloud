@@ -67,7 +67,7 @@ use stuffcloud_core::scope::Scopes;
 use stuffcloud_core::session::{Role, UserKind};
 
 use crate::accounts::{INVITATION_KIND, read_record};
-use crate::admin_accounts::is_disabled;
+use crate::admin_accounts::{is_disabled, revoke_own_invitations};
 use crate::auth::{
     USER_KIND, User, audit, audit_role, end_all, read_user, token_actor, touch_due, user_from,
 };
@@ -637,6 +637,52 @@ pub(crate) fn narrow_account_tokens(
             actor,
             now,
         )?);
+    }
+    Ok(revoked)
+}
+
+/// Revokes the own tokens of `user` that hold a scope beyond the role it had or beyond `role`, the
+/// one it has now, with everything they made (#388). A stored scope beyond the role is asleep, and a
+/// later promotion would wake it: a token that leaked, and was the reason to take the role away,
+/// would be an admin's again. The role before counts for tokens a demotion left behind when this rule
+/// did not exist. Only for a person: the role of a service account is configuration, and its
+/// tokens sleep (ADR 0025). Returns the live tokens that went.
+pub(crate) fn revoke_own_beyond(
+    conn: &Transaction<'_>,
+    user: &User,
+    role: Role,
+    actor: Option<&str>,
+    now: i64,
+) -> Result<Vec<ApiToken>, DbError> {
+    let mut revoked = Vec::new();
+    if user.kind != UserKind::Person {
+        return Ok(revoked);
+    }
+    let names: Vec<String> = read_live_tokens(conn, "t.user_id = ?1", [user.id])?
+        .into_iter()
+        .map(|token| token.name)
+        .collect();
+    for name in names {
+        // One of the tokens before may have made this one, and taken it along.
+        let Some(token) = read_named(conn, user.id, &name)? else {
+            continue;
+        };
+        let within = [user.role, role].into_iter().all(|role| {
+            let owner = User {
+                role,
+                ..user.clone()
+            };
+            let may = effective_scopes(&owner, &token.scopes);
+            within_issuer(&may, None, &token.scopes, None)
+        });
+        if within && !token.unknown_scopes {
+            continue;
+        }
+        let descendants = revoke_tree(conn, &token, actor, now)?;
+        if !token.is_expired(now) {
+            revoked.push(token);
+        }
+        revoked.extend(descendants);
     }
     Ok(revoked)
 }
@@ -1383,7 +1429,8 @@ impl Database {
     /// idempotently. A lower role takes effect at the next request of each of its tokens (a
     /// token never exceeds its owner's role), and in the same transaction every token one of
     /// them made beyond what it may do now is revoked, with what that made, also for other
-    /// accounts (listed in `revoked` of [`ServiceWrite::Written`], #320). A person's login name
+    /// accounts (listed in `revoked` of [`ServiceWrite::Written`], #320). With a role below admin
+    /// the invitations it made go (#388). A person's login name
     /// is refused.
     ///
     /// # Errors
@@ -1422,6 +1469,9 @@ impl Database {
                     params![role.as_str(), ctx.now, old.id],
                 )?;
                 audit_role(&tx, old, role, actor, ctx.now)?;
+                if role != Role::Admin {
+                    revoke_own_invitations(&tx, old.id, actor, ctx.now)?;
+                }
                 revoked = narrow_account_tokens(&tx, old.id, actor, ctx.now)?;
                 (
                     Change::Updated,

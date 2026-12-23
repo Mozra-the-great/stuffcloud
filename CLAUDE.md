@@ -65,12 +65,13 @@ web/            pnpm workspace (Node 24, own lockfile; the backend never depends
   apps/web/     Svelte + Vite SPA (static build): src/styles (fonts.css, theme.css: base styles; every token is kern's `--k-*`, an app-local `--sc-*` token exists only while it waits for a kern issue),
                 src/app (app shell, router, pages, mascot and sticker art URLs read from kern's package,
                 tool registry + `ToolFrame`), src/sw (offline service worker `/sw.js`, ADR 0017; emitted by scripts/service-worker.ts), src/tools/<id>/ (one directory per tool: manifest.ts + Tool.svelte),
+                src/account (login, second step, account page, `session.ts`: the session store on the API client; read only on these pages, ADR 0028; its `.ts` files are mutated like src/tools; never imported by a tool),
                 src/pdf (what the PDF tools share: engine on pdf-lib, workers + pools, pictures on pdf.js,
                 page grid on kern's SelectGrid, ZIP writer; ADR 0013; the network scan covers it like src/tools),
                 src/images (what the image tools share: sniffing the header, formats, limits, the RGBA `Raster`, the browser codec; ADR 0019; the AVIF header reader and encoder, the PNG optimiser (jSquash WASM) and the per-format metadata filters `strip.ts`; ADR 0021; scanned and mutated like src/tools),
                 tools.config.json (disabled tools), perf-budgets.json (shell budgets + Lighthouse minimums), scripts/ (check-tools, new-tool, perf-budget + check-budgets, lighthouse),
                 stryker.config.mjs + vitest.stryker.config.ts (mutation testing; shared options and the scope helper in web/stryker.shared.mjs),
-                src/i18n (shell catalogues messages/{de,en}.ts: app chrome, shared strings and `tool.<id>.name|description|keywords`; scope.ts `defineMessages`; tools/<id>.ts = the tool's own texts, de + en, typed keys, loaded with the tool's lazy chunk; shared/pdf.ts = what the PDF tools share; CI check), src/gallery (component gallery),
+                src/i18n (shell catalogues messages/{de,en}.ts: app chrome, shared strings and `tool.<id>.name|description|keywords`; scope.ts `defineMessages`; tools/<id>.ts = the tool's own texts, de + en, typed keys, loaded with the tool's lazy chunk; shared/pdf.ts = what the PDF tools share; pages/account.ts = the texts of the account pages; CI check), src/gallery (component gallery),
                 src/assets/fonts (self-hosted), src/assets/models (the U²-Netp model of `image-background` with its Apache-2.0 text, ADR 0024; fetched by the worker at the first cut), bench/ (animation benchmark: `node bench/run.ts bench|verify|size`),
                 perf/ (large-file measurements: `pnpm e2e:build && node perf/pdf-large.ts` and `node perf/image-large.ts`; the memory of two 50-megapixel edits: `node perf/image-memory.ts`; the background-removal spike: `node perf/background-models.ts --model <file> --kind u2netp|birefnet-lite` on the generated set `perf/background-set.ts`),
                 e2e/ (Playwright: specs/, support/ privacy check + axe gate + keyboard helpers, app/ test-only tools; README.md)
@@ -215,7 +216,7 @@ content anywhere: `fileContent: 'stays-in-browser'`, no network API in tool sour
 them). Heavy work runs in a worker through `createWorkerPool`/`serveWorker`. New generic pieces
 go to kern; the base components come from `@mozra-the-great/kern` (ADR 0014; #121 and its follow-up #202 are done, the last addendum lists what stays local; only the two diff tables are still plain markup) and `src/ui` is gone. A tool gets an e2e spec in `web/apps/web/e2e/specs/` (import `test`
 from `../support/fixtures.ts`: it fails the test when the page sends anything but `GET`s of its own
-assets (plus the three narrow exemptions of the offline service worker `/sw.js`, ADR 0017, and the page's read of the season setting; its own requests are
+assets (plus the three narrow exemptions of the offline service worker `/sw.js`, ADR 0017, the page's read of the season setting, and the calls of the account pages to the mocked API (fixture `api`, ADR 0028); its own requests are
 recorded in Chromium); call `net.watch(file)` so a piece of an uploaded file in any request fails it too, and
 `a11y.check(page, '<state>')` after each state: that runs axe).
 

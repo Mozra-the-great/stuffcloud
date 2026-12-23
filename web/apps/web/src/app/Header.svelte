@@ -1,6 +1,7 @@
 <script lang="ts">
   import { Button, Navbar, type NavbarItem, type ThemeToggle } from '@mozra-the-great/kern';
   import type { Component, ComponentProps } from 'svelte';
+  import { ACCOUNT_PATH, isAccountArea } from '../account/paths.ts';
   import { t } from '../i18n/index.ts';
   import logoUrl from '@mozra-the-great/kern/assets/code/logo/logo.svg?url';
   import { APP_NAME } from './brand.ts';
@@ -26,6 +27,8 @@
   );
   const items = $derived<NavbarItem[]>([
     { label: t('nav.tools'), href: TOOLS_PATH, current: toolsCurrent },
+    // The same for everybody: who is signed in is asked on the account pages only (ADR 0028).
+    { label: t('nav.account'), href: ACCOUNT_PATH, current: isAccountArea(currentPath) },
   ]);
 </script>
 

@@ -788,7 +788,8 @@ zones:
   finder squares, mascot in the centre); the stuffcloud style needs error-correction
   level H and an automatic scan test, falling back to raw.
 - Destructive actions (delete site) need a typed confirmation; the 2FA code field is
-  shown as `000-000` over one real input.
+  shown as `000-000` over one real input (until kern has such a field, kern#246: a plain input with
+  that placeholder).
 - Accessibility: WCAG 2.2 AA contrast, full keyboard use, visible focus,
   `prefers-reduced-motion` disables all animation, decorative mascots are
   `aria-hidden`, touch targets >= 44 px. The checks (axe on every state in CI, keyboard map,
@@ -807,7 +808,8 @@ zones:
   typed keys, `{name}` placeholders, CLDR plural forms and `Intl` number and date formatting;
   CI fails on a missing, unused or inconsistent key and on literal text in the app shell
   ([ADR 0011](adr/0011-spa-routing-and-i18n.md)); code and docs in English.
-- App shell: header with the tool navigation, search (Ctrl+K / Cmd+K) and the language switch,
+- App shell: header with the tool navigation, the link "Account" (the same for everybody: only the account
+  pages ask the server who is signed in, [ADR 0028](adr/0028-session-in-the-browser.md)), search (Ctrl+K / Cmd+K) and the language switch,
   footer, skip link; path URLs with lazy-loaded routes and deep links per tool (the web server
   falls back to `index.html`); focus moves to the page heading and the title is announced on
   every navigation; 404, error and offline states (ADR 0011).
@@ -838,9 +840,9 @@ On every PR and push (`ci.yml`):
 | `coverage` | `cargo-llvm-cov`, fails below 95 % of lines and of regions |
 | `mutants` | `cargo-mutants` on the lines the PR changes (all mutants on `main`); a surviving mutant fails |
 | `mutation-python` | `mutmut` over every `scripts/ci/*.py` (when a PR touches them, and on `main`), with line and branch coverage of the helpers first; `scripts/ci/mutation_gate.py` fails on a surviving mutant (ADR 0007, addendum) |
-| `web-mutants` | StrykerJS over the scoped `.ts` files of `web/apps/web` (`src/tools`, `src/pdf`, `src/images`) and `web/packages/tools` that the PR changes, with `--incremental`; any surviving mutant fails; never skips itself (ADR 0007, addendum) |
+| `web-mutants` | StrykerJS over the scoped `.ts` files of `web/apps/web` (`src/tools`, `src/pdf`, `src/images`, `src/account`) and `web/packages/tools` that the PR changes, with `--incremental`; any surviving mutant fails; never skips itself (ADR 0007, addendum) |
 | `fuzz` | every cargo-fuzz target for 2 minutes with AddressSanitizer, starting from the committed seeds and the nightly corpus |
-| `e2e` | Playwright in Chromium and Firefox against the built app: app shell, tool registry, worker pool in a real browser, and the privacy test (no request carries file content, no request leaves the own origin or is anything but a `GET` of an own asset, apart from the three narrow exemptions of the offline service worker, ADR 0017, and the page's `fetch` of the season setting `/api/v1/settings/appearance`, ADR 0016 addendum); no retries; axe joins with T-05 |
+| `e2e` | Playwright in Chromium and Firefox against the built app: app shell, tool registry, worker pool in a real browser, and the privacy test (no request carries file content, no request leaves the own origin or is anything but a `GET` of an own asset, apart from the three narrow exemptions of the offline service worker, ADR 0017, the page's `fetch` of the season setting `/api/v1/settings/appearance`, ADR 0016 addendum, and the calls of the account pages to the mocked API, ADR 0028); no retries; axe joins with T-05 |
 | `perf-budgets` | gzip size of the shell (first-load JavaScript, CSS, fonts) and of every tool (its lazy code, and what its workers can download) against the budgets in `perf-budgets.json` and the tool manifests; exact numbers in the job summary, fails with the files and the overshoot ([`docs/PERFORMANCE.md`](PERFORMANCE.md), T-25) |
 | `lighthouse` | Lighthouse on the shell of the production build, median of 5 runs in a pinned Chromium: performance, accessibility and best practices at least 95; the minimum is never lowered (T-25) |
 | `codeql` | CodeQL `security-extended` for Rust, Python and the workflows (JavaScript/TypeScript with `web/`); fails on any result, also weekly on `main` |
@@ -943,7 +945,7 @@ Test layers and what each must cover:
   sets in both browsers, a keyboard-only walk of every tool, a reduced-motion test), and a test
   that no tool sends a request with file content. The e2e job runs against the production build plus test-only tools
   (`web/apps/web/e2e/`); every e2e test fails at its end when the page sent anything
-  but a `GET` of an own asset, and a test-only tool that leaks on purpose proves the
+  but a `GET` of an own asset (the account pages may call the mocked API, ADR 0028), and a test-only tool that leaks on purpose proves the
   check can fail. Visual checks are smoke screenshots attached to the report, never
   pixel comparisons.
 - **Container**: the image runs as non-root with a read-only root filesystem;

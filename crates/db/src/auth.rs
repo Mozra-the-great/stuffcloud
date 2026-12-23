@@ -1004,6 +1004,19 @@ impl Database {
         Ok(tx.commit()?)
     }
 
+    /// The internal ids of the stored sessions of an account, oldest first.
+    ///
+    /// # Errors
+    ///
+    /// [`DbError::Sqlite`] or [`DbError::Poisoned`].
+    pub fn session_ids(&self, user_id: i64) -> Result<Vec<i64>, DbError> {
+        let conn = self.lock()?;
+        let mut statement =
+            conn.prepare("SELECT id FROM sessions WHERE user_id = ?1 ORDER BY id")?;
+        let ids = statement.query_map([user_id], |row| row.get(0))?;
+        Ok(ids.collect::<Result<_, _>>()?)
+    }
+
     /// The number of stored sessions of an account (all, expired ones included until they
     /// are purged).
     ///

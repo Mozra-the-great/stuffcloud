@@ -94,6 +94,11 @@ describe('the list of the passkeys', () => {
           passkey({ meta: { last_used_at: '2026-12-20T12:00:00Z', synced: true } }),
           passkey({ id: 'p2', name: 'Key' }),
           passkey({ id: 'p3', name: 'Old', meta: { usable: false, rp_id: 'old.example' } }),
+          passkey({
+            id: 'p4',
+            name: 'Before',
+            meta: { usable: false, rp_id: window.location.hostname },
+          }),
         ),
       );
     });
@@ -104,6 +109,7 @@ describe('the list of the passkeys', () => {
     expect(texts[0]).toMatch(/^Laptop ?Added Dec 1, 2026, last used Dec 20, 2026\. ?Synced/);
     expect(texts[1]).toMatch(/^Key ?Added Dec 1, 2026, not used yet\. ?On one device only/);
     expect(texts[2]).toMatch(/^Old .*Made for old\.example, does not work/);
+    expect(texts[3]).toMatch(/^Before .*this server cannot check its kind of key/);
     expect(button('Rename Key')).toBeTruthy();
     expect(button('Remove Key')).toBeTruthy();
   });

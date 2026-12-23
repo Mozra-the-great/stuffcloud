@@ -238,6 +238,13 @@ fn public_key(cose: &[u8]) -> Result<COSEKey, Refusal> {
     }
 }
 
+/// Whether [`Verifier::verify`] can check signatures with this stored key: a passkey whose key it
+/// cannot read, such as one with Ed25519 from before ADR 0034, logs nobody in.
+#[must_use]
+pub fn can_check(cose: &[u8]) -> bool {
+    public_key(cose).is_ok()
+}
+
 /// The extension of an attestation certificate with the model number of the authenticator.
 const MODEL_EXTENSION: &str = "1.3.6.1.4.1.45724.1.1.4";
 

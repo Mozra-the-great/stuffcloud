@@ -343,11 +343,11 @@ Authentication
   one need a fresh step-up and end the other sessions; at most 20 per account; the last way to log in
   cannot be removed (`409 last-login-method`). Challenges live in memory: random, single use (a wrong
   answer uses them up too), 5 minutes, bound to the purpose and the session or password step, and
-  bounded in number per client. Every failed login is the same `401`. The relying party id and the
+  bounded in number per client address, session and account. Every failed login is the same `401`. The relying party id and the
   only origin come from the app address, never from a header; on an IP address or plain `http` (except
   `localhost`) the feature is off (`passkeys` in `GET /api/v1/features`), and after a change of the host
-  the old passkeys are listed as not usable while the second step stays on. A signature counter that
-  goes back is refused and audited. A password reset keeps passkeys; `2fa-reset` removes them;
+  the old passkeys are listed as not usable while the second step stays on; so is one whose key this version cannot check (Ed25519, ADR 0034). A signature counter that
+  goes back is refused and audited. A password reset keeps passkeys, and its page says so; `2fa-reset` removes them;
   `stuffcloud-app passkey list|get|rename|delete` works on the host.
 - **OIDC**, generic, with **authentik as the primary and only tested provider**.
   In the homelab OIDC is the preferred login. Roles come from group claims

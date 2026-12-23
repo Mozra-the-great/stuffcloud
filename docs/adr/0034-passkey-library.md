@@ -126,3 +126,13 @@ the exceptions and the bans of this section go away together.
 
 - SPEC 6 (authentication), 14 (tests); ADR 0005, 0020, 0031
 - Issue #34, PRs #360 and #385
+
+## Addendum 2026-12-23: a passkey we cannot check is not usable (#400)
+
+Decision 4 said that a stored passkey with Ed25519 (or RSA above 2048 bits) is still listed as usable and still counts as a way to
+log in. Both are now told truthfully: `usable` is `false`, the web page says why, and the rule of the last way to log in does not
+count it. The browser is not told about it either, neither to sign with it nor to leave its device out of a registration, so the device can
+be added again at once. It keeps the second step on, as a passkey of another address does (ADR 0031, decision 5).
+
+The key itself decides (`stuffcloud_passkey::can_check`, the reader that a login uses), not a stored flag: when a later version of the
+library can check Ed25519, such a passkey works again.

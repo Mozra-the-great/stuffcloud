@@ -11,7 +11,7 @@
 //! - **A login with a passkey** needs nothing else. When it answers a password step, it also uses
 //!   up that challenge.
 //! - **The last way to log in stays**: a passkey is not removed when the account has no password
-//!   and no other passkey of the current relying party. The rule is checked in the transaction that
+//!   and no other passkey that can log in now ([`IsUsable`]). The rule is checked in the transaction that
 //!   removes, so parallel requests cannot remove two passkeys that each looked like not the last.
 //! - Adding or removing a passkey ends the other sessions of the account and gives the one that did
 //!   it new tokens, like every change of the second factor.
@@ -218,6 +218,10 @@ pub enum PasskeyUseOutcome<T> {
     NoSession,
 }
 
+/// Whether a stored passkey can log in now: it was made for the current app address and its
+/// signatures can be checked. The caller knows both, this crate neither.
+pub type IsUsable<'a> = &'a dyn Fn(&Passkey) -> bool;
+
 /// The columns of a passkey, in the order [`passkey_from`] reads them.
 const COLUMNS: &str = "id, user_id, public_id, credential_id, public_key, user_handle, rp_id, name,
     sign_count, backup_eligible, backed_up, transports, created_at, updated_at, last_used_at";
@@ -285,25 +289,25 @@ pub(crate) fn count_passkeys(conn: &Connection, user_id: i64) -> Result<usize, D
     Ok(usize::try_from(count).unwrap_or(usize::MAX))
 }
 
-/// Whether an account has a passkey made for `rp_id`, other than the one with the internal id
+/// Whether an account has a passkey that can log in now, other than the one with the internal id
 /// `except`.
 pub(crate) fn has_usable_passkey(
     conn: &Connection,
     user_id: i64,
-    rp_id: &str,
+    is_usable: IsUsable<'_>,
     except: Option<i64>,
 ) -> Result<bool, DbError> {
-    Ok(conn.query_row(
-        "SELECT EXISTS (SELECT 1 FROM passkeys
-                        WHERE user_id = ?1 AND rp_id = ?2 AND id IS NOT ?3)",
-        params![user_id, rp_id, except],
-        |row| row.get(0),
-    )?)
+    let stored = select(
+        conn,
+        "user_id = ?1 AND id IS NOT ?2",
+        params![user_id, except],
+    )?;
+    Ok(stored.iter().any(is_usable))
 }
 
 /// Whether a login with the password needs a second step: the account has an active authenticator
-/// app or a passkey. A passkey counts whatever relying party it was made for: a change of the app
-/// address must not quietly take the second step off an account (its recovery codes still work).
+/// app or a passkey. A passkey counts whether it can log in or not: a change of the app address
+/// must not quietly take the second step off an account (its recovery codes still work).
 pub(crate) fn second_step_on(conn: &Connection, user_id: i64) -> Result<bool, DbError> {
     Ok(is_active(conn, user_id)? || count_passkeys(conn, user_id)? > 0)
 }
@@ -508,8 +512,8 @@ impl Database {
         })
     }
 
-    /// Removes a passkey, unless it is the last way to log in at `rp_id` (`None`: the app address
-    /// has no passkeys, so only a password counts). Every session of the account ends except
+    /// Removes a passkey, unless it is the last way to log in: the account has no password and no
+    /// other passkey that `is_usable`. Every session of the account ends except
     /// `keep`, which gets new tokens; the open password steps end too, and with the last second
     /// factor the recovery codes go.
     ///
@@ -521,7 +525,7 @@ impl Database {
         &self,
         user_id: i64,
         id: PasskeyId,
-        rp_id: Option<&str>,
+        is_usable: IsUsable<'_>,
         preconditions: &Preconditions,
         keep: Option<(i64, Rotation)>,
         ctx: &WriteContext,
@@ -534,10 +538,7 @@ impl Database {
         if !preconditions.allow(previous.entity_tag().as_ref()) {
             return Ok(PasskeyRemoval::PreconditionFailed);
         }
-        let others = match rp_id {
-            Some(rp_id) => has_usable_passkey(&tx, user_id, rp_id, Some(previous.id))?,
-            None => false,
-        };
+        let others = has_usable_passkey(&tx, user_id, is_usable, Some(previous.id))?;
         // A disabled account keeps its password for the day it is enabled again.
         if !keeps_a_login(has_password(&tx, user_id)?, usize::from(others)) {
             return Ok(PasskeyRemoval::LastLogin);

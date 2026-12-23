@@ -3,7 +3,7 @@
 
 use serde_json::Value;
 use stuffcloud_core::passkey::{NewCredential, SignedCredential};
-use stuffcloud_passkey::{Handle, Known, Refusal, Registered, Signed, Verifier, decode};
+use stuffcloud_passkey::{Handle, Known, Refusal, Registered, Signed, Verifier, can_check, decode};
 
 use super::{b64, creation_answer, login_answer, verifier, verifier_of};
 
@@ -194,6 +194,7 @@ fn passkeys_stored_by_the_library_before_keep_working() {
             "RS256, 3072 bits" => Some(Refusal::Malformed),
             _ => Some(Refusal::Algorithm),
         };
+        assert_eq!(can_check(&known.public_key), refused.is_none(), "{name}");
 
         let answer = login_answer(
             &id,

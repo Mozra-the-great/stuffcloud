@@ -1414,7 +1414,10 @@ export interface components {
             readonly synced: boolean;
             /** @description When it was last renamed (RFC 3339, UTC). */
             readonly updated_at: string;
-            /** @description Whether it works at the current app address: false after the host of the address changed. */
+            /**
+             * @description Whether it logs in: false after the host of the app address changed, and for a passkey with a
+             *     key this version cannot check (Ed25519). Remove such a passkey and add its device again.
+             */
             readonly usable: boolean;
         };
         /** @description The options of a registration. */

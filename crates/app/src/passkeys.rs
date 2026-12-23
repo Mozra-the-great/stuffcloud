@@ -20,7 +20,7 @@ use stuffcloud_core::passkey::{
 use stuffcloud_db::{
     Database, Passkey, PasskeyRemoval, PasskeyRename, Preconditions, Rotation, User, WriteContext,
 };
-use stuffcloud_passkey::{ALGORITHMS, Verifier, encode};
+use stuffcloud_passkey::{ALGORITHMS, Verifier, can_check, encode};
 use utoipa::ToSchema;
 
 use crate::auth::session_ended;
@@ -220,12 +220,21 @@ const REQUIRED: &str = "required";
 /// The type of every WebAuthn credential.
 const PUBLIC_KEY: &str = "public-key";
 
-/// The passkeys of `stored` that belong to the relying party `rp_id`, as a browser is told them.
+/// Whether a stored passkey logs in now: it was made for the relying party `rp_id` of the app
+/// address, and its key is of a kind we can check (ADR 0034 took Ed25519 away). One that does not
+/// stays in the list and keeps the second step on, but it is no way to log in: the browser is not told
+/// about it, so its device can be added again.
+#[must_use]
+pub fn is_usable(passkey: &Passkey, rp_id: Option<&str>) -> bool {
+    rp_id == Some(passkey.rp_id.as_str()) && can_check(&passkey.public_key)
+}
+
+/// The passkeys of `stored` that log in at the relying party `rp_id`, as a browser is told them.
 #[must_use]
 pub fn references(stored: &[Passkey], rp_id: &str) -> Vec<CredentialReference> {
     stored
         .iter()
-        .filter(|passkey| passkey.rp_id == rp_id)
+        .filter(|passkey| is_usable(passkey, Some(rp_id)))
         .map(|passkey| CredentialReference {
             kind: PUBLIC_KEY.to_owned(),
             id: encode(&passkey.credential_id),
@@ -309,7 +318,8 @@ pub struct PasskeyMeta {
     /// The host it was made for.
     #[schema(example = "app.example.com")]
     pub rp_id: String,
-    /// Whether it works at the current app address: false after the host of the address changed.
+    /// Whether it logs in: false after the host of the app address changed, and for a passkey with a
+    /// key this version cannot check (Ed25519). Remove such a passkey and add its device again.
     pub usable: bool,
 }
 
@@ -378,7 +388,7 @@ pub fn document(passkey: &Passkey, rp_id: Option<&str>) -> Result<PasskeyDocumen
             last_used_at: passkey.last_used_at.map(rfc3339).transpose()?,
             synced: passkey.backed_up,
             rp_id: passkey.rp_id.clone(),
-            usable: rp_id == Some(passkey.rp_id.as_str()),
+            usable: is_usable(passkey, rp_id),
         },
     })
 }
@@ -502,7 +512,14 @@ pub fn remove(
     rp_id: Option<&str>,
 ) -> Result<PasskeyWritten, Problem> {
     match db
-        .delete_passkey(user.id, id_of(id)?, rp_id, preconditions, keep, ctx)
+        .delete_passkey(
+            user.id,
+            id_of(id)?,
+            &|passkey| is_usable(passkey, rp_id),
+            preconditions,
+            keep,
+            ctx,
+        )
         .map_err(|error| Problem::database(&error))?
     {
         PasskeyRemoval::Deleted { previous } => Ok(PasskeyWritten {
@@ -524,4 +541,4 @@ pub fn remove(
 
 #[cfg(test)]
 #[path = "passkeys_tests.rs"]
-mod tests;
+pub(crate) mod tests;

@@ -110,7 +110,7 @@ fn a_value_is_set_replaced_kept_and_cleared() {
     assert_eq!(first.change, Change::Created);
     assert_eq!(change(&first), [("password", SecretChange::Set)]);
     let [secret] = &first.secrets[..] else {
-        panic!("{} secrets", first.secrets.len());
+        panic!("not exactly one secret");
     };
     assert_eq!(
         (secret.kind.as_str(), secret.key.as_str(), secret.set_at),

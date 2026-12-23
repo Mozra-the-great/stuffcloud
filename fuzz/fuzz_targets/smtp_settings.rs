@@ -12,7 +12,7 @@
 use libfuzzer_sys::fuzz_target;
 use serde_json::Value;
 use stuffcloud_core::body::{BodyError, MAX_FIELD_ERRORS, Writable, canonical, parse_writable};
-use stuffcloud_core::secret::{SECRET_VALUE_MESSAGE, SecretField};
+use stuffcloud_core::secret::{MAX_SECRET_LEN, SECRET_VALUE_MESSAGE, SecretField};
 use stuffcloud_core::smtp::{
     FILE_SUFFIX, SECRET_PREFIX, SECRET_SHAPE_MESSAGE, SecretRefError, Smtp, SmtpSecurity,
     is_unsafe_char, valid_from_name, valid_host,
@@ -60,7 +60,11 @@ fuzz_target!(|data: &[u8]| {
                     assert!(reference.check().is_ok());
                 }
                 Some(SecretField::Value(secret)) => {
-                    assert!(secret.is_storable() && no_control(secret.expose()));
+                    // The rule of a password, not the one of a name: it is shown to nobody, so an
+                    // invisible character is part of it like any other.
+                    let value = secret.expose();
+                    assert!((1..=MAX_SECRET_LEN).contains(&value.len()));
+                    assert!(!value.chars().any(char::is_control));
                 }
                 Some(SecretField::Stored) | None => {}
             }

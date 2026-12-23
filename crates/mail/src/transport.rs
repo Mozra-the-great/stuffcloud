@@ -149,6 +149,7 @@ struct Log {
     sent: Vec<(Server, Outgoing)>,
     attempts: usize,
     failures: VecDeque<SendError>,
+    deferred: Vec<String>,
 }
 
 /// A transport that keeps every mail in memory and fails on demand. Cheap to clone; clones share
@@ -172,6 +173,12 @@ impl Recording {
     /// The next delivery fails with `error` (after the ones queued before).
     pub fn fail_next(&self, error: SendError) {
         self.lock().failures.push_back(error);
+    }
+
+    /// From now on the server answers `451` to every mail to an address that ends in `suffix`, as a relay does
+    /// for a domain it cannot find.
+    pub fn defer_all(&self, suffix: &str) {
+        self.lock().deferred.push(suffix.to_owned());
     }
 
     /// The mails delivered so far, oldest first.
@@ -208,6 +215,13 @@ impl Transport for Recording {
             log.attempts = log.attempts.saturating_add(1);
             if let Some(error) = log.failures.pop_front() {
                 return Err(error);
+            }
+            if log
+                .deferred
+                .iter()
+                .any(|suffix| mail.to.as_str().ends_with(suffix.as_str()))
+            {
+                return Err(SendError::answered(FailureKind::Deferred, 451));
             }
             log.sent.push((server.clone(), mail.clone()));
             Ok(())
@@ -322,7 +336,17 @@ mod tests {
         assert_eq!(recording.send(&server, &mail("two")).await, Ok(()));
         let subjects: Vec<String> = clone.sent().into_iter().map(|m| m.subject).collect();
         assert_eq!(subjects, ["one", "two"]);
-        assert_eq!(clone.servers(), vec![server.clone(), server]);
+        assert_eq!(clone.servers(), vec![server.clone(), server.clone()]);
         assert_eq!(clone.attempts(), 4);
+        // A domain that is always deferred.
+        clone.defer_all("@example.org");
+        assert_eq!(
+            recording.send(&server, &first).await,
+            Err(SendError::answered(FailureKind::Deferred, 451))
+        );
+        let mut other = mail("three");
+        other.to = Email::parse("alice@example.com").unwrap();
+        assert_eq!(recording.send(&server, &other).await, Ok(()));
+        assert_eq!((clone.attempts(), clone.sent().len()), (6, 3));
     }
 }

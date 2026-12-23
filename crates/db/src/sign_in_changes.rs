@@ -3,11 +3,13 @@
 //!
 //! `record` writes a row in the transaction of the change, so there is no change without one, and
 //! decides there whether a mail is due ([`mailing`]). The mailer takes the due ones
-//! ([`Database::take_due_notices`]); nothing about the change waits for it.
+//! ([`Database::take_due_notices`]); nothing about the change waits for it, and a mail that waits for a retry
+//! waits here and holds nothing else (ADR 0042).
 
 use rusqlite::{Transaction, params};
 use stuffcloud_core::sign_in_change::{
-    KEPT_PER_KIND, MAIL_WINDOW_MS, Mailing, SignInChange, mailing,
+    KEPT_PER_KIND, MAIL_WINDOW_MS, Mailing, NOTICE_ATTEMPT_MS, NOTICE_MAX_AGE_MS, SignInChange,
+    mailing,
 };
 
 use crate::{Database, DbError};
@@ -24,12 +26,25 @@ pub struct RecordedChange {
 /// A change its owner is to be told of by mail.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct DueNotice {
+    /// Names it for [`Database::finish_notice`].
+    pub id: i64,
     /// The account.
     pub user_id: i64,
     /// The change.
     pub change: RecordedChange,
     /// Whether it is the last mail about this kind for now.
     pub last: bool,
+    /// How many attempts have failed.
+    pub failures: usize,
+}
+
+/// Which mails are taken: first attempts and retries have places of their own.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Round {
+    /// Those nobody has tried yet.
+    First,
+    /// Those that failed before.
+    Again,
 }
 
 /// The column `mail`.
@@ -98,50 +113,105 @@ impl Database {
         .collect()
     }
 
-    /// Takes at most `limit` changes a mail is due for, oldest first: each is given out once.
+    /// Takes at most `limit` changes whose first mail (or next retry) is due. The accounts take turns, each with
+    /// its oldest one, so that one with many changes delays nobody. One that is taken is not taken again for
+    /// [`NOTICE_ATTEMPT_MS`]: the caller says what came of it ([`Database::finish_notice`]). A change that
+    /// is older than [`NOTICE_MAX_AGE_MS`] is mailed no more.
     ///
     /// # Errors
     ///
     /// [`DbError::Sqlite`], [`DbError::Corrupt`] or [`DbError::Poisoned`].
-    pub fn take_due_notices(&self, limit: usize) -> Result<Vec<DueNotice>, DbError> {
+    pub fn take_due_notices(
+        &self,
+        round: Round,
+        limit: usize,
+        now: i64,
+    ) -> Result<Vec<DueNotice>, DbError> {
+        let oldest = now.saturating_sub(NOTICE_MAX_AGE_MS);
         let mut conn = self.lock()?;
-        let due: Vec<(i64, i64, String, i64, i64)> = conn
-            .prepare(
-                "SELECT id, user_id, kind, at, mail FROM sign_in_changes
-                 WHERE mail IN (1, 2) ORDER BY id LIMIT ?1",
-            )?
-            .query_map([i64::try_from(limit).unwrap_or(i64::MAX)], |row| {
-                Ok((
-                    row.get(0)?,
-                    row.get(1)?,
-                    row.get(2)?,
-                    row.get(3)?,
-                    row.get(4)?,
-                ))
-            })?
-            .collect::<Result<_, _>>()?;
         // Nearly always there is none, and then nothing is written.
-        let Some((newest, ..)) = due.last() else {
+        let any: bool = conn.query_row(
+            "SELECT EXISTS (SELECT 1 FROM sign_in_changes
+                            WHERE mail IN (1, 2) AND (at <= ?1 OR next_at <= ?2))",
+            params![oldest, now],
+            |row| row.get(0),
+        )?;
+        if !any {
             return Ok(Vec::new());
-        };
+        }
+        // Chosen and marked in one write transaction, so two processes never take the same one.
         let tx = self.begin(&mut conn)?;
         let _rows = tx.execute(
-            "UPDATE sign_in_changes SET mail = 3 WHERE mail IN (1, 2) AND id <= ?1",
-            [newest],
+            "UPDATE sign_in_changes SET mail = 3 WHERE mail IN (1, 2) AND at <= ?1",
+            [oldest],
         )?;
+        let due: Vec<(i64, i64, String, i64, i64, i64)> = tx
+            .prepare(
+                "SELECT id, user_id, kind, at, mail, failures FROM (
+                     SELECT *, ROW_NUMBER() OVER (PARTITION BY user_id ORDER BY id) AS turn
+                     FROM sign_in_changes
+                     WHERE mail IN (1, 2) AND next_at <= ?1 AND (failures > 0) = ?2)
+                 ORDER BY turn, id LIMIT ?3",
+            )?
+            .query_map(
+                params![
+                    now,
+                    round == Round::Again,
+                    i64::try_from(limit).unwrap_or(i64::MAX)
+                ],
+                |row| {
+                    Ok((
+                        row.get(0)?,
+                        row.get(1)?,
+                        row.get(2)?,
+                        row.get(3)?,
+                        row.get(4)?,
+                        row.get(5)?,
+                    ))
+                },
+            )?
+            .collect::<Result<_, _>>()?;
+        for (id, ..) in &due {
+            let _rows = tx.execute(
+                "UPDATE sign_in_changes SET next_at = ?2 WHERE id = ?1",
+                params![id, now.saturating_add(NOTICE_ATTEMPT_MS)],
+            )?;
+        }
         tx.commit()?;
         due.into_iter()
-            .map(|(_id, user_id, kind, at, mail)| {
+            .map(|(id, user_id, kind, at, mail, failures)| {
                 Ok(DueNotice {
+                    id,
                     user_id,
                     change: RecordedChange {
                         kind: kind_of(&kind)?,
                         at,
                     },
                     last: mail == code(Mailing::SendLast),
+                    failures: usize::try_from(failures).unwrap_or(usize::MAX),
                 })
             })
             .collect()
+    }
+
+    /// Says what came of an attempt: with `retry_at` it failed and the next one is due then, without it there is
+    /// nothing more to do.
+    ///
+    /// # Errors
+    ///
+    /// [`DbError::Sqlite`] or [`DbError::Poisoned`].
+    pub fn finish_notice(&self, id: i64, retry_at: Option<i64>) -> Result<(), DbError> {
+        let mut conn = self.lock()?;
+        let tx = self.begin(&mut conn)?;
+        let _rows = match retry_at {
+            Some(at) => tx.execute(
+                "UPDATE sign_in_changes SET failures = failures + 1, next_at = ?2 WHERE id = ?1",
+                params![id, at],
+            )?,
+            None => tx.execute("UPDATE sign_in_changes SET mail = 3 WHERE id = ?1", [id])?,
+        };
+        tx.commit()?;
+        Ok(())
     }
 }
 

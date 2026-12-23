@@ -3825,3 +3825,127 @@ fn a_lower_role_takes_the_invitations_of_what_it_revokes() {
     assert_eq!(pending(&db), [by_bob]);
     assert!(by_t != by_bob && by_foreign != by_bob);
 }
+
+/// The kinds an account was told of, newest first.
+fn told(db: &Database, user_id: i64) -> Vec<SignInChange> {
+    let changes = db.sign_in_changes(user_id).unwrap();
+    changes.into_iter().map(|one| one.kind).collect()
+}
+
+fn session_of(db: &Database, user: &User) -> crate::Credential {
+    let token_hash = token_hash(&Token::from_bytes([77; 32]));
+    let session = db
+        .create_session(
+            &crate::NewSession {
+                user_id: user.id,
+                token_hash,
+                csrf_hash: token_hash,
+                replaces: None,
+                max_per_user: None,
+            },
+            &stuffcloud_core::session::Timeouts {
+                idle_ms: 1_000,
+                absolute_ms: 10_000,
+            },
+            NOW,
+        )
+        .unwrap();
+    crate::Credential::Session(crate::ActingSession {
+        id: session.id,
+        token_hash,
+        expires_at: NOW + 10_000,
+    })
+}
+
+#[test]
+fn a_new_token_a_new_secret_and_a_wider_token_are_told() {
+    use SignInChange::{ApiTokenChanged as Changed, ApiTokenCreated as Created};
+    let (_dir, db) = db();
+    let alice = person(&db, "alice", Role::User);
+    let acting = db.acting_as(session_of(&db, &alice), NOW);
+    let write = |scopes: &[&str], expires_at| {
+        let _ = put(&acting, &alice, "ci", &fields(scopes, expires_at), 1, NOW);
+        told(&db, alice.id).len()
+    };
+    let (one, two) = (&["sites:read"][..], &["sites:read", "sites:write"][..]);
+    assert_eq!(write(one, Some(NOW + 50)), 1);
+    assert_eq!(told(&db, alice.id), [Created]);
+    // The same again, and less, says nothing.
+    assert_eq!(write(one, Some(NOW + 50)), 1);
+    assert_eq!(write(one, Some(NOW + 40)), 1);
+    assert_eq!(write(&[], Some(NOW + 40)), 1);
+    // More rights, a later end, no end.
+    assert_eq!(write(one, Some(NOW + 40)), 2);
+    assert_eq!(told(&db, alice.id), [Changed, Created]);
+    assert_eq!(write(two, Some(NOW + 30)), 3);
+    assert_eq!(write(two, Some(NOW + 31)), 4);
+    assert_eq!(write(two, None), 5);
+    assert_eq!(write(one, None), 5);
+    let rotate = |dry_run| {
+        let outcome = acting
+            .rotate_token(
+                alice.id,
+                "ci",
+                &secret(2),
+                None,
+                &Preconditions::default(),
+                &ctx(NOW, dry_run),
+            )
+            .unwrap();
+        assert!(matches!(outcome, TokenRotate::Rotated { .. }));
+        told(&db, alice.id).len()
+    };
+    assert_eq!(rotate(true), 5);
+    assert_eq!(rotate(false), 6);
+    assert_eq!(told(&db, alice.id)[0], Changed);
+}
+
+#[test]
+fn whose_session_made_the_token_is_told_and_a_token_tells_nobody() {
+    let (_dir, db) = db();
+    let alice = person(&db, "alice", Role::Admin);
+    let robot = db
+        .create_user("robot", UserKind::Service, Role::User, None, 1)
+        .unwrap();
+    // An admin makes one for a service account: it is their session that may be a copied one.
+    let acting = db.acting_as(session_of(&db, &alice), NOW);
+    let read = fields(&["tokens:write"], None);
+    let _ = put(&acting, &robot, "ci", &read, 1, NOW);
+    assert_eq!(told(&db, alice.id), [SignInChange::ApiTokenCreated]);
+    assert_eq!(told(&db, robot.id), []);
+    // The operator makes one: the person is told, a service account has nobody.
+    let _ = put(&db, &robot, "host", &read, 2, NOW);
+    assert_eq!(told(&db, robot.id), []);
+    let bob = person(&db, "bob", Role::User);
+    let (_, _, token) = put(&db, &bob, "host", &read, 3, NOW);
+    assert_eq!(told(&db, bob.id), [SignInChange::ApiTokenCreated]);
+    // What a token makes or rotates lies within it.
+    let itself = ActingToken {
+        id: token.id,
+        hash: secret(3).hash,
+    };
+    let by_token = db.acting_as(
+        crate::Credential::Token {
+            token: itself,
+            permissions: read.scopes.clone(),
+        },
+        NOW,
+    );
+    let child = TokenFields {
+        issued_by: Some(itself),
+        ..read
+    };
+    let _ = put(&by_token, &bob, "child", &child, 4, NOW);
+    let rotated = by_token
+        .rotate_token(
+            bob.id,
+            "child",
+            &secret(5),
+            Some(&itself),
+            &Preconditions::default(),
+            &ctx(NOW, false),
+        )
+        .unwrap();
+    assert!(matches!(rotated, TokenRotate::Rotated { .. }));
+    assert_eq!(told(&db, bob.id), [SignInChange::ApiTokenCreated]);
+}

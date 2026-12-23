@@ -343,8 +343,8 @@ Authentication
   step after a password, and is a **step-up** of its own (`/api/v1/auth/step-up/passkey`). An account
   with a passkey no longer logs in with the password alone; its first second factor brings the recovery
   codes. Adding (`/api/v1/account/passkeys/options`, then `POST /api/v1/account/passkeys`) and removing
-  one need a fresh step-up and end the other sessions; at most 20 per account; the last way to log in
-  cannot be removed (`409 last-login-method`). Challenges live in memory: random, single use (a wrong
+  one need a fresh step-up and end the other sessions, and a rename needs one too (#415, ADR 0042); at most 20 per account; the last way to log in
+  cannot be removed (`409 last-login-method`), nor the last factor that can pass a second step that an unusable passkey keeps on (`409 last-second-factor`). Challenges live in memory: random, single use (a wrong
   answer uses them up too), 5 minutes, bound to the purpose and the session or password step, and
   bounded in number per client address, session and account. Every failed login is the same `401`. The relying party id and the
   only origin come from the app address, never from a header; on an IP address or plain `http` (except
@@ -352,10 +352,10 @@ Authentication
   the old passkeys are listed as not usable while the second step stays on; so is one whose key this version cannot check (Ed25519, ADR 0034). A signature counter that
   goes back is refused and audited, at most once a minute per account. A password reset keeps passkeys, and its page says so; `2fa-reset` removes them;
   `stuffcloud-app passkey list|get|rename|delete` works on the host.
-- **Changes of a way to log in** (#361, ADR 0040): when a passkey is added or removed, the authenticator app is turned on or off, the
-  recovery codes are renewed, or the password is changed or reset, the owner gets a mail in German and English (at most
+- **Changes of a way to log in** (#361, #415, ADR 0040, ADR 0042): when a passkey is added or removed, the authenticator app is turned on or off, the
+  recovery codes are renewed, or the password is changed or reset, or when a session (or the operator) makes an API token or gives one a new secret, more scopes or a later end, the owner gets a mail in German and English (at most
   three per kind and hour, no secret, nothing that acts), and the account page lists the last ones, with or without
-  mail (`GET /api/v1/account/sign-in-changes`; `stuffcloud-app sign-in-changes <login>` on the host). The change never waits for the mail.
+  mail (`GET /api/v1/account/sign-in-changes`; `stuffcloud-app sign-in-changes <login>` on the host). The change never waits for the mail, and a mail that waits for a retry holds up nobody else's.
 - **OIDC**, generic, with **authentik as the primary and only tested provider**.
   In the homelab OIDC is the preferred login. Roles come from group claims
   (configurable mapping, e.g. `stuffcloud-admins` -> admin). Local accounts stay

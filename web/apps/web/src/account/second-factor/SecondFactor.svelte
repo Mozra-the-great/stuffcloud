@@ -173,6 +173,10 @@
         say('factor.changed');
         await backToOverview();
         return;
+      case 'last-factor':
+        say('factor.lastFactor');
+        await backToOverview();
+        return;
       case 'signed-out':
         // Another tab may have renewed the session: then the overview is back, and the visitor can try again.
         await backToOverview('factor.signedOut');

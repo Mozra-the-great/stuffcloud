@@ -65,6 +65,8 @@ export type Refused =
   | { readonly kind: 'step-up-needed' }
   /** The second factor is not in the state this needs: another tab or device has changed it. */
   | { readonly kind: 'changed' }
+  /** Without it nothing could pass the second step, which a passkey that does not work here keeps on (ADR 0042). */
+  | { readonly kind: 'last-factor' }
   | SignedOut
   | WrongFields
   | Failure;
@@ -73,6 +75,9 @@ export type Refused =
 export function refusedOf(reply: Reply | undefined): Refused {
   if (isProblem(reply?.error, 'step-up-required')) {
     return { kind: 'step-up-needed' };
+  }
+  if (isProblem(reply?.error, 'last-second-factor')) {
+    return { kind: 'last-factor' };
   }
   const status = reply?.response.status;
   if (status === 409 || status === 404) {

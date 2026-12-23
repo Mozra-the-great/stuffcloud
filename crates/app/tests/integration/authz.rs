@@ -355,7 +355,11 @@ const REQUIREMENTS: [(&str, &str, &str); 77] = [
         "account:write (step-up)",
     ),
     ("/api/v1/account/passkeys/{id}", "GET", "account:read"),
-    ("/api/v1/account/passkeys/{id}", "PUT", "account:write"),
+    (
+        "/api/v1/account/passkeys/{id}",
+        "PUT",
+        "account:write (step-up)",
+    ),
     (
         "/api/v1/account/passkeys/{id}",
         "DELETE",

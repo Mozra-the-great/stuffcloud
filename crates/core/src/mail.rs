@@ -319,6 +319,14 @@ impl ChangeMail<'_> {
                 "the second factor was reset",
                 "The operator of this instance turned the second factor off and removed every passkey.",
             ),
+            (Language::En, SignInChange::ApiTokenCreated) => (
+                "an API token was created",
+                "An API token was created. It works without your password, also after you change it.",
+            ),
+            (Language::En, SignInChange::ApiTokenChanged) => (
+                "an API token was changed",
+                "An API token got a new secret, more rights or a longer life.",
+            ),
             (Language::De, SignInChange::PasskeyAdded) => (
                 "ein Passkey wurde hinzugef\u{fc}gt",
                 "Ein Passkey wurde hinzugef\u{fc}gt. Wer ihn hat, kann sich ohne Passwort anmelden.",
@@ -350,6 +358,14 @@ impl ChangeMail<'_> {
                 "der zweite Faktor wurde zur\u{fc}ckgesetzt",
                 "Der Betreiber dieser Instanz hat den zweiten Faktor abgeschaltet und alle Passkeys entfernt.",
             ),
+            (Language::De, SignInChange::ApiTokenCreated) => (
+                "ein API-Token wurde erstellt",
+                "Ein API-Token wurde erstellt. Es funktioniert ohne dein Passwort, auch wenn du es \u{e4}nderst.",
+            ),
+            (Language::De, SignInChange::ApiTokenChanged) => (
+                "ein API-Token wurde ge\u{e4}ndert",
+                "Ein API-Token bekam ein neues Geheimnis, mehr Rechte oder eine l\u{e4}ngere Laufzeit.",
+            ),
         }
     }
 
@@ -376,10 +392,14 @@ impl ChangeMail<'_> {
                      \n\
                      If that was you, there is nothing to do.\n\
                      \n\
-                     If it was not, somebody else can use your account. Sign in, remove every\n\
-                     passkey you do not know, change your password and sign out everywhere. API\n\
-                     tokens stay: have those you do not know revoked. If you cannot sign in, or\n\
-                     are not sure, ask the operator of this instance.\n\
+                     If it was not, somebody else can use your account. Sign in and\n\
+                     - remove every passkey you do not know,\n\
+                     - turn off an authenticator app that is not yours,\n\
+                     - renew the recovery codes,\n\
+                     - change your password and sign out everywhere.\n\
+                     API tokens stay. A new password set with a reset link revokes all tokens of\n\
+                     your account. If you cannot sign in, or are not sure, ask the operator of\n\
+                     this instance.\n\
                      \n\
                      {last}-- \n\
                      stuffcloud on {app}\n"
@@ -403,10 +423,13 @@ impl ChangeMail<'_> {
                      Warst du das, ist nichts zu tun.\n\
                      \n\
                      Warst du es nicht, kann jemand anderes dein Konto benutzen. Melde dich an,\n\
-                     entferne jeden Passkey, den du nicht kennst, \u{e4}ndere dein Passwort und melde\n\
-                     dich \u{fc}berall ab. API-Token bleiben: Lass die widerrufen, die du nicht kennst.\n\
-                     Kannst du dich nicht anmelden oder bist du unsicher, frage den Betreiber\n\
-                     dieser Instanz.\n\
+                     - entferne jeden Passkey, den du nicht kennst,\n\
+                     - schalte eine Authenticator-App ab, die nicht deine ist,\n\
+                     - erneuere die Wiederherstellungscodes,\n\
+                     - \u{e4}ndere dein Passwort und melde dich \u{fc}berall ab.\n\
+                     API-Token bleiben. Ein neues Passwort \u{fc}ber einen Link zum Zur\u{fc}cksetzen\n\
+                     widerruft alle Token deines Kontos. Kannst du dich nicht anmelden oder bist\n\
+                     du unsicher, frage den Betreiber dieser Instanz.\n\
                      \n\
                      {last}-- \n\
                      stuffcloud auf {app}\n"
@@ -565,10 +588,14 @@ mod tests {
              \n\
              If that was you, there is nothing to do.\n\
              \n\
-             If it was not, somebody else can use your account. Sign in, remove every\n\
-             passkey you do not know, change your password and sign out everywhere. API\n\
-             tokens stay: have those you do not know revoked. If you cannot sign in, or\n\
-             are not sure, ask the operator of this instance.\n\
+             If it was not, somebody else can use your account. Sign in and\n\
+             - remove every passkey you do not know,\n\
+             - turn off an authenticator app that is not yours,\n\
+             - renew the recovery codes,\n\
+             - change your password and sign out everywhere.\n\
+             API tokens stay. A new password set with a reset link revokes all tokens of\n\
+             your account. If you cannot sign in, or are not sure, ask the operator of\n\
+             this instance.\n\
              \n\
              -- \n\
              stuffcloud on https://app.example.com\n"
@@ -595,10 +622,13 @@ mod tests {
              Warst du das, ist nichts zu tun.\n\
              \n\
              Warst du es nicht, kann jemand anderes dein Konto benutzen. Melde dich an,\n\
-             entferne jeden Passkey, den du nicht kennst, \u{e4}ndere dein Passwort und melde\n\
-             dich \u{fc}berall ab. API-Token bleiben: Lass die widerrufen, die du nicht kennst.\n\
-             Kannst du dich nicht anmelden oder bist du unsicher, frage den Betreiber\n\
-             dieser Instanz.\n\
+             - entferne jeden Passkey, den du nicht kennst,\n\
+             - schalte eine Authenticator-App ab, die nicht deine ist,\n\
+             - erneuere die Wiederherstellungscodes,\n\
+             - \u{e4}ndere dein Passwort und melde dich \u{fc}berall ab.\n\
+             API-Token bleiben. Ein neues Passwort \u{fc}ber einen Link zum Zur\u{fc}cksetzen\n\
+             widerruft alle Token deines Kontos. Kannst du dich nicht anmelden oder bist\n\
+             du unsicher, frage den Betreiber dieser Instanz.\n\
              \n\
              Das ist f\u{fc}r eine Stunde die letzte Mail \u{fc}ber eine \u{c4}nderung dieser Art. Weitere\n\
              stehen auf deiner Kontoseite.\n\

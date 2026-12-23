@@ -51,7 +51,7 @@ permission; it grants only what it has itself (A-08, ADR 0023).
 | POST | `/api/v1/account/passkeys/options` | `account:write` with step-up |
 | DELETE | `/api/v1/account/passkeys/{id}` | `account:write` with step-up |
 | GET | `/api/v1/account/passkeys/{id}` | `account:read` |
-| PUT | `/api/v1/account/passkeys/{id}` | `account:write` |
+| PUT | `/api/v1/account/passkeys/{id}` | `account:write` with step-up |
 | POST | `/api/v1/account/password` | `account:write` with step-up |
 | POST | `/api/v1/account/recovery-codes` | `account:write` with step-up |
 | GET | `/api/v1/account/second-factor` | `account:read` |

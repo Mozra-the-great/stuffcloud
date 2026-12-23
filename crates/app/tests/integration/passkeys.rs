@@ -24,6 +24,7 @@ use stuffcloud_app::sampler::{Admission, FIRST_PAUSE};
 use stuffcloud_app::secrets::Vault;
 use stuffcloud_core::session::Role;
 use stuffcloud_core::token::Token;
+use stuffcloud_core::totp::Secret;
 use stuffcloud_db::User;
 
 use crate::accounts::{account, browser_of, cookie, login, login_from, request_from};
@@ -1380,10 +1381,10 @@ async fn a_rename_follows_the_resource_conventions() {
         empty.problem(422, "validation-failed")["errors"][0]["pointer"],
         "/name"
     );
-    // A token with the scope may rename and read, one without may not.
+    // A token may read; a new name takes the browser session (#415).
     let writer = app.token_for(alice.user.id, "writer", &["account:write"], None);
     let reader = app.token_for(alice.user.id, "reader", &["account:read"], None);
-    for (secret, status) in [(&writer, 200), (&reader, 403)] {
+    for (secret, status) in [(&writer, 403), (&reader, 403)] {
         let reply = app
             .call(Method::PUT, &path, &[bearer(secret)], Some(&new_name))
             .await;
@@ -1391,6 +1392,68 @@ async fn a_rename_follows_the_resource_conventions() {
         let read = app.call(Method::GET, &path, &[bearer(secret)], None).await;
         assert_eq!(read.status.as_u16(), 200);
     }
+    // An older session has to confirm itself first, for a dry run too.
+    app.clock.advance(FIVE_MINUTES);
+    for query in ["", "?dry_run=true"] {
+        put(query, None, &json!({"name": "Swapped"}))
+            .await
+            .assert_problem(403, "step-up-required");
+    }
+    assert_eq!(
+        passkeys_of(&app, &alice.browser).await[0]["name"],
+        "Work phone"
+    );
+}
+
+/// #415: a passkey of another address keeps the second step on, and no code is left to pass it.
+#[tokio::test]
+async fn the_last_factor_that_passes_the_second_step_is_not_removed() {
+    let app = TestApp::frozen(Policy::Production);
+    let alice = holder(&app, "alice").await;
+    let mut key = Authenticator::security_key(APP_ORIGIN);
+    let (_body, browser) = register(&app, &alice.browser, &mut key, "Key").await;
+    app.sql("UPDATE passkeys SET rp_id = 'old.example.com' WHERE name = 'Key';");
+    app.sql("UPDATE recovery_codes SET used_at = 1;");
+    let path = format!("{PASSKEYS}/{}", alice.id);
+    for query in ["?dry_run=true", ""] {
+        let kept = change(
+            &app,
+            Method::DELETE,
+            &format!("{path}{query}"),
+            &browser,
+            None,
+            None,
+        )
+        .await;
+        assert_eq!(
+            kept.problem(409, "last-second-factor")["detail"],
+            "nothing else could pass the second step, which a passkey that cannot be used here keeps on: renew the recovery codes or remove that passkey first"
+        );
+    }
+    // The same for the authenticator app, when it is all that is left.
+    let secret = Secret::from_bytes(*b"12345678901234567890");
+    let now = stuffcloud_app::state::Clock::now_millis(&*app.clock);
+    let _begun = app
+        .db
+        .begin_totp(alice.user.id, &secret, None, now)
+        .unwrap();
+    let code = now_digits(&app, &secret);
+    let _confirmed = app
+        .db
+        .confirm_totp(
+            alice.user.id,
+            &stuffcloud_core::totp::Code::parse(&code).unwrap(),
+            &[],
+            None,
+            None,
+            now,
+        )
+        .unwrap();
+    app.sql("UPDATE passkeys SET rp_id = 'old.example.com';");
+    let browser = app.session_for(alice.user.id);
+    app.call(Method::DELETE, TOTP, &browser.write_headers(), None)
+        .await
+        .assert_problem(409, "last-second-factor");
 }
 
 #[tokio::test]

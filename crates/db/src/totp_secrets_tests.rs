@@ -479,7 +479,9 @@ fn a_lost_or_wrong_key_checks_and_counts_nothing_and_a_recovery_code_works() {
             ..
         }
     ));
-    let _off = db.disable_totp(alice.id, None, None, later).unwrap();
+    let _off = db
+        .disable_totp(alice.id, &|_| true, None, None, later)
+        .unwrap();
     begin(&db, &alice, &secret(3));
     // For the operator: the reset.
     db.set_cipher(keys(&[("k3", 3)]));

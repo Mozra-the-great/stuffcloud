@@ -38,7 +38,8 @@
   let { session = sharedSession() }: Props = $props();
 
   /** What may need a confirmed session first. */
-  type Action = { readonly kind: 'add' } | { readonly kind: 'remove'; readonly passkey: Passkey };
+  type Action =
+    { readonly kind: 'add' } | { readonly kind: 'rename' | 'remove'; readonly passkey: Passkey };
 
   /** What the page shows. The recovery codes are in here and nowhere else, so leaving the step drops them. */
   type Phase =
@@ -166,6 +167,10 @@
         say('passkeys.changed');
         await backToOverview();
         return;
+      case 'last-factor':
+        say('factor.lastFactor');
+        await backToOverview();
+        return;
       case 'signed-out':
         // Another tab may have renewed the session: then the list is back, and the visitor can try again.
         await backToOverview('passkeys.signedOut');
@@ -225,6 +230,7 @@
       case 'refused':
       case 'signed-out':
       case 'changed':
+      case 'last-factor':
       case 'fields':
       case 'step-up-needed':
         await refused(result, ADD, 'passkeys.lostStart');
@@ -255,14 +261,24 @@
       case 'refused':
       case 'signed-out':
       case 'changed':
+      case 'last-factor':
       case 'fields':
       case 'step-up-needed':
         await refused(result, { kind: 'remove', passkey }, 'passkeys.lostRemove');
     }
   }
 
-  function perform(action: Action): Promise<void> {
-    return action.kind === 'add' ? start() : remove(action.passkey);
+  async function perform(action: Action): Promise<void> {
+    switch (action.kind) {
+      case 'add':
+        await start();
+        return;
+      case 'rename':
+        await rename(action.passkey);
+        return;
+      case 'remove':
+        await remove(action.passkey);
+    }
   }
 
   async function run(action: Action): Promise<void> {
@@ -355,6 +371,7 @@
       case 'refused':
       case 'signed-out':
       case 'changed':
+      case 'last-factor':
       case 'fields':
       case 'step-up-needed':
         await refused(result, ADD, 'passkeys.lostAdd');
@@ -362,6 +379,7 @@
     }
   }
 
+  /** Gives the passkey the name in the field, which stays there while the session is confirmed. */
   async function rename(passkey: Passkey): Promise<string | undefined> {
     notice = undefined;
     const result = await renamePasskey(session, passkey, name.trim());
@@ -377,6 +395,9 @@
         await backToOverview();
         return undefined;
       case 'name-refused':
+        if (phase.kind !== 'rename') {
+          await show({ kind: 'rename', passkey });
+        }
         nameError = 'passkeys.nameInvalid';
         return 'passkey-name';
       case 'wait':
@@ -386,14 +407,10 @@
       case 'refused':
       case 'signed-out':
       case 'changed':
+      case 'last-factor':
       case 'fields':
       case 'step-up-needed':
-        // A rename needs no confirmed session; should the server ask for one, the list is what follows.
-        await refused(
-          result.kind === 'step-up-needed' ? { kind: 'refused' } : result,
-          ADD,
-          'passkeys.lostRename',
-        );
+        await refused(result, { kind: 'rename', passkey }, 'passkeys.lostRename');
         return undefined;
     }
   }
@@ -422,14 +439,15 @@
     }
   }
 
-  function day(time: Date): string {
-    return i18n.date(time, { dateStyle: 'medium' });
+  /** With the time: somebody who added a passkey minutes after its owner must not look like them. */
+  function moment(time: Date): string {
+    return i18n.date(time, { dateStyle: 'medium', timeStyle: 'short' });
   }
 
   function dates({ added, used }: Passkey): string {
     const last =
-      used === undefined ? t('passkeys.notUsed') : t('passkeys.used', { date: day(used) });
-    return `${t('passkeys.added', { date: day(added) })}, ${last}.`;
+      used === undefined ? t('passkeys.notUsed') : t('passkeys.used', { date: moment(used) });
+    return `${t('passkeys.added', { date: moment(added) })}, ${last}.`;
   }
 </script>
 

@@ -560,13 +560,15 @@ describe('the account page', () => {
             change('password_changed', '2026-12-23T10:00:00Z'),
             change('passkey_added', '2026-12-22T09:00:00Z'),
             change('password_changed', '2026-12-21T08:00:00Z'),
+            change('api_token_changed', '2026-12-20T07:00:00Z'),
+            change('api_token_created', '2026-12-20T06:00:00Z'),
           ],
         }),
       );
     });
     const title = await screen.findByRole('heading', {
       level: 2,
-      name: 'Last changes to how you sign in',
+      name: 'Last changes to your sign-in and API tokens',
     });
     const list = must(title.nextElementSibling);
     expect([...list.children].map((one) => [one.localName, one.textContent])).toEqual([
@@ -575,6 +577,10 @@ describe('the account page', () => {
       ['dd', shown('2026-12-21T08:00:00Z')],
       ['dt', 'Passkey added'],
       ['dd', shown('2026-12-22T09:00:00Z')],
+      ['dt', 'API token: new secret, more rights or a longer life'],
+      ['dd', shown('2026-12-20T07:00:00Z')],
+      ['dt', 'API token created'],
+      ['dd', shown('2026-12-20T06:00:00Z')],
     ]);
     expect(screen.getByText(/^If you do not recognise one, somebody else can use/)).toBeTruthy();
     expect(screen.queryByText('The last changes could not be loaded.')).toBeNull();

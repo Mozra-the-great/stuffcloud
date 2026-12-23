@@ -115,6 +115,7 @@ use crate::auth::{
     Authentication, IssuedTokens, new_session, note_rejection, session_ended, set_rotated_cookies,
 };
 use crate::mail::FailureJob;
+use crate::passkeys::{is_usable, last_second_factor};
 use crate::problem::{Problem, ProblemBody, ProblemKind};
 use crate::resource::rfc3339;
 use crate::sessions::SessionState;
@@ -745,9 +746,16 @@ async fn disable_inner(state: &AppState, request: Request<Body>) -> Result<Respo
     let tokens = IssuedTokens::generate()?;
     let rotation = tokens.rotation();
     let session_id = session.id;
+    let rp_id = state.passkeys().rp_id().map(str::to_owned);
     let outcome = state
         .db_as(&Authentication::of(&parts), move |db| {
-            db.disable_totp(user_id, Some(session_id), Some(&rotation), now)
+            db.disable_totp(
+                user_id,
+                &|passkey| is_usable(passkey, rp_id.as_deref()),
+                Some(session_id),
+                Some(&rotation),
+                now,
+            )
         })
         .await?;
     match outcome {
@@ -763,6 +771,7 @@ async fn disable_inner(state: &AppState, request: Request<Body>) -> Result<Respo
             ProblemKind::NotFound,
             "the account has no authenticator",
         )),
+        Disabling::LastSecondFactor => Err(last_second_factor()),
         Disabling::NoSession => Err(session_ended()),
     }
 }
@@ -781,6 +790,7 @@ async fn disable_inner(state: &AppState, request: Request<Body>) -> Result<Respo
         (status = 401, description = "Not authenticated, or the session ended while the request was handled (nothing was changed)", body = ProblemBody, content_type = "application/problem+json"),
         (status = 403, description = "A browser session is needed (not an API token), and it must have confirmed its password or a passkey recently (step-up-required), or the Origin or CSRF check failed", body = ProblemBody, content_type = "application/problem+json"),
         (status = 404, description = "The account has no authenticator", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 409, description = "It is the last factor that can pass a second step that stays on (last-second-factor)", body = ProblemBody, content_type = "application/problem+json"),
     ),
 )]
 pub async fn disable_totp(State(state): State<AppState>, request: Request<Body>) -> Response {

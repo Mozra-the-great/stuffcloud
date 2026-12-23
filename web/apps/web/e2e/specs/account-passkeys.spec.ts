@@ -352,11 +352,25 @@ test('rename, the last way in, the limit and an address that has changed', async
   await expect(page.getByText('This name is not accepted.')).toBeVisible();
   await expect(nameField(page)).toBeFocused();
   await a11y.check(page, 'passkeys, name refused');
+  // An older session confirms itself first; the name stays.
+  api.fresh = false;
   await nameField(page).fill('Work');
   await page.keyboard.press('Enter');
+  await expect(step(page, 'Enter your password again')).toBeVisible();
+  await a11y.check(page, 'passkeys, rename, confirm the session');
+  await hit(page, 'Use a passkey');
   await expect(step(page, 'Your passkeys')).toBeFocused();
   await expect(button(page, 'Rename Work')).toBeVisible();
 
+  // The old key keeps the second step on, and only the other one could pass it.
+  api.hasPassword = true;
+  api.codesLeft = 0;
+  await hit(page, 'Remove Work');
+  await hit(page, 'Remove');
+  await expect(step(page, 'Your passkeys')).toBeFocused();
+  await expect(alert(page)).toContainText('the last second factor that works at this address');
+  await a11y.check(page, 'passkeys, last factor');
+  api.hasPassword = false;
   await hit(page, 'Remove Old key');
   await hit(page, 'Remove');
   await expect(button(page, 'Remove Old key')).toHaveCount(0);

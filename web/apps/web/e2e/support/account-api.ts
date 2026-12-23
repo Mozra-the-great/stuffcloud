@@ -1107,7 +1107,7 @@ export class AccountApi {
 
   #editPasskey(operation: string, request: Request): Answer {
     const removing = operation.startsWith('DELETE ');
-    if (removing && !this.fresh) {
+    if (!this.fresh) {
       return problem(403, 'step-up-required');
     }
     const at = this.passkeys.findIndex((one) => operation.endsWith(`/${one.document.meta.id}`));
@@ -1119,6 +1119,16 @@ export class AccountApi {
     if (removing) {
       if (this.passkeys.length === 1 && !this.hasPassword) {
         return problem(409, 'last-login-method');
+      }
+      const others = this.passkeys.filter((one) => one !== found);
+      if (
+        meta.usable &&
+        others.length > 0 &&
+        !others.some((one) => one.document.meta.usable) &&
+        !this.secondFactor &&
+        this.codesLeft === 0
+      ) {
+        return problem(409, 'last-second-factor');
       }
       this.passkeys.splice(at, 1);
       this.#generation += 1;

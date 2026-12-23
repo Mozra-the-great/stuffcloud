@@ -1,9 +1,12 @@
 # End-to-end tests (Playwright)
 
 Browser tests of the built app in Chromium and Firefox (issue #14, SPEC 14, ADR 0007). CI job:
-`e2e` in `.github/workflows/ci.yml`, part of `needs` of `build`: one parallel matrix leg per browser
-(`e2e (chromium)`, `e2e (firefox)`, each `--project=<browser>`, own browser cache and report artifact
-`playwright-report-<browser>`), so a leg stays well inside its timeout as tools are added.
+`e2e` in `.github/workflows/ci.yml`, part of `needs` of `build`: parallel matrix legs, one for
+Chromium and two for Firefox, which needs about half as long again (`e2e (chromium)`, `e2e (firefox-1)`,
+`e2e (firefox-2)`, each `--project=<browser> --shard=<part>/<parts>`, a browser cache per browser and a report
+artifact `playwright-report-<leg>`), so a leg stays well inside its timeout as tools are added.
+`scripts/ci/test_e2e_legs.py` fails when a part of a browser is in no leg or a spec leaves a test out
+(`test.skip`, `test.only`, a file that is not `*.spec.ts`).
 
 ```sh
 # once: the browsers (about 300 MB, cached by Playwright)

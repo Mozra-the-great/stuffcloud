@@ -112,11 +112,12 @@ fn exit_codes() {
         stderr.contains("STUFFCLOUD_APP_URL: is required"),
         "{stderr}"
     );
+    let (closed, _open) = crate::common::closed_port();
     let unhealthy = run(
         &["healthcheck"],
         &[(
             "STUFFCLOUD_LISTEN",
-            &format!("127.0.0.1:{}", crate::common::free_port()),
+            &closed.local_addr().unwrap().to_string(),
         )],
     );
     assert_eq!(unhealthy.status.code(), Some(1));
@@ -210,19 +211,34 @@ mod lifecycle {
     use std::io::{BufRead, BufReader};
     use std::net::SocketAddr;
     use std::process::Child;
+    use std::sync::mpsc;
+    use std::thread::JoinHandle;
 
     use super::*;
-    use crate::common::{free_port, raw_http};
+    use crate::common::raw_http;
 
     /// The first admin's password in the lifecycle test.
     const ADMIN_PASSWORD: &str = "a root passphrase for the test";
 
-    fn start(data: &Path, bootstrap: &Path, port: u16, extra: &[(&str, &str)]) -> Child {
-        command()
+    /// How long the app may take to listen and to answer `/readyz` (well below the time the
+    /// mutation tests allow a test run).
+    const START_LIMIT: Duration = Duration::from_secs(8);
+
+    /// A running app and the log lines it writes.
+    struct App {
+        child: Child,
+        address: SocketAddr,
+        log: JoinHandle<Vec<serde_json::Value>>,
+    }
+
+    /// Starts the app and waits until it is ready. It listens on port 0 and names the port the
+    /// system chose in its log, so no other process can take the port in between (#381).
+    fn start(data: &Path, bootstrap: &Path, extra: &[(&str, &str)]) -> App {
+        let mut child = command()
             .arg("serve")
             .env("STUFFCLOUD_APP_URL", "http://stuff.localhost:8080")
             .env("STUFFCLOUD_DATA_DIR", data)
-            .env("STUFFCLOUD_LISTEN", format!("127.0.0.1:{port}"))
+            .env("STUFFCLOUD_LISTEN", "127.0.0.1:0")
             .env("STUFFCLOUD_BOOTSTRAP_CONFIG", bootstrap)
             .env("STUFFCLOUD_BOOTSTRAP_ADMIN_LOGIN", "root")
             .env("STUFFCLOUD_BOOTSTRAP_ADMIN_PASSWORD", ADMIN_PASSWORD)
@@ -234,17 +250,46 @@ mod lifecycle {
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .spawn()
-            .unwrap()
+            .unwrap();
+        let stdout = BufReader::new(child.stdout.take().unwrap());
+        let (listening, addresses) = mpsc::channel();
+        let log = std::thread::spawn(move || {
+            let mut lines = Vec::new();
+            for line in stdout.lines() {
+                let line: serde_json::Value = serde_json::from_str(&line.unwrap()).unwrap();
+                if line["fields"]["message"] == "listening" {
+                    let address = line["fields"]["listen"].as_str().unwrap();
+                    let _ = listening.send(address.parse::<SocketAddr>().unwrap());
+                }
+                lines.push(line);
+            }
+            lines
+        });
+        let deadline = Instant::now() + START_LIMIT;
+        // The channel closes when the process exits, so that fails at once.
+        let address = match addresses.recv_timeout(START_LIMIT) {
+            Ok(address) => address,
+            Err(error) => {
+                let _ = child.kill();
+                let status = child.wait().unwrap();
+                panic!("the app did not listen ({error}): {status}");
+            }
+        };
+        assert_ne!(address.port(), 0, "the log names the port that was chosen");
+        wait_ready(&mut child, address, deadline);
+        App {
+            child,
+            address,
+            log,
+        }
     }
 
-    /// Waits until the app answers `/readyz`; fails at once when the process exits and after
-    /// a few seconds otherwise (well below the time the mutation tests allow a test run).
-    fn wait_ready(child: &mut Child, port: u16) {
-        let deadline = Instant::now() + Duration::from_secs(8);
+    /// Waits until the app answers `/readyz`; fails at once when the process exits.
+    fn wait_ready(child: &mut Child, address: SocketAddr, deadline: Instant) {
         loop {
             let probe = run(
                 &["healthcheck"],
-                &[("STUFFCLOUD_LISTEN", &format!("127.0.0.1:{port}"))],
+                &[("STUFFCLOUD_LISTEN", &address.to_string())],
             );
             if probe.status.success() {
                 return;
@@ -261,18 +306,14 @@ mod lifecycle {
     }
 
     /// Sends SIGTERM and returns the exit status and the log lines.
-    fn stop(mut child: Child) -> (Option<i32>, Vec<serde_json::Value>) {
+    fn stop(mut app: App) -> (Option<i32>, Vec<serde_json::Value>) {
         let killed = Command::new("kill")
-            .args(["-TERM", &child.id().to_string()])
+            .args(["-TERM", &app.child.id().to_string()])
             .status()
             .unwrap();
         assert!(killed.success());
-        let status = child.wait().unwrap();
-        let lines = BufReader::new(child.stdout.take().unwrap())
-            .lines()
-            .map(|line| serde_json::from_str(&line.unwrap()).unwrap())
-            .collect();
-        (status.code(), lines)
+        let status = app.child.wait().unwrap();
+        (status.code(), app.log.join().unwrap())
     }
 
     /// The first admin exists and logs in through the real socket, with the CSRF proof.
@@ -334,10 +375,8 @@ Connection: close
         )
         .unwrap();
 
-        let port = free_port();
-        let mut child = start(&data, &bootstrap, port, &[]);
-        wait_ready(&mut child, port);
-        let address: SocketAddr = format!("127.0.0.1:{port}").parse().unwrap();
+        let app = start(&data, &bootstrap, &[]);
+        let address = app.address;
         let answer = raw_http(
             address,
             "GET /api/v1/settings/reserved-names HTTP/1.1\r\nHost: stuff.localhost\r\nConnection: close\r\n\r\n",
@@ -374,7 +413,7 @@ Connection: close
             "{cookie_line}"
         );
         login_through_the_socket(address, &cookie_line);
-        let (code, lines) = stop(child);
+        let (code, lines) = stop(app);
         assert_eq!(code, Some(0), "graceful shutdown exits with 0");
         let first = messages(&lines);
         for expected in [
@@ -397,10 +436,8 @@ Connection: close
             r#"{"version":1,"settings":{"reserved-names":{"names":["other"]}}}"#,
         )
         .unwrap();
-        let port = free_port();
-        let mut child = start(&data, &bootstrap, port, &[]);
-        wait_ready(&mut child, port);
-        let address: SocketAddr = format!("127.0.0.1:{port}").parse().unwrap();
+        let app = start(&data, &bootstrap, &[]);
+        let address = app.address;
         let answer = raw_http(
             address,
             "GET /api/v1/settings/reserved-names HTTP/1.1\r\nHost: stuff.localhost\r\nConnection: close\r\n\r\n",
@@ -409,7 +446,7 @@ Connection: close
             answer.contains(r#""names":["intranet","wiki"]"#),
             "{answer}"
         );
-        let (code, lines) = stop(child);
+        let (code, lines) = stop(app);
         assert_eq!(code, Some(0));
         let second = messages(&lines);
         assert!(
@@ -454,10 +491,8 @@ Connection: close
                 "it does not decrypt (another key with the same id, stored bytes or a server changed in the database, or an older format)",
             ),
         ] {
-            let port = free_port();
-            let mut child = start(&data, &bootstrap, port, &extra);
-            wait_ready(&mut child, port);
-            let address: SocketAddr = format!("127.0.0.1:{port}").parse().unwrap();
+            let app = start(&data, &bootstrap, &extra);
+            let address = app.address;
             let answer = raw_http(
                 address,
                 "GET /api/v1/features HTTP/1.1\r\nHost: stuff.localhost\r\nConnection: close\r\n\r\n",
@@ -466,7 +501,7 @@ Connection: close
                 answer.contains(r#"{"mail":false,"password_min_length":12,"passkeys":true}"#),
                 "{answer}"
             );
-            let (code, lines) = stop(child);
+            let (code, lines) = stop(app);
             assert_eq!(code, Some(0));
             let log = messages(&lines);
             assert_eq!(
@@ -520,10 +555,8 @@ Connection: close
             (vec![(name, keys.to_str().unwrap())], vec![], true),
             (vec![], vec![lost, plain], true),
         ] {
-            let port = free_port();
-            let mut child = start(&data, &bootstrap, port, &extra);
-            wait_ready(&mut child, port);
-            let (code, lines) = stop(child);
+            let app = start(&data, &bootstrap, &extra);
+            let (code, lines) = stop(app);
             assert_eq!(code, Some(0));
             let log = messages(&lines);
             for text in [plain, lost] {

@@ -211,6 +211,9 @@ fn denied(app: &TestApp) -> Vec<(i64, String, String)> {
         .collect()
 }
 
+/// Audit action of a wrong passkey after the right password.
+const SECOND_PASSKEY_FAILED: &str = "login.second_factor_passkey_failed";
+
 fn failed_logins(app: &TestApp) -> Vec<i64> {
     app.db
         .audit_log()
@@ -762,6 +765,31 @@ async fn a_counter_that_goes_back_is_refused_and_recorded() {
     let _session = ok(&log_in(&app, &mut clone).await, 200);
 }
 
+/// #414: two passkeys of one account in the same minute have a row each.
+#[tokio::test]
+async fn every_passkey_whose_counter_goes_back_has_its_row() {
+    let app = TestApp::frozen(Policy::Production);
+    let (_user, mut browser) = person(&app, "alice").await;
+    for name in ["One", "Two"] {
+        let mut stick = Authenticator::security_key(APP_ORIGIN);
+        browser = register(&app, &browser, &mut stick, name).await.1;
+        stick.step = 0;
+        for _ in 0..2 {
+            assert_refused(&log_in(&app, &mut stick).await, name);
+        }
+    }
+    let keys: Vec<String> = app
+        .db
+        .audit_log()
+        .unwrap()
+        .into_iter()
+        .filter(|entry| entry.action == "passkey.counter_regressed")
+        .map(|entry| entry.key)
+        .collect();
+    assert_eq!(keys, ["1", "2"]);
+    assert_eq!(rejections(&app, "passkey_counter_regressed").await, 4);
+}
+
 /// What happens between the check of the signature and the write.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_login_is_checked_again_when_it_is_written() {
@@ -897,6 +925,43 @@ async fn a_passkey_is_the_second_step_after_the_password() {
     )
     .await
     .assert_problem(422, "validation-failed");
+}
+
+/// #414: "right password, wrong passkey" has a row of its own that nothing holds back, so a stranger who
+/// mistypes the password cannot hide it.
+#[tokio::test]
+async fn a_wrong_passkey_after_the_right_password_is_always_recorded() {
+    let app = TestApp::frozen(Policy::Production);
+    let alice = holder(&app, "alice").await;
+    login(&app, "alice", "wrong")
+        .await
+        .assert_problem(401, "invalid-credentials");
+    wait_for_audit(&app, "login.failed", 1).await;
+    let step = password_step(&app, "alice").await;
+    let challenge = step["challenge"].as_str();
+    let mut refused = alice.key.clone();
+    refused.key = Key::es256();
+    let mut unknown = Authenticator::synced(APP_ORIGIN);
+    for key in [&mut refused, &mut unknown] {
+        let options = login_options(&app, challenge).await;
+        let body = answer(&options, key);
+        assert_refused(
+            &post(&app, LOGIN, &csrf_headers(), Some(&body)).await,
+            "second step",
+        );
+    }
+    wait_for_audit(&app, SECOND_PASSKEY_FAILED, 2).await;
+    for entry in app.db.audit_log().unwrap() {
+        if entry.action == SECOND_PASSKEY_FAILED {
+            assert_eq!(entry.actor, Some(format!("user:{}", alice.user.id)));
+            assert_eq!(
+                (entry.kind.as_str(), entry.key),
+                ("user", alice.user.id.to_string())
+            );
+            assert_eq!(entry.category, "security");
+        }
+    }
+    assert_eq!(audited(&app, "login.failed"), 1);
 }
 
 #[tokio::test]

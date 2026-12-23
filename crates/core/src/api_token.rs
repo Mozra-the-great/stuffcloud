@@ -46,12 +46,17 @@ pub const VISIBLE_HEX: usize = 8;
 pub const VISIBLE_LEN: usize = SECRET_PREFIX.len() + VISIBLE_HEX;
 
 /// Fewest distinct hex digits a secret supplied from outside (the bootstrap token file) must
-/// have. 64 random hex digits have fewer than 8 distinct ones with a probability below
-/// 10^-30, so only a hand-made value (`sct_000...`, `sct_abab...`) is refused.
+/// have, so a value like `sct_000...` or `sct_abab...` is refused. 64 random hex digits have at
+/// most 7 distinct ones with a probability of at most C(16, 7) * (7/16)^64 = 11 440 * 1.05e-23 =
+/// 1.2e-19 (choose the 7 digits, then every place takes one of them).
 pub const MIN_DISTINCT_DIGITS: usize = 8;
 
-/// Half of a secret's bytes ([`ApiSecret::looks_random`] compares the halves).
-const HALF_BYTES: usize = TOKEN_BYTES / 2;
+/// The longest text (in hex digits) whose repetition is not taken for a random secret: half of it.
+const MAX_PERIOD: usize = TOKEN_HEX_LEN / 2;
+
+/// A secret that differs from the documented example ([`ApiSecret::documented_example`]) in at most
+/// this many of its 64 digits is taken for an edited copy of it.
+pub const EXAMPLE_DISTANCE: usize = 8;
 
 /// A token secret: the prefix and the 256-bit token. `Debug` is redacted.
 #[derive(Clone, PartialEq, Eq)]
@@ -135,23 +140,57 @@ impl ApiSecret {
         format!("{SECRET_PREFIX}{shown}")
     }
 
+    /// The example secret of the API documentation: the bytes 0 to 31. Everybody can read it, so
+    /// no instance may accept it.
+    #[must_use]
+    pub fn documented_example() -> Self {
+        let mut next = 0_u8;
+        Self(Token::from_bytes([(); TOKEN_BYTES].map(|()| {
+            let byte = next;
+            next = next.wrapping_add(1);
+            byte
+        })))
+    }
+
     /// Whether the secret plausibly came from a random source. Only for secrets supplied from
-    /// outside. It needs at least [`MIN_DISTINCT_DIGITS`] distinct hex digits, and two patterns
-    /// with enough digits are refused as well: bytes with the same step between all neighbours
-    /// (counting up or down), which is the example secret of the API documentation that
-    /// everybody knows, and a second half that repeats the first (`0123456789abcdef` written
-    /// four times). Random bytes meet each of them with a probability below 2^-127.
+    /// outside. Refused are four things that people type or copy, each a general rule and not a
+    /// list of known values:
+    ///
+    /// - fewer than [`MIN_DISTINCT_DIGITS`] distinct hex digits;
+    /// - a text of up to 32 digits written again and again (`1234567890`, or
+    ///   `0123456789abcdef` and its reverse), also when the last repetition is cut off;
+    /// - bytes with the same step between all neighbours (counting up or down);
+    /// - the documented example, or a copy with at most [`EXAMPLE_DISTANCE`] digits changed.
+    ///
+    /// A random secret is refused with a probability below 1.3e-19, nearly all of it from the first
+    /// rule (1.2e-19). A period p leaves p free digits of 64: the sum of 16^(p-64) for p = 1 to
+    /// 32 is below 3.2e-39. The same step: 2^16 of 2^256 values, 5.7e-73. The example: the sum of
+    /// C(64, k) * 15^k for k = 0 to 8, over 16^64, is 9.9e-59. One refusal in 10^18 tries costs the
+    /// operator a second try.
     #[must_use]
     pub fn looks_random(&self) -> bool {
-        let digits: BTreeSet<char> = self.0.to_hex().chars().collect();
+        let hex = self.0.to_hex();
+        let digits: BTreeSet<u8> = hex.bytes().collect();
+        let repeats = (1..=MAX_PERIOD).any(|period| {
+            hex.bytes()
+                .zip(hex.bytes().skip(period))
+                .all(|(a, b)| a == b)
+        });
+        let from_example = hex
+            .bytes()
+            .zip(Self::documented_example().0.to_hex().bytes())
+            .filter(|(digit, example)| digit != example)
+            .count();
         let bytes = self.0.as_bytes();
         let steps: BTreeSet<u8> = bytes
             .iter()
             .zip(bytes.iter().skip(1))
             .map(|(byte, next)| next.wrapping_sub(*byte))
             .collect();
-        let (first, second) = bytes.split_at(HALF_BYTES);
-        digits.len() >= MIN_DISTINCT_DIGITS && steps.len() > 1 && first != second
+        digits.len() >= MIN_DISTINCT_DIGITS
+            && !repeats
+            && steps.len() > 1
+            && from_example > EXAMPLE_DISTANCE
     }
 }
 
@@ -938,8 +977,10 @@ mod tests {
             for index in [0, 15, 31] {
                 let mut changed = bytes;
                 changed[index] ^= 0x80;
-                assert!(
+                // The example with a byte changed is still the example.
+                assert_eq!(
                     secret_from(changed).looks_random(),
+                    (start, step) != (0, 1),
                     "{start} {step} {index}"
                 );
             }
@@ -955,6 +996,60 @@ mod tests {
         assert!(secret_from(bytes).looks_random());
         bytes[19] = 0x42;
         assert!(!secret_from(bytes).looks_random());
+    }
+
+    /// The first `period` of these 33 digits, repeated to `length` digits.
+    fn repeated(period: usize, length: usize) -> String {
+        "0123456789abcdeffedcba98765432100"
+            .chars()
+            .take(period)
+            .cycle()
+            .take(length)
+            .collect()
+    }
+
+    fn from_digits(hex: &str) -> ApiSecret {
+        ApiSecret::parse(format!("{SECRET_PREFIX}{hex}").as_bytes()).unwrap()
+    }
+
+    #[test]
+    fn a_repeated_text_of_up_to_32_digits_does_not_look_random() {
+        // Below eight digits the count of digits refuses it anyway.
+        for period in 8..=32 {
+            let text = repeated(period, 64);
+            assert!(!from_digits(&text).looks_random(), "{period}");
+            // One digit off, at the very end, and it repeats no more.
+            let changed = if text.ends_with('5') { '6' } else { '5' };
+            let almost = format!("{}{changed}", repeated(period, 63));
+            assert!(from_digits(&almost).looks_random(), "{period}");
+        }
+        assert!(from_digits(&repeated(33, 64)).looks_random());
+    }
+
+    #[test]
+    fn a_copy_of_the_example_with_a_few_digits_changed_does_not_look_random() {
+        let example = ApiSecret::documented_example();
+        assert_eq!(example, counting());
+        assert!(!example.looks_random());
+        let changed = |count: usize| {
+            let hex: String = example
+                .0
+                .to_hex()
+                .chars()
+                .enumerate()
+                // Every seventh digit, so that the changes are spread.
+                .map(|(index, digit)| match digit {
+                    'e' if index % 7 == 0 && index / 7 < count => 'd',
+                    _ if index % 7 == 0 && index / 7 < count => 'e',
+                    other => other,
+                })
+                .collect();
+            from_digits(&hex)
+        };
+        for count in 1..=8 {
+            assert!(!changed(count).looks_random(), "{count}");
+        }
+        assert!(changed(9).looks_random());
     }
 
     #[test]

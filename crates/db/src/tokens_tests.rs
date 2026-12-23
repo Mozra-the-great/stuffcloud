@@ -770,9 +770,129 @@ fn an_expired_token_takes_no_place_of_the_limit() {
     );
     assert_eq!(db.tokens_of(alice.id, end).unwrap().len(), 100);
     assert_eq!(try_put("newest", 202, end, false), TokenWrite::LimitReached);
-    // The expired rows are still the purge's: alice's two and bob's.
-    assert_eq!(db.purge_expired_api_tokens(end).unwrap(), 3);
+    // Alice's expired rows went with her first create (#337); bob's is still the purge's.
+    assert_eq!(rows(&db, alice.id), 100);
+    assert_eq!(db.purge_expired_api_tokens(end).unwrap(), 1);
     assert_eq!(db.tokens_of(alice.id, end).unwrap().len(), 100);
+}
+
+/// All rows of an account, expired ones included.
+fn rows(db: &Database, owner: i64) -> usize {
+    count_tokens(&db.lock().unwrap(), owner).unwrap()
+}
+
+/// #337: only live tokens counted, so tokens that lived for a moment filled the table until the
+/// purge.
+#[test]
+fn expired_tokens_never_pile_up() {
+    let (_dir, db) = db();
+    let alice = person(&db, "alice", Role::User);
+    let bob = person(&db, "bob", Role::User);
+    let _ = put(&db, &bob, "his", &fields(&[], Some(NOW + 1)), 250, NOW);
+    for round in 0..3_u8 {
+        let now = NOW + i64::from(round) * 10;
+        for index in 0..60_u8 {
+            let name = format!("t{round}-{index}");
+            let with = fields(&[], Some(now + 1));
+            let _ = put(&db, &alice, &name, &with, round * 60 + index, now);
+        }
+        // The 60 of the round before went with the first create of this one, each audited.
+        assert_eq!(rows(&db, alice.id), 60);
+    }
+    let expired = security(&db)
+        .into_iter()
+        .filter(|entry| entry.1 == "token.expired")
+        .count();
+    assert_eq!(expired, 120);
+    // A dry run and a refused write delete nothing, and nobody touches another account.
+    let later = NOW + 1000;
+    let dry = db.put_token(
+        alice.id,
+        "dry",
+        &fields(&[], None),
+        &secret(251),
+        &Preconditions::default(),
+        &ctx(later, true),
+    );
+    assert!(matches!(dry.unwrap(), TokenWrite::Written(_)));
+    assert_eq!((rows(&db, alice.id), rows(&db, bob.id)), (60, 1));
+}
+
+/// A sender whose expired issuer waits for the purge stays valid when it creates tokens; the
+/// issuer takes a place meanwhile, so the bound holds in this order too.
+#[test]
+fn an_expired_issuer_above_the_sender_stays_and_takes_a_place() {
+    let (_dir, db) = db();
+    let alice = person(&db, "alice", Role::User);
+    let wide = &["sites:read", "tokens:write"];
+    let end = NOW + 10;
+    let (_, _, root) = put(&db, &alice, "root", &fields(wide, Some(end)), 1, NOW);
+    let _ = put(&db, &alice, "gone", &fields(&[], Some(end)), 2, NOW);
+    let made = fields_by(&db, wide, Some(end), root.id);
+    let (_, _, child) = put(&db, &alice, "child", &made, 3, NOW);
+    let _ = put(&db, &alice, "child", &fields(wide, None), 3, NOW + 1);
+    let with = fields_by(&db, &["sites:read"], None, child.id);
+    for index in 0..98_u8 {
+        let name = format!("n{index}");
+        let write = put_by(&db, &alice, &name, &with, 10 + index, end);
+        assert!(matches!(write, TokenWrite::Written(_)), "{index}");
+    }
+    // `gone` went, `root` did not: 98 new ones, the sender and its issuer.
+    assert_eq!(rows(&db, alice.id), 100);
+    let refused = put_by(&db, &alice, "more", &with, 200, end);
+    assert_eq!(refused, TokenWrite::LimitReached);
+    assert!(live(&db, 3, end));
+    // Its owner's session is no such sender: the issuer goes, with what descends from it.
+    let _ = put(&db, &alice, "by-hand", &fields(&[], None), 201, end);
+    assert_eq!(rows(&db, alice.id), 1);
+    assert!(!live(&db, 3, end));
+}
+
+/// #337: the purge deletes a batch in each transaction.
+#[test]
+fn a_purge_goes_in_batches() {
+    let (_dir, db) = db();
+    for (login, count, first) in [("alice", 100_u8, 0), ("bob", 1, 100)] {
+        let user = person(&db, login, Role::User);
+        for index in 0..count {
+            let with = fields(&[], Some(NOW + 1));
+            let _ = put(&db, &user, &format!("t{index}"), &with, first + index, NOW);
+        }
+    }
+    assert_eq!(db.purge_expired_api_tokens(NOW + 1).unwrap(), PURGE_BATCH);
+    assert_eq!(db.purge_expired_api_tokens(NOW + 1).unwrap(), 1);
+    assert_eq!(db.purge_expired_api_tokens(NOW + 1).unwrap(), 0);
+}
+
+/// #337: the token with a secret that everybody knows goes with everything it made.
+#[test]
+fn a_token_with_a_known_secret_is_revoked() {
+    let (_dir, db) = db();
+    let alice = person(&db, "alice", Role::User);
+    let wide = &["sites:read", "tokens:write"];
+    let (_, _, known) = put(&db, &alice, "known", &fields(wide, None), 1, NOW);
+    let made = fields_by(&db, &["sites:read"], None, known.id);
+    let (_, _, child) = put(&db, &alice, "child", &made, 2, NOW);
+    let _ = put(&db, &alice, "other", &fields(wide, None), 3, NOW);
+    assert_eq!(db.revoke_known_secret(&secret(9).hash, NOW).unwrap(), None);
+    let before = security(&db).len();
+    let (token, cascaded) = db
+        .revoke_known_secret(&secret(1).hash, NOW + 1)
+        .unwrap()
+        .unwrap();
+    assert_eq!((token.id, cascaded), (known.id, 1));
+    assert!(!live(&db, 1, NOW + 1));
+    assert!(!live(&db, 2, NOW + 1));
+    assert!(live(&db, 3, NOW + 1));
+    let audited: Vec<_> = security(&db).into_iter().skip(before).collect();
+    assert_eq!(audited.len(), 3);
+    assert_eq!(audited[0], row(None, "token.known_secret", known.id));
+    assert!(audited.contains(&row(None, "token.revoked", known.id)));
+    assert!(audited.contains(&row(None, "token.revoked", child.id)));
+    assert_eq!(
+        db.revoke_known_secret(&secret(1).hash, NOW + 2).unwrap(),
+        None
+    );
 }
 
 /// Writes the stored scopes of the token `id` behind the back of the store, as a newer release
@@ -947,6 +1067,44 @@ fn a_token_is_valid_when_its_use_cannot_be_recorded() {
     // Once it works again the next use is recorded, and nothing is noted.
     assert_eq!(lookup(NOW + 3), (Some(NOW + 3), Vec::new()));
     assert_eq!(lookup(NOW + 4), (Some(NOW + 3), Vec::new()));
+}
+
+/// #337: while another process held the write lock, every request with a token waited five seconds
+/// for the write of its last use, and everybody else for the connection.
+#[test]
+fn a_locked_database_does_not_hold_up_a_token() {
+    let (dir, db) = db();
+    let alice = person(&db, "alice", Role::User);
+    let _ = put(&db, &alice, "ci", &fields(&["sites:read"], None), 1, NOW);
+    let other = Connection::open(dir.path().join("tokens.sqlite3")).unwrap();
+    let timeout = || -> i64 {
+        db.lock()
+            .unwrap()
+            .query_row("PRAGMA busy_timeout", [], |row| row.get(0))
+            .unwrap()
+    };
+    let lookup = |now: i64| {
+        let mut noted = Vec::new();
+        let found = db
+            .find_token_noting(&secret(1).hash, now, |error| noted.push(error.to_string()))
+            .unwrap();
+        let TokenLookup::Active(token) = found else {
+            panic!("not active")
+        };
+        (token.last_used_at, noted)
+    };
+    other.execute_batch("BEGIN IMMEDIATE").unwrap();
+    // The lock is held all the time, so a write that waits for it waits its whole timeout.
+    let started = std::time::Instant::now();
+    let (last_used_at, noted) = lookup(NOW);
+    assert!(started.elapsed() < BUSY_TIMEOUT);
+    assert_eq!(last_used_at, None);
+    assert_eq!(noted, ["sqlite: database is locked"]);
+    // Every other write keeps its patience.
+    assert_eq!(timeout(), 5000);
+    other.execute_batch("ROLLBACK").unwrap();
+    assert_eq!(lookup(NOW + 1), (Some(NOW + 1), Vec::new()));
+    assert_eq!(timeout(), 5000);
 }
 
 /// #300: the hashes that tell a live token from a guess.

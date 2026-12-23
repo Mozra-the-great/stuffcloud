@@ -52,10 +52,10 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
-use stuffcloud_db::Database;
+use stuffcloud_db::{Database, DbError};
 
 use stuffcloud_core::account::{Login, PasswordContext};
-use stuffcloud_core::api_token::{ServiceAccountSpec, TokenSpec};
+use stuffcloud_core::api_token::{ApiSecret, ServiceAccountSpec, TokenSpec};
 use stuffcloud_core::body::Writable;
 use stuffcloud_core::second_factor::{CAP_WRONG_CODES, Standing, Window, standing};
 use stuffcloud_core::session::Role;
@@ -73,6 +73,7 @@ use crate::maintenance::{PURGE_INTERVAL, spawn_purger};
 use crate::password::{Blocklist, Passwords};
 use crate::problem::Problem;
 use crate::state::{AppState, Clock, SystemClock};
+use crate::tokens::issued;
 use crate::tokens::{self, Grantor, Owner, TokenRequest, new_secret};
 use crate::{bootstrap, openapi, server, telemetry};
 
@@ -702,6 +703,27 @@ fn warn_about_exposed_token_file(path: Option<&Path>) -> bool {
     true
 }
 
+/// Revokes the token whose secret is the example of the API documentation (#337): releases before
+/// #300 accepted it as the bootstrap token, so an instance may have an admin token that everybody
+/// knows. It is revoked and not a reason to refuse the start: the instance is safe at once, and the
+/// operator goes on with a new token from the host's command line. Returns whether there was one.
+/// The token can only be that of a service account, so its login name may stand in the log.
+fn revoke_documented_secret(db: &Database, now: i64) -> Result<bool, DbError> {
+    let hash = issued(&ApiSecret::documented_example()).hash;
+    let Some((token, cascaded)) = db.revoke_known_secret(&hash, now)? else {
+        return Ok(false);
+    };
+    tracing::error!(
+        target: "stuffcloud::server",
+        token_id = token.id,
+        account = %token.owner.login,
+        name = %token.name,
+        cascaded,
+        "an API token had the example secret of the documentation, which everybody can read; it was revoked together with the tokens and invitations it made. Check the audit log for writes of this token, then make a new one on the host: stuffcloud-app token put <account> <name> --scope <scope>"
+    );
+    Ok(true)
+}
+
 fn serve<E: Environment + ?Sized>(env: &E, err: &mut dyn Write) -> u8 {
     let config = match config::from_env(env) {
         Ok(config) => config,
@@ -743,6 +765,8 @@ pub fn start(config: &Config) -> Result<(), String> {
         "database ready"
     );
     let clock = SystemClock;
+    let _revoked = revoke_documented_secret(&db, clock.now_millis())
+        .map_err(|error| format!("cannot revoke the example token: {error}"))?;
     let passwords = passwords(config)?;
     let admin_hash = bootstrap_admin_hash(config, &passwords)?;
     let admin = match (&config.accounts.bootstrap_admin, &admin_hash) {
@@ -759,7 +783,7 @@ pub fn start(config: &Config) -> Result<(), String> {
         config.bootstrap_config.as_deref(),
         admin.as_ref(),
         config.bootstrap_token.as_ref(),
-        config.missing_bootstrap_token_file(),
+        config.bootstrap_token_problem.as_ref(),
         clock.now_millis(),
     )
     .map_err(|error| error.to_string())?;
@@ -907,6 +931,69 @@ mod tests {
             assert!(err.contains("STUFFCLOUD_APP_URL: is required"), "{err}");
             assert!(err.contains("STUFFCLOUD_DATA_DIR: is required"), "{err}");
         }
+    }
+
+    /// An instance that was bootstrapped with the example secret, before that was refused.
+    fn bootstrapped_with_the_example(path: &Path) -> Database {
+        let db = Database::open(path).unwrap();
+        let _ = db.migrate().unwrap();
+        let token = config::BootstrapToken {
+            login: Login::parse("automation").unwrap(),
+            scopes: stuffcloud_core::scope::Scopes::parse(["admin:users:write"]).unwrap(),
+            days: 30,
+            secret: ApiSecret::documented_example(),
+        };
+        let now = SystemClock.now_millis();
+        let _ = bootstrap::run_with(&db, None, None, Some(&token), None, now).unwrap();
+        db
+    }
+
+    fn example_is_live(db: &Database) -> bool {
+        let hash = issued(&ApiSecret::documented_example()).hash;
+        db.live_token_hashes(SystemClock.now_millis())
+            .unwrap()
+            .contains(&hash)
+    }
+
+    #[test]
+    fn the_example_secret_is_revoked_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = bootstrapped_with_the_example(&dir.path().join("s.sqlite3"));
+        assert!(example_is_live(&db));
+        let now = SystemClock.now_millis();
+        assert!(revoke_documented_secret(&db, now).unwrap());
+        assert!(!example_is_live(&db));
+        assert!(!revoke_documented_secret(&db, now).unwrap());
+        // The way back: the account is still there, and the command line makes it a new token.
+        let login = Login::parse("automation").unwrap();
+        assert!(db.service_account(&login).unwrap().is_some());
+    }
+
+    /// The start itself revokes it, before anybody can connect, and a token file that was emptied
+    /// since the first start does not stop it. The taken port ends the start after both.
+    #[test]
+    fn a_later_start_revokes_the_example_and_goes_on_with_an_emptied_token_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let taken = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let env = MapEnvironment::default()
+            .with("STUFFCLOUD_APP_URL", "https://app.example.com")
+            .with("STUFFCLOUD_DATA_DIR", dir.path().to_str().unwrap())
+            .with(
+                "STUFFCLOUD_LISTEN",
+                &taken.local_addr().unwrap().to_string(),
+            )
+            .with("STUFFCLOUD_BOOTSTRAP_TOKEN_FILE", "/run/secrets/token")
+            .with_file("/run/secrets/token", "");
+        let config = config::from_env(&env).unwrap();
+        let first = start(&config).unwrap_err();
+        assert!(
+            first.contains("the file \"/run/secrets/token\" is empty"),
+            "{first}"
+        );
+        let db = bootstrapped_with_the_example(&config.database_path());
+        let later = start(&config).unwrap_err();
+        assert!(later.starts_with("cannot listen on "), "{later}");
+        assert!(!example_is_live(&db));
     }
 
     #[test]

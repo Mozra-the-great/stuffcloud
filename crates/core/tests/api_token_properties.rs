@@ -244,6 +244,35 @@ proptest! {
         prop_assert!(!secret_from(repeated).looks_random());
     }
 
+    /// A secret from a random source is accepted: one in 10^18 is not, which no run ever meets.
+    #[test]
+    fn a_random_secret_looks_random(bytes in proptest::array::uniform32(any::<u8>())) {
+        prop_assert!(secret_from(bytes).looks_random());
+    }
+
+    /// Whatever text of up to 32 digits is repeated, and wherever the last repetition is cut off.
+    #[test]
+    fn a_repeated_text_does_not_look_random(unit in "[0-9a-f]{1,32}") {
+        let text: String = unit.chars().cycle().take(64).collect();
+        let secret = ApiSecret::parse(format!("sct_{text}").as_bytes()).unwrap();
+        prop_assert!(!secret.looks_random());
+    }
+
+    /// The documented example with any few digits replaced is refused; a random secret, which
+    /// differs nearly everywhere, is not taken for it.
+    #[test]
+    fn an_edited_example_does_not_look_random(
+        edits in prop::collection::vec((0_usize..64, "[0-9a-f]"), 0..=8),
+    ) {
+        let mut text: Vec<char> = ApiSecret::documented_example().token().to_hex().chars().collect();
+        for (index, digit) in edits {
+            text[index] = digit.chars().next().unwrap();
+        }
+        let text: String = text.into_iter().collect();
+        let secret = ApiSecret::parse(format!("sct_{text}").as_bytes()).unwrap();
+        prop_assert!(!secret.looks_random());
+    }
+
     /// A stored list with entries of a newer build grants exactly what its known entries grant.
     #[test]
     fn unknown_stored_scopes_grant_nothing(

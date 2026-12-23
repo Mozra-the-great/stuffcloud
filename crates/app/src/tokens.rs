@@ -146,18 +146,25 @@ impl TokenPaces {
     pub fn admit(&self, token_id: i64, now: i64) -> Result<(), i64> {
         let mut table = self.table();
         if let Some(tat) = table.tokens.get_mut(&token_id) {
-            *tat = self.pace.admit(*tat, now)?;
-            return Ok(());
+            return self.count(tat, now);
         }
         if table.tokens.len() >= self.capacity && !is_recent(table.swept_at, now, PACE_SWEEP_MS) {
             let _idle = table.sweep(self.pace, now);
         }
         if table.tokens.len() >= self.capacity {
-            table.others = self.pace.admit(table.others, now)?;
-            return Ok(());
+            return self.count(&mut table.others, now);
         }
         let next = self.pace.admit(0, now)?;
         let _none = table.tokens.insert(token_id, next);
+        Ok(())
+    }
+
+    /// Counts a request at `now` against the state `tat`. The state is brought down to what
+    /// counts now even when the request is refused, so a token that was busy before the clock was
+    /// set back waits for one request and not for the clock (#337).
+    fn count(&self, tat: &mut i64, now: i64) -> Result<(), i64> {
+        *tat = self.pace.current(*tat, now);
+        *tat = self.pace.admit(*tat, now)?;
         Ok(())
     }
 
@@ -190,22 +197,39 @@ pub const LIVE_TOKENS_MS: u64 = 1000;
 /// proxy) as soon as a stranger there guesses. With the hashes in memory the guesses are refused
 /// without a lookup each, and the valid tokens go on. It is no cache of valid tokens (ADR 0023,
 /// decision 3): a token found here is still looked up in the database, so one that was revoked
-/// is refused at once; and a token made within the last [`LIVE_TOKENS_MS`] may have to wait that
-/// long at such an address. The hashes are read only when the question is asked, at most once
-/// per [`LIVE_TOKENS_MS`] however many requests ask it.
+/// is refused at once. The hashes are read only when the question is asked, at most once
+/// per [`LIVE_TOKENS_MS`] however many requests ask it, and again after this process has made a
+/// token or a new secret ([`LiveTokens::discard`], #337). One made by another process (the host's
+/// command line) may have to wait that long at such an address.
 #[derive(Debug, Default)]
 pub struct LiveTokens {
     snapshot: Arc<AsyncMutex<LiveSnapshot>>,
 }
 
-/// The hashes as read at one time.
-#[derive(Debug, Default)]
+/// The hashes as read at one time. `Debug` shows how many there are, never a hash.
+#[derive(Default)]
 struct LiveSnapshot {
+    /// When the read had ended: a slow one does not use up the time its result is good for.
     read_at: Option<i64>,
     hashes: HashSet<TokenHash>,
 }
 
+impl fmt::Debug for LiveSnapshot {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("LiveSnapshot")
+            .field("read_at", &self.read_at)
+            .field("hashes", &self.hashes.len())
+            .finish()
+    }
+}
+
 impl LiveTokens {
+    /// Forgets the hashes, so the next question reads them again. Call it after a new secret was
+    /// stored: a read that is running may have missed it, so this waits for that one first.
+    pub async fn discard(&self) {
+        self.snapshot.lock().await.read_at = None;
+    }
+
     /// Whether a live token has the hash `hash`, as of at most [`LIVE_TOKENS_MS`] ago.
     ///
     /// # Errors
@@ -218,10 +242,11 @@ impl LiveTokens {
         let mut snapshot = Arc::clone(&self.snapshot).lock_owned().await;
         let now = state.now_millis();
         if !is_recent(snapshot.read_at, now, LIVE_TOKENS_MS) {
+            let clock = state.clone();
             snapshot = state
                 .db(move |db| {
                     snapshot.hashes = db.live_token_hashes(now)?;
-                    snapshot.read_at = Some(now);
+                    snapshot.read_at = Some(clock.now_millis());
                     Ok(snapshot)
                 })
                 .await?;

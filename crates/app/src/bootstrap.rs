@@ -21,8 +21,9 @@
 //! a service account with the role `admin` and a token whose secret the operator supplied
 //! (stored as its hash). The token is checked like any other (an admin scope expires within the
 //! maximum of the `tokens` group, which the same file may set); a refusal stops the first start, and
-//! so does a missing file. After the first start the file is not needed any more, so a missing one is
-//! fine: the secret of a live admin token does not have to stay on the disk (#300).
+//! so does a file that is missing or holds no usable secret. After the first start the file is not
+//! needed any more, so a missing one is fine, because the secret of a live admin token does not have
+//! to stay on the disk (#300), and one that is emptied or cannot be read only gets a warning (#337).
 
 use std::fmt;
 use std::path::Path;
@@ -37,7 +38,7 @@ use stuffcloud_core::settings::{Appearance, ReservedNames, Signup, TokenLimits};
 use stuffcloud_core::smtp::Smtp;
 use stuffcloud_db::{BootstrapOutcome, Change, Database, DbError, NewAccount, TokenFields};
 
-use crate::config::{BOOTSTRAP_TOKEN_NAME, BootstrapToken};
+use crate::config::{BOOTSTRAP_TOKEN_NAME, BootstrapToken, TokenFileProblem};
 use crate::settings::KIND;
 use crate::tokens::issued;
 
@@ -61,8 +62,8 @@ pub enum BootstrapError {
     Malformed(String),
     /// The file has invalid entries (all of them).
     Invalid(Vec<FieldError>),
-    /// The file with the secret of the bootstrap token does not exist.
-    MissingTokenFile(String),
+    /// The file with the secret of the bootstrap token gives none.
+    TokenFile(TokenFileProblem),
     /// The bootstrap token breaks a rule of tokens.
     Token(String),
     /// The database failed.
@@ -92,9 +93,9 @@ impl fmt::Display for BootstrapError {
                 }
                 Ok(())
             }
-            Self::MissingTokenFile(path) => write!(
+            Self::TokenFile(problem) => write!(
                 f,
-                "STUFFCLOUD_BOOTSTRAP_TOKEN_FILE: the file {path:?} does not exist, and the first start needs it"
+                "STUFFCLOUD_BOOTSTRAP_TOKEN_FILE: {problem} (the first start needs the secret)"
             ),
             Self::Token(reason) => write!(f, "the bootstrap token is refused: {reason}"),
             Self::Database(error) => write!(f, "bootstrap failed: {error}"),
@@ -281,14 +282,22 @@ pub fn run(
     run_with(db, file, admin, None, None, now)
 }
 
-/// Whether the deployment still names a bootstrap token: its file was read, or is gone.
-const fn names_a_token(token: Option<&BootstrapToken>, missing_token_file: Option<&Path>) -> bool {
-    token.is_some() || missing_token_file.is_some()
+/// Whether the deployment still names a bootstrap token: its file was read, or is of no use.
+const fn names_a_token(token: Option<&BootstrapToken>, problem: Option<&TokenFileProblem>) -> bool {
+    token.is_some() || problem.is_some()
 }
 
-/// [`run`], and also the bootstrap token. `missing_token_file`: the file named for its secret when
-/// it does not exist ([`crate::config::Config::missing_bootstrap_token_file`]); only the first
-/// start fails for it.
+/// What a later start warns about: a file that is there and gives no secret. A missing one is as it
+/// should be.
+fn worth_a_warning(problem: Option<&TokenFileProblem>) -> Option<&str> {
+    match problem {
+        Some(TokenFileProblem::Unusable(reason)) => Some(reason),
+        Some(TokenFileProblem::Missing(_)) | None => None,
+    }
+}
+
+/// [`run`], and also the bootstrap token. `token_problem`: why the file named for its secret gives
+/// none ([`crate::config::Config::bootstrap_token_problem`]); only the first start fails for it.
 ///
 /// # Errors
 ///
@@ -298,11 +307,18 @@ pub fn run_with(
     file: Option<&Path>,
     admin: Option<&NewAccount<'_>>,
     token: Option<&BootstrapToken>,
-    missing_token_file: Option<&Path>,
+    token_problem: Option<&TokenFileProblem>,
     now: i64,
 ) -> Result<BootstrapReport, BootstrapError> {
     if let Some(at) = db.bootstrapped_at().map_err(BootstrapError::Database)? {
-        if names_a_token(token, missing_token_file) {
+        if let Some(problem) = worth_a_warning(token_problem) {
+            tracing::warn!(
+                target: "stuffcloud::bootstrap",
+                problem,
+                "the file of STUFFCLOUD_BOOTSTRAP_TOKEN_FILE gives no secret; the first start used it and nothing needs it now"
+            );
+        }
+        if names_a_token(token, token_problem) {
             tracing::info!(
                 target: "stuffcloud::bootstrap",
                 bootstrapped_at = at,
@@ -327,8 +343,8 @@ pub fn run_with(
             bootstrapped_at: at,
         });
     }
-    if let Some(path) = missing_token_file {
-        return Err(BootstrapError::MissingTokenFile(path.display().to_string()));
+    if let Some(problem) = token_problem {
+        return Err(BootstrapError::TokenFile(problem.clone()));
     }
     let writes = match file {
         Some(path) => {
@@ -709,31 +725,44 @@ mod tests {
 
     /// A later start points out the leftover variable whether or not its file is still there.
     #[test]
-    fn a_token_file_is_named_when_it_was_read_or_is_missing() {
+    fn a_token_file_is_named_when_it_was_read_or_is_of_no_use() {
         let token = boot_token(30, &["sites:write"]);
-        let missing = Path::new("/run/secrets/token");
+        let missing = TokenFileProblem::Missing("/run/secrets/token".into());
         assert!(!names_a_token(None, None));
         assert!(names_a_token(Some(&token), None));
-        assert!(names_a_token(None, Some(missing)));
-        assert!(names_a_token(Some(&token), Some(missing)));
+        assert!(names_a_token(None, Some(&missing)));
+        assert!(names_a_token(Some(&token), Some(&missing)));
+        // Only a file that is there and useless is worth a warning.
+        assert_eq!(worth_a_warning(None), None);
+        assert_eq!(worth_a_warning(Some(&missing)), None);
+        let empty = TokenFileProblem::Unusable("the file is empty".to_owned());
+        assert_eq!(worth_a_warning(Some(&empty)), Some("the file is empty"));
     }
 
+    /// #300 for a missing file, #337 for one that was emptied or cannot be read any more.
     #[test]
-    fn a_missing_token_file_stops_only_the_first_start() {
-        let (_dir, db) = database();
-        let missing = Path::new("/run/secrets/token");
-        let error = run_with(&db, None, None, None, Some(missing), 5).unwrap_err();
-        assert_eq!(
-            error.to_string(),
-            "STUFFCLOUD_BOOTSTRAP_TOKEN_FILE: the file \"/run/secrets/token\" does not exist, and the first start needs it"
-        );
-        assert_eq!(db.bootstrapped_at().unwrap(), None, "nothing was recorded");
-        let token = boot_token(30, &["sites:write"]);
-        assert!(run_with(&db, None, None, Some(&token), None, 6).is_ok());
-        assert_eq!(
-            run_with(&db, None, None, None, Some(missing), 7).unwrap(),
-            BootstrapReport::Ignored { bootstrapped_at: 6 }
-        );
+    fn a_useless_token_file_stops_only_the_first_start() {
+        for (problem, text) in [
+            (
+                TokenFileProblem::Missing("/run/secrets/token".into()),
+                "STUFFCLOUD_BOOTSTRAP_TOKEN_FILE: the file \"/run/secrets/token\" does not exist (the first start needs the secret)",
+            ),
+            (
+                TokenFileProblem::Unusable("the file is empty".to_owned()),
+                "STUFFCLOUD_BOOTSTRAP_TOKEN_FILE: the file is empty (the first start needs the secret)",
+            ),
+        ] {
+            let (_dir, db) = database();
+            let error = run_with(&db, None, None, None, Some(&problem), 5).unwrap_err();
+            assert_eq!(error.to_string(), text);
+            assert_eq!(db.bootstrapped_at().unwrap(), None, "nothing was recorded");
+            let token = boot_token(30, &["sites:write"]);
+            assert!(run_with(&db, None, None, Some(&token), None, 6).is_ok());
+            assert_eq!(
+                run_with(&db, None, None, None, Some(&problem), 7).unwrap(),
+                BootstrapReport::Ignored { bootstrapped_at: 6 }
+            );
+        }
     }
 
     #[test]

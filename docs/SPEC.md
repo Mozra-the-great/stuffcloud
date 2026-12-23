@@ -653,7 +653,9 @@ configuration can be managed as code.
   and gives none).
 - Limits and failures (#300, #306, ADR 0023 addendum): a client address that sends more than 20
   tokens that are no live ones waits (429, up to a minute), but never the live tokens behind the
-  same address; when the table of paces is full, the tokens without a place share one pace; a
+  same address, nor a token this server has just made; when the table of paces is full, the tokens
+  without a place share one pace; an account never has more than 100 rows, expired ones included
+  (#337); a
   stored scope the running version does not know grants nothing and does not break the list; a
   failed write of `last_used_at` does not refuse the token.
 
@@ -709,7 +711,9 @@ zones:
   account with an admin-scoped token whose secret the operator supplies in a file (stored
   hashed; `STUFFCLOUD_BOOTSTRAP_TOKEN_FILE`, with `_LOGIN` default `automation`, `_SCOPES`
   default every `<area>:write`, `_DAYS` default 90; checked like any other token, ADR 0023; the
-  file is needed only for the first start, and the app warns when group or others can access it),
+  file is needed only for the first start, and the app warns when group or others can access it; the
+  example secret of the documentation is refused, and a token that has it is revoked at the start,
+  #337),
   and applies an optional bootstrap configuration file once (it may set the `tokens` group).
   Later starts ignore these inputs with a log line.
 - The first-run setup in the UI uses the same API and is never the only path.

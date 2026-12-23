@@ -85,6 +85,11 @@ ALLOWLIST: dict[tuple[str, str], Allowed] = {
     ("crates/app/src/throttle.rs", "sha2"): Allowed(
         1, "account_key: in-memory throttle key of the typed login name, so no name is held"
     ),
+    ("crates/core/src/api_token.rs", "literal-key"): Allowed(
+        1,
+        "documented_example: the public example secret of the API documentation, built only to "
+        "refuse it in the bootstrap file and to revoke a token that has it (#337)",
+    ),
     ("crates/core/src/totp.rs", "sha1"): Allowed(
         2,
         "HmacSha1: the HMAC-SHA1 of RFC 4226/6238 TOTP codes (type alias, one line); keyed with a "

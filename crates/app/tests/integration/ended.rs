@@ -56,7 +56,12 @@ fn write_request(route: &Declared) -> (String, Option<Value>) {
         ),
         ("/api/v1/auth/step-up", "POST") => (None, Some(json!({"password": PASSPHRASE}))),
         ("/api/v1/account/totp/confirm", "POST") => (None, Some(json!({"code": "000000"}))),
-        ("/api/v1/account/recovery-codes" | "/api/v1/account/totp", "POST")
+        (
+            "/api/v1/account/recovery-codes"
+            | "/api/v1/account/totp"
+            | "/api/v1/admin/secrets/rewrap",
+            "POST",
+        )
         | (
             "/api/v1/account/totp"
             | "/api/v1/auth/session"
@@ -207,6 +212,7 @@ fn has_dry_run(route: &Declared) -> bool {
     route.path.starts_with("/api/v1/settings/")
         || route.path.contains("/service-accounts/")
         || route.path.contains("/tokens")
+        || route.path.contains("/secrets/")
 }
 
 fn writes() -> Vec<Declared> {

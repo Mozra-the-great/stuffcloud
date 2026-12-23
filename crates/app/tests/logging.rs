@@ -19,7 +19,8 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use stuffcloud_app::access::AccessPolicy;
-use stuffcloud_app::config::{Limits, LogLevel};
+use stuffcloud_app::config::{Limits, LogLevel, MapEnvironment};
+use stuffcloud_app::secrets::{KEY_VARIABLE, Vault, log_problems};
 use stuffcloud_app::server::{router, serve};
 use stuffcloud_app::state::{AppState, SystemClock};
 use stuffcloud_app::telemetry::targets;
@@ -85,6 +86,7 @@ const TOKEN: &str = "stc_live_7f3a9b2c4d5e6f708192a3b4c5d6e7f8";
 const COOKIE: &str = "session-cookie-value-0c1d2e3f";
 const FORWARDED: &str = "203.0.113.77";
 const QUERY_SECRET: &str = "query-secret-5a6b7c8d";
+const SECRET_VALUE: &str = "smtp-canary-1b2c3d4e";
 const CSRF: &str = "c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5";
 const LOGIN_BODY: &str = r#"{"login":"nobody","password":"a wrong passphrase"}"#;
 
@@ -144,6 +146,65 @@ fn app_state(db: Arc<Database>) -> AppState {
         ),
         stuffcloud_app::mail::Mailer::disabled(),
     )
+    .with_vault(vault())
+}
+
+/// What the start logs when the key file has only the key and no id; returns that text.
+fn lose_the_key(db: &Database) -> String {
+    let stored = db.secrets().unwrap();
+    assert_eq!(stored.len(), 1);
+    let key = key_line().split_once(':').unwrap().1.to_owned();
+    let broken = Vault::from_env(&MapEnvironment::default().with(KEY_VARIABLE, &key));
+    assert_eq!(log_problems(&broken, &stored), 2);
+    key
+}
+
+/// A vault with an artificial key: one byte, 32 times.
+fn vault() -> Vault {
+    Vault::from_env(&MapEnvironment::default().with(KEY_VARIABLE, &key_line()))
+}
+
+fn key_line() -> String {
+    stuffcloud_core::keyring::key_line("k1", &[0x51; 32])
+        .unwrap()
+        .to_string()
+}
+
+/// Sends SMTP passwords through the API with the token `valid`: accepted, as a dry run, refused in
+/// several ways and with JSON that does not parse; then a rotation and the status (#152).
+async fn send_secrets(address: SocketAddr, valid: &str) {
+    let group = |password: &str| {
+        format!(
+            r#"{{"host":"smtp.example.com","port":587,"security":"starttls","username":"u","password":{password},"from":"noreply@example.com","from_name":null}}"#
+        )
+    };
+    let good = group(&format!(r#"{{"value":"{SECRET_VALUE}"}}"#));
+    let twice = group(&format!(r#"{{"value":"{SECRET_VALUE}","stored":true}}"#));
+    let bare = group(&format!(r#""{SECRET_VALUE}""#));
+    let broken = format!(r#"{{"password":{{"value":"{SECRET_VALUE}"#);
+    for (method, path, body, status) in [
+        ("PUT", "settings/smtp?dry_run=true", good.as_str(), "200"),
+        ("PUT", "settings/smtp", &good, "201"),
+        ("PUT", "settings/smtp", &twice, "422"),
+        ("PUT", "settings/smtp", &bare, "422"),
+        ("PUT", "settings/smtp", &broken, "400"),
+        ("POST", "admin/secrets/rewrap", "", "200"),
+        ("GET", "admin/secrets", "", "200"),
+        ("GET", "settings/smtp", "", "200"),
+    ] {
+        let request = format!(
+            "{method} /api/v1/{path} HTTP/1.1\r\nHost: stuff.localhost\r\nAuthorization: Bearer {valid}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        );
+        let answer = tokio::task::spawn_blocking(move || raw_http(address, &request))
+            .await
+            .unwrap();
+        assert!(
+            answer.starts_with(&format!("HTTP/1.1 {status}")),
+            "{method} {path}: {answer}"
+        );
+        assert!(!answer.contains(SECRET_VALUE), "{method} {path}");
+    }
 }
 
 /// Creates a token through the API with the token `valid`; returns the new secret.
@@ -165,8 +226,8 @@ async fn issue_token(address: SocketAddr, valid: &str) -> String {
     issued
 }
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn logs_contain_no_addresses_tokens_cookies_or_queries() {
+/// The process-wide subscriber and what it writes, as JSON and as text.
+fn install_subscriber() -> (Buffer, Buffer) {
     // Both formats of `telemetry`, with its filter, at the most verbose level.
     let json = Buffer::default();
     let text = Buffer::default();
@@ -185,7 +246,12 @@ async fn logs_contain_no_addresses_tokens_cookies_or_queries() {
                 .with_filter(targets(LogLevel::Trace)),
         );
     tracing::subscriber::set_global_default(subscriber).unwrap();
+    (json, text)
+}
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn logs_contain_no_addresses_tokens_cookies_or_queries() {
+    let (json, text) = install_subscriber();
     let dir = tempfile::tempdir().unwrap();
     let db = Arc::new(Database::open(&dir.path().join("log.sqlite3")).unwrap());
     let _ = db.migrate().unwrap();
@@ -193,6 +259,7 @@ async fn logs_contain_no_addresses_tokens_cookies_or_queries() {
     let valid = secret.expose();
     let prefix = secret.visible_prefix();
     let unknown = secret_from([0x42; 32]).expose();
+    let secrets_of = Arc::clone(&db);
     let state = app_state(db);
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
@@ -229,6 +296,9 @@ async fn logs_contain_no_addresses_tokens_cookies_or_queries() {
     }
     // The API issues a token: its secret is in the answer and nowhere in the log.
     let issued = issue_token(address, &valid).await;
+    // Secrets (#152), and what the start says when their key is gone or broken.
+    send_secrets(address, &valid).await;
+    let key = lose_the_key(&secrets_of);
     stop.send(()).unwrap();
     server.await.unwrap().unwrap();
 
@@ -242,12 +312,22 @@ async fn logs_contain_no_addresses_tokens_cookies_or_queries() {
             log.contains("STUFFCLOUD_TRUSTED_PROXIES does not list"),
             "{format}: {log}"
         );
+        assert!(
+            log.contains("STUFFCLOUD_SECRETS_KEY: line 1: "),
+            "{format}: {log}"
+        );
+        assert!(
+            log.contains("a stored secret is unavailable"),
+            "{format}: {log}"
+        );
         assert!(log.contains("422"), "{format}: {log}");
         assert!(log.contains("401"), "{format}: {log}");
         assert!(log.contains("201"), "{format}: {log}");
         assert!(log.contains("404"), "{format}: {log}");
         // Probes are named by position, so a failure message never repeats the value itself.
-        let forbidden: [&str; 15] = [
+        let forbidden: [&str; 17] = [
+            SECRET_VALUE,
+            &key,
             TOKEN,
             COOKIE,
             FORWARDED,

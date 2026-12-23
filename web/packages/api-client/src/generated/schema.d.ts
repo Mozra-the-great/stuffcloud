@@ -1459,8 +1459,9 @@ export interface components {
             /**
              * @description The other live tokens this write revoked (or would, in a dry run): after a revocation
              *     the tokens the revoked one made, directly or through others; after a change that
-             *     narrows the token, the children that no longer lie within it and what they made.
-             *     Absent when there are none.
+             *     narrows the token, the children that no longer lie within it and what they made; after a
+             *     create, the tokens that an expired token of the account had made, because a create deletes
+             *     the expired ones with what they made. Absent when there are none.
              */
             readonly cascaded?: readonly components["schemas"]["TokenDocument"][];
             /** @description Every field that changed (or would change). */
@@ -2903,7 +2904,7 @@ export interface operations {
                     readonly "application/json": components["schemas"]["TokenWritten"];
                 };
             };
-            /** @description Created; the secret is shown only now */
+            /** @description Created; the secret is shown only now. The account's expired tokens are deleted, with any live token they had made (`cascaded`) */
             readonly 201: {
                 headers: {
                     readonly [name: string]: unknown;
@@ -5046,7 +5047,7 @@ export interface operations {
                     readonly "application/json": components["schemas"]["TokenWritten"];
                 };
             };
-            /** @description Created; the secret is shown only now */
+            /** @description Created; the secret is shown only now. The account's expired tokens are deleted, with any live token they had made (`cascaded`) */
             readonly 201: {
                 headers: {
                     readonly [name: string]: unknown;

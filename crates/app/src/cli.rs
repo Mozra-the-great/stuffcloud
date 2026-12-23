@@ -147,6 +147,9 @@ pub fn run<E: Environment + ?Sized>(
     }
 }
 
+/// What a command that writes answers before the first start has succeeded.
+const NOT_BOOTSTRAPPED: &str = "nothing was written: the instance has not completed its first start, which creates its first admin, its token and its settings and only does so in an empty database; start the app, correct what it reports if it stops, then run the command again";
+
 /// Why a token or service-account command did not succeed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum CommandError {
@@ -220,6 +223,22 @@ fn open_database<E: Environment + ?Sized>(env: &E) -> Result<Database, String> {
     Ok(db)
 }
 
+/// Opens the database for a command that writes. It refuses while the first start is still to
+/// come or failed, for example on its bootstrap file: the bootstrap applies only to an empty
+/// database, so one write now would leave the instance without its first admin, its token and its
+/// settings (#348). `reset-link` and `2fa-reset` need no such check: they write only to an
+/// account, and an instance that has one is past this.
+fn open_for_writing<E: Environment + ?Sized>(env: &E) -> Result<Database, String> {
+    let db = open_database(env)?;
+    if db
+        .awaits_bootstrap()
+        .map_err(|error| format!("cannot read the database: {error}"))?
+    {
+        return Err(NOT_BOOTSTRAPPED.to_owned());
+    }
+    Ok(db)
+}
+
 /// The write context of a command: now, no account as the actor (the operator), the dry run.
 fn operator_context(dry_run: bool) -> WriteContext {
     WriteContext {
@@ -229,8 +248,12 @@ fn operator_context(dry_run: bool) -> WriteContext {
     }
 }
 
-/// Opens the database when a command needs it (so a usage error never touches it).
-type Opener<'a> = dyn Fn() -> Result<Database, String> + 'a;
+/// Opens the database when a command needs it (so a usage error never touches it): to read, or to
+/// write.
+struct Opener<'a> {
+    read: &'a dyn Fn() -> Result<Database, String>,
+    write: &'a dyn Fn() -> Result<Database, String>,
+}
 
 /// The work of a token or service-account command: the answer as text.
 type Work = fn(&Opener<'_>, &Arguments) -> Result<String, CommandError>;
@@ -246,7 +269,10 @@ fn resource_command<E: Environment + ?Sized>(
     let Some(parsed) = arguments(args) else {
         return usage(err);
     };
-    let open = || open_database(env);
+    let open = Opener {
+        read: &|| open_database(env),
+        write: &|| open_for_writing(env),
+    };
     match work(&open, &parsed) {
         Ok(text) => {
             report(out, &text);
@@ -274,14 +300,15 @@ fn token_work(open: &Opener<'_>, args: &Arguments) -> Result<String, CommandErro
     };
     match *words.as_slice() {
         ["list"] if !has_options && !args.dry_run => json(
-            &tokens::list_tokens(&open()?, None, now).map_err(|problem| problem_text(&problem))?,
+            &tokens::list_tokens(&(open.read)()?, None, now)
+                .map_err(|problem| problem_text(&problem))?,
         ),
         ["list", login] if !has_options && !args.dry_run => json(
-            &tokens::list_tokens(&open()?, Some(&Owner::Login(login.to_owned())), now)
+            &tokens::list_tokens(&(open.read)()?, Some(&Owner::Login(login.to_owned())), now)
                 .map_err(|problem| problem_text(&problem))?,
         ),
         ["get", login, name] if !has_options && !args.dry_run => json(
-            &tokens::read_token(&open()?, &Owner::Login(login.to_owned()), name, now)
+            &tokens::read_token(&(open.read)()?, &Owner::Login(login.to_owned()), name, now)
                 .map_err(|problem| problem_text(&problem))?,
         ),
         ["put", login, name] => {
@@ -295,24 +322,24 @@ fn token_work(open: &Opener<'_>, args: &Arguments) -> Result<String, CommandErro
             }
             let secret = new_secret().map_err(|problem| problem_text(&problem))?;
             json(
-                &tokens::put_token(&open()?, &request(login, name), &spec, &secret)
+                &tokens::put_token(&(open.write)()?, &request(login, name), &spec, &secret)
                     .map_err(|problem| problem_text(&problem))?,
             )
         }
         ["rotate", login, name] if !has_options => {
             let secret = new_secret().map_err(|problem| problem_text(&problem))?;
             json(
-                &tokens::rotate_token(&open()?, &request(login, name), &secret)
+                &tokens::rotate_token(&(open.write)()?, &request(login, name), &secret)
                     .map_err(|problem| problem_text(&problem))?,
             )
         }
         ["revoke", login, name] if !has_options => json(
-            &tokens::revoke_token(&open()?, &request(login, name))
+            &tokens::revoke_token(&(open.write)()?, &request(login, name))
                 .map_err(|problem| problem_text(&problem))?,
         ),
         ["revoke-all", login] if !has_options => json(
             &tokens::revoke_all_tokens(
-                &open()?,
+                &(open.write)()?,
                 &Owner::Login(login.to_owned()),
                 &operator_context(args.dry_run),
             )
@@ -330,10 +357,11 @@ fn service_account_work(open: &Opener<'_>, args: &Arguments) -> Result<String, C
     let words: Vec<&str> = args.words.iter().map(String::as_str).collect();
     match *words.as_slice() {
         ["list"] if !args.dry_run => json(
-            &tokens::list_service_accounts(&open()?).map_err(|problem| problem_text(&problem))?,
+            &tokens::list_service_accounts(&(open.read)()?)
+                .map_err(|problem| problem_text(&problem))?,
         ),
         ["get", login] if !args.dry_run => json(
-            &tokens::read_service_account(&open()?, login)
+            &tokens::read_service_account(&(open.read)()?, login)
                 .and_then(|account| tokens::service_document(&account))
                 .map_err(|problem| problem_text(&problem))?,
         ),
@@ -343,7 +371,7 @@ fn service_account_work(open: &Opener<'_>, args: &Arguments) -> Result<String, C
             })?;
             json(
                 &tokens::put_service_account(
-                    &open()?,
+                    &(open.write)()?,
                     login,
                     ServiceAccountSpec { role },
                     &Preconditions::default(),
@@ -354,7 +382,7 @@ fn service_account_work(open: &Opener<'_>, args: &Arguments) -> Result<String, C
         }
         ["delete", login] => json(
             &tokens::delete_service_account(
-                &open()?,
+                &(open.write)()?,
                 login,
                 &Preconditions::default(),
                 &operator_context(args.dry_run),
@@ -763,7 +791,7 @@ fn revoke_documented_secret(db: &Database, now: i64) -> Result<bool, DbError> {
         account = %token.owner.login,
         name = %token.name,
         cascaded,
-        "an API token had the example secret of the documentation, which everybody can read; it was revoked together with the tokens and invitations it made. Check the audit log for writes of this token, then make a new one on the host: stuffcloud-app token put <account> <name> --scope <scope>"
+        "an API token had the example secret of the documentation, which everybody can read; it was revoked together with the tokens and invitations it made. Check the audit log for writes of this token, then make a new one on the host (an admin scope needs --expires): stuffcloud-app token put <account> <name> --scope <scope> --expires <YYYY-MM-DDTHH:MM:SSZ>"
     );
     Ok(true)
 }

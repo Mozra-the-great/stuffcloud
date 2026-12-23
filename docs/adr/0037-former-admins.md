@@ -58,14 +58,21 @@ An admin has no other way into somebody else's account: tokens of a person are n
 ## Consequences
 
 Positive
-- Lowering a role opens nothing, now or later, and ends what was made with the higher one.
+- Lowering a role opens nothing, now or later. It ends the account's sessions, its tokens beyond the new role with what they
+  made, and its invitations.
 
 Negative
+- **Service accounts stay**, with their role and their tokens, also when the demoted admin made them in a session, and
+  so does everything else an admin changed (settings, roles). They belong to the instance, and nothing but the audit log, whose
+  rows end, says who made them. Whoever demotes or disables an admin because of a leak has to look at them: the answer of the
+  API and of `stuffcloud-app user put`, a dry run too, names those with more than the role `user` in
+  `service_accounts_to_check` (#399).
 - A former admin who forgets the password needs somebody with a shell on the host, even years later.
 - An admin can put this mark on any account by promoting and demoting it, which switches its reset by mail off. The audit
   log names who did it, and the operator can undo it.
-- An account that was demoted before the update and whose audit row is gone is not marked. No release had a way to
-  change a role, so this can only concern development builds.
+- Two demotions leave no mark: one before the update whose audit row is gone (migration 0016 reads the log), and one by a
+  process of the old version that still runs during the update. No release had a way to change a role, so this can
+  only concern development builds. Promoting the account and demoting it again sets the mark.
 - A demoted person's scripts stop when their token held one scope beyond the new role.
 
 ## Alternatives considered

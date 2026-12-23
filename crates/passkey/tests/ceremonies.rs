@@ -9,6 +9,8 @@
 )]
 
 mod authenticator;
+mod strict;
+mod vectors;
 
 use authenticator::{Authenticator, BE, BS, Key, UP, UV, b64, random, unb64};
 use proptest::prelude::*;
@@ -40,6 +42,35 @@ fn creation(challenge: &[u8; 32], handle: &[u8; 64]) -> Value {
 
 fn request(challenge: &[u8; 32]) -> Value {
     json!({"challenge": b64(challenge), "rpId": "app.example.com"})
+}
+
+/// The answer to a registration with these bytes in it.
+fn creation_answer(id: &[u8], client_data: &[u8], object: &[u8]) -> NewCredential {
+    new_credential(&json!({
+        "id": b64(id),
+        "type": "public-key",
+        "response": {"clientDataJSON": b64(client_data), "attestationObject": b64(object)},
+    }))
+}
+
+/// The answer to a login with these bytes in it.
+fn login_answer(
+    id: &[u8],
+    client_data: &[u8],
+    data: &[u8],
+    signature: &[u8],
+    user_handle: Option<&[u8]>,
+) -> SignedCredential {
+    signed_credential(&json!({
+        "id": b64(id),
+        "type": "public-key",
+        "response": {
+            "clientDataJSON": b64(client_data),
+            "authenticatorData": b64(data),
+            "signature": b64(signature),
+            "userHandle": user_handle.map(b64),
+        },
+    }))
 }
 
 fn new_credential(answer: &Value) -> NewCredential {
@@ -348,7 +379,7 @@ fn an_answer_to_another_challenge_or_ceremony_is_refused() {
 
 #[test]
 fn only_the_offered_algorithms_are_registered() {
-    assert_eq!(ALGORITHMS, [-8, -7, -257]);
+    assert_eq!(ALGORITHMS, [-7, -257]);
     let (challenge, handle) = (random(), random());
     let mut device = Authenticator::synced(APP);
     let answer = device.create(&creation(&challenge, &handle));

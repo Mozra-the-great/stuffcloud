@@ -5,6 +5,7 @@ use proptest::prelude::*;
 use stuffcloud_core::account::Email;
 use stuffcloud_core::body::{Writable, canonical, parse_writable};
 use stuffcloud_core::mail::{Language, MAX_ATTEMPTS, ResetMail, retry_delay};
+use stuffcloud_core::secret::SecretField;
 use stuffcloud_core::smtp::{
     MAX_HOST_LEN, SECRET_PREFIX, SecretRef, Smtp, SmtpSecurity, valid_from_name, valid_host,
 };
@@ -62,7 +63,7 @@ fn smtp(
         port,
         security,
         username: login.as_ref().map(|(username, _)| username.clone()),
-        password: login.map(|(_, reference)| SecretRef { name: reference }),
+        password: login.map(|(_, reference)| SecretField::Ref(SecretRef { name: reference })),
         from,
         from_name,
     }
@@ -103,7 +104,7 @@ proptest! {
             }
             prop_assert!(candidate.from_address().is_some());
             prop_assert!(candidate.from.is_ascii() && !controls(&candidate.from));
-            if let Some(reference) = &candidate.password {
+            if let Some(SecretField::Ref(reference)) = &candidate.password {
                 prop_assert!(reference.name.starts_with(SECRET_PREFIX));
                 prop_assert!(reference.check().is_ok());
             }

@@ -163,7 +163,7 @@ describe('indexed pictures: what is taken on', () => {
     expect(candidate({ ColorSpace: space, SMask: mask({}) })).toBeDefined();
   });
 
-  it('gives the new picture the space of the colours: RGB as it is, device grey as device RGB', () => {
+  it('gives the new picture the space of the colours: as it is, but device grey as device RGB', () => {
     const over = (base: PDFObject): Candidate | undefined =>
       candidate({ ColorSpace: indexed(base, PDFNumber.of(1), hex(COLOURS)) });
     const icc = profile(3);
@@ -175,10 +175,16 @@ describe('indexed pictures: what is taken on', () => {
     expect(over(context.register(GREY))?.space).toBe(RGB);
     expect(over(calibrated)?.space).toBe(calibrated);
     expect(over(GREY)).toMatchObject({ space: RGB, palette: { components: 1 } });
+    const grey = context.obj([PDFName.of('CalGray'), {}]);
+    expect(over(grey)).toMatchObject({ grey: true, palette: { components: 1 } });
+    expect(over(grey)?.space).toBe(grey);
+    for (const found of [over(icc), over(calibrated), over(GREY)]) {
+      expect(found?.grey).toBe(false);
+    }
     for (const base of [
+      // (The profile of `profile` is one for red, green and blue.)
       profile(1),
       profile(4),
-      context.obj([PDFName.of('CalGray'), {}]),
       context.obj([PDFName.of('Lab'), {}]),
       PDFName.of('DeviceCMYK'),
       PDFName.of('Pattern'),
@@ -453,6 +459,7 @@ describe('CMYK pictures', () => {
       components: 4,
       bits: 8,
       space: PDFName.of('DeviceCMYK'),
+      grey: false,
     });
     const icc = profile(4);
     expect(candidate({ ColorSpace: icc })).toMatchObject({ coding: 'cmyk', space: icc });
@@ -528,8 +535,8 @@ describe('JPEG 2000 pictures: what is taken on', () => {
   });
 
   it('takes the colours of the file when the PDF names none', () => {
-    expect(taken({}, file(3, 16))).toMatchObject({ components: 3, space: RGB });
-    expect(taken({}, file(1, 17))).toMatchObject({ components: 1, space: RGB });
+    expect(taken({}, file(3, 16))).toMatchObject({ components: 3, space: RGB, grey: false });
+    expect(taken({}, file(1, 17))).toMatchObject({ components: 1, space: RGB, grey: false });
     // Nothing says what the colours are, or the file has another number of components.
     expect(taken({}, file(3))).toBeUndefined();
     expect(taken({}, file(1))).toBeUndefined();
@@ -707,6 +714,46 @@ describe('compressPdf: the kinds of issue #294', () => {
     expect(
       Buffer.from(written.lookup(space.get(1), PDFStream).getContents()).equals(iccProfile(WIDE)),
     ).toBe(true);
+  });
+
+  it('leaves the colours of a replaced indexed picture out of the copy, and keeps those of one that stays', async () => {
+    const small = own.slice(0, 48);
+    const colours = (table: Uint8Array): Placed['entries'] => {
+      return (target) => ({
+        Filter: 'FlateDecode',
+        ColorSpace: target.obj([
+          'Indexed',
+          'DeviceRGB',
+          table.length / 3 - 1,
+          target.register(target.stream(Uint8Array.from(table))),
+        ]),
+      });
+    };
+    const original = await pdfOf([
+      { ...indexedPhoto, entries: colours(own) },
+      // Too small to be worth it: it stays, and so do its colours.
+      {
+        width: 16,
+        height: 1,
+        body: flate(Uint8Array.from({ length: 16 }, (_, at) => at)),
+        entries: colours(small),
+      },
+    ]);
+    const tables = async (bytes: Uint8Array): Promise<number[]> => {
+      const { context } = await PDFDocument.load(bytes, { updateMetadata: false });
+      return context
+        .enumerateIndirectObjects()
+        .flatMap(([, object]) =>
+          object instanceof PDFRawStream && !object.dict.has(PDFName.of('Subtype'))
+            ? [object.contents.length]
+            : [],
+        )
+        .filter((length) => length === own.length || length === small.length);
+    };
+    expect(await tables(original)).toEqual([own.length, small.length]);
+    const { bytes, report } = await run(original, 'medium');
+    expect(report).toMatchObject({ pictures: 2, recompressed: 1 });
+    expect(await tables(bytes)).toEqual([small.length]);
   });
 
   it('shrinks a CMYK picture with its inks: the same space, no loss but the resolution', async () => {

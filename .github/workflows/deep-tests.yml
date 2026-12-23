@@ -41,7 +41,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        target: [safe_rel_path, subdomain, entity_tags, write_query, writable_body, cookie_header, origin, csrf_check, authorization, scope, account, forwarded_for, smtp_settings, second_factor, api_token]
+        target: [safe_rel_path, subdomain, entity_tags, write_query, writable_body, cookie_header, origin, csrf_check, authorization, scope, account, forwarded_for, smtp_settings, second_factor, api_token, secrets_key_file]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -105,7 +105,7 @@ jobs:
       - name: All mutants (one shard)
         env:
           SHARD: ${{ matrix.shard }}
-        run: cargo mutants --workspace --no-shuffle -vV --shard "$SHARD/6"
+        run: cargo mutants --workspace --all-features --no-shuffle -vV --shard "$SHARD/6"
       - name: Upload mutants report
         if: ${{ always() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

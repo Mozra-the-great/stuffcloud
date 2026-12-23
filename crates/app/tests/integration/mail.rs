@@ -10,7 +10,7 @@
 //!   answer 429; retries and the end of the schedule are counted; a request never voids a valid
 //!   link of an admin or of the operator's command line (#307);
 //! - the `smtp` settings group follows the conventions of every settings group, takes the
-//!   password only as a reference and refuses what could leak or inject.
+//!   password as a reference (or a write-only value: `secrets.rs`) and refuses what could leak or inject.
 
 use std::time::Duration;
 
@@ -31,19 +31,19 @@ use crate::common::{
     APP_ORIGIN, Browser, EPOCH, Policy, Reply, SMTP_PASSWORD, TestApp, csrf_headers,
 };
 
-const FEATURES: &str = "/api/v1/features";
-const REQUEST: &str = "/api/v1/auth/password-reset/request";
+pub(crate) const FEATURES: &str = "/api/v1/features";
+pub(crate) const REQUEST: &str = "/api/v1/auth/password-reset/request";
 const REDEEM: &str = "/api/v1/auth/password-reset";
 const LOGIN: &str = "/api/v1/auth/login";
-const SMTP: &str = "/api/v1/settings/smtp";
-const METRICS: &str = "/metrics";
+pub(crate) const SMTP: &str = "/api/v1/settings/smtp";
+pub(crate) const METRICS: &str = "/metrics";
 
 /// The whole answer of `GET /features`; the test apps have the default password policy.
-fn features_body(mail: bool) -> Value {
+pub(crate) fn features_body(mail: bool) -> Value {
     json!({"mail": mail, "password_min_length": 12})
 }
 
-fn smtp_body() -> Value {
+pub(crate) fn smtp_body() -> Value {
     json!({
         "host": "smtp.example.com",
         "port": 587,
@@ -55,7 +55,7 @@ fn smtp_body() -> Value {
     })
 }
 
-async fn account(app: &TestApp, login: &str, email: Option<&str>, role: Role) -> User {
+pub(crate) async fn account(app: &TestApp, login: &str, email: Option<&str>, role: Role) -> User {
     let hash = app
         .state
         .accounts()
@@ -84,13 +84,13 @@ async fn account(app: &TestApp, login: &str, email: Option<&str>, role: Role) ->
     }
 }
 
-async fn admin(app: &TestApp) -> Browser {
+pub(crate) async fn admin(app: &TestApp) -> Browser {
     let admin = account(app, "admin", Some("admin@example.com"), Role::Admin).await;
     app.session_for(admin.id)
 }
 
 /// Sets mail up through the API, as an admin would.
-async fn configure(app: &TestApp, admin: &Browser) {
+pub(crate) async fn configure(app: &TestApp, admin: &Browser) {
     let reply = app
         .call(
             Method::PUT,
@@ -120,7 +120,7 @@ async fn ask_from(app: &TestApp, from: [u8; 4], login: &str) -> Reply {
     app.send(request).await
 }
 
-async fn ask(app: &TestApp, login: &str) -> Reply {
+pub(crate) async fn ask(app: &TestApp, login: &str) -> Reply {
     app.call(
         Method::POST,
         REQUEST,
@@ -131,7 +131,7 @@ async fn ask(app: &TestApp, login: &str) -> Reply {
 }
 
 /// Waits (at most two seconds) until `done` holds.
-async fn until(mut done: impl FnMut() -> bool) {
+pub(crate) async fn until(mut done: impl FnMut() -> bool) {
     for _ in 0..400 {
         if done() {
             return;
@@ -704,7 +704,7 @@ async fn the_smtp_group_follows_the_conventions_and_never_holds_a_secret() {
 }
 
 #[tokio::test]
-async fn the_smtp_group_refuses_a_secret_value_plain_credentials_and_injection() {
+async fn the_smtp_group_refuses_misshapen_secrets_plain_credentials_and_injection() {
     let app = TestApp::with_mail(Policy::Production);
     let admin = admin(&app).await;
     let put = |body: Value| {
@@ -725,9 +725,10 @@ async fn the_smtp_group_refuses_a_secret_value_plain_credentials_and_injection()
         body[field] = value;
         body
     };
-    // The write-only forms of #152 do not exist yet.
+    // "stored" needs something stored, and a value has a shape (#152; secrets.rs has the rest).
     for member in [
-        json!({"value": "hunter2"}),
+        json!({"value": "hunter2\u{0}"}),
+        json!({"value": "hunter2", "ref": "STUFFCLOUD_SECRET_SMTP"}),
         json!({"stored": true}),
         json!("hunter2"),
         json!({"ref": "PATH"}),

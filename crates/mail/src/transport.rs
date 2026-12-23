@@ -12,18 +12,19 @@ use std::pin::Pin;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use stuffcloud_core::smtp::SmtpSecurity;
+use zeroize::Zeroizing;
 
 use crate::message::Outgoing;
 
-/// An SMTP password. `Debug` never shows it.
+/// An SMTP password. `Debug` never shows it, and its memory is overwritten when it is dropped.
 #[derive(Clone, PartialEq, Eq)]
-pub struct Password(String);
+pub struct Password(Zeroizing<String>);
 
 impl Password {
     /// Wraps a password.
     #[must_use]
     pub fn new(password: String) -> Self {
-        Self(password)
+        Self(Zeroizing::new(password))
     }
 
     /// The password, where the transport needs it.

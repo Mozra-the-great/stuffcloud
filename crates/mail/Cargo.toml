@@ -12,6 +12,7 @@ publish.workspace = true
 lettre.workspace = true
 stuffcloud-core.workspace = true
 tokio.workspace = true
+zeroize.workspace = true
 
 [dev-dependencies]
 rcgen.workspace = true

@@ -6,12 +6,10 @@
 //! A written group holds the server, how to secure the connection, an optional login and the
 //! sender of the mail.
 //!
-//! - **The password is a reference, never a value** (ADR 0010 decision 4): `{"ref":
-//!   "STUFFCLOUD_SECRET_SMTP"}` names a variable of the deployment configuration (or, with the
-//!   suffix `_FILE`, a file). Only names with the prefix [`SECRET_PREFIX`] are accepted, so a
-//!   setting can never name another variable of the process as "the password". The shape is the
-//!   one of the write-only secrets of the ADR addendum (#152), which add the `value` and `stored`
-//!   forms later without changing what is written here.
+//! - **The password is a secret field** ([`crate::secret`], ADR 0010 decision 4 and its addendum
+//!   "write-only secrets"): a reference to a variable of the deployment configuration, a
+//!   write-only value that is stored encrypted, or the stored value. It is bound to the host and
+//!   the port: whoever changes one of them has to enter a stored password again.
 //! - **Credentials are never sent unencrypted**: `security` is `starttls` (the connection starts
 //!   in plain text and must upgrade before anything else, the usual port 587), `tls` (TLS from the
 //!   first byte, port 465) or `none` (plain text, for a local mail catcher such as Mailpit), and
@@ -29,15 +27,10 @@ use serde::{Deserialize, Serialize};
 use crate::account::Email;
 use crate::body::{Rule, Writable};
 use crate::field::{FieldError, FieldErrorCode, JsonPointer};
-
-/// The prefix every secret reference must have (ADR 0010 addendum, decision 4).
-pub const SECRET_PREFIX: &str = "STUFFCLOUD_SECRET_";
-
-/// The suffix of the file form of a variable; a reference names the variable without it.
-pub const FILE_SUFFIX: &str = "_FILE";
-
-/// Longest secret reference in bytes, prefix included.
-pub const MAX_SECRET_REF_LEN: usize = 64;
+pub use crate::secret::{
+    FILE_SUFFIX, MAX_SECRET_REF_LEN, SECRET_PREFIX, SECRET_SHAPE_MESSAGE, SecretRef, SecretRefError,
+};
+use crate::secret::{SecretField, SecretSlot};
 
 /// Longest host name in bytes (RFC 1035).
 pub const MAX_HOST_LEN: usize = 253;
@@ -50,100 +43,6 @@ pub const MAX_USERNAME_LEN: usize = 256;
 
 /// Longest display name of the sender in characters.
 pub const MAX_FROM_NAME_CHARS: usize = 64;
-
-/// The message of every document that is not a secret reference. It is a fixed text: what a
-/// client wrote in a field that holds a secret (a password typed where a reference belongs) is
-/// never echoed in an error, which the derived `Deserialize` would do for a wrong type.
-pub const SECRET_SHAPE_MESSAGE: &str = "a secret is a reference: an object with the member \"ref\" only (secret values are not accepted)";
-
-/// A reference to a secret of the deployment configuration (the SMTP password).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
-pub struct SecretRef {
-    /// The name of the variable (without `_FILE`): `STUFFCLOUD_SECRET_` and then capital
-    /// letters, digits and `_`. The app reads the variable, or the file named by the variable
-    /// with `_FILE` appended.
-    #[serde(rename = "ref")]
-    #[cfg_attr(feature = "openapi", schema(example = "STUFFCLOUD_SECRET_SMTP"))]
-    pub name: String,
-}
-
-impl<'de> Deserialize<'de> for SecretRef {
-    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let value = serde_json::Value::deserialize(deserializer)?;
-        match value {
-            serde_json::Value::Object(mut members) if members.len() == 1 => {
-                match members.remove("ref") {
-                    Some(serde_json::Value::String(name)) => Ok(Self { name }),
-                    _ => Err(serde::de::Error::custom(SECRET_SHAPE_MESSAGE)),
-                }
-            }
-            _ => Err(serde::de::Error::custom(SECRET_SHAPE_MESSAGE)),
-        }
-    }
-}
-
-/// Why a text is not a valid secret reference.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[non_exhaustive]
-pub enum SecretRefError {
-    /// Does not start with [`SECRET_PREFIX`].
-    Prefix,
-    /// Longer than [`MAX_SECRET_REF_LEN`] bytes.
-    Length,
-    /// Nothing after the prefix, a character other than `A-Z`, `0-9` and `_`, or the `_FILE`
-    /// suffix (the file form is found by itself).
-    Name,
-}
-
-impl std::fmt::Display for SecretRefError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::Prefix => write!(f, "a secret reference must start with {SECRET_PREFIX}"),
-            Self::Length => write!(
-                f,
-                "a secret reference has at most {MAX_SECRET_REF_LEN} characters"
-            ),
-            Self::Name => write!(
-                f,
-                "after {SECRET_PREFIX} a secret reference has capital letters, digits and '_' only, at least one, and does not end in {FILE_SUFFIX} (the file form is found by itself)"
-            ),
-        }
-    }
-}
-
-impl std::error::Error for SecretRefError {}
-
-impl SecretRef {
-    /// Checks the name: the prefix, the length, the characters.
-    ///
-    /// # Errors
-    ///
-    /// The first rule the name breaks.
-    pub fn check(&self) -> Result<(), SecretRefError> {
-        let Some(rest) = self.name.strip_prefix(SECRET_PREFIX) else {
-            return Err(SecretRefError::Prefix);
-        };
-        if self.name.len() > MAX_SECRET_REF_LEN {
-            return Err(SecretRefError::Length);
-        }
-        if rest.is_empty()
-            || !rest
-                .bytes()
-                .all(|byte| byte.is_ascii_uppercase() || byte.is_ascii_digit() || byte == b'_')
-            || self.name.ends_with(FILE_SUFFIX)
-        {
-            return Err(SecretRefError::Name);
-        }
-        Ok(())
-    }
-
-    /// The name of the variable that holds the path of a file with the secret.
-    #[must_use]
-    pub fn file_variable(&self) -> String {
-        format!("{}{FILE_SUFFIX}", self.name)
-    }
-}
 
 /// How the connection to the SMTP server is secured.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -173,7 +72,7 @@ impl SmtpSecurity {
 }
 
 /// Settings group `smtp`. A group that was never written means there is no mail.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(deny_unknown_fields)]
 pub struct Smtp {
@@ -188,8 +87,9 @@ pub struct Smtp {
     /// The login of the server; `null` for a server without authentication.
     #[cfg_attr(feature = "openapi", schema(example = "stuffcloud"))]
     pub username: Option<String>,
-    /// The password as a reference to the deployment configuration; `null` without a login.
-    pub password: Option<SecretRef>,
+    /// The password: a reference to the deployment configuration, a write-only value or the stored
+    /// value; `null` without a login.
+    pub password: Option<SecretField>,
     /// The sender address of every mail.
     #[cfg_attr(feature = "openapi", schema(example = "noreply@example.com"))]
     pub from: String,
@@ -325,24 +225,20 @@ impl Smtp {
             (Some(_), None) => errors.push(FieldError::new(
                 password.clone(),
                 FieldErrorCode::MissingField,
-                "a username needs a password reference",
+                "a username needs a password",
             )),
             (None, Some(_)) => errors.push(FieldError::new(
                 username,
                 FieldErrorCode::MissingField,
-                "a password reference needs a username",
+                "a password needs a username",
             )),
             _ => {}
         }
-        if let Some(reference) = &self.password
-            && let Err(error) = reference.check()
-        {
-            errors.push(FieldError::new(
-                password.key("ref"),
-                FieldErrorCode::InvalidValue,
-                error.to_string(),
-            ));
-        }
+        errors.extend(
+            self.password
+                .as_ref()
+                .and_then(|secret| secret.check(&password)),
+        );
         if self.security == SmtpSecurity::None
             && (self.username.is_some() || self.password.is_some())
         {
@@ -395,6 +291,11 @@ impl Writable for Smtp {
         Self::check_credentials,
         Self::check_sender,
     ];
+    const SECRETS: &'static [SecretSlot<Self>] = &[SecretSlot {
+        field: "password",
+        get: |smtp| smtp.password.as_ref(),
+        binding: &["host", "port"],
+    }];
 }
 
 #[cfg(test)]
@@ -402,7 +303,7 @@ mod tests {
     use serde_json::json;
 
     use super::*;
-    use crate::body::{BodyError, parse_writable};
+    use crate::body::{BodyError, canonical, parse_writable};
 
     fn sample() -> Smtp {
         Smtp {
@@ -410,9 +311,7 @@ mod tests {
             port: 587,
             security: SmtpSecurity::Starttls,
             username: Some("stuffcloud".to_owned()),
-            password: Some(SecretRef {
-                name: "STUFFCLOUD_SECRET_SMTP".to_owned(),
-            }),
+            password: Some(SecretField::Ref(reference("STUFFCLOUD_SECRET_SMTP"))),
             from: "noreply@example.com".to_owned(),
             from_name: Some("stuffcloud".to_owned()),
         }
@@ -622,7 +521,7 @@ mod tests {
     #[test]
     fn a_bad_reference_is_reported_at_its_ref_member() {
         let mut smtp = sample();
-        smtp.password = Some(reference("PATH"));
+        smtp.password = Some(SecretField::Ref(reference("PATH")));
         assert_eq!(
             only(&smtp),
             (
@@ -642,7 +541,7 @@ mod tests {
             (
                 "/password".to_owned(),
                 FieldErrorCode::MissingField,
-                "a username needs a password reference".to_owned()
+                "a username needs a password".to_owned()
             )
         );
         let mut smtp = sample();
@@ -652,7 +551,7 @@ mod tests {
             (
                 "/username".to_owned(),
                 FieldErrorCode::MissingField,
-                "a password reference needs a username".to_owned()
+                "a password needs a username".to_owned()
             )
         );
         let mut smtp = sample();
@@ -815,7 +714,7 @@ mod tests {
             port: 0,
             security: SmtpSecurity::None,
             username: Some(String::new()),
-            password: Some(reference("X")),
+            password: Some(SecretField::Ref(reference("X"))),
             from: "x".to_owned(),
             from_name: Some(String::new()),
         };
@@ -910,59 +809,66 @@ mod tests {
     }
 
     #[test]
-    fn a_secret_reference_is_an_object_with_a_ref_and_nothing_else() {
-        let parse = |value: serde_json::Value| serde_json::from_value::<SecretRef>(value);
-        assert_eq!(
-            parse(json!({"ref": "STUFFCLOUD_SECRET_SMTP"})).unwrap(),
-            reference("STUFFCLOUD_SECRET_SMTP")
-        );
-        // Whatever the text is, a name is only checked later, by `check`.
-        assert_eq!(parse(json!({"ref": ""})).unwrap(), reference(""));
-        for bad in [
-            json!({}),
-            json!({"ref": 5}),
-            json!({"ref": null}),
-            json!({"ref": ["STUFFCLOUD_SECRET_SMTP"]}),
-            json!({"value": "hunter2"}),
-            json!({"stored": true}),
-            json!({"ref": "STUFFCLOUD_SECRET_SMTP", "value": "hunter2"}),
-            json!("hunter2"),
-            json!(["hunter2"]),
-            json!(7),
-            json!(true),
-            json!(null),
+    fn the_password_is_a_secret_field() {
+        let document = |member: serde_json::Value| {
+            json!({
+                "host": "smtp.example.com", "port": 587, "security": "starttls",
+                "username": "u", "password": member,
+                "from": "noreply@example.com", "from_name": null
+            })
+            .to_string()
+        };
+        let value: Smtp = parse_writable(document(json!({"value": "hunter2"})).as_bytes()).unwrap();
+        assert!(matches!(value.password, Some(SecretField::Value(_))));
+        // What is stored and shown of a value says only that there is one.
+        let stored: Smtp = parse_writable(document(json!({"stored": true})).as_bytes()).unwrap();
+        assert_eq!(canonical(&value), canonical(&stored));
+        assert!(!format!("{value:?}{}", canonical(&value)).contains("hunter2"));
+        for (member, pointer, code) in [
+            (
+                json!({"value": ""}),
+                "/password/value",
+                FieldErrorCode::InvalidValue,
+            ),
+            (
+                json!({"value": "hunter2\n"}),
+                "/password/value",
+                FieldErrorCode::InvalidValue,
+            ),
+            (
+                json!({"ref": "STUFFCLOUD_SECRET_SMTP", "value": "hunter2"}),
+                "/password",
+                FieldErrorCode::InvalidType,
+            ),
+            (json!("hunter2"), "/password", FieldErrorCode::InvalidType),
+            (json!(["hunter2"]), "/password", FieldErrorCode::InvalidType),
         ] {
-            let error = parse(bad.clone()).unwrap_err().to_string();
-            assert_eq!(error, SECRET_SHAPE_MESSAGE, "{bad}");
-            assert!(!error.contains("hunter2"));
+            match parse_writable::<Smtp>(document(member).as_bytes()) {
+                Err(BodyError::Invalid(errors)) => {
+                    assert_eq!(errors.len(), 1, "{errors:?}");
+                    assert_eq!(errors[0].pointer.as_str(), pointer);
+                    assert_eq!(errors[0].code, code);
+                    assert!(!errors[0].detail.contains("hunter2"));
+                }
+                other => panic!("{other:?}"),
+            }
         }
     }
 
     #[test]
-    fn a_secret_value_is_not_accepted_yet() {
-        // The write-only forms of ADR 0010's addendum (#152) are not implemented: only a
-        // reference is a secret today, and the error never repeats what was written.
-        for member in [
-            json!({"value": "hunter2"}),
-            json!({"stored": true}),
-            json!({"ref": "STUFFCLOUD_SECRET_SMTP", "value": "hunter2"}),
-            json!("hunter2"),
-            json!(["hunter2"]),
-        ] {
-            let document = json!({
-                "host": "smtp.example.com", "port": 587, "security": "starttls",
-                "username": "u", "password": member,
-                "from": "noreply@example.com", "from_name": null
-            });
-            match parse_writable::<Smtp>(document.to_string().as_bytes()) {
-                Err(BodyError::Invalid(errors)) => {
-                    assert_eq!(errors.len(), 1, "{errors:?}");
-                    assert_eq!(errors[0].pointer.as_str(), "/password");
-                    assert_eq!(errors[0].code, FieldErrorCode::InvalidType);
-                    assert_eq!(errors[0].detail, SECRET_SHAPE_MESSAGE);
-                }
-                other => panic!("{other:?}"),
-            }
+    fn the_password_is_bound_to_the_server() {
+        let [slot] = Smtp::SECRETS else {
+            panic!("one secret");
+        };
+        assert_eq!(slot.field, "password");
+        assert_eq!(slot.binding, ["host", "port"]);
+        assert!((slot.get)(&sample()).is_some());
+        let mut open = sample();
+        open.password = None;
+        assert!((slot.get)(&open).is_none());
+        // Every name is one of the document's fields, so the comparison finds it.
+        for name in slot.binding.iter().chain([&slot.field]) {
+            assert!(Smtp::FIELDS.contains(name), "{name}");
         }
     }
 

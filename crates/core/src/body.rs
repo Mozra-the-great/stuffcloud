@@ -18,6 +18,7 @@ use serde::de::DeserializeOwned;
 use serde_json::{Map, Value};
 
 use crate::field::{FieldError, FieldErrorCode, JsonPointer};
+use crate::secret::SecretSlot;
 
 /// The member of a resource document that `PUT` ignores.
 pub const META_FIELD: &str = "meta";
@@ -35,6 +36,9 @@ pub trait Writable: Serialize + DeserializeOwned + 'static {
     /// with pointers relative to the document root. A resource that has no invalid value
     /// (an enum, whose every variant deserialises into a valid document) has none.
     const RULES: &'static [Rule<Self>] = &[];
+
+    /// The fields that hold a secret ([`crate::secret`]); most resources have none.
+    const SECRETS: &'static [SecretSlot<Self>] = &[];
 
     /// Runs every rule and returns every violation, in the order of the rules. Empty when
     /// the value is valid.

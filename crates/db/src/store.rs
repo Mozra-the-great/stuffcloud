@@ -3,7 +3,8 @@
 //!
 //! A resource is a document (`body`, canonical JSON of its writable shape) addressed by a
 //! kind and a natural key. Its strong entity tag is derived from kind, key and body, so the
-//! same content always has the same tag and a dry run can tell the tag a write would give.
+//! same content always has the same tag and a dry run can tell the tag a write would give. A
+//! resource with stored secrets ([`crate::secrets`]) has their versions in the tag too.
 //!
 //! Every write runs in one `IMMEDIATE` transaction: read the current row, evaluate the
 //! preconditions, then insert, replace or delete and add an audit row. A write that would
@@ -16,6 +17,7 @@ use sha2::{Digest, Sha256};
 use stuffcloud_core::etag::{Condition, EntityTag};
 
 use crate::migrate::hex;
+use crate::secrets::{self, SecretEffect, SecretRefusal, SecretWrite, StoredSecret};
 use crate::{Database, DbError};
 
 /// `instance_state` row that records when the bootstrap ran.
@@ -117,6 +119,10 @@ pub struct Written {
     pub previous: Option<Stored>,
     /// The resource after the write.
     pub current: Stored,
+    /// What happened to its secret fields.
+    pub effects: Vec<SecretEffect>,
+    /// Its stored secrets after the write.
+    pub secrets: Vec<StoredSecret>,
 }
 
 /// Result of [`Database::put`].
@@ -129,6 +135,8 @@ pub enum PutOutcome {
         /// The resource as it is.
         current: Option<Stored>,
     },
+    /// A stored secret cannot be kept; nothing was written.
+    SecretRefused(SecretRefusal),
 }
 
 /// Result of [`Database::delete`].
@@ -199,7 +207,7 @@ pub fn etag_for(kind: &str, key: &str, body: &str) -> String {
     hex(digest.get(..16).unwrap_or_default())
 }
 
-fn read(conn: &Connection, kind: &str, key: &str) -> Result<Option<Stored>, DbError> {
+pub(crate) fn read(conn: &Connection, kind: &str, key: &str) -> Result<Option<Stored>, DbError> {
     Ok(conn
         .query_row(
             "SELECT id, body, etag, created_at, updated_at FROM resources WHERE kind = ?1 AND key = ?2",
@@ -217,7 +225,7 @@ fn read(conn: &Connection, kind: &str, key: &str) -> Result<Option<Stored>, DbEr
         .optional()?)
 }
 
-fn audit(
+pub(crate) fn audit(
     tx: &Transaction<'_>,
     ctx: &WriteContext,
     action: &str,
@@ -232,11 +240,12 @@ fn audit(
 }
 
 /// The write part of `put`, inside a transaction the caller owns.
-fn put_in(
+pub(crate) fn put_in(
     tx: &Transaction<'_>,
     kind: &str,
     key: &str,
     body: &str,
+    secrets: &[SecretWrite],
     preconditions: &Preconditions,
     ctx: &WriteContext,
 ) -> Result<PutOutcome, DbError> {
@@ -245,9 +254,17 @@ fn put_in(
     if !preconditions.allow(current_tag.as_ref()) {
         return Ok(PutOutcome::PreconditionFailed { current: previous });
     }
-    let etag = etag_for(kind, key, body);
+    let stored = secrets::of_resource(tx, kind, key)?;
+    let before = previous.as_ref().map(|old| old.body.as_str());
+    if let Some(refusal) = secrets::refusal(&stored, before, body, secrets) {
+        return Ok(PutOutcome::SecretRefused(refusal));
+    }
+    let effects = secrets::apply(tx, kind, key, secrets, ctx)?;
+    let stored = secrets::of_resource(tx, kind, key)?;
+    let etag = etag_for(kind, key, &secrets::tagged(body, &stored));
     let (change, current) = match &previous {
-        Some(old) if old.body == body => (Change::Unchanged, old.clone()),
+        // The tag covers the body and the version of every secret.
+        Some(old) if old.etag == etag => (Change::Unchanged, old.clone()),
         Some(old) => {
             let _rows = tx.execute(
                 "UPDATE resources SET body = ?1, etag = ?2, updated_at = ?3 WHERE id = ?4",
@@ -288,6 +305,8 @@ fn put_in(
         change,
         previous,
         current,
+        effects,
+        secrets: stored,
     }))
 }
 
@@ -346,14 +365,10 @@ impl Database {
         preconditions: &Preconditions,
         ctx: &WriteContext,
     ) -> Result<PutOutcome, DbError> {
-        let mut conn = self.lock()?;
-        let tx = self.begin(&mut conn)?;
-        let outcome = put_in(&tx, kind, key, body, preconditions, ctx)?;
-        finish(tx, ctx.dry_run)?;
-        Ok(outcome)
+        self.put_with_secrets(kind, key, body, &[], preconditions, ctx)
     }
 
-    /// Deletes a resource.
+    /// Deletes a resource and its secrets.
     ///
     /// # Errors
     ///
@@ -374,6 +389,7 @@ impl Database {
         if !preconditions.allow(previous.entity_tag().as_ref()) {
             return Ok(DeleteOutcome::PreconditionFailed { current: previous });
         }
+        secrets::clear_all(&tx, kind, key, ctx)?;
         let _rows = tx.execute("DELETE FROM resources WHERE id = ?1", [previous.id])?;
         audit(&tx, ctx, Change::Deleted.as_str(), kind, key)?;
         finish(tx, ctx.dry_run)?;
@@ -474,7 +490,7 @@ impl Database {
             let mut changes = Vec::with_capacity(writes.len());
             for (kind, key, body) in writes {
                 if let PutOutcome::Written(written) =
-                    put_in(&tx, kind, key, body, &Preconditions::default(), &ctx)?
+                    put_in(&tx, kind, key, body, &[], &Preconditions::default(), &ctx)?
                 {
                     changes.push(written.change);
                 }
@@ -524,7 +540,7 @@ mod tests {
     fn written(outcome: PutOutcome) -> Written {
         match outcome {
             PutOutcome::Written(written) => written,
-            other @ PutOutcome::PreconditionFailed { .. } => panic!("{other:?}"),
+            _ => panic!("nothing was written"),
         }
     }
 

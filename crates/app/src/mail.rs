@@ -29,8 +29,10 @@
 //!   `failed`) with the kind of failure and the SMTP status code; never an address, a name, a
 //!   token or what the server said. The counter `stuffcloud_mail_deliveries_total{result}` has
 //!   the same words.
-//! - **The SMTP password is a reference** to the deployment configuration
-//!   ([`resolve_secret`]); #152 adds write-only values.
+//! - **The SMTP password** is a reference to the deployment configuration ([`resolve_secret`]) or a
+//!   stored secret (#152, [`crate::secrets`]), decrypted for each attempt ([`server_of`]). A stored
+//!   one that does not open (no key, another key) turns mail off: [`MailSetup::blocked`] tells the
+//!   handlers, and a mail that is already waiting is given up at once, not retried.
 
 use std::fmt;
 use std::sync::Arc;
@@ -39,18 +41,21 @@ use std::time::Duration;
 use stuffcloud_core::account::{Email, Identifier};
 use stuffcloud_core::mail::{FailureMail, Language, Rendered, ResetMail, retry_delay};
 use stuffcloud_core::second_factor::FailureAlert;
+use stuffcloud_core::secret::SecretField;
 use stuffcloud_core::session::MINUTE_MS;
 use stuffcloud_core::smtp::{SecretRef, Smtp};
 use stuffcloud_core::token::Token;
-use stuffcloud_db::{MailedReset, token_hash};
+use stuffcloud_db::{MailedReset, StoredSecret, token_hash};
 use stuffcloud_mail::{Login, Outgoing, Password, Server, Transport};
 use tokio::sync::{Semaphore, mpsc};
 use tokio::task::JoinHandle;
+use zeroize::Zeroizing;
 
 use crate::accounts::RESET_TTL_MS;
 use crate::config::Environment;
 use crate::invitations::reset_link;
 use crate::problem::Problem;
+use crate::secrets::{Unavailable, Vault};
 use crate::settings::KIND as SETTINGS_KIND;
 use crate::state::AppState;
 
@@ -251,17 +256,49 @@ impl Worker {
     }
 }
 
+/// The settings group `smtp` with its stored password, read together.
+#[derive(Debug, PartialEq, Eq)]
+pub struct MailSetup {
+    /// The settings.
+    pub smtp: Smtp,
+    /// The stored password (encrypted), when there is one.
+    pub stored: Option<StoredSecret>,
+}
+
+impl MailSetup {
+    /// Why no mail can be sent although the settings exist: the stored password cannot be used.
+    #[must_use]
+    pub fn blocked(&self, vault: &Vault) -> Option<Unavailable> {
+        matches!(self.smtp.password, Some(SecretField::Stored))
+            .then(|| stored_password(self.stored.as_ref(), vault).err())
+            .flatten()
+    }
+}
+
+/// Opens the stored password. Settings that name one while there is none (a damaged database) are
+/// treated like one that does not decrypt.
+fn stored_password(stored: Option<&StoredSecret>, vault: &Vault) -> Result<Password, Unavailable> {
+    let secret = vault.open(stored.ok_or(Unavailable::CannotDecrypt)?)?;
+    Ok(Password::new(secret.expose().to_owned()))
+}
+
 /// The settings group `smtp`, `None` when it was never written (or was deleted).
 ///
 /// # Errors
 ///
 /// An internal problem when the database fails or holds a broken document.
-pub async fn smtp_settings(state: &AppState) -> Result<Option<Smtp>, Problem> {
-    let stored = state.db(|db| db.get(SETTINGS_KIND, Smtp::GROUP)).await?;
-    stored
-        .map(|stored| serde_json::from_str::<Smtp>(&stored.body))
-        .transpose()
-        .map_err(|error| Problem::internal(&error))
+pub async fn smtp_settings(state: &AppState) -> Result<Option<MailSetup>, Problem> {
+    let read = state
+        .db(|db| db.get_with_secrets(SETTINGS_KIND, Smtp::GROUP))
+        .await?;
+    read.map(|(settings, secrets)| {
+        Ok(MailSetup {
+            smtp: serde_json::from_str(&settings.body)?,
+            stored: secrets.into_iter().next(),
+        })
+    })
+    .transpose()
+    .map_err(|error: serde_json::Error| Problem::internal(&error))
 }
 
 /// Why a secret reference gives no secret. The text names the variable, never a value.
@@ -315,6 +352,7 @@ pub fn resolve_secret(
         (None, Some(path)) => {
             let contents = env
                 .read_file(&path)
+                .map(Zeroizing::new)
                 .map_err(|_unreadable| SecretError::Unreadable(name.clone()))?;
             contents
                 .strip_suffix("\r\n")
@@ -330,19 +368,61 @@ pub fn resolve_secret(
     }
 }
 
-/// Where and how to send, from the settings and the secret they refer to.
+/// Why there is no password to log in with.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PasswordError {
+    /// The reference gives none. The operator may be about to fix it: worth a retry.
+    Reference(SecretError),
+    /// The stored one cannot be used. Nothing changes that without a restart or a new password, so
+    /// trying again is no use.
+    Stored(Unavailable),
+}
+
+impl PasswordError {
+    /// Whether a later attempt may find a password.
+    #[must_use]
+    pub const fn is_transient(&self) -> bool {
+        matches!(self, Self::Reference(_))
+    }
+}
+
+impl fmt::Display for PasswordError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Reference(error) => error.fmt(f),
+            Self::Stored(reason) => write!(f, "the stored SMTP password is unavailable: {reason}"),
+        }
+    }
+}
+
+impl std::error::Error for PasswordError {}
+
+/// Where and how to send, from the settings and the password they refer to or have stored.
 ///
 /// # Errors
 ///
-/// [`SecretError`] when the password reference gives no secret.
-pub fn server_of(smtp: &Smtp, env: &dyn Environment) -> Result<Server, SecretError> {
-    let login = match (&smtp.username, &smtp.password) {
-        (Some(username), Some(reference)) => Some(Login {
-            username: username.clone(),
-            password: resolve_secret(env, reference)?,
-        }),
-        _ => None,
+/// [`PasswordError`] when there is no password to use.
+pub fn server_of(
+    setup: &MailSetup,
+    vault: &Vault,
+    env: &dyn Environment,
+) -> Result<Server, PasswordError> {
+    let smtp = &setup.smtp;
+    let password = match &smtp.password {
+        None => None,
+        Some(SecretField::Ref(reference)) => {
+            Some(resolve_secret(env, reference).map_err(PasswordError::Reference)?)
+        }
+        // A stored document never holds a value; it reads as "stored" anyway.
+        Some(SecretField::Stored | SecretField::Value(_)) => {
+            Some(stored_password(setup.stored.as_ref(), vault).map_err(PasswordError::Stored)?)
+        }
     };
+    let login = smtp
+        .username
+        .clone()
+        .zip(password)
+        .map(|(username, password)| Login { username, password });
     Ok(Server {
         host: smtp.host.clone(),
         port: smtp.port,
@@ -375,15 +455,16 @@ fn failed(transient: bool, reason: impl fmt::Display) -> Attempt {
 }
 
 async fn attempt(state: &AppState, delivery: &Delivery, prepared: &Prepared) -> Attempt {
-    let smtp = match smtp_settings(state).await {
-        Ok(Some(smtp)) => smtp,
+    let setup = match smtp_settings(state).await {
+        Ok(Some(setup)) => setup,
         Ok(None) => return Attempt::NotConfigured,
         Err(_problem) => return failed(true, "the SMTP settings could not be read"),
     };
-    let server = match server_of(&smtp, &*delivery.env) {
+    let server = match server_of(&setup, state.vault(), &*delivery.env) {
         Ok(server) => server,
-        Err(error) => return failed(true, error),
+        Err(error) => return failed(error.is_transient(), error),
     };
+    let smtp = setup.smtp;
     let Some(from) = smtp.from_address() else {
         return failed(false, "the stored sender address is not valid");
     };
@@ -472,7 +553,7 @@ fn message_id(smtp: &Smtp, id: [u8; stuffcloud_core::token::TOKEN_BYTES]) -> Str
 /// address, without the mailer set up or that is gone gets nothing, quietly.
 async fn handle_failure(state: &AppState, delivery: &Delivery, job: FailureJob) {
     let smtp = match smtp_settings(state).await {
-        Ok(Some(smtp)) => smtp,
+        Ok(Some(setup)) => setup.smtp,
         Ok(None) => {
             state.metrics().record_mail(RESULT_NOT_CONFIGURED);
             return;
@@ -516,7 +597,7 @@ async fn handle_failure(state: &AppState, delivery: &Delivery, job: FailureJob) 
 /// answered like every other one).
 async fn handle_reset(state: &AppState, delivery: &Delivery, job: ResetJob) {
     let smtp = match smtp_settings(state).await {
-        Ok(Some(smtp)) => smtp,
+        Ok(Some(setup)) => setup.smtp,
         Ok(None) => {
             state.metrics().record_mail(RESULT_NOT_CONFIGURED);
             return;
@@ -590,6 +671,7 @@ mod tests {
 
     use super::*;
     use crate::config::MapEnvironment;
+    use crate::secrets::tests::{stored, vault};
     use crate::state::tests::{accounts, state_with_mailer};
 
     const PASSWORD: &str = "unit-test-smtp-password";
@@ -606,10 +688,19 @@ mod tests {
             port: 587,
             security: SmtpSecurity::Starttls,
             username: Some("stuffcloud".to_owned()),
-            password: Some(reference()),
+            password: Some(SecretField::Ref(reference())),
             from: "noreply@example.com".to_owned(),
             from_name: Some("stuffcloud".to_owned()),
         }
+    }
+
+    fn setup(smtp: Smtp) -> MailSetup {
+        MailSetup { smtp, stored: None }
+    }
+
+    /// [`server_of`] of settings without a stored password.
+    fn server(smtp: Smtp, env: &MapEnvironment) -> Result<Server, PasswordError> {
+        server_of(&setup(smtp), &Vault::without_key(), env)
     }
 
     fn write_context(now: i64) -> WriteContext {
@@ -646,7 +737,7 @@ mod tests {
         state_with_environment(log, recording, env(), delays)
     }
 
-    /// The one place that starts a delivery worker in these tests. It asks for the [`Capture`] of
+    /// A state whose worker finds the secrets of `environment`. It asks for the [`Capture`] of
     /// the test: the worker logs through call sites that every test of this module shares, and
     /// `tracing` caches per call site whether anyone listens (see [`Capture`]).
     fn state_with_environment(
@@ -655,8 +746,27 @@ mod tests {
         environment: Arc<MapEnvironment>,
         delays: Vec<Duration>,
     ) -> AppState {
+        spawn_worker(recording, Vault::without_key(), environment, delays)
+    }
+
+    /// The same with these keys, two retries and no secret in the environment.
+    fn state_with_vault(_log: &Capture, recording: &Recording, vault: Vault) -> AppState {
+        spawn_worker(
+            recording,
+            vault,
+            Arc::new(MapEnvironment::default()),
+            vec![Duration::from_millis(5); 2],
+        )
+    }
+
+    fn spawn_worker(
+        recording: &Recording,
+        vault: Vault,
+        environment: Arc<MapEnvironment>,
+        delays: Vec<Duration>,
+    ) -> AppState {
         let (mailer, worker) = Mailer::queue(8);
-        let state = state_with_mailer(accounts(), mailer);
+        let state = state_with_mailer(accounts(), mailer).with_vault(vault);
         let _worker = worker.spawn(
             state.clone(),
             Delivery::with_delays(Arc::new(recording.clone()), environment, delays),
@@ -852,11 +962,11 @@ mod tests {
     #[test]
     fn the_server_has_a_login_only_with_a_username_and_a_password() {
         let env = MapEnvironment::default().with("STUFFCLOUD_SECRET_SMTP", PASSWORD);
-        let server = server_of(&smtp(), &env).unwrap();
-        assert_eq!(server.host, "smtp.example.com");
-        assert_eq!(server.port, 587);
-        assert_eq!(server.security, SmtpSecurity::Starttls);
-        let login = server.login.unwrap();
+        let found = server(smtp(), &env).unwrap();
+        assert_eq!(found.host, "smtp.example.com");
+        assert_eq!(found.port, 587);
+        assert_eq!(found.security, SmtpSecurity::Starttls);
+        let login = found.login.unwrap();
         assert_eq!(login.username, "stuffcloud");
         assert_eq!(login.password.expose(), PASSWORD);
         let mut open = smtp();
@@ -864,10 +974,116 @@ mod tests {
         open.password = None;
         open.security = SmtpSecurity::None;
         assert_eq!(
-            server_of(&open, &MapEnvironment::default()).unwrap().login,
+            server(open, &MapEnvironment::default()).unwrap().login,
             None
         );
-        assert!(server_of(&smtp(), &MapEnvironment::default()).is_err());
+        let missing = server(smtp(), &MapEnvironment::default()).unwrap_err();
+        assert!(missing.is_transient());
+        assert_eq!(
+            missing.to_string(),
+            "the secret STUFFCLOUD_SECRET_SMTP is not set (nor STUFFCLOUD_SECRET_SMTP_FILE)"
+        );
+    }
+
+    /// Settings with a stored password, sealed by `vault`.
+    fn stored_setup(vault: &Vault) -> MailSetup {
+        let mut smtp = smtp();
+        smtp.password = Some(SecretField::Stored);
+        MailSetup {
+            smtp,
+            stored: Some(stored(
+                vault,
+                SETTINGS_KIND,
+                Smtp::GROUP,
+                "password",
+                PASSWORD,
+            )),
+        }
+    }
+
+    #[test]
+    fn a_stored_password_opens_with_its_key_only() {
+        let env = MapEnvironment::default();
+        let keys = vault(&[("k1", 1)]);
+        let setup = stored_setup(&keys);
+        let login = server_of(&setup, &keys, &env).unwrap().login.unwrap();
+        assert_eq!(login.username, "stuffcloud");
+        assert_eq!(login.password.expose(), PASSWORD);
+        assert_eq!(setup.blocked(&keys), None);
+        for (other, reason) in [
+            (Vault::without_key(), Unavailable::KeyNotConfigured),
+            (vault(&[("k2", 2)]), Unavailable::KeyMissing),
+            (vault(&[("k1", 2)]), Unavailable::CannotDecrypt),
+        ] {
+            let error = server_of(&setup, &other, &env).unwrap_err();
+            assert_eq!(error, PasswordError::Stored(reason));
+            assert!(!error.is_transient());
+            assert_eq!(
+                error.to_string(),
+                format!("the stored SMTP password is unavailable: {reason}")
+            );
+            assert_eq!(setup.blocked(&other), Some(reason));
+        }
+        // Settings that name a stored password while there is none.
+        let damaged = MailSetup {
+            stored: None,
+            ..stored_setup(&keys)
+        };
+        assert_eq!(damaged.blocked(&keys), Some(Unavailable::CannotDecrypt));
+        assert!(server_of(&damaged, &keys, &env).is_err());
+        // A reference is not judged here: the operator can fix it without a restart.
+        assert_eq!(self::setup(smtp()).blocked(&Vault::without_key()), None);
+    }
+
+    fn store_password(state: &AppState, vault: &Vault) {
+        let setup = stored_setup(vault);
+        let _written = state
+            .database()
+            .put_with_secrets(
+                SETTINGS_KIND,
+                Smtp::GROUP,
+                &canonical(&setup.smtp),
+                &[stuffcloud_db::SecretWrite {
+                    field: "password",
+                    binding: &[],
+                    action: stuffcloud_db::SecretAction::Set(setup.stored.unwrap().sealed),
+                }],
+                &Preconditions::default(),
+                &write_context(0),
+            )
+            .unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_mail_goes_out_with_the_stored_password() {
+        let log = capture();
+        let recording = Recording::new();
+        let state = state_with_vault(&log, &recording, vault(&[("k1", 1)]));
+        store_password(&state, &vault(&[("k1", 1)]));
+        alice(&state);
+        state.mailer().submit(job("alice", Language::En)).unwrap();
+        until(|| recording.sent().len() == 1).await;
+        let login = recording.servers().remove(0).login.unwrap();
+        assert_eq!(login.password.expose(), PASSWORD);
+        assert!(!log.text().contains(PASSWORD));
+    }
+
+    #[tokio::test]
+    async fn a_stored_password_that_does_not_open_ends_the_mail_at_once() {
+        let log = capture();
+        let recording = Recording::new();
+        let state = state_with_vault(&log, &recording, vault(&[("k1", 2)]));
+        store_password(&state, &vault(&[("k1", 1)]));
+        alice(&state);
+        state.mailer().submit(job("alice", Language::En)).unwrap();
+        until(|| metrics_of(&state).contains(&counter("failed", 1))).await;
+        until(|| log.text().contains("mail given up")).await;
+        assert!(
+            log.text()
+                .contains("the stored SMTP password is unavailable: it does not decrypt")
+        );
+        assert_eq!(recording.attempts(), 0);
+        assert!(!metrics_of(&state).contains("result=\"retry\""));
     }
 
     #[test]
@@ -1056,7 +1272,7 @@ mod tests {
         let state = state_with_mailer(accounts(), Mailer::disabled());
         assert_eq!(smtp_settings(&state).await.unwrap(), None);
         store(&state, &smtp());
-        assert_eq!(smtp_settings(&state).await.unwrap(), Some(smtp()));
+        assert_eq!(smtp_settings(&state).await.unwrap(), Some(setup(smtp())));
         let _broken = state
             .database()
             .put(

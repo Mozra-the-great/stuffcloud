@@ -7,9 +7,10 @@
   import type { RouteProps } from '../../app/router/router.svelte.ts';
   import { t } from '../../i18n/pages/account.ts';
   import type { Challenge, CodeMethod } from '../answers.ts';
-  import { returnPath } from '../paths.ts';
+  import { failureText } from '../failure.ts';
+  import { signupMode } from '../offers.ts';
+  import { REGISTER_PATH, RESET_PATH, returnPath } from '../paths.ts';
   import { sharedSession, type Refusal, type SessionStore, type SignInResult } from '../session.ts';
-  import { waitOf } from '../wait.ts';
   import CodeStep from './CodeStep.svelte';
   import PasswordStep from './PasswordStep.svelte';
 
@@ -27,45 +28,22 @@
   let challenge = $state.raw<Challenge | undefined>();
   let method = $state<CodeMethod | undefined>();
   let refusal = $state.raw<Refusal | undefined>();
+  let signup = $state(false);
   let open = true;
   let submitted = false;
 
   const message = $derived(refusal === undefined ? '' : textOf(refusal));
 
   function textOf(reason: Refusal): string {
-    switch (reason.kind) {
-      case 'invalid':
-        return challenge === undefined ? t('login.invalid') : t('login.invalidCode');
-      case 'wait': {
-        const text = waitText(reason.seconds);
-        return challenge !== undefined &&
-          method === 'totp' &&
-          challenge.methods.includes('recovery_code')
-          ? `${text} ${t('login.orRecovery')}`
-          : text;
-      }
-      case 'locked':
-        return t('login.locked');
-      case 'unreachable':
-        return t('login.unreachable');
-      case 'refused':
-        return t('login.refused');
+    if (reason.kind === 'invalid') {
+      return challenge === undefined ? t('login.invalid') : t('login.invalidCode');
     }
-  }
-
-  function waitText(seconds: number | undefined): string {
-    if (seconds === undefined) {
-      return t('login.wait');
-    }
-    const { unit, count } = waitOf(seconds);
-    switch (unit) {
-      case 'seconds':
-        return t('login.wait.seconds', { count });
-      case 'minutes':
-        return t('login.wait.minutes', { count });
-      case 'hours':
-        return t('login.wait.hours', { count });
-    }
+    const text = failureText(reason);
+    return reason.kind === 'wait' &&
+      method === 'totp' &&
+      challenge?.methods.includes('recovery_code') === true
+      ? `${text} ${t('login.orRecovery')}`
+      : text;
   }
 
   function leave(): void {
@@ -84,6 +62,10 @@
       } else if (view.kind === 'signed-in') {
         leave();
       }
+    });
+    // Only an instance that is open to everybody has the link: an invitation is a link of its own.
+    void signupMode(session).then((mode) => {
+      signup = mode === 'open';
     });
     return (): void => {
       open = false;
@@ -152,6 +134,14 @@
     {/if}
     <!-- One region for both steps, there before it has anything to say. -->
     <StatusMessage kind="alert" {message} />
+    {#if challenge === undefined}
+      <ul>
+        <li><a href={RESET_PATH}>{t('login.forgot')}</a></li>
+        {#if signup}
+          <li><a href={REGISTER_PATH}>{t('login.register')}</a></li>
+        {/if}
+      </ul>
+    {/if}
   </div>
 </section>
 
@@ -162,5 +152,20 @@
     gap: var(--k-space-4);
     width: 100%;
     max-width: 420px;
+  }
+
+  ul {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--k-space-2) var(--k-space-5);
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  li a {
+    display: inline-flex;
+    align-items: center;
+    min-height: var(--k-control-h);
   }
 </style>

@@ -19,7 +19,7 @@ export interface Challenge {
   readonly methods: readonly CodeMethod[];
 }
 
-function isRecord(value: unknown): value is Readonly<Record<string, unknown>> {
+export function isRecord(value: unknown): value is Readonly<Record<string, unknown>> {
   return typeof value === 'object' && value !== null;
 }
 
@@ -46,6 +46,13 @@ export function isSessionState(value: unknown): value is SessionAnswer {
   );
 }
 
+/** An answer that gave the session new tokens. */
+export function isRotation(
+  value: unknown,
+): value is Pick<components['schemas']['StepUpState'], 'csrf_token' | 'recovery_codes_remaining'> {
+  return isRecord(value) && typeof value['csrf_token'] === 'string' && value['csrf_token'] !== '';
+}
+
 /** The challenge of a `202`, or `undefined` when the answer is none this page can continue with. */
 export function readChallenge(value: unknown): Challenge | undefined {
   if (!isRecord(value) || typeof value['challenge'] !== 'string') {
@@ -63,6 +70,25 @@ export function isProblem(error: unknown, marker: string): boolean {
   return (
     isRecord(error) && typeof error['type'] === 'string' && error['type'].endsWith(`#${marker}`)
   );
+}
+
+/**
+ * The fields a `422` names, with the kind of the problem (`taken`, `invalid_value`, …): the `errors` of a
+ * problem document, by the name of the member. The sentences of the server are English and stay out.
+ */
+export function readFields(error: unknown): ReadonlyMap<string, string> {
+  const errors = isRecord(error) ? error['errors'] : undefined;
+  const fields = new Map<string, string>();
+  for (const entry of Array.isArray(errors) ? (errors as readonly unknown[]) : []) {
+    if (
+      isRecord(entry) &&
+      typeof entry['pointer'] === 'string' &&
+      typeof entry['code'] === 'string'
+    ) {
+      fields.set(entry['pointer'].replace('/', ''), entry['code']);
+    }
+  }
+  return fields;
 }
 
 /** The seconds of a `Retry-After` header; `undefined` when it is missing or not a number of seconds. */

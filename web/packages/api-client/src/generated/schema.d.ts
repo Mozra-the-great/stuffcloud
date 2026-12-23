@@ -4568,7 +4568,7 @@ export interface operations {
             readonly path?: never;
             readonly cookie?: never;
         };
-        /** @description The full writable shape; a `meta` member is ignored. The password is null or an object with exactly one member: `ref` (the name of a STUFFCLOUD_SECRET_ variable of the deployment), `value` (write-only: stored encrypted, never returned) or `stored`: true (keep the stored value; refused with secret-needs-reentry when host or port change) */
+        /** @description The full writable shape; a `meta` member is ignored. The password is null or an object with exactly one member: `ref` (the name of a STUFFCLOUD_SECRET_ variable of the deployment), `value` (write-only: stored encrypted, never returned) or `stored`: true (keep the stored value; refused with secret-needs-reentry when host, port or security change) */
         readonly requestBody: {
             readonly content: {
                 readonly "application/json": components["schemas"]["Smtp"];

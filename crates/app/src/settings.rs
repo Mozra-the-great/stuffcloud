@@ -214,7 +214,7 @@ pub async fn get_smtp(State(state): State<AppState>) -> Response {
         ("If-Match" = Option<String>, Header, description = "Write only if the current ETag matches"),
         ("If-None-Match" = Option<String>, Header, description = "`*`: create only"),
     ),
-    request_body(content = Smtp, description = "The full writable shape; a `meta` member is ignored. The password is null or an object with exactly one member: `ref` (the name of a STUFFCLOUD_SECRET_ variable of the deployment), `value` (write-only: stored encrypted, never returned) or `stored`: true (keep the stored value; refused with secret-needs-reentry when host or port change)"),
+    request_body(content = Smtp, description = "The full writable shape; a `meta` member is ignored. The password is null or an object with exactly one member: `ref` (the name of a STUFFCLOUD_SECRET_ variable of the deployment), `value` (write-only: stored encrypted, never returned) or `stored`: true (keep the stored value; refused with secret-needs-reentry when host, port or security change)"),
     responses(
         (status = 200, description = "Updated or unchanged (or a dry run)", body = WriteResult<Smtp>),
         (status = 201, description = "Created", body = WriteResult<Smtp>),

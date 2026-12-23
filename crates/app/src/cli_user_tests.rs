@@ -9,6 +9,7 @@ use stuffcloud_db::{Database, NewAccount, Registration, ResetIssue, TokenHash};
 use super::*;
 use crate::cli::{EXIT_FAILURE, EXIT_OK, EXIT_USAGE, run};
 use crate::config::{MapEnvironment, from_env};
+use crate::state::{Clock, SystemClock};
 
 fn call(args: &[&str], env: &MapEnvironment) -> (u8, String, String) {
     let args: Vec<String> = args.iter().map(|arg| (*arg).to_owned()).collect();

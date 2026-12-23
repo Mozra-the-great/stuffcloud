@@ -523,7 +523,9 @@ Rate limits per IP (in memory, not persisted) and per account.
   scripts; accounts: scripts allowed, with `form-action` and `frame-ancestors`
   restricted by default), `X-Content-Type-Options: nosniff`, `Referrer-Policy`,
   `Cross-Origin-Opener-Policy`; no cookies set by the platform except the optional
-  site-password cookie.
+  site-password cookie. The exact header sets, the content-type table and the threat model
+  are in [`docs/security/hosting.md`](security/hosting.md) (H-01; proposed until the owner
+  approves it).
 - User-provided HTML is never rendered inside the app origin; previews use a
   sandboxed iframe from the site origin.
 - Executables and dangerous types are refused or served as download only.

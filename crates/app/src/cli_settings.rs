@@ -6,10 +6,11 @@ use std::io::Read;
 
 use serde::Serialize;
 use stuffcloud_core::body::Writable;
+use stuffcloud_core::list_query::Parameter;
 use stuffcloud_core::settings::{Appearance, ReservedNames, Signup, TokenLimits};
 use stuffcloud_core::smtp::Smtp;
 use stuffcloud_core::tool_switches::ToolSwitches;
-use stuffcloud_db::{DbError, Preconditions};
+use stuffcloud_db::{DbError, Document, Preconditions};
 use utoipa::ToSchema;
 use zeroize::Zeroizing;
 
@@ -28,11 +29,14 @@ struct Host<'a> {
     group: &'static str,
 }
 
+/// `put`: the document, `--managed` and `--dry-run`.
+type Put = fn(&Host<'_>, &[u8], Option<bool>, bool) -> Result<String, CommandError>;
+
 /// The commands of one settings group.
 struct Group {
     name: &'static str,
     get: fn(&Host<'_>) -> Result<String, CommandError>,
-    put: fn(&Host<'_>, &[u8], bool) -> Result<String, CommandError>,
+    put: Put,
     delete: fn(&Host<'_>, bool) -> Result<String, CommandError>,
 }
 
@@ -76,16 +80,20 @@ fn get<T: Writable + Serialize + ToSchema>(host: &Host<'_>) -> Result<String, Co
 fn put<T: Writable + Serialize + ToSchema>(
     host: &Host<'_>,
     document: &[u8],
+    managed: Option<bool>,
     dry_run: bool,
 ) -> Result<String, CommandError> {
     let draft =
         draft::<T>(host.vault, KIND, host.group, document).map_err(|problem| failed(&problem))?;
     let outcome = (host.open.write)()?
-        .put_with_secrets(
+        .put_document(
             KIND,
             host.group,
-            &draft.canonical,
-            &draft.secrets,
+            &Document {
+                body: &draft.canonical,
+                secrets: &draft.secrets,
+                managed,
+            },
             &Preconditions::default(),
             &operator_context(dry_run),
         )
@@ -110,6 +118,19 @@ fn delete<T: Writable + Serialize + ToSchema>(
     json(&deleted::<T>(outcome, KIND, host.group, dry_run).map_err(|problem| failed(&problem))?)
 }
 
+/// The option of `put` besides `--dry-run`, like the parameter of the API.
+const PARAMETERS: [Parameter; 1] = [Parameter::new("managed", "true or false")];
+
+/// The value of `--managed`.
+fn mark(filters: &[(&str, &str)]) -> Result<Option<bool>, CommandError> {
+    match filters {
+        [] => Ok(None),
+        [(_managed, "true")] => Ok(Some(true)),
+        [(_managed, "false")] => Ok(Some(false)),
+        _ => Err(CommandError::Usage),
+    }
+}
+
 /// Reads the document, at most as much as the API takes by default.
 fn document(input: &mut dyn Read) -> Result<Zeroizing<Vec<u8>>, CommandError> {
     let mut bytes = Zeroizing::new(Vec::new());
@@ -131,7 +152,7 @@ pub(crate) fn work(
     args: &[String],
     input: &mut dyn Read,
 ) -> Result<String, CommandError> {
-    let args = arguments(args, &[]).ok_or(CommandError::Usage)?;
+    let args = arguments(args, &PARAMETERS).ok_or(CommandError::Usage)?;
     let [verb, name] = *args.words.as_slice() else {
         return Err(CommandError::Usage);
     };
@@ -149,14 +170,16 @@ pub(crate) fn work(
         vault,
         group: group.name,
     };
+    let managed = mark(&args.filters)?;
     match (verb, args.dry_run) {
+        ("delete" | "get", _) if managed.is_some() => Err(CommandError::Usage),
         ("get", false) => {
             let group = group()?;
             (group.get)(&host(group))
         }
         ("put", dry_run) => {
             let group = group()?;
-            (group.put)(&host(group), &document(input)?, dry_run)
+            (group.put)(&host(group), &document(input)?, managed, dry_run)
         }
         ("delete", dry_run) => {
             let group = group()?;

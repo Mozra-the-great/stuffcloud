@@ -62,6 +62,7 @@ pub async fn get_reserved_names(State(state): State<AppState>) -> Response {
     operation_id = "putReservedNames",
     params(
         ("dry_run" = Option<bool>, Query, description = "Validate and report the diff, change nothing"),
+        ("managed" = Option<bool>, Query, description = "Set (true) or clear (false) the mark \"managed as code\" (meta.managed); without it the mark stays as it is"),
         ("If-Match" = Option<String>, Header, description = "Write only if the current ETag matches"),
         ("If-None-Match" = Option<String>, Header, description = "`*`: create only"),
     ),
@@ -139,6 +140,7 @@ pub async fn get_signup(State(state): State<AppState>) -> Response {
     operation_id = "putSignup",
     params(
         ("dry_run" = Option<bool>, Query, description = "Validate and report the diff, change nothing"),
+        ("managed" = Option<bool>, Query, description = "Set (true) or clear (false) the mark \"managed as code\" (meta.managed); without it the mark stays as it is"),
         ("If-Match" = Option<String>, Header, description = "Write only if the current ETag matches"),
         ("If-None-Match" = Option<String>, Header, description = "`*`: create only"),
     ),
@@ -215,6 +217,7 @@ pub async fn get_smtp(State(state): State<AppState>) -> Response {
     operation_id = "putSmtp",
     params(
         ("dry_run" = Option<bool>, Query, description = "Validate and report the diff, change nothing"),
+        ("managed" = Option<bool>, Query, description = "Set (true) or clear (false) the mark \"managed as code\" (meta.managed); without it the mark stays as it is"),
         ("If-Match" = Option<String>, Header, description = "Write only if the current ETag matches"),
         ("If-None-Match" = Option<String>, Header, description = "`*`: create only"),
     ),
@@ -290,6 +293,7 @@ pub async fn get_appearance(State(state): State<AppState>) -> Response {
     operation_id = "putAppearance",
     params(
         ("dry_run" = Option<bool>, Query, description = "Validate and report the diff, change nothing"),
+        ("managed" = Option<bool>, Query, description = "Set (true) or clear (false) the mark \"managed as code\" (meta.managed); without it the mark stays as it is"),
         ("If-Match" = Option<String>, Header, description = "Write only if the current ETag matches"),
         ("If-None-Match" = Option<String>, Header, description = "`*`: create only"),
     ),
@@ -364,6 +368,7 @@ pub async fn get_tool_switches(State(state): State<AppState>) -> Response {
     operation_id = "putToolSwitches",
     params(
         ("dry_run" = Option<bool>, Query, description = "Validate and report the diff, change nothing"),
+        ("managed" = Option<bool>, Query, description = "Set (true) or clear (false) the mark \"managed as code\" (meta.managed); without it the mark stays as it is"),
         ("If-Match" = Option<String>, Header, description = "Write only if the current ETag matches"),
         ("If-None-Match" = Option<String>, Header, description = "`*`: create only"),
     ),
@@ -441,6 +446,7 @@ pub async fn get_token_settings(State(state): State<AppState>) -> Response {
     operation_id = "putTokenSettings",
     params(
         ("dry_run" = Option<bool>, Query, description = "Validate and report the diff, change nothing"),
+        ("managed" = Option<bool>, Query, description = "Set (true) or clear (false) the mark \"managed as code\" (meta.managed); without it the mark stays as it is"),
         ("If-Match" = Option<String>, Header, description = "Write only if the current ETag matches"),
         ("If-None-Match" = Option<String>, Header, description = "`*`: create only"),
     ),

@@ -973,6 +973,12 @@ async fn invitations_are_listed_without_tokens_and_can_be_revoked() {
         );
     }
     assert_eq!(entries[1]["email"], "bob@example.com");
+    // Who made them, in the answer of the creation too.
+    let actor = format!("user:{}/session", admin.session.user.id);
+    for entry in entries.iter().chain([&first]) {
+        assert_eq!(entry["created_by"], admin.session.user.login.as_str());
+        assert_eq!(entry["actor"], actor.as_str());
+    }
     let path = format!("{INVITATIONS}/{}", first["id"]);
     let reply = app
         .call(Method::DELETE, &path, &admin.write_headers(), None)

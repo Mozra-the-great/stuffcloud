@@ -73,7 +73,7 @@ crates/app/     LAN API (axum): config (env + _FILE), resource conventions (reso
                 passkeys.rs (relying party, passkey operations shared by routes and CLI), passkey_api.rs (their routes), cli_passkeys.rs, admin_accounts.rs (the accounts of persons for an
                 admin, shared by the routes and `cli_user.rs`), audit_api.rs (reading the audit log, shared with `cli_audit.rs`), health/metrics, telemetry, bootstrap (+ the bootstrap token),
                 OpenAPI (utoipa), CLI (`serve`, `healthcheck`, `openapi`, `permissions`, `reset-link`, `2fa-status`, `2fa-reset`,
-                `token ...`, `service-account ...`, `passkey ...`, `user ...`, `settings get|put|delete <group>`, `audit list`, `secrets generate-key|status|rewrap`; cli_token_tests.rs, cli_user_tests.rs: their tests + the CLI/OpenAPI parity of tokens);
+                `token ...`, `service-account ...`, `passkey ...`, `user ...`, `settings get|put|delete <group>`, `invitation list|create|revoke`, `audit list`, `secrets generate-key|status|rewrap`; cli_token_tests.rs, cli_user_tests.rs: their tests + the CLI/OpenAPI parity of tokens);
                 tests/integration (router, auth: cookies/CSRF of every route, authz: permission matrix of
                 every route x caller, accounts: enumeration, sign-up modes, throttles, reset, mail: the
                 reset mail end to end + the `smtp` group, tokens: API tokens end to end, secrets: canary, rotation, missing key, races, users: account administration, audit: the audit log, log redaction, process)

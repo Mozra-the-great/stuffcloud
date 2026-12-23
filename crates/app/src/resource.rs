@@ -7,6 +7,8 @@
 //! - `DELETE` removes the resource (404 when there is none);
 //! - writes honour `If-Match` and `If-None-Match` (412 when they fail) and `?dry_run=true`
 //!   (everything runs, nothing changes, the answer says what would happen);
+//! - a `PUT` with `?managed=true|false` sets or clears the mark "managed as code" (ADR 0010 addendum):
+//!   shown in `meta`, kept by every other write, never a reason to refuse one;
 //! - bodies must be `application/json`, unknown fields other than `meta` are refused, and
 //!   every invalid field comes back in one RFC 9457 problem;
 //! - a secret field ([`Writable::SECRETS`], #152) is stored encrypted in the same transaction;
@@ -27,10 +29,10 @@ use serde::Serialize;
 use serde_json::Value;
 use stuffcloud_core::body::{BodyError, Writable, canonical, parse_writable};
 use stuffcloud_core::etag::Condition;
-use stuffcloud_core::query::WriteQuery;
+use stuffcloud_core::query::{ResourceQuery, WriteQuery};
 use stuffcloud_core::secret::SecretField;
 use stuffcloud_db::{
-    Change, DeleteOutcome, Preconditions, PutOutcome, SecretWrite, Stored, StoredSecret,
+    Change, DeleteOutcome, Document, Preconditions, PutOutcome, SecretWrite, Stored, StoredSecret,
     WriteContext,
 };
 use time::OffsetDateTime;
@@ -61,6 +63,20 @@ pub struct ResourceMeta {
     /// was set, and whether it can be used. Absent when there are none.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub secrets: BTreeMap<String, SecretMeta>,
+    /// `true`: the resource is managed as code, so a change by hand lasts only until the configuration
+    /// is applied again. Warn before such a change; nothing is refused. Set and cleared with
+    /// `?managed=true|false` of a `PUT`. Absent: it is not.
+    #[serde(skip_serializing_if = "is_false")]
+    pub managed: bool,
+}
+
+/// For `skip_serializing_if`, which hands out a reference.
+#[expect(
+    clippy::trivially_copy_pass_by_ref,
+    reason = "serde calls it with a reference"
+)]
+const fn is_false(value: &bool) -> bool {
+    !*value
 }
 
 /// A resource as `GET` returns it: the writable shape plus `meta`.
@@ -164,6 +180,7 @@ pub fn meta(
         created_at: rfc3339(stored.created_at)?,
         updated_at: rfc3339(stored.updated_at)?,
         secrets: secrets_meta(vault, secrets)?,
+        managed: stored.managed,
     })
 }
 
@@ -247,6 +264,16 @@ pub fn preconditions(headers: &HeaderMap) -> Result<Preconditions, Problem> {
 /// A 400 problem naming the bad parameter.
 pub fn write_query(parts: &Parts) -> Result<WriteQuery, Problem> {
     WriteQuery::parse(parts.uri.query())
+        .map_err(|error| Problem::with_detail(ProblemKind::BadRequest, error.to_string()))
+}
+
+/// The query string of the `PUT` of a resource that can be managed as code.
+///
+/// # Errors
+///
+/// A 400 problem naming the bad parameter.
+fn resource_query(parts: &Parts) -> Result<ResourceQuery, Problem> {
+    ResourceQuery::parse(parts.uri.query())
         .map_err(|error| Problem::with_detail(ProblemKind::BadRequest, error.to_string()))
 }
 
@@ -381,10 +408,19 @@ pub(crate) fn written<T: Writable + ToSchema>(
         PutOutcome::SecretRefused(refusal) => return Err(refused(&refusal)),
     };
     let before = parse_stored(written.previous.as_ref())?;
+    let mut changes = diff(T::FIELDS, before.as_ref(), Some(after));
+    let was_managed = written.previous.as_ref().map(|old| old.managed);
+    if was_managed.unwrap_or(false) != written.current.managed {
+        changes.push(FieldChange {
+            pointer: "/meta/managed".to_owned(),
+            before: was_managed.map(Value::Bool),
+            after: Some(Value::Bool(written.current.managed)),
+        });
+    }
     let result = WriteResult {
         result: written.change.into(),
         dry_run,
-        diff: diff(T::FIELDS, before.as_ref(), Some(after)),
+        diff: changes,
         secrets: written.effects.iter().copied().map(Into::into).collect(),
         resource: Some(envelope::<T>(vault, &written.current, &written.secrets)?),
     };
@@ -449,7 +485,7 @@ pub async fn put<T: Writable + ToSchema + Send + 'static>(
     key: &'static str,
 ) -> Result<Response, Problem> {
     let (parts, body) = request.into_parts();
-    let query = write_query(&parts)?;
+    let query = resource_query(&parts)?;
     let preconditions = preconditions(&parts.headers)?;
     require_json(&parts.headers)?;
     // The body may hold a secret: its memory is overwritten as soon as it was read.
@@ -467,7 +503,12 @@ pub async fn put<T: Writable + ToSchema + Send + 'static>(
     };
     let outcome = state
         .db_as(&Authentication::of(&parts), move |db| {
-            db.put_with_secrets(kind, key, &canonical, &secrets, &preconditions, &ctx)
+            let document = Document {
+                body: &canonical,
+                secrets: &secrets,
+                managed: query.managed,
+            };
+            db.put_document(kind, key, &document, &preconditions, &ctx)
         })
         .await?;
     let (result, current) = written::<T>(state.vault(), outcome, &after, query.dry_run)?;
@@ -542,6 +583,7 @@ mod tests {
             etag: etag.to_owned(),
             created_at: created,
             updated_at: updated,
+            managed: false,
         }
     }
 
@@ -567,6 +609,7 @@ mod tests {
                 created_at: "1970-01-01T00:00:00Z".to_owned(),
                 updated_at: "1970-01-01T00:00:01Z".to_owned(),
                 secrets: BTreeMap::new(),
+                managed: false,
             }
         );
         assert_eq!(

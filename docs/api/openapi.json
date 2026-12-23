@@ -4479,6 +4479,15 @@
             }
           },
           {
+            "name": "managed",
+            "in": "query",
+            "description": "Set (true) or clear (false) the mark \"managed as code\" (meta.managed); without it the mark stays as it is",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
             "name": "If-Match",
             "in": "header",
             "description": "Write only if the current ETag matches",
@@ -4755,6 +4764,15 @@
             }
           },
           {
+            "name": "managed",
+            "in": "query",
+            "description": "Set (true) or clear (false) the mark \"managed as code\" (meta.managed); without it the mark stays as it is",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
             "name": "If-Match",
             "in": "header",
             "description": "Write only if the current ETag matches",
@@ -5025,6 +5043,15 @@
             "name": "dry_run",
             "in": "query",
             "description": "Validate and report the diff, change nothing",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "managed",
+            "in": "query",
+            "description": "Set (true) or clear (false) the mark \"managed as code\" (meta.managed); without it the mark stays as it is",
             "required": false,
             "schema": {
               "type": "boolean"
@@ -5327,6 +5354,15 @@
             }
           },
           {
+            "name": "managed",
+            "in": "query",
+            "description": "Set (true) or clear (false) the mark \"managed as code\" (meta.managed); without it the mark stays as it is",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
             "name": "If-Match",
             "in": "header",
             "description": "Write only if the current ETag matches",
@@ -5613,6 +5649,15 @@
             }
           },
           {
+            "name": "managed",
+            "in": "query",
+            "description": "Set (true) or clear (false) the mark \"managed as code\" (meta.managed); without it the mark stays as it is",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
             "name": "If-Match",
             "in": "header",
             "description": "Write only if the current ETag matches",
@@ -5883,6 +5928,15 @@
             "name": "dry_run",
             "in": "query",
             "description": "Validate and report the diff, change nothing",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "managed",
+            "in": "query",
+            "description": "Set (true) or clear (false) the mark \"managed as code\" (meta.managed); without it the mark stays as it is",
             "required": false,
             "schema": {
               "type": "boolean"
@@ -7007,6 +7061,13 @@
           "resource"
         ],
         "properties": {
+          "affected_tokens": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TokenDocument"
+            },
+            "description": "The API tokens counted in `ended`, with their owners and scopes; never a secret. Absent when\nthere are none."
+          },
           "diff": {
             "type": "array",
             "items": {
@@ -7738,9 +7799,24 @@
           "expires_at"
         ],
         "properties": {
+          "actor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The same with the credential, as the audit log names it: `user:<id>/session` or\n`user:<id>/token:<id>`. Absent for the operator, or when that entry is gone.",
+            "example": "user:1/token:7"
+          },
           "created_at": {
             "type": "string",
             "description": "Creation time (RFC 3339, UTC)."
+          },
+          "created_by": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The login name of the admin who made it. Absent: the operator did, on the host."
           },
           "email": {
             "type": [
@@ -8446,6 +8522,10 @@
             "format": "int64",
             "description": "Internal id; never needed to address the resource."
           },
+          "managed": {
+            "type": "boolean",
+            "description": "`true`: the resource is managed as code, so a change by hand lasts only until the configuration\nis applied again. Warn before such a change; nothing is refused. Set and cleared with\n`?managed=true|false` of a `PUT`. Absent: it is not."
+          },
           "secrets": {
             "type": "object",
             "description": "The stored secrets of the resource by field name (for `{\"stored\": true}`): that and when each\nwas set, and whether it can be used. Absent when there are none.",
@@ -8913,6 +8993,13 @@
           "diff"
         ],
         "properties": {
+          "affected_tokens": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TokenDocument"
+            },
+            "description": "After a change of the role: the live tokens this revoked (or would, in a dry run), those that\ntokens of the account made beyond the new role, also for other accounts. The account's own\nstay and only stop granting what the role does not allow. Absent when there are none."
+          },
           "diff": {
             "type": "array",
             "items": {

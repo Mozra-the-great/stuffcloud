@@ -5,6 +5,8 @@
 
   /** The two fields of a new password; `new-password` makes a password manager offer one. */
   interface Props {
+    /** The shortest one the server takes, once it has said so. */
+    minimum: number | undefined;
     password: string;
     repeated: string;
     errors: FieldErrors;
@@ -12,7 +14,7 @@
     onedit: (name: string) => void;
   }
 
-  let { password = $bindable(), repeated = $bindable(), errors, onedit }: Props = $props();
+  let { minimum, password = $bindable(), repeated = $bindable(), errors, onedit }: Props = $props();
 
   const passwordError = $derived(errors['new-password']);
   const repeatError = $derived(errors['repeat-password']);
@@ -20,7 +22,9 @@
 
 <Input
   label={t('password.new')}
-  hint={t('password.newHint')}
+  hint={minimum === undefined
+    ? t('password.newHint')
+    : t('password.newMinimum', { count: minimum })}
   keepHint
   type="password"
   name="new-password"

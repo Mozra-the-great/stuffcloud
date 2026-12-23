@@ -277,7 +277,7 @@ test.describe('signing out', () => {
       expect(
         api
           .operations()
-          .filter((one) => one !== 'GET /account')
+          .filter((one) => !one.startsWith('GET /account'))
           .slice(1, 6),
       ).toEqual([operation, 'GET /auth/session', operation, 'GET /auth/session', operation]);
     });

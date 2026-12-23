@@ -672,13 +672,13 @@ async fn a_failed_audit_write_gives_the_minute_back_after_a_pause() {
             (
                 acting_token(&scene, &["tokens:write"], None),
                 "/api/v1/settings/reserved-names",
-                (user_id, Some(settings), "missing_scope"),
+                (user_id, Some(settings), "missing_scope", None),
             )
         } else {
             (
                 token_caller(&scene),
                 "/api/v1/tokens/own",
-                (user_id, None, FOREIGN_TOKEN),
+                (user_id, None, FOREIGN_TOKEN, None),
             )
         };
         let body = json!({"scopes": [], "expires_at": null});
@@ -695,7 +695,7 @@ async fn a_failed_audit_write_gives_the_minute_back_after_a_pause() {
         assert_eq!(refusals(app), [], "{path}");
         let audit = app.state.denial_audit();
         // Nobody is admitted during the pause; then the same key is, long before its minute is over.
-        assert!(!audit.admit_at((user_id + 1, None, FOREIGN_TOKEN), before));
+        assert!(!audit.admit_at((user_id + 1, None, FOREIGN_TOKEN, None), before));
         assert!(!audit.admit_at(key, before), "{path}");
         assert!(audit.admit_at(key, Instant::now() + FIRST_PAUSE), "{path}");
     }
@@ -813,7 +813,7 @@ async fn no_route_writes_for_a_token_that_lost_a_permission_meanwhile() {
                 .app
                 .state
                 .denial_audit()
-                .admit((user_id, None, PERMISSIONS_REDUCED))
+                .admit((user_id, None, PERMISSIONS_REDUCED, None))
         );
         for (change, undo) in [
             (

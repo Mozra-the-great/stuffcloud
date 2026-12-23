@@ -551,7 +551,7 @@ async fn a_demotion_locks_the_reset_mail_and_ends_what_the_role_gave() {
     for answer in [&planned, &demoted] {
         assert_eq!(
             answer["ended"],
-            json!({"sessions": 1, "tokens": 1, "invitations": 1})
+            json!({"sessions": 1, "tokens": 1, "invitations": 1, "reset_links": 0})
         );
         assert_eq!(
             answer["service_accounts_to_check"],

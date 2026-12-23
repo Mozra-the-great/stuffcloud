@@ -396,6 +396,7 @@ fn a_write_changes_role_and_state_and_says_what_was() {
             current: Box::new(after),
             ended: Ended::default(),
             revoked: Vec::new(),
+            service_accounts_to_check: Vec::new(),
         }
     );
     assert_eq!(
@@ -472,6 +473,7 @@ fn the_same_values_change_nothing_not_even_for_oneself() {
             current: Box::new(before.clone()),
             ended: Ended::default(),
             revoked: Vec::new(),
+            service_accounts_to_check: Vec::new(),
         }
     );
     assert_eq!(read(&db, "root"), before);
@@ -599,6 +601,7 @@ fn disabling_ends_every_way_in_and_enabling_brings_none_back() {
             sessions: 2,
             tokens: 1,
             invitations: 1, // the other one had expired
+            reset_links: 1,
         }
     );
     assert_eq!(ways_in(&db, alice.id), 0);
@@ -616,6 +619,98 @@ fn disabling_ends_every_way_in_and_enabling_brings_none_back() {
     );
     assert_eq!(done(&put(&db, "alice", ADMIN)), Ended::default());
     assert_eq!(ways_in(&db, alice.id), 0);
+}
+
+/// #414: reset links that still work are counted: the one for the account when it becomes an admin, and those
+/// an admin made for others when the role goes.
+#[test]
+fn reset_links_that_end_are_counted() {
+    let (_dir, db) = db();
+    let root = person(&db, "root", Role::Admin);
+    let _alice = person(&db, "alice", Role::User);
+    for name in ["bob", "carol"] {
+        let _user = person(&db, name, Role::User);
+    }
+    let link = |name: &str, byte, by: &User, expires| {
+        let by = Some((by.id, "user:1/session"));
+        assert!(matches!(
+            db.issue_password_reset(&login(name), &hash(byte), by, expires, NOW),
+            Ok(ResetIssue::Issued(_))
+        ));
+    };
+    link("alice", 30, &root, NOW + 9_000);
+    let promoted = done(&put(&db, "alice", ADMIN));
+    assert_eq!((promoted.reset_links, promoted.invitations), (1, 0));
+    let alice = read(&db, "alice").user;
+    link("bob", 31, &alice, LATER + 1);
+    link("carol", 32, &alice, LATER);
+    let demoted = done(&put(&db, "alice", USER));
+    assert_eq!(demoted.reset_links, 1, "the other one had expired");
+}
+
+/// #399, #414: which service accounts an admin who goes leaves to look at.
+#[test]
+fn service_accounts_with_more_than_a_user_or_a_sleeping_token_are_to_check() {
+    let (_dir, db) = db();
+    let _root = person(&db, "root", Role::Admin);
+    let _alice = person(&db, "alice", Role::Admin);
+    let sql = |sql: &str| db.lock().unwrap().execute_batch(sql).unwrap();
+    for (byte, (name, role, scopes, expires)) in (40..).zip([
+        ("a-moderator", "moderator", "account:read", "NULL"),
+        ("b-within", "user", "account:read", "NULL"),
+        ("c-asleep", "user", "account:read admin:users:write", "NULL"),
+        ("d-expired", "user", "admin:users:write", "1800000001000"),
+        (
+            "e-last-moment",
+            "user",
+            "admin:users:write",
+            "1800000001001",
+        ),
+        (
+            "f-unknown-scope",
+            "user",
+            "account:read later:write",
+            "NULL",
+        ),
+        ("g-moderation", "user", "moderation:write", "NULL"),
+    ]) {
+        let user = db
+            .create_user(name, UserKind::Service, Role::User, None, NOW)
+            .unwrap();
+        assert!(matches!(
+            token(&db, user.id, "key", byte),
+            TokenWrite::Written(_)
+        ));
+        sql(&format!(
+            "UPDATE users SET role = '{role}' WHERE id = {0};
+             UPDATE api_tokens SET scopes = '{scopes}', expires_at = {expires} WHERE user_id = {0};",
+            user.id
+        ));
+    }
+    let _tokenless = db
+        .create_user("h-admin", UserKind::Service, Role::Admin, None, NOW)
+        .unwrap();
+    let to_check = |spec, dry_run| {
+        let any = Preconditions::default();
+        match db.put_person(&login("alice"), spec, None, &any, &ctx(dry_run)) {
+            Ok(PersonWrite::Written {
+                service_accounts_to_check,
+                ..
+            }) => service_accounts_to_check,
+            _ => panic!("the write did not go ahead"),
+        }
+    };
+    let all = [
+        "a-moderator",
+        "c-asleep",
+        "e-last-moment",
+        "f-unknown-scope",
+        "g-moderation",
+        "h-admin",
+    ];
+    assert_eq!(to_check(USER, true), all);
+    assert_eq!(to_check(off(Role::Admin), false), all);
+    assert_eq!(to_check(ADMIN, false), [""; 0], "nobody loses anything");
 }
 
 /// A role change and disabling in one write end each session and each token once.
@@ -636,7 +731,8 @@ fn a_demotion_that_disables_counts_everything_once() {
         Ended {
             sessions: 1,
             tokens: 1,
-            invitations: 0
+            invitations: 0,
+            reset_links: 0,
         }
     );
     assert_eq!(ways_in(&db, alice.id), 0);

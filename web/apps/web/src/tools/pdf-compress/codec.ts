@@ -10,7 +10,10 @@ import { decodeJpeg2000 } from './openjpeg.ts';
  * and the file the encoder writes goes through the JPEG filter that keeps only the picture.
  */
 export interface PictureCodec {
-  /** The pixels of a JPEG file, as they are stored: the EXIF turn of a picture inside a PDF is not applied by any reader. */
+  /**
+   * The pixels of a JPEG file, as they are stored. Inside a PDF neither the EXIF turn nor a colour profile of the
+   * file counts: what the numbers mean is said by the PDF (ADR 0022, addendum on issue #345).
+   */
   readonly decodeJpeg: (bytes: Uint8Array<ArrayBuffer>) => Promise<Raster>;
   /** The samples of a JPEG 2000 picture, `components` bytes a pixel, in the colour space they are stored in. */
   readonly decodeJpeg2000: (
@@ -22,7 +25,9 @@ export interface PictureCodec {
 }
 
 export const browserCodec: PictureCodec = {
-  decodeJpeg: (bytes) => decodeRaster(new Blob([bytes], { type: 'image/jpeg' }), 'none'),
+  // A browser converts the colours of a file with a profile to sRGB while it decodes; without one it has nothing to convert with.
+  decodeJpeg: async (bytes) =>
+    decodeRaster(new Blob([stripMetadata(bytes, 'jpeg')], { type: 'image/jpeg' }), 'none'),
   decodeJpeg2000,
   encodeJpeg: async (raster, quality) => {
     const blob = await encodeRaster(raster, 'jpeg', quality);

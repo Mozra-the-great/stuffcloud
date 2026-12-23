@@ -253,3 +253,54 @@ grows), but the letters come out at 18.6 to 22.1 dB, because at 150 dpi one bit 
 **Open.** The two old kinds with a profile (JPEG and raw samples over `ICCBased`) are still labelled `DeviceRGB` when they are replaced (item 4 of the decision):
 right for sRGB profiles, which are nearly all, and a shift of the colours for a wide one. Item 5 here is the way to fix it. CMYK in a JPEG needs a decoder and an
 encoder for four components; that is worth a new look only if real files ask for it.
+
+## Addendum (#345, 2026-12-23): a picture keeps the colour profile it had
+
+Closes the first open point of the addendum above. Item 4 of the decision says that the profile of a replaced picture goes "with it, the
+browser having converted the colours to sRGB while decoding". That holds for one case only, and there it was wrong for a PDF.
+
+**What the numbers of a picture mean after decoding**, measured in Chromium and in Firefox with colour management on
+(`gfx.color_management.mode` 2), both with the same result. The stored colour is 200, 80, 60; the wide profile has the primaries of Display P3.
+
+| Path                                   | Numbers the tool gets      | So they are in               |
+| -------------------------------------- | -------------------------- | ---------------------------- |
+| Samples in Flate, indexed, JPEG 2000   | as stored (no browser)     | the colour space of the PDF  |
+| JPEG without a profile of its own      | 201, 80, 61 (as stored)    | the colour space of the PDF  |
+| JPEG with the wide profile inside      | 219, 67, 49 (converted)    | sRGB, whatever the PDF says  |
+| The same JPEG, its profile taken out   | 201, 80, 61 (as stored)    | the colour space of the PDF  |
+
+A PDF reader takes the meaning from the PDF and ignores the profile inside the JPEG (checked with pdf.js and its colour engine). So a
+conversion with that profile is a mistake here, also when the PDF names the same one.
+
+**Decision.**
+
+1. **The profile inside a JPEG is taken out before the browser decodes it** (`stripMetadata`, the filter the tool already has for what it
+   writes). No browser has anything to convert with then, and the numbers are the stored ones. `colorSpaceConversion: "none"` gives the same
+   numbers in both browsers, but it is a request to the browser, not a property of the bytes.
+2. **The new picture names the colour space of the old one**, by the entry the file had: a reference stays one, no profile is copied or
+   changed. This now holds for all kinds, `CalRGB` included; device grey becomes device RGB as before.
+3. **Left alone and counted**, because no test can show that the colours stay:
+   - a grey picture with a profile or a curve of its own, for JPEG and samples too (item 5 above): the browser writes three components, and as
+     device RGB the same grey is shown 17 to 36 levels off with the profile of the tests;
+   - a profile with `N` 3 whose header does not say red, green and blue (grey, inks, Lab), or that cannot be read. A reader has to
+     guess there: pdf.js shows a colour picture over a grey profile in greys, and its colours moved by 6 levels when it was taken on;
+   - a JPEG that has another number of components than the profile.
+4. **Untrusted input.** Of a profile only the first 20 bytes are read, from a plain or a Flate stream, and unpacking stops at 4 MiB. What stands behind
+   the header is left to the reader of the PDF, which gets the same object as before. A JPEG whose segments are damaged is left alone.
+
+**Proof.** `tests/tools/pdf-compress-colours.test.ts` and `e2e/specs/pdf-compress-colour.spec.ts` compress generated pictures and compare the
+colours pdf.js shows before and after, with its colour engine on. Largest shift of a mean colour, of 255 levels, in both browsers:
+
+| JPEG                                        | Profile inside taken out | Left in |
+| ------------------------------------------- | ------------------------ | ------- |
+| wide profile in the PDF only                | 1.8                      | 1.8     |
+| wide profile in the file only               | 1.1                      | 22      |
+| wide profile in both                        | 1.8                      | 48      |
+| wide in the PDF, another one in the file    | 1.8                      | 218     |
+
+(The column "left in" is from Chromium.) Samples, JPEG 2000 and indexed pictures with the wide profile: 1.7 to 2.1.
+
+**What it costs.** The profile stays in the file: a few hundred bytes to a few KiB for the usual ones, once however many pictures share it. Grey
+pictures with a profile are no longer made smaller. Assets 251 to 252 KiB (`docs/PERFORMANCE.md`), no new dependency.
+
+**Open.** Grey pictures with a profile need an encoder that writes one component; the browser's does not.

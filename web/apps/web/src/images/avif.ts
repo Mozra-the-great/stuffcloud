@@ -23,19 +23,19 @@ export type AnyImageInfo = ImageInfo | AvifInfo;
 /** Brands that say "this is an AVIF picture" (`avif`) or "an AVIF sequence" (`avis`). */
 const BRANDS = ['avif', 'avis'];
 
-interface Box {
+export interface Box {
   readonly type: string;
   /** Where the content starts (after the size and type, and the version and flags of a full box when `full`). */
   readonly start: number;
   readonly end: number;
 }
 
-function typeAt(r: Reader, at: number): string {
+export function typeAt(r: Reader, at: number): string {
   return String.fromCharCode(r.u8(at), r.u8(at + 1), r.u8(at + 2), r.u8(at + 3));
 }
 
 /** The boxes between `from` and `to`; a box that does not fit its parent ends the list. */
-function boxes(r: Reader, from: number, to: number): Box[] {
+export function boxes(r: Reader, from: number, to: number): Box[] {
   // Stryker disable next-line ArrayDeclaration: a stray string in the list has no `type` and no `end`, so no `find` or loop below acts on it.
   const found: Box[] = [];
   let at = from;
@@ -63,7 +63,7 @@ function boxes(r: Reader, from: number, to: number): Box[] {
   return found;
 }
 
-function child(r: Reader, parent: Box, type: string, skip = 0): Box | undefined {
+export function child(r: Reader, parent: Box, type: string, skip = 0): Box | undefined {
   return boxes(r, parent.start + skip, parent.end).find((box) => box.type === type);
 }
 

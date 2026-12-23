@@ -27,6 +27,8 @@
 //!   password change of a session, which has the guesses of the account rule and no more; an
 //!   error of the server uses no code up and counts nothing; a clock that was set back does not
 //!   break a step-up; a used recovery code tells how many are left;
+//! - #331: the end of every session (log out everywhere, a reset) also ends the wait that a stolen
+//!   one caused, and a login made while the clock ran ahead never counts as a fresh proof again;
 //! - the audit log and the answers hold no secret, code or hash.
 
 use axum::http::Method;
@@ -2105,4 +2107,119 @@ async fn a_step_up_after_the_clock_was_set_back_answers_and_counts() {
     post(&app, RECOVERY, &browser.write_headers(), None)
         .await
         .assert_problem(403, "step-up-required");
+}
+
+/// Eleven wrong step-ups from a stolen session of `user`: the next one from any session waits.
+async fn a_thief_trips_the_session_rule(app: &TestApp, user: &User) {
+    let stolen = app.session_for(user.id);
+    for n in 0..11 {
+        let body = json!({"password": format!("guess number {n}")});
+        write_from(app, [203, 0, 113, n], &stolen, STEP_UP, &body)
+            .await
+            .assert_problem(422, "validation-failed");
+    }
+}
+
+/// #331: the owner throws the thief out and logs in again. The wait the thief caused is not hers.
+#[tokio::test]
+async fn ending_every_session_ends_the_wait_a_stolen_one_caused() {
+    let app = TestApp::frozen(Policy::Production);
+    let user = account(&app, "alice", "alice@example.com", Role::User, PASSPHRASE).await;
+    let home = [192, 0, 2, 1];
+    let right = json!({"password": PASSPHRASE});
+    for query in ["", "?revoke_tokens=true"] {
+        a_thief_trips_the_session_rule(&app, &user).await;
+        let owner = app.session_for(user.id);
+        write_from(&app, home, &owner, STEP_UP, &right)
+            .await
+            .assert_problem(429, "too-many-requests");
+        // The end of one session is no reason: the others may be the thief's.
+        let ended = app
+            .call(Method::DELETE, SESSION, &owner.write_headers(), None)
+            .await;
+        assert_eq!(ended.status.as_u16(), 204, "{}", ended.text());
+        let owner = app.session_for(user.id);
+        write_from(&app, home, &owner, STEP_UP, &right)
+            .await
+            .assert_problem(429, "too-many-requests");
+        let path = format!("/api/v1/auth/sessions{query}");
+        let ended = app
+            .call(Method::DELETE, &path, &owner.write_headers(), None)
+            .await;
+        assert_eq!(ended.status.as_u16(), 200, "{}", ended.text());
+        let owner = app.session_for(user.id);
+        let stepped = write_from(&app, home, &owner, STEP_UP, &right).await;
+        let _owner = rotated(&owner, &stepped);
+    }
+}
+
+#[tokio::test]
+async fn a_password_reset_ends_the_wait_a_stolen_session_caused() {
+    let app = TestApp::frozen(Policy::Production);
+    let user = account(&app, "alice", "alice@example.com", Role::User, PASSPHRASE).await;
+    let admin = app.login("root", Role::Admin);
+    let home = [192, 0, 2, 1];
+    a_thief_trips_the_session_rule(&app, &user).await;
+    let link = post(
+        &app,
+        "/api/v1/admin/users/alice/password-reset",
+        &admin.write_headers(),
+        None,
+    )
+    .await;
+    assert_eq!(link.status.as_u16(), 201, "{}", link.text());
+    let redeem = |token: Value| json!({"token": token, "password": "a brand new passphrase"});
+    let reset = "/api/v1/auth/password-reset";
+    let right = json!({"password": "a brand new passphrase"});
+    // A link that is none changes nothing.
+    post(
+        &app,
+        reset,
+        &csrf_headers(),
+        Some(&redeem(json!("0".repeat(64)))),
+    )
+    .await
+    .assert_problem(422, "validation-failed");
+    let owner = app.session_for(user.id);
+    write_from(
+        &app,
+        home,
+        &owner,
+        STEP_UP,
+        &json!({"password": PASSPHRASE}),
+    )
+    .await
+    .assert_problem(429, "too-many-requests");
+    let redeemed = post(
+        &app,
+        reset,
+        &csrf_headers(),
+        Some(&redeem(link.json()["token"].clone())),
+    )
+    .await;
+    assert_eq!(redeemed.status.as_u16(), 204, "{}", redeemed.text());
+    let owner = app.session_for(user.id);
+    let stepped = write_from(&app, home, &owner, STEP_UP, &right).await;
+    let _owner = rotated(&owner, &stepped);
+}
+
+/// #331: a session that began while the clock ran ahead is not fresh now, and does not become
+/// fresh when the time of its login comes round.
+#[tokio::test]
+async fn a_login_from_the_future_never_becomes_a_fresh_proof() {
+    let app = TestApp::frozen(Policy::Production);
+    let alice = enrol(&app, "alice").await;
+    app.clock.advance(-10 * 60_000);
+    let headers = alice.browser.write_headers();
+    let state = app.call(Method::GET, SESSION, &headers, None).await.json();
+    assert_eq!(state["authenticated"], true, "{state}");
+    assert!(state["step_up_expires_at"].is_null(), "{state}");
+    // The time of the login, and a minute later.
+    for _ in 0..2 {
+        app.clock.advance(10 * 60_000);
+        post(&app, RECOVERY, &headers, None)
+            .await
+            .assert_problem(403, "step-up-required");
+        app.clock.advance(-9 * 60_000);
+    }
 }

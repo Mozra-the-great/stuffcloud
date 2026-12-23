@@ -1,4 +1,4 @@
-# ADR 0029: Secrets of links in the browser, and what the password pages ask and say
+# ADR 0030: Secrets of links in the browser, and what the password pages ask and say
 
 - Status: Accepted
 - Date: 2026-12-23

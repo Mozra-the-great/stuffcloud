@@ -46,16 +46,22 @@ pub struct Failures {
 const MAX_DOUBLINGS: u32 = 40;
 
 impl Rule {
-    /// The failures that still count at `now`: nothing once the window has passed.
+    /// The failures that still count at `now`: nothing once the window has passed. A last failure
+    /// after `now` (the clock ran ahead and was corrected) counts as one at `now`, so the wait is
+    /// never longer than [`Rule::delay_ms`]. Whoever keeps the failures has to keep this result
+    /// too, or the wait starts again at every attempt until the clock has caught up (#331).
     #[must_use]
-    pub const fn current(&self, failures: Failures, now: i64) -> Failures {
+    pub fn current(&self, failures: Failures, now: i64) -> Failures {
         if now.saturating_sub(failures.last_at) >= self.window_ms {
             Failures {
                 count: 0,
                 last_at: 0,
             }
         } else {
-            failures
+            Failures {
+                last_at: failures.last_at.min(now),
+                ..failures
+            }
         }
     }
 
@@ -79,7 +85,7 @@ impl Rule {
         let until = failures
             .last_at
             .saturating_add(self.delay_ms(failures.count));
-        (failures.count > self.free && now < until).then(|| until.saturating_sub(now))
+        (now < until).then(|| until.saturating_sub(now))
     }
 
     /// How long an attempt at `now` has to wait while `in_flight` earlier attempts of the key
@@ -102,7 +108,7 @@ impl Rule {
 
     /// The state after a failed attempt at `now`.
     #[must_use]
-    pub const fn fail(&self, failures: Failures, now: i64) -> Failures {
+    pub fn fail(&self, failures: Failures, now: i64) -> Failures {
         let failures = self.current(failures, now);
         Failures {
             count: failures.count.saturating_add(1),
@@ -124,6 +130,8 @@ impl Rule {
 /// A request at `now` is admitted when that moment, plus one more interval, lies at most
 /// `burst` intervals ahead of `now`; it then moves the moment by one interval. A key that has
 /// been quiet catches up, but never collects more than `burst` requests in reserve.
+/// A moment further ahead than `burst` intervals comes from a clock that was set back since; it
+/// counts as `burst` intervals ([`Pace::current`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Pace {
     /// Milliseconds per request at the sustained rate (100 means 10 requests a second).
@@ -133,16 +141,32 @@ pub struct Pace {
 }
 
 impl Pace {
+    /// The latest theoretical arrival time that a request at `now` can leave behind.
+    fn limit(&self, now: i64) -> i64 {
+        now.saturating_add(self.interval_ms.saturating_mul(self.burst))
+    }
+
+    /// The state `tat` as it counts at `now`: never further ahead than a spent burst. Whoever
+    /// keeps the state has to keep this one, also when [`Pace::admit`] refuses: otherwise a key
+    /// that was busy before the clock was set back waits until the clock has caught up (#337).
+    #[must_use]
+    pub fn current(&self, tat: i64, now: i64) -> i64 {
+        tat.min(self.limit(now))
+    }
+
     /// Admits a request at `now` for a key whose theoretical arrival time is `tat` (0 for a
     /// new key).
     ///
     /// # Errors
     ///
-    /// The wait in milliseconds until the request would be admitted; the state is unchanged
-    /// then.
+    /// The wait in milliseconds until the request would be admitted, at most one interval; the
+    /// state is [`Pace::current`] then.
     pub fn admit(&self, tat: i64, now: i64) -> Result<i64, i64> {
-        let next = tat.max(now).saturating_add(self.interval_ms);
-        let limit = now.saturating_add(self.interval_ms.saturating_mul(self.burst));
+        let limit = self.limit(now);
+        let next = self
+            .current(tat, now)
+            .max(now)
+            .saturating_add(self.interval_ms);
         if next > limit {
             Err(next.saturating_sub(limit))
         } else {
@@ -188,10 +212,25 @@ mod tests {
 
     #[test]
     fn free_failures_do_not_wait_even_when_the_clock_steps_back() {
-        // At the free count the delay is 0, so only the comparison with `free` keeps a clock that
-        // stepped back from turning the last failure into a wait.
         assert_eq!(RULE.wait(after(3, 100), 50), None);
-        assert_eq!(RULE.wait(after(4, 100), 50), Some(1050));
+        assert_eq!(RULE.current(after(3, 100), 50), after(3, 50));
+        assert_eq!(RULE.current(after(3, 100), 100), after(3, 100));
+        assert_eq!(RULE.current(after(3, 100), 101), after(3, 100));
+    }
+
+    /// #331: failures booked while the clock ran ahead never make anybody wait longer than the rule
+    /// says.
+    #[test]
+    fn a_clock_that_stepped_back_does_not_lengthen_a_wait() {
+        for back in [50, 0, -1_000_000_000] {
+            assert_eq!(RULE.wait(after(4, 100), back), Some(1000), "{back}");
+            assert_eq!(RULE.wait(after(9, 100), back), Some(8000), "{back}");
+            assert_eq!(RULE.fail(after(4, 100), back), after(5, back), "{back}");
+        }
+        // Kept as a failure at the corrected time, it runs down like any other.
+        let kept = RULE.current(after(4, 100_000), 50);
+        assert_eq!(RULE.wait(kept, 1049), Some(1));
+        assert_eq!(RULE.wait(kept, 1050), None);
     }
 
     #[test]
@@ -307,7 +346,14 @@ mod tests {
         assert!(PACE.is_idle(99, 100));
         assert!(!PACE.is_idle(101, 100));
         assert_eq!(PACE.admit(i64::MAX, i64::MAX), Ok(i64::MAX));
-        assert_eq!(PACE.admit(i64::MAX, 0), Err(i64::MAX - 300));
+        // A state from before the clock was set back waits one interval, not for the clock (#337).
+        assert_eq!(PACE.admit(i64::MAX, 0), Err(100));
+        assert_eq!(PACE.current(i64::MAX, 0), 300);
+        assert_eq!(PACE.current(301, 0), 300);
+        assert_eq!(PACE.current(300, 0), 300);
+        assert_eq!(PACE.current(299, 0), 299);
+        assert_eq!(PACE.admit(PACE.current(i64::MAX, 0), 99), Err(1));
+        assert_eq!(PACE.admit(PACE.current(i64::MAX, 0), 100), Ok(400));
         let huge = Pace {
             interval_ms: i64::MAX,
             burst: i64::MAX,

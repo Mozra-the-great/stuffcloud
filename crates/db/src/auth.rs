@@ -21,6 +21,7 @@
 
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 use sha2::{Digest, Sha256};
+use stuffcloud_core::second_factor::{NO_PROOF, proof_is_ahead};
 use stuffcloud_core::session::{Role, SessionAge, Timeouts, UserKind};
 use stuffcloud_core::token::Token;
 
@@ -109,7 +110,8 @@ pub struct Session {
     pub last_seen_at: i64,
     /// When the person last entered the password (and second factor) again on this session
     /// (step-up, A-05); `None` when never. Whether it still counts is
-    /// `stuffcloud_core::second_factor::step_up_active`.
+    /// `stuffcloud_core::second_factor::step_up_active`; `NO_PROOF` (same module) when a lookup
+    /// found the login or the step-up in the future and withdrew it (#331).
     pub stepped_up_at: Option<i64>,
 }
 
@@ -124,6 +126,15 @@ pub enum SessionLookup {
     Unknown,
 }
 
+/// The session that the request of a login presented: the one the new session replaces.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PresentedSession {
+    /// Internal id of the session.
+    pub id: i64,
+    /// Hash of the session token the request presented.
+    pub token_hash: TokenHash,
+}
+
 /// What [`Database::create_session`] stores.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NewSession {
@@ -134,8 +145,10 @@ pub struct NewSession {
     /// Hash of the new CSRF token.
     pub csrf_hash: TokenHash,
     /// The session the request presented, if any: it is ended, so a login never keeps a
-    /// session id that existed before it (session fixation).
-    pub replaces: Option<i64>,
+    /// session id that existed before it (session fixation). It is selected by its id and the
+    /// presented token: a login sent with a token that was rotated away since leaves the session,
+    /// which belongs to whoever holds the new token, alone (#334).
+    pub replaces: Option<PresentedSession>,
     /// The most sessions the account may hold (A-03): when the new one exceeds it, the oldest
     /// sessions of the account end (`session.evicted`). `None` only in tests.
     pub max_per_user: Option<usize>,
@@ -308,16 +321,17 @@ const fn touch_due(last_seen_at: i64, now: i64) -> bool {
 }
 
 /// Whether a lookup of this session has to write: an expired session is deleted, a session
-/// whose last recorded use is [`TOUCH_INTERVAL_MS`] old is touched.
+/// whose last recorded use is [`TOUCH_INTERVAL_MS`] old is touched, and a login or step-up that
+/// lies in the future is withdrawn ([`settle_session`]).
 fn session_needs_write(row: &SessionRow, timeouts: &Timeouts, now: i64) -> bool {
-    let (_id, _csrf, created_at, last_seen_at, ..) = row;
+    let (_id, _csrf, created_at, last_seen_at, .., stepped_up_at) = row;
     if !timeouts
         .evaluate(*created_at, *last_seen_at, now)
         .is_active()
     {
         return true;
     }
-    touch_due(*last_seen_at, now)
+    touch_due(*last_seen_at, now) || proof_is_ahead(*created_at, *stepped_up_at, now)
 }
 
 /// The session of a stored row.
@@ -337,7 +351,9 @@ fn session_from(row: SessionRow, hash: &TokenHash) -> Result<Session, DbError> {
 
 /// The write half of [`Database::find_session`]: in a write transaction, looks the session up
 /// again (it may have ended since the read) and deletes it when it has expired or records its
-/// use when that is due.
+/// use when that is due. A login or step-up that lies in the future was made while the clock ran
+/// ahead; it would make the session fresh once more when the time comes, so it is replaced by
+/// [`NO_PROOF`] for good (#331): the person steps up again.
 fn settle_session(
     conn: &mut Connection,
     hash: &TokenHash,
@@ -371,6 +387,13 @@ fn settle_session(
             params![now, id],
         )?;
         session.last_seen_at = now;
+    }
+    if proof_is_ahead(created_at, session.stepped_up_at, now) {
+        let _rows = tx.execute(
+            "UPDATE sessions SET stepped_up_at = ?1 WHERE id = ?2",
+            params![NO_PROOF, id],
+        )?;
+        session.stepped_up_at = Some(NO_PROOF);
     }
     tx.commit()?;
     Ok(SessionLookup::Active(session))
@@ -488,7 +511,10 @@ pub(crate) fn insert_session(
     let actor = actor(user.id);
     let _purged = purge_expired(tx, timeouts, now, Some(user.id))?;
     if let Some(old) = new.replaces {
-        let ended = tx.execute("DELETE FROM sessions WHERE id = ?1", [old])?;
+        let ended = tx.execute(
+            "DELETE FROM sessions WHERE id = ?1 AND token_hash = ?2",
+            params![old.id, &old.token_hash[..]],
+        )?;
         if ended > 0 {
             audit(
                 tx,
@@ -496,7 +522,7 @@ pub(crate) fn insert_session(
                 Some(&actor),
                 "session.replaced",
                 SESSION_KIND,
-                &old.to_string(),
+                &old.id.to_string(),
             )?;
         }
     }
@@ -654,12 +680,13 @@ impl Database {
     }
 
     /// Looks up the session of a token hash at `now`. A valid session's use is recorded
-    /// (at most every [`TOUCH_INTERVAL_MS`]); an expired one is deleted and audited.
+    /// (at most every [`TOUCH_INTERVAL_MS`]); an expired one is deleted and audited. A login or
+    /// step-up in the future (the clock was set back since) stops counting for good.
     ///
     /// The lookup is a read-only (deferred) transaction first: an unknown token and a valid
     /// session that needs no touch never take the write lock, so a client that sends random
     /// cookies cannot queue up writers (also those of another process, such as `edge`). Only
-    /// a touch or a deletion opens a write transaction, which looks the row up again.
+    /// a touch, a withdrawal or a deletion opens a write transaction, which looks the row up again.
     ///
     /// # Errors
     ///

@@ -10,14 +10,19 @@
 //!   or a rotation ([`Database::rotate_token`]); revoking ([`Database::revoke_token`]) deletes the
 //!   row. Every lookup reads the database ([`Database::find_token`]), so a revoked or expired
 //!   token is refused at its next request; nothing is cached.
-//! - An expired token counts as gone everywhere: reads skip it, it takes no place of the
-//!   account's limit ([`MAX_TOKENS_PER_ACCOUNT`], #306), a `PUT` of its name creates a
+//! - An expired token counts as gone everywhere: reads skip it, a `PUT` of its name creates a
 //!   new token (with a new secret: an expired secret never comes back to life), and the periodic
-//!   purge deletes it ([`Database::purge_expired_api_tokens`]).
+//!   purge deletes it, a batch at a time ([`Database::purge_expired_api_tokens`]).
+//! - An account never has more than [`MAX_TOKENS_PER_ACCOUNT`] rows, expired ones included (#337):
+//!   every create first deletes the account's expired tokens and then counts what is left. So an
+//!   expired token takes no place (#306), and nobody fills the table with tokens that live for a
+//!   second. The one exception are expired tokens that the sending token descends from: they
+//!   would take the sender with them, so they stay until the purge and take a place.
 //! - `last_used_at` is written at most every [`TOUCH_INTERVAL_MS`] per token, so a busy client
 //!   does not turn every request into a write, and an unknown or expired token never writes.
 //!   That write is best effort: when it fails (a full disk, a lock of another process) the token
-//!   is still accepted, and the caller is told ([`Database::find_token`], #306).
+//!   is still accepted, and the caller is told ([`Database::find_token`], #306). It never waits for
+//!   another process's lock, because everybody else would wait with it (#337).
 //! - A stored scope that this build does not know (a newer release wrote it before a rollback)
 //!   grants nothing and fails nothing: the token stays in every list and can be revoked
 //!   ([`ApiToken::unknown_scopes`], #306). Every write of the token drops it, so it does not come
@@ -51,6 +56,7 @@
 //!   actor, the token's or account's id as the key): no name, no prefix, no secret, no hash.
 
 use std::collections::{BTreeSet, HashSet};
+use std::time::Duration;
 
 use rusqlite::{Connection, OptionalExtension, Params, Row, params};
 use stuffcloud_core::account::{Identifier, Login};
@@ -65,7 +71,7 @@ use crate::auth::{
     TOUCH_INTERVAL_MS, USER_KIND, User, audit, end_all, read_user, token_actor, user_from,
 };
 use crate::store::{Change, Preconditions, WriteContext, etag_for, finish};
-use crate::{Database, DbError, TokenHash};
+use crate::{BUSY_TIMEOUT, Database, DbError, TokenHash};
 
 /// Audit kind of token rows (and the kind of their entity tags).
 pub const TOKEN_KIND: &str = "token";
@@ -76,6 +82,9 @@ pub const SERVICE_ACCOUNT_KIND: &str = "service-account";
 /// Most tokens one account may hold; creating more is refused, so a stolen token or session
 /// cannot fill the database.
 pub const MAX_TOKENS_PER_ACCOUNT: usize = 100;
+
+/// How many expired tokens one call of [`Database::purge_expired_api_tokens`] looks at.
+pub const PURGE_BATCH: usize = 100;
 
 /// A stored token (never its secret or its hash).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -586,7 +595,7 @@ where
 /// What a token with `scopes` of `owner` may do: its scopes within the owner's role as given
 /// (the role as stored now, read in the same query as the token, #320). A `write` scope brings
 /// the `read` of its area, as everywhere.
-fn effective_scopes(owner: &User, scopes: &Scopes) -> Scopes {
+pub(crate) fn effective_scopes(owner: &User, scopes: &Scopes) -> Scopes {
     Scopes::of(effective(&Subject::Token {
         owner: Account {
             login: &owner.login,
@@ -713,13 +722,53 @@ fn live_named(
     }
 }
 
-/// How many live tokens an account holds at `now`: the ones its list shows. An expired one that
-/// the purge has not deleted yet does not count (#306).
-fn count_tokens(conn: &Connection, owner_id: i64, now: i64) -> Result<usize, DbError> {
+/// Deletes the tokens `ids`, which have expired at `now`, each with what it made
+/// ([`drop_expired`]); one that went with an earlier one (its issuer) is gone already. Returns how
+/// many tokens were deleted.
+fn drop_all_expired(conn: &Connection, ids: &[i64], now: i64) -> Result<usize, DbError> {
+    let mut deleted = 0_usize;
+    for id in ids {
+        if let Some(token) = read_token(conn, "t.id = ?1", [id])? {
+            deleted = deleted.saturating_add(drop_expired(conn, &token, now)?);
+        }
+    }
+    Ok(deleted)
+}
+
+/// Deletes the expired tokens of an account before one is created (#337), except those that
+/// `sender`, the token that sends the write, descends from: a sender outlives its issuer when a
+/// session lifted its expiry, and it works until the purge finds the issuer.
+fn make_room(
+    conn: &Connection,
+    owner_id: i64,
+    sender: Option<&ApiToken>,
+    now: i64,
+) -> Result<(), DbError> {
+    let expired: Vec<i64> = {
+        let mut statement =
+            conn.prepare("SELECT id FROM api_tokens WHERE user_id = ?1 AND expires_at <= ?2")?;
+        let rows = statement.query_map([owner_id, now], |row| row.get(0))?;
+        rows.collect::<Result<_, _>>()?
+    };
+    let mut gone = Vec::new();
+    for id in expired {
+        let above_sender = match sender {
+            None => false,
+            Some(sender) => in_subtree(conn, id, sender.id)?,
+        };
+        if !above_sender {
+            gone.push(id);
+        }
+    }
+    let _deleted = drop_all_expired(conn, &gone, now)?;
+    Ok(())
+}
+
+/// How many rows an account has, expired ones included ([`make_room`] ran before).
+fn count_tokens(conn: &Connection, owner_id: i64) -> Result<usize, DbError> {
     let count: i64 = conn.query_row(
-        "SELECT COUNT(*) FROM api_tokens
-         WHERE user_id = ?1 AND (expires_at IS NULL OR expires_at > ?2)",
-        [owner_id, now],
+        "SELECT COUNT(*) FROM api_tokens WHERE user_id = ?1",
+        [owner_id],
         |row| row.get(0),
     )?;
     usize::try_from(count).map_err(|_negative| DbError::Corrupt("negative count"))
@@ -949,7 +998,8 @@ impl Database {
                 )
             }
             None => {
-                if count_tokens(&tx, owner_id, ctx.now)? >= MAX_TOKENS_PER_ACCOUNT {
+                make_room(&tx, owner_id, issuer.as_ref(), ctx.now)?;
+                if count_tokens(&tx, owner_id)? >= MAX_TOKENS_PER_ACCOUNT {
                     return Ok(TokenWrite::LimitReached);
                 }
                 let created = insert_token(&tx, &owner, name, fields, secret, actor, ctx.now)?;
@@ -1138,7 +1188,9 @@ impl Database {
     /// that sends random or old tokens cannot make the server write.
     ///
     /// Recording the use is best effort (#306): when that write fails, the token is valid all the
-    /// same, its `last_used_at` stays as it was and the next lookup tries again.
+    /// same, its `last_used_at` stays as it was and the next lookup tries again. While another
+    /// process holds the write lock it fails at once: every request needs this connection, and
+    /// each would wait up to [`crate::BUSY_TIMEOUT`] in turn (#337). All other writes wait.
     /// [`Database::find_token_noting`] says what went wrong.
     ///
     /// # Errors
@@ -1174,10 +1226,12 @@ impl Database {
         if !use_due(token.last_used_at, now) {
             return Ok(TokenLookup::Active(token));
         }
+        conn.busy_timeout(Duration::ZERO)?;
         let recorded = conn.execute(
             "UPDATE api_tokens SET last_used_at = ?1 WHERE id = ?2",
             params![now, token.id],
         );
+        conn.busy_timeout(BUSY_TIMEOUT)?;
         if let Err(error) = recorded {
             unrecorded(&error.into());
             return Ok(TokenLookup::Active(token));
@@ -1204,9 +1258,10 @@ impl Database {
         Ok(rows.collect::<Result<_, _>>()?)
     }
 
-    /// Deletes every token that has expired at `now` and what it made (a child that outlives its
-    /// issuer goes with it), one `token.expired` row each; returns how many tokens were deleted.
-    /// Runs with the periodic purge.
+    /// Deletes up to [`PURGE_BATCH`] tokens that have expired at `now` and what they made (a child
+    /// that outlives its issuer goes with it), one `token.expired` row each; returns how many
+    /// tokens were deleted, 0 when none is left. The periodic purge calls it until then: each call
+    /// is a transaction of its own, so others get the connection in between (#337).
     ///
     /// # Errors
     ///
@@ -1217,20 +1272,46 @@ impl Database {
         let expired: Vec<i64> = {
             let mut statement = tx.prepare(
                 "SELECT id FROM api_tokens WHERE expires_at IS NOT NULL AND expires_at <= ?1
-                 ORDER BY id",
+                 ORDER BY id LIMIT ?2",
             )?;
-            let rows = statement.query_map([now], |row| row.get(0))?;
+            let batch = i64::try_from(PURGE_BATCH).unwrap_or(i64::MAX);
+            let rows = statement.query_map([now, batch], |row| row.get(0))?;
             rows.collect::<Result<_, _>>()?
         };
-        let mut deleted = 0_usize;
-        for id in &expired {
-            // An expired token that went with an earlier one (its issuer) is gone already.
-            if let Some(token) = read_token(&tx, "t.id = ?1", [id])? {
-                deleted = deleted.saturating_add(drop_expired(&tx, &token, now)?);
-            }
-        }
+        let deleted = drop_all_expired(&tx, &expired, now)?;
         tx.commit()?;
         Ok(deleted)
+    }
+
+    /// Revokes the token whose secret has the hash `hash`, because that secret is publicly known
+    /// (#337): with everything it made and the invitations of all of them, like every revocation.
+    /// The audit row `token.known_secret` before the `token.revoked` ones says why. Returns the
+    /// token and how many live ones went with it; `None` when no token has the secret.
+    ///
+    /// # Errors
+    ///
+    /// [`DbError::Sqlite`], [`DbError::Corrupt`] or [`DbError::Poisoned`].
+    pub fn revoke_known_secret(
+        &self,
+        hash: &TokenHash,
+        now: i64,
+    ) -> Result<Option<(ApiToken, usize)>, DbError> {
+        let mut conn = self.lock()?;
+        let tx = self.begin(&mut conn)?;
+        let Some(token) = read_token(&tx, "t.token_hash = ?1", [&hash[..]])? else {
+            return Ok(None);
+        };
+        audit(
+            &tx,
+            now,
+            None,
+            "token.known_secret",
+            TOKEN_KIND,
+            &token.id.to_string(),
+        )?;
+        let descendants = revoke_tree(&tx, &token, None, now)?;
+        tx.commit()?;
+        Ok(Some((token, descendants.len())))
     }
 
     /// A service account by login name (`None`: no account, or a person).

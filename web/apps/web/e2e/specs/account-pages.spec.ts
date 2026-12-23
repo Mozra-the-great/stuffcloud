@@ -11,7 +11,7 @@ import { attachScreenshot, expect, test } from '../support/fixtures.ts';
 import { expectKeyboardOnly, open } from '../support/keyboard.ts';
 import { expectNoHorizontalScroll } from '../support/reflow.ts';
 
-// Registration, password reset and password change (#141, ADR 0029) against the mocked API. What becomes
+// Registration, password reset and password change (#141, ADR 0030) against the mocked API. What becomes
 // of the secret of a link is in `account-links.spec.ts`.
 
 const NEXT = 'another long phrase';

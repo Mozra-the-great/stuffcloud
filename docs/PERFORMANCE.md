@@ -152,7 +152,7 @@ grow by 4 to 7.4 KiB gzip (production, 67114 B to between 71146 and 74545 B), wh
 grows by 492 B (the header entry in two languages, two routes and the check of the login target) and has about 0.2 KiB left under the rule. `image-edit`
 needs no raise of its own: the 41 KiB of the #279 follow-ups cover it (41367 B in the unit-test build with both changes).
 
-Raised with the registration and password pages of #141 ([ADR 0029](adr/0029-link-secrets-and-password-pages.md)): the shell script from 75
+Raised with the registration and password pages of #141 ([ADR 0030](adr/0030-link-secrets-and-password-pages.md)): the shell script from 75
 to 76 KiB, no tool. The unit-test build measures 76463 B before and 76820 B after, 20 B over the old budget; the production build
 67100 B before and 67466 B (65.88 KiB) after. The 0.35 KiB are the three routes, their paths and the names of the chunks and
 styles they load; the pages, their forms and all their texts are lazy chunks. The rule is the one above (76820 B plus 140 B, rounded up to a whole KiB).
@@ -365,6 +365,18 @@ code at about the same speed): 25 MP is the limit of both (`MAX_AVIF_PIXELS`, `M
 about 10 s and 0.7 GB of memory, optimising 25 MP of PNG about 11 s and 1.4 GB, which is why the tool refuses larger pictures for
 these two with a sentence (the other formats go up to the 50 MP of the image editor). A 640 x 480 test picture (the set of ADR 0021)
 took 46 to 285 ms through oxipng.
+
+Raised with the choice to keep author and copyright notice (#285, [ADR 0029](adr/0029-keep-author-and-copyright.md)), by the same rule (the
+larger build plus 140 B, rounded up to a whole KiB):
+
+| Part                  | Unit-test build | Production build (`pnpm perf:build`) | Budget before | Budget after |
+| --------------------- | --------------- | ------------------------------------ | ------------- | ------------ |
+| image-convert, script | 37540 B         | 33476 B (32.69 KiB)                  | 35            | 37           |
+| image-convert, assets | 1221838 B       | 1221838 B (1193.20 KiB)              | 1189          | 1194         |
+
+The script grows by the two checkboxes, their texts and the sentences about what was kept in both languages, the place kept for the comparison and the
+press gate. The assets grow by about 5 KiB in the worker: the readers for EXIF, XMP, IPTC and PNG text, the XML reader of the JSON, YAML and XML
+converter that the XMP reader uses, and the writers for four formats. No dependency and no file to download was added.
 
 Added with the background remover and the pixel-art filter of T-16 (#21, [ADR 0024](adr/0024-background-removal-and-pixel-art.md)). Each tool's
 texts are its own scope (`src/i18n/tools/image-background.ts`, `image-pixelate.ts`), so they travel with its chunk; the shell only gains the names,

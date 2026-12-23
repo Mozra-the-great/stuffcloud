@@ -79,7 +79,7 @@ mock does not know fails the test; add it there when a page needs it.
 
 The mock also has a sign-up mode (`api.signup`), a mail switch (`api.mail`), a second factor, a password that a reset or a
 change replaces, and one invitation and one reset link that work once. `specs/account-links.spec.ts` follows the secret of
-such a link (ADR 0029): it runs against its own copy of the build and searches the address, the history, the storages, the
+such a link (ADR 0030): it runs against its own copy of the build and searches the address, the history, the storages, the
 document, the caches, every request and the log of the server for it. A new kind of link gets a case there.
 
 Asking for `api` also switches on the one exemption of the privacy check (ADR 0028, `isAccountCall` in
@@ -114,6 +114,12 @@ tool had produced a file, in `pdf-metadata` and `pdf-protect` (T-12). It was fou
 
 So: **after the click, wait for the status message, then look the link up**; the axe check stays, Firefox stays, there
 are no retries. The status message is also what a screen-reader user perceives first. Not reproducible on Windows.
+
+## Firefox and colour profiles
+
+Playwright's Firefox is built with colour management switched off (`gfx.color_management.mode` 0 in its `playwright.cfg`), so a picture with a
+colour profile shows its stored numbers there. A real Firefox converts such pictures (mode 2, the same numbers as Chromium). A spec about colours
+sets the preference in a file of its own (`specs/image-convert-colour.spec.ts`), because it belongs to the browser and not to a page.
 
 ## The offline service worker
 

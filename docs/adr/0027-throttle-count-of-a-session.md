@@ -62,3 +62,21 @@ The limit has a purpose too: whoever stole a session must not guess the password
   `crates/app/src/accounts.rs`
 - Tests: `crates/app/src/throttle_tests.rs` and `crates/app/tests/integration/second_factor.rs`, both
   directions
+
+## Addendum: two budgets, and the end of all sessions (2026-12-23, #331)
+
+- **Corrects decision 2**, which says that a thief has no second budget on top of the login's. That is
+  true in one direction. A failure from a session counts on both sides, so after 11 of them neither a
+  session nor a login is checked. A failed login does not count for the sessions (that is the point
+  of this ADR), so 11 wrong logins followed by 11 wrong attempts from a session are all checked: 22 at
+  once, and then one per wait on each side. Accepted: the thief needs a session for the second eleven,
+  the waits grow on both sides, and counting logins against the sessions would bring back
+  the attack this ADR removes. A test pins the 22.
+- **The end of every session ends the wait they caused.** The owner could throw the thief out with "log
+  out everywhere" (the way out named under Consequences) or a password reset, but the count stayed for
+  up to an hour, and the owner's next step-up waited for what the thief had done. Both now forget
+  the failures of `AccountKey::InSession` after their commit (`Throttles::forget_sessions`). The count
+  of the logins and those of the addresses stay, because guesses at the password remain guesses, and a
+  running attempt is still booked when it ends. The end of *one* session forgets nothing: the
+  others may be the thief's. It gives a thief no guesses: they lose every session with it and need the
+  password for the next.

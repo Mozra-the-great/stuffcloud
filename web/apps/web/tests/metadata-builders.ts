@@ -131,8 +131,21 @@ function xyz(x: number, y: number, z: number): number[] {
   return [...text('XYZ '), 0, 0, 0, 0, ...fixed(x), ...fixed(y), ...fixed(z)];
 }
 
-/** A small, valid colour profile for an RGB monitor (sRGB primaries, gamma 2.2), the kind of thing a camera embeds. */
-export function iccProfile(): Uint8Array<ArrayBuffer> {
+type Primaries = readonly (readonly [number, number, number])[];
+const SRGB: Primaries = [
+  [0.4361, 0.2225, 0.0139],
+  [0.3851, 0.7169, 0.0971],
+  [0.1431, 0.0606, 0.7141],
+];
+/** The primaries of Display P3, the colour space of phone cameras. */
+export const WIDE: Primaries = [
+  [0.5151, 0.2412, 0],
+  [0.292, 0.6922, 0.0419],
+  [0.1571, 0.0666, 0.7841],
+];
+
+/** A small, valid colour profile for an RGB monitor (sRGB primaries unless others are given, gamma 2.2), the kind of thing a camera embeds. */
+export function iccProfile(primaries: Primaries = SRGB): Uint8Array<ArrayBuffer> {
   const description = [
     ...text('desc'),
     0,
@@ -149,9 +162,10 @@ export function iccProfile(): Uint8Array<ArrayBuffer> {
     ['desc', description],
     ['cprt', copyright],
     ['wtpt', xyz(0.9642, 1, 0.8249)],
-    ['rXYZ', xyz(0.4361, 0.2225, 0.0139)],
-    ['gXYZ', xyz(0.3851, 0.7169, 0.0971)],
-    ['bXYZ', xyz(0.1431, 0.0606, 0.7141)],
+    ...primaries.map(([x, y, z], at): [string, number[]] => [
+      ['rXYZ', 'gXYZ', 'bXYZ'][at] ?? '',
+      xyz(x, y, z),
+    ]),
     ['rTRC', curve],
     ['gTRC', curve],
     ['bTRC', curve],

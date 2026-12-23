@@ -17,8 +17,17 @@ export interface MetadataReport {
   readonly found: readonly string[];
   /** The EXIF orientation tag, when there is one. */
   readonly orientation: number | undefined;
+  /** What the EXIF blocks of the file hold, entry by entry. */
+  readonly exif: readonly ExifContent[];
   /** The names of all segments, chunks or boxes of the file, in order (what the structure is). */
   readonly structure: readonly string[];
+}
+
+export interface ExifContent {
+  /** Every entry of every directory that is reached from the header, with its text when it is one. */
+  readonly entries: readonly { readonly tag: number; readonly text: string | undefined }[];
+  /** Bytes that belong to no header, directory or value and are not a zero of padding: a place to hide something. */
+  readonly stray: number;
 }
 
 const ascii = (bytes: Uint8Array, from: number, length: number): string =>
@@ -31,13 +40,74 @@ function starts(bytes: Uint8Array, at: number, text: string): boolean {
 interface Tiff {
   readonly exifFound: string[];
   readonly orientation: number | undefined;
+  readonly content: ExifContent;
+}
+
+const TYPE_SIZES: Readonly<Record<number, number>> = {
+  1: 1,
+  2: 1,
+  3: 2,
+  4: 4,
+  5: 8,
+  6: 1,
+  7: 1,
+  8: 2,
+  9: 4,
+  10: 8,
+  11: 4,
+  12: 8,
+  129: 1,
+};
+/** Entries that point to another directory: EXIF, GPS, interoperability. */
+const POINTERS = [0x8769, 0x8825, 0xa005];
+
+/** Walks every directory of a TIFF block and marks each byte that has a meaning; what is left over is reported. */
+function readContent(tiff: Uint8Array, little: boolean): ExifContent {
+  const view = new DataView(tiff.buffer, tiff.byteOffset, tiff.byteLength);
+  const known = new Uint8Array(tiff.length).fill(1, 0, 8);
+  const entries: { tag: number; text: string | undefined }[] = [];
+  const queue = tiff.length >= 8 ? [view.getUint32(4, little)] : [];
+  const seen = new Set<number>([0]);
+  for (let directory = queue.shift(); directory !== undefined; directory = queue.shift()) {
+    if (seen.has(directory) || directory + 2 > tiff.length) {
+      continue;
+    }
+    seen.add(directory);
+    const count = view.getUint16(directory, little);
+    const end = directory + 2 + count * 12;
+    if (end + 4 > tiff.length) {
+      continue;
+    }
+    known.fill(1, directory, end + 4);
+    for (let at = directory + 2; at < end; at += 12) {
+      const tag = view.getUint16(at, little);
+      const type = view.getUint16(at + 2, little);
+      const length = view.getUint32(at + 4, little) * (TYPE_SIZES[type] ?? 1);
+      const from = length <= 4 ? at + 8 : view.getUint32(at + 8, little);
+      known.fill(1, from, from + length);
+      const isText = type === 2 || type === 129;
+      entries.push({
+        tag,
+        text: isText ? new TextDecoder().decode(tiff.subarray(from, from + length)) : undefined,
+      });
+      if (POINTERS.includes(tag)) {
+        queue.push(view.getUint32(at + 8, little));
+      }
+    }
+    queue.push(view.getUint32(end, little));
+  }
+  return { entries, stray: tiff.filter((byte, at) => known[at] === 0 && byte !== 0).length };
 }
 
 /** Reads a TIFF block (EXIF): the first directory's tags 0x0112 (orientation) and 0x8825 (GPS), and whether a second directory (the thumbnail) follows. */
 function readTiff(tiff: Uint8Array): Tiff {
   const found: string[] = ['exif'];
   if (tiff.length < 8) {
-    return { exifFound: found, orientation: undefined };
+    return {
+      exifFound: found,
+      orientation: undefined,
+      content: { entries: [], stray: tiff.length },
+    };
   }
   const little = ascii(tiff, 0, 2) === 'II';
   const view = new DataView(tiff.buffer, tiff.byteOffset, tiff.byteLength);
@@ -58,12 +128,13 @@ function readTiff(tiff: Uint8Array): Tiff {
   if (u32(first + 2 + count * 12) !== 0) {
     found.push('thumbnail');
   }
-  return { exifFound: found, orientation };
+  return { exifFound: found, orientation, content: readContent(tiff, little) };
 }
 
 function readJpeg(bytes: Uint8Array): MetadataReport {
   const found: string[] = [];
   const structure: string[] = [];
+  const exif: ExifContent[] = [];
   let orientation: number | undefined;
   let at = 2;
   while (at + 4 <= bytes.length) {
@@ -83,6 +154,7 @@ function readJpeg(bytes: Uint8Array): MetadataReport {
     if (marker === 0xe1 && starts(body, 0, 'Exif\0\0')) {
       const tiff = readTiff(body.subarray(6));
       found.push(...tiff.exifFound);
+      exif.push(tiff.content);
       orientation ??= tiff.orientation;
     } else if (marker === 0xe1 && starts(body, 0, 'http://ns.adobe.com/xap/1.0/\0')) {
       found.push('xmp');
@@ -113,13 +185,14 @@ function readJpeg(bytes: Uint8Array): MetadataReport {
     }
     at += 2 + length;
   }
-  return { kind: 'jpeg', found, orientation, structure };
+  return { kind: 'jpeg', found, orientation, exif, structure };
 }
 
 function readPng(bytes: Uint8Array): MetadataReport {
   const found: string[] = [];
   const structure: string[] = [];
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const exif: ExifContent[] = [];
   let orientation: number | undefined;
   let at = 8;
   let ended = false;
@@ -131,6 +204,7 @@ function readPng(bytes: Uint8Array): MetadataReport {
     if (name === 'eXIf') {
       const tiff = readTiff(data);
       found.push(...tiff.exifFound);
+      exif.push(tiff.content);
       orientation ??= tiff.orientation;
     } else if (name === 'iCCP') {
       found.push('icc');
@@ -151,13 +225,14 @@ function readPng(bytes: Uint8Array): MetadataReport {
   if (at < bytes.length) {
     found.push('trailing');
   }
-  return { kind: 'png', found, orientation, structure };
+  return { kind: 'png', found, orientation, exif, structure };
 }
 
 function readWebp(bytes: Uint8Array): MetadataReport {
   const found: string[] = [];
   const structure: string[] = [];
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const exif: ExifContent[] = [];
   let orientation: number | undefined;
   let at = 12;
   while (at + 8 <= bytes.length) {
@@ -169,6 +244,7 @@ function readWebp(bytes: Uint8Array): MetadataReport {
       const data = bytes.subarray(at + 8, at + 8 + length);
       const tiff = readTiff(starts(data, 0, 'Exif\0\0') ? data.subarray(6) : data);
       found.push(...tiff.exifFound);
+      exif.push(tiff.content);
       orientation ??= tiff.orientation;
     } else if (name === 'XMP ') {
       found.push('xmp');
@@ -182,7 +258,7 @@ function readWebp(bytes: Uint8Array): MetadataReport {
   if (view.getUint32(4, true) + 8 !== bytes.length) {
     found.push('trailing');
   }
-  return { kind: 'webp', found, orientation, structure };
+  return { kind: 'webp', found, orientation, exif, structure };
 }
 
 interface Box {
@@ -206,8 +282,34 @@ function boxesOf(bytes: Uint8Array, from: number, to: number): Box[] {
   return list;
 }
 
+/** Where each item of an AVIF file is, by its number: `iloc` as libavif writes it (version 0 or 1, offsets and lengths of four bytes, no base). */
+function itemPlaces(bytes: Uint8Array, iloc: Box): Map<number, Uint8Array> {
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const places = new Map<number, Uint8Array>();
+  const withMethod = (bytes[iloc.start] ?? 0) === 1;
+  if (view.getUint16(iloc.start + 4) !== 0x4400) {
+    return places;
+  }
+  let at = iloc.start + 8;
+  for (let left = view.getUint16(iloc.start + 6); left > 0; left -= 1) {
+    const id = view.getUint16(at);
+    at += withMethod ? 6 : 4;
+    const parts: number[] = [];
+    const pieces = view.getUint16(at);
+    at += 2;
+    for (let piece = 0; piece < pieces; piece += 1) {
+      const from = view.getUint32(at);
+      parts.push(...bytes.subarray(from, from + view.getUint32(at + 4)));
+      at += 8;
+    }
+    places.set(id, new Uint8Array(parts));
+  }
+  return places;
+}
+
 function readAvif(bytes: Uint8Array): MetadataReport {
   const found: string[] = [];
+  const exif: ExifContent[] = [];
   const structure: string[] = [];
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   for (const top of boxesOf(bytes, 0, bytes.length)) {
@@ -219,7 +321,10 @@ function readAvif(bytes: Uint8Array): MetadataReport {
       continue;
     }
     // `meta` is a full box: four bytes of version and flags first.
-    for (const box of boxesOf(bytes, top.start + 4, top.end)) {
+    const children = boxesOf(bytes, top.start + 4, top.end);
+    const iloc = children.find((box) => box.name === 'iloc');
+    const places = iloc === undefined ? undefined : itemPlaces(bytes, iloc);
+    for (const box of children) {
       structure.push(`meta/${box.name}`);
       if (box.name === 'iinf') {
         // Items: `infe` boxes after a count (2 bytes in version 0, 4 in the others).
@@ -231,7 +336,11 @@ function readAvif(bytes: Uint8Array): MetadataReport {
           const type = ascii(bytes, typeAt, 4);
           structure.push(`item:${type}`);
           if (type === 'Exif') {
-            found.push('exif');
+            // The item starts with the distance to the TIFF header (four bytes).
+            const data = places?.get(view.getUint16(item.start + 4)) ?? new Uint8Array(0);
+            const tiff = readTiff(data.subarray(4));
+            found.push(...tiff.exifFound);
+            exif.push(tiff.content);
           } else if (type === 'mime') {
             found.push('xmp');
           } else if (!['av01', 'grid'].includes(type)) {
@@ -259,7 +368,7 @@ function readAvif(bytes: Uint8Array): MetadataReport {
   if (view.byteLength < 12) {
     found.push('trailing');
   }
-  return { kind: 'avif', found, orientation: undefined, structure };
+  return { kind: 'avif', found, orientation: undefined, exif, structure };
 }
 
 /** Everything the file says besides its pixels. */
@@ -276,7 +385,13 @@ export function readMetadata(bytes: Uint8Array): MetadataReport {
   if (starts(bytes, 4, 'ftyp')) {
     return readAvif(bytes);
   }
-  return { kind: 'unknown', found: ['unknown-format'], orientation: undefined, structure: [] };
+  return {
+    kind: 'unknown',
+    found: ['unknown-format'],
+    orientation: undefined,
+    exif: [],
+    structure: [],
+  };
 }
 
 /** Whether the report finds nothing but the picture. */

@@ -115,7 +115,8 @@ because the tests execute the line and coverage does not check what it does.
   by plain file name while mutmut names mutants after the file path (`scripts.ci.check_cookies`), so
   a pytest-only `scripts/ci/conftest.py` registers every helper under both names; the `unittest`
   run does not use it.
-- **Cost:** 4 188 mutants, 16 minutes on a hosted runner with four cores (the job `e2e` runs 12 minutes
+- **Cost:** 4 188 mutants, 16 minutes on a hosted runner with four cores (2026-12-23: 4 561 mutants,
+  about 22 minutes, which changes nothing in what follows) (the job `e2e` runs 12 minutes
   in parallel). Measured first, as the issue asked: too long to run on every PR, short enough to run in
   full whenever the helpers change.
 - **Alternatives considered:** mutating only the changed files on a PR (not chosen: a changed test or

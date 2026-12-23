@@ -62,15 +62,15 @@ use stuffcloud_core::cookie::{HostCookie, Lookup, SameSite, SetCookie, lookup};
 use stuffcloud_core::csrf::{
     CSRF_HEADER, CsrfPass, CsrfRefusal, CsrfRequest, Origin, check, may_bind_token,
 };
-use stuffcloud_core::policy::{Account, Subject};
+use stuffcloud_core::policy::{Account, Subject, effective};
 use stuffcloud_core::scope::Scopes;
 use stuffcloud_core::second_factor::fresh_until;
 use stuffcloud_core::session::Timeouts;
 use stuffcloud_core::token::{TOKEN_BYTES, Token, constant_time_eq};
 use stuffcloud_db::auth::{LOGIN_REFUSED, USER_KIND, actor, session_actor, token_actor};
 use stuffcloud_db::{
-    ActingSession, ActingToken, Credential, DbError, NewSession, Rotation, Session, SessionLookup,
-    TokenHash, TokenLookup, User, token_hash,
+    ActingSession, ActingToken, Credential, DbError, NewSession, PresentedSession, Rotation,
+    Session, SessionLookup, TokenHash, TokenLookup, User, token_hash,
 };
 
 use crate::accounts::client_of;
@@ -203,7 +203,9 @@ impl Authentication {
         }
     }
 
-    /// What the store checks again inside every write of this request ([`AppState::db_as`], #327).
+    /// What the store checks again inside every write of this request ([`AppState::db_as`], #327):
+    /// that the session or token is still there, and that a token may still do everything it could
+    /// when the request was authenticated (#334).
     /// `None` for an anonymous request, which has nothing that could end.
     #[must_use]
     pub fn credential(&self, timeouts: &Timeouts) -> Option<Credential> {
@@ -214,10 +216,16 @@ impl Authentication {
                 token_hash: session.token_hash,
                 expires_at: session.created_at.saturating_add(timeouts.absolute_ms),
             })),
-            Self::Token(caller) => Some(Credential::Token(ActingToken {
-                id: caller.token_id,
-                hash: caller.token_hash,
-            })),
+            Self::Token(caller) => Some(Credential::Token {
+                token: ActingToken {
+                    id: caller.token_id,
+                    hash: caller.token_hash,
+                },
+                permissions: Scopes::of(effective(&Subject::Token {
+                    owner: account_of(&caller.owner),
+                    scopes: &caller.scopes,
+                })),
+            }),
         }
     }
 
@@ -498,6 +506,10 @@ pub fn bound_to(token: &Token, session: &Session) -> bool {
 /// rotated (step-up, confirming or switching off the authenticator app) or replaced by a new
 /// login, so it is never cleared: a browser deletes a cookie by name, and the clear would delete
 /// the new cookie the browser has stored in the meantime (#308).
+///
+/// The lookup has no throttle, unlike that of an API token (#337, ADR 0023 addendum): for the same
+/// reason an unknown session token is nothing suspicious, so counting them would hold back
+/// honest browsers, and an anonymous request without a cookie costs as much.
 async fn resolve(
     state: &AppState,
     cookie: SessionCookie,
@@ -691,7 +703,10 @@ pub(crate) fn new_session(
         csrf_hash: token_hash(&tokens.csrf),
         replaces: Authentication::of(parts)
             .session()
-            .map(|session| session.id),
+            .map(|session| PresentedSession {
+                id: session.id,
+                token_hash: session.token_hash,
+            }),
         max_per_user: Some(state.auth().max_sessions),
     }
 }
@@ -726,6 +741,15 @@ pub(crate) fn token_ended() -> Problem {
     Problem::with_detail(
         ProblemKind::Unauthenticated,
         "the API token of this request was revoked, rotated or has expired while it ran",
+    )
+}
+
+/// The answer to a request whose API token lost a permission while the request ran (#334): nothing
+/// was changed. Sent again, the request is judged by what the token may do now.
+pub(crate) fn token_reduced() -> Problem {
+    Problem::with_detail(
+        ProblemKind::Forbidden,
+        "the API token of this request lost permissions while it ran (its scopes were narrowed or the role of its account was lowered); nothing was changed",
     )
 }
 
@@ -1065,6 +1089,43 @@ mod tests {
             token_hash: [0; 32],
         });
         assert_eq!(token.actor().as_deref(), Some("user:3/token:8"));
+    }
+
+    /// #334: the store compares what a token may do in the write with what it could do here, so the
+    /// scopes beyond the role of its account are no part of it.
+    #[test]
+    fn a_token_is_handed_to_the_store_with_what_it_may_do() {
+        use stuffcloud_core::session::{Role, UserKind};
+
+        let timeouts = Timeouts {
+            idle_ms: 1,
+            absolute_ms: 2,
+        };
+        let owner = User {
+            id: 3,
+            login: "ci".to_owned(),
+            kind: UserKind::Service,
+            role: Role::User,
+            created_at: 0,
+        };
+        let token = Authentication::Token(ApiCaller {
+            owner,
+            scopes: Scopes::parse(["sites:write", "admin:users:write"]).unwrap(),
+            token_id: 8,
+            expires_at: None,
+            token_hash: [7; 32],
+        });
+        assert_eq!(
+            token.credential(&timeouts),
+            Some(Credential::Token {
+                token: ActingToken {
+                    id: 8,
+                    hash: [7; 32]
+                },
+                permissions: Scopes::parse(["sites:read", "sites:write"]).unwrap(),
+            })
+        );
+        assert_eq!(Authentication::Anonymous.credential(&timeouts), None);
     }
 
     #[test]

@@ -222,12 +222,12 @@ impl AppState {
     /// inside every write transaction, that the session or API token still exists with the token
     /// the request presented (`Database::acting_as`, #327). One that ended since the request was
     /// authenticated (while its body arrived or its password was checked) writes nothing, not
-    /// even as a dry run. Every handler of a route that needs a session or a permission writes
+    /// even as a dry run, and neither does an API token that may do less than it could then (#334). Every handler of a route that needs a session or a permission writes
     /// through this; an anonymous caller gets the plain handle (its guard decided already).
     ///
     /// # Errors
     ///
-    /// 401 when the credential ended, otherwise as [`AppState::db`].
+    /// 401 when the credential ended, 403 when it is a token that lost a permission, otherwise as [`AppState::db`].
     pub async fn db_as<T, F>(&self, caller: &Authentication, operation: F) -> Result<T, Problem>
     where
         T: Send + 'static,
@@ -293,13 +293,22 @@ pub(crate) mod tests {
 
     /// A state with this account machinery and this mailer.
     pub(crate) fn state_with_mailer(accounts: Accounts, mailer: Mailer) -> AppState {
+        build(accounts, mailer, Arc::new(SystemClock))
+    }
+
+    /// A state that reads its time from `clock`.
+    pub(crate) fn state_with_clock(clock: Arc<dyn Clock>) -> AppState {
+        build(accounts(), Mailer::disabled(), clock)
+    }
+
+    fn build(accounts: Accounts, mailer: Mailer, clock: Arc<dyn Clock>) -> AppState {
         let dir = tempfile::tempdir().unwrap().keep();
         let db = Arc::new(Database::open(&dir.join("s.sqlite3")).unwrap());
         let _ = db.migrate().unwrap();
         AppState::new(
             db,
             Arc::new(MatrixPolicy),
-            Arc::new(SystemClock),
+            clock,
             Limits::default(),
             settings(),
             accounts,

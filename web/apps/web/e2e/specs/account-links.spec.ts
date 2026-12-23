@@ -8,7 +8,7 @@ import {
   type BuildCopy,
 } from '../support/service-worker.ts';
 
-// The secret of an invitation or reset link (#141, ADR 0029): it arrives in the fragment, and from there it
+// The secret of an invitation or reset link (#141, ADR 0030): it arrives in the fragment, and from there it
 // goes into the body of one request and nowhere else. The tests run against their own copy of the build, so
 // the log of the server shows what the page, the browser and the service worker really sent.
 

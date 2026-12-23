@@ -112,6 +112,97 @@ fn a_pace_admits_a_burst_then_the_sustained_rate() {
     assert!(paces.is_empty());
 }
 
+/// #337: a token that was busy when the clock was set back waited until the clock had caught up.
+#[test]
+fn a_clock_that_is_set_back_costs_one_interval() {
+    let pace = Pace {
+        interval_ms: 100,
+        burst: 3,
+    };
+    for capacity in [1, 0] {
+        // Without a place in the table the shared pace follows the same rule.
+        let paces = TokenPaces::with_capacity(pace, capacity);
+        for _ in 0..3 {
+            assert_eq!(paces.admit(1, 1_000_000), Ok(()), "{capacity}");
+        }
+        assert_eq!(paces.admit(1, 1000), Err(100), "{capacity}");
+        // The refusal was kept, so the wait runs down.
+        assert_eq!(paces.admit(1, 1099), Err(1), "{capacity}");
+        assert_eq!(paces.admit(1, 1100), Ok(()), "{capacity}");
+    }
+}
+
+/// A clock that moves by `step` on every read.
+#[derive(Debug)]
+struct Stepping {
+    next: std::sync::atomic::AtomicI64,
+    step: i64,
+}
+
+impl crate::state::Clock for Stepping {
+    fn now_millis(&self) -> i64 {
+        self.next
+            .fetch_add(self.step, std::sync::atomic::Ordering::SeqCst)
+    }
+}
+
+/// #337: the age of the hashes counts from the end of the read, so a slow read (600 ms here) does
+/// not make the next question read again; and a new secret of this process does.
+#[tokio::test]
+async fn the_live_hashes_age_from_the_end_of_the_read_and_are_discarded() {
+    let state = crate::state::tests::state_with_clock(Arc::new(Stepping {
+        next: NOW.into(),
+        step: 600,
+    }));
+    let owner = state
+        .database()
+        .create_user("robot", UserKind::Service, Role::User, None, NOW)
+        .unwrap();
+    let live = LiveTokens::default();
+    let secret = issued(&secret_from([7; 32]));
+    assert!(!live.contain(&state, &secret.hash).await.unwrap());
+    let fields = TokenFields {
+        scopes: Scopes::none(),
+        expires_at: None,
+        issued_by: None,
+    };
+    let _ = state
+        .database()
+        .put_token(
+            owner.id,
+            "ci",
+            &fields,
+            &secret,
+            &Preconditions::default(),
+            &ctx(false),
+        )
+        .unwrap();
+    // 600 ms after the end of the read, 1200 ms after its start.
+    assert!(!live.contain(&state, &secret.hash).await.unwrap());
+    live.discard().await;
+    assert!(live.contain(&state, &secret.hash).await.unwrap());
+    // Debug output tells how many there are and no hash.
+    let shown = format!("{live:?}");
+    assert!(shown.contains("hashes: 1"), "{shown}");
+    assert!(!shown.contains(&format!("{:?}", secret.hash)), "{shown}");
+}
+
+/// A discard waits for a read in progress, which may have missed the new secret; otherwise the
+/// result of that read would stand.
+#[tokio::test]
+async fn a_discard_waits_for_the_read_in_progress() {
+    let live = Arc::new(LiveTokens::default());
+    let mut reading = Arc::clone(&live.snapshot).lock_owned().await;
+    let discarding = Arc::clone(&live);
+    let mut discard = Box::pin(async move { discarding.discard().await });
+    let polled = std::future::poll_fn(|cx| std::task::Poll::Ready(discard.as_mut().poll(cx))).await;
+    assert!(polled.is_pending());
+    reading.read_at = Some(NOW);
+    drop(reading);
+    discard.await;
+    assert_eq!(live.snapshot.lock().await.read_at, None);
+}
+
 #[test]
 fn a_full_pace_table_forgets_idle_tokens_and_never_grows() {
     let pace = Pace {

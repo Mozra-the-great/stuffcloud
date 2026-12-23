@@ -298,7 +298,7 @@ Authentication
   the authenticator app is paused for a wait that doubles from 1 minute to 6 hours, at 20 it is
   locked and only a recovery code or `2fa-reset` helps; a **rolling cap** that a right code does
   not clear allows at most 10 wrong codes of the app in any 24 hours, then `429` with
-  `Retry-After` until the oldest is a day old; recovery codes are never held back; each
+  `Retry-After` until the oldest is a day old (when a pause ends later, its wait, #291); recovery codes are never held back; each
   wrong one is the unsampled audit event `login.second_factor_failed`, and the owner gets a mail at
   the 6th and at the lock when a mailer is set up; a code that was not checked because the app is
   paused costs the client address one failure; ADR 0020 addenda). A step-up, the confirmation
@@ -341,7 +341,7 @@ Authentication
   client or names hops beyond it, #307, #327; it also logs a warning). A step-up, the
   confirmation of an authenticator and a password change come from a session and have a count of
   their own per account with the same numbers and no exempt address, which failed logins do not
-  raise (#305, ADR 0027). Attempts are reserved before the check, so parallel requests get no more
+  raise (#305, ADR 0027); "log out everywhere" and a password reset clear it (#331). Attempts are reserved before the check, so parallel requests get no more
   checks than sequential ones (`free + 1` per key), and the password-hashing queue is bounded
   (beyond it 429 at once). It is a backoff, never a lockout; the trade-off is in the ADR
   addendum. Registrations: 5 per address, then waits up to an hour. Argon2id parameters below
@@ -367,13 +367,15 @@ Authentication
   the account's API tokens alone. A login whose password check overlaps a reset or a change
   starts nothing once the new password is stored (#307); a password change or a step-up that
   overlaps one writes nothing either (#327).
-- Web pages (#141, ADR 0029): `/register`, `/password-reset` and `/account/password`. The secret of an invitation or reset
+- Web pages (#141, ADR 0030): `/register`, `/password-reset` and `/account/password`. The secret of an invitation or reset
   link leaves the address before the page draws and goes into the body of the one request that uses it. Which
   way is offered comes from the API (sign-up mode, `mail`); the pages say which sessions and API tokens end, and
   whether an account exists is said only where the API does (`taken` at a registration).
 - A request writes only while its session or API token still holds: the write transaction looks it
   up again, and one that was ended, revoked, rotated or expired while the request ran (its body
   arrived slowly, say) gets 401 and changes nothing, an idempotent write or a dry run included (#327).
+  A token that lost a permission meanwhile (narrowed, or its account was demoted) gets 403 and
+  changes nothing either (#334).
 - Sessions: `__Host-` prefixed, HttpOnly, Secure, SameSite=Lax cookies, host-only on the
   app address (no `Domain=` attribute); `Origin` check and CSRF token on every
   state-changing request (section 5.5). Session tokens are random, stored only as hashes,
@@ -420,7 +422,7 @@ Library candidates (license must be verified per version before adoption):
 | PDF | view/edit/strip metadata | pdf-lib in place (Info dictionary, XMP rewritten to match, strip removes every unreachable object); XMP read with the converter's XML reader (ADR 0018, T-12) |
 | PDF | compress | **light method, measured in spike T-13 (ADR 0022)**: in a worker, every JPEG or raw RGB/grey picture is shrunk to the preset's resolution (low 220, medium 150, high 100 dpi, found from the page descriptions) and saved again as a JPEG with the browser's encoder, only when clearly smaller and above a PSNR floor; the file is written with pdf-lib object streams; no download. qpdf adds under one point, Ghostscript WASM (AGPL, 10.7 MiB gzip) is measured and not shipped |
 | Image | resize, crop, rotate | the browser decodes (`createImageBitmap`) and saves (`OffscreenCanvas`) in a worker; own pixel code for turn, flip, crop and the resize (area average down, Catmull-Rom up); no dependency (ADR 0019, T-14). Convert and compress: see the next row (ADR 0021); wasm-vips was not adopted |
-| Image | convert PNG/JPG/WebP/AVIF, compress, strip EXIF | the browser decodes and saves PNG, JPEG and WebP in a worker; **AVIF output** (`@jsquash/avif`, libaom, lazily loaded) and **lossless PNG optimisation** (`@jsquash/oxipng`) as WebAssembly because measurement showed a clear gain; MozJPEG and libwebp not adopted (no gain on the test set). Metadata is removed by construction (pixels only) plus a filter per format for what the browsers' encoders add, proven by an independent reader in tests (ADR 0021, T-15) |
+| Image | convert PNG/JPG/WebP/AVIF, compress, strip EXIF | the browser decodes and saves PNG, JPEG and WebP in a worker; **AVIF output** (`@jsquash/avif`, libaom, lazily loaded) and **lossless PNG optimisation** (`@jsquash/oxipng`) as WebAssembly because measurement showed a clear gain; MozJPEG and libwebp not adopted (no gain on the test set). Metadata is removed by construction (pixels only) plus a filter per format for what the browsers' encoders add, proven by an independent reader in tests (ADR 0021, T-15). Author and copyright notice are kept when the visitor asks (off by default), as text in a new EXIF block in all four formats; a colour profile is not, because the saved pixels are sRGB (ADR 0029) |
 | Image | background removal, pixel-art filter | **two tools** (ADR 0024, T-16). Background removal: **U²-Netp** (Apache-2.0 weights, 4.6 MB) through ONNX Runtime Web (MIT, WebAssembly, one thread), fetched by the worker at the first cut from our own origin (19.4 MB, 7.7 MiB gzip), cached by the service worker, transparent PNG out; **BiRefNet-lite** (MIT, 114 MB) was measured and does not run in the single-thread runtime, so the opt-in is a follow-up (#298). Pixel-art filter: own code, deterministic (area-average grid, median-cut palette, ordered or Floyd-Steinberg dithering). Not used: `@imgly/background-removal` (GPL/AGPL, commercial dual license), MODNet (conflicting license statements). Exact weights are re-checked at adoption |
 | Convert | JSON / YAML / XML | `yaml` (ISC, no dependencies; `js-yaml` needs `argparse`, license Python-2.0/PSF-2.0, which the policy does not allow); own JSON reader (positions, JSON5, exact numbers) and own XML reader/writer without DTDs or entities, run in a worker that is stopped on a timeout (T-17) |
 | Convert | Base64 encode/decode | own codec (RFC 4648: both alphabets, padding, line breaks, data URIs, error positions); files in a worker (no dependency; T-17) |
@@ -655,7 +657,9 @@ configuration can be managed as code.
   and gives none).
 - Limits and failures (#300, #306, ADR 0023 addendum): a client address that sends more than 20
   tokens that are no live ones waits (429, up to a minute), but never the live tokens behind the
-  same address; when the table of paces is full, the tokens without a place share one pace; a
+  same address, nor a token this server has just made; when the table of paces is full, the tokens
+  without a place share one pace; an account never has more than 100 rows, expired ones included
+  (#337); a
   stored scope the running version does not know grants nothing and does not break the list; a
   failed write of `last_used_at` does not refuse the token.
 
@@ -711,7 +715,9 @@ zones:
   account with an admin-scoped token whose secret the operator supplies in a file (stored
   hashed; `STUFFCLOUD_BOOTSTRAP_TOKEN_FILE`, with `_LOGIN` default `automation`, `_SCOPES`
   default every `<area>:write`, `_DAYS` default 90; checked like any other token, ADR 0023; the
-  file is needed only for the first start, and the app warns when group or others can access it),
+  file is needed only for the first start, and the app warns when group or others can access it; the
+  example secret of the documentation is refused, and a token that has it is revoked at the start,
+  #337),
   and applies an optional bootstrap configuration file once (it may set the `tokens` group).
   Later starts ignore these inputs with a log line.
 - The first-run setup in the UI uses the same API and is never the only path.
@@ -814,7 +820,7 @@ zones:
   CI fails on a missing, unused or inconsistent key and on literal text in the app shell
   ([ADR 0011](adr/0011-spa-routing-and-i18n.md)); code and docs in English.
 - App shell: header with the tool navigation, the link "Account" (the same for everybody: only the account
-  pages ask the server who is signed in, [ADR 0028](adr/0028-session-in-the-browser.md); registration and password pages, [ADR 0029](adr/0029-link-secrets-and-password-pages.md)), search (Ctrl+K / Cmd+K) and the language switch,
+  pages ask the server who is signed in, [ADR 0028](adr/0028-session-in-the-browser.md); registration and password pages, [ADR 0030](adr/0030-link-secrets-and-password-pages.md)), search (Ctrl+K / Cmd+K) and the language switch,
   footer, skip link; path URLs with lazy-loaded routes and deep links per tool (the web server
   falls back to `index.html`); focus moves to the page heading and the title is announced on
   every navigation; 404, error and offline states (ADR 0011).
@@ -840,7 +846,7 @@ On every PR and push (`ci.yml`):
 |---|---|
 | `fmt` | `rustfmt` on the workspace and the fuzz targets |
 | `clippy` | pedantic lint set from `Cargo.toml`, every warning an error: `unsafe` forbidden, no `unwrap`/`expect`/`panic`/indexing/unchecked arithmetic in non-test code |
-| `test` | unit, property (proptest, 4096 cases), regression and doc tests, in debug and release; `--locked` everywhere |
+| `test` | unit, property (proptest, 4096 cases, about 100 for the ones that open a database), regression and doc tests, in debug and release; `--locked` everywhere |
 | `docs` | rustdoc without warnings or broken links |
 | `coverage` | `cargo-llvm-cov`, fails below 95 % of lines and of regions |
 | `mutants` | `cargo-mutants` on the lines the PR changes (all mutants on `main`); a surviving mutant fails |

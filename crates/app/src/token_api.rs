@@ -202,6 +202,9 @@ async fn put_inner(
         tokens::put_token(db, &request, &spec, &secret)
     })
     .await?;
+    if written.secret.is_some() {
+        state.live_tokens().discard().await;
+    }
     Ok(token_response(written))
 }
 
@@ -226,6 +229,9 @@ async fn rotate_inner(
         tokens::rotate_token(db, &request, &secret)
     })
     .await?;
+    if rotated.secret.is_some() {
+        state.live_tokens().discard().await;
+    }
     let etag = rotated.resource.meta.etag.clone();
     Ok(with_etag(StatusCode::OK, rotated, &etag))
 }

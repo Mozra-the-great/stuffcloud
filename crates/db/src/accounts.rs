@@ -152,7 +152,7 @@ pub enum ResetIssue {
     /// cannot take over another admin account (#147).
     AdminAccount,
     /// The account was an admin, is none now and the link was asked for through the API: lowering
-    /// the role of an account first must not open it (#388, [`operator_only`]).
+    /// the role of an account first must not open it (#388).
     FormerAdmin,
     /// The account is disabled: a link would not work until it is enabled, and none is left
     /// waiting for that moment.
@@ -175,7 +175,7 @@ pub enum MailedReset {
     UnknownUser,
     /// The account is a service account, which has no password.
     ServiceAccount,
-    /// The account is or was an admin ([`operator_only`]): its links come only from the operator's command line, so a
+    /// The account is or was an admin: its links come only from the operator's command line, so a
     /// hijacked mailbox is not enough to take over an admin account.
     AdminAccount,
     /// The account is disabled.

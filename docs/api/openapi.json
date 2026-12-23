@@ -1560,7 +1560,7 @@
             }
           },
           "201": {
-            "description": "Created; the secret is shown only now",
+            "description": "Created; the secret is shown only now. The account's expired tokens are deleted, with any live token they had made (`cascaded`)",
             "content": {
               "application/json": {
                 "schema": {
@@ -4430,7 +4430,7 @@
             }
           },
           "201": {
-            "description": "Created; the secret is shown only now",
+            "description": "Created; the secret is shown only now. The account's expired tokens are deleted, with any live token they had made (`cascaded`)",
             "content": {
               "application/json": {
                 "schema": {
@@ -6287,7 +6287,7 @@
             "items": {
               "$ref": "#/components/schemas/TokenDocument"
             },
-            "description": "The other live tokens this write revoked (or would, in a dry run): after a revocation\nthe tokens the revoked one made, directly or through others; after a change that\nnarrows the token, the children that no longer lie within it and what they made.\nAbsent when there are none."
+            "description": "The other live tokens this write revoked (or would, in a dry run): after a revocation\nthe tokens the revoked one made, directly or through others; after a change that\nnarrows the token, the children that no longer lie within it and what they made; after a\ncreate, the tokens that an expired token of the account had made, because a create deletes\nthe expired ones with what they made. Absent when there are none."
           },
           "diff": {
             "type": "array",

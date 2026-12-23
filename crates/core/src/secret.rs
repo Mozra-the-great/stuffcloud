@@ -29,6 +29,7 @@ use zeroize::Zeroizing;
 
 use crate::body::Writable;
 use crate::field::{FieldError, FieldErrorCode, JsonPointer};
+use crate::smtp::Smtp;
 use crate::token::constant_time_eq;
 
 /// The prefix every secret reference must have (ADR 0010 addendum, decision 4).
@@ -248,26 +249,68 @@ pub struct SecretSlot<T> {
     pub field: &'static str,
     /// Reads the field.
     pub get: fn(&T) -> Option<&SecretField>,
-    /// The fields that say to whom the secret is presented (the SMTP host and port). A write that
-    /// keeps a stored secret but changes one of them is refused: whoever may write the settings
-    /// but cannot read the secret could otherwise have it sent to a server of their choice.
+    /// The fields that say to whom the secret is presented and how (the SMTP host, port and
+    /// security). A write that keeps a stored secret but changes one of them is refused: whoever may
+    /// write the settings but cannot read the secret could otherwise have it sent to a server of their
+    /// choice. Their values are authenticated with the ciphertext too ([`bound_values`]), so a change
+    /// in the database makes the secret unusable. [`binding_of`] must know the field.
     pub binding: &'static [&'static str],
+}
+
+/// The value of each field of `binding` in the body of a resource; `None` when the body has no such
+/// field or does not read. The one place that reads what a secret is bound to, for the rule of a write
+/// ([`changed_binding`]) and for what is authenticated ([`bound_values`]).
+fn values_of(body: &str, binding: &[&'static str]) -> Vec<(&'static str, Option<Value>)> {
+    let body = serde_json::from_str::<Value>(body).ok();
+    binding
+        .iter()
+        .map(|field| {
+            let value = body.as_ref().and_then(|body| body.get(field));
+            (*field, value.cloned())
+        })
+        .collect()
 }
 
 /// The fields of `binding` whose value differs between two bodies of a resource. A body that does
 /// not read counts as different in every field.
 #[must_use]
 pub fn changed_binding(before: &str, after: &str, binding: &[&'static str]) -> Vec<&'static str> {
-    let read = |body: &str| serde_json::from_str::<Value>(body).ok();
-    let (before, after) = (read(before), read(after));
-    binding
-        .iter()
-        .copied()
-        .filter(|field| {
-            let old = before.as_ref().and_then(|body| body.get(field));
-            old.is_none() || old != after.as_ref().and_then(|body| body.get(field))
-        })
+    values_of(before, binding)
+        .into_iter()
+        .zip(values_of(after, binding))
+        .filter(|((_, old), (_, new))| old.is_none() || old != new)
+        .map(|((field, _), _)| field)
         .collect()
+}
+
+/// The values of the fields `binding` in the body of a resource as one text, which is authenticated
+/// with the secret ([`crate::keyring::Place::bound`]): compact JSON, a list with `[name, value]` for
+/// each field in the order of `binding`, or `[name]` when the body has none. Two texts are the same
+/// exactly when the names and the values are.
+#[must_use]
+pub fn bound_values(body: &str, binding: &[&'static str]) -> String {
+    let list = values_of(body, binding)
+        .into_iter()
+        .map(|(field, value)| {
+            let name = Value::String(field.to_owned());
+            Value::Array(std::iter::once(name).chain(value).collect())
+        })
+        .collect();
+    Value::Array(list).to_string()
+}
+
+/// The fields a stored secret is bound to ([`SecretSlot::binding`]), by where it is stored: for code
+/// that has the row and not the type of its resource. Empty for a field it does not know; a bound
+/// field that is missing here never opens, because it was encrypted with its own binding.
+#[must_use]
+pub fn binding_of(kind: &str, key: &str, field: &str) -> &'static [&'static str] {
+    if (kind, key) != ("settings", Smtp::GROUP) {
+        return &[];
+    }
+    Smtp::SECRETS
+        .iter()
+        .find(|slot| slot.field == field)
+        .map_or(&[], |slot| slot.binding)
 }
 
 /// The problem of a field that claims a stored secret while there is none.
@@ -529,7 +572,10 @@ mod tests {
     fn a_changed_binding_is_found() {
         let before = r#"{"host":"a","port":1,"from":"x"}"#;
         let changed = |after: &str| changed_binding(before, after, &["host", "port"]);
-        assert!(changed(r#"{"host":"a","port":1,"from":"y"}"#).is_empty());
+        assert_eq!(
+            changed(r#"{"host":"a","port":1,"from":"y"}"#),
+            Vec::<&str>::new()
+        );
         assert_eq!(changed(r#"{"host":"b","port":1}"#), ["host"]);
         assert_eq!(changed(r#"{"host":"a","port":2}"#), ["port"]);
         assert_eq!(changed(r#"{"host":"a"}"#), ["port"]);
@@ -539,7 +585,31 @@ mod tests {
         assert_eq!(changed_binding("", before, &["host"]), ["host"]);
         assert_eq!(changed_binding("", "", &["host"]), ["host"]);
         assert_eq!(changed_binding("{}", "{}", &["host"]), ["host"]);
-        assert!(changed_binding("", "", &[]).is_empty());
+        assert_eq!(changed_binding("", "", &[]), Vec::<&str>::new());
+    }
+
+    #[test]
+    fn the_bound_values_are_one_unambiguous_text() {
+        let binding = ["host", "port"];
+        assert_eq!(
+            bound_values(r#"{"port": 1, "x": 2, "host": "a\"b"}"#, &binding),
+            r#"[["host","a\"b"],["port",1]]"#
+        );
+        assert_eq!(bound_values("{}", &[]), "[]");
+        // Missing, null and a text that looks like the rest of the list are three things.
+        let texts = [
+            "{",
+            r#"{"host":"a"}"#,
+            r#"{"host":"a","port":null}"#,
+            r#"{"host":"a","port":"1"}"#,
+            r#"{"host":"a","port":1}"#,
+            r#"{"host":"a\"],[\"port\",1"}"#,
+        ]
+        .map(|body| bound_values(body, &binding));
+        assert_eq!(texts[0], r#"[["host"],["port"]]"#);
+        for (index, text) in texts.iter().enumerate() {
+            assert!(!texts[..index].contains(text), "{text}");
+        }
     }
 
     #[test]

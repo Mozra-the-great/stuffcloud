@@ -5,7 +5,8 @@ use std::sync::{Arc, Barrier};
 
 use proptest::prelude::*;
 use stuffcloud_core::etag::Condition;
-use stuffcloud_core::keyring::NONCE_BYTES;
+use stuffcloud_core::keyring::{KEY_BYTES, Keyring, NONCE_BYTES, OpenError, key_line};
+use stuffcloud_core::secret::Secret;
 
 use super::*;
 use crate::store::{Change, DeleteOutcome, Written, etag_for};
@@ -235,7 +236,7 @@ fn a_secret_is_deleted_with_its_resource_by_the_schema_too() {
         .unwrap()
         .execute("DELETE FROM resources", [])
         .unwrap();
-    assert!(db.secrets().unwrap().is_empty());
+    assert!(db.secrets().unwrap().is_empty(), "no secret is stored");
 }
 
 #[test]
@@ -304,8 +305,8 @@ fn a_refusal_of_one_field_writes_none_of_them() {
         put(&db, STORED, &both, &at(1)),
         PutOutcome::SecretRefused(SecretRefusal::NothingStored { field: "other" })
     );
-    assert!(db.secrets().unwrap().is_empty());
-    assert!(db.audit_log().unwrap().is_empty());
+    assert!(db.secrets().unwrap().is_empty(), "no secret is stored");
+    assert!(db.audit_log().unwrap().is_empty(), "nothing is audited");
 }
 
 #[test]
@@ -316,7 +317,7 @@ fn a_dry_run_tells_what_would_happen_and_changes_nothing() {
         (would.change, change(&would)),
         (Change::Created, vec![("password", SecretChange::Set)])
     );
-    assert!(db.secrets().unwrap().is_empty());
+    assert!(db.secrets().unwrap().is_empty(), "no secret is stored");
     let real = written(put(&db, STORED, &set(1), &at(1)));
     assert_eq!(would.current.etag, real.current.etag);
     let would = written(put(&db, STORED, &set(2), &dry(2)));
@@ -332,6 +333,7 @@ fn the_tag_covers_every_secret_and_the_body() {
         field: field.to_owned(),
         version,
         set_at: 1,
+        bound: String::new(),
         sealed: sealed("k1", 1),
     };
     assert_eq!(tagged("{}", &[]), "{}");
@@ -339,6 +341,85 @@ fn the_tag_covers_every_secret_and_the_body() {
         tagged("{}", &[secret("a", 1), secret("b", 12)]),
         "{}\na:1\nb:12"
     );
+}
+
+const SERVER: &str = r#"{"host":"smtp.example.com","port":587,"security":"starttls","username":"u","password":{"stored":true},"from":"noreply@example.com","from_name":null}"#;
+
+/// Somebody who can write to the database and has no key (#366): whatever they change about the
+/// server, the stored password does not open any more, wherever it is read.
+#[test]
+fn a_server_changed_in_the_database_makes_the_secret_unusable() {
+    let (_dir, db) = db();
+    let keys = Keyring::parse(&key_line("k1", &[1; KEY_BYTES]).unwrap()).unwrap();
+    let place = Place {
+        kind: KIND,
+        key: KEY,
+        field: "password",
+        bound: r#"[["host","smtp.example.com"],["port",587],["security","starttls"]]"#,
+    };
+    let sealed = keys
+        .seal_with_nonce(
+            [3; NONCE_BYTES],
+            &place,
+            &Secret::new("artificial".to_owned()),
+        )
+        .unwrap();
+    let set = write(SecretAction::Set(sealed));
+    let first = written(put(&db, SERVER, &set, &at(1)));
+    assert_eq!(first.secrets[0].bound, place.bound);
+    // Every way to read it agrees.
+    let state = || {
+        let read = db.get_with_secrets(KIND, KEY).unwrap().unwrap().1;
+        assert_eq!(read, db.secrets().unwrap());
+        assert_eq!(read.len(), 1);
+        let opened = keys.open(&read[0].place(), &read[0].sealed);
+        let batch = db.rewrap_secrets("k1", 0, &dry(2), &|secret| {
+            assert_eq!(*secret, read[0]);
+            Reseal::Current
+        });
+        assert!(batch.is_ok());
+        opened.map(|_value| ())
+    };
+    let change = |body: &str| {
+        let _rows = db
+            .lock()
+            .unwrap()
+            .execute("UPDATE resources SET body = ?1", [body])
+            .unwrap();
+    };
+    assert_eq!(state(), Ok(()));
+    for (from, to) in [
+        ("smtp.example.com", "smtp.example.net"),
+        ("587", "25"),
+        ("587", "587.0"),
+        ("starttls", "none"),
+        (r#""host""#, r#""Host""#),
+        ("{", ""),
+    ] {
+        change(&SERVER.replacen(from, to, 1));
+        assert_eq!(state(), Err(OpenError::Refused), "{from} -> {to}");
+    }
+    // What does not decide where the password goes, and the server as it was.
+    for (from, to) in [(r#""u""#, r#""v""#), ("noreply@", "other@"), ("", "")] {
+        change(&SERVER.replacen(from, to, 1));
+        assert_eq!(state(), Ok(()), "{from} -> {to}");
+    }
+}
+
+/// A secret whose resource is gone although the schema forbids it is still listed, bound to nothing.
+#[test]
+fn a_secret_without_its_resource_is_listed() {
+    let (_dir, db) = db();
+    let _ = put(&db, SERVER, &set(1), &at(1));
+    db.lock()
+        .unwrap()
+        .execute_batch(
+            "PRAGMA foreign_keys = OFF; DELETE FROM resources; PRAGMA foreign_keys = ON;",
+        )
+        .unwrap();
+    let secrets = db.secrets().unwrap();
+    assert_eq!(secrets.len(), 1);
+    assert_eq!(secrets[0].bound, r#"[["host"],["port"],["security"]]"#);
 }
 
 /// Two writers with the tag they both read: one wins, also when only the secret changes.
@@ -378,11 +459,15 @@ fn of_two_parallel_writes_with_if_match_one_fails() {
 }
 
 /// `reseal` as the app does it: the bytes stay recognisable, the key is the new one.
-fn to_k2(secret: &StoredSecret) -> Option<Sealed> {
-    (secret.sealed.key_id != "lost").then(|| Sealed {
-        key_id: "k2".to_owned(),
-        ..secret.sealed.clone()
-    })
+fn to_k2(secret: &StoredSecret) -> Reseal {
+    match secret.sealed.key_id.as_str() {
+        "lost" => Reseal::Failed,
+        "k2" => Reseal::Current,
+        _ => Reseal::Sealed(Sealed {
+            key_id: "k2".to_owned(),
+            ..secret.sealed.clone()
+        }),
+    }
 }
 
 #[test]
@@ -394,14 +479,27 @@ fn encrypting_again_changes_the_ciphertext_and_nothing_else() {
         failed: 0,
         next: None,
     };
-    // Already under the active key.
-    let none = db.rewrap_secrets("k1", 0, &at(2), &|_| panic!("not asked"));
-    assert_eq!(none.unwrap(), nothing);
+    let version = before.secrets[0].version;
+    // Already under the active key: it is looked at, because another key can have the same id.
+    for (answer, failed) in [(Reseal::Current, 0), (Reseal::Failed, 1)] {
+        let did = db.rewrap_secrets("k1", 0, &at(2), &|secret| {
+            assert_eq!(*secret, before.secrets[0]);
+            answer.clone()
+        });
+        let next = Some(version);
+        assert_eq!(
+            did.unwrap(),
+            RewrapBatch {
+                failed,
+                next,
+                ..nothing
+            }
+        );
+    }
     let would = db.rewrap_secrets("k2", 0, &dry(2), &to_k2).unwrap();
     assert_eq!((would.rewrapped, would.failed), (1, 0));
     assert_eq!(db.secrets().unwrap(), before.secrets);
 
-    let version = before.secrets[0].version;
     let did = db.rewrap_secrets("k2", 0, &at(3), &to_k2).unwrap();
     assert_eq!(
         did,
@@ -426,7 +524,13 @@ fn encrypting_again_changes_the_ciphertext_and_nothing_else() {
             .allow(db.get(KIND, KEY).unwrap().unwrap().entity_tag().as_ref())
     );
     // Again: nothing to do.
-    assert_eq!(db.rewrap_secrets("k2", 0, &at(4), &to_k2).unwrap(), nothing);
+    assert_eq!(
+        db.rewrap_secrets("k2", 0, &at(4), &to_k2).unwrap(),
+        RewrapBatch {
+            next: Some(version),
+            ..nothing
+        }
+    );
     assert_eq!(
         db.rewrap_secrets("k2", version, &at(4), &to_k2).unwrap(),
         nothing
@@ -479,11 +583,15 @@ fn many_secrets_take_several_transactions_and_a_stop_between_them_does_no_harm()
     let first = db.rewrap_secrets("k2", 0, &at(2), &to_k2).unwrap();
     assert_eq!((first.rewrapped, first.failed), (REWRAP_BATCH, 0));
     assert_eq!((under("k1"), under("k2")), (1, 100));
-    // A crash here: the next run starts at 0 again and does the rest.
-    let rest = db.rewrap_secrets("k2", 0, &at(3), &to_k2).unwrap();
+    // A crash here: the next run starts at 0 again, finds these done and does the rest.
+    let again = db.rewrap_secrets("k2", 0, &at(3), &to_k2).unwrap();
+    assert_eq!((again.rewrapped, again.failed), (0, 0));
+    assert_eq!(again.next, first.next);
+    let rest = db
+        .rewrap_secrets("k2", again.next.unwrap(), &at(3), &to_k2)
+        .unwrap();
     assert_eq!((rest.rewrapped, rest.failed), (1, 0));
     assert_eq!((under("k1"), under("k2")), (0, 101));
-    // Going on from `next` finds the same rest.
     assert!(rest.next > first.next);
 }
 

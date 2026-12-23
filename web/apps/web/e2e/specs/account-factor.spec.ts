@@ -58,6 +58,7 @@ test('set up from the account, with the keyboard alone', async ({
   await a11y.check(page, 'second factor, password');
   await page.keyboard.press('Enter');
   await expect(page.getByText('Enter your current password.')).toBeVisible();
+  await expect(password(page)).toBeFocused();
   await page.keyboard.type('not it');
   await page.keyboard.press('Enter');
   await expect(page.getByText('This is not your current password.')).toBeVisible();
@@ -140,6 +141,7 @@ test('new recovery codes and turning it off, with a code', async ({
   await page.keyboard.type('654321');
   await page.keyboard.press('Enter');
   await expect(alert(page)).toHaveText('This code does not work. Try a new one.');
+  await expect(code(page)).toBeFocused();
   await page.keyboard.type(ALICE.code);
   await page.keyboard.press('Enter');
   await expect(step(page, 'Save your recovery codes')).toBeFocused();

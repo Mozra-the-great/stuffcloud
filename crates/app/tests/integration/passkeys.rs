@@ -443,7 +443,10 @@ async fn a_registration_that_breaks_a_rule_is_refused() {
         let credential = key.create(&options["public_key"]);
         assert_refused_in_session(&finish(&app, &browser, &options, &credential).await, case);
     }
-    assert!(passkeys_of(&app, &browser).await.is_empty());
+    assert!(
+        passkeys_of(&app, &browser).await.is_empty(),
+        "no passkey is stored"
+    );
     assert_eq!(audited(&app, "passkey.added"), 0);
 }
 
@@ -1326,7 +1329,7 @@ async fn a_removal_needs_a_step_up_and_ends_the_other_sessions() {
     assert_eq!(body["result"], "deleted");
     assert_eq!(body["dry_run"], true);
     assert!(body.get("csrf_token").is_none());
-    assert!(dry.set_cookies().is_empty());
+    assert!(dry.set_cookies().is_empty(), "no cookie is set");
     assert_eq!(app.db.session_count(alice.user.id).unwrap(), 2);
     let gone = delete(&alice.browser, "", None).await;
     let body = ok(&gone, 200);

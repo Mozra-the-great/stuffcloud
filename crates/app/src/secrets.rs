@@ -21,21 +21,25 @@
 //! [`protect_totp`] encrypts the ones from before the key was there, and [`rewrap`] and [`status`]
 //! cover them.
 //!
-//! Messages here name variables, key ids, resources and fields, never a value, a key or a piece of
-//! the key file.
+//! A stored secret is authenticated with the values it is bound to (the server of the SMTP password),
+//! as the settings have them when it is read: a server that was changed in the database, without the
+//! key, makes it unavailable (#366, `stuffcloud_core::secret::bound_values`).
+//!
+//! Messages here name variables, key ids, resources and fields, never a value, a key, a piece of
+//! the key file or its path (somebody may have put the key itself into the variable).
 
 use std::collections::BTreeMap;
 
 use serde::Serialize;
-use stuffcloud_core::body::Writable;
+use stuffcloud_core::body::{Writable, canonical};
 use stuffcloud_core::keyring::{
     KEY_BYTES, Keyring, NONCE_BYTES, OpenError, Place, Sealed, SecretCipher, key_line,
 };
 pub use stuffcloud_core::keyring::{SealFailure, Unavailable};
-use stuffcloud_core::secret::{Secret, SecretField, nothing_stored};
+use stuffcloud_core::secret::{Secret, SecretField, bound_values, nothing_stored};
 use stuffcloud_db::{
-    Database, DbError, SecretAction, SecretChange, SecretEffect, SecretRefusal, SecretWrite,
-    StoredSecret, StoredTotp, TotpForm, TotpRewrap, WriteContext,
+    Database, DbError, Reseal, SecretAction, SecretChange, SecretEffect, SecretRefusal,
+    SecretWrite, StoredSecret, StoredTotp, TotpForm, TotpRewrap, WriteContext,
 };
 use utoipa::ToSchema;
 use zeroize::Zeroizing;
@@ -115,7 +119,7 @@ impl Vault {
                 Ok(text) => (KEY_FILE_VARIABLE, Zeroizing::new(text)),
                 Err(error) => {
                     return Self::invalid(format!(
-                        "{KEY_FILE_VARIABLE}: cannot read the file {path:?}: {}",
+                        "{KEY_FILE_VARIABLE}: cannot read the file it names: {}",
                         error.kind()
                     ));
                 }
@@ -316,6 +320,7 @@ pub fn secret_writes<T: Writable>(
                         kind,
                         key,
                         field: slot.field,
+                        bound: &bound_values(&canonical(document), slot.binding),
                     };
                     SecretAction::Set(vault.seal(&place, secret)?)
                 }
@@ -533,8 +538,10 @@ pub struct RewrapResult {
     /// How many secrets were encrypted (again), the ones of authenticator apps included. One that is already under the active key is not
     /// counted.
     pub rewrapped: u64,
-    /// How many could not be opened with any key of the key file; they are as they were
-    /// (`GET /api/v1/admin/secrets` lists them).
+    /// How many could not be opened with the keys of the key file, the ones under the active key
+    /// included (another key with the same id does not open them); they are as they were.
+    /// `GET /api/v1/admin/secrets` lists the ones of resources and counts the ones of authenticator
+    /// apps. Configure the right key or enter them again.
     pub failed: u64,
     /// Whether the database file may still hold the plain text of secrets of authenticator apps
     /// from before they were encrypted. After a rewrap it is only true when the clean-up did not
@@ -619,7 +626,8 @@ pub fn protect_totp(db: &Database, vault: &Vault, ctx: &WriteContext) -> Result<
 
 /// Encrypts every secret that is not under the active key again under it, TOTP secrets included, in
 /// batches of one transaction each, then removes old plain text from the file. It can be stopped and
-/// repeated at any time.
+/// repeated at any time. The ones that name the active key are opened too and counted as failed when
+/// they do not: a new key that got the id of the old one leaves every secret unusable.
 ///
 /// # Errors
 ///
@@ -640,9 +648,12 @@ pub fn rewrap(
         failed: 0,
         plain_text_in_file: false,
     };
-    let reseal = |stored: &StoredSecret| {
-        let secret = vault.open(stored).ok()?;
-        vault.seal(&stored.place(), &secret).ok()
+    let reseal = |stored: &StoredSecret| match vault.open(stored) {
+        Err(_unavailable) => Reseal::Failed,
+        Ok(_same) if stored.sealed.key_id == active => Reseal::Current,
+        Ok(secret) => vault
+            .seal(&stored.place(), &secret)
+            .map_or(Reseal::Failed, Reseal::Sealed),
     };
     let mut after = Some(0);
     while let Some(version) = after {
@@ -654,7 +665,7 @@ pub fn rewrap(
         after = batch.next;
     }
     let (rewrapped, failed) =
-        rewrap_totp(db, vault, TotpRewrap::NotUnder(active), ctx).map_err(RewrapError::Database)?;
+        rewrap_totp(db, vault, TotpRewrap::All { active }, ctx).map_err(RewrapError::Database)?;
     result.rewrapped = result.rewrapped.saturating_add(rewrapped);
     result.failed = result.failed.saturating_add(failed);
     result.plain_text_in_file = if ctx.dry_run {

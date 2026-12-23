@@ -1,12 +1,13 @@
 import {
   ACCOUNT_PATH,
+  ADMIN_PATH,
   LOGIN_PATH,
   PASSWORD_PATH,
   REGISTER_PATH,
   RESET_PATH,
   SECOND_FACTOR_PATH,
 } from '../account/paths.ts';
-import type { RouteDefinition } from './router/router.svelte.ts';
+import type { RouteDefinition, RouteModule } from './router/router.svelte.ts';
 import { toolPath, type ToolEntry } from './tools.ts';
 
 export interface RouteTable {
@@ -16,6 +17,9 @@ export interface RouteTable {
 
 export const HOME_PATH = '/';
 export const TOOLS_PATH = '/tools';
+
+/** The frame of the admin area; it loads the page of the address itself (#39). */
+const loadAdmin = (): Promise<RouteModule> => import('../admin/Admin.svelte');
 
 /**
  * Every page is a dynamic import (its own chunk). Each tool gets its own route
@@ -38,6 +42,8 @@ export function buildRoutes(tools: readonly ToolEntry[]): RouteTable {
         path: SECOND_FACTOR_PATH,
         load: () => import('../account/second-factor/SecondFactor.svelte'),
       },
+      { id: 'admin', path: ADMIN_PATH, load: loadAdmin },
+      { id: 'admin-page', path: `${ADMIN_PATH}/:page`, load: loadAdmin },
       {
         id: 'register',
         path: REGISTER_PATH,

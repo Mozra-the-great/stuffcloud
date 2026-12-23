@@ -334,11 +334,11 @@ impl Config {
 }
 
 /// Why the file of `STUFFCLOUD_BOOTSTRAP_TOKEN_FILE` gives no secret. The texts never contain what
-/// the file holds.
+/// the file holds, nor the value of the variable: that may be the secret itself (#366).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TokenFileProblem {
     /// It does not exist, as it should be after the first start.
-    Missing(String),
+    Missing,
     /// It cannot be read, is empty or too large, or holds no random secret: the reason.
     Unusable(String),
 }
@@ -346,7 +346,7 @@ pub enum TokenFileProblem {
 impl fmt::Display for TokenFileProblem {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Missing(path) => write!(f, "the file {path:?} does not exist"),
+            Self::Missing => f.write_str("the file it names does not exist"),
             Self::Unusable(reason) => f.write_str(reason),
         }
     }
@@ -425,20 +425,19 @@ impl<E: Environment + ?Sized> Reader<'_, E> {
             (Some(value), None) => Some(Secret(value)),
             (None, Some(path)) => {
                 let contents = self.env.read_file(&path);
-                self.secret_in(&file_variable, &path, contents)
+                self.secret_in(&file_variable, contents)
             }
             (None, None) => None,
         }
     }
 
-    /// The secret in the `contents` of the file `path` that `file_variable` names.
+    /// The secret in the `contents` of the file that `file_variable` names.
     fn secret_in(
         &mut self,
         file_variable: &str,
-        path: &str,
         contents: std::io::Result<String>,
     ) -> Option<Secret> {
-        match file_secret(path, contents) {
+        match file_secret(contents) {
             Ok(secret) => Some(secret),
             Err(problem) => {
                 self.fail(file_variable, problem);
@@ -556,17 +555,18 @@ fn argon2_settings<E: Environment + ?Sized>(reader: &mut Reader<'_, E>) -> Argon
     settings
 }
 
-/// The secret in the `contents` of the file `path`, without its line end.
+/// The secret in the `contents` of the file that a `_FILE` variable names, without its line end.
 ///
 /// # Errors
 ///
-/// What is wrong with the file, never what it holds.
-fn file_secret(path: &str, contents: std::io::Result<String>) -> Result<Secret, String> {
+/// What is wrong with the file, never what it holds, and never its path: somebody may have put the
+/// secret itself into the variable (#366). The caller names the variable.
+fn file_secret(contents: std::io::Result<String>) -> Result<Secret, String> {
     let contents = contents.map_err(|error| {
         if error.kind() == std::io::ErrorKind::FileTooLarge {
-            format!("the file {path:?} is larger than {MAX_SECRET_FILE_BYTES} bytes")
+            format!("the file it names is larger than {MAX_SECRET_FILE_BYTES} bytes")
         } else {
-            format!("cannot read the file {path:?}: {}", error.kind())
+            format!("cannot read the file it names: {}", error.kind())
         }
     })?;
     let value = contents
@@ -574,7 +574,7 @@ fn file_secret(path: &str, contents: std::io::Result<String>) -> Result<Secret, 
         .or_else(|| contents.strip_suffix('\n'))
         .unwrap_or(&contents);
     if value.is_empty() {
-        return Err(format!("the file {path:?} is empty"));
+        return Err("the file it names is empty".to_owned());
     }
     Ok(Secret(value.to_owned()))
 }
@@ -674,7 +674,7 @@ fn bootstrap_token<E: Environment + ?Sized>(
         }
         return (None, None);
     };
-    let (secret, problem) = match token_secret(&path, reader.env.read_file(&path)) {
+    let (secret, problem) = match token_secret(reader.env.read_file(&path)) {
         Ok(secret) => (Some(secret), None),
         Err(problem) => (None, Some(problem)),
     };
@@ -717,17 +717,14 @@ fn bootstrap_token<E: Environment + ?Sized>(
     (token, problem)
 }
 
-/// The token secret in the `contents` of the file `path`.
-fn token_secret(
-    path: &str,
-    contents: std::io::Result<String>,
-) -> Result<ApiSecret, TokenFileProblem> {
+/// The token secret in the `contents` of its file.
+fn token_secret(contents: std::io::Result<String>) -> Result<ApiSecret, TokenFileProblem> {
     if let Err(error) = &contents
         && error.kind() == std::io::ErrorKind::NotFound
     {
-        return Err(TokenFileProblem::Missing(path.to_owned()));
+        return Err(TokenFileProblem::Missing);
     }
-    let text = file_secret(path, contents).map_err(TokenFileProblem::Unusable)?;
+    let text = file_secret(contents).map_err(TokenFileProblem::Unusable)?;
     let secret = ApiSecret::parse(text.expose().as_bytes()).map_err(|error| {
         TokenFileProblem::Unusable(format!("the file holds no API token secret: {error}"))
     })?;
@@ -1281,7 +1278,7 @@ mod tests {
                     .with("STUFFCLOUD_BOOTSTRAP_ADMIN_LOGIN", "root")
                     .with("STUFFCLOUD_BOOTSTRAP_ADMIN_PASSWORD_FILE", "/missing"),
                 vec![
-                    "STUFFCLOUD_BOOTSTRAP_ADMIN_PASSWORD_FILE: cannot read the file \"/missing\": entity not found",
+                    "STUFFCLOUD_BOOTSTRAP_ADMIN_PASSWORD_FILE: cannot read the file it names: entity not found",
                 ],
             ),
         ];
@@ -1494,8 +1491,8 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let missing = base(dir.path()).with("STUFFCLOUD_BOOTSTRAP_TOKEN_FILE", "/missing");
         let problem = token_file_problem(&missing);
-        assert_eq!(problem, TokenFileProblem::Missing("/missing".into()));
-        assert_eq!(problem.to_string(), "the file \"/missing\" does not exist");
+        assert_eq!(problem, TokenFileProblem::Missing);
+        assert_eq!(problem.to_string(), "the file it names does not exist");
         assert_eq!(unusable("the reason").to_string(), "the reason");
         // The other variables are checked all the same.
         assert_eq!(
@@ -1509,7 +1506,36 @@ mod tests {
         );
         assert_eq!(
             token_file_problem(&unreadable),
-            unusable("cannot read the file \"/run/secrets/token\": permission denied")
+            unusable("cannot read the file it names: permission denied")
+        );
+    }
+
+    /// Somebody who puts the secret itself into a `_FILE` variable does not find it in the log (#366).
+    #[test]
+    fn a_secret_in_place_of_a_path_is_never_repeated() {
+        const CANARY: &str = "canary-in-place-of-a-path";
+        let dir = tempfile::tempdir().unwrap();
+        let password = "STUFFCLOUD_BOOTSTRAP_ADMIN_PASSWORD_FILE";
+        let token = "STUFFCLOUD_BOOTSTRAP_TOKEN_FILE";
+        let failures = [
+            std::io::ErrorKind::NotFound,
+            std::io::ErrorKind::PermissionDenied,
+            std::io::ErrorKind::FileTooLarge,
+        ];
+        for kind in failures {
+            let env = |name: &str| FailingFile(base(dir.path()).with(name, CANARY), kind);
+            let error = from_env(&env(password)).unwrap_err().to_string();
+            assert!(error.contains(password), "the variable is named");
+            assert!(!error.contains(CANARY), "the error repeats the value");
+            let problem = token_file_problem(&env(token));
+            assert!(!format!("{problem} {problem:?}").contains(CANARY));
+        }
+        let empty = |name: &str| base(dir.path()).with(name, CANARY).with_file(CANARY, "");
+        assert!(!errors(&empty(password)).concat().contains(CANARY));
+        assert!(
+            !token_file_problem(&empty(token))
+                .to_string()
+                .contains(CANARY)
         );
     }
 
@@ -1538,14 +1564,14 @@ mod tests {
             ProcessEnvironment.read_file(name).unwrap_err().kind(),
             std::io::ErrorKind::NotFound
         );
-        // The message names the file and the limit, not the contents.
+        // The message names the limit, neither the path nor the contents.
         let large = FailingFile(
             base(dir.path()).with("STUFFCLOUD_BOOTSTRAP_TOKEN_FILE", "/f"),
             std::io::ErrorKind::FileTooLarge,
         );
         assert_eq!(
             token_file_problem(&large),
-            unusable("the file \"/f\" is larger than 4096 bytes")
+            unusable("the file it names is larger than 4096 bytes")
         );
     }
 
@@ -1599,7 +1625,7 @@ mod tests {
         }
         assert_eq!(
             token_file_problem(&with_file("\n")),
-            unusable("the file \"/run/secrets/token\" is empty")
+            unusable("the file it names is empty")
         );
         assert_eq!(
             errors(
@@ -1693,14 +1719,14 @@ mod tests {
         let missing = MapEnvironment::default().with("STUFFCLOUD_X_FILE", "/nope");
         assert_eq!(
             read(&missing).1,
-            vec!["STUFFCLOUD_X_FILE: cannot read the file \"/nope\": entity not found"]
+            vec!["STUFFCLOUD_X_FILE: cannot read the file it names: entity not found"]
         );
         let empty = MapEnvironment::default()
             .with("STUFFCLOUD_X_FILE", "/e")
             .with_file("/e", "\n");
         assert_eq!(
             read(&empty).1,
-            vec!["STUFFCLOUD_X_FILE: the file \"/e\" is empty"]
+            vec!["STUFFCLOUD_X_FILE: the file it names is empty"]
         );
     }
 

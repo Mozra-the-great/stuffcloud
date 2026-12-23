@@ -4,9 +4,12 @@ import {
   INVITATION,
   RECOVERY_CODES,
   RESET_LINK,
+  SMTP,
+  SMTP_PASSWORD,
   TOTP_SECRET,
 } from '../support/account-api.ts';
 import { expect, test } from '../support/fixtures.ts';
+import type { RecordedRequest } from '../support/network.ts';
 import {
   cacheNames,
   serveBuildCopy,
@@ -18,7 +21,8 @@ import {
 // goes into the body of one request and nowhere else. The tests run against their own copy of the build, so
 // the log of the server shows what the page, the browser and the service worker really sent.
 // The secret of an authenticator app and the recovery codes (#347) are searched for in the same places: they
-// arrive in an answer, are on the page while it shows them, and leave with it.
+// arrive in an answer, are on the page while it shows them, and leave with it. The password of the mail server
+// (#39, #152) is typed in: it goes into the body of the write, and nothing brings it back.
 
 const NEXT = 'another long phrase';
 
@@ -192,6 +196,13 @@ const ONCE: readonly string[] = [
   ...RECOVERY_CODES,
 ];
 
+/** Everything about the requests as text; a body is a buffer, which JSON would write as numbers. */
+function sent(requests: readonly RecordedRequest[]): string {
+  return JSON.stringify(
+    requests.map((request) => ({ ...request, body: request.body?.toString('utf8') })),
+  );
+}
+
 function expectNone(text: string): void {
   for (const secret of ONCE) {
     expect(text).not.toContain(secret);
@@ -250,7 +261,7 @@ test('the secret of an authenticator app and the recovery codes leave with the p
   expectNone(await traces(page));
 
   // Nobody was sent them: they only ever came from the server.
-  expectNone(JSON.stringify(net.requests));
+  expectNone(sent(net.requests));
   expectNone(JSON.stringify(server().requests()));
   expectNone(messages.join('\n'));
   expect(api.writes()).toEqual([
@@ -258,4 +269,63 @@ test('the secret of an authenticator app and the recovery codes leave with the p
     'POST /account/totp',
     'POST /account/totp/confirm',
   ]);
+});
+
+test('the password of the mail server is only in the write that stores it', async ({
+  page,
+  api,
+  net,
+}) => {
+  api.signedIn = true;
+  api.fresh = true;
+  api.role = 'admin';
+  api.write('smtp', SMTP);
+  const messages: string[] = [];
+  page.on('console', (message) => messages.push(message.text()));
+  await page.goto('/');
+  await waitForServiceWorker(page);
+  await page.goto('/admin/mail');
+  const choice = page.getByRole('radio', { name: /^Enter a password/ });
+  const typed = page.getByLabel('New password');
+  const clean = async (): Promise<void> => {
+    expect(await traces(page)).not.toContain(SMTP_PASSWORD);
+  };
+  await choice.check();
+  await typed.fill(SMTP_PASSWORD);
+  // The search finds it in the field, and the document around the field does not have it.
+  expect(await traces(page)).toContain(SMTP_PASSWORD);
+  expect(await page.content()).not.toContain(SMTP_PASSWORD);
+
+  // Another choice, leaving the page and "back" forget it.
+  await page.getByRole('radio', { name: /^Keep the stored password/ }).check();
+  await clean();
+  await choice.check();
+  await typed.fill(SMTP_PASSWORD);
+  await page.getByRole('link', { name: 'Back to the admin area' }).click();
+  await expect(page.getByRole('link', { name: 'Mail server' })).toBeVisible();
+  await clean();
+  await page.goBack();
+  await expect(choice).toBeVisible();
+  await clean();
+
+  await choice.check();
+  await typed.fill(SMTP_PASSWORD);
+  await page.getByRole('button', { name: 'Preview' }).click();
+  await expect(page.getByRole('table')).toContainText('A new password');
+  expect(await page.content()).not.toContain(SMTP_PASSWORD);
+  await page.getByRole('button', { name: 'Save' }).click();
+  await expect(page.getByText('Saved.')).toBeVisible();
+  await clean();
+  await page.reload();
+  await expect(choice).toBeVisible();
+  await clean();
+
+  const carriers = net.requests.filter((request) => sent([request]).includes(SMTP_PASSWORD));
+  expect(carriers.every(({ url }) => !url.includes(SMTP_PASSWORD))).toBe(true);
+  expect(carriers.map(({ method, url }) => `${method} ${new URL(url).pathname}`)).toEqual([
+    'PUT /api/v1/settings/smtp',
+    'PUT /api/v1/settings/smtp',
+  ]);
+  expect(messages.join('\n')).not.toContain(SMTP_PASSWORD);
+  expect(JSON.stringify(server().requests())).not.toContain(SMTP_PASSWORD);
 });

@@ -95,6 +95,7 @@ const SUBDOMAIN_ATTACKS: &[&str] = &[
     "wpad",
     "autodiscover",
     "mta-sts",
+    "openpgpkey",
     "a.b",
     "a_b",
     "-ab",
@@ -1113,6 +1114,7 @@ fn a_pending_authenticator_that_nobody_confirms_runs_out() {
 /// rhythm, no 24 hours hold more than `CAP_WRONG_CODES` checked wrong codes of the app.
 #[test]
 fn an_owner_who_logs_in_often_does_not_give_a_guesser_a_new_budget() {
+    use std::collections::VecDeque;
     use stuffcloud_core::second_factor::{
         CAP_WINDOW_MS, CAP_WRONG_CODES, Standing, in_window, next_failures, standing,
     };
@@ -1135,7 +1137,10 @@ fn an_owner_who_logs_in_often_does_not_give_a_guesser_a_new_budget() {
                 next_login = next_login.saturating_add(rhythm);
             }
             let open = standing(in_a_row, last, now) == Standing::Open;
-            let held_back = capped && in_window(&checked, now).wait_ms.is_some();
+            // Only the newest ones, as the store reads them. All of them at every minute is work that
+            // Miri does not finish in an hour (#372).
+            let newest = checked.len().saturating_sub(CAP_WRONG_CODES);
+            let held_back = capped && in_window(&checked[newest..], now).wait_ms.is_some();
             if open && !held_back {
                 in_a_row = next_failures(in_a_row);
                 last = now;
@@ -1145,18 +1150,22 @@ fn an_owner_who_logs_in_often_does_not_give_a_guesser_a_new_budget() {
         }
         checked
     };
-    // The most checked codes in any 24 hours that start at one of them.
+    // The most checked codes in any 24 hours that end with one of them. `checked` is in ascending
+    // order, so one pass is enough (comparing all pairs is also too much for Miri).
     let busiest_day = |checked: &[i64]| -> usize {
-        checked
-            .iter()
-            .map(|start| {
-                checked
-                    .iter()
-                    .filter(|at| **at >= *start && **at < start.saturating_add(DAY))
-                    .count()
-            })
-            .max()
-            .unwrap_or(0)
+        let mut day = VecDeque::new();
+        let mut most = 0;
+        for at in checked {
+            day.push_back(*at);
+            while day
+                .front()
+                .is_some_and(|first| first.saturating_add(DAY) <= *at)
+            {
+                let _too_old = day.pop_front();
+            }
+            most = most.max(day.len());
+        }
+        most
     };
     for rhythm in [HOUR, 8 * HOUR, DAY] {
         let free = guesses(rhythm, false);
@@ -1165,12 +1174,12 @@ fn an_owner_who_logs_in_often_does_not_give_a_guesser_a_new_budget() {
         // The cap is what binds: without it the owner's logins are a budget of their own.
         assert!(busiest_day(&free) > CAP_WRONG_CODES, "{rhythm}");
         assert!(capped.len() < free.len(), "{rhythm}");
+        // Three logins a day: at least 40 guesses a day without the cap, 10 with it.
+        if rhythm == 8 * HOUR {
+            assert!(busiest_day(&free) >= 40);
+            assert_eq!(busiest_day(&capped), CAP_WRONG_CODES);
+        }
     }
-    // Three logins a day: at least 40 guesses a day without the cap, 10 with it.
-    let free = guesses(8 * HOUR, false);
-    let capped = guesses(8 * HOUR, true);
-    assert!(busiest_day(&free) >= 40);
-    assert_eq!(busiest_day(&capped), CAP_WRONG_CODES);
 }
 
 /// Texts that look like an API token secret but are not one (A-08): the bare hex of a session

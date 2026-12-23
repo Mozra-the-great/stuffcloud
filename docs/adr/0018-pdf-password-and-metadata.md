@@ -1,6 +1,7 @@
 # ADR 0018: PDF passwords and metadata: qpdf as WebAssembly, pdf-lib for metadata
 
-- Status: Accepted (decision 6, removing a password: addendum 2026-12-08)
+- Status: Accepted (decision 6, removing a password: addendum 2026-12-08; the Content-Security-Policy this tool
+  needs, a correction of an open point: addendum 2026-12-23)
 - Date: 2026-12-04
 - Decided in: issue [#17](https://github.com/Mozra-the-great/stuffcloud/issues/17) (T-12),
   [SPEC 7](../SPEC.md#7-toolbox)
@@ -186,3 +187,17 @@ restrictions.
   opened the file, no report requested), qpdf failing to write or leaving the copy encrypted, the form in
   both languages' flow (component tests) and the end-to-end spec in Chromium and Firefox with pdf.js reading
   the result.
+
+## Addendum 2026-12-23: the Content-Security-Policy this tool needs
+
+The open point above says that the password tool will need `worker-src blob:`. Measurement shows otherwise
+([#378](https://github.com/Mozra-the-great/stuffcloud/issues/378)): the end-to-end spec `pdf-protect` passes in Chromium
+with `worker-src 'self'`, and fails without `connect-src blob:`.
+
+- **Why.** The worker is a file of the build. The WebAssembly of qpdf is what goes behind a `blob:` address
+  (`src/tools/pdf-protect/load.ts`), and the worker fetches it from there; a fetch is governed by `connect-src`.
+- **What the tool needs:** `script-src 'self' 'wasm-unsafe-eval'`, `worker-src 'self'`, `connect-src 'self' blob:`. A `blob:`
+  address is local to the browser, so "nothing leaves the browser" still holds.
+- **Not measured:** Firefox. The header set of the whole app is decided in H-01
+  ([#45](https://github.com/Mozra-the-great/stuffcloud/issues/45)) and proven by the end-to-end suite in both browsers when
+  it is switched on ([#47](https://github.com/Mozra-the-great/stuffcloud/issues/47)).

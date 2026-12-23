@@ -451,7 +451,7 @@ Connection: close
             (
                 vec![(name, other.to_str().unwrap())],
                 false,
-                "it does not decrypt (another key with the same id, or changed bytes)",
+                "it does not decrypt (another key with the same id, stored bytes or a server changed in the database, or an older format)",
             ),
         ] {
             let port = free_port();

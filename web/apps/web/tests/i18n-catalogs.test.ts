@@ -61,6 +61,9 @@ function scopeNameOf(path: string): string | undefined {
   if (parts[0] === 'account') {
     return 'pages/account';
   }
+  if (parts[0] === 'admin') {
+    return 'pages/admin';
+  }
   return parts[0] === 'pdf' ? 'shared/pdf' : undefined;
 }
 
@@ -130,6 +133,7 @@ describe('tool catalogues', () => {
     expect(names).toContain('tools/base64');
     expect(names).toContain('pages/account');
     expect(names).toContain('pages/second-factor');
+    expect(names).toContain('pages/admin');
   });
 
   it.each(names)('%s has the same keys in every language and consistent messages', (name) => {
@@ -228,6 +232,7 @@ describe('no hard-coded UI strings in the app shell', () => {
     ...sourceFiles(join(srcRoot, 'app'), ['.svelte']),
     ...sourceFiles(join(srcRoot, 'tools'), ['.svelte']),
     ...sourceFiles(join(srcRoot, 'account'), ['.svelte']),
+    ...sourceFiles(join(srcRoot, 'admin'), ['.svelte']),
   ];
 
   it('covers the shell components', () => {

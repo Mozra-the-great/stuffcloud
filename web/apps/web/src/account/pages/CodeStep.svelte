@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Button, Input } from '@mozra-the-great/kern';
+  import { Button, CodeField, Input } from '@mozra-the-great/kern';
   import { tick, untrack } from 'svelte';
   import { t, type AccountKey } from '../../i18n/pages/account.ts';
   import type { StepMethod } from '../answers.ts';
@@ -125,15 +125,13 @@
   <h2 id={headingId}>{t('login.secondStep')}</h2>
   {#key asked}
     {#if asked === 'totp'}
-      <Input
+      <CodeField
         label={t('login.totp')}
         hint={t('login.totpHint')}
         error={malformed ? t('login.totpForm') : ''}
         name="code"
-        autocomplete="one-time-code"
-        inputmode="numeric"
-        placeholder="000-000"
-        oninput={() => {
+        groups={[3, 3]}
+        onchange={() => {
           malformed = false;
         }}
         bind:value={text}

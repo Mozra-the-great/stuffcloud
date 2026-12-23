@@ -878,8 +878,8 @@ zones:
   finder squares, mascot in the centre); the stuffcloud style needs error-correction
   level H and an automatic scan test, falling back to raw.
 - Destructive actions (delete site) need a typed confirmation; the 2FA code field is
-  shown as `000-000` over one real input (until kern has such a field, kern#246: a plain input with
-  that placeholder).
+  shown as `000-000` over one real input (kern's `CodeField`); it sends nothing by itself when the last
+  digit is there.
 - Accessibility: WCAG 2.2 AA contrast, full keyboard use, visible focus,
   `prefers-reduced-motion` disables all animation, decorative mascots are
   `aria-hidden`, touch targets >= 44 px. The checks (axe on every state in CI, keyboard map,

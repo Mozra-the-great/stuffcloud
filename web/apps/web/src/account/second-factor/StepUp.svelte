@@ -227,7 +227,7 @@
     align-items: flex-start;
     gap: var(--k-space-5);
     width: 100%;
-    max-width: var(--sc-form-width);
+    max-width: var(--k-width-form);
   }
 
   h2,

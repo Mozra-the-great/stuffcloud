@@ -43,11 +43,14 @@
 
   ol {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(min(100%, calc(var(--sc-form-width) / 2)), 1fr));
+    grid-template-columns: repeat(
+      auto-fit,
+      minmax(min(100%, calc(var(--k-width-content) / 3)), 1fr)
+    );
     gap: var(--k-space-2) var(--k-space-6);
     margin: 0;
     padding-left: var(--k-space-6);
-    max-width: var(--sc-content-width);
+    max-width: var(--k-width-content);
   }
 
   code {

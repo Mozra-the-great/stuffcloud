@@ -156,7 +156,7 @@
     display: flex;
     flex-direction: column;
     gap: var(--k-space-4);
-    max-width: 760px;
+    max-width: var(--k-width-content);
   }
 
   .heading {
@@ -181,7 +181,7 @@
 
   .note {
     margin: 0;
-    max-width: 760px;
+    max-width: var(--k-width-content);
     font: 13px/1.5 var(--k-font-mono);
     color: var(--k-fg-muted);
   }

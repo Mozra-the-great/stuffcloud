@@ -56,10 +56,12 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
+      # Depth 2: the merge commit of a pull request and its parents, for "Changelog fragments".
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 2
 
       # Labels-as-code tests (opt-in set, see .github/labels.json). Runs only while
       # the set is present. Standard library only: the runner's python3 is enough.
@@ -91,6 +93,24 @@ jobs:
         env:
           STUFFCLOUD_FORBIDDEN_DOMAINS: ${{ secrets.STUFFCLOUD_FORBIDDEN_DOMAINS || vars.STUFFCLOUD_FORBIDDEN_DOMAINS }}
         run: python3 scripts/ci/check_operator_domains.py
+
+      # Changelog fragments (changelog.d/README.md): every fragment parses, always. A pull request
+      # also adds or changes one and leaves CHANGELOG.md alone, except Dependabot's and the
+      # `chore/release-*` and `chore/changelog-*` branches. The checkout is the merge commit, its
+      # first parent is the tip of main it was merged with: the difference is the pull request.
+      # Without a second parent the checkout is something else, and the step fails.
+      - name: Changelog fragments
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          HEAD_REF: ${{ github.head_ref }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT_NAME" = "pull_request" ]; then
+            git rev-parse --verify --quiet 'HEAD^2' > /dev/null || { echo "::error::HEAD is not the merge commit of the pull request"; exit 1; }
+            python3 scripts/ci/changelog.py check --base 'HEAD^1' --branch="$HEAD_REF"
+          else
+            python3 scripts/ci/changelog.py check
+          fi
 
   # ── Rust: formatting ───────────────────────────────────────────────────────
   fmt:
@@ -793,7 +813,7 @@ jobs:
 
   # ── Frontend (web/): mutation testing of the TypeScript logic (#162, ADR 0007) ─────────────
   # Like `mutants` for the Rust code: a surviving mutant is a missing test. StrykerJS mutates the
-  # scoped .ts files of this change (web/apps/web/src/tools, src/pdf and src/images, web/packages/tools/src;
+  # scoped .ts files of this change (web/apps/web/src/tools, src/pdf, src/images and src/account, web/packages/tools/src;
   # scope and exclusions with their reasons in web/stryker.shared.mjs and the stryker.config.mjs
   # of each package) and reruns only the Vitest tests that cover the mutated line;
   # `thresholds.break: 100` fails the job on any survivor, so a file a PR touches must be clean.

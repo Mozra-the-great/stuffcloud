@@ -167,6 +167,49 @@ test.describe('offline use', () => {
   });
 });
 
+test.describe('the API', () => {
+  // The page calls the API by hand here, on the home page: that is what the check forbids.
+  test.use({ enforcePrivacy: false });
+
+  test('is never answered from a cache and never put into one', async ({ page }) => {
+    await openHome(page);
+    await waitForServiceWorker(page);
+    const cache = await ownCache(page);
+    // This server answers an API path with the index page, a `200` without `no-store`: an answer the
+    // worker could store, so only its rule for `/api/` keeps it out.
+    const ask = (path: string): Promise<string> =>
+      page.evaluate(
+        (target) =>
+          fetch(target).then(
+            (response) => String(response.status),
+            () => 'failed',
+          ),
+        path,
+      );
+    const paths = ['/api/v1/auth/session', '/api/v1/features', '/api'];
+    for (const path of paths) {
+      expect(await ask(path), path).toBe('200');
+      expect(await ask(path), `${path} again`).toBe('200');
+    }
+    // Every question reached the server ...
+    for (const path of paths) {
+      const asked = server()
+        .requests()
+        .filter((request) => request.target === path);
+      expect(asked.length, path).toBeGreaterThanOrEqual(2);
+    }
+    // ... and nothing of it stayed, in any cache of the origin.
+    for (const name of await cacheNames(page)) {
+      expect((await cachedPaths(page, name)).filter((path) => path.startsWith('/api'))).toEqual([]);
+    }
+    expect(await cacheNames(page)).toEqual([cache]);
+    await goOffline(page);
+    for (const path of paths) {
+      expect(await ask(path), `${path} offline`).toBe('failed');
+    }
+  });
+});
+
 test.describe('a new deployment', () => {
   test('replaces the old cache with the cache of the new build', async ({ page }) => {
     await openHome(page);

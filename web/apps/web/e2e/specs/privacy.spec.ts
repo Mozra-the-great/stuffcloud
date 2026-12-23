@@ -167,6 +167,51 @@ test.describe('the check can fail', () => {
     });
   });
 
+  test.describe('a tool that calls the API', () => {
+    // Without the offline worker, for the same reason as above: the page's own request is checked.
+    test.use({ serviceWorkers: 'block' });
+
+    test('is caught, also in a test whose account pages may call it', async ({
+      page,
+      api,
+      net,
+    }) => {
+      // The account pages may: nothing is wrong so far, and the mocked API has answered.
+      await page.goto('/login');
+      await expect(page.getByRole('heading', { level: 1, name: 'Sign in' })).toBeVisible();
+      await expect.poll(() => api.operations()).toEqual(['GET /auth/session']);
+      net.assertClean();
+
+      // The same page load goes on to a tool, which sends the very same request.
+      await page.getByRole('link', { name: 'Tools' }).first().click();
+      await page.getByRole('link', { name: /^Leaky tool/ }).click();
+      const file = sampleFile('secret.bin', 300, 0x44444444);
+      await page.locator('input[type="file"]').setInputFiles(file);
+      await expect(page.getByTestId('leak-status')).toHaveText('ready');
+      net.assertClean();
+      await page.getByRole('button', { name: 'Call the API' }).click();
+      await expect(page.getByTestId('leak-status')).toHaveText('sent api');
+
+      await expect.poll(() => api.operations()).toHaveLength(2);
+      const found = net.violations();
+      expect(found.map((violation) => violation.rule)).toEqual(['path']);
+      expect(found[0]?.detail).toBe('/api/v1/auth/session is not under /assets/ (fetch)');
+      expect(() => {
+        net.assertClean();
+      }).toThrow(/the page sent something it must not/);
+    });
+
+    test('is caught from a page opened on the tool directly', async ({ page, api, net }) => {
+      await page.goto('/tools/leaky-tool');
+      await page
+        .locator('input[type="file"]')
+        .setInputFiles(sampleFile('secret.bin', 300, 0x44444444));
+      await page.getByRole('button', { name: 'Call the API' }).click();
+      await expect.poll(() => api.operations()).toEqual(['GET /auth/session']);
+      expect(net.violations().map((violation) => violation.rule)).toEqual(['path']);
+    });
+  });
+
   test('a clean run on the same tool is not flagged', async ({ page, context, baseURL, net }) => {
     await blockLeaks(context, new URL(baseURL ?? '').origin);
     const file = sampleFile('secret.bin', 3_000, 0x44444444);

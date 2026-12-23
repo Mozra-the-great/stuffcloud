@@ -178,6 +178,11 @@ describe('tool context', () => {
   it('refuses to be read without a provider', async () => {
     const { default: Probe } = await import('./ContextProbe.svelte');
     const { render } = await import('@testing-library/svelte');
-    expect(() => render(Probe)).toThrow('getTools() needs a parent that called provideTools()');
+    expect(() => render(Probe, { read: 'tools' })).toThrow(
+      'getTools() needs a parent that called provideTools()',
+    );
+    expect(() => render(Probe, { read: 'navigate' })).toThrow(
+      'getNavigate() needs a parent that called provideNavigate()',
+    );
   });
 });

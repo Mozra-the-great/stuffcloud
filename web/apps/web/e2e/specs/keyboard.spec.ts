@@ -210,6 +210,8 @@ test.describe('the header and the menu', () => {
       // kern's Navbar moves the focus into the panel it opened by keyboard (the panel comes before the button).
       await expect(page.locator('header').getByRole('link', { name: 'Tools' })).toBeFocused();
       await page.keyboard.press('Tab');
+      await expect(page.locator('header').getByRole('link', { name: 'Account' })).toBeFocused();
+      await page.keyboard.press('Tab');
       await expect(
         page.locator('header').getByRole('button', { name: /Search tools/ }),
       ).toBeFocused();

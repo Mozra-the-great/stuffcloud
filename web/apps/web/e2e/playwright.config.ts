@@ -16,7 +16,12 @@ if (process.env['PLAYWRIGHT_DISABLE_SERVICE_WORKER_NETWORK'] !== undefined) {
 }
 process.env['PW_EXPERIMENTAL_SERVICE_WORKER_NETWORK_EVENTS'] = '1';
 
-const PORT = 4173;
+// `E2E_PORT` is for a machine that runs the suite of two checkouts at once: a second run on the same port
+// would test the build the first one serves (`reuseExistingServer`).
+const PORT = Number(process.env['E2E_PORT'] ?? '4173');
+if (!Number.isInteger(PORT) || PORT < 1024 || PORT > 65_535) {
+  throw new Error('E2E_PORT must be a port number from 1024 to 65535');
+}
 const BASE_URL = `http://127.0.0.1:${String(PORT)}`;
 
 if (!existsSync(resolve(E2E_DIST, 'index.html'))) {

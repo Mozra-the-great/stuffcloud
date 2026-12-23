@@ -71,7 +71,7 @@ key (WCAG 2.1.4); the one global shortcut uses a modifier.
 - **Landmarks**: `header` (banner), `nav` (main navigation, categories), `main`, `footer`
   (contentinfo), the search form (`role="search"`) and the notification region.
 - **One `h1` per page**, the page's name; it is also the target of the focus move (below).
-- **Header**: brand link, Tools, search button (`Ctrl+K`), language switch and, while a season set is
+- **Header**: brand link, Tools, Account, search button (`Ctrl+K`), language switch and, while a season set is
   active (SPEC 12), kern's season button (`aria-expanded`; `Enter` opens its card with the facts and the
   switch that hides the decoration, `Esc` closes it and returns focus to the button). On a phone the links,
   the language switch and the season button sit behind the menu button, which is the only header stop. The
@@ -111,6 +111,11 @@ key (WCAG 2.1.4); the one global shortcut uses a modifier.
 - **Tool results**: when a tool replaces content the visitor is looking at (an error page, a result
   panel that takes the place of the form), move focus to the new content's heading; when it only
   adds a result next to the controls, announce it in a live region and leave focus where it is.
+- **Sign-in** (`/login`): the second step takes the place of the password form in answer to the visitor's own
+  submit, so the focus goes into its one field, and to the login name after "Start again". A missing field takes
+  the focus on submit; after wrong credentials it is in the emptied password field. The message is one
+  `role="alert"` region that is on the page from the start and is emptied before each attempt, so the same message is
+  read again. When a button was disabled during a request, it gets the focus back.
 - **Focus is visible and not covered**: every focusable element shows an outline or ring
   (`theme.css`, `:focus-visible`); sticky or fixed elements never sit on top of the focused one.
 

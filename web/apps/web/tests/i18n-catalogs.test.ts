@@ -29,8 +29,13 @@ function sourceFiles(dir: string, extensions: readonly string[]): string[] {
   });
 }
 
-/** The shell catalogue and the catalogues of the tools (`i18n/tools`, `i18n/shared`) are data, not users. */
-const CATALOGUE_DIRECTORIES: ReadonlySet<string> = new Set(['messages', 'tools', 'shared']);
+/** The shell catalogue and the other catalogues (`i18n/tools`, `i18n/shared`, `i18n/pages`) are data, not users. */
+const CATALOGUE_DIRECTORIES: ReadonlySet<string> = new Set([
+  'messages',
+  'tools',
+  'shared',
+  'pages',
+]);
 
 /** App code that uses messages: everything except the catalogues, the base components and the gallery. */
 function isAppSource(path: string): boolean {
@@ -49,6 +54,9 @@ function scopeNameOf(path: string): string | undefined {
   const parts = relative(srcRoot, path).split(sep);
   if (parts[0] === 'tools' && parts[1] !== undefined && `tools/${parts[1]}` in SCOPES) {
     return `tools/${parts[1]}`;
+  }
+  if (parts[0] === 'account') {
+    return 'pages/account';
   }
   return parts[0] === 'pdf' ? 'shared/pdf' : undefined;
 }
@@ -117,6 +125,7 @@ describe('tool catalogues', () => {
     expect(names.length).toBeGreaterThan(20);
     expect(names).toContain('shared/pdf');
     expect(names).toContain('tools/base64');
+    expect(names).toContain('pages/account');
   });
 
   it.each(names)('%s has the same keys in every language and consistent messages', (name) => {
@@ -210,10 +219,11 @@ describe('no hard-coded UI strings in the app shell', () => {
     expect(violations('<input aria-label={t("a")} />')).toEqual([]);
   });
 
-  // The shell and every tool page: a tool's own text goes through the catalogues as well.
+  // The shell, the account pages and every tool page: a tool's own text goes through the catalogues as well.
   const components = [
     ...sourceFiles(join(srcRoot, 'app'), ['.svelte']),
     ...sourceFiles(join(srcRoot, 'tools'), ['.svelte']),
+    ...sourceFiles(join(srcRoot, 'account'), ['.svelte']),
   ];
 
   it('covers the shell components', () => {

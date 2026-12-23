@@ -8,7 +8,13 @@ export default {
   mutate: scope(
     import.meta.dirname,
     // The TypeScript logic of the tools and of what the PDF, image and WASM tools share (ADR 0004, 0012, 0013, 0018, 0019).
-    ['src/tools/*/**/*.ts', 'src/pdf/**/*.ts', 'src/images/**/*.ts', 'src/wasm/**/*.ts'],
+    [
+      'src/tools/*/**/*.ts',
+      'src/pdf/**/*.ts',
+      'src/images/**/*.ts',
+      'src/wasm/**/*.ts',
+      'src/account/**/*.ts',
+    ],
     [
       // A test is the check, not the subject.
       /\.test\.ts$/,

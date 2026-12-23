@@ -7,10 +7,10 @@ interface ScopeModule {
   readonly messages: MessageScope<string>;
 }
 
-/** Every scope of the tools, by its path under `src/i18n/` (`tools/base64`, `shared/pdf`). */
+/** Every scope of the tools and of the account pages, by its path under `src/i18n/` (`tools/base64`, `shared/pdf`, `pages/account`). */
 export const SCOPES: Readonly<Record<string, MessageScope<string>>> = Object.fromEntries(
   Object.entries(
-    import.meta.glob<ScopeModule>('../src/i18n/{tools,shared}/*.ts', { eager: true }),
+    import.meta.glob<ScopeModule>('../src/i18n/{tools,shared,pages}/*.ts', { eager: true }),
   ).map(([path, module]) => [
     path.replace(/^.*\/i18n\//, '').replace(/\.ts$/, ''),
     module.messages,

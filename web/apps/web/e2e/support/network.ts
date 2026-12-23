@@ -11,6 +11,11 @@ export interface RecordedRequest {
   readonly body: Buffer | null;
   /** Sent by the service worker (its own fetches), not by a page or a page's worker. */
   readonly serviceWorker: boolean;
+  /**
+   * The address of the page (its main frame, not a frame inside it) at the moment of the request;
+   * absent for the service worker, for a page that has no address yet and in the record of a server.
+   */
+  readonly page?: string | undefined;
 }
 
 export type Rule = 'origin' | 'method' | 'body' | 'path' | 'query' | 'content' | 'websocket';
@@ -100,7 +105,21 @@ export const SHELL_PAGE = '/';
  */
 export const APPEARANCE_SETTING = '/api/v1/settings/appearance';
 
-/** The page that lists the tools; the one route of the app that has a query string in its address. */
+/** The API of the app. */
+export const API_PREFIX = '/api/v1/';
+
+/**
+ * The pages that may talk to the API (#141, ADR 0028), and only in a test that uses the mocked API
+ * (the `api` fixture). A new account page is added here; a tool page never is.
+ */
+export const ACCOUNT_PAGES: readonly string[] = ['/login', '/account'];
+
+/** The login page leads back to one of the account pages; nothing else is put in its address by the app. */
+const LOGIN_QUERIES: ReadonlySet<string> = new Set(
+  ACCOUNT_PAGES.map((path) => `?next=${encodeURIComponent(path)}`),
+);
+
+/** The page that lists the tools; its address may have the category filter as its query string. */
 const TOOLS_PAGE = '/tools';
 
 /** The only query the app itself puts in an address: the category filter of the tool list. */
@@ -111,11 +130,15 @@ const CATEGORY_QUERY = '?category=';
  * `/tools?category=<id>` with `<id>` one of the closed list of categories (SPEC 7). A reload or a
  * deep link of the filtered list sends that address as a document request; a value from a fixed
  * list of seven words cannot carry what a person put into a tool. Anything else, a second
- * parameter, another path or an unknown value, is not an address of the app.
+ * parameter, another path or an unknown value, is not an address of the app. The same goes for the
+ * login page: `/login?next=<page>` with `<page>` one of `ACCOUNT_PAGES`, percent-encoded.
  */
 export function isAppAddress(url: URL): boolean {
   if (url.search === '') {
     return true;
+  }
+  if (url.pathname === '/login') {
+    return LOGIN_QUERIES.has(url.search);
   }
   if (url.pathname !== TOOLS_PAGE || !url.search.startsWith(CATEGORY_QUERY)) {
     return false;
@@ -193,6 +216,26 @@ function exempt(request: RecordedRequest, url: URL, navigations: Navigations): b
   return url.pathname === SHELL_PAGE || navigations.take(request.url);
 }
 
+/**
+ * The exemption for the account pages (#141, ADR 0028): a `fetch` of a page whose own address is one of
+ * `ACCOUNT_PAGES`, to `/api/v1/…` of the same origin, without a query string. It may be a write with a
+ * body. A tool page, a frame inside one, the service worker, another origin, another path and a query
+ * string stay violations, and a watched file must not be in such a request either.
+ */
+function isAccountCall(request: RecordedRequest, url: URL, appOrigin: string): boolean {
+  if (request.serviceWorker || request.resourceType !== 'fetch' || request.page === undefined) {
+    return false;
+  }
+  const page = new URL(request.page);
+  return (
+    page.origin === appOrigin &&
+    ACCOUNT_PAGES.includes(page.pathname) &&
+    url.origin === appOrigin &&
+    url.pathname.startsWith(API_PREFIX) &&
+    url.search === ''
+  );
+}
+
 function decoded(text: string): string {
   try {
     return decodeURIComponent(text);
@@ -216,13 +259,15 @@ function decoded(text: string): string {
  *   or the body.
  * Every request is checked against every rule, so a leak reports every way it was caught.
  * `navigations` are the navigations the pages made (their document requests); a worker request
- * passing one on uses one up.
+ * passing one on uses one up. `accountApi` says that the test runs with the mocked API: then the
+ * calls of the account pages (`isAccountCall`) are free of the `method`, `body` and `path` rules.
  */
 export function inspect(
   request: RecordedRequest,
   appOrigin: string,
   needles: readonly Needle[] = [],
   navigations: Navigations = new Navigations(),
+  accountApi = false,
 ): Violation[] {
   const url = new URL(request.url);
   if (url.protocol === 'data:' || url.protocol === 'blob:') {
@@ -235,10 +280,11 @@ export function inspect(
   if (url.origin !== appOrigin) {
     add('origin', `${url.origin} is not ${appOrigin}`);
   }
-  if (request.method !== 'GET' && request.method !== 'HEAD') {
+  const accountCall = accountApi && isAccountCall(request, url, appOrigin);
+  if (!accountCall && request.method !== 'GET' && request.method !== 'HEAD') {
     add('method', `${request.method} request`);
   }
-  if (request.body !== null && request.body.length > 0) {
+  if (!accountCall && request.body !== null && request.body.length > 0) {
     add('body', `${String(request.body.length)} bytes of body`);
   }
   // A document request of the service worker is no navigation of the page: it is exempt only as one
@@ -253,7 +299,7 @@ export function inspect(
         `a document request carries a query string of ${String(url.search.length)} characters`,
       );
     }
-  } else if (!exempt(request, url, navigations)) {
+  } else if (!accountCall && !exempt(request, url, navigations)) {
     if (!url.pathname.startsWith(ASSET_PREFIX)) {
       const sender = request.serviceWorker ? ', sent by the service worker' : '';
       add(
@@ -328,6 +374,17 @@ export function isIgnoredHost(hostname: string, hosts: readonly string[]): boole
   return hosts.some((host) => name === host || name.endsWith(`.${host}`));
 }
 
+/** The address of the page a request comes from; none for a service worker or a page still opening. */
+function pageOf(request: Request): string | undefined {
+  try {
+    const address = request.frame().page().url();
+    return URL.canParse(address) ? address : undefined;
+  } catch {
+    // Playwright throws when a request belongs to no frame (a service worker) or no page yet.
+    return undefined;
+  }
+}
+
 /** Formats violations for an assertion message. */
 export function describeViolations(violations: readonly Violation[]): string {
   return violations.map((v) => `[${v.rule}] ${v.url} (${v.detail})`).join('\n');
@@ -353,6 +410,7 @@ export class NetworkRecorder {
   readonly #context: BrowserContext;
   readonly #ignored: readonly string[];
   readonly #serverLog: ServerLog | undefined;
+  #accountApi = false;
   readonly #onRequest = (request: Request): void => {
     if (isIgnoredHost(new URL(request.url()).hostname, this.#ignored)) {
       return;
@@ -364,6 +422,7 @@ export class NetworkRecorder {
       headers: request.headers(),
       body: request.postDataBuffer(),
       serviceWorker: request.serviceWorker() !== null,
+      page: pageOf(request),
     });
   };
   readonly #onWebSocket = (socket: WebSocket): void => {
@@ -392,12 +451,17 @@ export class NetworkRecorder {
     this.#needles.push(...fileNeedles(file));
   }
 
+  /** The test runs with the mocked API: the account pages may call it (`isAccountCall`). */
+  allowAccountApi(): void {
+    this.#accountApi = true;
+  }
+
   /** The rules applied to what the browser reported (Playwright's `request` event) and to the WebSockets. */
   browserViolations(): Violation[] {
     const navigations = Navigations.of(this.requests);
     return [
       ...this.requests.flatMap((request) =>
-        inspect(request, this.#appOrigin, this.#needles, navigations),
+        inspect(request, this.#appOrigin, this.#needles, navigations, this.#accountApi),
       ),
       ...this.sockets.map((url): Violation => ({
         rule: 'websocket',

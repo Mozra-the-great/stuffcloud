@@ -522,7 +522,7 @@ mod tests {
     fn written(outcome: PutOutcome) -> Written {
         match outcome {
             PutOutcome::Written(written) => written,
-            other => panic!("{other:?}"),
+            _ => panic!("nothing was written"),
         }
     }
 

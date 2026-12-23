@@ -6,9 +6,10 @@
   import ErrorState from '../../app/ErrorState.svelte';
   import { MASCOT_URLS } from '../../app/mascots.ts';
   import { i18n } from '../../i18n/index.ts';
-  import { t } from '../../i18n/pages/account.ts';
+  import { t, type AccountKey } from '../../i18n/pages/account.ts';
   import { keepingFocus } from '../focus.ts';
-  import { ACCOUNT_PATH, LOGIN_PATH, loginPath } from '../paths.ts';
+  import { readProfile, type Profile } from '../offers.ts';
+  import { ACCOUNT_PATH, LOGIN_PATH, loginPath, PASSWORD_PATH } from '../paths.ts';
   import { sharedSession, type SessionStore, type SignOutResult } from '../session.ts';
 
   interface Props {
@@ -24,6 +25,8 @@
   const hintId = `${uid}-hint`;
   // svelte-ignore state_referenced_locally
   let view = $state.raw(session.view);
+  let profile = $state.raw<Profile | undefined>();
+  let profileMissing = $state(false);
   let unreachable = $state(false);
   let working = $state<Scope | undefined>();
   let failure = $state<'unreachable' | 'refused' | undefined>();
@@ -47,6 +50,9 @@
       unreachable = true;
     } else if (now.kind === 'signed-in') {
       view = now;
+      const found = await readProfile(session);
+      profile = found;
+      profileMissing = found === undefined;
     } else {
       navigate(loginPath(ACCOUNT_PATH), { replace: true });
     }
@@ -58,6 +64,16 @@
       open = false;
     };
   });
+
+  const ROLES: Readonly<Record<Profile['role'], AccountKey>> = {
+    user: 'account.role.user',
+    moderator: 'account.role.moderator',
+    admin: 'account.role.admin',
+  };
+
+  function day(time: string): string {
+    return i18n.date(new Date(time), { dateStyle: 'medium' });
+  }
 
   function report(result: Extract<SignOutResult, { kind: 'signed-out' | 'no-session' }>): void {
     if (result.kind === 'no-session') {
@@ -99,11 +115,25 @@
       <dl>
         <dt>{t('account.signedInAs')}</dt>
         <dd>{view.login}</dd>
+        {#if profile !== undefined}
+          <dt>{t('account.email')}</dt>
+          <dd>{profile.email ?? t('account.noEmail')}</dd>
+          <dt>{t('account.role')}</dt>
+          <dd>{t(ROLES[profile.role])}</dd>
+          <dt>{t('account.created')}</dt>
+          <dd>{day(profile.created_at)}</dd>
+        {/if}
         {#if view.since !== undefined}
           <dt>{t('account.since')}</dt>
           <dd>{i18n.date(view.since, { dateStyle: 'medium', timeStyle: 'short' })}</dd>
         {/if}
       </dl>
+      {#if profileMissing}
+        <p class="hint">{t('account.profileMissing')}</p>
+      {/if}
+      {#if profile?.has_password === true}
+        <p class="hint"><a href={PASSWORD_PATH}>{t('account.changePassword')}</a></p>
+      {/if}
       <div class="actions">
         <Button
           loading={working === 'here'}
@@ -160,5 +190,10 @@
     max-width: 60ch;
     font-size: var(--k-text-sm);
     color: var(--k-fg-muted);
+  }
+
+  p a {
+    text-decoration: underline;
+    text-underline-offset: 3px;
   }
 </style>

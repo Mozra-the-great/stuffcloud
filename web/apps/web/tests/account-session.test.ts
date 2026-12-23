@@ -108,7 +108,7 @@ describe('an answer that is out of date', () => {
     server.on(READ, slow.answer);
     server.on(LEAVE, new Response(null, { status: 204 }));
     const old = session.read();
-    session.rotated(TOKENS.second);
+    session.renew({ csrf_token: TOKENS.second });
     slow.send(signedIn(TOKENS.first));
     await old;
     await session.signOut('here');
@@ -142,7 +142,7 @@ describe('an answer that is out of date', () => {
 
   it('counts again once it was asked after the change', async () => {
     const { server, session } = await inside();
-    session.rotated(TOKENS.second);
+    session.renew({ csrf_token: TOKENS.second });
     server.on(READ, signedOut(TOKENS.third));
     await expect(session.read()).resolves.toEqual({ kind: 'signed-out' });
   });

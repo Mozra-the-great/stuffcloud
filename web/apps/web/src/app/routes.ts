@@ -1,4 +1,10 @@
-import { ACCOUNT_PATH, LOGIN_PATH } from '../account/paths.ts';
+import {
+  ACCOUNT_PATH,
+  LOGIN_PATH,
+  PASSWORD_PATH,
+  REGISTER_PATH,
+  RESET_PATH,
+} from '../account/paths.ts';
 import type { RouteDefinition } from './router/router.svelte.ts';
 import { toolPath, type ToolEntry } from './tools.ts';
 
@@ -21,6 +27,21 @@ export function buildRoutes(tools: readonly ToolEntry[]): RouteTable {
       { id: 'tools', path: TOOLS_PATH, load: () => import('./pages/Tools.svelte') },
       { id: 'login', path: LOGIN_PATH, load: () => import('../account/pages/Login.svelte') },
       { id: 'account', path: ACCOUNT_PATH, load: () => import('../account/pages/Account.svelte') },
+      {
+        id: 'password',
+        path: PASSWORD_PATH,
+        load: () => import('../account/pages/Password.svelte'),
+      },
+      {
+        id: 'register',
+        path: REGISTER_PATH,
+        load: () => import('../account/pages/Register.svelte'),
+      },
+      {
+        id: 'password-reset',
+        path: RESET_PATH,
+        load: () => import('../account/pages/PasswordReset.svelte'),
+      },
       ...tools.map((tool): RouteDefinition => ({
         id: `tool:${tool.id}`,
         path: toolPath(tool.id),

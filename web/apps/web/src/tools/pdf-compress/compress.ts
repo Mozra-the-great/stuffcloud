@@ -6,16 +6,18 @@ import { hasSignature, keyOf, removeUnreachable } from '../../pdf/graph.ts';
 import { fitsInputLimit, MAX_TOTAL_PAGES } from '../../pdf/limits.ts';
 import type { PdfIssue } from '../../pdf/types.ts';
 import type { PictureCodec } from './codec.ts';
-import { candidateOf, maskTargets, rawRaster, type Candidate } from './images.ts';
+import { candidateOf, maskTargets, type Candidate } from './images.ts';
 import { placedSizes, type PlacedSize } from './placements.ts';
 import { PRESETS, SHRINK_MARGIN, type Preset, type PresetId } from './presets.ts';
 import { psnr } from './quality.ts';
+import { indexedRaster, joinInks, rasterOf, rawRaster, readInks } from './samples.ts';
 import type { CompressOutput, Report, Survey, SurveyOutput } from './types.ts';
 
 /**
  * The compression itself, on top of pdf-lib (MIT), in a worker and in unit tests (ADR 0022). It
  * does two things to a file: every picture it can read is shrunk to the resolution of the preset
- * and saved again as a JPEG, when that is clearly smaller and not visibly worse; and the file is
+ * and saved again as a JPEG (one in CMYK without loss, with its inks), when that is clearly smaller
+ * and not visibly worse; and the file is
  * written anew with its objects packed into compressed object streams, without what nothing
  * reaches any more. Pages, text, fonts, links, forms and bookmarks are not touched.
  */
@@ -40,6 +42,7 @@ const CODING_KEYS = [
   'F',
   'FFilter',
   'FDecodeParms',
+  'SMaskInData',
 ] as const;
 
 export interface Deps {
@@ -141,10 +144,113 @@ type Outcome =
   | { readonly kind: 'kept' }
   | undefined;
 
+/** A picture in its new coding. */
+interface Saved {
+  readonly bytes: Uint8Array;
+  readonly filter: 'DCTDecode' | 'FlateDecode';
+  readonly width: number;
+  readonly height: number;
+  readonly psnr: number;
+}
+
+/** The pixels of a picture that is saved as a JPEG, or `undefined` when they are not what the file says. */
+async function readPixels(
+  document: PDFDocument,
+  candidate: Candidate,
+  codec: PictureCodec,
+): Promise<Raster | undefined> {
+  const { stream, coding, components } = candidate;
+  if (coding === 'jpeg') {
+    return codec.decodeJpeg(Uint8Array.from(stream.getContents()));
+  }
+  if (coding === 'jpeg2000') {
+    const samples = await codec.decodeJpeg2000(stream.getContents(), components);
+    return rasterOf(candidate, samples, components);
+  }
+  return coding === 'indexed'
+    ? indexedRaster(candidate, document.context)
+    : rawRaster(candidate, document.context);
+}
+
+/** What a picture becomes at the size and quality of `preset`: `undefined` when it could not be read, and the reason `kept` when the new one is not good enough to use. */
+type Attempt = Saved | 'kept' | undefined;
+
+/** The picture shrunk and saved as a JPEG. */
+async function saveAsJpeg(
+  document: PDFDocument,
+  candidate: Candidate,
+  placed: PlacedSize | undefined,
+  preset: Preset,
+  codec: PictureCodec,
+): Promise<Attempt> {
+  const source = await readable(() => readPixels(document, candidate, codec));
+  // What the stream says about its size must be what the pixels are.
+  if (source?.width !== candidate.width || source.height !== candidate.height) {
+    return undefined;
+  }
+  const { width, height } = targetSize(source.width, source.height, placed, preset);
+  const shrunk = resizeRaster(source, width, height);
+  const bytes = await codec.encodeJpeg(shrunk, preset.quality);
+  if (!isSmaller(bytes, candidate, preset)) {
+    return 'kept';
+  }
+  const quality = psnr(shrunk, await codec.decodeJpeg(bytes));
+  return quality >= preset.minPsnr
+    ? { bytes, filter: 'DCTDecode', width, height, psnr: quality }
+    : 'kept';
+}
+
+/**
+ * A CMYK picture shrunk with its inks as they are, and packed without loss: every reader and printer
+ * makes the same colours of it as before. Turned into RGB it would be smaller, but no two programs
+ * agree on the colours of the same inks.
+ */
+async function saveInks(
+  document: PDFDocument,
+  candidate: Candidate,
+  placed: PlacedSize | undefined,
+  preset: Preset,
+): Promise<Attempt> {
+  const { context } = document;
+  const inks = await readable(() => readInks(candidate, context));
+  if (inks === undefined) {
+    return undefined;
+  }
+  const { width, height } = targetSize(candidate.width, candidate.height, placed, preset);
+  const bytes = context
+    .flateStream(
+      joinInks({
+        colours: resizeRaster(inks.colours, width, height),
+        black: resizeRaster(inks.black, width, height),
+      }),
+    )
+    .getContents();
+  return isSmaller(bytes, candidate, preset)
+    ? { bytes, filter: 'FlateDecode', width, height, psnr: Number.POSITIVE_INFINITY }
+    : 'kept';
+}
+
+/** What `read` gives; `undefined` when it fails, unless the memory of the browser is used up. */
+async function readable<T>(read: () => T | Promise<T>): Promise<T | undefined> {
+  try {
+    return await read();
+  } catch (error: unknown) {
+    if (isMemoryFailure(error)) {
+      throw error;
+    }
+    return undefined;
+  }
+}
+
+/** Whether the new stream is clearly smaller than the old one. */
+function isSmaller(bytes: Uint8Array, { stream }: Candidate, preset: Preset): boolean {
+  return bytes.length <= stream.getContentsSize() * preset.maxShare;
+}
+
 /**
  * Reads, shrinks and saves one picture; puts the new stream in the place of the old one when it is
  * clearly smaller and its PSNR against the shrunken original is at least `preset.minPsnr`.
- * A picture the browser cannot decode, or that is too large for its memory, stays as it is.
+ * A picture that cannot be decoded, or that is too large for its reader, stays as it is.
  */
 async function shrinkPicture(
   document: PDFDocument,
@@ -154,31 +260,14 @@ async function shrinkPicture(
   codec: PictureCodec,
 ): Promise<Outcome> {
   const { stream } = candidate;
-  const before = stream.getContentsSize();
-  let source: Raster | undefined;
-  try {
-    source =
-      candidate.coding === 'jpeg'
-        ? await codec.decodeJpeg(Uint8Array.from(stream.getContents()))
-        : rawRaster(candidate, document.context);
-  } catch (error: unknown) {
-    if (isMemoryFailure(error)) {
-      throw error;
-    }
+  const saved =
+    candidate.coding === 'cmyk'
+      ? await saveInks(document, candidate, placed, preset)
+      : await saveAsJpeg(document, candidate, placed, preset, codec);
+  if (saved === undefined) {
     return undefined;
   }
-  // What the stream says about its size must be what the pixels are.
-  if (source?.width !== candidate.width || source.height !== candidate.height) {
-    return undefined;
-  }
-  const size = targetSize(source.width, source.height, placed, preset);
-  const shrunk = resizeRaster(source, size.width, size.height);
-  const bytes = await codec.encodeJpeg(shrunk, preset.quality);
-  if (bytes.length > before * preset.maxShare) {
-    return { kind: 'kept' };
-  }
-  const quality = psnr(shrunk, await codec.decodeJpeg(bytes));
-  if (!(quality >= preset.minPsnr)) {
+  if (saved === 'kept') {
     return { kind: 'kept' };
   }
   const { context } = document;
@@ -188,13 +277,18 @@ async function shrinkPicture(
       dict.set(key, value);
     }
   }
-  dict.set(PDFName.of('Width'), PDFNumber.of(size.width));
-  dict.set(PDFName.of('Height'), PDFNumber.of(size.height));
-  dict.set(PDFName.of('ColorSpace'), PDFName.of('DeviceRGB'));
+  dict.set(PDFName.of('Width'), PDFNumber.of(saved.width));
+  dict.set(PDFName.of('Height'), PDFNumber.of(saved.height));
+  dict.set(PDFName.of('ColorSpace'), candidate.space);
   dict.set(PDFName.of('BitsPerComponent'), PDFNumber.of(8));
-  dict.set(PDFName.of('Filter'), PDFName.of('DCTDecode'));
-  context.assign(candidate.ref, PDFRawStream.of(dict, bytes));
-  return { kind: 'recompressed', before, after: bytes.length, psnr: quality };
+  dict.set(PDFName.of('Filter'), PDFName.of(saved.filter));
+  context.assign(candidate.ref, PDFRawStream.of(dict, saved.bytes));
+  return {
+    kind: 'recompressed',
+    before: stream.getContentsSize(),
+    after: saved.bytes.length,
+    psnr: saved.psnr,
+  };
 }
 
 /** Memory errors of the browsers: V8 ("Array buffer allocation failed", "Invalid array length"), SpiderMonkey ("allocation size overflow"). */

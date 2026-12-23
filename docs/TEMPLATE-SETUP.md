@@ -147,8 +147,9 @@ Keep them when you add workflows:
 - **C5** Actions are pinned by full commit SHA with a `# vX.Y.Z` comment;
   Dependabot updates them weekly with a 7-day cooldown.
 - **C6** Event data (`github.event.*`, branch names, PR titles) goes through
-  `env:`, never `${{ }}` inside `run:`. `pull_request_target` only for the
-  labels script, and only checking out the base branch. Default
+  `env:`, never `${{ }}` inside `run:`. No `pull_request_target`: GitHub refuses
+  it on public repositories by default, and no workflow needs it (the labels
+  workflow runs daily instead). Default
   `permissions: contents: read` (or `{}`), and `persist-credentials: false`
   wherever the job does not push. No `secrets.*` in a job-level `if:` (invalid):
   read it into an env var in a step and gate on the result.

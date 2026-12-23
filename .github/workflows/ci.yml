@@ -231,15 +231,16 @@ jobs:
   # changed lines; pushes to main and the nightly run test all of them.
   # Sharded: every mutant of the app crate rebuilds it and runs its integration tests
   # (router, sockets, the binary as a process), which is too much for one runner. Each
-  # shard tests every 6th mutant; together they cover all of them.
+  # shard tests every n-th mutant (round-robin: the slow ones of the app crate are dealt out evenly);
+  # together they cover all of them. The diff of a PR takes 6 shards, the full run 16.
   mutants:
-    name: mutants (${{ matrix.shard }}/6)
+    name: mutants (${{ matrix.shard }}/${{ strategy.job-total }})
     runs-on: ubuntu-latest
     timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
-        shard: [0, 1, 2, 3, 4, 5]
+        shard: ${{ fromJSON(github.event_name == 'pull_request' && '[0, 1, 2, 3, 4, 5]' || '[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -257,15 +258,15 @@ jobs:
         if: ${{ github.event_name == 'pull_request' }}
         env:
           BASE_REF: ${{ github.base_ref }}
-          SHARD: ${{ matrix.shard }}
+          SHARD: ${{ matrix.shard }}/${{ strategy.job-total }}
         run: |
           git diff "origin/${BASE_REF}...HEAD" > pr.diff
-          cargo mutants --workspace --all-features --in-diff pr.diff --no-shuffle -vV --shard "$SHARD/6"
+          cargo mutants --workspace --all-features --in-diff pr.diff --no-shuffle -vV --shard "$SHARD" --sharding round-robin
       - name: All mutants
         if: ${{ github.event_name != 'pull_request' }}
         env:
-          SHARD: ${{ matrix.shard }}
-        run: cargo mutants --workspace --all-features --no-shuffle -vV --shard "$SHARD/6"
+          SHARD: ${{ matrix.shard }}/${{ strategy.job-total }}
+        run: cargo mutants --workspace --all-features --no-shuffle -vV --shard "$SHARD" --sharding round-robin
       - name: Upload mutants report
         if: ${{ failure() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

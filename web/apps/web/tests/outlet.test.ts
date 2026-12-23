@@ -8,7 +8,7 @@ import type { RouteModule } from '../src/app/router/router.svelte.ts';
 import Shell from '../src/app/Shell.svelte';
 import { i18n } from '../src/i18n/index.ts';
 import { brokenState } from './broken-state.ts';
-import { createRouter, makeTool, settle, must } from './app-helpers.ts';
+import { createRouter, makeTool, settle, must, shown } from './app-helpers.ts';
 
 interface Deferred {
   readonly promise: Promise<RouteModule>;
@@ -48,7 +48,7 @@ describe('load failures', () => {
     );
     window.history.replaceState(null, '', '/tools/flaky');
     const router = createRouter([tool]);
-    render(Shell, { props: { router, tools: [tool] } });
+    render(Shell, { props: { router, tools: shown([tool]) } });
 
     const title = await screen.findByRole('heading', { level: 1, name: 'Something went wrong' });
     expect(document.activeElement).toBe(title);
@@ -73,7 +73,7 @@ describe('load failures', () => {
       Promise.reject(new Error('x')),
     );
     window.history.replaceState(null, '', '/tools/flaky');
-    render(Shell, { props: { router: createRouter([tool]), tools: [tool] } });
+    render(Shell, { props: { router: createRouter([tool]), tools: shown([tool]) } });
 
     expect(await screen.findByRole('heading', { level: 1, name: 'No connection' })).toBeTruthy();
     expect(screen.getAllByText('Tools you already opened keep working.').length).toBeGreaterThan(0);
@@ -85,7 +85,7 @@ describe('load failures', () => {
       Promise.reject(new Error('x')),
     );
     window.history.replaceState(null, '', '/tools/flaky');
-    render(Shell, { props: { router: createRouter([tool]), tools: [tool] } });
+    render(Shell, { props: { router: createRouter([tool]), tools: shown([tool]) } });
     await screen.findByRole('heading', { level: 1, name: 'Something went wrong' });
 
     await user.click(must(screen.getAllByRole('link', { name: 'Tools' })[0]));
@@ -108,7 +108,7 @@ describe('render errors', () => {
     const user = userEvent.setup();
     const errors = vi.spyOn(console, 'error').mockImplementation(() => undefined);
     window.history.replaceState(null, '', '/tools/broken');
-    render(Shell, { props: { router: createRouter([broken]), tools: [broken] } });
+    render(Shell, { props: { router: createRouter([broken]), tools: shown([broken]) } });
 
     const title = await screen.findByRole('heading', { level: 1, name: 'Something went wrong' });
     expect(document.activeElement).toBe(title);
@@ -222,7 +222,7 @@ describe('loading', () => {
     const tool = makeTool('slow', 'text', 'Slow', 'Langsam', () => slow.promise);
     window.history.replaceState(null, '', '/');
     const router = createRouter([tool]);
-    const { unmount } = render(Shell, { props: { router, tools: [tool] } });
+    const { unmount } = render(Shell, { props: { router, tools: shown([tool]) } });
     await screen.findByRole('heading', { level: 1, name: 'Your stuff, in your cloud.' });
 
     router.navigate('/tools/slow');

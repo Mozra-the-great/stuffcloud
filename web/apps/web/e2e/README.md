@@ -36,8 +36,8 @@ Their texts are in `e2e/app/messages.ts`.
     its own `/assets/...` (no query string), the page itself (any route, and no query string except the
     tool list's `/tools?category=<id>` with a known category and the login page's `/login?next=<account page>`), one of the three narrow exemptions of the
     offline service worker (`/sw.js`, the worker's `fetch` of `/`, the navigations it passes on, one per navigation; see "The offline
-    service worker" below) or the page's one API read, a `fetch` of `/api/v1/settings/appearance` without a query
-    (the season setting, SPEC 12) or a call of an account page to the mocked API (see "Account pages
+    service worker" below) or one of the page's two API reads, a `fetch` of `/api/v1/settings/appearance` (the season setting, SPEC 12) or of
+    `/api/v1/settings/tools` (the tool switches, ADR 0038) without a query, or a call of an account page to the mocked API (see "Account pages
     and the mocked API" below), if anything went to another origin,
     if a WebSocket was opened, or if a piece of a file registered with `net.watch(buffer)` is in a URL,
     header or body (raw, hex, base64, base64url, percent-escaped). Workers are recorded too. The rules
@@ -49,6 +49,8 @@ Their texts are in `e2e/app/messages.ts`.
   `test.use({ season: 'christmas' })` (any choice) or `'never-written'` (a `404`: the default `auto`, with
   `page.clock` fixing the day; `specs/season.spec.ts`).
   Those tests switch the enforcement off with `test.use({ enforcePrivacy: false })`; nothing else should.
+- **Tool switches.** The fixture answers `GET /api/v1/settings/tools` with a `404` (none is off); `test.use({ switchedOff: ['jwt'] })`
+  switches tools off for a visitor (`specs/tool-switches.spec.ts`).
 - Call `a11y.check(page, '<state>')` after each state a test puts on screen. It runs axe
   (`support/axe.ts`, rule sets in `support/axe-report.ts`: WCAG 2.0 to 2.2 A/AA and best practice) in
   the real browser and fails the test on any violation, whatever its impact, with a report of the
@@ -89,7 +91,8 @@ For the admin area the mock has a role (`api.role`), the settings groups (`api.s
 as somebody else would, with a new version) and the keys for secrets (`api.keys`, `api.smtpKey`). A write must name the version
 it is based on, in exactly one way, or the mock throws; another version is answered with `412`, a dry run changes nothing, and
 `signup` and `smtp` want a step-up (`api.fresh`). It also has pending invitations (`api.invitations`), service accounts
-(`api.services`) and API tokens (`api.tokens`; `madeBy` names the token that made one, which goes with it), and one other person, `bob`.
+(`api.services`) and API tokens (`api.tokens`; `madeBy` names the token that made one, which goes with it), and one other person, `bob`. The list of accounts is
+`api.people`, on pages of `api.peoplePerPage`, with the rules of the last admin and of the own account.
 
 **Passkeys** (#34, ADR 0031, `support/passkeys.ts`, `specs/account-passkeys.spec.ts`). In Chromium the browser's own WebAuthn answers, with
 a virtual authenticator (`virtualAuthenticator`, over CDP); it insists on a domain name, so that test runs on `localhost` in place
@@ -106,7 +109,8 @@ Asking for `api` also switches on the one exemption of the privacy check (ADR 00
 - the address of the page at that moment is in `ACCOUNT_PAGES`, a closed list (a new account page is added there, a
   tool never is);
 - it goes to the own origin, below `/api/v1/`, without a query string; an admin page may add exactly `?dry_run=true` to a write of a settings
-  group, to encrypting the stored secrets again or to revoking or rotating one API token.
+  group, to encrypting the stored secrets again, to changing one account or to revoking or rotating one API token, and `/admin/users` may
+  filter the list of accounts (`search`, `role`, `state`, `after`, each once and nothing else).
 
 Everything else stays a violation, on account pages too: another origin, another path, data in a query string, and a
 piece of a file registered with `net.watch`. On every other page an API call fails the test even with `api` in use:

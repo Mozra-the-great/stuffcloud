@@ -10,8 +10,10 @@
   import SecondFactor from '../src/account/second-factor/SecondFactor.svelte';
   import Admin from '../src/admin/Admin.svelte';
   import type { SessionStore } from '../src/account/session.ts';
-  import { provideNavigate } from '../src/app/context.ts';
+  import { provideNavigate, provideTools } from '../src/app/context.ts';
   import type { Router } from '../src/app/router/router.svelte.ts';
+  import { ShownTools } from '../src/app/shown-tools.svelte.ts';
+  import { TOOL_ENTRIES } from '../src/app/tool-entries.ts';
 
   /** An account page with a store of its own, and the parts of the shell it needs. */
   interface Props {
@@ -21,10 +23,19 @@
     query?: string;
     /** The last segment of the address of an admin page. */
     admin?: string | undefined;
+    tools?: ShownTools;
   }
 
-  let { page, session, router, query = '', admin }: Props = $props();
+  let {
+    page,
+    session,
+    router,
+    query = '',
+    admin,
+    tools = new ShownTools(TOOL_ENTRIES),
+  }: Props = $props();
   provideNavigate(() => untrack(() => router));
+  provideTools(() => untrack(() => tools));
 </script>
 
 <LiveAnnouncer />

@@ -42,6 +42,9 @@
 //! The optional mailer (A-10) adds the `smtp` settings group ([`smtp`]) and the texts and the
 //! retry schedule of the mails ([`mail`]).
 //!
+//! What the owner of an account is told about changes to the ways it is logged in to is in
+//! [`sign_in_change`].
+//!
 //! Secrets in settings (#152) are a field type of their own: a reference, a write-only value or
 //! the stored value ([`secret`]); the key file and the encryption of stored values are in
 //! [`keyring`].
@@ -72,6 +75,7 @@ pub mod second_factor;
 pub mod secret;
 pub mod session;
 pub mod settings;
+pub mod sign_in_change;
 pub mod smtp;
 pub mod subdomain;
 pub mod throttle;

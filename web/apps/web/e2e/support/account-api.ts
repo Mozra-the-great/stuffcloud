@@ -1,6 +1,6 @@
 import type { BrowserContext, Request, Route } from '@playwright/test';
 import type { components } from '@stuffcloud/api-client';
-import { API_PREFIX, APPEARANCE_SETTING } from './network.ts';
+import { API_PREFIX, APPEARANCE_SETTING, TOOLS_SETTING } from './network.ts';
 import { answersCeremony, CEREMONY_MS, knownPasskey, type KnownPasskey } from './passkeys.ts';
 
 // The mocked API of the account pages (#141): the preview server has none. It answers like `app` does
@@ -82,9 +82,10 @@ export function wrongField(field: string, code = 'invalid_value'): Answer {
 }
 
 /** The settings groups the admin area writes; for some a write needs a fresh step-up (ADR 0026). */
-export type Group = 'signup' | 'smtp' | 'reserved-names' | 'tokens' | 'appearance';
+export type Group = 'signup' | 'smtp' | 'reserved-names' | 'tokens' | 'appearance' | 'tools';
 const STEP_UP_GROUPS: ReadonlySet<string> = new Set<Group>(['signup', 'smtp']);
-const SETTINGS = /^(GET|PUT|DELETE) \/settings\/(signup|smtp|reserved-names|tokens|appearance)$/;
+const SETTINGS =
+  /^(GET|PUT|DELETE) \/settings\/(signup|smtp|reserved-names|tokens|appearance|tools)$/;
 
 interface Stored {
   readonly value: Readonly<Record<string, unknown>>;
@@ -110,6 +111,18 @@ function isStored(secret: unknown): boolean {
 }
 
 type Body<Name extends keyof components['schemas']> = components['schemas'][Name];
+
+/** The account of a person, as the list of the admin area shows it. */
+export interface MockPerson {
+  readonly login: string;
+  readonly email?: string;
+  readonly role: Body<'Role'>;
+  readonly state: Body<'AccountState'>;
+  readonly sessions: number;
+  readonly version: number;
+  /** Whether it was an admin once. */
+  readonly former?: boolean;
+}
 
 interface NewPasskey {
   readonly ceremony: string;
@@ -143,6 +156,19 @@ export class AccountApi {
   readonly invitations = new Map<number, string | undefined>();
   /** The service accounts: their role, and the version of it. */
   readonly services = new Map<string, { role: Body<'Role'>; version: number }>();
+  /** The accounts of people, and how many of them the server puts on a page. */
+  people: MockPerson[] = [
+    { login: ALICE.login, role: 'admin', state: 'active', sessions: 1, version: 1 },
+    {
+      login: 'bob',
+      email: 'bob@example.com',
+      role: 'user',
+      state: 'active',
+      sessions: 2,
+      version: 1,
+    },
+  ];
+  peoplePerPage = 50;
   /** The API tokens of all accounts. */
   tokens: MockToken[] = [];
   /** Whether the instance sends mail. */
@@ -153,6 +179,8 @@ export class AccountApi {
   password: string = ALICE.password;
   /** The passkeys of the account: each is a second factor too (ADR 0031). */
   readonly passkeys: KnownPasskey[] = [];
+  /** What changed about how the account is signed in to, newest first. */
+  changes: Body<'SignInChanges'>['changes'] = [];
   /** Whether the instance has passkeys at its address. */
   passkeysOffered = true;
   /** Whether the account can sign in without its passkeys. */
@@ -225,9 +253,12 @@ export class AccountApi {
   async #handle(route: Route): Promise<void> {
     const request = route.request();
     const { pathname } = new URL(request.url());
-    // The season of the shell is the fixture's; only the admin page of the setting talks to the mock.
+    // What the shell reads is the fixture's; only the admin page of the setting talks to the mock.
     const { pathname: page } = new URL(request.frame().url());
-    if (pathname === APPEARANCE_SETTING && page !== '/admin/season') {
+    if (
+      (pathname === APPEARANCE_SETTING && page !== '/admin/season') ||
+      (pathname === TOOLS_SETTING && page !== '/admin/tools')
+    ) {
       await route.fallback();
       return;
     }
@@ -283,6 +314,10 @@ export class AccountApi {
         };
       case 'GET /account':
         return this.#profile();
+      case 'GET /account/sign-in-changes':
+        return this.signedIn
+          ? { status: 200, body: { changes: this.changes } satisfies Body<'SignInChanges'> }
+          : problem(401, 'unauthenticated');
       case 'GET /account/second-factor':
       case 'POST /account/totp':
       case 'POST /account/totp/confirm':
@@ -336,6 +371,9 @@ export class AccountApi {
     if (path.endsWith('/password-reset')) {
       return this.#resetLink(first);
     }
+    if (area === 'users' && !path.includes('/tokens')) {
+      return this.#person(method, first, request);
+    }
     if (method === 'GET') {
       const listed = this.tokens.filter(({ owner }) => area === 'tokens' || owner === first);
       return { status: 200, body: { tokens: listed.map((token) => this.#token(token)) } };
@@ -368,6 +406,100 @@ export class AccountApi {
         ...view([number, email ?? undefined]),
         token: INVITATION,
         link: `${this.#origin}/register#invitation=${INVITATION}`,
+      },
+    };
+  }
+
+  /** The accounts of people (ADR 0033): pages of `peoplePerPage`, and the rules of a change. */
+  #person(method: string, login: string, request: Request): Answer {
+    const { searchParams: query } = new URL(request.url());
+    if (login === '') {
+      const [search, role, state, after] = ['search', 'role', 'state', 'after'].map(
+        (name) => query.get(name) ?? '',
+      );
+      const found = this.people
+        .filter(
+          (one) =>
+            (one.login.includes(search ?? '') || (one.email ?? '').includes(search ?? '')) &&
+            (role === '' || one.role === role) &&
+            (state === '' || one.state === state) &&
+            one.login > (after ?? ''),
+        )
+        .toSorted((a, b) => (a.login < b.login ? -1 : 1));
+      const page = found.slice(0, this.peoplePerPage);
+      return {
+        status: 200,
+        body: {
+          users: page.map((one) => this.#account(one)),
+          ...(found.length > page.length ? { next: page.at(-1)?.login } : {}),
+        },
+      };
+    }
+    const stored = this.people.find((one) => one.login === login);
+    if (stored === undefined) {
+      return problem(404, 'not-found');
+    }
+    if (method === 'GET') {
+      return { status: 200, body: this.#account(stored) };
+    }
+    if (!this.fresh) {
+      return problem(403, 'step-up-required');
+    }
+    if (!this.#basedOn(request, stored.version)) {
+      return problem(412, 'precondition-failed');
+    }
+    const wanted = request.postDataJSON() as Body<'AdminAccountSpec'>;
+    const usable = this.people.filter((one) => one.role === 'admin' && one.state === 'active');
+    const leaving =
+      stored.role === 'admin' && (wanted.role !== 'admin' || wanted.state !== 'active');
+    if (leaving && usable.length === 1 && usable[0] === stored) {
+      return problem(409, 'last-admin');
+    }
+    if (login === ALICE.login) {
+      return problem(409, 'own-account');
+    }
+    const demoted = stored.role === 'admin' && wanted.role !== 'admin';
+    const written = {
+      ...stored,
+      ...wanted,
+      sessions: 0,
+      version: stored.version + 1,
+      former: stored.former === true || demoted,
+    };
+    const dry = query.get('dry_run') === 'true';
+    if (!dry) {
+      this.people = this.people.map((one) => (one === stored ? written : one));
+    }
+    const toCheck = [...this.services].filter(([, { role }]) => role !== 'user');
+    return {
+      status: 200,
+      body: {
+        result: 'updated',
+        dry_run: dry,
+        diff: [],
+        ended: { sessions: stored.sessions, tokens: 0, invitations: 0 },
+        resource: this.#account(written),
+        ...(leaving && toCheck.length > 0
+          ? { service_accounts_to_check: toCheck.map(([name]) => name) }
+          : {}),
+      },
+    };
+  }
+
+  #account({ login, email, role, state, version, former }: MockPerson): object {
+    return {
+      role,
+      state,
+      meta: {
+        id: 9,
+        login,
+        etag: `"v${String(version)}"`,
+        ...(email === undefined ? {} : { email }),
+        created_at: '2026-12-20T12:00:00Z',
+        updated_at: '2026-12-20T12:00:00Z',
+        has_password: true,
+        second_factor: false,
+        ...(former === true ? { admin_until: '2026-12-21T12:00:00Z' } : {}),
       },
     };
   }

@@ -9,11 +9,11 @@
   import type { SeasonLayer } from './season.ts';
   import SearchDialog from './SearchDialog.svelte';
   import { isSearchShortcut, searchShortcutLabel } from './shortcut.ts';
-  import type { ToolEntry } from './tools.ts';
+  import type { ShownTools } from './shown-tools.svelte.ts';
 
   interface Props {
     router: Router;
-    tools: readonly ToolEntry[];
+    tools: ShownTools;
     /**
      * Loads the season layer (SPEC 12): the app passes `loadSeasonLayer`; without it (tests of the
      * shell) the page has no season decoration.
@@ -97,7 +97,7 @@
 </div>
 <SearchDialog
   bind:open={searchOpen}
-  {tools}
+  tools={tools.list}
   onnavigate={(href: string) => {
     router.navigate(href);
   }}

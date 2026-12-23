@@ -23,6 +23,7 @@ use rusqlite::{Connection, OptionalExtension, Row, Transaction, params};
 use stuffcloud_core::etag::EntityTag;
 use stuffcloud_core::passkey::{MAX_PASSKEYS_PER_ACCOUNT, PasskeyId, PasskeyName, keeps_a_login};
 use stuffcloud_core::session::Timeouts;
+use stuffcloud_core::sign_in_change::SignInChange;
 
 use crate::accounts::has_password;
 use crate::admin_accounts::is_disabled;
@@ -30,6 +31,7 @@ use crate::auth::{actor, audit, insert_session, rotate_in};
 use crate::second_factor::{
     end_other_sessions, forget_challenges, is_active, reset_failures, store_recovery_codes,
 };
+use crate::sign_in_changes::record as record_change;
 use crate::store::{Change, Preconditions, WriteContext, etag_for, finish};
 use crate::{Database, DbError, NewSession, RecoveryEntry, Rotation, Session, TokenHash};
 
@@ -442,6 +444,7 @@ impl Database {
             PASSKEY_KIND,
             &id.to_string(),
         )?;
+        record_change(&tx, new.user_id, SignInChange::PasskeyAdded, now)?;
         if first {
             store_recovery_codes(&tx, new.user_id, recovery, now)?;
         }
@@ -552,6 +555,7 @@ impl Database {
             PASSKEY_KIND,
             &previous.id.to_string(),
         )?;
+        record_change(&tx, user_id, SignInChange::PasskeyRemoved, ctx.now)?;
         if !second_step_on(&tx, user_id)? {
             let _rows = tx.execute("DELETE FROM recovery_codes WHERE user_id = ?1", [user_id])?;
         }

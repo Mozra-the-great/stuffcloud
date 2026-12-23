@@ -41,6 +41,7 @@ pub mod migrate;
 pub mod passkeys;
 pub mod second_factor;
 pub mod secrets;
+pub mod sign_in_changes;
 pub mod store;
 pub mod tokens;
 pub mod totp_secrets;
@@ -79,6 +80,7 @@ pub use secrets::{
     Reseal, RewrapBatch, SecretAction, SecretChange, SecretEffect, SecretRefusal, SecretWrite,
     StoredSecret,
 };
+pub use sign_in_changes::{DueNotice, RecordedChange};
 pub use store::{
     AuditEntry, BootstrapOutcome, Change, DeleteOutcome, Document, Preconditions, PutOutcome,
     REPAIRED, Stored, WriteContext, Written,
@@ -332,13 +334,13 @@ pub(crate) mod tests {
             db.check_schema(),
             Err(DbError::SchemaOutdated {
                 found: 0,
-                expected: 18
+                expected: 19
             })
         ));
         assert_eq!(
             db.migrate().unwrap().applied,
             vec![
-                1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18
+                1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19
             ]
         );
         db.check_schema().unwrap();

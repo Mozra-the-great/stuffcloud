@@ -27,6 +27,12 @@ export interface AdminPage {
 /** The pages of the admin area, in the order of the overview. Each one is a chunk of its own. */
 export const ADMIN_PAGES: readonly AdminPage[] = [
   {
+    id: 'users',
+    title: 'admin.people.title',
+    about: 'admin.people.about',
+    load: () => import('./pages/People.svelte'),
+  },
+  {
     id: 'sign-up',
     title: 'admin.signup.title',
     about: 'admin.signup.about',
@@ -79,6 +85,12 @@ export const ADMIN_PAGES: readonly AdminPage[] = [
     title: 'admin.tokens.title',
     about: 'admin.tokens.about',
     load: () => import('./pages/TokenLimits.svelte'),
+  },
+  {
+    id: 'tools',
+    title: 'admin.tools.title',
+    about: 'admin.tools.about',
+    load: () => import('./pages/ToolSwitches.svelte'),
   },
   {
     id: 'season',

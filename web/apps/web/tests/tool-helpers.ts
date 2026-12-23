@@ -7,7 +7,7 @@ import Shell from '../src/app/Shell.svelte';
 import { searchTools, type ToolEntry } from '../src/app/tools.ts';
 import { i18n, type Locale } from '../src/i18n/index.ts';
 import type { Catalog } from '../src/i18n/types.ts';
-import { createRouter } from './app-helpers.ts';
+import { createRouter, shown } from './app-helpers.ts';
 
 export interface OpenedTool {
   readonly router: Router;
@@ -37,7 +37,7 @@ export async function openTool(
   const path = `/tools/${manifest.id}`;
   window.history.replaceState(null, '', path);
   const router = createRouter(entries);
-  render(Shell, { router, tools: entries });
+  render(Shell, { router, tools: shown(entries) });
   await screen.findByRole('heading', { level: 1 });
   const main = screen.getByRole('main');
   return {

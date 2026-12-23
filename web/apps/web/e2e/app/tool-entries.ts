@@ -17,11 +17,15 @@ const TEST_ONLY: ManifestModules = import.meta.glob<{ default?: unknown }>(
   { eager: true },
 );
 
-export const TOOL_ENTRIES = buildRegistry(
+const REGISTRY = buildRegistry(
   {
     ...SHIPPED,
     ...TEST_ONLY,
     '../../tests/fixtures/sample-tool/manifest.ts': sampleTool,
   },
   { catalogs: E2E_CATALOGS, config: toolsConfig },
-).entries;
+);
+export const TOOL_ENTRIES = REGISTRY.entries;
+
+/** The ids `tools.config.json` leaves out of this build; an admin cannot switch them on (ADR 0038). */
+export const LEFT_OUT = REGISTRY.disabled;

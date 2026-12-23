@@ -2,7 +2,7 @@ import { test as base, expect, type Page, type TestInfo } from '@playwright/test
 import { AccountApi } from './account-api.ts';
 import { createA11yGate, type A11yGate } from './a11y.ts';
 import { createAxeRunner } from './axe.ts';
-import { APPEARANCE_SETTING, NetworkRecorder, type ServerLog } from './network.ts';
+import { APPEARANCE_SETTING, NetworkRecorder, TOOLS_SETTING, type ServerLog } from './network.ts';
 
 interface Options {
   /**
@@ -17,6 +17,11 @@ interface Options {
    */
   season: string;
   /**
+   * The tools `GET /api/v1/settings/tools` says are switched off (ADR 0038). `never-written` (the
+   * default) answers `404`, as the server does before an admin wrote the group.
+   */
+  switchedOff: readonly string[] | 'never-written';
+  /**
    * What the server the test runs against received (`BuildCopy.requests`), when the test has its own
    * (`serveBuildCopy`, `specs/offline.spec.ts`): the privacy rules then apply to everything that
    * reached it as well, which is how a service worker's requests are checked in Firefox, where
@@ -28,6 +33,8 @@ interface Options {
 interface Fixtures {
   /** Answers the season setting for every page of the test (`season`). */
   appearance: undefined;
+  /** Answers the tool switches for every page of the test (`switchedOff`). */
+  toolSwitches: undefined;
   /** Every request of the test, with the privacy rules. */
   net: NetworkRecorder;
   /** Uncaught errors of the page; a test fails when there are any. */
@@ -52,6 +59,7 @@ function originOf(baseURL: string | undefined): string {
 export const test = base.extend<Fixtures & Options>({
   enforcePrivacy: [true, { option: true }],
   season: ['off', { option: true }],
+  switchedOff: ['never-written', { option: true }],
   serverLog: [undefined, { option: true }],
 
   // The preview server has no API behind it; this stands in for the app's answer.
@@ -68,6 +76,26 @@ export const test = base.extend<Fixtures & Options>({
               status: 200,
               contentType: 'application/json',
               body: JSON.stringify({ season, meta: { etag: '"e2e"' } }),
+            }),
+      );
+      await use(undefined);
+    },
+    { auto: true },
+  ],
+
+  toolSwitches: [
+    async ({ context, baseURL, switchedOff }, use) => {
+      await context.route(`${originOf(baseURL)}${TOOLS_SETTING}`, (route) =>
+        switchedOff === 'never-written'
+          ? route.fulfill({
+              status: 404,
+              contentType: 'application/problem+json',
+              body: JSON.stringify({ status: 404, title: 'Not Found' }),
+            })
+          : route.fulfill({
+              status: 200,
+              contentType: 'application/json',
+              body: JSON.stringify({ disabled: switchedOff, meta: { etag: '"e2e"' } }),
             }),
       );
       await use(undefined);

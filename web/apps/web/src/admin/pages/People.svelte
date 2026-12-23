@@ -1,0 +1,443 @@
+<script lang="ts">
+  import { Button, Input, Select, Table } from '@mozra-the-great/kern';
+  import AccountForm from '../../account/pages/AccountForm.svelte';
+  import { ADMIN_PATH } from '../../account/paths.ts';
+  import StepUp from '../../account/second-factor/StepUp.svelte';
+  import { i18n } from '../../i18n/index.ts';
+  import { t, type AdminKey } from '../../i18n/pages/admin.ts';
+  import Ask from '../Ask.svelte';
+  import { Desk, type Text } from '../desk.svelte.ts';
+  import DeskFrame from '../DeskFrame.svelte';
+  import type { AdminPageProps } from '../pages.ts';
+  import {
+    changePerson,
+    endedText,
+    isDemotion,
+    isSearch,
+    NO_FILTER,
+    readPeople,
+    readPerson,
+    STATES,
+    toCheckText,
+    type Change,
+    type ChangeResult,
+    type Filter,
+    type Outcome,
+    type Person,
+    type State,
+  } from '../people.ts';
+  import { ROLE_TEXTS, ROLES, type Role } from '../resources.ts';
+  import Step from '../Step.svelte';
+
+  /** The accounts of people: finding one, its role, and whether it can be used. */
+  let { session, login, onsignedout, onforbidden }: AdminPageProps = $props();
+
+  type Phase =
+    | 'list'
+    | { readonly kind: 'role'; readonly person: Person }
+    | { readonly kind: 'step-up'; readonly change: Change }
+    | { readonly kind: 'confirm'; readonly change: Change; readonly outcome: Outcome };
+
+  const STATE_TEXTS: Readonly<Record<State, AdminKey>> = {
+    active: 'admin.people.active',
+    disabled: 'admin.people.disabled',
+  };
+
+  const uid = $props.id();
+
+  /** The filter the list was read with; the form may already say something else. */
+  let filter = $state.raw<Filter>(NO_FILTER);
+  /** Where the pages before this one ended: the last one is the start of this page. */
+  let starts = $state.raw<readonly string[]>([]);
+  let next = $state<string | undefined>();
+
+  const desk = new Desk<Person>(
+    async () => {
+      const found = await readPeople(session, filter, starts.at(-1));
+      next = found.kind === 'read' ? found.next : undefined;
+      return found;
+    },
+    () => ({ onsignedout, onforbidden }),
+  );
+
+  let phase = $state.raw<Phase>('list');
+  let search = $state('');
+  let role = $state<Filter['role']>('');
+  let chosenState = $state<Filter['state']>('');
+  let searchError = $state(false);
+  let newRole = $state<Role>('user');
+  let sameRole = $state(false);
+
+  const roles = $derived(ROLES.map((value) => ({ value, label: t(ROLE_TEXTS[value]) })));
+  const states = $derived(STATES.map((value) => ({ value, label: t(STATE_TEXTS[value]) })));
+
+  async function show(to: Phase): Promise<void> {
+    phase = to;
+    await desk.arrive();
+  }
+
+  async function find(): Promise<undefined> {
+    desk.clear();
+    filter = { search: search.trim(), role, state: chosenState };
+    starts = [];
+    if (await desk.load()) {
+      desk.result = () => t('admin.people.found', { count: desk.items?.length ?? 0 });
+    }
+  }
+
+  async function turn(to: readonly string[]): Promise<void> {
+    desk.clear();
+    starts = to;
+    await desk.load();
+    await desk.arrive();
+  }
+
+  /** Goes back to the list and says there why nothing was changed. */
+  async function refuse(
+    { person }: Change,
+    answer: Exclude<ChangeResult, { kind: 'done' }>,
+  ): Promise<void> {
+    if (answer.kind === 'last-admin') {
+      desk.notice = () => t('admin.people.lastAdmin', { login: person.login });
+    } else if (answer.kind === 'own-account') {
+      desk.notice = () => t('admin.people.ownAccount');
+    } else {
+      await desk.stop(answer, {});
+    }
+    await show('list');
+  }
+
+  /** Asks the server what the change would end, and then the visitor whether to do it. */
+  async function review(change: Change): Promise<undefined> {
+    desk.clear();
+    const answer = await changePerson(session, change, true);
+    if (desk.closed()) {
+      return;
+    }
+    if (answer.kind === 'done') {
+      await show({ kind: 'confirm', change, outcome: answer });
+    } else if (answer.kind === 'step-up-needed') {
+      phase = { kind: 'step-up', change };
+    } else {
+      await refuse(change, answer);
+    }
+  }
+
+  function doneText({ person, role: given, state }: Change, outcome?: Outcome): Text {
+    const { login: name } = person;
+    return () => {
+      const done =
+        state !== person.state
+          ? t(state === 'disabled' ? 'admin.people.disableDone' : 'admin.people.enableDone', {
+              login: name,
+            })
+          : t('admin.people.roleDone', { login: name, role: t(ROLE_TEXTS[given]) });
+      const what = outcome === undefined ? undefined : endedText(outcome.ended);
+      const ended = what === undefined ? undefined : t('admin.people.ended', { what });
+      return [done, ended, toCheckText(outcome?.toCheck ?? [])]
+        .filter((text) => text !== undefined)
+        .join(' ');
+    };
+  }
+
+  async function apply(change: Change): Promise<void> {
+    const answer = await changePerson(session, change, false);
+    if (desk.closed()) {
+      return;
+    }
+    if (answer.kind === 'done') {
+      desk.result = doneText(change, answer);
+      await desk.load();
+      await show('list');
+    } else if (answer.kind === 'step-up-needed') {
+      // The confirmation has run out meanwhile; what would end is asked again after the new one.
+      phase = { kind: 'step-up', change };
+    } else if (answer.kind === 'unreachable') {
+      await settle(change);
+    } else {
+      await refuse(change, answer);
+    }
+  }
+
+  /** After a write without an answer: the account itself says whether it was done, whatever the list shows. */
+  async function settle(change: Change): Promise<void> {
+    const now = await readPerson(session, change.person.login);
+    await desk.load();
+    if (desk.closed()) {
+      return;
+    }
+    if (now === undefined) {
+      desk.notice = () => t('admin.list.lost');
+    } else if (now.role === change.role && now.state === change.state) {
+      desk.result = doneText(change);
+    } else {
+      desk.notice = () => t('admin.list.notDone');
+    }
+    await show('list');
+  }
+
+  function question({ person, role: given, state }: Change): string {
+    if (state !== person.state) {
+      return t(state === 'disabled' ? 'admin.people.askDisable' : 'admin.people.askEnable', {
+        login: person.login,
+      });
+    }
+    return t('admin.people.askRole', { login: person.login, role: t(ROLE_TEXTS[given]) });
+  }
+
+  function meaning({ person, role: given, state }: Change): string {
+    if (state !== person.state) {
+      return t(state === 'disabled' ? 'admin.people.disableWhat' : 'admin.people.enableWhat');
+    }
+    return t(given === 'admin' ? 'admin.people.adminWhat' : 'admin.people.roleWhat');
+  }
+
+  function action({ person, state }: Change): string {
+    if (state !== person.state) {
+      return t(state === 'disabled' ? 'admin.people.disable' : 'admin.people.enable');
+    }
+    return t('admin.service.changeRole');
+  }
+
+  const back = (): void => {
+    desk.clear();
+    void show('list');
+  };
+</script>
+
+<DeskFrame {desk}>
+  {#snippet children(items: readonly Person[])}
+    {#if phase === 'list'}
+      <Step
+        {desk}
+        title={starts.length === 0
+          ? t('admin.people.list')
+          : t('admin.people.page', { page: starts.length + 1 })}
+      >
+        <h3 id="{uid}-find">{t('admin.people.find')}</h3>
+        <AccountForm
+          labelledby="{uid}-find"
+          submit={t('admin.people.show')}
+          working={t('factor.working')}
+          check={() => {
+            searchError = !isSearch(search.trim());
+            return searchError ? 'search' : undefined;
+          }}
+          send={find}
+        >
+          <Input
+            type="search"
+            label={t('admin.people.search')}
+            name="search"
+            autocomplete="off"
+            autocapitalize="none"
+            spellcheck="false"
+            error={searchError ? t('admin.people.searchLong') : ''}
+            oninput={() => {
+              searchError = false;
+            }}
+            bind:value={search}
+          />
+          <Select
+            label={t('admin.service.role')}
+            name="role"
+            options={[{ value: '', label: t('admin.people.anyRole') }, ...roles]}
+            bind:value={role}
+          />
+          <Select
+            label={t('admin.people.state')}
+            name="state"
+            options={[{ value: '', label: t('admin.people.anyState') }, ...states]}
+            bind:value={chosenState}
+          />
+        </AccountForm>
+        <Table
+          stack
+          caption={t('admin.people.list')}
+          captionHidden
+          empty={t('admin.people.none')}
+          columns={[
+            { key: 'login', label: t('admin.service.login'), rowHeader: true },
+            { key: 'email', label: t('admin.people.email') },
+            { key: 'role', label: t('admin.service.role') },
+            { key: 'state', label: t('admin.people.state') },
+            { key: 'factor', label: t('admin.people.factor') },
+            { key: 'created', label: t('admin.list.created') },
+            { key: 'person', label: t('admin.list.actions'), labelHidden: true },
+          ]}
+          rows={items.map((person) => ({
+            login: person.login,
+            email: person.email ?? t('admin.people.noEmail'),
+            role: person.formerAdmin
+              ? t('admin.people.formerRole', { role: t(ROLE_TEXTS[person.role]) })
+              : t(ROLE_TEXTS[person.role]),
+            state: t(STATE_TEXTS[person.state]),
+            factor: t(person.secondFactor ? 'admin.people.yes' : 'admin.people.no'),
+            created: i18n.date(person.created, { dateStyle: 'medium' }),
+            person,
+          }))}
+        >
+          {#snippet cell({ row, column, value })}
+            {#if column.key !== 'person'}
+              {value}
+            {:else if row.login === login}
+              {t('admin.people.self')}
+            {:else}
+              {@const person: Person = row.person}
+              {@const active = person.state === 'active'}
+              <div class="actions">
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  aria-label={t('admin.service.roleOf', { login: person.login })}
+                  onclick={() => {
+                    desk.clear();
+                    newRole = person.role;
+                    sameRole = false;
+                    void show({ kind: 'role', person });
+                  }}
+                >
+                  {t('admin.service.changeRole')}
+                </Button>
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  aria-label={t(active ? 'admin.people.disableOne' : 'admin.people.enableOne', {
+                    login: person.login,
+                  })}
+                  onclick={() =>
+                    void desk.run(() =>
+                      review({
+                        person,
+                        role: person.role,
+                        state: active ? 'disabled' : 'active',
+                      }),
+                    )}
+                >
+                  {t(active ? 'admin.people.disable' : 'admin.people.enable')}
+                </Button>
+              </div>
+            {/if}
+          {/snippet}
+        </Table>
+        {#if starts.length > 0 || next !== undefined}
+          <div class="actions">
+            <Button
+              variant="secondary"
+              disabled={starts.length === 0}
+              onclick={() => void desk.run(() => turn(starts.slice(0, -1)))}
+            >
+              {t('admin.people.previous')}
+            </Button>
+            <Button
+              variant="secondary"
+              disabled={next === undefined}
+              onclick={() =>
+                void desk.run(async () => {
+                  if (next !== undefined) {
+                    await turn([...starts, next]);
+                  }
+                })}
+            >
+              {t('admin.people.next')}
+            </Button>
+          </div>
+        {/if}
+      </Step>
+    {:else if phase.kind === 'role'}
+      {@const { person } = phase}
+      <Step {desk} title={t('admin.service.roleOf', { login: person.login })}>
+        <p id="{uid}-role">{t('admin.people.roleWhat')}</p>
+        <AccountForm
+          labelledby="{uid}-role"
+          submit={t('admin.people.continue')}
+          working={t('factor.working')}
+          check={() => {
+            sameRole = newRole === person.role;
+            return sameRole ? 'new-role' : undefined;
+          }}
+          send={() => review({ person, role: newRole, state: person.state })}
+        >
+          <Select
+            label={t('admin.people.newRole')}
+            name="new-role"
+            options={roles}
+            error={sameRole ? t('admin.people.sameRole') : ''}
+            onchange={() => {
+              sameRole = false;
+            }}
+            bind:value={newRole}
+          />
+        </AccountForm>
+        <div>
+          <Button variant="secondary" disabled={desk.working} onclick={back}>
+            {t('factor.cancel')}
+          </Button>
+        </div>
+      </Step>
+    {:else if phase.kind === 'step-up'}
+      {@const { change } = phase}
+      <StepUp
+        {session}
+        {login}
+        notify={(text: Text | undefined) => {
+          desk.notice = text;
+        }}
+        onconfirmed={() => review(change)}
+        onsignedout={async () => {
+          onsignedout();
+          await Promise.resolve();
+        }}
+        oncancel={back}
+      />
+    {:else}
+      {@const { change, outcome } = phase}
+      {@const what = endedText(outcome.ended)}
+      {@const toCheck = toCheckText(outcome.toCheck)}
+      <Ask
+        {desk}
+        title={question(change)}
+        what={meaning(change)}
+        action={action(change)}
+        danger={change.state === 'disabled' || isDemotion(change)}
+        onconfirm={() => apply(change)}
+        oncancel={back}
+      >
+        <p>
+          {what === undefined ? t('admin.people.endsNothing') : t('admin.people.ends', { what })}
+        </p>
+        {#if outcome.ended.tokens > 0}
+          <p>{t('admin.people.tokensWhat')}</p>
+        {/if}
+        {#if isDemotion(change)}
+          <p>{t('admin.people.hostOnly', { login: change.person.login })}</p>
+        {/if}
+        {#if toCheck !== undefined}
+          <p>{toCheck}</p>
+          <p>
+            <a href="{ADMIN_PATH}/service-accounts">{t('admin.people.toServices')}</a>
+          </p>
+        {/if}
+      </Ask>
+    {/if}
+  {/snippet}
+</DeskFrame>
+
+<style>
+  h3 {
+    margin: 0;
+    font-size: var(--k-text-lg);
+    font-weight: 500;
+  }
+
+  a {
+    text-decoration: underline;
+    text-underline-offset: var(--k-space-1);
+  }
+
+  .actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--k-space-2);
+  }
+</style>

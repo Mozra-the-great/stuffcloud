@@ -14,12 +14,12 @@ import Shell from '../src/app/Shell.svelte';
 import { loadSeasonLayer, type SeasonLayer } from '../src/app/season.ts';
 import type { ToolEntry } from '../src/app/tools.ts';
 import { i18n } from '../src/i18n/index.ts';
-import { TOOLS, createRouter, makeTool, settle, must } from './app-helpers.ts';
+import { TOOLS, createRouter, makeTool, settle, must, shown } from './app-helpers.ts';
 
 function renderShell(path = '/', tools: readonly ToolEntry[] = TOOLS): Router {
   window.history.replaceState(null, '', path);
   const router = createRouter(tools);
-  render(Shell, { router, tools });
+  render(Shell, { router, tools: shown(tools) });
   return router;
 }
 
@@ -516,7 +516,7 @@ describe('season layer', () => {
       ),
     );
     window.history.replaceState(null, '', '/');
-    render(Shell, { router: createRouter(TOOLS), tools: TOOLS, season: loadSeasonLayer });
+    render(Shell, { router: createRouter(TOOLS), tools: shown(TOOLS), season: loadSeasonLayer });
   }
 
   afterEach(() => {
@@ -578,7 +578,7 @@ describe('season layer', () => {
     window.history.replaceState(null, '', '/');
     const { unmount } = render(Shell, {
       router: createRouter(TOOLS),
-      tools: TOOLS,
+      tools: shown(TOOLS),
       season: () => pending,
     });
     await heading('Your stuff, in your cloud.');
@@ -595,7 +595,7 @@ describe('season layer', () => {
     window.history.replaceState(null, '', '/');
     render(Shell, {
       router: createRouter(TOOLS),
-      tools: TOOLS,
+      tools: shown(TOOLS),
       season: () => Promise.reject(new Error('chunk failed')),
     });
     await heading('Your stuff, in your cloud.');

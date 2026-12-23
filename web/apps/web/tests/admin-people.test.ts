@@ -1,0 +1,651 @@
+import { screen, waitFor, within } from '@testing-library/svelte';
+import { toast } from '@mozra-the-great/kern';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { SessionStore } from '../src/account/session.ts';
+import {
+  changePerson,
+  endedText,
+  isDemotion,
+  isSearch,
+  NO_FILTER,
+  readPeople,
+  readPerson,
+  toCheckText,
+  type Change,
+  type Person,
+} from '../src/admin/people.ts';
+import { i18n } from '../src/i18n/index.ts';
+import {
+  fakeServer,
+  json,
+  later,
+  ORIGIN,
+  PASSWORD,
+  problem,
+  profile,
+  signedIn,
+  TOKENS,
+  type FakeServer,
+} from './account-helpers.ts';
+import { alertText, open, press, type Opened } from './account-page.ts';
+import { must } from './app-helpers.ts';
+
+// The page with the accounts of people (#39, ADR 0033, ADR 0037, #399).
+
+const LIST = 'GET /admin/users';
+const BOB = 'GET /admin/users/bob';
+const PUT = 'PUT /admin/users/bob';
+const CREATED = '2026-12-20T12:00:00Z';
+const STEP_UP = problem(403, 'step-up-required');
+const NOTHING = { sessions: 0, tokens: 0, invitations: 0 };
+
+const account = (
+  login: string,
+  role = 'user',
+  state = 'active',
+  meta: Readonly<Record<string, unknown>> = {},
+): Record<string, unknown> => ({
+  role,
+  state,
+  meta: { login, etag: `"${role}-${state}"`, created_at: CREATED, second_factor: false, ...meta },
+});
+const people = (list: readonly object[], next?: string): Response =>
+  json({ users: list, ...(next === undefined ? {} : { next }) });
+const written = (ended: object = NOTHING, toCheck?: unknown): Response =>
+  json({
+    result: 'updated',
+    dry_run: false,
+    diff: [],
+    ended,
+    resource: account('bob'),
+    ...(toCheck === undefined ? {} : { service_accounts_to_check: toCheck }),
+  });
+
+const PERSON: Person = {
+  login: 'bob',
+  email: undefined,
+  role: 'user',
+  state: 'active',
+  secondFactor: false,
+  formerAdmin: false,
+  etag: '"user-active"',
+  created: new Date(CREATED),
+};
+const change = (person: Partial<Person>, to: Partial<Omit<Change, 'person'>>): Change => {
+  const from = { ...PERSON, ...person };
+  return { person: from, role: from.role, state: from.state, ...to };
+};
+
+function store(prepare: (server: FakeServer) => void): [SessionStore, FakeServer] {
+  const server = fakeServer();
+  server.on('GET /auth/session', signedIn());
+  prepare(server);
+  return [new SessionStore(ORIGIN, { fetch: server.fetch }), server];
+}
+
+beforeEach(() => {
+  i18n.setLocale('en');
+});
+
+afterEach(() => {
+  toast.clear();
+  vi.restoreAllMocks();
+});
+
+describe('reading the accounts', () => {
+  const read = async (answer: Response | 'lost'): Promise<unknown> => {
+    const [session] = store((server) => {
+      server.on(LIST, answer);
+    });
+    return readPeople(session, NO_FILTER);
+  };
+
+  it('takes everything the page shows', async () => {
+    const [session] = store((server) => {
+      server.on(
+        LIST,
+        people(
+          [
+            account('bob'),
+            account('carol', 'moderator', 'disabled', {
+              email: 'carol@example.com',
+              second_factor: true,
+              admin_until: CREATED,
+            }),
+          ],
+          'carol',
+        ),
+      );
+    });
+    await expect(readPeople(session, NO_FILTER)).resolves.toEqual({
+      kind: 'read',
+      items: [
+        PERSON,
+        {
+          ...PERSON,
+          login: 'carol',
+          email: 'carol@example.com',
+          role: 'moderator',
+          state: 'disabled',
+          secondFactor: true,
+          formerAdmin: true,
+          etag: '"moderator-disabled"',
+        },
+      ],
+      next: 'carol',
+    });
+  });
+
+  it('has no address and no next page where the answer has none', async () => {
+    const [session] = store((server) => {
+      server.on(
+        LIST,
+        json({ users: [account('bob', 'user', 'active', { email: 7 })], next: null }),
+      );
+    });
+    await expect(readPeople(session, NO_FILTER)).resolves.toEqual({
+      kind: 'read',
+      items: [PERSON],
+      next: undefined,
+    });
+  });
+
+  it('asks only for what the filter says', async () => {
+    expect(NO_FILTER).toEqual({ search: '', role: '', state: '' });
+    const [session, server] = store((fake) => {
+      fake.on(LIST, people([]));
+    });
+    await expect(readPeople(session, NO_FILTER)).resolves.toEqual({
+      kind: 'read',
+      items: [],
+      next: undefined,
+    });
+    await readPeople(session, { search: 'a&b', role: 'admin', state: 'disabled' }, 'bob');
+    expect(server.seen.map(({ url }) => new URL(url).search)).toEqual([
+      '',
+      '?search=a%26b&role=admin&state=disabled&after=bob',
+    ]);
+  });
+
+  it.each([
+    ['another role', account('bob', 'owner')],
+    ['another state', account('bob', 'user', 'asleep')],
+    ['no meta', { role: 'user', state: 'active' }],
+    ['no login', account('bob', 'user', 'active', { login: 7 })],
+    ['no version', account('bob', 'user', 'active', { etag: null })],
+    ['no time', account('bob', 'user', 'active', { created_at: 'soon' })],
+  ])('does not show a list with an entry of %s', async (_name, entry) => {
+    await expect(read(people([account('alice'), entry]))).resolves.toEqual({ kind: 'unreachable' });
+  });
+
+  it('says why there is none', async () => {
+    await expect(read(problem(403, 'forbidden'))).resolves.toEqual({ kind: 'forbidden' });
+    await expect(read(problem(401, 'unauthenticated'))).resolves.toEqual({ kind: 'signed-out' });
+    await expect(read('lost')).resolves.toEqual({ kind: 'unreachable' });
+    await expect(read(json({ users: 'all' }))).resolves.toEqual({ kind: 'unreachable' });
+  });
+
+  it('reads one account, or nothing', async () => {
+    const [session] = store((server) => {
+      server.on(BOB, json(account('bob')), problem(404, 'not-found'), 'lost');
+    });
+    await expect(readPerson(session, 'bob')).resolves.toEqual(PERSON);
+    await expect(readPerson(session, 'bob')).resolves.toBeUndefined();
+    await expect(readPerson(session, 'bob')).resolves.toBeUndefined();
+  });
+
+  it('searches for at most 254 bytes', () => {
+    expect(isSearch('a'.repeat(254))).toBe(true);
+    expect(isSearch('a'.repeat(255))).toBe(false);
+    expect(isSearch('ä'.repeat(127))).toBe(true);
+    expect(isSearch('ä'.repeat(128))).toBe(false);
+  });
+});
+
+describe('changing an account', () => {
+  it('names the version, and says what ends', async () => {
+    const ended = { sessions: 2, tokens: 1, invitations: 3 };
+    const [session, server] = store((fake) => {
+      fake.on(PUT, written(ended), written(ended, ['backup-bot']), written(ended, 'x'));
+    });
+    const wanted = change({}, { role: 'moderator' });
+    await expect(changePerson(session, wanted, true)).resolves.toEqual({
+      kind: 'done',
+      ended,
+      toCheck: [],
+    });
+    await expect(changePerson(session, wanted, false)).resolves.toEqual({
+      kind: 'done',
+      ended,
+      toCheck: ['backup-bot'],
+    });
+    await expect(changePerson(session, wanted, true)).resolves.toMatchObject({ toCheck: [] });
+    expect(
+      server.seen
+        .filter(({ operation }) => operation === PUT)
+        .map(({ url, based, body }) => [new URL(url).search, based, body]),
+    ).toEqual([
+      ['?dry_run=true', '"user-active"', '{"role":"moderator","state":"active"}'],
+      ['', '"user-active"', '{"role":"moderator","state":"active"}'],
+      ['?dry_run=true', '"user-active"', '{"role":"moderator","state":"active"}'],
+    ]);
+  });
+
+  it.each([
+    ['the last admin', problem(409, 'last-admin'), 'last-admin'],
+    ['the own account', problem(409, 'own-account'), 'own-account'],
+    ['an old step-up', STEP_UP, 'step-up-needed'],
+    ['another version', problem(412, 'precondition-failed'), 'changed'],
+    ['no such account', problem(404, 'not-found'), 'gone'],
+    ['no answer', 'lost' as const, 'unreachable'],
+    ['an answer without what ended', json({ result: 'updated' }), 'unreachable'],
+    ['no number of sessions', written({ ...NOTHING, sessions: '1' }), 'unreachable'],
+    ['no number of tokens', written({ ...NOTHING, tokens: null }), 'unreachable'],
+    ['no number of invitations', written({ sessions: 0, tokens: 0 }), 'unreachable'],
+  ])('tells %s from the rest', async (_name, answer, kind) => {
+    const [session] = store((server) => {
+      server.on(PUT, answer);
+    });
+    await expect(changePerson(session, change({}, {}), false)).resolves.toEqual({ kind });
+  });
+
+  it('says what ends in words, and nothing about nothing', () => {
+    expect(endedText(NOTHING)).toBeUndefined();
+    expect(endedText({ sessions: 1, tokens: 2, invitations: 3 })).toBe(
+      '1 session, 2 API tokens, and 3 pending invitations',
+    );
+    expect(endedText({ ...NOTHING, tokens: 1 })).toBe('1 API token');
+    i18n.setLocale('de');
+    expect(endedText({ ...NOTHING, sessions: 2, invitations: 1 })).toBe(
+      '2 Sitzungen und 1 offene Einladung',
+    );
+  });
+
+  it('names the service accounts to look at, if there are any', () => {
+    expect(toCheckText([])).toBeUndefined();
+    expect(toCheckText(['a-bot', 'b-bot'])).toMatch(
+      /even if this person made them: a-bot and b-bot\./,
+    );
+  });
+
+  it('knows a demotion', () => {
+    expect(isDemotion(change({ role: 'admin' }, { role: 'user' }))).toBe(true);
+    expect(isDemotion(change({ role: 'admin' }, { state: 'disabled' }))).toBe(false);
+    expect(isDemotion(change({ role: 'moderator' }, { role: 'user' }))).toBe(false);
+  });
+});
+
+const heading = (name: string): Promise<HTMLElement> =>
+  screen.findByRole('heading', { level: 2, name });
+const status = (): string =>
+  document.querySelector('main .k-status-message[role="status"]')?.textContent.trim() ?? '';
+const rows = (): string[][] =>
+  screen
+    .queryAllByRole('rowheader')
+    .map((cell) =>
+      [...must(cell.closest('tr')).querySelectorAll('th, td')].map((one) => one.textContent.trim()),
+    );
+const said = (text: string | RegExp): Promise<void> =>
+  waitFor(() => {
+    expect(alertText()).toMatch(text);
+  });
+
+async function page(
+  prepare: (server: FakeServer) => void,
+  ...answers: Response[]
+): Promise<Opened> {
+  const opened = open(
+    'admin',
+    (server) => {
+      server.on('GET /auth/session', signedIn());
+      server.on('GET /account', profile({ role: 'admin' }));
+      server.on('POST /auth/step-up', json({ csrf_token: TOKENS.third }));
+      server.on(LIST, ...answers);
+      prepare(server);
+    },
+    '',
+    'users',
+  );
+  await heading('Accounts');
+  return opened;
+}
+
+async function confirm({ user }: Opened): Promise<void> {
+  await user.type(await screen.findByLabelText('Current password'), PASSWORD);
+  await press(user, 'Confirm');
+}
+
+/** The searches of the list so far. */
+const asked = ({ server }: Opened): string[] =>
+  server.seen
+    .filter(({ operation }) => operation === LIST)
+    .map(({ url }) => decodeURIComponent(new URL(url).search));
+
+describe('the page of the accounts', () => {
+  it('shows each one, and offers nothing for the own account', async () => {
+    await page(
+      () => undefined,
+      people([
+        account('alice', 'admin', 'active', { email: 'alice@example.com', second_factor: true }),
+        account('bob', 'user', 'disabled', { admin_until: CREATED }),
+      ]),
+    );
+    expect(rows().map((row) => row.slice(0, 5))).toEqual([
+      ['alice', 'alice@example.com', 'Admin', 'Active', 'Yes'],
+      ['bob', 'None', 'User, was an admin', 'Disabled', 'No'],
+    ]);
+    expect(rows()[0]?.at(-1)).toBe('Your account. Another admin can change it.');
+    expect(screen.queryByRole('button', { name: 'Change role of alice' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Enable bob' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Next page' })).toBeNull();
+  });
+
+  it('finds accounts by text, role and state', async () => {
+    const opened = await page(
+      () => undefined,
+      people([account('alice', 'admin')]),
+      people([account('bob', 'moderator', 'disabled')]),
+      people([]),
+    );
+    const { user } = opened;
+    const search = screen.getByRole('searchbox', { name: 'Login name or e-mail address contains' });
+    await user.type(search, ' example.com ');
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Role' }), 'Moderator');
+    await user.selectOptions(screen.getByRole('combobox', { name: 'State' }), 'Disabled');
+    await press(user, 'Show');
+    await waitFor(() => {
+      expect(status()).toBe('1 account on this page.');
+    });
+    expect(rows().map(([login]) => login)).toEqual(['bob']);
+    await press(user, 'Show');
+    await waitFor(() => {
+      expect(status()).toBe('0 accounts on this page.');
+    });
+    expect(screen.getByText('No account matches.')).toBeTruthy();
+    const query = '?search=example.com&role=moderator&state=disabled';
+    expect(asked(opened)).toEqual(['', query, query]);
+  });
+
+  it('does not send a text that is too long', async () => {
+    const opened = await page(() => undefined, people([]));
+    const search = screen.getByRole<HTMLInputElement>('searchbox');
+    await opened.user.click(search);
+    await opened.user.paste('a'.repeat(255));
+    await press(opened.user, 'Show');
+    expect(screen.getByText('This is too long to search for.')).toBeTruthy();
+    expect(document.activeElement).toBe(search);
+    await opened.user.keyboard('{Backspace}');
+    expect(screen.queryByText('This is too long to search for.')).toBeNull();
+    expect(asked(opened)).toEqual(['']);
+  });
+
+  it('turns the pages and keeps the filter; a new search starts at the first', async () => {
+    const opened = await page(
+      () => undefined,
+      people([account('alice')], 'alice'),
+      people([account('bob')], 'bob'),
+      people([account('carol')]),
+      people([account('bob')], 'bob'),
+      people([account('alice')], 'alice'),
+    );
+    const { user } = opened;
+    const button = (name: string): HTMLButtonElement => screen.getByRole('button', { name });
+    expect(button('Previous page').disabled).toBe(true);
+    await press(user, 'Next page');
+    expect(document.activeElement).toBe(await heading('Accounts, page 2'));
+    await press(user, 'Next page');
+    await heading('Accounts, page 3');
+    expect(button('Next page').disabled).toBe(true);
+    await press(user, 'Previous page');
+    await heading('Accounts, page 2');
+    await press(user, 'Show');
+    await heading('Accounts');
+    expect(asked(opened)).toEqual(['', '?after=alice', '?after=bob', '?after=alice', '']);
+  });
+
+  it('offers to load a list again that did not arrive', async () => {
+    const opened = await page(
+      () => undefined,
+      people([account('bob')]),
+      problem(500, 'internal'),
+      people([account('bob')]),
+    );
+    await press(opened.user, 'Show');
+    expect(document.activeElement).toBe(await heading('The list is not there'));
+    expect(status()).toBe('');
+    await press(opened.user, 'Load again');
+    await heading('Accounts');
+  });
+});
+
+describe('changing an account on the page', () => {
+  const texts = (): string =>
+    within(screen.getByRole('main'))
+      .getAllByText(/./, { selector: 'p' })
+      .map((one) => one.textContent.trim())
+      .join('\n');
+
+  it('gives a role: says after the password what ends, then does it', async () => {
+    const opened = await page(
+      (server) => {
+        server.on(
+          PUT,
+          STEP_UP,
+          written({ sessions: 2, tokens: 0, invitations: 0 }),
+          written({ sessions: 2, tokens: 0, invitations: 0 }),
+        );
+      },
+      people([account('bob')]),
+      people([account('bob', 'moderator')]),
+    );
+    const { user, server } = opened;
+    await press(user, 'Change role of bob');
+    expect(document.activeElement).toBe(await heading('Change role of bob'));
+    await press(user, 'Continue');
+    expect(screen.getByText('This is the role the account has.')).toBeTruthy();
+    const box = screen.getByRole('combobox', { name: 'New role' });
+    expect(document.activeElement).toBe(box);
+    await user.selectOptions(box, 'Moderator');
+    expect(screen.queryByText('This is the role the account has.')).toBeNull();
+    await press(user, 'Continue');
+    await confirm(opened);
+    expect(document.activeElement).toBe(await heading('Give bob the role Moderator?'));
+    expect(texts()).toContain('This ends: 2 sessions.');
+    expect(texts()).toContain('A new role signs the account out everywhere.');
+    expect(texts()).not.toContain('stuffcloud-app');
+    expect(texts()).not.toContain('service accounts');
+    expect(texts()).not.toContain('count too');
+    await press(user, 'Change role');
+    await waitFor(() => {
+      expect(status()).toBe('bob has the role Moderator now. Ended: 2 sessions.');
+    });
+    expect(document.activeElement).toBe(await heading('Accounts'));
+    expect(rows()[0]?.[2]).toBe('Moderator');
+    expect(
+      server.seen
+        .filter(({ operation }) => operation === PUT)
+        .map(({ url }) => new URL(url).search),
+    ).toEqual(['?dry_run=true', '?dry_run=true', '']);
+  });
+
+  it('says what a demotion leaves and what only the operator can do then', async () => {
+    const opened = await page(
+      (server) => {
+        server.on(PUT, written({ sessions: 0, tokens: 2, invitations: 1 }, ['backup-bot']));
+      },
+      people([account('bob', 'admin')]),
+    );
+    await press(opened.user, 'Change role of bob');
+    await opened.user.selectOptions(screen.getByRole('combobox', { name: 'New role' }), 'User');
+    await press(opened.user, 'Continue');
+    await heading('Give bob the role User?');
+    expect(texts()).toContain('This ends: 2 API tokens and 1 pending invitation.');
+    expect(texts()).toContain('count too, also those of other accounts');
+    expect(texts()).toContain('stuffcloud-app reset-link bob');
+    expect(texts()).toContain('stuffcloud-app user allow-reset-links bob');
+    expect(texts()).toContain('even if this person made them: backup-bot.');
+    expect(screen.getByRole('link', { name: 'To the service accounts' }).getAttribute('href')).toBe(
+      '/admin/service-accounts',
+    );
+    await press(opened.user, 'Cancel');
+    await heading('Accounts');
+    expect(opened.server.operations().filter((one) => one === PUT)).toHaveLength(1);
+    await press(opened.user, 'Disable bob');
+    await heading('Disable bob?');
+    await press(opened.user, 'Disable');
+    await waitFor(() => {
+      expect(status()).toMatch(
+        /^bob is disabled\. Ended: .+ These service accounts .+ backup-bot\./,
+      );
+    });
+  });
+
+  it('says what an admin can do before making one', async () => {
+    const opened = await page(
+      (server) => {
+        server.on(PUT, written());
+      },
+      people([account('bob')]),
+    );
+    await press(opened.user, 'Change role of bob');
+    await opened.user.selectOptions(screen.getByRole('combobox', { name: 'New role' }), 'Admin');
+    await press(opened.user, 'Continue');
+    await heading('Give bob the role Admin?');
+    expect(texts()).toContain('An admin can do everything here');
+    expect(texts()).toContain('No session, API token or invitation ends with it.');
+  });
+
+  it('disables and enables', async () => {
+    const opened = await page(
+      (server) => {
+        server.on(PUT, written());
+      },
+      people([account('bob')]),
+      people([account('bob', 'user', 'disabled')]),
+      people([account('bob')]),
+    );
+    const { user, server } = opened;
+    await press(user, 'Disable bob');
+    expect(document.activeElement).toBe(await heading('Disable bob?'));
+    expect(texts()).toContain('Then nobody can sign in with this account.');
+    await press(user, 'Disable');
+    await waitFor(() => {
+      expect(status()).toBe('bob is disabled.');
+    });
+    await press(user, 'Enable bob');
+    await heading('Enable bob?');
+    expect(texts()).toContain('do not come back');
+    await press(user, 'Enable');
+    await waitFor(() => {
+      expect(status()).toBe('bob is enabled.');
+    });
+    expect(server.seen.filter(({ operation }) => operation === PUT).at(-1)?.body).toBe(
+      '{"role":"user","state":"active"}',
+    );
+  });
+
+  it.each([
+    ['last-admin', /^Not possible: bob is the last admin/],
+    ['own-account', /^Nobody can change the role or the state of their own account/],
+    ['conflict', /refused/],
+  ])('explains the refusal %s', async (marker, text) => {
+    const opened = await page(
+      (server) => {
+        server.on(PUT, problem(409, marker));
+      },
+      people([account('bob', 'admin')]),
+    );
+    await press(opened.user, 'Disable bob');
+    await said(text);
+    expect(document.activeElement).toBe(await heading('Accounts'));
+  });
+
+  it('reads the list again when somebody else was faster', async () => {
+    const opened = await page(
+      (server) => {
+        server.on(PUT, written(), problem(412, 'precondition-failed'));
+      },
+      people([account('bob')]),
+      people([account('bob', 'moderator')]),
+    );
+    await press(opened.user, 'Disable bob');
+    await heading('Disable bob?');
+    await press(opened.user, 'Disable');
+    await said(/changed in the meantime, so nothing was done/);
+    expect(rows()[0]?.[2]).toBe('Moderator');
+  });
+
+  it('asks for the password again when the confirmation has run out, and shows anew what ends', async () => {
+    const opened = await page(
+      (server) => {
+        server.on(PUT, written(), STEP_UP, written({ ...NOTHING, sessions: 1 }));
+      },
+      people([account('bob')]),
+    );
+    await press(opened.user, 'Disable bob');
+    await heading('Disable bob?');
+    await press(opened.user, 'Disable');
+    await confirm(opened);
+    await heading('Disable bob?');
+    expect(texts()).toContain('This ends: 1 session.');
+  });
+
+  it('goes back to the list when the password is not given', async () => {
+    const opened = await page(
+      (server) => {
+        server.on(PUT, STEP_UP);
+      },
+      people([account('bob')]),
+    );
+    await press(opened.user, 'Disable bob');
+    await screen.findByLabelText('Current password');
+    await press(opened.user, 'Cancel');
+    expect(document.activeElement).toBe(await heading('Accounts'));
+  });
+
+  it.each([
+    ['was done', json(account('bob', 'user', 'disabled')), /^$/, 'bob is disabled.'],
+    ['was not done', json(account('bob')), /nothing has changed so far/, ''],
+    ['is not known', 'lost' as const, /not certain that it was done/, ''],
+  ])('looks at the account when a lost change %s', async (_name, answer, text, result) => {
+    const opened = await page(
+      (server) => {
+        server.on(PUT, written(), 'lost');
+        server.on(BOB, answer);
+      },
+      people([account('bob')]),
+    );
+    await press(opened.user, 'Disable bob');
+    await heading('Disable bob?');
+    await press(opened.user, 'Disable');
+    await waitFor(() => {
+      expect(status()).toBe(result);
+      expect(opened.server.operations().at(-1)).toBe(LIST);
+    });
+    await said(text);
+    expect(document.activeElement).toBe(await heading('Accounts'));
+  });
+
+  it.each([
+    ['the question', []],
+    ['the change', [written()]],
+  ])('leaves it at that when the visitor leaves during %s', async (_name, before) => {
+    const { answer, send } = later();
+    const opened = await page(
+      (server) => {
+        server.on(PUT, ...before, answer);
+      },
+      people([account('bob')]),
+    );
+    await press(opened.user, 'Disable bob');
+    if (before.length > 0) {
+      await heading('Disable bob?');
+      await press(opened.user, 'Disable');
+    }
+    const calls = opened.server.seen.length;
+    opened.unmount();
+    send(written());
+    await Promise.resolve();
+    expect(opened.server.seen).toHaveLength(calls);
+  });
+});

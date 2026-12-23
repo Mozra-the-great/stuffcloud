@@ -4,8 +4,9 @@
 use proptest::prelude::*;
 use stuffcloud_core::account::Email;
 use stuffcloud_core::body::{Writable, canonical, parse_writable};
-use stuffcloud_core::mail::{Language, MAX_ATTEMPTS, ResetMail, retry_delay};
+use stuffcloud_core::mail::{ChangeMail, Language, MAX_ATTEMPTS, ResetMail, retry_delay};
 use stuffcloud_core::secret::SecretField;
+use stuffcloud_core::sign_in_change::SignInChange;
 use stuffcloud_core::smtp::{
     MAX_HOST_LEN, SECRET_PREFIX, SecretRef, Smtp, SmtpSecurity, valid_from_name, valid_host,
 };
@@ -161,6 +162,32 @@ proptest! {
             );
             prop_assert!(!text.contains(['@', '/', '[', ']', ' ', '_']));
         }
+    }
+
+    /// The notice of a change has a one-line subject that names nobody, and no address in its text but the
+    /// one of the app, without a path: nothing to follow, nothing that acts.
+    #[test]
+    fn a_notice_of_a_change_has_nothing_that_acts(
+        kind in proptest::sample::select(SignInChange::ALL.to_vec()),
+        last in any::<bool>(),
+        login in "[a-z0-9._-]{3,32}",
+    ) {
+        let rendered = ChangeMail {
+            change: kind,
+            at: "2026-12-23T14:05:00Z",
+            last,
+            app: "https://app.example.com",
+            login: &login,
+        }
+        .render_bilingual();
+        prop_assert!(!rendered.subject.contains(char::is_control));
+        prop_assert!(rendered.subject.starts_with("stuffcloud: "));
+        prop_assert!(!rendered.text.contains(['\r', '<', '>', '#', '?']));
+        prop_assert!(!rendered.text.contains("http://"));
+        for part in rendered.text.split("https://").skip(1) {
+            prop_assert_eq!(part.split_whitespace().next(), Some("app.example.com"));
+        }
+        prop_assert_eq!(rendered.text.matches(&format!("\"{login}\"")).count(), 2);
     }
 
     /// The mail names the account, the app and the link, once each in the place the template

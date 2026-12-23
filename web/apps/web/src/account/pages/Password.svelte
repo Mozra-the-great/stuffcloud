@@ -150,8 +150,9 @@
     return changePassword(session, { current, next: password, code });
   }
 
-  /** The code step stays mounted only while its code is asked for; the form then takes the focus back. */
   let form: HTMLElement | undefined = $state();
+  /** The field that takes the focus when the form comes back in the place of the code step. */
+  let pending = $state<string | undefined>();
 
   async function confirm(code: string): Promise<boolean> {
     const result = await send(code);
@@ -162,7 +163,6 @@
     return result.kind === 'code-wrong';
   }
 
-  let pending = $state<string | undefined>();
   $effect(() => {
     if (step === 'form' && pending !== undefined && form !== undefined) {
       form.querySelector<HTMLInputElement>(`input[name="${pending}"]`)?.focus();
@@ -245,5 +245,10 @@
   .form {
     width: 100%;
     max-width: 420px;
+  }
+
+  p a {
+    text-decoration: underline;
+    text-underline-offset: 3px;
   }
 </style>

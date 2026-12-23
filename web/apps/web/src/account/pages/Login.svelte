@@ -164,6 +164,8 @@
   }
 
   li a {
+    text-decoration: underline;
+    text-underline-offset: 3px;
     display: inline-flex;
     align-items: center;
     min-height: var(--k-control-h);

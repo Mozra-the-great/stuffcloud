@@ -30,6 +30,13 @@ async function fillNew(page: Page, password = NEXT): Promise<void> {
   await field(page, 'Repeat the new password').fill(password);
 }
 
+/** The keyboard walk of a page, from the top: the app moves the focus on its own navigations, a load does not. */
+async function walk(page: Page, path: string, first: Locator, label: string): Promise<void> {
+  await page.goto(path);
+  await expect(first).toBeVisible();
+  await expectKeyboardOnly(page, label);
+}
+
 async function signInWith(page: Page, api: AccountApi, password: string): Promise<void> {
   await page.getByRole('textbox', { name: 'Login name or e-mail address' }).fill(ALICE.login);
   await field(page, 'Password').fill(password);
@@ -52,7 +59,7 @@ test.describe('registration', () => {
     await expect(field(page, 'Login name')).toBeVisible();
     await a11y.check(page, 'register');
     await attachScreenshot(page, testInfo, 'register');
-    await expectKeyboardOnly(page, 'register');
+    await walk(page, '/register', field(page, 'Login name'), 'register');
 
     await field(page, 'Login name').focus();
     await page.keyboard.press('Enter');
@@ -120,7 +127,7 @@ test.describe('a forgotten password', () => {
       const name = page.getByRole('textbox', { name: 'Login name or e-mail address' });
       await expect(name).toBeVisible();
       await a11y.check(page, 'reset, asking for a link');
-      await expectKeyboardOnly(page, 'reset');
+      await walk(page, '/password-reset', name, 'reset');
       await name.focus();
       await page.keyboard.press('Enter');
       await expect(page.getByText('Enter your login name or e-mail address.')).toBeVisible();
@@ -203,7 +210,7 @@ test.describe('changing the password', () => {
     await expect(page.getByText('API tokens stay valid.')).toBeVisible();
     await a11y.check(page, 'password');
     await attachScreenshot(page, testInfo, 'password');
-    await expectKeyboardOnly(page, 'password');
+    await walk(page, '/account/password', field(page, 'Current password'), 'password');
     await field(page, 'Current password').focus();
     await page.keyboard.press('Enter');
     await expect(page.getByText('Enter your current password.')).toBeVisible();

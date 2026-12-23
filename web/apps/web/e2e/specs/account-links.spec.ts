@@ -128,7 +128,9 @@ for (const { name, path, fragment, secret, operation, submit } of CASES) {
 
     // "Back" does not bring it back.
     await page.goBack();
-    await expect(page.getByRole('heading', { level: 1 })).toBeFocused();
+    await expect(
+      page.getByRole('heading', { level: 1, name: 'Your stuff, in your cloud.' }),
+    ).toBeVisible();
     expect(page.url()).not.toContain(secret);
 
     const carrying = net.requests.filter((request) => request.body?.includes(secret) === true);

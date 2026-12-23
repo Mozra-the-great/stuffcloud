@@ -213,4 +213,9 @@
     margin: 0;
     max-width: 60ch;
   }
+
+  p a {
+    text-decoration: underline;
+    text-underline-offset: 3px;
+  }
 </style>

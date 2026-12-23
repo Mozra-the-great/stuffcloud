@@ -477,7 +477,7 @@ export class AccountApi {
         result: 'updated',
         dry_run: dry,
         diff: [],
-        ended: { sessions: stored.sessions, tokens: 0, invitations: 0 },
+        ended: { sessions: stored.sessions, tokens: 0, invitations: 0, reset_links: 0 },
         resource: this.#account(written),
         ...(leaving && toCheck.length > 0
           ? { service_accounts_to_check: toCheck.map(([name]) => name) }

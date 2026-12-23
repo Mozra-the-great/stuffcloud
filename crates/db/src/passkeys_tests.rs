@@ -736,6 +736,43 @@ fn a_counter_that_does_not_grow_logs_nobody_in() {
     );
 }
 
+/// ADR 0041: a counter that went back as the second step has its row and counts against the password step
+/// in the same transaction; the step stays open until the fifth.
+#[test]
+fn a_counter_that_went_back_counts_against_the_password_step() {
+    let (_dir, db) = db();
+    let alice = with_password(&db, "alice");
+    let passkey = add(&db, &new_passkey(alice, 1));
+    let attempt = |sent| {
+        db.complete_passkey_login(
+            &used(&passkey, sent),
+            Some(&hash(41)),
+            &new_session(alice, 5),
+            &T,
+            NOW,
+        )
+        .unwrap()
+    };
+    let _ = db.create_challenge(alice, &hash(41), NOW).unwrap();
+    assert!(matches!(attempt(7), PasskeyUseOutcome::Accepted(_)));
+    assert_eq!(attempt(8), PasskeyUseOutcome::ChallengeOver, "used up");
+    let _ = db.create_challenge(alice, &hash(41), NOW).unwrap();
+    for _ in 0..5 {
+        let start = audit_len(&db);
+        assert_eq!(attempt(7), PasskeyUseOutcome::CounterRegressed);
+        assert_eq!(
+            actions(&db, start),
+            [
+                PASSKEY_COUNTER_REGRESSED,
+                crate::LOGIN_SECOND_FACTOR_PASSKEY_FAILED
+            ]
+        );
+    }
+    let start = audit_len(&db);
+    assert_eq!(attempt(8), PasskeyUseOutcome::ChallengeOver, "the fifth");
+    assert_eq!(audit_len(&db), start);
+}
+
 #[test]
 fn a_removed_passkey_logs_nobody_in() {
     let (_dir, db) = db();

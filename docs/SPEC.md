@@ -280,7 +280,7 @@ Authorisation (A-07, ADR 0005 addendum "Authorisation")
 - **A former admin** (#388, ADR 0037): an account that was an admin gets reset links only from the host, like an
   admin, until the operator allows them again (`stuffcloud-app user allow-reset-links`). With a lower role the
   invitations the account made are revoked, and a person's API tokens with a scope beyond the role. Service accounts stay; the
-  answer names those to look at (`service_accounts_to_check`) and the API tokens that go (`affected_tokens`),
+  answer names those to look at (`service_accounts_to_check`: more than the role `user`, or a token beyond the role) and the API tokens that go (`affected_tokens`),
   in a dry run too.
 - **Account administration** (A-09, ADR 0033): an admin lists the accounts of persons (search in the login
   name and the address, role, state, pages by login name) and sets the role and the state of one,
@@ -318,8 +318,8 @@ Authentication
   answered `503 second-factor-unavailable` and nothing is counted; recovery codes and the operator's
   reset work (ADR 0020 addendum, #350). An account can start six enrolments in a row, then it waits, at
   most a minute (ADR 0039). Login: a right password for an account with a second factor
-  answers `202` with a challenge (5 minutes, 5 wrong codes, single use; a password change, a
-  password reset or a change of role ends it) and starts no session;
+  answers `202` with a challenge (5 minutes, 5 wrong codes or passkeys, single use; a password change, a
+  password reset, a change of role or the removal of a passkey ends it) and starts no session;
   `POST /api/v1/auth/login/second-factor` completes it (the use of the code and the new session are one transaction, and an error of the server costs neither the code nor a try, #305; the answer says how many recovery codes are left when one was used, a step-up's too; a wrong code, or an unknown, used-up or expired challenge, is one `401 invalid-credentials`; a paused app is `429` with `Retry-After`, a locked one `403 second-factor-locked`). Wrong codes
   are throttled with the password throttles (same account count) and counted per account for good
   (a persistent count of wrong codes in a row, reset only by a right code or recovery code: after 5
@@ -327,7 +327,8 @@ Authentication
   locked and only a recovery code or `2fa-reset` helps; a **rolling cap** that a right code does
   not clear allows at most 10 wrong codes of the app in any 24 hours, then `429` with
   `Retry-After` until the oldest is a day old (when a pause ends later, its wait, #291); recovery codes are never held back; each
-  wrong one is the unsampled audit event `login.second_factor_failed`, and the owner gets a mail at
+  wrong one is the unsampled audit event `login.second_factor_failed`, a refused passkey as the second step
+  `login.second_factor_passkey_failed` (ADR 0041), and the owner gets a mail at
   the 6th and at the lock when a mailer is set up; a code that was not checked because the app is
   paused costs the client address one failure; ADR 0020 addenda). A step-up, the confirmation
   of an authenticator and switching it off give the session new tokens (the old ones are dead, the
@@ -350,7 +351,7 @@ Authentication
   only origin come from the app address, never from a header; on an IP address or plain `http` (except
   `localhost`) the feature is off (`passkeys` in `GET /api/v1/features`), and after a change of the host
   the old passkeys are listed as not usable while the second step stays on; so is one whose key this version cannot check (Ed25519, ADR 0034). A signature counter that
-  goes back is refused and audited, at most once a minute per account. A password reset keeps passkeys, and its page says so; `2fa-reset` removes them;
+  goes back is refused and audited, at most once a minute per passkey. A password reset keeps passkeys, and its page says so; `2fa-reset` removes them;
   `stuffcloud-app passkey list|get|rename|delete` works on the host.
 - **Changes of a way to log in** (#361, #415, ADR 0040, ADR 0042): when a passkey is added or removed, the authenticator app is turned on or off, the
   recovery codes are renewed, or the password is changed or reset, or when a session (or the operator) makes an API token or gives one a new secret, more scopes or a later end, the owner gets a mail in German and English (at most

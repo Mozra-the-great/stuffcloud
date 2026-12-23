@@ -29,8 +29,8 @@ use crate::accounts::has_password;
 use crate::admin_accounts::is_disabled;
 use crate::auth::{actor, audit, insert_session, rotate_in};
 use crate::second_factor::{
-    end_other_sessions, forget_challenges, is_active, remaining_codes, reset_failures,
-    store_recovery_codes,
+    end_other_sessions, forget_challenges, is_active, refuse_passkey_in, remaining_codes,
+    reset_failures, store_recovery_codes,
 };
 use crate::sign_in_changes::record as record_change;
 use crate::store::{Change, Preconditions, WriteContext, etag_for, finish};
@@ -594,7 +594,9 @@ impl Database {
     }
 
     /// Starts the session `new` for a checked signature. `challenge` is the password step the
-    /// passkey completes, if it was started for one: it has to be open still, and it is used up.
+    /// passkey completes, if it was started for one: it has to be open still, and a right passkey uses
+    /// it up. A counter that went back is a failure of it, with the row of a refused second step in
+    /// the same transaction (ADR 0041).
     /// The passkey of a disabled account is answered like one that was removed
     /// ([`PasskeyUseOutcome::Gone`]): it stays, but it logs nobody in.
     ///
@@ -611,24 +613,31 @@ impl Database {
     ) -> Result<PasskeyUseOutcome<Session>, DbError> {
         let mut conn = self.lock()?;
         let tx = self.begin(&mut conn)?;
-        if let Some(challenge) = challenge {
-            let ended = tx.execute(
-                "DELETE FROM second_factor_challenges
-                 WHERE token_hash = ?1 AND user_id = ?2 AND expires_at > ?3",
-                params![&challenge[..], used.user_id, now],
-            )?;
-            if ended == 0 {
-                return Ok(PasskeyUseOutcome::ChallengeOver);
-            }
-        }
         if is_disabled(&tx, used.user_id)? {
             return Ok(PasskeyUseOutcome::Gone);
         }
         let outcome = match record_use(&tx, used, "passkey.login", now)? {
             PasskeyUseOutcome::Accepted(()) => {
+                if let Some(challenge) = challenge {
+                    let ended = tx.execute(
+                        "DELETE FROM second_factor_challenges
+                         WHERE token_hash = ?1 AND user_id = ?2 AND expires_at > ?3",
+                        params![&challenge[..], used.user_id, now],
+                    )?;
+                    if ended == 0 {
+                        return Ok(PasskeyUseOutcome::ChallengeOver);
+                    }
+                }
                 PasskeyUseOutcome::Accepted(insert_session(&tx, new, timeouts, now)?)
             }
-            PasskeyUseOutcome::CounterRegressed => PasskeyUseOutcome::CounterRegressed,
+            PasskeyUseOutcome::CounterRegressed => {
+                if let Some(challenge) = challenge
+                    && !refuse_passkey_in(&tx, used.user_id, challenge, now)?
+                {
+                    return Ok(PasskeyUseOutcome::ChallengeOver);
+                }
+                PasskeyUseOutcome::CounterRegressed
+            }
             _ => return Ok(PasskeyUseOutcome::Gone),
         };
         tx.commit()?;

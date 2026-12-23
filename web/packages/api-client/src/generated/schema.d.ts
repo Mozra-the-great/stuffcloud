@@ -915,6 +915,11 @@ export interface components {
             readonly invitations: number;
             /**
              * Format: int64
+             * @description Password reset links that still worked: those for the account and those it made for others.
+             */
+            readonly reset_links: number;
+            /**
+             * Format: int64
              * @description Browser sessions of the account.
              */
             readonly sessions: number;
@@ -993,7 +998,8 @@ export interface components {
             readonly result: components["schemas"]["WriteChange"];
             /**
              * @description When an admin is demoted or disabled: the login names of the service accounts with more than
-             *     the role `user`. They and their tokens stay, also when this admin made them, so check them if
+             *     the role `user`, or with a live token that has a scope beyond the role (it works again when the
+             *     role is raised). They and their tokens stay, also when this admin made them, so check them if
              *     the account may have leaked. Absent when there are none, and for every other change.
              */
             readonly service_accounts_to_check?: readonly string[];
@@ -4130,7 +4136,7 @@ export interface operations {
             };
         };
         readonly responses: {
-            /** @description Updated or unchanged (or a dry run). A new role ends the sessions of the account; disabling ends its sessions, API tokens, sign-in challenges, reset link and invitations. Service accounts stay: service_accounts_to_check names those to look at when an admin loses the role or is disabled */
+            /** @description Updated or unchanged (or a dry run). A new role ends the sessions of the account; disabling ends its sessions, API tokens, sign-in challenges, reset links and invitations. Service accounts stay: service_accounts_to_check names those with a higher role or a token beyond their role when an admin loses the role or is disabled */
             readonly 200: {
                 headers: {
                     readonly [name: string]: unknown;
@@ -4869,7 +4875,7 @@ export interface operations {
                     readonly "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description The code is wrong, or the challenge is unknown, used up (five wrong codes) or expired: the same answer for all of them */
+            /** @description The code is wrong, or the challenge is unknown, used up (five wrong codes or passkeys) or expired: the same answer for all of them */
             readonly 401: {
                 headers: {
                     readonly [name: string]: unknown;

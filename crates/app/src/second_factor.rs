@@ -40,8 +40,8 @@
 //! step of a login shares the account's count with the password step. A step-up and the
 //! confirmation of an authenticator come from a session of the account and are held back only
 //! by the count of the account's sessions, never by the failed logins of strangers (#305, ADR
-//! 0027). A challenge also ends after five wrong codes. Every wrong second step gets the same
-//! answer, whatever the reason.
+//! 0027). A challenge also ends after five wrong codes or passkeys (ADR 0041). Every wrong second
+//! step gets the same answer, whatever the reason.
 //!
 //! **An answer of the server that is an error costs the person nothing** (#305): the code, the
 //! challenge and the session of a login (the mark and the new tokens of a step-up) are one
@@ -975,7 +975,7 @@ async fn login_second_inner(state: &AppState, request: Request<Body>) -> Result<
     responses(
         (status = 200, description = "Logged in: the new session and its CSRF token (sets both cookies; the previous session of the browser has ended). `recovery_codes_remaining` says how many recovery codes are left when one was used", body = SessionState),
         (status = 400, description = "Malformed body", body = ProblemBody, content_type = "application/problem+json"),
-        (status = 401, description = "The code is wrong, or the challenge is unknown, used up (five wrong codes) or expired: the same answer for all of them", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 401, description = "The code is wrong, or the challenge is unknown, used up (five wrong codes or passkeys) or expired: the same answer for all of them", body = ProblemBody, content_type = "application/problem+json"),
         (status = 403, description = "Origin or CSRF check failed, or the authenticator app is locked after 20 wrong codes in a row (second-factor-locked): a recovery code works, and so does the operator's reset", body = ProblemBody, content_type = "application/problem+json"),
         (status = 415, description = "Body is not JSON", body = ProblemBody, content_type = "application/problem+json"),
         (status = 422, description = "Invalid fields: the challenge is not a token, the code is neither six digits nor a recovery code", body = ProblemBody, content_type = "application/problem+json"),

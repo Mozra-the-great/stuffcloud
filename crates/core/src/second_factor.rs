@@ -6,7 +6,7 @@
 //!   The two cannot be confused: a code has six digits, a recovery code sixteen symbols.
 //! - A **sign-in challenge** is what the password step of a login hands out when the account has
 //!   a second factor: an opaque token, valid for [`CHALLENGE_TTL_MS`], good for
-//!   [`MAX_CHALLENGE_FAILURES`] wrong codes and for one success, at most
+//!   [`MAX_CHALLENGE_FAILURES`] wrong codes or passkeys and for one success, at most
 //!   [`MAX_CHALLENGES_PER_USER`] open at a time per account.
 //! - **Step-up** is a mark on a session: the person entered the password (and the second factor)
 //!   again, or confirmed a passkey, at `stepped_up_at`. It counts for [`STEP_UP_MS`]; [`step_up_active`] is the one place
@@ -44,7 +44,7 @@ pub const CHALLENGE_TTL_MS: i64 = 5 * MINUTE_MS;
 /// the digits; short enough that a forgotten secret does not linger in the database.
 pub const PENDING_TOTP_TTL_MS: i64 = 15 * MINUTE_MS;
 
-/// How many wrong codes end a challenge.
+/// How many wrong codes and refused passkeys, together, end a challenge.
 pub const MAX_CHALLENGE_FAILURES: u32 = 5;
 
 /// How many challenges an account has open at once; a new one beyond it ends the oldest.

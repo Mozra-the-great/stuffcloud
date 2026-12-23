@@ -647,6 +647,31 @@ pub(crate) fn narrow_account_tokens(
     Ok(revoked)
 }
 
+/// Whether `token` holds a scope that the role of `owner` does not allow, or one this build does not
+/// know: it sleeps, and a higher role would wake it.
+fn reaches_beyond(owner: &User, token: &ApiToken) -> bool {
+    let may = effective_scopes(owner, &token.scopes);
+    token.unknown_scopes || !within_issuer(&may, None, &token.scopes, None)
+}
+
+/// The login names of the service accounts to look at when an admin may have leaked: those with more
+/// than the role `user`, and those with a live token beyond their role (#399, #414), in order.
+pub(crate) fn service_accounts_to_check(
+    conn: &Connection,
+    now: i64,
+) -> Result<Vec<String>, DbError> {
+    let mut statement =
+        conn.prepare("SELECT login FROM users WHERE kind = 'service' AND role <> 'user'")?;
+    let mut logins = statement
+        .query_map([], |row| row.get(0))?
+        .collect::<Result<BTreeSet<String>, _>>()?;
+    let asleep = read_live_tokens(conn, "u.kind = 'service' AND u.role = 'user'", [])?
+        .into_iter()
+        .filter(|token| !token.is_expired(now) && reaches_beyond(&token.owner, token));
+    logins.extend(asleep.map(|token| token.owner.login));
+    Ok(logins.into_iter().collect())
+}
+
 /// Revokes the own tokens of `user` that hold a scope beyond the role it had or beyond `role`, the
 /// one it has now, with everything they made (#388). A stored scope beyond the role is asleep, and a
 /// later promotion would wake it: a token that leaked, and was the reason to take the role away,
@@ -673,15 +698,14 @@ pub(crate) fn revoke_own_beyond(
         let Some(token) = read_named(conn, user.id, &name)? else {
             continue;
         };
-        let within = [user.role, role].into_iter().all(|role| {
+        let beyond = [user.role, role].into_iter().any(|role| {
             let owner = User {
                 role,
                 ..user.clone()
             };
-            let may = effective_scopes(&owner, &token.scopes);
-            within_issuer(&may, None, &token.scopes, None)
+            reaches_beyond(&owner, &token)
         });
-        if within && !token.unknown_scopes {
+        if !beyond {
             continue;
         }
         let descendants = revoke_tree(conn, &token, actor, now)?;

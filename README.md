@@ -95,18 +95,22 @@ The bootstrap file is applied once: run `docker compose -f compose.dev.yml down 
 changed one.
 
 **Reverse proxy.** Behind Caddy (or any proxy) the app sees the proxy's address, so the login
-throttles would count every client as one: 20 failed logins by anyone would slow down everyone.
-Set `STUFFCLOUD_TRUSTED_PROXIES` to the proxy's address or network in every such deployment;
-then the app reads the client from `X-Forwarded-For` (the right-most untrusted entry) and trusts
-nothing else. `compose.dev.yml` gives the stack network the fixed subnet `198.51.100.0/24` and
-lists it. List every proxy between the clients and the app, but no network that clients are in. The
-app recognises a proxy that is missing from the list: without the variable every private or loopback
-peer, with it any peer that sends forwarding headers without being listed (the proxy got a new
-address), and a listed proxy that sends no usable `X-Forwarded-For` or has an unlisted one in front
-of it. Then no address is exempt from the per-account rule, and the app logs a warning that
-"STUFFCLOUD_TRUSTED_PROXIES does not list" every proxy (once an hour; without the variable only for
-requests with forwarding headers). The smoke test proves that a client
-inside the Caddy container is still checked while the host is throttled.
+throttles would count every client as one: 20 failed logins by anyone would slow down everyone. Set
+`STUFFCLOUD_TRUSTED_PROXIES` to the proxy's address or network in every such deployment; then the
+app reads the client from `X-Forwarded-For` (the right-most untrusted entry) and trusts nothing
+else. `compose.dev.yml` gives Caddy the fixed address `198.51.100.10` and lists only that. List
+every proxy between the clients and the app, but no network that clients are in. The app recognises
+a proxy that is missing from the list: without the variable every private or loopback peer, with it
+any peer that sends forwarding headers without being listed (the proxy got a new address), and a
+listed proxy that sends no usable `X-Forwarded-For` or has an unlisted one in front of it, if it
+passes the chain on. Caddy does not by default: it drops the `X-Forwarded-For` it receives and names
+its own peer, so a second proxy in front of it looks like one client to the app, without a warning.
+With two proxies in a row, name the outer one in Caddy's global option `servers { trusted_proxies
+static <address> }` and both in `STUFFCLOUD_TRUSTED_PROXIES`. For a request through a proxy it
+recognises as missing no address is exempt from the per-account rule, and the app logs a warning
+that "STUFFCLOUD_TRUSTED_PROXIES does not list" every proxy (once an hour; without the variable only
+for requests with forwarding headers). The smoke test proves that a client inside the Caddy
+container is still checked while the host is throttled.
 
 **The first admin.** `STUFFCLOUD_BOOTSTRAP_ADMIN_LOGIN` and `STUFFCLOUD_BOOTSTRAP_ADMIN_PASSWORD_FILE`
 (a file, for example a Docker secret, rather than `_PASSWORD` in the environment) create it on the

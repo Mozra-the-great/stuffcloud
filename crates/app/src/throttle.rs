@@ -24,9 +24,15 @@
 //!   knows a login name can raise the account's count, and keep it raised, from any number of
 //!   addresses: that must not hold back the person who is logged in (#305, ADR 0027). Only a
 //!   holder of a session raises this one, no address is exempt from it, and whoever stole a
-//!   session gets the guesses of the account rule and no more, whatever addresses they use. A
+//!   session gets the guesses of the account rule from it, whatever addresses they use. A
 //!   failure still counts on the account's id as well, so guesses made with a session
-//!   slow the login down as before; only the opposite direction is gone.
+//!   slow the login down as before; only the opposite direction is gone. So the two counts are
+//!   two budgets when the logins come first: 11 wrong logins and then 11 wrong attempts from a
+//!   session are all checked, 22 at once (after that, one per wait on each side). That is the price
+//!   of keeping strangers from holding back the owner (ADR 0027 addendum, #331). When every session
+//!   of the account ends ("log out everywhere", a password reset), the failures of this count go
+//!   with them ([`Throttles::forget_sessions`]): the thief is out, and the owner who
+//!   logs in again must not wait for what the thief did.
 //! - **Registrations per client address** ([`REGISTER_RULE`]): every registration attempt
 //!   counts; 5 are free, then waits from one minute up to an hour.
 //! - **Requests for a reset link by e-mail per client address** ([`RESET_REQUEST_RULE`]): the
@@ -230,19 +236,40 @@ impl<K: Eq + Hash + Copy> Table<K> {
         true
     }
 
-    /// Takes a place for an attempt of `key` at `now`, unless it has to wait: then the wait.
-    fn reserve(&self, key: K, now: i64) -> Result<(), i64> {
-        let mut entries = self.lock();
-        let entry = entries.get(&key).copied().unwrap_or_default();
+    /// The entry of `key` as it counts at `now`, when an attempt of it may be checked and the
+    /// table has room for it.
+    ///
+    /// A refused key keeps its failures as they count at `now`: one booked while the clock ran
+    /// ahead becomes one at `now`, so that its wait runs down instead of starting again with every
+    /// attempt ([`Rule::current`], #331).
+    ///
+    /// # Errors
+    ///
+    /// The wait in milliseconds.
+    fn admit(&self, entries: &mut HashMap<K, Entry>, key: K, now: i64) -> Result<Entry, i64> {
+        let known = entries.get_mut(&key);
+        let exists = known.is_some();
+        let mut entry = Entry::default();
+        if let Some(known) = known {
+            known.failures = self.rule.current(known.failures, now);
+            entry = *known;
+        }
         if let Some(wait) = self
             .rule
             .wait_in_flight(entry.failures, entry.in_flight, now)
         {
             return Err(wait);
         }
-        if !entries.contains_key(&key) && !self.make_room(&mut entries, now) {
+        if !exists && !self.make_room(entries, now) {
             return Err(self.rule.base_ms);
         }
+        Ok(entry)
+    }
+
+    /// Takes a place for an attempt of `key` at `now`, unless it has to wait: then the wait.
+    fn reserve(&self, key: K, now: i64) -> Result<(), i64> {
+        let mut entries = self.lock();
+        let entry = self.admit(&mut entries, key, now)?;
         let _previous = entries.insert(
             key,
             Entry {
@@ -276,16 +303,10 @@ impl<K: Eq + Hash + Copy> Table<K> {
     /// then the wait (and nothing is counted).
     fn attempt(&self, key: K, now: i64) -> Option<i64> {
         let mut entries = self.lock();
-        let entry = entries.get(&key).copied().unwrap_or_default();
-        if let Some(wait) = self
-            .rule
-            .wait_in_flight(entry.failures, entry.in_flight, now)
-        {
-            return Some(wait);
-        }
-        if !entries.contains_key(&key) && !self.make_room(&mut entries, now) {
-            return Some(self.rule.base_ms);
-        }
+        let entry = match self.admit(&mut entries, key, now) {
+            Ok(entry) => entry,
+            Err(wait) => return Some(wait),
+        };
         let _previous = entries.insert(
             key,
             Entry {
@@ -580,6 +601,15 @@ impl Throttles {
         // Takes no place and is not checked: only the outcome is booked on it.
         reservation.accounts.push((id_key(user_id), false));
         Ok(reservation)
+    }
+
+    /// Forgets the failures that the sessions of the account `user_id` made; call it when all of
+    /// them have ended. Attempts that are still running keep their places and are booked when they
+    /// end, and the count of the logins ([`AccountKey::Id`]) stays: guesses at the password are
+    /// guesses, whoever made them.
+    pub fn forget_sessions(&self, user_id: i64) {
+        self.accounts
+            .settle(in_session_key(user_id), false, Outcome::Succeeded, 0);
     }
 
     /// Reserves an attempt that counts against the address only (a reset token).

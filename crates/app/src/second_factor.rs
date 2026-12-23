@@ -41,10 +41,14 @@
 //! 0027). A challenge also ends after five wrong codes. Every wrong second step gets the same
 //! answer, whatever the reason.
 //!
-//! **An error of the server costs the person nothing** (#305): the code, the challenge and the
-//! session of a login (the mark and the new tokens of a step-up) are one transaction, everything
-//! else that can fail is done before it, and an attempt that ends in an error is refunded in the
-//! throttles (`or_refund` in `accounts.rs`).
+//! **An answer of the server that is an error costs the person nothing** (#305): the code, the
+//! challenge and the session of a login (the mark and the new tokens of a step-up) are one
+//! transaction, everything else that can fail is done before it (except that the answer to a login
+//! formats the times of its new session after it), and an attempt that ends in an error is
+//! refunded in the throttles (`or_refund` in `accounts.rs`). It does not hold for a client that
+//! hangs up, or runs into the time limit, while the transaction is written: that one ends
+//! anyway, so the code may be used up and the session rotated or started without anybody having
+//! seen the answer, and the attempt counts as a failure in the throttles (#331).
 //!
 //! **Wrong codes in a row** are also counted for good, per account (ADR 0020 addendum, #283):
 //! only a holder of the password can raise the count (the second step needs a challenge, a
@@ -66,7 +70,7 @@
 //! not clear and a restart does not forget; at ten of them no code is checked until the oldest
 //! is a day old: `429` with `Retry-After` and the detail "too many wrong codes in the last 24
 //! hours" (the same problem type, the metric `second_factor_blocked` and the address failure as
-//! for a pause). A recovery code is never held back, so it is the owner's way out; only the
+//! for a pause). When a pause holds too, the answer is the one that ends later (#291). A recovery code is never held back, so it is the owner's way out; only the
 //! holder of the password can raise the count (the second step needs a challenge, a step-up the
 //! password), so it tells a stranger nothing.
 
@@ -830,7 +834,7 @@ async fn login_second_inner(state: &AppState, request: Request<Body>) -> Result<
         (status = 403, description = "Origin or CSRF check failed, or the authenticator app is locked after 20 wrong codes in a row (second-factor-locked): a recovery code works, and so does the operator's reset", body = ProblemBody, content_type = "application/problem+json"),
         (status = 415, description = "Body is not JSON", body = ProblemBody, content_type = "application/problem+json"),
         (status = 422, description = "Invalid fields: the challenge is not a token, the code is neither six digits nor a recovery code", body = ProblemBody, content_type = "application/problem+json"),
-        (status = 429, description = "Too many failed attempts, or the authenticator app is paused after wrong codes in a row (a recovery code still works); see Retry-After", body = ProblemBody, content_type = "application/problem+json",
+        (status = 429, description = "Too many failed attempts, the authenticator app is paused after wrong codes in a row, or ten wrong codes were given in the last 24 hours (a recovery code still works in both cases); see Retry-After, which is the longer wait when both hold", body = ProblemBody, content_type = "application/problem+json",
             headers(("Retry-After" = u64, description = "Seconds until the next attempt is checked"))),
     ),
 )]
@@ -972,7 +976,7 @@ async fn step_up_inner(state: &AppState, request: Request<Body>) -> Result<Respo
         (status = 403, description = "A browser session is needed (not an API token), the Origin or CSRF check failed, or the authenticator app is locked after 20 wrong codes in a row (second-factor-locked): a recovery code works", body = ProblemBody, content_type = "application/problem+json"),
         (status = 415, description = "Body is not JSON", body = ProblemBody, content_type = "application/problem+json"),
         (status = 422, description = "Invalid fields: a wrong password, a missing or wrong code", body = ProblemBody, content_type = "application/problem+json"),
-        (status = 429, description = "Too many wrong attempts, or the authenticator app is paused after wrong codes in a row (a recovery code still works); see Retry-After", body = ProblemBody, content_type = "application/problem+json",
+        (status = 429, description = "Too many wrong attempts, the authenticator app is paused after wrong codes in a row, or ten wrong codes were given in the last 24 hours (a recovery code still works in both cases); see Retry-After, which is the longer wait when both hold", body = ProblemBody, content_type = "application/problem+json",
             headers(("Retry-After" = u64, description = "Seconds until the next attempt is checked"))),
     ),
 )]

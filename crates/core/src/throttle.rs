@@ -46,16 +46,22 @@ pub struct Failures {
 const MAX_DOUBLINGS: u32 = 40;
 
 impl Rule {
-    /// The failures that still count at `now`: nothing once the window has passed.
+    /// The failures that still count at `now`: nothing once the window has passed. A last failure
+    /// after `now` (the clock ran ahead and was corrected) counts as one at `now`, so the wait is
+    /// never longer than [`Rule::delay_ms`]. Whoever keeps the failures has to keep this result
+    /// too, or the wait starts again at every attempt until the clock has caught up (#331).
     #[must_use]
-    pub const fn current(&self, failures: Failures, now: i64) -> Failures {
+    pub fn current(&self, failures: Failures, now: i64) -> Failures {
         if now.saturating_sub(failures.last_at) >= self.window_ms {
             Failures {
                 count: 0,
                 last_at: 0,
             }
         } else {
-            failures
+            Failures {
+                last_at: failures.last_at.min(now),
+                ..failures
+            }
         }
     }
 
@@ -79,7 +85,7 @@ impl Rule {
         let until = failures
             .last_at
             .saturating_add(self.delay_ms(failures.count));
-        (failures.count > self.free && now < until).then(|| until.saturating_sub(now))
+        (now < until).then(|| until.saturating_sub(now))
     }
 
     /// How long an attempt at `now` has to wait while `in_flight` earlier attempts of the key
@@ -102,7 +108,7 @@ impl Rule {
 
     /// The state after a failed attempt at `now`.
     #[must_use]
-    pub const fn fail(&self, failures: Failures, now: i64) -> Failures {
+    pub fn fail(&self, failures: Failures, now: i64) -> Failures {
         let failures = self.current(failures, now);
         Failures {
             count: failures.count.saturating_add(1),
@@ -188,10 +194,25 @@ mod tests {
 
     #[test]
     fn free_failures_do_not_wait_even_when_the_clock_steps_back() {
-        // At the free count the delay is 0, so only the comparison with `free` keeps a clock that
-        // stepped back from turning the last failure into a wait.
         assert_eq!(RULE.wait(after(3, 100), 50), None);
-        assert_eq!(RULE.wait(after(4, 100), 50), Some(1050));
+        assert_eq!(RULE.current(after(3, 100), 50), after(3, 50));
+        assert_eq!(RULE.current(after(3, 100), 100), after(3, 100));
+        assert_eq!(RULE.current(after(3, 100), 101), after(3, 100));
+    }
+
+    /// #331: failures booked while the clock ran ahead never make anybody wait longer than the rule
+    /// says.
+    #[test]
+    fn a_clock_that_stepped_back_does_not_lengthen_a_wait() {
+        for back in [50, 0, -1_000_000_000] {
+            assert_eq!(RULE.wait(after(4, 100), back), Some(1000), "{back}");
+            assert_eq!(RULE.wait(after(9, 100), back), Some(8000), "{back}");
+            assert_eq!(RULE.fail(after(4, 100), back), after(5, back), "{back}");
+        }
+        // Kept as a failure at the corrected time, it runs down like any other.
+        let kept = RULE.current(after(4, 100_000), 50);
+        assert_eq!(RULE.wait(kept, 1049), Some(1));
+        assert_eq!(RULE.wait(kept, 1050), None);
     }
 
     #[test]

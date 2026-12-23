@@ -341,6 +341,87 @@ fn idle_and_absolute_expiry_delete_the_session() {
     assert_eq!(db.session_count(user.id).unwrap(), 0);
 }
 
+/// The session as the request of a login presents it.
+fn presented(session: &Session) -> PresentedSession {
+    PresentedSession {
+        id: session.id,
+        token_hash: session.token_hash,
+    }
+}
+
+/// #334: a login sent with a token that was rotated away since does not end the session, which is
+/// the one of whoever holds the new token.
+#[test]
+fn a_login_leaves_a_session_that_was_rotated_since_alone() {
+    let (_dir, db) = db();
+    let user = person(&db, "alice", Role::User);
+    let old = login(&db, &user, 1, 0);
+    assert!(db.rotate_session(old.id, &hash(2), &hash(3), 1).unwrap());
+    let replace = |replaced: PresentedSession, byte: u8| {
+        let _new = db
+            .create_session(
+                &NewSession {
+                    user_id: user.id,
+                    token_hash: hash(byte),
+                    csrf_hash: hash(byte + 1),
+                    replaces: Some(replaced),
+                    max_per_user: None,
+                },
+                &T,
+                2,
+            )
+            .unwrap();
+    };
+    let replaced = || {
+        security(&db)
+            .iter()
+            .filter(|entry| format!("{entry:?}").contains("session.replaced"))
+            .count()
+    };
+    replace(presented(&old), 10);
+    let rotated = active(db.find_session(&hash(2), &T, 3).unwrap());
+    assert_eq!(rotated.id, old.id);
+    assert_eq!(replaced(), 0);
+    // With the token it has now, it is replaced.
+    replace(presented(&rotated), 20);
+    assert_eq!(
+        db.find_session(&hash(2), &T, 3).unwrap(),
+        SessionLookup::Unknown
+    );
+    assert_eq!(replaced(), 1);
+}
+
+/// #331: a login or a step-up made while the clock ran ahead is not worth anything now, and not
+/// when the time comes either.
+#[test]
+fn a_lookup_withdraws_a_proof_from_the_future_for_good() {
+    let (_dir, db) = db();
+    let user = person(&db, "alice", Role::User);
+    let made = login(&db, &user, 1, 500);
+    let find = |now: i64| active(db.find_session(&hash(1), &T, now).unwrap());
+    // On time to the millisecond: nothing is withdrawn, and nothing written.
+    assert_eq!(find(500).stepped_up_at, None);
+    assert_eq!(find(499).stepped_up_at, Some(NO_PROOF));
+    let later = find(501);
+    assert_eq!(later.stepped_up_at, Some(NO_PROOF));
+    assert_eq!(
+        (later.id, later.created_at, later.token_hash),
+        (made.id, made.created_at, made.token_hash)
+    );
+    // A step-up counts again, and one in the future is withdrawn like the login.
+    let set = |at: i64| {
+        let _rows = db
+            .lock()
+            .unwrap()
+            .execute("UPDATE sessions SET stepped_up_at = ?1", [at])
+            .unwrap();
+    };
+    set(510);
+    assert_eq!(find(510).stepped_up_at, Some(510));
+    assert_eq!(find(509).stepped_up_at, Some(NO_PROOF));
+    assert_eq!(find(520).stepped_up_at, Some(NO_PROOF));
+}
+
 #[test]
 fn login_replaces_the_presented_session_and_purges_its_expired_ones() {
     let (_dir, db) = db();
@@ -355,7 +436,7 @@ fn login_replaces_the_presented_session_and_purges_its_expired_ones() {
                 user_id: user.id,
                 token_hash: hash(2),
                 csrf_hash: hash(3),
-                replaces: Some(old.id),
+                replaces: Some(presented(&old)),
                 max_per_user: None,
             },
             &T,
@@ -386,7 +467,7 @@ fn login_replaces_the_presented_session_and_purges_its_expired_ones() {
                 user_id: user.id,
                 token_hash: hash(4),
                 csrf_hash: hash(5),
-                replaces: Some(old.id),
+                replaces: Some(presented(&old)),
                 max_per_user: None,
             },
             &T,

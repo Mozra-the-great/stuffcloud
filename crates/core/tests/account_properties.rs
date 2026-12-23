@@ -80,12 +80,14 @@ proptest! {
     fn the_throttle_never_waits_longer_than_its_maximum(
         failures in 0_u32..200,
         last_at in 0_i64..1_000_000_000,
-        later in 0_i64..10_000_000,
+        // A clock that was corrected backwards is part of it (#331).
+        later in -10_000_000_i64..10_000_000,
     ) {
         let state = Failures { count: failures, last_at };
         let now = last_at + later;
         if let Some(wait) = RULE.wait(state, now) {
-            prop_assert!(wait > 0 && wait <= RULE.max_ms);
+            prop_assert!(wait > 0 && wait <= RULE.delay_ms(failures));
+            prop_assert!(wait <= RULE.max_ms);
             prop_assert!(failures > RULE.free);
         }
         let next = RULE.fail(state, now);

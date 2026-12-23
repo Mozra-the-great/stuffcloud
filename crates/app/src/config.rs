@@ -35,7 +35,7 @@
 use std::fmt;
 use std::io::Read;
 use std::net::SocketAddr;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::time::Duration;
 
 use axum::http::Uri;
@@ -312,9 +312,12 @@ pub struct Config {
     pub bootstrap_config: Option<PathBuf>,
     /// Local accounts.
     pub accounts: AccountSettings,
-    /// The bootstrap token (`None` also when its file is missing,
-    /// [`Config::missing_bootstrap_token_file`]).
+    /// The bootstrap token (`None` also when its file is of no use,
+    /// [`Config::bootstrap_token_problem`]).
     pub bootstrap_token: Option<BootstrapToken>,
+    /// Why the file named for the bootstrap token gives no secret. That is wrong only on the first
+    /// start; later nothing needs the file (#300, #337), so [`crate::bootstrap::run_with`] decides.
+    pub bootstrap_token_problem: Option<TokenFileProblem>,
     /// The file that `STUFFCLOUD_BOOTSTRAP_TOKEN_FILE` names.
     pub bootstrap_token_file: Option<PathBuf>,
 }
@@ -325,15 +328,24 @@ impl Config {
     pub fn database_path(&self) -> PathBuf {
         self.data_dir.join("stuffcloud.sqlite3")
     }
+}
 
-    /// The file named for the bootstrap token when it does not exist. That is wrong only on the
-    /// first start; later the secret need not stay on the disk (#300), so
-    /// [`crate::bootstrap::run_with`] decides.
-    #[must_use]
-    pub fn missing_bootstrap_token_file(&self) -> Option<&Path> {
-        self.bootstrap_token_file
-            .as_deref()
-            .filter(|_path| self.bootstrap_token.is_none())
+/// Why the file of `STUFFCLOUD_BOOTSTRAP_TOKEN_FILE` gives no secret. The texts never contain what
+/// the file holds.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TokenFileProblem {
+    /// It does not exist, as it should be after the first start.
+    Missing(String),
+    /// It cannot be read, is empty or too large, or holds no random secret: the reason.
+    Unusable(String),
+}
+
+impl fmt::Display for TokenFileProblem {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Missing(path) => write!(f, "the file {path:?} does not exist"),
+            Self::Unusable(reason) => f.write_str(reason),
+        }
     }
 }
 
@@ -423,31 +435,10 @@ impl<E: Environment + ?Sized> Reader<'_, E> {
         path: &str,
         contents: std::io::Result<String>,
     ) -> Option<Secret> {
-        match contents {
-            Ok(contents) => {
-                let value = contents
-                    .strip_suffix("\r\n")
-                    .or_else(|| contents.strip_suffix('\n'))
-                    .unwrap_or(&contents);
-                if value.is_empty() {
-                    self.fail(file_variable, format!("the file {path:?} is empty"));
-                    None
-                } else {
-                    Some(Secret(value.to_owned()))
-                }
-            }
-            Err(error) if error.kind() == std::io::ErrorKind::FileTooLarge => {
-                self.fail(
-                    file_variable,
-                    format!("the file {path:?} is larger than {MAX_SECRET_FILE_BYTES} bytes"),
-                );
-                None
-            }
-            Err(error) => {
-                self.fail(
-                    file_variable,
-                    format!("cannot read the file {path:?}: {}", error.kind()),
-                );
+        match file_secret(path, contents) {
+            Ok(secret) => Some(secret),
+            Err(problem) => {
+                self.fail(file_variable, problem);
                 None
             }
         }
@@ -562,6 +553,29 @@ fn argon2_settings<E: Environment + ?Sized>(reader: &mut Reader<'_, E>) -> Argon
     settings
 }
 
+/// The secret in the `contents` of the file `path`, without its line end.
+///
+/// # Errors
+///
+/// What is wrong with the file, never what it holds.
+fn file_secret(path: &str, contents: std::io::Result<String>) -> Result<Secret, String> {
+    let contents = contents.map_err(|error| {
+        if error.kind() == std::io::ErrorKind::FileTooLarge {
+            format!("the file {path:?} is larger than {MAX_SECRET_FILE_BYTES} bytes")
+        } else {
+            format!("cannot read the file {path:?}: {}", error.kind())
+        }
+    })?;
+    let value = contents
+        .strip_suffix("\r\n")
+        .or_else(|| contents.strip_suffix('\n'))
+        .unwrap_or(&contents);
+    if value.is_empty() {
+        return Err(format!("the file {path:?} is empty"));
+    }
+    Ok(Secret(value.to_owned()))
+}
+
 /// The first admin: login name and password are required once any of the variables is set;
 /// every problem is reported, never the password itself.
 fn bootstrap_admin<E: Environment + ?Sized>(
@@ -628,9 +642,11 @@ fn bootstrap_admin<E: Environment + ?Sized>(
 }
 
 /// The bootstrap token: the secret only from a file, checked to be one; login, scopes and
-/// lifetime with defaults. Every problem is reported, never the secret. A file that does not
-/// exist is no problem here ([`Config::missing_bootstrap_token_file`]).
-fn bootstrap_token<E: Environment + ?Sized>(reader: &mut Reader<'_, E>) -> Option<BootstrapToken> {
+/// lifetime with defaults. Every problem is reported, never the secret; one of the file itself is
+/// left to the bootstrap ([`Config::bootstrap_token_problem`]).
+fn bootstrap_token<E: Environment + ?Sized>(
+    reader: &mut Reader<'_, E>,
+) -> (Option<BootstrapToken>, Option<TokenFileProblem>) {
     const PLAIN: &str = "STUFFCLOUD_BOOTSTRAP_TOKEN";
     const FILE: &str = "STUFFCLOUD_BOOTSTRAP_TOKEN_FILE";
     const LOGIN: &str = "STUFFCLOUD_BOOTSTRAP_TOKEN_LOGIN";
@@ -641,7 +657,7 @@ fn bootstrap_token<E: Environment + ?Sized>(reader: &mut Reader<'_, E>) -> Optio
             PLAIN,
             format!("a token secret is read only from a file: set {FILE} instead"),
         );
-        return None;
+        return (None, None);
     }
     let Some(path) = reader.var(FILE) else {
         if [LOGIN, SCOPES, DAYS]
@@ -653,27 +669,11 @@ fn bootstrap_token<E: Environment + ?Sized>(reader: &mut Reader<'_, E>) -> Optio
                 format!("is required for {LOGIN}, {SCOPES} and {DAYS}"),
             );
         }
-        return None;
+        return (None, None);
     };
-    let text = match reader.env.read_file(&path) {
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
-        contents => reader.secret_in(FILE, &path, contents),
-    };
-    let secret = match text.map(|text| ApiSecret::parse(text.expose().as_bytes())) {
-        // The file is missing, or could not be read: already reported.
-        None => None,
-        Some(Err(error)) => {
-            reader.fail(FILE, format!("the file holds no API token secret: {error}"));
-            None
-        }
-        Some(Ok(secret)) if !secret.looks_random() => {
-            reader.fail(
-                FILE,
-                "the secret does not look random (or is the example of the documentation); make it from 32 random bytes",
-            );
-            None
-        }
-        Some(Ok(secret)) => Some(secret),
+    let (secret, problem) = match token_secret(&path, reader.env.read_file(&path)) {
+        Ok(secret) => (Some(secret), None),
+        Err(problem) => (None, Some(problem)),
     };
     let login_text = reader
         .var(LOGIN)
@@ -702,12 +702,39 @@ fn bootstrap_token<E: Environment + ?Sized>(reader: &mut Reader<'_, E>) -> Optio
         },
     };
     let days = reader.number(DAYS, DEFAULT_ADMIN_TOKEN_DAYS, 1, MAX_ADMIN_TOKEN_DAYS);
-    Some(BootstrapToken {
-        login: login?,
-        scopes: scopes?,
-        days,
-        secret: secret?,
-    })
+    let token = match (login, scopes, secret) {
+        (Some(login), Some(scopes), Some(secret)) => Some(BootstrapToken {
+            login,
+            scopes,
+            days,
+            secret,
+        }),
+        _ => None,
+    };
+    (token, problem)
+}
+
+/// The token secret in the `contents` of the file `path`.
+fn token_secret(
+    path: &str,
+    contents: std::io::Result<String>,
+) -> Result<ApiSecret, TokenFileProblem> {
+    if let Err(error) = &contents
+        && error.kind() == std::io::ErrorKind::NotFound
+    {
+        return Err(TokenFileProblem::Missing(path.to_owned()));
+    }
+    let text = file_secret(path, contents).map_err(TokenFileProblem::Unusable)?;
+    let secret = ApiSecret::parse(text.expose().as_bytes()).map_err(|error| {
+        TokenFileProblem::Unusable(format!("the file holds no API token secret: {error}"))
+    })?;
+    if secret.looks_random() {
+        Ok(secret)
+    } else {
+        Err(TokenFileProblem::Unusable(
+            "the secret does not look random (or is the example of the documentation); make it from 32 random bytes".to_owned(),
+        ))
+    }
 }
 
 /// The settings of local accounts.
@@ -822,7 +849,7 @@ pub fn from_env<E: Environment + ?Sized>(env: &E) -> Result<Config, ConfigErrors
     let bootstrap_config = reader.var("STUFFCLOUD_BOOTSTRAP_CONFIG").map(PathBuf::from);
 
     let accounts = account_settings(&mut reader);
-    let bootstrap_token = bootstrap_token(&mut reader);
+    let (bootstrap_token, bootstrap_token_problem) = bootstrap_token(&mut reader);
     let bootstrap_token_file = reader
         .var("STUFFCLOUD_BOOTSTRAP_TOKEN_FILE")
         .map(PathBuf::from);
@@ -839,6 +866,7 @@ pub fn from_env<E: Environment + ?Sized>(env: &E) -> Result<Config, ConfigErrors
             bootstrap_config,
             accounts,
             bootstrap_token,
+            bootstrap_token_problem,
             bootstrap_token_file,
         }),
         _ => Err(ConfigErrors(reader.errors)),
@@ -887,7 +915,7 @@ impl Environment for MapEnvironment {
 mod tests {
     use super::*;
 
-    fn base(dir: &Path) -> MapEnvironment {
+    fn base(dir: &std::path::Path) -> MapEnvironment {
         MapEnvironment::default()
             .with("STUFFCLOUD_APP_URL", "http://stuff.localhost:8080")
             .with("STUFFCLOUD_DATA_DIR", dir.to_str().unwrap())
@@ -1389,19 +1417,26 @@ mod tests {
         }
     }
 
-    /// The example secret of the API documentation (`TokenWritten::secret`): the bytes 0 to 31.
-    const EXAMPLE_SECRET: &str =
-        "sct_000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f";
-
-    /// A secret that looks random, though it is always the same: counting bytes, one changed.
+    /// A secret that looks random, though it is always the same: the squares of 0 to 31.
     fn boot_secret() -> String {
-        let mut bytes = ApiSecret::parse(EXAMPLE_SECRET.as_bytes())
-            .unwrap()
-            .token()
-            .as_bytes()
-            .to_owned();
-        bytes[7] = 0xa5;
-        stuffcloud_core::api_token::secret_from(bytes).expose()
+        let mut next = 0_u8;
+        let squares = [(); 32].map(|()| {
+            let square = next.wrapping_mul(next);
+            next = next.wrapping_add(1);
+            square
+        });
+        stuffcloud_core::api_token::secret_from(squares).expose()
+    }
+
+    /// What is wrong with the token file of `env`, which has no other problem.
+    fn token_file_problem<E: Environment>(env: &E) -> TokenFileProblem {
+        let config = from_env(env).unwrap();
+        assert_eq!(config.bootstrap_token, None);
+        config.bootstrap_token_problem.unwrap()
+    }
+
+    fn unusable(reason: &str) -> TokenFileProblem {
+        TokenFileProblem::Unusable(reason.to_owned())
     }
 
     #[test]
@@ -1416,9 +1451,9 @@ mod tests {
         let config = from_env(&with_file(&format!("{boot_secret}\n"))).unwrap();
         assert_eq!(
             config.bootstrap_token_file.as_deref(),
-            Some(Path::new("/run/secrets/token"))
+            Some(std::path::Path::new("/run/secrets/token"))
         );
-        assert_eq!(config.missing_bootstrap_token_file(), None);
+        assert_eq!(config.bootstrap_token_problem, None);
         let token = config.bootstrap_token.unwrap();
         assert_eq!(token.login.as_str(), DEFAULT_BOOTSTRAP_TOKEN_LOGIN);
         assert_eq!(token.days, DEFAULT_ADMIN_TOKEN_DAYS);
@@ -1430,7 +1465,7 @@ mod tests {
         let without = from_env(&base(dir.path())).unwrap();
         assert_eq!(without.bootstrap_token, None);
         assert_eq!(without.bootstrap_token_file, None);
-        assert_eq!(without.missing_bootstrap_token_file(), None);
+        assert_eq!(without.bootstrap_token_problem, None);
         // Login, scopes and lifetime.
         let config = from_env(
             &with_file(&boot_secret)
@@ -1452,32 +1487,26 @@ mod tests {
     }
 
     #[test]
-    fn a_missing_bootstrap_token_file_is_left_to_the_bootstrap() {
+    fn a_useless_bootstrap_token_file_is_left_to_the_bootstrap() {
         let dir = tempfile::tempdir().unwrap();
         let missing = base(dir.path()).with("STUFFCLOUD_BOOTSTRAP_TOKEN_FILE", "/missing");
-        let config = from_env(&missing).unwrap();
-        assert_eq!(config.bootstrap_token, None);
-        assert_eq!(
-            config.missing_bootstrap_token_file(),
-            Some(Path::new("/missing"))
-        );
+        let problem = token_file_problem(&missing);
+        assert_eq!(problem, TokenFileProblem::Missing("/missing".into()));
+        assert_eq!(problem.to_string(), "the file \"/missing\" does not exist");
+        assert_eq!(unusable("the reason").to_string(), "the reason");
         // The other variables are checked all the same.
         assert_eq!(
             errors(&missing.with("STUFFCLOUD_BOOTSTRAP_TOKEN_DAYS", "0")),
             vec!["STUFFCLOUD_BOOTSTRAP_TOKEN_DAYS: must be a whole number from 1 to 365"]
         );
-        // A path that exists and is no readable file stays an error, whatever the platform calls it.
+        // A path that exists and is no readable file is another problem than a missing one.
         let unreadable = FailingFile(
             base(dir.path()).with("STUFFCLOUD_BOOTSTRAP_TOKEN_FILE", "/run/secrets/token"),
             std::io::ErrorKind::PermissionDenied,
         );
         assert_eq!(
-            from_env(&unreadable).unwrap_err().0,
-            [ConfigError {
-                variable: "STUFFCLOUD_BOOTSTRAP_TOKEN_FILE".to_owned(),
-                message: "cannot read the file \"/run/secrets/token\": permission denied"
-                    .to_owned(),
-            }]
+            token_file_problem(&unreadable),
+            unusable("cannot read the file \"/run/secrets/token\": permission denied")
         );
     }
 
@@ -1512,11 +1541,8 @@ mod tests {
             std::io::ErrorKind::FileTooLarge,
         );
         assert_eq!(
-            from_env(&large).unwrap_err().0,
-            [ConfigError {
-                variable: "STUFFCLOUD_BOOTSTRAP_TOKEN_FILE".to_owned(),
-                message: "the file \"/f\" is larger than 4096 bytes".to_owned(),
-            }]
+            token_file_problem(&large),
+            unusable("the file \"/f\" is larger than 4096 bytes")
         );
     }
 
@@ -1553,24 +1579,24 @@ mod tests {
         }
         let not_a_secret = "sct_not-a-secret-at-all";
         assert_eq!(
-            errors(&with_file(not_a_secret)),
-            vec![
-                "STUFFCLOUD_BOOTSTRAP_TOKEN_FILE: the file holds no API token secret: a token secret has 68 characters, not 23"
-            ]
+            token_file_problem(&with_file(not_a_secret)),
+            unusable(
+                "the file holds no API token secret: a token secret has 68 characters, not 23"
+            )
         );
         let zeros = format!("sct_{}", "0".repeat(64));
         // The example that everybody can read in the documentation is no secret either (#300).
-        for known in [zeros.as_str(), EXAMPLE_SECRET] {
+        for known in [&zeros, &ApiSecret::documented_example().expose()] {
             assert_eq!(
-                errors(&with_file(known)),
-                vec![
-                    "STUFFCLOUD_BOOTSTRAP_TOKEN_FILE: the secret does not look random (or is the example of the documentation); make it from 32 random bytes"
-                ]
+                token_file_problem(&with_file(known)),
+                unusable(
+                    "the secret does not look random (or is the example of the documentation); make it from 32 random bytes"
+                )
             );
         }
         assert_eq!(
-            errors(&with_file("\n")),
-            vec!["STUFFCLOUD_BOOTSTRAP_TOKEN_FILE: the file \"/run/secrets/token\" is empty"]
+            token_file_problem(&with_file("\n")),
+            unusable("the file \"/run/secrets/token\" is empty")
         );
         assert_eq!(
             errors(

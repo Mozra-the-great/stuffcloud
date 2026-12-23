@@ -123,7 +123,10 @@ a secret you made (`sct_` and 64 hex digits of 32 random bytes, for example
 `automation` (role `admin`) with that token, stored as its hash, expiring after 90 days
 (`_LOGIN`, `_SCOPES`, `_DAYS` change that). Make the file readable only for the user the app runs as
 (`chmod 600`; the app warns otherwise) and remove it after the first start, which is the only one
-that needs it. A secret file is at most 4096 bytes. Clients send `Authorization: Bearer <secret>`. Tokens
+that needs it: a later start ignores the variable, whether the file is gone, empty or unreadable (the
+last two with a warning). A secret file is at most 4096 bytes. An instance that was started with the
+example secret of the API documentation revokes that token at its next start and logs an error; make
+a new one on the host with `stuffcloud-app token put`. Clients send `Authorization: Bearer <secret>`. Tokens
 and service accounts are managed through the API (`/api/v1/tokens`, `/api/v1/admin/...`) or on the
 host: `stuffcloud-app token list|get|put|rotate|revoke ...` and `stuffcloud-app service-account
 list|get|put|delete ...` print the same JSON documents; a secret is shown once, never passed as

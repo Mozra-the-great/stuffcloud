@@ -155,11 +155,12 @@ fn bootstrap_secrets_never_reach_the_output_or_the_disk() {
         assert!(printed.contains("STUFFCLOUD_BOOTSTRAP_"), "{printed}");
         assert!(!printed.contains(PASSWORD), "the secret leaked: {printed}");
     }
-    assert_eq!(
-        std::fs::read_dir(&data).unwrap().count(),
-        0,
-        "the app refused to start before creating a database"
-    );
+    // The token file is judged by the bootstrap, so there is a database by then: without it.
+    for entry in std::fs::read_dir(&data).unwrap() {
+        let bytes = std::fs::read(entry.unwrap().path()).unwrap();
+        let secret = PASSWORD.as_bytes();
+        assert!(!bytes.windows(secret.len()).any(|part| part == secret));
+    }
 }
 
 /// #300: only the first start needs the file with the bootstrap token's secret.
@@ -182,7 +183,7 @@ fn a_first_start_without_its_token_file_fails() {
         String::from_utf8_lossy(&output.stderr)
     );
     assert!(
-        printed.contains("does not exist, and the first start needs it"),
+        printed.contains("does not exist (the first start needs the secret)"),
         "{printed}"
     );
 }

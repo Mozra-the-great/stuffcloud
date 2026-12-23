@@ -225,3 +225,47 @@ fails. This addendum fills them; it changes no decision above.
     the address); none, because 256 bits cannot be guessed (the lookups still cost, and one
     connection serves the whole database); a cache of valid tokens (decision 3); refusing tokens
     without a place in a full pace table (whoever fills the table would lock out the others).
+
+## Addendum: bounded rows, the example secret and session cookies (#337, 2026-12-23)
+
+The verification of #300 and #306 left these points. No decision above changes; points 2, 4, 6 and 8
+of the addendum before this one are made more exact.
+
+1. **An account never has more than 100 rows, expired ones included.** Only live tokens counted, so
+   whoever made tokens that live for a second filled the table until the purge. Every create now first
+   deletes the account's expired tokens (each audited as `token.expired`, with what it made, as the
+   purge does) and then counts all rows. This bounds the rows in every order of requests without a
+   second limit. Expired tokens that the sending token descends from stay: a sender whose issuer
+   expired works until the purge finds the issuer, as before, so that issuer takes a place meanwhile.
+2. **The purge goes in batches of 100 tokens**, each a transaction of its own, with 10 ms after each
+   in which the one connection is free for the requests that wait.
+3. **A token with the documented example secret is revoked at the start.** Earlier releases accepted
+   it as the bootstrap token, so an instance may have an admin token that everybody knows. The start
+   compares hashes, revokes the token with what it made and its invitations (audit `token.known_secret`,
+   then `token.revoked`), logs an error that says what to do, and goes on. Refusing to start was
+   rejected: it takes the sites offline, and the credential would live on until somebody finds
+   the way to remove it. Nobody is locked out: the host's command line makes a new token.
+4. **`looks_random` has general rules, not a list.** It refuses fewer than 8 distinct hex digits, any text
+   of up to 32 digits that is repeated, bytes in equal steps, and the example with at most 8 of its 64
+   digits changed. A random secret is refused with a probability below 1.3e-19: C(16,7) * (7/16)^64 =
+   1.2e-19 for the digits (the 10^-30 stated in the code before was wrong), 3.2e-39 for the repetitions,
+   5.7e-73 for the steps and 9.9e-59 for the example. Typed values that follow no such rule
+   pass; the check catches mistakes and does not measure entropy.
+5. **The write of the last use never waits for a lock.** It waited up to 5 seconds for another process,
+   with the one connection in its hands, at every request with a token. It now fails at once and
+   the next request tries again. All other writes keep the 5 seconds.
+6. **A token that this server makes or rotates works at once** also at an address over its limit: the
+   hashes of the live tokens are discarded. Their age counts from the end of the read. A token made by
+   the host's command line may still wait a second there.
+7. **After the first start nothing about the token file stops the app.** An empty, too large, unreadable
+   or invalid file gets a warning; before the first start it is refused as before. The variables next
+   to it (login, scopes, days) are checked at every start.
+8. **A pace survives a clock that is set back.** The state of a token is never further ahead than a spent
+   burst, so the wait is at most one interval.
+9. **Session cookies get no such throttle.** A random session cookie costs one read by a unique index and
+   no write, and 256 bits cannot be guessed. The same read is free for anybody anyway: with a
+   token (20 per address) or, at the same cost, through the public routes that read the settings. A
+   browser with an old cookie is ordinary (every ended session leaves some), so a count per address
+   would hold back honest people behind a NAT, and sparing them would take a second set of hashes in
+   memory, for sessions that change with every login and rotation. Floods of whole requests are the
+   business of the reverse proxy, which sees them before they cost anything.

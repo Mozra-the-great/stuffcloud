@@ -331,38 +331,25 @@ async fn logs_contain_no_addresses_tokens_cookies_or_queries() {
     server.await.unwrap().unwrap();
 
     for (format, log) in [("json", json.text()), ("text", text.text())] {
-        assert!(
-            log.contains("/api/v1/settings/reserved-names"),
-            "{format}: {log}"
-        );
-        assert!(log.contains("unmatched"), "{format}: {log}");
-        assert!(
-            log.contains("STUFFCLOUD_TRUSTED_PROXIES does not list"),
-            "{format}: {log}"
-        );
-        assert!(
-            log.contains("STUFFCLOUD_SECRETS_KEY: line 1: "),
-            "{format}: {log}"
-        );
-        assert!(
-            log.contains("a stored secret is unavailable"),
-            "{format}: {log}"
-        );
-        assert!(
-            log.contains(
-                "First check these settings (for the SMTP password host, port and security)"
-            ),
-            "{format}: {log}"
-        );
+        for expected in [
+            "/api/v1/settings/reserved-names",
+            "unmatched",
+            "STUFFCLOUD_TRUSTED_PROXIES does not list",
+            "STUFFCLOUD_SECRETS_KEY: line 1: ",
+            "a stored secret is unavailable",
+            "First check these settings (for the SMTP password host, port and security)",
+            "422",
+            "401",
+            "201",
+            "404",
+        ] {
+            assert!(log.contains(expected), "{format}, {expected}: {log}");
+        }
         assert_eq!(
             log.matches("had been changed outside the app").count(),
             1,
             "{format}: {log}"
         );
-        assert!(log.contains("422"), "{format}: {log}");
-        assert!(log.contains("401"), "{format}: {log}");
-        assert!(log.contains("201"), "{format}: {log}");
-        assert!(log.contains("404"), "{format}: {log}");
         // Probes are named by position, so a failure message never repeats the value itself.
         let forbidden: [&str; 18] = [
             FOREIGN_HOST,

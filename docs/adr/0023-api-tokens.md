@@ -295,3 +295,24 @@ of the addendum before this one are made more exact.
 2. **`cascaded` may name a token of another account**, in the answer of a create too, when the caller's
    expired token had made it (an admin's token makes tokens of service accounts). That is meant: the
    caller's write ended that token, and the answer to a revocation names the same ones.
+
+## Addendum: what the token routes refuse leaves a trace (#367, 2026-12-23)
+
+1. **A refusal because of who asks is counted and audited** like a refusal by the guard: every one in
+   `stuffcloud_auth_rejections_total{reason}`, and an audit row `access.denied` (`token`, `use:<rule>`, actor
+   `user:<id>`) at most once a minute per account and rule. A stolen token that tried to rotate or widen
+   tokens it did not make was refused, and nobody saw it. The rules are:
+   - `foreign_token`: a token changes or rotates one that it did not make;
+   - `beyond_issuer`: the token asked for has scopes that its issuer lacks, or would outlive the API token
+     that asks. The second is answered 422, before anybody looks who made the token to rotate, so without
+     it an expiring token could try every token that does not expire and leave nothing;
+   - `issuer_narrowed`: the token asked for lies beyond the sending token as it is when the write runs
+     (its expiry was shortened meanwhile, or the other token was widened). When it lost a permission, that
+     is `permissions_reduced` as before, and only that;
+   - `person_token`: the admin routes were asked to issue a token of a person.
+2. **Once per operation, in the job of the write**, so a dry run counts, and so does a client that hangs up.
+   The row holds internal ids and the name of the rule, nothing from the request. The host's command line
+   has no caller and records nothing.
+3. **Not recorded** is what is refused whoever asks: a rule of the token itself (an expiry in the past, an
+   admin scope without one or beyond the maximum, a scope beyond the owner's role), 404, 409 and 412. These
+   are mistakes, and they come before or instead of the question who made the token.

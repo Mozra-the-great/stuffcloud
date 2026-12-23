@@ -49,7 +49,8 @@ expired)"; the request never falls back to the session cookie, and every request
 token up again, so a revoked token fails at its next request. A token that creates, changes or
 rotates a token and is revoked, rotated or expires while that request runs gets "the API token of
 this request was revoked, rotated or has expired while it ran" (#317): the write selects the token
-by its id and the secret the request carried, in the same transaction, and does nothing.
+by its id and the secret the request carried, in the same transaction, and does nothing. A token that
+is still there but lost a permission meanwhile gets [forbidden](#forbidden).
 
 <a id="invalid-credentials"></a>
 ## invalid-credentials (401)
@@ -73,9 +74,11 @@ have ... itself; a token can only grant scopes it has"; a session may grant only
 may do), and an admin asked to issue or rotate a person's token (an admin issues tokens for
 service accounts only). A token changes (`PUT` on an existing token) or rotates only itself and
 the tokens it made, directly or through others, also through the admin routes ("a token changes
-or rotates only itself and the tokens it made", #317, ADR 0025 addendum); and a token narrowed
-while its request ran grants nothing beyond what it holds then ("the API token of this request
-no longer holds what the token asks for ...").
+or rotates only itself and the tokens it made", #317, ADR 0025 addendum). A token that lost a
+permission while its request ran (its scopes were narrowed, or the role of its account was lowered)
+writes nothing on any route, a dry run included: "the API token of this request lost permissions while
+it ran ..." (#334, ADR 0005 addendum). Send the request again; it is then judged by what the token may
+do now.
 
 <a id="step-up-required"></a>
 ## step-up-required (403)

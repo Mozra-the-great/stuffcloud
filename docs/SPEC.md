@@ -298,7 +298,7 @@ Authentication
   the authenticator app is paused for a wait that doubles from 1 minute to 6 hours, at 20 it is
   locked and only a recovery code or `2fa-reset` helps; a **rolling cap** that a right code does
   not clear allows at most 10 wrong codes of the app in any 24 hours, then `429` with
-  `Retry-After` until the oldest is a day old; recovery codes are never held back; each
+  `Retry-After` until the oldest is a day old (when a pause ends later, its wait, #291); recovery codes are never held back; each
   wrong one is the unsampled audit event `login.second_factor_failed`, and the owner gets a mail at
   the 6th and at the lock when a mailer is set up; a code that was not checked because the app is
   paused costs the client address one failure; ADR 0020 addenda). A step-up, the confirmation
@@ -341,7 +341,7 @@ Authentication
   client or names hops beyond it, #307, #327; it also logs a warning). A step-up, the
   confirmation of an authenticator and a password change come from a session and have a count of
   their own per account with the same numbers and no exempt address, which failed logins do not
-  raise (#305, ADR 0027). Attempts are reserved before the check, so parallel requests get no more
+  raise (#305, ADR 0027); "log out everywhere" and a password reset clear it (#331). Attempts are reserved before the check, so parallel requests get no more
   checks than sequential ones (`free + 1` per key), and the password-hashing queue is bounded
   (beyond it 429 at once). It is a backoff, never a lockout; the trade-off is in the ADR
   addendum. Registrations: 5 per address, then waits up to an hour. Argon2id parameters below
@@ -370,6 +370,8 @@ Authentication
 - A request writes only while its session or API token still holds: the write transaction looks it
   up again, and one that was ended, revoked, rotated or expired while the request ran (its body
   arrived slowly, say) gets 401 and changes nothing, an idempotent write or a dry run included (#327).
+  A token that lost a permission meanwhile (narrowed, or its account was demoted) gets 403 and
+  changes nothing either (#334).
 - Sessions: `__Host-` prefixed, HttpOnly, Secure, SameSite=Lax cookies, host-only on the
   app address (no `Domain=` attribute); `Origin` check and CSRF token on every
   state-changing request (section 5.5). Session tokens are random, stored only as hashes,
@@ -833,7 +835,7 @@ On every PR and push (`ci.yml`):
 |---|---|
 | `fmt` | `rustfmt` on the workspace and the fuzz targets |
 | `clippy` | pedantic lint set from `Cargo.toml`, every warning an error: `unsafe` forbidden, no `unwrap`/`expect`/`panic`/indexing/unchecked arithmetic in non-test code |
-| `test` | unit, property (proptest, 4096 cases), regression and doc tests, in debug and release; `--locked` everywhere |
+| `test` | unit, property (proptest, 4096 cases, about 100 for the ones that open a database), regression and doc tests, in debug and release; `--locked` everywhere |
 | `docs` | rustdoc without warnings or broken links |
 | `coverage` | `cargo-llvm-cov`, fails below 95 % of lines and of regions |
 | `mutants` | `cargo-mutants` on the lines the PR changes (all mutants on `main`); a surviving mutant fails |

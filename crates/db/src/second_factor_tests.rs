@@ -11,6 +11,7 @@ use stuffcloud_core::token::Token;
 use stuffcloud_core::totp::{code_at, step_at};
 
 use super::*;
+use crate::tests::database_cases;
 use crate::{SessionLookup, User, token_hash};
 use rusqlite::TransactionBehavior;
 
@@ -1000,7 +1001,7 @@ fn step_up_with_a_second_factor_needs_a_good_code() {
     enrolled(&db, &alice, &codes);
     let id = session(&db, &alice, 1);
     let now = NOW + 10 * STEP_MS;
-    let stepped = |db: &Database| match db.find_session(&hash(1), &T, now).unwrap() {
+    let stepped = |at: i64| match db.find_session(&hash(1), &T, at).unwrap() {
         SessionLookup::Active(found) => found.stepped_up_at,
         other => panic!("{other:?}"),
     };
@@ -1021,7 +1022,7 @@ fn step_up_with_a_second_factor_needs_a_good_code() {
         .unwrap(),
         StepUpOutcome::Rejected(failure(1))
     );
-    assert_eq!(stepped(&db), None);
+    assert_eq!(stepped(now), None);
     // The right code marks the session at `now`.
     let good = totp(code(&secret(), now));
     assert_eq!(
@@ -1031,7 +1032,7 @@ fn step_up_with_a_second_factor_needs_a_good_code() {
             used: Some(Used::Totp)
         }
     );
-    assert_eq!(stepped(&db), Some(now));
+    assert_eq!(stepped(now), Some(now));
     // The same code does not step up again; a recovery code does, once.
     assert_eq!(
         db.step_up(id, alice.id, None, Some(&good), None, now + 1)
@@ -1052,7 +1053,7 @@ fn step_up_with_a_second_factor_needs_a_good_code() {
             used: Some(Used::RecoveryCode { remaining: 9 })
         }
     );
-    assert_eq!(stepped(&db), Some(now + 2));
+    assert_eq!(stepped(now + 3), Some(now + 2));
     assert_eq!(
         db.step_up(
             id,
@@ -1065,7 +1066,7 @@ fn step_up_with_a_second_factor_needs_a_good_code() {
         .unwrap(),
         StepUpOutcome::Rejected(failure(1))
     );
-    assert_eq!(stepped(&db), Some(now + 2));
+    assert_eq!(stepped(now + 3), Some(now + 2));
 }
 
 #[test]
@@ -1926,7 +1927,7 @@ fn step() -> impl Strategy<Value = Step> {
 }
 
 proptest! {
-    #![proptest_config(ProptestConfig::with_cases(24))]
+    #![proptest_config(database_cases(24))]
 
     /// The stored count only grows (to the lock) until a right second factor resets it; a
     /// right password and a new challenge change nothing; a locked app refuses every code, and
@@ -3131,7 +3132,7 @@ fn migrations_five_and_six_keep_the_rows_of_an_existing_database() {
 }
 
 proptest! {
-    #![proptest_config(ProptestConfig::with_cases(32))]
+    #![proptest_config(ProptestConfig::default())]
 
     /// An entry is the SHA-256 of domain, salt and code, whatever they are; a salt that differs
     /// in any byte, and no salt at all, give another hash.
@@ -3157,7 +3158,7 @@ proptest! {
 }
 
 proptest! {
-    #![proptest_config(ProptestConfig::with_cases(12))]
+    #![proptest_config(database_cases(12))]
 
     /// Whatever the salts of a set are (even equal ones), each code works once and only its own
     /// row is used up.
@@ -3536,7 +3537,7 @@ fn the_login_and_the_step_up_share_one_window() {
 }
 
 #[test]
-fn the_lock_wins_over_the_cap_and_the_cap_over_the_pause() {
+fn the_lock_wins_and_then_whichever_of_cap_and_pause_ends_later() {
     let (_dir, db) = db();
     let alice = person(&db, "alice");
     enrolled(&db, &alice, &recovery_set(1));
@@ -3546,7 +3547,7 @@ fn the_lock_wins_over_the_cap_and_the_cap_over_the_pause() {
     let times: Vec<i64> = (0..12).map(|n| start - n * 1000).collect();
     insert_window_rows(&db, &alice, &times);
     assert_eq!(window_of(&db, &alice, start), window(10, Some(DAY - 9000)));
-    // Eight wrong ones in a row would pause the app for four minutes; the cap answers first.
+    // Eight wrong ones in a row pause the app for four minutes; the cap ends later and answers.
     let set_count = |failures: u32| {
         let _rows = db
             .lock()
@@ -3562,6 +3563,23 @@ fn the_lock_wins_over_the_cap_and_the_cap_over_the_pause() {
         attempt(&db, &alice, 10, &totp(code(&secret(), start)), start),
         capped(&alice, DAY - 9000)
     );
+    // The tenth newest is nearly a day old: the cap ends before the pause, whose wait is the
+    // answer (#291); in the same millisecond, and a moment later, it is the cap.
+    let pause = 4 * 60_000;
+    for (token, cap, answer) in [
+        (13, 1, Blocked::Paused { wait_ms: pause }),
+        (14, pause - 1, Blocked::Paused { wait_ms: pause }),
+        (15, pause, Blocked::Capped { wait_ms: pause }),
+        (16, pause + 1, Blocked::Capped { wait_ms: pause + 1 }),
+    ] {
+        clear_window(&db);
+        insert_window_rows(&db, &alice, &[start + cap - DAY; 10]);
+        assert_eq!(
+            attempt(&db, &alice, token, &totp(code(&secret(), start)), start),
+            blocked(&alice, answer),
+            "{cap}"
+        );
+    }
     // Twenty in a row lock it, and the lock answers before the cap does.
     set_count(20);
     assert_eq!(
@@ -3569,11 +3587,7 @@ fn the_lock_wins_over_the_cap_and_the_cap_over_the_pause() {
         blocked(&alice, Blocked::Locked)
     );
     // Without the cap the same eight in a row are the pause.
-    let _rows = db
-        .lock()
-        .unwrap()
-        .execute("DELETE FROM second_factor_failures", [])
-        .unwrap();
+    clear_window(&db);
     set_count(8);
     assert_eq!(
         attempt(&db, &alice, 12, &totp(code(&secret(), start)), start),
@@ -3584,6 +3598,65 @@ fn the_lock_wins_over_the_cap_and_the_cap_over_the_pause() {
             }
         )
     );
+}
+
+fn clear_window(db: &Database) {
+    let _rows = db
+        .lock()
+        .unwrap()
+        .execute("DELETE FROM second_factor_failures", [])
+        .unwrap();
+}
+
+/// #331: a pause booked while the clock ran a year ahead runs down from the first attempt after
+/// the correction, at a login and at a step-up, instead of starting again with every attempt.
+#[test]
+fn a_pause_from_the_future_runs_down_from_the_next_attempt() {
+    let (_dir, db) = db();
+    let alice = person(&db, "alice");
+    enrolled(&db, &alice, &recovery_set(1));
+    let session = session(&db, &alice, 2);
+    let start = NOW + 100 * STEP_MS;
+    let ahead = || {
+        let _rows = db
+            .lock()
+            .unwrap()
+            .execute(
+                "UPDATE credentials SET failed_attempts = 6, last_failed_at = ?1 WHERE kind = 'totp'",
+                [start + 365 * DAY],
+            )
+            .unwrap();
+    };
+    let paused = |wait_ms: i64| Blocked::Paused { wait_ms };
+    ahead();
+    let right = totp(code(&secret(), start));
+    assert_eq!(
+        attempt(&db, &alice, 10, &right, start),
+        blocked(&alice, paused(60_000))
+    );
+    assert_eq!(standing_of(&db, &alice), (6, Some(start)));
+    assert_eq!(
+        attempt(&db, &alice, 11, &right, start + 59_999),
+        blocked(&alice, paused(1))
+    );
+    ahead();
+    let step_up = |at: i64| {
+        db.step_up(
+            session,
+            alice.id,
+            None,
+            Some(&totp(code(&secret(), at))),
+            None,
+            at,
+        )
+        .unwrap()
+    };
+    assert_eq!(step_up(start), StepUpOutcome::Blocked(paused(60_000)));
+    assert_eq!(standing_of(&db, &alice), (6, Some(start)));
+    assert!(matches!(
+        step_up(start + 60_000),
+        StepUpOutcome::Granted { .. }
+    ));
 }
 
 #[test]
@@ -3714,12 +3787,13 @@ fn a_move() -> impl Strategy<Value = (Move, i64)> {
 }
 
 proptest! {
-    #![proptest_config(ProptestConfig::with_cases(24))]
+    #![proptest_config(database_cases(24))]
 
     /// Whatever the owner and the attacker do and whenever, no 24 hours hold more than
     /// `CAP_WRONG_CODES` checked wrong codes of the app; the stored window is exactly the wrong
-    /// codes that were checked; a capped app answers `Capped` (or `Locked`, which comes first)
-    /// and an app below the cap never does; a right second factor clears nothing of it.
+    /// codes that were checked; a capped app answers `Capped` (or `Locked`, which comes first, or
+    /// `Paused` when that ends later) and an app below the cap never does; a right second factor
+    /// clears nothing of it.
     #[test]
     fn no_day_holds_more_than_the_cap_whatever_is_done_in_between(
         plan in proptest::collection::vec(a_move(), 0..40),
@@ -3753,8 +3827,11 @@ proptest! {
                         prop_assert_eq!(Some(wait_ms), before.wait_ms);
                     }
                     ChallengeOutcome::Blocked { blocked: Blocked::Locked, .. } => {}
+                    ChallengeOutcome::Blocked { blocked: Blocked::Paused { wait_ms }, .. } => {
+                        prop_assert!(before.wait_ms.is_none_or(|cap| cap < wait_ms), "{outcome:?}");
+                    }
                     _ => {
-                        // Accepted or paused: not capped.
+                        // Accepted: not capped.
                         prop_assert!(before.wait_ms.is_none(), "{outcome:?}");
                     }
                 }

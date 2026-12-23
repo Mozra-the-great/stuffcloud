@@ -806,6 +806,112 @@ fn guesses_from_a_session_are_bounded_whatever_the_address() {
     assert_eq!(running.len(), 11);
 }
 
+/// #331: strangers and a stolen session have a budget each. Eleven wrong logins do not count
+/// against the session, so eleven wrong attempts from it are checked as well: 22 in the same
+/// instant and not one more. A failed attempt of the session counts on both sides, so the other
+/// way round there are eleven in all.
+#[test]
+fn logins_and_a_session_have_a_budget_each_when_the_logins_come_first() {
+    let from = |n: u32| client(&format!("198.51.100.{n}"));
+    let login = |throttles: &Throttles, n: u32| fail_login(throttles, from(n), id_key(7), 0);
+    let session = |throttles: &Throttles, n: u32| {
+        throttles
+            .reserve_in_session(from(n), 7, 0)
+            .map(|attempt| attempt.failed(0))
+    };
+    let throttles = Throttles::default();
+    let logins = (0..40).filter(|n| login(&throttles, *n).is_ok()).count();
+    let sessions = (40..80).filter(|n| session(&throttles, *n).is_ok()).count();
+    assert_eq!((logins, sessions), (11, 11));
+    let throttles = Throttles::default();
+    let sessions = (0..40).filter(|n| session(&throttles, *n).is_ok()).count();
+    let logins = (40..80).filter(|n| login(&throttles, *n).is_ok()).count();
+    assert_eq!((sessions, logins), (11, 0));
+}
+
+/// #331: when every session of an account has ended, what they did does not hold back the next.
+#[test]
+fn the_failures_of_the_sessions_are_forgotten_and_nothing_else_is() {
+    let throttles = Throttles::default();
+    let from = |n: u32| client(&format!("198.51.100.{n}"));
+    for user in [7, 8] {
+        for n in 0..11 {
+            throttles
+                .reserve_in_session(from(n), user, 0)
+                .unwrap()
+                .failed(0);
+        }
+        assert_eq!(
+            throttles.reserve_in_session(from(20), user, 0).err(),
+            Some(1000)
+        );
+    }
+    let logins = account_entry(&throttles, id_key(7));
+    let address = entry(&throttles.clients, from(0));
+    assert_eq!(
+        (
+            logins.unwrap().failures.count,
+            address.unwrap().failures.count
+        ),
+        (11, 2)
+    );
+    throttles.forget_sessions(7);
+    assert_eq!(account_entry(&throttles, in_session_key(7)), None);
+    // The logins of the account, the addresses and the other account keep theirs.
+    assert_eq!(account_entry(&throttles, id_key(7)), logins);
+    assert_eq!(entry(&throttles.clients, from(0)), address);
+    assert_eq!(
+        throttles.reserve_in_session(from(20), 8, 0).err(),
+        Some(1000)
+    );
+    // An attempt that is still running keeps its place and is booked when it ends.
+    let running = throttles.reserve_in_session(from(21), 7, 0).unwrap();
+    throttles.forget_sessions(7);
+    assert_eq!(
+        account_entry(&throttles, in_session_key(7)),
+        Some(Entry {
+            in_flight: 1,
+            ..Entry::default()
+        })
+    );
+    running.failed(5);
+    assert_eq!(
+        account_entry(&throttles, in_session_key(7)),
+        Some(Entry {
+            failures: Failures {
+                count: 1,
+                last_at: 5
+            },
+            in_flight: 0
+        })
+    );
+    // An account without failures is no entry afterwards.
+    throttles.forget_sessions(9);
+    assert_eq!(account_entry(&throttles, in_session_key(9)), None);
+}
+
+/// #331: failures booked while the clock ran a year ahead cost one wait of the rule from the next
+/// attempt on, not a year, and not a new wait with every attempt.
+#[test]
+fn a_wait_from_the_future_runs_down_from_the_next_attempt() {
+    const AHEAD: i64 = 365 * 24 * HOUR_MS;
+    let throttles = Throttles::default();
+    let a = client("192.0.2.1");
+    for _ in 0..21 {
+        throttles.reserve_client(a, AHEAD).unwrap().failed(AHEAD);
+    }
+    assert_eq!(throttles.reserve_client(a, 0).err(), Some(1000));
+    assert_eq!(throttles.reserve_client(a, 999).err(), Some(1));
+    throttles.reserve_client(a, 1000).unwrap().refund();
+    // The same for what is counted right away.
+    for _ in 0..6 {
+        assert_eq!(throttles.register_attempt(a, AHEAD), None);
+    }
+    assert_eq!(throttles.register_attempt(a, 0), Some(MINUTE_MS));
+    assert_eq!(throttles.register_attempt(a, MINUTE_MS - 1), Some(1));
+    assert_eq!(throttles.register_attempt(a, MINUTE_MS), None);
+}
+
 /// #305: a code that was not checked costs the address a failure and neither count of the
 /// account, and the address rule holds for sessions too.
 #[test]

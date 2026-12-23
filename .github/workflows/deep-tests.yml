@@ -258,6 +258,13 @@ jobs:
         env:
           PROPTEST_CASES: '500000'
         run: cargo test --workspace --all-features --locked --release --test properties --test api_properties
+      # The ones of `db` are unit tests and open a database for every case: about 1 000 cases each
+      # (`database_cases` in crates/db/src/lib.rs scales the variable down). The other unit tests
+      # of the crate run along.
+      - name: Property tests of the store, about 1 000 databases each
+        env:
+          PROPTEST_CASES: '500000'
+        run: cargo test -p stuffcloud-db --lib --all-features --locked --release
 
   advisories:
     runs-on: ubuntu-latest

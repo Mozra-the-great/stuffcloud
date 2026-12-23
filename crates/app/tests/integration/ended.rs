@@ -1,6 +1,7 @@
 //! Requests whose session or API token ends while they run (#327): authenticated when they arrived,
 //! and the credential is gone when they write. The answer is 401 and nothing is written, for every
-//! route that needs a session or a permission, dry runs and idempotent writes included.
+//! route that needs a session or a permission, dry runs and idempotent writes included. A token
+//! that lives on and lost a permission meanwhile gets 403 and writes nothing either (#334).
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -11,6 +12,7 @@ use serde_json::{Value, json};
 use stuffcloud_app::access::Declared;
 use stuffcloud_app::auth::Authentication;
 use stuffcloud_app::server::declared_routes;
+use stuffcloud_core::account::Login;
 use stuffcloud_core::policy::Requirement;
 use stuffcloud_core::session::Role;
 use stuffcloud_core::token::Token;
@@ -25,6 +27,8 @@ use crate::second_factor::{PASSPHRASE, STEP_MS, challenge_of, enrol, now_digits}
 const SESSION_ENDED: &str = "the session has ended";
 const TOKEN_ENDED: &str =
     "the API token of this request was revoked, rotated or has expired while it ran";
+
+const TOKEN_REDUCED: &str = "the API token of this request lost permissions while it ran";
 
 const ADMIN_SCOPES: [&str; 9] = [
     "sites:write",
@@ -294,6 +298,54 @@ async fn no_route_writes_for_a_token_that_was_revoked_meanwhile() {
     assert!(checked >= 15, "{checked}");
 }
 
+/// #334: the token is still there, and may do less: its scopes were narrowed, or its account
+/// was demoted. It is refused even where the write needs only what is left.
+#[tokio::test]
+async fn no_route_writes_for_a_token_that_lost_a_permission_meanwhile() {
+    let mut checked = 0;
+    for route in &writes() {
+        if !matches!(
+            route.requirement,
+            Requirement::Permit(_) | Requirement::Issue(_)
+        ) {
+            continue;
+        }
+        let name = format!("{} {}", route.method, route.path);
+        let scene = scene().await;
+        let caller = token_caller(&scene);
+        for (change, undo) in [
+            (
+                "UPDATE api_tokens SET scopes = replace(scopes, 'moderation:write', 'moderation:read') WHERE name = 'acting'",
+                "UPDATE api_tokens SET scopes = replace(scopes, 'moderation:read', 'moderation:write') WHERE name = 'acting'",
+            ),
+            (
+                "UPDATE users SET role = 'moderator' WHERE login = 'alice'",
+                "UPDATE users SET role = 'admin' WHERE login = 'alice'",
+            ),
+        ] {
+            scene.app.sql(change);
+            let watcher =
+                rusqlite::Connection::open(scene.app.dir.path().join("test.sqlite3")).unwrap();
+            let before = commits(&watcher);
+            for dry_run in [false, true] {
+                if dry_run && !has_dry_run(route) {
+                    continue;
+                }
+                let (status, text) = send(&scene.app, &caller, route, dry_run).await;
+                assert_eq!(status, 403, "{name}: {text}");
+                assert!(text.contains(TOKEN_REDUCED), "{name}: {text}");
+            }
+            assert_eq!(commits(&watcher), before, "{name} wrote something");
+            scene.app.sql(undo);
+        }
+        let (status, text) = send(&scene.app, &caller, route, false).await;
+        assert!(status < 500, "{name}: {status} {text}");
+        assert!(!text.contains(TOKEN_REDUCED), "{name}: {text}");
+        checked += 1;
+    }
+    assert!(checked >= 15, "{checked}");
+}
+
 /// A write that would change nothing is refused like any other.
 #[tokio::test]
 async fn an_idempotent_write_of_an_ended_session_is_refused() {
@@ -433,6 +485,39 @@ async fn a_credential_that_ends_before_the_write_gets_its_turn_is_refused() {
         assert_eq!(status, 401, "{text}");
         assert!(text.contains(detail), "{text}");
         assert_eq!(app.db.get("settings", "reserved-names").unwrap(), None);
+    }
+}
+
+/// #334, as it was found: a service account asks for the role of admin for itself, and is demoted
+/// (or its token narrowed) before the write gets its turn.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_token_cannot_undo_the_demotion_of_its_account_with_a_request_it_held_open() {
+    for change in [
+        "UPDATE users SET role = 'user' WHERE login = 'robot'",
+        "UPDATE users SET role = 'user' WHERE login = 'robot'; UPDATE api_tokens SET scopes = 'sites:read'",
+    ] {
+        let app = TestApp::frozen(Policy::Production);
+        let secret = app.service_token("robot", Role::Admin, &["admin:users:write"]);
+        let headers = vec![bearer(&secret)];
+        let path = "/api/v1/admin/service-accounts/robot";
+        let read = app.call(Method::GET, path, &headers, None).await;
+        assert_eq!(read.status.as_u16(), 200, "{}", read.text());
+        let request = json_request(Method::PUT, path, &headers, &json!({"role": "admin"}));
+        let (status, text) = while_waiting_to_write(&app, request, change).await;
+        assert_eq!(status, 403, "{text}");
+        assert!(text.contains(TOKEN_REDUCED), "{text}");
+        let robot = app
+            .db
+            .service_account(&Login::parse("robot").unwrap())
+            .unwrap()
+            .unwrap();
+        assert_eq!(robot.role, Role::User);
+        // Sent again, the request is judged by what the token may do now.
+        let again = app
+            .call(Method::PUT, path, &headers, Some(&json!({"role": "admin"})))
+            .await;
+        again.assert_problem(403, "forbidden");
+        assert!(!again.text().contains(TOKEN_REDUCED), "{}", again.text());
     }
 }
 

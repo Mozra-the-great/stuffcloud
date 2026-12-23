@@ -10,8 +10,8 @@
 #            here; not published on the host, Caddy is the only way in. Its database lives in
 #            the named volume `app-data`; on the first start it applies
 #            docker/app/bootstrap.dev.json once (SPEC 10.7). It trusts the `X-Forwarded-For` of
-#            the stack network (STUFFCLOUD_TRUSTED_PROXIES), so the login throttles see each
-#            client behind Caddy instead of one shared address (#146)
+#            Caddy's fixed address (STUFFCLOUD_TRUSTED_PROXIES) and of no other container, so the
+#            login throttles see each client behind Caddy instead of one shared address (#146, #334)
 #   mailpit  mail catcher: SMTP on 1025, UI through Caddy. The app sends its mail (the password
 #            reset mail, A-10) to `mailpit:1025`: the `smtp` group of docker/app/bootstrap.dev.json
 #   Later: `edge` (H-19, #104) joins with its Dockerfile.
@@ -50,6 +50,10 @@ services:
       STUFFCLOUD_APP_HOST: ${STUFFCLOUD_APP_HOST:-stuff.localhost}
       STUFFCLOUD_SITES_BASE: ${STUFFCLOUD_SITES_BASE:-sites.localhost}
       STUFFCLOUD_MAIL_HOST: ${STUFFCLOUD_MAIL_HOST:-mail.localhost}
+    networks:
+      default:
+        # Fixed, because STUFFCLOUD_TRUSTED_PROXIES of `app` names it.
+        ipv4_address: 198.51.100.10
     ports:
       # LAN listener. The tunnel listener (8090) is deliberately not published.
       - target: 8080
@@ -93,9 +97,9 @@ services:
       STUFFCLOUD_DATA_DIR: /data
       STUFFCLOUD_LOG_FORMAT: text
       STUFFCLOUD_BOOTSTRAP_CONFIG: /etc/stuffcloud/bootstrap.json
-      # Caddy reaches the app from the stack network below; every deployment behind a reverse
-      # proxy sets this to the proxy's address or network (README, "Reverse proxy").
-      STUFFCLOUD_TRUSTED_PROXIES: 198.51.100.0/24
+      # The address of `caddy` above, not the whole network: another container is no proxy. Every
+      # deployment behind a reverse proxy sets this (README, "Reverse proxy").
+      STUFFCLOUD_TRUSTED_PROXIES: 198.51.100.10
     volumes:
       # The only writable path: the database (reset with `docker compose down --volumes`).
       - type: volume
@@ -135,14 +139,17 @@ services:
       retries: 10
       start_period: 5s
 
-# A fixed subnet, so STUFFCLOUD_TRUSTED_PROXIES of `app` can name it. It is a documentation
-# range (RFC 5737): it never collides with a real network on the host, and outbound traffic is
-# masqueraded like on any bridge. Change both places together if it ever has to move.
+# A fixed subnet, so `caddy` can have a fixed address in it. Docker hands out the upper half only
+# (`ip_range`), so no other container gets that address. It is a documentation range (RFC 5737):
+# it never collides with a real network on the host, and outbound traffic is masqueraded like on
+# any bridge. Change this, the address of `caddy` and STUFFCLOUD_TRUSTED_PROXIES together.
 networks:
   default:
     ipam:
       config:
         - subnet: 198.51.100.0/24
+          gateway: 198.51.100.1
+          ip_range: 198.51.100.128/25
 
 volumes:
   app-data:

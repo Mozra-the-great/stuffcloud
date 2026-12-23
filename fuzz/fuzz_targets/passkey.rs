@@ -6,9 +6,10 @@
 //! - an accepted document has only bounded members, a name that parses and a token as ceremony, and
 //!   its `Debug` shows neither the ceremony nor the signature;
 //! - an accepted registration has client data of a registration with our challenge and our origin,
-//!   the id the document names (1 to 1023 bytes), a key, authenticator data of our relying party
-//!   with the person present and verified, and no backup state without eligibility; the same input
-//!   gives the same verdict, and no verdict for another challenge or another address;
+//!   the id the document names (1 to 1023 bytes), a key that stands in the attestation object as it
+//!   is stored and that a login can read, authenticator data of our relying party with the person
+//!   present and verified, and no backup state without eligibility; the same input gives the same
+//!   verdict, and no verdict for another challenge or another address;
 //! - nothing is accepted as the signature of a key the fuzzer does not have, whatever the counter
 //!   and the handle say.
 #![no_main]
@@ -23,7 +24,7 @@ use stuffcloud_core::passkey::{
     RelyingParty, SignedCredential, USER_HANDLE_BYTES,
 };
 use stuffcloud_core::token::Token;
-use stuffcloud_passkey::{Handle, Known, Verifier, decode, encode};
+use stuffcloud_passkey::{Handle, Known, Refusal, Verifier, decode, encode};
 
 /// The challenge of the seeds.
 const CHALLENGE: [u8; CHALLENGE_BYTES] = [0x42; CHALLENGE_BYTES];
@@ -37,6 +38,14 @@ const KEY: [u8; 77] = [
     0x33, 0xa0, 0xf4, 0xa1, 0x39, 0x45, 0xd8, 0x98, 0xc2, 0x96, 0x22, 0x58, 0x20, 0x4f, 0xe3, 0x42,
     0xe2, 0xfe, 0x1a, 0x7f, 0x9b, 0x8e, 0xe7, 0xeb, 0x4a, 0x7c, 0x0f, 0x9e, 0x16, 0x2b, 0xce, 0x33,
     0x57, 0x6b, 0x31, 0x5e, 0xce, 0xcb, 0xb6, 0x40, 0x68, 0x37, 0xbf, 0x51, 0xf5,
+];
+
+/// Authenticator data of our relying party (the SHA-256 of `app.example.com`), the person present and
+/// verified, counter 1.
+const AUTHENTICATOR_DATA: [u8; 37] = [
+    0x28, 0x05, 0x98, 0x29, 0xb1, 0x05, 0x1f, 0x04, 0xef, 0x03, 0x11, 0x90, 0x67, 0xc0, 0xce, 0x09,
+    0xe0, 0x52, 0x77, 0x61, 0x28, 0x90, 0xf8, 0xe0, 0x87, 0x4f, 0x1d, 0x8e, 0xce, 0x1a, 0xe0, 0x34,
+    0x05, 0x00, 0x00, 0x00, 0x01,
 ];
 
 fn verifier(address: &str) -> Verifier {
@@ -114,6 +123,12 @@ fn check_registration(mut bytes: &[u8]) {
     assert_eq!(made.credential_id, id);
     assert!((1..=MAX_CREDENTIAL_ID_BYTES).contains(&id.len()));
     assert!(!made.public_key.is_empty());
+    assert!(
+        bytes
+            .windows(made.public_key.len())
+            .any(|window| window == made.public_key)
+    );
+    check_stored_key(id, &made.public_key);
     assert!(made.backup_eligible || !made.backed_up);
     let client: Value = serde_json::from_slice(client_data).unwrap();
     assert_eq!(client["type"], "webauthn.create");
@@ -123,6 +138,7 @@ fn check_registration(mut bytes: &[u8]) {
         Some(&CHALLENGE[..])
     );
     assert_ne!(client["crossOrigin"], true);
+    assert!(client["topOrigin"].is_null());
     assert!(
         here.register(&[0; CHALLENGE_BYTES], &HANDLE, &answer)
             .is_err()
@@ -131,6 +147,37 @@ fn check_registration(mut bytes: &[u8]) {
         verifier("https://example.com")
             .register(&CHALLENGE, &HANDLE, &answer)
             .is_err()
+    );
+}
+
+/// A key that was registered is one a login checks: a wrong signature is refused as that, and not
+/// because the key cannot be read.
+fn check_stored_key(id: &[u8], key: &[u8]) {
+    let client_data = format!(
+        r#"{{"type":"webauthn.get","challenge":"{}","origin":"https://app.example.com"}}"#,
+        encode(&CHALLENGE)
+    );
+    let answer = SignedCredential {
+        id: encode(id),
+        kind: "public-key".to_owned(),
+        response: AssertionAnswer {
+            client_data_json: encode(client_data.as_bytes()),
+            authenticator_data: encode(&AUTHENTICATOR_DATA),
+            // r = 1, s = 1
+            signature: encode(&[0x30, 0x06, 0x02, 0x01, 0x01, 0x02, 0x01, 0x01]),
+            user_handle: None,
+        },
+    };
+    let known = Known {
+        credential_id: id.to_vec(),
+        public_key: key.to_vec(),
+        counter: 0,
+        backup_eligible: false,
+        user_handle: HANDLE.to_vec(),
+    };
+    assert_eq!(
+        verifier("https://app.example.com").verify(&CHALLENGE, Handle::Optional, &answer, &known),
+        Err(Refusal::Signature)
     );
 }
 

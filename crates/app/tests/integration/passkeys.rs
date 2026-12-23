@@ -236,7 +236,6 @@ async fn the_options_of_a_registration() {
             "user": {"id": handle, "name": "alice", "displayName": "alice"},
             "challenge": challenge,
             "pubKeyCredParams": [
-                {"type": "public-key", "alg": -8},
                 {"type": "public-key", "alg": -7},
                 {"type": "public-key", "alg": -257},
             ],

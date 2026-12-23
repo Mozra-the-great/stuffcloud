@@ -656,17 +656,15 @@ pub(crate) fn service_accounts_to_check(
     conn: &Connection,
     now: i64,
 ) -> Result<Vec<String>, DbError> {
-    let mut logins = BTreeSet::new();
     let mut statement =
         conn.prepare("SELECT login FROM users WHERE kind = 'service' AND role <> 'user'")?;
-    for login in statement.query_map([], |row| row.get(0))? {
-        let _new = logins.insert(login?);
-    }
-    for token in read_live_tokens(conn, "u.kind = 'service' AND u.role = 'user'", [])? {
-        if !token.is_expired(now) && reaches_beyond(&token.owner, &token) {
-            let _new = logins.insert(token.owner.login);
-        }
-    }
+    let mut logins = statement
+        .query_map([], |row| row.get(0))?
+        .collect::<Result<BTreeSet<String>, _>>()?;
+    let asleep = read_live_tokens(conn, "u.kind = 'service' AND u.role = 'user'", [])?
+        .into_iter()
+        .filter(|token| !token.is_expired(now) && reaches_beyond(&token.owner, token));
+    logins.extend(asleep.map(|token| token.owner.login));
     Ok(logins.into_iter().collect())
 }
 

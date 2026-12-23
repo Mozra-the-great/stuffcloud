@@ -136,8 +136,9 @@
       answer,
       () => create(account),
       { limit: () => t('admin.token.limit') },
-      (_before, now) => () =>
-        now.some((one) => one.name === name)
+      // One of this name that was there before is not the new one.
+      (before, now) => () =>
+        now.some((one) => one.name === name) && before.every((one) => one.name !== name)
           ? t('admin.token.lostNew', { name })
           : t('admin.list.notDone'),
     );

@@ -441,6 +441,10 @@ describe('service accounts', () => {
     await said('The account backup-bot is there. It still needs a token.');
     await create(opened);
     await said(/refused/);
+    // One that was there before is not the new one.
+    opened.server.on(`PUT ${PATH}`, 'lost');
+    await create(opened);
+    await said(/nothing has changed so far/);
   });
 
   it('changes the role of the version it shows', async () => {
@@ -693,6 +697,7 @@ describe('API tokens', () => {
       tokens(),
       tokens(token('nightly')),
       tokens(token('nightly')),
+      tokens(token('nightly')),
       tokens(token('nightly', 'sct_22222222')),
       tokens(),
     );
@@ -701,6 +706,9 @@ describe('API tokens', () => {
     await said(/nothing has changed so far/);
     await press(opened.user, 'Create the token');
     await said(/the token nightly is there\. Nobody has its secret/);
+    // One that was there before is not the new one.
+    await press(opened.user, 'Create the token');
+    await said(/nothing has changed so far/);
     const rotate = async (): Promise<void> => {
       await press(opened.user, 'New secret for nightly');
       await heading('Make a new secret for nightly of backup-bot?');

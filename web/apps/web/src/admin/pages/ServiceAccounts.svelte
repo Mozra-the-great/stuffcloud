@@ -72,8 +72,9 @@
     await desk.stop(
       answer,
       {},
-      (_before, now) => () =>
-        find(now, login) === undefined
+      // One of this name that was there before is not the new one.
+      (before, now) => () =>
+        find(now, login) === undefined || find(before, login) !== undefined
           ? t('admin.list.notDone')
           : t('admin.service.created', { login }),
     );

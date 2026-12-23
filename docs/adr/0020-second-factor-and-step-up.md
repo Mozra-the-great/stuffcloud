@@ -729,3 +729,17 @@ an older ciphertext of the same credential back.
 The tests: `crates/core/src/keyring.rs`, `crates/db/src/totp_secrets_tests.rs`,
 `crates/app/src/secrets_tests.rs` and `cli_secrets_tests.rs`,
 `crates/app/tests/integration/totp_secrets.rs` and `process.rs`.
+
+## Addendum: passkeys as a factor and as a step-up (2026-12-23, A-04, #34)
+
+Closes the open point on passkeys ([ADR 0031](0031-passkeys.md)). What changes here:
+
+- **The second step is on when the account has an active authenticator app or a passkey.** The
+  `methods` of the 202 answer name what works now: `totp`, `passkey` (only one of the current app
+  address), and always `recovery_code`.
+- **Recovery codes belong to the second factor, not to the app**: the first factor of either kind
+  brings them, they stay while one is left, and go with the last one.
+- **A passkey alone is a step-up** (`POST /api/v1/auth/step-up/passkey`), because it always proves the
+  person as well as the device. It rotates the tokens of the session like the password does.
+- **A right passkey ends the row of wrong codes** like a right code. The rolling cap keeps its rows.
+- **`2fa-reset` removes the passkeys too** and `2fa-status` shows how many there are.

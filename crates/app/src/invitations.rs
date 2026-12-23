@@ -8,7 +8,7 @@
 //!   tokens.
 //! - `DELETE /api/v1/admin/invitations/{id}` (`admin:users:write`): revokes one.
 //! - `POST /api/v1/admin/users/{login}/password-reset` (`admin:users:write` **with step-up**, so
-//!   a browser session that entered its password in the last five minutes: never an API token,
+//!   a browser session that confirmed its password or a passkey in the last five minutes: never an API token,
 //!   #299): a reset token for the account, valid for 60 minutes and once; an older one of the
 //!   account stops working. The admin hands the link over; the account sets its own password
 //!   with `POST /api/v1/auth/password-reset`, which also revokes every API token of the account.

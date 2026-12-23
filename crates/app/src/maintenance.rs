@@ -3,8 +3,9 @@
 //! tables do not grow with sessions nobody returns to. The API tokens go in batches with a
 //! [`BATCH_PAUSE`] after each, because the whole server shares one connection (#337). The same run sweeps the forgotten keys
 //! out of the login throttles ([`crate::throttle::Throttles::sweep`]), so a full throttle table
-//! rarely has to make room under its lock, and the idle keys out of the per-token rate limits
-//! ([`crate::tokens::TokenPaces::sweep`]).
+//! rarely has to make room under its lock, the idle keys out of the per-token rate limits
+//! ([`crate::tokens::TokenPaces::sweep`]), and the passkey ceremonies nobody finished
+//! ([`crate::ceremonies::Ceremonies::sweep`]).
 
 use std::time::Duration;
 
@@ -40,6 +41,7 @@ async fn purge_with<F: AsyncFn()>(state: &AppState, between: F) -> usize {
     let now = state.now_millis();
     let _swept = state.accounts().throttles().sweep(now);
     let _idle = state.token_paces().sweep(now);
+    let _unfinished = state.passkeys().ceremonies().sweep(now);
     let mut purged = state
         .db(move |db| {
             let sessions = db.purge_expired_sessions(&timeouts, now)?;

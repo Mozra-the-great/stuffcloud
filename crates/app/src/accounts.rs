@@ -429,12 +429,14 @@ async fn complete_login(
     let challenge = new_token()?;
     let challenge_hash = token_hash(&challenge);
     let timeouts = state.auth().timeouts;
+    let rp_id = state.passkeys().rp_id().map(str::to_owned);
     let now = state.now_millis();
     let outcome = state
         .db(move |db| {
             db.complete_password_login(
                 &CheckedLogin {
                     session: &new,
+                    rp_id: rp_id.as_deref(),
                     challenge: &challenge_hash,
                     verified: &verified,
                     rehash: rehash.as_deref(),
@@ -518,9 +520,12 @@ async fn login_inner(state: &AppState, request: Request<Body>) -> Result<Respons
         // An account with a second factor is not logged in yet: the password was right, nothing
         // more. No success is booked (the account's failures stay, the address does not become
         // known); the second step books it.
-        PasswordLogin::Challenge { expires_at } => {
+        PasswordLogin::Challenge {
+            expires_at,
+            methods,
+        } => {
             reservation.refund();
-            challenge_response(&challenge, expires_at)
+            challenge_response(&challenge, expires_at, methods)
         }
         // A reset or change committed while the password was checked: the password given is
         // no longer the account's, so the login fails as with a wrong one.
@@ -547,7 +552,7 @@ async fn login_inner(state: &AppState, request: Request<Body>) -> Result<Respons
     request_body(content = LoginRequest, description = "Login name or e-mail address, and the password"),
     responses(
         (status = 200, description = "Logged in: the new session and its CSRF token (sets both cookies; the previous session of the browser has ended)", body = SessionState),
-        (status = 202, description = "The password is right and the account has a second factor: nothing is logged in yet. Send the challenge with a code to POST /api/v1/auth/login/second-factor", body = SecondFactorChallenge),
+        (status = 202, description = "The password is right and the account has a second factor: nothing is logged in yet. Send the challenge with a code to POST /api/v1/auth/login/second-factor, or, when `methods` lists `passkey`, to POST /api/v1/auth/passkey/options", body = SecondFactorChallenge),
         (status = 400, description = "Malformed body", body = ProblemBody, content_type = "application/problem+json"),
         (status = 401, description = "Wrong login or password (the same answer for an unknown account)", body = ProblemBody, content_type = "application/problem+json"),
         (status = 403, description = "Origin or CSRF check failed", body = ProblemBody, content_type = "application/problem+json"),
@@ -932,7 +937,7 @@ async fn change_inner(state: &AppState, request: Request<Body>) -> Result<Respon
         (status = 204, description = "The password is changed; every other session of the account has ended"),
         (status = 400, description = "Malformed body", body = ProblemBody, content_type = "application/problem+json"),
         (status = 401, description = "Not authenticated", body = ProblemBody, content_type = "application/problem+json"),
-        (status = 403, description = "The token lacks the scope account:write, a token was used (this operation needs a browser session with a recent step-up), the session has not confirmed its password recently (step-up-required), or the Origin or CSRF check failed", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 403, description = "The token lacks the scope account:write, a token was used (this operation needs a browser session with a recent step-up), the session has not confirmed its password or a passkey recently (step-up-required), or the Origin or CSRF check failed", body = ProblemBody, content_type = "application/problem+json"),
         (status = 415, description = "Body is not JSON", body = ProblemBody, content_type = "application/problem+json"),
         (status = 422, description = "Invalid fields: a wrong current password, the password policy", body = ProblemBody, content_type = "application/problem+json"),
         (status = 429, description = "Too many wrong passwords; see Retry-After", body = ProblemBody, content_type = "application/problem+json",

@@ -780,3 +780,8 @@ that holds one can bring it into a log.
   neither loses the row nor keeps the key of a failed one.
 - **Corrects "it ends too early and never too late"** in the addendum for #348: a session whose recorded use
   lies ahead, because the clock was set back, ends too late when no lookup can write that right.
+
+## Addendum: the WebAuthn library (2026-12-23, A-04, #34)
+
+Closes the first open point: the library is `passkey-auth`, behind the crate `crates/passkey`. The
+comparison, what a passkey proves and what happens to it are in [ADR 0031](0031-passkeys.md).

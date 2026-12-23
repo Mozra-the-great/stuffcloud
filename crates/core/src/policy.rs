@@ -16,7 +16,7 @@
 //!   has a session ([`Denial::ServiceSession`]): it has tokens only.
 //! - A route that changes how an account proves who it is (the second factor, A-05) declares
 //!   [`Requirement::StepUp`]: the permission **and** a session whose owner entered the password
-//!   (and the second factor) again a short time ago ([`Subject::FreshSession`], see
+//!   (and the second factor) or confirmed a passkey a short time ago ([`Subject::FreshSession`], see
 //!   [`crate::second_factor::step_up_active`]). A token never qualifies: it has no session to
 //!   step up.
 //! - A route that issues a credential (creating, changing or rotating an API token, A-08)

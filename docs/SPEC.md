@@ -110,9 +110,9 @@ Components
   Proxmox; images published to GHCR; Ansible role in `homelab-infra` later.
 
 Repository layout (Cargo workspace): `crates/core`, `crates/db`, `crates/mail` (the optional
-SMTP transport and message builder, ADR 0015), `crates/app`, `crates/edge`, `crates/cli`; `fuzz/` (cargo-fuzz targets, own workspace);
+SMTP transport and message builder, ADR 0015), `crates/passkey` (the check of WebAuthn answers, ADR 0031), `crates/app`, `crates/edge`, `crates/cli`; `fuzz/` (cargo-fuzz targets, own workspace);
 `web/` (pnpm workspace: `apps/web` Svelte + Vite SPA, `packages/tools`,
-`packages/api-client`). `crates/core`, `crates/db`, `crates/mail`, `crates/app`, `fuzz/` and the
+`packages/api-client`). `crates/core`, `crates/db`, `crates/mail`, `crates/passkey`, `crates/app`, `fuzz/` and the
 `web/` scaffold exist so far; `edge` and `cli` are added in the phase that needs them
 (section 15). The SQLite driver is `rusqlite` (ADR 0001, addendum).
 
@@ -280,7 +280,7 @@ Authorisation (A-07, ADR 0005 addendum "Authorisation")
 Authentication
 - Local accounts: e-mail + password (Argon2id), **passkeys (WebAuthn)**,
   **TOTP 2FA**, recovery codes.
-- Second factor (A-05, ADR 0020; implemented: TOTP and recovery codes, passkeys follow with A-04):
+- Second factor (A-05, ADR 0020; TOTP and recovery codes, and passkeys, see below):
   TOTP (RFC 6238: HMAC-SHA1, 6 digits, 30 s, a code is good for one step either way and only
   once), enrolled in two steps (`POST /api/v1/account/totp` shows the secret and its `otpauth://`
   URI once, `POST /api/v1/account/totp/confirm` with the first code activates it, shows the
@@ -312,9 +312,24 @@ Authentication
   new CSRF token is in the answer). **Step-up**: a route declared
   with `StepUp` (managing the second factor, changing the password, an admin's reset link, writing
   the `smtp` and `signup` settings groups) needs a session that logged in
-  or confirmed its password (and code) with `POST /api/v1/auth/step-up` in the last 5 minutes;
+  or confirmed its password (and code) with `POST /api/v1/auth/step-up`, or a passkey, in the last 5 minutes;
   otherwise `403 step-up-required`; a token never passes. The operator's way back in is `stuffcloud-app
   2fa-reset <login>` (and `2fa-status <login>`, which shows the counts of wrong codes) on the host.
+- **Passkeys** (A-04, ADR 0031; API and host CLI, the web pages follow): user verification is always
+  required, so a passkey is two factors in one. It **logs in alone**, without a login name and without a
+  code (`POST /api/v1/auth/passkey/options`, then `POST /api/v1/auth/passkey`), completes the second
+  step after a password, and is a **step-up** of its own (`/api/v1/auth/step-up/passkey`). An account
+  with a passkey no longer logs in with the password alone; its first second factor brings the recovery
+  codes. Adding (`/api/v1/account/passkeys/options`, then `POST /api/v1/account/passkeys`) and removing
+  one need a fresh step-up and end the other sessions; at most 20 per account; the last way to log in
+  cannot be removed (`409 last-login-method`). Challenges live in memory: random, single use (a wrong
+  answer uses them up too), 5 minutes, bound to the purpose and the session or password step, and
+  bounded in number per client. Every failed login is the same `401`. The relying party id and the
+  only origin come from the app address, never from a header; on an IP address or plain `http` (except
+  `localhost`) the feature is off (`passkeys` in `GET /api/v1/features`), and after a change of the host
+  the old passkeys are listed as not usable while the second step stays on. A signature counter that
+  goes back is refused and audited. A password reset keeps passkeys; `2fa-reset` removes them;
+  `stuffcloud-app passkey list|get|rename|delete` works on the host.
 - **OIDC**, generic, with **authentik as the primary and only tested provider**.
   In the homelab OIDC is the preferred login. Roles come from group claims
   (configurable mapping, e.g. `stuffcloud-admins` -> admin). Local accounts stay
@@ -369,7 +384,7 @@ Authentication
   command is not replaced;
   admin accounts get no link by mail. Without SMTP the request is `409
   mail-not-configured` and `GET /api/v1/features` says `"mail": false` (it also names the shortest new password,
-  `password_min_length`, #347). A password change needs the
+  `password_min_length`, #347, and whether passkeys work at the app address). A password change needs the
   current password, ends the account's other sessions and voids an open reset link; it leaves
   the account's API tokens alone. A login whose password check overlaps a reset or a change
   starts nothing once the new password is stored (#307); a password change or a step-up that
@@ -558,7 +573,7 @@ Rate limits per IP (in memory, not persisted) and per account.
 
 ## 9. Data model (sketch)
 
-`users` (login name, kind `person`/`service`, role), `credentials` (password/passkey/TOTP), `oidc_identities`,
+`users` (login name, kind `person`/`service`, role), `credentials` (password/TOTP), `passkeys` (credential id, public key, counter, user handle, relying party id, name), `oidc_identities`,
 `recovery_codes` (hashes), `sessions` (token and CSRF token as hashes, timestamps),
 `invitations` and `password_resets` (token hashes, expiry, single use),
 `api_tokens` (owner, name, scopes, expiry), `sites` (id, owner?, zone, name, kind, expires_at, visibility,
@@ -599,7 +614,7 @@ configuration can be managed as code.
 
 ### 10.2 Resources and write semantics
 - Every configurable object is a resource with a stable natural key: zone by domain, site by
-  zone and name, user by login name, role by name (the four roles are read-only), OIDC group
+  zone and name, user by login name, passkey by account and id, role by name (the four roles are read-only), OIDC group
   mapping by group, token by owner and name, blocklist entry by hash or pattern, settings
   groups by name (`signup`, `oidc`, `smtp`, `quotas`, `tools`, `reserved-names`, `legal`,
   `appearance`).

@@ -5,7 +5,7 @@
 //!   be opened with the secrets key (#152): a client reads it before it offers "forgot your
 //!   password?", and says why when mail is off (an admin hands out reset links instead).
 //!   `password_min_length` is the shortest new password the instance takes, so a form can say it
-//!   beforehand. It tells nothing about accounts.
+//!   beforehand, and `passkeys` whether the app address can have passkeys (A-04). It tells nothing about accounts.
 //! - `POST /api/v1/auth/password-reset/request` (public): asks for a reset link by e-mail. The
 //!   answer is `202` with no body for every login name or address, known or not, an admin
 //!   account or an account without an address, so it tells nothing about which accounts exist;
@@ -49,6 +49,12 @@ pub struct Features {
     /// only in the answer to it.
     #[schema(minimum = 8, maximum = 128, example = 12)]
     pub password_min_length: usize,
+    /// Whether passkeys work at the app address: not when it is an IP address, or `http` anywhere
+    /// but on localhost.
+    /// Always sent; optional in the schema because it came later (a client reads a missing one as
+    /// no passkeys).
+    #[schema(required = false)]
+    pub passkeys: bool,
 }
 
 /// Whether mail can be sent as far as the instance knows: the `smtp` settings exist, and a stored
@@ -65,6 +71,7 @@ async fn features_inner(state: &AppState) -> Result<Response, Problem> {
     Ok(Json(Features {
         mail,
         password_min_length,
+        passkeys: state.passkeys().rp_id().is_some(),
     })
     .into_response())
 }
@@ -181,7 +188,11 @@ mod tests {
                 .unwrap();
             assert_eq!(
                 serde_json::from_slice::<serde_json::Value>(&body).unwrap(),
-                serde_json::json!({"mail": false, "password_min_length": min_chars})
+                serde_json::json!({
+                    "mail": false,
+                    "password_min_length": min_chars,
+                    "passkeys": true,
+                })
             );
         }
     }

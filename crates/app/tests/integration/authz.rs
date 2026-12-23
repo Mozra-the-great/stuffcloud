@@ -332,7 +332,7 @@ fn every_operation_of_the_document_has_a_declared_policy() {
 }
 
 /// Every declared route with the label of its requirement.
-const REQUIREMENTS: [(&str, &str, &str); 59] = [
+const REQUIREMENTS: [(&str, &str, &str); 69] = [
     ("/api/v1/account", "GET", "account:read"),
     (
         "/api/v1/account/password",
@@ -342,6 +342,20 @@ const REQUIREMENTS: [(&str, &str, &str); 59] = [
     (
         "/api/v1/account/recovery-codes",
         "POST",
+        "account:write (step-up)",
+    ),
+    ("/api/v1/account/passkeys", "GET", "account:read"),
+    ("/api/v1/account/passkeys", "POST", "session"),
+    (
+        "/api/v1/account/passkeys/options",
+        "POST",
+        "account:write (step-up)",
+    ),
+    ("/api/v1/account/passkeys/{id}", "GET", "account:read"),
+    ("/api/v1/account/passkeys/{id}", "PUT", "account:write"),
+    (
+        "/api/v1/account/passkeys/{id}",
+        "DELETE",
         "account:write (step-up)",
     ),
     ("/api/v1/account/second-factor", "GET", "account:read"),
@@ -433,6 +447,8 @@ const REQUIREMENTS: [(&str, &str, &str); 59] = [
     ),
     ("/api/v1/auth/login", "POST", "public"),
     ("/api/v1/auth/login/second-factor", "POST", "public"),
+    ("/api/v1/auth/passkey", "POST", "public"),
+    ("/api/v1/auth/passkey/options", "POST", "public"),
     ("/api/v1/auth/password-reset", "POST", "public"),
     ("/api/v1/auth/password-reset/request", "POST", "public"),
     ("/api/v1/auth/register", "POST", "public"),
@@ -440,6 +456,8 @@ const REQUIREMENTS: [(&str, &str, &str); 59] = [
     ("/api/v1/auth/session", "GET", "public"),
     ("/api/v1/auth/sessions", "DELETE", "session"),
     ("/api/v1/auth/step-up", "POST", "session"),
+    ("/api/v1/auth/step-up/passkey", "POST", "session"),
+    ("/api/v1/auth/step-up/passkey/options", "POST", "session"),
     ("/api/v1/features", "GET", "public"),
     ("/api/v1/openapi.json", "GET", "public"),
     (

@@ -59,6 +59,10 @@ is still there but lost a permission meanwhile gets [forbidden](#forbidden).
 (one Argon2id check), whether the login name or address is unknown, the account is a service
 account or has no password, or the password is wrong, so it does not tell which accounts exist.
 Repeated failures are throttled ([too-many-requests](#too-many-requests)).
+`POST /api/v1/auth/passkey` (and its `/options` with a challenge) answers every failure the same way
+too, with the detail "the passkey was not accepted or the sign-in has expired; try again": an unknown
+passkey, a wrong signature, origin or relying party, a missing user verification, a counter that went
+back, and a ceremony that is unknown, answered or older than five minutes (ADR 0031).
 
 <a id="forbidden"></a>
 ## forbidden (403)
@@ -86,10 +90,12 @@ API token of this request no longer holds what the token asks for ...", ADR 0025
 
 The operation changes how the account is protected (the second factor, its recovery codes, the password),
 issues a reset link for an account (ADR 0025) or writes the `smtp` or `signup` settings group (ADR 0026), and
-the session has not confirmed the password recently (A-05, ADR 0020). A session counts as
+the session has not confirmed its password or a passkey recently (A-05, ADR 0020). A session counts as
 confirmed for five minutes after the login and after each `POST /api/v1/auth/step-up`. Send
-that request with the password (and a code of the second factor, if the account has one), then
-repeat the operation. An API token never passes it: these operations need a browser session.
+that request with the password (and a code of the second factor, if the account has one), or
+confirm a passkey (`POST /api/v1/auth/step-up/passkey/options`, then
+`POST /api/v1/auth/step-up/passkey`; ADR 0031), then repeat the operation. Adding or removing a
+passkey needs it too. An API token never passes it: these operations need a browser session.
 Creating, changing and rotating an API token (ADR 0023) also need a confirmed session when a
 browser session sends them; an API token with the scope `tokens:write` (or `admin:tokens:write`)
 needs none, but it never grants more than it has.
@@ -153,7 +159,23 @@ The `detail` names the state and the way out.
 ## limit-reached (409)
 
 A limit of the instance is reached, for example 1000 pending invitations or 100 API tokens of
-one account. Revoke or wait for some to expire, then retry.
+one account. Revoke or wait for some to expire, then retry. An account has at most 20 passkeys;
+remove one first.
+
+<a id="last-login-method"></a>
+## last-login-method (409)
+
+The passkey is the only way left to log in: the account has no password and no other passkey of the
+current app address (ADR 0031). Set a password first (a reset link does it, also for an account
+without one) or add another passkey, then remove this one.
+
+<a id="passkeys-unavailable"></a>
+## passkeys-unavailable (409)
+
+The app address (`STUFFCLOUD_APP_URL`) cannot have passkeys: its host is an IP address, or it is
+`http://` on a host other than `localhost`. Browsers offer WebAuthn only for a domain name in a secure
+context. `GET /api/v1/features` tells beforehand (`passkeys`). The list, a rename and a removal of
+passkeys that exist work all the same.
 
 <a id="mail-not-configured"></a>
 ## mail-not-configured (409)
@@ -268,9 +290,9 @@ An internal error. The response says nothing about the cause; it is in the serve
 The server cannot encrypt or open the secret of an authenticator app, because its secrets key is
 missing, not valid or another one (ADR 0020 addendum, #350). It is a fault of the server and says
 nothing about the code: nothing was checked, and nothing was counted against the account, the
-address or the challenge. For the second step of a login and a step-up, a recovery code works; an
-enrolment that waits for its first code keeps waiting. Only a request that already holds the password
-or a session gets this answer. The operator finds the reason in the log and with
+address or the challenge. For the second step of a login and a step-up, a recovery code or a passkey
+works; an enrolment that waits for its first code keeps waiting. Only a request that already holds
+the password or a session gets this answer. The operator finds the reason in the log and with
 `stuffcloud-app secrets status`, and can switch a second factor off (`stuffcloud-app 2fa-reset
 <login>`).
 

@@ -58,7 +58,7 @@ export interface Enrolment {
 
 /** The outcomes every write here can have besides its success. */
 export type Refused =
-  /** The session has not confirmed its password lately. */
+  /** The session has not confirmed its password or a passkey lately. */
   | { readonly kind: 'step-up-needed' }
   /** The second factor is not in the state this needs: another tab or device has changed it. */
   | { readonly kind: 'changed' }

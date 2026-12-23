@@ -37,7 +37,7 @@ pub enum ProblemKind {
     InvalidCredentials,
     /// 403: the client is authenticated but may not do this.
     Forbidden,
-    /// 403: the operation needs a recent confirmation of the password (step-up, A-05).
+    /// 403: the operation needs a recent confirmation of the password or a passkey (step-up, A-05).
     StepUpRequired,
     /// 403: a state-changing request failed the `Origin` / CSRF checks (SPEC 5.5).
     CsrfRejected,
@@ -59,6 +59,11 @@ pub enum ProblemKind {
     /// 409: the instance has no mail set up (no `smtp` settings), so a feature that sends mail
     /// is not available.
     MailNotConfigured,
+    /// 409: the app address cannot have passkeys (it is an IP address, or `http` and not on
+    /// localhost, A-04).
+    PasskeysUnavailable,
+    /// 409: the passkey is the only way left to log in, so it is not removed (A-04).
+    LastLoginMethod,
     /// 409: the instance has no usable secrets key, so no secret value can be stored (#152).
     SecretsNotConfigured,
     /// 409: a stored secret is kept while a field it is bound to changes; it has to be entered again
@@ -102,6 +107,8 @@ impl ProblemKind {
             Self::Conflict
             | Self::LimitReached
             | Self::MailNotConfigured
+            | Self::PasskeysUnavailable
+            | Self::LastLoginMethod
             | Self::SecretsNotConfigured
             | Self::SecretNeedsReentry => StatusCode::CONFLICT,
             Self::TooManyRequests => StatusCode::TOO_MANY_REQUESTS,
@@ -133,6 +140,8 @@ impl ProblemKind {
             Self::Conflict => Some("conflict"),
             Self::LimitReached => Some("limit-reached"),
             Self::MailNotConfigured => Some("mail-not-configured"),
+            Self::PasskeysUnavailable => Some("passkeys-unavailable"),
+            Self::LastLoginMethod => Some("last-login-method"),
             Self::SecretsNotConfigured => Some("secrets-not-configured"),
             Self::SecretNeedsReentry => Some("secret-needs-reentry"),
             Self::TooManyRequests => Some("too-many-requests"),
@@ -175,6 +184,8 @@ impl ProblemKind {
             Self::Conflict => "Conflict",
             Self::LimitReached => "Limit reached",
             Self::MailNotConfigured => "Mail not configured",
+            Self::PasskeysUnavailable => "Passkeys unavailable",
+            Self::LastLoginMethod => "Last login method",
             Self::SecretsNotConfigured => "Secrets not configured",
             Self::SecretNeedsReentry => "Secret has to be entered again",
             Self::TooManyRequests => "Too many requests",
@@ -457,7 +468,7 @@ mod tests {
 
     use super::*;
 
-    const ALL: [ProblemKind; 26] = [
+    const ALL: [ProblemKind; 28] = [
         ProblemKind::BadRequest,
         ProblemKind::MalformedBody,
         ProblemKind::Unauthenticated,
@@ -472,6 +483,8 @@ mod tests {
         ProblemKind::Conflict,
         ProblemKind::LimitReached,
         ProblemKind::MailNotConfigured,
+        ProblemKind::PasskeysUnavailable,
+        ProblemKind::LastLoginMethod,
         ProblemKind::SecretsNotConfigured,
         ProblemKind::SecretNeedsReentry,
         ProblemKind::MethodNotAllowed,
@@ -529,6 +542,8 @@ mod tests {
                 (409, "Conflict", t("conflict")),
                 (409, "Limit reached", t("limit-reached")),
                 (409, "Mail not configured", t("mail-not-configured")),
+                (409, "Passkeys unavailable", t("passkeys-unavailable")),
+                (409, "Last login method", t("last-login-method")),
                 (409, "Secrets not configured", t("secrets-not-configured")),
                 (
                     409,

@@ -13,12 +13,15 @@
 mod accounts;
 mod appearance;
 mod auth;
+#[path = "../../../passkey/tests/authenticator/mod.rs"]
+mod authenticator;
 mod authz;
 mod common;
 mod conventions;
 mod ended;
 mod mail;
 mod operations;
+mod passkeys;
 mod process;
 mod second_factor;
 mod secrets;

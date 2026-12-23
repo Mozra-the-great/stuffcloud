@@ -87,7 +87,7 @@ group points at Mailpit, so a reset mail can be tried end to end: register an ac
 in the dev stack), `POST /api/v1/auth/password-reset/request` with `{"login": "<name or address>",
 "language": "de"}` (with the CSRF headers of every anonymous write), open Mailpit, copy the link; the
 smoke test does exactly this. For a real server write the group with `PUT /api/v1/settings/smtp`
-from a browser session that confirmed its password in the last five minutes (never with an API token,
+from a browser session that confirmed its password or a passkey in the last five minutes (never with an API token,
 ADR 0026; or in the bootstrap file) (`security` `starttls` or `tls`; the password as `{"ref": "STUFFCLOUD_SECRET_SMTP"}`, the name of a
 variable or, with `_FILE`, a file in the app's environment, or as `{"value": "..."}`, see the next
 paragraph; a private CA goes into `SSL_CERT_FILE`).

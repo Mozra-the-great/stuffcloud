@@ -14,6 +14,8 @@
 //!   readable by others (#284).
 //! - [`second_factor`] holds the second factor (A-05): the TOTP credential and its replay
 //!   protection, recovery codes, sign-in challenges and step-up.
+//! - [`passkeys`] holds passkeys (A-04): what is kept of them, logins and step-ups with one, and
+//!   the rule that the last way to log in stays.
 //! - [`secrets`] holds the write-only secrets of resources (#152): ciphertexts only, written in
 //!   the transaction of their resource, and encrypted again in batches when the key changes.
 //! - [`totp_secrets`] encrypts the TOTP secrets of the second factor with the same keys (#350), the
@@ -31,6 +33,7 @@ pub mod auth;
 pub mod caller;
 pub mod files;
 pub mod migrate;
+pub mod passkeys;
 pub mod second_factor;
 pub mod secrets;
 pub mod store;
@@ -47,6 +50,7 @@ use stuffcloud_core::keyring::SecretCipher;
 pub use accounts::{
     CheckedLogin, Invitation, InvitationOutcome, MAX_MAILED_PER_HOUR, MailedReset, NewAccount,
     PasswordChange, PasswordLogin, PasswordRecord, Profile, Registration, ResetIssue, ResetOrigin,
+    SecondStepMethods,
 };
 pub use auth::{
     NewSession, PresentedSession, RoleChange, Rotation, Session, SessionLookup, TOUCH_INTERVAL_MS,
@@ -54,6 +58,10 @@ pub use auth::{
 };
 pub use caller::{ActingSession, Credential, CredentialKind};
 pub use migrate::{MIGRATIONS, Migration, MigrationReport};
+pub use passkeys::{
+    NewPasskey, PASSKEY_COUNTER_REGRESSED, PASSKEY_KIND, Passkey, PasskeyAddition, PasskeyRemoval,
+    PasskeyRename, PasskeyUse, PasskeyUseOutcome,
+};
 pub use second_factor::{
     Blocked, Confirmation, Disabling, Enrolment, FactorOutcome, Failure,
     LOGIN_SECOND_FACTOR_FAILED, RecoveryEntry, RecoveryHash, SECOND_FACTOR_LOCKED,
@@ -314,12 +322,12 @@ pub(crate) mod tests {
             db.check_schema(),
             Err(DbError::SchemaOutdated {
                 found: 0,
-                expected: 12
+                expected: 13
             })
         ));
         assert_eq!(
             db.migrate().unwrap().applied,
-            vec![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
+            vec![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]
         );
         db.check_schema().unwrap();
         assert_eq!(db.migrate().unwrap().applied, Vec::<u32>::new());

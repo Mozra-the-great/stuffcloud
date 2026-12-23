@@ -140,8 +140,8 @@ pub struct Session {
     pub created_at: i64,
     /// Unix milliseconds of the last recorded use.
     pub last_seen_at: i64,
-    /// When the person last entered the password (and second factor) again on this session
-    /// (step-up, A-05); `None` when never. Whether it still counts is
+    /// When the person last entered the password (and second factor) again on this session, or
+    /// confirmed a passkey (step-up, A-05); `None` when never. Whether it still counts is
     /// `stuffcloud_core::second_factor::step_up_active`; `NO_PROOF` (same module) when a lookup
     /// found the login or the step-up in the future and withdrew it (#331).
     pub stepped_up_at: Option<i64>,

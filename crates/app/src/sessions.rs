@@ -173,6 +173,8 @@ async fn session_state(state: &AppState, request: Request<Body>) -> Result<Respo
     if let (true, Some(bound)) = (keep, session) {
         let id = bound.id;
         let hash = token_hash(&token);
+        // It waits for the write lock: a token that is not bound would fail at every write of the
+        // page (ADR 0005, #357).
         match state
             .db_as(&authentication, move |db| db.set_session_csrf(id, &hash))
             .await

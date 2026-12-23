@@ -254,6 +254,22 @@ pub struct SecretSlot<T> {
     pub binding: &'static [&'static str],
 }
 
+/// The fields of `binding` whose value differs between two bodies of a resource. A body that does
+/// not read counts as different in every field.
+#[must_use]
+pub fn changed_binding(before: &str, after: &str, binding: &[&'static str]) -> Vec<&'static str> {
+    let read = |body: &str| serde_json::from_str::<Value>(body).ok();
+    let (before, after) = (read(before), read(after));
+    binding
+        .iter()
+        .copied()
+        .filter(|field| {
+            let old = before.as_ref().and_then(|body| body.get(field));
+            old.is_none() || old != after.as_ref().and_then(|body| body.get(field))
+        })
+        .collect()
+}
+
 /// The problem of a field that claims a stored secret while there is none.
 #[must_use]
 pub fn nothing_stored(field: &str) -> FieldError {
@@ -507,6 +523,23 @@ mod tests {
                 SECRET_VALUE_MESSAGE.to_owned()
             ))
         );
+    }
+
+    #[test]
+    fn a_changed_binding_is_found() {
+        let before = r#"{"host":"a","port":1,"from":"x"}"#;
+        let changed = |after: &str| changed_binding(before, after, &["host", "port"]);
+        assert!(changed(r#"{"host":"a","port":1,"from":"y"}"#).is_empty());
+        assert_eq!(changed(r#"{"host":"b","port":1}"#), ["host"]);
+        assert_eq!(changed(r#"{"host":"a","port":2}"#), ["port"]);
+        assert_eq!(changed(r#"{"host":"a"}"#), ["port"]);
+        assert_eq!(changed("{}"), ["host", "port"]);
+        // Unreadable, or missing on both sides: not known to be the same.
+        assert_eq!(changed("{"), ["host", "port"]);
+        assert_eq!(changed_binding("", before, &["host"]), ["host"]);
+        assert_eq!(changed_binding("", "", &["host"]), ["host"]);
+        assert_eq!(changed_binding("{}", "{}", &["host"]), ["host"]);
+        assert!(changed_binding("", "", &[]).is_empty());
     }
 
     #[test]

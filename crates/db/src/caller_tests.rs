@@ -399,7 +399,7 @@ fn functions(source: &str) -> Vec<(String, String)> {
 }
 
 /// Every write of the crate opens its transaction in `Database::begin`. The others: the lookup
-/// that settles a session (it *is* the authentication) and the migrations.
+/// that settles a session (it *is* the authentication), the migrations, and two that only read.
 #[test]
 fn write_transactions_are_opened_in_one_place() {
     let sources = sources();
@@ -432,15 +432,18 @@ fn write_transactions_are_opened_in_one_place() {
             "auth.rs settle_session .transaction_with_behavior(",
             "caller.rs begin .transaction_with_behavior(",
             "migrate.rs migrate .transaction(",
+            "secrets.rs get_with_secrets .transaction_with_behavior(",
         ]
     );
-    // The one of the look-up of a session only reads.
-    let auth = &sources
-        .iter()
-        .find(|(name, _)| name == "auth.rs")
-        .unwrap()
-        .1;
-    assert_eq!(auth.matches("TransactionBehavior::Immediate").count(), 1);
+    // The one of the look-up of a session and the one of a resource with its secrets only read.
+    for (file, immediate) in [("auth.rs", 1), ("secrets.rs", 0)] {
+        let (_, source) = sources.iter().find(|(name, _)| name == file).unwrap();
+        assert_eq!(
+            source.matches("TransactionBehavior::Immediate").count(),
+            immediate,
+            "{file}"
+        );
+    }
 }
 
 /// A function that takes the connection and writes goes through `Database::begin`. The two that do

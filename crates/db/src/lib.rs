@@ -14,6 +14,8 @@
 //!   readable by others (#284).
 //! - [`second_factor`] holds the second factor (A-05): the TOTP credential and its replay
 //!   protection, recovery codes, sign-in challenges and step-up.
+//! - [`secrets`] holds the write-only secrets of resources (#152): ciphertexts only, written in
+//!   the transaction of their resource, and encrypted again in batches when the key changes.
 //! - [`tokens`] holds API tokens and service accounts (A-08): hashed secrets with a visible
 //!   prefix, scopes, expiry, last use, rotation and revocation.
 //!
@@ -28,6 +30,7 @@ pub mod caller;
 pub mod files;
 pub mod migrate;
 pub mod second_factor;
+pub mod secrets;
 pub mod store;
 pub mod tokens;
 
@@ -52,6 +55,9 @@ pub use second_factor::{
     LOGIN_SECOND_FACTOR_FAILED, RecoveryEntry, RecoveryHash, SECOND_FACTOR_LOCKED,
     STEP_UP_SECOND_FACTOR_FAILED, SecondFactorStatus, SecondStep, StepUpOutcome, TotpState, Used,
     recovery_entry,
+};
+pub use secrets::{
+    RewrapBatch, SecretAction, SecretChange, SecretEffect, SecretRefusal, SecretWrite, StoredSecret,
 };
 pub use store::{
     AuditEntry, BootstrapOutcome, Change, DeleteOutcome, Preconditions, PutOutcome, Stored,
@@ -170,7 +176,8 @@ impl Database {
     /// [`DbError::Sqlite`] when the file cannot be opened, [`DbError::NotWal`] when WAL
     /// cannot be enabled.
     pub fn open(path: &Path) -> Result<Self, DbError> {
-        // The secrets in this file are plain until #152: a new file is created owner-only, and an
+        // The file holds TOTP secrets in plain text (only the secrets of settings are encrypted,
+        // #152): a new file is created owner-only, and an
         // old one that others can read is tightened (see [`files`]).
         files::create_private(path);
         let conn = Connection::open_with_flags(
@@ -278,12 +285,12 @@ pub(crate) mod tests {
             db.check_schema(),
             Err(DbError::SchemaOutdated {
                 found: 0,
-                expected: 10
+                expected: 11
             })
         ));
         assert_eq!(
             db.migrate().unwrap().applied,
-            vec![1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+            vec![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]
         );
         db.check_schema().unwrap();
         assert_eq!(db.migrate().unwrap().applied, Vec::<u32>::new());

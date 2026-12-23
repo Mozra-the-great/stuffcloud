@@ -187,9 +187,9 @@ configuration, and every example uses the RFC 2606 names (`example.com`, `exampl
   labels and no homograph look-alikes; ASCII only. User input is trimmed and
   lowercased before the check, nothing else is transliterated.
 - Reserved names, all applied together: the built-in list in `core` (`www`, `app`,
-  `admin`, `api`, `mail`, `wpad`, `autoconfig`, `mta-sts`, ...), the instance-wide list
-  (admin settings), the zone's own list, and the app address's label when the app lies
-  inside that site base.
+  `admin`, `api`, `mail`, `wpad`, `autoconfig`, `mta-sts`,
+  `openpgpkey`, ...), the instance-wide list (admin settings), the zone's own list, and the
+  app address's label when the app lies inside that site base.
 - A name is unique per site base. Each site is its own origin.
 
 ### 5.4 Listeners, split-horizon DNS and the tunnel

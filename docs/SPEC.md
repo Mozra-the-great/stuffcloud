@@ -976,7 +976,10 @@ Test layers and what each must cover:
   CodeQL excludes of `rust/hard-coded-cryptographic-value` and `rust/weak-sensitive-data-hashing`:
   in product code (outside tests and `#[cfg(test)]`) a salted password hash, a key or salt from
   literal bytes and SHA-2 hashing may appear only at the reviewed call sites listed with their
-  reason and exact count; MD5, MD4 and the legacy SHA-1 crates fail in code and as a dependency; `sha1` is allowed only for the HMAC-SHA1 of TOTP (ADR 0020) at the listed call site and manifests (the `SHA1_FOR_LEGACY_USE_ONLY` constants of `ring` count as `sha1`).
+  reason and exact count; MD5, MD4 and the legacy SHA-1 crates fail in code and in every
+  manifest; `sha1` is allowed only for the HMAC-SHA1 of TOTP (ADR 0020) at the listed call site and
+  manifests. As a dependency `cargo deny` bans `md5` and `sha1` too, except, unused, below `crypto-glue`
+  (and its `x509-cert`), which only `webauthn-rs-core` brings (ADR 0031 addendum) (the `SHA1_FOR_LEGACY_USE_ONLY` constants of `ring` count as `sha1`).
 - **Secret tests** ([#152](https://github.com/Mozra-the-great/stuffcloud/issues/152); exports and
   `plan` join with their issues): a distinctive canary value set through the API must be absent from every response, log line,
   metric, audit row, export, problem detail and `plan`/dry-run output, and from the database file

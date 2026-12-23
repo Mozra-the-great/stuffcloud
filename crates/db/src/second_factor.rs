@@ -759,6 +759,37 @@ fn settle_challenge(
     Ok(outcome)
 }
 
+/// Writes the row of a passkey that was refused as the second step, and counts it against the open
+/// challenge. `false`, and nothing is written: the challenge is over. The caller commits.
+pub(crate) fn refuse_passkey_in(
+    tx: &Transaction<'_>,
+    user_id: i64,
+    challenge: &TokenHash,
+    now: i64,
+) -> Result<bool, DbError> {
+    let open: Option<(i64, u32)> = tx
+        .query_row(
+            "SELECT id, failures FROM second_factor_challenges
+             WHERE token_hash = ?1 AND user_id = ?2 AND expires_at > ?3",
+            params![&challenge[..], user_id, now],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()?;
+    let Some((id, failures)) = open else {
+        return Ok(false);
+    };
+    count_against_challenge(tx, id, failures)?;
+    audit(
+        tx,
+        now,
+        Some(&actor(user_id)),
+        LOGIN_SECOND_FACTOR_PASSKEY_FAILED,
+        USER_KIND,
+        &user_id.to_string(),
+    )?;
+    Ok(true)
+}
+
 /// Counts a wrong factor against the challenge `id`, which had `failures` before. The last one it takes
 /// uses it up.
 fn count_against_challenge(tx: &Transaction<'_>, id: i64, failures: u32) -> Result<(), DbError> {
@@ -861,26 +892,9 @@ impl Database {
     ) -> Result<bool, DbError> {
         let mut conn = self.lock()?;
         let tx = self.begin(&mut conn)?;
-        let open: Option<(i64, u32)> = tx
-            .query_row(
-                "SELECT id, failures FROM second_factor_challenges
-                 WHERE token_hash = ?1 AND user_id = ?2 AND expires_at > ?3",
-                params![&challenge[..], user_id, now],
-                |row| Ok((row.get(0)?, row.get(1)?)),
-            )
-            .optional()?;
-        let Some((id, failures)) = open else {
+        if !refuse_passkey_in(&tx, user_id, challenge, now)? {
             return Ok(false);
-        };
-        count_against_challenge(&tx, id, failures)?;
-        audit(
-            &tx,
-            now,
-            Some(&actor(user_id)),
-            LOGIN_SECOND_FACTOR_PASSKEY_FAILED,
-            USER_KIND,
-            &user_id.to_string(),
-        )?;
+        }
         tx.commit()?;
         Ok(true)
     }

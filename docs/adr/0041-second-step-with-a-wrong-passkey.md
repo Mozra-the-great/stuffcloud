@@ -20,12 +20,14 @@ passkey counted against nothing but the client address.
 ## Decision
 
 1. **A row of its own**: `login.second_factor_passkey_failed`, with the account as actor and key, for every passkey that is
-   refused as the second step: a wrong signature, an unknown passkey, somebody else's, one that was removed meanwhile, and
-   one whose counter went back (which has its `passkey.counter_regressed` too). No limit holds it back. It is not the
+   refused as the second step while the password step is open: a wrong signature, an unknown passkey, somebody else's, and
+   one whose counter went back, also when it went back between the check and the write (it has its
+   `passkey.counter_regressed` too). No limit holds it back. It is not the
    action of a wrong code, so an admin sees which of the two it was.
 2. **It counts against the password step**, together with wrong codes: the fifth ends it. The row and the count are one
    transaction, so there is none without the other; an error of the database is a 500 and counts nothing.
-3. **When the password step is over** (used, expired, ended by the fifth or by a change of the password), an answer to
+3. **When the password step is over** (used, expired, ended by the fifth, by a change of the password or the role, or because a
+   passkey of the account was removed meanwhile), an answer to
    options that were fetched before is a `login.failed` as before, at most once a minute.
 4. **A counter that went back** is written once a minute **per passkey**, so a second copied passkey is not hidden by the
    first.

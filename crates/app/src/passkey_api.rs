@@ -466,7 +466,11 @@ async fn login_inner(state: &AppState, request: Request<Body>) -> Result<Respons
         }
         PasskeyUseOutcome::CounterRegressed => {
             note_rejection(state, REASON_PASSKEY_COUNTER, method);
-            book_refused_login(state, reservation, Some(user_id), challenge, now).await?;
+            reservation.failed(now);
+            // After the password the row and the count are in the transaction that refused it.
+            if challenge.is_none() {
+                audit_failed_login(state, user_id);
+            }
             Err(invalid_passkey())
         }
         // The last one is of step-ups only.

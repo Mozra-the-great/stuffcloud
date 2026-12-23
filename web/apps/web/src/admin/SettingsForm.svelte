@@ -417,7 +417,6 @@
     flex-direction: column;
     gap: var(--k-space-5);
     width: 100%;
-    max-width: 640px;
   }
 
   h2 {

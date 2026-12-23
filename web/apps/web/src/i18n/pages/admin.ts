@@ -775,7 +775,8 @@ export const de: Readonly<Record<keyof typeof en, Message>> = {
   },
   'admin.people.resetLinks': { one: '{count} Passwort-Link', other: '{count} Passwort-Links' },
   'admin.people.ends': 'Damit endet: {what}.',
-  'admin.people.endsNothing': 'Keine Sitzung, kein API-Token, keine Einladung und kein Passwort-Link endet damit.',
+  'admin.people.endsNothing':
+    'Keine Sitzung, kein API-Token, keine Einladung und kein Passwort-Link endet damit.',
   'admin.people.ended': 'Beendet: {what}.',
   'admin.people.tokensWhat':
     'API-Tokens, die mit einem seiner Tokens erstellt wurden, zählen mit, auch die anderer Konten.',

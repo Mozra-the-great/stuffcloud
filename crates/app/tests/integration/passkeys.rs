@@ -214,16 +214,6 @@ fn denied(app: &TestApp) -> Vec<(i64, String, String)> {
 /// Audit action of a wrong passkey after the right password.
 const SECOND_PASSKEY_FAILED: &str = "login.second_factor_passkey_failed";
 
-fn failed_logins(app: &TestApp) -> Vec<i64> {
-    app.db
-        .audit_log()
-        .unwrap()
-        .into_iter()
-        .filter(|entry| entry.action == "login.failed")
-        .map(|entry| entry.key.parse().unwrap())
-        .collect()
-}
-
 fn denial(user: &User, kind: &str, key: &str) -> (i64, String, String) {
     (user.id, kind.to_owned(), key.to_owned())
 }
@@ -893,7 +883,7 @@ async fn a_passkey_is_the_second_step_after_the_password() {
     assert_refused(&foreign, "foreign passkey");
     // #375: somebody has the password of the account, so the row is hers; nothing was shown about the
     // owner of the passkey.
-    assert_eq!(failed_logins(&app), []);
+    assert_eq!(audited(&app, "login.failed"), 0);
     let rows = app.db.audit_log().unwrap();
     let keys: Vec<&str> = rows
         .iter()
@@ -1245,7 +1235,7 @@ async fn a_step_up_belongs_to_its_session_and_its_account() {
     for case in 0..2 {
         app.state
             .denial_audit()
-            .failed(&(alice.user.id, None, "step_up:passkey_failed"));
+            .failed(&(alice.user.id, None, "step_up:passkey_failed", None));
         let _ended = app.state.denial_audit().succeeded();
         let mut options = start().await;
         let mut lazy = alice.key.clone();

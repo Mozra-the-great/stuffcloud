@@ -672,7 +672,7 @@ async fn a_failed_audit_write_gives_the_minute_back_after_a_pause() {
             (
                 acting_token(&scene, &["tokens:write"], None),
                 "/api/v1/settings/reserved-names",
-                (user_id, Some(settings), "missing_scope"),
+                (user_id, Some(settings), "missing_scope", None),
             )
         } else {
             (

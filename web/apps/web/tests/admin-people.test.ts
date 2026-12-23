@@ -471,7 +471,10 @@ describe('changing an account on the page', () => {
   it('says what a demotion leaves and what only the operator can do then', async () => {
     const opened = await page(
       (server) => {
-        server.on(PUT, written({ sessions: 0, tokens: 2, invitations: 1, reset_links: 0 }, ['backup-bot']));
+        server.on(
+          PUT,
+          written({ sessions: 0, tokens: 2, invitations: 1, reset_links: 0 }, ['backup-bot']),
+        );
       },
       people([account('bob', 'admin')]),
     );

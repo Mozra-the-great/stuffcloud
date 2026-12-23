@@ -357,7 +357,7 @@ impl Database {
             params![
                 query.after.as_deref().unwrap_or_default(),
                 query.search,
-                query.role.map(stuffcloud_core::session::Role::as_str),
+                query.role.map(Role::as_str),
                 query.state.map(|state| state == AccountState::Disabled),
                 i64::from(query.limit).saturating_add(1),
             ],

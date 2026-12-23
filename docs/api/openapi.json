@@ -8998,7 +8998,7 @@
             "items": {
               "$ref": "#/components/schemas/TokenDocument"
             },
-            "description": "After a change of the role: the live tokens this revoked (or would, in a dry run): those of the\naccount beyond the new role, and what its tokens made beyond it, also for other accounts. Absent\nwhen there are none."
+            "description": "After a change of the role: the live tokens this revoked (or would, in a dry run), those that\ntokens of the account made beyond the new role, also for other accounts. The account's own\nstay and only stop granting what the role does not allow. Absent when there are none."
           },
           "diff": {
             "type": "array",

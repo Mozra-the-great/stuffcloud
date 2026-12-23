@@ -1862,9 +1862,9 @@ export interface components {
         /** @description The answer to a write of a service account. */
         readonly ServiceAccountWritten: {
             /**
-             * @description After a change of the role: the live tokens this revoked (or would, in a dry run): those of the
-             *     account beyond the new role, and what its tokens made beyond it, also for other accounts. Absent
-             *     when there are none.
+             * @description After a change of the role: the live tokens this revoked (or would, in a dry run), those that
+             *     tokens of the account made beyond the new role, also for other accounts. The account's own
+             *     stay and only stop granting what the role does not allow. Absent when there are none.
              */
             readonly affected_tokens?: readonly components["schemas"]["TokenDocument"][];
             /** @description Every field that changed (or would change). */

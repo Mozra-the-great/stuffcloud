@@ -224,7 +224,7 @@ mod tests {
         for _run in 0..2 {
             assert!(state.token_paces().admit(9, 0).is_ok());
             tokio::time::timeout(Duration::from_secs(30), async {
-                while state.token_paces().len() > 0 {
+                while !state.token_paces().is_empty() {
                     tokio::time::sleep(Duration::from_millis(1)).await;
                 }
             })

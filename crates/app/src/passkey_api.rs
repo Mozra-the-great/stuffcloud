@@ -19,6 +19,11 @@
 //! have paused the rest. A failed step-up counts for the sessions of the account (ADR 0027).
 //! Starting a ceremony costs nothing and writes nothing; the number of open ones is bounded
 //! ([`crate::ceremonies`]).
+//!
+//! **Audit** (ADR 0039). A refused login is a `login.failed` of the account that is known: that of the
+//! passkey, or that of the password step. A refused step-up or registration is an `access.denied` of the
+//! session's account ([`Attempt`]), a counter that went back a `passkey.counter_regressed`. Each comes at
+//! most once a minute per account; the metrics count all.
 
 use std::fmt;
 

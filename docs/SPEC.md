@@ -381,6 +381,15 @@ Authentication
   elsewhere (not with new recovery codes), never API tokens. The secret and the codes are in the memory of the page only and
   leave with the step that shows them. When the answer to the first code is lost, the page finds out what became of it and leads to
   new recovery codes. The step-up is asked for when the server wants one.
+- Admin area, part 1 (#39, #152): `/admin` leads to a page per settings group (`/admin/sign-up`, `/admin/mail`,
+  `/admin/reserved-names`, `/admin/token-limits`, `/admin/season`) and to the stored secrets (`/admin/secrets`). Every write
+  names the version the visitor has seen (`If-Match`, or `If-None-Match: *` for a group that was never written). When
+  somebody else was faster (`412`), the page shows both versions and writes nothing until the visitor has decided; a lost
+  answer is looked up the same way. "Preview" is a dry run, "Reset to the default" is the `DELETE`, after a question. The
+  password of the mail server is a reference, a new value, the stored one or none; only the time it was set is shown,
+  what is typed is in the memory of the page only, and without a key for secrets the field is off and says why.
+  Invitations, reset links, API tokens of all accounts and service accounts follow; the user list and the audit log
+  need an API first.
 - A request writes only while its session or API token still holds: the write transaction looks it
   up again, and one that was ended, revoked, rotated or expired while the request ran (its body
   arrived slowly, say) gets 401 and changes nothing, an idempotent write or a dry run included (#327).

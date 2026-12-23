@@ -10,3 +10,9 @@ export async function keepingFocus<Result>(work: () => Promise<Result>): Promise
   }
   return result;
 }
+
+/** Focuses the field `name` in `root`; of a group of radio buttons the chosen one, or the first. */
+export function focusField(root: ParentNode | null | undefined, name: string): void {
+  const fields = [...(root?.querySelectorAll<HTMLInputElement>(`[name="${name}"]`) ?? [])];
+  (fields.find((field) => field.checked) ?? fields[0])?.focus();
+}

@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { isProblem, isSessionState, readChallenge, retryAfter } from '../src/account/answers.ts';
 import { readCode } from '../src/account/code.ts';
-import { keepingFocus } from '../src/account/focus.ts';
+import { focusField, keepingFocus } from '../src/account/focus.ts';
 import { waitOf } from '../src/account/wait.ts';
 
 const TOKEN = 'a'.repeat(64);
@@ -177,5 +177,32 @@ describe('keepingFocus', () => {
     button();
     await keepingFocus(() => Promise.resolve());
     expect(document.activeElement).toBe(document.body);
+  });
+});
+
+describe('focusField', () => {
+  const focused = (html: string, name = 'a'): string | undefined => {
+    document.body.innerHTML = html;
+    focusField(document.body, name);
+    return document.activeElement?.id;
+  };
+
+  it('goes to the field of that name', () => {
+    expect(focused('<input id="1" name="b"><textarea id="2" name="a"></textarea>')).toBe('2');
+  });
+
+  it('goes to the chosen radio button of a group, or to the first', () => {
+    const radio = (id: string, more = ''): string =>
+      `<input type="radio" name="a" id="${id}" ${more}>`;
+    expect(focused(radio('1') + radio('2', 'checked'))).toBe('2');
+    expect(focused(radio('1') + radio('2'))).toBe('1');
+  });
+
+  it('does nothing without such a field or without a form', () => {
+    expect(focused('<input id="1" name="b">')).toBe('');
+    expect(() => {
+      focusField(undefined, 'a');
+      focusField(null, 'a');
+    }).not.toThrow();
   });
 });

@@ -1,11 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import {
   ALLOWED,
-  renderMarkdown,
   sanitiseHtml,
   toPreview,
   type PreviewLabels,
 } from '../../src/tools/markdown/render.ts';
+import { renderMarkdown } from './markdown-helpers.ts';
 
 /**
  * The policy of the Markdown sanitiser, written out a second time so that a change of the lists in

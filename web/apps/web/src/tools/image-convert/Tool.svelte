@@ -422,7 +422,7 @@
     liveController?.abort();
     const own = new AbortController();
     liveController = own;
-    const snapshot = $state.snapshot(settings);
+    const snapshot = settings;
     compare = { state: 'loading', key };
     // A finished file stays what it is (and keeps its link) while the comparison is made again; anything else says "converting".
     const previous = entry.outcome;
@@ -561,7 +561,7 @@
   async function convertAll(): Promise<void> {
     const jobs = readyEntries.filter((entry) => entry.outcome.kind !== 'done');
     const key = settingsKey;
-    const chosen = $state.snapshot(settings);
+    const chosen = settings;
     const compared = focusKey;
     liveController?.abort();
     error = '';

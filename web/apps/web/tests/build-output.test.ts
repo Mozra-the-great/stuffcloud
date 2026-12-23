@@ -200,8 +200,10 @@ describe('production build output', () => {
     expect(worker).not.toMatch(/^\s*(?:import|export)\b/m);
     expect(worker).not.toMatch(/\bimport\s*\(|importScripts|\beval\(|new Function|blob:/);
     expect(worker).not.toContain('__STUFFCLOUD_OFFLINE_MANIFEST__');
-    const start = worker.indexOf('{"buildId"');
-    const manifest = JSON.parse(worker.slice(start, worker.lastIndexOf(')'))) as {
+    // The manifest is one JSON object somewhere in the script; where it stands is up to the bundler.
+    const manifests = worker.match(/\{"buildId":"[^"]*","precache":\[[^\]]*\]\}/g) ?? [];
+    expect(manifests).toHaveLength(1);
+    const manifest = JSON.parse(manifests[0] ?? '') as {
       buildId: string;
       precache: string[];
     };

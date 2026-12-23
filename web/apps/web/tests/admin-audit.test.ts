@@ -366,7 +366,7 @@ function serverSources(): readonly (readonly [name: string, text: string])[] {
 describe('every action and kind the server writes', () => {
   // The server has no list of its actions: they are literals next to the write. A literal of this form that is
   // none is named here, so that a new action cannot be taken for one of these by mistake.
-  const NO_ACTION: readonly string[] = ['localhost.invalid'];
+  const NO_ACTION: readonly string[] = ['app.example.com', 'localhost.invalid'];
   const sources = serverSources();
   const all = sources.map(([, text]) => text).join('\n');
 
@@ -507,10 +507,14 @@ describe('the page of the audit log', () => {
       expect(alertText()).not.toBe('');
     });
     expect(asked(server)).toHaveLength(1);
+  });
+
+  it('says what is wrong with an object or a time', async () => {
+    const { user, server } = await page(nothing, log([]));
     // A number needs no question.
-    await user.clear(box('Account'));
+    await user.selectOptions(select('Who'), 'one');
     await user.type(box('Account'), 'user:7');
-    await user.type(box('Number or name'), 'a'.repeat(257));
+    await fireEvent.input(box('Number or name'), { target: { value: 'a'.repeat(257) } });
     await press(user, 'Show');
     await screen.findByText(/^This is too long/);
     await user.clear(box('Number or name'));

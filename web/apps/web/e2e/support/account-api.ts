@@ -127,7 +127,7 @@ export interface MockPerson {
 }
 
 /** A row of the audit log. */
-export type MockEntry = Body<'AuditEntryDocument'>;
+export type MockEntry = Body<'AuditRow'>;
 
 interface NewPasskey {
   readonly ceremony: string;

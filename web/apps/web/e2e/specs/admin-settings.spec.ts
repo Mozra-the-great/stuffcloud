@@ -157,6 +157,27 @@ test('reserved names and the season', async ({ page, api, a11y }) => {
   expect(api.unknown).toEqual([]);
 });
 
+test('a setting that is managed as code: a hint, and no lock', async ({ page, api, a11y }) => {
+  api.write('reserved-names', { names: ['shop'] });
+  api.managed.add('reserved-names');
+  await page.goto('/admin/reserved-names');
+  await expect(page.getByText('This setting is managed as code.')).toBeVisible();
+  await a11y.check(page, 'reserved names, managed');
+  await page.getByRole('textbox', { name: 'Reserved names' }).fill('shop\nblog');
+  await hit(page, 'Save');
+  await expect(status(page)).toHaveText('Saved.');
+  await expect(page.getByText('This setting is managed as code.')).toBeVisible();
+  await hit(page, 'Reset to the default');
+  await expect(page.getByText('It also loses the mark')).toBeVisible();
+  await a11y.check(page, 'reserved names, managed, question');
+  await hit(page, 'Reset');
+  await expect(status(page)).toHaveText(
+    'The default applies again. It is no longer managed as code.',
+  );
+  await expect(page.getByText('This setting is managed as code.')).toHaveCount(0);
+  expect(api.unknown).toEqual([]);
+});
+
 test('the mail server with a password, with the keyboard alone', async ({
   page,
   api,

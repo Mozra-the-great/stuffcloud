@@ -66,7 +66,10 @@ test('a new invitation, with the keyboard alone', async ({ page, api, a11y }, te
   await hit(page, 'Done');
   await expect(step(page, 'Pending invitations')).toBeFocused();
   await expect(page.getByText(INVITATION)).toHaveCount(0);
-  await expect(page.getByRole('row', { name: /Everybody who has the link/ })).toBeVisible();
+  await expect(page.getByRole('row', { name: /bob@example\.com/ })).toContainText('The operator');
+  await expect(page.getByRole('row', { name: /Everybody who has the link/ })).toContainText(
+    'alice, in the browser',
+  );
   expect(api.unknown).toEqual([]);
 });
 
@@ -235,6 +238,57 @@ test('a new secret for a token takes the tokens it made with it, with the keyboa
   expect(api.unknown).toEqual([]);
 });
 
+test('changing a token and revoking all of an account, with the keyboard alone', async ({
+  page,
+  api,
+  a11y,
+}, testInfo) => {
+  const token = { owner: 'backup-bot', scopes: ['sites:write'], expires: null };
+  api.services.set('backup-bot', { role: 'user', version: 1 });
+  api.tokens = [
+    { ...token, name: 'nightly' },
+    { ...token, name: 'child', madeBy: 'nightly' },
+    { ...token, name: 'home', owner: 'bob', maker: 'backup-bot' },
+  ];
+  await page.goto('/admin/service-accounts');
+  await hit(page, 'Tokens of backup-bot');
+  await hit(page, 'Change nightly');
+  await expect(step(page, 'Change nightly of backup-bot')).toBeFocused();
+  await a11y.check(page, 'token, change');
+  await attachScreenshot(page, testInfo, 'admin-token-change');
+  await hit(page, 'Continue');
+  await expect(page.getByText('This is what the token has already.')).toBeVisible();
+  const sites = page.getByRole('combobox', { name: 'Sites' });
+  await expect(sites).toBeFocused();
+  await a11y.check(page, 'token, no change');
+  await sites.selectOption({ label: 'Read' });
+  await page.getByRole('radio', { name: 'As before' }).focus();
+  await page.keyboard.press('ArrowDown');
+  await expect(page.getByRole('radio', { name: 'Count again from today' })).toBeChecked();
+  await box(page, 'Valid for days').fill('30');
+  await page.keyboard.press('Enter');
+  await confirm(page);
+  await expect(step(page, 'Change nightly of backup-bot?')).toBeFocused();
+  await expect(
+    page.getByRole('table', { name: 'These tokens are revoked, because' }),
+  ).toContainText('child');
+  await a11y.check(page, 'token, change, question');
+  await hit(page, 'Change');
+  await expect(status(page).filter({ hasText: 'The token nightly is changed.' })).toBeVisible();
+  await expect(page.getByRole('row', { name: /nightly/ })).toContainText('sites:read');
+  await expect(page.getByRole('row', { name: /child/ })).toHaveCount(0);
+
+  await hit(page, 'Revoke all tokens');
+  await expect(step(page, 'Revoke all tokens of backup-bot?')).toBeFocused();
+  await expect(page.getByRole('table')).toContainText('home');
+  await a11y.check(page, 'all tokens of an account, question');
+  await hit(page, 'Revoke all tokens');
+  await expect(status(page).filter({ hasText: '2 tokens are revoked.' })).toBeVisible();
+  await expect(page.getByText('There is no token.')).toBeVisible();
+  expect(api.tokens).toEqual([]);
+  expect(api.unknown).toEqual([]);
+});
+
 test('the role of a service account and its end, with the keyboard alone', async ({
   page,
   api,
@@ -243,20 +297,45 @@ test('the role of a service account and its end, with the keyboard alone', async
   api.services.set('backup-bot', { role: 'user', version: 1 });
   await page.goto('/admin/service-accounts');
   await hit(page, 'Change role of backup-bot');
-  await page.getByRole('combobox', { name: 'Role' }).selectOption({ label: 'Moderator' });
+  const role = page.getByRole('combobox', { name: 'New role' });
+  await hit(page, 'Continue');
+  await expect(page.getByText('This is the role the account has.')).toBeVisible();
+  await expect(role).toBeFocused();
   await a11y.check(page, 'service accounts, role');
-  await hit(page, 'Save');
+  await role.selectOption({ label: 'Moderator' });
+  await hit(page, 'Continue');
+  await expect(step(page, 'Give backup-bot the role Moderator?')).toBeFocused();
+  await hit(page, 'Change role');
   await expect(status(page)).toHaveText('The role of backup-bot is changed.');
   expect(api.services.get('backup-bot')?.role).toBe('moderator');
 
   // Somebody else is faster: nothing is overwritten and nothing deleted.
   await hit(page, 'Change role of backup-bot');
   api.services.set('backup-bot', { role: 'admin', version: 9 });
-  await hit(page, 'Save');
+  await role.selectOption({ label: 'User' });
+  await hit(page, 'Continue');
   await expect(alert(page)).toContainText('It was changed in the meantime');
   await expect(page.getByRole('row', { name: /backup-bot/ })).toContainText('Admin');
   expect(api.services.get('backup-bot')?.role).toBe('admin');
   await a11y.check(page, 'service accounts, conflict');
+
+  // A lower role says which tokens go with it.
+  api.tokens = [
+    { owner: 'bob', name: 'laptop', scopes: ['sites:read'], expires: null, maker: 'backup-bot' },
+  ];
+  await hit(page, 'Change role of backup-bot');
+  await role.selectOption({ label: 'User' });
+  await hit(page, 'Continue');
+  await expect(step(page, 'Give backup-bot the role User?')).toBeFocused();
+  await expect(page.getByRole('table', { name: 'These API tokens are revoked' })).toContainText(
+    'laptop',
+  );
+  await expect(page.getByText('Its own tokens stay, but can do no more')).toBeVisible();
+  await a11y.check(page, 'service accounts, lower role');
+  expect(api.tokens).toHaveLength(1);
+  await hit(page, 'Change role');
+  await expect(status(page)).toHaveText('The role of backup-bot is changed.');
+  expect(api.tokens).toEqual([]);
 
   await hit(page, 'Delete backup-bot');
   await expect(step(page, 'Delete backup-bot?')).toBeFocused();
@@ -293,6 +372,21 @@ test('the tokens of all accounts', async ({ page, api, a11y }, testInfo) => {
   await expect(status(page)).toHaveText('The token laptop is revoked.');
   await expect(page.getByText('There is no token.')).toBeVisible();
   expect(api.tokens).toEqual([]);
+
+  // All tokens of a person at once.
+  api.tokens = [
+    { owner: 'alice', name: 'desk', scopes: ['sites:read'], expires: null },
+    { owner: 'bob', name: 'laptop', scopes: ['sites:write'], expires: null },
+  ];
+  await page.reload();
+  await page.getByRole('combobox', { name: 'Account' }).selectOption('bob');
+  await hit(page, 'Continue');
+  await expect(step(page, 'Revoke all tokens of bob?')).toBeFocused();
+  await a11y.check(page, 'all tokens, all of one account');
+  await hit(page, 'Revoke all tokens');
+  await expect(status(page)).toHaveText('1 token is revoked.');
+  expect(api.tokens.map(({ owner }) => owner)).toEqual(['alice']);
+  api.tokens = [];
 
   api.plan('GET /admin/tokens', problem(500, 'internal'));
   await page.reload();
@@ -345,6 +439,13 @@ test('fits in 320 pixels and moves nothing with reduced motion', async ({ page, 
   await button(page, 'Tokens of backup-bot-with-a-long-name-0001').click();
   await expect(button(page, 'Create the token')).toBeVisible();
   await still('tokens of an account');
+  await button(page, `Change ${'a'.repeat(64)}`).click();
+  await page.getByRole('combobox', { name: 'Sites' }).selectOption({ label: 'Read' });
+  await still('token, change');
+  await button(page, 'Continue').click();
+  await expect(button(page, 'Change')).toBeVisible();
+  await still('token, change, question');
+  await button(page, 'Cancel').click();
   await box(page, 'Name').fill('nightly');
   await page.getByRole('combobox', { name: 'Sites' }).selectOption({ label: 'Read' });
   await button(page, 'Create the token').click();
@@ -376,4 +477,11 @@ test('in German', async ({ page, api, a11y }) => {
   await button(page, 'Tokens von backup-bot').click();
   await expect(button(page, 'Token erstellen')).toBeVisible();
   await a11y.check(page, 'tokens of an account (de)');
+  await button(page, 'Alle Tokens widerrufen').click();
+  await expect(step(page, 'Alle Tokens von backup-bot widerrufen?')).toBeVisible();
+  await a11y.check(page, 'all tokens of an account, question (de)');
+  await button(page, 'Abbrechen').click();
+  await button(page, 'Ändern: nightly').click();
+  await expect(step(page, 'nightly von backup-bot ändern')).toBeVisible();
+  await a11y.check(page, 'token, change (de)');
 });

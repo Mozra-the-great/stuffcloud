@@ -498,6 +498,33 @@ describe('changing an account on the page', () => {
     ).toEqual(['?dry_run=true', '?dry_run=true', '']);
   });
 
+  it('names the tokens that go with a role', async () => {
+    const child = {
+      scopes: ['sites:read'],
+      meta: { owner: 'carol', name: 'child', prefix: 'sct_11111111', etag: '"v1"' },
+    };
+    const { user } = await page(
+      (server) => {
+        server.on(
+          PUT,
+          json({
+            result: 'updated',
+            ended: { sessions: 0, tokens: 1, invitations: 0 },
+            affected_tokens: [child],
+          }),
+        );
+      },
+      people([account('bob', 'moderator')]),
+    );
+    await press(user, 'Change role of bob');
+    await user.selectOptions(screen.getByRole('combobox', { name: 'New role' }), 'user');
+    await press(user, 'Continue');
+    await heading('Give bob the role User?');
+    const table = screen.getByRole('table', { name: 'These API tokens are revoked' });
+    expect(within(table).getByRole('rowheader').textContent).toContain('child');
+    expect(within(table).getByText('carol')).toBeTruthy();
+  });
+
   it('says what a demotion leaves and what only the operator can do then', async () => {
     const opened = await page(
       (server) => {

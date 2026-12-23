@@ -423,7 +423,7 @@
       {:else if phase.kind === 'edit'}
         {@const { token } = phase}
         <Step {desk} title={t('admin.token.changeOf', { name: token.name, login: token.owner })}>
-          <p id="{uid}-edit">{t('admin.token.scopesHint')}</p>
+          <p id="{uid}-edit">{t('admin.token.changeHint')}</p>
           <TokenForm
             labelledby="{uid}-edit"
             {token}

@@ -363,6 +363,18 @@ describe('the second step', () => {
     expect(document.activeElement).toBe(codeField());
   });
 
+  it('says that it is the server when codes cannot be checked', async () => {
+    const { user } = await toSecondStep((server) => {
+      server.on(CONFIRM, problem(503, 'second-factor-unavailable'));
+    });
+    await user.type(codeField(), '123456{Enter}');
+    await waitFor(() => {
+      expect(alertText()).toBe(
+        'The server cannot check codes of the authenticator app at the moment. Your code was not the problem. Use a recovery code.',
+      );
+    });
+  });
+
   it('points to the recovery code while the app has to wait, not while a recovery code has to', async () => {
     const { user } = await toSecondStep((server) => {
       server.on(CONFIRM, problem(429, 'too-many-requests', { 'retry-after': '120' }));

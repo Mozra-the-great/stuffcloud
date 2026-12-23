@@ -24,6 +24,8 @@ export function failureText(failure: Failure): string {
       return waitText(failure.seconds);
     case 'locked':
       return t('login.locked');
+    case 'app-unavailable':
+      return t('login.appUnavailable');
     case 'unreachable':
       return t('login.unreachable');
     case 'refused':

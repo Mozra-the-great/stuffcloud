@@ -97,7 +97,9 @@ changed one.
 
 **Secrets entered through the API** (ADR 0010, optional). With a secrets key the SMTP password can be
 sent as `{"value": "..."}`: it is stored encrypted and never shown again (`GET` answers
-`{"stored": true}`). Without a key only references work.
+`{"stored": true}`). Without a key only references work. The same key encrypts the secrets of the
+authenticator apps (TOTP) of all accounts; without one they are stored in plain text, and the app
+warns about it at every start.
 
 1. Make a key and keep it where the database and its backups are not:
    `(umask 077; stuffcloud-app secrets generate-key 2026-12 > secrets.key)`. The name is yours
@@ -106,6 +108,18 @@ sent as `{"value": "..."}`: it is stored encrypted and never shown again (`GET` 
    (or `GET /api/v1/admin/secrets`) shows the keys and which secrets cannot be used, and why.
 3. Back the key up, apart from the database: a backup of the database cannot be opened without it. If
    the key is lost, the app still starts, mail is off, and the password has to be entered again.
+
+**Losing the key locks people out of their authenticator app.** Codes are then answered with "the
+server cannot check codes" (`second-factor-unavailable`). The ways back, best first: restore the key
+file and restart, nothing is lost; or each person signs in with a recovery code, removes the
+authenticator and sets it up again; or, for somebody without recovery codes,
+`stuffcloud-app 2fa-reset <login>` on the host switches the second factor off.
+
+The first start with a key encrypts the authenticator secrets that are there and removes their plain
+text from the database file (it rewrites the file once, so leave as much free disk space as the
+database has, and memory for one copy). `secrets status` shows it: `totp.plain_text` is 0 and
+`totp.plain_text_in_file` is `false`. Backups and snapshots from before still hold the plain text:
+delete them, or have the accounts set up their authenticators again.
 
 To replace a key, put the new line **above** the old one, restart, run `stuffcloud-app secrets rewrap`
 (safe to repeat), and remove the old line when `secrets status` shows no secret under it. Keep the old

@@ -655,3 +655,66 @@ gaps and are recorded here.
 
 The tests: `crates/core/src/second_factor.rs` and `throttle.rs`, `crates/db/src/second_factor_tests.rs`
 and `auth_tests.rs`, `crates/app/src/throttle_tests.rs`, `crates/app/tests/integration/second_factor.rs`.
+
+## Addendum: encrypted TOTP secrets (2026-12-23, #350)
+
+Decision 4 kept the secrets as base32 text until #152 brought a key that lives apart from the
+database. It has, so this completes the decision.
+
+**Format.** With a usable key, `credentials.data` is `sealed1:<key id>:<nonce>:<ciphertext>`
+(base64), made by the cipher of the write-only secrets (XChaCha20-Poly1305, ADR 0010 addendum) with a
+fresh random nonce per write. No base32 text has a `:`, so the prefix decides. The associated data
+names the account and the credential (`credential`, `<user id>/<credential id>`, `totp`): a row copied
+to another account, or kept from an earlier credential of the same one, does not open. The row is
+inserted empty and filled in the same transaction, because its id is part of the associated data; the
+plain text is never written. `db` gets the keys as a trait (`SecretCipher`), `app` implements it: the
+key, the nonce and the call of the cipher stay where they were.
+
+**Without a key: plain text as before, with a warning.** Refusing the enrolment would leave every
+account of such an instance with a password alone, which is worse than a second factor whose secret
+sits next to the password hashes. The app warns at every start, and `secrets status` counts the
+secrets in plain text. **A key that is configured but not valid is different**: the operator
+asked for encryption, so a new enrolment is refused (503) rather than stored in plain text. When the
+key was removed on purpose, new enrolments are plain text again and the start says both.
+
+**Key lost or wrong.** A code is not judged: `503 second-factor-unavailable` from the second login
+step, a step-up and the confirmation of an enrolment. Nothing is counted: not in a row, not in the
+24 hours, not against the challenge, the account or the address. (A paused or locked app costs the
+address a failure; here everybody behind an address meets the fault at once, and their recovery codes
+have to get through.) The pause and the lock are checked first and keep their answers. Only a holder
+of the password or of a session can see the 503; for a stranger nothing changes. Recovery codes,
+switching the factor off and `2fa-reset` need no key. The log has the reason, the answer does not.
+
+**Rows that exist.** A start with a key encrypts the plain ones; `secrets rewrap` takes those and the
+ones under an older key. Both go in batches of 100, one transaction each that holds the write lock from
+its first read, and change `data` only: the replay guard `last_step` and the counts stay, and an
+enrolment, a confirmation or a login at the same time sees the old text or the new one. A crash leaves
+rows of both kinds, all readable; the next run does the rest. The start leaves older keys alone, so
+that a rotation stays a deliberate step. The counts per key in `secrets status` include these secrets:
+an old key can go when its count is 0.
+
+**The old plain text in the file.** Replacing a row leaves its text in free pages and in the
+write-ahead log. Three measures: every connection sets `secure_delete`, which overwrites what is deleted
+from now on; after the rows are encrypted, `VACUUM` rebuilds the file and a truncating checkpoint empties
+the log; and the table `plain_text_traces` (migration `0012`) counts the secrets written as plain text
+and up to which one the file was cleaned, so a crash, a full disk or another reader only postpones it to
+the next start or rewrap. The answer of `rewrap` and the status say whether some may be left. The copy is
+built in memory, because the container has no writable place for temporary files. *Limits:* old backups
+and snapshots keep the plain text, and so may the blocks of an SSD or a copy-on-write file system.
+
+**Recovery codes are not stretched** (the question that #284, section 9, left to this change). They
+are 80 random bits with a salt each; the argument of that section never depended on the plain text next
+to them, and 2^80 hashes per code are out of reach without a cost factor too.
+
+**In memory** the secret, its text and the row are zeroised on drop; the padded key inside the HMAC of a
+check is not. The answer of an enrolment carries
+the secret to the person who asked, so the buffers of the serialiser and the HTTP server hold it for a
+moment.
+
+**What a thief gets.** A copy of the database or a backup alone: no TOTP secret. The database and the
+key file: all of them, as before. Whoever can *write* the database can delete a credential, or put
+an older ciphertext of the same credential back.
+
+The tests: `crates/core/src/keyring.rs`, `crates/db/src/totp_secrets_tests.rs`,
+`crates/app/src/secrets_tests.rs` and `cli_secrets_tests.rs`,
+`crates/app/tests/integration/totp_secrets.rs` and `process.rs`.

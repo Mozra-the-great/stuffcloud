@@ -35,6 +35,8 @@ export type Failure =
   | { readonly kind: 'wait'; readonly seconds: number | undefined }
   /** The authenticator app is locked; a recovery code still works. */
   | { readonly kind: 'locked' }
+  /** The server cannot check codes of authenticator apps; a recovery code still works. */
+  | { readonly kind: 'app-unavailable' }
   /** No usable answer: no network, no API at this address, an error of the server. */
   | { readonly kind: 'unreachable' }
   /** The server refused the request itself (not the credentials). */
@@ -78,6 +80,9 @@ export function failureOf({ error, response }: Reply): Failure {
   }
   if (isProblem(error, 'second-factor-locked')) {
     return { kind: 'locked' };
+  }
+  if (isProblem(error, 'second-factor-unavailable')) {
+    return { kind: 'app-unavailable' };
   }
   return { kind: response.status >= 500 ? 'unreachable' : 'refused' };
 }

@@ -531,10 +531,7 @@ Connection: close
             }
             let stored = open().totp_secrets().unwrap();
             assert_eq!(stored.len(), 1);
-            assert_eq!(
-                stored[0].form != stuffcloud_db::TotpForm::Plain,
-                encrypted
-            );
+            assert_eq!(stored[0].form != stuffcloud_db::TotpForm::Plain, encrypted);
             assert_eq!(open().has_plain_text().unwrap(), !encrypted);
         }
     }

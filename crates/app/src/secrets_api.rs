@@ -21,7 +21,7 @@ use crate::problem::{Problem, ProblemBody};
 use crate::resource::{actor_of, write_query};
 use crate::secrets::{RewrapError, RewrapResult, SecretsStatus, Stored, rewrap, status};
 use crate::state::AppState;
-use stuffcloud_db::{Database, WriteContext};
+use stuffcloud_db::WriteContext;
 
 /// Route of the status below `/api/v1`.
 pub const SECRETS_PATH: &str = "/admin/secrets";

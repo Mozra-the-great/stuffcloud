@@ -311,9 +311,8 @@ impl Problem {
     /// learns that it is the server and what works instead. Nothing was checked or counted.
     #[must_use]
     pub fn second_factor_unavailable(reason: Unavailable) -> Self {
-        log_unavailable(reason);
-        Self::with_detail(
-            ProblemKind::SecondFactorUnavailable,
+        Self::app_unavailable(
+            reason,
             "the server cannot check codes of authenticator apps at the moment; this is not about the code, and nothing was counted: use a recovery code, or ask the operator",
         )
     }
@@ -321,11 +320,19 @@ impl Problem {
     /// A new authenticator app cannot be stored for the same reason.
     #[must_use]
     pub fn enrolment_unavailable(reason: Unavailable) -> Self {
-        log_unavailable(reason);
-        Self::with_detail(
-            ProblemKind::SecondFactorUnavailable,
+        Self::app_unavailable(
+            reason,
             "the server cannot set up authenticator apps at the moment; ask the operator",
         )
+    }
+
+    fn app_unavailable(reason: Unavailable, detail: &str) -> Self {
+        tracing::error!(
+            target: "stuffcloud::secrets",
+            %reason,
+            "a TOTP secret cannot be encrypted or opened: check the secrets key (`stuffcloud-app secrets status`)"
+        );
+        Self::with_detail(ProblemKind::SecondFactorUnavailable, detail)
     }
 
     /// Too many mails are waiting to be sent: the same 429 with `Retry-After`. Nothing was
@@ -408,14 +415,6 @@ impl Problem {
             errors: self.errors.clone(),
         }
     }
-}
-
-fn log_unavailable(reason: Unavailable) {
-    tracing::error!(
-        target: "stuffcloud::secrets",
-        %reason,
-        "a TOTP secret cannot be encrypted or opened: check the secrets key (`stuffcloud-app secrets status`)"
-    );
 }
 
 impl IntoResponse for Problem {

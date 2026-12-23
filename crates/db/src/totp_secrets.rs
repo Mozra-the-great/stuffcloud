@@ -3,7 +3,7 @@
 //!
 //! - **Encrypted when the instance has a secrets key**: the `data` of the credential is one text that
 //!   names the scheme and the key ([`Sealed::to_text`]). It is bound to the account and to the
-//!   credential ([`place_key`]), so a row copied to another account does not open. The keys belong to
+//!   credential (`place_key`), so a row copied to another account does not open. The keys belong to
 //!   the caller ([`SecretCipher`], [`Database::set_cipher`]).
 //! - **Plain base32 without a key**, as before #350. A key that is configured but not usable stores
 //!   nothing: a new enrolment is refused.

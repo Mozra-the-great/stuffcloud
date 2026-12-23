@@ -122,6 +122,7 @@
         return showFields(result.fields);
       case 'wait':
       case 'locked':
+      case 'app-unavailable':
       case 'unreachable':
       case 'refused':
         notice = result;

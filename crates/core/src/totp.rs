@@ -21,7 +21,7 @@
 use std::fmt;
 
 use hmac::{Hmac, KeyInit, Mac};
-use zeroize::{Zeroize, Zeroizing};
+use zeroize::Zeroizing;
 
 use crate::base32;
 use crate::token::constant_time_eq;
@@ -57,7 +57,7 @@ const BLOCK_BYTES: usize = 64;
 
 /// A TOTP secret. Its bytes are overwritten when it is dropped.
 #[derive(Clone)]
-pub struct Secret([u8; SECRET_BYTES]);
+pub struct Secret(Zeroizing<[u8; SECRET_BYTES]>);
 
 /// Why a text is not a secret.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -74,8 +74,8 @@ impl std::error::Error for SecretError {}
 impl Secret {
     /// Wraps random bytes. The caller is responsible for the randomness.
     #[must_use]
-    pub const fn from_bytes(bytes: [u8; SECRET_BYTES]) -> Self {
-        Self(bytes)
+    pub fn from_bytes(bytes: [u8; SECRET_BYTES]) -> Self {
+        Self(Zeroizing::new(bytes))
     }
 
     /// Parses the text form: exactly [`SECRET_TEXT_LEN`] upper-case base32 symbols.
@@ -89,20 +89,14 @@ impl Secret {
         }
         let bytes = Zeroizing::new(base32::decode(text).ok_or(SecretError)?);
         <[u8; SECRET_BYTES]>::try_from(bytes.as_slice())
-            .map(Self)
+            .map(Self::from_bytes)
             .map_err(|_wrong| SecretError)
     }
 
     /// The text form (32 base32 symbols). This exposes the secret.
     #[must_use]
     pub fn to_base32(&self) -> String {
-        base32::encode(&self.0)
-    }
-}
-
-impl Drop for Secret {
-    fn drop(&mut self) {
-        self.0.zeroize();
+        base32::encode(&*self.0)
     }
 }
 
@@ -179,8 +173,8 @@ pub const fn step_at(unix_secs: i64) -> i64 {
 #[must_use]
 pub fn code_at(secret: &Secret, step: u64) -> Code {
     let mut key = [0_u8; BLOCK_BYTES];
-    for (slot, byte) in key.iter_mut().zip(secret.0) {
-        *slot = byte;
+    for (slot, byte) in key.iter_mut().zip(secret.0.iter()) {
+        *slot = *byte;
     }
     let mut mac = HmacSha1::new(&key.into());
     mac.update(&step.to_be_bytes());

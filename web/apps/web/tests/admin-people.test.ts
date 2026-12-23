@@ -241,7 +241,8 @@ describe('changing an account', () => {
     ['an answer without what ended', json({ result: 'updated' }), 'unreachable'],
     ['no number of sessions', written({ ...NOTHING, sessions: '1' }), 'unreachable'],
     ['no number of tokens', written({ ...NOTHING, tokens: null }), 'unreachable'],
-    ['no number of invitations', written({ sessions: 0, tokens: 0 }), 'unreachable'],
+    ['no number of invitations', written({ ...NOTHING, invitations: '0' }), 'unreachable'],
+    ['no number of links', written({ sessions: 0, tokens: 0, invitations: 0 }), 'unreachable'],
   ])('tells %s from the rest', async (_name, answer, kind) => {
     const [session] = store((server) => {
       server.on(PUT, answer);

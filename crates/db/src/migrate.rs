@@ -487,7 +487,7 @@ mod tests {
             )
             .unwrap();
         let report = migrate(&mut conn, MIGRATIONS).unwrap();
-        assert_eq!(report.applied, vec![9, 10, 11, 12, 13, 14, 15]);
+        assert_eq!(report.applied, vec![9, 10, 11, 12, 13, 14, 15, 16]);
         let provenance: Option<i64> = conn
             .query_row(
                 "SELECT issued_by_token_id FROM api_tokens WHERE name = 'old'",

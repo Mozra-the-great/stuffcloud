@@ -900,6 +900,12 @@ export interface components {
          *     there is one.
          */
         readonly AdminAccountMeta: {
+            /**
+             * @description When it last stopped being an admin (RFC 3339, UTC). While this is there, reset links for the
+             *     account come only from the host, as for an admin (#388). Absent: it never was one, is one
+             *     now, or the operator allowed reset links again.
+             */
+            readonly admin_until?: string | null;
             /** @description Creation time (RFC 3339, UTC). */
             readonly created_at: string;
             /** @description When it was disabled (RFC 3339, UTC); absent while it is active. */
@@ -4046,7 +4052,7 @@ export interface operations {
                     readonly "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description The account lacks the permission admin:users:write, the request is an API token's (only a browser session may ask), the session needs a fresh step-up (step-up-required), the account is a service account or an admin account (their links come only from `stuffcloud-app reset-link`), or the Origin or CSRF check failed */
+            /** @description The account lacks the permission admin:users:write, the request is an API token's (only a browser session may ask), the session needs a fresh step-up (step-up-required), the account is a service account, or it is or was an admin (its links come only from `stuffcloud-app reset-link`; `detail` says which), or the Origin or CSRF check failed */
             readonly 403: {
                 headers: {
                     readonly [name: string]: unknown;

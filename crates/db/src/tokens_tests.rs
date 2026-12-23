@@ -3482,14 +3482,14 @@ fn lowering_a_persons_role_ends_its_tokens_beyond_the_role() {
     }
     let _ = put(&db, &alice, "expired", &fields(wide, Some(NOW + 1)), 7, NOW);
     let _ = put(&db, &alice, "site", &fields(&["sites:write"], None), 8, NOW);
-    let alive = |now: i64| {
+    let working = |now: i64| {
         (1..=8)
             .filter(|byte| live(&db, *byte, now))
             .collect::<Vec<_>>()
     };
     // The same role changes nothing.
     let _ = db.set_role(alice.id, Role::Admin, None, NOW).unwrap();
-    assert_eq!(alive(NOW), [1, 2, 3, 4, 5, 6, 7, 8]);
+    assert_eq!(working(NOW), [1, 2, 3, 4, 5, 6, 7, 8]);
     let ended = db
         .put_person(
             &login("alice"),
@@ -3506,7 +3506,7 @@ fn lowering_a_persons_role_ends_its_tokens_beyond_the_role() {
         panic!("the role was not changed");
     };
     assert_eq!(ended.tokens, 4, "without the expired one");
-    assert_eq!(alive(NOW + 1), [2, 6, 8]);
+    assert_eq!(working(NOW + 1), [2, 6, 8]);
     let revoked: Vec<_> = security(&db)
         .into_iter()
         .filter(|entry| entry.1 == "token.revoked")
@@ -3519,7 +3519,7 @@ fn lowering_a_persons_role_ends_its_tokens_beyond_the_role() {
     );
     // Raising the role again wakes nothing.
     let _ = db.set_role(alice.id, Role::Admin, None, NOW + 2).unwrap();
-    assert_eq!(alive(NOW + 2), [2, 6, 8]);
+    assert_eq!(working(NOW + 2), [2, 6, 8]);
     assert_eq!(token_names(&db, &alice, NOW + 2), ["own", "site"]);
 }
 
@@ -3770,7 +3770,8 @@ fn a_revoked_or_rotated_token_takes_its_invitations_along() {
     assert_eq!(invitation_rows(&db, "invitation.revoked").len(), 4);
 }
 
-/// #320: a token revoked by the cascade of a lower role takes its invitations too.
+/// #320: a token revoked by the cascade of a lower role takes its invitations too, and those of the
+/// account itself go, whose tokens may not invite any more (#388); others stay.
 #[test]
 fn a_lower_role_takes_the_invitations_of_what_it_revokes() {
     let (_dir, db) = db();
@@ -3787,6 +3788,7 @@ fn a_lower_role_takes_the_invitations_of_what_it_revokes() {
         &token_actor(tree.robot.id, tree.t.id),
         2,
     );
+    let by_bob = invite(&db, tree.bob.id, "user:2/session", 3);
     let _ = db
         .put_service_account(
             &login("robot"),
@@ -3795,6 +3797,6 @@ fn a_lower_role_takes_the_invitations_of_what_it_revokes() {
             &ctx(NOW + 1, false),
         )
         .unwrap();
-    assert_eq!(pending(&db), [by_t]);
-    assert!(!pending(&db).contains(&by_foreign));
+    assert_eq!(pending(&db), [by_bob]);
+    assert!(by_t != by_bob && by_foreign != by_bob);
 }

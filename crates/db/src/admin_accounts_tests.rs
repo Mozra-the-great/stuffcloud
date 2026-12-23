@@ -1170,17 +1170,24 @@ fn put_at(db: &Database, name: &str, spec: AdminAccountSpec, now: i64) {
 
 /// The answers to an admin and to a mail request that ask for a link, at `now`.
 fn asked(db: &Database, name: &str, now: i64) -> (ResetIssue, MailedReset) {
+    let expires_at = now.saturating_add(9);
     let by_admin = db
         .issue_password_reset(
             &login(name),
             &hash(90),
             Some((1, "user:1/session")),
-            now + 9,
+            expires_at,
             now,
         )
         .unwrap();
     let by_mail = db
-        .issue_password_reset_for_mail(&Identifier::Login(login(name)), &hash(91), now + 9, now, 0)
+        .issue_password_reset_for_mail(
+            &Identifier::Login(login(name)),
+            &hash(91),
+            expires_at,
+            now,
+            0,
+        )
         .unwrap();
     (by_admin, by_mail)
 }
@@ -1290,14 +1297,14 @@ fn a_lower_role_takes_the_invitations_along() {
     let (_dir, db) = db();
     let root = person(&db, "root", Role::Admin);
     let alice = person(&db, "alice", Role::Admin);
-    let robot = db
+    let service = db
         .create_user("robot", UserKind::Service, Role::Admin, None, NOW)
         .unwrap();
     for (byte, by, actor) in [
         (60, root.id, "user:1/session"),
         (61, alice.id, "user:2/session"),
         (62, alice.id, "user:2/token:9"),
-        (63, robot.id, "user:3/token:8"),
+        (63, service.id, "user:3/token:8"),
     ] {
         let _id = db
             .create_invitation(&hash(byte), None, by, actor, LATER + 9, NOW)
@@ -1317,7 +1324,7 @@ fn a_lower_role_takes_the_invitations_along() {
         count(
             &db,
             "SELECT COUNT(*) FROM invitations WHERE created_by = ?1",
-            robot.id,
+            service.id,
         )
     };
     assert_eq!(role(Role::Admin), 1, "the same role");

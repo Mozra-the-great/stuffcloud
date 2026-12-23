@@ -366,8 +366,8 @@ larger build plus 140 B, rounded up to a whole KiB):
 
 | Part                  | Unit-test build | Production build (`pnpm perf:build`) | Budget before | Budget after |
 | --------------------- | --------------- | ------------------------------------ | ------------- | ------------ |
-| image-convert, script | 37012 B         | 33101 B (32.33 KiB)                  | 35            | 37           |
-| image-convert, assets | 1221834 B       | 1221834 B (1193.20 KiB)              | 1189          | 1194         |
+| image-convert, script | 37540 B         | 33476 B (32.69 KiB)                  | 35            | 37           |
+| image-convert, assets | 1221838 B       | 1221838 B (1193.20 KiB)              | 1189          | 1194         |
 
 The script grows by the two checkboxes, their texts and the sentences about what was kept in both languages, the place kept for the comparison and the
 press gate. The assets grow by about 5 KiB in the worker: the readers for EXIF, XMP, IPTC and PNG text, the XML reader of the JSON, YAML and XML

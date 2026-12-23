@@ -722,3 +722,18 @@ logout, reset) keeps the 5 seconds and is an error when it fails; none is skippe
 
 **The hash of a token is a type of its own** whose debug output is `TokenHash(<redacted>)`, so no struct
 that holds one can bring it into a log.
+
+## Addendum: where a refusal is recorded, and which writes skip the check (2026-12-23, #354)
+
+- **A write refused for a lost permission is recorded where the check refuses it.** The addendum for #342
+  says that every such write is counted and audited, but the routes of tokens and service accounts left no
+  trace: their operations turn a database error into an answer of their own, and the record looked at the
+  error. The handle of the caller now remembers the refusal (`Database::lost_permissions`), and
+  `AppState::db_as` records it in the same blocking job: once per operation, a dry run included, and also
+  when the client has hung up. The limits stay: each one in the metrics, one audit row a minute per
+  account. The command line and anonymous requests have no caller to check and record nothing.
+- **Corrects "the last use of a token is the one write that does not"** go through `Database::begin`:
+  three do not. The use of a token is noted and a session is settled (touched, deleted, its proof
+  withdrawn) during the authentication, when there is no caller yet, and the migrations run before
+  anybody can ask for anything. The test of the sources now sees every function with a connection among
+  its parameters, `&mut Connection` included, and lists these three with their reasons.

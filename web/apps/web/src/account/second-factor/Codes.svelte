@@ -38,16 +38,16 @@
 <style>
   p {
     margin: 0;
-    max-width: 60ch;
+    max-width: var(--k-prose-measure);
   }
 
   ol {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, calc(var(--sc-form-width) / 2)), 1fr));
     gap: var(--k-space-2) var(--k-space-6);
     margin: 0;
     padding-left: var(--k-space-6);
-    max-width: 40rem;
+    max-width: var(--sc-content-width);
   }
 
   code {

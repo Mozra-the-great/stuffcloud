@@ -4,9 +4,11 @@
  * component: use a kern token, and when kern lacks a generic one, file a kern issue first (a token that
  * waits for it is a `--sc-*` custom property here, with a "waiting for kern#N" comment).
  */
-/* waiting for kern#250 (width tokens): one column of fields, as in the login and account forms. */
+/* waiting for kern#250 (width tokens): one column of fields, as in the login and account forms, and a block of
+   content in two columns. */
 :root {
   --sc-form-width: 420px;
+  --sc-content-width: 40rem;
 }
 
 *,

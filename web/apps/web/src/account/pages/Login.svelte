@@ -165,7 +165,7 @@
 
   li a {
     text-decoration: underline;
-    text-underline-offset: 3px;
+    text-underline-offset: var(--k-space-1);
     display: inline-flex;
     align-items: center;
     min-height: var(--k-control-h);

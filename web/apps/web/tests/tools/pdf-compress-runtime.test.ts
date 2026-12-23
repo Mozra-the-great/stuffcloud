@@ -357,9 +357,11 @@ describe('the worker, its pool and the browser codec', () => {
     vi.doMock('../../src/images/codec.ts', () => ({ decodeRaster, encodeRaster }));
     vi.doMock('../../src/images/strip.ts', () => ({ stripMetadata }));
     const { browserCodec } = await import('../../src/tools/pdf-compress/codec.ts');
+    // A profile inside the file does not count: the browser never sees it.
     expect(await browserCodec.decodeJpeg(new Uint8Array([7, 8]))).toBe(decoded);
+    expect(stripMetadata).toHaveBeenLastCalledWith(new Uint8Array([7, 8]), 'jpeg');
     const [file, orientation] = decodeRaster.mock.calls[0] as unknown as [Blob, string];
-    expect([file.type, file.size, orientation]).toEqual(['image/jpeg', 2, 'none']);
+    expect([file.type, file.size, orientation]).toEqual(['image/jpeg', 1, 'none']);
     const raster = flat(1, 1, [0, 0, 0, 255]);
     expect(await browserCodec.encodeJpeg(raster, 61)).toBe(stripped);
     expect(encodeRaster).toHaveBeenCalledWith(raster, 'jpeg', 61);

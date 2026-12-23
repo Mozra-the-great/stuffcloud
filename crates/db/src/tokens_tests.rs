@@ -1342,6 +1342,42 @@ fn service_accounts_are_resources_keyed_by_login() {
     ));
 }
 
+/// A higher role wakes the live tokens that had a scope beyond the old one, and only those (#39).
+#[test]
+fn a_higher_role_names_the_tokens_it_wakes() {
+    let (_dir, db) = db();
+    let robot = login("robot");
+    let set = |role: Role, now: i64| -> Vec<String> {
+        let outcome = db
+            .put_service_account(&robot, role, &Preconditions::default(), &ctx(now, false))
+            .unwrap();
+        match outcome {
+            ServiceWrite::Written { woken, .. } => {
+                woken.into_iter().map(|token| token.name).collect()
+            }
+            _ => panic!("the service account was not written"),
+        }
+    };
+    assert_eq!(set(Role::Admin, NOW), Vec::<String>::new(), "it is new");
+    let account = db.service_account(&robot).unwrap().unwrap();
+    for (byte, name, scopes, expires_at) in [
+        (1, "awake", ["account:read"].as_slice(), None),
+        (2, "blocklist", &["admin:blocklist:read"], None),
+        (3, "mixed", &["account:read", "admin:users:read"], None),
+        (4, "over", &["admin:blocklist:read"], Some(NOW + 30)),
+        (5, "nearly-over", &["admin:blocklist:read"], Some(NOW + 31)),
+        (6, "revoked", &["admin:blocklist:read"], None),
+    ] {
+        let _token = put(&db, &account, name, &fields(scopes, expires_at), byte, NOW);
+    }
+    let _revoked = revoke(&db, &account, "revoked", NOW + 10, false);
+    assert_eq!(set(Role::User, NOW + 20), Vec::<String>::new());
+    // The one with a scope of an admin sleeps on.
+    assert_eq!(set(Role::Moderator, NOW + 30), ["blocklist", "nearly-over"]);
+    assert_eq!(set(Role::Moderator, NOW + 30), Vec::<String>::new());
+    assert_eq!(set(Role::Admin, NOW + 40), ["mixed"]);
+}
+
 #[test]
 fn deleting_a_service_account_revokes_its_tokens() {
     let (_dir, db) = db();

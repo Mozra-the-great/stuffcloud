@@ -298,6 +298,68 @@ fn without_a_key_it_is_plain_text_as_before() {
     }
 }
 
+/// #373: the credential is part of the binding, not only the account: the ciphertext of an app that was
+/// removed does not open as the one that came after it, so an old row cannot be put back.
+#[test]
+fn a_secret_belongs_to_one_credential_of_the_account() {
+    let (_dir, db) = db();
+    let keys = keys(&[("k1", 1)]);
+    db.set_cipher(Arc::<TestCipher>::clone(&keys));
+    let alice = enrolled(&db, "alice", &secret(1));
+    let first = db.totp_secrets().unwrap().remove(0);
+    let old = data(&db, &alice);
+    // The number of a removed credential may be given again; bob's keeps the next one apart.
+    let bob = person(&db, "bob");
+    begin(&db, &bob, &secret(3));
+    assert!(db.reset_second_factor(alice.id, NOW).unwrap());
+    begin(&db, &alice, &secret(2));
+    let second = db
+        .totp_secrets()
+        .unwrap()
+        .into_iter()
+        .find(|totp| totp.user_id == alice.id)
+        .unwrap();
+    assert_ne!(first.credential_id, second.credential_id);
+    assert_eq!(second.unavailable(&*keys), None);
+    assert_eq!(first.unavailable(&*keys), None, "in its own place it opens");
+    let moved = StoredTotp {
+        form: first.form,
+        ..second
+    };
+    assert_eq!(moved.unavailable(&*keys), Some(Unavailable::CannotDecrypt));
+    set_data(&db, &alice, &old);
+    assert_eq!(
+        confirm(&db, &alice, code(&secret(1), NOW)),
+        Confirmation::Unavailable(Unavailable::CannotDecrypt)
+    );
+}
+
+/// #373: plain text that turns up after all of it was encrypted was not written by the app.
+#[test]
+fn plain_text_that_the_app_did_not_write_is_found() {
+    let (_dir, db) = db();
+    let keys = keys(&[("k1", 1)]);
+    // From the time without a key: explained.
+    let alice = enrolled(&db, "alice", &secret(1));
+    let bob = enrolled(&db, "bob", &secret(2));
+    let foreign = || db.foreign_plain_totp().unwrap();
+    assert_eq!(foreign(), [0_i64; 0]);
+    assert_eq!(rewrap(&db, TotpRewrap::PlainText, &keys), (2, 0));
+    assert!(!db.remove_plain_text().unwrap());
+    assert_eq!(foreign(), [0_i64; 0]);
+    set_data(&db, &bob, &secret(4).to_base32());
+    assert_eq!(foreign(), [bob.id]);
+    set_data(&db, &alice, &secret(4).to_base32());
+    assert_eq!(foreign(), [alice.id, bob.id]);
+    // Encrypted, they look like all others.
+    assert_eq!(rewrap(&db, TotpRewrap::PlainText, &keys), (2, 0));
+    assert_eq!(foreign(), [0_i64; 0]);
+    // The key is taken away and the app itself writes plain text again: that is explained.
+    let carol = enrolled(&db, "carol", &secret(5));
+    assert!(is_plain(&data(&db, &carol), 5));
+    assert_eq!(foreign(), [0_i64; 0]);
+}
+
 #[test]
 fn a_key_that_cannot_be_used_stores_nothing() {
     let (_dir, db) = db();

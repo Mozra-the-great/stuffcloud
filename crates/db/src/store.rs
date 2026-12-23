@@ -8,7 +8,8 @@
 //!
 //! Every write runs in one `IMMEDIATE` transaction: read the current row, evaluate the
 //! preconditions, then insert, replace or delete and add an audit row. A write that would
-//! not change the body changes nothing at all (no timestamp, no audit row). A dry run runs
+//! not change the body changes nothing at all (no timestamp, no audit row); the stored body itself
+//! is compared too, so a row that was changed outside the app is repaired. A dry run runs
 //! exactly the same statements and rolls the transaction back, so it reports precisely what
 //! the real write would do.
 
@@ -267,8 +268,10 @@ pub(crate) fn put_in(
     let stored = secrets::of_resource(tx, kind, key, body)?;
     let etag = etag_for(kind, key, &secrets::tagged(body, &stored));
     let (change, current) = match &previous {
-        // The tag covers the body and the version of every secret.
-        Some(old) if old.etag == etag => (Change::Unchanged, old.clone()),
+        // The tag covers the body and the version of every secret. The app never writes one without
+        // the other, so another body under the same tag was put there by somebody else: it is
+        // replaced (#383).
+        Some(old) if old.etag == etag && old.body == body => (Change::Unchanged, old.clone()),
         Some(old) => {
             let _rows = tx.execute(
                 "UPDATE resources SET body = ?1, etag = ?2, updated_at = ?3 WHERE id = ?4",
@@ -690,6 +693,42 @@ mod tests {
         assert_eq!((log[0].kind.as_str(), log[0].key.as_str()), (KIND, KEY));
         assert_eq!(log[0].actor, None);
         assert!(log[0].id < log[1].id);
+    }
+
+    /// #383: a row that somebody changed outside the app keeps its tag, so the right document looked
+    /// like no change and repaired nothing.
+    #[test]
+    fn a_body_changed_outside_the_app_is_repaired() {
+        let (_dir, db) = db();
+        let put = |body: &str, dry_run: bool| {
+            written(
+                db.put(KIND, KEY, body, &Preconditions::default(), &ctx(9, dry_run))
+                    .unwrap(),
+            )
+        };
+        let right = "{\"a\":1}";
+        let created = put(right, false).current;
+        // Another value, and the same one in another form or twice.
+        for foreign in ["{\"a\":2}", "{ \"a\": 1 }", "{\"a\":2,\"a\":1}"] {
+            let _rows = db
+                .lock()
+                .unwrap()
+                .execute("UPDATE resources SET body = ?1", [foreign])
+                .unwrap();
+            let before = actions(&db).len();
+            for dry_run in [true, false] {
+                let repaired = put(right, dry_run);
+                assert_eq!(repaired.change, Change::Updated, "{foreign}");
+                assert_eq!(repaired.previous.unwrap().body, foreign);
+                assert_eq!(repaired.current.body, right);
+                // The tag is the one of the document, as ever.
+                assert_eq!(repaired.current.etag, created.etag);
+            }
+            assert_eq!(db.get(KIND, KEY).unwrap().unwrap().body, right);
+            assert_eq!(actions(&db).len(), before + 1, "one audit row");
+            assert_eq!(put(right, false).change, Change::Unchanged);
+            assert_eq!(actions(&db).len(), before + 1);
+        }
     }
 
     #[test]

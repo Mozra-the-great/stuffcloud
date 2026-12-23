@@ -191,17 +191,29 @@ describe('the pages of the admin area', () => {
   it('have an address each, and a component', async () => {
     expect(ADMIN_PAGES.map(adminPath)).toEqual([
       '/admin/sign-up',
+      '/admin/invitations',
+      '/admin/reset-link',
       '/admin/mail',
       '/admin/secrets',
       '/admin/reserved-names',
+      '/admin/service-accounts',
+      '/admin/tokens',
       '/admin/token-limits',
       '/admin/season',
     ]);
     expect(ADMIN_PAGES.map(({ title, about }) => [title, about])).toEqual(
-      ['signup', 'smtp', 'secrets', 'names', 'tokens', 'season'].map((name) => [
-        `admin.${name}.title`,
-        `admin.${name}.about`,
-      ]),
+      [
+        'signup',
+        'invite',
+        'resetLink',
+        'smtp',
+        'secrets',
+        'names',
+        'service',
+        'token',
+        'tokens',
+        'season',
+      ].map((name) => [`admin.${name}.title`, `admin.${name}.about`]),
     );
     for (const page of ADMIN_PAGES) {
       expect(typeof (await page.load()).default).toBe('function');

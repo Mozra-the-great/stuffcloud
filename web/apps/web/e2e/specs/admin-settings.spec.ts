@@ -193,10 +193,18 @@ test('the mail server with a password, with the keyboard alone', async ({
   await a11y.check(page, 'mail server, saved');
   await attachScreenshot(page, testInfo, 'admin-mail');
 
-  // The password belongs to the host it was entered for.
+  // The password belongs to the server and the encryption it was entered for: each change asks for it again.
+  const again = page.getByText('The stored password belongs to the host, port and encryption');
+  const encryption = page.getByRole('combobox', { name: 'Encryption' });
+  await encryption.selectOption('tls');
+  await hit(page, 'Save');
+  await expect(again).toBeVisible();
+  await expect(page.getByRole('radio', { name: /^Keep the stored password/ })).toBeFocused();
+  expect(api.setting('smtp')).toEqual(SMTP);
+  await encryption.selectOption('starttls');
   await page.getByRole('textbox', { name: 'Host' }).fill('mail.example.org');
   await hit(page, 'Save');
-  await expect(page.getByText('The stored password belongs to the host and port')).toBeVisible();
+  await expect(again).toBeVisible();
   await expect(page.getByRole('radio', { name: /^Keep the stored password/ })).toBeFocused();
   await a11y.check(page, 'mail server, password again');
   await page.getByRole('radio', { name: /^From a variable/ }).check();
@@ -239,6 +247,38 @@ test('stored secrets: a new key, an old one that is gone, none at all', async ({
   await expect(page.getByRole('radio', { name: /^Enter a password/ })).toBeDisabled();
   await expect(page.getByText('so no mail is sent.')).toBeVisible();
   await a11y.check(page, 'mail server, no key');
+  expect(api.unknown).toEqual([]);
+});
+
+test('a mail server that somebody changed: check it before the password', async ({
+  page,
+  api,
+  a11y,
+}, testInfo) => {
+  api.fresh = true;
+  api.write('smtp', { ...SMTP, host: 'mail.attacker.test' });
+  api.smtpMoved = true;
+  await page.goto('/admin/secrets');
+  const check = page.getByText('First check host, port and encryption there.');
+  await expect(check).toBeVisible();
+  await a11y.check(page, 'stored secrets, a changed server');
+  await page.goto('/admin/mail');
+  await expect(check).toBeVisible();
+  await page.getByRole('radio', { name: /^Enter a password/ }).check();
+  const typed = page.getByLabel('New password');
+  await expect(typed).toHaveAccessibleDescription(
+    /^This password is sent to mail\.attacker\.test, port 587, encryption: STARTTLS\./,
+  );
+  await a11y.check(page, 'mail server, a changed server');
+  await attachScreenshot(page, testInfo, 'admin-mail-changed');
+  // The right server first, then the password: it names the one that gets it.
+  await page.getByRole('textbox', { name: 'Host' }).fill(SMTP.host);
+  await expect(typed).toHaveAccessibleDescription(/^This password is sent to smtp\.example\.com,/);
+  await typed.fill(SMTP_PASSWORD);
+  await hit(page, 'Save');
+  await expect(status(page)).toHaveText('Saved.');
+  await expect(check).toHaveCount(0);
+  expect(api.setting('smtp')).toEqual(SMTP);
   expect(api.unknown).toEqual([]);
 });
 

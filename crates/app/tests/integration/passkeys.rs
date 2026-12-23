@@ -904,7 +904,8 @@ async fn an_account_with_an_app_and_a_passkey_can_use_either() {
 
 /// #350: the server cannot open the secret of the authenticator app (its key is gone). No code can
 /// be judged, but a passkey needs none: the login, the second step and the step-up work, and none
-/// of them counts or changes anything about the app.
+/// of them counts or changes anything about the app. Nor does the limit of attempts with a code hold
+/// them back (#373).
 #[tokio::test]
 async fn a_passkey_works_while_the_secret_of_the_app_cannot_be_opened() {
     let app = TestApp::frozen(Policy::Production);
@@ -919,9 +920,16 @@ async fn a_passkey_works_while_the_secret_of_the_app_cannot_be_opened() {
         let step = password_step(&app, "alice").await;
         assert_eq!(step["methods"], json!(["totp", "passkey", "recovery_code"]));
         let challenge = step["challenge"].as_str().unwrap();
-        second(&app, challenge, &now_digits(&app, &alice.secret))
-            .await
-            .assert_problem(503, "second-factor-unavailable");
+        let code = now_digits(&app, &alice.secret);
+        let held = async || {
+            let refused = second(&app, challenge, &code).await;
+            refused.assert_problem(503, "second-factor-unavailable");
+            refused.header("retry-after").is_some()
+        };
+        for _ in 0..6 {
+            assert!(!held().await);
+        }
+        assert!(held().await, "codes wait from here to the end of the round");
         // The same password step ends with the passkey.
         let options = login_options(&app, Some(challenge)).await;
         let body = answer(&options, &mut key);
@@ -942,6 +950,10 @@ async fn a_passkey_works_while_the_secret_of_the_app_cannot_be_opened() {
         let _granted = ok(&reply, 200);
         browser = rotated(&browser, &reply);
         let _options = ok(&post(&app, NEW, &browser.write_headers(), None).await, 200);
+        let step = password_step(&app, "alice").await;
+        let refused = second(&app, step["challenge"].as_str().unwrap(), &code).await;
+        refused.assert_problem(503, "second-factor-unavailable");
+        assert!(refused.header("retry-after").is_some(), "codes still wait");
         assert_eq!(failed_attempts(&app, alice.user.id), 0);
         assert_eq!(rejections(&app, "passkey_failed").await, 0);
     }

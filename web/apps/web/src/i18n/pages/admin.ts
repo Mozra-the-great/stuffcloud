@@ -116,6 +116,8 @@ export const en = {
   'admin.smtp.new': 'Enter a password',
   'admin.smtp.newHint': 'It is stored encrypted and never shown again.',
   'admin.smtp.value': 'New password',
+  'admin.smtp.valueHint':
+    'This password is sent to {host}, port {port}, encryption: {security}. Check first that this is your mail server.',
   'admin.smtp.valueInvalid': 'Enter the password, at most 1024 bytes and without line breaks.',
   'admin.smtp.ref': 'From a variable of the server',
   'admin.smtp.refHint': 'The password stays in the configuration of the deployment.',
@@ -129,7 +131,7 @@ export const en = {
   'admin.smtp.noKey':
     'This server has no key to encrypt a password with, so nothing was stored. Use a variable of the server, or have the operator set up a key.',
   'admin.smtp.reentry':
-    'The stored password belongs to the host and port it was entered for and is not sent to another one. Enter it again, or use a variable.',
+    'The stored password belongs to the host, port and encryption it was entered for and is not sent in another way. Enter it again, or use a variable.',
   'admin.smtp.unusable': 'The stored password cannot be used, so no mail is sent. {reason}',
   'admin.smtp.from': 'Sender address',
   'admin.smtp.fromHint': 'Such as noreply@example.com.',
@@ -151,7 +153,8 @@ export const en = {
   'admin.secrets.keyInvalid':
     'The key file of this server is not valid. The log of the server says which line is wrong.',
   'admin.secrets.keyMissing': 'The key it was encrypted with is not in the key file any more.',
-  'admin.secrets.cannotDecrypt': 'It cannot be decrypted with its key. Enter it again.',
+  'admin.secrets.cannotDecrypt':
+    'It cannot be decrypted: its key or the settings of the mail server were changed, perhaps by a stranger. First check host, port and encryption there. Enter the password again only when they are right.',
   'admin.secrets.unusable': 'The server does not say why in a way this page knows.',
   'admin.secrets.keys': 'Keys',
   'admin.secrets.key': 'Key',
@@ -182,6 +185,167 @@ export const en = {
     other: '{count} secrets could not be opened and are as they were.',
   },
   'admin.secrets.gone': 'The server has no usable key any more, so nothing was changed.',
+  'admin.list.loading': 'Loading the list',
+  'admin.list.silent': 'The list is not there',
+  'admin.list.created': 'Created',
+  'admin.list.expires': 'Expires',
+  'admin.list.actions': 'Actions',
+  'admin.list.changed':
+    'It was changed in the meantime, so nothing was done. The list is up to date again.',
+  'admin.list.gone': 'It is not there any more. The list is up to date again.',
+  'admin.list.notDone': 'The server did not answer, and nothing has changed so far. Try again.',
+  'admin.list.lost':
+    'The server did not answer, so it is not certain that it was done. Load the list again to find out.',
+  'admin.once.what': 'This is shown only now. Copy it before you go on.',
+  'admin.once.done': 'Done',
+  'admin.once.link': 'the link',
+  'admin.once.secret': 'the secret',
+  'admin.once.copyLink': 'Copy the link',
+  'admin.once.copySecret': 'Copy the secret',
+  'admin.once.left':
+    'You left the page before the link or secret was shown, and it cannot be shown again. Create a new one, and remove the one nobody has.',
+  'admin.invite.title': 'Invitations',
+  'admin.invite.about': 'Links with which people create an account on this server.',
+  'admin.invite.pending': 'Pending invitations',
+  'admin.invite.none': 'No invitation is pending.',
+  'admin.invite.number': 'Number',
+  'admin.invite.whom': 'For',
+  'admin.invite.everybody': 'Everybody who has the link',
+  'admin.invite.withdraw': 'Withdraw',
+  'admin.invite.withdrawOne': 'Withdraw invitation {id}',
+  'admin.invite.ask': 'Withdraw invitation {id}?',
+  'admin.invite.askWhat': 'Its link stops working. It is for: {whom}.',
+  'admin.invite.withdrawn': 'The invitation is withdrawn.',
+  'admin.invite.new': 'New invitation',
+  'admin.invite.newWhat':
+    'Whoever has the link can create one account with the role user. Where only single sign-on is allowed, invitations do not work.',
+  'admin.invite.create': 'Create the invitation',
+  'admin.invite.email': 'Only for this e-mail address',
+  'admin.invite.emailHint': 'Can stay empty. Nothing is sent: you hand the link over yourself.',
+  'admin.invite.emailInvalid': 'Enter an e-mail address, or leave the field empty.',
+  'admin.invite.hours': 'Valid for hours',
+  'admin.invite.hoursHint': '1 to {max}. 168 hours are a week.',
+  'admin.invite.hoursInvalid': 'Enter a whole number from 1 to {max}.',
+  'admin.invite.limit': 'Too many invitations are pending. Withdraw some first.',
+  'admin.invite.lostNew':
+    'The answer of the server did not arrive, and there is a new invitation in the list. If it is yours, nobody has its link: withdraw it and create another one.',
+  'admin.invite.ready': 'The invitation is ready',
+  'admin.invite.readyWhat':
+    'The link works once, until {date}. Give it only to the person it is for.',
+  'admin.resetLink.title': 'Reset link',
+  'admin.resetLink.about':
+    'A link with which somebody who has forgotten the password sets a new one.',
+  'admin.resetLink.new': 'New reset link',
+  'admin.resetLink.what':
+    'The link works once, for an hour. An older one of the account stops working. When it is used, the account is signed out everywhere and its API tokens are revoked.',
+  'admin.resetLink.login': 'Login name of the account',
+  'admin.resetLink.hint': 'Not for admins and service accounts.',
+  'admin.resetLink.create': 'Create the link',
+  'admin.resetLink.invalid':
+    'Enter a login name: 3 to 32 small letters, digits, dots, hyphens and underscores, with a letter or digit at both ends.',
+  'admin.resetLink.unknown': 'No account has this login name.',
+  'admin.resetLink.host':
+    'The server makes no link for this account here. For an admin only the operator can, on the machine of the server: stuffcloud-app reset-link. A service account has no password.',
+  'admin.resetLink.lost':
+    'The server did not answer. If it made a link, nobody has it. Create one again: the older one stops working then.',
+  'admin.resetLink.ready': 'The link for {login} is ready',
+  'admin.resetLink.readyWhat':
+    'It works once, until {date}. Whoever has it can take over the account: give it only to that person.',
+  'admin.service.title': 'Service accounts',
+  'admin.service.about': 'Accounts for programs. They have no password and work with API tokens.',
+  'admin.service.list': 'Service accounts',
+  'admin.service.none': 'There is no service account.',
+  'admin.service.login': 'Login name',
+  'admin.service.role': 'Role',
+  'admin.service.tokens': 'Tokens',
+  'admin.service.tokensOf': 'Tokens of {login}',
+  'admin.service.changeRole': 'Change role',
+  'admin.service.roleOf': 'Change role of {login}',
+  'admin.service.delete': 'Delete',
+  'admin.service.deleteOne': 'Delete {login}',
+  'admin.service.new': 'New service account',
+  'admin.service.create': 'Create the account',
+  'admin.service.loginHint': '3 to 32 small letters, digits, dots, hyphens and underscores.',
+  'admin.service.roleHint': 'Its tokens can never do more than this role.',
+  'admin.service.invalid':
+    'Not possible: 3 to 32 small letters, digits, dots, hyphens and underscores, with a letter or digit at both ends.',
+  'admin.service.taken': 'There is a service account with this name already.',
+  'admin.service.person': 'The account of a person has this name.',
+  'admin.service.created': 'The account {login} is there. It still needs a token.',
+  'admin.service.changed': 'The role of {login} is changed.',
+  'admin.service.deleted': 'The account {login} is deleted.',
+  'admin.service.roleWhat':
+    'With a lower role, what its tokens can do shrinks at once. Tokens that they made and that go beyond the new role are revoked.',
+  'admin.service.ask': 'Delete {login}?',
+  'admin.service.askWhat':
+    'All its tokens stop working at once, and so does every program that uses one. This cannot be undone.',
+  'admin.service.back': 'Back to the service accounts',
+  'admin.role.user': 'User',
+  'admin.role.moderator': 'Moderator',
+  'admin.role.admin': 'Admin',
+  'admin.token.title': 'API tokens',
+  'admin.token.about':
+    'The tokens of all accounts, of people and of programs. Their secrets are never shown.',
+  'admin.token.list': 'API tokens',
+  'admin.token.listOf': 'API tokens of {login}',
+  'admin.token.none': 'There is no token.',
+  'admin.token.name': 'Name',
+  'admin.token.owner': 'Account',
+  'admin.token.prefix': 'Begins with',
+  'admin.token.scopes': 'What it may do',
+  'admin.token.used': 'Last used',
+  'admin.token.never': 'Never',
+  'admin.token.revoke': 'Revoke',
+  'admin.token.revokeOne': 'Revoke {name} of {login}',
+  'admin.token.rotate': 'New secret',
+  'admin.token.rotateOne': 'New secret for {name}',
+  'admin.token.askRevoke': 'Revoke {name} of {login}?',
+  'admin.token.askRotate': 'Make a new secret for {name} of {login}?',
+  'admin.token.revokeWhat': 'The token stops working at once. This cannot be undone.',
+  'admin.token.rotateWhat':
+    'The old secret stops working at once. Name, rights and expiry stay the same.',
+  'admin.token.willGo': 'These tokens are revoked with it, because it made them',
+  'admin.token.gone': 'These tokens were revoked with it',
+  'admin.token.revoked': 'The token {name} is revoked.',
+  'admin.token.new': 'New token',
+  'admin.token.create': 'Create the token',
+  'admin.token.nameHint':
+    'What it is for, such as backup. Small letters, digits, dots, hyphens and underscores.',
+  'admin.token.nameInvalid':
+    'Enter a name: 1 to 64 small letters, digits, dots, hyphens and underscores, with a letter or digit at the beginning.',
+  'admin.token.taken': 'This account has a token with this name already.',
+  'admin.token.days': 'Valid for days',
+  'admin.token.daysHint':
+    'Empty: it never expires. With admin or moderation rights it must expire, at the latest after the limit of this server.',
+  'admin.token.daysInvalid': 'Enter a whole number from 1 to 3650, or leave the field empty.',
+  'admin.token.daysRefused':
+    'The server does not take this expiry. With admin or moderation rights a token must expire, at the latest after the limit of this server.',
+  'admin.token.scopesHint':
+    'Give it only what the program needs. Changing includes reading. More than the role of the account is not possible.',
+  'admin.token.scopesMissing': 'Choose at least one right.',
+  'admin.token.scopeRefused': 'The role of the account does not allow this.',
+  'admin.token.noAccess': 'No access',
+  'admin.token.read': 'Read',
+  'admin.token.write': 'Read and change',
+  'admin.token.area.sites': 'Sites',
+  'admin.token.area.account': 'Own account',
+  'admin.token.area.tokens': 'Own API tokens',
+  'admin.token.area.zones': 'Admin: domains',
+  'admin.token.area.users': 'Admin: accounts',
+  'admin.token.area.settings': 'Admin: settings',
+  'admin.token.area.blocklist': 'Admin: blocklist',
+  'admin.token.area.allTokens': 'Admin: API tokens of all accounts',
+  'admin.token.area.moderation': 'Moderation',
+  'admin.token.limit': 'This account has as many tokens as it can have. Revoke one first.',
+  'admin.token.stale':
+    'This token no longer meets the rules of this server, so it gets no new secret. Create a new token and revoke this one.',
+  'admin.token.lostNew':
+    'The answer of the server did not arrive, but the token {name} is there. Nobody has its secret: make a new secret for it or revoke it.',
+  'admin.token.lostRotated':
+    'The answer of the server did not arrive, but {name} has a new secret. Nobody has it: make another one.',
+  'admin.token.ready': 'The token {name} is ready',
+  'admin.token.readyWhat':
+    'Put it where the program reads its secrets. The server keeps only its first characters.',
 } as const satisfies Readonly<Record<string, Message>>;
 
 /** German texts: exactly the keys of `en` (a missing or an extra key does not compile). */
@@ -302,6 +466,8 @@ export const de: Readonly<Record<keyof typeof en, Message>> = {
   'admin.smtp.new': 'Passwort eingeben',
   'admin.smtp.newHint': 'Es wird verschlüsselt gespeichert und nie wieder angezeigt.',
   'admin.smtp.value': 'Neues Passwort',
+  'admin.smtp.valueHint':
+    'Dieses Passwort wird an {host}, Port {port}, geschickt, Verschlüsselung: {security}. Prüfe zuerst, ob das dein Mail-Server ist.',
   'admin.smtp.valueInvalid': 'Gib das Passwort ein, höchstens 1024 Bytes und ohne Zeilenumbrüche.',
   'admin.smtp.ref': 'Aus einer Variablen des Servers',
   'admin.smtp.refHint': 'Das Passwort bleibt in der Konfiguration des Deployments.',
@@ -316,7 +482,7 @@ export const de: Readonly<Record<keyof typeof en, Message>> = {
   'admin.smtp.noKey':
     'Dieser Server hat keinen Schlüssel, um ein Passwort zu verschlüsseln, deshalb wurde nichts gespeichert. Nimm eine Variable des Servers oder lass den Betreiber einen Schlüssel einrichten.',
   'admin.smtp.reentry':
-    'Das gespeicherte Passwort gehört zu dem Host und Port, für die es eingegeben wurde, und wird an keinen anderen geschickt. Gib es noch einmal ein oder nimm eine Variable.',
+    'Das gespeicherte Passwort gehört zu Host, Port und Verschlüsselung, für die es eingegeben wurde, und wird nicht auf anderem Weg geschickt. Gib es noch einmal ein oder nimm eine Variable.',
   'admin.smtp.unusable':
     'Das gespeicherte Passwort ist nicht benutzbar, deshalb werden keine Mails verschickt. {reason}',
   'admin.smtp.from': 'Absenderadresse',
@@ -341,7 +507,7 @@ export const de: Readonly<Record<keyof typeof en, Message>> = {
   'admin.secrets.keyMissing':
     'Der Schlüssel, mit dem es verschlüsselt wurde, steht nicht mehr in der Schlüsseldatei.',
   'admin.secrets.cannotDecrypt':
-    'Es lässt sich mit seinem Schlüssel nicht entschlüsseln. Gib es noch einmal ein.',
+    'Es lässt sich nicht entschlüsseln: Sein Schlüssel oder die Einstellungen des Mail-Servers wurden geändert, vielleicht von Fremden. Prüfe dort zuerst Host, Port und Verschlüsselung. Gib das Passwort erst dann noch einmal ein, wenn sie stimmen.',
   'admin.secrets.unusable': 'Der Server nennt keinen Grund, den diese Seite kennt.',
   'admin.secrets.keys': 'Schlüssel',
   'admin.secrets.key': 'Schlüssel',
@@ -373,6 +539,172 @@ export const de: Readonly<Record<keyof typeof en, Message>> = {
   },
   'admin.secrets.gone':
     'Der Server hat keinen benutzbaren Schlüssel mehr, deshalb wurde nichts geändert.',
+  'admin.list.loading': 'Liste wird geladen',
+  'admin.list.silent': 'Die Liste fehlt',
+  'admin.list.created': 'Erstellt',
+  'admin.list.expires': 'Läuft ab',
+  'admin.list.actions': 'Aktionen',
+  'admin.list.changed':
+    'Es wurde inzwischen geändert, deshalb ist nichts passiert. Die Liste ist wieder aktuell.',
+  'admin.list.gone': 'Das gibt es nicht mehr. Die Liste ist wieder aktuell.',
+  'admin.list.notDone':
+    'Der Server hat nicht geantwortet, und bisher hat sich nichts geändert. Versuche es noch einmal.',
+  'admin.list.lost':
+    'Der Server hat nicht geantwortet, es ist also nicht sicher, dass es geklappt hat. Lade die Liste neu, um es zu sehen.',
+  'admin.once.what': 'Das wird nur jetzt angezeigt. Kopiere es, bevor du weitermachst.',
+  'admin.once.done': 'Fertig',
+  'admin.once.link': 'der Link',
+  'admin.once.secret': 'das Geheimnis',
+  'admin.once.copyLink': 'Link kopieren',
+  'admin.once.copySecret': 'Geheimnis kopieren',
+  'admin.once.left':
+    'Du hast die Seite verlassen, bevor der Link oder das Geheimnis angezeigt wurde, und es lässt sich nicht noch einmal anzeigen. Erstelle etwas Neues und entferne das, was niemand hat.',
+  'admin.invite.title': 'Einladungen',
+  'admin.invite.about': 'Links, mit denen Leute auf diesem Server ein Konto anlegen.',
+  'admin.invite.pending': 'Offene Einladungen',
+  'admin.invite.none': 'Keine Einladung ist offen.',
+  'admin.invite.number': 'Nummer',
+  'admin.invite.whom': 'Für',
+  'admin.invite.everybody': 'Alle, die den Link haben',
+  'admin.invite.withdraw': 'Zurückziehen',
+  'admin.invite.withdrawOne': 'Zurückziehen: Einladung {id}',
+  'admin.invite.ask': 'Einladung {id} zurückziehen?',
+  'admin.invite.askWhat': 'Ihr Link funktioniert dann nicht mehr. Sie ist für: {whom}.',
+  'admin.invite.withdrawn': 'Die Einladung ist zurückgezogen.',
+  'admin.invite.new': 'Neue Einladung',
+  'admin.invite.newWhat':
+    'Wer den Link hat, kann ein Konto mit der Rolle Benutzer anlegen. Wo nur Single Sign-on erlaubt ist, funktionieren Einladungen nicht.',
+  'admin.invite.create': 'Einladung erstellen',
+  'admin.invite.email': 'Nur für diese E-Mail-Adresse',
+  'admin.invite.emailHint':
+    'Kann leer bleiben. Es wird nichts verschickt: Du gibst den Link selbst weiter.',
+  'admin.invite.emailInvalid': 'Gib eine E-Mail-Adresse ein oder lass das Feld leer.',
+  'admin.invite.hours': 'Gültig für Stunden',
+  'admin.invite.hoursHint': '1 bis {max}. 168 Stunden sind eine Woche.',
+  'admin.invite.hoursInvalid': 'Gib eine ganze Zahl von 1 bis {max} ein.',
+  'admin.invite.limit': 'Es sind zu viele Einladungen offen. Zieh erst welche zurück.',
+  'admin.invite.lostNew':
+    'Die Antwort des Servers kam nicht an, und in der Liste steht eine neue Einladung. Wenn es deine ist, hat niemand ihren Link: Zieh sie zurück und erstelle eine andere.',
+  'admin.invite.ready': 'Die Einladung ist fertig',
+  'admin.invite.readyWhat':
+    'Der Link funktioniert einmal, bis {date}. Gib ihn nur der Person, für die er ist.',
+  'admin.resetLink.title': 'Link zum Zurücksetzen',
+  'admin.resetLink.about':
+    'Ein Link, mit dem jemand ein neues Passwort setzt, der das alte vergessen hat.',
+  'admin.resetLink.new': 'Neuer Link',
+  'admin.resetLink.what':
+    'Der Link funktioniert einmal, eine Stunde lang. Ein älterer des Kontos funktioniert dann nicht mehr. Wird er benutzt, wird das Konto überall abgemeldet und seine API-Tokens werden widerrufen.',
+  'admin.resetLink.login': 'Anmeldename des Kontos',
+  'admin.resetLink.hint': 'Nicht für Admins und Dienstkonten.',
+  'admin.resetLink.create': 'Link erstellen',
+  'admin.resetLink.invalid':
+    'Gib einen Anmeldenamen ein: 3 bis 32 Kleinbuchstaben, Ziffern, Punkte, Bindestriche und Unterstriche, an beiden Enden ein Buchstabe oder eine Ziffer.',
+  'admin.resetLink.unknown': 'Kein Konto hat diesen Anmeldenamen.',
+  'admin.resetLink.host':
+    'Für dieses Konto erstellt der Server hier keinen Link. Für einen Admin kann das nur der Betreiber, auf dem Rechner des Servers: stuffcloud-app reset-link. Ein Dienstkonto hat kein Passwort.',
+  'admin.resetLink.lost':
+    'Der Server hat nicht geantwortet. Falls er einen Link erstellt hat, hat ihn niemand. Erstelle noch einmal einen: Der ältere funktioniert dann nicht mehr.',
+  'admin.resetLink.ready': 'Der Link für {login} ist fertig',
+  'admin.resetLink.readyWhat':
+    'Er funktioniert einmal, bis {date}. Wer ihn hat, kann das Konto übernehmen: Gib ihn nur dieser Person.',
+  'admin.service.title': 'Dienstkonten',
+  'admin.service.about':
+    'Konten für Programme. Sie haben kein Passwort und arbeiten mit API-Tokens.',
+  'admin.service.list': 'Dienstkonten',
+  'admin.service.none': 'Es gibt kein Dienstkonto.',
+  'admin.service.login': 'Anmeldename',
+  'admin.service.role': 'Rolle',
+  'admin.service.tokens': 'Tokens',
+  'admin.service.tokensOf': 'Tokens von {login}',
+  'admin.service.changeRole': 'Rolle ändern',
+  'admin.service.roleOf': 'Rolle ändern: {login}',
+  'admin.service.delete': 'Löschen',
+  'admin.service.deleteOne': 'Löschen: {login}',
+  'admin.service.new': 'Neues Dienstkonto',
+  'admin.service.create': 'Konto erstellen',
+  'admin.service.loginHint':
+    '3 bis 32 Kleinbuchstaben, Ziffern, Punkte, Bindestriche und Unterstriche.',
+  'admin.service.roleHint': 'Seine Tokens können nie mehr als diese Rolle.',
+  'admin.service.invalid':
+    'Nicht möglich: 3 bis 32 Kleinbuchstaben, Ziffern, Punkte, Bindestriche und Unterstriche, an beiden Enden ein Buchstabe oder eine Ziffer.',
+  'admin.service.taken': 'Es gibt schon ein Dienstkonto mit diesem Namen.',
+  'admin.service.person': 'Das Konto einer Person hat diesen Namen.',
+  'admin.service.created': 'Das Konto {login} ist da. Es braucht noch ein Token.',
+  'admin.service.changed': 'Die Rolle von {login} ist geändert.',
+  'admin.service.deleted': 'Das Konto {login} ist gelöscht.',
+  'admin.service.roleWhat':
+    'Mit einer niedrigeren Rolle können seine Tokens sofort weniger. Tokens, die sie erstellt haben und die über die neue Rolle hinausgehen, werden widerrufen.',
+  'admin.service.ask': '{login} löschen?',
+  'admin.service.askWhat':
+    'Alle seine Tokens funktionieren sofort nicht mehr, und damit auch kein Programm, das eines benutzt. Das lässt sich nicht rückgängig machen.',
+  'admin.service.back': 'Zurück zu den Dienstkonten',
+  'admin.role.user': 'Benutzer',
+  'admin.role.moderator': 'Moderator',
+  'admin.role.admin': 'Admin',
+  'admin.token.title': 'API-Tokens',
+  'admin.token.about':
+    'Die Tokens aller Konten, von Personen und von Programmen. Ihre Geheimnisse werden nie angezeigt.',
+  'admin.token.list': 'API-Tokens',
+  'admin.token.listOf': 'API-Tokens von {login}',
+  'admin.token.none': 'Es gibt kein Token.',
+  'admin.token.name': 'Name',
+  'admin.token.owner': 'Konto',
+  'admin.token.prefix': 'Beginnt mit',
+  'admin.token.scopes': 'Was es darf',
+  'admin.token.used': 'Zuletzt benutzt',
+  'admin.token.never': 'Nie',
+  'admin.token.revoke': 'Widerrufen',
+  'admin.token.revokeOne': 'Widerrufen: {name} von {login}',
+  'admin.token.rotate': 'Neues Geheimnis',
+  'admin.token.rotateOne': 'Neues Geheimnis für {name}',
+  'admin.token.askRevoke': '{name} von {login} widerrufen?',
+  'admin.token.askRotate': 'Neues Geheimnis für {name} von {login} erstellen?',
+  'admin.token.revokeWhat':
+    'Das Token funktioniert sofort nicht mehr. Das lässt sich nicht rückgängig machen.',
+  'admin.token.rotateWhat':
+    'Das alte Geheimnis funktioniert sofort nicht mehr. Name, Rechte und Ablauf bleiben gleich.',
+  'admin.token.willGo': 'Diese Tokens werden mit widerrufen, weil es sie erstellt hat',
+  'admin.token.gone': 'Diese Tokens wurden mit widerrufen',
+  'admin.token.revoked': 'Das Token {name} ist widerrufen.',
+  'admin.token.new': 'Neues Token',
+  'admin.token.create': 'Token erstellen',
+  'admin.token.nameHint':
+    'Wofür es ist, zum Beispiel backup. Kleinbuchstaben, Ziffern, Punkte, Bindestriche und Unterstriche.',
+  'admin.token.nameInvalid':
+    'Gib einen Namen ein: 1 bis 64 Kleinbuchstaben, Ziffern, Punkte, Bindestriche und Unterstriche, am Anfang ein Buchstabe oder eine Ziffer.',
+  'admin.token.taken': 'Dieses Konto hat schon ein Token mit diesem Namen.',
+  'admin.token.days': 'Gültig für Tage',
+  'admin.token.daysHint':
+    'Leer: Es läuft nie ab. Mit Admin- oder Moderationsrechten muss es ablaufen, spätestens nach der Grenze dieses Servers.',
+  'admin.token.daysInvalid': 'Gib eine ganze Zahl von 1 bis 3650 ein oder lass das Feld leer.',
+  'admin.token.daysRefused':
+    'Der Server nimmt diesen Ablauf nicht an. Mit Admin- oder Moderationsrechten muss ein Token ablaufen, spätestens nach der Grenze dieses Servers.',
+  'admin.token.scopesHint':
+    'Gib ihm nur, was das Programm braucht. Ändern schließt Lesen ein. Mehr als die Rolle des Kontos geht nicht.',
+  'admin.token.scopesMissing': 'Wähle mindestens ein Recht.',
+  'admin.token.scopeRefused': 'Die Rolle des Kontos erlaubt das nicht.',
+  'admin.token.noAccess': 'Kein Zugriff',
+  'admin.token.read': 'Lesen',
+  'admin.token.write': 'Lesen und ändern',
+  'admin.token.area.sites': 'Seiten',
+  'admin.token.area.account': 'Eigenes Konto',
+  'admin.token.area.tokens': 'Eigene API-Tokens',
+  'admin.token.area.zones': 'Admin: Domains',
+  'admin.token.area.users': 'Admin: Konten',
+  'admin.token.area.settings': 'Admin: Einstellungen',
+  'admin.token.area.blocklist': 'Admin: Sperrliste',
+  'admin.token.area.allTokens': 'Admin: API-Tokens aller Konten',
+  'admin.token.area.moderation': 'Moderation',
+  'admin.token.limit': 'Dieses Konto hat so viele Tokens, wie es haben kann. Widerrufe erst eines.',
+  'admin.token.stale':
+    'Dieses Token erfüllt die Regeln dieses Servers nicht mehr und bekommt deshalb kein neues Geheimnis. Erstelle ein neues Token und widerrufe dieses.',
+  'admin.token.lostNew':
+    'Die Antwort des Servers kam nicht an, aber das Token {name} ist da. Niemand hat sein Geheimnis: Erstelle ein neues Geheimnis dafür oder widerrufe es.',
+  'admin.token.lostRotated':
+    'Die Antwort des Servers kam nicht an, aber {name} hat ein neues Geheimnis. Niemand hat es: Erstelle noch eines.',
+  'admin.token.ready': 'Das Token {name} ist fertig',
+  'admin.token.readyWhat':
+    'Leg es dort ab, wo das Programm seine Geheimnisse liest. Der Server behält nur die ersten Zeichen.',
 };
 
 export const messages = defineMessages(en, de, [factor]);

@@ -298,7 +298,7 @@ describe('what is known about a secret', () => {
       'This server has no key for secrets',
       'The key file of this server is not valid',
       'The key it was encrypted with is not in the key file any more',
-      'It cannot be decrypted with its key',
+      'It cannot be decrypted: its key or the settings of the mail server were changed, perhaps by a stranger',
       'The server does not say why in a way this page knows',
       'The server does not say why in a way this page knows',
     ]);
@@ -490,7 +490,7 @@ describe('the page of the mail server', () => {
     await opened.user.type(host, 'mail.example.com');
     await press(opened.user, 'Save');
     await confirm(opened);
-    await screen.findByText(/^The stored password belongs to the host and port/);
+    await screen.findByText(/^The stored password belongs to the host, port and encryption/);
     await waitFor(() => {
       expect(document.activeElement).toBe(radio(/^Keep the stored password/));
     });
@@ -498,7 +498,9 @@ describe('the page of the mail server', () => {
       'mail.example.com',
     );
     await opened.user.click(radio(/^From a variable/));
-    expect(screen.queryByText(/^The stored password belongs to the host and port/)).toBeNull();
+    expect(
+      screen.queryByText(/^The stored password belongs to the host, port and encryption/),
+    ).toBeNull();
     await opened.user.type(screen.getByRole('textbox', { name: 'Name of the variable' }), REF);
     opened.server.on('PUT /settings/smtp', saved({ password: { ref: REF } }));
     await press(opened.user, 'Save');
@@ -537,6 +539,30 @@ describe('the page of the mail server', () => {
       screen.getByText(/^The stored password cannot be used, so no mail is sent\. The key it/),
     ).toBeTruthy();
     expect(screen.getByText('It is stored encrypted and never shown.')).toBeTruthy();
+  });
+
+  it('sends to check the server first when the password does not open', async () => {
+    const moved = { state: 'unavailable', set_at: SET, reason: 'cannot_decrypt' };
+    const opened = await mail(answer({ host: 'mail.attacker.test', security: 'none' }, moved));
+    expect(pageText()).toMatch(/perhaps by a stranger\. First check host, port and encryption/);
+    await opened.user.click(radio(/^Enter a password/));
+    const receiver = (): string | undefined =>
+      screen.getByText(/^This password is sent to /).textContent;
+    expect(receiver()).toBe(
+      'This password is sent to mail.attacker.test, port 587, encryption: No encryption. Check first that this is your mail server.',
+    );
+    const typed = screen.getByLabelText('New password');
+    expect(typed.getAttribute('aria-describedby')).toContain(
+      screen.getByText(/^This password is sent to /).id,
+    );
+    // It follows the fields, and names nobody without a host. An error does not hide it.
+    const host = screen.getByRole('textbox', { name: 'Host' });
+    await opened.user.clear(host);
+    expect(screen.queryByText(/^This password is sent to /)).toBeNull();
+    await opened.user.type(host, 'smtp.example.com');
+    await press(opened.user, 'Save');
+    await screen.findByText(/^Enter the password, at most 1024 bytes/);
+    expect(receiver()).toMatch(/^This password is sent to smtp\.example\.com, port 587/);
   });
 
   it('leaves it open whose password it is after a lost answer', async () => {

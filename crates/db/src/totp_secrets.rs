@@ -15,6 +15,8 @@
 //! - **Plain text that was replaced is removed from the file** ([`Database::remove_plain_text`]): the
 //!   database is rebuilt without its free pages and the write-ahead log is emptied. The table
 //!   `plain_text_traces` remembers that this is still to do, so a crash in between does no harm.
+//! - **Plain text opens with a key too**: rows from before the key do. One that turns up after the
+//!   clean-up was not written by the app, and [`Database::foreign_plain_totp`] finds it (#373).
 
 use std::sync::{Arc, PoisonError};
 
@@ -282,6 +284,26 @@ impl Database {
     /// [`DbError::Sqlite`] or [`DbError::Poisoned`].
     pub fn has_plain_text(&self) -> Result<bool, DbError> {
         Ok(traces(&*self.lock()?)?.1)
+    }
+
+    /// The accounts whose TOTP secret is plain text although all the app ever wrote was encrypted or
+    /// removed: somebody else put these rows there, or the text in them (#373). Nothing while plain
+    /// text of the app itself may be in the file ([`Database::has_plain_text`]).
+    ///
+    /// # Errors
+    ///
+    /// [`DbError::Sqlite`] or [`DbError::Poisoned`].
+    pub fn foreign_plain_totp(&self) -> Result<Vec<i64>, DbError> {
+        let conn = self.lock()?;
+        // One statement, so a write of another process never comes between the two halves.
+        let mut statement = conn.prepare(
+            "SELECT user_id FROM credentials
+             WHERE kind = 'totp' AND substr(data, 1, length(?1)) <> ?1
+               AND NOT EXISTS (SELECT 1 FROM plain_text_traces WHERE written > removed)
+             ORDER BY user_id",
+        )?;
+        let rows = statement.query_map([SEALED_PREFIX], |row| row.get(0))?;
+        Ok(rows.collect::<Result<_, _>>()?)
     }
 
     /// Removes the plain text that replaced or deleted TOTP secrets left in the file: rebuilds the

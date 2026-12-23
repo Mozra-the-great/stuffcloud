@@ -21,6 +21,22 @@ export const ALICE = {
 export const INVITATION = 'ab'.repeat(32);
 export const RESET_LINK = 'cd'.repeat(32);
 
+/** The secrets of an API token: the first one, and the one a rotation makes. */
+export const API_SECRET = `sct_${'ef'.repeat(32)}`;
+export const NEXT_API_SECRET = `sct_${'9a'.repeat(32)}`;
+
+/** An API token of the mock. */
+export interface MockToken {
+  readonly owner: string;
+  readonly name: string;
+  readonly scopes: readonly string[];
+  readonly expires: string | null;
+  /** The name of the token (of the same account) that made it. */
+  readonly madeBy?: string;
+  readonly prefix?: string;
+  readonly version?: number;
+}
+
 /** The secret of an enrolment, and the recovery codes made with it. */
 export const TOTP_SECRET = 'STUFFBOX'.repeat(4);
 export const RECOVERY_CODES: readonly string[] = 'KLMNPQRSTU'
@@ -114,6 +130,14 @@ export class AccountApi {
   keys: string[] = ['2026-12'];
   /** The key the SMTP password is encrypted with. */
   smtpKey = '2026-12';
+  /** Whether the server of the stored password was changed in the database: then it does not open. */
+  smtpMoved = false;
+  /** The numbers of the pending invitations, and whom they are for. */
+  readonly invitations = new Map<number, string | undefined>();
+  /** The service accounts: their role, and the version of it. */
+  readonly services = new Map<string, { role: Body<'Role'>; version: number }>();
+  /** The API tokens of all accounts. */
+  tokens: MockToken[] = [];
   /** Whether the instance sends mail. */
   mail = true;
   /** Whether the session has confirmed its password or a passkey lately; a password change needs that. */
@@ -221,6 +245,9 @@ export class AccountApi {
     if (method !== undefined && group !== undefined) {
       return this.#setting(method, group as Group, request);
     }
+    if (/^[A-Z]+ \/admin\/(?:invitations|service-accounts|tokens|users)\b/.test(operation)) {
+      return this.#administer(operation, request);
+    }
     switch (operation) {
       case 'GET /auth/session':
         return { status: 200, body: this.#state() };
@@ -268,8 +295,221 @@ export class AccountApi {
     }
   }
 
-  #reason(): string {
-    return this.keys.length === 0 ? 'key_not_configured' : 'key_missing';
+  /** Invitations, reset links, service accounts and API tokens (SPEC 6 and 10.4). */
+  #administer(operation: string, request: Request): Answer {
+    if (!this.signedIn) {
+      return problem(401, 'unauthenticated');
+    }
+    if (this.role !== 'admin') {
+      return problem(403, 'forbidden');
+    }
+    const [method = '', path = ''] = operation.split(' ');
+    const [, , area, first = '', , name, rotate] = path.split('/');
+    if (area === 'invitations') {
+      return this.#invite(method, first, request);
+    }
+    if (area === 'service-accounts') {
+      return this.#service(method, first, request);
+    }
+    if (path.endsWith('/password-reset')) {
+      return this.#resetLink(first);
+    }
+    if (method === 'GET') {
+      const listed = this.tokens.filter(({ owner }) => area === 'tokens' || owner === first);
+      return { status: 200, body: { tokens: listed.map((token) => this.#token(token)) } };
+    }
+    return this.#changeToken(method, first, name ?? '', rotate !== undefined, request);
+  }
+
+  #invite(method: string, id: string, request: Request): Answer {
+    const view = ([number, email]: readonly [number, string | undefined]): object => ({
+      id: number,
+      ...(email === undefined ? {} : { email }),
+      created_at: '2026-12-22T12:00:00Z',
+      expires_at: '2026-12-29T12:00:00Z',
+    });
+    if (method === 'GET') {
+      return { status: 200, body: { invitations: [...this.invitations].map(view) } };
+    }
+    if (method === 'DELETE') {
+      return this.invitations.delete(Number(id)) ? { status: 204 } : problem(404, 'not-found');
+    }
+    const { email } = request.postDataJSON() as Body<'InvitationRequest'>;
+    if (typeof email === 'string' && !email.includes('@')) {
+      return wrongField('email');
+    }
+    const number = Math.max(0, ...this.invitations.keys()) + 1;
+    this.invitations.set(number, email ?? undefined);
+    return {
+      status: 201,
+      body: {
+        ...view([number, email ?? undefined]),
+        token: INVITATION,
+        link: `${this.#origin}/register#invitation=${INVITATION}`,
+      },
+    };
+  }
+
+  /** `bob` is the one other person; links for admins and service accounts are refused. */
+  #resetLink(login: string): Answer {
+    if (!this.fresh) {
+      return problem(403, 'step-up-required');
+    }
+    if (login === ALICE.login || this.services.has(login)) {
+      return problem(403, 'forbidden');
+    }
+    return login === 'bob'
+      ? {
+          status: 201,
+          body: {
+            token: RESET_LINK,
+            link: `${this.#origin}/password-reset#token=${RESET_LINK}`,
+            expires_at: '2026-12-22T13:00:00Z',
+          },
+        }
+      : problem(404, 'not-found');
+  }
+
+  /** Whether a write is based on `version` (`undefined`: on nothing being there). */
+  #basedOn(request: Request, version: number | undefined): boolean {
+    const headers = request.headers();
+    const [match, noneMatch] = [headers['if-match'], headers['if-none-match']];
+    if ((match === undefined) === (noneMatch === undefined)) {
+      throw new Error('a write names the version it is based on, one way');
+    }
+    return match === undefined ? version === undefined : match === `"v${String(version)}"`;
+  }
+
+  #service(method: string, login: string, request: Request): Answer {
+    const view = (one: string): object => ({
+      role: this.services.get(one)?.role,
+      meta: {
+        id: 7,
+        login: one,
+        etag: `"v${String(this.services.get(one)?.version)}"`,
+        created_at: '2026-12-20T12:00:00Z',
+      },
+    });
+    if (method === 'GET') {
+      return { status: 200, body: { service_accounts: [...this.services.keys()].map(view) } };
+    }
+    const stored = this.services.get(login);
+    if (method === 'PUT' && (login === ALICE.login || login === 'bob')) {
+      return problem(409, 'conflict');
+    }
+    if (!this.#basedOn(request, stored?.version)) {
+      return problem(412, 'precondition-failed');
+    }
+    if (method === 'DELETE') {
+      this.services.delete(login);
+      this.tokens = this.tokens.filter(({ owner }) => owner !== login);
+      return { status: 200, body: { result: 'deleted', dry_run: false, diff: [] } };
+    }
+    const { role } = request.postDataJSON() as Body<'ServiceAccountSpec'>;
+    this.services.set(login, { role, version: (stored?.version ?? 0) + 1 });
+    return {
+      status: stored === undefined ? 201 : 200,
+      body: {
+        result: stored === undefined ? 'created' : 'updated',
+        dry_run: false,
+        diff: [],
+        resource: view(login),
+      },
+    };
+  }
+
+  #token({ owner, name, scopes, expires, prefix, version = 1 }: MockToken): object {
+    return {
+      scopes,
+      expires_at: expires,
+      meta: {
+        id: 11,
+        owner,
+        name,
+        prefix: prefix ?? API_SECRET.slice(0, 12),
+        etag: `"v${String(version)}"`,
+        created_at: '2026-12-20T12:00:00Z',
+        updated_at: '2026-12-20T12:00:00Z',
+        last_used_at: null,
+      },
+    };
+  }
+
+  #changeToken(
+    method: string,
+    owner: string,
+    name: string,
+    rotate: boolean,
+    request: Request,
+  ): Answer {
+    const dry = new URL(request.url()).searchParams.get('dry_run') === 'true';
+    if (method !== 'DELETE' && !this.fresh) {
+      return problem(403, 'step-up-required');
+    }
+    const stored = this.tokens.find((one) => one.owner === owner && one.name === name);
+    if (stored === undefined && method !== 'PUT') {
+      return problem(404, 'not-found');
+    }
+    if (!this.#basedOn(request, stored === undefined ? undefined : (stored.version ?? 1))) {
+      return problem(412, 'precondition-failed');
+    }
+    if (method === 'PUT') {
+      const { scopes, expires_at: expires } = request.postDataJSON() as Body<'TokenSpec'>;
+      const allowed = this.services.get(owner)?.role === 'admin';
+      const beyond = scopes.findIndex((scope) => scope.startsWith('admin:') && !allowed);
+      if (beyond >= 0) {
+        return wrongField(`scopes/${String(beyond)}`);
+      }
+      const made: MockToken = { owner, name, scopes, expires: expires ?? null };
+      this.tokens = [...this.tokens, made];
+      return {
+        status: 201,
+        body: {
+          result: 'created',
+          dry_run: false,
+          diff: [],
+          resource: this.#token(made),
+          secret: API_SECRET,
+        },
+      };
+    }
+    if (stored === undefined) {
+      return problem(404, 'not-found');
+    }
+    const children = this.tokens.filter((one) => one.owner === owner && one.madeBy === name);
+    const cascaded = children.map((token) => this.#token(token));
+    const rotated: MockToken = {
+      ...stored,
+      prefix: NEXT_API_SECRET.slice(0, 12),
+    };
+    if (!dry) {
+      this.tokens = this.tokens
+        .filter((one) => !children.includes(one) && (rotate || one !== stored))
+        .map((one) => (one === stored ? rotated : one));
+    }
+    const more = cascaded.length === 0 ? {} : { cascaded };
+    return {
+      status: 200,
+      body: rotate
+        ? {
+            dry_run: dry,
+            resource: this.#token(rotated),
+            ...(dry ? {} : { secret: NEXT_API_SECRET }),
+            ...more,
+          }
+        : { result: 'deleted', dry_run: dry, diff: [], ...more },
+    };
+  }
+
+  /** Why the stored SMTP password does not open; `undefined` when it does. */
+  #reason(): string | undefined {
+    if (this.keys.length === 0) {
+      return 'key_not_configured';
+    }
+    if (!this.keys.includes(this.smtpKey)) {
+      return 'key_missing';
+    }
+    return this.smtpMoved ? 'cannot_decrypt' : undefined;
   }
 
   /** The stored secrets (#152): the state of the keys, and encrypting again with the active one. */
@@ -282,7 +522,8 @@ export class AccountApi {
     }
     const [active] = this.keys;
     const stored = isStored(this.setting('smtp')?.['password']);
-    const usable = this.keys.includes(this.smtpKey);
+    const reason = this.#reason();
+    const usable = reason === undefined;
     if (request.method() === 'GET') {
       const ids = new Set([...this.keys, ...(stored ? [this.smtpKey] : [])]);
       return {
@@ -297,9 +538,7 @@ export class AccountApi {
             secrets: stored && id === this.smtpKey ? 1 : 0,
           })),
           unavailable:
-            stored && !usable
-              ? [{ kind: 'settings', key: 'smtp', field: 'password', reason: this.#reason() }]
-              : [],
+            stored && !usable ? [{ kind: 'settings', key: 'smtp', field: 'password', reason }] : [],
         },
       };
     }
@@ -327,10 +566,10 @@ export class AccountApi {
           ? {
               secrets: {
                 password: {
-                  state: this.keys.includes(this.smtpKey) ? 'available' : 'unavailable',
+                  state: this.#reason() === undefined ? 'available' : 'unavailable',
                   set_at: '2026-12-18T10:00:00Z',
                   key_id: this.smtpKey,
-                  ...(this.keys.includes(this.smtpKey) ? {} : { reason: this.#reason() }),
+                  ...(this.#reason() === undefined ? {} : { reason: this.#reason() }),
                 },
               },
             }
@@ -376,7 +615,8 @@ export class AccountApi {
     }
     let value = request.postDataJSON() as Readonly<Record<string, unknown>>;
     const secret = value['password'];
-    if (isStored(secret) && stored !== undefined && stored.value['host'] !== value['host']) {
+    const moved = ['host', 'port', 'security'].some((name) => stored?.value[name] !== value[name]);
+    if (isStored(secret) && stored !== undefined && moved) {
       return problem(409, 'secret-needs-reentry');
     }
     const typed = typeof secret === 'object' && secret !== null && 'value' in secret;
@@ -388,6 +628,7 @@ export class AccountApi {
       value = { ...value, password: { stored: true } };
       if (!dry) {
         this.smtpKey = this.keys[0];
+        this.smtpMoved = false;
       }
     }
     const names = value['names'];

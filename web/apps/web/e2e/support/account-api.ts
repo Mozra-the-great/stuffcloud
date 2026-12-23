@@ -386,8 +386,7 @@ export class AccountApi {
     }
     let value = request.postDataJSON() as Readonly<Record<string, unknown>>;
     const secret = value['password'];
-    const moved = ['host', 'port', 'security'].some((name) => stored?.value[name] !== value[name]);
-    if (isStored(secret) && stored !== undefined && moved) {
+    if (isStored(secret) && stored !== undefined && stored.value['host'] !== value['host']) {
       return problem(409, 'secret-needs-reentry');
     }
     const typed = typeof secret === 'object' && secret !== null && 'value' in secret;

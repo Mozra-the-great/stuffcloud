@@ -131,7 +131,7 @@ export const en = {
   'admin.smtp.noKey':
     'This server has no key to encrypt a password with, so nothing was stored. Use a variable of the server, or have the operator set up a key.',
   'admin.smtp.reentry':
-    'The stored password belongs to the host, port and encryption it was entered for and is not sent anywhere else. Enter it again, or use a variable.',
+    'The stored password belongs to the host and port it was entered for and is not sent to another one. Enter it again, or use a variable.',
   'admin.smtp.unusable': 'The stored password cannot be used, so no mail is sent. {reason}',
   'admin.smtp.from': 'Sender address',
   'admin.smtp.fromHint': 'Such as noreply@example.com.',
@@ -321,7 +321,7 @@ export const de: Readonly<Record<keyof typeof en, Message>> = {
   'admin.smtp.noKey':
     'Dieser Server hat keinen Schlüssel, um ein Passwort zu verschlüsseln, deshalb wurde nichts gespeichert. Nimm eine Variable des Servers oder lass den Betreiber einen Schlüssel einrichten.',
   'admin.smtp.reentry':
-    'Das gespeicherte Passwort gehört zu dem Host, dem Port und der Verschlüsselung, für die es eingegeben wurde, und wird nirgendwo anders hingeschickt. Gib es noch einmal ein oder nimm eine Variable.',
+    'Das gespeicherte Passwort gehört zu dem Host und Port, für die es eingegeben wurde, und wird an keinen anderen geschickt. Gib es noch einmal ein oder nimm eine Variable.',
   'admin.smtp.unusable':
     'Das gespeicherte Passwort ist nicht benutzbar, deshalb werden keine Mails verschickt. {reason}',
   'admin.smtp.from': 'Absenderadresse',

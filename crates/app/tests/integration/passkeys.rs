@@ -951,7 +951,10 @@ async fn a_passkey_works_while_the_secret_of_the_app_cannot_be_opened() {
         let _granted = ok(&reply, 200);
         browser = rotated(&browser, &reply);
         let _options = ok(&post(&app, NEW, &browser.write_headers(), None).await, 200);
-        assert!(held().await);
+        let step = password_step(&app, "alice").await;
+        let refused = second(&app, step["challenge"].as_str().unwrap(), &code).await;
+        refused.assert_problem(503, "second-factor-unavailable");
+        assert!(refused.header("retry-after").is_some(), "codes still wait");
         assert_eq!(failed_attempts(&app, alice.user.id), 0);
         assert_eq!(rejections(&app, "passkey_failed").await, 0);
     }

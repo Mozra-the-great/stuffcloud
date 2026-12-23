@@ -7,7 +7,7 @@
   import { Desk } from '../desk.svelte.ts';
   import DeskFrame from '../DeskFrame.svelte';
   import type { AdminPageProps } from '../pages.ts';
-  import { isLogin, ROLE_TEXTS, ROLES, type Role } from '../resources.ts';
+  import { isLogin, isLower, ROLE_TEXTS, ROLES, type Role } from '../resources.ts';
   import {
     deleteServiceAccount,
     putServiceAccount,
@@ -16,13 +16,22 @@
   } from '../service-accounts.ts';
   import Step from '../Step.svelte';
   import TokenDesk from '../TokenDesk.svelte';
+  import TokenTable from '../TokenTable.svelte';
+  import type { ApiToken } from '../tokens.ts';
 
   /** The accounts of programs: their role, and the tokens they work with. */
   let props: AdminPageProps = $props();
   const { session, onsignedout, onforbidden } = $derived(props);
 
   type Phase =
-    'list' | { readonly kind: 'role' | 'remove' | 'tokens'; readonly account: ServiceAccount };
+    | 'list'
+    | { readonly kind: 'role' | 'remove' | 'tokens'; readonly account: ServiceAccount }
+    | {
+        readonly kind: 'confirm';
+        readonly account: ServiceAccount;
+        readonly role: Role;
+        readonly tokens: readonly ApiToken[];
+      };
 
   const uid = $props.id();
   const desk = new Desk<ServiceAccount>(
@@ -35,6 +44,7 @@
   let role = $state<Role>('user');
   /** The role in the form that changes one. */
   let next = $state<Role>('user');
+  let sameRole = $state(false);
   let error = $state<AdminKey | undefined>();
 
   const roles = $derived(ROLES.map((value) => ({ value, label: t(ROLE_TEXTS[value]) })));
@@ -75,10 +85,24 @@
     return undefined;
   }
 
-  async function changeRole(account: ServiceAccount): Promise<undefined> {
+  /** Asks the server which tokens the new role would revoke, and then the visitor. */
+  async function review(account: ServiceAccount): Promise<undefined> {
     desk.clear();
-    const { login } = account;
     const wanted = next;
+    const answer = await putServiceAccount(session, account.login, wanted, account, true);
+    if (desk.closed()) {
+      return;
+    }
+    if (answer.kind === 'done') {
+      await show({ kind: 'confirm', account, role: wanted, tokens: answer.tokens });
+    } else {
+      await desk.stop(answer, {});
+      await show('list');
+    }
+  }
+
+  async function changeRole(account: ServiceAccount, wanted: Role): Promise<void> {
+    const { login } = account;
     const answer = await putServiceAccount(session, login, wanted, account);
     const done = (): string => t('admin.service.changed', { login });
     if (desk.closed()) {
@@ -147,12 +171,14 @@
             { key: 'login', label: t('admin.service.login'), rowHeader: true },
             { key: 'role', label: t('admin.service.role') },
             { key: 'created', label: t('admin.list.created') },
+            { key: 'id', label: t('admin.list.id') },
             { key: 'account', label: t('admin.list.actions'), labelHidden: true },
           ]}
           rows={items.map((account) => ({
             login: account.login,
             role: t(ROLE_TEXTS[account.role]),
             created: i18n.date(account.created, { dateStyle: 'medium' }),
+            id: String(account.id),
             account,
           }))}
         >
@@ -178,6 +204,7 @@
                   onclick={() => {
                     desk.clear();
                     next = account.role;
+                    sameRole = false;
                     void show({ kind: 'role', account });
                   }}
                 >
@@ -240,15 +267,43 @@
         <p id="{uid}-role">{t('admin.service.roleWhat')}</p>
         <AccountForm
           labelledby="{uid}-role"
-          submit={t('admin.save')}
+          submit={t('admin.people.continue')}
           working={t('factor.working')}
-          check={() => undefined}
-          send={() => changeRole(account)}
+          check={() => {
+            sameRole = next === account.role;
+            return sameRole ? 'next' : undefined;
+          }}
+          send={() => review(account)}
         >
-          <Select label={t('admin.service.role')} name="next" options={roles} bind:value={next} />
+          <Select
+            label={t('admin.people.newRole')}
+            name="next"
+            options={roles}
+            error={sameRole ? t('admin.people.sameRole') : ''}
+            onchange={() => {
+              sameRole = false;
+            }}
+            bind:value={next}
+          />
         </AccountForm>
         {@render back(t('factor.cancel'))}
       </Step>
+    {:else if phase.kind === 'confirm'}
+      {@const { account, role: wanted, tokens } = phase}
+      {@const lower = isLower(account.role, wanted)}
+      <Ask
+        {desk}
+        title={t('admin.service.askRole', { login: account.login, role: t(ROLE_TEXTS[wanted]) })}
+        what={t(lower ? 'admin.service.ownTokens' : 'admin.service.roleHint')}
+        action={t('admin.service.changeRole')}
+        danger={lower}
+        onconfirm={() => changeRole(account, wanted)}
+        oncancel={() => void show('list')}
+      >
+        {#if tokens.length > 0}
+          <TokenTable caption={t('admin.people.willGo')} {tokens} />
+        {/if}
+      </Ask>
     {:else if phase.kind === 'remove'}
       {@const { account } = phase}
       <Ask

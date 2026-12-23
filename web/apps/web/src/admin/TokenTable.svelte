@@ -1,8 +1,8 @@
 <script lang="ts">
   import { Table } from '@mozra-the-great/kern';
   import type { Snippet } from 'svelte';
-  import { i18n } from '../i18n/index.ts';
   import { t } from '../i18n/pages/admin.ts';
+  import { endText } from './token-form.ts';
   import type { ApiToken } from './tokens.ts';
 
   /** API tokens as a table: whose they are, what they may do and until when. */
@@ -16,11 +16,6 @@
   }
 
   let { caption, captionHidden = false, tokens, actions }: Props = $props();
-
-  const dateText = (date: Date | undefined): string =>
-    date === undefined
-      ? t('admin.token.never')
-      : i18n.date(date, { dateStyle: 'medium', timeStyle: 'short' });
 </script>
 
 <Table
@@ -44,8 +39,8 @@
     owner: token.owner,
     prefix: token.prefix,
     scopes: token.scopes.join(', '),
-    expires: dateText(token.expires),
-    used: dateText(token.used),
+    expires: endText(token.expires),
+    used: endText(token.used),
     token,
   }))}
 >

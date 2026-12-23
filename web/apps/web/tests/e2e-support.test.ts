@@ -626,6 +626,7 @@ describe('the exemption for the account pages (#141, ADR 0028)', () => {
       '/admin/tokens',
       '/admin/token-limits',
       '/admin/tools',
+      '/admin/audit',
       '/admin/season',
     ]);
     expect(ACCOUNT_PAGES).toEqual(expect.arrayContaining(ADMIN_PAGES.map(adminPath)));
@@ -683,11 +684,20 @@ describe('the exemption for the account pages (#141, ADR 0028)', () => {
     const tokens = `${ORIGIN}/admin/tokens`;
     for (const [method, path] of [
       ['DELETE', ''],
+      ['PUT', ''],
       ['POST', '/rotate'],
     ] as const) {
       const dry = `${token}${path}?dry_run=true`;
       expect(check(call({ page: tokens, url: dry, method }))).toEqual([]);
       expect(check(call({ page: `${ORIGIN}/account`, url: dry, method }))).toEqual(strict);
+    }
+    for (const path of ['admin/users/backup-bot/tokens', 'admin/service-accounts/backup-bot']) {
+      const dry = `${ORIGIN}/api/v1/${path}?dry_run=true`;
+      expect(check(call({ page: tokens, url: dry, method: 'DELETE' })), path).toEqual([]);
+      expect(check(call({ page: tokens, url: `${dry}&x=1`, method: 'DELETE' }))).toEqual(strict);
+      expect(check(call({ page: tokens, url: dry.replace('?', '/x/y?') }))).toEqual(strict);
+      expect(check(call({ page: tokens, url: dry.replace('v1/', 'v1/x/') }))).toEqual(strict);
+      expect(check(call({ page: tokens, url: dry, method: 'GET', body: null }))).toEqual(['path']);
     }
     for (const path of ['/rotate/x', '/other', '%20x', '/']) {
       expect(check(call({ page: tokens, url: `${token}${path}?dry_run=true` })), path).toEqual(
@@ -749,6 +759,41 @@ describe('the exemption for the account pages (#141, ADR 0028)', () => {
     expect(search(dry)).toEqual(['path']);
     expect(search(`${list}?dry_run=true`, { method: 'PUT' })).toEqual(['method', 'path']);
     expect(search(`${list}/bob/x?dry_run=true`, { method: 'PUT' })).toEqual(['method', 'path']);
+  });
+
+  it('lets the page of the audit log filter it, and nothing wider', () => {
+    const page = `${ORIGIN}/admin/audit`;
+    const log = `${ORIGIN}/api/v1/admin/audit`;
+    const search = (url: string, more: Partial<RecordedRequest> = {}): Rule[] =>
+      check(call({ page, url, method: 'GET', body: null, ...more }));
+    const time = '2026-12-01T00%3A00%3A00Z';
+    for (const query of [
+      '',
+      '?after=12',
+      '?actor=user%3A7&action=user.disabled&kind=admin%3Ausers&key=a%26b&category=security',
+      `?from=${time}&until=${time}&after=1`,
+    ]) {
+      expect(search(`${log}${query}`), query).toEqual([]);
+    }
+    for (const query of [
+      '?actor=',
+      `?key=${'a'.repeat(257)}`,
+      '?action=a%20b',
+      '?kind=a%20b',
+      '?category=other',
+      '?from=yesterday',
+      `?until=${time}x`,
+      '?after=x',
+      '?limit=1',
+      '?after=1&after=2',
+      '?search=a',
+    ]) {
+      expect(search(`${log}${query}`), query).toEqual(['path']);
+    }
+    expect(search(`${log}/1?after=1`)).toEqual(['path']);
+    expect(search(`${log}?after=1`, { page: `${ORIGIN}/admin/users` })).toEqual(['path']);
+    expect(search(`${log}?after=1`, { method: 'DELETE' })).toEqual(['method', 'path']);
+    expect(search(`${ORIGIN}/api/v1/admin/users?after=bob`)).toEqual(['path']);
   });
 
   it('keeps the content rule: a watched file is found there too', () => {

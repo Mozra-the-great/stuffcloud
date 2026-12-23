@@ -3,6 +3,7 @@
   import AccountForm from '../../account/pages/AccountForm.svelte';
   import { i18n } from '../../i18n/index.ts';
   import { t } from '../../i18n/pages/admin.ts';
+  import { actorText } from '../actor.ts';
   import Ask from '../Ask.svelte';
   import { errorsOf } from '../compare.ts';
   import { Desk } from '../desk.svelte.ts';
@@ -44,6 +45,14 @@
   const dateText = (date: Date): string =>
     i18n.date(date, { dateStyle: 'medium', timeStyle: 'short' });
   const whom = (invitation: Invitation): string => invitation.email ?? t('admin.invite.everybody');
+
+  /** Who made it, and with which credential when that is known. */
+  function maker({ by, actor }: Invitation): string {
+    if (by === undefined) {
+      return t('admin.invite.operator');
+    }
+    return actor === undefined ? by : actorText(actor, by);
+  }
 
   async function show(next: Phase): Promise<void> {
     phase = next;
@@ -121,6 +130,7 @@
           columns={[
             { key: 'id', label: t('admin.invite.number'), rowHeader: true },
             { key: 'whom', label: t('admin.invite.whom') },
+            { key: 'by', label: t('admin.invite.madeBy') },
             { key: 'created', label: t('admin.list.created') },
             { key: 'expires', label: t('admin.list.expires') },
             { key: 'invitation', label: t('admin.list.actions'), labelHidden: true },
@@ -128,6 +138,7 @@
           rows={items.map((invitation) => ({
             id: String(invitation.id),
             whom: whom(invitation),
+            by: maker(invitation),
             created: dateText(invitation.created),
             expires: dateText(invitation.expires),
             invitation,

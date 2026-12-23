@@ -18,6 +18,11 @@ export const ROLE_TEXTS: Readonly<Record<Role, AdminKey>> = {
   admin: 'admin.role.admin',
 };
 
+/** Whether `to` may do less than `from`. */
+export function isLower(from: Role, to: Role): boolean {
+  return ROLES.indexOf(to) < ROLES.indexOf(from);
+}
+
 /** Why a write changed nothing. */
 export type Stop =
   /** The entry is another version than the page shows, or one of this name is there already. */

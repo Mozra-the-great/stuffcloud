@@ -436,9 +436,8 @@ Authentication
   answer is looked up the same way. "Preview" is a dry run, "Reset to the default" is the `DELETE`, after a question. The
   password of the mail server is a reference, a new value, the stored one or none; only the time it was set is shown,
   what is typed is in the memory of the page only, and without a key for secrets the field is off and says why.
-  The page for the audit log (its API exists) is not built yet.
 - Admin area, part 2 (#39): `/admin/invitations` (list, create, withdraw), `/admin/reset-link` (a link for one account, by its
-  login name), `/admin/service-accounts` (list, create, role, delete, and the tokens of one: create, rotate, revoke) and
+  login name), `/admin/service-accounts` (list, create, role, delete, and the tokens of one: create, change, rotate, revoke) and
   `/admin/tokens` (the tokens of all accounts, which can only be revoked there). A link or secret is shown once, in the step
   that made it, and leaves with it; it is in no address, storage or message. A write names the version it is about; when it
   is another one (`412`) nothing is done and the list is read again. Before a token is revoked or rotated, a dry run says
@@ -449,6 +448,14 @@ Authentication
   former admin come only from the host (ADR 0037) and which service accounts stay and should be looked at
   (`service_accounts_to_check`, #399). The own account has no buttons, and the refusal for the last admin is explained. After
   a lost answer the account itself is read. `/admin/tools` has a switch per tool of the build (settings group `tools`, ADR 0038).
+- Admin area, part 4 (#39): `/admin/audit` shows the audit log, newest first, filtered by who acted, action, object, category
+  and time (ADR 0035). An answer of the API can be short or empty although there is more, so the page asks on until it has
+  enough rows, says that it is searching, and can be stopped and go on. Actions have names in both languages; one that the page
+  does not know is shown as the server writes it, and a test compares the names with the actions in the server's sources. An account is
+  found by its login name; the rows hold only its number, which the lists of accounts show too. A token of a service account can get other scopes or
+  another expiry, and all tokens of any account can be revoked at once, after a dry run that names what goes. A new role, of a
+  person or a service account, names the tokens it revokes (`affected_tokens`). A settings group that is managed as code says
+  so before it is edited. The list of invitations says who made each one.
 - A request writes only while its session or API token still holds: the write transaction looks it
   up again, and one that was ended, revoked, rotated or expired while the request ran (its body
   arrived slowly, say) gets 401 and changes nothing, an idempotent write or a dry run included (#327).
@@ -676,7 +683,7 @@ configuration can be managed as code.
 - Every write accepts `?dry_run=true`: authentication, authorisation and validation run, the
   response carries a field-level diff, nothing changes.
 - A settings group can carry the mark "managed as code" (ADR 0010 addendum): `PUT ...?managed=true|false` sets
-  or clears it, any other write keeps it, `meta.managed` shows it. The UI warns before an edit (next part of #39); nothing is
+  or clears it, any other write keeps it, `meta.managed` shows it. The UI warns before an edit; nothing is
   refused because of it, so it locks nobody out.
 - Errors are RFC 9457 problem details with a stable `type` and every invalid field at once
   (JSON Pointer per field); the types are documented in `docs/api/problems.md`.

@@ -272,7 +272,8 @@ Authorisation (A-07, ADR 0005 addendum "Authorisation")
 - A refusal is 401 for a client that is not logged in and 403 for one that is. Every refusal is
   counted (`stuffcloud_auth_rejections_total{reason}`); a refusal of an authenticated account is
   also written to the audit log (internal ids only, no login name or address, at most once a
-  minute per account and rule). A role change ends every session of the account.
+  minute per account and rule). So is a request to issue a token that is refused because of who
+  asks (ADR 0023). A role change ends every session of the account.
 
 Authentication
 - Local accounts: e-mail + password (Argon2id), **passkeys (WebAuthn)**,

@@ -373,6 +373,8 @@ pub(crate) fn draft<T: Writable>(
 pub(crate) fn written<T: Writable + ToSchema>(
     vault: &Vault,
     outcome: PutOutcome,
+    kind: &str,
+    key: &str,
     after: &Value,
     dry_run: bool,
 ) -> Result<(WriteResult<T>, Stored), Problem> {
@@ -385,8 +387,8 @@ pub(crate) fn written<T: Writable + ToSchema>(
         // The audit row says it too (`repaired`), with who did it.
         tracing::warn!(
             target: "stuffcloud::security",
-            kind = written.current.kind,
-            key = written.current.key,
+            kind,
+            key,
             "a stored resource had been changed outside the app, and this write replaced it: somebody or something else writes to the database"
         );
     }
@@ -480,7 +482,7 @@ pub async fn put<T: Writable + ToSchema + Send + 'static>(
             db.put_with_secrets(kind, key, &canonical, &secrets, &preconditions, &ctx)
         })
         .await?;
-    let (result, current) = written::<T>(state.vault(), outcome, &after, query.dry_run)?;
+    let (result, current) = written::<T>(state.vault(), outcome, kind, key, &after, query.dry_run)?;
     let status = if result.result == WriteChange::Created && !query.dry_run {
         StatusCode::CREATED
     } else {

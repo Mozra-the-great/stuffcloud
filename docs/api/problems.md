@@ -78,7 +78,8 @@ or rotates only itself and the tokens it made", #317, ADR 0025 addendum). A toke
 permission while its request ran (its scopes were narrowed, or the role of its account was lowered)
 writes nothing on any route, a dry run included: "the API token of this request lost permissions while
 it ran ..." (#334, ADR 0005 addendum). Send the request again; it is then judged by what the token may
-do now.
+do now. A token whose expiry was brought forward meanwhile grants no later one than it has then ("the
+API token of this request no longer holds what the token asks for ...", ADR 0025 addendum).
 
 <a id="step-up-required"></a>
 ## step-up-required (403)

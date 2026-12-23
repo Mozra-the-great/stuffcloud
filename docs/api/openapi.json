@@ -5260,12 +5260,20 @@
         "type": "object",
         "description": "What this instance can do that depends on how it is set up.",
         "required": [
-          "mail"
+          "mail",
+          "password_min_length"
         ],
         "properties": {
           "mail": {
             "type": "boolean",
             "description": "Whether the instance can send mail (the settings group `smtp` exists and a\nstored password can be opened): with it an account\ncan ask for a password reset link itself, without it an admin issues the link."
+          },
+          "password_min_length": {
+            "type": "integer",
+            "description": "The shortest new password the instance takes, in characters (8 to 128, set by the\noperator with `STUFFCLOUD_PASSWORD_MIN_LENGTH`). The other rules of a new password show\nonly in the answer to it.",
+            "example": 12,
+            "maximum": 128,
+            "minimum": 8
           }
         }
       },

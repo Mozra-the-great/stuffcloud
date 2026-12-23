@@ -802,6 +802,13 @@ export interface components {
              *     can ask for a password reset link itself, without it an admin issues the link.
              */
             readonly mail: boolean;
+            /**
+             * @description The shortest new password the instance takes, in characters (8 to 128, set by the
+             *     operator with `STUFFCLOUD_PASSWORD_MIN_LENGTH`). The other rules of a new password show
+             *     only in the answer to it.
+             * @example 12
+             */
+            readonly password_min_length: number;
         };
         /** @description One changed field. */
         readonly FieldChange: {

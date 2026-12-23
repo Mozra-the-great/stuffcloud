@@ -243,6 +243,7 @@ describe('loading', () => {
       '/login',
       '/account',
       '/account/password',
+      '/account/second-factor',
       '/register',
       '/password-reset',
       '/tools/a',
@@ -253,11 +254,12 @@ describe('loading', () => {
       'login',
       'account',
       'password',
+      'second-factor',
       'register',
       'password-reset',
       'tool:a',
     ]);
-    for (const route of [...routes.slice(0, 7), notFound]) {
+    for (const route of [...routes.slice(0, 8), notFound]) {
       const module = await route.load();
       expect(typeof module.default).toBe('function');
     }

@@ -85,9 +85,17 @@ export interface FakeServer {
   readonly seen: Seen[];
   /** Adds answers for `operation` (`GET /auth/session`), taken in order; the last one stays. */
   readonly on: (operation: string, ...steps: readonly Step[]) => void;
-  /** The calls so far, without the questions of the login page and the profile (see `seen` for those). */
+  /** The calls so far, without what the pages only read to show it (see `seen` for those). */
   readonly operations: () => string[];
 }
+
+/** Read by the pages to show it; no test of a write is about them. */
+const SHOWN: ReadonlySet<string> = new Set([
+  'GET /settings/signup',
+  'GET /features',
+  'GET /account',
+  'GET /account/second-factor',
+]);
 
 export function fakeServer(): FakeServer {
   const steps = new Map<string, Step[]>();
@@ -118,10 +126,7 @@ export function fakeServer(): FakeServer {
     on: (operation, ...added) => {
       steps.set(operation, [...added]);
     },
-    operations: () =>
-      seen
-        .map((call) => call.operation)
-        .filter((name) => name !== 'GET /settings/signup' && name !== 'GET /account'),
+    operations: () => seen.map((call) => call.operation).filter((name) => !SHOWN.has(name)),
   };
 }
 
@@ -151,6 +156,20 @@ export function profile(more: Readonly<Record<string, unknown>> = {}): Response 
     kind: 'person',
     created_at: '2026-01-05T12:00:00Z',
     has_password: true,
+    ...more,
+  });
+}
+
+/** The state of the second factor. */
+export function factor(
+  totp: 'off' | 'pending' | 'active',
+  more: Readonly<Record<string, unknown>> = {},
+): Response {
+  return json({
+    totp,
+    recovery_codes_remaining: totp === 'active' ? 10 : 0,
+    failed_attempts: 0,
+    enabled_at: totp === 'active' ? '2026-12-20T12:00:00Z' : null,
     ...more,
   });
 }

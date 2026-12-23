@@ -11,7 +11,7 @@
   import { failureText } from '../failure.ts';
   import { takeSecret } from '../fragment.ts';
   import { firstWrong, newPasswordErrors, type FieldErrors } from '../new-password.ts';
-  import { sendsMail } from '../offers.ts';
+  import { readFeatures } from '../offers.ts';
   import { LOGIN_PATH } from '../paths.ts';
   import { sharedSession, type Failure, type SessionStore } from '../session.ts';
   import AccountForm from './AccountForm.svelte';
@@ -31,6 +31,7 @@
   // In memory only: `takeSecret` has removed it from the address.
   let secret = $state.raw<string | undefined>();
   let mail = $state<boolean | undefined>();
+  let minimum = $state<number | undefined>();
   let unreachable = $state(false);
   let accepted = $state(false);
   let notice = $state.raw<Notice | undefined>();
@@ -68,24 +69,22 @@
   // Before anything else of the page runs, so that the address has it for as short as possible.
   readLink();
 
-  /** A link that works needs no answer to this; the page asks when there is none (any more). */
+  /** Without a link the page needs the answer; with one it only names the shortest password. */
   async function check(): Promise<void> {
     unreachable = false;
-    const now = await sendsMail(session);
+    const now = await readFeatures(session);
     if (open) {
-      mail = now;
-      unreachable = now === undefined && secret === undefined;
+      mail = now?.mail;
+      minimum = now?.passwordMinLength;
+      unreachable = now === undefined;
     }
   }
 
-  $effect(() => {
-    if (secret === undefined && mail === undefined) {
-      void check();
-    }
-  });
-
-  onMount(() => (): void => {
-    open = false;
+  onMount(() => {
+    void check();
+    return (): void => {
+      open = false;
+    };
   });
 
   function edited(field: string): void {
@@ -134,6 +133,9 @@
     } else if (result.fields.has('token')) {
       secret = undefined;
       notice = 'used';
+      if (mail === undefined) {
+        await check();
+      }
     } else if (result.fields.has('password')) {
       errors = { 'new-password': 'password.newInvalid' };
       password = '';
@@ -164,7 +166,7 @@
         check={checkPassword}
         send={reset}
       >
-        <NewPassword bind:password bind:repeated {errors} onedit={edited} />
+        <NewPassword {minimum} bind:password bind:repeated {errors} onedit={edited} />
       </AccountForm>
     {:else if accepted}
       <h2 tabindex="-1" bind:this={acceptedHeading}>{t('reset.accepted')}</h2>
@@ -211,11 +213,11 @@
 
   p {
     margin: 0;
-    max-width: 60ch;
+    max-width: var(--k-prose-measure);
   }
 
   p a {
     text-decoration: underline;
-    text-underline-offset: 3px;
+    text-underline-offset: var(--k-space-1);
   }
 </style>

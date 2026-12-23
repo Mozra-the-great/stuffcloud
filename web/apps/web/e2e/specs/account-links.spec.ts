@@ -1,5 +1,11 @@
 import type { Page } from '@playwright/test';
-import { ALICE, INVITATION, RESET_LINK } from '../support/account-api.ts';
+import {
+  ALICE,
+  INVITATION,
+  RECOVERY_CODES,
+  RESET_LINK,
+  TOTP_SECRET,
+} from '../support/account-api.ts';
 import { expect, test } from '../support/fixtures.ts';
 import {
   cacheNames,
@@ -11,6 +17,8 @@ import {
 // The secret of an invitation or reset link (#141, ADR 0030): it arrives in the fragment, and from there it
 // goes into the body of one request and nowhere else. The tests run against their own copy of the build, so
 // the log of the server shows what the page, the browser and the service worker really sent.
+// The secret of an authenticator app and the recovery codes (#347) are searched for in the same places: they
+// arrive in an answer, are on the page while it shows them, and leave with it.
 
 const NEXT = 'another long phrase';
 
@@ -80,30 +88,34 @@ async function fillNew(page: Page): Promise<void> {
   await page.getByLabel('Repeat the new password', { exact: true }).fill(NEXT);
 }
 
-/** Everything a script, an extension or a person at the browser finds of the page. */
-async function traces(page: Page): Promise<string> {
+/** Everything a script, an extension or a person at the browser finds of the page; `shown`: with its content. */
+async function traces(page: Page, shown = true): Promise<string> {
   const names = await cacheNames(page);
-  return page.evaluate(async (caches_) => {
-    const cached: string[] = [];
-    for (const name of caches_) {
-      const cache = await caches.open(name);
-      for (const request of await cache.keys()) {
-        cached.push(request.url, (await (await cache.match(request))?.text()) ?? '');
+  return page.evaluate(
+    async ([caches_, content]) => {
+      const cached: string[] = [];
+      for (const name of caches_) {
+        const cache = await caches.open(name);
+        for (const request of await cache.keys()) {
+          cached.push(request.url, (await (await cache.match(request))?.text()) ?? '');
+        }
       }
-    }
-    return JSON.stringify([
-      window.location.href,
-      window.history.state,
-      document.referrer,
-      document.title,
-      document.documentElement.outerHTML,
-      Object.entries(window.localStorage),
-      Object.entries(window.sessionStorage),
-      (await indexedDB.databases()).map((database) => database.name),
-      performance.getEntriesByType('resource').map((entry) => entry.name),
-      cached,
-    ]);
-  }, names);
+      return JSON.stringify([
+        window.location.href,
+        window.history.state,
+        document.referrer,
+        document.title,
+        content ? document.documentElement.outerHTML : '',
+        [...document.querySelectorAll('input')].map((input) => input.value),
+        Object.entries(window.localStorage),
+        Object.entries(window.sessionStorage),
+        (await indexedDB.databases()).map((database) => database.name),
+        performance.getEntriesByType('resource').map((entry) => entry.name),
+        cached,
+      ]);
+    },
+    [names, shown] as const,
+  );
 }
 
 for (const { name, path, fragment, secret, operation, submit } of CASES) {
@@ -171,3 +183,79 @@ for (const { name, path, fragment, secret, operation, submit } of CASES) {
     expect(api.writes()).toEqual([]);
   });
 }
+
+/** The secret and the codes in every form the page shows them. */
+const ONCE: readonly string[] = [
+  TOTP_SECRET,
+  TOTP_SECRET.slice(0, 8),
+  TOTP_SECRET.replace(/(.{4})(?=.)/g, '$1 ').slice(0, 9),
+  ...RECOVERY_CODES,
+];
+
+function expectNone(text: string): void {
+  for (const secret of ONCE) {
+    expect(text).not.toContain(secret);
+  }
+}
+
+test('the secret of an authenticator app and the recovery codes leave with the page', async ({
+  page,
+  api,
+  net,
+}) => {
+  api.signedIn = true;
+  api.fresh = true;
+  const messages: string[] = [];
+  page.on('console', (message) => messages.push(message.text()));
+  await page.goto('/');
+  await waitForServiceWorker(page);
+  await page.goto('/account/second-factor');
+  const setUp = page.getByRole('button', { name: 'Set up' });
+  const code = page.getByRole('textbox', { name: 'Code from your authenticator app' });
+  await setUp.click();
+  await expect(code).toBeVisible();
+  // The search finds them where they are meant to be, and nowhere else.
+  expect(await traces(page)).toContain(ONCE[2]);
+  expectNone(await traces(page, false));
+
+  // "Back" and "forward" do not bring the secret back.
+  await page.goBack();
+  await expect(
+    page.getByRole('heading', { level: 1, name: 'Your stuff, in your cloud.' }),
+  ).toBeVisible();
+  expectNone(await traces(page));
+  await page.goForward();
+  await expect(page.getByRole('button', { name: 'Start the set-up again' })).toBeVisible();
+  expectNone(await traces(page));
+
+  await page.getByRole('button', { name: 'Start the set-up again' }).click();
+  await code.fill(ALICE.code);
+  await page.getByRole('button', { name: 'Turn on' }).click();
+  await expect(page.getByRole('heading', { name: 'Save your recovery codes' })).toBeFocused();
+  expect(await traces(page)).toContain(RECOVERY_CODES[0]);
+  expectNone(await traces(page, false));
+  const download = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'Download the recovery codes' }).click();
+  expectNone((await download).suggestedFilename());
+
+  // A page of the app, a reload and "back": gone each time.
+  await page.getByRole('link', { name: 'Back to the account' }).click();
+  await expect(page.getByText('On, 10 recovery codes left')).toBeVisible();
+  expectNone(await traces(page));
+  await page.goBack();
+  await expect(page.getByRole('heading', { name: 'The second factor is on' })).toBeVisible();
+  expectNone(await traces(page));
+  await page.reload();
+  await expect(page.getByRole('heading', { name: 'The second factor is on' })).toBeVisible();
+  expectNone(await traces(page));
+
+  // Nobody was sent them: they only ever came from the server.
+  expectNone(JSON.stringify(net.requests));
+  expectNone(JSON.stringify(server().requests()));
+  expectNone(messages.join('\n'));
+  expect(api.writes()).toEqual([
+    'POST /account/totp',
+    'POST /account/totp',
+    'POST /account/totp/confirm',
+  ]);
+});

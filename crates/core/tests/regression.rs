@@ -1429,6 +1429,23 @@ fn the_documented_example_secret_does_not_look_random() {
     assert!(!secret.looks_random());
 }
 
+/// #337: these passed for random ones: a row of number keys typed again and again, the hex digits
+/// up and down, and the documented example with one digit changed.
+#[test]
+fn hand_typed_secrets_do_not_look_random() {
+    use stuffcloud_core::api_token::ApiSecret;
+    let keys: String = "1234567890".chars().cycle().take(64).collect();
+    let up_and_down = "0123456789abcdeffedcba9876543210".repeat(2);
+    let edited = ApiSecret::documented_example()
+        .token()
+        .to_hex()
+        .replacen('9', "8", 1);
+    for text in [keys, up_and_down, edited] {
+        let secret = ApiSecret::parse(format!("sct_{text}").as_bytes()).unwrap();
+        assert!(!secret.looks_random(), "{text}");
+    }
+}
+
 /// #306: one stored scope of a newer release made every list of tokens fail after a rollback, so
 /// nobody could find the token to revoke. It grants nothing, and the others keep working.
 #[test]

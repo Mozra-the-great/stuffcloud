@@ -293,13 +293,22 @@ pub(crate) mod tests {
 
     /// A state with this account machinery and this mailer.
     pub(crate) fn state_with_mailer(accounts: Accounts, mailer: Mailer) -> AppState {
+        build(accounts, mailer, Arc::new(SystemClock))
+    }
+
+    /// A state that reads its time from `clock`.
+    pub(crate) fn state_with_clock(clock: Arc<dyn Clock>) -> AppState {
+        build(accounts(), Mailer::disabled(), clock)
+    }
+
+    fn build(accounts: Accounts, mailer: Mailer, clock: Arc<dyn Clock>) -> AppState {
         let dir = tempfile::tempdir().unwrap().keep();
         let db = Arc::new(Database::open(&dir.join("s.sqlite3")).unwrap());
         let _ = db.migrate().unwrap();
         AppState::new(
             db,
             Arc::new(MatrixPolicy),
-            Arc::new(SystemClock),
+            clock,
             Limits::default(),
             settings(),
             accounts,

@@ -506,6 +506,10 @@ pub fn bound_to(token: &Token, session: &Session) -> bool {
 /// rotated (step-up, confirming or switching off the authenticator app) or replaced by a new
 /// login, so it is never cleared: a browser deletes a cookie by name, and the clear would delete
 /// the new cookie the browser has stored in the meantime (#308).
+///
+/// The lookup has no throttle, unlike that of an API token (#337, ADR 0023 addendum): for the same
+/// reason an unknown session token is nothing suspicious, so counting them would hold back
+/// honest browsers, and an anonymous request without a cookie costs as much.
 async fn resolve(
     state: &AppState,
     cookie: SessionCookie,

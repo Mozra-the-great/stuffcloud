@@ -689,10 +689,15 @@ async fn the_last_mail_says_that_service_accounts_stay() {
         };
         assert_eq!(gone.status, 200, "{}", gone.text());
         assert!(gone.json().get("service_accounts_to_check").is_none());
-        until(|| app.mail.sent().len() == n).await;
-        let mail = app.mail.sent().remove(n - 1);
+        // The mail about the token may have gone out before (#487).
+        let last = || {
+            let mut mails = app.mail.sent();
+            mails.retain(|mail| mail.subject.contains("your account was deleted"));
+            mails
+        };
+        until(|| last().len() == n).await;
+        let mail = last().remove(n - 1);
         assert_eq!(mail.to.as_str(), format!("{name}@example.org"));
-        assert!(mail.subject.contains("your account was deleted"));
         for part in [
             "Service accounts and their API tokens are not part of it and stay",
             "Ein Admin dieser Instanz sollte sie sich ansehen.",

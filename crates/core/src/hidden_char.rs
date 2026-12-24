@@ -113,7 +113,9 @@ mod tests {
 
     #[test]
     fn what_shows_is_not_hidden() {
-        for c in ['a', ' ', '\u{A0}', '\u{E9}', '\u{3000}', '\u{2801}', '\u{FFFD}'] {
+        for c in [
+            'a', ' ', '\u{A0}', '\u{E9}', '\u{3000}', '\u{2801}', '\u{FFFD}',
+        ] {
             assert!(!is_hidden_char(c), "{c:?}");
         }
         for c in ['\0', '\n', '\u{7F}', '\u{85}', '\u{2028}', '\u{2029}'] {
@@ -127,6 +129,9 @@ mod tests {
             .filter(|&c| belongs_to_writing(c))
             .collect();
         assert!(writing.iter().all(|&c| is_hidden_char(c)));
-        assert_eq!(writing.len(), 1 + 6 + 1 + 1 + 2 + 1 + 1 + 1 + 16 + 4 + 16 + 240);
+        assert_eq!(
+            writing.len(),
+            1 + 6 + 1 + 1 + 2 + 1 + 1 + 1 + 16 + 4 + 16 + 240
+        );
     }
 }

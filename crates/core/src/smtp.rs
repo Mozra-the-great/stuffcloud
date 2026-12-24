@@ -29,6 +29,7 @@ use serde::{Deserialize, Serialize};
 use crate::account::Email;
 use crate::body::{Rule, Writable};
 use crate::field::{FieldError, FieldErrorCode, JsonPointer};
+use crate::hidden_char::{belongs_to_writing, is_hidden_char};
 pub use crate::secret::{
     FILE_SUFFIX, MAX_SECRET_REF_LEN, SECRET_PREFIX, SECRET_SHAPE_MESSAGE, SecretRef, SecretRefError,
 };
@@ -931,10 +932,35 @@ mod tests {
     #[test]
     fn unsafe_characters() {
         for c in [
-            '\0', '\r', '\n', '\t', '\u{7f}', '\u{85}', '\u{2028}', '\u{2029}', '\u{202a}',
-            '\u{202e}', '\u{200b}', '\u{200f}', '\u{2060}', '\u{2064}', '\u{2066}', '\u{2069}',
-            '\u{feff}', '\u{34f}', '\u{61c}', '\u{115f}', '\u{180e}', '\u{2065}', '\u{206a}',
-            '\u{206f}', '\u{2800}', '\u{3164}', '\u{ffa0}', '\u{fffb}', '\u{e0041}',
+            '\0',
+            '\r',
+            '\n',
+            '\t',
+            '\u{7f}',
+            '\u{85}',
+            '\u{2028}',
+            '\u{2029}',
+            '\u{202a}',
+            '\u{202e}',
+            '\u{200b}',
+            '\u{200f}',
+            '\u{2060}',
+            '\u{2064}',
+            '\u{2066}',
+            '\u{2069}',
+            '\u{feff}',
+            '\u{34f}',
+            '\u{61c}',
+            '\u{115f}',
+            '\u{180e}',
+            '\u{2065}',
+            '\u{206a}',
+            '\u{206f}',
+            '\u{2800}',
+            '\u{3164}',
+            '\u{ffa0}',
+            '\u{fffb}',
+            '\u{e0041}',
         ] {
             assert!(is_unsafe_char(c), "{c:?}");
         }

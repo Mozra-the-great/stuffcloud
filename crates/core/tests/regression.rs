@@ -1635,7 +1635,13 @@ fn texts_that_look_empty_stay_refused() {
         imprint: imprint.to_owned(),
         ..Legal::default()
     };
-    for text in ["\u{3164}", "\u{2800}", "\u{ffa0}\u{ffa0}", "a\u{180e}b", "a\u{e0041}b"] {
+    for text in [
+        "\u{3164}",
+        "\u{2800}",
+        "\u{ffa0}\u{ffa0}",
+        "a\u{180e}b",
+        "a\u{e0041}b",
+    ] {
         assert!(PasskeyName::parse(text).is_err(), "{text:?}");
         assert!(!valid_from_name(text), "{text:?}");
         assert_eq!(legal(text).validate().len(), 1, "{text:?}");

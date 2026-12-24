@@ -13,8 +13,7 @@ const HIDDEN: &str =
 /// The block that is nearly all of them, so that the others are drawn often enough.
 const PLANE_14: &str = r"[\x{E0000}-\x{E0FFF}]";
 /// Seen by everybody.
-const SEEN: &str =
-    r"[^\s\p{C}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}\x{2800}\x{FFFD}]";
+const SEEN: &str = r"[^\s\p{C}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}\x{2800}\x{FFFD}]";
 /// Not seen, but part of ordinary writing.
 const WRITING: &str = r"[\x{AD}\x{600}-\x{605}\x{FE00}-\x{FE0F}\x{E0100}-\x{E01EF}]";
 

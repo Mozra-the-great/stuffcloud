@@ -13,7 +13,7 @@
 //! fuzz targets reach them without a database: entity tags and preconditions
 //! ([`etag`]), the write query string ([`query`]), writable resource documents with
 //! field errors ([`body`], [`field`]) and the settings groups ([`settings`], and which tools are
-//! switched off: [`tool_switches`]).
+//! switched off: [`tool_switches`]; what the operator says about themselves: [`legal`]).
 //!
 //! The auth building blocks of A-02 (ADR 0005 addendum) are pure as well: secret tokens
 //! ([`token`]), the `Authorization` header ([`authorization`]), the `__Host-` cookies and the `Cookie` header ([`cookie`]), the `Origin` and
@@ -66,6 +66,7 @@ pub mod etag;
 pub mod field;
 pub mod hosting;
 pub mod keyring;
+pub mod legal;
 pub mod list_query;
 pub mod mail;
 pub mod oidc;

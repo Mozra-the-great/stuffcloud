@@ -52,6 +52,7 @@ stuffcloud is, an ADR says *why* a core choice was made and what it costs.
 | [0041](0041-second-step-with-a-wrong-passkey.md) | A wrong passkey after the right password has an audit row that nothing holds back, and the fifth ends the password step | Accepted | 2026-12-23 |
 | [0042](0042-notices-of-tokens-and-their-delivery.md) | New and widened API tokens are told too; notices wait in the database and nobody else can delay them; a passkey is renamed only with a step-up; the last usable second factor stays | Accepted | 2026-12-23 |
 | [0043](0043-oidc-login.md) | Login through an OpenID provider | Accepted | 2026-12-23 |
+| [0044](0044-privacy-and-legal-pages.md) | The privacy page is part of the app and compared with the code by tests; imprint, abuse contact and additions are the settings group `legal`, plain text | Accepted | 2026-12-24 |
 
 ADRs 0001 to 0007 were written together (2026-11-16, issue
 [#8](https://github.com/Mozra-the-great/stuffcloud/issues/8)) from decisions that had already

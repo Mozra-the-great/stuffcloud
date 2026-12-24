@@ -448,7 +448,8 @@ Authentication
   disables and enables. Every change is a dry run first, after the step-up: the page says what ends, that the reset links of a
   former admin come only from the host (ADR 0037) and which service accounts stay and should be looked at
   (`service_accounts_to_check`, #399). The own account has no buttons, and the refusal for the last admin is explained. After
-  a lost answer the account itself is read. `/admin/tools` has a switch per tool of the build (settings group `tools`, ADR 0038).
+  a lost answer the account itself is read. `/admin/tools` has a switch per tool of the build (settings group `tools`, ADR 0038), and
+  `/admin/legal` the operator's texts for `/imprint` and `/privacy`, with a list of what is still missing (ADR 0044).
 - Admin area, part 4 (#39): `/admin/audit` shows the audit log, newest first, filtered by who acted, action, object, category
   and time (ADR 0035). An answer of the API can be short or empty although there is more, so the page asks on until it has
   enough rows, says that it is searching, and can be stopped and go on. Actions have names in both languages; one that the page
@@ -936,9 +937,14 @@ zones:
   footer, skip link; path URLs with lazy-loaded routes and deep links per tool (the web server
   falls back to `index.html`); focus moves to the page heading and the title is announced on
   every navigation; 404, error and offline states (ADR 0011).
-- No third-party trackers or analytics; no IP storage; only technically necessary
-  cookies (no consent banner); privacy-policy template included; data export and
-  deletion on request.
+- No third-party trackers or analytics; no IP address in the database or the log (the throttles keep
+  addresses in memory for a while); only technically necessary cookies (no consent banner, reasoning in
+  [PRIVACY-AND-LEGAL.md](PRIVACY-AND-LEGAL.md)); data export and deletion on request (A-11, #41).
+- Pages about the server (A-12, [ADR 0044](adr/0044-privacy-and-legal-pages.md)): `/privacy` describes what the software
+  stores, with the periods of this server; `/imprint` shows who runs it and where to report misuse. The operator writes their
+  texts in the settings group `legal` (plain text, empty by default; `/admin/legal`). Both are in the footer of every page, in German
+  and English, without an account and readable offline. They are a template and no legal advice; tests fail when a
+  cookie, a browser storage key or a database table is added that the page was not written for.
 
 ## 14. Quality, CI and testing
 

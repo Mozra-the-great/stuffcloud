@@ -5,7 +5,8 @@
 //!   be opened with the secrets key (#152): a client reads it before it offers "forgot your
 //!   password?", and says why when mail is off (an admin hands out reset links instead).
 //!   `password_min_length` is the shortest new password the instance takes, so a form can say it
-//!   beforehand, and `passkeys` whether the app address can have passkeys (A-04). It tells nothing about accounts.
+//!   beforehand, `passkeys` whether the app address can have passkeys (A-04), and `retention` how long sessions and
+//!   the audit log are kept, for the privacy page (A-12). It tells nothing about accounts.
 //! - `POST /api/v1/auth/password-reset/request` (public): asks for a reset link by e-mail. The
 //!   answer is `202` with no body for every login name or address, known or not, an admin
 //!   account or an account without an address, so it tells nothing about which accounts exist;
@@ -24,6 +25,7 @@ use axum::response::{IntoResponse, Response};
 use serde::Serialize;
 use stuffcloud_core::account::Identifier;
 use stuffcloud_core::mail::ResetMailRequest;
+use stuffcloud_core::session::MINUTE_MS;
 use utoipa::ToSchema;
 
 use crate::accounts::{REASON_THROTTLED, client_of, parse_body};
@@ -55,6 +57,25 @@ pub struct Features {
     /// no passkeys).
     #[schema(required = false)]
     pub passkeys: bool,
+    /// How long the instance keeps what it stores about people; the privacy page says it (A-12).
+    /// Always sent; optional in the schema because it came later.
+    #[schema(required = false)]
+    pub retention: Retention,
+}
+
+/// The periods the operator sets in the deployment configuration.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
+pub struct Retention {
+    /// Days until a row of the audit log is removed (`STUFFCLOUD_AUDIT_RETENTION_DAYS`).
+    #[schema(minimum = 90, maximum = 3650, example = 365)]
+    pub audit_log_days: i64,
+    /// Minutes without use after which a session ends (`STUFFCLOUD_SESSION_IDLE_MINUTES`).
+    #[schema(example = 480)]
+    pub session_idle_minutes: i64,
+    /// Minutes after the login at which a session ends in any case
+    /// (`STUFFCLOUD_SESSION_ABSOLUTE_HOURS`).
+    #[schema(example = 10080)]
+    pub session_max_minutes: i64,
 }
 
 /// Whether mail can be sent as far as the instance knows: the `smtp` settings exist, and a stored
@@ -67,11 +88,17 @@ async fn mail_works(state: &AppState) -> Result<bool, Problem> {
 
 async fn features_inner(state: &AppState) -> Result<Response, Problem> {
     let mail = mail_works(state).await?;
+    let timeouts = state.auth().timeouts;
     let password_min_length = state.accounts().passwords().policy().min_chars();
     Ok(Json(Features {
         mail,
         password_min_length,
         passkeys: state.passkeys().rp_id().is_some(),
+        retention: Retention {
+            audit_log_days: state.audit_retention_days(),
+            session_idle_minutes: timeouts.idle_ms / MINUTE_MS,
+            session_max_minutes: timeouts.absolute_ms / MINUTE_MS,
+        },
     })
     .into_response())
 }
@@ -180,7 +207,8 @@ mod tests {
             let state = crate::state::tests::state_with_accounts(Accounts::new(
                 passwords,
                 ProxyList::default(),
-            ));
+            ))
+            .with_audit_retention(100);
             let response = get_features(State(state)).await;
             assert_eq!(response.status(), StatusCode::OK);
             let body = axum::body::to_bytes(response.into_body(), 1024)
@@ -192,6 +220,11 @@ mod tests {
                     "mail": false,
                     "password_min_length": min_chars,
                     "passkeys": true,
+                    "retention": {
+                        "audit_log_days": 100,
+                        "session_idle_minutes": 480,
+                        "session_max_minutes": 10_080,
+                    },
                 })
             );
         }

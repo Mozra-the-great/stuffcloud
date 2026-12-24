@@ -6,6 +6,7 @@ use std::io::Read;
 
 use serde::Serialize;
 use stuffcloud_core::body::Writable;
+use stuffcloud_core::legal::Legal;
 use stuffcloud_core::list_query::Parameter;
 use stuffcloud_core::settings::{Appearance, ReservedNames, Signup, TokenLimits};
 use stuffcloud_core::smtp::Smtp;
@@ -52,8 +53,9 @@ impl Group {
 }
 
 /// Every settings group (a test compares them with the `OpenAPI` document).
-const GROUPS: [Group; 6] = [
+const GROUPS: [Group; 7] = [
     Group::new::<Appearance>(Appearance::GROUP),
+    Group::new::<Legal>(Legal::GROUP),
     Group::new::<ReservedNames>(ReservedNames::GROUP),
     Group::new::<Signup>(Signup::GROUP),
     Group::new::<Smtp>(Smtp::GROUP),

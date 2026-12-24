@@ -1,0 +1,28 @@
+{
+  "cookies": {
+    "session": "__Host-stuffcloud-session",
+    "csrf": "__Host-stuffcloud-csrf"
+  },
+  "storage": {
+    "locale": "stuffcloud.locale",
+    "season": "stuffcloud.season-decorations",
+    "tools": "stuffcloud.tools-off"
+  },
+  "cachePrefix": "stuffcloud-",
+  "retention": {
+    "audit_log_days": 365,
+    "session_idle_minutes": 480,
+    "session_max_minutes": 10080
+  },
+  "addressHours": 6,
+  "nameHours": 1,
+  "knownAddressDays": 30,
+  "knownAddresses": 16,
+  "loginStepMinutes": 5,
+  "wrongCodeHours": 24,
+  "resetLinkMinutes": 60,
+  "invitationDays": 30,
+  "tokenPrefix": 12,
+  "changesKept": 5,
+  "cleanUpMinutes": 10
+}

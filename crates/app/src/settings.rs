@@ -7,6 +7,7 @@ use axum::body::Body;
 use axum::extract::State;
 use axum::http::Request;
 use axum::response::{IntoResponse, Response};
+use stuffcloud_core::legal::Legal;
 use stuffcloud_core::settings::{Appearance, ReservedNames, Signup, TokenLimits};
 use stuffcloud_core::smtp::Smtp;
 use stuffcloud_core::tool_switches::ToolSwitches;
@@ -32,6 +33,9 @@ pub const APPEARANCE_PATH: &str = "/settings/appearance";
 
 /// Route of the `tools` group below `/api/v1`.
 pub const TOOL_SWITCHES_PATH: &str = "/settings/tools";
+
+/// Route of the `legal` group below `/api/v1`.
+pub const LEGAL_PATH: &str = "/settings/legal";
 
 /// Route of the `tokens` group below `/api/v1`.
 pub const TOKENS_SETTINGS_PATH: &str = "/settings/tokens";
@@ -416,6 +420,81 @@ pub async fn delete_tool_switches(
 ) -> Response {
     let (parts, _body) = request.into_parts();
     resource::delete::<ToolSwitches>(&state, &parts, KIND, ToolSwitches::GROUP)
+        .await
+        .unwrap_or_else(IntoResponse::into_response)
+}
+
+/// `GET /api/v1/settings/legal`.
+#[utoipa::path(
+    get,
+    path = "/api/v1/settings/legal",
+    tag = "settings",
+    operation_id = "getLegal",
+    responses(
+        (status = 200, description = "What the operator says about themselves; an empty field is not given", body = Envelope<Legal>,
+            headers(("ETag" = String, description = "Strong entity tag, for If-Match"))),
+        (status = 404, description = "Never written; no tool is switched off", body = ProblemBody, content_type = "application/problem+json"),
+    ),
+)]
+pub async fn get_legal(State(state): State<AppState>) -> Response {
+    resource::get::<Legal>(&state, KIND, Legal::GROUP)
+        .await
+        .unwrap_or_else(IntoResponse::into_response)
+}
+
+/// `PUT /api/v1/settings/legal`.
+#[utoipa::path(
+    put,
+    path = "/api/v1/settings/legal",
+    tag = "settings",
+    operation_id = "putLegal",
+    params(
+        ("dry_run" = Option<bool>, Query, description = "Validate and report the diff, change nothing"),
+        ("managed" = Option<bool>, Query, description = "Set (true) or clear (false) the mark \"managed as code\" (meta.managed); without it the mark stays as it is"),
+        ("If-Match" = Option<String>, Header, description = "Write only if the current ETag matches"),
+        ("If-None-Match" = Option<String>, Header, description = "`*`: create only"),
+    ),
+    request_body(content = Legal, description = "The full writable shape; a `meta` member is ignored"),
+    responses(
+        (status = 200, description = "Updated or unchanged (or a dry run)", body = WriteResult<Legal>),
+        (status = 201, description = "Created", body = WriteResult<Legal>),
+        (status = 400, description = "Malformed body, header or query", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 401, description = "Not authenticated", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 403, description = "Authenticated, but the account or token lacks the permission admin:settings:write (docs/api/permissions.md)", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 412, description = "If-Match / If-None-Match failed", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 413, description = "Body too large", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 415, description = "Body is not JSON", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 422, description = "Invalid fields (an unknown tool id among them), all of them listed", body = ProblemBody, content_type = "application/problem+json"),
+    ),
+)]
+pub async fn put_legal(State(state): State<AppState>, request: Request<Body>) -> Response {
+    resource::put::<Legal>(&state, request, KIND, Legal::GROUP)
+        .await
+        .unwrap_or_else(IntoResponse::into_response)
+}
+
+/// `DELETE /api/v1/settings/legal` (reset to the defaults).
+#[utoipa::path(
+    delete,
+    path = "/api/v1/settings/legal",
+    tag = "settings",
+    operation_id = "deleteLegal",
+    params(
+        ("dry_run" = Option<bool>, Query, description = "Report what would be deleted, change nothing"),
+        ("If-Match" = Option<String>, Header, description = "Delete only if the current ETag matches"),
+    ),
+    responses(
+        (status = 200, description = "Deleted (or a dry run)", body = WriteResult<Legal>),
+        (status = 400, description = "Malformed header or query", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 401, description = "Not authenticated", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 403, description = "Authenticated, but the account or token lacks the permission admin:settings:write (docs/api/permissions.md)", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 404, description = "Never written", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 412, description = "If-Match failed", body = ProblemBody, content_type = "application/problem+json"),
+    ),
+)]
+pub async fn delete_legal(State(state): State<AppState>, request: Request<Body>) -> Response {
+    let (parts, _body) = request.into_parts();
+    resource::delete::<Legal>(&state, &parts, KIND, Legal::GROUP)
         .await
         .unwrap_or_else(IntoResponse::into_response)
 }

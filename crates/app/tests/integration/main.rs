@@ -20,6 +20,7 @@ mod authz;
 mod common;
 mod conventions;
 mod ended;
+mod legal;
 mod mail;
 mod operations;
 mod passkeys;

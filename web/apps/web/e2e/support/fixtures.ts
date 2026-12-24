@@ -1,8 +1,18 @@
-import { test as base, expect, type Page, type TestInfo } from '@playwright/test';
-import { AccountApi } from './account-api.ts';
+import { test as base, expect, type Page, type Route, type TestInfo } from '@playwright/test';
+import facts from '../../src/legal/facts.json' with { type: 'json' };
+import { AccountApi, RETENTION } from './account-api.ts';
 import { createA11yGate, type A11yGate } from './a11y.ts';
 import { createAxeRunner } from './axe.ts';
-import { APPEARANCE_SETTING, NetworkRecorder, TOOLS_SETTING, type ServerLog } from './network.ts';
+import {
+  APPEARANCE_SETTING,
+  FEATURES,
+  LEGAL_PAGES,
+  LEGAL_SETTING,
+  NetworkRecorder,
+  TOOLS_SETTING,
+  type ServerLog,
+} from './network.ts';
+import { storedNames, unnamed } from './storage.ts';
 
 interface Options {
   /**
@@ -22,6 +32,11 @@ interface Options {
    */
   switchedOff: readonly string[] | 'never-written';
   /**
+   * What the operator says on `/imprint` and `/privacy` (ADR 0044). `never-written` (the default) answers
+   * `404`, as the server does before an admin wrote the group; `no-answer` fails every request.
+   */
+  legal: Readonly<Record<string, string>> | 'never-written' | 'no-answer';
+  /**
    * What the server the test runs against received (`BuildCopy.requests`), when the test has its own
    * (`serveBuildCopy`, `specs/offline.spec.ts`): the privacy rules then apply to everything that
    * reached it as well, which is how a service worker's requests are checked in Firefox, where
@@ -35,6 +50,10 @@ interface Fixtures {
   appearance: undefined;
   /** Answers the tool switches for every page of the test (`switchedOff`). */
   toolSwitches: undefined;
+  /** Answers what the two pages about the server ask (`legal`). */
+  legalPages: undefined;
+  /** What the pages leave in the browser is on the privacy page, or the test fails (A-12). */
+  storage: undefined;
   /** Every request of the test, with the privacy rules. */
   net: NetworkRecorder;
   /** Uncaught errors of the page; a test fails when there are any. */
@@ -60,6 +79,7 @@ export const test = base.extend<Fixtures & Options>({
   enforcePrivacy: [true, { option: true }],
   season: ['off', { option: true }],
   switchedOff: ['never-written', { option: true }],
+  legal: ['never-written', { option: true }],
   serverLog: [undefined, { option: true }],
 
   // The preview server has no API behind it; this stands in for the app's answer.
@@ -99,6 +119,55 @@ export const test = base.extend<Fixtures & Options>({
             }),
       );
       await use(undefined);
+    },
+    { auto: true },
+  ],
+
+  legalPages: [
+    async ({ context, baseURL, legal }, use) => {
+      const origin = originOf(baseURL);
+      const answer = (status: number, body: object): Parameters<Route['fulfill']>[0] => ({
+        status,
+        contentType: status < 400 ? 'application/json' : 'application/problem+json',
+        body: JSON.stringify(body),
+      });
+      const group =
+        legal === 'never-written'
+          ? answer(404, {
+              type: 'https://docs.example/problems.md#not-found',
+              status: 404,
+              title: 'Not Found',
+            })
+          : answer(200, { ...(legal === 'no-answer' ? {} : legal), meta: { etag: '"e2e"' } });
+      const features = answer(200, {
+        mail: false,
+        password_min_length: 12,
+        passkeys: true,
+        retention: RETENTION,
+      });
+      for (const [path, reply] of [
+        [LEGAL_SETTING, group],
+        [FEATURES, features],
+      ] as const) {
+        await context.route(`${origin}${path}`, (route) => {
+          // Only for the two pages: a request of any other page goes on as if nobody answered here.
+          if (!LEGAL_PAGES.includes(new URL(route.request().frame().url()).pathname)) {
+            return route.fallback();
+          }
+          return legal === 'no-answer' ? route.abort() : route.fulfill(reply);
+        });
+      }
+      await use(undefined);
+    },
+    { auto: true },
+  ],
+
+  storage: [
+    async ({ context, baseURL }, use) => {
+      await use(undefined);
+      const origin = originOf(baseURL);
+      const names = await storedNames(context, origin);
+      expect(unnamed(names, facts), 'left in the browser, but not on the privacy page').toEqual([]);
     },
     { auto: true },
   ],

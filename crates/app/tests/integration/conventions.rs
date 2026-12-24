@@ -527,6 +527,17 @@ fn two_documents(group: &str) -> (Value, Value) {
     };
     match group {
         "appearance" => (json!({"season": "off"}), json!({"season": "winter"})),
+        "legal" => {
+            let legal = |imprint: &str| {
+                json!({
+                    "imprint": imprint,
+                    "abuse_email": "",
+                    "privacy_additions_en": "",
+                    "privacy_additions_de": "",
+                })
+            };
+            (legal("Example Operator"), legal(""))
+        }
         "reserved-names" => (json!({"names": ["intranet"]}), json!({"names": ["wiki"]})),
         "signup" => (json!({"mode": "open"}), json!({"mode": "invite-only"})),
         "smtp" => (smtp(25), smtp(2525)),

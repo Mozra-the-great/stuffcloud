@@ -98,6 +98,9 @@ permission; it grants only what it has itself (A-08, ADR 0023).
 | DELETE | `/api/v1/settings/appearance` | `admin:settings:write` |
 | GET | `/api/v1/settings/appearance` | public |
 | PUT | `/api/v1/settings/appearance` | `admin:settings:write` |
+| DELETE | `/api/v1/settings/legal` | `admin:settings:write` |
+| GET | `/api/v1/settings/legal` | public |
+| PUT | `/api/v1/settings/legal` | `admin:settings:write` |
 | DELETE | `/api/v1/settings/reserved-names` | `admin:settings:write` |
 | GET | `/api/v1/settings/reserved-names` | public |
 | PUT | `/api/v1/settings/reserved-names` | `admin:settings:write` |

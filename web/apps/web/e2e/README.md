@@ -52,6 +52,10 @@ Their texts are in `e2e/app/messages.ts`.
   `test.use({ season: 'christmas' })` (any choice) or `'never-written'` (a `404`: the default `auto`, with
   `page.clock` fixing the day; `specs/season.spec.ts`).
   Those tests switch the enforcement off with `test.use({ enforcePrivacy: false })`; nothing else should.
+- **Pages about the server.** The fixture answers what `/privacy` and `/imprint` read (`GET /api/v1/settings/legal` and `/api/v1/features`;
+  only these two pages may ask): `test.use({ legal: { ... } })` sets the texts of the operator, `'no-answer'` fails the requests.
+- **What stays in the browser.** After every test the names of all cookies, storage keys, caches and databases are compared with
+  `src/legal/facts.json`, the list of the privacy page (ADR 0044). A new one fails until the page names it.
 - **Tool switches.** The fixture answers `GET /api/v1/settings/tools` with a `404` (none is off); `test.use({ switchedOff: ['jwt'] })`
   switches tools off for a visitor (`specs/tool-switches.spec.ts`).
 - Call `a11y.check(page, '<state>')` after each state a test puts on screen. It runs axe

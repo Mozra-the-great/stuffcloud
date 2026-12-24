@@ -93,6 +93,12 @@ export const ADMIN_PAGES: readonly AdminPage[] = [
     load: () => import('./pages/ToolSwitches.svelte'),
   },
   {
+    id: 'legal',
+    title: 'admin.legal.title',
+    about: 'admin.legal.about',
+    load: () => import('./pages/Legal.svelte'),
+  },
+  {
     id: 'audit',
     title: 'admin.audit.title',
     about: 'admin.audit.about',

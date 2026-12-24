@@ -104,6 +104,16 @@ describe('what the provider sent back', () => {
     expect(takeReturned()).toEqual({ kind: 'nothing' });
   });
 
+  it('is taken out by replacing the entry, with nothing of it in the title', () => {
+    const replaced: unknown[][] = [];
+    const win = {
+      location: { pathname: '/login/oidc', search: '?x=1' },
+      history: { state: { kept: true }, replaceState: (...args: unknown[]) => replaced.push(args) },
+    } as unknown as Window;
+    expect(takeReturned(win)).toEqual({ kind: 'nothing' });
+    expect(replaced).toEqual([[{ kept: true }, '', '/login/oidc']]);
+  });
+
   it('may have no issuer', () => {
     expect(at(`?code=c0de&state=${STATE}`)).toEqual({ kind: 'answer', answer: ANSWER });
   });

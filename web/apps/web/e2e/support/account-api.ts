@@ -22,6 +22,12 @@ export const ALICE = {
 export const INVITATION = 'ab'.repeat(32);
 export const RESET_LINK = 'cd'.repeat(32);
 
+/** What the provider of single sign-on sends back: the state of the mock's one open sign-in, and a code. */
+export const PROVIDER_STATE = '5a'.repeat(32);
+export const PROVIDER_CODE = 'c0de_from-the-provider';
+/** The ticket of somebody who has to choose a login name. */
+export const NAME_TICKET = '6b'.repeat(32);
+
 /** The secrets of an API token: the first one, and the one a rotation makes. */
 export const API_SECRET = `sct_${'ef'.repeat(32)}`;
 export const NEXT_API_SECRET = `sct_${'9a'.repeat(32)}`;
@@ -137,6 +143,36 @@ export interface MockPerson {
   readonly former?: boolean;
 }
 
+/** The address of the app of the mock, as the zones see it. */
+const APP_HOST = 'stuff.example.org';
+
+/** A zone that sites are hosted on. */
+export interface MockZone {
+  readonly settings: Body<'Zone'>;
+  readonly version: number;
+  readonly managed?: boolean;
+}
+
+/** A site in a zone; the server lists it when a change would strand it. */
+export interface MockSite {
+  readonly zone: string;
+  readonly name: string;
+  readonly visibility: Body<'Visibility'>;
+}
+
+/** The settings of a zone nobody has changed. */
+export const ZONE: Body<'Zone'> = {
+  sub_level: null,
+  enabled: true,
+  hosting_roles: ['user', 'moderator', 'admin'],
+  hosting_accounts: null,
+  anonymous_hosting: false,
+  public_sites: false,
+  reserved_names: [],
+  interstitial: true,
+  dns_provider: null,
+};
+
 /** A row of the audit log. */
 export type MockEntry = Body<'AuditRow'>;
 
@@ -187,6 +223,9 @@ export class AccountApi {
     },
   ];
   peoplePerPage = 50;
+  /** The zones by domain, and the sites in them. */
+  readonly zones = new Map<string, MockZone>();
+  sites: MockSite[] = [];
   /** The API tokens of all accounts. */
   tokens: MockToken[] = [];
   /** The audit log, newest first, and how many of its rows the server looks at for one answer. */
@@ -206,6 +245,13 @@ export class AccountApi {
   changes: Body<'SignInChanges'>['changes'] = [];
   /** Whether the instance has passkeys at its address. */
   passkeysOffered = true;
+  /** What the sign-in through a provider is called; `undefined`: there is none. */
+  provider: string | undefined = undefined;
+  /** Whether the person at the provider is new here and their name, here `alice`, is taken. */
+  newcomer = false;
+  /** Whether a sign-in through the provider is open; an answer uses it up. */
+  providerOpen = false;
+  #nameTries = 0;
   /** Whether the account can sign in without its passkeys. */
   hasPassword = true;
   /** The ceremonies that were started, with the challenge of those that are still open. */
@@ -320,6 +366,9 @@ export class AccountApi {
     if (/^[A-Z]+ \/admin\/(?:audit|invitations|service-accounts|tokens|users)\b/.test(operation)) {
       return this.#administer(operation, request);
     }
+    if (/^[A-Z]+ \/zones(?:\/|$)/.test(operation)) {
+      return this.#zone(operation, request);
+    }
     if (/^[A-Z]+ \/tokens(?:\/|$)/.test(operation)) {
       return this.#ownTokens(operation, request);
     }
@@ -336,6 +385,7 @@ export class AccountApi {
             mail: this.mail,
             password_min_length: 12,
             passkeys: this.passkeysOffered,
+            ...(this.provider === undefined ? {} : { oidc: this.provider }),
           } satisfies Body<'Features'>,
         };
       case 'GET /account':
@@ -365,6 +415,10 @@ export class AccountApi {
         return this.#change(
           request.postDataJSON() as { current_password: string; new_password: string },
         );
+      case 'POST /auth/oidc/options':
+      case 'POST /auth/oidc':
+      case 'POST /auth/oidc/account':
+        return this.#throughProvider(operation, request);
       case 'POST /auth/login':
         return this.#login(request.postDataJSON() as components['schemas']['LoginRequest']);
       case 'POST /auth/login/second-factor':
@@ -485,6 +539,145 @@ export class AccountApi {
       return this.#revokeAll(first, request);
     }
     return this.#changeToken(method, first, name, rotate !== undefined, request);
+  }
+
+  #siteBase(domain: string, { sub_level: label }: Body<'Zone'>): string {
+    return label === null ? domain : `${label}.${domain}`;
+  }
+
+  #zoneDocument(domain: string, { settings, version, managed }: MockZone): object {
+    const base = this.#siteBase(domain, settings);
+    const others = [...this.zones]
+      .filter(([other]) => other !== domain)
+      .map(([other, zone]) => ['zone', this.#siteBase(other, zone.settings)] as const);
+    return {
+      ...settings,
+      meta: {
+        id: domain,
+        domain,
+        site_base: base,
+        derived_names: [['app', APP_HOST] as const, ...others]
+          .filter(([, address]) => address.endsWith(`.${base}`))
+          .map(([from, address]) => ({
+            name: address
+              .slice(0, -base.length - 1)
+              .split('.')
+              .at(-1),
+            from,
+            address,
+          })),
+        etag: `"z${String(version)}"`,
+        created_at: '2026-12-20T12:00:00Z',
+        updated_at: '2026-12-20T12:00:00Z',
+        ...(managed === true ? { managed } : {}),
+      },
+    };
+  }
+
+  /** The sites a change of the zone strands (`after`: nothing for a delete), or `undefined` for none. */
+  #stranded(domain: string, after: Body<'Zone'> | undefined): Answer | undefined {
+    const before = this.zones.get(domain)?.settings;
+    const base = after === undefined ? undefined : this.#siteBase(domain, after);
+    const found = this.sites.flatMap((site) => {
+      const { settings = ZONE } = this.zones.get(site.zone) ?? {};
+      const address = `${site.name}.${this.#siteBase(site.zone, settings)}`;
+      const own = site.zone === domain;
+      const reasons: readonly (readonly [Body<'StrandingReason'>, boolean])[] = [
+        ['zone_deleted', own && after === undefined],
+        ['sub_level', own && after !== undefined && before?.sub_level !== after.sub_level],
+        ['public_sites', own && after?.public_sites === false && site.visibility === 'public'],
+        ['reserved_name', own && after?.reserved_names.includes(site.name) === true],
+        ['nested_zone', !own && (base === address || base?.endsWith(`.${address}`) === true)],
+      ];
+      return reasons
+        .filter(([, applies]) => applies)
+        .map(([reason]) => ({ address, ...site, reason }));
+    });
+    if (found.length === 0) {
+      return undefined;
+    }
+    const { body, ...rest } = problem(409, 'stranded-sites');
+    return {
+      ...rest,
+      body: {
+        ...(body as object),
+        affected_sites: { total: found.length, sites: found.slice(0, 100) },
+      },
+    };
+  }
+
+  /** The zones (ADR 0047), with the refusals the page has a text for. */
+  #zone(operation: string, request: Request): Answer {
+    if (!this.signedIn) {
+      return problem(401, 'unauthenticated');
+    }
+    if (this.role !== 'admin') {
+      return problem(403, 'forbidden');
+    }
+    const [method = '', path = ''] = operation.split(' ');
+    const domain = path.split('/')[2] ?? '';
+    if (method === 'GET') {
+      const list = [...this.zones].toSorted(([one], [other]) => (one < other ? -1 : 1));
+      return {
+        status: 200,
+        body: { zones: list.map(([name, zone]) => this.#zoneDocument(name, zone)) },
+      };
+    }
+    const headers = request.headers();
+    const stored = this.zones.get(domain);
+    const [match, noneMatch] = [headers['if-match'], headers['if-none-match']];
+    if ((match === undefined) === (noneMatch === undefined)) {
+      throw new Error('a write of a zone names the version it is based on, one way');
+    }
+    const dry = new URL(request.url()).searchParams.get('dry_run') === 'true';
+    const wanted = method === 'DELETE' ? undefined : (request.postDataJSON() as Body<'Zone'>);
+    if (wanted !== undefined && !/^(?:[a-z0-9-]+\.)+[a-z][a-z0-9-]*$/.test(domain)) {
+      return problem(400, 'bad-request');
+    }
+    const logins = [...this.people.map(({ login }) => login), ...this.services.keys()];
+    const unknown = (wanted?.hosting_accounts ?? []).findIndex((one) => !logins.includes(one));
+    if (unknown >= 0) {
+      return wrongField(`hosting_accounts/${String(unknown)}`);
+    }
+    if (
+      match === undefined
+        ? stored !== undefined
+        : stored === undefined || match !== `"z${String(stored.version)}"`
+    ) {
+      return problem(412, 'precondition-failed');
+    }
+    if (
+      wanted !== undefined &&
+      [...this.zones].some(
+        ([other, zone]) =>
+          other !== domain &&
+          this.#siteBase(other, zone.settings) === this.#siteBase(domain, wanted),
+      )
+    ) {
+      return problem(409, 'conflict');
+    }
+    const stranded = this.#stranded(domain, wanted);
+    if (stranded !== undefined) {
+      return stranded;
+    }
+    if (wanted === undefined) {
+      if (!dry) {
+        this.zones.delete(domain);
+      }
+      return { status: 200, body: { result: 'deleted', dry_run: dry, diff: [] } };
+    }
+    const unchanged = JSON.stringify(wanted) === JSON.stringify(stored?.settings);
+    const next: MockZone = unchanged
+      ? { version: 1, ...stored, settings: wanted }
+      : { ...stored, settings: wanted, version: (stored?.version ?? 0) + 1 };
+    if (!dry) {
+      this.zones.set(domain, next);
+    }
+    const result = stored === undefined ? 'created' : unchanged ? 'unchanged' : 'updated';
+    return {
+      status: result === 'created' && !dry ? 201 : 200,
+      body: { result, dry_run: dry, diff: [], resource: this.#zoneDocument(domain, next) },
+    };
   }
 
   /** The number of an account, as the audit log has it. */
@@ -1070,6 +1263,57 @@ export class AccountApi {
       };
     }
     return this.#enter({});
+  }
+
+  /** The sign-in through a provider (ADR 0043). The address it names is the way back, as if the provider had answered at once. */
+  #throughProvider(operation: string, request: Request): Answer {
+    if (this.provider === undefined) {
+      return problem(409, 'oidc-not-configured');
+    }
+    if (operation === 'POST /auth/oidc/options') {
+      this.providerOpen = true;
+      const query = new URLSearchParams({
+        state: PROVIDER_STATE,
+        code: PROVIDER_CODE,
+        iss: 'https://id.example.com/',
+      });
+      return {
+        status: 200,
+        body: {
+          authorization_url: `${this.#origin}/login/oidc?${query.toString()}`,
+          expires_at: '2026-12-22T12:10:00Z',
+        } satisfies Body<'ProviderRedirect'>,
+      };
+    }
+    if (operation === 'POST /auth/oidc/account') {
+      const { ticket, login } = request.postDataJSON() as Body<'ProviderAccountRequest'>;
+      if (ticket !== NAME_TICKET || this.#nameTries === 0) {
+        return problem(401, 'invalid-credentials');
+      }
+      if (!/^[a-z0-9][a-z0-9._-]{1,30}[a-z0-9]$/.test(login)) {
+        return wrongField('login');
+      }
+      this.#nameTries -= 1;
+      return login === ALICE.login ? wrongField('login', 'taken') : this.#enter({});
+    }
+    const { state, code } = request.postDataJSON() as Body<'ProviderAnswer'>;
+    const open = this.providerOpen;
+    this.providerOpen = false;
+    if (!open || state !== PROVIDER_STATE || code !== PROVIDER_CODE) {
+      return problem(401, 'invalid-credentials');
+    }
+    if (!this.newcomer) {
+      return this.#enter({});
+    }
+    this.#nameTries = 5;
+    return {
+      status: 202,
+      body: {
+        ticket: NAME_TICKET,
+        taken: ALICE.login,
+        expires_at: '2026-12-22T12:10:00Z',
+      } satisfies Body<'NameRequired'>,
+    };
   }
 
   #profile(): Answer {

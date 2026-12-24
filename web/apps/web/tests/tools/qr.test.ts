@@ -112,6 +112,18 @@ async function picked(): Promise<HTMLImageElement> {
 }
 
 /**
+ * Waits until the page shows a code of `text`. `picked` is not enough after typing into several fields: a
+ * pause between two keys that is longer than the one the tool waits for (a busy machine) shows the code of
+ * what was typed so far (#381).
+ */
+async function codeOf(text: string): Promise<void> {
+  await waitFor(() => {
+    expect(picture()).not.toBeNull();
+    expect(content()).toBe(text);
+  });
+}
+
+/**
  * Waits until the page shows the code of `text` in this style and level. A choice shows only after the
  * pause of the tool, so until then the picture is the one of the choice before; "another picture than
  * before" can be the one of a choice in between (#381).
@@ -354,8 +366,7 @@ describe('a Wi-Fi code', () => {
     await user.type(screen.getByRole('textbox', { name: 'Network name (SSID)' }), 'Home');
     expect(screen.getByText('Enter the password, or choose “No password”.')).toBeTruthy();
     await user.type(screen.getByRole('textbox', { name: 'Password' }), 'secret123');
-    await picked();
-    expect(content()).toBe('WIFI:T:WPA;S:Home;P:secret123;;');
+    await codeOf('WIFI:T:WPA;S:Home;P:secret123;;');
     await user.click(screen.getByRole('checkbox', { name: 'The network is hidden' }));
     await waitFor(() => {
       expect(content()).toBe('WIFI:T:WPA;S:Home;P:secret123;H:true;;');
@@ -369,8 +380,7 @@ describe('a Wi-Fi code', () => {
     await user.type(screen.getByRole('textbox', { name: 'Network name (SSID)' }), 'Guests');
     await user.selectOptions(screen.getByRole('combobox', { name: 'Security' }), 'nopass');
     expect(screen.queryByRole('textbox', { name: 'Password' })).toBeNull();
-    await picked();
-    expect(content()).toBe('WIFI:T:nopass;S:Guests;;');
+    await codeOf('WIFI:T:nopass;S:Guests;;');
   });
 
   it('marks a network name that is longer than 32 bytes', async () => {
@@ -392,10 +402,9 @@ describe('a Wi-Fi code', () => {
     await chooseWifi(user);
     await user.type(screen.getByRole('textbox', { name: 'Network name (SSID)' }), 'My;Net');
     await user.type(screen.getByRole('textbox', { name: 'Password' }), 'p:a"s,s');
-    await picked();
+    await codeOf(String.raw`WIFI:T:WPA;S:My\;Net;P:p\:a\"s\,s;;`);
     const built = buildQr(content(), { style: 'stuffcloud', ecc: 'H' });
     expect(built.ok && decodeScene(built.code.scene)).toBe(content());
-    expect(content()).toBe(String.raw`WIFI:T:WPA;S:My\;Net;P:p\:a\"s\,s;;`);
   });
 });
 
@@ -410,8 +419,7 @@ describe('a contact code', () => {
     await user.type(screen.getByRole('textbox', { name: 'First name' }), 'Ada');
     await user.type(screen.getByRole('textbox', { name: 'Last name' }), 'Lovelace');
     await user.type(screen.getByRole('textbox', { name: 'E-mail' }), 'ada@example.org');
-    await picked();
-    expect(content()).toBe(
+    await codeOf(
       [
         'BEGIN:VCARD',
         'VERSION:3.0',

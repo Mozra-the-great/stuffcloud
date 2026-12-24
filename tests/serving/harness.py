@@ -1,0 +1,301 @@
+"""A real Caddy with docker/caddy/serving.caddy, made-up sites and stubs for `edge` and `app` (H-03, ADR 0049).
+
+Standard library only. `STUFFCLOUD_CADDY` is the program (default: `caddy`), or `STUFFCLOUD_CADDY_IMAGE` a container
+image that has it (CI: the image of the dev stack, so the version is the pinned one).
+"""
+from __future__ import annotations
+
+import http.client
+import http.server
+import os
+import pathlib
+import random
+import re
+import shutil
+import socket
+import subprocess
+import tempfile
+import threading
+import time
+from collections.abc import Iterator, Mapping
+from dataclasses import dataclass, field
+
+REPO = pathlib.Path(__file__).resolve().parents[2]
+SERVING = REPO / "docker/caddy/serving.caddy"
+DOCUMENT = (REPO / "docs/security/hosting.md").read_text(encoding="utf-8")
+
+BASE = "example.org"
+APP_HOST = "stuff.example.org"
+APP_ORIGIN = f"https://{APP_HOST}"
+# The address of the tunnel connector in these tests: the one peer whose word about the client counts.
+CONNECTOR = "127.0.0.2"
+
+# docs/security/hosting.md, section 6: "every other response header must be on the short list of neutral ones".
+NEUTRAL = {
+    "content-type", "content-length", "date", "etag", "last-modified", "accept-ranges", "content-range",
+    "content-encoding", "vary", "location", "retry-after", "allow", "content-disposition", "alt-svc",
+}
+
+
+# ── The document ──────────────────────────────────────────────────────────────────────────
+
+
+def _block(info: str) -> dict[str, str]:
+    parts = DOCUMENT.split(f"\n```{info}\n")
+    if len(parts) != 2:
+        raise AssertionError(f"docs/security/hosting.md must have exactly one block {info!r}")
+    lines = parts[1].split("\n```")[0].splitlines()
+    return {name.lower(): value for name, value in (line.split(": ", 1) for line in lines)}
+
+
+def header_set(name: str, listener: str = "lan", protected: bool = False) -> dict[str, str]:
+    """The header set `name` as a listener has to send it, names in lower case."""
+    found = _block(f"http headers:{name}")
+    if protected:
+        found |= _block("http override:protected")
+    ancestors = f"'self' {APP_ORIGIN}" if listener == "lan" else "'self'"
+    return {key: value.replace("{frame_ancestors}", ancestors) for key, value in found.items()}
+
+
+@dataclass(frozen=True)
+class Row:
+    """A row of the content-type table."""
+
+    extensions: tuple[str, ...]
+    content_type: str
+    anonymous: str
+    account: str
+
+
+def content_types() -> list[Row]:
+    table = DOCUMENT.split("<!-- content-types:start -->")[1].split("<!-- content-types:end -->")[0]
+    rows = []
+    for line in table.splitlines():
+        if line.startswith("| `"):
+            cells = [cell.strip() for cell in line.split("|")]
+            rows.append(Row(tuple(cells[1].strip("`").split()), cells[2].strip("`"), cells[3], cells[4]))
+    return rows
+
+
+# ── Requests ──────────────────────────────────────────────────────────────────────────────
+
+
+@dataclass(frozen=True)
+class Answer:
+    status: int
+    headers: tuple[tuple[str, str], ...]
+    body: bytes
+
+    def get(self, name: str) -> str | None:
+        values = [value for key, value in self.headers if key.lower() == name.lower()]
+        return ", ".join(values) if values else None
+
+    def policy(self) -> dict[str, str]:
+        """Every header that is not neutral, names in lower case. A repeated one would show as joined."""
+        names = {key.lower() for key, _ in self.headers} - NEUTRAL
+        return {name: self.get(name) or "" for name in names}
+
+    def comparable(self) -> tuple[object, ...]:
+        """Everything but the date."""
+        return self.status, tuple(pair for pair in self.headers if pair[0].lower() != "date"), self.body
+
+
+def ask(
+    port: int, host: str, target: str = "/", method: str = "GET", headers: Mapping[str, str] | None = None,
+    body: bytes = b"", source: str = "127.0.0.1",
+) -> Answer:
+    """One request, sent exactly as given: no library cleans the target or the host."""
+    lines = [f"{method} {target} HTTP/1.1", f"Host: {host}"]
+    lines += [f"{name}: {value}" for name, value in (headers or {}).items()]
+    if body:
+        lines.append(f"Content-Length: {len(body)}")
+    with socket.create_connection(("127.0.0.1", port), timeout=10, source_address=(source, 0)) as connection:
+        connection.sendall("\r\n".join(lines).encode("utf-8") + b"\r\n\r\n" + body)
+        reply = http.client.HTTPResponse(connection, method=method)
+        reply.begin()
+        return Answer(reply.status, tuple(reply.getheaders()), reply.read())
+
+
+# ── Stubs ─────────────────────────────────────────────────────────────────────────────────
+
+
+@dataclass(frozen=True)
+class Received:
+    method: str
+    target: str
+    headers: tuple[tuple[str, str], ...]
+    body: bytes
+
+    def get(self, name: str) -> str | None:
+        values = [value for key, value in self.headers if key.lower() == name.lower()]
+        return ", ".join(values) if values else None
+
+
+class Stub:
+    """An HTTP server that keeps what it got. `edge` lets a visitor with the cookie `PASS` in."""
+
+    PASS = "__Host-stuffcloud-site=right"
+
+    def __init__(self, kind: str) -> None:
+        self.received: list[Received] = []
+        stub = self
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            protocol_version = "HTTP/1.1"
+
+            def _answer(self) -> None:
+                body = self.rfile.read(int(self.headers.get("Content-Length", "0")))
+                stub.received.append(Received(self.command, self.path, tuple(self.headers.items()), body))
+                status, headers, text = stub.edge(self.path, self.headers) if kind == "edge" else stub.app()
+                self.send_response(status)
+                for name, value in headers.items():
+                    self.send_header(name, value)
+                self.send_header("Content-Length", str(len(text)))
+                self.end_headers()
+                if self.command != "HEAD":
+                    self.wfile.write(text)
+
+            do_GET = do_POST = do_HEAD = do_PUT = do_DELETE = do_OPTIONS = do_PATCH = _answer  # noqa: N815
+
+            def log_message(self, format: str, *args: object) -> None:  # noqa: A002
+                pass
+
+        self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.server.daemon_threads = True
+        self.port = self.server.server_address[1]
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+
+    def edge(self, target: str, headers: Mapping[str, str]) -> tuple[int, dict[str, str], bytes]:
+        page = {**header_set("page-form"), "Content-Type": "text/html; charset=utf-8", "Via": "stub"}
+        if target == "/authorize":
+            if headers.get("Cookie") == self.PASS:
+                return 204, {"X-Stub": "must not reach the visitor"}, b""
+            return 401, page, b"<title>password</title>"
+        if target == "/.stuffcloud/unlock":
+            return 303, {**page, "Location": "/", "Set-Cookie": f"{self.PASS}; Path=/; Secure; HttpOnly"}, b""
+        return 200, page, b"<title>form</title>"
+
+    def app(self) -> tuple[int, dict[str, str], bytes]:
+        return 200, {"Content-Type": "application/json", "Content-Security-Policy": "default-src 'none'"}, b"{}"
+
+    def close(self) -> None:
+        self.server.shutdown()
+        self.server.server_close()
+
+
+# ── Caddy ─────────────────────────────────────────────────────────────────────────────────
+
+
+def free_ports(count: int) -> list[int]:
+    """Different free ports below the range from which Linux takes ports itself, so nothing else gets one meanwhile."""
+    found: list[int] = []
+    for port in random.sample(range(20_000, 32_000), 1_000):
+        with socket.socket() as probe:
+            try:
+                probe.bind(("127.0.0.1", port))
+            except OSError:
+                continue
+        found.append(port)
+        if len(found) == count:
+            return found
+    raise AssertionError("no free ports")
+
+
+@dataclass
+class Stack:
+    """Caddy, its stubs and its files. `site` and `file` add to them while it runs."""
+
+    root: pathlib.Path = field(default_factory=lambda: pathlib.Path(tempfile.mkdtemp(prefix="stuffcloud-serving-")))
+
+    def __post_init__(self) -> None:
+        self.files, self.routes, self.web = (self.root / name for name in ("files", "routes", "web"))
+        for directory in (self.files, self.routes / BASE, self.web / "assets"):
+            directory.mkdir(parents=True)
+        self.edge_lan, self.edge_tunnel, self.app = Stub("edge"), Stub("edge"), Stub("app")
+        # Nobody listens at `dead`: `edge` that is not running.
+        self.lan, self.tunnel, self.lan_without_edge, self.dead = free_ports(4)
+        config = self.root / "Caddyfile"
+        config.write_text(self._caddyfile(), encoding="utf-8", newline="\n")
+        self.log = (self.root / "caddy.log").open("wb")
+        self.process = subprocess.Popen(self._command(config), stdout=self.log, stderr=subprocess.STDOUT)
+        self._wait()
+
+    def _caddyfile(self) -> str:
+        return f"""
+{{
+	admin off
+	auto_https off
+	persist_config off
+	default_bind 127.0.0.1
+	servers 127.0.0.1:{self.tunnel} {{
+		trusted_proxies static {CONNECTOR}/32
+		client_ip_headers Cf-Connecting-Ip
+	}}
+}}
+import {SERVING}
+http://{APP_HOST}:{self.lan} {{
+	import stuffcloud_app {self.web} 127.0.0.1:{self.app.port}
+}}
+http://:{self.lan} {{
+	import stuffcloud_sites_lan {self.files} {self.routes} 127.0.0.1:{self.edge_lan.port} {APP_ORIGIN}
+}}
+http://:{self.lan_without_edge} {{
+	import stuffcloud_sites_lan {self.files} {self.routes} 127.0.0.1:{self.dead} {APP_ORIGIN}
+}}
+http://:{self.tunnel} {{
+	import stuffcloud_sites_tunnel {self.files} {self.routes} 127.0.0.1:{self.edge_tunnel.port}
+}}
+"""
+
+    def _command(self, config: pathlib.Path) -> list[str]:
+        run = ["run", "--adapter", "caddyfile", "--config", str(config)]
+        image = os.environ.get("STUFFCLOUD_CADDY_IMAGE")
+        if image is None:
+            return [os.environ.get("STUFFCLOUD_CADDY", "caddy"), *run]
+        user = f"{os.getuid()}:{os.getgid()}"
+        return [
+            "docker", "run", "--rm", "--network", "host", "--user", user, "--read-only", "--cap-drop", "ALL",
+            "--security-opt", "no-new-privileges:true", "--volume", f"{self.root}:{self.root}:ro",
+            "--volume", f"{SERVING}:{SERVING}:ro", "--entrypoint", "caddy", image, *run,
+        ]
+
+    def _wait(self) -> None:
+        deadline = time.monotonic() + 30
+        while True:
+            try:
+                ask(self.tunnel, "ready.invalid")
+                return
+            except OSError:
+                if self.process.poll() is not None or time.monotonic() > deadline:
+                    text = (self.root / "caddy.log").read_text(encoding="utf-8")
+                    self.close()
+                    raise AssertionError(f"Caddy did not start:\n{text[-3000:]}") from None
+                time.sleep(0.05)
+
+    def close(self) -> None:
+        self.process.terminate()
+        self.process.wait(timeout=30)
+        self.log.close()
+        for stub in (self.edge_lan, self.edge_tunnel, self.app):
+            stub.close()
+        shutil.rmtree(self.root, ignore_errors=True)
+
+    # What `app` will do (part 2 of H-03): files first, then the file that switches the site on.
+
+    def file(self, name: str, path: str, content: bytes = b"content", base: str = BASE) -> None:
+        target = self.files / base / name / path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(content)
+
+    def site(self, name: str, kind: str, base: str = BASE) -> None:
+        self.file(name, "index.html", f"<title>{name}</title>".encode(), base)
+        (self.routes / base).mkdir(exist_ok=True)
+        (self.routes / base / f"{name}.{kind}").touch()
+
+    def received(self) -> list[Received]:
+        return [*self.edge_lan.received, *self.edge_tunnel.received, *self.app.received]
+
+
+def tags(html: bytes) -> Iterator[str]:
+    """The names of the start tags of a page."""
+    return iter(re.findall(r"<([a-z0-9]+)", html.decode("utf-8")))

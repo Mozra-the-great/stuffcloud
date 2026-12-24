@@ -39,6 +39,12 @@ interface Fixtures {
   net: NetworkRecorder;
   /** Uncaught errors of the page; a test fails when there are any. */
   pageErrors: string[];
+  /**
+   * What the Content-Security-Policy of the app (docs/security/hosting.md, section 6.5) refused to a page. A test
+   * fails when there is anything it did not take out of the list: a tool that breaks a rule would otherwise
+   * only look different. Violations inside a worker are not reported to the page.
+   */
+  refused: string[];
   a11y: A11yGate;
   /**
    * The mocked API for a spec of the account pages (`account-api.ts`). A test that asks for it may see
@@ -135,6 +141,29 @@ export const test = base.extend<Fixtures & Options>({
       await use(errors);
       context.off('page', listen);
       expect(errors, 'uncaught errors in the page').toEqual([]);
+    },
+    { auto: true },
+  ],
+
+  refused: [
+    async ({ context }, use) => {
+      const refused: string[] = [];
+      await context.exposeBinding('__cspRefused', (_source, text: string) => {
+        refused.push(text);
+      });
+      await context.addInitScript(() => {
+        document.addEventListener('securitypolicyviolation', (event) => {
+          // An inline style or script of the page names its element. One in a document that is not on screen
+          // names none: axe parses a stylesheet in such a document when it is still loading.
+          if (event.blockedURI === 'inline' && event.target === document) {
+            return;
+          }
+          const report = (globalThis as { __cspRefused?: (text: string) => void }).__cspRefused;
+          report?.(`${event.effectiveDirective} ${event.blockedURI}`);
+        });
+      });
+      await use(refused);
+      expect(refused, 'refused by the Content-Security-Policy').toEqual([]);
     },
     { auto: true },
   ],

@@ -1,0 +1,542 @@
+"""Headers, content types and isolation of the serving layer against a real Caddy (H-03, #47, ADR 0049).
+
+    STUFFCLOUD_CADDY=/path/to/caddy python3 -m unittest discover -s tests/serving
+
+What is expected comes from the tables of docs/security/hosting.md, read here on their own: the configuration under test is
+generated from `stuffcloud-core`, which has its own test against the same document.
+"""
+from __future__ import annotations
+
+import itertools
+import os
+import threading
+import time
+import unittest
+from urllib.parse import quote
+
+from harness import APP_HOST, APP_ORIGIN, BASE, CONNECTOR, Answer, Row, Stack, Stub, ask, content_types, header_set, tags
+
+INTERNAL = ("internal-anonymous", "internal-account", "internal-anonymous-protected", "internal-account-protected")
+PUBLIC = ("public-account", "public-account-protected")
+ENTRY = {"Sec-Fetch-Dest": "document", "Sec-Fetch-Mode": "navigate", "Sec-Fetch-Site": "none"}
+PASS = {"Cookie": Stub.PASS}
+# Headers that pretend to be a proxy, a tunnel or another request.
+FORGED = {
+    "X-Forwarded-For": "192.0.2.66",
+    "X-Forwarded-Host": f"internal-account.{BASE}",
+    "X-Forwarded-Proto": "https",
+    "X-Forwarded-Port": "443",
+    "X-Forwarded-Uri": "/other",
+    "X-Forwarded-Method": "POST",
+    "X-Forwarded-Server": APP_HOST,
+    "Forwarded": f"for=192.0.2.66;host=internal-account.{BASE};proto=https",
+    "X-Real-Ip": "192.0.2.66",
+    "True-Client-Ip": "192.0.2.66",
+    "Cf-Connecting-Ip": "192.0.2.66",
+    "Cf-Ray": "0123456789abcdef-XXX",
+    "Cf-Visitor": '{"scheme":"https"}',
+    "Cf-Warp-Tag-Id": "tunnel",
+    "X-Original-Url": "/authorize",
+    "X-Rewrite-Url": "/authorize",
+    "X-Original-Host": f"internal-account.{BASE}",
+}
+
+
+def host(name: str, base: str = BASE) -> str:
+    return f"{name}.{base}"
+
+
+class ServingTest(unittest.TestCase):
+    stack: Stack
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.stack = Stack()
+        cls.addClassCleanup(cls.stack.close)
+        for kind in (*INTERNAL, *PUBLIC):
+            cls.stack.site(kind, kind)
+            cls.stack.file(kind, "dir/index.html", b"<title>dir</title>")
+            cls.stack.file(kind, "empty/file.txt")
+            cls.stack.file(kind, "style.css", b"body { margin: 0 } " * 200)
+        (cls.stack.web / "index.html").write_bytes(b"<title>app</title>")
+        (cls.stack.web / "sw.js").write_bytes(b"worker")
+        (cls.stack.web / "assets/a-1.js").write_bytes(b"script")
+        (cls.stack.root / "outside.txt").write_bytes(b"outside")
+
+    def lan(self, name: str, target: str = "/", **options: object) -> Answer:
+        return ask(self.stack.lan, host(name), target, **options)  # type: ignore[arg-type]
+
+    def tunnel(self, name: str, target: str = "/", **options: object) -> Answer:
+        return ask(self.stack.tunnel, host(name), target, **options)  # type: ignore[arg-type]
+
+    def assert_page(self, answer: Answer, status: int, message: str = "") -> None:
+        self.assertEqual(answer.status, status, message)
+        self.assertEqual(answer.policy(), header_set("page"), message)
+
+    def listeners(self, kind: str) -> list[tuple[str, int]]:
+        found = [("lan", self.stack.lan)]
+        if kind in PUBLIC:
+            found.append(("tunnel", self.stack.tunnel))
+        return found
+
+
+class HeaderTest(ServingTest):
+    def test_every_answer_of_a_site_has_exactly_the_set_of_its_class(self) -> None:
+        for kind in (*INTERNAL, *PUBLIC):
+            for listener, port in self.listeners(kind):
+                name = "site-anonymous" if "anonymous" in kind else "site-account"
+                expected = header_set(name, listener, protected=kind.endswith("-protected"))
+                first = ask(port, host(kind), headers=PASS)
+                tag = first.get("ETag") or ""
+                cases = {
+                    "page": (200, "/", {}),
+                    "named index": (200, "/index.html", {}),
+                    "folder": (200, "/dir/", {}),
+                    "folder without its slash": (308, "/dir", {}),
+                    "file with a query": (200, "/style.css?v=1", {}),
+                    "part": (206, "/style.css", {"Range": "bytes=0-3"}),
+                    "impossible part": (416, "/style.css", {"Range": "bytes=999999-"}),
+                    "unchanged": (304, "/", {"If-None-Match": tag}),
+                    "changed": (412, "/", {"If-Match": '"other"'}),
+                    "compressed": (200, "/style.css", {"Accept-Encoding": "gzip"}),
+                }
+                for (label, (status, target, headers)), method in itertools.product(cases.items(), ("GET", "HEAD")):
+                    with self.subTest(kind=kind, listener=listener, case=label, method=method):
+                        answer = ask(port, host(kind), target, method, {**PASS, **headers})
+                        self.assertEqual(answer.status, status)
+                        self.assertEqual(answer.policy(), expected)
+                        if status in (200, 206):
+                            self.assertIsNotNone(answer.get("Content-Type"))
+
+    def test_pages_of_our_own_have_the_set_page(self) -> None:
+        for kind in (*INTERNAL, *PUBLIC):
+            for listener, port in self.listeners(kind):
+                cases = {
+                    "missing file": (404, "/none.txt", "GET", {}),
+                    "missing folder": (404, "/none/", "GET", {}),
+                    "folder without an index": (404, "/empty/", "GET", {}),
+                    "the same without its slash": (404, "/empty", "GET", {}),
+                    "service worker": (403, "/sw.js", "GET", {"Service-Worker": "script"}),
+                    "other method": (405, "/", "POST", {}),
+                    "unknown method": (405, "/style.css", "PROPFIND", {}),
+                    "null byte": (404, "/%00", "GET", {}),
+                }
+                for label, (status, target, method, headers) in cases.items():
+                    with self.subTest(kind=kind, listener=listener, case=label):
+                        self.assert_page(ask(port, host(kind), target, method, {**PASS, **headers}), status)
+
+    def test_a_page_of_our_own_is_whole_and_says_nothing_of_the_request(self) -> None:
+        cases = {
+            "unknown": self.lan("unlisted", "/secret-path?q=secret-query"),
+            "missing": self.lan("internal-account", "/secret-path?q=secret-query"),
+            "worker": self.lan("internal-account", "/secret-path", headers={"Service-Worker": "script"}),
+            "error": self.lan("internal-account", "/", method="POST"),
+            "interstitial": self.tunnel("public-account", "/secret-path?q=secret-query", headers=ENTRY),
+        }
+        for label, answer in cases.items():
+            with self.subTest(page=label):
+                found = list(tags(answer.body))
+                self.assertEqual(answer.get("Content-Type"), "text/html; charset=utf-8")
+                self.assertTrue(answer.body.startswith(b'<!DOCTYPE html>\n<html lang="en">'))
+                self.assertEqual((found.count("title"), found.count("h1"), found.count("main")), (1, 1, 1))
+                self.assertLessEqual(
+                    set(found), {"html", "head", "meta", "title", "body", "main", "section", "h1", "h2", "p", "a"}
+                )
+                self.assertIn(b'<section lang="de">', answer.body)
+                for word in (b"secret", b"unlisted", b"internal", BASE.encode()):
+                    self.assertNotIn(word, answer.body)
+
+    def test_the_app_has_its_own_set(self) -> None:
+        cases = {
+            "/": (200, "no-cache"),
+            "/tools/any": (200, "no-cache"),
+            "/sw.js": (200, "no-cache"),
+            "/assets/a-1.js": (200, "public, max-age=31536000, immutable"),
+            "/assets/none.js": (404, "no-store"),
+        }
+        for target, (status, cache) in cases.items():
+            with self.subTest(target=target):
+                answer = ask(self.stack.lan, APP_HOST, target)
+                self.assertEqual(answer.status, status)
+                self.assertEqual(answer.policy(), {**header_set("app"), "cache-control": cache})
+
+    def test_the_api_keeps_its_headers(self) -> None:
+        answer = ask(self.stack.lan, APP_HOST, "/api/v1/any")
+        hsts = "strict-transport-security"
+        expected = {"content-security-policy": "default-src 'none'", hsts: header_set("app")[hsts]}
+        self.assertEqual(answer.policy(), {**expected})
+
+
+class ContentTypeTest(ServingTest):
+    """Every extension of the table on both classes, in both cases."""
+
+    def check(self, site: str, row: Row, how: str, path: str) -> None:
+        answer = self.lan(site, f"/{quote(path)}")
+        if how == "refuse":
+            self.assert_page(answer, 404, path)
+            return
+        plain = "text/plain; charset=utf-8" if how == "text" else row.content_type
+        self.assertEqual((answer.status, answer.get("Content-Type")), (200, plain), path)
+        self.assertEqual(answer.get("Content-Disposition"), "attachment" if how == "download" else None, path)
+        self.assertEqual(answer.get("X-Content-Type-Options"), "nosniff", path)
+        self.assertEqual(answer.body, path.encode(), path)
+
+    def test_every_row(self) -> None:
+        rows = content_types()
+        self.assertGreater(len(rows), 30)
+        self.assertEqual(rows[-1].extensions, ("*",))
+        for row in rows:
+            extensions = (".unknown", "", ".htmlx", ".\u017fvg") if row.extensions == ("*",) else [f".{e}" for e in row.extensions]
+            for extension in extensions:
+                paths = {f"a.png.html{extension}" if extension else "a", f"dir.html/FILE{extension.upper()}"}
+                if extension in (".unknown", "", ".htmlx", ".\u017fvg"):
+                    paths = {f"x{extension}", f"dir.html/x{extension}"}
+                for path, site in itertools.product(paths, ("internal-anonymous", "internal-account")):
+                    self.stack.file(site, path, path.encode())
+                    how = row.anonymous if site == "internal-anonymous" else row.account
+                    with self.subTest(site=site, path=path):
+                        self.check(site, row, how, path)
+
+    def test_the_content_does_not_change_the_type(self) -> None:
+        self.stack.file("internal-anonymous", "polyglot.png", b"<script>alert(1)</script>")
+        self.stack.file("internal-anonymous", "polyglot", b"<html><script>alert(1)</script>")
+        self.assertEqual(self.lan("internal-anonymous", "/polyglot.png").get("Content-Type"), "image/png")
+        self.assertEqual(self.lan("internal-anonymous", "/polyglot").get("Content-Type"), "application/octet-stream")
+
+    def test_names_that_mean_something_to_a_server(self) -> None:
+        names = (
+            "50% off.txt", "a b.txt", "ü/ß.txt", "[x].txt", "x+y=z&a;b.txt", "#1.txt", "{http.request.host}.txt",
+            "{env.PATH}.txt", "$1.txt", "~.txt", "Caddyfile.txt",
+        )
+        for name in names:
+            with self.subTest(name=name):
+                self.stack.file("internal-account", name, name.encode())
+                answer = self.lan("internal-account", f"/{quote(name)}")
+                self.assertEqual((answer.status, answer.body), (200, name.encode()))
+        self.stack.file("internal-account", "50% {x} #/index.html", b"odd folder")
+        self.assertEqual(self.lan("internal-account", f"/{quote('50% {x} #')}/").body, b"odd folder")
+        moved = self.lan("internal-account", f"/{quote('50% {x} #')}?a=b")
+        self.assertEqual((moved.status, moved.get("Location")), (308, f"/{quote('50% {x} #')}/?a=b"))
+
+
+class ListenerTest(ServingTest):
+    def test_the_tunnel_answers_every_other_name_alike(self) -> None:
+        names = [host(kind) for kind in INTERNAL]
+        names += [
+            APP_HOST, BASE, f"{APP_HOST}:443", host("internal-account").upper(), host("public-account") + ".",
+            host("x." + "public-account"), host("public-account.internal-account"), "127.0.0.1", "localhost", "[::1]",
+            host("public-account", "example.net"), host("a" * 63), host("a" * 300), host("-"), "", "public-account",
+            host(".."), host("%2e%2e"), "*." + BASE, host("public-account") + "/../internal-account",
+        ]
+        targets = (
+            "/", "/index.html", "/style.css", "/none", "/dir", "/api/v1/auth/session", "/assets/a-1.js", "/.stuffcloud/report",
+            "/.stuffcloud/unlock", "/authorize", "/%2e%2e/", "/?a=b",
+        )
+        headers: tuple[dict[str, str], ...] = ({}, ENTRY, {"Service-Worker": "script"}, PASS, FORGED)
+        before = len(self.stack.received())
+        for target, method, extra in itertools.product(targets, ("GET", "HEAD", "POST", "OPTIONS", "DELETE"), headers):
+            unknown = ask(self.stack.tunnel, "nobody.invalid", target, method, extra)
+            self.assert_page(unknown, 404)
+            for name in names:
+                answer = ask(self.stack.tunnel, name, target, method, extra)
+                if answer.status == 400:
+                    # A host that is none: refused by the HTTP server before any rule of ours, on every name alike.
+                    self.assertIn(name, {"", host("public-account") + "/../internal-account"})
+                    continue
+                self.assertEqual(answer.comparable(), unknown.comparable(), (name, target, method, extra))
+        self.assertEqual(len(self.stack.received()), before, "something reached `edge` or `app`")
+
+    def test_the_tunnel_never_names_the_app(self) -> None:
+        for kind, target, extra in itertools.product(PUBLIC, ("/", "/dir", "/none", "/.stuffcloud/report"), ({}, ENTRY, PASS)):
+            answer = self.tunnel(kind, target, headers=extra)
+            self.assertNotIn(APP_HOST, repr(answer.headers) + repr(answer.body))
+
+    def test_the_target_may_name_the_host_and_counts(self) -> None:
+        # RFC 9112: an address in the request line replaces the Host header.
+        inside = ask(self.stack.tunnel, host("public-account"), f"http://{host('internal-account')}/")
+        self.assertEqual(inside.comparable(), ask(self.stack.tunnel, "nobody.invalid").comparable())
+
+    def test_the_lan_serves_every_site_and_the_app(self) -> None:
+        for kind in (*INTERNAL, *PUBLIC):
+            answer = self.lan(kind, headers=PASS)
+            self.assertEqual((answer.status, answer.body), (200, f"<title>{kind}</title>".encode()))
+        self.assertEqual(ask(self.stack.lan, APP_HOST).body, b"<title>app</title>")
+
+    def test_no_header_moves_a_request_to_the_other_side(self) -> None:
+        for kind, port in itertools.product((*INTERNAL, *PUBLIC), (self.stack.lan, self.stack.tunnel)):
+            plain = ask(port, host(kind), headers=PASS)
+            for source in ("127.0.0.1", CONNECTOR):
+                forged = ask(port, host(kind), headers={**PASS, **FORGED}, source=source)
+                self.assertEqual(forged.comparable(), plain.comparable(), (kind, port, source))
+
+    def test_no_route_of_the_app_on_a_site_or_an_unknown_name(self) -> None:
+        before = len(self.stack.app.received)
+        for name in ("public-account", "internal-account", "nobody"):
+            self.assert_page(self.lan(name, "/api/v1/auth/session"), 404)
+            self.assert_page(self.lan(name, "/assets/a-1.js"), 404)
+        self.assertEqual(len(self.stack.app.received), before)
+
+    def test_dns_rebinding_reaches_nothing(self) -> None:
+        for name in ("attacker.example.net", "127.0.0.1", "localhost", "stuff.example.org.example.net"):
+            self.assert_page(ask(self.stack.lan, name), 404, name)
+
+
+class PathTest(ServingTest):
+    def test_no_way_out_of_the_directory_of_a_site(self) -> None:
+        ups = ("..", "%2e%2e", "%2E.", ".%2e", "..%2f..", "%2e%2e%2f%2e%2e", "..\\..", "%5c..%5c..", "%252e%252e", "...", "..;")
+        ends = ("internal-anonymous/style.css", "outside.txt", "routes/", f"files/{BASE}/internal-anonymous/index.html", "etc/passwd")
+        for port, name in ((self.stack.lan, "internal-account"), (self.stack.tunnel, "public-account")):
+            own = f"<title>{name}</title>".encode()
+            for up, count, end, start in itertools.product(ups, (1, 2, 3, 12), ends, ("/", "/dir/", "//", "/./")):
+                target = start + (up + "/") * count + end
+                answer = ask(port, host(name), target)
+                self.assertIn(answer.status, (308, 400, 404), target)
+                self.assertNotIn(b"outside", answer.body)
+                self.assertNotIn(own, answer.body)
+
+    def test_a_redirect_stays_on_the_site(self) -> None:
+        for target in ("//example.net/..", "//dir", "/\\example.net", "//example.net/%2e%2e/dir", "/dir//", "///dir"):
+            answer = self.lan("internal-account", target)
+            location = answer.get("Location")
+            if location is not None:
+                self.assertRegex(location, r"^/([^/\\]|$)", target)
+
+    def test_a_name_with_a_dot_in_front_is_never_served(self) -> None:
+        for path in (".env", ".git/config", "dir/.htpasswd", ".well-known/acme-challenge/x", ".stuffcloud/x", ".stuffcloud/report"):
+            self.stack.file("internal-account", path, b"hidden")
+            for target in (f"/{path}", f"/{path.replace('.', '%2e')}", f"/dir/../{path}", f"//{path}"):
+                answer = self.lan("internal-account", target)
+                self.assertNotEqual(answer.body, b"hidden", target)
+                if "report" not in path:
+                    self.assert_page(answer, 404, target)
+
+    def test_a_link_is_followed_so_the_store_must_never_hold_one(self) -> None:
+        # Not a wish but how Caddy is (HT-07, ADR 0048): the store refuses a tree with a link in it, and only `app` can write
+        # there. When this test fails, Caddy has learned to refuse them, and the rule has a second lock.
+        os.symlink(self.stack.root / "outside.txt", self.stack.files / BASE / "internal-account/link.txt")
+        self.assertEqual(self.lan("internal-account", "/link.txt").body, b"outside")
+
+    def test_no_listing(self) -> None:
+        self.assertNotIn(b"file.txt", self.lan("internal-account", "/empty/").body)
+
+
+class RouteTest(ServingTest):
+    """The file that switches a site on decides, at every request."""
+
+    def move(self, name: str, old: str, new: str) -> None:
+        directory = self.stack.routes / BASE
+        os.rename(directory / f"{name}.{old}", directory / f"{name}.{new}")
+
+    def test_a_change_counts_from_the_next_request_on(self) -> None:
+        self.stack.site("moving", "internal-account")
+        unknown = self.tunnel("nobody").comparable()
+        self.assertEqual(self.tunnel("moving").comparable(), unknown)
+        for _ in range(50):
+            self.move("moving", "internal-account", "public-account")
+            self.assertEqual(self.tunnel("moving").status, 200)
+            self.move("moving", "public-account", "public-account-protected")
+            self.assertEqual(self.tunnel("moving").status, 401)
+            self.move("moving", "public-account-protected", "internal-account")
+            self.assertEqual(self.tunnel("moving").comparable(), unknown)
+            self.assertEqual(self.lan("moving").status, 200)
+        os.remove(self.stack.routes / BASE / "moving.internal-account")
+        self.assertEqual(self.lan("moving").comparable(), self.lan("nobody").comparable())
+
+    def test_under_load_nobody_gets_it_after_it_was_taken_back(self) -> None:
+        self.stack.site("busy", "public-account")
+        # Odd while the site is internal for sure: raised after it became so and before it is opened again. An answer counts
+        # only when the number is the same odd one before the request and after it, however slow the machine is.
+        phase = [0]
+        late: list[int] = []
+        judged: list[int] = []
+        stop = threading.Event()
+
+        def visit() -> None:
+            while not stop.is_set():
+                before = phase[0]
+                status = self.tunnel("busy").status
+                if before % 2 == 1 and phase[0] == before:
+                    judged.append(status)
+                    if status != 404:
+                        late.append(status)
+
+        visitors = [threading.Thread(target=visit) for _ in range(4)]
+        for visitor in visitors:
+            visitor.start()
+        for _ in range(100):
+            self.move("busy", "public-account", "internal-account")
+            phase[0] += 1
+            time.sleep(0.01)
+            phase[0] += 1
+            self.move("busy", "internal-account", "public-account")
+        stop.set()
+        for visitor in visitors:
+            visitor.join()
+        self.assertEqual(late, [])
+        self.assertGreater(len(judged), 0)
+
+    def test_two_files_for_one_site_never_open_it(self) -> None:
+        for other in INTERNAL:
+            for public in PUBLIC:
+                name = f"twice-{other}-{public}"[:63].rstrip("-")
+                self.stack.site(name, public)
+                self.stack.site(name, other)
+                self.assertEqual(self.tunnel(name, headers=PASS).comparable(), self.tunnel("nobody", headers=PASS).comparable(), name)
+        self.stack.site("both", "internal-account")
+        self.stack.site("both", "internal-account-protected")
+        self.assertEqual(self.lan("both").status, 401)
+
+    def test_what_no_rule_knows_is_not_served(self) -> None:
+        self.stack.file("filesonly", "index.html")
+        self.stack.site("odd", "public-anonymous")
+        self.stack.site("odd2", "public")
+        (self.stack.routes / BASE / "routeonly.public-account").touch()
+        for port in (self.stack.lan, self.stack.tunnel):
+            unknown = ask(port, host("nobody")).comparable()
+            for name in ("filesonly", "odd", "odd2"):
+                self.assertEqual(ask(port, host(name)).comparable(), unknown, name)
+            self.assert_page(ask(port, host("routeonly")), 404)
+
+    def test_a_site_belongs_to_its_base(self) -> None:
+        self.stack.site("shared", "public-account", "web.example.net")
+        self.assertEqual(ask(self.stack.tunnel, "shared.web.example.net").status, 200)
+        for name in ("shared.example.net", f"shared.{BASE}", "web.example.net", "a.shared.web.example.net"):
+            self.assert_page(ask(self.stack.tunnel, name), 404, name)
+
+
+class InterstitialTest(ServingTest):
+    def test_an_entry_from_outside_gets_the_warning(self) -> None:
+        for (listener, port), site in itertools.product((("lan", self.stack.lan), ("tunnel", self.stack.tunnel)), ("none", "cross-site", "same-site")):
+            with self.subTest(listener=listener, site=site):
+                answer = ask(port, host("public-account"), "/dir/?a=b", headers={**ENTRY, "Sec-Fetch-Site": site})
+                self.assert_page(answer, 200)
+                self.assertIn(b'<a href="">Continue', answer.body)
+                self.assertIn(b'<a href="/.stuffcloud/report">', answer.body)
+
+    def test_everything_else_passes(self) -> None:
+        for headers in (
+            {},
+            {**ENTRY, "Sec-Fetch-Site": "same-origin"},
+            {"Sec-Fetch-Dest": "document"},
+            {"Sec-Fetch-Dest": "iframe", "Sec-Fetch-Site": "cross-site"},
+            {"Sec-Fetch-Dest": "image", "Sec-Fetch-Site": "same-origin"},
+        ):
+            answer = self.tunnel("public-account", headers=headers)
+            self.assertEqual(answer.body, b"<title>public-account</title>", headers)
+            self.assertIn("Sec-Fetch-Dest, Sec-Fetch-Site", answer.get("Vary") or "")
+
+    def test_internal_sites_have_none(self) -> None:
+        for kind in INTERNAL:
+            answer = self.lan(kind, headers={**ENTRY, **PASS})
+            self.assertEqual(answer.body, f"<title>{kind}</title>".encode())
+            self.assertNotIn("Sec-Fetch", answer.get("Vary") or "")
+
+    def test_the_zone_can_switch_it_off(self) -> None:
+        self.stack.site("quiet", "public-account", "web.example.com")
+        self.assertIn(b"Continue", ask(self.stack.tunnel, "quiet.web.example.com", headers=ENTRY).body)
+        (self.stack.routes / "web.example.com/.no-interstitial").touch()
+        self.assertEqual(ask(self.stack.tunnel, "quiet.web.example.com", headers=ENTRY).body, b"<title>quiet</title>")
+        self.assertIn(b"Continue", self.tunnel("public-account", headers=ENTRY).body)
+
+    def test_it_comes_before_the_password(self) -> None:
+        before = len(self.stack.edge_tunnel.received)
+        self.assert_page(self.tunnel("public-account-protected", headers=ENTRY), 200)
+        self.assertEqual(len(self.stack.edge_tunnel.received), before)
+
+
+class EdgeTest(ServingTest):
+    def edge_of(self, port: int) -> Stub:
+        return self.stack.edge_lan if port == self.stack.lan else self.stack.edge_tunnel
+
+    def test_every_path_of_a_protected_site_asks_first(self) -> None:
+        for kind in (*INTERNAL[2:], PUBLIC[1]):
+            for _, port in self.listeners(kind):
+                for target, method in itertools.product(("/", "/style.css", "/dir", "/none", "/%2e%2e/", "/a//b"), ("GET", "HEAD", "POST")):
+                    with self.subTest(kind=kind, target=target, method=method):
+                        answer = ask(port, host(kind), target, method, {"Cookie": "__Host-stuffcloud-site=wrong"})
+                        if answer.status == 404:
+                            self.assertIn("%2e", target)
+                            continue
+                        self.assertEqual(answer.status, 401)
+                        self.assertEqual(answer.policy(), header_set("page-form"))
+
+    def test_what_edge_is_told(self) -> None:
+        for port in (self.stack.lan, self.stack.tunnel):
+            other = self.stack.edge_tunnel if port == self.stack.lan else self.stack.edge_lan
+            quiet = len(other.received)
+            ask(port, host("public-account-protected"), "/dir/?a=b", headers={**FORGED, **PASS})
+            asked = self.edge_of(port).received[-1]
+            self.assertEqual((asked.method, asked.target, asked.body), ("GET", "/authorize", b""))
+            self.assertEqual(asked.get("Host"), host("public-account-protected"))
+            self.assertEqual(asked.get("Cookie"), Stub.PASS)
+            self.assertEqual(asked.get("X-Forwarded-Method"), "GET")
+            self.assertEqual(asked.get("X-Forwarded-Uri"), "/dir/?a=b")
+            ask(port, host("public-account"), "/.stuffcloud/report", "POST", FORGED, b"why=spam")
+            sent = self.edge_of(port).received[-1]
+            self.assertEqual((sent.method, sent.target, sent.body), ("POST", "/.stuffcloud/report", b"why=spam"))
+            for received in (asked, sent):
+                self.assertEqual(received.get("X-Forwarded-For"), "127.0.0.1")
+                self.assertNotIn("192.0.2.66", repr(received))
+                for name in ("Forwarded", "X-Real-Ip", "True-Client-Ip", "Cf-Connecting-Ip", "Cf-Ray", "X-Forwarded-Server"):
+                    self.assertIsNone(received.get(name), name)
+            self.assertEqual(len(other.received), quiet, "the other port of `edge` was asked")
+
+    def test_only_the_connector_names_the_client(self) -> None:
+        cases = {
+            (self.stack.tunnel, CONNECTOR): "192.0.2.66",
+            (self.stack.tunnel, "127.0.0.1"): "127.0.0.1",
+            (self.stack.lan, CONNECTOR): CONNECTOR,
+        }
+        for (port, source), client in cases.items():
+            for name, target in (("public-account", "/.stuffcloud/report"), ("public-account-protected", "/")):
+                ask(port, host(name), target, headers=FORGED, source=source)
+                self.assertEqual(self.edge_of(port).received[-1].get("X-Forwarded-For"), client, (port, source, name))
+
+    def test_the_routes_and_no_other(self) -> None:
+        open_ = {("GET", "/.stuffcloud/report"), ("POST", "/.stuffcloud/report"), ("POST", "/.stuffcloud/unlock"), ("POST", "/.stuffcloud/view")}
+        targets = (
+            "/.stuffcloud/report", "/.stuffcloud/unlock", "/.stuffcloud/view", "/.stuffcloud/", "/.stuffcloud", "/.stuffcloud/authorize",
+            "/.stuffcloud/report/", "/.stuffcloud/report/x", "/authorize",
+        )
+        for method, target, name in itertools.product(("GET", "HEAD", "POST", "PUT", "DELETE"), targets, ("public-account", "internal-account")):
+            before = len(self.stack.edge_lan.received)
+            answer = self.lan(name, target, method=method)
+            reached = len(self.stack.edge_lan.received) > before
+            self.assertEqual(reached, (method, target) in open_, (method, target))
+            if reached:
+                self.assertEqual({**header_set("page-form"), **answer.policy()}, answer.policy())
+            else:
+                self.assertIn(answer.status, (404, 405))
+                self.assertEqual(answer.policy(), header_set("page"))
+
+    def test_the_cookie_of_the_password_reaches_the_visitor_from_its_route_only(self) -> None:
+        answer = self.lan("internal-account-protected", "/.stuffcloud/unlock", method="POST", body=b"password=x")
+        self.assertEqual((answer.status, answer.get("Location")), (303, "/"))
+        self.assertTrue((answer.get("Set-Cookie") or "").startswith(Stub.PASS))
+        inside = self.lan("internal-account-protected", headers=PASS)
+        self.assertIsNone(inside.get("Set-Cookie"))
+        self.assertIsNone(inside.get("X-Stub"))
+
+    def test_a_large_form_is_refused(self) -> None:
+        self.assertEqual(self.lan("internal-account", "/.stuffcloud/report", method="POST", body=b"x" * 64_000).status, 200)
+        self.assert_page(self.lan("internal-account", "/.stuffcloud/report", method="POST", body=b"x" * 64_001), 413)
+
+    def test_nobody_passes_while_edge_is_down(self) -> None:
+        port = self.stack.lan_without_edge
+        for kind in (*INTERNAL[2:], PUBLIC[1]):
+            self.assert_page(ask(port, host(kind), headers=PASS), 502, kind)
+        self.assert_page(ask(port, host("internal-account"), "/.stuffcloud/report"), 502)
+        self.assertEqual(ask(port, host("internal-account")).status, 200)
+
+
+class LogTest(ServingTest):
+    def test_the_log_has_no_cookie_and_no_name(self) -> None:
+        self.lan("internal-account-protected", "/?secret-query", headers=PASS)
+        self.stack.log.flush()
+        text = (self.stack.root / "caddy.log").read_text(encoding="utf-8")
+        for word in (Stub.PASS, "secret-query"):
+            self.assertNotIn(word, text)
+
+
+if __name__ == "__main__":
+    unittest.main()

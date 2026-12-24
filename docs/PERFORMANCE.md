@@ -491,6 +491,12 @@ Deterministic by construction:
   moves it little. Only the three categories above run. Chrome gets a fresh profile for each run and a
   `--host-resolver-rules` that makes everything but `localhost` unreachable, so the run never depends on the
   network (or on software that injects scripts into pages).
+- **A run starts on a page of the app's origin, not on `about:blank`.** The page has the header set of the app, and
+  `Cross-Origin-Opener-Policy: same-origin` makes Chrome swap the renderer process on the way from `about:blank`. The new
+  process sometimes starts to record too late, the trace has no start of the navigation (`NO_NAVSTART`), and the run has no
+  performance score. So a run starts on a missing asset: `404`, a line of text, the same headers, nothing loaded. The page is
+  measured with every header, and the scores are the same: median 98 either way in 30 runs each, of which 4 had no score from
+  `about:blank` and none from the page of the origin.
 - **Median of five runs per category**, never one run: a single run varies by a few points with the speed of
   the machine. If a run is flaky, the answer is more runs or fixing the cause, **never a lower minimum**; the
   numbers of every run are in the job summary and the HTML report of each run is the artifact `lighthouse-reports`.

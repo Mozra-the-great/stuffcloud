@@ -149,6 +149,31 @@ fn sessions_that_ended_leave_nothing_and_others_stay() {
     assert_eq!(flows.len(), [0, 5, 0]);
 }
 
+/// Two that begin at the same moment may reach the table in the other order.
+#[test]
+fn a_login_does_not_drop_one_that_began_a_moment_later() {
+    let flows = Flows::with_capacity(8);
+    let browser = token(BROWSER);
+    flows.open_login(begun(1, 1001), &browser, client(1));
+    flows.open_login(begun(2, 1000), &browser, client(2));
+    flows.open_in_session(begun(3, 1001), InSession::Link, starter(1, 7), &[7]);
+    flows.open_in_session(begun(4, 1000), InSession::StepUp, starter(2, 8), &[8]);
+    assert_eq!(flows.len(), [2, 2, 0]);
+    for number in [1, 2] {
+        let login = flows.take_login(&token(number), Some(&browser), 1001);
+        assert!(login.is_some(), "{number}");
+    }
+    let link = flows.take_in_session(&token(3), InSession::Link, starter(1, 7), 1001);
+    assert!(link.is_some());
+    // The older ones still make room at the end of their time, and not before.
+    for (now, left) in [(1000 + FLOW_TTL_MS - 1, 2), (1000 + FLOW_TTL_MS, 1)] {
+        let flows = Flows::with_capacity(8);
+        flows.open_login(begun(1, 1000), &browser, client(1));
+        flows.open_login(begun(2, now), &browser, client(2));
+        assert_eq!(flows.len(), [left, 0, 0], "{now}");
+    }
+}
+
 #[test]
 fn a_ticket_works_for_five_names() {
     let flows = Flows::with_capacity(2);

@@ -575,8 +575,7 @@ pub async fn begin(
     setup: &Setup,
     reauthenticate: bool,
 ) -> Result<(String, Begun), Problem> {
-    let now = state.now_millis();
-    let known = known(state, &setup.issuer, now)
+    let known = known(state, &setup.issuer, state.now_millis())
         .await
         .ok_or_else(unavailable)?;
     let begun = Begun {
@@ -584,7 +583,8 @@ pub async fn begin(
         flow: Flow {
             nonce: new_token()?,
             verifier: new_token()?,
-            started_at: now,
+            // Now and not before the question to the provider, which may have taken seconds.
+            started_at: state.now_millis(),
             etag: setup.etag.clone(),
         },
     };

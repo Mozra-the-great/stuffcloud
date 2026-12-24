@@ -7,7 +7,7 @@
 //! - It says what it is for ([`Purpose`]), so an answer to a login is none to a step-up, and one
 //!   started by a session is finished by that session only.
 //! - Its age is checked with the clock of the app; one that seems to be from the future (the clock
-//!   was set back) is dropped, never kept longer than [`CEREMONY_TTL_MS`].
+//!   was set back) cannot be answered, and the next [`Ceremonies::sweep`] drops it.
 //! - Their number is bounded (`open_table.rs`), for each client address, session and account and in all. The oldest
 //!   goes for a new one, never the new one: a full table refuses nobody. The ceremonies of strangers
 //!   (the logins) and those of sessions are in **separate** tables, so a flood of logins that nobody

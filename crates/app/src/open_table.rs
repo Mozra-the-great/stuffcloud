@@ -53,10 +53,14 @@ impl<K, V> Table<K, V> {
     }
 
     /// Opens one, after dropping the expired ones and those of the owners that `is_over`.
+    ///
+    /// Two that begin at the same moment may come in the other order than their times, so one that is
+    /// younger than the new one stays. If the clock was set back, it cannot be finished and goes with the
+    /// next [`Self::sweep`].
     pub(crate) fn open(&self, new: Entry<K, V>, is_over: impl Fn(&K) -> bool) {
         let mut entries = self.lock();
         entries.retain(|entry| {
-            is_open(entry.opened_at, new.opened_at, self.ttl_ms) && !is_over(&entry.owner)
+            new.opened_at.saturating_sub(entry.opened_at) < self.ttl_ms && !is_over(&entry.owner)
         });
         let crowded = self.shares.iter().find_map(|(same, places)| {
             let mut own = (0..)

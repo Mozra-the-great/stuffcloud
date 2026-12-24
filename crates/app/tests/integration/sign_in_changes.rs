@@ -307,8 +307,8 @@ async fn an_admin_is_told_of_the_tokens_of_a_service_account() {
         assert!(reply.status.is_success(), "{}", reply.text());
         reply.json()
     };
-    let robot = "/api/v1/admin/service-accounts/robot";
-    let _made = put(robot, json!({"role": "admin"})).await;
+    let path = "/api/v1/admin/service-accounts/robot";
+    let _made = put(path, json!({"role": "admin"})).await;
     let spec = json!({"scopes": ["admin:audit:read"], "expires_at": "2025-12-01T00:00:00Z"});
     let token = "/api/v1/admin/users/robot/tokens/ci";
     let _made = put(token, spec).await;
@@ -318,9 +318,9 @@ async fn an_admin_is_told_of_the_tokens_of_a_service_account() {
             .contains("an API token of a service account was created / ")
     );
     // The role goes down and up again: the token sleeps and wakes, and only that is told.
-    let lower = put(robot, json!({"role": "user"})).await;
+    let lower = put(path, json!({"role": "user"})).await;
     assert!(lower.get("woken_tokens").is_none());
-    let higher = put(robot, json!({"role": "admin"})).await;
+    let higher = put(path, json!({"role": "admin"})).await;
     assert_eq!(higher["woken_tokens"][0]["meta"]["name"], "ci");
     assert!(
         subject(&app, 2)

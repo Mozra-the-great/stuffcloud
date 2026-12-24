@@ -6110,7 +6110,7 @@ export interface operations {
                     readonly "application/json": components["schemas"]["Envelope_Legal"];
                 };
             };
-            /** @description Never written; no tool is switched off */
+            /** @description Never written; no imprint and no additions to the privacy page are given */
             readonly 404: {
                 headers: {
                     readonly [name: string]: unknown;

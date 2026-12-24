@@ -433,7 +433,7 @@ pub async fn delete_tool_switches(
     responses(
         (status = 200, description = "What the operator says about themselves; an empty field is not given", body = Envelope<Legal>,
             headers(("ETag" = String, description = "Strong entity tag, for If-Match"))),
-        (status = 404, description = "Never written; no tool is switched off", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 404, description = "Never written; no imprint and no additions to the privacy page are given", body = ProblemBody, content_type = "application/problem+json"),
     ),
 )]
 pub async fn get_legal(State(state): State<AppState>) -> Response {

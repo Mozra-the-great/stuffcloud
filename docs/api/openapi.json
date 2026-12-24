@@ -4804,7 +4804,7 @@
             }
           },
           "404": {
-            "description": "Never written; no tool is switched off",
+            "description": "Never written; no imprint and no additions to the privacy page are given",
             "content": {
               "application/problem+json": {
                 "schema": {

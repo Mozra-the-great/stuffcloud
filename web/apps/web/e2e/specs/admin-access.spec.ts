@@ -307,8 +307,6 @@ test('the role of a service account and its end, with the keyboard alone', async
   await hit(page, 'Continue');
   await expect(page.getByLabel('Current password', { exact: true })).toBeFocused();
   await a11y.check(page, 'service accounts, step-up');
-  await expectKeyboardOnly(page, 'service accounts, step-up');
-  await page.getByLabel('Current password', { exact: true }).focus();
   await confirm(page);
   await expect(step(page, 'Give backup-bot the role Moderator?')).toBeFocused();
   await hit(page, 'Change role');

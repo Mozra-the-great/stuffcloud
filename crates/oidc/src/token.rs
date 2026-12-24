@@ -53,6 +53,8 @@ pub enum Refusal {
     Subject,
     /// The person was to log in again and did not.
     NotFresh,
+    /// The person was to log in again, and the provider does not say when they did.
+    NoAuthTime,
     /// The groups are neither a text nor a list of texts.
     Groups,
 }
@@ -73,6 +75,7 @@ impl Refusal {
             Self::IssuedAt => "issued_at",
             Self::Subject => "subject",
             Self::NotFresh => "not_fresh",
+            Self::NoAuthTime => "no_auth_time",
             Self::Groups => "groups",
         }
     }
@@ -251,7 +254,7 @@ pub fn verify(id_token: &str, keys: &KeySet, expected: &Expected<'_>) -> Result<
     {
         return Err(Refusal::IssuedAt);
     }
-    if expected.reauthenticate && authenticated_at.is_none_or(|time| time < earliest) {
+    if expected.reauthenticate && authenticated_at.ok_or(Refusal::NoAuthTime)? < earliest {
         return Err(Refusal::NotFresh);
     }
     let subject = text(&claims, "sub")

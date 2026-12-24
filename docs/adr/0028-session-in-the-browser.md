@@ -142,3 +142,8 @@ Still nothing else: no `state`, code, ticket or name.
 The page load on the way back is a new one: the store does not know whose page began it, so it cannot tell another account from the same
 one. The server does: an open link or confirmation belongs to one session of one account ([ADR 0043](0043-oidc-login.md)), and is
 refused for whoever has signed in meanwhile.
+
+## Addendum: a way back that this tab did not begin (2026-12-24, #479)
+
+The page `/login/oidc` sends the answer in its address by itself only when `stuffcloud.provider-trip` was there; otherwise only after a click.
+What stays there after the return is the word `over`, no longer nothing. Why: [ADR 0054](0054-links-and-lost-logins.md), decision 5.

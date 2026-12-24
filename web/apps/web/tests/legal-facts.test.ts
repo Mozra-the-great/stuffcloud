@@ -59,7 +59,8 @@ describe('the names on the privacy page', () => {
     const provider = existsSync(join(root, trip));
     // Something new here needs an entry in `facts.json` and a sentence on the page (both languages).
     expect(Object.fromEntries(found)).toEqual({
-      ...(provider ? { [trip]: ['sessionStorage', 'sessionStorage', 'sessionStorage'] } : {}),
+      // Kept, taken, deleted, and the mark that stays (ADR 0054).
+      ...(provider ? { [trip]: Array.from({ length: 4 }, () => 'sessionStorage') } : {}),
       'app/season-layer.ts': ['persist:'],
       'app/shown-tools.svelte.ts': ['localStorage'],
       'app/tool-switches.ts': ['localStorage'],

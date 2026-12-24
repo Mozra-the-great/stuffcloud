@@ -505,6 +505,11 @@ describe('the page of the mail server', () => {
       screen.queryByText(/^The stored password belongs to the host, port and encryption/),
     ).toBeNull();
     await opened.user.type(screen.getByRole('textbox', { name: 'Name of the variable' }), REF);
+    expect(
+      screen.getByText(
+        /^It begins with STUFFCLOUD_SECRET_\. .* This password is sent to .*, port 587, encryption: /,
+      ),
+    ).toBeTruthy();
     opened.server.on('PUT /settings/smtp', saved({ password: { ref: REF } }));
     await press(opened.user, 'Save');
     await waitFor(() => {

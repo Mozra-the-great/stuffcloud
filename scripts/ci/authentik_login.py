@@ -7,7 +7,7 @@
     docker compose -f compose.authentik.yml down --volumes
 
 `prepare` makes the secrets and the certificate of one run in `secrets/authentik` (git-ignored; needs `openssl`).
-`check` sets authentik up from the blueprints in `docker/authentik/blueprints` and plays the browser of two
+`check` sets authentik up from the blueprints in `docker/authentik/blueprints` and plays the browser of three
 people: it follows every redirect and answers the login form of authentik over the interface its own pages use.
 It needs a stack that was just started. What it proves:
 
@@ -15,6 +15,8 @@ It needs a stack that was just started. What it proves:
 - the first login of somebody whose name is taken here: they choose one, and the next login finds the account
 - a group gives a role; whoever leaves it loses the role at the next login, and a rename changes nothing
 - a step-up asks for the password again, also the second time in the same session of authentik
+- linking an account asks for the password again although somebody is logged in at authentik, and names whose
+  account was linked (#479)
 - a client secret that was changed at the provider is a 503 with the cause in the log, not a wrong password
 - without a signing key authentik signs with HS256, which is refused
 - the local admin logs in with a password while authentik is stopped
@@ -297,8 +299,9 @@ class Browser:
         return self.write("/api/v1/auth/step-up/oidc", answer)
 
 
-def password_login() -> Reply:
-    return Browser().write("/api/v1/auth/login", {"login": "root", "password": secret("admin_password")})
+def password_login(browser: Browser | None = None) -> Reply:
+    body = {"login": "root", "password": secret("admin_password")}
+    return (browser or Browser()).write("/api/v1/auth/login", body)
 
 
 def summary(reply: Reply) -> str:
@@ -379,6 +382,20 @@ def step_up(browser: Browser, name: str) -> float:
     return given
 
 
+def link() -> None:
+    browser = Browser()
+    # Somebody has a session at authentik in this browser. The answer is not used, so nobody is logged in here.
+    browser.at_provider(browser.begin("/api/v1/auth/oidc/options"), "carol")
+    check("only authentik has a session", browser.asked == 1 and browser.user() == {}, f"asked {browser.asked} times")
+    login = password_login(browser)
+    check("the local admin logs in in the same browser", login.status == 200, summary(login))
+    answer = browser.at_provider(browser.begin("/api/v1/account/identities/options"), "carol")
+    check("linking: authentik asks for the password again", browser.asked == 2, f"asked {browser.asked - 1} times")
+    reply = browser.write("/api/v1/account/identities", answer)
+    check("the account is linked", reply.status == 201, summary(reply))
+    check("the answer says whose account it was", reply.json().get("account_name") == "carol", str(reply.json().get("account_name")))
+
+
 def changed_client_secret() -> None:
     change("secret-changed")
     reply = Browser().log_in("root")
@@ -414,6 +431,7 @@ def run_checks() -> None:
     robin = first_login_with_a_taken_name()
     given = step_up(robin, "step-up")
     roles()
+    link()
     changed_client_secret()
     # Longer than the clock tolerance: only then a login that authentik did not ask for is noticed.
     time.sleep(max(0.0, given + CLOCK_TOLERANCE_SECONDS + 5 - time.monotonic()))

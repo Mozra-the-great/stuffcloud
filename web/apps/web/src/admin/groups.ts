@@ -29,6 +29,8 @@ export interface SettingsGroup<Value, Draft extends object> {
   readonly describe: (value: Value | undefined) => readonly Row[];
   /** The text for a field the server did not take. `places` are the entries of a list, counted from 1. */
   readonly invalid: Readonly<Record<string, (places: readonly number[]) => string>>;
+  /** A reset can take the way in from accounts: the question before it says from how many. */
+  readonly takesLogins?: true;
   /** For a group with a secret: the field it is about, and what to say when the server refuses it. */
   readonly secret?: {
     readonly field: string;

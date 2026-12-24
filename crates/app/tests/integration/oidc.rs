@@ -223,7 +223,16 @@ impl Sso {
         self.provider.log_in(&address, claims)
     }
 
+    /// Links after a new login at the provider, when `claims` do not say otherwise.
     async fn link(&self, browser: &Browser, claims: &Value) -> Reply {
+        let mut now = json!({"auth_time": self.provider.now()});
+        for (name, value) in claims.as_object().unwrap() {
+            now[name] = value.clone();
+        }
+        self.finish_link(browser, &now).await
+    }
+
+    async fn finish_link(&self, browser: &Browser, claims: &Value) -> Reply {
         let answer = self.answer_for(LINK_OPTIONS, browser, claims).await;
         post(
             &self.app,
@@ -833,7 +842,11 @@ async fn a_stranger_cannot_fill_the_open_logins() {
     let alice = account(&sso.app, "alice", None, Role::User).await;
     let browser = sso.app.session_for(alice.id);
     let answer = sso
-        .answer_for(LINK_OPTIONS, &browser, &json!({"sub": "alice"}))
+        .answer_for(
+            LINK_OPTIONS,
+            &browser,
+            &json!({"sub": "alice", "auth_time": sso.provider.now()}),
+        )
         .await;
     let first = sso.begin().await;
     for _login in 0..70 {
@@ -1445,8 +1458,9 @@ async fn a_step_up_needs_a_new_login_at_the_provider() {
         post(&sso.app, STEP_UP, &browser.write_headers(), Some(&answer)).await
     };
     let now = sso.provider.now();
+    let unsaid = step_up(&alice, json!({})).await;
+    unsaid.assert_problem(409, "provider-without-login-time");
     for claims in [
-        json!({}),
         json!({"auth_time": now - 3600}),
         json!({"sub": "somebody", "auth_time": now}),
     ] {
@@ -1476,6 +1490,107 @@ async fn a_step_up_needs_a_new_login_at_the_provider() {
     post(&sso.app, STEP_UP_OPTIONS, &his.write_headers(), None)
         .await
         .assert_problem(409, "conflict");
+}
+
+/// Somebody else may still be logged in at the provider in this browser: a link needs a new login there, and says
+/// whose account it was (#479).
+#[tokio::test]
+async fn a_link_needs_a_new_login_at_the_provider_and_names_the_account() {
+    let sso = Sso::new().await;
+    let alice = account(&sso.app, "alice", None, Role::User).await;
+    let browser = sso.app.session_for(alice.id);
+    let options = post(&sso.app, LINK_OPTIONS, &browser.write_headers(), None).await;
+    let address = options.json()["authorization_url"].clone();
+    assert!(
+        address
+            .as_str()
+            .unwrap()
+            .ends_with("&prompt=login&max_age=60"),
+        "{address}"
+    );
+    // A login keeps the session there: nobody is asked twice.
+    assert!(!sso.begin().await.address.contains("prompt="));
+    let now = sso.provider.now();
+    let old = json!({"sub": "mallory", "auth_time": now - 61});
+    let refused = sso.finish_link(&browser, &old).await;
+    let problem = refused.problem(422, "validation-failed");
+    assert_eq!(problem["errors"][0]["pointer"], "/code");
+    // A provider that does not say when is no guess of the person, however often it is tried.
+    for _try in 0..25 {
+        let unsaid = json!({"sub": "mallory", "preferred_username": "mallory"});
+        let reply = sso.finish_link(&browser, &unsaid).await;
+        let problem = reply.problem(409, "provider-without-login-time");
+        assert!(problem["detail"].as_str().unwrap().contains("auth_time"));
+    }
+    assert_eq!(sso.app.db.identities(alice.id).unwrap(), []);
+    assert_eq!(sso.rows("access.denied").len(), 1, "of the old login");
+    assert!(sso.logged().contains("no_auth_time"));
+    assert!(sso.logged().contains("not_fresh"));
+
+    let named = json!({
+        "sub": "alice", "auth_time": now - 60,
+        "preferred_username": "canary-\u{202e}person", "email": "canary@example.com",
+        "email_verified": true,
+    });
+    let reply = sso.finish_link(&browser, &named).await;
+    assert_eq!(reply.status, 201, "{}", reply.text());
+    assert_eq!(reply.json()["account_name"], "canary-\u{fffd}person");
+    // Only this answer has it.
+    let browser = browser_of(&sso.app, &reply).await;
+    let headers = browser.read_headers();
+    let list = sso.app.call(Method::GET, IDENTITIES, &headers, None).await;
+    assert_eq!(list.json()["identities"].as_array().unwrap().len(), 1);
+    assert!(!list.text().contains("canary"));
+    assert!(!sso.logged().contains("canary"));
+
+    // Without a name it is the address the provider has checked, and else nothing.
+    for (subject, more, shown) in [
+        (
+            "bob",
+            json!({"email_verified": true}),
+            json!("b@example.com"),
+        ),
+        ("carol", json!({}), Value::Null),
+    ] {
+        let user = account(&sso.app, subject, None, Role::User).await;
+        let mut claims =
+            json!({"sub": subject, "email": "b@example.com", "preferred_username": " "});
+        for (name, value) in more.as_object().unwrap() {
+            claims[name] = value.clone();
+        }
+        let reply = sso.link(&sso.app.session_for(user.id), &claims).await;
+        assert_eq!(reply.status, 201, "{}", reply.text());
+        assert_eq!(reply.json()["account_name"], shown);
+    }
+}
+
+/// Whoever changes the issuer or turns single sign-on off learns beforehand how many accounts lose their login
+/// (#479).
+#[tokio::test]
+async fn the_settings_say_who_loses_the_login() {
+    let sso = Sso::new().await;
+    let _alice = sso.enters(&json!({"preferred_username": "alice"})).await;
+    let _bob = sso.linked("bob", Role::User, "bob").await;
+    let lost = json!({"accounts": 2, "without_other_login": 1});
+    let id = sso.admin.session.user.id;
+    let write = async |method: Method, path: &str, settings: Option<&Value>| {
+        let headers = sso.app.session_for(id).write_headers();
+        let reply = sso.app.call(method, path, &headers, settings).await;
+        assert_eq!(reply.status, 200, "{}", reply.text());
+        reply.json()
+    };
+    let dry = format!("{SETTINGS}?dry_run=true");
+    let mut settings = sso.settings();
+    settings["name"] = json!("Another name");
+    let same = write(Method::PUT, &dry, Some(&settings)).await;
+    assert_eq!(same["result"], "updated");
+    assert!(same.get("lost_logins").is_none());
+    assert_eq!(write(Method::DELETE, &dry, None).await["lost_logins"], lost);
+    settings["issuer"] = json!("https://id.example.org/");
+    for path in [dry.as_str(), SETTINGS] {
+        let moved = write(Method::PUT, path, Some(&settings)).await;
+        assert_eq!(moved["lost_logins"], lost);
+    }
 }
 
 /// Another issuer vouches for other people: the same subject there opens no account that was linked before.

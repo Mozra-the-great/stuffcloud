@@ -8,6 +8,9 @@ export const en = {
   'provider.working': 'Finishing the sign-in',
   'provider.again': 'Try again',
   'provider.toLogin': 'Back to the sign-in',
+  'provider.ask':
+    'This address wants to finish a sign-in, but none was started in this tab. Go on only if you have just signed in at the sign-in provider yourself. If somebody sent you this address, leave the page.',
+  'provider.goOn': 'Finish the sign-in',
   'provider.nothing':
     'There is no sign-in to finish here: this page works once, right after you come back from the sign-in provider. Start again.',
   'provider.denied':
@@ -27,11 +30,13 @@ export const en = {
   'provider.confirmTitle': 'Confirm that it is you',
   'provider.confirmed': 'Confirmed. Start the change again within the next five minutes.',
   'provider.invalidHere':
-    'The answer of the sign-in provider was not accepted. Nothing was changed. It may have taken more than ten minutes, been used already or belong to somebody else, or somebody else has signed in here in the meantime. Go back and start again.',
+    'The answer of the sign-in provider was not accepted. Nothing was changed. It may have taken more than ten minutes, been used already or belong to somebody else, the provider may not have asked for a new sign-in, or somebody else has signed in here in the meantime. Go back and start again.',
   'provider.offHere': 'This server does not use a sign-in provider now.',
   'provider.silentHere': 'The sign-in provider does not answer this server. Try again in a moment.',
   'provider.lostHere':
     'The server does not answer, so it is not certain that it worked. Go back and look.',
+  'provider.noLoginTime':
+    'Nothing was changed. The sign-in provider does not say when you signed in there, so this server cannot link an account or confirm a session with it. Trying again does not help: tell the administrator of this server.',
   'provider.linkConflict':
     'Nothing was linked: that account of the sign-in provider belongs to another account here, or yours is linked already.',
   'provider.signedOut':
@@ -50,9 +55,13 @@ export const en = {
   'link.remove': 'Unlink',
   'link.removeOne': 'Unlink {issuer}',
   'link.addWhat':
-    'You sign in at the provider and come back here. Your sessions in other browsers and on other devices end. API tokens stay valid.',
+    'The provider asks you to sign in again, even when somebody is signed in there already: use your own account. Then you come back here and see which account was linked. Your sessions in other browsers and on other devices end. API tokens stay valid.',
   'link.add': 'Link with {name}',
   'link.done': 'Your account is linked. Your other sessions have ended.',
+  'link.doneAs':
+    'Your account is linked with “{name}” at the sign-in provider. If that is not you, unlink it now. Your other sessions have ended.',
+  'link.lost':
+    'The server does not answer, so it is not certain that your account was linked, nor with which one. Go back and look. If it is linked and you are not sure with whom, unlink it and link it again.',
   'link.already': 'Your account is linked already. Unlink that first.',
   'link.ask': 'Unlink {issuer}?',
   'link.askWhat':
@@ -80,6 +89,9 @@ export const de: Readonly<Record<keyof typeof en, Message>> = {
   'provider.working': 'Die Anmeldung wird abgeschlossen',
   'provider.again': 'Noch einmal versuchen',
   'provider.toLogin': 'Zurück zur Anmeldung',
+  'provider.ask':
+    'Diese Adresse will eine Anmeldung abschließen, aber in diesem Tab wurde keine begonnen. Mach nur weiter, wenn du dich gerade selbst beim Anmeldeanbieter angemeldet hast. Hat dir jemand diese Adresse geschickt, verlass die Seite.',
+  'provider.goOn': 'Anmeldung abschließen',
   'provider.nothing':
     'Hier ist keine Anmeldung abzuschließen: Diese Seite gilt einmal, direkt nach der Rückkehr vom Anmeldeanbieter. Beginne von vorn.',
   'provider.denied':
@@ -99,12 +111,14 @@ export const de: Readonly<Record<keyof typeof en, Message>> = {
   'provider.confirmTitle': 'Bestätige, dass du es bist',
   'provider.confirmed': 'Bestätigt. Beginne die Änderung in den nächsten fünf Minuten noch einmal.',
   'provider.invalidHere':
-    'Die Antwort des Anmeldeanbieters wurde nicht angenommen. Es wurde nichts geändert. Vielleicht hat es länger als zehn Minuten gedauert, sie wurde schon benutzt, sie gehört zu jemand anderem, oder hier hat sich inzwischen jemand anderes angemeldet. Geh zurück und beginne von vorn.',
+    'Die Antwort des Anmeldeanbieters wurde nicht angenommen. Es wurde nichts geändert. Vielleicht hat es länger als zehn Minuten gedauert, sie wurde schon benutzt, sie gehört zu jemand anderem, der Anbieter hat keine neue Anmeldung verlangt, oder hier hat sich inzwischen jemand anderes angemeldet. Geh zurück und beginne von vorn.',
   'provider.offHere': 'Dieser Server benutzt zurzeit keinen Anmeldeanbieter.',
   'provider.silentHere':
     'Der Anmeldeanbieter antwortet diesem Server nicht. Versuch es gleich noch einmal.',
   'provider.lostHere':
     'Der Server antwortet nicht, es ist also nicht sicher, ob es geklappt hat. Geh zurück und sieh nach.',
+  'provider.noLoginTime':
+    'Es wurde nichts geändert. Der Anmeldeanbieter sagt nicht, wann du dich dort angemeldet hast. Deshalb kann dieser Server damit kein Konto verknüpfen und keine Sitzung bestätigen. Noch ein Versuch hilft nicht: Sag der Administration dieses Servers Bescheid.',
   'provider.linkConflict':
     'Es wurde nichts verknüpft: Dieses Konto des Anmeldeanbieters gehört hier zu einem anderen Konto, oder deines ist schon verknüpft.',
   'provider.signedOut':
@@ -123,9 +137,13 @@ export const de: Readonly<Record<keyof typeof en, Message>> = {
   'link.remove': 'Verknüpfung lösen',
   'link.removeOne': 'Verknüpfung mit {issuer} lösen',
   'link.addWhat':
-    'Du meldest dich beim Anbieter an und kommst hierher zurück. Deine Sitzungen in anderen Browsern und auf anderen Geräten enden. API-Tokens bleiben gültig.',
+    'Der Anbieter verlangt eine neue Anmeldung, auch wenn dort schon jemand angemeldet ist: Nimm dein eigenes Konto. Danach kommst du hierher zurück und siehst, welches Konto verknüpft wurde. Deine Sitzungen in anderen Browsern und auf anderen Geräten enden. API-Tokens bleiben gültig.',
   'link.add': 'Mit {name} verknüpfen',
   'link.done': 'Dein Konto ist verknüpft. Deine anderen Sitzungen sind beendet.',
+  'link.doneAs':
+    'Dein Konto ist mit „{name}“ beim Anmeldeanbieter verknüpft. Bist du das nicht, löse die Verknüpfung sofort. Deine anderen Sitzungen sind beendet.',
+  'link.lost':
+    'Der Server antwortet nicht, es ist also nicht sicher, ob dein Konto verknüpft wurde und mit welchem. Geh zurück und sieh nach. Ist es verknüpft und du weißt nicht, mit wem, löse die Verknüpfung und verknüpfe es neu.',
   'link.already': 'Dein Konto ist schon verknüpft. Löse das zuerst.',
   'link.ask': 'Verknüpfung mit {issuer} lösen?',
   'link.askWhat':

@@ -57,6 +57,9 @@ pub const OPENID_SCOPE: &str = "openid";
 /// Where the provider sends the browser back to, below the app address.
 pub const CALLBACK_PATH: &str = "/login/oidc";
 
+/// Most characters of a name of the provider that are shown ([`shown_name`]).
+pub const MAX_SHOWN_NAME_CHARS: usize = 64;
+
 /// Where a provider describes itself, below its issuer.
 const DISCOVERY_PATH: &str = "/.well-known/openid-configuration";
 
@@ -65,6 +68,26 @@ const DISCOVERY_PATH: &str = "/.well-known/openid-configuration";
 #[must_use]
 pub fn redirect_uri(app: &Origin) -> String {
     format!("{app}{CALLBACK_PATH}")
+}
+
+/// What the provider calls somebody, to be shown once and never stored. It is a text of a stranger: at most
+/// [`MAX_SHOWN_NAME_CHARS`] characters and an ellipsis, with a replacement character for everything that is
+/// invisible or changes the direction of writing. `None` when nothing is left to show.
+#[must_use]
+pub fn shown_name(text: &str) -> Option<String> {
+    let text = text.trim();
+    let clean = |c| {
+        if is_unsafe_char(c) || c == '\u{61C}' {
+            char::REPLACEMENT_CHARACTER
+        } else {
+            c
+        }
+    };
+    let mut shown: String = text.chars().take(MAX_SHOWN_NAME_CHARS).map(clean).collect();
+    if text.chars().nth(MAX_SHOWN_NAME_CHARS).is_some() {
+        shown.push('\u{2026}');
+    }
+    (!shown.is_empty()).then_some(shown)
 }
 
 /// Why a text is not an address of a provider.

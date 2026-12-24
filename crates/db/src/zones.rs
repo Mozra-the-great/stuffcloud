@@ -396,6 +396,7 @@ impl Database {
             effects: Vec::new(),
             secrets: Vec::new(),
             repaired: false,
+            lost_logins: None,
         })))
     }
 

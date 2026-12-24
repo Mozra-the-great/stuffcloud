@@ -1,11 +1,12 @@
 <script lang="ts">
-  import { Input, RadioGroup, Textarea } from '@mozra-the-great/kern';
+  import { Input, RadioGroup, StatusMessage, Textarea } from '@mozra-the-great/kern';
   import { onMount } from 'svelte';
   import { PROVIDER_PATH } from '../../account/paths.ts';
   import { i18n } from '../../i18n/index.ts';
   import { t } from '../../i18n/pages/admin.ts';
   import type { FieldErrors } from '../groups.ts';
   import {
+    mapsNoAdmin,
     oidc,
     provisioningText,
     PROVISIONINGS,
@@ -31,7 +32,7 @@
     secrets = found.kind === 'read' ? found.status : undefined;
   });
 
-  /** Who gets a secret that is typed in: somebody else may have changed the issuer (#383). */
+  /** Who gets a new secret, typed in or from a variable: somebody else may have changed the issuer (#383). */
   function receiver(draft: OidcDraft): string {
     const { issuer } = oidc.toValue(draft);
     return issuer === '' ? '' : t('admin.sso.valueHint', { issuer });
@@ -153,7 +154,9 @@
       <Input
         keepHint
         label={t('admin.smtp.refName')}
-        hint={t('admin.sso.refNameHint', { prefix: SECRET_PREFIX })}
+        hint={[t('admin.sso.refNameHint', { prefix: SECRET_PREFIX }), receiver(draft)]
+          .join(' ')
+          .trim()}
         name="client_secret/ref"
         autocomplete="off"
         autocapitalize="off"
@@ -226,6 +229,7 @@
         bind:value={draft.groups[role]}
       />
     {/each}
+    <StatusMessage kind="status" message={mapsNoAdmin(draft) ? t('admin.sso.noAdmins') : ''} />
   {/snippet}
 </SettingsForm>
 

@@ -583,6 +583,9 @@ describe('the account page', () => {
       ['dd', shown('2026-12-20T06:00:00Z')],
     ]);
     const hint = screen.getByText(/^If you do not recognise one, somebody else can use/);
+    expect(hint.textContent).toContain(
+      'unlink every account of a sign-in provider that is not yours',
+    );
     expect(hint.textContent).toContain('revoke every API token you do not know');
     expect(within(hint).getByRole('link', { name: 'Manage API tokens' }).getAttribute('href')).toBe(
       '/account/tokens',

@@ -85,7 +85,7 @@ const en = {
   'privacy.provider.text':
     'If the operator has set up a sign-in provider (single sign-on), you can sign in there instead of with a password here. Your browser goes to the provider for that, and stuffcloud does not see what you enter there.',
   'privacy.provider.received':
-    'The provider tells stuffcloud its identifier for you, your name there, your e-mail address, when you last proved there who you are and, if the operator gives roles by groups, your groups. The name and the address are used once, for the login name and the e-mail address of a new account, and the address only if the provider has checked it. The groups set your role at every sign-in and are not stored.',
+    'The provider tells stuffcloud its identifier for you, your name there, your e-mail address, when you last proved there who you are and, if the operator gives roles by groups, your groups. The name and the address are used once, for the login name and the e-mail address of a new account, and the address only if the provider has checked it. When you link your account, the server shows you one of the two once, so that you see which account it was, and does not store it. The groups set your role at every sign-in and are not stored.',
   'privacy.provider.stored':
     'Stored are the address of the provider, its identifier for you, when it was linked to your account and when you last signed in with it. Kept until the link is removed. If you still have to pick a login name, the identifier, the name, the address and the role wait only in the memory of the server, for at most {time}.',
   'privacy.provider.learns':
@@ -140,7 +140,7 @@ const en = {
   'privacy.storage.tools':
     'Which tools the operator has switched off, so that the list is right at once. From the first visit on.',
   'privacy.storage.provider':
-    'Why you go to the provider (to sign in, to link your account or to confirm that it is you) and the page to go on to afterwards. Only when you go there, and only in that tab: it is deleted when you come back, or when you close the tab.',
+    'Why you go to the provider (to sign in, to link your account or to confirm that it is you) and the page to go on to afterwards. Only when you go there, and only in that tab: when you come back, only a mark stays that there was a way there (the word “over”), until you close the tab.',
   'privacy.storage.cache':
     'The files of the app itself, so that it starts quickly and works without a network. From the first visit on; a new version replaces them.',
 
@@ -234,7 +234,7 @@ const de: Readonly<Record<keyof typeof en, string>> = {
   'privacy.provider.text':
     'Hat der Betreiber einen Anmelde-Anbieter eingerichtet (Single Sign-on), kannst du dich dort anmelden statt hier mit einem Passwort. Dein Browser geht dafür zu dem Anbieter, und stuffcloud sieht nicht, was du dort eingibst.',
   'privacy.provider.received':
-    'Der Anbieter nennt stuffcloud seine Kennung für dich, deinen Namen dort, deine E-Mail-Adresse, wann du dort zuletzt nachgewiesen hast, wer du bist, und deine Gruppen, falls der Betreiber Rollen nach Gruppen vergibt. Name und Adresse werden einmal benutzt, für den Anmeldenamen und die E-Mail-Adresse eines neuen Kontos, und die Adresse nur, wenn der Anbieter sie geprüft hat. Die Gruppen legen bei jeder Anmeldung deine Rolle fest und werden nicht gespeichert.',
+    'Der Anbieter nennt stuffcloud seine Kennung für dich, deinen Namen dort, deine E-Mail-Adresse, wann du dort zuletzt nachgewiesen hast, wer du bist, und deine Gruppen, falls der Betreiber Rollen nach Gruppen vergibt. Name und Adresse werden einmal benutzt, für den Anmeldenamen und die E-Mail-Adresse eines neuen Kontos, und die Adresse nur, wenn der Anbieter sie geprüft hat. Verknüpfst du dein Konto, zeigt dir der Server eins von beiden einmal, damit du siehst, welches Konto es war, und speichert es nicht. Die Gruppen legen bei jeder Anmeldung deine Rolle fest und werden nicht gespeichert.',
   'privacy.provider.stored':
     'Gespeichert werden die Adresse des Anbieters, seine Kennung für dich, wann sie mit deinem Konto verknüpft wurde und wann du dich zuletzt damit angemeldet hast. Bleibt, bis die Verknüpfung entfernt wird. Musst du noch einen Anmeldenamen wählen, warten Kennung, Name, Adresse und Rolle nur im Arbeitsspeicher des Servers, für höchstens {time}.',
   'privacy.provider.learns':
@@ -289,7 +289,7 @@ const de: Readonly<Record<keyof typeof en, string>> = {
   'privacy.storage.tools':
     'Welche Tools der Betreiber abgeschaltet hat, damit die Liste sofort stimmt. Ab dem ersten Besuch.',
   'privacy.storage.provider':
-    'Warum du zum Anbieter gehst (um dich anzumelden, dein Konto zu verknüpfen oder zu bestätigen, dass du es bist) und die Seite, auf der es danach weitergeht. Nur wenn du dorthin gehst und nur in diesem Tab: Der Eintrag wird gelöscht, wenn du zurückkommst oder den Tab schließt.',
+    'Warum du zum Anbieter gehst (um dich anzumelden, dein Konto zu verknüpfen oder zu bestätigen, dass du es bist) und die Seite, auf der es danach weitergeht. Nur wenn du dorthin gehst und nur in diesem Tab: Kommst du zurück, bleibt nur ein Vermerk, dass es einen Weg dorthin gab (das Wort „over“), bis du den Tab schließt.',
   'privacy.storage.cache':
     'Die Dateien der App selbst, damit sie schnell startet und ohne Netz funktioniert. Ab dem ersten Besuch; eine neue Version ersetzt sie.',
 

@@ -336,7 +336,7 @@
         },
         "responses": {
           "201": {
-            "description": "Linked: that account of the provider logs in to this account from now on. Every other session of the account has ended, and this session got new tokens (both cookies are set, the new CSRF token is in the body)",
+            "description": "Linked: that account of the provider logs in to this account from now on; `account_name` says whose it is there. Every other session of the account has ended, and this session got new tokens (both cookies are set, the new CSRF token is in the body)",
             "content": {
               "application/json": {
                 "schema": {
@@ -376,7 +376,7 @@
             }
           },
           "409": {
-            "description": "The account of the provider belongs to another account here, this account is linked already, or this instance has no single sign-on (oidc-not-configured)",
+            "description": "The account of the provider belongs to another account here, this account is linked already, the provider does not say when the person logged in there (provider-without-login-time), or this instance has no single sign-on (oidc-not-configured)",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -406,7 +406,7 @@
             }
           },
           "422": {
-            "description": "Invalid fields, or an answer that was refused or belongs to a login that is unknown, used, expired or of another session (field `code`)",
+            "description": "Invalid fields, or an answer that was refused, shows no new login, or belongs to a login that is unknown, used, expired or of another session (field `code`)",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -468,7 +468,7 @@
         ],
         "responses": {
           "200": {
-            "description": "Where the browser goes to log in to the account of the provider that is to be linked. Only this session can finish it, once, within ten minutes",
+            "description": "Where the browser goes to log in to the account of the provider that is to be linked: the provider is asked for a new login, whatever session somebody has there. Only this session can finish it, once, within ten minutes",
             "content": {
               "application/json": {
                 "schema": {
@@ -5376,7 +5376,7 @@
             }
           },
           "409": {
-            "description": "This instance has no single sign-on (oidc-not-configured)",
+            "description": "This instance has no single sign-on (oidc-not-configured), or the provider does not say when the person logged in there (provider-without-login-time)",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -11610,6 +11610,14 @@
           "csrf_token"
         ],
         "properties": {
+          "account_name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What the provider calls the person whose account was linked, or their address there: show it, so that\nsomebody else's is noticed. At most 65 characters, none of them invisible. It is only in this answer\nand is not stored. Absent when the provider says neither.",
+            "example": "alice"
+          },
           "csrf_token": {
             "type": "string",
             "description": "Send this in the `X-CSRF-Token` header of every write from now on; the matching cookie\nis set by this answer. The CSRF token of the request no longer works.",
@@ -11883,6 +11891,30 @@
           }
         },
         "additionalProperties": false
+      },
+      "LostLoginsDocument": {
+        "type": "object",
+        "description": "The accounts that lose their login through the provider, because the issuer changes or goes (ADR 0054).",
+        "required": [
+          "accounts",
+          "without_other_login"
+        ],
+        "properties": {
+          "accounts": {
+            "type": "integer",
+            "format": "int32",
+            "description": "How many are linked with the old issuer and not with the new one.",
+            "example": 12,
+            "minimum": 0
+          },
+          "without_other_login": {
+            "type": "integer",
+            "format": "int32",
+            "description": "How many of them have neither a password nor a passkey: they need a reset link to get in again. A\npasskey that was made for another address of the app is counted as one, although it does not work.",
+            "example": 3,
+            "minimum": 0
+          }
+        }
       },
       "NameRequired": {
         "type": "object",
@@ -14116,6 +14148,17 @@
             "type": "boolean",
             "description": "Whether this was a dry run (then nothing was changed)."
           },
+          "lost_logins": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/LostLoginsDocument",
+                "description": "The accounts that can no longer log in through the sign-in provider after the write. Only for the\nsettings group `oidc`, when its issuer changes or the group is deleted; absent when there are none."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "resource": {
             "oneOf": [
               {
@@ -14159,6 +14202,17 @@
           "dry_run": {
             "type": "boolean",
             "description": "Whether this was a dry run (then nothing was changed)."
+          },
+          "lost_logins": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/LostLoginsDocument",
+                "description": "The accounts that can no longer log in through the sign-in provider after the write. Only for the\nsettings group `oidc`, when its issuer changes or the group is deleted; absent when there are none."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "resource": {
             "oneOf": [
@@ -14204,6 +14258,17 @@
             "type": "boolean",
             "description": "Whether this was a dry run (then nothing was changed)."
           },
+          "lost_logins": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/LostLoginsDocument",
+                "description": "The accounts that can no longer log in through the sign-in provider after the write. Only for the\nsettings group `oidc`, when its issuer changes or the group is deleted; absent when there are none."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "resource": {
             "oneOf": [
               {
@@ -14247,6 +14312,17 @@
           "dry_run": {
             "type": "boolean",
             "description": "Whether this was a dry run (then nothing was changed)."
+          },
+          "lost_logins": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/LostLoginsDocument",
+                "description": "The accounts that can no longer log in through the sign-in provider after the write. Only for the\nsettings group `oidc`, when its issuer changes or the group is deleted; absent when there are none."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "resource": {
             "oneOf": [
@@ -14292,6 +14368,17 @@
             "type": "boolean",
             "description": "Whether this was a dry run (then nothing was changed)."
           },
+          "lost_logins": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/LostLoginsDocument",
+                "description": "The accounts that can no longer log in through the sign-in provider after the write. Only for the\nsettings group `oidc`, when its issuer changes or the group is deleted; absent when there are none."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "resource": {
             "oneOf": [
               {
@@ -14335,6 +14422,17 @@
           "dry_run": {
             "type": "boolean",
             "description": "Whether this was a dry run (then nothing was changed)."
+          },
+          "lost_logins": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/LostLoginsDocument",
+                "description": "The accounts that can no longer log in through the sign-in provider after the write. Only for the\nsettings group `oidc`, when its issuer changes or the group is deleted; absent when there are none."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "resource": {
             "oneOf": [
@@ -14380,6 +14478,17 @@
             "type": "boolean",
             "description": "Whether this was a dry run (then nothing was changed)."
           },
+          "lost_logins": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/LostLoginsDocument",
+                "description": "The accounts that can no longer log in through the sign-in provider after the write. Only for the\nsettings group `oidc`, when its issuer changes or the group is deleted; absent when there are none."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "resource": {
             "oneOf": [
               {
@@ -14424,6 +14533,17 @@
             "type": "boolean",
             "description": "Whether this was a dry run (then nothing was changed)."
           },
+          "lost_logins": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/LostLoginsDocument",
+                "description": "The accounts that can no longer log in through the sign-in provider after the write. Only for the\nsettings group `oidc`, when its issuer changes or the group is deleted; absent when there are none."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "resource": {
             "oneOf": [
               {
@@ -14467,6 +14587,17 @@
           "dry_run": {
             "type": "boolean",
             "description": "Whether this was a dry run (then nothing was changed)."
+          },
+          "lost_logins": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/LostLoginsDocument",
+                "description": "The accounts that can no longer log in through the sign-in provider after the write. Only for the\nsettings group `oidc`, when its issuer changes or the group is deleted; absent when there are none."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "resource": {
             "oneOf": [

@@ -73,9 +73,14 @@ describe('why the visitor left', () => {
         'stuffcloud.provider-trip': `${purpose} /account/tokens`,
       });
       expect(window.localStorage.length).toBe(0);
-      expect(takeTrip()).toEqual(trip);
-      expect(window.sessionStorage.length).toBe(0);
-      expect(takeTrip()).toEqual({ purpose: 'sign-in', next: '/account' });
+      expect(takeTrip()).toEqual({ ...trip, begun: 'now' });
+      // What stays says only that there was one.
+      expect(Object.fromEntries(Object.entries(window.sessionStorage))).toEqual({
+        'stuffcloud.provider-trip': 'over',
+      });
+      const over = { purpose: 'sign-in', next: '/account', begun: 'before' };
+      expect(takeTrip()).toEqual(over);
+      expect(takeTrip()).toEqual(over);
     },
   );
 
@@ -83,13 +88,36 @@ describe('why the visitor left', () => {
     'leads to a page of the app only: %j',
     (next) => {
       keepTrip({ purpose: 'link', next });
-      expect(takeTrip()).toEqual({ purpose: 'link', next: '/account' });
+      expect(takeTrip()).toEqual({ purpose: 'link', next: '/account', begun: 'now' });
     },
   );
 
+  it('is nothing this tab began when nothing was kept, and leaves nothing', () => {
+    expect(takeTrip()).toEqual({ purpose: 'sign-in', next: '/account', begun: 'never' });
+    expect(window.sessionStorage.length).toBe(0);
+  });
+
+  it('is not kept for a second return by a storage that is full', () => {
+    let kept: string | null = 'link /account';
+    const win = {
+      sessionStorage: {
+        getItem: () => kept,
+        removeItem: () => {
+          kept = null;
+        },
+        setItem: () => {
+          throw new DOMException('full', 'QuotaExceededError');
+        },
+      },
+    } as unknown as Window;
+    expect(takeTrip(win)).toEqual({ purpose: 'link', next: '/account', begun: 'now' });
+    expect(kept).toBeNull();
+  });
+
   it.each(['delete /admin', 'link', ''])('is a sign-in when it is something else: %j', (kept) => {
     window.sessionStorage.setItem('stuffcloud.provider-trip', kept);
-    const { purpose, next } = takeTrip();
+    const { purpose, next, begun } = takeTrip();
+    expect(begun).toBe(kept === 'link' ? 'now' : 'before');
     expect(purpose).toBe(kept === 'link' ? 'link' : 'sign-in');
     expect(next).toBe(kept === 'delete /admin' ? '/admin' : '/account');
   });
@@ -103,7 +131,7 @@ describe('why the visitor left', () => {
     expect(() => {
       keepTrip({ purpose: 'link', next: '/account' }, win);
     }).not.toThrow();
-    expect(takeTrip(win)).toEqual({ purpose: 'sign-in', next: '/account' });
+    expect(takeTrip(win)).toEqual({ purpose: 'sign-in', next: '/account', begun: 'never' });
   });
 });
 

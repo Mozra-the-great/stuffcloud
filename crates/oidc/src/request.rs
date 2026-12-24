@@ -11,7 +11,7 @@ use url::form_urlencoded::{Serializer, byte_serialize};
 use crate::provider::{ClientAuth, Provider};
 use crate::token::SKEW_MS;
 
-/// The oldest login at the provider, in seconds, that a step-up takes: as old as [`crate::verify`] allows. Not
+/// The oldest login at the provider, in seconds, that a step-up or a link takes: as old as [`crate::verify`] allows. Not
 /// 0, which means the same as `prompt=login`: authentik (2026.11) asks because of either only once in a
 /// session of its own and answers with the old login after that, but it always looks at another age.
 const MAX_AGE_SECONDS: i64 = SKEW_MS / 1000;

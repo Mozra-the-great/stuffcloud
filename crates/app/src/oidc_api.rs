@@ -3,7 +3,8 @@
 //!
 //! **The flow.** `.../options` gives the address of the provider; the browser goes there and comes back to
 //! the page `/login/oidc`, which posts what it brought. Nothing changes on a `GET`. A login belongs to the
-//! browser that began it by a cookie of its own, a link and a step-up to their session.
+//! browser that began it by a cookie of its own, a link and a step-up to their session. Both of these ask for a
+//! new login at the provider, whoever has a session there, and a link says once whose account it was (ADR 0054).
 //!
 //! **What a stranger learns.** Every login that fails is the same `401`: a wrong answer, a person without an
 //! account here, a disabled account, a role that would go from the last usable admin. `503` says that the
@@ -58,6 +59,7 @@ use crate::second_factor::{StepUpState, browser_identity, identity};
 use crate::sessions::SessionState;
 use crate::single_sign_on::{
     self, Failure, InSession, Person, Setup, not_configured, pending, required_setup, unavailable,
+    without_login_time,
 };
 use crate::state::AppState;
 use crate::throttle::{Reservation, account_key, id_key};
@@ -142,13 +144,19 @@ impl fmt::Debug for NameRequired {
 pub struct IdentityLinked {
     /// The linked account.
     pub identity: IdentityDocument,
+    /// What the provider calls the person whose account was linked, or their address there: show it, so that
+    /// somebody else's is noticed. At most 65 characters, none of them invisible. It is only in this answer
+    /// and is not stored. Absent when the provider says neither.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(example = "alice")]
+    pub account_name: Option<String>,
     /// Send this in the `X-CSRF-Token` header of every write from now on; the matching cookie
     /// is set by this answer. The CSRF token of the request no longer works.
     #[schema(example = "0f1e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c4b5a69788796a5b4c3d2e1f0")]
     pub csrf_token: String,
 }
 
-/// Leaves the CSRF token out.
+/// Leaves the CSRF token and the person out.
 impl fmt::Debug for IdentityLinked {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("IdentityLinked")
@@ -377,7 +385,8 @@ async fn login_inner(state: &AppState, request: Request<Body>) -> Result<Respons
     let now = state.now_millis();
     let person = match person {
         Ok(person) => person,
-        Err(Failure::Refused) => {
+        // The second one is no answer to a login, which asks for no new one.
+        Err(Failure::Refused | Failure::NoLoginTime) => {
             call.judged();
             place.checking().failed(now);
             note_rejection(state, REASON_PROVIDER_FAILED, method);
@@ -550,8 +559,7 @@ async fn begin_in_session(
         _ => {}
     }
     let expires_at = open_until(state.now_millis())?;
-    let (authorization_url, begun) =
-        single_sign_on::begin(state, &setup, kind == InSession::StepUp).await?;
+    let (authorization_url, begun) = single_sign_on::begin(state, &setup, true).await?;
     let starter = Starter {
         user_id,
         session_id: session.id,
@@ -606,7 +614,7 @@ pub async fn begin_oidc_step_up(State(state): State<AppState>, request: Request<
         ("X-CSRF-Token" = String, Header, description = "The CSRF token from GET /api/v1/auth/session"),
     ),
     responses(
-        (status = 200, description = "Where the browser goes to log in to the account of the provider that is to be linked. Only this session can finish it, once, within ten minutes", body = ProviderRedirect),
+        (status = 200, description = "Where the browser goes to log in to the account of the provider that is to be linked: the provider is asked for a new login, whatever session somebody has there. Only this session can finish it, once, within ten minutes", body = ProviderRedirect),
         (status = 401, description = "Not authenticated", body = ProblemBody, content_type = "application/problem+json"),
         (status = 403, description = "A browser session is needed (not an API token), and it must have confirmed its password or a passkey recently (step-up-required), or the Origin or CSRF check failed", body = ProblemBody, content_type = "application/problem+json"),
         (status = 409, description = "The account is linked already, or this instance has no single sign-on (oidc-not-configured)", body = ProblemBody, content_type = "application/problem+json"),
@@ -666,8 +674,7 @@ async fn confirm<'a>(
             Err(Failure::Refused)
         }
         Some(flow) => {
-            let anew = kind == InSession::StepUp;
-            let checked = single_sign_on::person(state, &setup, &flow, &answer, anew).await;
+            let checked = single_sign_on::person(state, &setup, &flow, &answer, true).await;
             if checked == Err(Failure::Unavailable) {
                 call.failed(state.now_millis());
             } else {
@@ -693,6 +700,10 @@ async fn confirm<'a>(
         Err(Failure::Unavailable) => {
             note_rejection(state, REASON_PROVIDER_UNAVAILABLE, method);
             Err(unavailable())
+        }
+        Err(Failure::NoLoginTime) => {
+            note_rejection(state, REASON_PROVIDER_UNAVAILABLE, method);
+            Err(without_login_time())
         }
     }
 }
@@ -761,7 +772,7 @@ async fn step_up_inner(state: &AppState, request: Request<Body>) -> Result<Respo
         (status = 400, description = "Malformed body", body = ProblemBody, content_type = "application/problem+json"),
         (status = 401, description = "Not authenticated, or the session ended while the request was handled (nothing was changed)", body = ProblemBody, content_type = "application/problem+json"),
         (status = 403, description = "A browser session is needed (not an API token), or the Origin or CSRF check failed", body = ProblemBody, content_type = "application/problem+json"),
-        (status = 409, description = "This instance has no single sign-on (oidc-not-configured)", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 409, description = "This instance has no single sign-on (oidc-not-configured), or the provider does not say when the person logged in there (provider-without-login-time)", body = ProblemBody, content_type = "application/problem+json"),
         (status = 413, description = "Body too large", body = ProblemBody, content_type = "application/problem+json"),
         (status = 415, description = "Body is not JSON", body = ProblemBody, content_type = "application/problem+json"),
         (status = 422, description = "Invalid fields, or an answer that was refused, shows no new login, is of another person, or belongs to a login that is unknown, used or expired (field `code`)", body = ProblemBody, content_type = "application/problem+json"),
@@ -790,6 +801,7 @@ async fn link_inner(state: &AppState, request: Request<Body>) -> Result<Response
     let rotation = tokens.rotation();
     let (user_id, session_id) = (user.id, session.id);
     let issuer = setup.issuer.as_str().to_owned();
+    let account_name = person.shown();
     let outcome = state
         .db_as(&Authentication::of(&parts), move |db| {
             let person = ProviderPerson {
@@ -810,6 +822,7 @@ async fn link_inner(state: &AppState, request: Request<Body>) -> Result<Response
                 StatusCode::CREATED,
                 Json(IdentityLinked {
                     identity: identities::document(identity)?,
+                    account_name,
                     csrf_token: tokens.csrf.to_hex(),
                 }),
             )
@@ -842,14 +855,14 @@ async fn link_inner(state: &AppState, request: Request<Body>) -> Result<Response
     ),
     request_body(content = ProviderAnswer, description = "The parameters state, code and iss the provider sent the browser back with"),
     responses(
-        (status = 201, description = "Linked: that account of the provider logs in to this account from now on. Every other session of the account has ended, and this session got new tokens (both cookies are set, the new CSRF token is in the body)", body = IdentityLinked),
+        (status = 201, description = "Linked: that account of the provider logs in to this account from now on; `account_name` says whose it is there. Every other session of the account has ended, and this session got new tokens (both cookies are set, the new CSRF token is in the body)", body = IdentityLinked),
         (status = 400, description = "Malformed body", body = ProblemBody, content_type = "application/problem+json"),
         (status = 401, description = "Not authenticated, or the session ended while the request was handled (nothing was changed)", body = ProblemBody, content_type = "application/problem+json"),
         (status = 403, description = "A browser session is needed (not an API token), or the Origin or CSRF check failed", body = ProblemBody, content_type = "application/problem+json"),
-        (status = 409, description = "The account of the provider belongs to another account here, this account is linked already, or this instance has no single sign-on (oidc-not-configured)", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 409, description = "The account of the provider belongs to another account here, this account is linked already, the provider does not say when the person logged in there (provider-without-login-time), or this instance has no single sign-on (oidc-not-configured)", body = ProblemBody, content_type = "application/problem+json"),
         (status = 413, description = "Body too large", body = ProblemBody, content_type = "application/problem+json"),
         (status = 415, description = "Body is not JSON", body = ProblemBody, content_type = "application/problem+json"),
-        (status = 422, description = "Invalid fields, or an answer that was refused or belongs to a login that is unknown, used, expired or of another session (field `code`)", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 422, description = "Invalid fields, or an answer that was refused, shows no new login, or belongs to a login that is unknown, used, expired or of another session (field `code`)", body = ProblemBody, content_type = "application/problem+json"),
         (status = 429, description = "Too many failed attempts; see Retry-After", body = ProblemBody, content_type = "application/problem+json",
             headers(("Retry-After" = u64, description = "Seconds until the next attempt is checked"))),
         (status = 503, description = "The provider does not answer as it should (provider-unavailable)", body = ProblemBody, content_type = "application/problem+json"),
@@ -978,6 +991,7 @@ mod tests {
                 created_at: at.clone(),
                 last_login_at: None,
             },
+            account_name: Some("person-there".to_owned()),
             csrf_token: secret.clone(),
         };
         let removed = IdentityRemoved {
@@ -993,6 +1007,7 @@ mod tests {
         ] {
             assert!(shown.contains(part) && shown.ends_with(".. }"), "{shown}");
             assert!(!shown.contains(&secret), "a secret is shown");
+            assert!(!shown.contains("person-there"), "a person is shown");
         }
     }
 }

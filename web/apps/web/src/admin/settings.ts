@@ -52,6 +52,13 @@ export type SecretProblem = (typeof SECRET_PROBLEMS)[number];
 
 export type Change = components['schemas']['WriteChange'];
 
+/** The accounts that can no longer sign in through the provider after a write (ADR 0054). */
+export interface LostLogins {
+  readonly accounts: number;
+  /** How many of them have neither a password nor a passkey. */
+  readonly alone: number;
+}
+
 export type WriteResult<Value> =
   | {
       readonly kind: 'written';
@@ -60,6 +67,7 @@ export type WriteResult<Value> =
       readonly version: Version<Value>;
       /** The mark "managed as code" as the write left it; `undefined` when it did not change it. */
       readonly marked: boolean | undefined;
+      readonly lost: LostLogins | undefined;
     }
   /** The group is no longer the version the write was based on. */
   | { readonly kind: 'conflict' }
@@ -94,6 +102,14 @@ function markOf(diff: unknown): boolean | undefined {
     ? diff.find((change) => isRecord(change) && change['pointer'] === MARK)
     : undefined;
   return isRecord(mark) ? mark['after'] === true : undefined;
+}
+
+function lostOf(data: unknown): LostLogins | undefined {
+  return isRecord(data) &&
+    typeof data['accounts'] === 'number' &&
+    typeof data['without_other_login'] === 'number'
+    ? { accounts: data['accounts'], alone: data['without_other_login'] }
+    : undefined;
 }
 
 function versionOf<Value>(api: SettingsApi<Value>, data: unknown): Version<Value> | undefined {
@@ -149,7 +165,13 @@ export async function writeSettings<Value>(
     const header = { 'If-Match': etag };
     reply = await session.write((client) => api.remove(client, { header, ...query }));
   } else {
-    return { kind: 'written', change: 'unchanged', version: base, marked: undefined };
+    return {
+      kind: 'written',
+      change: 'unchanged',
+      version: base,
+      marked: undefined,
+      lost: undefined,
+    };
   }
   if (isProblem(reply?.error, 'step-up-required')) {
     return { kind: 'step-up-needed' };
@@ -167,7 +189,13 @@ export async function writeSettings<Value>(
     const change = data['result'] as Change;
     const version = change === 'deleted' ? NEVER_WRITTEN : versionOf(api, data['resource']);
     if (version !== undefined) {
-      return { kind: 'written', change, version, marked: markOf(data['diff']) };
+      return {
+        kind: 'written',
+        change,
+        version,
+        marked: markOf(data['diff']),
+        lost: lostOf(data['lost_logins']),
+      };
     }
   }
   return refusalOf(reply);

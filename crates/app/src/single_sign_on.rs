@@ -20,7 +20,7 @@ use std::sync::Arc;
 
 use stuffcloud_core::account::Email;
 use stuffcloud_core::client_ip::Bucket;
-use stuffcloud_core::oidc::{Oidc, ProviderUrl, redirect_uri};
+use stuffcloud_core::oidc::{Oidc, ProviderUrl, redirect_uri, shown_name};
 use stuffcloud_core::oidc_login::{FLOW_TTL_MS, MAX_NAME_TRIES, ProviderAnswer};
 use stuffcloud_core::secret::{Secret, SecretField};
 use stuffcloud_core::session::{MINUTE_MS, Role};
@@ -253,6 +253,18 @@ pub struct Person {
     pub email: Option<Email>,
 }
 
+impl Person {
+    /// What to call them once in an answer to themselves: their name there, or else their address.
+    #[must_use]
+    pub fn shown(&self) -> Option<String> {
+        self.username.as_deref().and_then(shown_name).or_else(|| {
+            self.email
+                .as_ref()
+                .and_then(|email| shown_name(email.as_str()))
+        })
+    }
+}
+
 /// Leaves the person out.
 impl fmt::Debug for Person {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -440,6 +452,9 @@ pub enum Failure {
     Refused,
     /// Nothing can be said about it: the provider or our set-up does not work.
     Unavailable,
+    /// A new login was asked for, and the provider does not say when the person logged in: nobody guessed
+    /// anything, and it cannot work until the operator sets the provider up for it (ADR 0054).
+    NoLoginTime,
 }
 
 impl SingleSignOn {
@@ -568,7 +583,16 @@ async fn known(state: &AppState, issuer: &ProviderUrl, now: i64) -> Option<Known
         .ok()
 }
 
-/// Begins a login: the address the browser goes to, and what is kept until it comes back.
+/// The answer when the provider does not say when a person logged in.
+pub(crate) fn without_login_time() -> Problem {
+    Problem::with_detail(
+        ProblemKind::ProviderWithoutLoginTime,
+        "the sign-in provider does not say when somebody logged in there (auth_time), so no account can be linked and no session confirmed through it; nothing was changed, and the operator has to set the provider up",
+    )
+}
+
+/// Begins a login: the address the browser goes to, and what is kept until it comes back. `reauthenticate`:
+/// whoever has a session at the provider has to log in there again.
 ///
 /// # Errors
 ///
@@ -732,6 +756,10 @@ pub async fn person(
             username: identity.username,
             email: identity.email,
         }),
+        Err(refusal @ Refusal::NoAuthTime) => {
+            sso.log_trouble(&refusal.code());
+            Err(Failure::NoLoginTime)
+        }
         Err(refusal) => Err(refused(refusal.code())),
     }
 }

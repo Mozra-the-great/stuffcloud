@@ -401,6 +401,28 @@ fn the_secret_is_bound_to_the_issuer() {
 }
 
 #[test]
+fn a_name_of_the_provider_is_shown_harmless() {
+    let full = "\u{e4}".repeat(MAX_SHOWN_NAME_CHARS);
+    for (name, shown) in [
+        ("anna", Some("anna")),
+        (" Anna B. ", Some("Anna B.")),
+        ("", None),
+        (" \n\t ", None),
+        ("a\nb\0c", Some("a\u{fffd}b\u{fffd}c")),
+        ("a\u{202e}b", Some("a\u{fffd}b")),
+        ("a\u{61c}b\u{200b}", Some("a\u{fffd}b\u{fffd}")),
+        (full.as_str(), Some(full.as_str())),
+    ] {
+        assert_eq!(shown_name(name).as_deref(), shown, "{name:?}");
+    }
+    assert_eq!(
+        shown_name(&format!("{full}b")),
+        Some(format!("{full}\u{2026}"))
+    );
+    assert_eq!(MAX_SHOWN_NAME_CHARS, 64);
+}
+
+#[test]
 fn login_names_are_proposed() {
     for (name, login) in [
         ("anna", Some("anna")),

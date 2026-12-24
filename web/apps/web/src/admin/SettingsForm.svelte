@@ -11,7 +11,13 @@
   import Differences from './Differences.svelte';
   import type { FieldErrors, SettingsGroup } from './groups.ts';
   import type { AdminPageProps } from './pages.ts';
-  import { readSettings, writeSettings, type Version, type WriteResult } from './settings.ts';
+  import {
+    readSettings,
+    writeSettings,
+    type LostLogins,
+    type Version,
+    type WriteResult,
+  } from './settings.ts';
 
   /** One settings group as a form: preview, save, reset, and a conflict instead of overwriting (SPEC 10.2). */
   interface Props extends AdminPageProps {
@@ -37,7 +43,10 @@
   }: Props = $props();
 
   /** What the visitor asked for. */
-  type Intent = 'preview' | 'save' | 'reset';
+  type Intent = 'preview' | 'save' | 'reset' | 'ask-reset';
+
+  /** These two change nothing: they ask the server what would happen. */
+  const isDry = (intent: Intent): boolean => intent === 'preview' || intent === 'ask-reset';
 
   type Phase = 'form' | 'ask-reset' | 'conflict' | { readonly stepUp: Intent };
 
@@ -47,6 +56,8 @@
   let phase = $state.raw<Phase>('form');
   let errors = $state.raw<FieldErrors>({});
   let preview = $state.raw<readonly Difference[]>([]);
+  /** Who would lose the way in by a reset, as the question says it. */
+  let losing = $state.raw<LostLogins | undefined>();
   /** The version somebody else has written, while the visitor decides. */
   let theirs = $state.raw<Version<Value> | undefined>();
   /** What was sent without an answer. */
@@ -74,6 +85,13 @@
     group.describe(value);
   const yours = $derived(lost === 'reset' ? group.defaults : group.toValue(draft));
   const conflicting = $derived(differences(rows(valueOf(theirs)), rows(yours), t('admin.none')));
+
+  function lostText({ accounts, alone }: LostLogins): string {
+    return [
+      t('admin.lostLogins', { count: accounts }),
+      ...(alone === 0 ? [] : [t('admin.lostAlone', { count: alone })]),
+    ].join(' ');
+  }
 
   function clear(): void {
     notice = undefined;
@@ -171,6 +189,7 @@
     version: Version<Value>,
     unchanged = false,
     marked?: boolean,
+    lostLogins?: LostLogins,
   ): void {
     clear();
     adopt(version);
@@ -181,6 +200,7 @@
         ...(marked === undefined
           ? []
           : [t(marked ? 'admin.managed.set' : 'admin.managed.cleared')]),
+        ...(lostLogins === undefined ? [] : [lostText(lostLogins)]),
       ].join(' ');
   }
 
@@ -199,28 +219,36 @@
   /** Shows the outcome of a write; the field to go on in, when one was wrong. */
   async function take(intent: Intent, answer: WriteResult<Value>): Promise<string | undefined> {
     if (closed()) {
-      if (answer.kind === 'written' && intent !== 'preview') {
+      if (answer.kind === 'written' && !isDry(intent)) {
         // The visitor has left the page; it happened all the same.
         toast.ok(t(intent === 'reset' ? 'admin.resetDone' : 'admin.saved'));
       }
       return undefined;
     }
     if (answer.kind === 'written') {
+      const { lost: lostLogins } = answer;
       previewed = intent === 'preview';
-      if (previewed) {
+      if (intent === 'ask-reset') {
+        losing = lostLogins;
+        await show('ask-reset');
+      } else if (previewed) {
         preview = differences(rows(valueOf(base)), rows(yours), t('admin.none'));
         const count = preview.length;
-        result = () => (count === 0 ? t('admin.previewNone') : t('admin.previewSome', { count }));
+        result = () =>
+          [
+            count === 0 ? t('admin.previewNone') : t('admin.previewSome', { count }),
+            ...(lostLogins === undefined ? [] : [lostText(lostLogins)]),
+          ].join(' ');
         phase = 'form';
       } else {
         const back = phase !== 'form';
-        done(intent, answer.version, answer.change === 'unchanged', answer.marked);
+        done(intent, answer.version, answer.change === 'unchanged', answer.marked, lostLogins);
         if (back) {
           await show('form');
         }
       }
     } else if (answer.kind === 'conflict') {
-      await settle(intent);
+      await settle(intent === 'ask-reset' ? 'reset' : intent);
     } else if (answer.kind === 'step-up-needed') {
       await show({ stepUp: intent });
     } else if (answer.kind === 'signed-out') {
@@ -238,7 +266,7 @@
       return correct(errorsOf(group, answer.fields));
     } else {
       // Every other kind is a failure, and `failureText` has a text for each: nothing ends in silence.
-      if (answer.kind === 'unreachable' && intent !== 'preview') {
+      if (answer.kind === 'unreachable' && !isDry(intent)) {
         lost = intent;
         notice = () => t('admin.lost');
       } else {
@@ -262,9 +290,9 @@
       await writeSettings(
         session,
         group.api,
-        intent === 'reset' ? undefined : yours,
+        intent === 'reset' || intent === 'ask-reset' ? undefined : yours,
         base,
-        intent === 'preview',
+        isDry(intent),
       ),
     );
   }
@@ -348,6 +376,9 @@
     {:else if phase === 'ask-reset'}
       <h2 tabindex="-1" bind:this={heading}>{t('admin.askReset')}</h2>
       <p>{t(resetWhat)}</p>
+      {#if losing !== undefined}
+        <p>{lostText(losing)}</p>
+      {/if}
       {#if base.managed}
         <p>{t('admin.managed.reset')}</p>
       {/if}
@@ -438,9 +469,11 @@
       <div>
         <Button
           variant="ghost"
+          loading={working}
+          loadingLabel={t('factor.working')}
           onclick={() => {
             clear();
-            void show('ask-reset');
+            void (group.takesLogins ? run(() => send('ask-reset')) : show('ask-reset'));
           }}
         >
           {t('admin.toReset')}

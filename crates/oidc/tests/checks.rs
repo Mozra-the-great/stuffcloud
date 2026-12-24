@@ -481,7 +481,9 @@ fn a_new_proof_is_from_this_login() {
         login.reauthenticate = true;
         login
     };
-    assert_eq!(refused(&again(Value::Null)), Refusal::NotFresh);
+    let mut unsaid = Login::new();
+    unsaid.reauthenticate = true;
+    assert_eq!(refused(&unsaid), Refusal::NoAuthTime);
     assert_eq!(refused(&again(json!(STARTED - 61))), Refusal::NotFresh);
     for (said, taken) in [
         (STARTED - 60, STARTED - 60),
@@ -575,6 +577,7 @@ fn refusals_have_names() {
         (Refusal::IssuedAt, "issued_at"),
         (Refusal::Subject, "subject"),
         (Refusal::NotFresh, "not_fresh"),
+        (Refusal::NoAuthTime, "no_auth_time"),
         (Refusal::Groups, "groups"),
     ];
     for (refusal, name) in names {

@@ -213,6 +213,13 @@ The sign-in provider cannot be reached, answers with something that cannot be us
 the settings group `oidc` cannot be read. Nobody was refused. Other ways to log in work; the reason is in the
 log of the server, for the operator ([docs/OIDC.md](../OIDC.md)).
 
+<a id="provider-without-login-time"></a>
+## provider-without-login-time (409)
+
+Linking an account and confirming a session need a new login at the sign-in provider, and its answer does not say when
+the person logged in there (`auth_time`). Nothing was changed, and nothing counts as a failed attempt. Trying again
+does not help: the operator has to set the provider up ([docs/OIDC.md](../OIDC.md)). Logging in through the provider works.
+
 <a id="mail-not-configured"></a>
 ## mail-not-configured (409)
 

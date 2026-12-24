@@ -487,7 +487,7 @@ async fn account_inner(state: &AppState, request: Request<Body>) -> Result<Respo
         flows.put_name_back(tried);
         return Err(field(
             "login",
-            FieldErrorCode::InvalidValue,
+            FieldErrorCode::Taken,
             "this login name is taken",
         ));
     }
@@ -512,7 +512,7 @@ async fn account_inner(state: &AppState, request: Request<Body>) -> Result<Respo
         (status = 409, description = "This instance has no single sign-on (oidc-not-configured)", body = ProblemBody, content_type = "application/problem+json"),
         (status = 413, description = "Body too large", body = ProblemBody, content_type = "application/problem+json"),
         (status = 415, description = "Body is not JSON", body = ProblemBody, content_type = "application/problem+json"),
-        (status = 422, description = "Invalid fields, or the login name is taken: the ticket works for four more names", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 422, description = "Invalid fields, or the login name is taken (code taken): the ticket works for four more names", body = ProblemBody, content_type = "application/problem+json"),
         (status = 429, description = "Too many failed attempts; see Retry-After", body = ProblemBody, content_type = "application/problem+json",
             headers(("Retry-After" = u64, description = "Seconds until the next attempt is checked"))),
     ),

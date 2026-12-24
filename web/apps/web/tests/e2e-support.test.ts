@@ -347,6 +347,38 @@ describe('the address of a page (a document request)', () => {
   });
 });
 
+describe('the way back from a provider', () => {
+  const STATE = 'ab'.repeat(32);
+  const address = (path: string): boolean => isAppAddress(new URL(path, ORIGIN));
+
+  it('is an address with an answer of the right form', () => {
+    for (const query of [
+      `state=${STATE}&code=c0de_-X`,
+      `state=${STATE}&code=c0de&iss=https%3A%2F%2Fid.example.com%2F`,
+      `error=access_denied&state=${STATE}`,
+    ]) {
+      expect(address(`/login/oidc?${query}`), query).toBe(true);
+    }
+  });
+
+  it('is nothing wider', () => {
+    for (const path of [
+      `/login/oidc?state=${STATE}&code=a%20b`,
+      `/login/oidc?state=${STATE}x&code=c0de`,
+      `/login/oidc?state=${STATE}&code=c0de&code=c0de`,
+      `/login/oidc?state=${STATE}&code=c0de&x=1`,
+      `/login/oidc?state=${STATE}&code=${'c'.repeat(65)}`,
+      '/login/oidc?iss=https%3A%2F%2Fother.example%2F',
+      '/login/oidc?error=A%20text',
+      `/login?state=${STATE}&code=c0de`,
+      `/login/oidc/x?state=${STATE}&code=c0de`,
+      `/tools?state=${STATE}`,
+    ]) {
+      expect(address(path), path).toBe(false);
+    }
+  });
+});
+
 describe('the exemptions for the offline worker (ADR 0017)', () => {
   const NAV = `${ORIGIN}/tools/base64`;
   /** One navigation to `urls`, each; a fresh budget for every call, as `take` uses it up. */
@@ -608,6 +640,7 @@ describe('the exemption for the account pages (#141, ADR 0028)', () => {
   it('lets the account pages, and no others, call the API', () => {
     expect(ACCOUNT_PAGES).toEqual([
       '/login',
+      '/login/oidc',
       '/register',
       '/password-reset',
       '/account',

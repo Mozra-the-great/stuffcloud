@@ -159,7 +159,6 @@ fn table(endpoints: Endpoints) -> Endpoints {
         )
         .get(&v1(FEATURES_PATH), Requirement::Public, get_features)
         .get(&v1(ACCOUNT_PATH), read_account, get_account)
-        .get(&v1(OWN_LIMITS_PATH), read_account, get_own_limits)
         // Neither can be undone, so both ask for a confirmed session (A-11, ADR 0045).
         .delete(&v1(ACCOUNT_PATH), step_up_account, delete_account)
         .post(&v1(EXPORT_PATH), step_up_account, export_account)
@@ -229,7 +228,19 @@ fn table(endpoints: Endpoints) -> Endpoints {
             write_settings,
             delete_tool_switches,
         );
-    token_table(oidc_table(passkey_table(endpoints)))
+    limits_table(token_table(oidc_table(passkey_table(endpoints))))
+}
+
+/// The routes of the limits of one account (SF53, ADR 0047 addendum). A limit is a number and gives no right, so a
+/// write needs no step-up.
+fn limits_table(endpoints: Endpoints) -> Endpoints {
+    let read_account = Requirement::Permit(Permission::new(Area::Account, Level::Read));
+    let read_users = Requirement::Permit(Permission::new(Area::AdminUsers, Level::Read));
+    let write_users = Requirement::Permit(Permission::new(Area::AdminUsers, Level::Write));
+    endpoints
+        .get(&v1(OWN_LIMITS_PATH), read_account, get_own_limits)
+        .get(&v1(USER_LIMITS_PATH), read_users, get_user_limits)
+        .put(&v1(USER_LIMITS_PATH), write_users, put_user_limits)
 }
 
 /// The routes of single sign-on (A-06, ADR 0043). A login is public like the one with a password. Linking and
@@ -369,8 +380,6 @@ fn token_table(endpoints: Endpoints) -> Endpoints {
             read_users,
             list_service_accounts,
         )
-        .get(&v1(USER_LIMITS_PATH), read_users, get_user_limits)
-        .put(&v1(USER_LIMITS_PATH), write_users, put_user_limits)
         .get(&v1(SERVICE_ACCOUNT_PATH), read_users, get_service_account)
         .put(&v1(SERVICE_ACCOUNT_PATH), issue_users, put_service_account)
         .delete(

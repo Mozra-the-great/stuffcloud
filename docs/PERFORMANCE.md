@@ -91,6 +91,11 @@ tokens page grows by 125 B to 64489 B in the unit-test build, 23 B under the old
 Linux CI build. The shell script gets smaller: 78769 to 77552 B, 68924 to 67496 B in `pnpm perf:build` (kern#257). `color` grows by
 1.4 KiB (`ColorPicker`) and stays within its 34 KiB.
 
+Raised with the language of the number fields (#474), by the same rule: `image-edit` from 44 to 45 KiB. The editor names the language of
+the page for kern's `NumberInput`: 44913 B before and 44926 B after in the unit-test build, 40132 and 40167 B in `pnpm perf:build`. That
+leaves 130 B of the old budget, less than the 140 B that the rule keeps for the Linux CI build. The shell script stays level (77544 and
+77539 B).
+
 Before T-25 the manifests carried budgets in minified, uncompressed KiB that nobody checked (for example
 `qr` 160, `json-yaml-xml` 150, 50 for most tools); the gzip numbers above replace them. Most tools were
 far below their old budget, so the new ones are tight on purpose.

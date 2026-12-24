@@ -1,6 +1,7 @@
 import {
   SEASON_ART as KERN_SEASON_ART,
   SEASON_SETS,
+  getLang,
   getSeason,
   getStrings,
   getThemeTexts,
@@ -158,6 +159,12 @@ describe('applyLanguage', () => {
     applyLanguage('en');
     expect(getStrings().themeToggle.seasons.christmas).toBe('Christmas');
     expect(getThemeTexts().christmas.first).not.toBe(german);
+  });
+
+  it.each(['de', 'en'] as const)('names %s as the language of kern’s numbers', (locale) => {
+    applyLanguage(locale === 'de' ? 'en' : 'de');
+    applyLanguage(locale);
+    expect(getLang()).toBe(locale);
   });
 });
 

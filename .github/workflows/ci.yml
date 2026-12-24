@@ -148,6 +148,9 @@ jobs:
   # ── Rust: unit, property, regression and doc tests ─────────────────────────
   # Two legs side by side, one per profile: one after the other they no longer fit into the time of
   # the job. The aggregate `build` needs both.
+  # TMPDIR is in memory: the tests of `db` commit to tens of thousands of small databases, and on a
+  # runner with a slow disk that alone took more than 17 minutes (28 seconds in memory). `coverage`
+  # and the nightly `proptest-deep` do the same; the mutation runs do not, their build is there too.
   test:
     name: test (${{ matrix.profile }})
     runs-on: ubuntu-latest
@@ -171,6 +174,7 @@ jobs:
         if: ${{ matrix.profile == 'debug' }}
         env:
           PROPTEST_CASES: '4096'
+          TMPDIR: /dev/shm
         run: cargo test --workspace --all-targets --all-features --locked
       - name: Doc tests
         if: ${{ matrix.profile == 'debug' }}
@@ -180,6 +184,7 @@ jobs:
         if: ${{ matrix.profile == 'release' }}
         env:
           PROPTEST_CASES: '4096'
+          TMPDIR: /dev/shm
         run: cargo test --workspace --all-targets --all-features --locked --release
 
   # ── Rust: API docs build without broken links or warnings ──────────────────
@@ -221,6 +226,8 @@ jobs:
       # 95 % of lines and regions. Raising it is fine; lowering it needs a reason
       # in the PR. Code that cannot be reached by tests is a design smell here.
       - name: Coverage (fails below 95 %)
+        env:
+          TMPDIR: /dev/shm
         run: |
           cargo llvm-cov --workspace --all-targets --all-features --locked \
             --fail-under-lines 95 --fail-under-regions 95 \

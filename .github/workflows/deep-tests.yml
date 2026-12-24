@@ -296,6 +296,7 @@ jobs:
       - name: Property tests of the store, about 1 000 databases each
         env:
           PROPTEST_CASES: '500000'
+          TMPDIR: /dev/shm
         run: cargo test -p stuffcloud-db --lib --all-features --locked --release
 
   advisories:

@@ -918,7 +918,14 @@ async fn a_removed_site_does_not_come_back() {
     let moved = world.dir.path().join(".work/moved").join(id(9).as_str());
     fs::create_dir_all(moved.join("example.com/gone")).unwrap();
     fs::write(moved.join("example.com/gone/a"), "").unwrap();
+    // Nor does the directory of its base, when that is gone too.
+    fs::create_dir_all(moved.join("example.net/gone")).unwrap();
+    // Next to the draft that exists: a file, which is no version of anything.
+    let other = world.dir.path().join(".work/moved").join(id(2).as_str());
+    fs::create_dir(&other).unwrap();
+    fs::write(other.join("example.net"), "").unwrap();
     world.storage.sweep().await.unwrap();
+    assert!(!world.dir.path().join("example.net").exists());
     assert_eq!(world.storage.sites().await.unwrap(), [site()]);
     assert_clean(&world.storage, world.dir.path()).await;
     #[cfg(unix)]

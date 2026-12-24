@@ -57,7 +57,7 @@ stuffcloud is, an ADR says *why* a core choice was made and what it costs.
 | [0046](0046-waking-tokens-is-widening-them.md) | Waking the tokens of a service account counts as widening them: its role needs a step-up from a session, and the person behind it is told; tokens of service accounts have notices of their own | Accepted | 2026-12-24 |
 | [0047](0047-zones-and-names-of-sites.md) | Zones and the names of sites: a table with a unique site base, writes that would strand sites are refused with their list, a chosen name is held for 90 days | Accepted | 2026-12-24 |
 | [0048](0048-filesystem-storage.md) | How sites lie on the disk, and how one is replaced | Accepted (a discard after a failed publish, how to look for leftovers: addendum 2026-12-24) | 2026-12-24 |
-| [0049](0049-how-caddy-learns-which-sites-exist.md) | One generated Caddy configuration for every instance; one empty file per site says that it is served, to whom and how, read at every request; plain HTTP from the tunnel connector | Accepted | 2026-12-24 |
+| [0049](0049-how-caddy-learns-which-sites-exist.md) | One generated Caddy configuration for every instance; one empty file per site says that it is served, to whom and how, read at every request; plain HTTP from the tunnel connector | Accepted (the steps of a publish: addendum 2026-12-24) | 2026-12-24 |
 
 ADRs 0001 to 0007 were written together (2026-11-16, issue
 [#8](https://github.com/Mozra-the-great/stuffcloud/issues/8)) from decisions that had already

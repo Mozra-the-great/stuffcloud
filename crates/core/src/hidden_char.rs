@@ -130,7 +130,15 @@ mod tests {
         for c in WRITING.iter().flat_map(|&(first, last)| first..=last) {
             assert!(is_hidden_char(c) && belongs_to_writing(c), "{c:?}");
         }
-        for c in ['a', '\u{34F}', '\u{180E}', '\u{200D}', '\u{2800}', '\u{E00FF}', '\u{E01F0}'] {
+        for c in [
+            'a',
+            '\u{34F}',
+            '\u{180E}',
+            '\u{200D}',
+            '\u{2800}',
+            '\u{E00FF}',
+            '\u{E01F0}',
+        ] {
             assert!(!belongs_to_writing(c), "{c:?}");
         }
     }

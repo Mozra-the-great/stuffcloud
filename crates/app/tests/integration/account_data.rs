@@ -115,6 +115,21 @@ fn fill(app: &TestApp, name: &str, n: i64) {
         at(25),
     )
     .unwrap();
+    write!(
+        sql,
+        "INSERT OR IGNORE INTO zones (id, dns_name, enabled, hosting_roles, accounts_only, anonymous_hosting,
+                                      public_sites, interstitial, managed, created_at, updated_at)
+         VALUES (1, 'sites.example.org', 1, 'user', 1, 0, 1, 1, 0, 1, 1);
+         INSERT INTO zone_hosters (zone_id, user_id) VALUES (1, {id});
+         INSERT INTO sites (zone_id, name, chosen, owner_id, visibility, created_at, updated_at)
+         VALUES (1, '{name}-site', 0, {id}, 'public', {}, {});
+         INSERT INTO site_name_holds (site_base, name, owner_id, held_until)
+         VALUES ('sites.example.org', 'held-{n}', {id}, {});",
+        at(26),
+        at(27),
+        live(28),
+    )
+    .unwrap();
     app.sql(&sql);
 }
 
@@ -244,12 +259,26 @@ async fn the_copy_holds_all_that_is_stored_and_no_secret() {
             "audit_log.actor",
             "credentials.failed_attempts",
             "passkeys.backed_up",
-            "users.disabled_at"
+            "sites.zone_id",
+            "sites.chosen",
+            "users.disabled_at",
+            "zone_hosters.zone_id"
         ]
     );
     assert_eq!(document["second_factor"]["failed_attempts"], 2);
     assert_eq!(document["passkeys"][0]["synced"], true);
     assert!(document["profile"]["disabled_at"].is_null());
+    assert_eq!(
+        document["sites"][0]["address"],
+        "alice-site.sites.example.org"
+    );
+    assert_eq!(document["sites"][0]["zone"], "sites.example.org");
+    assert_eq!(document["sites"][0]["chosen_name"], false);
+    assert_eq!(
+        document["held_site_names"][0]["address"],
+        "held-1.sites.example.org"
+    );
+    assert_eq!(document["hosting_zones"], json!(["sites.example.org"]));
     let events = document["audit_log"].as_array().unwrap();
     assert_eq!(events[0]["action"], "user.exported");
     assert_eq!(events[0]["by"], "account");
@@ -413,6 +442,7 @@ async fn a_deleted_account_leaves_nothing() {
     assert_eq!(told["deleted"]["invitations"], 1);
     assert_eq!(told["deleted"]["reset_links"], 1);
     assert_eq!(told["deleted"]["sign_in_changes"], 1);
+    assert_eq!(told["deleted"]["sites"], 1);
     assert_eq!(
         told["affected_tokens"][0]["meta"]["name"],
         "zora-quill-laptop"

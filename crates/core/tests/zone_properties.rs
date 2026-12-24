@@ -1,0 +1,154 @@
+//! Property tests of zones (H-02): domains, site bases, derived names and the stored form.
+
+use proptest::prelude::*;
+use stuffcloud_core::Subdomain;
+use stuffcloud_core::body::{Writable, canonical, parse_writable};
+use stuffcloud_core::session::Role;
+use stuffcloud_core::settings::ReservedNames;
+use stuffcloud_core::zone::{
+    Domain, MAX_DOMAIN_LEN, MAX_SITE_BASE_LEN, ReservedBy, Zone, derived_names, held_until,
+    label_towards, reserved_by, site_address, site_base,
+};
+
+fn label() -> impl Strategy<Value = String> {
+    prop_oneof!["[a-z][a-z0-9]{0,8}", "[a-z0-9]{1,2}-[a-z0-9]{1,8}"]
+        .prop_filter("no encoded shape", |label| label.get(2..4) != Some("--"))
+}
+
+fn domain() -> impl Strategy<Value = Domain> {
+    (prop::collection::vec(label(), 1..4), "[a-z]{2,6}")
+        .prop_filter_map("a domain", |(labels, last)| {
+            Domain::parse(&format!("{}.{last}", labels.join("."))).ok()
+        })
+}
+
+fn name() -> impl Strategy<Value = String> {
+    "[a-z][a-z0-9]{3,12}".prop_filter("a site name", |name| Subdomain::parse(name).is_ok())
+}
+
+fn zone() -> impl Strategy<Value = Zone> {
+    (
+        prop::option::of(label()),
+        any::<[bool; 4]>(),
+        prop::sample::subsequence(Role::ALL.to_vec(), 0..=3).prop_shuffle(),
+        prop::option::of(prop::collection::hash_set("[a-z]{3,8}", 0..5)),
+        prop::collection::hash_set(name(), 0..5),
+        prop::option::of("[a-z0-9][a-z0-9_-]{0,20}"),
+    )
+        .prop_map(
+            |(sub_level, flags, hosting_roles, accounts, names, dns_provider)| Zone {
+                sub_level,
+                enabled: flags[0],
+                hosting_roles,
+                hosting_accounts: accounts.map(|logins| logins.into_iter().collect()),
+                anonymous_hosting: flags[1],
+                public_sites: flags[2],
+                reserved_names: names.into_iter().collect(),
+                interstitial: flags[3],
+                dns_provider,
+            },
+        )
+}
+
+proptest! {
+    /// Whatever is sent, an accepted domain is one that a site name fits in front of, and it reads back.
+    #[test]
+    fn an_accepted_domain_keeps_the_rules(text in "[a-zA-Z0-9.*: \u{e4}-]{0,200}") {
+        if let Ok(domain) = Domain::parse(&text) {
+            prop_assert_eq!(domain.as_str(), &text);
+            prop_assert!(text.len() <= MAX_SITE_BASE_LEN);
+            prop_assert!(text.split('.').count() >= 2);
+            for label in text.split('.') {
+                prop_assert!((1..=63).contains(&label.len()));
+                prop_assert!(!label.starts_with('-') && !label.ends_with('-'));
+                prop_assert!(label.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-'));
+            }
+            // Never an IP address.
+            prop_assert!(text.parse::<std::net::IpAddr>().is_err());
+        }
+    }
+
+    #[test]
+    fn an_ip_address_is_no_domain(address in any::<std::net::IpAddr>()) {
+        prop_assert!(Domain::parse(&address.to_string()).is_err());
+    }
+
+    /// Every site of a zone lies directly below its base and nowhere else.
+    #[test]
+    fn a_site_lies_directly_below_its_base(
+        domain in domain(), sub_level in prop::option::of(label()), name in name(),
+    ) {
+        let base = site_base(&domain, sub_level.as_deref());
+        let address = site_address(&name, &base);
+        prop_assert_eq!(label_towards(&base, &address), Some(name.as_str()));
+        prop_assert_eq!(label_towards(&base, &base), None);
+        prop_assert_eq!(label_towards(&address, &base), None);
+        prop_assert!(address.len() <= MAX_DOMAIN_LEN);
+    }
+
+    /// Two different zones have the same base only when one has the sub-level that the other has in
+    /// its domain.
+    #[test]
+    fn a_base_belongs_to_one_zone(
+        domain in domain(), sub_level in label(), other in label(),
+    ) {
+        let base = site_base(&domain, Some(&sub_level));
+        prop_assert_eq!(site_base(&Domain::parse(&base).unwrap(), None), base.clone());
+        if other != sub_level {
+            prop_assert_ne!(site_base(&domain, Some(&other)), base);
+        }
+    }
+
+    /// The rule the derived names are for: with a name that no layer reserves, a site is never the app
+    /// address, never the base of another zone, and never a parent of one of them.
+    #[test]
+    fn a_free_name_is_in_nobodys_way(
+        domain in domain(),
+        app_labels in prop::collection::vec(label(), 0..3),
+        other_labels in prop::collection::vec(label(), 0..3),
+        name in name(),
+        take_from in 0..3_usize,
+    ) {
+        let base = domain.as_str();
+        let below = |labels: &[String]| {
+            labels.iter().cloned().chain([base.to_owned()]).collect::<Vec<_>>().join(".")
+        };
+        let (app, other) = (below(&app_labels), below(&other_labels));
+        // Aim at the labels in use as well as at random ones.
+        let name = match take_from {
+            0 => app_labels.last().cloned().unwrap_or(name),
+            1 => other_labels.last().cloned().unwrap_or(name),
+            _ => name,
+        };
+        let Ok(name) = Subdomain::parse(&name) else { return Ok(()) };
+        let derived = derived_names(base, &app, [base, other.as_str()]);
+        let layer = reserved_by(&name, &ReservedNames::default(), &Zone::default(), &derived);
+        let site = site_address(name.as_str(), base);
+        let in_the_way = [&app, &other]
+            .into_iter()
+            .any(|address| *address == site || address.ends_with(&format!(".{site}")));
+        prop_assert_eq!(layer, in_the_way.then_some(ReservedBy::Derived));
+    }
+
+    /// The stored form: it is valid, it reads back, and the order of the lists does not matter.
+    #[test]
+    fn a_document_and_its_reversed_lists_are_the_same(zone in zone()) {
+        prop_assert_eq!(zone.validate(), vec![]);
+        let stored = canonical(&zone.clone().canonical());
+        let read: Zone = parse_writable(stored.as_bytes()).unwrap();
+        prop_assert_eq!(&canonical(&read.clone().canonical()), &stored);
+        prop_assert_eq!(read.policy(), zone.policy());
+        let mut reversed = zone;
+        reversed.hosting_roles.reverse();
+        reversed.reserved_names.reverse();
+        if let Some(accounts) = &mut reversed.hosting_accounts {
+            accounts.reverse();
+        }
+        prop_assert_eq!(canonical(&reversed.canonical()), stored);
+    }
+
+    #[test]
+    fn a_hold_never_ends_before_it_began(deleted_at in any::<i64>()) {
+        prop_assert!(held_until(deleted_at) >= deleted_at);
+    }
+}

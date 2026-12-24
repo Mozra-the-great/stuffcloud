@@ -59,7 +59,8 @@ Their texts are in `e2e/app/messages.ts`.
 - Call `a11y.check(page, '<state>')` after each state a test puts on screen. It runs axe
   (`support/axe.ts`, rule sets in `support/axe-report.ts`: WCAG 2.0 to 2.2 A/AA and best practice) in
   the real browser and fails the test on any violation, whatever its impact, with a report of the
-  rule, the element and the help link. `specs/a11y.spec.ts` proves the gate can fail.
+  rule, the element and the help link. Frames are scanned as well, those of another origin included; a frame that
+  cannot be scanned fails the check. `specs/a11y.spec.ts` proves the gate can fail.
 - A tool's spec also calls `expectKeyboardOnly(page, '<tool>')` (`support/keyboard.ts`): Tab visits
   every control in document order, nothing traps focus, every focused control shows a ring and is not
   covered. `pnpm new-tool` creates a spec with both. Rules and keyboard map: `docs/ACCESSIBILITY.md`.
@@ -145,6 +146,29 @@ tool had produced a file, in `pdf-metadata` and `pdf-protect` (T-12). It was fou
 
 So: **after the click, wait for the status message, then look the link up**; the axe check stays, Firefox stays, there
 are no retries. The status message is also what a screen-reader user perceives first. Not reproducible on Windows.
+
+## Firefox, axe and a second page
+
+`support/axe.ts` speaks axe's own protocol (`runPartial` in every frame, then `finishRun`) instead of using
+`@axe-core/playwright`. That package opens a new blank page for `finishRun`, once per scan, and in Firefox on Linux the first
+thing evaluated there, the whole source of axe, sometimes never returned: the test ran into its time limit, and the browser
+did not close either. Measured on a CI runner (#381), two browsers at a time:
+
+- a new page and axe's source evaluated in it at once: 31 hangs in 2207 rounds, always in that first evaluation. The page
+  before and new pages still answered. In the 9 hangs whose processes were recorded, the main thread of a content process
+  waited for a lock and used no CPU, so this is a deadlock in Firefox and not slowness. With trace recording on it did not
+  happen in 1318 rounds, though the CI test that hung the same way recorded one: it depends on timing;
+- a new page and only `1` evaluated in it: none in 4068; axe's source after a `goto('about:blank')`: none in 1576;
+- this runner, which opens no page: none in 3640.
+
+`finishRun` only merges results and needs no document, so it runs in Node. Compared at every `a11y.check` of the suite in both
+browsers (1403 states), the violations and the incomplete results were the same as the package's. The passes differed in 47 states, in each of which the tool had finished something (a status text, a
+preview) between the two scans.
+So: **never evaluate a large script in a page that has not navigated yet**.
+
+The extra page had a side effect: it reset where Firefox keeps the focus. Once Tab has left a page there, the last control of
+the next page in the same tab can keep the focus for one Tab more. Three plain links show it, without the app. A second
+`expectKeyboardOnly` after a navigation then reports a trap that is none, so give it a test of its own.
 
 ## Firefox and its memory of forms
 

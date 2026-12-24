@@ -216,23 +216,25 @@ fn a_deleted_account_loses_what_it_began() {
 /// The oldest goes first, so somebody who tries names again and again does not outlast the others.
 #[test]
 fn a_ticket_that_was_put_back_keeps_its_place() {
-    let flows = Flows::with_capacity(3);
     let browser = token(BROWSER);
-    let open = |number: usize, at: i64| {
-        let who = pending(somebody(), &browser, "e".to_owned());
-        let last = u8::try_from(number).unwrap();
-        flows.open_name(&token(number), who, client(last), at);
-    };
-    for (number, at) in [(1, 10), (2, 20), (3, 30)] {
-        open(number, at);
-    }
-    let tried = flows.take_name(&token(2), Some(&browser), 30).unwrap();
-    flows.put_name_back(tried);
-    open(4, 40);
-    // 1 was the oldest, not 2.
-    for (number, there) in [(1, false), (2, true), (3, true), (4, true)] {
-        let found = flows.take_name(&token(number), Some(&browser), 40);
-        assert_eq!(found.is_some(), there, "{number}");
+    for tried in 1..=3 {
+        let flows = Flows::with_capacity(3);
+        let open = |number: usize, at: i64| {
+            let who = pending(somebody(), &browser, "e".to_owned());
+            let last = u8::try_from(number).unwrap();
+            flows.open_name(&token(number), who, client(last), at);
+        };
+        for (number, at) in [(1, 10), (2, 20), (3, 30)] {
+            open(number, at);
+        }
+        let taken = flows.take_name(&token(tried), Some(&browser), 30).unwrap();
+        flows.put_name_back(taken);
+        open(4, 40);
+        // 1 is the oldest, whichever was put back.
+        for (number, there) in [(1, false), (2, true), (3, true), (4, true)] {
+            let found = flows.take_name(&token(number), Some(&browser), 40);
+            assert_eq!(found.is_some(), there, "{number} after {tried}");
+        }
     }
 }
 

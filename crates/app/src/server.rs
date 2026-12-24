@@ -65,6 +65,7 @@ use crate::token_api::{
     revoke_all_own_tokens, revoke_all_user_tokens, revoke_own_token, revoke_user_token,
     rotate_own_token, rotate_user_token,
 };
+use crate::zones::{ZONE_PATH, ZONES_PATH, delete_zone, get_zone, list_zones, put_zone};
 use crate::{auth, health, metrics, openapi};
 
 /// Answer for every path that is not a route.
@@ -304,6 +305,8 @@ fn token_table(endpoints: Endpoints) -> Endpoints {
     let write_settings = Requirement::Permit(Permission::new(Area::AdminSettings, Level::Write));
     let read_users = Requirement::Permit(Permission::new(Area::AdminUsers, Level::Read));
     let write_users = Requirement::Permit(Permission::new(Area::AdminUsers, Level::Write));
+    let read_zones = Requirement::Permit(Permission::new(Area::AdminZones, Level::Read));
+    let write_zones = Requirement::Permit(Permission::new(Area::AdminZones, Level::Write));
     let read_tokens = Requirement::Permit(Permission::new(Area::Tokens, Level::Read));
     let write_tokens = Requirement::Permit(Permission::new(Area::Tokens, Level::Write));
     let issue_tokens = Requirement::Issue(Permission::new(Area::Tokens, Level::Write));
@@ -360,6 +363,10 @@ fn token_table(endpoints: Endpoints) -> Endpoints {
             write_users,
             delete_service_account,
         )
+        .get(&v1(ZONES_PATH), read_zones, list_zones)
+        .get(&v1(ZONE_PATH), read_zones, get_zone)
+        .put(&v1(ZONE_PATH), write_zones, put_zone)
+        .delete(&v1(ZONE_PATH), write_zones, delete_zone)
 }
 
 /// The routes with a guard in front of each (what [`router`] serves).

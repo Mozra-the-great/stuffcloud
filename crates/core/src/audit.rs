@@ -56,8 +56,8 @@ impl AuditCategory {
 pub enum AuditActor {
     /// Rows without an actor ([`NO_ACTOR`]).
     Nobody,
-    /// Rows of this actor and of its sessions and tokens: `user:7` covers `user:7/session` and
-    /// `user:7/token:3`, not `user:70`.
+    /// Rows of this actor and of its sessions, tokens and logins through the provider: `user:7` covers
+    /// `user:7/session`, `user:7/token:3` and `user:7/provider`, not `user:70`.
     Named(String),
 }
 

@@ -216,7 +216,7 @@ pub(crate) fn is_disabled(conn: &Connection, user_id: i64) -> Result<bool, DbErr
 
 /// Whether a usable admin other than `user_id` exists: [`AdminAccountSpec::is_usable_admin`] of a
 /// person, in SQL (a test compares the two for every combination).
-fn another_usable_admin(conn: &Connection, user_id: i64) -> Result<bool, DbError> {
+pub(crate) fn another_usable_admin(conn: &Connection, user_id: i64) -> Result<bool, DbError> {
     Ok(conn.query_row(
         "SELECT EXISTS (
              SELECT 1 FROM users u

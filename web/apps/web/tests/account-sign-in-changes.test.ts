@@ -23,6 +23,8 @@ describe('readSignInChanges', () => {
     ['password_changed', 'changes.passwordChanged'],
     ['password_reset', 'changes.passwordReset'],
     ['second_factor_reset', 'changes.factorReset'],
+    ['provider_linked', 'changes.providerLinked'],
+    ['provider_unlinked', 'changes.providerUnlinked'],
   ])('has words for %s', async (kind, text) => {
     await expect(read(json({ changes: [{ kind, at: AT }] }))).resolves.toEqual([
       { text, times: [new Date(AT)] },

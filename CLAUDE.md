@@ -49,6 +49,7 @@ crates/db/      SQLite (rusqlite, WAL): migrations/ + runner, resource store, au
                 totp_secrets.rs (TOTP secrets under the same keys through core's `SecretCipher`, plain without a key, rewrap, removing old plain text),
                 passkeys.rs (passkeys: counter, names, last way in; each write reads the passkey again),
                 sign_in_changes.rs (what the owner is told about a changed way to log in or API token: written in the transaction of the change, limits per kind, due mails and their retries, accounts take turns; ADR 0040, ADR 0042),
+                identities.rs (accounts of a provider: login, role from the groups, link, unlink, step-up; ADR 0043),
                 admin_accounts.rs (what an admin does with persons: list, role, disabling; the last usable admin stays;
                 `is_disabled` guards every start of a session and every token write; ADR 0033),
                 audit_log.rs (pages of the audit log with filters, the purge by age),

@@ -139,3 +139,9 @@ Negative
 - The operator makes, lists and revokes invitations on the host (`stuffcloud-app invitation ...`). Such an
   invitation has no maker, so no demotion or disabling takes it along; it ends by its expiry or by hand.
 - The mark "managed as code" of the open points is decided in ADR 0010, addendum "managed as code".
+
+## Addendum: the sites of a disabled account (2026-12-24, #47)
+
+- There were no sites when this was written. Disabling an account takes its sites offline, and enabling it brings them back as they
+  were: they are the one thing that comes back, because nothing is written to them. Decided in
+  [ADR 0050](0050-routes-follow-the-database.md), decision 11.

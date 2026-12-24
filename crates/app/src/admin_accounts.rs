@@ -113,6 +113,14 @@ impl From<Ended> for AdminAccountEnded {
     }
 }
 
+#[expect(
+    clippy::trivially_copy_pass_by_ref,
+    reason = "serde calls it with a reference"
+)]
+const fn is_zero(number: &u64) -> bool {
+    *number == 0
+}
+
 /// The answer to a write of an account.
 #[derive(Debug, Clone, PartialEq, Serialize, ToSchema)]
 pub struct AdminAccountWritten {
@@ -129,6 +137,13 @@ pub struct AdminAccountWritten {
     /// there are none.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub affected_tokens: Vec<TokenDocument>,
+    /// How many sites of the account go offline, because it is disabled. They are not changed and come back as they
+    /// were when it is enabled. Absent when there are none.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub sites_offline: u64,
+    /// How many sites of the account are served again, because it is enabled. Absent when there are none.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub sites_online: u64,
     /// When an admin is demoted or disabled: the login names of the service accounts with more than
     /// the role `user`, or with a live token that has a scope beyond the role (it works again when the
     /// role is raised). They and their tokens stay, also when this admin made them, so check them if
@@ -228,6 +243,7 @@ pub fn put(
             current,
             ended,
             revoked,
+            sites,
             service_accounts_to_check,
         } => Ok(AdminAccountWritten {
             result: change.into(),
@@ -239,6 +255,8 @@ pub fn put(
             ),
             ended: ended.into(),
             affected_tokens: cascaded(&revoked)?,
+            sites_offline: sites.offline,
+            sites_online: sites.online,
             service_accounts_to_check,
             resource: document(&current)?,
         }),
@@ -382,7 +400,7 @@ async fn put_inner(
     ),
     request_body(content = AdminAccountSpec, description = "The full writable shape; a `meta` member is ignored"),
     responses(
-        (status = 200, description = "Updated or unchanged (or a dry run). A new role ends the sessions of the account; disabling ends its sessions, API tokens, sign-in challenges, reset links and invitations. Service accounts stay: service_accounts_to_check names those with a higher role or a token beyond their role when an admin loses the role or is disabled", body = AdminAccountWritten),
+        (status = 200, description = "Updated or unchanged (or a dry run). A new role ends the sessions of the account; disabling ends its sessions, API tokens, sign-in challenges, reset links and invitations, and takes its sites offline until it is enabled again. Service accounts stay: service_accounts_to_check names those with a higher role or a token beyond their role when an admin loses the role or is disabled", body = AdminAccountWritten),
         (status = 400, description = "Malformed body, header or query", body = ProblemBody, content_type = "application/problem+json"),
         (status = 401, description = "Not authenticated", body = ProblemBody, content_type = "application/problem+json"),
         (status = 403, description = "The account lacks the permission admin:users:write, the session needs a step-up (step-up-required), the caller is an API token, or the Origin or CSRF check failed", body = ProblemBody, content_type = "application/problem+json"),

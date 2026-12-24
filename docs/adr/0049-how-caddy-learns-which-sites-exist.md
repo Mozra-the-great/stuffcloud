@@ -1,6 +1,6 @@
 # ADR 0049: How Caddy learns which sites exist
 
-- Status: Accepted
+- Status: Partly superseded by [ADR 0050](0050-routes-follow-the-database.md) (decision 6, the order of the steps)
 - Date: 2026-12-24
 - Decided in: issue [#47](https://github.com/Mozra-the-great/stuffcloud/issues/47) (H-03). Fills in how the two listeners of
   [ADR 0009](0009-zone-model-and-shared-domain-isolation.md) and the headers of [hosting.md](../security/hosting.md) are built, on the file
@@ -63,7 +63,7 @@ While `edge` is down these answer `502`, and nobody passes.
 
 - **Certificates.** Caddy needs to know the site bases for the wildcard certificates, and those change with the zones (rarely). How
   that list reaches Caddy is decided with the certificates in the second part of #47; routing does not depend on it.
-- When `app` compares routes and database, and what it reports, is part of the second part too.
+- When `app` compares routes and database, and what it reports: decided in [ADR 0050](0050-routes-follow-the-database.md).
 
 ## Alternatives considered
 
@@ -95,7 +95,7 @@ know, and after a crash only a row says which site a draft was meant for. A publ
 1. The intention, in the database: the site, and the id of its draft, before the draft is made.
 2. The files: into the draft, then the publish in the store.
 3. The state "published", in the database.
-4. The route. When and how it follows the database is the subject of ADR 0050 (routes follow the database).
+4. The route. When and how it follows the database is the subject of [ADR 0050](0050-routes-follow-the-database.md).
 
 After a crash the draft tells whether step 2 has happened: while it exists, it has not. A new site has no route before step 4, so nobody is served
 files the database does not call published. A site that is replaced keeps its route and serves the new version from step 2 on.

@@ -31,7 +31,12 @@ pub async fn live() -> Json<HealthStatus> {
     })
 }
 
-/// `GET /readyz`: the database answers and has the schema this build needs.
+/// What the readiness probe says while a site may be served that should not be.
+const SITES_NOT_CLOSED: &str =
+    "the web server may serve sites that the database does not want served";
+
+/// `GET /readyz`: the database answers and has the schema this build needs, and no site is served that should not
+/// be. A site that cannot be put up is in the metrics and in the log only.
 #[utoipa::path(
     get,
     path = "/readyz",
@@ -47,6 +52,9 @@ pub async fn ready(State(state): State<AppState>) -> Response {
         .db(|db| Ok(db.check_schema().map_err(|error| error.to_string())))
         .await
     {
+        Ok(Ok(())) if state.site_routes().standing().is_unsafe() => {
+            Problem::with_detail(ProblemKind::NotReady, SITES_NOT_CLOSED).into_response()
+        }
         Ok(Ok(())) => Json(HealthStatus {
             status: "ready".to_owned(),
         })

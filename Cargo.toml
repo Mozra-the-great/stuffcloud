@@ -72,7 +72,7 @@ argon2 = { version = "0.6.0", default-features = false, features = ["alloc", "pa
 axum = { version = "0.8.9", default-features = false, features = ["http1", "json", "matched-path", "tokio", "tower-log"] }
 prometheus-client = "0.26.0"
 # SQLite is compiled in (static, so the distroless image needs no libsqlite3).
-rusqlite = { version = "0.44.0", features = ["bundled"] }
+rusqlite = { version = "0.44.0", features = ["bundled", "hooks"] }
 # The connection to the OpenID provider (A-06, ADR 0043): HTTP/1 over the rustls and ring of the mailer, with the roots of the
 # system. No redirects, proxies or pools: there is nothing here that does them. All in the tree already (axum, lettre).
 hyper = { version = "1.12.0", default-features = false, features = ["client", "http1"] }

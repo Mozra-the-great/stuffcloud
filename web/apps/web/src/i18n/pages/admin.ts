@@ -420,6 +420,15 @@ export const en = {
     'Then nobody can sign in with this account. The account and what belongs to it stay, and an admin can enable it again. What ends now does not come back with that.',
   'admin.people.enableWhat':
     'Then the account can be used again, with the same password, authenticator app and passkeys as before. Sessions, API tokens, links and invitations that ended do not come back.',
+  'admin.people.sitesOffline': {
+    one: '{count} site of this account goes offline. It comes back when the account is enabled again.',
+    other:
+      '{count} sites of this account go offline. They come back when the account is enabled again.',
+  },
+  'admin.people.sitesOnline': {
+    one: '{count} site of this account comes back online.',
+    other: '{count} sites of this account come back online.',
+  },
   'admin.people.sessions': { one: '{count} session', other: '{count} sessions' },
   'admin.people.tokens': { one: '{count} API token', other: '{count} API tokens' },
   'admin.people.invitations': {
@@ -911,6 +920,15 @@ export const de: Readonly<Record<keyof typeof en, Message>> = {
     'Dann kann sich niemand mehr mit diesem Konto anmelden. Das Konto und was dazu gehört bleiben, und ein Admin kann es wieder entsperren. Was jetzt endet, kommt damit nicht zurück.',
   'admin.people.enableWhat':
     'Dann kann das Konto wieder benutzt werden, mit demselben Passwort, derselben Authenticator-App und denselben Passkeys wie vorher. Beendete Sitzungen, API-Tokens, Links und Einladungen kommen nicht zurück.',
+  'admin.people.sitesOffline': {
+    one: '{count} Seite dieses Kontos geht offline. Sie kommt zurück, wenn das Konto wieder entsperrt wird.',
+    other:
+      '{count} Seiten dieses Kontos gehen offline. Sie kommen zurück, wenn das Konto wieder entsperrt wird.',
+  },
+  'admin.people.sitesOnline': {
+    one: '{count} Seite dieses Kontos ist wieder online.',
+    other: '{count} Seiten dieses Kontos sind wieder online.',
+  },
   'admin.people.sessions': { one: '{count} Sitzung', other: '{count} Sitzungen' },
   'admin.people.tokens': { one: '{count} API-Token', other: '{count} API-Tokens' },
   'admin.people.invitations': {

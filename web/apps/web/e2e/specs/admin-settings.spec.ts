@@ -1,5 +1,12 @@
 import type { Locator, Page } from '@playwright/test';
-import { ALICE, problem, SMTP, SMTP_PASSWORD } from '../support/account-api.ts';
+import {
+  ALICE,
+  CLIENT_SECRET,
+  OIDC,
+  problem,
+  SMTP,
+  SMTP_PASSWORD,
+} from '../support/account-api.ts';
 import { attachScreenshot, expect, test } from '../support/fixtures.ts';
 import { expectKeyboardOnly } from '../support/keyboard.ts';
 import { expectNoHorizontalScroll } from '../support/reflow.ts';
@@ -263,6 +270,57 @@ test('the mail server with a password, with the keyboard alone', async ({
   expect(api.unknown).toEqual([]);
 });
 
+test('single sign-on with a secret and roles, with the keyboard alone', async ({
+  page,
+  api,
+  a11y,
+}, testInfo) => {
+  await page.goto('/admin/single-sign-on');
+  await expect(button(page, 'Save')).toBeVisible();
+  await expect(page.getByRole('radio', { name: /^Enter a secret/ })).toBeEnabled();
+  await expect(page.getByText('/login/oidc')).toBeVisible();
+  await a11y.check(page, 'single sign-on, none yet');
+  await expectKeyboardOnly(page, 'single sign-on');
+  await hit(page, 'Save');
+  await expect(page.getByRole('textbox', { name: 'Text of the button' })).toBeFocused();
+  await a11y.check(page, 'single sign-on, missing fields');
+  await page.keyboard.type(OIDC.name);
+  await page.keyboard.press('Tab');
+  await page.keyboard.type(OIDC.issuer);
+  await page.keyboard.press('Tab');
+  await page.keyboard.type(OIDC.client_id);
+  await page.getByLabel('New secret').focus();
+  await page.keyboard.type(CLIENT_SECRET);
+  await page.getByRole('radio', { name: /^Only accounts that are linked/ }).focus();
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('Tab');
+  await expect(page.getByRole('textbox', { name: 'Claim with the groups' })).toBeFocused();
+  await page.keyboard.type(OIDC.groups_claim);
+  await page.keyboard.press('Tab');
+  await expect(page.getByRole('textbox', { name: 'Groups of the admins' })).toBeFocused();
+  await page.keyboard.type(OIDC.roles[0].group);
+  await a11y.check(page, 'single sign-on, filled in');
+  await hit(page, 'Save');
+  await expect(page.getByLabel('Current password', { exact: true })).toBeFocused();
+  await page.keyboard.type(ALICE.password);
+  await page.keyboard.press('Enter');
+  await expect(status(page)).toHaveText('Saved.');
+  await expect(page.getByRole('radio', { name: /^Keep the stored secret/ })).toBeChecked();
+  expect(api.setting('oidc')).toEqual(OIDC);
+  await a11y.check(page, 'single sign-on, saved');
+  await attachScreenshot(page, testInfo, 'admin-single-sign-on');
+
+  // The secret belongs to the issuer it was entered for.
+  await page.getByRole('textbox', { name: 'Issuer' }).fill('https://id.example.org/');
+  await hit(page, 'Save');
+  await expect(page.getByText('The stored secret belongs to the issuer')).toBeVisible();
+  await expect(page.getByRole('radio', { name: /^Keep the stored secret/ })).toBeFocused();
+  await a11y.check(page, 'single sign-on, secret again');
+  await page.setViewportSize({ width: 320, height: 640 });
+  await expectNoHorizontalScroll(page);
+  expect(api.unknown).toEqual([]);
+});
+
 test('stored secrets: a new key, an old one that is gone, none at all', async ({
   page,
   api,
@@ -306,7 +364,7 @@ test('a mail server that somebody changed: check it before the password', async 
   api.write('smtp', { ...SMTP, host: 'mail.attacker.test' });
   api.smtpMoved = true;
   await page.goto('/admin/secrets');
-  const check = page.getByText('First check host, port and encryption there.');
+  const check = page.getByText('First check where it would be sent: host, port and encryption');
   await expect(check).toBeVisible();
   await a11y.check(page, 'stored secrets, a changed server');
   await page.goto('/admin/mail');

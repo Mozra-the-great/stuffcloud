@@ -5,16 +5,10 @@
   import { t } from '../../i18n/pages/admin.ts';
   import type { FieldErrors } from '../groups.ts';
   import type { AdminPageProps } from '../pages.ts';
+  import { SECRET_PREFIX } from '../secret-field.ts';
   import { readSecrets, reasonText, type SecretsStatus } from '../secrets.ts';
   import SettingsForm from '../SettingsForm.svelte';
-  import {
-    MAX_PORT,
-    SECRET_PREFIX,
-    SECURITIES,
-    SECURITY_TEXTS,
-    smtp,
-    type SmtpDraft,
-  } from '../smtp.ts';
+  import { MAX_PORT, SECURITIES, SECURITY_TEXTS, smtp, type SmtpDraft } from '../smtp.ts';
 
   let props: AdminPageProps = $props();
 

@@ -367,7 +367,7 @@ Authentication
   recovery codes are renewed, or the password is changed or reset, or when a session (or the operator) makes an API token or gives one a new secret, more scopes or a later end, the owner gets a mail in German and English (at most
   three per kind and hour, no secret, nothing that acts), and the account page lists the last ones, with or without
   mail (`GET /api/v1/account/sign-in-changes`; `stuffcloud-app sign-in-changes <login>` on the host). The change never waits for the mail, and a mail that waits for a retry holds up nobody else's.
-- **OIDC** (A-06, ADR 0043, set-up in `docs/OIDC.md`; the settings page follows), generic, with **authentik as the primary and
+- **OIDC** (A-06, ADR 0043, set-up in `docs/OIDC.md`), generic, with **authentik as the primary and
   only tested provider** (a real one in the CI job `authentik`). Authorization code with PKCE; a person is issuer and subject, never an e-mail address or a name; ID
   tokens signed with RS256 or ES256; every endpoint on the origin of the issuer. In the homelab OIDC is the preferred login.
   Roles can come from group claims (configurable mapping, e.g. `stuffcloud-admins` -> admin), set at every login through
@@ -459,6 +459,9 @@ Authentication
   answer is looked up the same way. "Preview" is a dry run, "Reset to the default" is the `DELETE`, after a question. The
   password of the mail server is a reference, a new value, the stored one or none; only the time it was set is shown,
   what is typed is in the memory of the page only, and without a key for secrets the field is off and says why.
+- Single sign-on in the web app (#36, ADR 0043): the login page has a button with the name of the settings, `/login/oidc` finishes
+  the login and asks somebody new for a login name when theirs is taken, `/account/provider` links and unlinks, a session can be
+  confirmed at the provider, and `/admin/single-sign-on` is the page of the group `oidc`. What the provider sends leaves the address first.
 - Admin area, part 2 (#39): `/admin/invitations` (list, create, withdraw), `/admin/reset-link` (a link for one account, by its
   login name), `/admin/service-accounts` (list, create, role, delete, and the tokens of one: create, change, rotate, revoke) and
   `/admin/tokens` (the tokens of all accounts, which can only be revoked there). A link or secret is shown once, in the step

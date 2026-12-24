@@ -106,8 +106,8 @@ What an admin types into such a search is about accounts and the log of the inst
 
 A login through a provider (ADR 0043) leaves the app and comes back with a page load, which decisions 2, 5 and 7 did not think of:
 
-- **One entry in the storage of the tab.** `stuffcloud.provider-trip` in `sessionStorage` is why the visitor left (`sign-in`, `link` or
-  `step-up`) and the path to go on to, and nothing else: no `state`, code, ticket or name. The page `/login/oidc` takes and removes it before anything else, and checks it like
+- **One entry in the storage of the tab.** `stuffcloud.provider-next` in `sessionStorage` is the path to go on to after the login, and
+  nothing else: no `state`, code, ticket or name. The page `/login/oidc` takes and removes it before anything else, and checks it like
   `next` in an address. Without a storage the target is `/account`.
 - **The answer leaves the address first.** `/login/oidc` reads `state`, `code`, `iss` and `error`, takes them out of the address
   and the history entry with `replaceState`, and only then sends them. They and the ticket for the choice of a name are in memory only. The
@@ -132,3 +132,13 @@ their account. What is confirmed on a page is meant for the account the page sho
 
 One gap stays: an account that was deleted and made again with the same login name looks the same to the store. For the deletion the
 `ETag` tells them apart ([ADR 0045](0045-export-and-deletion-of-an-account.md)).
+
+## Addendum: why the visitor went to the provider (2026-12-24, #36)
+
+The way back from a provider finishes a link and a confirmation too, so the one entry in the storage of the tab is `stuffcloud.provider-trip`
+now (before: `stuffcloud.provider-next`) and says why the visitor left (`sign-in`, `link` or `step-up`) next to the path to go on to.
+Still nothing else: no `state`, code, ticket or name.
+
+The page load on the way back is a new one: the store does not know whose page began it, so it cannot tell another account from the same
+one. The server does: an open link or confirmation belongs to one session of one account ([ADR 0043](0043-oidc-login.md)), and is
+refused for whoever has signed in meanwhile.

@@ -189,7 +189,7 @@ Tests are part of the security design; err on the side of too many (SPEC section
 
 ## CI
 
-`ci.yml` job `build` is the required check: an aggregate over fmt, clippy, test (two legs, debug and release),
+`ci.yml` job `build` is the required check: an aggregate over fmt, clippy, test (four legs: debug and release, each `db` and the other crates),
 docs, coverage, mutants (6 shards on the diff of a pull request, 16 on a push to main; round-robin; built with the profile `mutants`, `.cargo/mutants.toml`), mutation-python (mutmut over `scripts/ci/*.py`, gate in `mutation_gate.py`), web-mutants (StrykerJS over the scoped `.ts` files the PR changes, 2 legs: `apps/web`, `packages/tools`), fuzz, web (lint, typecheck, test, build of `web/`), e2e (Playwright +
 axe a11y gate, no retries; three parallel legs, `e2e (chromium)`, `e2e (firefox-1)` and `e2e (firefox-2)`, each 20 minutes at most; `scripts/ci/test_e2e_legs.py` checks that they are the whole suite in both browsers), perf-budgets (gzip size of the shell and every tool against `perf-budgets.json` and the manifests' `budget`, `docs/PERFORMANCE.md`), lighthouse (median of 5 runs on the shell: performance, accessibility, best practices >= 95), openapi (committed OpenAPI document and generated TS client match the
 handlers), licenses (npm

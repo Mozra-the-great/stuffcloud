@@ -496,11 +496,19 @@ pub fn rename(
     }
 }
 
+/// The last factor that can pass a second step that stays on is not taken away (ADR 0042).
+pub(crate) fn last_second_factor() -> Problem {
+    Problem::with_detail(
+        ProblemKind::LastSecondFactor,
+        "nothing else could pass the second step, which a passkey that cannot be used here keeps on: renew the recovery codes or remove that passkey first",
+    )
+}
+
 /// Removes a passkey. `keep` is the session that stays, with its new tokens.
 ///
 /// # Errors
 ///
-/// 404, 409 (`last-login-method`), 412, 500, and what [`Problem::database`] says when the caller
+/// 404, 409 (`last-login-method`, `last-second-factor`), 412, 500, and what [`Problem::database`] says when the caller
 /// is gone.
 pub fn remove(
     db: &Database,
@@ -535,6 +543,7 @@ pub fn remove(
             ProblemKind::LastLoginMethod,
             "this passkey is the only way left to log in: set a password (a reset link does it) or add another passkey first",
         )),
+        PasskeyRemoval::LastSecondFactor => Err(last_second_factor()),
         PasskeyRemoval::NoSession => Err(session_ended()),
     }
 }

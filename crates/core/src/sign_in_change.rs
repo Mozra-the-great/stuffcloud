@@ -1,5 +1,5 @@
-//! Changes to the ways an account is logged in to (ADR 0040): what the owner is told, by mail and on
-//! the account page.
+//! Changes to the ways an account is logged in to, and to its API tokens (ADR 0040, ADR 0042): what the
+//! owner is told, by mail and on the account page.
 //!
 //! A change has a kind and a time and nothing else: no name of a passkey, no address, no session. The
 //! owner knows what they did themselves, and whoever reads along learns nothing they could use.
@@ -31,11 +31,15 @@ pub enum SignInChange {
     PasswordReset,
     /// The operator switched the second factor off and removed the passkeys.
     SecondFactorReset,
+    /// An API token was made, by a session or by the operator: no way to sign in, but one that lasts.
+    ApiTokenCreated,
+    /// An API token got a new secret, more scopes or a later end that way.
+    ApiTokenChanged,
 }
 
 impl SignInChange {
     /// Every kind.
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 10] = [
         Self::PasskeyAdded,
         Self::PasskeyRemoved,
         Self::TotpOn,
@@ -44,6 +48,8 @@ impl SignInChange {
         Self::PasswordChanged,
         Self::PasswordReset,
         Self::SecondFactorReset,
+        Self::ApiTokenCreated,
+        Self::ApiTokenChanged,
     ];
 
     /// The name in the API and in the database.
@@ -58,6 +64,8 @@ impl SignInChange {
             Self::PasswordChanged => "password_changed",
             Self::PasswordReset => "password_reset",
             Self::SecondFactorReset => "second_factor_reset",
+            Self::ApiTokenCreated => "api_token_created",
+            Self::ApiTokenChanged => "api_token_changed",
         }
     }
 
@@ -84,6 +92,14 @@ pub const MAILS_PER_KIND: u32 = 3;
 
 /// The window of [`MAILS_PER_KIND`]: an hour.
 pub const MAIL_WINDOW_MS: i64 = 60 * MINUTE_MS;
+
+/// How long after a change its mail is still sent, first attempt or retry: an hour. Longer than every retry
+/// takes, and time enough to put mail settings right that somebody broke; after that it is old news.
+pub const NOTICE_MAX_AGE_MS: i64 = 60 * MINUTE_MS;
+
+/// How long the one who makes an attempt has for it before another one may be made: 20 minutes, more than
+/// the attempts that are made at the same time can take. It only runs out when the process stopped.
+pub const NOTICE_ATTEMPT_MS: i64 = 20 * MINUTE_MS;
 
 /// Whether a change is mailed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -124,6 +140,8 @@ mod tests {
                 "password_changed",
                 "password_reset",
                 "second_factor_reset",
+                "api_token_created",
+                "api_token_changed",
             ]
         );
         for kind in SignInChange::ALL {
@@ -144,5 +162,7 @@ mod tests {
         assert_eq!(mailing(3), Mailing::Skip);
         assert_eq!(mailing(u32::MAX), Mailing::Skip);
         assert_eq!(MAIL_WINDOW_MS, 3_600_000);
+        assert_eq!(NOTICE_MAX_AGE_MS, 3_600_000);
+        assert_eq!(NOTICE_ATTEMPT_MS, 1_200_000);
     }
 }

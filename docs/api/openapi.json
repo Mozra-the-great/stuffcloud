@@ -394,13 +394,10 @@
           {
             "name": "X-CSRF-Token",
             "in": "header",
-            "description": "The CSRF token from GET /api/v1/auth/session (required for browser sessions)",
-            "required": false,
+            "description": "The CSRF token from GET /api/v1/auth/session",
+            "required": true,
             "schema": {
-              "type": [
-                "string",
-                "null"
-              ]
+              "type": "string"
             }
           }
         ],
@@ -455,7 +452,7 @@
             }
           },
           "403": {
-            "description": "The token lacks the scope account:write, or the Origin or CSRF check failed",
+            "description": "A browser session is needed (not an API token), and it must have confirmed its password or a passkey recently (step-up-required), or the Origin or CSRF check failed",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -615,7 +612,7 @@
             }
           },
           "409": {
-            "description": "It is the only way left to log in (last-login-method)",
+            "description": "It is the only way left to log in (last-login-method), or the last factor that can pass a second step that stays on (last-second-factor)",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -1031,6 +1028,16 @@
           },
           "404": {
             "description": "The account has no authenticator",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "It is the last factor that can pass a second step that stays on (last-second-factor)",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -9217,7 +9224,9 @@
           "recovery_codes_renewed",
           "password_changed",
           "password_reset",
-          "second_factor_reset"
+          "second_factor_reset",
+          "api_token_created",
+          "api_token_changed"
         ]
       },
       "SignInChangeEntry": {

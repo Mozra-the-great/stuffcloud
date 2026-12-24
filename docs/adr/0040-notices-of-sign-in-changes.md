@@ -1,6 +1,7 @@
 # ADR 0040: The owner of an account is told when a way to log in to it changes
 
-- Status: Accepted
+- Status: Partly superseded by [ADR 0042](0042-notices-of-tokens-and-their-delivery.md): API tokens are told too (decision 1), and how a
+  notice is delivered and retried (decisions 7 and 8)
 - Date: 2026-12-23
 - Decided in: issue [#361](https://github.com/Mozra-the-great/stuffcloud/issues/361)
 - Follows [ADR 0015](0015-optional-mailer.md) (mail is optional), [ADR 0020](0020-second-factor-and-step-up.md),

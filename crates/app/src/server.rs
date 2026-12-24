@@ -209,11 +209,10 @@ fn table(endpoints: Endpoints) -> Endpoints {
 }
 
 /// The routes of passkeys (A-04, ADR 0031). A login is public like the one with a password. Adding
-/// or removing a passkey changes how the account is protected: the start of a registration and a
-/// removal need a fresh step-up, and only the session that started a registration can finish it.
+/// or removing a passkey changes how the account is protected, and a new name can make its owner remove the
+/// wrong one: the start of a registration, a rename and a removal need a fresh step-up, and only the session that started a registration can finish it.
 fn passkey_table(endpoints: Endpoints) -> Endpoints {
     let read_account = Requirement::Permit(Permission::new(Area::Account, Level::Read));
-    let write_account = Requirement::Permit(Permission::new(Area::Account, Level::Write));
     let step_up_account = Requirement::StepUp(Permission::new(Area::Account, Level::Write));
     endpoints
         .post(
@@ -240,7 +239,7 @@ fn passkey_table(endpoints: Endpoints) -> Endpoints {
         .post(&v1(PASSKEYS_PATH), Requirement::Session, add_passkey)
         .get(&v1(PASSKEYS_PATH), read_account, list_passkeys)
         .get(&v1(PASSKEY_PATH), read_account, get_passkey)
-        .put(&v1(PASSKEY_PATH), write_account, put_passkey)
+        .put(&v1(PASSKEY_PATH), step_up_account, put_passkey)
         .delete(&v1(PASSKEY_PATH), step_up_account, delete_passkey)
 }
 

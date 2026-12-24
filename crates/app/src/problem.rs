@@ -68,6 +68,8 @@ pub enum ProblemKind {
     PasskeysUnavailable,
     /// 409: the passkey is the only way left to log in, so it is not removed (A-04).
     LastLoginMethod,
+    /// 409: without this factor nothing would be left to pass the second step that stays on (ADR 0042).
+    LastSecondFactor,
     /// 409: the instance has no usable secrets key, so no secret value can be stored (#152).
     SecretsNotConfigured,
     /// 409: a stored secret is kept while a field it is bound to changes; it has to be entered again
@@ -115,6 +117,7 @@ impl ProblemKind {
             | Self::MailNotConfigured
             | Self::PasskeysUnavailable
             | Self::LastLoginMethod
+            | Self::LastSecondFactor
             | Self::SecretsNotConfigured
             | Self::SecretNeedsReentry => StatusCode::CONFLICT,
             Self::TooManyRequests => StatusCode::TOO_MANY_REQUESTS,
@@ -150,6 +153,7 @@ impl ProblemKind {
             Self::MailNotConfigured => Some("mail-not-configured"),
             Self::PasskeysUnavailable => Some("passkeys-unavailable"),
             Self::LastLoginMethod => Some("last-login-method"),
+            Self::LastSecondFactor => Some("last-second-factor"),
             Self::SecretsNotConfigured => Some("secrets-not-configured"),
             Self::SecretNeedsReentry => Some("secret-needs-reentry"),
             Self::TooManyRequests => Some("too-many-requests"),
@@ -196,6 +200,7 @@ impl ProblemKind {
             Self::MailNotConfigured => "Mail not configured",
             Self::PasskeysUnavailable => "Passkeys unavailable",
             Self::LastLoginMethod => "Last login method",
+            Self::LastSecondFactor => "Last second factor",
             Self::SecretsNotConfigured => "Secrets not configured",
             Self::SecretNeedsReentry => "Secret has to be entered again",
             Self::TooManyRequests => "Too many requests",
@@ -487,7 +492,7 @@ mod tests {
 
     use super::*;
 
-    const ALL: [ProblemKind; 30] = [
+    const ALL: [ProblemKind; 31] = [
         ProblemKind::BadRequest,
         ProblemKind::MalformedBody,
         ProblemKind::Unauthenticated,
@@ -506,6 +511,7 @@ mod tests {
         ProblemKind::MailNotConfigured,
         ProblemKind::PasskeysUnavailable,
         ProblemKind::LastLoginMethod,
+        ProblemKind::LastSecondFactor,
         ProblemKind::SecretsNotConfigured,
         ProblemKind::SecretNeedsReentry,
         ProblemKind::MethodNotAllowed,
@@ -567,6 +573,7 @@ mod tests {
                 (409, "Mail not configured", t("mail-not-configured")),
                 (409, "Passkeys unavailable", t("passkeys-unavailable")),
                 (409, "Last login method", t("last-login-method")),
+                (409, "Last second factor", t("last-second-factor")),
                 (409, "Secrets not configured", t("secrets-not-configured")),
                 (
                     409,

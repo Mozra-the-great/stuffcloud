@@ -67,6 +67,8 @@ export const en = {
   'factor.codesSaved': 'I have saved them',
   'factor.codesNotSeen':
     'The second factor is on, but its recovery codes were not shown. Make new ones now.',
+  'factor.lastFactor':
+    'Nothing was changed: this is the last second factor that works at this address, and you have no recovery code left. Make new recovery codes first, or remove the passkey that does not work any more.',
   'factor.changed':
     'This was changed in the meantime, in another tab or on another device. This is how it is now.',
   'factor.appUnavailable':
@@ -165,6 +167,8 @@ export const de: Readonly<Record<keyof typeof en, Message>> = {
   'factor.codesSaved': 'Ich habe sie gesichert',
   'factor.codesNotSeen':
     'Der zweite Faktor ist an, aber seine Wiederherstellungscodes wurden nicht gezeigt. Erstelle jetzt neue.',
+  'factor.lastFactor':
+    'Nichts wurde geändert: Das ist der letzte zweite Faktor, der unter dieser Adresse funktioniert, und du hast keinen Wiederherstellungscode mehr. Erstelle zuerst neue Wiederherstellungscodes, oder entferne den Passkey, der nicht mehr funktioniert.',
   'factor.changed':
     'Das wurde inzwischen in einem anderen Tab oder auf einem anderen Gerät geändert. So ist der Stand jetzt.',
   'factor.appUnavailable':

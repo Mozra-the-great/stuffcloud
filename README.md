@@ -91,7 +91,9 @@ from a browser session that confirmed its password or a passkey in the last five
 ADR 0026; or in the bootstrap file) (`security` `starttls` or `tls`; the password as `{"ref": "STUFFCLOUD_SECRET_SMTP"}`, the name of a
 variable or, with `_FILE`, a file in the app's environment, or as `{"value": "..."}`, see the next
 paragraph; a private CA goes into `SSL_CERT_FILE`).
-Mail waits in memory and is retried after 15 seconds, 1, 5 and 15 minutes; a restart drops what waits.
+A reset mail waits in memory and is retried after
+15 seconds, 1, 5 and 15 minutes; a restart drops what waits. The mails about changes to how somebody
+signs in wait in the database and survive a restart.
 The bootstrap file is applied once: run `docker compose -f compose.dev.yml down --volumes` to see a
 changed one.
 

@@ -60,6 +60,7 @@ pub mod health;
 pub mod invitations;
 pub mod mail;
 pub mod mail_api;
+pub(crate) mod mail_waiting;
 pub mod maintenance;
 pub mod metrics;
 pub mod middleware;

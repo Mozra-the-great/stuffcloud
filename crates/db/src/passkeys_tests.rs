@@ -553,7 +553,7 @@ fn the_authenticator_app_keeps_the_recovery_codes_and_so_does_a_passkey() {
     ));
     assert_eq!(remaining(&db, alice), 2);
     let _passkey = add(&db, &new_passkey(alice, 1));
-    let _off = db.disable_totp(alice, None, None, NOW).unwrap();
+    let _off = db.disable_totp(alice, &|_| true, None, None, NOW).unwrap();
     assert_eq!(remaining(&db, alice), 2);
     assert!(db.has_second_factor(alice).unwrap());
     assert_eq!(
@@ -1085,4 +1085,71 @@ fn a_stored_id_that_is_none_is_reported() {
         db.passkeys(alice),
         Err(DbError::Corrupt("a stored passkey id is not valid"))
     ));
+}
+
+/// #415: a passkey of another address keeps the second step on. The last factor that can pass it stays while
+/// no recovery code is left.
+#[test]
+fn the_last_factor_that_passes_the_second_step_stays() {
+    let (_dir, db) = db();
+    let alice = with_password(&db, "alice");
+    let _here = add(&db, &new_passkey(alice, 1));
+    let elsewhere = NewPasskey {
+        rp_id: "old.example.com".to_owned(),
+        ..new_passkey(alice, 2)
+    };
+    let _elsewhere = add(&db, &elsewhere);
+    let use_codes = || {
+        let conn = db.lock().unwrap();
+        let _rows = conn.execute("UPDATE recovery_codes SET used_at = 1", []);
+    };
+    use_codes();
+    let rows = audit_len(&db);
+    assert_eq!(delete(&db, alice, 1), PasskeyRemoval::LastSecondFactor);
+    assert_eq!(db.passkeys(alice).unwrap().len(), 2);
+    // With an app it goes, and then the app stays.
+    activate_totp(&db, alice);
+    use_codes();
+    assert!(audit_len(&db) > rows);
+    assert!(matches!(
+        delete(&db, alice, 1),
+        PasskeyRemoval::Deleted { .. }
+    ));
+    let turn_off = |rp_id| db.disable_totp(alice, &at(rp_id), None, None, NOW).unwrap();
+    assert_eq!(turn_off(HOST), crate::Disabling::LastSecondFactor);
+    assert_eq!(
+        db.second_factor_status(alice, NOW).unwrap().totp,
+        TotpState::Active
+    );
+    // One code is enough, and so is a passkey that works.
+    assert!(
+        db.regenerate_recovery_codes(alice, &entries(50)[..1], NOW)
+            .unwrap()
+    );
+    assert_eq!(turn_off(HOST), crate::Disabling::Disabled);
+    use_codes();
+    // The one that is of no use here can always go, and it takes the second step with it.
+    assert!(matches!(
+        delete(&db, alice, 2),
+        PasskeyRemoval::Deleted { .. }
+    ));
+    assert!(!db.has_second_factor(alice).unwrap());
+}
+
+#[test]
+fn an_enrolment_nobody_confirmed_is_no_factor() {
+    let (_dir, db) = db();
+    let alice = with_password(&db, "alice");
+    let _passkey = add(&db, &new_passkey(alice, 1));
+    {
+        let conn = db.lock().unwrap();
+        let _rows = conn.execute("UPDATE recovery_codes SET used_at = 1", []);
+    }
+    let secret = Secret::from_bytes(*b"12345678901234567890");
+    let _ = db.begin_totp(alice, &secret, None, NOW).unwrap();
+    // Its end takes nothing away, even when the passkey is of no use.
+    assert_eq!(
+        db.disable_totp(alice, &|_| false, None, None, NOW).unwrap(),
+        crate::Disabling::Disabled
+    );
 }

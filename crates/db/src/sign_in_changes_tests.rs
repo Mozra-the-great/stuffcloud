@@ -50,10 +50,14 @@ fn listed(db: &Database, user_id: i64) -> Vec<(SignInChange, i64)> {
     changes.into_iter().map(|one| (one.kind, one.at)).collect()
 }
 
-/// The due ones as (account, kind, time, last).
-fn taken(db: &Database, limit: usize) -> Vec<(i64, SignInChange, i64, bool)> {
-    let due = db.take_due_notices(limit).unwrap();
+/// The due ones as (account, kind, time, last), each delivered at once.
+fn taken(db: &Database, limit: usize, now: i64) -> Vec<(i64, SignInChange, i64, bool)> {
+    let due = db.take_due_notices(Round::First, limit, now).unwrap();
     due.into_iter()
+        .inspect(|one| {
+            assert_eq!(one.failures, 0);
+            db.finish_notice(one.id, None).unwrap();
+        })
         .map(|one| (one.user_id, one.change.kind, one.change.at, one.last))
         .collect()
 }
@@ -62,7 +66,7 @@ fn taken(db: &Database, limit: usize) -> Vec<(i64, SignInChange, i64, bool)> {
 fn a_new_account_has_no_change_and_no_mail() {
     let (_dir, db, alice) = database();
     assert_eq!(listed(&db, alice), []);
-    assert_eq!(taken(&db, 10), []);
+    assert_eq!(taken(&db, 10, NOW), []);
 }
 
 #[test]
@@ -97,23 +101,26 @@ fn three_mails_of_a_kind_in_an_hour_whatever_else_happens() {
     note(&db, alice, SignInChange::PasskeyAdded, NOW + 10);
     note(&db, bob, SignInChange::TotpOn, NOW + 11);
     assert_eq!(
-        taken(&db, 100),
+        taken(&db, 100, NOW + 11),
         [
             (alice, SignInChange::TotpOn, NOW, false),
+            (bob, SignInChange::TotpOn, NOW + 11, false),
             (alice, SignInChange::TotpOn, NOW + 1, false),
             (alice, SignInChange::TotpOn, NOW + 2, true),
             (alice, SignInChange::PasskeyAdded, NOW + 10, false),
-            (bob, SignInChange::TotpOn, NOW + 11, false),
         ]
     );
     // The mailed ones are still counted, although five newer ones are there, and taking them
     // changes nothing about that.
     note(&db, alice, SignInChange::TotpOn, NOW + MAIL_WINDOW_MS - 1);
-    assert_eq!(taken(&db, 100), []);
+    assert_eq!(taken(&db, 100, NOW + MAIL_WINDOW_MS - 1), []);
     // An hour after the first one there is room for one, and it is again the last.
     note(&db, alice, SignInChange::TotpOn, NOW + MAIL_WINDOW_MS);
     let at = NOW + MAIL_WINDOW_MS;
-    assert_eq!(taken(&db, 100), [(alice, SignInChange::TotpOn, at, true)]);
+    assert_eq!(
+        taken(&db, 100, at),
+        [(alice, SignInChange::TotpOn, at, true)]
+    );
 }
 
 #[test]
@@ -127,16 +134,16 @@ fn a_clock_that_was_set_back_silences_nothing() {
             NOW + 10 * MAIL_WINDOW_MS,
         );
     }
-    assert_eq!(taken(&db, 10).len(), 3);
+    assert_eq!(taken(&db, 10, NOW + 10 * MAIL_WINDOW_MS).len(), 3);
     note(&db, alice, SignInChange::PasskeyAdded, NOW);
     assert_eq!(
-        taken(&db, 10),
+        taken(&db, 10, NOW),
         [(alice, SignInChange::PasskeyAdded, NOW, false)]
     );
     // One made in the very same millisecond counts.
     note(&db, alice, SignInChange::PasskeyAdded, NOW);
     note(&db, alice, SignInChange::PasskeyAdded, NOW);
-    assert!(taken(&db, 10).last().unwrap().3);
+    assert!(taken(&db, 10, NOW).last().unwrap().3);
 }
 
 #[test]
@@ -145,13 +152,13 @@ fn each_is_taken_once_oldest_first_and_no_more_than_asked_for() {
     for (n, kind) in (0_i64..).zip(SignInChange::ALL) {
         note(&db, alice, kind, NOW + n);
     }
-    assert_eq!(taken(&db, 0), []);
-    let first = taken(&db, 3);
+    assert_eq!(taken(&db, 0, NOW + 20), []);
+    let first = taken(&db, 3, NOW + 20);
     let kinds: Vec<SignInChange> = first.iter().map(|one| one.1).collect();
     assert_eq!(kinds, SignInChange::ALL[..3]);
-    let rest: Vec<SignInChange> = taken(&db, 100).iter().map(|one| one.1).collect();
+    let rest: Vec<SignInChange> = taken(&db, 100, NOW + 20).iter().map(|one| one.1).collect();
     assert_eq!(rest, SignInChange::ALL[3..]);
-    assert_eq!(taken(&db, 100), []);
+    assert_eq!(taken(&db, 100, NOW + 20), []);
     // The owner still sees them.
     assert_eq!(listed(&db, alice).len(), SignInChange::ALL.len());
 }
@@ -165,7 +172,7 @@ fn a_change_that_is_rolled_back_leaves_nothing() {
         record(&tx, alice, SignInChange::PasswordReset, NOW).unwrap();
     }
     assert_eq!(listed(&db, alice), []);
-    assert_eq!(taken(&db, 10), []);
+    assert_eq!(taken(&db, 10, NOW), []);
 }
 
 #[test]
@@ -181,7 +188,107 @@ fn an_unknown_kind_is_a_damaged_database() {
         .unwrap();
     let error = db.sign_in_changes(alice).unwrap_err().to_string();
     assert!(error.contains("a sign-in change has an unknown kind"));
-    assert!(matches!(db.take_due_notices(1), Err(DbError::Corrupt(_))));
+    assert!(matches!(
+        db.take_due_notices(Round::First, 1, 1),
+        Err(DbError::Corrupt(_))
+    ));
+}
+
+fn users(due: &[DueNotice]) -> Vec<i64> {
+    due.iter().map(|one| one.user_id).collect()
+}
+
+#[test]
+fn a_mail_that_failed_waits_here_until_its_next_attempt() {
+    let (_dir, db, alice) = database();
+    note(&db, alice, SignInChange::PasskeyAdded, NOW);
+    let take = |round, now| db.take_due_notices(round, 10, now).unwrap();
+    assert_eq!(take(Round::Again, NOW), []);
+    let first = take(Round::First, NOW).remove(0);
+    assert_eq!((first.user_id, first.failures), (alice, 0));
+    // Taken: nobody else makes the same attempt meanwhile.
+    assert_eq!(take(Round::First, NOW + NOTICE_ATTEMPT_MS - 1), []);
+    db.finish_notice(first.id, Some(NOW + 15_000)).unwrap();
+    for round in [Round::First, Round::Again] {
+        assert_eq!(take(round, NOW + 14_999), []);
+    }
+    assert_eq!(take(Round::First, NOW + 15_000), []);
+    let again = take(Round::Again, NOW + 15_000).remove(0);
+    assert_eq!(
+        again,
+        DueNotice {
+            failures: 1,
+            ..first
+        }
+    );
+    db.finish_notice(again.id, Some(NOW + 60_000)).unwrap();
+    assert_eq!(take(Round::Again, NOW + 60_000).remove(0).failures, 2);
+    db.finish_notice(again.id, None).unwrap();
+    for round in [Round::First, Round::Again] {
+        assert_eq!(take(round, NOW + 3_000_000), []);
+    }
+    assert_eq!(listed(&db, alice), [(SignInChange::PasskeyAdded, NOW)]);
+}
+
+#[test]
+fn an_attempt_nobody_finished_is_made_again() {
+    let (_dir, db, alice) = database();
+    note(&db, alice, SignInChange::PasskeyAdded, NOW);
+    let first = db.take_due_notices(Round::First, 10, NOW).unwrap();
+    let later = NOW + NOTICE_ATTEMPT_MS;
+    assert_eq!(db.take_due_notices(Round::First, 10, later).unwrap(), first);
+}
+
+#[test]
+fn a_change_is_mailed_for_an_hour() {
+    let (_dir, db, alice) = database();
+    note(&db, alice, SignInChange::PasskeyAdded, NOW);
+    note(&db, alice, SignInChange::TotpOff, NOW + 1);
+    let now = NOW + NOTICE_MAX_AGE_MS;
+    assert_eq!(
+        taken(&db, 10, now),
+        [(alice, SignInChange::TotpOff, NOW + 1, false)]
+    );
+    // It is over for good, whatever the clock says later.
+    assert_eq!(taken(&db, 10, NOW), []);
+    // Also for one that waits for a retry: nothing is written before, one row goes then.
+    note(&db, alice, SignInChange::TotpOn, NOW);
+    let due = db.take_due_notices(Round::First, 1, NOW).unwrap();
+    db.finish_notice(due[0].id, Some(i64::MAX)).unwrap();
+    assert_eq!(db.take_due_notices(Round::Again, 1, now).unwrap(), []);
+    let state: i64 = db
+        .lock()
+        .unwrap()
+        .query_row(
+            "SELECT mail FROM sign_in_changes WHERE id = ?1",
+            [due[0].id],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(state, 3);
+}
+
+/// #415: an account with many changes does not delay the one of somebody else, neither a first attempt
+/// nor a retry.
+#[test]
+fn the_accounts_take_turns() {
+    let (_dir, db, alice) = database();
+    let (bob, carol) = (person(&db, "bob"), person(&db, "carol"));
+    for kind in SignInChange::ALL {
+        note(&db, alice, kind, NOW);
+    }
+    note(&db, bob, SignInChange::TotpOn, NOW);
+    note(&db, bob, SignInChange::TotpOff, NOW);
+    note(&db, carol, SignInChange::TotpOn, NOW);
+    let due = db.take_due_notices(Round::First, 4, NOW).unwrap();
+    assert_eq!(users(&due), [alice, bob, carol, alice]);
+    for one in &due {
+        db.finish_notice(one.id, Some(NOW + 5)).unwrap();
+    }
+    let rest = db.take_due_notices(Round::First, 3, NOW + 5).unwrap();
+    assert_eq!(users(&rest), [alice, bob, alice]);
+    let again = db.take_due_notices(Round::Again, 3, NOW + 5).unwrap();
+    assert_eq!(users(&again), [alice, bob, carol]);
 }
 
 proptest! {
@@ -190,7 +297,7 @@ proptest! {
     /// the rows of an account stay few.
     #[test]
     fn no_order_of_changes_swallows_a_mail_or_floods_the_owner(
-        steps in proptest::collection::vec((0_usize..8, 0_i64..=MAIL_WINDOW_MS / 2), 1..60),
+        steps in proptest::collection::vec((0_usize..SignInChange::ALL.len(), 0_i64..=MAIL_WINDOW_MS / 2), 1..60),
     ) {
         let (_dir, db, alice) = database();
         let mut now = NOW;
@@ -208,7 +315,7 @@ proptest! {
             let (before, sent) = (recent(&made), recent(&mailed));
             note(&db, alice, kind, now);
             made.push((kind, now));
-            let due = taken(&db, 10);
+            let due = taken(&db, 10, now);
             prop_assert!(due.len() <= 1);
             prop_assert_eq!(due.len() == 1, sent < 3);
             prop_assert!(before > 0 || due.len() == 1);

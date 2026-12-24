@@ -1967,7 +1967,7 @@ export interface components {
          * @description What changed.
          * @enum {string}
          */
-        readonly SignInChange: "passkey_added" | "passkey_removed" | "totp_on" | "totp_off" | "recovery_codes_renewed" | "password_changed" | "password_reset" | "second_factor_reset";
+        readonly SignInChange: "passkey_added" | "passkey_removed" | "totp_on" | "totp_off" | "recovery_codes_renewed" | "password_changed" | "password_reset" | "second_factor_reset" | "api_token_created" | "api_token_changed";
         /** @description A change to a way the account is logged in to. */
         readonly SignInChangeEntry: {
             /** @description When (RFC 3339, UTC). */
@@ -2669,13 +2669,13 @@ export interface operations {
                 /** @description Validate and report the diff, change nothing */
                 readonly dry_run?: boolean;
             };
-            readonly header?: {
+            readonly header: {
                 /** @description Write only if the current ETag matches */
                 readonly "If-Match"?: string | null;
                 /** @description Write only if the current ETag does not match */
                 readonly "If-None-Match"?: string | null;
-                /** @description The CSRF token from GET /api/v1/auth/session (required for browser sessions) */
-                readonly "X-CSRF-Token"?: string | null;
+                /** @description The CSRF token from GET /api/v1/auth/session */
+                readonly "X-CSRF-Token": string;
             };
             readonly path: {
                 /** @description The passkey's id */
@@ -2719,7 +2719,7 @@ export interface operations {
                     readonly "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description The token lacks the scope account:write, or the Origin or CSRF check failed */
+            /** @description A browser session is needed (not an API token), and it must have confirmed its password or a passkey recently (step-up-required), or the Origin or CSRF check failed */
             readonly 403: {
                 headers: {
                     readonly [name: string]: unknown;
@@ -2840,7 +2840,7 @@ export interface operations {
                     readonly "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description It is the only way left to log in (last-login-method) */
+            /** @description It is the only way left to log in (last-login-method), or the last factor that can pass a second step that stays on (last-second-factor) */
             readonly 409: {
                 headers: {
                     readonly [name: string]: unknown;
@@ -3229,6 +3229,15 @@ export interface operations {
             };
             /** @description The account has no authenticator */
             readonly 404: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description It is the last factor that can pass a second step that stays on (last-second-factor) */
+            readonly 409: {
                 headers: {
                     readonly [name: string]: unknown;
                 };

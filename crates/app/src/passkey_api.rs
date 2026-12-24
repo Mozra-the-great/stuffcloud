@@ -1030,7 +1030,7 @@ async fn put_inner(
         ("dry_run" = Option<bool>, Query, description = "Validate and report the diff, change nothing"),
         ("If-Match" = Option<String>, Header, description = "Write only if the current ETag matches"),
         ("If-None-Match" = Option<String>, Header, description = "Write only if the current ETag does not match"),
-        ("X-CSRF-Token" = Option<String>, Header, description = "The CSRF token from GET /api/v1/auth/session (required for browser sessions)"),
+        ("X-CSRF-Token" = String, Header, description = "The CSRF token from GET /api/v1/auth/session"),
     ),
     request_body(content = PasskeySpec, description = "The full writable shape; a `meta` member is ignored. A passkey is never created here: that takes the ceremony of a browser"),
     responses(
@@ -1038,7 +1038,7 @@ async fn put_inner(
             headers(("ETag" = String, description = "Strong entity tag after the write"))),
         (status = 400, description = "Malformed body, header or query", body = ProblemBody, content_type = "application/problem+json"),
         (status = 401, description = "Not authenticated", body = ProblemBody, content_type = "application/problem+json"),
-        (status = 403, description = "The token lacks the scope account:write, or the Origin or CSRF check failed", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 403, description = "A browser session is needed (not an API token), and it must have confirmed its password or a passkey recently (step-up-required), or the Origin or CSRF check failed", body = ProblemBody, content_type = "application/problem+json"),
         (status = 404, description = "The account has no passkey with this id", body = ProblemBody, content_type = "application/problem+json"),
         (status = 412, description = "If-Match / If-None-Match failed", body = ProblemBody, content_type = "application/problem+json"),
         (status = 413, description = "Body too large", body = ProblemBody, content_type = "application/problem+json"),
@@ -1098,7 +1098,7 @@ async fn delete_inner(
         (status = 401, description = "Not authenticated, or the session ended while the request was handled (nothing was changed)", body = ProblemBody, content_type = "application/problem+json"),
         (status = 403, description = "A browser session is needed (not an API token), and it must have confirmed its password or a passkey recently (step-up-required), or the Origin or CSRF check failed", body = ProblemBody, content_type = "application/problem+json"),
         (status = 404, description = "The account has no passkey with this id", body = ProblemBody, content_type = "application/problem+json"),
-        (status = 409, description = "It is the only way left to log in (last-login-method)", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 409, description = "It is the only way left to log in (last-login-method), or the last factor that can pass a second step that stays on (last-second-factor)", body = ProblemBody, content_type = "application/problem+json"),
         (status = 412, description = "If-Match failed", body = ProblemBody, content_type = "application/problem+json"),
     ),
 )]

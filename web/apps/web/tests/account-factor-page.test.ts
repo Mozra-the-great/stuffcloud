@@ -480,6 +480,15 @@ describe('turning it off', () => {
     expect(alertText()).toMatch(/look here whether the second factor is off/);
   });
 
+  it('says why the last factor stays', async () => {
+    const { user } = await ask((s) => {
+      s.on(OFF, problem(409, 'last-second-factor'));
+    });
+    await press(user, 'Turn off');
+    await heading('The second factor is on');
+    expect(alertText()).toMatch(/^Nothing was changed: this is the last second factor/);
+  });
+
   it('keeps that said while the server stays away', async () => {
     const { server, user } = await ask((s) => {
       s.on(OFF, 'lost');

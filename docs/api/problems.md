@@ -183,6 +183,13 @@ The passkey is the only way left to log in: the account has no password and no o
 current app address (ADR 0031). Set a password first (a reset link does it, also for an account
 without one) or add another passkey, then remove this one.
 
+<a id="last-second-factor"></a>
+## last-second-factor (409)
+
+The authenticator app or passkey is the last second factor that works, no recovery code is left, and a passkey
+that cannot be used at this address keeps the second step on (ADR 0042). Without it nobody could pass that
+step. Renew the recovery codes or remove the passkey that cannot be used, then try again.
+
 <a id="passkeys-unavailable"></a>
 ## passkeys-unavailable (409)
 

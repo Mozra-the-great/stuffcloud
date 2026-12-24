@@ -121,9 +121,34 @@ Measured on 2026-12-23 against our `deny.toml`:
 - **Linking by a verified e-mail address**: whoever controls the provider's address field takes over accounts, an admin's too. Rejected.
 - **Endpoints anywhere**: the client secret would go wherever a document says. Rejected.
 
+## Addendum: what the check after the merge found (2026-12-24, #448)
+
+- **A refusal of the token endpoint is about the browser only when it says `invalid_grant` or `invalid_request`** (completes 7). Every
+  other one, `invalid_client` above all, is a `503` with the reason in the log, because a secret that was changed at the provider is
+  nobody's guess. Attempts without a verdict have a count of their own per client address (20 free, then up to a minute), which holds back
+  only the login through the provider. Before, they counted with the wrong passwords and could lock out the admin of decision 16.
+- **A ticket for the choice of a name makes an account or nothing** (completes 11 and 14). What it holds is up to ten minutes old, so it is
+  refused once the person has an account, and never sets a role there.
+- **The number of a link is never given again** (migration 23), because the audit log names a link by it.
+- **`http` goes to a loopback address only** (completes 6): the name is resolved first, since a resolver may ask the DNS for a name below
+  `.localhost`.
+- The provider must send a `sub` that it never gives to a second person; the guide says how to see that.
+- A key that the provider took back is accepted for up to an hour; a restart ends that at once. A shorter time would make every login
+  depend more on the provider, for a case in which the operator acts anyway.
+
 ## Links
 
 - `crates/core/src/oidc.rs`, `crates/core/src/oidc_login.rs`, `crates/oidc/`, `crates/db/src/identities.rs`,
   `crates/app/src/oidc_api.rs`, `crates/app/src/single_sign_on.rs`, `fuzz/fuzz_targets/oidc.rs`
 - For operators: [docs/OIDC.md](../OIDC.md)
 - OpenID Connect Core 1.0 and Discovery 1.0, RFC 6749, 7636, 8725, 9207
+
+## Addendum: the web pages of the login (2026-12-24, #36)
+
+This replaces the last of the "Open points" above: a login can now be finished in the browser, not only by a client of the API.
+
+- The login page shows the button only when `GET /features` has a name for it. `/login/oidc` finishes the login and asks for a
+  login name; what stays in the browser is in the addendum of [ADR 0028](0028-session-in-the-browser.md).
+- When the answer to the finishing request is lost, the page asks for the session before it says anything: the login may have worked.
+- A login name that somebody has is refused with the field code `taken`, like at the registration, and not with `invalid_value`.
+- The account page (link, unlink, step-up), the settings page and the test against authentik follow.

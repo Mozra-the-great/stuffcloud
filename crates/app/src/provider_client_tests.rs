@@ -163,6 +163,7 @@ fn the_numbers_of_the_design() {
 fn every_error_has_its_name() {
     for (error, code) in [
         (CallError::Connect, "provider_connect"),
+        (CallError::NotLocal, "provider_not_local"),
         (CallError::Tls, "provider_tls"),
         (CallError::Timeout, "provider_timeout"),
         (CallError::Http, "provider_http"),
@@ -294,6 +295,24 @@ async fn nobody_there_is_an_error() {
     let origin = Origin::parse(format!("http://localhost:{port}").as_bytes()).unwrap();
     let result = client().get(&origin, &format!("{origin}/a"), 10).await;
     assert_eq!(result.unwrap_err(), CallError::Connect);
+}
+
+/// #448: without encryption only this machine is asked, whatever a name resolves to. `0.0.0.0` stands in for
+/// such a name: it is no loopback address, and yet a connection to it would reach the server here.
+#[tokio::test]
+async fn http_goes_to_no_other_machine() {
+    let server = Server::plain(OK).await;
+    let port = server.origin.port();
+    let ask = async |host: &str| {
+        let origin = Origin::parse(format!("http://{host}:{port}").as_bytes()).unwrap();
+        client().get(&origin, &format!("{origin}/a"), 10).await
+    };
+    assert_eq!(ask("0.0.0.0").await.unwrap_err(), CallError::NotLocal);
+    assert_eq!(server.connections.load(Ordering::SeqCst), 0);
+    for host in ["localhost", "127.0.0.1"] {
+        assert!(ask(host).await.is_ok(), "{host}");
+    }
+    assert_eq!(server.connections.load(Ordering::SeqCst), 2);
 }
 
 /// Four at a time; the others wait for their turn, and one that is given up makes room.

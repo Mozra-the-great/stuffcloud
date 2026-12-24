@@ -14,6 +14,9 @@
   import { passkeyText } from '../passkey-text.ts';
   import { signInWithPasskey, type PasskeySignInResult } from '../passkey.ts';
   import PasskeyOffer from '../PasskeyOffer.svelte';
+  import { beginSignIn, type ProviderTrouble } from '../provider/provider.ts';
+  import ProviderOffer from '../provider/ProviderOffer.svelte';
+  import { keepNext } from '../provider/trip.ts';
   import { REGISTER_PATH, RESET_PATH, returnPath } from '../paths.ts';
   import { sharedSession, type Refusal, type SessionStore, type SignInResult } from '../session.ts';
   import { passkeyObstacle } from '../webauthn.ts';
@@ -33,12 +36,18 @@
   // In memory only, and gone with the page.
   let challenge = $state.raw<Challenge | undefined>();
   let method = $state<StepMethod | undefined>();
-  let refusal = $state.raw<Refusal | PasskeyTrouble | { readonly kind: 'sign-in-over' }>();
+  let refusal = $state.raw<
+    Refusal | PasskeyTrouble | ProviderTrouble | { readonly kind: 'sign-in-over' }
+  >();
   /** Whether the instance has passkeys; without an answer it is not offered, and the password works. */
   let passkeys = $state(false);
   /** The passkey prompt that is waited for: whatever else the visitor does closes it. */
   let prompt = $state.raw<AbortController | undefined>();
   let signup = $state(false);
+  /** What the way through a provider is called; without an answer it is not offered. */
+  let provider = $state<string | undefined>();
+  /** The address at the provider is waited for; whatever else the visitor does keeps them here. */
+  let leaving = $state(false);
   /** The account has a passkey, and this browser cannot use one. */
   let noPasskey = $state(false);
   let open = true;
@@ -52,6 +61,12 @@
     }
     if (reason.kind === 'sign-in-over') {
       return t('passkey.signInOver');
+    }
+    if (reason.kind === 'provider-off') {
+      return t('login.providerOff');
+    }
+    if (reason.kind === 'provider-silent') {
+      return t('login.providerSilent');
     }
     if (
       reason.kind === 'prompt' ||
@@ -92,6 +107,7 @@
     });
     void readFeatures(session).then((features) => {
       passkeys = features?.passkeys === true;
+      provider = features?.provider;
     });
     return (): void => {
       open = false;
@@ -115,6 +131,7 @@
   /** Sends one step and shows its outcome; `true` when what was typed is wrong. */
   async function send(step: () => Promise<SignInResult>): Promise<boolean> {
     closePrompt();
+    leaving = false;
     submitted = true;
     refusal = undefined;
     return show(await step());
@@ -160,6 +177,7 @@
   /** Asks for a passkey: the whole sign-in, or its second step. */
   async function askPasskey(): Promise<void> {
     closePrompt();
+    leaving = false;
     const mine = new AbortController();
     prompt = mine;
     submitted = true;
@@ -181,6 +199,28 @@
     );
   }
 
+  /** Asks for the address at the provider and goes there; `/login/oidc` is where the visitor comes back. */
+  async function askProvider(): Promise<void> {
+    closePrompt();
+    submitted = true;
+    refusal = undefined;
+    leaving = true;
+    await keepingFocus(async () => {
+      const result = await beginSignIn(session);
+      if (!open || !leaving) {
+        return;
+      }
+      if (result.kind === 'leave') {
+        keepNext(returnPath(query));
+        navigate(result.address);
+        return;
+      }
+      leaving = false;
+      refusal = result;
+      await tick();
+    });
+  }
+
   async function restart(): Promise<void> {
     closePrompt();
     challenge = undefined;
@@ -189,6 +229,13 @@
     steps?.querySelector('input')?.focus();
   }
 </script>
+
+<!-- Back from the provider without an answer: the page can come out of the back/forward cache as it was left. -->
+<svelte:window
+  onpageshow={() => {
+    leaving = false;
+  }}
+/>
 
 <section class="page">
   <Mascot name="stuffy" src={MASCOT_URLS.stuffy} scale={8} compactScale={6} />
@@ -207,6 +254,15 @@
           label={t('login.passkey')}
           waiting={prompt !== undefined}
           onclick={() => void askPasskey()}
+        />
+      {/if}
+      {#if provider !== undefined}
+        <ProviderOffer
+          or={t('login.orProvider')}
+          label={provider}
+          waiting={leaving}
+          waitingLabel={t('login.toProvider')}
+          onclick={() => void askProvider()}
         />
       {/if}
     {:else}

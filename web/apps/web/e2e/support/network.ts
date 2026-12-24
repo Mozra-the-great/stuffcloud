@@ -117,6 +117,7 @@ export const API_PREFIX = '/api/v1/';
  */
 export const ACCOUNT_PAGES: readonly string[] = [
   '/login',
+  '/login/oidc',
   '/register',
   '/password-reset',
   '/account',
@@ -133,6 +134,7 @@ export const ACCOUNT_PAGES: readonly string[] = [
   '/admin/mail',
   '/admin/secrets',
   '/admin/reserved-names',
+  '/admin/zones',
   '/admin/service-accounts',
   '/admin/tokens',
   '/admin/token-limits',
@@ -150,6 +152,8 @@ const TOKEN_CALL = /^\/api\/v1\/admin\/users\/[a-z0-9._-]+\/tokens\/[a-z0-9._-]+
 const TOKENS_CALL = /^\/api\/v1\/admin\/users\/[a-z0-9._-]+\/tokens$/;
 /** One service account. */
 const SERVICE_ACCOUNT = /^\/api\/v1\/admin\/service-accounts\/[a-z0-9._-]+$/;
+/** One zone (#46). */
+const ZONE = /^\/api\/v1\/zones\/[a-z0-9.-]+$/;
 /** The own API tokens, one of them and its rotation, and the page of them (#418). */
 const OWN_TOKENS = /^\/api\/v1\/tokens(?:\/[a-z0-9._-]+(?:\/rotate)?)?$/;
 const OWN_TOKENS_PAGE = '/account/tokens';
@@ -204,6 +208,7 @@ function isDryRun(request: RecordedRequest, { pathname, search }: URL, page: URL
         pathname === REWRAP ||
         PERSON.test(pathname) ||
         SERVICE_ACCOUNT.test(pathname) ||
+        ZONE.test(pathname) ||
         TOKENS_CALL.test(pathname) ||
         TOKEN_CALL.test(pathname)
     : (page.pathname === OWN_TOKENS_PAGE && OWN_TOKENS.test(pathname)) ||
@@ -224,6 +229,15 @@ const LOGIN_QUERIES: ReadonlySet<string> = new Set(
   ACCOUNT_PAGES.map((path) => `?next=${encodeURIComponent(path)}`),
 );
 
+/** The page a provider of single sign-on sends the browser back to, and what it may put in the address, each at most once. */
+const PROVIDER_PAGE = '/login/oidc';
+const PROVIDER_ANSWER: Readonly<Record<string, RegExp>> = {
+  state: /^[0-9a-f]{64}$/,
+  code: /^[A-Za-z0-9_-]{1,64}$/,
+  iss: /^https:\/\/id\.example\.com\/$/,
+  error: /^[a-z_]{1,32}$/,
+};
+
 /** The page that lists the tools; its address may have the category filter as its query string. */
 const TOOLS_PAGE = '/tools';
 
@@ -236,7 +250,8 @@ const CATEGORY_QUERY = '?category=';
  * deep link of the filtered list sends that address as a document request; a value from a fixed
  * list of seven words cannot carry what a person put into a tool. Anything else, a second
  * parameter, another path or an unknown value, is not an address of the app. The same goes for the
- * login page: `/login?next=<page>` with `<page>` one of `ACCOUNT_PAGES`, percent-encoded.
+ * login page: `/login?next=<page>` with `<page>` one of `ACCOUNT_PAGES`, percent-encoded, and for the way back from
+ * a provider (`PROVIDER_ANSWER`): that address is written by the provider, never by a page.
  */
 export function isAppAddress(url: URL): boolean {
   if (url.search === '') {
@@ -244,6 +259,9 @@ export function isAppAddress(url: URL): boolean {
   }
   if (url.pathname === '/login') {
     return LOGIN_QUERIES.has(url.search);
+  }
+  if (url.pathname === PROVIDER_PAGE) {
+    return hasOnly(url, PROVIDER_ANSWER);
   }
   if (url.pathname !== TOOLS_PAGE || !url.search.startsWith(CATEGORY_QUERY)) {
     return false;
@@ -325,7 +343,7 @@ function exempt(request: RecordedRequest, url: URL, navigations: Navigations): b
  * The exemption for the account pages (#141, ADR 0028): a `fetch` of a page whose own address is one of
  * `ACCOUNT_PAGES`, to `/api/v1/…` of the same origin, without a query string (an admin page may add
  * exactly `?dry_run=true` to a write of a settings group, of the stored secrets, of one account or of its API
- * tokens, the page of the own tokens the same to a write of those, `isDryRun`, and the pages of the accounts
+ * tokens or of a zone, the page of the own tokens the same to a write of those, `isDryRun`, and the pages of the accounts
  * and of the audit log may filter their list, `isListSearch`). It may
  * be a write with a body. A tool page, a frame inside one, the service worker, another origin, another path and a query
  * string stay violations, and a watched file must not be in such a request either.

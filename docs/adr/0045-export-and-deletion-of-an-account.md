@@ -104,3 +104,18 @@ that began before a deletion makes an address known, whoever's it is: which acco
 next login makes up for it. The limit for the host command under "What remains" stays.
 
 **The `ETag` of a service account** contains its number too, as that of a person does (decision 9).
+
+## Addendum: what the last mail says about service accounts (2026-12-24, #445)
+
+Somebody in the session of an admin can make or wake a token of a service account and delete the admin at once. The token stays, and the
+notice about it went with the account before it was sent. The last mail said "with everything stored about it", and only the answer to the
+deletion, which the intruder reads, named the service accounts.
+
+- **The last mail (decision 10) says that service accounts and their API tokens stay** and that an admin should look at them. It says so when
+  the answer names some (`service_accounts_to_check`), and when a notice about a token of a service account was still to be sent: that token may
+  do no more than the role `user` allows, and its account is then not in the answer. The mail gives no names, because somebody else may
+  read the mailbox.
+- **So does a deletion by an admin.** The one who deletes may be the intruder, and the notice is lost the same way.
+- **The server log warns** in both cases, also when the account had no address or no mail goes out, with a number and no name.
+- **The host command needs neither.** The operator reads the answer on the machine itself, with the names. It sends no mail, as before.
+- *Sending the notice after the deletion* was weighed: it would keep the address and the name of a deleted account for up to an hour. Rejected.

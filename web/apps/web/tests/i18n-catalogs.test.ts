@@ -64,6 +64,9 @@ function scopeNameOf(path: string): string | undefined {
   if (parts[0] === 'account' && (parts[1] === 'tokens' || parts[1] === 'desk')) {
     return 'pages/tokens';
   }
+  if (parts[0] === 'account' && parts[1] === 'provider') {
+    return 'pages/provider';
+  }
   if (parts[0] === 'account' && parts[1] === 'data') {
     return 'pages/data';
   }
@@ -72,6 +75,14 @@ function scopeNameOf(path: string): string | undefined {
   }
   if (/^admin[\\/](?:audit\.ts|pages[\\/]AuditLog\.svelte)$/.test(relative(srcRoot, path))) {
     return 'pages/audit';
+  }
+  if (
+    parts[0] === 'admin' &&
+    /^(?:zones(?:\.ts)?|Zones\.svelte)$/.test(
+      parts[1] === 'pages' ? (parts[2] ?? '') : (parts[1] ?? ''),
+    )
+  ) {
+    return 'pages/zones';
   }
   if (parts[0] === 'admin') {
     return 'pages/admin';
@@ -146,6 +157,7 @@ describe('tool catalogues', () => {
     expect(names).toContain('pages/account');
     expect(names).toContain('pages/second-factor');
     expect(names).toContain('pages/passkeys');
+    expect(names).toContain('pages/provider');
     expect(names).toContain('pages/admin');
   });
 

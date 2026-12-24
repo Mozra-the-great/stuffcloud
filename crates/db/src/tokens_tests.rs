@@ -1378,6 +1378,40 @@ fn a_higher_role_names_the_tokens_it_wakes() {
     assert_eq!(set(Role::Admin, NOW + 40), ["mixed"]);
 }
 
+/// #438: what was read of a deleted service account does not fit a new one with its name and role.
+#[test]
+fn a_tag_does_not_fit_the_next_service_account_with_the_name() {
+    let (_dir, db) = db();
+    let robot = login("robot");
+    let none = Preconditions::default();
+    let make = |now: i64| {
+        let made = db.put_service_account(&robot, Role::User, &none, &ctx(now, false));
+        service_written(made.unwrap()).2
+    };
+    let old = make(NOW);
+    let tag = Preconditions {
+        if_match: Some(Condition::parse(&format!("\"{}\"", service_account_etag(&old))).unwrap()),
+        if_none_match: None,
+    };
+    assert!(matches!(
+        db.delete_service_account(&robot, &tag, &ctx(NOW + 1, false))
+            .unwrap(),
+        ServiceDelete::Deleted { .. }
+    ));
+    let new = make(NOW + 2);
+    assert_ne!(new.id, old.id);
+    assert_eq!(
+        db.put_service_account(&robot, Role::Admin, &tag, &ctx(NOW + 3, false))
+            .unwrap(),
+        ServiceWrite::PreconditionFailed
+    );
+    assert_eq!(
+        db.delete_service_account(&robot, &tag, &ctx(NOW + 3, false))
+            .unwrap(),
+        ServiceDelete::PreconditionFailed
+    );
+}
+
 #[test]
 fn deleting_a_service_account_revokes_its_tokens() {
     let (_dir, db) = db();

@@ -355,10 +355,15 @@ pub fn token_etag(owner_id: i64, name: &str, scopes: &Scopes, expires_at: Option
     )
 }
 
-/// The opaque value of a service account's strong entity tag: its login name and role.
+/// The opaque value of a service account's strong entity tag: its number, login name and role. The number
+/// is never given again, so a tag does not fit a later account with the same name.
 #[must_use]
 pub fn service_account_etag(account: &User) -> String {
-    etag_for(SERVICE_ACCOUNT_KIND, &account.login, account.role.as_str())
+    etag_for(
+        SERVICE_ACCOUNT_KIND,
+        &format!("{}/{}", account.id, account.login),
+        account.role.as_str(),
+    )
 }
 
 /// The columns every token read selects, and the join with the owner.

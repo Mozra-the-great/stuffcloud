@@ -4,9 +4,6 @@ People can log in with an account of your own identity provider. [authentik](htt
 provider; others work when they meet the [requirements](#what-the-provider-must-do). Why it is built the way it is:
 [ADR 0043](adr/0043-oidc-login.md). All names below are examples.
 
-> The login page has the button, `/login/oidc` finishes the login, `/account/provider` links and unlinks. The settings page is the next
-> step of [#36](https://github.com/Mozra-the-great/stuffcloud/issues/36); until then the command below or the API writes the settings.
-
 ## 1. Set up the provider
 
 | Setting | Value |
@@ -38,6 +35,8 @@ providers can be set up otherwise.
 Decide this before the first login. When the `sub` of the people changes later, every link is worth nothing, as with a new issuer.
 
 ## 2. Write the settings
+
+In the admin area under "Single sign-on" (`/admin/single-sign-on`), which also shows the redirect URI, or on the host:
 
 ```sh
 stuffcloud-app settings put oidc < oidc.json

@@ -85,3 +85,17 @@ While `edge` is down these answer `502`, and nobody passes.
   [threat model](../security/hosting.md); ADR [0006](0006-edge-and-core.md), [0009](0009-zone-model-and-shared-domain-isolation.md),
   [0017](0017-offline-service-worker.md), [0032](0032-account-sites-load-anywhere-send-home.md)
 - Users: [#49](https://github.com/Mozra-the-great/stuffcloud/issues/49), [#53](https://github.com/Mozra-the-great/stuffcloud/issues/53), [#60](https://github.com/Mozra-the-great/stuffcloud/issues/60), [#104](https://github.com/Mozra-the-great/stuffcloud/issues/104)
+
+## Addendum: the steps of a publish (2026-12-24, #472)
+
+Decision 6 says "the files of the site, then the database, then the route" and leaves out what has to come before the files. The store
+([ADR 0048](0048-filesystem-storage.md)) needs the intention in the database first: whoever looks for leftovers deletes what the database does not
+know, and after a crash only a row says which site a draft was meant for. A publish is therefore:
+
+1. The intention, in the database: the site, and the id of its draft, before the draft is made.
+2. The files: into the draft, then the publish in the store.
+3. The state "published", in the database.
+4. The route. When and how it follows the database is the subject of ADR 0050 (routes follow the database).
+
+After a crash the draft tells whether step 2 has happened: while it exists, it has not. A new site has no route before step 4, so nobody is served
+files the database does not call published. A site that is replaced keeps its route and serves the new version from step 2 on.

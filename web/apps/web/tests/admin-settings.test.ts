@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { SessionStore } from '../src/account/session.ts';
 import { appearance, quotas, reservedNames, signup, tokenLimits } from '../src/admin/groups.ts';
+import { oidc } from '../src/admin/oidc.ts';
 import { smtp } from '../src/admin/smtp.ts';
 import { readSettings, writeSettings, type Version } from '../src/admin/settings.ts';
 import {
@@ -225,6 +226,20 @@ describe('the requests of the groups', () => {
         password: null,
         from: 'a@example.com',
         from_name: null,
+      },
+    ],
+    [
+      'oidc',
+      oidc,
+      {
+        name: 'Example login',
+        issuer: 'https://id.example.com/',
+        client_id: 'stuffcloud',
+        client_secret: null,
+        scopes: ['email'],
+        provisioning: 'create',
+        groups_claim: 'groups',
+        roles: [{ group: 'helpers', role: 'moderator' }],
       },
     ],
   ] as const)('%s', async (name, one, value) => {

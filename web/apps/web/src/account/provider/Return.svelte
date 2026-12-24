@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Button, Input, Mascot, StatusMessage } from '@mozra-the-great/kern';
+  import { Button, Input, Mascot, StatusMessage, toast } from '@mozra-the-great/kern';
   import { onMount, tick } from 'svelte';
   import '../../app/pages/page.css';
   import { getNavigate } from '../../app/context.ts';
@@ -12,14 +12,17 @@
   import { sharedSession, type SessionStore } from '../session.ts';
   import {
     chooseName,
+    finishLink,
     finishSignIn,
+    finishStepUp,
     type FinishResult,
+    type InSessionResult,
     type NameNeeded,
     type NameResult,
   } from './provider.ts';
-  import { takeNext, takeReturned } from './trip.ts';
+  import { takeReturned, takeTrip, type Purpose } from './trip.ts';
 
-  /** The page the provider sends the browser back to (#36, ADR 0043): it finishes the sign-in. */
+  /** The page the provider sends the browser back to (#36, ADR 0043): it finishes what the visitor went for. */
   interface Props {
     session?: SessionStore;
   }
@@ -34,7 +37,8 @@
 
   // Before anything else of the page runs, so that the address has it for as short as possible.
   const returned = takeReturned();
-  const next = takeNext();
+  const { purpose, next } = takeTrip();
+  const signingIn = purpose === 'sign-in';
 
   const navigate = getNavigate();
   const uid = $props.id();
@@ -79,8 +83,17 @@
   }
 
   type Rest = Exclude<
-    FinishResult | NameResult,
-    { kind: 'signed-in' | 'name-needed' | 'name-refused' | 'wait' | 'unreachable' }
+    FinishResult | NameResult | InSessionResult<'linked' | 'confirmed'>,
+    {
+      kind:
+        | 'signed-in'
+        | 'linked'
+        | 'confirmed'
+        | 'name-needed'
+        | 'name-refused'
+        | 'wait'
+        | 'unreachable';
+    }
   >;
 
   const ENDS: Readonly<Record<Rest['kind'], ProviderKey>> = {
@@ -92,7 +105,33 @@
     locked: 'provider.refused',
     'app-unavailable': 'provider.refused',
     refused: 'provider.refused',
+    'link-conflict': 'provider.linkConflict',
+    'signed-out': 'provider.signedOut',
   };
+
+  /** What reads differently to somebody who is signed in already. */
+  const IN_SESSION: Readonly<Partial<Record<Rest['kind'], ProviderKey>>> = {
+    invalid: 'provider.invalidHere',
+    'provider-off': 'provider.offHere',
+    'provider-silent': 'provider.silentHere',
+  };
+
+  const TITLES: Readonly<Record<Purpose, ProviderKey>> = {
+    'sign-in': 'provider.title',
+    link: 'link.title',
+    'step-up': 'provider.confirmTitle',
+  };
+
+  const FINISH = { 'sign-in': finishSignIn, link: finishLink, 'step-up': finishStepUp } as const;
+
+  /** The session is over: then the way on is the sign-in, whatever the visitor came for. */
+  let over = $state(false);
+
+  function end(kind: Rest['kind']): void {
+    over = kind === 'signed-out';
+    const key = signingIn ? ENDS[kind] : (IN_SESSION[kind] ?? ENDS[kind]);
+    stop(() => t(key));
+  }
 
   async function finish(): Promise<void> {
     if (returned.kind === 'nothing') {
@@ -107,12 +146,20 @@
       stop(() => t(denied ? 'provider.denied' : 'provider.saysNo'));
       return;
     }
-    const result = await finishSignIn(session, returned.answer);
+    const result = await FINISH[purpose](session, returned.answer);
+    if (result.kind === 'linked' || result.kind === 'confirmed') {
+      // Said even when the visitor has left the page: it happened.
+      toast.ok(t(result.kind === 'linked' ? 'link.done' : 'provider.confirmed'), {
+        duration: 0,
+      });
+    }
     if (closed()) {
       return;
     }
     switch (result.kind) {
       case 'signed-in':
+      case 'linked':
+      case 'confirmed':
         leave();
         return;
       case 'name-needed':
@@ -125,7 +172,10 @@
         stop(() => failureText(result), true);
         return;
       case 'unreachable':
-        if (!(await isIn())) {
+        if (!signingIn) {
+          // There is a session either way: the page they came from shows what became of it.
+          stop(() => t('provider.lostHere'));
+        } else if (!(await isIn())) {
           stop(() => t('provider.lost'), true);
         }
         return;
@@ -134,10 +184,10 @@
       case 'provider-silent':
       case 'locked':
       case 'app-unavailable':
-      case 'refused': {
-        const { kind } = result;
-        stop(() => t(ENDS[kind]));
-      }
+      case 'refused':
+      case 'link-conflict':
+      case 'signed-out':
+        end(result.kind);
     }
   }
 
@@ -145,7 +195,7 @@
     notice = undefined;
     retrying = true;
     // The answer that was lost may have started a session.
-    if (!(await isIn())) {
+    if (!signingIn || !(await isIn())) {
       await finish();
     }
     retrying = false;
@@ -194,8 +244,7 @@
       case 'locked':
       case 'app-unavailable':
       case 'refused': {
-        const { kind } = result;
-        stop(() => t(ENDS[kind]));
+        end(result.kind);
         await tick();
         title?.focus();
         return undefined;
@@ -212,7 +261,7 @@
 
 <section class="page" aria-busy={phase.kind === 'working' || retrying}>
   <Mascot name="stuffy" src={MASCOT_URLS.stuffy} scale={8} compactScale={6} />
-  <h1 class="page-title" tabindex="-1" bind:this={title}>{t('provider.title')}</h1>
+  <h1 class="page-title" tabindex="-1" bind:this={title}>{t(TITLES[purpose])}</h1>
   {#if phase.kind === 'working'}
     <p>{t('provider.working')}</p>
   {:else if phase.kind === 'name-needed'}
@@ -255,7 +304,13 @@
     </Button>
   {/if}
   {#if phase.kind !== 'working'}
-    <p><a href={loginPath(next)}>{t('provider.toLogin')}</a></p>
+    <p>
+      {#if signingIn || over}
+        <a href={loginPath(next)}>{t('provider.toLogin')}</a>
+      {:else}
+        <a href={next}>{t('provider.back')}</a>
+      {/if}
+    </p>
   {/if}
 </section>
 

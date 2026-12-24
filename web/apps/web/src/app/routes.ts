@@ -1,6 +1,7 @@
 import {
   ACCOUNT_PATH,
   ADMIN_PATH,
+  LINKS_PATH,
   LOGIN_PATH,
   PASSKEYS_PATH,
   PASSWORD_PATH,
@@ -58,6 +59,11 @@ export function buildRoutes(
         id: 'passkeys',
         path: PASSKEYS_PATH,
         load: () => import('../account/passkeys/Passkeys.svelte'),
+      },
+      {
+        id: 'account-provider',
+        path: LINKS_PATH,
+        load: () => import('../account/provider/Links.svelte'),
       },
       {
         id: 'account-tokens',

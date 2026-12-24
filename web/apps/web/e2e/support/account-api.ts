@@ -25,6 +25,14 @@ export const RESET_LINK = 'cd'.repeat(32);
 /** What the provider of single sign-on sends back: the state of the mock's one open sign-in, and a code. */
 export const PROVIDER_STATE = '5a'.repeat(32);
 export const PROVIDER_CODE = 'c0de_from-the-provider';
+/** The account at the provider that the one of alice can be linked with. */
+export const IDENTITY = {
+  id: '7',
+  issuer: 'https://id.example.com/',
+  usable: true,
+  created_at: '2026-12-20T08:00:00Z',
+  last_login_at: null,
+} as const satisfies components['schemas']['IdentityDocument'];
 /** The ticket of somebody who has to choose a login name. */
 export const NAME_TICKET = '6b'.repeat(32);
 
@@ -209,6 +217,8 @@ export class AccountApi {
   /** Whether a sign-in through the provider is open; an answer uses it up. */
   providerOpen = false;
   #nameTries = 0;
+  /** Whether the account of alice is linked with one at the provider. */
+  linked = false;
   /** Whether the account can sign in without its passkeys. */
   hasPassword = true;
   /** The ceremonies that were started, with the challenge of those that are still open. */
@@ -366,6 +376,13 @@ export class AccountApi {
         return this.#change(
           request.postDataJSON() as { current_password: string; new_password: string },
         );
+      case 'GET /account/identities':
+      case 'POST /account/identities/options':
+      case 'POST /account/identities':
+      case `DELETE /account/identities/${IDENTITY.id}`:
+      case 'POST /auth/step-up/oidc/options':
+      case 'POST /auth/step-up/oidc':
+        return this.#identities(operation, request);
       case 'POST /auth/oidc/options':
       case 'POST /auth/oidc':
       case 'POST /auth/oidc/account':
@@ -1015,25 +1032,101 @@ export class AccountApi {
     return this.#enter({});
   }
 
+  /** The way to the provider, which has answered at once: the address is the way back. */
+  #toProvider(): Answer {
+    this.providerOpen = true;
+    const query = new URLSearchParams({
+      state: PROVIDER_STATE,
+      code: PROVIDER_CODE,
+      iss: 'https://id.example.com/',
+    });
+    return {
+      status: 200,
+      body: {
+        authorization_url: `${this.#origin}/login/oidc?${query.toString()}`,
+        expires_at: '2026-12-22T12:10:00Z',
+      } satisfies Body<'ProviderRedirect'>,
+    };
+  }
+
+  /** Whether this is the answer of the provider to the one open trip, which it uses up. */
+  #fromProvider(request: Request): boolean {
+    const { state, code } = request.postDataJSON() as Body<'ProviderAnswer'>;
+    const open = this.providerOpen;
+    this.providerOpen = false;
+    return open && state === PROVIDER_STATE && code === PROVIDER_CODE;
+  }
+
+  /** The link with an account at the provider, and the confirmation through it. */
+  #identities(operation: string, request: Request): Answer {
+    if (!this.signedIn) {
+      return problem(401, 'unauthenticated');
+    }
+    if (operation === 'GET /account/identities') {
+      return {
+        status: 200,
+        body: { identities: this.linked ? [IDENTITY] : [] } satisfies Body<'IdentityList'>,
+      };
+    }
+    const confirming = operation.startsWith('POST /auth/');
+    if (!confirming && operation !== 'POST /account/identities' && !this.fresh) {
+      return problem(403, 'step-up-required');
+    }
+    if (operation.startsWith('DELETE ')) {
+      if (!this.linked) {
+        return problem(404, 'not-found');
+      }
+      if (!this.hasPassword && this.passkeys.length === 0) {
+        return problem(409, 'last-login-method');
+      }
+      this.linked = false;
+      this.#generation += 1;
+      return {
+        status: 200,
+        body: {
+          result: 'deleted',
+          dry_run: false,
+          csrf_token: this.token,
+        } satisfies Body<'IdentityRemoved'>,
+      };
+    }
+    if (this.provider === undefined) {
+      return problem(409, 'oidc-not-configured');
+    }
+    if (this.linked !== confirming) {
+      return problem(409, 'conflict');
+    }
+    if (operation.endsWith('/options')) {
+      return this.#toProvider();
+    }
+    if (!this.#fromProvider(request)) {
+      return wrongField('code');
+    }
+    this.#generation += 1;
+    if (confirming) {
+      this.fresh = true;
+      return {
+        status: 200,
+        body: {
+          expires_at: '2026-12-22T12:05:00Z',
+          csrf_token: this.token,
+        } satisfies Body<'StepUpState'>,
+      };
+    }
+    this.linked = true;
+    return {
+      status: 201,
+      body: { identity: IDENTITY, csrf_token: this.token } satisfies Body<'IdentityLinked'>,
+    };
+  }
+
   /** The sign-in through a provider (ADR 0043). The address it names is the way back, as if the provider had answered at once. */
   #throughProvider(operation: string, request: Request): Answer {
     if (this.provider === undefined) {
       return problem(409, 'oidc-not-configured');
     }
     if (operation === 'POST /auth/oidc/options') {
-      this.providerOpen = true;
-      const query = new URLSearchParams({
-        state: PROVIDER_STATE,
-        code: PROVIDER_CODE,
-        iss: 'https://id.example.com/',
-      });
-      return {
-        status: 200,
-        body: {
-          authorization_url: `${this.#origin}/login/oidc?${query.toString()}`,
-          expires_at: '2026-12-22T12:10:00Z',
-        } satisfies Body<'ProviderRedirect'>,
-      };
+      return this.#toProvider();
     }
     if (operation === 'POST /auth/oidc/account') {
       const { ticket, login } = request.postDataJSON() as Body<'ProviderAccountRequest'>;
@@ -1046,10 +1139,7 @@ export class AccountApi {
       this.#nameTries -= 1;
       return login === ALICE.login ? wrongField('login', 'taken') : this.#enter({});
     }
-    const { state, code } = request.postDataJSON() as Body<'ProviderAnswer'>;
-    const open = this.providerOpen;
-    this.providerOpen = false;
-    if (!open || state !== PROVIDER_STATE || code !== PROVIDER_CODE) {
+    if (!this.#fromProvider(request)) {
       return problem(401, 'invalid-credentials');
     }
     if (!this.newcomer) {

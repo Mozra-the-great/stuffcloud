@@ -4,9 +4,8 @@ People can log in with an account of your own identity provider. [authentik](htt
 provider; others work when they meet the [requirements](#what-the-provider-must-do). Why it is built the way it is:
 [ADR 0043](adr/0043-oidc-login.md). All names below are examples.
 
-> The login page has the button, `/login/oidc` finishes the login. Linking and unlinking on the account page, the step-up
-> through the provider and the settings page are the next step of
-> [#36](https://github.com/Mozra-the-great/stuffcloud/issues/36); until then the API does them.
+> The login page has the button, `/login/oidc` finishes the login, `/account/provider` links and unlinks. The settings page is the next
+> step of [#36](https://github.com/Mozra-the-great/stuffcloud/issues/36); until then the command below or the API writes the settings.
 
 ## 1. Set up the provider
 
@@ -61,7 +60,7 @@ the application.
   nothing**: people log in with their password and link again. Accounts that came from the provider have no password;
   give them one with `stuffcloud-app reset-link <login>`.
 - The login name of a new account is `preferred_username`. If it is taken or no login name, the person chooses another.
-  Whoever already has an account logs in to it and links the provider; nothing is linked because names are the same.
+  Whoever already has an account logs in to it and links the provider (account page, "Manage the sign-in provider"); nothing is linked because names are the same.
 - The address is kept only when the provider says `"email_verified": true` and nobody else has it. authentik says `false`
   by default since 2025.10; a scope mapping of your own changes that, if you do check addresses.
 - No second factor is asked for here after a login through the provider: demand it there.

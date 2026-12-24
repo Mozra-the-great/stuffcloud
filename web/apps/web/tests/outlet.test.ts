@@ -246,6 +246,7 @@ describe('loading', () => {
       '/account/password',
       '/account/second-factor',
       '/account/passkeys',
+      '/account/provider',
       '/account/tokens',
       '/admin',
       '/admin/:page',
@@ -262,6 +263,7 @@ describe('loading', () => {
       'password',
       'second-factor',
       'passkeys',
+      'account-provider',
       'account-tokens',
       'admin',
       'admin-page',
@@ -269,7 +271,7 @@ describe('loading', () => {
       'password-reset',
       'tool:a',
     ]);
-    for (const route of [...routes.slice(0, 13), notFound]) {
+    for (const route of [...routes.slice(0, 14), notFound]) {
       const module = await route.load();
       expect(typeof module.default).toBe('function');
     }

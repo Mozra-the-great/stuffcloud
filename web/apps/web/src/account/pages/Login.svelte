@@ -16,7 +16,7 @@
   import PasskeyOffer from '../PasskeyOffer.svelte';
   import { beginSignIn, type ProviderTrouble } from '../provider/provider.ts';
   import ProviderOffer from '../provider/ProviderOffer.svelte';
-  import { keepNext } from '../provider/trip.ts';
+  import { keepTrip } from '../provider/trip.ts';
   import { REGISTER_PATH, RESET_PATH, returnPath } from '../paths.ts';
   import { sharedSession, type Refusal, type SessionStore, type SignInResult } from '../session.ts';
   import { passkeyObstacle } from '../webauthn.ts';
@@ -211,7 +211,7 @@
         return;
       }
       if (result.kind === 'leave') {
-        keepNext(returnPath(query));
+        keepTrip({ purpose: 'sign-in', next: returnPath(query) });
         navigate(result.address);
         return;
       }

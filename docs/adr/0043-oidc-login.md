@@ -134,4 +134,9 @@ Measured on 2026-12-23 against our `deny.toml`:
   login name; what stays in the browser is in the addendum of [ADR 0028](0028-session-in-the-browser.md).
 - When the answer to the finishing request is lost, the page asks for the session before it says anything: the login may have worked.
 - A login name that somebody has is refused with the field code `taken`, like at the registration, and not with `invalid_value`.
-- The account page (link, unlink, step-up), the settings page and the test against authentik follow.
+- `/account/provider` links and unlinks; the account page leads to it only when `GET /features` has a name. Unlinking the only way in is
+  refused with the reason and what to do first.
+- Whoever has to confirm the session can do it at the provider, when their account is linked with the one of the settings. That leaves the
+  page, so the change is not kept: the visitor starts it again, within the five minutes of the step-up. Keeping it would mean to write
+  what somebody was about to do, a new password among it, into the storage of the browser.
+- The settings page and the test against authentik follow.

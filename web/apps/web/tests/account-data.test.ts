@@ -197,6 +197,11 @@ describe('deleting the account', () => {
     ['a page', json('<!doctype html>'), { kind: 'unreachable' }],
     ['no name', json({ deleted: NOTHING }), { kind: 'unreachable' }],
     ['no numbers', json({ login: 'alice', deleted: {} }), { kind: 'unreachable' }],
+    [
+      'one number missing',
+      json({ login: 'alice', deleted: { ...NOTHING, sessions: undefined } }),
+      { kind: 'unreachable' },
+    ],
     ['nothing in it', json({ login: 'alice' }), { kind: 'unreachable' }],
     ['a strange token', gone(NOTHING, { affected_tokens: [{}] }), { kind: 'unreachable' }],
   ])('takes %s for what it is', async (_name, answer, expected) => {
@@ -228,6 +233,10 @@ describe('deleting the account', () => {
       '5 notes about changes to the ways to sign in',
       'Invitations to this e-mail address, if there are any',
     ]);
+  });
+
+  it('knows an address only when it is a text', async () => {
+    expect((await goesOf(gone({ ...NOTHING, email: 5 }))).email).toBeUndefined();
   });
 
   it('says what stays, and names the service accounts of an admin', async () => {

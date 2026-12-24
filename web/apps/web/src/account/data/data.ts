@@ -17,16 +17,6 @@ export type CopyResult =
   | { readonly kind: 'broken' }
   | Stop;
 
-/** Whether `text` is the whole document: one that broke off is no JSON. */
-function isCopy(text: string): boolean {
-  try {
-    const document: unknown = JSON.parse(text);
-    return isRecord(document) && typeof document['format'] === 'number';
-  } catch {
-    return false;
-  }
-}
-
 /** Asks for the copy and waits for all of it: the server sends it while it reads. */
 export async function fetchCopy(session: SessionStore): Promise<CopyResult> {
   const reply = await session.write((client) =>
@@ -35,9 +25,17 @@ export async function fetchCopy(session: SessionStore): Promise<CopyResult> {
   if (!(reply?.data instanceof ReadableStream)) {
     return stopOf(reply);
   }
-  const text = await new Response(reply.data).text().catch(() => '');
-  return isCopy(text)
-    ? { kind: 'copy', file: new Blob([text], { type: 'application/json' }) }
+  let read: { readonly text: string; readonly document: unknown } | undefined;
+  try {
+    const text = await new Response(reply.data).text();
+    read = { text, document: JSON.parse(text) };
+  } catch {
+    // It broke off: the connection ended, or the text did, which is no JSON then.
+  }
+  return read !== undefined &&
+    isRecord(read.document) &&
+    typeof read.document['format'] === 'number'
+    ? { kind: 'copy', file: new Blob([read.text], { type: 'application/json' }) }
     : { kind: 'broken' };
 }
 
@@ -139,11 +137,12 @@ export type Fate =
   | 'unknown';
 
 export async function fateOf(session: SessionStore, login: string): Promise<Fate> {
-  const view = await session.read();
+  // Only a session that is signed in has a login name.
+  const view: { readonly kind: string; readonly login?: string } | undefined = await session.read();
   if (view === undefined) {
     return 'unknown';
   }
-  return view.kind === 'signed-in' && view.login === login ? 'there' : 'left';
+  return view.login === login ? 'there' : 'left';
 }
 
 /** What goes, line by line; nothing about what there is none of. */

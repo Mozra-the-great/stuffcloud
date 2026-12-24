@@ -139,7 +139,7 @@ export class SessionStore {
   /** A write was refused because the session is one of another account. */
   #replaced = false;
   /** The messages about the account that is signed in (`tell`). */
-  #told: number[] = [];
+  readonly #told = new Set<number>();
   /** Reads sent so far; a read is known by its number. */
   #reads = 0;
   /** Answers to reads up to this number are out of date: a later answer has been taken over. */
@@ -158,7 +158,7 @@ export class SessionStore {
   #see(view: SessionView): void {
     if (loginOf(view) !== loginOf(this.#view)) {
       this.#told.forEach(dismissToast);
-      this.#told = [];
+      this.#told.clear();
     }
     this.#view = view;
   }
@@ -220,7 +220,7 @@ export class SessionStore {
    */
   tell(message: string): void {
     if (loginOf(this.#view) !== undefined) {
-      this.#told.push(toast.ok(message, { duration: 0 }));
+      this.#told.add(toast.ok(message, { duration: 0 }));
     }
   }
 

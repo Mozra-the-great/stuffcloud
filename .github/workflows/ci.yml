@@ -149,7 +149,7 @@ jobs:
   # Two legs side by side, one per profile: one after the other they no longer fit into the time of
   # the job. The aggregate `build` needs both.
   # TMPDIR is in memory: the tests of `db` commit to tens of thousands of small databases, and on a
-  # runner with a slow disk that alone took more than 17 minutes (28 seconds in memory). `coverage`
+  # runner with a slow disk that alone took more than 17 minutes. `coverage`
   # and the nightly `proptest-deep` do the same; the mutation runs do not, their build is there too.
   test:
     name: test (${{ matrix.profile }})

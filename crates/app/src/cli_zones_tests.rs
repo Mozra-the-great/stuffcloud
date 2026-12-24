@@ -192,3 +192,44 @@ fn every_operation_on_zones_has_a_command() {
     let code = run(&words(&["zone", "list"]), &env, &mut out, &mut err);
     assert_eq!(code, EXIT_OK, "{}", String::from_utf8_lossy(&err));
 }
+
+/// ADR 0050: the app may not run, so the command makes the routes itself, and says when it could not.
+#[test]
+fn a_command_that_changes_a_zone_writes_the_routes() {
+    let (dir, env, db) = instance();
+    let routes = dir.path().join("routes");
+    let env = env.with("STUFFCLOUD_ROUTES_DIR", routes.to_str().unwrap());
+    let mut zone = defaults();
+    zone["interstitial"] = json!(false);
+    let put = ["put", "example.org"];
+    let (code, out, err) = call(&put, &env, &zone.to_string());
+    assert_eq!(code, EXIT_FAILURE);
+    assert!(out.contains("\"created\""), "it is saved: {out}");
+    let start = "the change is saved, but a site may still be served as it was";
+    assert!(err.starts_with(start), "{err}");
+    let reason = ": the directory of the routes cannot be read: ";
+    assert!(err.contains(reason), "{err}");
+
+    std::fs::create_dir(&routes).unwrap();
+    // Nothing changes, so nothing is written: the app compares at its start and from time to time.
+    assert_eq!(ok(&put, &env, &zone)["result"], "unchanged");
+    assert_eq!(
+        ok(&["list"], &env, &Value::Null)["zones"][0]["interstitial"],
+        false
+    );
+    let marker = routes.join("example.org/.no-interstitial");
+    assert!(!marker.exists());
+
+    let site = routes.join("example.org/garden.internal-account");
+    crate::stranded::tests::with_a_site(&db);
+    zone["public_sites"] = json!(true);
+    assert_eq!(ok(&put, &env, &zone)["result"], "updated");
+    assert!(marker.exists() && site.exists());
+    zone["enabled"] = json!(false);
+    let mut planned = put.to_vec();
+    planned.push("--dry-run");
+    assert_eq!(ok(&planned, &env, &zone)["result"], "updated");
+    assert!(site.exists());
+    assert_eq!(ok(&put, &env, &zone)["result"], "updated");
+    assert!(!marker.exists() && !site.exists());
+}

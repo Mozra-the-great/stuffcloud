@@ -1,0 +1,89 @@
+# ADR 0050: The routes of the sites follow the database
+
+- Status: Accepted
+- Date: 2026-12-24
+- Decided in: issue [#47](https://github.com/Mozra-the-great/stuffcloud/issues/47) (H-03). Supersedes decision 6 of
+  [ADR 0049](0049-how-caddy-learns-which-sites-exist.md) (the order of the steps) and decides its open point "when `app` compares".
+
+## Context
+
+[ADR 0049](0049-how-caddy-learns-which-sites-exist.md) switches a site on with one empty file. The database decides which files there
+should be, so the two can disagree: after a crash between the two steps, with a full disk, a mount that is missing, a second process that
+writes (a host command), or somebody who touches the directory. One direction is worse: a site that should be gone and is served.
+
+ADR 0049 wanted a site closed by "the route first, then the database". Seen up close that is the wrong way round. When the write to the
+database then fails or is refused, the site is down for no reason. After a crash between the two nothing says that it was to go, and the next
+comparison puts it up again. A removal in the middle of a database transaction makes every other write wait for a disk. And each kind
+of write (a zone switched off, an account deleted with twenty sites) would have to know its files beforehand.
+
+## Decision
+
+1. **The database first, then the files, then the answer.** The committed row is the memory of what has to happen: whatever goes wrong
+   after it is done later. Whoever takes a site away gets a success only when its file is gone.
+2. **One pass does everything.** It reads from the database which files there should be, lists the directory and changes the difference. No write
+   has a step of its own, so none can have the wrong one. Everything that closes a site comes first, in all zones, then
+   everything that opens one. A site that changes its kind is one rename; when that fails, the old file is deleted.
+3. **When it runs:** at the start before `app` listens, after each committed write to a zone or a site, every minute, and every five
+   seconds while something is wrong. SQLite itself reports the writes (update and commit hooks), and the one function through which `app`
+   uses the database reacts, so a new operation needs no call. A host command makes its own pass: `app` may not run.
+4. **When a site stays,** because its file cannot be removed or the directory cannot be read, the request answers `503` `still-served`: saved, but
+   maybe still served. `GET /readyz` answers `503`, and the log says it once a minute until it is over. A site that cannot be put
+   *up* is an error in the log and a number in the metrics (`stuffcloud_site_routes_missing`), nothing more: nobody sees what they should not.
+5. **Every file stands for itself.** One that cannot be changed holds up no other. Taking away needs no space: deleting works
+   on a full disk, making a file does not. Only where one site has several files does the order matter: the one that opens it furthest goes
+   first, and while that one stays, the stricter ones stay too, because Caddy follows the strictest.
+6. **A file nobody expects is removed,** and so is a link in its place. That holds for names that Caddy would look up, and only for them: anything
+   else in the directory is left alone, so a wrong path in the configuration deletes nobody's files.
+7. **`app` starts whatever the directory is like,** and never creates it. Without `app` nobody could take a site down, and a directory made
+   in the place of a missing mount would look right and change nothing. Without `STUFFCLOUD_ROUTES_DIR` no routes are written; with zones
+   the start warns about it.
+8. **Two processes take turns** with a file lock in the data directory, and read the database only once they have it: the last one has seen
+   everything. A lock that cannot be had within five seconds, or for lack of space, is not waited for any longer; the next pass mends it.
+9. **A site without files is an unknown name.** Caddy asks for the directory of the site too. So it does not matter whether the files or the route come
+   first, and a site whose files are lost gives nothing away.
+
+What a visitor gets while something goes wrong:
+
+| What happens | A site that goes | A site that comes |
+|---|---|---|
+| Between the commit and the file (milliseconds) | Served as before; nobody was told that it is gone | Not served yet |
+| `app` crashes there | Served as before until `app` is back; the start corrects it before it listens | Not served until then |
+| Disk full | Gone | Not served; metric, log, tried again |
+| Directory read-only or missing | Served as before; `503`, not ready, log, tried again | Not served; the write answers `503` as well when the directory cannot be read |
+| `app` or the host command changes the database while the other one works | Gone when the answer is there | Served when the answer is there |
+| The database cannot be read | Nothing is touched; not ready | Nothing is touched |
+
+## Consequences
+
+- Positive: a new kind of write cannot forget the routes, and a crash at any step ends right at the next start. Tests break the pass off
+  after every step and make any set of steps fail: a visitor gets what was served before, what is wanted, or nothing.
+- Positive: a restored database, or one edited by hand, is right after a minute.
+- Negative: each write to a zone or a site compares everything. With 5,000 sites that takes about 10 ms (measured, release build, a normal disk);
+  a pass per zone would be possible later.
+- Negative: a crash in the window leaves a site up for as long as `app` is down. Its owner got an error or no answer, not a success.
+- Negative: the same request sent again after a `503` changes nothing in the database and answers with a success, although the file may still be
+  there. `GET /readyz`, the metrics and the log keep saying so.
+- Negative: an operator who removes `STUFFCLOUD_ROUTES_DIR` leaves the files behind. The description of the variable says to empty the directory.
+- `/readyz` is also the health check of the container. An orchestrator that restarts `app` for it gains nothing and loses nothing: the start makes a
+  pass too. Caddy serves the sites meanwhile.
+
+## Not decided here
+
+- Disabling an account ([ADR 0033](0033-account-administration.md)) does not touch its sites: they stay up. If they should go, it is one
+  condition in the query of `stuffcloud_db::routes`.
+- Expiry, blocking and passwords of sites (#49, #50) are conditions in the same query. An expiry is no write, so the site goes with the next
+  comparison, a minute later at most, unless the job that expires sites writes a row, which it should.
+
+## Alternatives considered
+
+- **The route first, then the database** (ADR 0049): see the context.
+- **A queue of changes in a table,** worked off in order: survives a crash as well, but not a directory that somebody changed, and needs the comparison
+  anyway.
+- **Refusing the write when the file cannot be removed:** the database would then say that the site is public, and nobody would try again.
+- **Watching the directory** (inotify): finds foreign changes at once, but not on every file system, and the comparison is still needed.
+
+## Links
+
+- Code: `crates/app/src/site_routes.rs` (the pass), `crates/db/src/routes.rs` (what should be there, the hooks), `crates/core/src/site_route.rs`
+  (the names and the order), `crates/core/src/caddy.rs` (decision 9).
+- SPEC sections 4, 5.2 and 11; [hosting.md](../security/hosting.md) ZT-06.

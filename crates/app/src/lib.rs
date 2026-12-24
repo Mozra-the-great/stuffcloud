@@ -36,6 +36,8 @@
 //! - [`mail`]: the optional mailer (A-10): a bounded queue in memory, a worker that issues the reset
 //!   token and delivers the mail with retries; [`mail_api`]: `GET /api/v1/features` and the request
 //!   for a reset link by e-mail.
+//! - [`site_routes`]: the files that tell the web server which sites there are, kept as the database says
+//!   (H-03, ADR 0050).
 //! - [`sampler`]: the rate limit of log lines a client can trigger (refused cross-site requests).
 //! - [`problem`]: RFC 9457 problem details, the only error format.
 //! - [`health`], [`metrics`], [`telemetry`]: probes, Prometheus metrics, structured logs
@@ -92,6 +94,7 @@ pub mod sessions;
 pub mod settings;
 pub mod sign_in_changes;
 pub mod single_sign_on;
+pub mod site_routes;
 pub mod state;
 pub mod stranded;
 pub mod telemetry;

@@ -1078,7 +1078,10 @@ export interface paths {
             readonly path?: never;
             readonly cookie?: never;
         };
-        /** `GET /readyz`: the database answers and has the schema this build needs. */
+        /**
+         * `GET /readyz`: the database answers and has the schema this build needs, and no site is served that should not
+         *     be. A site that cannot be put up is in the metrics and in the log only.
+         */
         readonly get: operations["readiness"];
         readonly put?: never;
         readonly post?: never;

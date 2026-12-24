@@ -104,7 +104,9 @@ Components
   certificates per site base via DNS-01. Caddy, not stuffcloud, is the hot path for
   site traffic. Its rules are generated and the same for every instance; an empty file per
   site, written by `app`, says whether, to whom and how it is served
-  ([ADR 0049](adr/0049-how-caddy-learns-which-sites-exist.md)).
+  ([ADR 0049](adr/0049-how-caddy-learns-which-sites-exist.md)). `app` keeps these files as the database says: after every
+  change before it answers, at its start and every minute; a site that it cannot take down is an error for whoever asked and makes
+  the instance not ready ([ADR 0050](adr/0050-routes-follow-the-database.md)).
 - **cloudflared**: connects **only** to the tunnel listener, so only public sites are
   reachable through it. The app address is never routed through the tunnel.
 - **Jobs**: in-process scheduler in `app` for expiry cleanup, reminders, reports.
@@ -894,7 +896,7 @@ zones:
   (the account data as one JSON document; a ZIP with the sites when they exist) and account deletion
   ([ADR 0045](adr/0045-export-and-deletion-of-an-account.md)); a deletion does not reach backups. What is stored about an account and for
   how long: [ACCOUNT-DATA.md](ACCOUNT-DATA.md).
-- Observability: `/healthz` (liveness), `/readyz` (database ready), Prometheus metrics
+- Observability: `/healthz` (liveness), `/readyz` (database ready, and no site served that should not be), Prometheus metrics
   (`/metrics`, OpenMetrics), structured logs **without IP
   addresses**, optional OpenTelemetry tracing, **Wazuh integration** via log
   decoders/rules for auth failures, takedowns and rate-limit hits.

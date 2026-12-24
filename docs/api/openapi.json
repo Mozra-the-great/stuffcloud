@@ -8840,7 +8840,7 @@
         "tags": [
           "operations"
         ],
-        "summary": "`GET /readyz`: the database answers and has the schema this build needs.",
+        "summary": "`GET /readyz`: the database answers and has the schema this build needs, and no site is served that should not\nbe. A site that cannot be put up is in the metrics and in the log only.",
         "operationId": "readiness",
         "responses": {
           "200": {

@@ -33,6 +33,7 @@ mod second_factor;
 mod secrets;
 mod session_cookies;
 mod sign_in_changes;
+mod site_routes;
 mod tokens;
 mod tool_switches;
 mod totp_secrets;

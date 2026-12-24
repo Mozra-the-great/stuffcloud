@@ -1,0 +1,199 @@
+//! The route files that tell the web server which sites there are (H-03, ADR 0050), end to end: every request that
+//! changes what is served has changed the files by the time it is answered.
+
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use axum::http::Method;
+use serde_json::{Value, json};
+use stuffcloud_app::server::router;
+use stuffcloud_app::site_routes::SiteRoutes;
+use stuffcloud_core::Subdomain;
+use stuffcloud_core::hosting::Visibility;
+use stuffcloud_core::session::Role;
+use stuffcloud_core::zone::{Domain, Zone};
+use stuffcloud_db::{NewSite, SiteCreation, SiteHost, SiteName, WriteContext};
+
+use crate::common::{Browser, EPOCH, Policy, Reply, TestApp};
+
+struct Scene {
+    app: TestApp,
+    admin: Browser,
+    alice: i64,
+}
+
+impl Scene {
+    fn new() -> Self {
+        let mut app = TestApp::frozen(Policy::Production);
+        let directory = app.dir.path().join("routes");
+        std::fs::create_dir(&directory).unwrap();
+        let routes = SiteRoutes::new(Some(directory), app.dir.path().join("routes.lock"));
+        app.state = app.state.clone().with_site_routes(Arc::new(routes));
+        app.router = router(app.state.clone());
+        let admin = app.login("root", Role::Admin);
+        let alice = app.login("alice", Role::User).session.user.id;
+        Self { app, admin, alice }
+    }
+
+    fn root(&self) -> PathBuf {
+        self.app.dir.path().join("routes")
+    }
+
+    /// `<base>/<file>` of every route.
+    fn files(&self) -> Vec<String> {
+        let mut files = Vec::new();
+        for base in std::fs::read_dir(self.root()).unwrap() {
+            let base = base.unwrap();
+            for file in std::fs::read_dir(base.path()).unwrap() {
+                let (base, file) = (base.file_name(), file.unwrap().file_name());
+                files.push(format!("{}/{}", base.display(), file.display()));
+            }
+        }
+        files.sort();
+        files
+    }
+
+    async fn put(&self, target: &str, changes: &Value) -> Reply {
+        let mut zone = serde_json::to_value(Zone::default()).unwrap();
+        zone["public_sites"] = json!(true);
+        for (field, value) in changes.as_object().unwrap() {
+            zone[field] = value.clone();
+        }
+        let path = format!("/api/v1/zones/{target}");
+        let headers = self.admin.write_headers();
+        self.app
+            .call(Method::PUT, &path, &headers, Some(&zone))
+            .await
+    }
+
+    async fn put_ok(&self, target: &str, changes: &Value) {
+        let reply = self.put(target, changes).await;
+        assert!(reply.status.is_success(), "{}", reply.text());
+    }
+
+    /// Makes a site as #49 will: through the state of the app, and nothing else.
+    async fn site(&self, name: &'static str, visibility: Visibility) {
+        let user_id = self.alice;
+        let created = self
+            .app
+            .state
+            .db(move |db| {
+                db.create_site(
+                    &NewSite {
+                        zone: &Domain::parse("example.org").unwrap(),
+                        name: SiteName::Chosen(&Subdomain::parse(name).unwrap()),
+                        visibility,
+                        app_host: "app.example.com",
+                    },
+                    &SiteHost::Session { user_id },
+                    &WriteContext {
+                        now: EPOCH,
+                        actor: None,
+                        dry_run: false,
+                    },
+                )
+            })
+            .await
+            .unwrap();
+        assert!(matches!(created, SiteCreation::Created { .. }));
+    }
+
+    async fn gauge(&self, name: &str) -> String {
+        let text = self.app.get("/metrics").await.text();
+        let start = format!("stuffcloud_site_routes_{name} ");
+        let mut lines = text.lines().filter_map(|line| line.strip_prefix(&start));
+        lines.next().unwrap().to_owned()
+    }
+}
+
+#[tokio::test]
+async fn the_routes_are_there_when_the_answer_is() {
+    let scene = Scene::new();
+    scene.put_ok("example.org", &json!({})).await;
+    assert_eq!(scene.files(), Vec::<String>::new());
+    scene.site("garden", Visibility::Public).await;
+    scene.site("diary", Visibility::Internal).await;
+    let sites = [
+        "example.org/diary.internal-account",
+        "example.org/garden.public-account",
+    ];
+    assert_eq!(scene.files(), sites);
+
+    // The warning page of a zone (SPEC 5.2), off and on again.
+    let off = json!({"interstitial": false});
+    scene.put_ok("example.org?dry_run=true", &off).await;
+    assert_eq!(scene.files(), sites);
+    scene.put_ok("example.org", &off).await;
+    assert_eq!(
+        scene.files(),
+        ["example.org/.no-interstitial", sites[0], sites[1]]
+    );
+    scene.put_ok("example.org", &json!({})).await;
+    assert_eq!(scene.files(), sites);
+
+    // A zone that is switched off, and on again.
+    scene
+        .put_ok("example.org", &json!({"enabled": false}))
+        .await;
+    assert_eq!(scene.files(), Vec::<String>::new());
+    scene.put_ok("example.org", &json!({})).await;
+    assert_eq!(scene.files(), sites);
+
+    // The account goes, and its sites with it.
+    let path = "/api/v1/admin/users/alice";
+    let headers = scene.admin.write_headers();
+    let gone = scene.app.call(Method::DELETE, path, &headers, None).await;
+    assert_eq!(gone.status.as_u16(), 200, "{}", gone.text());
+    assert_eq!(scene.files(), Vec::<String>::new());
+}
+
+/// The directory is gone, for example because a mount is missing: what Caddy serves is not known.
+#[tokio::test]
+async fn an_unreadable_directory_is_no_success() {
+    let scene = Scene::new();
+    scene.put_ok("example.org", &json!({})).await;
+    assert_eq!(scene.app.get("/readyz").await.status.as_u16(), 200);
+    assert_eq!(scene.gauge("unchecked").await, "0");
+    std::fs::remove_dir(scene.root()).unwrap();
+
+    let reply = scene.put("example.org", &json!({"enabled": false})).await;
+    assert_eq!(reply.status.as_u16(), 503);
+    let problem = reply.json();
+    let slug = problem["type"].as_str().unwrap();
+    assert!(slug.ends_with("#still-served"), "{slug}");
+    let zone = scene
+        .app
+        .call(
+            Method::GET,
+            "/api/v1/zones/example.org",
+            &scene.admin.read_headers(),
+            None,
+        )
+        .await;
+    assert_eq!(zone.json()["enabled"], false, "it is saved");
+    let ready = scene.app.get("/readyz").await;
+    assert_eq!(ready.status.as_u16(), 503);
+    assert_eq!(
+        ready.json()["detail"],
+        "the web server may serve sites that the database does not want served"
+    );
+    assert_eq!(scene.gauge("unchecked").await, "1");
+
+    std::fs::create_dir(scene.root()).unwrap();
+    scene.put_ok("example.org", &json!({})).await;
+    assert_eq!(scene.app.get("/readyz").await.status.as_u16(), 200);
+    assert_eq!(scene.gauge("unchecked").await, "0");
+}
+
+/// A site that cannot be put up is no danger: the instance stays ready, and the metrics say it.
+#[tokio::test]
+async fn a_site_that_is_not_served_is_in_the_metrics() {
+    let scene = Scene::new();
+    scene.put_ok("example.org", &json!({})).await;
+    // A file where the directory of the zone has to be.
+    std::fs::write(scene.root().join("example.org"), "").unwrap();
+    scene.site("garden", Visibility::Public).await;
+    assert_eq!(scene.gauge("missing").await, "1");
+    assert_eq!(scene.gauge("left_open").await, "0");
+    assert_eq!(scene.app.get("/readyz").await.status.as_u16(), 200);
+}

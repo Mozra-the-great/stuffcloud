@@ -73,6 +73,10 @@ instance (`docker/caddy/serving.caddy`). It serves the files of `<name>` only wh
 once. `tests/serving` checks all of this against a real Caddy without Docker:
 `STUFFCLOUD_CADDY=/path/to/caddy python3 -m unittest discover -s tests/serving` (Linux, about 20 seconds).
 
+On a real server `app` writes these files: set `STUFFCLOUD_ROUTES_DIR` to a directory that exists, writable for `app` and read-only
+for Caddy ([ADR 0050](docs/adr/0050-routes-follow-the-database.md)). The database decides what is in it, so files made by hand
+disappear. The dev stack does not set it: sites cannot be created yet (#49), and its three sites are files in the repository.
+
 **The API.** `app` (`crates/app`, image from `docker/app/Dockerfile`) serves `/api/v1` behind
 Caddy; it is not published on the host. On its first start it applies
 `docker/app/bootstrap.dev.json` once (the settings groups `reserved-names`, `signup` (open, so you

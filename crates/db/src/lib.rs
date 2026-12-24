@@ -32,6 +32,8 @@
 //! - [`zones`] holds the zones (H-02): their settings, and the refusal of every write that would strand a site.
 //! - [`sites`] holds what is known of sites so far: who has which name with which visibility, and the names
 //!   that stay with their last owner after a deletion.
+//! - [`routes`] says which sites the web server has to serve and how, and notices writes that may change it
+//!   (ADR 0050).
 //!
 //! The crate is synchronous (`rusqlite`). One connection is shared behind a mutex: SQLite
 //! has a single writer anyway, and the `app` crate calls every method from
@@ -49,6 +51,7 @@ pub mod files;
 pub mod identities;
 pub mod migrate;
 pub mod passkeys;
+pub mod routes;
 pub mod second_factor;
 pub mod secrets;
 pub mod sign_in_changes;
@@ -92,6 +95,7 @@ pub use passkeys::{
     IsUsable, NewPasskey, PASSKEY_COUNTER_REGRESSED, PASSKEY_KIND, Passkey, PasskeyAddition,
     PasskeyRemoval, PasskeyRename, PasskeyUse, PasskeyUseOutcome,
 };
+pub use routes::served_writes;
 pub use second_factor::{
     Blocked, Confirmation, Disabling, Enrolment, FactorOutcome, Failure,
     LOGIN_SECOND_FACTOR_FAILED, LOGIN_SECOND_FACTOR_PASSKEY_FAILED, RecoveryEntry, RecoveryHash,
@@ -253,7 +257,7 @@ impl Database {
         // file is created owner-only, and an old one that others can read is tightened (see
         // [`files`]).
         files::create_private(path);
-        let conn = Connection::open_with_flags(
+        let mut conn = Connection::open_with_flags(
             path,
             OpenFlags::SQLITE_OPEN_READ_WRITE
                 .union(OpenFlags::SQLITE_OPEN_CREATE)
@@ -269,6 +273,7 @@ impl Database {
         )?;
         // What is deleted or replaced is overwritten with zeros instead of staying in the file.
         let _on: i64 = conn.query_row("PRAGMA secure_delete = ON", [], |row| row.get(0))?;
+        routes::watch(&mut conn)?;
         Ok(Self {
             conn: Arc::new(Mutex::new(conn)),
             acting: None,

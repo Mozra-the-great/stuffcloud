@@ -103,6 +103,9 @@
 //! of the API (tests keep them in step with the OpenAPI document).
 //! The `stuffcloud` client over the API (H-13, #57) takes them over.
 //!
+//! A command that changes a zone, or takes sites away with an account, brings the route files to the new state itself
+//! (`STUFFCLOUD_ROUTES_DIR`, ADR 0050), and fails when a site stays.
+//!
 //! Exit codes: `0` success, `1` failure (configuration, database, bootstrap, server, not
 //! healthy), `2` usage error.
 
@@ -115,7 +118,7 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
-use stuffcloud_db::{Database, DbError};
+use stuffcloud_db::{Database, DbError, served_writes};
 
 use stuffcloud_core::account::{Login, PasswordContext};
 use stuffcloud_core::api_token::{ApiSecret, ServiceAccountSpec, TokenSpec};
@@ -137,6 +140,7 @@ use crate::maintenance::{PURGE_INTERVAL, spawn_purger};
 use crate::password::{Blocklist, Passwords};
 use crate::problem::Problem;
 use crate::secrets::{KEY_FILE_VARIABLE, Stored, Vault, log_problems, protect_totp};
+use crate::site_routes::{CHECK_EVERY, SiteRoutes, TICK, spawn_keeper};
 use crate::state::{AppState, Clock, SystemClock};
 use crate::stranded::{AffectedSites, check_app_address};
 use crate::tokens::issued;
@@ -396,7 +400,57 @@ pub(crate) fn opened_command<E: Environment + ?Sized>(
     out: &mut dyn Write,
     err: &mut dyn Write,
 ) -> u8 {
-    finish(with_opener(env, work), out, err)
+    let before = served_writes();
+    let code = finish(with_opener(env, work), out, err);
+    if served_writes() == before {
+        return code;
+    }
+    match follow_routes(env) {
+        Ok(()) => code,
+        Err(sentence) => {
+            report(err, &sentence);
+            EXIT_FAILURE
+        }
+    }
+}
+
+/// The routes of the sites after a command that wrote to a zone or a site: this process makes them itself, the app
+/// may not run (ADR 0050).
+fn follow_routes<E: Environment + ?Sized>(env: &E) -> Result<(), String> {
+    let config = config::from_env(env).map_err(|errors| errors.to_string())?;
+    let routes = config.site_routes();
+    if !routes.enabled() {
+        return Ok(());
+    }
+    routes.apply(&open_database(env)?).map_err(|sentence| {
+        let standing = routes.standing();
+        let reason = standing.unchecked.or(standing.error).unwrap_or_default();
+        format!("{sentence}: {reason}")
+    })
+}
+
+/// The routes at the start. Whatever goes wrong is in the log and in the readiness; the app starts, because
+/// without it nobody could take a site down.
+fn start_routes(config: &Config, db: &Database) -> Arc<SiteRoutes> {
+    let routes = config.site_routes();
+    if routes.enabled() {
+        let _said = routes.apply(db);
+    } else {
+        let _warned = warn_about_zones_without_routes(db);
+    }
+    Arc::new(routes)
+}
+
+/// Logs a warning when there are zones and nowhere to write their routes. Returns whether it did.
+fn warn_about_zones_without_routes(db: &Database) -> bool {
+    let zones = db.zones().is_ok_and(|zones| !zones.is_empty());
+    if zones {
+        tracing::warn!(
+            target: "stuffcloud::routes",
+            "there are zones, but STUFFCLOUD_ROUTES_DIR is not set: the web server learns nothing about their sites (docs/adr/0050-routes-follow-the-database.md)"
+        );
+    }
+    zones
 }
 
 /// Prints the answer of a command, or why there is none, and says how it ended.
@@ -1014,6 +1068,7 @@ pub fn start(config: &Config) -> Result<(), String> {
     // settings group `smtp` exists.
     let (mailer, mail_worker) = Mailer::queue(QUEUE_CAPACITY);
     let vault = load_vault(&ProcessEnvironment, &db)?;
+    let site_routes = start_routes(config, &db);
     let state = AppState::new(
         Arc::new(db),
         Arc::new(MatrixPolicy),
@@ -1028,7 +1083,8 @@ pub fn start(config: &Config) -> Result<(), String> {
         mailer,
     )
     .with_vault(vault)
-    .with_audit_retention(config.audit_retention_days);
+    .with_audit_retention(config.audit_retention_days)
+    .with_site_routes(site_routes);
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
@@ -1045,6 +1101,7 @@ pub fn start(config: &Config) -> Result<(), String> {
             .map_err(|error| format!("cannot listen on {listen}: {error}"))?;
         tracing::info!(target: "stuffcloud::server", listen = %address, "listening");
         let _purger = spawn_purger(state.clone(), PURGE_INTERVAL);
+        let _keeper = spawn_keeper(state.clone(), TICK, CHECK_EVERY);
         let _mailer = mail_worker.spawn(
             state.clone(),
             Delivery::new(
@@ -1102,6 +1159,26 @@ mod tests {
             Ok(Ok(())) => panic!("the app started and stopped instead of refusing"),
             Err(error) => panic!("the app did not refuse to start: {error}"),
         }
+    }
+
+    /// ADR 0050: an app that refuses to start could take no site down.
+    #[test]
+    fn a_missing_directory_for_the_routes_is_no_reason_to_refuse_the_start() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Database::open(&dir.path().join("stuffcloud.sqlite3")).unwrap();
+        let _ = db.migrate().unwrap();
+        let env = MapEnvironment::default()
+            .with("STUFFCLOUD_APP_URL", "https://stuff.example.org")
+            .with("STUFFCLOUD_DATA_DIR", dir.path().to_str().unwrap());
+        assert!(!start_routes(&config::from_env(&env).unwrap(), &db).enabled());
+        assert!(!warn_about_zones_without_routes(&db));
+        crate::stranded::tests::with_a_site(&db);
+        assert!(warn_about_zones_without_routes(&db));
+        let missing = dir.path().join("missing");
+        let env = env.with("STUFFCLOUD_ROUTES_DIR", missing.to_str().unwrap());
+        let routes = start_routes(&config::from_env(&env).unwrap(), &db);
+        assert!(routes.enabled() && routes.standing().is_unsafe());
+        assert!(!missing.exists(), "a mount that is missing is not made up");
     }
 
     #[test]

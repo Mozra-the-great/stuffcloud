@@ -200,7 +200,7 @@ configuration, and every example uses the RFC 2606 names (`example.com`, `exampl
   with a confirmation of its own (`former_app=true`); the address the app has now never (ADR 0052).
 - An account has at most 100 names, its sites and the names held for it together (settings group `quotas`,
   `sites_per_account`; ADR 0047 addendum). An admin can give one account a limit of its own, more or less, down to 0
-  (`/admin/users/{login}/limits`). It is looked at for new names only and deletes nothing.
+  (`/admin/users/{login}/limits`). It is looked at for new names only and deletes nothing (ADR 0053).
 - A name is unique per site base. Each site is its own origin.
 
 ### 5.4 Listeners, split-horizon DNS and the tunnel

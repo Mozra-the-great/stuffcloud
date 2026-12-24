@@ -1,4 +1,4 @@
-//! The limits of single accounts (SF53, ADR 0047 addendum): the resource of an admin with its entity tag and dry run,
+//! The limits of single accounts (SF53, ADR 0053): the resource of an admin with its entity tag and dry run,
 //! for persons and service accounts, and what the owner of an account sees.
 
 use axum::http::Method;

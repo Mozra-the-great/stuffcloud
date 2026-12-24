@@ -3,7 +3,7 @@ import { stopOf, type Stop } from '../account/desk/lists.ts';
 import type { Reply, SessionStore } from '../account/session.ts';
 import { MAX_SITES, wholeNumber } from './groups.ts';
 
-/** The limits of one account (SPEC 8.4, SF53, ADR 0047 addendum), of a person or a program. */
+/** The limits of one account (SPEC 8.4, SF53, ADR 0053), of a person or a program. */
 
 export interface AccountLimits {
   /** How many sites an admin gave this account; `null`: as many as every account of the instance. */

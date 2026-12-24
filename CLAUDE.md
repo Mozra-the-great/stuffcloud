@@ -38,7 +38,7 @@ crates/core/    domain types + validation (SafeRelPath, Subdomain), API building
                 queries of lists share: strict, percent-decoded), tool_switches (the settings group `tools` + `TOOL_IDS`, one line
                 per tool; ADR 0038), oidc (the settings group `oidc`, addresses of a provider, roles from groups; ADR 0043), oidc_login (request documents and limits of a login through it),
                 headers and content_type (the tables of docs/security/hosting.md), site_route (the file that switches a site on), caddy (the text of docker/caddy/serving.caddy; ADR 0049),
-                account_limits (what an account may have, over the group `quotas`; ADR 0047), zone (domains, sub-levels, the document of a zone, derived names, the hold of a name; ADR 0047), held_name (the query of the held names), no I/O
+                account_limits (what an account may have, over the group `quotas`; ADR 0053), zone (domains, sub-levels, the document of a zone, derived names, the hold of a name; ADR 0047), held_name (the query of the held names), no I/O
   tests/        properties.rs, api_properties.rs, auth_properties.rs, policy_properties.rs, account_properties.rs, mail_properties.rs, second_factor_properties.rs, api_token_properties.rs, secret_properties.rs, passkey_properties.rs, admin_account_properties.rs, audit_properties.rs, oidc_properties.rs, zone_properties.rs (proptest), regression.rs (attack corpus)
 crates/db/      SQLite (rusqlite, WAL): migrations/ + runner, resource store, audit log, bootstrap,
                 caller.rs (`acting_as`: every write transaction checks the caller's session or token first; the

@@ -1,7 +1,8 @@
 # ADR 0047: Zones and the names of sites
 
 - Status: Partly superseded by [ADR 0052](0052-what-stays-of-a-service-account-and-of-a-former-app-address.md) (decision 10 for service
-  accounts; point 2 of the addendum for #457, the release of a former address of the app)
+  accounts; point 2 of the addendum for #457, the release of a former address of the app) and
+  [ADR 0053](0053-limits-of-one-account.md) (point 3 of that addendum: one limit for every account)
 - Date: 2026-12-24
 - Decided in: issue [#46](https://github.com/Mozra-the-great/stuffcloud/issues/46) (H-02)
 - Builds on [ADR 0009](0009-zone-model-and-shared-domain-isolation.md) (what a zone is) and
@@ -101,27 +102,3 @@ consequences had left open.
 Known and accepted: a dry run of a zone write names up to 100 sites that are in the way, so `admin:zones:write` shows addresses of sites
 without another permission. The host commands `zone put` and `zone delete` send no `If-Match`: they replace what is there, also what an
 admin wrote a moment ago.
-
-## Addendum 2026-12-24: limits of one account (SF53)
-
-Fills a gap: SPEC 8.4 says that the number of sites is extendable per user, and the addendum above left open how. Decision of the owner: the
-limit of the instance stays 100, and an admin can give one account more or less.
-
-1. **The own limits of an account are a resource**, `GET`/`PUT /api/v1/admin/users/{login}/limits`, `stuffcloud-app limits get|put <login>`,
-   for persons and service accounts, admins included. Every account has it, so there is no `DELETE`: `"sites": null` takes the own value away.
-   Permissions `admin:users:read` and `admin:users:write`. No step-up: it is a number, not a right, and a token can set it like other
-   configuration.
-2. **Without a value the account follows the settings group `quotas`**, also when that changes later. A value counts instead of it, in both
-   directions, and does not follow it.
-3. **0 to 100000. 0 is allowed here**, unlike in the group: it means that this account makes no new site, which the hosting roles of a zone
-   cannot say about one person. In the group it would switch hosting off for everybody, and zones have a switch for that.
-4. **A limit deletes nothing.** It is looked at in the transaction that makes a site. An account above its limit keeps everything and
-   makes nothing new until it is below it. The names held for it count, as in the group; it can take one of them back when it is exactly at its limit, but
-   not above it, and not with 0.
-5. **The entity tag stands for the own values only.** What is used and what the instance says are in `meta`; a new site or a changed group does not
-   get in the way of a write.
-6. **The owner sees what applies and what is used** (`GET /api/v1/account/limits`, `account:read`, and the account page). It is a route of
-   its own, so a settings group that cannot be read does not break `GET /account`. The copy of the account has the own values. The
-   audit row (`user.site_limit_changed`) has the number before and after, or `instance`.
-7. **Room for more.** The other limits of SPEC 8.4 that are adjustable (size, files, storage) become further nullable fields of the same document and
-   columns of the same table (`account_limits`), and further numbers in `in_effect` and `used`.

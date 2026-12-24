@@ -1,4 +1,4 @@
-//! The limits of one account (SPEC 8.4, SF53, ADR 0047 addendum): what an admin sets for a person or a service account
+//! The limits of one account (SPEC 8.4, SF53, ADR 0053): what an admin sets for a person or a service account
 //! instead of the settings group `quotas`, and what applies to an account and is used.
 //!
 //! - `GET` / `PUT /api/v1/admin/users/{login}/limits` (`admin:users:read|write`), as

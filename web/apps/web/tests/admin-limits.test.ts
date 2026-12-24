@@ -17,7 +17,7 @@ import {
 import { alertText, open, press, type Opened } from './account-page.ts';
 import { must } from './app-helpers.ts';
 
-// The limits of one account (SF53, ADR 0047 addendum): the resource, the step on both pages, the own account.
+// The limits of one account (SF53, ADR 0053): the resource, the step on both pages, the own account.
 
 const GET = 'GET /admin/users/bob/limits';
 const PUT = 'PUT /admin/users/bob/limits';

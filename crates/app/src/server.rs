@@ -231,7 +231,7 @@ fn table(endpoints: Endpoints) -> Endpoints {
     limits_table(token_table(oidc_table(passkey_table(endpoints))))
 }
 
-/// The routes of the limits of one account (SF53, ADR 0047 addendum). A limit is a number and gives no right, so a
+/// The routes of the limits of one account (SF53, ADR 0053). A limit is a number and gives no right, so a
 /// write needs no step-up.
 fn limits_table(endpoints: Endpoints) -> Endpoints {
     let read_account = Requirement::Permit(Permission::new(Area::Account, Level::Read));

@@ -1,4 +1,4 @@
-//! The limits of single accounts (SPEC 8.4, SF53, ADR 0047 addendum): what an admin sets for one person or service
+//! The limits of single accounts (SPEC 8.4, SF53, ADR 0053): what an admin sets for one person or service
 //! account, what applies to it with the settings group `quotas`, and how much of it is used.
 //!
 //! - An account always has the resource: without a row it follows the instance in everything.

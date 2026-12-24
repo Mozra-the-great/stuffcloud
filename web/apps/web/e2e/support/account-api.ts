@@ -647,7 +647,7 @@ export class AccountApi {
     };
   }
 
-  /** The limits of one account (ADR 0047 addendum). */
+  /** The limits of one account (ADR 0053). */
   #limits(method: string, login: string, request: Request): Answer {
     if (!this.services.has(login) && !this.people.some((one) => one.login === login)) {
       return problem(404, 'not-found');

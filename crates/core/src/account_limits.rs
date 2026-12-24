@@ -1,4 +1,4 @@
-//! The limits of one account (SPEC 8.4, SF53, ADR 0047 addendum): what differs from the settings group
+//! The limits of one account (SPEC 8.4, SF53, ADR 0053): what differs from the settings group
 //! `quotas` ([`crate::settings::Quotas`]) for it. A field without a value follows the instance, also when
 //! the group changes later. The next limits per account (size, files, storage) are further fields here.
 

@@ -725,7 +725,8 @@ configuration can be managed as code.
 - A zone resource carries the policy of section 5.2: `domain` (key), `sub_level`, `enabled`,
   `hosting_roles`, `hosting_accounts`, `anonymous_hosting`, `public_sites`, `reserved_names`,
   `interstitial`, `dns_provider` (a reference). The app address's label inside a site base is
-  derived and shown in `meta`.
+  derived and shown in `meta`, like the site bases of other zones inside this one. The routes are `/api/v1/zones` and
+  `/api/v1/zones/{domain}`, with `admin:zones:read` and `admin:zones:write`; no step-up, so automation can write them.
 - A write that would strand sites is refused with a problem detail listing them, so a plan
   shows it first: changing `sub_level` of a zone with sites, switching `public_sites` off
   while public sites exist, reserving a name in use (in the zone or in the instance-wide list), a zone whose site base is
@@ -764,7 +765,7 @@ configuration can be managed as code.
   token has a pace of 10 requests a second, up to 300 at once (429 beyond). Service accounts are
   `/api/v1/admin/service-accounts/{login}` (`admin:users:*`, the writable shape is the role; a `PUT` needs a step-up from a
   browser session like the write of a token, because a higher role wakes tokens, ADR 0046; the answer to a new role names
-  the tokens it revokes, `affected_tokens`, and those that get scopes back, `woken_tokens`);
+  the tokens it revokes, `affected_tokens`, and those that get scopes back, `woken_tokens`, each with an audit row `token.woken`);
   deleting one revokes its tokens. Persons are `/api/v1/admin/users/{login}` (ADR 0033; the writable
   shape is the role and the state; `PUT` never creates one, `DELETE` deletes the account with its data, ADR 0045).
 - Provenance (#299, ADR 0023 addendum): a token made by a token records it (`meta.issued_by`, the
@@ -804,7 +805,7 @@ configuration can be managed as code.
   operation with the API's JSON documents, and a test keeps them in step with the OpenAPI
   document; so do `user list|get|put` and `reset-link` for the accounts of persons and
   `settings get|put|delete <group>` for every settings group (A-09, ADR 0038; `put --managed <true|false>` for the mark of section
-  10.2), and `invitation list|create|revoke` for the invitations.
+  10.2), `zone list|get|put|delete` for the zones (H-02), and `invitation list|create|revoke` for the invitations.
 
 ### 10.6 Declarative configuration
 - A configuration file (`stuffcloud.yaml`, YAML or JSON, with a `version` field) lists the

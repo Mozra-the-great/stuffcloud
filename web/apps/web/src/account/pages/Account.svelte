@@ -114,7 +114,11 @@
     return i18n.date(new Date(time), { dateStyle: 'medium' });
   }
 
-  function report(result: Extract<SignOutResult, { kind: 'signed-out' | 'no-session' }>): void {
+  function report(result: Exclude<SignOutResult, { kind: 'unreachable' | 'refused' }>): void {
+    if (result.kind === 'replaced') {
+      // The next page asks who is signed in, and says it.
+      return;
+    }
     if (result.kind === 'no-session') {
       toast.warn(t('account.noSession'), { duration: 0 });
     } else if (result.ended === undefined) {
@@ -129,7 +133,7 @@
     working = scope;
     await keepingFocus(async () => {
       const result = await session.signOut(scope);
-      if (result.kind === 'signed-out' || result.kind === 'no-session') {
+      if (result.kind !== 'unreachable' && result.kind !== 'refused') {
         // Said even when the visitor has left the page: they asked for it.
         report(result);
         if (open) {

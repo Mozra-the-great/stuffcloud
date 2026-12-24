@@ -2,6 +2,7 @@ import { screen, waitFor, within } from '@testing-library/svelte';
 import { toast } from '@mozra-the-great/kern';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
+  askDeletion,
   copyName,
   deleteAccount,
   fateOf,
@@ -48,6 +49,7 @@ const NOTHING = {
   reset_links: 0,
   sign_in_changes: 0,
   sites: 0,
+  held_names: 0,
 };
 const ALL = {
   email: 'alice@example.com',
@@ -62,6 +64,7 @@ const ALL = {
   reset_links: 1,
   sign_in_changes: 5,
   sites: 2,
+  held_names: 1,
 };
 const TOKEN = {
   scopes: ['sites:read'],
@@ -74,7 +77,7 @@ const TOKEN = {
   },
 };
 const gone = (deleted: object = NOTHING, more: object = {}): Response =>
-  json({ dry_run: false, login: 'alice', deleted, ...more });
+  json({ dry_run: false, login: 'alice', etag: '"alice-7"', deleted, ...more });
 const COPY = { format: 1, profile: { login: 'alice' }, audit_log: [] };
 
 /** An answer that ends before it is whole. */
@@ -159,11 +162,34 @@ const goesOf = async (answer: Response): Promise<Goes> => {
   const [session] = store((server) => {
     server.on(DELETE, answer);
   });
-  const result = await deleteAccount(session, true);
+  const result = await askDeletion(session);
   if (result.kind !== 'done') {
     throw new Error(result.kind);
   }
   return result;
+};
+
+const ASKED: Goes = {
+  kind: 'done',
+  login: 'alice',
+  etag: '"alice-7"',
+  email: undefined,
+  password: false,
+  authenticatorApp: false,
+  counts: {
+    recovery_codes: 0,
+    passkeys: 0,
+    identities: 0,
+    sessions: 0,
+    tokens: 0,
+    invitations: 0,
+    reset_links: 0,
+    sign_in_changes: 0,
+    sites: 0,
+  },
+  heldNames: 0,
+  tokens: [],
+  toCheck: [],
 };
 
 describe('deleting the account', () => {
@@ -172,9 +198,12 @@ describe('deleting the account', () => {
       made.on(DELETE, gone(ALL, { affected_tokens: [TOKEN] }));
     });
     await session.read();
-    expect(await deleteAccount(session, true)).toMatchObject({
+    const asked = await askDeletion(session);
+    expect(asked).toMatchObject({
       kind: 'done',
       login: 'alice',
+      etag: '"alice-7"',
+      heldNames: 1,
       email: 'alice@example.com',
       password: true,
       authenticatorApp: true,
@@ -183,13 +212,16 @@ describe('deleting the account', () => {
       toCheck: [],
     });
     expect(session.view.kind).toBe('signed-in');
-    expect((await deleteAccount(session, false)).kind).toBe('done');
+    expect((await deleteAccount(session, asked as Goes)).kind).toBe('done');
     expect(session.view).toEqual({ kind: 'signed-out' });
     expect(
       server.seen
         .filter(({ operation }) => operation === DELETE)
-        .map(({ url }) => new URL(url).search),
-    ).toEqual(['?dry_run=true', '']);
+        .map(({ url, based }) => [new URL(url).search, based]),
+    ).toEqual([
+      ['?dry_run=true', undefined],
+      ['', '"alice-7"'],
+    ]);
   });
 
   it.each([
@@ -205,13 +237,19 @@ describe('deleting the account', () => {
       { kind: 'unreachable' },
     ],
     ['nothing in it', json({ login: 'alice' }), { kind: 'unreachable' }],
+    [
+      'no number of held names',
+      json({ login: 'alice', deleted: { ...NOTHING, held_names: '1' } }),
+      { kind: 'unreachable' },
+    ],
+    ['another account', problem(412, 'precondition-failed'), { kind: 'changed' }],
     ['a strange token', gone(NOTHING, { affected_tokens: [{}] }), { kind: 'unreachable' }],
   ])('takes %s for what it is', async (_name, answer, expected) => {
     const [session] = store((server) => {
       server.on(DELETE, answer);
     });
     await session.read();
-    expect(await deleteAccount(session, false)).toEqual(expected);
+    expect(await deleteAccount(session, ASKED)).toEqual(expected);
     expect(session.view.kind).toBe('signed-in');
   });
 
@@ -242,6 +280,12 @@ describe('deleting the account', () => {
     expect((await goesOf(gone({ ...NOTHING, email: 5 }))).email).toBeUndefined();
   });
 
+  it('has no tag when the server names none, which then refuses the deletion', async () => {
+    for (const etag of [undefined, 7]) {
+      expect((await goesOf(gone(NOTHING, { etag }))).etag).toBe('');
+    }
+  });
+
   it('says what stays, and names the service accounts of an admin', async () => {
     const none = staysLines(await goesOf(gone()));
     expect(none).toHaveLength(3);
@@ -249,9 +293,11 @@ describe('deleting the account', () => {
     expect(none[1]).toContain('Backups');
     expect(none[2]).toContain('free space');
     // The names of the sites are held, so nobody takes over an address that others know.
-    const one = staysLines(await goesOf(gone({ ...NOTHING, sites: 1 })));
+    // That is so without a site too, and not for a site whose name was drawn.
+    expect(staysLines(await goesOf(gone({ ...NOTHING, sites: 1 })))).toHaveLength(3);
+    const one = staysLines(await goesOf(gone({ ...NOTHING, held_names: 1 })));
     expect(one).toHaveLength(4);
-    expect(one[3]).toContain('nobody can take them for 90 days');
+    expect(one[3]).toContain('nobody can take them for up to 90 days');
     const more = await goesOf(gone(NOTHING, { service_accounts_to_check: ['backup-bot', 'ci'] }));
     expect(staysLines(more)[3]).toBe(
       'These service accounts and their API tokens, even if this account made them: backup-bot and ci',
@@ -343,6 +389,7 @@ describe('the page', () => {
   it('says what is in the copy and what is not', async () => {
     await page(() => undefined);
     expect(main()).toContain('login name, e-mail address, role');
+    expect(main()).toContain('Your sites, the names of deleted sites');
     expect(main()).toContain('Not in it: your password, codes and other secrets');
   });
 
@@ -518,6 +565,46 @@ describe('the page', () => {
     await confirm(opened);
     await heading(ASK);
     expect(main()).toContain('1 passkey');
+  });
+
+  it('asks anew when the account is not what was confirmed any more', async () => {
+    const opened = await page((server) => {
+      server.on(
+        DELETE,
+        gone(),
+        problem(412, 'precondition-failed'),
+        gone({ ...NOTHING, passkeys: 1 }, { etag: '"alice-8"' }),
+        gone(),
+      );
+    });
+    await ask(opened);
+    await press(opened.user, NOW);
+    await waitFor(() => {
+      expect(alertText()).toMatch(/^Nothing was deleted: the account has changed/);
+    });
+    expect(document.activeElement).toBe(await heading(ASK));
+    expect(main()).toContain('1 passkey');
+    // What was typed for the old question does not count for the new one.
+    const field = screen.getByLabelText<HTMLInputElement>(FIELD);
+    expect(field.value).toBe('');
+    await opened.user.type(field, 'alice');
+    await press(opened.user, NOW);
+    await heading('Your account is deleted');
+    expect(
+      opened.server.seen.filter(({ operation }) => operation === DELETE).map(({ based }) => based),
+    ).toEqual([undefined, '"alice-7"', undefined, '"alice-8"']);
+  });
+
+  it('says why it cannot ask anew', async () => {
+    const opened = await page((server) => {
+      server.on(DELETE, gone(), problem(412, 'precondition-failed'), 'lost');
+    });
+    await ask(opened);
+    await press(opened.user, NOW);
+    await waitFor(() => {
+      expect(alertText()).toContain('The server does not answer.');
+    });
+    expect(document.activeElement).toBe(await heading(START));
   });
 
   it.each([

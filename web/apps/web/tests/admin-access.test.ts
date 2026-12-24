@@ -633,7 +633,8 @@ describe('service accounts', () => {
   it('deletes one after a question', async () => {
     const opened = await list(
       (server) => {
-        server.on(`DELETE ${PATH}`, 'lost', GONE, 'lost', json({ result: 'deleted' }));
+        const free = (): Response => json({ result: 'deleted', dry_run: true });
+        server.on(`DELETE ${PATH}`, free(), free(), 'lost', free(), GONE, free(), 'lost');
       },
       accounts('user'),
       accounts('user'),
@@ -647,9 +648,13 @@ describe('service accounts', () => {
       await heading('Service accounts');
     };
     await press(opened.user, 'Delete backup-bot');
+    await heading('Delete backup-bot?');
+    expect(opened.server.seen.at(-1)).toMatchObject({ based: '"user"' });
+    expect(opened.server.seen.at(-1)?.url).toMatch(/\?dry_run=true$/);
     await press(opened.user, 'Cancel');
     await heading('Service accounts');
     await remove();
+    expect(opened.server.seen.filter(({ url }) => url.endsWith('/backup-bot'))).toHaveLength(1);
     await said(/nothing has changed so far/);
     await remove();
     await said(/not there any more/);
@@ -660,16 +665,75 @@ describe('service accounts', () => {
 
     const other = await list(
       (server) => {
-        server.on(`DELETE ${PATH}`, json({ result: 'deleted' }));
+        server.on(`DELETE ${PATH}`, json({ dry_run: true }), json({ result: 'deleted' }));
       },
       accounts('user'),
       accounts(),
     );
     await press(other.user, 'Delete backup-bot');
+    await heading('Delete backup-bot?');
     await press(other.user, 'Delete');
     await waitFor(() => {
       expect(status()).toBe('The account backup-bot is deleted.');
     });
+  });
+
+  it('does not delete one that has sites, and says which they are', async () => {
+    const stranded = (total: number): Response =>
+      json(
+        {
+          type: 'https://docs.example/problems.md#stranded-sites',
+          title: 'Sites in the way',
+          status: 409,
+          affected_sites: {
+            total,
+            sites: [
+              {
+                address: 'garden.example.org',
+                zone: 'example.org',
+                name: 'garden',
+                visibility: 'internal',
+                reason: 'account_deleted',
+              },
+            ],
+          },
+        },
+        409,
+      );
+    const opened = await list((server) => {
+      // The second time a site is made while the question is open.
+      server.on(`DELETE ${PATH}`, stranded(3), json({ dry_run: true }), stranded(1));
+    }, accounts('user'));
+    await press(opened.user, 'Delete backup-bot');
+    expect(document.activeElement).toBe(await heading('Sites are in the way'));
+    const text = (): string => document.body.textContent;
+    expect(text()).toContain('backup-bot still has 3 sites, so it was not deleted.');
+    expect(rows()).toEqual([
+      expect.stringMatching(/garden\.example\.org.*Its account would be gone/),
+    ]);
+    expect(text()).toContain('And 2 more.');
+    expect(text()).toContain('revoke all its tokens');
+    await press(opened.user, 'Back to the list');
+    expect(document.activeElement).toBe(await heading('Service accounts'));
+    await press(opened.user, 'Delete backup-bot');
+    await heading('Delete backup-bot?');
+    await press(opened.user, 'Delete');
+    await heading('Sites are in the way');
+    expect(text()).toContain('backup-bot still has 1 site, so it was not deleted.');
+  });
+
+  it('says so when the question about sites has no answer', async () => {
+    const opened = await list((server) => {
+      server.on(`DELETE ${PATH}`, 'lost');
+    }, accounts('user'));
+    await press(opened.user, 'Delete backup-bot');
+    await waitFor(() => {
+      expect(alertText()).not.toBe('');
+    });
+    // Nothing was to be deleted yet, so nothing is said about whether it was.
+    expect(alertText()).not.toMatch(/nothing has changed so far/);
+    await heading('Service accounts');
+    expect(rows()).toHaveLength(1);
   });
 
   it('does nothing any more when the visitor has left', async () => {
@@ -687,7 +751,6 @@ describe('service accounts', () => {
         'DELETE',
         async ({ user }: Opened): Promise<void> => {
           await press(user, 'Delete backup-bot');
-          await press(user, 'Delete');
         },
       ],
     ] as const) {

@@ -211,6 +211,8 @@ export interface MockSite {
   readonly zone: string;
   readonly name: string;
   readonly visibility: Body<'Visibility'>;
+  /** The service account it belongs to, where that matters. */
+  readonly owner?: string;
 }
 
 /** The settings of a zone nobody has changed. */
@@ -678,6 +680,11 @@ export class AccountApi {
         .filter(([, applies]) => applies)
         .map(([reason]) => ({ address, ...site, reason }));
     });
+    return this.#inTheWay(found);
+  }
+
+  /** The refusal that lists the sites, or `undefined` for none. */
+  #inTheWay(found: readonly object[]): Answer | undefined {
     if (found.length === 0) {
       return undefined;
     }
@@ -706,6 +713,10 @@ export class AccountApi {
       const released = names.find((one) => one.name === name);
       if (name === undefined) {
         return { status: 200, body: { held_names: names } satisfies Body<'HeldNameList'> };
+      }
+      const confirmed = new URL(request.url()).searchParams.get('former_app') === 'true';
+      if ((released?.former_app ?? []).length > 0 && !confirmed) {
+        return problem(409, 'former-app-address');
       }
       this.heldNames.set(
         domain,
@@ -1036,13 +1047,26 @@ export class AccountApi {
     if (!this.#basedOn(request, stored?.version)) {
       return problem(412, 'precondition-failed');
     }
+    const dry = new URL(request.url()).searchParams.get('dry_run') === 'true';
     if (method === 'DELETE') {
-      this.services.delete(login);
-      this.tokens = this.tokens.filter(({ owner }) => owner !== login);
-      return { status: 200, body: { result: 'deleted', dry_run: false, diff: [] } };
+      const own = this.sites.filter(({ owner }) => owner === login);
+      const stranded = this.#inTheWay(
+        own.map((site) => ({
+          address: `${site.name}.${site.zone}`,
+          ...site,
+          reason: 'account_deleted' satisfies Body<'StrandingReason'>,
+        })),
+      );
+      if (stranded !== undefined) {
+        return stranded;
+      }
+      if (!dry) {
+        this.services.delete(login);
+        this.tokens = this.tokens.filter(({ owner }) => owner !== login);
+      }
+      return { status: 200, body: { result: 'deleted', dry_run: dry, diff: [] } };
     }
     const { role } = request.postDataJSON() as Body<'ServiceAccountSpec'>;
-    const dry = new URL(request.url()).searchParams.get('dry_run') === 'true';
     const affected =
       stored !== undefined && role !== 'admin' && role !== stored.role
         ? this.#affected(login, dry)

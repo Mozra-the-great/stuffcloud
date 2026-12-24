@@ -180,6 +180,12 @@ test('the kept names of deleted sites, and a zone that takes one', async ({
   const until = '2027-03-20T12:00:00Z';
   api.heldNames.set('example.org', [
     { name: 'garden', address: 'garden.example.org', owner: 'alice', held_until: until },
+    {
+      name: 'old',
+      address: 'old.example.org',
+      held_until: until,
+      former_app: ['old.example.org'],
+    },
     { name: 'shed', address: 'shed.example.org', held_until: until },
   ]);
   await page.goto('/admin/zones');
@@ -196,6 +202,15 @@ test('the kept names of deleted sites, and a zone that takes one', async ({
   await expect(step(page, 'Kept names of example.org')).toBeFocused();
   await expect(row(page, 'shed.example.org')).toHaveCount(0);
   await a11y.check(page, 'zones, released');
+  // A former address of the server has a question of its own.
+  await expect(row(page, 'old.example.org')).toContainText('this server was at old.example.org');
+  await hit(page, 'Release old.example.org');
+  await expect(
+    step(page, 'Release old.example.org, a former address of this server?'),
+  ).toBeFocused();
+  await a11y.check(page, 'zones, releasing a former address');
+  await hit(page, 'Release the former address');
+  await expect(status(page)).toHaveText('The name old.example.org was released.');
   await hit(page, 'Back to the list');
 
   await hit(page, 'Enable example.org');

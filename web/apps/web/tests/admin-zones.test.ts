@@ -100,6 +100,7 @@ const GARDEN = {
   address: 'garden.example.org',
   owner: 'alice',
   until: new Date('2027-03-20T12:00:00Z'),
+  formerApp: [],
 };
 
 const ZONE: Zone = {
@@ -291,7 +292,11 @@ describe('the kept names', () => {
         HELD,
         // An account that is deleted is absent or `null`.
         heldNames(
-          [held('garden'), held('pond', { owner: null }), held('shed', { owner: undefined })],
+          [
+            held('garden'),
+            held('pond', { owner: null }),
+            held('shed', { owner: undefined, former_app: ['shed.example.org'] }),
+          ],
           'shed',
         ),
         heldNames([], 7),
@@ -302,7 +307,13 @@ describe('the kept names', () => {
       items: [
         GARDEN,
         { ...GARDEN, name: 'pond', address: 'pond.example.org', owner: undefined },
-        { ...GARDEN, name: 'shed', address: 'shed.example.org', owner: undefined },
+        {
+          ...GARDEN,
+          name: 'shed',
+          address: 'shed.example.org',
+          owner: undefined,
+          formerApp: ['shed.example.org'],
+        },
       ],
       next: 'shed',
     });
@@ -322,6 +333,8 @@ describe('the kept names', () => {
     ['no list', heldNames('all'), 'unreachable'],
     ['a name that is none', heldNames([held('garden', { name: 7 })]), 'unreachable'],
     ['no address', heldNames([held('garden', { address: null })]), 'unreachable'],
+    ['no former addresses', heldNames([held('garden', { former_app: 'x' })]), 'unreachable'],
+    ['a former address', heldNames([held('garden', { former_app: ['x', 7] })]), 'unreachable'],
     ['no end', heldNames([held('garden', { held_until: 'soon' })]), 'unreachable'],
     ['a text', json('all'), 'unreachable'],
     ['no answer', 'lost' as const, 'unreachable'],
@@ -335,13 +348,20 @@ describe('the kept names', () => {
   });
 
   it('are released one by one', async () => {
-    const [session] = store((server) => {
-      server.on(RELEASE, json({ dry_run: false }), problem(404, 'not-found'), 'lost');
+    const [session, server] = store((fake) => {
+      fake.on(RELEASE, json({ dry_run: false }), problem(404, 'not-found'), 'lost');
     });
-    const release = (): Promise<unknown> => releaseName(session, 'example.org', 'garden');
+    const release = (formerApp: readonly string[] = []): Promise<unknown> =>
+      releaseName(session, 'example.org', { ...GARDEN, formerApp });
     await expect(release()).resolves.toEqual({ kind: 'done' });
-    await expect(release()).resolves.toEqual({ kind: 'gone' });
+    await expect(release(['garden.example.org'])).resolves.toEqual({ kind: 'gone' });
     await expect(release()).resolves.toEqual({ kind: 'unreachable' });
+    // Only a former address of the server is confirmed as one.
+    expect(
+      server.seen
+        .filter(({ operation }) => operation === RELEASE)
+        .map(({ url }) => new URL(url).search),
+    ).toEqual(['', '?former_app=true', '']);
   });
 });
 
@@ -518,6 +538,7 @@ describe('a zone in words', () => {
       ['nested_zone', 'A zone would take its address', /^Choose another domain/],
       ['zone_deleted', 'Its zone would be gone', /Or disable the zone/],
       ['app_address', 'This server has its address', /another address\.$/],
+      ['account_deleted', 'Its account would be gone', /revoke all its tokens/],
     ] as const) {
       const [text, ways] = about(reason);
       expect(text).toBe(why);
@@ -631,7 +652,7 @@ describe('the page of the zones', () => {
     expect(screen.getAllByRole('listitem').map((one) => one.textContent)).toEqual([
       'stuff: this server is at stuff.example.org',
       'lab: another zone has its sites below lab.example.org',
-      'lab: this server was at lab.example.org until a short time ago. The name is free 90 days after that.',
+      'lab: this server was at lab.example.org until a short time ago. The name is free 90 days after that, or when you release it under Kept names.',
     ]);
     await press(opened.user, 'Add a zone');
     await heading('Zones');
@@ -950,6 +971,38 @@ describe('the names that are kept in a zone', () => {
     await press(opened.user, 'Back to the list');
     await heading('Zones');
     expect(status()).toBe('');
+  });
+
+  it('have a question of their own for a former address of the server', async () => {
+    const opened = await kept(
+      (server) => {
+        server.on(RELEASE, json({ dry_run: false }));
+      },
+      heldNames([
+        held('garden', { former_app: ['garden.example.org', 'a.garden.example.org'] }),
+        held('shed', { owner: undefined, former_app: ['shed.example.org'] }),
+      ]),
+    );
+    await heading(NAMES);
+    expect(rows().map(([, owner]) => owner)).toEqual([
+      'Nobody, this server was at garden.example.org and a.garden.example.org',
+      'Nobody, this server was at shed.example.org',
+    ]);
+    await press(opened.user, 'Release garden.example.org');
+    expect(document.activeElement).toBe(
+      await heading('Release garden.example.org, a former address of this server?'),
+    );
+    expect(texts()).toContain('This server was at garden.example.org and a.garden.example.org');
+    expect(texts()).toContain('browsers may fill in the passwords they saved for this server');
+    expect(screen.queryByRole('button', { name: 'Release' })).toBeNull();
+    await press(opened.user, 'Cancel');
+    expect(writes(opened)).toEqual([]);
+    await press(opened.user, 'Release garden.example.org');
+    await press(opened.user, 'Release the former address');
+    await heading(NAMES);
+    expect(status()).toBe('The name garden.example.org was released.');
+    expect(opened.server.seen.at(-1)?.url).toMatch(/\/garden\?former_app=true$/);
+    expect(rows()).toHaveLength(1);
   });
 
   it('say what became of a release that did not work', async () => {

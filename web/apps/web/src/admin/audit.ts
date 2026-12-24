@@ -279,6 +279,7 @@ export const KIND_TEXTS = {
   zone: 'audit.kind.zone',
   site: 'audit.kind.site',
   'site-name': 'audit.kind.siteName',
+  'app-address': 'audit.kind.appAddress',
   user: 'audit.kind.user',
   session: 'audit.kind.session',
   token: 'audit.kind.token',

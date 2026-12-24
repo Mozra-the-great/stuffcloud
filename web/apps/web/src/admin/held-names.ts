@@ -2,7 +2,10 @@ import { isRecord } from '../account/answers.ts';
 import { every, stopOf, timeOf, type Stop } from '../account/desk/lists.ts';
 import type { SessionStore } from '../account/session.ts';
 
-/** The names of deleted sites that are kept for their last owner (#457, ADR 0047 addendum): reading and releasing them. */
+/**
+ * The names that are kept in a zone (#457, ADR 0047 addenda): of deleted sites for their last owner, and of the former
+ * addresses of this server for nobody (SF53). Reading and releasing them.
+ */
 
 export interface HeldName {
   readonly name: string;
@@ -10,6 +13,8 @@ export interface HeldName {
   /** The account that can take it; `undefined` when it is deleted, then nobody can. */
   readonly owner: string | undefined;
   readonly until: Date;
+  /** The former addresses of this server that the name leads to; mostly none. */
+  readonly formerApp: readonly string[];
 }
 
 export interface HeldNames {
@@ -18,11 +23,18 @@ export interface HeldNames {
   readonly next: string | undefined;
 }
 
+const isTexts = (value: unknown): value is readonly string[] =>
+  Array.isArray(value) && value.every((one) => typeof one === 'string');
+
 export function heldNameOf(entry: Readonly<Record<string, unknown>>): HeldName | undefined {
-  const { name, address, owner } = entry;
+  // Missing when there are none.
+  const { name, address, owner, former_app: formerApp = [] } = entry;
   const until = timeOf(entry['held_until']);
-  return typeof name === 'string' && typeof address === 'string' && until !== undefined
-    ? { name, address, owner: typeof owner === 'string' ? owner : undefined, until }
+  return typeof name === 'string' &&
+    typeof address === 'string' &&
+    until !== undefined &&
+    isTexts(formerApp)
+    ? { name, address, owner: typeof owner === 'string' ? owner : undefined, until, formerApp }
     : undefined;
 }
 
@@ -48,15 +60,18 @@ export async function readHeldNames(
   return stopOf(reply);
 }
 
-/** Lets everybody take the name again. */
+/** Lets everybody take the name again. For a former address of this server the visitor was asked about exactly that. */
 export async function releaseName(
   session: SessionStore,
   domain: string,
-  name: string,
+  { name, formerApp }: HeldName,
 ): Promise<{ readonly kind: 'done' } | Stop> {
   const reply = await session.write((client) =>
     client.DELETE('/api/v1/zones/{domain}/held-names/{name}', {
-      params: { path: { domain, name } },
+      params: {
+        path: { domain, name },
+        ...(formerApp.length > 0 ? { query: { former_app: true } } : {}),
+      },
     }),
   );
   return isRecord(reply?.data) ? { kind: 'done' } : stopOf(reply);

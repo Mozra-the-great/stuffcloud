@@ -155,6 +155,7 @@ const REASON_TEXTS: Readonly<Record<StrandingReason, readonly [why: ZonesKey, wa
   nested_zone: ['zones.why.nested', 'zones.way.nested'],
   zone_deleted: ['zones.why.deleted', 'zones.way.deleted'],
   app_address: ['zones.why.app', 'zones.way.app'],
+  account_deleted: ['zones.why.account', 'zones.way.account'],
 };
 
 /** What the change would do to the site. */
@@ -181,7 +182,7 @@ function siteOf({
 }
 
 /** Why a write changed nothing; a list of sites that is not understood is no list. */
-function refusedOf(reply: Reply | undefined): Stranded | Stop {
+export function refusedOf(reply: Reply | undefined): Stranded | Stop {
   const error = reply?.error;
   const affected =
     isProblem(error, 'stranded-sites') && isRecord(error) ? error['affected_sites'] : undefined;

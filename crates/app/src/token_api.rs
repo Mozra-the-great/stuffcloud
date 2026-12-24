@@ -122,6 +122,22 @@ fn service_response(written: ServiceAccountWritten) -> Response {
 /// The context of a write by the caller of `parts`: the audit actor names the account and the
 /// credential it used (a session or an API token, #299).
 pub(crate) fn write_context(state: &AppState, parts: &Parts) -> Result<WriteContext, Problem> {
+    let dry_run = write_query(parts).map(|query| query.dry_run);
+    // Who is asking is said first.
+    write_context_with(state, parts, false).and_then(|ctx| {
+        Ok(WriteContext {
+            dry_run: dry_run?,
+            ..ctx
+        })
+    })
+}
+
+/// The same for a route that reads its query string itself.
+pub(crate) fn write_context_with(
+    state: &AppState,
+    parts: &Parts,
+    dry_run: bool,
+) -> Result<WriteContext, Problem> {
     let actor = Authentication::of(parts).actor().ok_or_else(|| {
         Problem::with_detail(
             ProblemKind::Unauthenticated,
@@ -131,7 +147,7 @@ pub(crate) fn write_context(state: &AppState, parts: &Parts) -> Result<WriteCont
     Ok(WriteContext {
         now: state.now_millis(),
         actor: Some(actor),
-        dry_run: write_query(parts)?.dry_run,
+        dry_run,
     })
 }
 
@@ -798,6 +814,7 @@ async fn delete_service_inner(
         (status = 401, description = "Not authenticated", body = ProblemBody, content_type = "application/problem+json"),
         (status = 403, description = "The account or token lacks the permission admin:users:write, or the Origin or CSRF check failed", body = ProblemBody, content_type = "application/problem+json"),
         (status = 404, description = "No service account has this login name", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 409, description = "The account still has sites (stranded-sites, with the list of them); delete them first", body = ProblemBody, content_type = "application/problem+json"),
         (status = 412, description = "If-Match failed", body = ProblemBody, content_type = "application/problem+json"),
     ),
 )]

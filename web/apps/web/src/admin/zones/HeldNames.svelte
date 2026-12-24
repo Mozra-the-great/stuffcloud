@@ -10,7 +10,10 @@
   import { readHeldNames, releaseName, type HeldName, type HeldNames } from '../held-names.ts';
   import type { Zone } from '../zones.ts';
 
-  /** The names of deleted sites that are kept in a zone, and the question before one is released (#457). */
+  /**
+   * The names that are kept in a zone, and the question before one is released (#457). A former address of this
+   * server has a question of its own (SF53).
+   */
   interface Props {
     session: SessionStore;
     desk: Desk<Zone>;
@@ -46,8 +49,13 @@
     }
   }
 
-  async function release({ name, address }: HeldName): Promise<void> {
-    const answer = await releaseName(session, domain, name);
+  /** The former addresses of this server that the name leads to, as a list in words. */
+  const formerly = ({ formerApp }: HeldName): string =>
+    new Intl.ListFormat(i18n.locale).format(formerApp);
+
+  async function release(held: HeldName): Promise<void> {
+    const { name, address } = held;
+    const answer = await releaseName(session, domain, held);
     if (desk.closed()) {
       return;
     }
@@ -64,11 +72,14 @@
 
 {#if asked !== undefined}
   {@const held = asked}
+  {@const former = held.formerApp.length > 0}
   <Ask
     {desk}
-    title={t('zones.askRelease', { address: held.address })}
-    what={t('zones.whatRelease')}
-    action={t('zones.release')}
+    title={t(former ? 'zones.askReleaseFormer' : 'zones.askRelease', { address: held.address })}
+    what={former
+      ? t('zones.whatReleaseFormer', { addresses: formerly(held) })
+      : t('zones.whatRelease')}
+    action={t(former ? 'zones.releaseFormer' : 'zones.release')}
     onconfirm={() => release(held)}
     oncancel={() => void ask(undefined)}
   />
@@ -88,7 +99,10 @@
       ]}
       rows={names.map((held) => ({
         address: held.address,
-        owner: held.owner ?? t('zones.heldForNobody'),
+        owner:
+          held.formerApp.length > 0
+            ? t('zones.heldFormerApp', { addresses: formerly(held) })
+            : (held.owner ?? t('zones.heldForNobody')),
         until: i18n.date(held.until, { dateStyle: 'medium' }),
         held,
       }))}

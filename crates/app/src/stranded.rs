@@ -24,6 +24,8 @@ pub enum StrandingReason {
     ZoneDeleted,
     /// The address of the site is the one of the app, or above it.
     AppAddress,
+    /// The service account the site belongs to would be gone.
+    AccountDeleted,
 }
 
 impl From<Stranding> for StrandingReason {
@@ -35,6 +37,7 @@ impl From<Stranding> for StrandingReason {
             Stranding::NestedZone => Self::NestedZone,
             Stranding::ZoneDeleted => Self::ZoneDeleted,
             Stranding::AppAddress => Self::AppAddress,
+            Stranding::AccountDeleted => Self::AccountDeleted,
         }
     }
 }
@@ -48,6 +51,7 @@ impl StrandingReason {
             Self::NestedZone => "a zone would take its address",
             Self::ZoneDeleted => "its zone would be gone",
             Self::AppAddress => "the app has its address",
+            Self::AccountDeleted => "its account would be gone",
         }
     }
 }

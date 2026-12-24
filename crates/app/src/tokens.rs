@@ -63,6 +63,7 @@ use crate::problem::{Problem, ProblemKind};
 use crate::resource::{FieldChange, WriteChange, diff, rfc3339};
 use crate::settings::KIND as SETTINGS_KIND;
 use crate::state::AppState;
+use crate::stranded::stranded;
 
 /// The pace of one token: 10 requests a second on average, up to 300 at once after a quiet
 /// time. A client beyond it gets 429 with `Retry-After`.
@@ -1087,7 +1088,7 @@ pub fn put_service_account(
 ///
 /// # Errors
 ///
-/// 404, 412, 500.
+/// 404, 409 for an account that still has sites, 412, 500.
 pub fn delete_service_account(
     db: &Database,
     login: &str,
@@ -1111,6 +1112,7 @@ pub fn delete_service_account(
             affected_tokens: Vec::new(),
             woken_tokens: Vec::new(),
         }),
+        ServiceDelete::Stranded(found) => Err(stranded(found)),
         ServiceDelete::NotFound => Err(service_not_found(login)),
         ServiceDelete::PreconditionFailed => Err(precondition_failed()),
     }

@@ -196,6 +196,7 @@ fn a_first_login_makes_an_account_without_a_password() {
     let account = ProvidedAccount {
         login: &login("alice"),
         email: Some(&email),
+        with_ticket: false,
     };
     let first = logged_in(
         db.complete_provider_login(&person("s-1"), Some(&account), &start(1), &T, NOW)
@@ -232,6 +233,7 @@ fn a_first_login_makes_an_account_without_a_password() {
     let account = ProvidedAccount {
         login: &login("somebody"),
         email: None,
+        with_ticket: false,
     };
     let second = logged_in(
         db.complete_provider_login(&person("s-1"), Some(&account), &start(2), &T, NOW)
@@ -259,6 +261,7 @@ fn nobody_gets_an_account_by_its_name_or_address() {
         let account = ProvidedAccount {
             login: &login(name),
             email: Some(&email),
+            with_ticket: false,
         };
         db.complete_provider_login(&person("s-1"), Some(&account), &start(byte), &T, NOW)
             .unwrap()
@@ -287,6 +290,7 @@ fn an_identity_of_another_issuer_opens_nothing() {
     let account = ProvidedAccount {
         login: &login("mallory"),
         email: None,
+        with_ticket: false,
     };
     let attempt = |person: &ProviderPerson<'_>| {
         db.complete_provider_login(person, Some(&account), &start(9), &T, NOW)
@@ -385,6 +389,7 @@ fn the_groups_set_the_role_before_the_session_starts() {
     let account = ProvidedAccount {
         login: &login("alice"),
         email: None,
+        with_ticket: false,
     };
     let first = logged_in(
         db.complete_provider_login(
@@ -465,6 +470,7 @@ fn the_last_usable_admin_keeps_the_role_and_is_refused() {
     let account = ProvidedAccount {
         login: &login("bob"),
         email: None,
+        with_ticket: false,
     };
     let bob = logged_in(
         db.complete_provider_login(
@@ -495,6 +501,7 @@ fn an_admin_without_a_password_is_demoted_like_anybody() {
     let account = ProvidedAccount {
         login: &login("bob"),
         email: None,
+        with_ticket: false,
     };
     let first = db.complete_provider_login(
         &with_role("s-2", Role::Admin),
@@ -707,6 +714,7 @@ fn provided(db: &Database, name: &str, subject: &str, byte: u8) -> i64 {
     let account = ProvidedAccount {
         login: &login(name),
         email: None,
+        with_ticket: false,
     };
     let outcome = db
         .complete_provider_login(&person(subject), Some(&account), &start(byte), &T, NOW)
@@ -888,6 +896,58 @@ fn two_first_logins_at_once_make_one_account() {
     assert!(alive(&db, 1) && alive(&db, 2));
 }
 
+/// #448: a ticket holds what the provider said some minutes ago. Once the person has an account it opens
+/// nothing and changes no role, whatever name was chosen.
+#[test]
+fn a_ticket_never_sets_the_role_of_an_account_that_is_there() {
+    let (_dir, db) = db();
+    let _root = local(&db, "root", Role::Admin);
+    let choose = |name: &str, with_ticket: bool, person: &ProviderPerson<'_>, byte: u8| {
+        let account = ProvidedAccount {
+            login: &login(name),
+            email: None,
+            with_ticket,
+        };
+        db.complete_provider_login(person, Some(&account), &start(byte), &T, NOW)
+            .unwrap()
+    };
+    let as_admin = with_role("s-1", Role::Admin);
+    let first = logged_in(choose("alice", true, &as_admin, 1));
+    assert_eq!(first.user.role, Role::Admin);
+    // The group is gone, and so is the role.
+    let lowered = logged_in(complete(&db, &with_role("s-1", Role::User), 2));
+    assert_eq!(lowered.user.role, Role::User);
+    let before = everything(&db);
+    for name in ["alice-2", "alice", "root"] {
+        assert_eq!(
+            choose(name, true, &as_admin, 3),
+            ProviderLogin::AlreadyLinked
+        );
+    }
+    assert_eq!(everything(&db), before);
+    assert_eq!(role_of(&db, "alice"), Role::User);
+    // An answer that was just checked does set it.
+    let raised = logged_in(choose("alice-2", false, &as_admin, 4));
+    assert_eq!(
+        (raised.user.id, raised.user.role),
+        (first.user.id, Role::Admin)
+    );
+}
+
+/// #448: the audit log names a link by its number, so the number of a removed one is not given again.
+#[test]
+fn the_number_of_a_removed_link_does_not_come_back() {
+    let (_dir, db) = db();
+    let alice = local(&db, "alice", Role::User);
+    let first = link(&db, alice, "s-1", 1);
+    assert!(matches!(
+        unlink(&db, alice, first.id, None),
+        IdentityUnlink::Unlinked(_)
+    ));
+    let bob = local(&db, "bob", Role::User);
+    assert_eq!(link(&db, bob, "s-2", 2).id, first.id + 1);
+}
+
 #[test]
 fn an_account_without_a_password_gets_no_link_by_mail() {
     let (_dir, db) = db();
@@ -895,6 +955,7 @@ fn an_account_without_a_password_gets_no_link_by_mail() {
     let account = ProvidedAccount {
         login: &login("alice"),
         email: Some(&email),
+        with_ticket: false,
     };
     let outcome = db
         .complete_provider_login(&person("s-1"), Some(&account), &start(1), &T, NOW)

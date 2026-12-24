@@ -4326,7 +4326,7 @@
             }
           },
           "401": {
-            "description": "The ticket is unknown, used, expired or of another browser, or the settings have changed. Log in to the provider again",
+            "description": "The ticket is unknown, used, expired or of another browser, the settings have changed, or the person has an account by now. Log in to the provider again",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -4376,7 +4376,7 @@
             }
           },
           "422": {
-            "description": "Invalid fields, or the login name is taken: the ticket works for four more names",
+            "description": "Invalid fields, or the login name is taken (code taken): the ticket works for four more names",
             "content": {
               "application/problem+json": {
                 "schema": {

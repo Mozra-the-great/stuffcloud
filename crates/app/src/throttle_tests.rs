@@ -1055,6 +1055,69 @@ fn a_full_token_guess_table_stays_bounded() {
     }
 }
 
+/// A question to the provider that gets no verdict.
+fn unjudged(throttles: &Throttles, from: Bucket, now: i64) -> Result<(), i64> {
+    throttles
+        .reserve_provider(from, now)
+        .map(|call| call.failed(now))
+}
+
+/// #448: what the provider did not judge has a count of its own.
+#[test]
+fn calls_without_a_verdict_are_counted_per_address_and_nowhere_else() {
+    assert_eq!(
+        PROVIDER_RULE,
+        Rule {
+            free: 20,
+            base_ms: 1000,
+            max_ms: 60_000,
+            window_ms: 3_600_000,
+        }
+    );
+    let throttles = Throttles::default();
+    let a = client("192.0.2.1");
+    for _ in 0..21 {
+        assert_eq!(unjudged(&throttles, a, 0), Ok(()));
+    }
+    assert_eq!(unjudged(&throttles, a, 0), Err(1000));
+    assert_eq!(unjudged(&throttles, a, 999), Err(1));
+    assert_eq!(unjudged(&throttles, a, 1000), Ok(()));
+    assert_eq!(unjudged(&throttles, a, 1000), Err(2000));
+    assert_eq!(unjudged(&throttles, client("192.0.2.2"), 0), Ok(()));
+    assert_eq!(throttles.sizes(), [0, 0, 0, 0, 0]);
+    assert_eq!(throttles.provider_clients(), 2);
+    assert_eq!(throttles.sweep(HOUR_MS), 1);
+    assert_eq!(throttles.sweep(1000 + HOUR_MS), 1);
+    assert_eq!(throttles.provider_clients(), 0);
+}
+
+#[test]
+fn a_verdict_ends_the_count_of_the_calls_and_a_hang_up_does_not() {
+    let throttles = Throttles::default();
+    let a = client("192.0.2.1");
+    // Any number of calls that are judged leaves nothing behind.
+    for _ in 0..50 {
+        throttles.reserve_provider(a, 0).unwrap().judged();
+    }
+    assert_eq!(throttles.provider_clients(), 0);
+    // One that is dropped counts, one that was never made does not, and forgets nothing.
+    for _ in 0..20 {
+        drop(throttles.reserve_provider(a, 0).unwrap());
+    }
+    throttles.reserve_provider(a, 0).unwrap().refund();
+    let last = throttles.reserve_provider(a, 0).unwrap();
+    // Those that are running count too.
+    assert_eq!(unjudged(&throttles, a, 0), Err(1000));
+    last.judged();
+    assert_eq!(throttles.provider_clients(), 0);
+    // A call counts from when it failed, not from when it began.
+    for _ in 0..20 {
+        assert_eq!(unjudged(&throttles, a, 0), Ok(()));
+    }
+    throttles.reserve_provider(a, 0).unwrap().failed(5000);
+    assert_eq!(unjudged(&throttles, a, 5000), Err(1000));
+}
+
 /// #373: what no key can open is tried six times, then after a wait that doubles up to a minute, for
 /// each account on its own.
 #[test]

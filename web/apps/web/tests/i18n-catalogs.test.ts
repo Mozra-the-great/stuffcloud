@@ -64,6 +64,9 @@ function scopeNameOf(path: string): string | undefined {
   if (parts[0] === 'account' && (parts[1] === 'tokens' || parts[1] === 'desk')) {
     return 'pages/tokens';
   }
+  if (parts[0] === 'account' && parts[1] === 'provider') {
+    return 'pages/provider';
+  }
   if (parts[0] === 'account' && parts[1] === 'data') {
     return 'pages/data';
   }
@@ -154,6 +157,7 @@ describe('tool catalogues', () => {
     expect(names).toContain('pages/account');
     expect(names).toContain('pages/second-factor');
     expect(names).toContain('pages/passkeys');
+    expect(names).toContain('pages/provider');
     expect(names).toContain('pages/admin');
   });
 

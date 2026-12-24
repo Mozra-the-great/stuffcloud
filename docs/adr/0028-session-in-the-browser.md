@@ -102,6 +102,20 @@ Decision 7 left no query but a dry run. The admin area has two lists that the se
 
 What an admin types into such a search is about accounts and the log of the instance, never a file; the content rule holds there too.
 
+## Addendum: the way back from a provider (2026-12-24, #36)
+
+A login through a provider (ADR 0043) leaves the app and comes back with a page load, which decisions 2, 5 and 7 did not think of:
+
+- **One entry in the storage of the tab.** `stuffcloud.provider-next` in `sessionStorage` is the path to go on to after the login, and
+  nothing else: no `state`, code, ticket or name. The page `/login/oidc` takes and removes it before anything else, and checks it like
+  `next` in an address. Without a storage the target is `/account`.
+- **The answer leaves the address first.** `/login/oidc` reads `state`, `code`, `iss` and `error`, takes them out of the address
+  and the history entry with `replaceState`, and only then sends them. They and the ticket for the choice of a name are in memory only. The
+  text of an error is never shown: somebody else wrote it.
+- **`next` never leads to `/login/oidc`**, like it never leads to the login page.
+- **The privacy check knows that address.** A page load of `/login/oidc` may carry exactly those four parameters, each once and of the form the mock
+  uses. The provider writes that address, never a page.
+
 ## Addendum: another account in another tab (2026-12-24, #453)
 
 "The next request of the other tab finds out" was not enough: when somebody else had signed in in another tab, the repeated write went to
@@ -113,7 +127,7 @@ their account. What is confirmed on a page is meant for the account the page sho
 - **The page hears that its session has ended**, which is true for its account, and does what it does then: it asks anew, some by way of the
   sign-in page, which leads back at once. The question that finds another account says so in a message with both names.
 - **A sign-out does not end the session of somebody else.**
-- **What is about no account goes with any session**: signing in, registering, a reset link (`writeAsAnybody`).
+- **What is about no account goes with any session**: signing in (through a provider too), registering, a reset link (`writeAsAnybody`).
 - *Telling the tabs about each other* (a `BroadcastChannel`) would be faster, not safer: a message can come late or never. Not done.
 
 One gap stays: an account that was deleted and made again with the same login name looks the same to the store. For the deletion the

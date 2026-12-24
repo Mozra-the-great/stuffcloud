@@ -1045,7 +1045,7 @@ async fn an_account_without_an_address_or_a_mailer_still_counts_and_answers_the_
 }
 
 /// Waits (at most two seconds) until the metrics text has `line`.
-async fn until_metric(app: &TestApp, line: &str) {
+pub(crate) async fn until_metric(app: &TestApp, line: &str) {
     for _ in 0..400 {
         if metrics(app).await.contains(line) {
             return;

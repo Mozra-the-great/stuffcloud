@@ -124,10 +124,10 @@ fn delete<T: Writable + Serialize + ToSchema>(
 }
 
 /// The option of `put` besides `--dry-run`, like the parameter of the API.
-const PARAMETERS: [Parameter; 1] = [Parameter::new("managed", "true or false")];
+pub(crate) const PARAMETERS: [Parameter; 1] = [Parameter::new("managed", "true or false")];
 
 /// The value of `--managed`.
-fn mark(filters: &[(&str, &str)]) -> Result<Option<bool>, CommandError> {
+pub(crate) fn mark(filters: &[(&str, &str)]) -> Result<Option<bool>, CommandError> {
     match filters {
         [] => Ok(None),
         [(_managed, "true")] => Ok(Some(true)),
@@ -137,7 +137,7 @@ fn mark(filters: &[(&str, &str)]) -> Result<Option<bool>, CommandError> {
 }
 
 /// Reads the document, at most as much as the API takes by default.
-fn document(input: &mut dyn Read) -> Result<Zeroizing<Vec<u8>>, CommandError> {
+pub(crate) fn document(input: &mut dyn Read) -> Result<Zeroizing<Vec<u8>>, CommandError> {
     let mut bytes = Zeroizing::new(Vec::new());
     let limit = u64::try_from(DEFAULT_MAX_BODY_BYTES).unwrap_or(u64::MAX);
     let _read = input

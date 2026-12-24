@@ -1,0 +1,457 @@
+//! Zones over the API (H-02, ADR 0047), end to end: the conventions of a resource, every write that would strand
+//! sites, who may do what with which credential, and what `meta` says of the names that follow from the
+//! configuration. The app of the tests is at `app.example.com`.
+
+use axum::http::Method;
+use serde_json::{Value, json};
+use stuffcloud_core::Subdomain;
+use stuffcloud_core::hosting::Visibility;
+use stuffcloud_core::session::Role;
+use stuffcloud_core::zone::{Domain, Zone};
+use stuffcloud_db::{NewSite, SiteCreation, SiteHost, SiteName, WriteContext};
+
+use crate::common::{Browser, EPOCH, Policy, Reply, TestApp, bearer};
+
+const ZONES: &str = "/api/v1/zones";
+const ORG: &str = "/api/v1/zones/example.org";
+const COM: &str = "/api/v1/zones/example.com";
+
+/// The default document with some fields changed.
+fn zone(changes: &Value) -> Value {
+    let mut document = serde_json::to_value(Zone::default()).unwrap();
+    for (field, value) in changes.as_object().unwrap() {
+        document[field] = value.clone();
+    }
+    document
+}
+
+/// An instance with an admin who is logged in, and the account `alice`.
+struct Scene {
+    app: TestApp,
+    admin: Browser,
+    alice: i64,
+}
+
+impl Scene {
+    fn new() -> Self {
+        let app = TestApp::frozen(Policy::Production);
+        let admin = app.login("root", Role::Admin);
+        let alice = app.login("alice", Role::User).session.user.id;
+        Self { app, admin, alice }
+    }
+
+    async fn send(
+        &self,
+        method: Method,
+        path: &str,
+        extra: &[(&str, &str)],
+        body: Option<&Value>,
+    ) -> Reply {
+        let mut headers = self.admin.write_headers();
+        headers.extend(
+            extra
+                .iter()
+                .map(|(name, value)| ((*name).to_owned(), (*value).to_owned())),
+        );
+        self.app.call(method, path, &headers, body).await
+    }
+
+    async fn put(&self, path: &str, changes: &Value) -> Reply {
+        self.send(Method::PUT, path, &[], Some(&zone(changes)))
+            .await
+    }
+
+    /// A `PUT` that has to go ahead.
+    async fn put_ok(&self, path: &str, changes: &Value) -> Value {
+        let reply = self.put(path, changes).await;
+        assert!(
+            matches!(reply.status.as_u16(), 200 | 201),
+            "{}",
+            reply.text()
+        );
+        reply.json()
+    }
+
+    async fn delete(&self, path: &str) -> Reply {
+        self.send(Method::DELETE, path, &[], None).await
+    }
+
+    async fn get(&self, path: &str) -> Reply {
+        self.app
+            .call(Method::GET, path, &self.admin.read_headers(), None)
+            .await
+    }
+
+    /// Makes the site `name` of `alice` in the zone `domain`.
+    fn site(&self, domain: &str, name: &str, visibility: Visibility) {
+        let created = self
+            .app
+            .db
+            .create_site(
+                &NewSite {
+                    zone: &Domain::parse(domain).unwrap(),
+                    name: SiteName::Chosen(&Subdomain::parse(name).unwrap()),
+                    visibility,
+                    app_host: "app.example.com",
+                },
+                &SiteHost::Session {
+                    user_id: self.alice,
+                },
+                &WriteContext {
+                    now: EPOCH,
+                    actor: None,
+                    dry_run: false,
+                },
+            )
+            .unwrap();
+        assert!(matches!(created, SiteCreation::Created { .. }));
+    }
+
+    /// The audit rows about zones: action and key.
+    fn rows(&self) -> Vec<String> {
+        let log = self.app.db.audit_log().unwrap().into_iter();
+        log.filter(|row| row.kind == "zone")
+            .map(|row| {
+                let session = format!("user:{}/session", self.admin.session.user.id);
+                assert_eq!(row.actor, Some(session));
+                format!("{} {}", row.action, row.key)
+            })
+            .collect()
+    }
+}
+
+#[tokio::test]
+async fn a_zone_follows_the_conventions_of_a_resource() {
+    let scene = Scene::new();
+    assert_eq!(scene.get(ZONES).await.json(), json!({"zones": []}));
+    scene.get(ORG).await.assert_problem(404, "not-found");
+    scene.delete(ORG).await.assert_problem(404, "not-found");
+
+    let settings = json!({
+        "sub_level": "web",
+        "hosting_accounts": ["root", "alice"],
+        "reserved_names": ["vault", "auth"],
+        "dns_provider": "example-dns",
+    });
+    let dry = scene.put(&format!("{ORG}?dry_run=true"), &settings).await;
+    assert_eq!(dry.status, 200, "{}", dry.text());
+    assert_eq!(dry.json()["result"], "created");
+    assert_eq!(dry.json()["dry_run"], true);
+    scene.get(ORG).await.assert_problem(404, "not-found");
+    assert_eq!(scene.rows(), [""; 0]);
+
+    let created = scene.put(ORG, &settings).await;
+    assert_eq!(created.status, 201, "{}", created.text());
+    let etag = created.header("etag").unwrap().to_owned();
+    assert_eq!(dry.header("etag"), Some(etag.as_str()));
+    let written = created.json();
+    assert_eq!(written["result"], "created");
+    assert_eq!(written["dry_run"], false);
+    let resource = &written["resource"];
+    assert_eq!(resource["hosting_accounts"], json!(["alice", "root"]));
+    assert_eq!(resource["reserved_names"], json!(["auth", "vault"]));
+    let meta = &resource["meta"];
+    assert_eq!(meta.pointer("/domain"), Some(&json!("example.org")));
+    assert_eq!(meta["site_base"], "web.example.org");
+    assert_eq!(meta["derived_names"], json!([]));
+    assert_eq!(meta["etag"], etag.as_str());
+    assert_eq!(meta["created_at"], meta["updated_at"]);
+    assert!(meta.get("managed").is_none());
+
+    let read = scene.get(ORG).await;
+    assert_eq!(read.status, 200);
+    assert_eq!(read.header("etag"), Some(etag.as_str()));
+    assert_eq!(&read.json(), resource);
+    // What was read, sent back, changes nothing; so does another order.
+    let same = scene
+        .send(Method::PUT, ORG, &[("if-match", &etag)], Some(&read.json()))
+        .await;
+    assert_eq!(same.status, 200, "{}", same.text());
+    assert_eq!(same.json()["result"], "unchanged");
+    assert_eq!(same.json()["diff"], json!([]));
+    assert_eq!(
+        scene.put(ORG, &settings).await.json()["result"],
+        "unchanged"
+    );
+    assert_eq!(scene.rows(), ["created example.org"]);
+
+    let mut off = settings.clone();
+    off["enabled"] = json!(false);
+    let stale = [("if-match", "\"stale\"")];
+    let refused = scene
+        .send(Method::PUT, ORG, &stale, Some(&zone(&off)))
+        .await;
+    refused.assert_problem(412, "precondition-failed");
+    let only_new = [("if-none-match", "*")];
+    let refused = scene
+        .send(Method::PUT, ORG, &only_new, Some(&zone(&off)))
+        .await;
+    refused.assert_problem(412, "precondition-failed");
+    let updated = scene
+        .send(
+            Method::PUT,
+            &format!("{ORG}?managed=true"),
+            &[("if-match", &etag)],
+            Some(&zone(&off)),
+        )
+        .await;
+    assert_eq!(updated.status, 200, "{}", updated.text());
+    assert_eq!(
+        updated.json()["diff"],
+        json!([
+            {"pointer": "/enabled", "before": true, "after": false},
+            {"pointer": "/meta/managed", "before": false, "after": true},
+        ])
+    );
+    assert_eq!(updated.json()["resource"]["meta"]["managed"], true);
+
+    let list = scene.get(ZONES).await.json();
+    assert_eq!(list["zones"], json!([updated.json()["resource"]]));
+
+    let refused = scene.send(Method::DELETE, ORG, &stale, None).await;
+    refused.assert_problem(412, "precondition-failed");
+    let dry = scene.delete(&format!("{ORG}?dry_run=true")).await;
+    assert_eq!(dry.json()["dry_run"], true);
+    let deleted = scene.delete(ORG).await;
+    assert_eq!(deleted.status, 200);
+    assert_eq!(deleted.json()["result"], "deleted");
+    assert_eq!(deleted.json()["dry_run"], false);
+    assert_eq!(deleted.json()["diff"], dry.json()["diff"]);
+    assert!(deleted.json().get("resource").is_none());
+    scene.get(ORG).await.assert_problem(404, "not-found");
+    assert_eq!(
+        scene.rows(),
+        [
+            "created example.org",
+            "updated example.org",
+            "managed.set example.org",
+            "deleted example.org",
+            "managed.cleared example.org",
+        ]
+    );
+}
+
+#[tokio::test]
+async fn a_wrong_request_is_refused_with_its_reason() {
+    let scene = Scene::new();
+    for key in [
+        "example",
+        "Example.org",
+        "192.0.2.1",
+        "example.org.",
+        "*.example.org",
+    ] {
+        let path = format!("{ZONES}/{key}");
+        let refused = scene.put(&path, &json!({})).await;
+        let problem = refused.problem(400, "bad-request");
+        let detail = problem["detail"].as_str().unwrap();
+        assert!(
+            detail.starts_with(&format!("{key:?} is not the domain of a zone: ")),
+            "{detail}"
+        );
+        scene.get(&path).await.assert_problem(404, "not-found");
+        scene.delete(&path).await.assert_problem(404, "not-found");
+    }
+    for query in ["dry_run=yes", "managed=1", "force=true"] {
+        let refused = scene.put(&format!("{ORG}?{query}"), &json!({})).await;
+        refused.assert_problem(400, "bad-request");
+    }
+    let refused = scene.delete(&format!("{ORG}?managed=true")).await;
+    refused.assert_problem(400, "bad-request");
+
+    // Several fields at once, and each unknown account at its place in the document that was sent.
+    let refused = scene
+        .put(
+            ORG,
+            &json!({"sub_level": "a.b", "reserved_names": ["ok-name", "x"]}),
+        )
+        .await;
+    let pointers: Vec<Value> = refused.problem(422, "validation-failed")["errors"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|error| error["pointer"].clone())
+        .collect();
+    assert_eq!(pointers, ["/sub_level", "/reserved_names/1"]);
+    let refused = scene
+        .put(ORG, &json!({"hosting_accounts": ["zoe", "alice", "bert"]}))
+        .await;
+    assert_eq!(
+        refused.problem(422, "validation-failed")["errors"],
+        json!([
+            {
+                "pointer": "/hosting_accounts/0",
+                "code": "invalid_value",
+                "detail": "no account has the login name \"zoe\"",
+            },
+            {
+                "pointer": "/hosting_accounts/2",
+                "code": "invalid_value",
+                "detail": "no account has the login name \"bert\"",
+            },
+        ])
+    );
+    // With the domain it would be too long for the names of sites.
+    let long = format!("{}.{}.{}", "a".repeat(63), "b".repeat(63), "c".repeat(60));
+    let refused = scene
+        .put(&format!("{ZONES}/{long}"), &json!({"sub_level": "web"}))
+        .await;
+    assert_eq!(
+        refused.problem(422, "validation-failed")["errors"][0]["pointer"],
+        "/sub_level"
+    );
+    let text = [("content-type", "text/plain")];
+    let mut headers = scene.admin.write_headers();
+    headers.extend(text.map(|(name, value)| (name.to_owned(), value.to_owned())));
+    let refused = scene.app.call(Method::PUT, ORG, &headers, None).await;
+    refused.assert_problem(415, "unsupported-media-type");
+    assert_eq!(scene.rows(), [""; 0]);
+}
+
+/// What the app address and nested zones reserve is in `meta`, in both zones, and follows each change.
+#[tokio::test]
+async fn meta_names_what_follows_from_the_configuration() {
+    let scene = Scene::new();
+    let of_app = json!({"name": "app", "from": "app", "address": "app.example.com"});
+    let created = scene.put_ok(COM, &json!({})).await;
+    assert_eq!(
+        created["resource"]["meta"]["derived_names"],
+        json!([of_app])
+    );
+    let _nested = scene
+        .put_ok(
+            &format!("{ZONES}/web.example.com"),
+            &json!({"enabled": false}),
+        )
+        .await;
+    let of_zone = json!({"name": "web", "from": "zone", "address": "web.example.com"});
+    let list = scene.get(ZONES).await.json();
+    assert_eq!(
+        list["zones"][0]["meta"]["derived_names"],
+        json!([of_app, of_zone])
+    );
+    assert_eq!(list["zones"][1]["meta"]["derived_names"], json!([]));
+
+    // Two zones with one site base: refused, whichever comes second.
+    let refused = scene.put(COM, &json!({"sub_level": "web"})).await;
+    assert_eq!(
+        refused.problem(409, "conflict")["detail"],
+        "the zone \"web.example.com\" already has the same site base"
+    );
+    // The own old site base reserves nothing in the plan of the new one.
+    let _moved = scene.put_ok(ORG, &json!({"sub_level": "web"})).await;
+    let plan = scene
+        .put_ok(&format!("{ORG}?dry_run=true"), &json!({}))
+        .await;
+    assert_eq!(plan["resource"]["meta"]["site_base"], "example.org");
+    assert_eq!(plan["resource"]["meta"]["derived_names"], json!([]));
+}
+
+/// SPEC 10.3: each write that would strand a site is refused with the site, in a dry run too, and nothing
+/// is written.
+#[tokio::test]
+async fn a_write_that_would_strand_sites_lists_them() {
+    let scene = Scene::new();
+    let open = json!({"public_sites": true});
+    let _zone = scene.put_ok(ORG, &open).await;
+    scene.site("example.org", "garden", Visibility::Public);
+    let before = scene.get(ORG).await.json();
+    let nested = format!("{ZONES}/garden.example.org");
+    let below = format!("{ZONES}/a.garden.example.org");
+    let cases = [
+        (
+            ORG,
+            json!({"public_sites": true, "sub_level": "web"}),
+            "sub_level",
+        ),
+        (ORG, json!({}), "public_sites"),
+        (
+            ORG,
+            json!({"public_sites": true, "reserved_names": ["garden"]}),
+            "reserved_name",
+        ),
+        (nested.as_str(), json!({}), "nested_zone"),
+        (below.as_str(), json!({}), "nested_zone"),
+    ];
+    let expected = |reason: &str| {
+        json!({
+            "total": 1,
+            "sites": [{
+                "address": "garden.example.org",
+                "zone": "example.org",
+                "name": "garden",
+                "visibility": "public",
+                "reason": reason,
+            }],
+        })
+    };
+    for (path, changes, reason) in cases {
+        for query in ["", "?dry_run=true"] {
+            let refused = scene.put(&format!("{path}{query}"), &changes).await;
+            let problem = refused.problem(409, "stranded-sites");
+            assert_eq!(problem["affected_sites"], expected(reason), "{path}");
+        }
+    }
+    for query in ["", "?dry_run=true"] {
+        let refused = scene.delete(&format!("{ORG}{query}")).await;
+        let problem = refused.problem(409, "stranded-sites");
+        assert_eq!(problem["affected_sites"], expected("zone_deleted"));
+    }
+    // The list of the whole instance is a settings group.
+    let refused = scene
+        .send(
+            Method::PUT,
+            "/api/v1/settings/reserved-names",
+            &[],
+            Some(&json!({"names": ["garden"]})),
+        )
+        .await;
+    let problem = refused.problem(409, "stranded-sites");
+    assert_eq!(problem["affected_sites"], expected("reserved_name"));
+    assert_eq!(scene.get(ORG).await.json(), before);
+    assert_eq!(scene.rows(), ["created example.org"]);
+
+    // Switching off and letting nobody host strand nothing.
+    let off = json!({"public_sites": true, "enabled": false, "hosting_roles": []});
+    assert_eq!(scene.put_ok(ORG, &off).await["result"], "updated");
+}
+
+/// Zones are for admins and for tokens with the scope; a token writes without a step-up, so that automation can.
+#[tokio::test]
+async fn only_admins_and_their_tokens_get_to_zones() {
+    let scene = Scene::new();
+    let _zone = scene.put_ok(ORG, &json!({})).await;
+    let app = &scene.app;
+    let body = zone(&json!({"enabled": false}));
+    let reader = app.service_token("reader", Role::Admin, &["admin:zones:read"]);
+    let writer = app.service_token("writer", Role::Admin, &["admin:zones:write"]);
+    let other = app.service_token("other", Role::Admin, &["admin:settings:write"]);
+    // The scope does not help without the role.
+    let weak = app.service_token("weak", Role::Moderator, &["admin:zones:write"]);
+    let user = app.login("bob", Role::User);
+    let moderator = app.login("mod", Role::Moderator);
+    let callers = [
+        (user.write_headers(), 403, 403),
+        (moderator.write_headers(), 403, 403),
+        (vec![bearer(&weak)], 403, 403),
+        (vec![bearer(&other)], 403, 403),
+        (vec![bearer(&reader)], 200, 403),
+        (vec![bearer(&writer)], 200, 200),
+        (scene.admin.write_headers(), 200, 200),
+    ];
+    for (index, (headers, read, write)) in callers.iter().enumerate() {
+        for path in [ZONES, ORG] {
+            let reply = app.call(Method::GET, path, headers, None).await;
+            assert_eq!(reply.status, *read, "{index} {path}");
+        }
+        let path = format!("{ORG}?dry_run=true");
+        let reply = app.call(Method::PUT, &path, headers, Some(&body)).await;
+        assert_eq!(reply.status, *write, "{index}: {}", reply.text());
+        let reply = app.call(Method::DELETE, &path, headers, None).await;
+        assert_eq!(reply.status, *write, "{index}: {}", reply.text());
+    }
+    app.get(ZONES).await.assert_problem(401, "unauthenticated");
+    app.put_json(ORG, &body, &[])
+        .await
+        .assert_problem(401, "unauthenticated");
+}

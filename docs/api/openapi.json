@@ -8652,6 +8652,432 @@
         }
       }
     },
+    "/api/v1/zones": {
+      "get": {
+        "tags": [
+          "zones"
+        ],
+        "summary": "`GET /api/v1/zones`.",
+        "operationId": "listZones",
+        "responses": {
+          "200": {
+            "description": "Every zone, by domain",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ZoneList"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The account or token lacks the permission admin:zones:read",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/zones/{domain}": {
+      "get": {
+        "tags": [
+          "zones"
+        ],
+        "summary": "`GET /api/v1/zones/{domain}`.",
+        "operationId": "getZone",
+        "parameters": [
+          {
+            "name": "domain",
+            "in": "path",
+            "description": "The domain of the zone in lower case: at least two labels, `xn--` for other scripts.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "example": "example.org"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The zone",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ZoneDocument"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The account or token lacks the permission admin:zones:read",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such zone",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "zones"
+        ],
+        "summary": "`PUT /api/v1/zones/{domain}`.",
+        "operationId": "putZone",
+        "parameters": [
+          {
+            "name": "domain",
+            "in": "path",
+            "description": "The domain of the zone in lower case: at least two labels, `xn--` for other scripts.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "example": "example.org"
+          },
+          {
+            "name": "dry_run",
+            "in": "query",
+            "description": "Validate and report the diff, change nothing",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "managed",
+            "in": "query",
+            "description": "Set or clear the mark \"managed as code\"; absent: keep it",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "description": "Write only if the current ETag matches",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "If-None-Match",
+            "in": "header",
+            "description": "`*`: create only",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "description": "The CSRF token from GET /api/v1/auth/session (required for browser sessions)",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "requestBody": {
+          "description": "The full writable shape; a `meta` member is ignored",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Zone"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Updated or unchanged (or a dry run)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ZoneWritten"
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "Created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ZoneWritten"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Malformed body, header or query, or the key is not a domain",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The account or token lacks the permission admin:zones:write, or the Origin or CSRF check failed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Another zone has the same site base (conflict), or sites are in the way of the change (stranded-sites, with the list of them)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
+            "description": "If-Match / If-None-Match failed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Body too large",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Body is not JSON",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid fields, also a login name in `hosting_accounts` that no account has",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "zones"
+        ],
+        "summary": "`DELETE /api/v1/zones/{domain}`.",
+        "operationId": "deleteZone",
+        "parameters": [
+          {
+            "name": "domain",
+            "in": "path",
+            "description": "The domain of the zone in lower case: at least two labels, `xn--` for other scripts.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "example": "example.org"
+          },
+          {
+            "name": "dry_run",
+            "in": "query",
+            "description": "Report what would be deleted, change nothing",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "description": "Delete only if the current ETag matches",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "If-None-Match",
+            "in": "header",
+            "description": "Delete only if the current ETag does not match",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "description": "The CSRF token from GET /api/v1/auth/session (required for browser sessions)",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Deleted (or a dry run). Names of deleted sites stay held for their last owners",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ZoneWritten"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Malformed header or query",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The account or token lacks the permission admin:zones:write, or the Origin or CSRF check failed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such zone",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The zone has sites (stranded-sites, with the list of them); switch it off instead, or delete them first",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
+            "description": "If-Match / If-None-Match failed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/healthz": {
       "get": {
         "tags": [
@@ -9556,6 +9982,39 @@
             "format": "int64",
             "description": "API tokens: those of the account and what they made, also for other accounts.",
             "minimum": 0
+          }
+        }
+      },
+      "DerivedFrom": {
+        "type": "string",
+        "description": "What a derived name leads to.",
+        "enum": [
+          "app",
+          "zone"
+        ]
+      },
+      "DerivedName": {
+        "type": "object",
+        "description": "A name nobody can take in a zone, because something else lives at it or below it. Computed when it\nis needed and never stored.",
+        "required": [
+          "name",
+          "from",
+          "address"
+        ],
+        "properties": {
+          "address": {
+            "type": "string",
+            "description": "The address of that: of the app, or the site base of the other zone.",
+            "example": "stuff.example.org"
+          },
+          "from": {
+            "$ref": "#/components/schemas/DerivedFrom",
+            "description": "What it leads to."
+          },
+          "name": {
+            "type": "string",
+            "description": "The reserved name.",
+            "example": "stuff"
           }
         }
       },
@@ -13267,6 +13726,195 @@
             "description": "What happened (or would happen) to each stored secret; absent when none was touched. A new\nvalue is always `set` or `replaced`, never compared with the stored one."
           }
         }
+      },
+      "Zone": {
+        "type": "object",
+        "description": "The writable shape of a zone (`PUT /api/v1/zones/{domain}`): its settings (SPEC 5.2). The domain\nis the key and not a field.\n\nThe three lists are sets: their order means nothing, and they are stored sorted\n([`Zone::canonical`]).",
+        "required": [
+          "sub_level",
+          "enabled",
+          "hosting_roles",
+          "hosting_accounts",
+          "anonymous_hosting",
+          "public_sites",
+          "reserved_names",
+          "interstitial",
+          "dns_provider"
+        ],
+        "properties": {
+          "anonymous_hosting": {
+            "type": "boolean",
+            "description": "Whether anonymous clients may create sites here. Such a site is always internal and temporary."
+          },
+          "dns_provider": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The name of the DNS provider in the deployment configuration that proves the domain for its\ncertificate. Only this name is stored, never credentials, and the app does nothing with it.",
+            "example": "example-dns"
+          },
+          "enabled": {
+            "type": "boolean",
+            "description": "A disabled zone serves nothing and accepts no new sites. Its sites and names stay."
+          },
+          "hosting_accounts": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "description": "Login names of the only accounts that may create sites here, whatever their role (\"trusted\naccounts only\"); an empty list means nobody. `null`: `hosting_roles` decides. A deleted\naccount leaves the list.",
+            "example": null
+          },
+          "hosting_roles": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Role"
+            },
+            "description": "The roles that may create sites here; not used while `hosting_accounts` is a list."
+          },
+          "interstitial": {
+            "type": "boolean",
+            "description": "Whether visitors of a public site see a warning page first."
+          },
+          "public_sites": {
+            "type": "boolean",
+            "description": "Whether the owner of a site may make it public. It cannot be switched off while there are public\nsites."
+          },
+          "reserved_names": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Names nobody can take in this zone, on top of the built-in and the instance-wide ones; those\nmay be repeated here.",
+            "example": [
+              "auth",
+              "vault"
+            ]
+          },
+          "sub_level": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "One label between the names of the sites and the domain: with `web`, sites are\n`<name>.web.example.com` and the rest of the domain stays untouched. `null`: sites are directly below\nthe domain. It cannot change while the zone has sites.",
+            "example": "web"
+          }
+        },
+        "additionalProperties": false
+      },
+      "ZoneDocument": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/Zone",
+            "description": "The settings."
+          },
+          {
+            "type": "object",
+            "required": [
+              "meta"
+            ],
+            "properties": {
+              "meta": {
+                "$ref": "#/components/schemas/ZoneMeta",
+                "description": "Read-only facts; ignored when the document is sent back with `PUT`."
+              }
+            }
+          }
+        ],
+        "description": "A zone as `GET` returns it: the writable shape plus `meta`."
+      },
+      "ZoneList": {
+        "type": "object",
+        "description": "`GET /api/v1/zones`.",
+        "required": [
+          "zones"
+        ],
+        "properties": {
+          "zones": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ZoneDocument"
+            },
+            "description": "Every zone, by domain."
+          }
+        }
+      },
+      "ZoneMeta": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/ResourceMeta",
+            "description": "What every resource has."
+          },
+          {
+            "type": "object",
+            "required": [
+              "domain",
+              "site_base",
+              "derived_names"
+            ],
+            "properties": {
+              "derived_names": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/DerivedName"
+                },
+                "description": "The names nobody can take here, because the app or the site base of another zone is there or below. They\nfollow from the configuration and cannot be changed here."
+              },
+              "domain": {
+                "type": "string",
+                "description": "The key of the resource.",
+                "example": "example.org"
+              },
+              "site_base": {
+                "type": "string",
+                "description": "What the names of its sites are directly below.",
+                "example": "web.example.org"
+              }
+            }
+          }
+        ],
+        "description": "The read-only facts of a zone."
+      },
+      "ZoneWritten": {
+        "type": "object",
+        "description": "The answer to a write of a zone.",
+        "required": [
+          "result",
+          "dry_run",
+          "diff"
+        ],
+        "properties": {
+          "diff": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FieldChange"
+            },
+            "description": "Every field that changed (or would change)."
+          },
+          "dry_run": {
+            "type": "boolean",
+            "description": "Whether this was a dry run (then nothing was changed)."
+          },
+          "resource": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ZoneDocument",
+                "description": "The zone after the write; absent after a delete."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "result": {
+            "$ref": "#/components/schemas/WriteChange",
+            "description": "What happened."
+          }
+        }
       }
     }
   },
@@ -13290,6 +13938,10 @@
     {
       "name": "admin",
       "description": "Administration: the accounts of persons, the audit log, invitations, reset links, every account's API tokens, service accounts and the state of the stored secrets (SPEC 6, 10.2 and 10.4)"
+    },
+    {
+      "name": "zones",
+      "description": "The zones that sites are hosted on: who may host there, with which visibility, and reserved names (SPEC 5.2 and 10.3, ADR 0047)"
     },
     {
       "name": "settings",

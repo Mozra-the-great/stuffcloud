@@ -142,6 +142,8 @@ pub struct DeletedJob {
     pub login: String,
     /// When it was deleted (Unix milliseconds).
     pub at: i64,
+    /// Whether the mail says that service accounts stay.
+    pub service_accounts: bool,
 }
 
 /// What the queue of the notices holds.
@@ -385,11 +387,15 @@ async fn working_settings(state: &AppState) -> Option<Smtp> {
 }
 
 /// Starts an attempt for the changes whose mail is due, and returns when each has started. While mail is not set up
-/// (or its stored password does not open), they stay where they are.
+/// (or its stored password does not open), they stay where they are until they are too old. That is a failure to
+/// report at once, unless nobody has set up mail: then nobody expects one (#445).
 async fn notify_once(state: &AppState, delivery: &Delivery, round: Round) {
-    if working_settings(state).await.is_none() {
+    let Ok(setup) = smtp_settings(state).await else {
         return;
-    }
+    };
+    let works = setup
+        .as_ref()
+        .is_some_and(|setup| setup.blocked(state.vault()).is_none());
     let limit = match round {
         Round::First => NOTICES_AT_ONCE,
         Round::Again => NOTICE_RETRIES_AT_ONCE,
@@ -397,12 +403,20 @@ async fn notify_once(state: &AppState, delivery: &Delivery, round: Round) {
     let now = state.now_millis();
     // A failure is logged by `db`; the changes are still there the next time.
     let Ok((expired, due)) = state
-        .db(move |db| Ok((db.expire_notices(now)?, db.due_notices(round, limit, now)?)))
+        .db(move |db| {
+            let expired = db.expire_notices(now)?;
+            let due = if works {
+                db.due_notices(round, limit, now)?
+            } else {
+                Vec::new()
+            };
+            Ok((expired, due))
+        })
         .await
     else {
         return;
     };
-    if expired > 0 {
+    if setup.is_some() && expired > 0 {
         for _ in 0..expired {
             state.metrics().record_mail(RESULT_EXPIRED);
         }
@@ -818,6 +832,7 @@ fn deleted_mail(state: &AppState, smtp: &Smtp, job: DeletedJob) -> Option<Prepar
         at: &at,
         app: &state.auth().app_origin.to_string(),
         login: &job.login,
+        service_accounts: job.service_accounts,
     }
     .render_bilingual();
     let prepared = prepare(smtp, job.to, rendered)?;
@@ -1002,6 +1017,7 @@ async fn handle_reset(
 #[cfg(test)]
 mod tests {
     use std::io::Write as _;
+    use std::pin::pin;
     use std::sync::Mutex;
 
     use stuffcloud_core::account::Login;
@@ -1251,6 +1267,7 @@ mod tests {
                 to: Email::parse("alice@example.org").unwrap(),
                 login: "alice".to_owned(),
                 at: 0,
+                service_accounts: false,
             })
             .unwrap();
         until(|| recording.sent().len() == 1).await;
@@ -1629,8 +1646,8 @@ mod tests {
         assert!(mail.message_id.starts_with('<') && mail.message_id.ends_with("@example.com>"));
         assert_eq!(mail.message_id.len(), 1 + 64 + "@example.com>".len());
         until(|| metrics_of(&state).contains(&counter("sent", 1))).await;
+        until(|| log.text().contains("mail delivered")).await;
         let text = log.text();
-        assert!(text.contains("mail delivered"), "{text}");
         for fragment in [
             "alice",
             "example.org",
@@ -1762,8 +1779,8 @@ mod tests {
         let token = token.lines().next().unwrap();
         assert_eq!(token.len(), 64);
         assert!(!mail.message_id.contains(token));
+        until(|| log.text().contains("mail delivered")).await;
         let text = log.text();
-        assert!(text.contains("mail delivered"), "{text}");
         for fragment in [
             "alice",
             "example.org",
@@ -1858,8 +1875,8 @@ mod tests {
             state.mailer().submit(job(name, Language::En)).unwrap();
         }
         until(|| recording.sent().len() == 1).await;
+        until(|| metrics_of(&state).contains(&counter("retry", 4))).await;
         assert_eq!(recording.attempts(), 5);
-        assert!(metrics_of(&state).contains(&counter("retry", 4)));
     }
 
     fn person(state: &AppState, name: &str, domain: &str) -> i64 {
@@ -1968,10 +1985,10 @@ mod tests {
             .unwrap();
         until(|| to_alice(&recording) == (1, 2)).await;
         assert_eq!(recording.attempts(), 2 * strangers + 3);
-        // And no place is held while they wait.
+        // And no place is held while they wait. The last mail gives its place back a moment after it was sent.
         for lane in [&delivery.resets, &delivery.notices] {
-            assert_eq!(lane.first.available_permits(), FIRST_AT_ONCE);
-            assert_eq!(lane.again.available_permits(), RETRIES_AT_ONCE);
+            until(|| lane.first.available_permits() == FIRST_AT_ONCE).await;
+            until(|| lane.again.available_permits() == RETRIES_AT_ONCE).await;
         }
     }
 
@@ -2103,43 +2120,91 @@ mod tests {
     /// ADR 0045: the changes of an account go with it, also one whose mail already waits for its place.
     #[tokio::test]
     async fn a_change_that_waits_for_its_place_goes_with_its_account() {
-        let log = capture();
         let recording = Recording::new();
-        let (state, delivery) = worker_with(&log, Arc::new(recording.clone()), Vec::new());
-        let places = u32::try_from(FIRST_AT_ONCE).unwrap();
-        let taken = delivery.notices.first.acquire_many(places).await.unwrap();
+        let (state, delivery) = at_rest(vault(&[("k1", 1)]), &recording);
         store(&state, &smtp());
         let alice = person(&state, "alice", "example.org");
         change(&state, alice);
-        tokio::time::sleep(Duration::from_millis(50)).await;
         let db = state.database();
+        let mut due = db.due_notices(Round::First, 8, state.now_millis()).unwrap();
+        let notice = due.pop().unwrap();
+        let places = u32::try_from(FIRST_AT_ONCE).unwrap();
+        let taken = delivery.notices.first.acquire_many(places).await.unwrap();
+        let mut starting = pin!(start_change(
+            state.clone(),
+            delivery.clone(),
+            notice,
+            Round::First
+        ));
+        // Asked once, it is in the queue for a place.
+        tokio::select! {
+            biased;
+            () = &mut starting => panic!("it did not wait for a place"),
+            () = std::future::ready(()) => {}
+        }
         let _gone = db.delete_own_account(alice, &write_context(5)).unwrap();
         drop(taken);
-        tokio::time::sleep(Duration::from_millis(50)).await;
-        assert_eq!(recording.attempts(), 0);
+        // Its place is taken while the database is asked, and free again when it is done: no attempt has it.
+        starting.await;
         assert_eq!(delivery.notices.first.available_permits(), FIRST_AT_ONCE);
+        assert_eq!(recording.attempts(), 0);
     }
 
-    /// #430: a change that got too old before it could be sent went without a trace.
+    /// A state and a delivery without a worker: only `look` looks for changes.
+    fn at_rest(vault: Vault, recording: &Recording) -> (AppState, Delivery) {
+        let state = state_with_mailer(accounts(), Mailer::disabled()).with_vault(vault);
+        let delivery = Delivery::with_delays(Arc::new(recording.clone()), env(), Vec::new());
+        (state, delivery)
+    }
+
+    async fn look(state: &AppState, delivery: &Delivery) {
+        for round in [Round::First, Round::Again] {
+            notify_once(state, delivery, round).await;
+        }
+    }
+
+    /// Two changes that are just too old for a mail.
+    fn too_old(state: &AppState) {
+        let at = state.now_millis().saturating_sub(NOTICE_MAX_AGE_MS);
+        for name in ["alice", "bob"] {
+            change_at(state, person(state, name, "example.org"), at);
+        }
+    }
+
+    /// #430: a change that got too old before it could be sent went without a trace. #445: with a stored password
+    /// that does not open, that was seen only after the repair.
     #[tokio::test]
     async fn a_change_that_is_too_old_is_counted_and_logged() {
+        for blocked in [false, true] {
+            let log = capture();
+            let recording = Recording::new();
+            let (state, delivery) = at_rest(vault(&[("k1", 1)]), &recording);
+            store_password(&state, &vault(&[("k1", if blocked { 2 } else { 1 })]));
+            too_old(&state);
+            for _again in 0..2 {
+                look(&state, &delivery).await;
+                assert!(metrics_of(&state).contains(&counter("expired", 2)));
+            }
+            let text = log.text();
+            let said = "they could not be sent for an hour";
+            assert_eq!(text.matches(said).count(), 1, "{blocked}: {text}");
+            assert!(text.contains("count=2"), "{blocked}: {text}");
+            assert_eq!(recording.attempts(), 0);
+        }
+    }
+
+    /// #445: setting up mail for the first time reported everything that had happened before as lost.
+    #[tokio::test]
+    async fn what_got_too_old_before_mail_was_set_up_is_no_failure() {
         let log = capture();
         let recording = Recording::new();
-        let state = state_with_recording(&log, &recording);
-        let now = state.now_millis();
-        for name in ["alice", "bob"] {
-            let id = person(&state, name, "example.org");
-            change_at(&state, id, now - NOTICE_MAX_AGE_MS);
-        }
-        // Without mail nobody expects one, so nothing is counted.
-        tokio::time::sleep(Duration::from_millis(50)).await;
-        assert!(!metrics_of(&state).contains("expired"));
+        let (state, delivery) = at_rest(vault(&[("k1", 1)]), &recording);
+        too_old(&state);
+        look(&state, &delivery).await;
         store(&state, &smtp());
-        until(|| metrics_of(&state).contains(&counter("expired", 2))).await;
-        until(|| log.text().contains("they could not be sent for an hour")).await;
-        assert!(log.text().contains("count=2"), "{}", log.text());
-        tokio::time::sleep(Duration::from_millis(50)).await;
-        assert!(metrics_of(&state).contains(&counter("expired", 2)));
+        look(&state, &delivery).await;
+        assert!(!metrics_of(&state).contains("expired"));
+        assert!(!log.text().contains("they could not be sent for an hour"));
         assert_eq!(recording.attempts(), 0);
     }
 

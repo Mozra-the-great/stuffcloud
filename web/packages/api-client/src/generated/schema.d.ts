@@ -1095,6 +1095,10 @@ export interface components {
              * @example 1
              */
             readonly format: number;
+            /** @description The names of deleted sites that are held for the account. */
+            readonly held_site_names: readonly components["schemas"]["ExportedHeldName"][];
+            /** @description The domains of the zones that name the account among those who may host there. */
+            readonly hosting_zones: readonly string[];
             /** @description The accounts at identity providers. */
             readonly identities: readonly components["schemas"]["ExportedIdentity"][];
             /** @description The pending invitations the account made; for whom is not said. */
@@ -1110,6 +1114,8 @@ export interface components {
             readonly sessions: readonly components["schemas"]["ExportedSession"][];
             /** @description The last changes to the ways to log in. */
             readonly sign_in_changes: readonly components["schemas"]["SignInChangeEntry"][];
+            /** @description The sites. */
+            readonly sites: readonly components["schemas"]["ExportedSite"][];
         };
         /** @description `GET /api/v1/account`. */
         readonly AccountProfile: {
@@ -1233,6 +1239,35 @@ export interface components {
              *     the account may have leaked. Absent when there are none, and for every other change.
              */
             readonly service_accounts_to_check?: readonly string[];
+        };
+        /** @description A site that is in the way of a change. */
+        readonly AffectedSiteDocument: {
+            /**
+             * @description Where the site is.
+             * @example garden.example.org
+             */
+            readonly address: string;
+            /**
+             * @description Its name in the zone.
+             * @example garden
+             */
+            readonly name: string;
+            /** @description What the change would do to it. */
+            readonly reason: components["schemas"]["StrandingReason"];
+            /** @description Who may see it. */
+            readonly visibility: components["schemas"]["Visibility"];
+            /**
+             * @description The domain of its zone.
+             * @example example.org
+             */
+            readonly zone: string;
+        };
+        /** @description The sites that a refused change would strand. */
+        readonly AffectedSites: {
+            /** @description The first 100 of them. */
+            readonly sites: readonly components["schemas"]["AffectedSiteDocument"][];
+            /** @description How many there are. A site counts once for each reason. */
+            readonly total: number;
         };
         /**
          * @description Settings group `appearance`: how the web UI looks for every visitor. A group that was never
@@ -1397,6 +1432,11 @@ export interface components {
              * @description The recorded changes to the ways to log in.
              */
             readonly sign_in_changes: number;
+            /**
+             * Format: int64
+             * @description Sites. The names the account chose stay held for 90 days, for nobody.
+             */
+            readonly sites: number;
             /**
              * Format: int64
              * @description API tokens: those of the account and what they made, also for other accounts.
@@ -1575,6 +1615,16 @@ export interface components {
             /** @description The kind of thing it happened to, such as `session`. */
             readonly kind: string;
         };
+        /** @description The name of a deleted site that only the account can take until then. */
+        readonly ExportedHeldName: {
+            /**
+             * @description Where the site was.
+             * @example garden.example.org
+             */
+            readonly address: string;
+            /** @description When everybody can have it. */
+            readonly held_until: string;
+        };
         /** @description An account at an identity provider that logs in to this one. */
         readonly ExportedIdentity: {
             /** @description When it was linked. */
@@ -1646,6 +1696,27 @@ export interface components {
             readonly last_seen_at: string;
             /** @description When its owner last confirmed it. */
             readonly stepped_up_at?: string | null;
+        };
+        /** @description A site of the account. */
+        readonly ExportedSite: {
+            /**
+             * @description Where it is.
+             * @example garden.example.org
+             */
+            readonly address: string;
+            /** @description Whether the account chose the name; otherwise it was drawn. */
+            readonly chosen_name: boolean;
+            /** @description When it was made. */
+            readonly created_at: string;
+            /** @description When it changed last. */
+            readonly updated_at: string;
+            /** @description Who may see it. */
+            readonly visibility: components["schemas"]["Visibility"];
+            /**
+             * @description The domain of its zone.
+             * @example example.org
+             */
+            readonly zone: string;
         };
         /** @description What this instance can do that depends on how it is set up. */
         readonly Features: {
@@ -2071,6 +2142,7 @@ export interface components {
         };
         /** @description A problem details document (RFC 9457). */
         readonly Problem: {
+            readonly affected_sites?: components["schemas"]["AffectedSites"] | null;
             /** @description Explanation of this occurrence. */
             readonly detail?: string | null;
             /** @description Every invalid field (validation problems only). */
@@ -2632,6 +2704,11 @@ export interface components {
              */
             readonly recovery_codes_remaining?: number | null;
         };
+        /**
+         * @description What the change would do to a site.
+         * @enum {string}
+         */
+        readonly StrandingReason: "sub_level" | "public_sites" | "reserved_name" | "nested_zone" | "zone_deleted" | "app_address";
         /** @description A token as `GET` returns it: the writable shape plus `meta`. Never the secret. */
         readonly TokenDocument: components["schemas"]["TokenSpec"] & {
             /** @description Read-only facts; ignored when the document is sent back with `PUT`. */
@@ -2909,6 +2986,11 @@ export interface components {
          * @enum {string}
          */
         readonly UserKind: "person" | "service";
+        /**
+         * @description Who may see a site (ADR 0009 decision 2).
+         * @enum {string}
+         */
+        readonly Visibility: "internal" | "public";
         /**
          * @description What a write did (or would do, in a dry run).
          * @enum {string}

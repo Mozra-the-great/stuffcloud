@@ -165,6 +165,7 @@ fn a_deletion_says_what_went() {
         recovery_codes: 1,
         identities: linked,
         sign_in_changes: 1,
+        sites: 1,
         service_accounts_to_check: Vec::new(),
     };
     // A dry run says the same and changes nothing.
@@ -189,6 +190,7 @@ fn a_deletion_says_what_went() {
             "token.revoked token",
             "invitation.revoked invitation",
             "invitation.revoked invitation",
+            "deleted site",
             "user.deleted user",
         ]
     );

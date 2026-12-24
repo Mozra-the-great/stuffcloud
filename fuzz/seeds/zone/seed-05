@@ -1,0 +1,1 @@
+{"sub_level": "web", "enabled": true, "hosting_roles": ["user", "admin"], "hosting_accounts": ["alice", "deploy"], "anonymous_hosting": false, "public_sites": true, "reserved_names": ["auth", "vault"], "interstitial": true, "dns_provider": "example-dns"}

@@ -47,6 +47,7 @@ const NOTHING = {
   invitations: 0,
   reset_links: 0,
   sign_in_changes: 0,
+  sites: 0,
 };
 const ALL = {
   email: 'alice@example.com',
@@ -60,6 +61,7 @@ const ALL = {
   invitations: 4,
   reset_links: 1,
   sign_in_changes: 5,
+  sites: 2,
 };
 const TOKEN = {
   scopes: ['sites:read'],
@@ -231,6 +233,7 @@ describe('deleting the account', () => {
       '4 pending invitations: their links stop working',
       '1 link for a new password',
       '5 notes about changes to the ways to sign in',
+      '2 sites',
       'Invitations to this e-mail address, if there are any',
     ]);
   });
@@ -245,6 +248,10 @@ describe('deleting the account', () => {
     expect(none[0]).toContain('log of the server');
     expect(none[1]).toContain('Backups');
     expect(none[2]).toContain('free space');
+    // The names of the sites are held, so nobody takes over an address that others know.
+    const one = staysLines(await goesOf(gone({ ...NOTHING, sites: 1 })));
+    expect(one).toHaveLength(4);
+    expect(one[3]).toContain('nobody can take them for 90 days');
     const more = await goesOf(gone(NOTHING, { service_accounts_to_check: ['backup-bot', 'ci'] }));
     expect(staysLines(more)[3]).toBe(
       'These service accounts and their API tokens, even if this account made them: backup-bot and ci',

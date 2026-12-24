@@ -2115,6 +2115,11 @@ export interface components {
             readonly resource?: components["schemas"]["ServiceAccountDocument"] | null;
             /** @description What happened. */
             readonly result: components["schemas"]["WriteChange"];
+            /**
+             * @description After a change of the role: the live tokens of the account that may do more now (or would, in a
+             *     dry run), because the role before held back some of their scopes. Absent when there are none.
+             */
+            readonly woken_tokens?: readonly components["schemas"]["TokenDocument"][];
         };
         /** @description `GET /api/v1/auth/session`. */
         readonly SessionState: {

@@ -1,7 +1,9 @@
 //! The shared resource conventions of ADR 0010 (acceptance criteria of A-01), exercised on
 //! the settings group `reserved-names` through the full router and a temporary database.
 
-use serde_json::json;
+use axum::http::Method;
+use serde_json::{Value, json};
+use stuffcloud_app::server::declared_routes;
 
 use crate::common::{Policy, TestApp};
 
@@ -502,4 +504,146 @@ async fn the_production_policy_refuses_every_write() {
     // Reads are allowed.
     app.get(PATH).await.assert_problem(404, "not-found");
     assert_eq!(app.audit_actions(), Vec::<String>::new());
+}
+
+/// Two valid documents of a settings group that differ, for the walk through every group below.
+///
+/// **A new settings group** needs a line here, nothing else: the walk takes the groups from the routes the
+/// app declares and stops at one it does not know. Its `GET`, `PUT` and `DELETE` have to follow the
+/// conventions of ADR 0010, and an unwritten group is a 404 (the defaults apply). The documents hold no
+/// new secret value: a secret is encrypted anew at each write, so the same value again is not a question
+/// of these conventions (`secrets.rs` has those tests). What the defaults do is tested with the group.
+fn two_documents(group: &str) -> (Value, Value) {
+    let smtp = |port: u16| {
+        json!({
+            "host": "smtp.example.com",
+            "port": port,
+            "security": "none",
+            "username": null,
+            "password": null,
+            "from": "noreply@example.com",
+            "from_name": "stuffcloud",
+        })
+    };
+    match group {
+        "appearance" => (json!({"season": "off"}), json!({"season": "winter"})),
+        "reserved-names" => (json!({"names": ["intranet"]}), json!({"names": ["wiki"]})),
+        "signup" => (json!({"mode": "open"}), json!({"mode": "invite-only"})),
+        "smtp" => (smtp(25), smtp(2525)),
+        "tokens" => (json!({"admin_max_days": 30}), json!({"admin_max_days": 31})),
+        "tools" => (json!({"disabled": ["jwt"]}), json!({"disabled": []})),
+        new => panic!(
+            "the settings group {new:?} is new: say here which two documents to test it with"
+        ),
+    }
+}
+
+/// The answer to a write without what only a real write knows: the times and the id.
+fn planned(reply: &crate::common::Reply) -> Value {
+    let mut body = reply.json();
+    body["dry_run"] = json!("either");
+    if let Some(resource) = body.get_mut("resource") {
+        resource["meta"] = resource["meta"]["etag"].clone();
+    }
+    body
+}
+
+/// The acceptance criterion of #39, for every settings group the app declares: unchanged `PUT`, stale
+/// `If-Match`, dry run and `DELETE`, each with the audit rows it leaves and does not leave.
+#[tokio::test]
+async fn every_settings_group_follows_the_conventions() {
+    let groups: Vec<String> = declared_routes()
+        .into_iter()
+        .filter(|route| route.method == Method::PUT)
+        .filter_map(|route| {
+            let group = route.path.strip_prefix("/api/v1/settings/")?;
+            Some(group.to_owned())
+        })
+        .collect();
+    assert!(groups.len() >= 6, "{groups:?}");
+    for group in &groups {
+        let app = TestApp::new(Policy::AllowAll);
+        let path = format!("/api/v1/settings/{group}");
+        let dry = format!("{path}?dry_run=true");
+        let (first, second) = two_documents(group);
+        let rows = || -> Vec<String> {
+            let log = app.db.audit_log().unwrap().into_iter();
+            log.map(|row| {
+                assert_eq!((row.kind.as_str(), &row.key), ("settings", group));
+                row.action
+            })
+            .collect()
+        };
+        app.get(&path).await.assert_problem(404, "not-found");
+        app.delete(&path, &[])
+            .await
+            .assert_problem(404, "not-found");
+
+        // A dry run answers like the write, but for the status of a new one, and writes nothing.
+        let would = app.put_json(&dry, &first, &[]).await;
+        assert_eq!(would.status, 200, "{group}: {}", would.text());
+        assert_eq!(would.json()["dry_run"], true, "{group}");
+        app.get(&path).await.assert_problem(404, "not-found");
+        assert_eq!(rows(), [""; 0], "{group}");
+        let created = app.put_json(&path, &first, &[]).await;
+        assert_eq!(created.status, 201, "{group}: {}", created.text());
+        assert_eq!(created.json()["dry_run"], false, "{group}");
+        assert_eq!(created.json()["result"], "created", "{group}");
+        assert_eq!(planned(&would), planned(&created), "{group}");
+        let old = etag_of(&created);
+        assert_eq!(etag_of(&would), old, "{group}");
+        let state = app.get(&path).await.json();
+
+        // The same document again, and what `GET` returned.
+        for document in [&first, &state] {
+            for target in [&dry, &path] {
+                let same = app.put_json(target, document, &[("if-match", &old)]).await;
+                assert_eq!(same.status, 200, "{group}: {}", same.text());
+                assert_eq!(same.json()["result"], "unchanged", "{group}");
+                assert_eq!(same.json()["diff"], json!([]), "{group}");
+                assert_eq!(etag_of(&same), old, "{group}");
+            }
+        }
+        assert_eq!(app.get(&path).await.json(), state, "{group}");
+        assert_eq!(rows(), ["created"], "{group}");
+
+        let would = app.put_json(&dry, &second, &[]).await;
+        assert_eq!(app.get(&path).await.json(), state, "{group}");
+        assert_eq!(rows(), ["created"], "{group}");
+        let updated = app.put_json(&path, &second, &[("if-match", &old)]).await;
+        assert_eq!(updated.status, 200, "{group}: {}", updated.text());
+        assert_eq!(updated.json()["result"], "updated", "{group}");
+        assert_ne!(updated.json()["diff"], json!([]), "{group}");
+        assert_eq!(planned(&would), planned(&updated), "{group}");
+        assert_ne!(etag_of(&updated), old, "{group}");
+        let state = app.get(&path).await.json();
+
+        // The version before: refused, whatever is asked for.
+        for target in [&dry, &path] {
+            for document in [&first, &second] {
+                app.put_json(target, document, &[("if-match", &old)])
+                    .await
+                    .assert_problem(412, "precondition-failed");
+            }
+            app.delete(target, &[("if-match", &old)])
+                .await
+                .assert_problem(412, "precondition-failed");
+        }
+        assert_eq!(app.get(&path).await.json(), state, "{group}");
+        assert_eq!(rows(), ["created", "updated"], "{group}");
+
+        // Back to the defaults: nothing is stored, and nothing of it is left for the next write.
+        let would = app.delete(&dry, &[]).await;
+        assert_eq!(app.get(&path).await.json(), state, "{group}");
+        assert_eq!(rows(), ["created", "updated"], "{group}");
+        let current = etag_of(&updated);
+        let deleted = app.delete(&path, &[("if-match", &current)]).await;
+        assert_eq!(deleted.status, 200, "{group}: {}", deleted.text());
+        assert_eq!(deleted.json()["result"], "deleted", "{group}");
+        assert_eq!(planned(&would), planned(&deleted), "{group}");
+        app.get(&path).await.assert_problem(404, "not-found");
+        assert_eq!(rows(), ["created", "updated", "deleted"], "{group}");
+        let again = app.put_json(&path, &first, &[]).await;
+        assert_eq!(again.json()["diff"], created.json()["diff"], "{group}");
+    }
 }

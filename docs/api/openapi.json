@@ -9865,6 +9865,13 @@
           "result": {
             "$ref": "#/components/schemas/WriteChange",
             "description": "What happened."
+          },
+          "woken_tokens": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TokenDocument"
+            },
+            "description": "After a change of the role: the live tokens of the account that may do more now (or would, in a\ndry run), because the role before held back some of their scopes. Absent when there are none."
           }
         }
       },

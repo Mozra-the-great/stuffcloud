@@ -485,9 +485,10 @@ Authentication
   value (section 10.2) and the sender. Writing
   the group (`PUT`, `DELETE`) needs a browser session with a fresh step-up, never an API token: it
   decides where every reset link goes (#320, ADR 0026). Mail
-  is plain text in German or English, with no remote image and no tracking, queued in memory (never
-  stored with a token in it), retried after 15 seconds, 1, 5 and 15 minutes, and logged without any
-  address, name or token. The dev stack's Mailpit catches it.
+  is plain text in German or English, with no remote image and no tracking. A reset mail is queued in
+  memory (never stored with a token in it); a notice about a change of a way to log in waits in the
+  database until it is sent or given up (ADR 0042). Both are retried after 15 seconds, 1, 5 and 15
+  minutes, and logged without any address, name or token. The dev stack's Mailpit catches it.
 
 ## 7. Toolbox
 
@@ -744,7 +745,8 @@ configuration can be managed as code.
   never satisfies a step-up. The admin maximum is the settings group `tokens`
   (`/api/v1/settings/tokens`, `admin_max_days`, 1 to 365, default 90, public to read). Each
   token has a pace of 10 requests a second, up to 300 at once (429 beyond). Service accounts are
-  `/api/v1/admin/service-accounts/{login}` (`admin:users:*`, the writable shape is the role);
+  `/api/v1/admin/service-accounts/{login}` (`admin:users:*`, the writable shape is the role; the answer to a new role names
+  the tokens it revokes, `affected_tokens`, and those that get scopes back, `woken_tokens`);
   deleting one revokes its tokens. Persons are `/api/v1/admin/users/{login}` (ADR 0033; the writable
   shape is the role and the state; `PUT` never creates one, `DELETE` deletes the account with its data, ADR 0045).
 - Provenance (#299, ADR 0023 addendum): a token made by a token records it (`meta.issued_by`, the

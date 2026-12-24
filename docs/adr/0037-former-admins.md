@@ -106,3 +106,9 @@ knows its secret. The audit log says who made a token, as long as the row is the
 `ended` counts the reset links that end too (`reset_links`): those for the account, when it becomes an admin or is disabled,
 and those it made for others, when it stops being one or is disabled. Sign-in challenges end as well and are not
 counted; they last five minutes and need the password.
+
+## Addendum: a service account that is raised (2026-12-24, #39)
+
+The answer to a change of a service account's role, a dry run too, names in `woken_tokens` the live tokens of the account
+that may do more with the new role: the role before held back some of their scopes. Whoever raises an account sees which
+old tokens work again, before the change. Nothing is revoked: the role is configuration, and the tokens belong to it.

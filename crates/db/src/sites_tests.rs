@@ -56,7 +56,7 @@ fn put(db: &Database, domain: &str, zone: &Zone) {
             &ctx(NOW),
         )
         .unwrap();
-    assert!(matches!(outcome, ZoneWrite::Written(_)), "{outcome:?}");
+    assert!(matches!(outcome, ZoneWrite::Written(_)));
 }
 
 fn create(
@@ -92,7 +92,7 @@ fn choose(db: &Database, name: &str, host: &SiteHost<'_>, now: i64) -> SiteCreat
 fn created(outcome: SiteCreation) -> Site {
     match outcome {
         SiteCreation::Created { site, .. } => site,
-        other => panic!("refused: {other:?}"),
+        _ => panic!("the site was refused"),
     }
 }
 

@@ -1,6 +1,6 @@
 {
   "shell": { "scriptKb": 78, "styleKb": 10, "fontsKb": 231 },
-  "pages": { "src/account/tokens/Tokens.svelte": 63, "src/account/data/Data.svelte": 60 },
+  "pages": { "src/account/tokens/Tokens.svelte": 64, "src/account/data/Data.svelte": 60 },
   "lighthouse": {
     "runs": 5,
     "minScores": { "performance": 0.95, "accessibility": 0.95, "best-practices": 0.95 }

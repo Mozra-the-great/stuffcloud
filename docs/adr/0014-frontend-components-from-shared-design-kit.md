@@ -410,6 +410,22 @@ checksum files and the `integrity` in the lockfile; the diff is one URL in `pack
 - The **BREAKING** items concern the custom elements, which the app does not use, and Enter with invalid text in
   `ColorPicker` and `NumberInput`: both are used only outside forms here, so nothing changes.
 
+## Addendum: kern 0.20.0, forms with unreadable text and a smaller shell (2026-12-24, kern#252, kern#254, kern#257, kern#260)
+
+The tarball's sha256 and sha512 match the release's checksum files and the `integrity` in the lockfile; the diff is one URL in
+`package.json` and the lockfile entry.
+
+- **BREAKING** for forms: text that is no number, date or colour makes `NumberInput`, `DatePicker` and `ColorPicker` invalid. The app has
+  no `DatePicker`, uses `ColorPicker` without its text field, and has both others outside forms only, so no form is held back. The
+  number fields of the image editor now carry the browser's message about a wrong number, which shows as a tooltip in some browsers.
+  The editor passes it, and the names of the two step buttons, in the language of the page; kern's defaults are English.
+- `NumberInput` never reads text as another number: with English numbers `1,5` was 15 and is 1.5.
+- `oncomplete` of `CodeField` is not used here: the sixth digit still sends nothing, and `onchange` only takes the error away.
+- `ThemeToggle` gets its season button from `setSeason`. `season-layer.ts` imports both from the same package, so the button is there
+  as before. `Mascot` no longer brings the season code, which makes the shell's script 1.4 KiB smaller.
+- A disabled `Select` is dimmed like the other fields.
+- No app-local workaround waited for this release.
+
 ## Links
 
 - Issue [#121](https://github.com/Mozra-the-great/stuffcloud/issues/121), kern

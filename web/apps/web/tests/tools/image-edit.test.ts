@@ -1,7 +1,10 @@
+import { setStrings } from '@mozra-the-great/kern';
 import { fireEvent, screen, waitFor, within } from '@testing-library/svelte';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { tick } from 'svelte';
 import { MAX_FILE_BYTES, MAX_FILES, MAX_TOTAL_BYTES } from '../../src/images/limits.ts';
+import { i18n } from '../../src/i18n/index.ts';
 import { sniffImage } from '../../src/images/sniff.ts';
 import type { PdfRunner } from '../../src/pdf/types.ts';
 import { createEditTask, transferOf } from '../../src/tools/image-edit/task.ts';
@@ -96,6 +99,8 @@ beforeEach(() => {
 afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
+  i18n.setLocale('en');
+  setStrings();
 });
 
 function image(bytes: Uint8Array<ArrayBuffer>, name: string, type = 'image/png'): File {
@@ -529,6 +534,44 @@ describe('image-edit', () => {
     expect(result()).toBe('Result: 30 × 20 px');
     await user.selectOptions(screen.getByLabelText('Resize'), 'none');
     expect(screen.queryByLabelText('Percent')).toBeNull();
+  });
+
+  it('reads a comma before one digit as the decimal point, never as another number', async () => {
+    // The numbers of kern follow the browser unless a language is set; here the machine must not decide.
+    setStrings({ lang: 'en' });
+    const { user } = await open();
+    await user.selectOptions(screen.getByLabelText('Resize'), 'pixels');
+    // Was read as 125 (kern#260).
+    await user.type(field('Width (px)'), '12,5');
+    expect(result()).toBe('Result: 13 × 9 px');
+    await user.clear(field('Width (px)'));
+    await user.type(field('Width (px)'), '1,000');
+    expect(result()).toBe('Result: 1,000 × 667 px');
+  });
+
+  it('says in the language of the page what is wrong with a typed number, and names the steps', async () => {
+    const { user } = await open();
+    await user.selectOptions(screen.getByLabelText('Resize'), 'percent');
+    const percent = field('Percent');
+    const said = async (text: string): Promise<string> => {
+      await user.clear(percent);
+      await user.type(percent, text);
+      return percent.validationMessage;
+    };
+    expect(await said('abc')).toBe('Enter a number.');
+    expect(await said('0')).toBe('Enter a number of at least 1.');
+    expect(await said('5000')).toBe('Enter a number of at most 1000.');
+    expect(await said('50')).toBe('');
+    expect(button('Decrease').disabled).toBe(false);
+    expect(button('Increase').disabled).toBe(false);
+    i18n.setLocale('de');
+    await tick();
+    expect(await said('abc')).toBe('Gib eine Zahl ein.');
+    expect(await said('0')).toBe('Gib eine Zahl ab 1 ein.');
+    expect(await said('5000')).toBe('Gib eine Zahl bis höchstens 1000 ein.');
+    expect(await said('50')).toBe('');
+    expect(button('Verringern').disabled).toBe(false);
+    expect(button('Erhöhen').disabled).toBe(false);
   });
 
   it('refuses a result with too many pixels and says why', async () => {

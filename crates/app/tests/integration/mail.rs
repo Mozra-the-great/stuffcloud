@@ -40,7 +40,12 @@ pub(crate) const METRICS: &str = "/metrics";
 
 /// The whole answer of `GET /features`; the test apps have the default password policy.
 pub(crate) fn features_body(mail: bool) -> Value {
-    json!({"mail": mail, "password_min_length": 12, "passkeys": true})
+    json!({"mail": mail, "password_min_length": 12, "passkeys": true, "retention": retention()})
+}
+
+/// The periods of the test apps (`common`).
+pub(crate) fn retention() -> Value {
+    json!({"audit_log_days": 365, "session_idle_minutes": 10, "session_max_minutes": 60})
 }
 
 pub(crate) fn smtp_body() -> Value {

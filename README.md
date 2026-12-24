@@ -23,6 +23,11 @@ and the frontend workspace scaffold in `web/` (Svelte + Vite, TypeScript strict)
   Nothing in the Rust workspace or its CI jobs depends on Node or pnpm.
 - See [`CONTRIBUTING.md`](CONTRIBUTING.md) and [`SECURITY.md`](SECURITY.md).
 
+## Running it for others
+
+What an operator has to do for the privacy page and the imprint, and which cookies exist:
+[`docs/PRIVACY-AND-LEGAL.md`](docs/PRIVACY-AND-LEGAL.md).
+
 ## Local development stack
 
 One command starts the stack with the zone layout of production, on plain HTTP and only

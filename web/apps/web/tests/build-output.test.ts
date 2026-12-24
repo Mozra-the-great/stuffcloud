@@ -218,7 +218,7 @@ describe('production build output', () => {
       expect(path.startsWith('/assets/')).toBe(true);
     }
     // The pages of the shell are in it, no tool is.
-    for (const page of ['Home', 'Tools', 'NotFound']) {
+    for (const page of ['Home', 'Tools', 'NotFound', 'Privacy', 'Imprint']) {
       expect(manifest.precache.some((path) => path.startsWith(`/assets/${page}-`))).toBe(true);
     }
     expect(manifest.precache.some((path) => path.startsWith('/assets/Tool-'))).toBe(false);

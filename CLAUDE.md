@@ -11,7 +11,7 @@ Greenfield project (public, GPL-3.0).
 Rust backend (Cargo workspace: `axum`, `tokio`, SQLite) + Svelte/Vite frontend
 (TypeScript strict), Caddy, Docker Compose. See `docs/SPEC.md` sections 4 and 14.
 Exists so far: `crates/core` (validation, no I/O), `crates/db` (SQLite, migrations),
-`crates/mail` (SMTP transport and message builder), `crates/passkey` (check of WebAuthn answers), `crates/oidc` (check of what an OpenID provider answers), `crates/app` (LAN API), `fuzz/` and the `web/` scaffold. `edge` and `cli` are added in the
+`crates/mail` (SMTP transport and message builder), `crates/passkey` (check of WebAuthn answers), `crates/oidc` (check of what an OpenID provider answers), `crates/storage` (files of hosted sites), `crates/app` (LAN API), `fuzz/` and the `web/` scaffold. `edge` and `cli` are added in the
 phase that needs them; each new crate inherits `[workspace.lints]` (`[lints] workspace = true`).
 
 ## Structure
@@ -67,6 +67,10 @@ crates/passkey/ check of WebAuthn answers (`webauthn-rs-core` behind one seam, p
                 tests/authenticator: software authenticator, shared with app
 crates/oidc/    check of what an OpenID provider answers (ADR 0043): discovery, keys, ID token, the texts of the two requests; `jsonwebtoken`
                 checks the signature only; no connection, clock, randomness or storage; tests/provider: software provider
+crates/storage/ files of hosted sites (ADR 0048): backend.rs (the trait `StorageBackend`: drafts, publish, limits), index.rs (name collisions,
+                usage), fs/ (the file system: folder.rs, the only place that touches the disk, opens names relative to directory handles and never through a
+                link; mod.rs drafts, the swap, recovery, trash; upload.rs one file on its way in; tree.rs walks); src/fs_tests.rs crashes and fails every single step;
+                tests/contract (the suite for every backend), tests/hostile (planted links, pipes, races)
 crates/app/     LAN API (axum): config (env + _FILE), resource conventions (resource.rs), problem
                 details, access.rs (every route is registered with its requirement; guard, startup
                 check against OpenAPI, permissions document), auth.rs (session cookie + CSRF middleware, the only place that sets
@@ -254,7 +258,7 @@ content anywhere: `fileContent: 'stays-in-browser'`, no network API in tool sour
 them). Heavy work runs in a worker through `createWorkerPool`/`serveWorker`. New generic pieces
 go to kern; the base components come from `@mozra-the-great/kern` (ADR 0014; #121 and its follow-up #202 are done, the last addendum lists what stays local; only the two diff tables are still plain markup) and `src/ui` is gone. A tool gets an e2e spec in `web/apps/web/e2e/specs/` (import `test`
 from `../support/fixtures.ts`: it fails the test when the page sends anything but `GET`s of its own
-assets (plus the three narrow exemptions of the offline service worker `/sw.js`, ADR 0017, the page's reads of the season setting and of the tool switches, and the calls of the account pages to the mocked API (fixture `api`, ADR 0028); its own requests are
+assets (plus the three narrow exemptions of the offline service worker `/sw.js`, ADR 0017, the page's reads of the season setting and of the tool switches, the reads of `/api/v1/settings/legal` and `/api/v1/features` by `/privacy` and `/imprint` (ADR 0044), and the calls of the account pages to the mocked API (fixture `api`, ADR 0028); its own requests are
 recorded in Chromium); call `net.watch(file)` so a piece of an uploaded file in any request fails it too, and
 `a11y.check(page, '<state>')` after each state: that runs axe).
 

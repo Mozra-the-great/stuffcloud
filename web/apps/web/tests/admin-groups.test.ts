@@ -202,6 +202,7 @@ describe('the pages of the admin area', () => {
       '/admin/tokens',
       '/admin/token-limits',
       '/admin/tools',
+      '/admin/legal',
       '/admin/audit',
       '/admin/season',
     ]);
@@ -219,6 +220,7 @@ describe('the pages of the admin area', () => {
         'token',
         'tokens',
         'tools',
+        'legal',
         'audit',
         'season',
       ].map((name) => [`admin.${name}.title`, `admin.${name}.about`]),

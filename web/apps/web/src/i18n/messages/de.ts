@@ -22,6 +22,8 @@ export const de: Readonly<Record<MessageKey, Message>> = {
 
   'footer.tagline': 'GPL-3.0 · keine Tracker',
   'footer.source': 'Quellcode',
+  'footer.privacy': 'Datenschutz',
+  'footer.imprint': 'Impressum',
 
   'offline.title': 'Keine Verbindung',
   'offline.hint': 'Bereits geöffnete Tools funktionieren weiter.',

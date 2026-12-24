@@ -236,6 +236,22 @@ scope, the gate and the limit stay:
 - **Alternatives considered:** a cache key over everything a result depends on (a change of any helper, component,
   fixture or dependency drops the report, and then little is left to reuse); a higher limit (rejected).
 
+## Addendum: the cases of a property test that opens a database (2026-12-24, #372, #381)
+
+Decision 2 names 4096 cases, decision 3 names 500 000. Property tests that open a database file for every case were meant to run
+fewer, growing with the square root of `PROPTEST_CASES` (#291). They never did: `proptest!` puts the variable over whatever
+the configuration of the test says, so they ran the full number, took most of the time of the job `test`, and `proptest-deep`
+was cancelled at its limit.
+
+- **Now they run what was meant:** such a test uses `database_proptest!` (`crates/db/src/lib.rs`) and names its base, 12 to 64. A pull
+  request runs 4 times the base (48 to 256 cases), the nightly run 44 times (528 to 2 816). This is fewer than ran
+  before, decided by the maintainer. Tests without a database keep 4096 and 500 000.
+- **What holds it:** a test starts the test program with `PROPTEST_CASES` set and counts the cases that really run;
+  another one fails when a test of `crates/db` goes around the macro.
+- **Nightly:** `proptest-deep` runs every `*properties` file of `crates/core`, not only two of them.
+- **Alternatives considered:** 4096 cases on a pull request and a limit only at night (rejected: the time of the job
+  `test` stays); more legs or a longer limit for the nightly job (not needed).
+
 ## Addendum: a second script that drives containers (2026-12-24, #36)
 
 `scripts/ci/authentik_login.py` is not mutated and not in the coverage of the helpers, for the reason given for

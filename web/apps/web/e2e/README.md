@@ -114,7 +114,8 @@ Asking for `api` also switches on the one exemption of the privacy check (ADR 00
 - the address of the page at that moment is in `ACCOUNT_PAGES`, a closed list (a new account page is added there, a
   tool never is);
 - it goes to the own origin, below `/api/v1/`, without a query string; an admin page may add exactly `?dry_run=true` to a write of a settings
-  group, to encrypting the stored secrets again, to changing one account, or to changing, revoking or rotating one API token or revoking all of an account;
+  group, to encrypting the stored secrets again, to changing or deleting one account, or to changing, revoking or rotating one API token or revoking all of an account;
+  `/account/tokens` may add it to the same writes of the own tokens, and `/account/data` to `DELETE /api/v1/account`;
   `/admin/users` may filter the list of accounts (`search`, `role`, `state`, `after`) and `/admin/audit` the audit log (`actor`, `action`,
   `kind`, `key`, `category`, `from`, `until`, `after`), each once, with a value of the right form, and nothing else.
 

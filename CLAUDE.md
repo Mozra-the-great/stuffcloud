@@ -48,7 +48,7 @@ crates/db/      SQLite (rusqlite, WAL): migrations/ + runner, resource store, au
                 secrets.rs (write-only secrets: ciphertexts only, written with their resource, versions in the ETag, rewrap),
                 totp_secrets.rs (TOTP secrets under the same keys through core's `SecretCipher`, plain without a key, rewrap, removing old plain text),
                 passkeys.rs (passkeys: counter, names, last way in; each write reads the passkey again),
-                sign_in_changes.rs (what the owner is told about a changed way to log in: written in the transaction of the change, limits per kind; ADR 0040),
+                sign_in_changes.rs (what the owner is told about a changed way to log in or API token: written in the transaction of the change, limits per kind, due mails and their retries, accounts take turns; ADR 0040, ADR 0042),
                 admin_accounts.rs (what an admin does with persons: list, role, disabling; the last usable admin stays;
                 `is_disabled` guards every start of a session and every token write; ADR 0033),
                 audit_log.rs (pages of the audit log with filters, the purge by age),
@@ -67,7 +67,7 @@ crates/app/     LAN API (axum): config (env + _FILE), resource conventions (reso
                 cookies), sessions.rs (session endpoints), accounts.rs (login, register, reset, password
                 change, profile), invitations.rs (admin invitations + reset links), password.rs (Argon2id,
                 dummy hash, offline breached list), throttle.rs (login throttles), maintenance.rs (periodic
-                purge), mail.rs (the optional mailer: in-memory queue, worker, retries, secret references),
+                purge), mail.rs (the optional mailer: in-memory queues, worker, places by sort of mail, retries, secret references), mail_waiting.rs (the mails that wait in memory for a retry),
                 second_factor.rs (TOTP enrolment, recovery codes, the second login step, step-up),
                 mail_api.rs (`GET /features`, `POST /auth/password-reset/request`), sampler.rs (rate-limited log lines),
                 tokens.rs (API tokens and service accounts: secrets, the grant check, per-token pace; shared by

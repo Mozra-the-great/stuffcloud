@@ -11,6 +11,7 @@ use serde_json::{Value, json};
 use stuffcloud_core::second_factor::STEP_UP_MS;
 use stuffcloud_core::session::Role;
 use stuffcloud_core::sign_in_change::SignInChange;
+use stuffcloud_db::Round;
 use stuffcloud_mail::{FailureKind, SendError};
 
 use crate::authenticator::Authenticator;
@@ -80,6 +81,24 @@ async fn reset_by_mail(app: &TestApp) {
     )
     .await;
     assert_eq!(reset.status, 204, "{}", reset.text());
+}
+
+/// Makes an API token and gives it a new secret, as mails eleven and twelve; both secrets.
+async fn tokens_by_session(app: &TestApp, browser: &Browser) -> [String; 2] {
+    let token = "/api/v1/tokens/ci";
+    let spec = json!({"scopes": ["sites:read"], "expires_at": null});
+    let made = app
+        .call(Method::PUT, token, &browser.write_headers(), Some(&spec))
+        .await;
+    assert_eq!(made.status, 201, "{}", made.text());
+    let first = made.json()["secret"].as_str().unwrap().to_owned();
+    assert!(subject(app, 11).await.contains("API token was created / "));
+    let rotate = format!("{token}/rotate");
+    let rotated = post(app, &rotate, &browser.write_headers(), None).await;
+    assert_eq!(rotated.status, 200, "{}", rotated.text());
+    let second = rotated.json()["secret"].as_str().unwrap().to_owned();
+    assert!(subject(app, 12).await.contains("API token was changed / "));
+    [first, second]
 }
 
 /// Every mail but the reset mail goes to the owner in both languages, without a secret, the name or
@@ -173,6 +192,8 @@ async fn every_change_is_listed_and_mailed() {
     assert!(subject(&app, 10).await.contains("password was reset / "));
 
     let browser = app.session_for(alice.id);
+    codes.extend(tokens_by_session(&app, &browser).await);
+
     let list = changes(&app, &browser).await;
     let listed: Vec<&str> = list
         .iter()
@@ -181,6 +202,8 @@ async fn every_change_is_listed_and_mailed() {
     assert_eq!(
         listed,
         [
+            "api_token_changed",
+            "api_token_created",
             "password_reset",
             "second_factor_reset",
             "passkey_added",
@@ -318,7 +341,8 @@ async fn a_change_waits_in_the_database_until_the_mailer_looks() {
     let alice = account(&app, "alice", Some("alice@example.org"), Role::User).await;
     let browser = app.session_for(alice.id);
     change_password(&app, &browser, OLD_PASSWORD, NEW_PASSWORD).await;
-    let due = app.db.take_due_notices(10).unwrap();
+    let now = stuffcloud_app::state::Clock::now_millis(&*app.clock);
+    let due = app.db.take_due_notices(Round::First, 10, now).unwrap();
     assert_eq!(due.len(), 1);
     assert_eq!(due[0].user_id, alice.id);
     assert_eq!(due[0].change.kind, SignInChange::PasswordChanged);
@@ -335,7 +359,9 @@ async fn a_token_reads_the_changes_of_its_own_account_with_the_scope_only() {
         .call(Method::GET, CHANGES, &[bearer(&reads)], None)
         .await;
     assert_eq!(list.status, 200, "{}", list.text());
-    assert_eq!(list.json()["changes"][0]["kind"], "password_changed");
+    // Newest first: the token itself, made by the operator, then the password.
+    assert_eq!(list.json()["changes"][0]["kind"], "api_token_created");
+    assert_eq!(list.json()["changes"][1]["kind"], "password_changed");
     let sites = app.token_for(alice.id, "sites", &["sites:read"], None);
     app.call(Method::GET, CHANGES, &[bearer(&sites)], None)
         .await

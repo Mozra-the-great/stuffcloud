@@ -4,10 +4,9 @@
 //! factor is being guessed ([`FailureJob`], ADR 0020 addendum): it holds only an account id and
 //! what happened, and the text has no secret, code or link.
 //!
-//! The mails about a changed way to log in (ADR 0040) do not go through this queue, which strangers can fill
-//! with requests for reset links: a change leaves a row in the database, and `notify_once` looks for new ones every
-//! [`NOTICE_INTERVAL`]. So no handler has to think of it, a full queue or a restart loses none, and
-//! what the operator does on the host is mailed too.
+//! The mails about a changed way to log in or API token (ADR 0040, ADR 0042) do not go through this queue: a
+//! change leaves a row in the database, and `notify_once` looks for due ones every [`NOTICE_INTERVAL`]. So no
+//! handler has to think of it, a restart loses none, and what the operator does on the host is mailed too.
 //!
 //! - **Optional.** The mailer works only while the settings group `smtp` exists
 //!   ([`smtp_settings`]); it is read for every job and every attempt, so an admin who sets
@@ -25,11 +24,13 @@
 //! - **Retries.** A delivery that fails in a way that may pass ([`stuffcloud_mail::SendError::is_transient`]) is
 //!   tried again after 15 seconds, 1 minute, 5 minutes and 15 minutes ([`Delivery::delay`]),
 //!   with the settings read again each time; a refusal for good, a message that cannot be built
-//!   and the end of the schedule give the mail up. At most [`WORKERS`] mails are being sent at the
-//!   same time (a mail that waits for its next attempt holds no such slot, so a few addresses that
-//!   the server keeps deferring cannot stop the others); at most [`MAX_IN_FLIGHT`] mails are
-//!   being handled or waiting for a retry, the queue holds [`QUEUE_CAPACITY`] more, and a full
-//!   queue refuses new requests.
+//!   and the end of the schedule give the mail up.
+//! - **Nobody holds up anybody else** (ADR 0042). Mail that strangers can ask for (reset links) and mail
+//!   about an account (notices) have a queue and places of their own (`Lane`), and in each of them first
+//!   attempts ([`FIRST_AT_ONCE`]) and retries ([`RETRIES_AT_ONCE`]) too. A mail that waits for its next attempt
+//!   holds none of them: a change waits in the database, any other mail in one of [`RETRIES_WAITING`]
+//!   places, one an account, where the mail that failed most gives way (`mail_waiting`).
+//!   Each queue holds [`QUEUE_CAPACITY`] requests, and a full one refuses new ones.
 //! - **Nothing personal in the logs.** A line says what became of a mail (`sent`, `retry`,
 //!   `failed`) with the kind of failure and the SMTP status code; never an address, a name, a
 //!   token or what the server said. The counter `stuffcloud_mail_deliveries_total{result}` has
@@ -50,15 +51,16 @@ use stuffcloud_core::secret::SecretField;
 use stuffcloud_core::session::MINUTE_MS;
 use stuffcloud_core::smtp::{SecretRef, Smtp};
 use stuffcloud_core::token::Token;
-use stuffcloud_db::{DueNotice, MailedReset, StoredSecret, token_hash};
+use stuffcloud_db::{DueNotice, MailedReset, Round, StoredSecret, token_hash};
 use stuffcloud_mail::{Login, Outgoing, Password, Server, Transport};
-use tokio::sync::{Semaphore, mpsc};
+use tokio::sync::{OwnedSemaphorePermit, Semaphore, mpsc};
 use tokio::task::JoinHandle;
 use zeroize::Zeroizing;
 
 use crate::accounts::RESET_TTL_MS;
 use crate::config::Environment;
 use crate::invitations::reset_link;
+use crate::mail_waiting::Waiting;
 use crate::problem::Problem;
 use crate::resource::rfc3339;
 use crate::secrets::{Unavailable, Vault};
@@ -74,21 +76,29 @@ pub const RESULT_FAILED: &str = "failed";
 /// Metric label and log word: the settings group `smtp` is gone, so the mail was dropped.
 pub const RESULT_NOT_CONFIGURED: &str = "not_configured";
 
-/// How many requests may wait for a worker.
+/// How many requests may wait in each queue.
 pub const QUEUE_CAPACITY: usize = 64;
 
-/// How many mails are being sent (talking to the server) at the same time.
-pub const WORKERS: usize = 4;
-
-/// How many mails are being handled at the same time, those waiting for a retry included.
+/// How many requests of each queue are being handled at the same time, up to the end of their first attempt.
 pub const MAX_IN_FLIGHT: usize = 64;
+
+/// How many mails of a `Lane` talk to the server for the first time at once.
+pub const FIRST_AT_ONCE: usize = 2;
+
+/// How many retries of a `Lane` talk to the server at once.
+pub const RETRIES_AT_ONCE: usize = 1;
+
+/// How many mails of a `Lane` may wait in memory for their next attempt.
+pub const RETRIES_WAITING: usize = 256;
 
 /// How often the mailer looks for changes to tell an owner of.
 pub const NOTICE_INTERVAL: Duration = Duration::from_secs(10);
 
-/// How many mails about changes are being handled at the same time, those waiting for a retry included; the rest
-/// waits in the database. They have places of their own, so mail that strangers ask for takes none.
-pub const NOTICES_IN_FLIGHT: usize = 32;
+/// How many first mails about changes are taken from the database at a time; the others wait there.
+pub const NOTICES_AT_ONCE: usize = 8;
+
+/// How many retries of mails about changes are taken from the database at a time.
+pub const NOTICE_RETRIES_AT_ONCE: usize = 4;
 
 /// An account that got a reset token less than this ago gets no second one (5 minutes).
 pub const RESET_COOLDOWN_MS: i64 = 5 * MINUTE_MS;
@@ -115,15 +125,6 @@ pub struct FailureJob {
     pub alert: FailureAlert,
 }
 
-/// What the queue holds.
-#[derive(Debug, Clone, PartialEq, Eq)]
-enum Job {
-    /// A request for a reset link.
-    Reset(ResetJob),
-    /// A notice about wrong second-factor codes.
-    Failure(FailureJob),
-}
-
 /// Why a job was not queued.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Rejected {
@@ -136,7 +137,7 @@ pub enum Rejected {
 /// The sending side of the queue. Cheap to clone.
 #[derive(Debug, Clone)]
 pub struct Mailer {
-    queue: Option<mpsc::Sender<Job>>,
+    queues: Option<(mpsc::Sender<ResetJob>, mpsc::Sender<FailureJob>)>,
 }
 
 impl Mailer {
@@ -144,18 +145,20 @@ impl Mailer {
     /// command line and for tests that have nothing to do with mail.
     #[must_use]
     pub const fn disabled() -> Self {
-        Self { queue: None }
+        Self { queues: None }
     }
 
-    /// A queue of `capacity` jobs and the worker that empties it.
+    /// Queues of `capacity` jobs each, one for reset links and one for notices, and the worker that
+    /// empties them.
     #[must_use]
     pub fn queue(capacity: usize) -> (Self, Worker) {
-        let (sender, receiver) = mpsc::channel(capacity.max(1));
+        let (reset, resets) = mpsc::channel(capacity.max(1));
+        let (failure, failures) = mpsc::channel(capacity.max(1));
         (
             Self {
-                queue: Some(sender),
+                queues: Some((reset, failure)),
             },
-            Worker { receiver },
+            Worker { resets, failures },
         )
     }
 
@@ -165,7 +168,7 @@ impl Mailer {
     ///
     /// [`Rejected::Full`] when the queue is full, [`Rejected::Unavailable`] without a worker.
     pub fn submit(&self, job: ResetJob) -> Result<(), Rejected> {
-        self.enqueue(Job::Reset(job))
+        enqueue(self.queues.as_ref().map(|(resets, _)| resets), job)
     }
 
     /// Puts a notice about wrong second-factor codes in the queue without waiting. The caller
@@ -175,14 +178,42 @@ impl Mailer {
     ///
     /// [`Rejected::Full`] when the queue is full, [`Rejected::Unavailable`] without a worker.
     pub fn submit_failure(&self, job: FailureJob) -> Result<(), Rejected> {
-        self.enqueue(Job::Failure(job))
+        enqueue(self.queues.as_ref().map(|(_, failures)| failures), job)
+    }
+}
+
+fn enqueue<T>(queue: Option<&mpsc::Sender<T>>, job: T) -> Result<(), Rejected> {
+    match queue.map(|queue| queue.try_send(job)) {
+        Some(Ok(())) => Ok(()),
+        Some(Err(mpsc::error::TrySendError::Full(_job))) => Err(Rejected::Full),
+        Some(Err(mpsc::error::TrySendError::Closed(_))) | None => Err(Rejected::Unavailable),
+    }
+}
+
+/// The places of one sort of mail, so that no other sort can take them.
+#[derive(Debug)]
+struct Lane {
+    /// For talking to the server the first time: [`FIRST_AT_ONCE`].
+    first: Semaphore,
+    /// For talking to the server again: [`RETRIES_AT_ONCE`].
+    again: Semaphore,
+    /// The mails that wait in memory for that: [`RETRIES_WAITING`].
+    waiting: Arc<Waiting>,
+}
+
+impl Lane {
+    fn new() -> Arc<Self> {
+        Arc::new(Self {
+            first: Semaphore::new(FIRST_AT_ONCE),
+            again: Semaphore::new(RETRIES_AT_ONCE),
+            waiting: Waiting::new(RETRIES_WAITING),
+        })
     }
 
-    fn enqueue(&self, job: Job) -> Result<(), Rejected> {
-        match self.queue.as_ref().map(|queue| queue.try_send(job)) {
-            Some(Ok(())) => Ok(()),
-            Some(Err(mpsc::error::TrySendError::Full(_job))) => Err(Rejected::Full),
-            Some(Err(mpsc::error::TrySendError::Closed(_))) | None => Err(Rejected::Unavailable),
+    const fn places(&self, round: Round) -> &Semaphore {
+        match round {
+            Round::First => &self.first,
+            Round::Again => &self.again,
         }
     }
 }
@@ -194,10 +225,14 @@ pub struct Delivery {
     transport: Arc<dyn Transport>,
     env: Arc<dyn Environment + Send + Sync>,
     delays: Arc<[Duration]>,
-    /// The places for talking to the server: [`WORKERS`], shared by every clone.
-    slots: Arc<Semaphore>,
-    /// The places for mails about changes: [`NOTICES_IN_FLIGHT`], shared by every clone.
-    notices: Arc<Semaphore>,
+    /// Mail with a reset link, which strangers can ask for.
+    resets: Arc<Lane>,
+    /// Mail to an owner about their account.
+    notices: Arc<Lane>,
+    /// How many changes may be taken from the database: [`NOTICES_AT_ONCE`].
+    room: Arc<Semaphore>,
+    /// How many retries: [`NOTICE_RETRIES_AT_ONCE`].
+    retry_room: Arc<Semaphore>,
     /// How often to look for changes.
     notice_interval: Duration,
 }
@@ -230,8 +265,10 @@ impl Delivery {
             transport,
             env,
             delays: delays.into(),
-            slots: Arc::new(Semaphore::new(WORKERS)),
-            notices: Arc::new(Semaphore::new(NOTICES_IN_FLIGHT)),
+            resets: Lane::new(),
+            notices: Lane::new(),
+            room: Arc::new(Semaphore::new(NOTICES_AT_ONCE)),
+            retry_room: Arc::new(Semaphore::new(NOTICE_RETRIES_AT_ONCE)),
             notice_interval: NOTICE_INTERVAL,
         }
     }
@@ -253,34 +290,44 @@ impl Delivery {
     }
 }
 
-/// The receiving side of the queue.
+/// The receiving side of the queues.
 #[derive(Debug)]
 pub struct Worker {
-    receiver: mpsc::Receiver<Job>,
+    resets: mpsc::Receiver<ResetJob>,
+    failures: mpsc::Receiver<FailureJob>,
 }
 
 impl Worker {
-    /// Handles the jobs of the queue until every [`Mailer`] is gone, [`MAX_IN_FLIGHT`] at a time
-    /// (and [`WORKERS`] of them talking to the server), and mails the changes of `notify_once`
-    /// meanwhile.
+    /// Handles the jobs of both queues until every [`Mailer`] is gone, and mails the changes of
+    /// `notify_once` meanwhile.
     #[must_use]
     pub fn spawn(self, state: AppState, delivery: Delivery) -> JoinHandle<()> {
         let _noticing = tokio::spawn(notify(state.clone(), delivery.clone()));
-        tokio::spawn(async move {
-            let mut receiver = self.receiver;
-            let in_flight = Arc::new(Semaphore::new(MAX_IN_FLIGHT));
-            while let Some(job) = receiver.recv().await {
-                let Ok(slot) = Arc::clone(&in_flight).acquire_owned().await else {
-                    return;
-                };
-                let state = state.clone();
-                let delivery = delivery.clone();
-                let _task = tokio::spawn(async move {
-                    handle(&state, &delivery, job).await;
-                    drop(slot);
-                });
-            }
-        })
+        let (to_state, to_delivery) = (state.clone(), delivery.clone());
+        let _failures = tokio::spawn(empty(self.failures, move |job, held| {
+            let (state, delivery) = (to_state.clone(), to_delivery.clone());
+            async move { handle_failure(&state, &delivery, job, held).await }
+        }));
+        tokio::spawn(empty(self.resets, move |job, held| {
+            let (state, delivery) = (state.clone(), delivery.clone());
+            async move { handle_reset(&state, &delivery, job, held).await }
+        }))
+    }
+}
+
+/// Handles the jobs of one queue, [`MAX_IN_FLIGHT`] at a time. `handle` gets the place of the job and gives it
+/// back after the first attempt.
+async fn empty<T, H, F>(mut queue: mpsc::Receiver<T>, handle: H)
+where
+    H: Fn(T, OwnedSemaphorePermit) -> F,
+    F: Future<Output = ()> + Send + 'static,
+{
+    let in_flight = Arc::new(Semaphore::new(MAX_IN_FLIGHT));
+    while let Some(job) = queue.recv().await {
+        let Ok(held) = Arc::clone(&in_flight).acquire_owned().await else {
+            return;
+        };
+        let _task = tokio::spawn(handle(job, held));
     }
 }
 
@@ -292,24 +339,37 @@ async fn notify(state: AppState, delivery: Delivery) {
     }
 }
 
-/// Takes the changes a mail is due for, as many as there are places, and mails each on its own. One that is
-/// taken is not taken again: a crash in the middle of its retries loses the mail, never the change.
+/// Takes the changes whose mail is due, as many as there are places, and makes one attempt for each. While mail
+/// is not set up (or its stored password does not open), they stay where they are.
 async fn notify_once(state: &AppState, delivery: &Delivery) {
-    let room = delivery.notices.available_permits();
-    // A failure is logged by `db`; the changes are still there the next time.
-    let Ok(due) = state.db(move |db| db.take_due_notices(room)).await else {
-        return;
-    };
-    for notice in due {
-        let Ok(place) = Arc::clone(&delivery.notices).acquire_owned().await else {
+    match smtp_settings(state).await {
+        Ok(Some(setup)) if setup.blocked(state.vault()).is_none() => {}
+        _ => return,
+    }
+    for (round, room) in [
+        (Round::First, &delivery.room),
+        (Round::Again, &delivery.retry_room),
+    ] {
+        let free = room.available_permits();
+        let now = state.now_millis();
+        // A failure is logged by `db`; the changes are still there the next time.
+        let Ok(due) = state
+            .db(move |db| db.take_due_notices(round, free, now))
+            .await
+        else {
             return;
         };
-        let state = state.clone();
-        let delivery = delivery.clone();
-        let _task = tokio::spawn(async move {
-            handle_change(&state, &delivery, notice).await;
-            drop(place);
-        });
+        for notice in due {
+            let Ok(place) = Arc::clone(room).acquire_owned().await else {
+                return;
+            };
+            let state = state.clone();
+            let delivery = delivery.clone();
+            let _task = tokio::spawn(async move {
+                handle_change(&state, &delivery, notice, round).await;
+                drop(place);
+            });
+        }
     }
 }
 
@@ -511,6 +571,7 @@ fn failed(transient: bool, reason: impl fmt::Display) -> Attempt {
     }
 }
 
+/// One attempt. The caller holds a place of the `Lane` meanwhile, and never while it waits for the next one.
 async fn attempt(state: &AppState, delivery: &Delivery, prepared: &Prepared) -> Attempt {
     let setup = match smtp_settings(state).await {
         Ok(Some(setup)) => setup,
@@ -533,67 +594,109 @@ async fn attempt(state: &AppState, delivery: &Delivery, prepared: &Prepared) -> 
         text: prepared.text.clone(),
         message_id: prepared.message_id.clone(),
     };
-    // Only the talking holds a place; the wait for the next attempt does not.
-    let Ok(_place) = delivery.slots.acquire().await else {
-        return failed(false, "the mailer is shutting down");
-    };
     match delivery.transport.send(&server, &outgoing).await {
         Ok(()) => Attempt::Sent,
         Err(error) => failed(error.is_transient(), error),
     }
 }
 
-/// Delivers a prepared mail, with the schedule of `delivery`.
-async fn deliver(state: &AppState, delivery: &Delivery, prepared: &Prepared) {
-    let mut failures = 0_usize;
-    loop {
-        match attempt(state, delivery, prepared).await {
-            Attempt::Sent => {
-                state.metrics().record_mail(RESULT_SENT);
-                tracing::info!(target: "stuffcloud::mail", result = RESULT_SENT, "mail delivered to the SMTP server");
-                return;
+/// Counts and logs what came of an attempt, the `failures`th that failed if it did. The wait before the next
+/// attempt, when there is one.
+fn settle(
+    state: &AppState,
+    delivery: &Delivery,
+    outcome: Attempt,
+    failures: usize,
+) -> Option<Duration> {
+    match outcome {
+        Attempt::Sent => {
+            state.metrics().record_mail(RESULT_SENT);
+            tracing::info!(target: "stuffcloud::mail", result = RESULT_SENT, "mail delivered to the SMTP server");
+            None
+        }
+        Attempt::NotConfigured => {
+            state.metrics().record_mail(RESULT_NOT_CONFIGURED);
+            tracing::warn!(target: "stuffcloud::mail", result = RESULT_NOT_CONFIGURED, "mail dropped: the smtp settings were removed");
+            None
+        }
+        Attempt::Failed { transient, reason } => {
+            let wait = delivery.delay(failures).filter(|_wait| transient);
+            if let Some(wait) = wait {
+                state.metrics().record_mail(RESULT_RETRY);
+                tracing::warn!(
+                    target: "stuffcloud::mail",
+                    result = RESULT_RETRY,
+                    attempt = failures,
+                    wait_secs = wait.as_secs(),
+                    %reason,
+                    "mail not delivered, trying again"
+                );
+            } else {
+                give_up(state, failures, &reason);
             }
-            Attempt::NotConfigured => {
-                state.metrics().record_mail(RESULT_NOT_CONFIGURED);
-                tracing::warn!(target: "stuffcloud::mail", result = RESULT_NOT_CONFIGURED, "mail dropped: the smtp settings were removed");
-                return;
-            }
-            Attempt::Failed { transient, reason } => {
-                failures = failures.saturating_add(1);
-                if let Some(wait) = delivery.delay(failures).filter(|_wait| transient) {
-                    state.metrics().record_mail(RESULT_RETRY);
-                    tracing::warn!(
-                        target: "stuffcloud::mail",
-                        result = RESULT_RETRY,
-                        attempt = failures,
-                        wait_secs = wait.as_secs(),
-                        %reason,
-                        "mail not delivered, trying again"
-                    );
-                    tokio::time::sleep(wait).await;
-                } else {
-                    state.metrics().record_mail(RESULT_FAILED);
-                    tracing::error!(
-                        target: "stuffcloud::mail",
-                        result = RESULT_FAILED,
-                        attempt = failures,
-                        %reason,
-                        "mail given up"
-                    );
-                    return;
-                }
-            }
+            wait
         }
     }
 }
 
-/// What happens to a job after the answer of the request that queued it.
-async fn handle(state: &AppState, delivery: &Delivery, job: Job) {
-    match job {
-        Job::Reset(job) => handle_reset(state, delivery, job).await,
-        Job::Failure(job) => handle_failure(state, delivery, job).await,
+fn give_up(state: &AppState, failures: usize, reason: &str) {
+    state.metrics().record_mail(RESULT_FAILED);
+    tracing::error!(
+        target: "stuffcloud::mail",
+        result = RESULT_FAILED,
+        attempt = failures,
+        %reason,
+        "mail given up"
+    );
+}
+
+/// Delivers a mail that waits in memory, with the schedule of `delivery`. `held` is its place among the
+/// jobs, which it keeps for the first attempt only.
+async fn deliver(
+    state: &AppState,
+    delivery: &Delivery,
+    lane: &Lane,
+    user_id: i64,
+    prepared: &Prepared,
+    held: OwnedSemaphorePermit,
+) {
+    let ticket = lane.waiting.ticket();
+    let outcome = {
+        let Ok(_place) = lane.places(Round::First).acquire().await else {
+            return;
+        };
+        attempt(state, delivery, prepared).await
+    };
+    drop(held);
+    let mut failures = 1_usize;
+    let mut next = settle(state, delivery, outcome, failures);
+    while let Some(wait) = next {
+        let Some(mut waiting) = lane.waiting.enter(ticket, user_id, failures) else {
+            give_up(state, failures, CROWDED_OUT);
+            return;
+        };
+        let place = tokio::select! {
+            () = waiting.lost() => {
+                give_up(state, failures, CROWDED_OUT);
+                return;
+            }
+            place = async {
+                tokio::time::sleep(wait).await;
+                lane.places(Round::Again).acquire().await
+            } => place,
+        };
+        drop(waiting);
+        let Ok(_place) = place else {
+            return;
+        };
+        let outcome = attempt(state, delivery, prepared).await;
+        failures = failures.saturating_add(1);
+        next = settle(state, delivery, outcome, failures);
     }
 }
+
+/// Why a mail that waited was given up before its time.
+const CROWDED_OUT: &str = "another mail needed its place";
 
 /// The `Message-ID` of a mail: in the domain of the sender, never in the name of the host the
 /// app runs on. (A sender that is not valid fails the delivery for good.)
@@ -607,8 +710,21 @@ fn message_id(smtp: &Smtp, id: [u8; stuffcloud_core::token::TOKEN_BYTES]) -> Str
 
 /// The notice to the owner of an account whose second factor is being guessed, in both languages. An
 /// account without an e-mail address, without the mailer set up or that is gone gets nothing, quietly.
-async fn handle_failure(state: &AppState, delivery: &Delivery, job: FailureJob) {
-    tell_owner(state, delivery, job.user_id, |app, login| {
+async fn handle_failure(
+    state: &AppState,
+    delivery: &Delivery,
+    job: FailureJob,
+    held: OwnedSemaphorePermit,
+) {
+    let smtp = match smtp_settings(state).await {
+        Ok(Some(setup)) => setup.smtp,
+        Ok(None) => {
+            state.metrics().record_mail(RESULT_NOT_CONFIGURED);
+            return;
+        }
+        Err(_problem) => return,
+    };
+    let prepared = to_owner(state, &smtp, job.user_id, |app, login| {
         let mail = FailureMail {
             alert: job.alert,
             app,
@@ -617,11 +733,30 @@ async fn handle_failure(state: &AppState, delivery: &Delivery, job: FailureJob) 
         Some(mail.render_bilingual())
     })
     .await;
+    if let Some(prepared) = prepared {
+        deliver(
+            state,
+            delivery,
+            &delivery.notices,
+            job.user_id,
+            &prepared,
+            held,
+        )
+        .await;
+    }
 }
 
-/// The notice to the owner that a way to log in to their account changed (ADR 0040).
-async fn handle_change(state: &AppState, delivery: &Delivery, notice: DueNotice) {
-    tell_owner(state, delivery, notice.user_id, |app, login| {
+/// One attempt to tell the owner that a way to log in to their account changed (ADR 0040). When it is to be
+/// made again, the change goes back to the database with the time; nothing here waits for that.
+async fn handle_change(state: &AppState, delivery: &Delivery, notice: DueNotice, round: Round) {
+    let Ok(_place) = delivery.notices.places(round).acquire().await else {
+        return;
+    };
+    // Without settings (they went away just now) the change is taken again later.
+    let Ok(Some(setup)) = smtp_settings(state).await else {
+        return;
+    };
+    let prepared = to_owner(state, &setup.smtp, notice.user_id, |app, login| {
         // A time that cannot be written fails the page of the account too, and is logged there.
         let at = rfc3339(notice.change.at).ok()?;
         let mail = ChangeMail {
@@ -634,56 +769,59 @@ async fn handle_change(state: &AppState, delivery: &Delivery, notice: DueNotice)
         Some(mail.render_bilingual())
     })
     .await;
+    let retry_at = match prepared {
+        None => None,
+        Some(prepared) => {
+            let outcome = attempt(state, delivery, &prepared).await;
+            let failures = notice.failures.saturating_add(1);
+            settle(state, delivery, outcome, failures).map(|wait| {
+                let wait = i64::try_from(wait.as_millis()).unwrap_or(i64::MAX);
+                state.now_millis().saturating_add(wait)
+            })
+        }
+    };
+    // A failure is logged by `db`; the change is then taken again when the time of the attempt is over.
+    let _written = state
+        .db(move |db| db.finish_notice(notice.id, retry_at))
+        .await;
 }
 
-/// Writes to the owner of an account: looks the address up, has `render` write the text for the app address
-/// and the login name, and delivers it.
-async fn tell_owner(
+/// A mail to the owner of an account: looks the address up and has `render` write the text for the app
+/// address and the login name. `None` when there is no address (or no account any more).
+async fn to_owner(
     state: &AppState,
-    delivery: &Delivery,
+    smtp: &Smtp,
     user_id: i64,
     render: impl FnOnce(&str, &str) -> Option<Rendered>,
-) {
-    let smtp = match smtp_settings(state).await {
-        Ok(Some(setup)) => setup.smtp,
-        Ok(None) => {
-            state.metrics().record_mail(RESULT_NOT_CONFIGURED);
-            return;
-        }
-        Err(_problem) => return,
-    };
-    let Ok(Some(profile)) = state.db(move |db| db.profile(user_id)).await else {
-        return;
-    };
-    let Some(address) = profile.email else {
-        return;
-    };
-    let Ok(to) = Email::parse(&address) else {
+) -> Option<Prepared> {
+    let profile = state.db(move |db| db.profile(user_id)).await.ok()??;
+    let Ok(to) = Email::parse(&profile.email?) else {
         tracing::error!(target: "stuffcloud::mail", "a stored e-mail address is not valid");
-        return;
+        return None;
     };
     let mut id = [0_u8; stuffcloud_core::token::TOKEN_BYTES];
     if let Err(error) = getrandom::fill(&mut id) {
         tracing::error!(target: "stuffcloud::mail", %error, "no random bytes for a message id");
-        return;
+        return None;
     }
-    let app = state.auth().app_origin.to_string();
-    let Some(rendered) = render(&app, &profile.user.login) else {
-        return;
-    };
-    let prepared = Prepared {
+    let rendered = render(&state.auth().app_origin.to_string(), &profile.user.login)?;
+    Some(Prepared {
         to,
         subject: rendered.subject,
         text: rendered.text,
-        message_id: message_id(&smtp, id),
-    };
-    deliver(state, delivery, &prepared).await;
+        message_id: message_id(smtp, id),
+    })
 }
 
 /// Everything that happens to one request for a reset link after the answer: the lookup, the
 /// token, the text and the delivery. Anything but a mail to send ends quietly (the request was
 /// answered like every other one).
-async fn handle_reset(state: &AppState, delivery: &Delivery, job: ResetJob) {
+async fn handle_reset(
+    state: &AppState,
+    delivery: &Delivery,
+    job: ResetJob,
+    held: OwnedSemaphorePermit,
+) {
     let smtp = match smtp_settings(state).await {
         Ok(Some(setup)) => setup.smtp,
         Ok(None) => {
@@ -740,7 +878,7 @@ async fn handle_reset(state: &AppState, delivery: &Delivery, job: ResetJob) {
         text: rendered.text,
         message_id: message_id(&smtp, id),
     };
-    deliver(state, delivery, &prepared).await;
+    deliver(state, delivery, &delivery.resets, user.id, &prepared, held).await;
 }
 
 #[cfg(test)]
@@ -1275,8 +1413,9 @@ mod tests {
         );
         let (mailer, worker) = Mailer::queue(1);
         assert_eq!(mailer.submit_failure(job()), Ok(()));
-        // Reset requests and notices share the room.
         assert_eq!(mailer.clone().submit_failure(job()), Err(Rejected::Full));
+        // Requests for reset links have a queue of their own.
+        assert_eq!(mailer.submit(self::job("alice", Language::En)), Ok(()));
         assert_eq!(
             mailer.submit(self::job("alice", Language::En)),
             Err(Rejected::Full)
@@ -1550,17 +1689,244 @@ mod tests {
                 )
                 .unwrap();
         }
-        // The first four deliveries fail for now (all the places a mail may talk in), the
-        // fifth goes through while those four wait for their retry in five seconds.
-        for _ in 0..WORKERS {
+        // The first four deliveries fail for now (more than may talk at once), the fifth goes
+        // through while those four wait for their retry in five seconds.
+        for _ in 0..4 {
             recording.fail_next(SendError::new(FailureKind::Connection));
         }
         for name in people {
             state.mailer().submit(job(name, Language::En)).unwrap();
         }
         until(|| recording.sent().len() == 1).await;
-        assert_eq!(recording.attempts(), WORKERS + 1);
+        assert_eq!(recording.attempts(), 5);
         assert!(metrics_of(&state).contains(&counter("retry", 4)));
+    }
+
+    fn person(state: &AppState, name: &str, domain: &str) -> i64 {
+        let login = Login::parse(name).unwrap();
+        let email = Email::parse(&format!("{name}@{domain}")).unwrap();
+        let _created = state
+            .database()
+            .register(
+                &NewAccount {
+                    login: &login,
+                    email: Some(&email),
+                    role: Role::User,
+                    password_hash: "phc",
+                },
+                None,
+                1,
+            )
+            .unwrap();
+        user_id_of(state, name)
+    }
+
+    /// Something the owner is told of by mail: a token the operator makes.
+    fn change(state: &AppState, user_id: i64) {
+        let written = state
+            .database()
+            .put_token(
+                user_id,
+                "ci",
+                &stuffcloud_db::TokenFields {
+                    scopes: stuffcloud_core::scope::Scopes::none(),
+                    expires_at: None,
+                    issued_by: None,
+                },
+                &stuffcloud_db::IssuedSecret {
+                    hash: token_hash(&Token::from_bytes(
+                        [u8::try_from(user_id).unwrap(); stuffcloud_core::token::TOKEN_BYTES],
+                    )),
+                    prefix: "sct_00000000".to_owned(),
+                },
+                &Preconditions::default(),
+                &write_context(state.now_millis()),
+            )
+            .unwrap();
+        assert!(matches!(written, stuffcloud_db::TokenWrite::Written(_)));
+    }
+
+    /// The mails to alice as (reset links, notices).
+    fn to_alice(recording: &Recording) -> (usize, usize) {
+        let sent = recording.sent();
+        let (resets, notices): (Vec<_>, Vec<_>) = sent
+            .iter()
+            .filter(|mail| mail.to.as_str() == "alice@example.org")
+            .partition(|mail| mail.text.contains("#token="));
+        (resets.len(), notices.len())
+    }
+
+    fn worker_with(
+        _log: &Capture,
+        transport: Arc<dyn Transport>,
+        delays: Vec<Duration>,
+    ) -> (AppState, Delivery) {
+        let (mailer, worker) = Mailer::queue(QUEUE_CAPACITY);
+        let state = state_with_mailer(accounts(), mailer);
+        let delivery = Delivery::with_delays(transport, env(), delays)
+            .noticing_every(Duration::from_millis(5));
+        let _worker = worker.spawn(state.clone(), delivery.clone());
+        (state, delivery)
+    }
+
+    /// #415: accounts with addresses at a domain the relay always answers with 4xx. Their mails wait an
+    /// hour for a retry, and nobody else notices.
+    #[tokio::test]
+    async fn a_relay_that_defers_the_mails_of_others_delays_nobody() {
+        let log = capture();
+        let recording = Recording::new();
+        recording.defer_all(".invalid");
+        let (state, delivery) = worker_with(
+            &log,
+            Arc::new(recording.clone()),
+            vec![Duration::from_hours(1)],
+        );
+        store(&state, &smtp());
+        let strangers = 60;
+        for n in 0..strangers {
+            let name = format!("stranger{n}");
+            let id = person(&state, &name, "nowhere.invalid");
+            change(&state, id);
+            state.mailer().submit(job(&name, Language::En)).unwrap();
+        }
+        // More of them than ever were places, all waiting for their retry.
+        until(|| recording.attempts() == 2 * strangers).await;
+        until(|| {
+            metrics_of(&state).contains(&counter("retry", u32::try_from(2 * strangers).unwrap()))
+        })
+        .await;
+        let alice = person(&state, "alice", "example.org");
+        change(&state, alice);
+        state.mailer().submit(job("alice", Language::En)).unwrap();
+        state
+            .mailer()
+            .submit_failure(notice(alice, FailureAlert::Paused))
+            .unwrap();
+        until(|| to_alice(&recording) == (1, 2)).await;
+        assert_eq!(recording.attempts(), 2 * strangers + 3);
+        // And no place is held while they wait.
+        until(|| delivery.room.available_permits() == NOTICES_AT_ONCE).await;
+        for lane in [&delivery.resets, &delivery.notices] {
+            assert_eq!(lane.first.available_permits(), FIRST_AT_ONCE);
+            assert_eq!(lane.again.available_permits(), RETRIES_AT_ONCE);
+        }
+    }
+
+    /// A server that never comes back to the mails of one sort (`hangs_on` is in their text) or to
+    /// their retries.
+    #[derive(Debug)]
+    struct Silent {
+        recording: Recording,
+        hangs_on: &'static str,
+        /// Whether the first attempt of each is answered with 4xx.
+        after_failure: bool,
+        seen: Mutex<std::collections::HashSet<String>>,
+    }
+
+    impl Transport for Silent {
+        fn send<'a>(&'a self, server: &'a Server, mail: &'a Outgoing) -> SendFuture<'a> {
+            let ours = mail.to.as_str().ends_with(".invalid") && mail.text.contains(self.hangs_on);
+            if !ours {
+                return self.recording.send(server, mail);
+            }
+            let new = self.seen.lock().unwrap().insert(mail.to.to_string());
+            Box::pin(async move {
+                if self.after_failure && new {
+                    return Err(SendError::answered(FailureKind::Deferred, 451));
+                }
+                std::future::pending().await
+            })
+        }
+    }
+
+    /// #415: reset mails and notices have places of their own, and so have first attempts and retries.
+    #[tokio::test]
+    async fn neither_sort_of_mail_and_no_retry_takes_the_places_of_the_other() {
+        for (hangs_on, after_failure, expected) in [
+            // Links that hang: notices still go out.
+            ("#token=", false, (0, 1)),
+            // Notices that hang: links still go out.
+            ("-- ", false, (1, 0)),
+            // Retries that hang: first attempts of both sorts still go out.
+            ("stuffcloud", true, (1, 1)),
+        ] {
+            let log = capture();
+            let recording = Recording::new();
+            let transport = Silent {
+                recording: recording.clone(),
+                hangs_on,
+                after_failure,
+                seen: Mutex::default(),
+            };
+            let (state, _delivery) =
+                worker_with(&log, Arc::new(transport), vec![Duration::from_millis(1)]);
+            store(&state, &smtp());
+            for n in 0..6 {
+                let name = format!("stranger{n}");
+                let id = person(&state, &name, "nowhere.invalid");
+                if hangs_on == "#token=" {
+                    state.mailer().submit(job(&name, Language::En)).unwrap();
+                } else {
+                    change(&state, id);
+                }
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            let alice = person(&state, "alice", "example.org");
+            if expected.1 == 1 {
+                change(&state, alice);
+            }
+            if expected.0 == 1 {
+                state.mailer().submit(job("alice", Language::En)).unwrap();
+            }
+            until(|| to_alice(&recording) == expected).await;
+        }
+    }
+
+    /// A reset mail that waits gives way to a newer one to the same account, and says so in the log.
+    #[tokio::test]
+    async fn a_mail_that_loses_its_place_is_given_up() {
+        let log = capture();
+        let recording = Recording::new();
+        recording.defer_all("example.org");
+        let (state, _delivery) = worker_with(
+            &log,
+            Arc::new(recording.clone()),
+            vec![Duration::from_hours(1)],
+        );
+        store(&state, &smtp());
+        alice(&state);
+        let id = user_id_of(&state, "alice");
+        for attempts in 1..=2 {
+            state
+                .mailer()
+                .submit_failure(notice(id, FailureAlert::Paused))
+                .unwrap();
+            until(|| recording.attempts() == attempts).await;
+            until(|| {
+                metrics_of(&state).contains(&counter("retry", u32::try_from(attempts).unwrap()))
+            })
+            .await;
+        }
+        until(|| metrics_of(&state).contains(&counter("failed", 1))).await;
+        until(|| log.text().contains(CROWDED_OUT)).await;
+    }
+
+    /// ADR 0042: mail that is broken for a moment loses no notice.
+    #[tokio::test]
+    async fn a_change_waits_until_mail_is_set_up() {
+        let log = capture();
+        let recording = Recording::new();
+        let state = state_with_vault(&log, &recording, vault(&[("k1", 1)]));
+        alice(&state);
+        change(&state, user_id_of(&state, "alice"));
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        // A password that does not open is as good as none.
+        store_password(&state, &vault(&[("k1", 2)]));
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert_eq!(recording.attempts(), 0);
+        assert!(!metrics_of(&state).contains("result=\"failed\""));
+        store_password(&state, &vault(&[("k1", 1)]));
+        until(|| to_alice(&recording) == (0, 1)).await;
     }
 
     #[tokio::test]
@@ -1665,8 +2031,10 @@ mod tests {
     #[test]
     fn the_documented_numbers_hold() {
         assert_eq!(QUEUE_CAPACITY, 64);
-        assert_eq!(WORKERS, 4);
         assert_eq!(MAX_IN_FLIGHT, 64);
+        assert_eq!((FIRST_AT_ONCE, RETRIES_AT_ONCE), (2, 1));
+        assert_eq!((NOTICES_AT_ONCE, NOTICE_RETRIES_AT_ONCE), (8, 4));
+        assert_eq!(RETRIES_WAITING, 256);
         assert_eq!(RESET_COOLDOWN_MS, 300_000);
         assert_eq!(QUEUE_FULL_WAIT_MS, 60_000);
         assert_eq!(

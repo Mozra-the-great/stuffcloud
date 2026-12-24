@@ -393,9 +393,13 @@ test.describe('layout and language', () => {
       { kind: 'second_factor_reset', at: '2026-12-23T10:00:00Z' },
       { kind: 'passkey_added', at: '2026-12-22T10:00:00Z' },
       { kind: 'passkey_added', at: '2026-12-21T10:00:00Z' },
+      { kind: 'api_token_changed', at: '2026-12-20T10:00:00Z' },
     ];
     await page.goto('/account');
-    const title = page.getByRole('heading', { level: 2, name: 'Last changes to how you sign in' });
+    const title = page.getByRole('heading', {
+      level: 2,
+      name: 'Last changes to your sign-in and API tokens',
+    });
     await expect(title).toBeVisible();
     await expect(page.getByText('Passkey added')).toBeVisible();
     await a11y.check(page, 'account with changes');

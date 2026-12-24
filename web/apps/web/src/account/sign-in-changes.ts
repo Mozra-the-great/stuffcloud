@@ -3,7 +3,7 @@ import type { AccountKey } from '../i18n/pages/account.ts';
 import { isRecord } from './answers.ts';
 import type { SessionStore } from './session.ts';
 
-/** The last changes to the ways the account is signed in to (#361, ADR 0040), as the account page shows them. */
+/** The last changes to the ways the account is signed in to and to its API tokens (ADR 0040, ADR 0042), as the account page shows them. */
 
 type Kind = components['schemas']['SignInChange'];
 
@@ -16,6 +16,8 @@ const TEXTS: Readonly<Record<Kind, AccountKey>> = {
   password_changed: 'changes.passwordChanged',
   password_reset: 'changes.passwordReset',
   second_factor_reset: 'changes.factorReset',
+  api_token_created: 'changes.tokenCreated',
+  api_token_changed: 'changes.tokenChanged',
 };
 
 /** One kind of change with its times. */

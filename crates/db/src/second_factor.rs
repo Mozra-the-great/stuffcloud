@@ -62,7 +62,7 @@ use zeroize::Zeroizing;
 
 use crate::accounts::stored_password;
 use crate::auth::{SESSION_KIND, USER_KIND, actor, audit, insert_session, rotate_in};
-use crate::passkeys::{count_passkeys, remove_all, second_step_on};
+use crate::passkeys::{IsUsable, count_passkeys, remove_all, second_step_is_stuck, second_step_on};
 use crate::sign_in_changes::record as record_change;
 use crate::totp_secrets;
 use crate::{Database, DbError, NewSession, Rotation, Session, TokenHash};
@@ -196,6 +196,9 @@ pub enum Disabling {
     Disabled,
     /// There was nothing to remove.
     NothingToDisable,
+    /// A passkey that cannot be used here would keep the second step on, with nothing left to pass it: no
+    /// usable passkey and no recovery code. Nothing was changed.
+    LastSecondFactor,
     /// The session that disables ended meanwhile, so it cannot be given new tokens: nothing
     /// was changed.
     NoSession,
@@ -312,7 +315,7 @@ pub enum StepUpOutcome {
 }
 
 /// Counts the unused recovery codes of an account.
-fn remaining_codes(conn: &Connection, user_id: i64) -> Result<usize, DbError> {
+pub(crate) fn remaining_codes(conn: &Connection, user_id: i64) -> Result<usize, DbError> {
     let count: i64 = conn.query_row(
         "SELECT COUNT(*) FROM recovery_codes WHERE user_id = ?1 AND used_at IS NULL",
         [user_id],
@@ -1053,6 +1056,7 @@ impl Database {
     pub fn disable_totp(
         &self,
         user_id: i64,
+        is_usable: IsUsable<'_>,
         keep: Option<i64>,
         rotation: Option<&Rotation>,
         now: i64,
@@ -1062,6 +1066,9 @@ impl Database {
         let Some(was_active) = remove_second_factor(&tx, user_id)? else {
             return Ok(Disabling::NothingToDisable);
         };
+        if was_active && second_step_is_stuck(&tx, user_id, is_usable)? {
+            return Ok(Disabling::LastSecondFactor);
+        }
         audit(
             &tx,
             now,

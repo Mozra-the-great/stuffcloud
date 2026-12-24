@@ -23,7 +23,7 @@ stuffcloud is, an ADR says *why* a core choice was made and what it costs.
 | [0012](0012-tool-registry-and-worker-pool.md) | Tool registry, manifest schema and worker pool | Partly superseded by ADR 0038 (decision 7, the admin toggle replaces the file) (a tool's own texts: addendum 2026-12-09) | 2026-11-19 |
 | [0013](0013-pdf-tools.md) | PDF tools: engines, workers, what a new file keeps, limits | Accepted | 2026-11-19 |
 | [0014](0014-frontend-components-from-shared-design-kit.md) | Frontend components from the shared design kit kern | Partly superseded by ADR 0016 (decision 4, the design source, and the generated `tokens.css` of decision 3) | 2026-11-26 |
-| [0015](0015-optional-mailer.md) | The optional mailer: the `smtp` settings group, TLS, an in-memory queue, reset by e-mail | Partly superseded by ADR 0026 (decision 1 in part, who writes the `smtp` group; the "no escalation" reasoning). The `ring` provider stays, post-quantum as a residual risk: addendum 2026-12-09 | 2026-11-26 |
+| [0015](0015-optional-mailer.md) | The optional mailer: the `smtp` settings group, TLS, an in-memory queue, reset by e-mail | Partly superseded by ADR 0026 (decision 1 in part, who writes the `smtp` group; the "no escalation" reasoning) and ADR 0042 (decision 4, the places of the mails). The `ring` provider stays, post-quantum as a residual risk: addendum 2026-12-09 | 2026-11-26 |
 | [0016](0016-kern-is-the-design-source.md) | kern is the design source; `docs/design` is a frozen reference | Accepted | 2026-11-26 |
 | [0017](0017-offline-service-worker.md) | Offline service worker at `/sw.js`, covered by the privacy check | Accepted | 2026-11-27 |
 | [0018](0018-pdf-password-and-metadata.md) | PDF passwords and metadata: qpdf as WebAssembly, pdf-lib for metadata | Accepted (decision 6, removing a password lifts the restrictions too: addendum 2026-12-08; the CSP the password tool needs: addendum 2026-12-23) | 2026-12-04 |
@@ -48,8 +48,9 @@ stuffcloud is, an ADR says *why* a core choice was made and what it costs.
 | [0037](0037-former-admins.md) | An account that was an admin gets reset links only from the host; its tokens beyond the role and its invitations end with the role | Accepted (which service accounts an answer names: addendum 2026-12-23; the tokens that wake up: addendum 2026-12-24) | 2026-12-23 |
 | [0038](0038-tool-switches.md) | Tools are switched off by a settings group that can only take tools away; host command for all settings groups | Accepted | 2026-12-23 |
 | [0039](0039-attempts-of-a-session.md) | What refused attempts of a session leave in the audit log, and a limit for starts of an authenticator enrolment | Partly superseded by ADR 0041 (the second step of a login, the counter per passkey) (how many accounts fill the table: addendum 2026-12-23) | 2026-12-23 |
-| [0040](0040-notices-of-sign-in-changes.md) | The owner of an account is told by mail and on the account page when a way to log in changes; limits per kind of change | Accepted | 2026-12-23 |
+| [0040](0040-notices-of-sign-in-changes.md) | The owner of an account is told by mail and on the account page when a way to log in changes; limits per kind of change | Partly superseded by ADR 0042 (decision 1, API tokens are told too; decisions 7 and 8, the delivery) | 2026-12-23 |
 | [0041](0041-second-step-with-a-wrong-passkey.md) | A wrong passkey after the right password has an audit row that nothing holds back, and the fifth ends the password step | Accepted | 2026-12-23 |
+| [0042](0042-notices-of-tokens-and-their-delivery.md) | New and widened API tokens are told too; notices wait in the database and nobody else can delay them; a passkey is renamed only with a step-up; the last usable second factor stays | Accepted | 2026-12-23 |
 | [0043](0043-oidc-login.md) | Login through an OpenID provider | Accepted | 2026-12-23 |
 
 ADRs 0001 to 0007 were written together (2026-11-16, issue

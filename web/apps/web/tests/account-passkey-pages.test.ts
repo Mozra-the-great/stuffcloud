@@ -106,8 +106,14 @@ describe('the list of the passkeys', () => {
     const texts = within(list)
       .getAllByRole('listitem')
       .map((item) => item.textContent.replace(/\s+/g, ' ').trim());
-    expect(texts[0]).toMatch(/^Laptop ?Added Dec 1, 2026, last used Dec 20, 2026\. ?Synced/);
-    expect(texts[1]).toMatch(/^Key ?Added Dec 1, 2026, not used yet\. ?On one device only/);
+    const moment = (at: string): string =>
+      i18n.date(new Date(at), { dateStyle: 'medium', timeStyle: 'short' }).replace(/\s+/g, ' ');
+    const added = moment('2026-12-01T12:00:00Z');
+    expect(added).toMatch(/^Dec 1, 2026, .*\d:\d\d/);
+    expect(texts[0]).toContain(`Added ${added}, last used ${moment('2026-12-20T12:00:00Z')}.`);
+    expect(texts[0]).toMatch(/^Laptop .*Synced/);
+    expect(texts[1]).toContain(`Added ${added}, not used yet.`);
+    expect(texts[1]).toMatch(/^Key .*On one device only/);
     expect(texts[2]).toMatch(/^Old .*Made for old\.example, does not work/);
     expect(texts[3]).toMatch(/^Before .*this server cannot check its kind of key/);
     expect(button('Rename Key')).toBeTruthy();
@@ -364,9 +370,11 @@ describe('adding a passkey', () => {
 });
 
 describe('renaming a passkey', () => {
-  async function toRename(step: Response | 'lost'): Promise<Opened> {
+  async function toRename(...steps: (Response | 'lost')[]): Promise<Opened> {
     const opened = await openPage((server) => {
-      server.on(`PUT ${ONE}`, step);
+      server.on(`PUT ${ONE}`, ...steps);
+      server.on(STEP_UP_START, startedSignature());
+      server.on(STEP_UP, fresh());
     });
     await press(opened.user, 'Rename Laptop');
     await heading('Rename the passkey');
@@ -409,14 +417,33 @@ describe('renaming a passkey', () => {
     await said(text);
   });
 
-  it.each([
-    ['a stale session', stale()],
-    ['another field', wrongFields({ other: 'x' })],
-  ])('says that it did not work after %s', async (_name, step) => {
-    const { user } = await toRename(step);
+  it('says that it did not work after another field', async () => {
+    const { user } = await toRename(wrongFields({ other: 'x' }));
     await press(user, 'Save the name');
     await said(/./);
     expect(button('Save the name')).toBeTruthy();
+  });
+
+  it('confirms an older session first and keeps the name meanwhile', async () => {
+    const { user, server } = await toRename(stale(), json({ result: 'updated' }));
+    const field = screen.getByRole('textbox', { name: 'Name' });
+    await user.clear(field);
+    await user.type(field, 'Work');
+    await press(user, 'Save the name');
+    await user.click(await screen.findByRole('button', { name: 'Use a passkey' }));
+    await heading('Your passkeys');
+    expect(screen.getByText('The name is changed.')).toBeTruthy();
+    const sent = server.seen.filter((call) => call.operation === `PUT ${ONE}`);
+    expect(sent.map((call) => call.body)).toEqual(['{"name":"Work"}', '{"name":"Work"}']);
+  });
+
+  it('comes back to the field when the name is refused after the confirmation', async () => {
+    const { user } = await toRename(stale(), wrongFields({ name: 'invalid_value' }));
+    await press(user, 'Save the name');
+    await user.click(await screen.findByRole('button', { name: 'Use a passkey' }));
+    await heading('Rename the passkey');
+    expect(await screen.findByText(/^This name is not accepted/)).toBeTruthy();
+    expect(screen.getByRole<HTMLInputElement>('textbox', { name: 'Name' }).value).toBe('Laptop');
   });
 });
 
@@ -456,6 +483,7 @@ describe('removing a passkey', () => {
 
   it.each([
     ['the last way in', problem(409, 'last-login-method'), /^This passkey is the only way/],
+    ['the last factor', problem(409, 'last-second-factor'), /no recovery code left\. Make new/],
     ['another tab', problem(404, 'not-found'), /^This was changed in the meantime/],
     ['no answer', 'lost' as const, /look here whether the passkey is gone/],
   ])('goes back to the list after %s', async (_name, step, text) => {

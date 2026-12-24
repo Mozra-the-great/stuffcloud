@@ -294,7 +294,8 @@ fn an_account_starts_without_a_second_factor() {
         Confirmation::NothingPending
     );
     assert_eq!(
-        db.disable_totp(alice.id, None, None, NOW).unwrap(),
+        db.disable_totp(alice.id, &|_| true, None, None, NOW)
+            .unwrap(),
         Disabling::NothingToDisable
     );
     assert!(!db.reset_second_factor(alice.id, NOW).unwrap());
@@ -1180,7 +1181,7 @@ fn switching_the_second_factor_off_removes_everything_and_ends_other_sessions() 
     let _bobs = session(&db, &bob, 3);
     let _ = db.create_challenge(alice.id, &hash(10), NOW).unwrap();
     assert_eq!(
-        db.disable_totp(alice.id, Some(current), None, NOW + 9)
+        db.disable_totp(alice.id, &|_| true, Some(current), None, NOW + 9)
             .unwrap(),
         Disabling::Disabled
     );
@@ -1213,7 +1214,8 @@ fn switching_the_second_factor_off_removes_everything_and_ends_other_sessions() 
     );
     // Nothing is left to switch off a second time.
     assert_eq!(
-        db.disable_totp(alice.id, None, None, NOW).unwrap(),
+        db.disable_totp(alice.id, &|_| true, None, None, NOW)
+            .unwrap(),
         Disabling::NothingToDisable
     );
     let events = security(&db);
@@ -1237,7 +1239,8 @@ fn abandoning_an_enrolment_keeps_the_other_sessions() {
         Enrolment::Started
     );
     assert_eq!(
-        db.disable_totp(alice.id, Some(first), None, NOW).unwrap(),
+        db.disable_totp(alice.id, &|_| true, Some(first), None, NOW)
+            .unwrap(),
         Disabling::Disabled
     );
     assert_eq!(db.session_count(alice.id).unwrap(), 2);
@@ -1339,7 +1342,9 @@ fn nothing_secret_reaches_the_audit_log() {
         )
         .unwrap();
     let _ = db.regenerate_recovery_codes(alice.id, &hashes(&recovery_set(9)), later);
-    let _ = db.disable_totp(alice.id, Some(id), None, later).unwrap();
+    let _ = db
+        .disable_totp(alice.id, &|_| true, Some(id), None, later)
+        .unwrap();
     let everything = format!("{:?}", db.audit_log().unwrap());
     let secret_text = secret().to_base32();
     let leaked: Vec<String> = codes
@@ -1929,7 +1934,8 @@ fn switching_the_second_factor_off_and_on_again_starts_the_count_over() {
     }
     assert_eq!(standing_of(&db, &alice), (4, Some(start)));
     assert_eq!(
-        db.disable_totp(alice.id, None, None, start).unwrap(),
+        db.disable_totp(alice.id, &|_| true, None, None, start)
+            .unwrap(),
         Disabling::Disabled
     );
     assert_eq!(standing_of(&db, &alice), (0, None));
@@ -2170,7 +2176,7 @@ fn a_rotation_without_a_kept_session_has_nothing_to_rotate() {
     // Switching off with a rotation but no kept session changes no token either.
     let _third = session(&db, &alice, 3);
     assert_eq!(
-        db.disable_totp(alice.id, None, Some(&rotation(8)), NOW + 6)
+        db.disable_totp(alice.id, &|_| true, None, Some(&rotation(8)), NOW + 6)
             .unwrap(),
         Disabling::Disabled
     );
@@ -2186,7 +2192,7 @@ fn switching_off_rotates_the_kept_session_and_ends_the_others() {
     let kept = session(&db, &alice, 1);
     let _other = session(&db, &alice, 2);
     assert_eq!(
-        db.disable_totp(alice.id, Some(kept), Some(&rotation(7)), NOW + 9)
+        db.disable_totp(alice.id, &|_| true, Some(kept), Some(&rotation(7)), NOW + 9)
             .unwrap(),
         Disabling::Disabled
     );
@@ -2210,7 +2216,7 @@ fn abandoning_an_enrolment_rotates_the_kept_session_and_keeps_the_others() {
         Enrolment::Started
     );
     assert_eq!(
-        db.disable_totp(alice.id, Some(kept), Some(&rotation(7)), NOW)
+        db.disable_totp(alice.id, &|_| true, Some(kept), Some(&rotation(7)), NOW)
             .unwrap(),
         Disabling::Disabled
     );
@@ -2218,7 +2224,7 @@ fn abandoning_an_enrolment_rotates_the_kept_session_and_keeps_the_others() {
     assert_eq!(active_session(&db, 7, NOW).id, kept);
     // Nothing to remove: nothing rotates.
     assert_eq!(
-        db.disable_totp(alice.id, Some(kept), Some(&rotation(9)), NOW)
+        db.disable_totp(alice.id, &|_| true, Some(kept), Some(&rotation(9)), NOW)
             .unwrap(),
         Disabling::NothingToDisable
     );
@@ -2235,8 +2241,14 @@ fn switching_off_for_a_session_that_is_gone_changes_nothing() {
     enrolled(&db, &alice, &recovery_set(1));
     let kept = session(&db, &alice, 1);
     assert_eq!(
-        db.disable_totp(alice.id, Some(kept + 100), Some(&rotation(7)), NOW + 9)
-            .unwrap(),
+        db.disable_totp(
+            alice.id,
+            &|_| true,
+            Some(kept + 100),
+            Some(&rotation(7)),
+            NOW + 9
+        )
+        .unwrap(),
         Disabling::NoSession
     );
     assert!(db.has_second_factor(alice.id).unwrap());
@@ -3519,7 +3531,8 @@ fn the_window_belongs_to_the_credential() {
     // credential starts with an empty one.
     assert_eq!(window_rows(&db), 10);
     assert_eq!(
-        db.disable_totp(alice.id, None, None, tenth).unwrap(),
+        db.disable_totp(alice.id, &|_| true, None, None, tenth)
+            .unwrap(),
         Disabling::Disabled
     );
     assert_eq!(window_rows(&db), 0);

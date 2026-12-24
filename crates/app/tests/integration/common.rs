@@ -272,12 +272,15 @@ impl TestApp {
     }
 
     /// The same that also looks for changed ways to log in every few milliseconds, not every ten
-    /// seconds.
+    /// seconds. It reads the clock each time, so the clock stands still.
     pub(crate) fn with_notices(policy: Policy) -> Self {
         Self::build_with(
             policy,
             Limits::default(),
-            SteppingClock::default(),
+            SteppingClock {
+                offset: AtomicI64::new(0),
+                step: 0,
+            },
             MailMode::Working(
                 MapEnvironment::default().with("STUFFCLOUD_SECRET_SMTP", SMTP_PASSWORD),
                 std::time::Duration::from_millis(20),

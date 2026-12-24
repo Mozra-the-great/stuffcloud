@@ -26,7 +26,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 use stuffcloud_core::scope::{Scopes, beyond};
+use stuffcloud_core::session::UserKind;
 
+use crate::auth::User;
 use crate::tokens::{ActingToken, acting_row, effective_scopes};
 use crate::{Database, DbError, TokenHash};
 
@@ -172,6 +174,28 @@ impl Database {
             acting.check(&tx)?;
         }
         Ok(tx)
+    }
+
+    /// Who is told of a token of `owner` that this handle makes or widens (ADR 0042): the person whose
+    /// session does it, also when the token is one of a service account, because it is their session that may
+    /// have been copied; or the owner, when the operator does it for a person. A token that makes another
+    /// one tells nobody: what it makes lies within it and is revoked with it.
+    pub(crate) fn person_to_tell(
+        &self,
+        conn: &Connection,
+        owner: &User,
+    ) -> Result<Option<i64>, DbError> {
+        match self.acting.as_ref().map(|acting| &acting.credential) {
+            Some(Credential::Session(session)) => Ok(conn
+                .query_row(
+                    "SELECT user_id FROM sessions WHERE id = ?1",
+                    [session.id],
+                    |row| row.get(0),
+                )
+                .optional()?),
+            Some(Credential::Token { .. }) => Ok(None),
+            None => Ok((owner.kind == UserKind::Person).then_some(owner.id)),
+        }
     }
 }
 

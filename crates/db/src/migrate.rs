@@ -123,6 +123,11 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "sign_in_changes",
         sql: include_str!("../migrations/0019_sign_in_changes.sql"),
     },
+    Migration {
+        version: 20,
+        name: "notice_retries",
+        sql: include_str!("../migrations/0020_notice_retries.sql"),
+    },
 ];
 
 /// What [`migrate`] did.
@@ -505,7 +510,7 @@ mod tests {
         let report = migrate(&mut conn, MIGRATIONS).unwrap();
         assert_eq!(
             report.applied,
-            vec![9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19]
+            vec![9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20]
         );
         let provenance: Option<i64> = conn
             .query_row(
@@ -570,7 +575,10 @@ mod tests {
         let _ = conn.execute(link, params![2, 1]).unwrap();
         let _ = conn.execute(link, params![3, None::<i64>]).unwrap();
         let report = migrate(&mut conn, MIGRATIONS).unwrap();
-        assert_eq!(report.applied, vec![10, 11, 12, 13, 14, 15, 16, 17, 18, 19]);
+        assert_eq!(
+            report.applied,
+            vec![10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20]
+        );
         let origins: Vec<(i64, String)> = {
             let mut statement = conn
                 .prepare("SELECT user_id, origin FROM password_resets ORDER BY user_id")

@@ -29,8 +29,8 @@ use crate::accounts::has_password;
 use crate::admin_accounts::is_disabled;
 use crate::auth::{actor, audit, insert_session, rotate_in};
 use crate::second_factor::{
-    end_other_sessions, forget_challenges, is_active, refuse_passkey_in, reset_failures,
-    store_recovery_codes,
+    end_other_sessions, forget_challenges, is_active, refuse_passkey_in, remaining_codes,
+    reset_failures, store_recovery_codes,
 };
 use crate::sign_in_changes::record as record_change;
 use crate::store::{Change, Preconditions, WriteContext, etag_for, finish};
@@ -188,6 +188,9 @@ pub enum PasskeyRemoval {
     PreconditionFailed,
     /// It is the only way left to log in.
     LastLogin,
+    /// A passkey that cannot be used here would keep the second step on, with nothing left to pass it: no
+    /// app, no other passkey, no recovery code.
+    LastSecondFactor,
     /// The session ended meanwhile; nothing was changed.
     NoSession,
 }
@@ -313,6 +316,19 @@ pub(crate) fn has_usable_passkey(
 /// must not quietly take the second step off an account (its recovery codes still work).
 pub(crate) fn second_step_on(conn: &Connection, user_id: i64) -> Result<bool, DbError> {
     Ok(is_active(conn, user_id)? || count_passkeys(conn, user_id)? > 0)
+}
+
+/// Whether a login with the password would ask for a second step that nothing can pass: the step is on
+/// ([`second_step_on`]), and there is no app, no usable passkey and no recovery code left.
+pub(crate) fn second_step_is_stuck(
+    conn: &Connection,
+    user_id: i64,
+    is_usable: IsUsable<'_>,
+) -> Result<bool, DbError> {
+    Ok(second_step_on(conn, user_id)?
+        && !is_active(conn, user_id)?
+        && !has_usable_passkey(conn, user_id, is_usable, None)?
+        && remaining_codes(conn, user_id)? == 0)
 }
 
 /// Removes every passkey of an account for the operator; returns how many.
@@ -548,6 +564,10 @@ impl Database {
             return Ok(PasskeyRemoval::LastLogin);
         }
         let _rows = tx.execute("DELETE FROM passkeys WHERE id = ?1", [previous.id])?;
+        // One that is of no use here can always go: it may be what keeps the step on.
+        if is_usable(&previous) && second_step_is_stuck(&tx, user_id, is_usable)? {
+            return Ok(PasskeyRemoval::LastSecondFactor);
+        }
         audit(
             &tx,
             ctx.now,

@@ -52,6 +52,8 @@
 //! - A token that is revoked or rotated takes the invitations it created and nobody redeemed
 //!   with it (#320): the creator is the actor of the invitation's `invitation.created` audit
 //!   row, written in the same transaction and kept longer than any invitation lives (ADR 0035).
+//! - A token that a session or the operator makes, rotates or widens is told to the person
+//!   (ADR 0042), in the same transaction ([`crate::sign_in_changes`]).
 //! - Every change is a security event in the audit log with internal ids only (`user:<id>`,
 //!   followed by `/session` or `/token:<id>` when the credential is known, or `bootstrap` as the
 //!   actor, the token's or account's id as the key): no name, no prefix, no secret, no hash.
@@ -65,12 +67,14 @@ use stuffcloud_core::etag::EntityTag;
 use stuffcloud_core::policy::{Account, Subject, effective};
 use stuffcloud_core::scope::Scopes;
 use stuffcloud_core::session::{Role, UserKind};
+use stuffcloud_core::sign_in_change::SignInChange;
 
 use crate::accounts::{INVITATION_KIND, read_record};
 use crate::admin_accounts::{is_disabled, revoke_own_invitations};
 use crate::auth::{
     USER_KIND, User, audit, audit_role, end_all, read_user, token_actor, touch_due, user_from,
 };
+use crate::sign_in_changes::record as record_change;
 use crate::store::{Change, Preconditions, WriteContext, etag_for, finish};
 use crate::{Database, DbError, TokenHash, without_waiting};
 
@@ -805,6 +809,21 @@ fn within_acting(issuer: Option<&ApiToken>, scopes: &Scopes, expires_at: Option<
     })
 }
 
+/// What a person is told of a write of a token (ADR 0042): a new one, or one that may do more or lives longer
+/// than before. Less is no news.
+fn news(previous: Option<&ApiToken>, fields: &TokenFields) -> Option<SignInChange> {
+    let Some(old) = previous else {
+        return Some(SignInChange::ApiTokenCreated);
+    };
+    let within = within_issuer(
+        &old.scopes,
+        old.expires_at,
+        &fields.scopes,
+        fields.expires_at,
+    );
+    (!within).then_some(SignInChange::ApiTokenChanged)
+}
+
 /// The live token of an owner with this name; an expired one counts as none and stays for the purge
 /// or the next create. So an operation that finds nothing changes nothing: with the expired token
 /// would go what it made, and a child whose expiry was lifted still works (#357).
@@ -979,6 +998,20 @@ fn use_due(last_used_at: Option<i64>, now: i64) -> bool {
 }
 
 impl Database {
+    /// Records `kind` for the person who is told of a write of a token of `owner`, if there is one.
+    fn tell(
+        &self,
+        tx: &Transaction<'_>,
+        owner: &User,
+        kind: SignInChange,
+        now: i64,
+    ) -> Result<(), DbError> {
+        match self.person_to_tell(tx, owner)? {
+            Some(person) => record_change(tx, person, kind, now),
+            None => Ok(()),
+        }
+    }
+
     /// A live token of an owner by name (`None`: none, or expired).
     ///
     /// # Errors
@@ -1128,6 +1161,9 @@ impl Database {
                 (Change::Created, created)
             }
         };
+        if let Some(kind) = news(previous.as_ref(), fields) {
+            self.tell(&tx, &owner, kind, ctx.now)?;
+        }
         finish(tx, ctx.dry_run)?;
         Ok(TokenWrite::Written(Box::new(WrittenToken {
             change,
@@ -1204,6 +1240,7 @@ impl Database {
             TOKEN_KIND,
             &token.id.to_string(),
         )?;
+        self.tell(&tx, &token.owner, SignInChange::ApiTokenChanged, ctx.now)?;
         let descendants = read_live_tokens(&tx, DESCENDANTS, [token.id])?;
         delete_all(&tx, &descendants, actor, "token.revoked", ctx.now)?;
         // A rotation answers a leaked secret: what the old secret invited goes too (#320).

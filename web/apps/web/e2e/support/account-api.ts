@@ -116,10 +116,18 @@ export function wrongField(field: string, code = 'invalid_value'): Answer {
 }
 
 /** The settings groups the admin area writes; for some a write needs a fresh step-up (ADR 0026). */
-export type Group = 'signup' | 'smtp' | 'reserved-names' | 'tokens' | 'appearance' | 'tools';
+export type Group =
+  'signup' | 'smtp' | 'reserved-names' | 'tokens' | 'appearance' | 'tools' | 'legal';
 const STEP_UP_GROUPS: ReadonlySet<string> = new Set<Group>(['signup', 'smtp']);
 const SETTINGS =
-  /^(GET|PUT|DELETE) \/settings\/(signup|smtp|reserved-names|tokens|appearance|tools)$/;
+  /^(GET|PUT|DELETE) \/settings\/(signup|smtp|reserved-names|tokens|appearance|tools|legal)$/;
+
+/** The periods of the mocked server: other ones than the defaults. */
+export const RETENTION = {
+  audit_log_days: 180,
+  session_idle_minutes: 90,
+  session_max_minutes: 1440,
+} as const;
 
 interface Stored {
   readonly value: Readonly<Record<string, unknown>>;
@@ -406,6 +414,7 @@ export class AccountApi {
             mail: this.mail,
             password_min_length: 12,
             passkeys: this.passkeysOffered,
+            retention: RETENTION,
             ...(this.provider === undefined ? {} : { oidc: this.provider }),
           } satisfies Body<'Features'>,
         };

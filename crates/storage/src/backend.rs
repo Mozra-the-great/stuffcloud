@@ -1,0 +1,156 @@
+//! The interface every storage backend implements.
+
+use std::fmt;
+use std::future::Future;
+use std::pin::Pin;
+
+use stuffcloud_core::path::SafeRelPath;
+use tokio::io::AsyncRead;
+
+use crate::error::StorageError;
+use crate::key::{DraftId, SiteKey};
+use crate::usage::{Limits, Usage};
+
+/// The future of a storage operation. A type of its own keeps [`StorageBackend`] usable as `dyn`, so a
+/// handler can be tested with a backend that fails on demand.
+pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = Result<T, StorageError>> + Send + 'a>>;
+
+/// The content of a file on its way into the store.
+pub type Source<'a> = &'a mut (dyn AsyncRead + Send + Unpin);
+
+/// A tree of files.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Tree {
+    /// Files nobody serves.
+    Draft(DraftId),
+    /// Files that are served.
+    Site(SiteKey),
+}
+
+/// One file of a tree.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FileEntry {
+    /// Its path in the tree.
+    pub path: SafeRelPath,
+    /// Its size in bytes.
+    pub size: u64,
+}
+
+/// An opened file.
+pub struct Object {
+    /// Its size in bytes.
+    pub size: u64,
+    /// Its content. It stays the content of this file until it is read to the end, whatever is published,
+    /// removed or deleted in the meantime.
+    pub reader: Box<dyn AsyncRead + Send + Unpin>,
+}
+
+impl fmt::Debug for Object {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Object")
+            .field("size", &self.size)
+            .finish_non_exhaustive()
+    }
+}
+
+/// What a publish did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Published {
+    /// What the site uses now, counted from the files that are served, not from what was announced.
+    pub usage: Usage,
+    /// Whether the site was published before.
+    pub replaced: bool,
+}
+
+/// Where the files of hosted sites are kept.
+///
+/// Contract, checked by `tests/contract` for every implementation:
+///
+/// - An operation that returned `Ok` survives a crash of the process and of the machine.
+/// - An operation that failed, was dropped halfway or was cut off by a crash changed nothing or
+///   everything. For the ones that move a tree the draft tells which: **while the draft exists, the publish
+///   has not happened** (and the unpublish has).
+/// - A reader of a site sees one whole version, the old or the new one.
+/// - A limit is checked before the byte that exceeds it is written.
+pub trait StorageBackend: Send + Sync {
+    /// Starts an empty draft.
+    ///
+    /// Errors: [`StorageError::DraftExists`].
+    fn create<'a>(&'a self, draft: &'a DraftId) -> BoxFuture<'a, ()>;
+
+    /// Stores `source` as the file `path` of a draft and returns its size. A file that is there is
+    /// replaced, at the end and in one step. Memory use does not depend on the size.
+    ///
+    /// `limits` are those of the whole draft after the call; a file that is replaced does not count
+    /// against them. Several puts into one draft may run at once and respect the limits together.
+    ///
+    /// Errors: [`StorageError::DraftNotFound`], [`StorageError::Collision`], [`StorageError::Limit`],
+    /// [`StorageError::Source`], [`StorageError::Full`].
+    fn put<'a>(
+        &'a self,
+        draft: &'a DraftId,
+        path: &'a SafeRelPath,
+        limits: Limits,
+        source: Source<'a>,
+    ) -> BoxFuture<'a, u64>;
+
+    /// Deletes a file of a draft; one that is not there is no error.
+    ///
+    /// Errors: [`StorageError::DraftNotFound`].
+    fn delete<'a>(&'a self, draft: &'a DraftId, path: &'a SafeRelPath) -> BoxFuture<'a, ()>;
+
+    /// Deletes a draft with all its files; one that is not there is no error.
+    fn discard<'a>(&'a self, draft: &'a DraftId) -> BoxFuture<'a, ()>;
+
+    /// Makes the draft the site, in one step, instead of what was served there. The draft is gone
+    /// afterwards. Of two publishes of one site at once, the later one stays, whole.
+    ///
+    /// Errors: [`StorageError::DraftNotFound`], [`StorageError::Limit`] and [`StorageError::Foreign`]; the site
+    /// and the draft stay as they are.
+    fn publish<'a>(
+        &'a self,
+        draft: &'a DraftId,
+        site: &'a SiteKey,
+        limits: Limits,
+    ) -> BoxFuture<'a, Published>;
+
+    /// Takes a site offline, in one step, and keeps its files as the new draft `into`, from where it can be
+    /// published again or discarded.
+    ///
+    /// Errors: [`StorageError::DraftExists`] (checked first: a repeated call after a crash that gets it has
+    /// already done its work), [`StorageError::SiteNotFound`].
+    fn unpublish<'a>(&'a self, site: &'a SiteKey, into: &'a DraftId) -> BoxFuture<'a, ()>;
+
+    /// Takes a site offline, in one step, and deletes its files; one that is not published is no error.
+    fn remove<'a>(&'a self, site: &'a SiteKey) -> BoxFuture<'a, ()>;
+
+    /// Opens a file.
+    ///
+    /// Errors: [`StorageError::FileNotFound`], and what [`usage`](Self::usage) has.
+    fn get<'a>(&'a self, tree: &'a Tree, path: &'a SafeRelPath) -> BoxFuture<'a, Object>;
+
+    /// Looks a file up without reading it.
+    ///
+    /// Errors: as [`get`](Self::get).
+    fn stat<'a>(&'a self, tree: &'a Tree, path: &'a SafeRelPath) -> BoxFuture<'a, FileEntry>;
+
+    /// All files of a tree, sorted by path.
+    ///
+    /// Errors: as [`usage`](Self::usage).
+    fn list<'a>(&'a self, tree: &'a Tree) -> BoxFuture<'a, Vec<FileEntry>>;
+
+    /// What a tree uses, counted from the files that are there: it is right after every failure.
+    ///
+    /// Errors: [`StorageError::DraftNotFound`], [`StorageError::SiteNotFound`], [`StorageError::Foreign`].
+    fn usage<'a>(&'a self, tree: &'a Tree) -> BoxFuture<'a, Usage>;
+
+    /// The ids of all drafts, sorted. What the database does not know is a leftover: discard it.
+    fn drafts(&self) -> BoxFuture<'_, Vec<DraftId>>;
+
+    /// All published sites, sorted. What the database does not know is a leftover: remove it.
+    fn sites(&self) -> BoxFuture<'_, Vec<SiteKey>>;
+
+    /// Deletes what replaced and removed sites and interrupted operations left behind. Safe at any
+    /// time; has to run regularly, because the files of a replaced site stay for a moment.
+    fn sweep(&self) -> BoxFuture<'_, ()>;
+}

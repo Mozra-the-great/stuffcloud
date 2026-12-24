@@ -10,7 +10,6 @@ use stuffcloud_core::secret::Secret;
 
 use super::*;
 use crate::store::{Change, DeleteOutcome, Written, etag_for};
-use crate::tests::database_cases;
 use crate::{Credential, CredentialKind};
 
 const KIND: &str = "settings";
@@ -705,8 +704,8 @@ fn step() -> impl Strategy<Value = Step> {
     ]
 }
 
-proptest! {
-    #![proptest_config(database_cases(24))]
+crate::tests::database_proptest! {
+    #![cases(24)]
 
     /// Against a model: what is stored is the last value that was set and not cleared, it stays
     /// with its host, and no entity tag of a different state ever comes back.

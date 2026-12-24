@@ -11,7 +11,7 @@ Greenfield project (public, GPL-3.0).
 Rust backend (Cargo workspace: `axum`, `tokio`, SQLite) + Svelte/Vite frontend
 (TypeScript strict), Caddy, Docker Compose. See `docs/SPEC.md` sections 4 and 14.
 Exists so far: `crates/core` (validation, no I/O), `crates/db` (SQLite, migrations),
-`crates/mail` (SMTP transport and message builder), `crates/passkey` (check of WebAuthn answers), `crates/app` (LAN API), `fuzz/` and the `web/` scaffold. `edge` and `cli` are added in the
+`crates/mail` (SMTP transport and message builder), `crates/passkey` (check of WebAuthn answers), `crates/oidc` (check of what an OpenID provider answers), `crates/app` (LAN API), `fuzz/` and the `web/` scaffold. `edge` and `cli` are added in the
 phase that needs them; each new crate inherits `[workspace.lints]` (`[lints] workspace = true`).
 
 ## Structure
@@ -36,8 +36,8 @@ crates/core/    domain types + validation (SafeRelPath, Subdomain), API building
                 account administration (admin_account: role + state of a person, the query of the list, the rule of the
                 last usable admin; ADR 0033), audit (the query of the audit log, its retention; ADR 0035), list_query (what the
                 queries of lists share: strict, percent-decoded), tool_switches (the settings group `tools` + `TOOL_IDS`, one line
-                per tool; ADR 0038), no I/O
-  tests/        properties.rs, api_properties.rs, auth_properties.rs, policy_properties.rs, account_properties.rs, mail_properties.rs, second_factor_properties.rs, api_token_properties.rs, secret_properties.rs, passkey_properties.rs, admin_account_properties.rs, audit_properties.rs (proptest), regression.rs (attack corpus)
+                per tool; ADR 0038), oidc (the settings group `oidc`, addresses of a provider, roles from groups; ADR 0043), no I/O
+  tests/        properties.rs, api_properties.rs, auth_properties.rs, policy_properties.rs, account_properties.rs, mail_properties.rs, second_factor_properties.rs, api_token_properties.rs, secret_properties.rs, passkey_properties.rs, admin_account_properties.rs, audit_properties.rs, oidc_properties.rs (proptest), regression.rs (attack corpus)
 crates/db/      SQLite (rusqlite, WAL): migrations/ + runner, resource store, audit log, bootstrap,
                 caller.rs (`acting_as`: every write transaction checks the caller's session or token first; the
                 one place that opens them), auth.rs (users, hashed sessions, timeouts, rotation, session cap, security audit events),
@@ -61,6 +61,8 @@ crates/mail/    optional mailer, delivery side (lettre): message.rs (the message
                 addendum 2026-12-09; never call the deprecated `ring::default_provider()`); tests/transport (fake SMTP servers)
 crates/passkey/ check of WebAuthn answers (`webauthn-rs-core` behind one seam, plus a strict reader of our own, ADR 0034), no clock, randomness or storage;
                 tests/authenticator: software authenticator, shared with app
+crates/oidc/    check of what an OpenID provider answers (ADR 0043): discovery, keys, ID token, the texts of the two requests; `jsonwebtoken`
+                checks the signature only; no connection, clock, randomness or storage; tests/provider: software provider
 crates/app/     LAN API (axum): config (env + _FILE), resource conventions (resource.rs), problem
                 details, access.rs (every route is registered with its requirement; guard, startup
                 check against OpenAPI, permissions document), auth.rs (session cookie + CSRF middleware, the only place that sets
@@ -191,7 +193,7 @@ Tests are part of the security design; err on the side of too many (SPEC section
 
 `ci.yml` job `build` is the required check: an aggregate over fmt, clippy, test (two legs, debug and release),
 docs, coverage, mutants (6 shards on the diff of a pull request, 16 on a push to main; round-robin; built with the profile `mutants`, `.cargo/mutants.toml`), mutation-python (mutmut over `scripts/ci/*.py`, gate in `mutation_gate.py`), web-mutants (StrykerJS over the scoped `.ts` files the PR changes, 2 legs: `apps/web`, `packages/tools`), fuzz, web (lint, typecheck, test, build of `web/`), e2e (Playwright +
-axe a11y gate, no retries; two parallel legs, one per browser, `e2e (chromium)` and `e2e (firefox)`, each 20 minutes at most), perf-budgets (gzip size of the shell and every tool against `perf-budgets.json` and the manifests' `budget`, `docs/PERFORMANCE.md`), lighthouse (median of 5 runs on the shell: performance, accessibility, best practices >= 95), openapi (committed OpenAPI document and generated TS client match the
+axe a11y gate, no retries; three parallel legs, `e2e (chromium)`, `e2e (firefox-1)` and `e2e (firefox-2)`, each 20 minutes at most; `scripts/ci/test_e2e_legs.py` checks that they are the whole suite in both browsers), perf-budgets (gzip size of the shell and every tool against `perf-budgets.json` and the manifests' `budget`, `docs/PERFORMANCE.md`), lighthouse (median of 5 runs on the shell: performance, accessibility, best practices >= 95), openapi (committed OpenAPI document and generated TS client match the
 handlers), licenses (npm
 license gate + THIRD-PARTY.md freshness), dev-stack (container hardening gate on every compose file
 and Dockerfile, Caddyfile check, smoke test of the dev stack), supply-chain, codeql and repo-checks (add new jobs to its `needs`; no job skips itself on changed

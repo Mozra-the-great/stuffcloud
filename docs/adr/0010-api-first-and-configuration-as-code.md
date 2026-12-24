@@ -1,6 +1,7 @@
 # ADR 0010: API-first and configuration as code
 
-- Status: Accepted
+- Status: Accepted; partly superseded by [ADR 0043](0043-oidc-login.md) (the OIDC group mapping is part of the
+  settings group `oidc`)
 - Date: 2026-11-16 (owner requirements in issue #116 and owner answer to SF9; written down
   2026-11-18)
 - Decided in: issue [#116](https://github.com/Mozra-the-great/stuffcloud/issues/116), owner

@@ -1,0 +1,28 @@
+[package]
+name = "stuffcloud-oidc"
+description = "stuffcloud single sign-on: the checks of what an OpenID provider answers"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+base64.workspace = true
+jsonwebtoken.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+stuffcloud-core.workspace = true
+url.workspace = true
+
+[dev-dependencies]
+getrandom = { workspace = true, features = ["sys_rng"] }
+p256.workspace = true
+proptest.workspace = true
+rand_core.workspace = true
+rsa.workspace = true
+
+[lints]
+workspace = true

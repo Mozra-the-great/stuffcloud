@@ -11,7 +11,7 @@
 //! |---|---|---|
 //! | `STUFFCLOUD_APP_URL` | required | the app address (`http(s)://host[:port]`); passkeys are bound to its host, so another host makes them unusable (ADR 0031) |
 //! | `STUFFCLOUD_DATA_DIR` | required | directory of the database (must exist) |
-//! | `STUFFCLOUD_LISTEN` | `127.0.0.1:8000` | address the API listens on |
+//! | `STUFFCLOUD_LISTEN` | `127.0.0.1:8000` | address the API listens on; with port 0 the system chooses a free port, and the log line `listening` names it |
 //! | `STUFFCLOUD_LOG_LEVEL` | `info` | `error`, `warn`, `info`, `debug` or `trace` |
 //! | `STUFFCLOUD_LOG_FORMAT` | `json` | `json` or `text` |
 //! | `STUFFCLOUD_MAX_BODY_BYTES` | `1048576` | largest request body (1 KiB to 64 MiB) |

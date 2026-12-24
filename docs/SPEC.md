@@ -110,9 +110,9 @@ Components
   Proxmox; images published to GHCR; Ansible role in `homelab-infra` later.
 
 Repository layout (Cargo workspace): `crates/core`, `crates/db`, `crates/mail` (the optional
-SMTP transport and message builder, ADR 0015), `crates/passkey` (the check of WebAuthn answers with `webauthn-rs-core`, ADR 0034), `crates/app`, `crates/edge`, `crates/cli`; `fuzz/` (cargo-fuzz targets, own workspace);
+SMTP transport and message builder, ADR 0015), `crates/passkey` (the check of WebAuthn answers with `webauthn-rs-core`, ADR 0034), `crates/oidc` (the check of what an OpenID provider answers, ADR 0043), `crates/app`, `crates/edge`, `crates/cli`; `fuzz/` (cargo-fuzz targets, own workspace);
 `web/` (pnpm workspace: `apps/web` Svelte + Vite SPA, `packages/tools`,
-`packages/api-client`). `crates/core`, `crates/db`, `crates/mail`, `crates/passkey`, `crates/app`, `fuzz/` and the
+`packages/api-client`). `crates/core`, `crates/db`, `crates/mail`, `crates/passkey`, `crates/oidc`, `crates/app`, `fuzz/` and the
 `web/` scaffold exist so far; `edge` and `cli` are added in the phase that needs them
 (section 15). The SQLite driver is `rusqlite` (ADR 0001, addendum).
 
@@ -357,10 +357,11 @@ Authentication
   recovery codes are renewed, or the password is changed or reset, or when a session (or the operator) makes an API token or gives one a new secret, more scopes or a later end, the owner gets a mail in German and English (at most
   three per kind and hour, no secret, nothing that acts), and the account page lists the last ones, with or without
   mail (`GET /api/v1/account/sign-in-changes`; `stuffcloud-app sign-in-changes <login>` on the host). The change never waits for the mail, and a mail that waits for a retry holds up nobody else's.
-- **OIDC**, generic, with **authentik as the primary and only tested provider**.
-  In the homelab OIDC is the preferred login. Roles come from group claims
-  (configurable mapping, e.g. `stuffcloud-admins` -> admin). Local accounts stay
-  available; one local break-glass admin is required.
+- **OIDC** (A-06, ADR 0043; so far the settings type and the checks), generic, with **authentik as the primary and
+  only tested provider**. Authorization code with PKCE; a person is issuer and subject, never an e-mail address or a name; ID
+  tokens signed with RS256 or ES256; every endpoint on the origin of the issuer. In the homelab OIDC is the preferred login.
+  Roles can come from group claims (configurable mapping, e.g. `stuffcloud-admins` -> admin), set at every login through
+  the provider. Local accounts stay available, and one usable local admin always remains.
 - Sign-up mode (settings group `signup`, default `invite-only`): `open`, `invite-only` (an admin
   invitation, single use, 1 to 720 hours, optionally for one e-mail address), or `oidc-only` (no
   local registration). A registration logs the new account in. Changing the mode needs a browser
@@ -665,8 +666,8 @@ configuration can be managed as code.
 
 ### 10.2 Resources and write semantics
 - Every configurable object is a resource with a stable natural key: zone by domain, site by
-  zone and name, user by login name, passkey by account and id, role by name (the four roles are read-only), OIDC group
-  mapping by group, token by owner and name, blocklist entry by hash or pattern, settings
+  zone and name, user by login name, passkey by account and id, role by name (the four roles are read-only),
+  token by owner and name, blocklist entry by hash or pattern, settings
   groups by name (`signup`, `oidc`, `smtp`, `quotas`, `tools`, `reserved-names`, `legal`,
   `appearance`).
   Keys are immutable (a rename is an explicit action); internal IDs are returned but never
@@ -964,7 +965,7 @@ On every PR and push (`ci.yml`):
 | `mutation-python` | `mutmut` over every `scripts/ci/*.py` (when a PR touches them, and on `main`), with line and branch coverage of the helpers first; `scripts/ci/mutation_gate.py` fails on a surviving mutant (ADR 0007, addendum) |
 | `web-mutants` | StrykerJS over the scoped `.ts` files of `web/apps/web` (`src/tools`, `src/pdf`, `src/images`, `src/account`) and `web/packages/tools` that the PR changes, with `--incremental`; any surviving mutant fails; never skips itself (ADR 0007, addendum) |
 | `fuzz` | every cargo-fuzz target for 2 minutes with AddressSanitizer, starting from the committed seeds and the nightly corpus |
-| `e2e` | Playwright in Chromium and Firefox against the built app: app shell, tool registry, worker pool in a real browser, and the privacy test (no request carries file content, no request leaves the own origin or is anything but a `GET` of an own asset, apart from the three narrow exemptions of the offline service worker, ADR 0017, the page's `fetch` of the season setting `/api/v1/settings/appearance`, ADR 0016 addendum, and of the tool switches `/api/v1/settings/tools`, ADR 0038, and the calls of the account pages to the mocked API, ADR 0028); no retries; axe joins with T-05 |
+| `e2e` | Playwright in Chromium and Firefox against the built app: app shell, tool registry, worker pool in a real browser, and the privacy test (no request carries file content, no request leaves the own origin or is anything but a `GET` of an own asset, apart from the three narrow exemptions of the offline service worker, ADR 0017, the page's `fetch` of the season setting `/api/v1/settings/appearance`, ADR 0016 addendum, and of the tool switches `/api/v1/settings/tools`, ADR 0038, and the calls of the account pages to the mocked API, ADR 0028); one leg for Chromium, two for Firefox (`--shard`), a test holds that every spec runs in both; no retries; axe joins with T-05 |
 | `perf-budgets` | gzip size of the shell (first-load JavaScript, CSS, fonts) and of every tool (its lazy code, and what its workers can download) against the budgets in `perf-budgets.json` and the tool manifests; exact numbers in the job summary, fails with the files and the overshoot ([`docs/PERFORMANCE.md`](PERFORMANCE.md), T-25) |
 | `lighthouse` | Lighthouse on the shell of the production build, median of 5 runs in a pinned Chromium: performance, accessibility and best practices at least 95; the minimum is never lowered (T-25) |
 | `codeql` | CodeQL `security-extended` for Rust, Python and the workflows (JavaScript/TypeScript with `web/`); fails on any result, also weekly on `main` |
@@ -1014,6 +1015,9 @@ Test layers and what each must cover:
   session; the audit log holds no login name, address or token. Fuzz targets `account` (login
   names, addresses, the password policy) and `forwarded_for` (trusted proxies and
   `X-Forwarded-For`).
+- **OIDC tests** (A-06): a software provider with keys made at run time gets everything wrong, one thing at a time (nonce, audience,
+  issuer, times, `none`, HMAC with the public key, a foreign key, a changed part), and each is refused for its own reason. Fuzz
+  target `oidc` (settings, discovery, key set, header, and the claims behind a right signature).
 - **Account administration tests** (A-09): random orders of role changes, disabling, logins, tokens, links
   and dry runs keep a usable admin and leave a disabled account no way in; two admins who remove each
   other at once, over two connections, leave one; a disabled account gets the byte-identical answer

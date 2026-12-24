@@ -133,7 +133,7 @@ fn a_service_account_with_sites_is_not_deleted() {
     let ctx = operator_context(false);
     let zone = stuffcloud_core::zone::Domain::parse("example.org").unwrap();
     let name = stuffcloud_core::Subdomain::parse("garden").unwrap();
-    let _ = db.delete_site(&zone, &name, &ctx).unwrap().unwrap();
+    crate::stranded::tests::delete(&db, &zone, &name, &ctx);
     assert_eq!(ok(&delete, &env)["result"], "deleted");
 }
 

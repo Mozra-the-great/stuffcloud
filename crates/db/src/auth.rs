@@ -31,6 +31,7 @@ use stuffcloud_core::token::Token;
 
 use crate::admin_accounts::{is_disabled, revoke_own_invitations};
 use crate::second_factor::forget_challenges;
+use crate::site_life::restart_grace_of_account;
 use crate::tokens::{ApiToken, narrow_account_tokens, revoke_own_beyond};
 use crate::{Database, DbError, without_waiting};
 
@@ -653,6 +654,7 @@ pub(crate) fn change_role(
          WHERE id = ?3",
         params![role.as_str(), now, user.id],
     )?;
+    restart_grace_of_account(tx, user.id)?;
     audit_role(tx, user, role, actor, now)?;
     let ended = end_all(tx, user.id, actor, "session.ended_by_role_change", now)?;
     // A login that the password step started under the old role finishes under the new one

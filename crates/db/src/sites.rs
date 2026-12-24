@@ -20,6 +20,7 @@
 
 use rusqlite::{Connection, OptionalExtension, Params, Row, Transaction, params};
 use stuffcloud_core::body::{Writable, canonical, parse_stored, parse_writable};
+use stuffcloud_core::etag::EntityTag;
 use stuffcloud_core::hosting::{HostingDenial, HostingGrant, Visibility, may_host};
 use stuffcloud_core::lifetime::{End, Lifetimes};
 use stuffcloud_core::policy::{Account, Subject};
@@ -36,7 +37,8 @@ use crate::admin_accounts::is_disabled;
 use crate::app_addresses::former_hosts;
 use crate::auth::read_user;
 use crate::routes::answers_for_routes;
-use crate::store::{self, Change, WriteContext, audit, finish};
+use crate::site_life::SiteStep;
+use crate::store::{self, Change, Preconditions, WriteContext, audit, etag_for, finish};
 use crate::zones::{StoredZone, read_zone, site_bases};
 use crate::{Database, DbError};
 
@@ -128,6 +130,28 @@ impl Site {
         self.address
             .split_once('.')
             .map_or("", |(_name, base)| base)
+    }
+
+    /// The opaque value of its strong entity tag. It changes with everything somebody can do to the site, and with a new
+    /// version that begins, is dropped or goes online, but not with each file that arrives. It has the id in it: the
+    /// next site of this name has another one.
+    #[must_use]
+    pub fn etag(&self) -> String {
+        let version = self
+            .version
+            .as_ref()
+            .map(|version| (version.draft.as_str(), version.stage));
+        etag_for(
+            SITE_KIND,
+            &self.id.to_string(),
+            &format!(
+                "{} {} {:?} {} {version:?}",
+                self.visibility.as_str(),
+                self.state.as_str(),
+                self.expires_at,
+                self.updated_at
+            ),
+        )
     }
 
     /// Until when the name stays with the owner when the site is deleted at `now`; `None`: everybody can
@@ -271,6 +295,92 @@ impl SiteHost<'_> {
     }
 }
 
+/// An account that changes a site of its own. An anonymous caller is none: nobody can prove yet that an anonymous
+/// site is theirs (#54), so nobody changes one this way.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SiteOwner<'a> {
+    /// The browser session of an account.
+    Session {
+        /// The account.
+        user_id: i64,
+    },
+    /// An API token.
+    Token {
+        /// The account of the token.
+        user_id: i64,
+        /// The scopes of the token.
+        scopes: &'a Scopes,
+    },
+}
+
+impl SiteOwner<'_> {
+    /// The account.
+    #[must_use]
+    pub const fn user_id(&self) -> i64 {
+        match self {
+            Self::Session { user_id } | Self::Token { user_id, .. } => *user_id,
+        }
+    }
+}
+
+impl<'a> From<SiteOwner<'a>> for SiteHost<'a> {
+    fn from(owner: SiteOwner<'a>) -> Self {
+        match owner {
+            SiteOwner::Session { user_id } => Self::Session { user_id },
+            SiteOwner::Token { user_id, scopes } => Self::Token { user_id, scopes },
+        }
+    }
+}
+
+/// Whose sites a call may touch. It is looked at in the transaction of the write: a site of somebody else is answered
+/// like one that does not exist.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Whose {
+    /// Those of this account.
+    Account(i64),
+    /// Everybody's, also those of nobody. Whoever says this has checked that the caller may: an admin, the operator on
+    /// the host, or the app itself.
+    Everybody,
+}
+
+impl Whose {
+    /// Whether the site is one of them.
+    #[must_use]
+    pub fn has(self, site: &Site) -> bool {
+        match self {
+            Self::Account(user_id) => site.owner_id == Some(user_id),
+            Self::Everybody => true,
+        }
+    }
+}
+
+/// The site a write is about: its id, which no other site ever gets, and what must be true of it.
+#[derive(Debug, Clone, Copy)]
+pub struct SiteTarget<'a> {
+    /// The id.
+    pub id: i64,
+    /// Compared with [`Site::etag`] in the transaction of the write.
+    pub preconditions: Option<&'a Preconditions>,
+}
+
+impl From<i64> for SiteTarget<'_> {
+    fn from(id: i64) -> Self {
+        Self {
+            id,
+            preconditions: None,
+        }
+    }
+}
+
+impl SiteTarget<'_> {
+    /// Whether the write may go on with the site as it is.
+    pub(crate) fn allows(&self, site: &Site) -> bool {
+        self.preconditions.is_none_or(|preconditions| {
+            preconditions.allow(EntityTag::strong(&site.etag()).ok().as_ref())
+        })
+    }
+}
+
 /// The name of a new site.
 #[derive(Debug, Clone, Copy)]
 pub enum SiteName<'a> {
@@ -318,17 +428,6 @@ pub enum SiteCreation {
     TooManySites(u32),
     /// None of the draws was free.
     NoFreeDraw,
-}
-
-/// Result of [`Database::change_visibility`].
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum VisibilityChange {
-    /// `Updated` or `Unchanged`, and the site after it.
-    Done(Change, Box<Site>),
-    /// The caller owns no such site.
-    NotFound,
-    /// The caller may not have a public site here.
-    Refused(HostingDenial),
 }
 
 /// The columns every read of a site selects.
@@ -452,6 +551,58 @@ fn read_site(conn: &Connection, zone: &Domain, name: &str) -> Result<Option<Site
         params![zone.as_str(), name],
     )?;
     Ok(found.pop())
+}
+
+/// The site a write is about, or the answer when there is none for `whose` or its preconditions fail.
+pub(crate) fn find(
+    conn: &Connection,
+    target: &SiteTarget<'_>,
+    whose: Whose,
+) -> Result<Result<Site, SiteStep>, DbError> {
+    let site = select(conn, "WHERE s.id = ?1", [target.id])?
+        .pop()
+        .filter(|site| whose.has(site));
+    Ok(match site {
+        None => Err(SiteStep::NotFound),
+        Some(site) if !target.allows(&site) => Err(SiteStep::PreconditionFailed),
+        Some(site) => Ok(site),
+    })
+}
+
+/// That a site is not there promises that it is not served; that a precondition failed promises nothing.
+pub(crate) fn answers_unless_refused(step: &SiteStep, ctx: &WriteContext) {
+    if matches!(step, SiteStep::Done(..) | SiteStep::NotFound) {
+        answers_for_routes(ctx);
+    }
+}
+
+/// The zone of a site.
+pub(crate) fn zone_of(conn: &Connection, site: &Site) -> Result<StoredZone, DbError> {
+    let domain = Domain::parse(&site.zone)
+        .map_err(|_wrong| DbError::Corrupt("the key of a zone is no domain"))?;
+    read_zone(conn, &domain)?.ok_or(DbError::Corrupt("a site has no zone"))
+}
+
+/// As [`select`], and leaves out the rows that this build cannot read instead of failing for all: their ids are the second
+/// part.
+pub(crate) fn select_readable<P: Params>(
+    conn: &Connection,
+    condition: &str,
+    values: P,
+) -> Result<(Vec<Site>, Vec<i64>), DbError> {
+    let mut statement = conn.prepare(&format!("{SELECT_SITE} {condition}"))?;
+    let rows: Vec<RawSite> = statement
+        .query_map(values, raw)?
+        .collect::<Result<_, _>>()?;
+    let (mut sites, mut unreadable) = (Vec::new(), Vec::new());
+    for row in rows {
+        let id = row.id;
+        match row.into_site() {
+            Ok(site) => sites.push(site),
+            Err(_corrupt) => unreadable.push(id),
+        }
+    }
+    Ok((sites, unreadable))
 }
 
 /// The sites that `condition` finds on `s` (the site), `z` (its zone) and `d` (its new version).
@@ -902,41 +1053,38 @@ impl Database {
         })
     }
 
-    /// Changes who may see a site of `host`. To make it public, the caller must be allowed to have a
-    /// public site there now; to make it internal, owning it is enough, also in a disabled zone. An
-    /// anonymous site has no owner, so nobody changes it.
+    /// Changes who may see a site of `owner`. To make it public, the caller must be allowed to have a
+    /// public site there now; to make it internal, owning it is enough, also in a disabled zone.
     ///
     /// # Errors
     ///
     /// As [`Database::may_host`]. Every refusal is an outcome.
-    pub fn change_visibility(
+    pub fn change_visibility<'t>(
         &self,
-        zone: &Domain,
-        name: &Subdomain,
-        host: &SiteHost<'_>,
+        target: impl Into<SiteTarget<'t>>,
+        owner: &SiteOwner<'_>,
         visibility: Visibility,
         ctx: &WriteContext,
-    ) -> Result<VisibilityChange, DbError> {
+    ) -> Result<SiteStep, DbError> {
+        let target = target.into();
         let mut conn = self.lock()?;
         let tx = self.begin(&mut conn)?;
-        let (Some(stored), Some(site)) =
-            (read_zone(&tx, zone)?, read_site(&tx, zone, name.as_str())?)
-        else {
-            answers_for_routes(ctx);
-            return Ok(VisibilityChange::NotFound);
+        let site = match find(&tx, &target, Whose::Account(owner.user_id()))? {
+            Ok(site) => site,
+            Err(refused) => {
+                answers_unless_refused(&refused, ctx);
+                return Ok(refused);
+            }
         };
-        if site.owner_id.is_none() || site.owner_id != host.user_id() {
-            answers_for_routes(ctx);
-            return Ok(VisibilityChange::NotFound);
-        }
-        if visibility == Visibility::Public
-            && let Err(denial) = decide(&tx, &stored, host, visibility)?
-        {
-            return Ok(VisibilityChange::Refused(denial));
+        if visibility == Visibility::Public {
+            let zone = zone_of(&tx, &site)?;
+            if let Err(denial) = decide(&tx, &zone, &SiteHost::from(*owner), visibility)? {
+                return Ok(SiteStep::Denied(denial));
+            }
         }
         if site.visibility == visibility {
             answers_for_routes(ctx);
-            return Ok(VisibilityChange::Done(Change::Unchanged, Box::new(site)));
+            return Ok(SiteStep::Done(Change::Unchanged, Box::new(site)));
         }
         let _rows = tx.execute(
             "UPDATE sites SET visibility = ?1, updated_at = ?2 WHERE id = ?3",
@@ -951,48 +1099,56 @@ impl Database {
         )?;
         finish(tx, ctx.dry_run)?;
         answers_for_routes(ctx);
-        Ok(VisibilityChange::Done(
-            Change::Updated,
-            Box::new(Site {
-                visibility,
-                updated_at: ctx.now,
-                ..site
-            }),
-        ))
+        let site = Site {
+            visibility,
+            updated_at: ctx.now,
+            ..site
+        };
+        Ok(SiteStep::Done(Change::Updated, Box::new(site)))
     }
 
-    /// Deletes a site; `None` when there is none. Who may do that is up to the caller. The name stays with
-    /// its owner until [`Site::name_hold`], and nobody gets it before the files are gone
-    /// ([`Database::site_removals`]).
+    /// Deletes a site; the answer has it as it was ([`Change::Deleted`]). The name stays with its owner until
+    /// [`Site::name_hold`], and nobody gets it before the files are gone ([`Database::site_removals`]).
+    ///
+    /// It goes by the id and not by the name: a name can have passed to somebody else since the caller looked at it.
     ///
     /// # Errors
     ///
     /// [`DbError::Sqlite`], [`DbError::Corrupt`] or [`DbError::Poisoned`].
-    pub fn delete_site(
+    pub fn delete_site<'t>(
         &self,
-        zone: &Domain,
-        name: &Subdomain,
+        target: impl Into<SiteTarget<'t>>,
+        whose: Whose,
         ctx: &WriteContext,
-    ) -> Result<Option<Site>, DbError> {
+    ) -> Result<SiteStep, DbError> {
+        let target = target.into();
         let mut conn = self.lock()?;
         let tx = self.begin(&mut conn)?;
-        let Some(site) = read_site(&tx, zone, name.as_str())? else {
-            answers_for_routes(ctx);
-            return Ok(None);
+        let site = match find(&tx, &target, whose)? {
+            Ok(site) => site,
+            Err(refused) => {
+                answers_unless_refused(&refused, ctx);
+                return Ok(refused);
+            }
         };
         delete_in(&tx, &site, ctx)?;
         finish(tx, ctx.dry_run)?;
         answers_for_routes(ctx);
-        Ok(Some(site))
+        Ok(SiteStep::Done(Change::Deleted, Box::new(site)))
     }
 
-    /// One site.
+    /// The site with this name now, if it is one of `whose`.
     ///
     /// # Errors
     ///
     /// [`DbError::Sqlite`], [`DbError::Corrupt`] or [`DbError::Poisoned`].
-    pub fn site(&self, zone: &Domain, name: &Subdomain) -> Result<Option<Site>, DbError> {
-        read_site(&*self.lock()?, zone, name.as_str())
+    pub fn site(
+        &self,
+        zone: &Domain,
+        name: &Subdomain,
+        whose: Whose,
+    ) -> Result<Option<Site>, DbError> {
+        Ok(read_site(&*self.lock()?, zone, name.as_str())?.filter(|site| whose.has(site)))
     }
 
     /// The sites that are the address of the app or above it: with one of them the app must not start.

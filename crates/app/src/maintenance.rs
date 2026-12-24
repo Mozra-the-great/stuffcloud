@@ -215,14 +215,12 @@ mod tests {
             &stuffcloud_core::Subdomain::parse("garden").unwrap(),
             1,
         );
-        let deleted = state_db(&state)
-            .delete_site(
-                &stuffcloud_core::zone::Domain::parse("example.org").unwrap(),
-                &stuffcloud_core::Subdomain::parse("garden").unwrap(),
-                &ctx,
-            )
-            .unwrap();
-        assert!(deleted.is_some());
+        crate::stranded::tests::delete(
+            &state_db(&state),
+            &stuffcloud_core::zone::Domain::parse("example.org").unwrap(),
+            &stuffcloud_core::Subdomain::parse("garden").unwrap(),
+            &ctx,
+        );
         assert_eq!(purge_once(&state).await, 1);
         assert_eq!(purge_once(&state).await, 0);
     }

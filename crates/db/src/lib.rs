@@ -115,10 +115,11 @@ pub use secrets::{
     StoredSecret,
 };
 pub use sign_in_changes::{DueNotice, RecordedChange, Round};
-pub use site_life::{HostingUsage, Settled, SiteRemoval, SiteStep};
+pub use site_life::{HostingUsage, Settled, SiteBatch, SiteRemoval, SiteStep};
 pub use sites::{
     AffectedSite, HeldName, ListedSite, MAX_LISTED_SITES, NewSite, SITE_KIND, Site, SiteCreation,
-    SiteHost, SiteName, SiteUsage, SiteVersion, StrandedSites, Stranding, VisibilityChange,
+    SiteHost, SiteName, SiteOwner, SiteTarget, SiteUsage, SiteVersion, StrandedSites, Stranding,
+    Whose,
 };
 pub use store::{
     AuditEntry, BootstrapOutcome, Change, DeleteOutcome, Document, Preconditions, PutOutcome,
@@ -350,22 +351,29 @@ pub(crate) mod tests {
 
     use super::*;
 
-    /// Publishes the site `name`, if there is one, at `at` and for good, or for 30 days when it is nobody's.
+    /// Publishes the site `name`, if there is one, at `at` and for good. One that is nobody's is written as published:
+    /// nobody can prove yet that it is theirs.
     pub(crate) fn publish(db: &Database, zone: &Domain, name: &Subdomain, at: i64) {
-        let Some(site) = db.site(zone, name).unwrap() else {
+        let Some(site) = db.site(zone, name, Whose::Everybody).unwrap() else {
+            return;
+        };
+        let Some(user_id) = site.owner_id else {
+            let _rows = db
+                .lock()
+                .unwrap()
+                .execute(
+                    "UPDATE sites SET state = 'published', expires_at = ?2, first_published_at = ?3 WHERE id = ?1",
+                    [site.id, i64::MAX, at],
+                )
+                .unwrap();
             return;
         };
         let scopes = Scopes::parse(["sites:write"]).unwrap();
-        let (host, preset) = match site.owner_id {
-            Some(user_id) => (
-                SiteHost::Token {
-                    user_id,
-                    scopes: &scopes,
-                },
-                Preset::Permanent,
-            ),
-            None => (SiteHost::Anonymous, Preset::Month),
+        let owner = SiteOwner::Token {
+            user_id,
+            scopes: &scopes,
         };
+        let lifetime = Some(Lifetime::Preset(Preset::Permanent));
         let ctx = WriteContext {
             now: at,
             actor: None,
@@ -374,12 +382,26 @@ pub(crate) mod tests {
         // Unused before: a site has one draft at a time, and its id is not used again.
         let draft = format!("{:032x}", site.id);
         for step in [
-            db.start_version(site.id, &draft, &host, &ctx),
-            db.begin_publish(site.id, &draft, Some(Lifetime::Preset(preset)), &host, &ctx),
+            db.start_version(site.id, &draft, &owner, &ctx),
+            db.begin_publish(site.id, &draft, lifetime, &owner, &ctx),
             db.finish_publish(site.id, &draft, &SiteUsage::default(), &ctx),
         ] {
             let step = step.unwrap();
             assert!(matches!(step, SiteStep::Done(..)), "{step:?}");
+        }
+    }
+
+    /// Deletes the site `name`, whoever it is of; `None` when there is none.
+    pub(crate) fn delete_site(
+        db: &Database,
+        zone: &Domain,
+        name: &Subdomain,
+        ctx: &WriteContext,
+    ) -> Option<Site> {
+        let id = db.site(zone, name, Whose::Everybody).unwrap()?.id;
+        match db.delete_site(id, Whose::Everybody, ctx).unwrap() {
+            SiteStep::Done(Change::Deleted, site) => Some(*site),
+            other => panic!("{other:?}"),
         }
     }
 

@@ -76,6 +76,7 @@ use crate::auth::{
     USER_KIND, User, audit, audit_role, end_all, read_user, token_actor, touch_due, user_from,
 };
 use crate::sign_in_changes::record as record_change;
+use crate::site_life::restart_grace_of_account;
 use crate::sites::{StrandedSites, stranded_by_account};
 use crate::store::{Change, Preconditions, WriteContext, etag_for, finish};
 use crate::{Database, DbError, TokenHash, without_waiting};
@@ -1588,6 +1589,7 @@ impl Database {
                     "UPDATE users SET role = ?1, updated_at = ?2 WHERE id = ?3",
                     params![role.as_str(), ctx.now, old.id],
                 )?;
+                restart_grace_of_account(&tx, old.id)?;
                 audit_role(&tx, old, role, actor, ctx.now)?;
                 if role != Role::Admin {
                     revoke_own_invitations(&tx, old.id, actor, ctx.now)?;

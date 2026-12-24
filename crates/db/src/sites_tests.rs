@@ -2,13 +2,14 @@
 
 use proptest::prelude::*;
 use stuffcloud_core::account::Login;
+use stuffcloud_core::lifetime::{Lifetime, Preset};
 use stuffcloud_core::policy::Denial;
 use stuffcloud_core::session::{Role, UserKind};
 use stuffcloud_core::zone::{NAME_HOLD_DAYS, Zone};
 
 use super::*;
 use crate::store::Preconditions;
-use crate::tests::{files_gone, publish};
+use crate::tests::{delete_site, files_gone, publish};
 use crate::tokens::ServiceDelete;
 use crate::zones::ZoneWrite;
 
@@ -81,6 +82,15 @@ fn create(
     .unwrap()
 }
 
+/// The account of a host that is one.
+fn owner<'a>(host: &SiteHost<'a>) -> SiteOwner<'a> {
+    match *host {
+        SiteHost::Anonymous => panic!("nobody"),
+        SiteHost::Session { user_id } => SiteOwner::Session { user_id },
+        SiteHost::Token { user_id, scopes } => SiteOwner::Token { user_id, scopes },
+    }
+}
+
 fn choose(db: &Database, name: &str, host: &SiteHost<'_>, now: i64) -> SiteCreation {
     create(
         db,
@@ -98,7 +108,7 @@ fn in_use(db: &Database, name: &str) {
 
 /// Deletes the site `name` if there is one, and its files.
 fn gone(db: &Database, name: &str, now: i64) -> Option<Site> {
-    let site = db.delete_site(&org(), &label(name), &ctx(now)).unwrap();
+    let site = delete_site(db, &org(), &label(name), &ctx(now));
     files_gone(db);
     site
 }
@@ -270,7 +280,10 @@ fn a_site_is_created_as_the_policy_says() {
         new(Visibility::Public),
         SiteCreation::Refused(HostingDenial::PublicNotAllowed)
     );
-    assert_eq!(db.site(&org(), &label("garden")).unwrap(), None);
+    assert_eq!(
+        db.site(&org(), &label("garden"), Whose::Everybody).unwrap(),
+        None
+    );
     let SiteCreation::Created { site, grant } = new(Visibility::Internal) else {
         panic!("refused");
     };
@@ -298,7 +311,7 @@ fn a_site_is_created_as_the_policy_says() {
         }
     );
     assert_eq!(
-        db.site(&org(), &label("garden")).unwrap(),
+        db.site(&org(), &label("garden"), Whose::Everybody).unwrap(),
         Some(site.clone())
     );
     let log = db.audit_log().unwrap();
@@ -334,21 +347,18 @@ fn a_dry_run_creates_changes_and_deletes_nothing() {
         app_host: APP,
     };
     let _planned = created(db.create_site(&new, &alice, &dry).unwrap());
-    assert_eq!(db.site(&org(), &name).unwrap(), None);
+    assert_eq!(db.site(&org(), &name, Whose::Everybody).unwrap(), None);
     let site = created(db.create_site(&new, &alice, &ctx(NOW)).unwrap());
     let rows = db.audit_log().unwrap().len();
     let outcome = db
-        .change_visibility(&org(), &name, &alice, Visibility::Public, &dry)
+        .change_visibility(site.id, &owner(&alice), Visibility::Public, &dry)
         .unwrap();
-    assert!(matches!(
-        outcome,
-        VisibilityChange::Done(Change::Updated, _)
-    ));
+    assert!(matches!(outcome, SiteStep::Done(Change::Updated, _)));
+    assert_eq!(delete_site(&db, &org(), &name, &dry), Some(site.clone()));
     assert_eq!(
-        db.delete_site(&org(), &name, &dry).unwrap(),
-        Some(site.clone())
+        db.site(&org(), &name, Whose::Everybody).unwrap(),
+        Some(site)
     );
-    assert_eq!(db.site(&org(), &name).unwrap(), Some(site));
     assert_eq!(db.audit_log().unwrap().len(), rows);
 }
 
@@ -511,22 +521,18 @@ fn the_owner_changes_the_visibility_within_the_policy() {
     };
     put(&db, "example.org", &public);
     let site = created(choose(&db, "garden", &alice, NOW));
-    let switch = |name: &str, host: &SiteHost<'_>, visibility| {
-        db.change_visibility(&org(), &label(name), host, visibility, &ctx(NOW + 1))
+    let switch = |id: i64, host: &SiteHost<'_>, visibility| {
+        db.change_visibility(id, &owner(host), visibility, &ctx(NOW + 1))
             .unwrap()
     };
     // Not somebody else's, whatever the role, and none that does not exist.
     assert_eq!(
-        switch("garden", &bob, Visibility::Public),
-        VisibilityChange::NotFound
+        switch(site.id, &bob, Visibility::Public),
+        SiteStep::NotFound
     );
     assert_eq!(
-        switch("garden", &SiteHost::Anonymous, Visibility::Public),
-        VisibilityChange::NotFound
-    );
-    assert_eq!(
-        switch("other", &alice, Visibility::Public),
-        VisibilityChange::NotFound
+        switch(site.id + 1, &alice, Visibility::Public),
+        SiteStep::NotFound
     );
     let open = Site {
         visibility: Visibility::Public,
@@ -534,11 +540,11 @@ fn the_owner_changes_the_visibility_within_the_policy() {
         ..site.clone()
     };
     assert_eq!(
-        switch("garden", &alice, Visibility::Public),
-        VisibilityChange::Done(Change::Updated, Box::new(open.clone()))
+        switch(site.id, &alice, Visibility::Public),
+        SiteStep::Done(Change::Updated, Box::new(open.clone()))
     );
     assert_eq!(
-        db.site(&org(), &label("garden")).unwrap(),
+        db.site(&org(), &label("garden"), Whose::Everybody).unwrap(),
         Some(open.clone())
     );
     let row = db.audit_log().unwrap().pop().unwrap();
@@ -557,8 +563,8 @@ fn the_owner_changes_the_visibility_within_the_policy() {
         (Some("internal"), Some("public"))
     );
     assert_eq!(
-        switch("garden", &alice, Visibility::Public),
-        VisibilityChange::Done(Change::Unchanged, Box::new(open))
+        switch(site.id, &alice, Visibility::Public),
+        SiteStep::Done(Change::Unchanged, Box::new(open))
     );
     // Switched off: it can still be withdrawn, and not published again.
     put(
@@ -570,8 +576,8 @@ fn the_owner_changes_the_visibility_within_the_policy() {
         },
     );
     assert_eq!(
-        switch("garden", &alice, Visibility::Internal),
-        VisibilityChange::Done(
+        switch(site.id, &alice, Visibility::Internal),
+        SiteStep::Done(
             Change::Updated,
             Box::new(Site {
                 updated_at: NOW + 1,
@@ -580,15 +586,17 @@ fn the_owner_changes_the_visibility_within_the_policy() {
         )
     );
     assert_eq!(
-        switch("garden", &alice, Visibility::Public),
-        VisibilityChange::Refused(HostingDenial::ZoneDisabled)
+        switch(site.id, &alice, Visibility::Public),
+        SiteStep::Denied(HostingDenial::ZoneDisabled)
     );
 }
 
-/// An anonymous site has no owner that could make it public, not even another anonymous client.
+/// #54: nobody can prove yet that an anonymous site is theirs, so an anonymous caller cannot even be passed. An account
+/// does not own it either.
 #[test]
 fn nobody_changes_an_anonymous_site() {
     let (_dir, db) = db();
+    let alice = user(&db, "alice", Role::Admin);
     put(
         &db,
         "example.org",
@@ -599,26 +607,33 @@ fn nobody_changes_an_anonymous_site() {
         },
     );
     let draws = [drawing("abcdefghij")];
-    let _ = created(create(
-        &db,
-        SiteName::Random(&draws),
-        Visibility::Internal,
-        &SiteHost::Anonymous,
-        NOW,
-    ));
-    for visibility in Visibility::ALL {
-        assert_eq!(
-            db.change_visibility(
-                &org(),
-                &label("abcdefghij"),
-                &SiteHost::Anonymous,
-                visibility,
-                &ctx(NOW)
-            )
-            .unwrap(),
-            VisibilityChange::NotFound
-        );
+    let host = &SiteHost::Anonymous;
+    let internal = Visibility::Internal;
+    let site = created(create(&db, SiteName::Random(&draws), internal, host, NOW));
+    let alice = owner(&alice);
+    let draft = "0".repeat(32);
+    let day = Lifetime::Preset(Preset::Day);
+    let now = ctx(NOW);
+    for step in [
+        db.change_visibility(site.id, &alice, Visibility::Public, &now),
+        db.change_visibility(site.id, &alice, internal, &now),
+        db.start_version(site.id, &draft, &alice, &now),
+        db.begin_publish(site.id, &draft, Some(day), &alice, &now),
+        db.put_site_up(site.id, &alice, &now),
+        db.set_lifetime(site.id, day, &alice, &now),
+        db.delete_site(site.id, Whose::Account(alice.user_id()), &now),
+        db.take_site_down(site.id, Whose::Account(alice.user_id()), &now),
+        db.drop_version(site.id, &draft, Whose::Account(alice.user_id()), &now),
+    ] {
+        assert_eq!(step.unwrap(), SiteStep::NotFound);
     }
+    let mine = Whose::Account(alice.user_id());
+    assert_eq!(db.site_by_id(site.id, mine).unwrap(), None);
+    assert_eq!(db.site(&org(), &label("abcdefghij"), mine).unwrap(), None);
+    assert_eq!(
+        db.site_by_id(site.id, Whose::Everybody).unwrap(),
+        Some(site)
+    );
 }
 
 #[test]
@@ -651,7 +666,10 @@ fn a_deleted_name_waits_for_its_owner() {
     put(&db, "example.org", &Zone::default());
     let _ = created(choose(&db, "garden", &alice, NOW));
     in_use(&db, "garden");
-    let first = db.site(&org(), &label("garden")).unwrap().unwrap();
+    let first = db
+        .site(&org(), &label("garden"), Whose::Everybody)
+        .unwrap()
+        .unwrap();
     assert_eq!(
         (first.first_published_at, first.name_held_until),
         (Some(NOW - DAY), None)
@@ -729,7 +747,10 @@ fn a_name_that_was_hardly_used_is_free_at_once() {
     for at in [NOW + 5, NOW + 6, NOW + DAY] {
         publish(&db, &org(), &label("garden"), at);
     }
-    let site = db.site(&org(), &label("garden")).unwrap().unwrap();
+    let site = db
+        .site(&org(), &label("garden"), Whose::Everybody)
+        .unwrap()
+        .unwrap();
     assert_eq!(site.first_published_at, Some(NOW + 5));
     assert_eq!(site.name_hold(NOW + 5 + DAY - 1), None);
     assert_eq!(
@@ -765,7 +786,10 @@ fn a_publication_belongs_to_one_site() {
     let _ = created(db.create_site(&other, &alice, &ctx(NOW)).unwrap());
     in_use(&db, "garden");
     let first = |zone: &Domain, name: &str| {
-        let site = db.site(zone, &label(name)).unwrap().unwrap();
+        let site = db
+            .site(zone, &label(name), Whose::Everybody)
+            .unwrap()
+            .unwrap();
         (site.first_published_at, site.updated_at)
     };
     assert_eq!(first(&org(), "garden"), (Some(NOW - DAY), NOW - DAY));
@@ -994,7 +1018,10 @@ fn a_service_account_with_sites_stays() {
     assert!(matches!(delete(true), ServiceDelete::Deleted(_)));
     assert!(matches!(delete(false), ServiceDelete::Deleted(_)));
     assert_eq!(db.service_account(&login).unwrap(), None);
-    assert_eq!(db.site(&org(), &label("shed")).unwrap(), Some(kept));
+    assert_eq!(
+        db.site(&org(), &label("shed"), Whose::Everybody).unwrap(),
+        Some(kept)
+    );
     let (_, again, _) = deploy(&db);
     let again = SiteHost::Token {
         user_id: again,
@@ -1041,13 +1068,13 @@ fn a_site_and_the_deletion_of_its_account_do_not_pass_each_other() {
             });
             (made.join().unwrap(), deleted.join().unwrap().unwrap())
         });
-        let there = db.site(&org(), &name).unwrap().is_some();
+        let there = db.site(&org(), &name, Whose::Everybody).unwrap().is_some();
         let account = db.service_account(&login).unwrap().is_some();
         assert_eq!(there, account, "round {round}");
         if there {
             assert!(matches!(made, Ok(SiteCreation::Created { .. })));
             assert!(matches!(deleted, ServiceDelete::Stranded(found) if found.total == 1));
-            let _ = db.delete_site(&org(), &name, &ctx(NOW)).unwrap();
+            let _site = delete_site(&db, &org(), &name, &ctx(NOW));
         } else {
             assert!(matches!(made, Err(DbError::UnknownUser(user)) if user == id));
             assert!(matches!(deleted, ServiceDelete::Deleted(_)));
@@ -1073,7 +1100,10 @@ fn the_sites_of_a_deleted_person_go() {
         .unwrap();
     assert!(matches!(outcome, crate::PersonDeletion::Deleted(gone) if gone.sites == 1));
     files_gone(&db);
-    assert_eq!(db.site(&org(), &label("garden")).unwrap(), None);
+    assert_eq!(
+        db.site(&org(), &label("garden"), Whose::Everybody).unwrap(),
+        None
+    );
     let owner: Option<i64> = db
         .lock()
         .unwrap()
@@ -1310,7 +1340,7 @@ fn an_impossible_visibility_is_an_error() {
         .unwrap();
     drop(conn);
     assert!(matches!(
-        db.site(&org(), &label("garden")),
+        db.site(&org(), &label("garden"), Whose::Everybody),
         Err(DbError::Corrupt("a site has an unknown visibility"))
     ));
 }

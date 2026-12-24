@@ -611,7 +611,7 @@ Rules
 - Expired sites are unpublished immediately and deleted after a short grace period (7 days). Until then a new end brings them back.
 - States: `draft`, `published`, `expired`, `unpublished` (taken offline by somebody). Only a published site is served, and it stays
   served while a new version is on its way. A wrong clock deletes nothing for good, and nothing is deleted while its account is
-  disabled or its zone switched off ([ADR 0056](adr/0056-the-life-of-a-site.md)).
+  disabled or its zone switched off, or while the account may not host there any more ([ADR 0056](adr/0056-the-life-of-a-site.md)).
 
 ### 8.3 Access options per site
 - Zone choice (within the zone's "who may host" setting) and visibility per site

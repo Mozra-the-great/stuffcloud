@@ -483,20 +483,16 @@ impl Scene {
     fn held(&self, domain: &str, name: &str) {
         self.site(domain, name, Visibility::Internal);
         self.publish(domain, name);
-        let deleted = self
-            .app
-            .db
-            .delete_site(
-                &Domain::parse(domain).unwrap(),
-                &Subdomain::parse(name).unwrap(),
-                &WriteContext {
-                    now: EPOCH,
-                    actor: None,
-                    dry_run: false,
-                },
-            )
-            .unwrap();
-        assert!(deleted.is_some());
+        crate::common::delete_site(
+            &self.app.db,
+            &Domain::parse(domain).unwrap(),
+            &Subdomain::parse(name).unwrap(),
+            &WriteContext {
+                now: EPOCH,
+                actor: None,
+                dry_run: false,
+            },
+        );
     }
 }
 
@@ -752,7 +748,7 @@ async fn a_service_account_with_sites_is_not_deleted() {
         );
     }
     assert_eq!(scene.get(DEPLOY).await.status, 200);
-    let _ = db.delete_site(&zone, &name, &ctx).unwrap().unwrap();
+    crate::common::delete_site(db, &zone, &name, &ctx);
     assert_eq!(scene.delete(DEPLOY).await.status, 200);
     scene.get(DEPLOY).await.assert_problem(404, "not-found");
 }

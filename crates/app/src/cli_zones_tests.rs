@@ -138,7 +138,7 @@ fn the_operator_releases_a_held_name() {
     let site = stuffcloud_core::zone::Domain::parse("example.org").unwrap();
     let name = stuffcloud_core::Subdomain::parse("garden").unwrap();
     crate::stranded::tests::publish(&db, &site, &name, 1);
-    let _site = db.delete_site(&site, &name, &ctx).unwrap().unwrap();
+    crate::stranded::tests::delete(&db, &site, &name, &ctx);
     let none = Value::Null;
     let list = ["held-names", "example.org", "--limit", "5"];
     let held = ok(&list, &env, &none);

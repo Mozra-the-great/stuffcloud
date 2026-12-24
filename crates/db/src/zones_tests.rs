@@ -7,7 +7,7 @@ use stuffcloud_core::session::UserKind;
 use stuffcloud_core::subdomain::Subdomain;
 
 use super::*;
-use crate::sites::{MAX_LISTED_SITES, NewSite, SiteCreation, SiteHost, SiteName};
+use crate::sites::{MAX_LISTED_SITES, NewSite, SiteCreation, SiteHost, SiteName, Whose};
 use crate::store::{Document, PutOutcome};
 
 const NOW: i64 = 1_800_000_000_000;
@@ -543,14 +543,10 @@ fn a_new_sub_level_strands_every_site() {
     assert_eq!(stranded_by(planned), found);
     assert_eq!(actions(&db), ["created"]);
     for name in ["notes", "garden"] {
-        let _ = db
-            .delete_site(
-                &domain("example.org"),
-                &Subdomain::parse(name).unwrap(),
-                &ctx(NOW, false),
-            )
-            .unwrap()
-            .unwrap();
+        let name = Subdomain::parse(name).unwrap();
+        let deleted =
+            crate::tests::delete_site(&db, &domain("example.org"), &name, &ctx(NOW, false));
+        assert!(deleted.is_some());
     }
     assert_eq!(
         written(put(&db, "example.org", &moved)).change,
@@ -813,7 +809,11 @@ fn a_zone_with_sites_is_not_deleted_but_switched_off() {
         Change::Updated
     );
     let garden = Subdomain::parse("garden").unwrap();
-    assert!(db.site(&domain("example.org"), &garden).unwrap().is_some());
+    assert!(
+        db.site(&domain("example.org"), &garden, Whose::Everybody)
+            .unwrap()
+            .is_some()
+    );
     // The table refuses it as well.
     assert!(db.lock().unwrap().execute("DELETE FROM zones", []).is_err());
 }

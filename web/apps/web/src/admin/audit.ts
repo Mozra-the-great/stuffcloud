@@ -257,6 +257,8 @@ export const ACTION_TEXTS = {
   'site.expired': 'audit.action.siteExpired',
   'site.published': 'audit.action.sitePublished',
   'site.unpublished': 'audit.action.siteUnpublished',
+  'site.version_dropped': 'audit.action.siteVersionDropped',
+  'site.version_stored': 'audit.action.siteVersionStored',
   'token.created': 'audit.action.tokenCreated',
   'token.expired': 'audit.action.tokenExpired',
   'token.known_secret': 'audit.action.tokenKnown',

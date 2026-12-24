@@ -6,30 +6,39 @@
 //! - **The intention comes first.** The id of a draft is here before the store makes it, `publishing` before the store
 //!   publishes it, and what has to be deleted before the store deletes it. So after a crash
 //!   [`Database::publishes_to_finish`] and [`Database::site_removals`] say what to repeat, and repeating is safe.
-//! - **A site is addressed by its id**, which is never used again: whoever looked at the owner of an id cannot hit the
-//!   next site of that name.
+//! - **A site is addressed by its id** ([`SiteTarget`]), which is never used again: whoever looked at a site cannot hit the
+//!   next one of that name. Whose it is, is checked in the transaction of the write: a call takes the [`SiteOwner`], or
+//!   says with [`Whose`] that everybody's sites are meant.
 //! - **Time deletes nothing for good on one reading of the clock.** Sites end by the clock of now; how long they are kept
-//!   after that is counted by [`GraceClock`] (`instance_state`). It stands still for a site whose account is disabled or
-//!   whose zone is switched off, because nobody could extend it, and starts anew when that is over.
+//!   after that is counted by [`GraceClock`] (`instance_state`). A site whose owner could not extend it is not deleted:
+//!   the account is disabled, the zone switched off, or the account may not host there any more. The time starts anew when
+//!   that is over.
+
+use std::collections::HashMap;
+use std::num::NonZeroU32;
 
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
-use stuffcloud_core::hosting::{HostingDenial, Visibility};
+use stuffcloud_core::hosting::HostingDenial;
 use stuffcloud_core::lifetime::{End, Lifetime, LifetimeError};
-use stuffcloud_core::site_state::{Event, GraceClock, Life, Moment, Refusal, SiteState, Version};
-use stuffcloud_core::zone::Domain;
+use stuffcloud_core::scope::{Area, Level, Permission, Scopes};
+use stuffcloud_core::site_state::{Event, GraceClock, Life, Moment, Refusal, Version};
 
-use crate::routes::answers_for_routes;
 use crate::sites::{
-    SITE_KIND, Site, SiteHost, SiteUsage, audit_site, decide, delete_in, lifetimes, remove_files,
-    select,
+    SITE_KIND, Site, SiteHost, SiteOwner, SiteTarget, SiteUsage, SiteVersion, Whose,
+    answers_unless_refused, audit_site, decide, delete_in, find, lifetimes, remove_files, select,
+    select_readable, zone_of,
 };
 use crate::store::{Change, WriteContext, audit, finish};
-use crate::zones::read_zone;
 use crate::{Database, DbError};
 
 /// Audit action: a version of a site went online. The row has the state before and after when it changed.
 pub const SITE_PUBLISHED: &str = "site.published";
-/// Audit action: somebody took a site offline.
+/// Audit action: a version of a site is in its place, and the site is offline because somebody took it offline while it
+/// was published, or because its end has passed.
+pub const SITE_VERSION_STORED: &str = "site.version_stored";
+/// Audit action: a new version of a site was dropped.
+pub const SITE_VERSION_DROPPED: &str = "site.version_dropped";
+/// Audit action: somebody took a site offline, or a version that was being published.
 pub const SITE_UNPUBLISHED: &str = "site.unpublished";
 /// Audit action: the end of a site has come.
 pub const SITE_EXPIRED: &str = "site.expired";
@@ -44,10 +53,12 @@ const GRACE_CLOCK_READ_AT: &str = "grace_clock_read_at";
 /// Result of a change of a site.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SiteStep {
-    /// `Updated` or `Unchanged`, and the site after it (or as it would be, in a dry run).
+    /// What happened, and the site after it (or as it would be, in a dry run); a deleted one as it was.
     Done(Change, Box<Site>),
-    /// There is no such site, or the caller does not own it.
+    /// There is no such site, or it is none of the caller's.
     NotFound,
+    /// The preconditions of the [`SiteTarget`] are not met.
+    PreconditionFailed,
     /// The caller may not host such a site here.
     Denied(HostingDenial),
     /// The site cannot have this lifetime.
@@ -57,7 +68,7 @@ pub enum SiteStep {
 }
 
 /// What one pass of [`Database::settle_sites`] did.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Settled {
     /// Sites whose end had come.
     pub ended: usize,
@@ -67,6 +78,27 @@ pub struct Settled {
     pub more: bool,
     /// The settings group `lifetimes` cannot be read, so nothing was deleted.
     pub settings_broken: bool,
+    /// The ids of due sites that were left out because their row cannot be read. Somebody changed it outside the app, or
+    /// it is one of a newer version.
+    pub unreadable: Vec<i64>,
+}
+
+/// Some sites, by id.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SiteBatch {
+    /// The sites.
+    pub sites: Vec<Site>,
+    /// The ids of those among them whose row cannot be read.
+    pub unreadable: Vec<i64>,
+}
+
+impl SiteBatch {
+    /// The highest id in it, after which the next batch begins; `None`: there are no more.
+    #[must_use]
+    pub fn last(&self) -> Option<i64> {
+        let ids = self.sites.iter().map(|site| site.id);
+        ids.chain(self.unreadable.iter().copied()).max()
+    }
 }
 
 /// Files that have to go ([`Database::site_removals`]).
@@ -133,39 +165,30 @@ fn site_of(conn: &Connection, id: i64) -> Result<Option<Site>, DbError> {
     Ok(select(conn, "WHERE s.id = ?1", [id])?.pop())
 }
 
-/// The site `id` if `host` owns it. That of nobody belongs to every anonymous caller as far as this layer knows.
-fn own_site(conn: &Connection, id: i64, host: &SiteHost<'_>) -> Result<Option<Site>, DbError> {
-    Ok(site_of(conn, id)?.filter(|site| site.owner_id == host.user_id()))
-}
-
-/// What `host` may do with a site like this one in its zone, as of now.
+/// Whether `owner` may have a site like this one in its zone, as of now, and one for good.
 fn grant(
     conn: &Connection,
     site: &Site,
-    host: &SiteHost<'_>,
+    owner: &SiteOwner<'_>,
 ) -> Result<Result<bool, HostingDenial>, DbError> {
-    let visibility: Visibility = site.visibility;
-    let domain = Domain::parse(&site.zone)
-        .map_err(|_wrong| DbError::Corrupt("the key of a zone is no domain"))?;
-    let zone = read_zone(conn, &domain)?.ok_or(DbError::Corrupt("a site has no zone"))?;
-    Ok(decide(conn, &zone, host, visibility)?.map(|grant| grant.permanent))
+    let host = SiteHost::from(*owner);
+    Ok(decide(conn, &zone_of(conn, site)?, &host, site.visibility)?.map(|grant| grant.permanent))
 }
 
-/// The audit action of a transition; `None` for one that only the version on its way in takes part in.
+/// The audit action of a transition; `None` for a start or an attempt, which only the version on its way in takes part in.
 fn action(event: Event, before: &Life, after: &Life) -> Option<&'static str> {
-    if before.state != after.state || event == Event::FinishPublish {
-        return match after.state {
-            SiteState::Draft => None,
-            SiteState::Published => Some(SITE_PUBLISHED),
-            SiteState::Expired => Some(SITE_EXPIRED),
-            SiteState::Unpublished => Some(SITE_UNPUBLISHED),
-        };
-    }
     match event {
+        Event::StartVersion | Event::BeginPublish { .. } | Event::FailPublish => None,
+        Event::DropVersion => Some(SITE_VERSION_DROPPED),
+        Event::FinishPublish if after.is_served() => Some(SITE_PUBLISHED),
+        Event::FinishPublish => Some(SITE_VERSION_STORED),
+        // Also when only the version that is being published is stopped: then the state stays.
+        Event::TakeDown => Some(SITE_UNPUBLISHED),
+        Event::PutUp => Some(SITE_PUBLISHED),
+        Event::SetEnd(_) if before.state != after.state => Some(SITE_PUBLISHED),
         Event::SetEnd(_) => Some(SITE_END_CHANGED),
-        // It was offline already.
+        // Also for one that was offline already.
         Event::Tick => Some(SITE_EXPIRED),
-        _ => None,
     }
 }
 
@@ -258,13 +281,12 @@ fn close_served(
     ctx: &WriteContext,
 ) -> Result<SiteStep, DbError> {
     let step = close(tx, step, ctx)?;
-    if matches!(step, SiteStep::Done(..) | SiteStep::NotFound) {
-        answers_for_routes(ctx);
-    }
+    answers_unless_refused(&step, ctx);
     Ok(step)
 }
 
-/// Lets the grace start anew for the sites of an account that is enabled again: nobody could extend them so far.
+/// Lets the grace start anew for the sites of an account that is enabled again or has another role: maybe nobody could
+/// extend them so far.
 pub(crate) fn restart_grace_of_account(tx: &Transaction<'_>, user_id: i64) -> Result<(), DbError> {
     let _rows = tx.execute(
         "UPDATE sites SET grace_from = ?2 WHERE owner_id = ?1 AND grace_from IS NOT NULL",
@@ -273,7 +295,7 @@ pub(crate) fn restart_grace_of_account(tx: &Transaction<'_>, user_id: i64) -> Re
     Ok(())
 }
 
-/// The same for the sites of a zone that is switched on again.
+/// The same for the sites of a zone that is switched on again, or that lets others host.
 pub(crate) fn restart_grace_of_zone(tx: &Transaction<'_>, zone_id: i64) -> Result<(), DbError> {
     let _rows = tx.execute(
         "UPDATE sites SET grace_from = ?2 WHERE zone_id = ?1 AND grace_from IS NOT NULL",
@@ -282,37 +304,111 @@ pub(crate) fn restart_grace_of_zone(tx: &Transaction<'_>, zone_id: i64) -> Resul
     Ok(())
 }
 
+/// The next `limit` sites after the id `after` for which `condition` holds, with a number of its own as `?3`.
+fn batch(
+    conn: &Connection,
+    condition: &str,
+    (after, limit, number): (i64, NonZeroU32, i64),
+) -> Result<SiteBatch, DbError> {
+    let (sites, unreadable) = select_readable(
+        conn,
+        &format!("WHERE {condition} AND s.id > ?1 ORDER BY s.id LIMIT ?2"),
+        params![after, limit.get(), number],
+    )?;
+    Ok(SiteBatch { sites, unreadable })
+}
+
+/// Deletes the sites whose grace began at `kept_since` or before, `limit` at most, except those whose owner could not extend
+/// them now.
+fn delete_over(
+    tx: &Transaction<'_>,
+    kept_since: i64,
+    limit: NonZeroU32,
+    settled: &mut Settled,
+    ctx: &WriteContext,
+) -> Result<(), DbError> {
+    let full = usize::try_from(limit.get()).unwrap_or(usize::MAX);
+    // An account has many sites, and the answer is the same for those in one zone.
+    let mut may = HashMap::new();
+    // What a service account hosts with; it has no sessions.
+    let scopes = Scopes::of([Permission::new(Area::Sites, Level::Write)]);
+    let mut after = 0;
+    while settled.deleted < full {
+        let over = batch(
+            tx,
+            "s.grace_from <= ?3 AND z.enabled = 1
+             AND NOT EXISTS (SELECT 1 FROM users u WHERE u.id = s.owner_id AND u.disabled_at IS NOT NULL)",
+            (after, limit, kept_since),
+        )?;
+        let Some(last) = over.last() else {
+            break;
+        };
+        after = last;
+        settled.unreadable.extend(over.unreadable);
+        for site in over.sites {
+            if settled.deleted >= full {
+                break;
+            }
+            if let Some(user_id) = site.owner_id {
+                let key = (user_id, site.zone.clone(), site.visibility.as_str());
+                let allowed = if let Some(allowed) = may.get(&key) {
+                    *allowed
+                } else {
+                    let allowed = grant(
+                        tx,
+                        &site,
+                        &SiteOwner::Token {
+                            user_id,
+                            scopes: &scopes,
+                        },
+                    )?
+                    .is_ok();
+                    let _new = may.insert(key, allowed);
+                    allowed
+                };
+                if !allowed {
+                    continue;
+                }
+            }
+            delete_in(tx, &site, ctx)?;
+            settled.deleted = settled.deleted.saturating_add(1);
+        }
+    }
+    Ok(())
+}
+
 impl Database {
-    /// The site with this id.
+    /// The site with this id, if it is one of `whose`.
     ///
     /// # Errors
     ///
     /// [`DbError::Sqlite`], [`DbError::Corrupt`] or [`DbError::Poisoned`].
-    pub fn site_by_id(&self, id: i64) -> Result<Option<Site>, DbError> {
-        site_of(&*self.lock()?, id)
+    pub fn site_by_id(&self, id: i64, whose: Whose) -> Result<Option<Site>, DbError> {
+        Ok(site_of(&*self.lock()?, id)?.filter(|site| whose.has(site)))
     }
 
     /// Notes a new version of a site, before the store makes the draft `draft` for it: an id that the caller has drawn
     /// and that was never used. The caller must be allowed to host there now. What is published stays as it is.
     ///
-    /// An anonymous caller owns every site without an account here: whoever calls this has checked which one is meant.
-    ///
     /// # Errors
     ///
     /// As [`Database::may_host`]. Every refusal is an outcome.
-    pub fn start_version(
+    pub fn start_version<'t>(
         &self,
-        id: i64,
+        target: impl Into<SiteTarget<'t>>,
         draft: &str,
-        host: &SiteHost<'_>,
+        owner: &SiteOwner<'_>,
         ctx: &WriteContext,
     ) -> Result<SiteStep, DbError> {
+        let target = target.into();
+        let id = target.id;
         let mut conn = self.lock()?;
         let tx = self.begin(&mut conn)?;
-        let Some(site) = own_site(&tx, id, host)? else {
-            return Ok(SiteStep::NotFound);
+        let site = match find(&tx, &target, Whose::Account(owner.user_id()))? {
+            Ok(site) => site,
+            Err(refused) => return Ok(refused),
         };
-        if let Err(denial) = grant(&tx, &site, host)? {
+        if let Err(denial) = grant(&tx, &site, owner)? {
             return Ok(SiteStep::Denied(denial));
         }
         let at = Moment {
@@ -363,18 +459,56 @@ impl Database {
         Ok(rows == 1)
     }
 
-    /// Drops the new version of a site; its draft goes to [`Database::site_removals`]. Who may do that is up to the
-    /// caller.
+    /// Drops the new version `draft` of a site; the draft goes to [`Database::site_removals`]. Another version than the one
+    /// the caller has seen is not touched ([`Refusal::NoVersion`]).
     ///
     /// # Errors
     ///
     /// [`DbError::Sqlite`], [`DbError::Corrupt`] or [`DbError::Poisoned`]. Every refusal is an outcome.
-    pub fn drop_version(&self, id: i64, ctx: &WriteContext) -> Result<SiteStep, DbError> {
+    pub fn drop_version<'t>(
+        &self,
+        target: impl Into<SiteTarget<'t>>,
+        draft: &str,
+        whose: Whose,
+        ctx: &WriteContext,
+    ) -> Result<SiteStep, DbError> {
+        self.drop_where(&target.into(), draft, whose, None, ctx)
+    }
+
+    /// The same for the clean-up, for a version that nobody has used since `idle_since`. One that was used after the
+    /// caller looked stays: [`Refusal::NoVersion`], there is none to clean up.
+    ///
+    /// # Errors
+    ///
+    /// As [`Database::drop_version`].
+    pub fn drop_idle_version(
+        &self,
+        id: i64,
+        draft: &str,
+        idle_since: i64,
+        ctx: &WriteContext,
+    ) -> Result<SiteStep, DbError> {
+        self.drop_where(&id.into(), draft, Whose::Everybody, Some(idle_since), ctx)
+    }
+
+    fn drop_where(
+        &self,
+        target: &SiteTarget<'_>,
+        draft: &str,
+        whose: Whose,
+        idle_since: Option<i64>,
+        ctx: &WriteContext,
+    ) -> Result<SiteStep, DbError> {
         let mut conn = self.lock()?;
         let tx = self.begin(&mut conn)?;
-        let Some(site) = site_of(&tx, id)? else {
-            return Ok(SiteStep::NotFound);
+        let site = match find(&tx, target, whose)? {
+            Ok(site) => site,
+            Err(refused) => return Ok(refused),
         };
+        let used = |version: &SiteVersion| idle_since.is_some_and(|at| version.updated_at > at);
+        if !has_draft(&site, draft) || site.version.as_ref().is_some_and(used) {
+            return Ok(SiteStep::Refused(Refusal::NoVersion));
+        }
         let before = site.clone();
         let step = step(&tx, site, Event::DropVersion, ctx)?;
         if matches!(step, SiteStep::Done(..)) {
@@ -385,7 +519,8 @@ impl Database {
 
     /// Notes that the draft of a site is about to be published. Call it right before the publish in the store, in the
     /// task that goes on to [`Database::finish_publish`] or [`Database::fail_publish`] whatever becomes of the request
-    /// (ADR 0049, addenda). The caller must be allowed to host there now, as with [`Database::start_version`].
+    /// (ADR 0049, addenda). The caller must be allowed to host there now, as with [`Database::start_version`], and must have
+    /// seen that the store has the draft: from now on a missing one means that it was published.
     ///
     /// `lifetime` gives the site a new end, counted from now; `None` keeps the one it has, which is refused for a site
     /// that was never published or is over. The site gets the new end with the version: a publish that fails leaves it
@@ -395,20 +530,22 @@ impl Database {
     ///
     /// As [`Database::may_host`], and [`DbError::Corrupt`] when the settings group `lifetimes` cannot be read. Every
     /// refusal is an outcome.
-    pub fn begin_publish(
+    pub fn begin_publish<'t>(
         &self,
-        id: i64,
+        target: impl Into<SiteTarget<'t>>,
         draft: &str,
         lifetime: Option<Lifetime>,
-        host: &SiteHost<'_>,
+        owner: &SiteOwner<'_>,
         ctx: &WriteContext,
     ) -> Result<SiteStep, DbError> {
+        let target = target.into();
         let mut conn = self.lock()?;
         let tx = self.begin(&mut conn)?;
-        let Some(site) = own_site(&tx, id, host)? else {
-            return Ok(SiteStep::NotFound);
+        let site = match find(&tx, &target, Whose::Account(owner.user_id()))? {
+            Ok(site) => site,
+            Err(refused) => return Ok(refused),
         };
-        let permanent = match grant(&tx, &site, host)? {
+        let permanent = match grant(&tx, &site, owner)? {
             Ok(permanent) => permanent,
             Err(denial) => return Ok(SiteStep::Denied(denial)),
         };
@@ -489,64 +626,74 @@ impl Database {
     }
 
     /// Takes a site offline, also one that is being published at this moment. Its files stay, and its lifetime goes on.
-    /// Who may do that is up to the caller.
+    /// Its owner may do that also when hosting is not allowed any more.
     ///
     /// # Errors
     ///
     /// [`DbError::Sqlite`], [`DbError::Corrupt`] or [`DbError::Poisoned`]. Every refusal is an outcome.
-    pub fn take_site_down(&self, id: i64, ctx: &WriteContext) -> Result<SiteStep, DbError> {
+    pub fn take_site_down<'t>(
+        &self,
+        target: impl Into<SiteTarget<'t>>,
+        whose: Whose,
+        ctx: &WriteContext,
+    ) -> Result<SiteStep, DbError> {
+        let target = target.into();
         let mut conn = self.lock()?;
         let tx = self.begin(&mut conn)?;
-        let step = match site_of(&tx, id)? {
-            Some(site) => step(&tx, site, Event::TakeDown, ctx)?,
-            None => SiteStep::NotFound,
+        let step = match find(&tx, &target, whose)? {
+            Ok(site) => step(&tx, site, Event::TakeDown, ctx)?,
+            Err(refused) => refused,
         };
         close_served(tx, step, ctx)
     }
 
-    /// Puts a site of `host` online again that was taken offline, with the version it has. The caller must be allowed
+    /// Puts a site of `owner` online again that was taken offline, with the version it has. The caller must be allowed
     /// to host there now.
     ///
     /// # Errors
     ///
     /// As [`Database::may_host`]. Every refusal is an outcome.
-    pub fn put_site_up(
+    pub fn put_site_up<'t>(
         &self,
-        id: i64,
-        host: &SiteHost<'_>,
+        target: impl Into<SiteTarget<'t>>,
+        owner: &SiteOwner<'_>,
         ctx: &WriteContext,
     ) -> Result<SiteStep, DbError> {
+        let target = target.into();
         let mut conn = self.lock()?;
         let tx = self.begin(&mut conn)?;
-        let Some(site) = own_site(&tx, id, host)? else {
-            return close_served(tx, SiteStep::NotFound, ctx);
+        let site = match find(&tx, &target, Whose::Account(owner.user_id()))? {
+            Ok(site) => site,
+            Err(refused) => return close_served(tx, refused, ctx),
         };
-        if let Err(denial) = grant(&tx, &site, host)? {
+        if let Err(denial) = grant(&tx, &site, owner)? {
             return Ok(SiteStep::Denied(denial));
         }
         let step = step(&tx, site, Event::PutUp, ctx)?;
         close_served(tx, step, ctx)
     }
 
-    /// Gives a site of `host` another end, counted from now, earlier or later than the one it has. A site that is over
+    /// Gives a site of `owner` another end, counted from now, earlier or later than the one it has. A site that is over
     /// is online again, unless somebody took it offline. The caller must be allowed to host there now.
     ///
     /// # Errors
     ///
     /// As [`Database::begin_publish`]. Every refusal is an outcome.
-    pub fn set_lifetime(
+    pub fn set_lifetime<'t>(
         &self,
-        id: i64,
+        target: impl Into<SiteTarget<'t>>,
         lifetime: Lifetime,
-        host: &SiteHost<'_>,
+        owner: &SiteOwner<'_>,
         ctx: &WriteContext,
     ) -> Result<SiteStep, DbError> {
+        let target = target.into();
         let mut conn = self.lock()?;
         let tx = self.begin(&mut conn)?;
-        let Some(site) = own_site(&tx, id, host)? else {
-            return close_served(tx, SiteStep::NotFound, ctx);
+        let site = match find(&tx, &target, Whose::Account(owner.user_id()))? {
+            Ok(site) => site,
+            Err(refused) => return close_served(tx, refused, ctx),
         };
-        let permanent = match grant(&tx, &site, host)? {
+        let permanent = match grant(&tx, &site, owner)? {
             Ok(permanent) => permanent,
             Err(denial) => return Ok(SiteStep::Denied(denial)),
         };
@@ -563,12 +710,15 @@ impl Database {
     /// nothing, and one too many changes nothing. Call it every minute, and again at once while there is
     /// [`more`](Settled::more).
     ///
+    /// A site is not deleted while its owner could not extend it: the account is disabled or may not host there any more, or
+    /// the zone is switched off. A row that cannot be read holds up no other site.
+    ///
     /// It is what reads the grace clock, so without these passes nothing is deleted.
     ///
     /// # Errors
     ///
     /// [`DbError::Sqlite`], [`DbError::Corrupt`] or [`DbError::Poisoned`].
-    pub fn settle_sites(&self, now: i64, limit: u32) -> Result<Settled, DbError> {
+    pub fn settle_sites(&self, now: i64, limit: NonZeroU32) -> Result<Settled, DbError> {
         let ctx = WriteContext {
             now,
             actor: None,
@@ -577,47 +727,49 @@ impl Database {
         let mut conn = self.lock()?;
         let tx = self.begin(&mut conn)?;
         let mut settled = Settled::default();
-        let due = select(
-            &tx,
-            "WHERE s.expires_at <= ?1 AND s.grace_from IS NULL AND s.state <> 'draft'
-             ORDER BY s.expires_at, s.id LIMIT ?2",
-            params![now, limit],
-        )?;
-        let kept: bool = tx.query_row(
-            "SELECT EXISTS (SELECT 1 FROM sites WHERE grace_from IS NOT NULL)",
-            [],
+        let work: bool = tx.query_row(
+            "SELECT EXISTS (SELECT 1 FROM sites WHERE grace_from IS NOT NULL)
+                 OR EXISTS (SELECT 1 FROM sites WHERE expires_at <= ?1 AND grace_from IS NULL AND state <> 'draft')",
+            [now],
             |row| row.get(0),
         )?;
-        if due.is_empty() && !kept {
+        if !work {
             return Ok(settled);
         }
         let clock = read_grace_clock(&tx, now)?;
-        for site in due {
-            if let SiteStep::Done(Change::Updated, _site) = step(&tx, site, Event::Tick, &ctx)? {
-                settled.ended = settled.ended.saturating_add(1);
+        let full = usize::try_from(limit.get()).unwrap_or(usize::MAX);
+        let mut after = 0;
+        while settled.ended < full {
+            let due = batch(
+                &tx,
+                "s.expires_at <= ?3 AND s.grace_from IS NULL AND s.state <> 'draft'",
+                (after, limit, now),
+            )?;
+            let Some(last) = due.last() else {
+                break;
+            };
+            after = last;
+            settled.unreadable.extend(due.unreadable);
+            for site in due
+                .sites
+                .into_iter()
+                .take(full.saturating_sub(settled.ended))
+            {
+                if let SiteStep::Done(Change::Updated, _site) = step(&tx, site, Event::Tick, &ctx)?
+                {
+                    settled.ended = settled.ended.saturating_add(1);
+                }
             }
         }
         match lifetimes(&tx) {
             Ok(lifetimes) => {
-                let longest_kept = select(
-                    &tx,
-                    "LEFT JOIN users u ON u.id = s.owner_id
-                     WHERE s.grace_from IS NOT NULL AND z.enabled = 1 AND u.disabled_at IS NULL
-                     ORDER BY s.grace_from, s.id LIMIT ?1",
-                    [limit],
-                )?;
-                for site in longest_kept {
-                    if site.life().grace_is_over(clock.shows, lifetimes.grace_ms()) {
-                        delete_in(&tx, &site, &ctx)?;
-                        settled.deleted = settled.deleted.saturating_add(1);
-                    }
-                }
+                let kept_since = clock.shows.saturating_sub(lifetimes.grace_ms());
+                delete_over(&tx, kept_since, limit, &mut settled, &ctx)?;
             }
             Err(DbError::Corrupt(_what)) => settled.settings_broken = true,
             Err(error) => return Err(error),
         }
         tx.commit()?;
-        let full = usize::try_from(limit).unwrap_or(usize::MAX);
         settled.more = settled.ended.max(settled.deleted) >= full;
         Ok(settled)
     }
@@ -627,12 +779,12 @@ impl Database {
     ///
     /// # Errors
     ///
-    /// [`DbError::Sqlite`], [`DbError::Corrupt`] or [`DbError::Poisoned`].
-    pub fn publishes_to_finish(&self, after: i64, limit: u32) -> Result<Vec<Site>, DbError> {
-        select(
+    /// [`DbError::Sqlite`] or [`DbError::Poisoned`].
+    pub fn publishes_to_finish(&self, after: i64, limit: NonZeroU32) -> Result<SiteBatch, DbError> {
+        batch(
             &*self.lock()?,
-            "WHERE d.state = 'publishing' AND s.id > ?1 ORDER BY s.id LIMIT ?2",
-            params![after, limit],
+            "d.state = 'publishing' AND ?3",
+            (after, limit, 1),
         )
     }
 
@@ -641,12 +793,12 @@ impl Database {
     ///
     /// # Errors
     ///
-    /// [`DbError::Sqlite`], [`DbError::Corrupt`] or [`DbError::Poisoned`].
-    pub fn sites_with_drafts(&self, after: i64, limit: u32) -> Result<Vec<Site>, DbError> {
-        select(
+    /// [`DbError::Sqlite`] or [`DbError::Poisoned`].
+    pub fn sites_with_drafts(&self, after: i64, limit: NonZeroU32) -> Result<SiteBatch, DbError> {
+        batch(
             &*self.lock()?,
-            "WHERE d.site_id > ?1 ORDER BY d.site_id LIMIT ?2",
-            params![after, limit],
+            "d.site_id IS NOT NULL AND ?3",
+            (after, limit, 1),
         )
     }
 

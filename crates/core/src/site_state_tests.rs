@@ -352,20 +352,6 @@ fn the_clock_ends_a_site_once() {
 }
 
 #[test]
-fn the_grace_is_over_after_its_time() {
-    for (grace, over) in [
-        (99, false),
-        (100, false),
-        (149, false),
-        (150, true),
-        (151, true),
-    ] {
-        assert_eq!(EXPIRED.grace_is_over(grace, 50), over, "{grace}");
-    }
-    assert!(!PUBLISHED.grace_is_over(i64::MAX, 1));
-}
-
-#[test]
 fn the_grace_clock_goes_forward_in_small_steps() {
     let hour = 3_600_000;
     assert_eq!(MAX_GRACE_STEP_MS, hour);

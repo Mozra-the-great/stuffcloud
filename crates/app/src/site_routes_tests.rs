@@ -13,8 +13,8 @@ use stuffcloud_core::session::{Role, UserKind};
 use stuffcloud_core::site_route::{NO_INTERSTITIAL, SiteKind};
 use stuffcloud_core::zone::{Domain, Zone};
 use stuffcloud_db::{
-    NewSite, Preconditions, SiteCreation, SiteHost, SiteName, VisibilityChange, WriteContext,
-    ZoneWrite,
+    NewSite, Preconditions, SiteCreation, SiteHost, SiteName, SiteOwner, SiteStep, Whose,
+    WriteContext, ZoneWrite,
 };
 
 use super::*;
@@ -540,16 +540,20 @@ fn make_site(db: &Database, owner: i64, name: &str) {
 }
 
 fn make_visible(db: &Database, owner: i64, name: &str, visibility: Visibility) {
+    let (zone, name) = (
+        Domain::parse(ZONE).unwrap(),
+        Subdomain::parse(name).unwrap(),
+    );
+    let id = db
+        .site(&zone, &name, Whose::Account(owner))
+        .unwrap()
+        .unwrap()
+        .id;
+    let owner = SiteOwner::Session { user_id: owner };
     let changed = db
-        .change_visibility(
-            &Domain::parse(ZONE).unwrap(),
-            &Subdomain::parse(name).unwrap(),
-            &SiteHost::Session { user_id: owner },
-            visibility,
-            &context(),
-        )
+        .change_visibility(id, &owner, visibility, &context())
         .unwrap();
-    assert!(matches!(changed, VisibilityChange::Done(..)));
+    assert!(matches!(changed, SiteStep::Done(..)));
 }
 
 impl Scene {
@@ -1014,13 +1018,7 @@ async fn a_write_waits_for_the_routes_and_says_when_a_site_stays() {
     let again = state.db(hide).await.unwrap_err();
     assert_eq!(again.kind(), ProblemKind::StillServed);
     assert_eq!(again.body().detail.as_deref(), Some(STILL_THERE));
-    let gone = |db: &Database| {
-        let (zone, name) = (
-            Domain::parse(ZONE).unwrap(),
-            Subdomain::parse("other").unwrap(),
-        );
-        db.delete_site(&zone, &name, &context())
-    };
+    let gone = |db: &Database| db.delete_site(99, Whose::Everybody, &context());
     let missing = state.db(gone).await.unwrap_err();
     assert_eq!(missing.body().detail.as_deref(), Some(STILL_THERE));
     // Another write is saved and says so too; a new site takes nothing away.

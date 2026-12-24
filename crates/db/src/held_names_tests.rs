@@ -7,7 +7,7 @@ use stuffcloud_core::zone::Zone;
 
 use super::*;
 use crate::store::Preconditions;
-use crate::tests::{files_gone, publish};
+use crate::tests::{delete_site, files_gone, publish};
 use crate::{NewSite, SiteCreation, SiteHost, SiteName};
 
 const NOW: i64 = 1_800_000_000_000;
@@ -92,10 +92,8 @@ impl Scene {
     fn hold(&self, name: &str) {
         assert!(self.create(name, self.alice));
         self.publish(name);
-        let _ = self
-            .db
-            .delete_site(&org(), &Subdomain::parse(name).unwrap(), &ctx(NOW, false))
-            .unwrap();
+        let name = Subdomain::parse(name).unwrap();
+        assert!(delete_site(&self.db, &org(), &name, &ctx(NOW, false)).is_some());
         files_gone(&self.db);
     }
 

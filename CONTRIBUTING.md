@@ -118,7 +118,7 @@ and fails on a survivor, on a mutant without any test, and on an empty run.
 ### Mutation testing of the Rust code
 
 `cargo mutants --workspace --all-features` changes the code and expects a test to fail for every change. A pull
-request tests the changed lines (6 shards), a push to `main` and the nightly run test everything (16 shards).
+request tests the changed lines (6 shards), a push to `main` (32 shards) and the nightly run (16 shards, with more time) test everything.
 `.cargo/mutants.toml` selects the profile `mutants` of the root `Cargo.toml`: the test profile, built
 incrementally, without debug data and with optimised dependencies. Rebuilding was two thirds of the
 time: measured on 2026-12-23, the same shard of 216 mutants took 24 minutes instead of 51 with the same result for

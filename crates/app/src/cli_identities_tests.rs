@@ -47,6 +47,7 @@ fn log_in(db: &Database, subject: &str, login: &str, byte: u8) -> i64 {
     let account = ProvidedAccount {
         login: &login,
         email: None,
+        with_ticket: false,
     };
     let start = SessionStart {
         tokens: Rotation {

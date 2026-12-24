@@ -9,9 +9,11 @@
 //! account here, a disabled account, a role that would go from the last usable admin. `503` says that the
 //! provider does not work. Whoever is told that a login name is taken has logged in to the provider.
 //!
-//! **Throttles.** A refused answer counts for the client address like a wrong password, and one that could
-//! not be judged counts too, because it cost a request to the provider. For the account nothing counts: a
-//! stranger cannot name one. A refused step-up or link counts for the sessions of the account (ADR 0027).
+//! **Throttles.** A refused answer counts for the client address like a wrong password. One that could not be
+//! judged is nobody's guess: it has a count of its own (`crate::throttle::PROVIDER_RULE`), so a client secret
+//! that was changed at the provider never holds back the login with a password (#448). For the account nothing
+//! counts: a stranger cannot name one. A refused step-up or link counts for the sessions of the account
+//! (ADR 0027).
 //!
 //! **Audit.** What a login does is in the audit log (`stuffcloud_db::Database::complete_provider_login`). A
 //! refused one is only when it names an account: `login.failed` for a disabled one,
@@ -216,13 +218,14 @@ pub async fn begin_oidc_login(State(state): State<AppState>, request: Request<Bo
         .unwrap_or_else(IntoResponse::into_response)
 }
 
-/// Logs a person in, and makes the account `create` when none is linked.
+/// Logs a person in, and makes the account `create` when none is linked. `with_ticket`: whether that name was
+/// chosen with a ticket, so what the provider said is not of this moment.
 async fn log_in(
     state: &AppState,
     parts: &Parts,
     setup: &Setup,
     person: &Person,
-    create: Option<Login>,
+    (create, with_ticket): (Option<Login>, bool),
     tokens: &IssuedTokens,
     now: i64,
 ) -> Result<ProviderLogin, Problem> {
@@ -241,6 +244,7 @@ async fn log_in(
             let account = create.as_ref().map(|login| ProvidedAccount {
                 login,
                 email: person.email.as_ref(),
+                with_ticket,
             });
             let person = ProviderPerson {
                 issuer: &issuer,
@@ -297,6 +301,7 @@ async fn answer_login(
             audit_refused_last_admin(state, user_id).await;
             REASON_PROVIDER_LAST_ADMIN
         }
+        ProviderLogin::AlreadyLinked => REASON_PROVIDER_FAILED,
         ProviderLogin::Unknown | ProviderLogin::LoginTaken => REASON_PROVIDER_NO_ACCOUNT,
     };
     reservation.failed(now);
@@ -347,28 +352,45 @@ async fn login_inner(state: &AppState, request: Request<Body>) -> Result<Respons
         .reserve_client(client.bucket, state.now_millis())
         .map_err(|wait| throttled(state, wait, method))?
         .with_exemptions(client.exemptions);
+    let call = state
+        .accounts()
+        .throttles()
+        .reserve_provider(client.bucket, state.now_millis());
+    let call = match call {
+        Ok(call) => call,
+        Err(wait) => {
+            reservation.refund();
+            return Err(throttled(state, wait, method));
+        }
+    };
     let flows = state.single_sign_on().flows();
     let flow = flows.take_login(&given, browser.as_ref(), state.now_millis());
     let (Some(flow), Some(browser)) = (flow, browser) else {
+        call.refund();
         reservation.failed(state.now_millis());
         note_rejection(state, REASON_PROVIDER_FAILED, method);
         return Err(refused_login());
     };
+    // While the provider is asked nothing is a guess: a hang-up counts as a call without a verdict.
+    let place = reservation.unchecked();
     let person = single_sign_on::person(state, &setup, &flow, &answer, false).await;
     let now = state.now_millis();
     let person = match person {
         Ok(person) => person,
         Err(Failure::Refused) => {
-            reservation.failed(now);
+            call.judged();
+            place.checking().failed(now);
             note_rejection(state, REASON_PROVIDER_FAILED, method);
             return Err(refused_login());
         }
         Err(Failure::Unavailable) => {
-            reservation.blocked(now);
+            call.failed(now);
             note_rejection(state, REASON_PROVIDER_UNAVAILABLE, method);
             return Err(unavailable());
         }
     };
+    call.judged();
+    let reservation = place.checking();
     let creates = setup.oidc.provisioning == Provisioning::Create;
     let name = person
         .username
@@ -377,7 +399,7 @@ async fn login_inner(state: &AppState, request: Request<Body>) -> Result<Respons
         .filter(|_name| creates);
     let has_name = name.is_some();
     let (reservation, tokens) = or_refund(reservation, IssuedTokens::generate())?;
-    let outcome = log_in(state, &parts, &setup, &person, name, &tokens, now).await;
+    let outcome = log_in(state, &parts, &setup, &person, (name, false), &tokens, now).await;
     let (reservation, outcome) = or_refund(reservation, outcome)?;
     let needs_name = outcome == ProviderLogin::LoginTaken
         || (outcome == ProviderLogin::Unknown && creates && !has_name);
@@ -449,7 +471,16 @@ async fn account_inner(state: &AppState, request: Request<Body>) -> Result<Respo
     };
     let (reservation, tokens) = or_refund(reservation, IssuedTokens::generate())?;
     let person = &tried.pending().person;
-    let outcome = log_in(state, &parts, &setup, person, Some(login), &tokens, now).await;
+    let outcome = log_in(
+        state,
+        &parts,
+        &setup,
+        person,
+        (Some(login), true),
+        &tokens,
+        now,
+    )
+    .await;
     let (reservation, outcome) = or_refund(reservation, outcome)?;
     if outcome == ProviderLogin::LoginTaken {
         reservation.refund();
@@ -476,7 +507,7 @@ async fn account_inner(state: &AppState, request: Request<Body>) -> Result<Respo
     responses(
         (status = 200, description = "The account is made and logged in: the new session and its CSRF token (sets both cookies)", body = SessionState),
         (status = 400, description = "Malformed body", body = ProblemBody, content_type = "application/problem+json"),
-        (status = 401, description = "The ticket is unknown, used, expired or of another browser, or the settings have changed. Log in to the provider again", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 401, description = "The ticket is unknown, used, expired or of another browser, the settings have changed, or the person has an account by now. Log in to the provider again", body = ProblemBody, content_type = "application/problem+json"),
         (status = 403, description = "Origin or CSRF check failed", body = ProblemBody, content_type = "application/problem+json"),
         (status = 409, description = "This instance has no single sign-on (oidc-not-configured)", body = ProblemBody, content_type = "application/problem+json"),
         (status = 413, description = "Body too large", body = ProblemBody, content_type = "application/problem+json"),
@@ -612,43 +643,54 @@ async fn confirm<'a>(
     let setup = required_setup(state).await?;
     let method = parts.method.as_str();
     let given = token_of(&answer.state)?;
-    let place = state
-        .accounts()
-        .throttles()
-        .reserve_in_session(client_of(state, parts).bucket, user.id, state.now_millis())
+    let client = client_of(state, parts).bucket;
+    let throttles = state.accounts().throttles();
+    // Until the provider has judged the answer it is no guess, so a drop gives the place back.
+    let place = throttles
+        .reserve_in_session(client, user.id, state.now_millis())
         .map_err(|wait| throttled(state, wait, method))?
         .unchecked();
     // As with a passkey: a request held open across "log out everywhere" is no attempt (#342).
     state.still_admits(&Authentication::of(parts)).await?;
-    let reservation = place.checking();
+    let call = throttles
+        .reserve_provider(client, state.now_millis())
+        .map_err(|wait| throttled(state, wait, method))?;
     let starter = Starter {
         user_id: user.id,
         session_id: session.id,
     };
     let flows = state.single_sign_on().flows();
     let checked = match flows.take_in_session(&given, kind, starter, state.now_millis()) {
-        None => Err(Failure::Refused),
+        None => {
+            call.refund();
+            Err(Failure::Refused)
+        }
         Some(flow) => {
             let anew = kind == InSession::StepUp;
-            single_sign_on::person(state, &setup, &flow, &answer, anew).await
+            let checked = single_sign_on::person(state, &setup, &flow, &answer, anew).await;
+            if checked == Err(Failure::Unavailable) {
+                call.failed(state.now_millis());
+            } else {
+                call.judged();
+            }
+            checked
         }
     };
     let now = state.now_millis();
     match checked {
         Ok(person) => Ok(Confirmed {
-            reservation,
+            reservation: place.checking(),
             setup,
             person,
             now,
         }),
         Err(Failure::Refused) => {
-            reservation.failed(now);
+            place.checking().failed(now);
             note_rejection(state, REASON_PROVIDER_FAILED, method);
             audit_attempt(state, user.id, attempt).await;
             Err(refused_in_session())
         }
         Err(Failure::Unavailable) => {
-            reservation.blocked(now);
             note_rejection(state, REASON_PROVIDER_UNAVAILABLE, method);
             Err(unavailable())
         }

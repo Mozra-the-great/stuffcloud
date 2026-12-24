@@ -341,6 +341,35 @@ fn trouble_is_told_in_our_own_words() {
     assert_ne!(discovery.to_string(), "");
 }
 
+/// #448: a refusal is about the code only when the provider says so.
+#[test]
+fn a_refusal_of_the_token_endpoint_is_about_the_code_or_about_us() {
+    for (status, error, about) in [
+        (400, "invalid_grant", Ok("invalid_grant")),
+        (401, "invalid_grant", Ok("invalid_grant")),
+        (400, "invalid_request", Ok("invalid_request")),
+        (401, "invalid_client", Err("invalid_client")),
+        (400, "invalid_client", Err("invalid_client")),
+        (400, "unauthorized_client", Err("unauthorized_client")),
+        (401, "unauthorized_client", Err("unauthorized_client")),
+        (400, "unsupported_grant_type", Err("unsupported_grant_type")),
+        (400, "invalid_scope", Err("invalid_scope")),
+        (401, "access_denied", Err("invalid_client")),
+        (400, "access_denied", Err("provider_status")),
+        (402, "", Err("provider_status")),
+        (429, "slow down", Err("provider_status")),
+    ] {
+        let body = json!({ "error": error }).to_string();
+        assert_eq!(
+            token_refusal(status, body.as_bytes()),
+            about,
+            "{status} {error}"
+        );
+    }
+    assert_eq!(token_refusal(401, b"<html>"), Err("invalid_client"));
+    assert_eq!(token_refusal(403, b""), Err("provider_status"));
+}
+
 #[test]
 fn debug_output_shows_nobody() {
     let sso = SingleSignOn::default();

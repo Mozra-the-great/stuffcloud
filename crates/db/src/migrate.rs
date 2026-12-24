@@ -138,6 +138,11 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "zones",
         sql: include_str!("../migrations/0022_zones.sql"),
     },
+    Migration {
+        version: 23,
+        name: "identity_ids",
+        sql: include_str!("../migrations/0023_identity_ids.sql"),
+    },
 ];
 
 /// What [`migrate`] did.
@@ -525,7 +530,7 @@ mod tests {
         let report = migrate(&mut conn, MIGRATIONS).unwrap();
         assert_eq!(
             report.applied,
-            vec![9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22]
+            vec![9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23]
         );
         let provenance: Option<i64> = conn
             .query_row(
@@ -592,7 +597,7 @@ mod tests {
         let report = migrate(&mut conn, MIGRATIONS).unwrap();
         assert_eq!(
             report.applied,
-            vec![10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22]
+            vec![10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23]
         );
         let origins: Vec<(i64, String)> = {
             let mut statement = conn
@@ -679,5 +684,113 @@ mod tests {
             .collect::<Result<_, _>>()
             .unwrap();
         assert_eq!(marks, [Some(10), Some(30), None, None, None]);
+    }
+
+    /// Migration 23 (#448) on a database with links: each keeps its number and values, still goes with its
+    /// account and is one of a kind; and no number comes back, of a link that is there or of one that is gone.
+    #[test]
+    fn the_identity_migration_keeps_the_links_and_gives_no_number_again() {
+        type Link = (i64, i64, String, String, i64, Option<i64>);
+        let links = |conn: &Connection| -> Vec<Link> {
+            conn.prepare(
+                "SELECT id, user_id, issuer, subject, created_at, last_login_at
+                 FROM oidc_identities ORDER BY id",
+            )
+            .unwrap()
+            .query_map([], |row| {
+                Ok((
+                    row.get(0)?,
+                    row.get(1)?,
+                    row.get(2)?,
+                    row.get(3)?,
+                    row.get(4)?,
+                    row.get(5)?,
+                ))
+            })
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap()
+        };
+        let link = "INSERT INTO oidc_identities (user_id, issuer, subject, created_at)
+                    VALUES (?1, ?2, ?3, 5)";
+        for (audited, next) in [
+            // Only refused links and other kinds of rows: the largest number there is counts.
+            (
+                vec![
+                    ("identity", "link:provider_taken"),
+                    ("identity", ""),
+                    ("user", "90"),
+                ],
+                8,
+            ),
+            (vec![("identity", "6")], 8),
+            // A link that was removed, whose number was larger.
+            (
+                vec![("identity", "9"), ("identity", "12"), ("identity", "3")],
+                13,
+            ),
+        ] {
+            let mut conn = memory();
+            conn.execute_batch("PRAGMA foreign_keys = ON;").unwrap();
+            assert_eq!(migrate(&mut conn, &MIGRATIONS[..22]).unwrap().version, 22);
+            conn.execute_batch(
+                "INSERT INTO users (login, kind, role, created_at, updated_at) VALUES
+                     ('alice', 'person', 'user', 1, 1), ('bob', 'person', 'user', 1, 1),
+                     ('carol', 'person', 'user', 1, 1);
+                 INSERT INTO oidc_identities (id, user_id, issuer, subject, created_at, last_login_at)
+                 VALUES (3, 2, 'https://id.example.com', 'b', 10, 20),
+                        (7, 1, 'https://id.example.com', 'a', 11, NULL);",
+            )
+            .unwrap();
+            for (kind, key) in audited {
+                let _ = conn
+                    .execute(
+                        "INSERT INTO audit_log (at, action, kind, key) VALUES (1, 'x', ?1, ?2)",
+                        [kind, key],
+                    )
+                    .unwrap();
+            }
+            let before = links(&conn);
+            assert_eq!(before.len(), 2);
+            assert_eq!(migrate(&mut conn, MIGRATIONS).unwrap().applied, vec![23]);
+            assert_eq!(links(&conn), before);
+            // The rules of the table are still there.
+            for (user, issuer, subject) in [
+                (3, "https://id.example.com", "a"),
+                (1, "https://id.example.com", "c"),
+                (99, "https://id.example.com", "d"),
+            ] {
+                assert!(conn.execute(link, params![user, issuer, subject]).is_err());
+            }
+            let _ = conn.execute("DELETE FROM users WHERE id = 1", []).unwrap();
+            assert_eq!(links(&conn), before[..1]);
+            // The last link is gone, and the next one has a number of its own.
+            let new = params![3, "https://id.example.com", "a"];
+            let _ = conn.execute(link, new).unwrap();
+            assert_eq!(conn.last_insert_rowid(), next);
+        }
+    }
+
+    /// Without a link so far, the first one is number 1, and its number does not come back.
+    #[test]
+    fn the_first_link_after_the_identity_migration_is_number_one() {
+        let mut conn = memory();
+        let _report = migrate(&mut conn, MIGRATIONS).unwrap();
+        conn.execute_batch(
+            "INSERT INTO users (login, kind, role, created_at, updated_at)
+             VALUES ('alice', 'person', 'user', 1, 1);",
+        )
+        .unwrap();
+        for number in [1, 2] {
+            let _ = conn
+                .execute(
+                    "INSERT INTO oidc_identities (user_id, issuer, subject, created_at)
+                     VALUES (1, 'https://id.example.com', 'a', 5)",
+                    [],
+                )
+                .unwrap();
+            assert_eq!(conn.last_insert_rowid(), number);
+            let _ = conn.execute("DELETE FROM oidc_identities", []).unwrap();
+        }
     }
 }

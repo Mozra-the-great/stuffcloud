@@ -364,7 +364,7 @@ Authentication
   tokens signed with RS256 or ES256; every endpoint on the origin of the issuer. In the homelab OIDC is the preferred login.
   Roles can come from group claims (configurable mapping, e.g. `stuffcloud-admins` -> admin), set at every login through
   the provider. Local accounts stay available, and one usable local admin always remains. Every login that fails is the same `401`,
-  a provider that does not work is `503`; the open logins and the requests to the provider are bounded.
+  a provider that does not work, or does not take our client secret, is `503` and never counts as a wrong password (#448); the open logins and the requests to the provider are bounded.
   `GET /api/v1/features` names the button (`oidc`); `stuffcloud-app identity list|unlink` works on the host.
 - Sign-up mode (settings group `signup`, default `invite-only`): `open`, `invite-only` (an admin
   invitation, single use, 1 to 720 hours, optionally for one e-mail address), or `oidc-only` (no

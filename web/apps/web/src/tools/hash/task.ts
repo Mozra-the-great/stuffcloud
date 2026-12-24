@@ -1,5 +1,6 @@
 import type { TaskContext } from '@stuffcloud/tools';
-import { ALGORITHMS, createHasher, toHex, type Digests } from './digest.ts';
+import { ALGORITHMS, toHex, type Digests } from './digest.ts';
+import { createHasher } from './hasher.ts';
 
 /** The file to hash; the worker reads it piece by piece (`Blob.slice`), so it is never held in memory whole. */
 export interface Input {

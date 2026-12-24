@@ -7,6 +7,7 @@
   import PasswordReset from '../src/account/pages/PasswordReset.svelte';
   import Register from '../src/account/pages/Register.svelte';
   import Passkeys from '../src/account/passkeys/Passkeys.svelte';
+  import Data from '../src/account/data/Data.svelte';
   import SecondFactor from '../src/account/second-factor/SecondFactor.svelte';
   import Tokens from '../src/account/tokens/Tokens.svelte';
   import Admin from '../src/admin/Admin.svelte';
@@ -27,6 +28,7 @@
       | 'factor'
       | 'passkeys'
       | 'tokens'
+      | 'data'
       | 'admin';
     session: SessionStore;
     router: Router;
@@ -64,6 +66,8 @@
     <Passkeys {session} />
   {:else if page === 'tokens'}
     <Tokens {session} />
+  {:else if page === 'data'}
+    <Data {session} />
   {:else if page === 'admin'}
     <Admin {session} params={admin === undefined ? {} : { page: admin }} />
   {:else}

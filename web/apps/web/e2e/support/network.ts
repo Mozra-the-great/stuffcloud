@@ -124,6 +124,7 @@ export const ACCOUNT_PAGES: readonly string[] = [
   '/account/second-factor',
   '/account/passkeys',
   '/account/tokens',
+  '/account/data',
   '/admin',
   '/admin/users',
   '/admin/sign-up',
@@ -155,6 +156,9 @@ const ZONE = /^\/api\/v1\/zones\/[a-z0-9.-]+$/;
 /** The own API tokens, one of them and its rotation, and the page of them (#418). */
 const OWN_TOKENS = /^\/api\/v1\/tokens(?:\/[a-z0-9._-]+(?:\/rotate)?)?$/;
 const OWN_TOKENS_PAGE = '/account/tokens';
+/** The own account, which its owner can delete, and the page for that (#41). */
+const OWN_ACCOUNT = `${API_PREFIX}account`;
+const DATA_PAGE = '/account/data';
 const DRY_RUN = '?dry_run=true';
 
 /** The list of the accounts of people, and one of them. */
@@ -193,7 +197,7 @@ function hasOnly(url: URL, known: Readonly<Record<string, RegExp>>): boolean {
   );
 }
 
-/** Whether `url` is a dry run of a write that the page may make: an admin page of what it manages, the other one of the own tokens. */
+/** Whether `url` is a dry run of a write that the page may make: an admin page of what it manages, the others of the own tokens or of the own account. */
 function isDryRun(request: RecordedRequest, { pathname, search }: URL, page: URL): boolean {
   if (search !== DRY_RUN || request.method === 'GET') {
     return false;
@@ -206,7 +210,8 @@ function isDryRun(request: RecordedRequest, { pathname, search }: URL, page: URL
         ZONE.test(pathname) ||
         TOKENS_CALL.test(pathname) ||
         TOKEN_CALL.test(pathname)
-    : page.pathname === OWN_TOKENS_PAGE && OWN_TOKENS.test(pathname);
+    : (page.pathname === OWN_TOKENS_PAGE && OWN_TOKENS.test(pathname)) ||
+        (page.pathname === DATA_PAGE && pathname === OWN_ACCOUNT && request.method === 'DELETE');
 }
 
 /** Whether `url` is the list of the accounts or the audit log with a filter, asked for by the page of that list. */

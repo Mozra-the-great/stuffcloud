@@ -1444,6 +1444,41 @@ async fn raising_a_service_account_names_the_tokens_that_wake_up() {
     assert!(alive(&app, &robot).await);
 }
 
+/// #430: a higher role wakes tokens, so a session has to confirm itself first, as for a new token; an API
+/// token passes with its scope, as everywhere where configuration is kept as code.
+#[tokio::test]
+async fn the_role_of_a_service_account_needs_a_step_up_from_a_session() {
+    let app = TestApp::new(Policy::Production);
+    let admin = app.login("root", Role::Admin);
+    let gitops = app.service_token("gitops", Role::Admin, &["admin:users:write"]);
+    let path = "/api/v1/admin/service-accounts/robot";
+    app.clock.advance(6 * 60_000);
+    for query in ["", "?dry_run=true"] {
+        app.call(
+            Method::PUT,
+            &format!("{path}{query}"),
+            &admin.write_headers(),
+            Some(&json!({"role": "admin"})),
+        )
+        .await
+        .assert_problem(403, "step-up-required");
+    }
+    let made = app
+        .call(
+            Method::PUT,
+            path,
+            &[bearer(&gitops)],
+            Some(&json!({"role": "user"})),
+        )
+        .await;
+    assert_eq!(made.status.as_u16(), 201, "{}", made.text());
+    // Taking away needs none.
+    let gone = app
+        .call(Method::DELETE, path, &admin.write_headers(), None)
+        .await;
+    assert_eq!(gone.status.as_u16(), 200, "{}", gone.text());
+}
+
 /// Regression of #317, the admin route: a token with `admin:tokens:write` rotated and changed a
 /// service account's token that it did not make.
 #[tokio::test]

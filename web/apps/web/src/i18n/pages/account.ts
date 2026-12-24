@@ -169,6 +169,7 @@ export const en = {
   'account.passkeys': 'Passkeys',
   'account.managePasskeys': 'Manage passkeys',
   'account.manageTokens': 'Manage API tokens',
+  'account.manageData': 'Copy your data or delete the account',
   'changes.title': 'Last changes to your sign-in and API tokens',
   'changes.none': 'None so far.',
   'changes.missing': 'The last changes could not be loaded.',
@@ -184,6 +185,11 @@ export const en = {
   'changes.factorReset': 'Second factor and passkeys reset by the operator',
   'changes.tokenCreated': 'API token created',
   'changes.tokenChanged': 'API token: new secret, more rights or a longer life',
+  'changes.serviceTokenCreated': 'API token of a service account created',
+  'changes.serviceTokenChanged':
+    'API token of a service account: new secret, more rights or a longer life',
+  'changes.serviceHint':
+    'A token of a service account is none of yours: nothing you do with your own account revokes it. If you do not recognise it, look at the service accounts in the admin area and revoke it there, or ask another admin.',
   'changes.providerLinked': 'Account of the sign-in provider linked',
   'changes.providerUnlinked': 'Account of the sign-in provider unlinked',
   'login.orPasskey': 'Or without a password:',
@@ -387,6 +393,7 @@ export const de: Readonly<Record<keyof typeof en, Message>> = {
   'account.passkeys': 'Passkeys',
   'account.managePasskeys': 'Passkeys verwalten',
   'account.manageTokens': 'API-Tokens verwalten',
+  'account.manageData': 'Daten kopieren oder Konto löschen',
   'changes.title': 'Letzte Änderungen an Anmeldung und API-Tokens',
   'changes.none': 'Bisher keine.',
   'changes.missing': 'Die letzten Änderungen konnten nicht geladen werden.',
@@ -402,6 +409,11 @@ export const de: Readonly<Record<keyof typeof en, Message>> = {
   'changes.factorReset': 'Zweiter Faktor und Passkeys vom Betreiber zurückgesetzt',
   'changes.tokenCreated': 'API-Token erstellt',
   'changes.tokenChanged': 'API-Token: neues Geheimnis, mehr Rechte oder längere Laufzeit',
+  'changes.serviceTokenCreated': 'API-Token eines Dienstkontos erstellt',
+  'changes.serviceTokenChanged':
+    'API-Token eines Dienstkontos: neues Geheimnis, mehr Rechte oder längere Laufzeit',
+  'changes.serviceHint':
+    'Die API-Tokens eines Dienstkontos sind keine von dir: Nichts, was du mit deinem eigenen Konto tust, widerruft sie. Erkennst du eine Änderung nicht wieder, sieh dir im Admin-Bereich die Dienstkonten an und widerrufe die Tokens dort, oder frage einen anderen Admin.',
   'changes.providerLinked': 'Konto des Anmeldeanbieters verknüpft',
   'changes.providerUnlinked': 'Verknüpfung mit dem Anmeldeanbieter entfernt',
   'login.orPasskey': 'Oder ohne Passwort:',

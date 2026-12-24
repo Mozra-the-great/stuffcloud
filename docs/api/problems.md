@@ -199,6 +199,19 @@ The app address (`STUFFCLOUD_APP_URL`) cannot have passkeys: its host is an IP a
 context. `GET /api/v1/features` tells beforehand (`passkeys`). The list, a rename and a removal of
 passkeys that exist work all the same.
 
+<a id="oidc-not-configured"></a>
+## oidc-not-configured (409)
+
+The instance has no single sign-on: the settings group `oidc` was never written or was deleted.
+`GET /api/v1/features` tells beforehand (`oidc`). Log in another way.
+
+<a id="provider-unavailable"></a>
+## provider-unavailable (503)
+
+The sign-in provider cannot be reached, answers with something that cannot be used, or the client secret of
+the settings group `oidc` cannot be read. Nobody was refused. Other ways to log in work; the reason is in the
+log of the server, for the operator ([docs/OIDC.md](../OIDC.md)).
+
 <a id="mail-not-configured"></a>
 ## mail-not-configured (409)
 

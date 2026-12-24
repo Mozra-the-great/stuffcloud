@@ -67,6 +67,10 @@ pub enum ProblemKind {
     /// 409: the app address cannot have passkeys (it is an IP address, or `http` and not on
     /// localhost, A-04).
     PasskeysUnavailable,
+    /// 409: the instance has no single sign-on (no `oidc` settings).
+    OidcNotConfigured,
+    /// 503: the sign-in provider does not answer as it should (ADR 0043).
+    ProviderUnavailable,
     /// 409: the passkey is the only way left to log in, so it is not removed (A-04).
     LastLoginMethod,
     /// 409: without this factor nothing would be left to pass the second step that stays on (ADR 0042).
@@ -119,6 +123,7 @@ impl ProblemKind {
             | Self::OwnAccount
             | Self::MailNotConfigured
             | Self::PasskeysUnavailable
+            | Self::OidcNotConfigured
             | Self::LastLoginMethod
             | Self::LastSecondFactor
             | Self::SecretsNotConfigured
@@ -131,9 +136,10 @@ impl ProblemKind {
             Self::UnsupportedMediaType => StatusCode::UNSUPPORTED_MEDIA_TYPE,
             Self::ValidationFailed => StatusCode::UNPROCESSABLE_ENTITY,
             Self::Internal => StatusCode::INTERNAL_SERVER_ERROR,
-            Self::NotReady | Self::Timeout | Self::SecondFactorUnavailable => {
-                StatusCode::SERVICE_UNAVAILABLE
-            }
+            Self::NotReady
+            | Self::Timeout
+            | Self::SecondFactorUnavailable
+            | Self::ProviderUnavailable => StatusCode::SERVICE_UNAVAILABLE,
             Self::Other(status) => status,
         }
     }
@@ -156,6 +162,8 @@ impl ProblemKind {
             Self::OwnAccount => Some("own-account"),
             Self::MailNotConfigured => Some("mail-not-configured"),
             Self::PasskeysUnavailable => Some("passkeys-unavailable"),
+            Self::OidcNotConfigured => Some("oidc-not-configured"),
+            Self::ProviderUnavailable => Some("provider-unavailable"),
             Self::LastLoginMethod => Some("last-login-method"),
             Self::LastSecondFactor => Some("last-second-factor"),
             Self::SecretsNotConfigured => Some("secrets-not-configured"),
@@ -204,6 +212,8 @@ impl ProblemKind {
             Self::OwnAccount => "Own account",
             Self::MailNotConfigured => "Mail not configured",
             Self::PasskeysUnavailable => "Passkeys unavailable",
+            Self::OidcNotConfigured => "Single sign-on not configured",
+            Self::ProviderUnavailable => "Sign-in provider unavailable",
             Self::LastLoginMethod => "Last login method",
             Self::LastSecondFactor => "Last second factor",
             Self::SecretsNotConfigured => "Secrets not configured",
@@ -514,7 +524,7 @@ mod tests {
 
     use super::*;
 
-    const ALL: [ProblemKind; 32] = [
+    const ALL: [ProblemKind; 34] = [
         ProblemKind::BadRequest,
         ProblemKind::MalformedBody,
         ProblemKind::Unauthenticated,
@@ -531,6 +541,8 @@ mod tests {
         ProblemKind::LastAdmin,
         ProblemKind::OwnAccount,
         ProblemKind::MailNotConfigured,
+        ProblemKind::OidcNotConfigured,
+        ProblemKind::ProviderUnavailable,
         ProblemKind::PasskeysUnavailable,
         ProblemKind::LastLoginMethod,
         ProblemKind::LastSecondFactor,
@@ -594,6 +606,16 @@ mod tests {
                 (409, "Last admin", t("last-admin")),
                 (409, "Own account", t("own-account")),
                 (409, "Mail not configured", t("mail-not-configured")),
+                (
+                    409,
+                    "Single sign-on not configured",
+                    t("oidc-not-configured")
+                ),
+                (
+                    503,
+                    "Sign-in provider unavailable",
+                    t("provider-unavailable")
+                ),
                 (409, "Passkeys unavailable", t("passkeys-unavailable")),
                 (409, "Last login method", t("last-login-method")),
                 (409, "Last second factor", t("last-second-factor")),

@@ -461,16 +461,18 @@ jobs:
         with:
           path: ~/.cache/ms-playwright
           key: playwright-${{ runner.os }}-${{ matrix.browser }}-${{ hashFiles('web/pnpm-lock.yaml') }}
-      - name: Install the browser and its system libraries
+      # Without `--with-deps`: the runner image has every library the browsers need. The option only adds
+      # fonts, codecs and updates through `apt`, and a slow mirror once took 17 of the 20 minutes (#381).
+      - name: Install the browser
         if: ${{ steps.browsers.outputs.cache-hit != 'true' }}
         env:
           BROWSER: ${{ matrix.browser }}
-        run: pnpm --filter @stuffcloud/web exec playwright install --with-deps "$BROWSER"
-      - name: Install the system libraries of the cached browser
-        if: ${{ steps.browsers.outputs.cache-hit == 'true' }}
+        run: pnpm --filter @stuffcloud/web exec playwright install "$BROWSER"
+      - name: The browser starts on this runner image
+        timeout-minutes: 2
         env:
           BROWSER: ${{ matrix.browser }}
-        run: pnpm --filter @stuffcloud/web exec playwright install-deps "$BROWSER"
+        run: pnpm --filter @stuffcloud/web exec node e2e/check-browser.ts "$BROWSER"
       - name: Build the app for the end-to-end run
         run: pnpm --filter @stuffcloud/web e2e:build
       - name: Playwright (${{ matrix.leg }})

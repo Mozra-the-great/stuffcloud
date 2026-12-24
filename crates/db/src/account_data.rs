@@ -462,7 +462,7 @@ fn sessions(conn: &Connection, user_id: i64) -> Result<Vec<SessionTimes>, DbErro
     Ok(rows.collect::<Result<_, _>>()?)
 }
 
-fn identities(conn: &Connection, user_id: i64) -> Result<Vec<LinkedIdentity>, DbError> {
+pub(crate) fn identities(conn: &Connection, user_id: i64) -> Result<Vec<LinkedIdentity>, DbError> {
     let mut statement = conn.prepare(
         "SELECT issuer, subject, created_at, last_login_at FROM oidc_identities
          WHERE user_id = ?1 ORDER BY id",

@@ -359,11 +359,13 @@ Authentication
   recovery codes are renewed, or the password is changed or reset, or when a session (or the operator) makes an API token or gives one a new secret, more scopes or a later end, the owner gets a mail in German and English (at most
   three per kind and hour, no secret, nothing that acts), and the account page lists the last ones, with or without
   mail (`GET /api/v1/account/sign-in-changes`; `stuffcloud-app sign-in-changes <login>` on the host). The change never waits for the mail, and a mail that waits for a retry holds up nobody else's.
-- **OIDC** (A-06, ADR 0043; so far the settings type, the checks and the storage), generic, with **authentik as the primary and
+- **OIDC** (A-06, ADR 0043, set-up in `docs/OIDC.md`; the web pages follow), generic, with **authentik as the primary and
   only tested provider**. Authorization code with PKCE; a person is issuer and subject, never an e-mail address or a name; ID
   tokens signed with RS256 or ES256; every endpoint on the origin of the issuer. In the homelab OIDC is the preferred login.
   Roles can come from group claims (configurable mapping, e.g. `stuffcloud-admins` -> admin), set at every login through
-  the provider. Local accounts stay available, and one usable local admin always remains.
+  the provider. Local accounts stay available, and one usable local admin always remains. Every login that fails is the same `401`,
+  a provider that does not work is `503`; the open logins and the requests to the provider are bounded.
+  `GET /api/v1/features` names the button (`oidc`); `stuffcloud-app identity list|unlink` works on the host.
 - Sign-up mode (settings group `signup`, default `invite-only`): `open`, `invite-only` (an admin
   invitation, single use, 1 to 720 hours, optionally for one e-mail address), or `oidc-only` (no
   local registration). A registration logs the new account in. Changing the mode needs a browser
@@ -437,6 +439,10 @@ Authentication
   offers only the rights the role can give; the server decides. Before something is taken away a dry run says which tokens go
   with it, also those of other accounts. A secret is shown once, in the step that made it, and leaves with it. The admin area
   uses the same parts for the tokens of others, on the routes below `/api/v1/admin`.
+- Web page of the own data (#41, ADR 0045): `/account/data`, linked from the account page. It downloads the copy of the account and checks that it
+  is whole before the browser saves it; the page keeps nothing of it. Before the deletion a dry run shows what goes, the page adds what
+  stays (log, backups, remains in the file), and the login name is typed. The last usable admin gets the reason and the way to the
+  people. After a lost answer the session says what became of the account. The page of the people in the admin area deletes with the same step.
 - Admin area, part 1 (#39, #152): `/admin` leads to a page per settings group (`/admin/sign-up`, `/admin/mail`,
   `/admin/reserved-names`, `/admin/token-limits`, `/admin/season`) and to the stored secrets (`/admin/secrets`). Every write
   names the version the visitor has seen (`If-Match`, or `If-None-Match: *` for a group that was never written). When
@@ -495,7 +501,7 @@ Authentication
   decides where every reset link goes (#320, ADR 0026). Mail
   is plain text in German or English, with no remote image and no tracking. A reset mail is queued in
   memory (never stored with a token in it); a notice about a change of a way to log in waits in the
-  database until it is sent or given up (ADR 0042). Both are retried after 15 seconds, 1, 5 and 15
+  database until it is sent or given up (ADR 0042, ADR 0046). Both are retried after 15 seconds, 1, 5 and 15
   minutes, and logged without any address, name or token. The dev stack's Mailpit catches it.
 
 ## 7. Toolbox
@@ -757,7 +763,8 @@ configuration can be managed as code.
   never satisfies a step-up. The admin maximum is the settings group `tokens`
   (`/api/v1/settings/tokens`, `admin_max_days`, 1 to 365, default 90, public to read). Each
   token has a pace of 10 requests a second, up to 300 at once (429 beyond). Service accounts are
-  `/api/v1/admin/service-accounts/{login}` (`admin:users:*`, the writable shape is the role; the answer to a new role names
+  `/api/v1/admin/service-accounts/{login}` (`admin:users:*`, the writable shape is the role; a `PUT` needs a step-up from a
+  browser session like the write of a token, because a higher role wakes tokens, ADR 0046; the answer to a new role names
   the tokens it revokes, `affected_tokens`, and those that get scopes back, `woken_tokens`);
   deleting one revokes its tokens. Persons are `/api/v1/admin/users/{login}` (ADR 0033; the writable
   shape is the role and the state; `PUT` never creates one, `DELETE` deletes the account with its data, ADR 0045).
@@ -1031,7 +1038,10 @@ Test layers and what each must cover:
   `X-Forwarded-For`).
 - **OIDC tests** (A-06): a software provider with keys made at run time gets everything wrong, one thing at a time (nonce, audience,
   issuer, times, `none`, HMAC with the public key, a foreign key, a changed part), and each is refused for its own reason. Fuzz
-  target `oidc` (settings, discovery, key set, header, and the claims behind a right signature).
+  target `oidc` (settings, discovery, key set, header, the claims behind a right signature, and what the browser brings back). The same over
+  HTTP, end to end: replayed and late answers, two at once, another browser or session, slow, huge and broken answers, redirects, a new
+  key, demotion by the groups, the last usable admin, a disabled account, taken and odd names, another issuer; the client
+  secret is searched for in every answer, the audit log and the log.
 - **Account administration tests** (A-09): random orders of role changes, disabling, logins, tokens, links
   and dry runs keep a usable admin and leave a disabled account no way in; two admins who remove each
   other at once, over two connections, leave one; a disabled account gets the byte-identical answer

@@ -1,10 +1,13 @@
 <script lang="ts">
   import { Button, Input, Select, Table } from '@mozra-the-great/kern';
+  import { tick } from 'svelte';
+  import { focusField } from '../../account/focus.ts';
   import AccountForm from '../../account/pages/AccountForm.svelte';
   import Ask from '../../account/desk/Ask.svelte';
   import { Desk } from '../../account/desk/desk.svelte.ts';
   import DeskFrame from '../../account/desk/DeskFrame.svelte';
   import Step from '../../account/desk/Step.svelte';
+  import StepUp from '../../account/second-factor/StepUp.svelte';
   import TokenDesk from '../../account/tokens/TokenDesk.svelte';
   import type { ApiToken } from '../../account/tokens/tokens.ts';
   import TokenTable from '../../account/tokens/TokenTable.svelte';
@@ -22,11 +25,13 @@
 
   /** The accounts of programs: their role, and the tokens they work with. */
   let props: AdminPageProps = $props();
-  const { session, onsignedout, onforbidden } = $derived(props);
+  const { session, login: admin, onsignedout, onforbidden } = $derived(props);
 
   type Phase =
     | 'list'
     | { readonly kind: 'role' | 'remove' | 'tokens'; readonly account: ServiceAccount }
+    /** The session has to be confirmed first; `again` then goes on with what was asked for. */
+    | { readonly kind: 'step-up'; readonly again: () => Promise<string | undefined> }
     | {
         readonly kind: 'confirm';
         readonly account: ServiceAccount;
@@ -41,6 +46,7 @@
     () => ({ onsignedout, onforbidden }),
   );
 
+  let box: HTMLElement | undefined = $state();
   let phase = $state.raw<Phase>('list');
   let name = $state('');
   let role = $state<Role>('user');
@@ -65,10 +71,21 @@
     if (desk.closed()) {
       return undefined;
     }
+    if (answer.kind === 'step-up-needed') {
+      phase = { kind: 'step-up', again: create };
+      return undefined;
+    }
+    // After a confirmation the list and its form come back, with what was typed.
+    const confirmed = phase !== 'list';
+    phase = 'list';
+    await tick();
     if (answer.kind === 'done') {
       name = '';
       desk.result = () => t('admin.service.created', { login });
       await desk.load();
+      if (confirmed) {
+        await desk.arrive();
+      }
       return undefined;
     }
     if (answer.kind === 'changed' || answer.kind === 'conflict') {
@@ -84,6 +101,9 @@
           ? t('list.notDone')
           : t('admin.service.created', { login }),
     );
+    if (confirmed) {
+      await desk.arrive();
+    }
     return undefined;
   }
 
@@ -98,6 +118,8 @@
     if (answer.kind === 'done') {
       const { tokens, woken } = answer;
       await show({ kind: 'confirm', account, role: wanted, tokens, woken });
+    } else if (answer.kind === 'step-up-needed') {
+      phase = { kind: 'step-up', again: () => review(account) };
     } else {
       await desk.stop(answer, {});
       await show('list');
@@ -109,6 +131,11 @@
     const answer = await putServiceAccount(session, login, wanted, account);
     const done = (): string => t('admin.service.changed', { login });
     if (desk.closed()) {
+      return;
+    }
+    if (answer.kind === 'step-up-needed') {
+      // The confirmation has run out meanwhile; which tokens are concerned is asked again after the new one.
+      phase = { kind: 'step-up', again: () => review(account) };
       return;
     }
     if (answer.kind === 'done') {
@@ -230,38 +257,40 @@
           {/snippet}
         </Table>
         <h2 id="{uid}-new">{t('admin.service.new')}</h2>
-        <AccountForm
-          labelledby="{uid}-new"
-          submit={t('admin.service.create')}
-          working={t('factor.working')}
-          check={() => {
-            error = isLogin(name.trim()) ? undefined : 'admin.service.invalid';
-            return error === undefined ? undefined : 'login';
-          }}
-          send={create}
-        >
-          <Input
-            keepHint
-            label={t('admin.service.login')}
-            hint={t('admin.service.loginHint')}
-            name="login"
-            autocomplete="off"
-            autocapitalize="none"
-            spellcheck="false"
-            error={error === undefined ? '' : t(error)}
-            oninput={() => {
-              error = undefined;
+        <div bind:this={box}>
+          <AccountForm
+            labelledby="{uid}-new"
+            submit={t('admin.service.create')}
+            working={t('factor.working')}
+            check={() => {
+              error = isLogin(name.trim()) ? undefined : 'admin.service.invalid';
+              return error === undefined ? undefined : 'login';
             }}
-            bind:value={name}
-          />
-          <Select
-            label={t('admin.service.role')}
-            hint={t('admin.service.roleHint')}
-            name="role"
-            options={roles}
-            bind:value={role}
-          />
-        </AccountForm>
+            send={create}
+          >
+            <Input
+              keepHint
+              label={t('admin.service.login')}
+              hint={t('admin.service.loginHint')}
+              name="login"
+              autocomplete="off"
+              autocapitalize="none"
+              spellcheck="false"
+              error={error === undefined ? '' : t(error)}
+              oninput={() => {
+                error = undefined;
+              }}
+              bind:value={name}
+            />
+            <Select
+              label={t('admin.service.role')}
+              hint={t('admin.service.roleHint')}
+              name="role"
+              options={roles}
+              bind:value={role}
+            />
+          </AccountForm>
+        </div>
       </Step>
     {:else if phase.kind === 'role'}
       {@const { account } = phase}
@@ -309,6 +338,29 @@
           <TokenTable caption={t('admin.service.woken')} tokens={woken} />
         {/if}
       </Ask>
+    {:else if phase.kind === 'step-up'}
+      {@const { again } = phase}
+      <StepUp
+        {session}
+        login={admin}
+        notify={(next: (() => string) | undefined) => {
+          desk.notice = next;
+        }}
+        onconfirmed={async () => {
+          const wrong = await again();
+          if (wrong !== undefined) {
+            focusField(box, wrong);
+          }
+        }}
+        onsignedout={async () => {
+          onsignedout();
+          await tick();
+        }}
+        oncancel={() => {
+          desk.clear();
+          void show('list');
+        }}
+      />
     {:else if phase.kind === 'remove'}
       {@const { account } = phase}
       <Ask

@@ -77,9 +77,9 @@ export const en = {
   'admin.quotas.sites': 'Sites per account',
   'admin.quotas.sitesText': { one: '{count} site', other: '{count} sites' },
   'admin.quotas.hint':
-    'From 1 to {max}. The names of deleted sites count too for the 90 days they are kept. It applies to every account, also to admins. Nothing is deleted when an account is above the number.',
+    'From 1 to {max}. The names of deleted sites count too for the 90 days they are kept. It applies to every account without a limit of its own, also to admins. Nothing is deleted when an account is above the number.',
   'admin.quotas.invalid': 'Enter a whole number from 1 to {max}.',
-  'admin.quotas.reset': 'Then an account can have 100 sites.',
+  'admin.quotas.reset': 'Then an account without a limit of its own can have 100 sites.',
   'admin.limits.open': 'Limits',
   'admin.limits.of': 'Limits of {login}',
   'admin.limits.now': {
@@ -577,9 +577,9 @@ export const de: Readonly<Record<keyof typeof en, Message>> = {
   'admin.quotas.sites': 'Seiten je Konto',
   'admin.quotas.sitesText': { one: '{count} Seite', other: '{count} Seiten' },
   'admin.quotas.hint':
-    'Von 1 bis {max}. Die Namen gelöschter Seiten zählen die 90 Tage mit, die sie aufgehoben sind. Es gilt für jedes Konto, auch für Admins. Liegt ein Konto über der Zahl, wird nichts gelöscht.',
+    'Von 1 bis {max}. Die Namen gelöschter Seiten zählen die 90 Tage mit, die sie aufgehoben sind. Es gilt für jedes Konto ohne eigene Grenze, auch für Admins. Liegt ein Konto über der Zahl, wird nichts gelöscht.',
   'admin.quotas.invalid': 'Gib eine ganze Zahl von 1 bis {max} ein.',
-  'admin.quotas.reset': 'Dann kann ein Konto 100 Seiten haben.',
+  'admin.quotas.reset': 'Dann kann ein Konto ohne eigene Grenze 100 Seiten haben.',
   'admin.limits.open': 'Grenzen',
   'admin.limits.of': 'Grenzen von {login}',
   'admin.limits.now': {

@@ -270,7 +270,10 @@ fn a_change_is_marked_when_its_attempt_starts() {
     assert!(!db.begin_notice(&again, start + 4).unwrap());
     assert!(db.begin_notice(&again, start + 5).unwrap());
     db.finish_notice(again.id, None).unwrap();
-    assert!(!db.begin_notice(&again, start + NOTICE_ATTEMPT_MS + 5).unwrap());
+    assert!(
+        !db.begin_notice(&again, start + NOTICE_ATTEMPT_MS + 5)
+            .unwrap()
+    );
 }
 
 #[test]

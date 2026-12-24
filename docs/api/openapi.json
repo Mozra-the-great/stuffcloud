@@ -1869,7 +1869,7 @@
             }
           },
           "403": {
-            "description": "The account or token lacks the permission admin:users:write, or the Origin or CSRF check failed",
+            "description": "The account or token lacks the permission admin:users:write, the browser session needs a step-up first (step-up-required), or the Origin or CSRF check failed",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -9227,6 +9227,8 @@
           "second_factor_reset",
           "api_token_created",
           "api_token_changed",
+          "service_token_created",
+          "service_token_changed",
           "provider_linked",
           "provider_unlinked"
         ]

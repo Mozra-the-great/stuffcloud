@@ -327,15 +327,6 @@ impl ChangeMail<'_> {
                 "an API token was changed",
                 "An API token got a new secret, more rights or a longer life.",
             ),
-            (Language::En, SignInChange::ServiceTokenCreated) => (
-                "an API token of a service account was created",
-                "An API token of a service account was created with your account.",
-            ),
-            (Language::En, SignInChange::ServiceTokenChanged) => (
-                "an API token of a service account was changed",
-                "With your account, an API token of a service account got a new secret, more rights or a longer life,\n\
-                 or a higher role of the service account gave it back rights.",
-            ),
             (Language::En, SignInChange::ProviderLinked) => (
                 "an account of the sign-in provider was linked",
                 "An account of the sign-in provider was linked. Whoever has it can sign in without the password.",
@@ -344,6 +335,8 @@ impl ChangeMail<'_> {
                 "an account of the sign-in provider was unlinked",
                 "An account of the sign-in provider was unlinked.",
             ),
+            (_, SignInChange::ServiceTokenCreated) => Self::service_token(language, true),
+            (_, SignInChange::ServiceTokenChanged) => Self::service_token(language, false),
             (Language::De, SignInChange::PasskeyAdded) => (
                 "ein Passkey wurde hinzugef\u{fc}gt",
                 "Ein Passkey wurde hinzugef\u{fc}gt. Wer ihn hat, kann sich ohne Passwort anmelden.",
@@ -383,15 +376,6 @@ impl ChangeMail<'_> {
                 "ein API-Token wurde ge\u{e4}ndert",
                 "Ein API-Token bekam ein neues Geheimnis, mehr Rechte oder eine l\u{e4}ngere Laufzeit.",
             ),
-            (Language::De, SignInChange::ServiceTokenCreated) => (
-                "ein API-Token eines Dienstkontos wurde erstellt",
-                "Mit deinem Konto wurde ein API-Token eines Dienstkontos erstellt.",
-            ),
-            (Language::De, SignInChange::ServiceTokenChanged) => (
-                "ein API-Token eines Dienstkontos wurde ge\u{e4}ndert",
-                "Mit deinem Konto bekam ein API-Token eines Dienstkontos ein neues Geheimnis, mehr Rechte oder eine\n\
-                 l\u{e4}ngere Laufzeit, oder eine h\u{f6}here Rolle des Dienstkontos gab ihm Rechte zur\u{fc}ck.",
-            ),
             (Language::De, SignInChange::ProviderLinked) => (
                 "ein Konto des Anmeldeanbieters wurde verkn\u{fc}pft",
                 "Ein Konto des Anmeldeanbieters wurde verkn\u{fc}pft. Wer es hat, kann sich ohne Passwort anmelden.",
@@ -403,15 +387,45 @@ impl ChangeMail<'_> {
         }
     }
 
+    /// [`Self::words`] about a token of a service account.
+    const fn service_token(language: Language, created: bool) -> (&'static str, &'static str) {
+        match (language, created) {
+            (Language::En, true) => (
+                "an API token of a service account was created",
+                "An API token of a service account was created with your account.",
+            ),
+            (Language::En, false) => (
+                "an API token of a service account was changed",
+                "With your account, an API token of a service account got a new secret, more rights or a longer life,\n\
+                 or a higher role of the service account gave it back rights.",
+            ),
+            (Language::De, true) => (
+                "ein API-Token eines Dienstkontos wurde erstellt",
+                "Mit deinem Konto wurde ein API-Token eines Dienstkontos erstellt.",
+            ),
+            (Language::De, false) => (
+                "ein API-Token eines Dienstkontos wurde ge\u{e4}ndert",
+                "Mit deinem Konto bekam ein API-Token eines Dienstkontos ein neues Geheimnis, mehr Rechte oder eine\n\
+                 l\u{e4}ngere Laufzeit, oder eine h\u{f6}here Rolle des Dienstkontos gab ihm Rechte zur\u{fc}ck.",
+            ),
+        }
+    }
+
     /// What the advice about the own account leaves out: a token of a service account outlives all of it.
     const fn elsewhere(&self, language: Language) -> &'static str {
         match (self.change, language) {
-            (SignInChange::ServiceTokenCreated | SignInChange::ServiceTokenChanged, Language::En) => {
+            (
+                SignInChange::ServiceTokenCreated | SignInChange::ServiceTokenChanged,
+                Language::En,
+            ) => {
                 "This token belongs to the service account: nothing you do with your own account\n\
                  revokes it. Look at the tokens of the service accounts in the admin area and revoke\n\
                  those you do not know, or ask another admin.\n\n"
             }
-            (SignInChange::ServiceTokenCreated | SignInChange::ServiceTokenChanged, Language::De) => {
+            (
+                SignInChange::ServiceTokenCreated | SignInChange::ServiceTokenChanged,
+                Language::De,
+            ) => {
                 "Die API-Tokens eines Dienstkontos sind keine deines Kontos: Nichts, was du dort\n\
                  tust, widerruft sie. Sieh sie dir im Admin-Bereich an und widerrufe, was du nicht\n\
                  kennst, oder frage einen anderen Admin.\n\n"

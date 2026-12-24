@@ -2,20 +2,20 @@ import type { AdminKey } from '../i18n/pages/admin.ts';
 import type { FieldErrors, Row, SettingsGroup } from './groups.ts';
 
 /** A line of a settings group that differs between two versions. */
-export interface Difference {
-  readonly label: AdminKey;
+export interface Difference<Label = AdminKey> {
+  readonly label: Label;
   readonly before: string;
   readonly after: string;
 }
 
 /** The lines that read differently; a line that only one side has reads `none` on the other. */
-export function differences(
-  before: readonly Row[],
-  after: readonly Row[],
+export function differences<Label = AdminKey>(
+  before: readonly Row<Label>[],
+  after: readonly Row<Label>[],
   none: string,
-): readonly Difference[] {
+): readonly Difference<Label>[] {
   const labels = new Set([...before, ...after].map((row) => row.label));
-  const textOf = (rows: readonly Row[], label: AdminKey): string =>
+  const textOf = (rows: readonly Row<Label>[], label: Label): string =>
     rows.find((row) => row.label === label)?.text ?? none;
   return [...labels]
     .map((label) => ({ label, before: textOf(before, label), after: textOf(after, label) }))

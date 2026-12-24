@@ -194,12 +194,12 @@ describe('what the instance offers', () => {
   it.each([
     [
       'all',
-      json({ mail: true, password_min_length: 8, passkeys: true }),
-      { mail: true, passwordMinLength: 8, passkeys: true },
+      json({ mail: true, password_min_length: 8, passkeys: true, oidc: 'Example' }),
+      { mail: true, passwordMinLength: 8, passkeys: true, provider: 'Example' },
     ],
     [
       'no mail',
-      json({ mail: false }),
+      json({ mail: false, oidc: null }),
       { mail: false, passwordMinLength: undefined, passkeys: false },
     ],
     [

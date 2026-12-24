@@ -97,5 +97,5 @@ know, and after a crash only a row says which site a draft was meant for. A publ
 3. The state "published", in the database.
 4. The route. When and how it follows the database is the subject of ADR 0050 (routes follow the database).
 
-After a crash the draft tells whether step 2 has happened: while it exists, it has not. A site in state 1 has no route, so nobody is served
-files the database does not call published.
+After a crash the draft tells whether step 2 has happened: while it exists, it has not. A new site has no route before step 4, so nobody is served
+files the database does not call published. A site that is replaced keeps its route and serves the new version from step 2 on.

@@ -5,9 +5,11 @@ import type { Reply, SessionStore } from '../account/session.ts';
 import {
   every,
   refusalOf,
+  stillServedOf,
   stopOf,
   timeOf,
   type Refusal,
+  type StillServed,
   type Stop,
 } from '../account/desk/lists.ts';
 import { tokenOf, type ApiToken } from '../account/tokens/tokens.ts';
@@ -128,18 +130,17 @@ export async function deletePerson(
   session: SessionStore,
   { login, etag }: Person,
   dryRun: boolean,
-): Promise<DeletionResult> {
-  return deletionOf(
-    await session.write((client) =>
-      client.DELETE('/api/v1/admin/users/{login}', {
-        params: {
-          path: { login },
-          header: { 'If-Match': etag },
-          ...(dryRun ? { query: { dry_run: true } } : {}),
-        },
-      }),
-    ),
+): Promise<DeletionResult | StillServed> {
+  const reply = await session.write((client) =>
+    client.DELETE('/api/v1/admin/users/{login}', {
+      params: {
+        path: { login },
+        header: { 'If-Match': etag },
+        ...(dryRun ? { query: { dry_run: true } } : {}),
+      },
+    }),
   );
+  return stillServedOf(reply) ?? deletionOf(reply);
 }
 
 /**

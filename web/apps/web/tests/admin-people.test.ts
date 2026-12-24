@@ -331,6 +331,15 @@ describe('deleting an account', () => {
     ]);
   });
 
+  it('says when the sites of a deleted account may stay', async () => {
+    const [session] = store((fake) => {
+      fake.on('DELETE /admin/users/bob', problem(503, 'still-served'), problem(503, 'not-ready'));
+    });
+    const remove = (): Promise<unknown> => deletePerson(session, PERSON, false);
+    await expect(remove()).resolves.toEqual({ kind: 'still-served' });
+    await expect(remove()).resolves.toEqual({ kind: 'unreachable' });
+  });
+
   it.each([
     ['the same account', json(account('bob')), true],
     ['another account with the name', json(account('bob', 'user', 'active', { id: 8 })), false],
@@ -743,6 +752,40 @@ describe('changing an account on the page', () => {
     });
     await said(text);
     expect(document.activeElement).toBe(await heading('Accounts'));
+  });
+
+  it('does not call a deletion done while a site of the account stays', async () => {
+    const deleted = {
+      password: true,
+      authenticator_app: false,
+      recovery_codes: 0,
+      passkeys: 0,
+      identities: 0,
+      sessions: 0,
+      tokens: 0,
+      invitations: 0,
+      reset_links: 0,
+      sign_in_changes: 0,
+      sites: 1,
+    };
+    const opened = await page(
+      (server) => {
+        server.on(
+          'DELETE /admin/users/bob',
+          json({ dry_run: true, login: 'bob', deleted }),
+          problem(503, 'still-served'),
+        );
+      },
+      people([account('bob')]),
+      people([]),
+    );
+    await press(opened.user, 'Delete bob');
+    await opened.user.type(await screen.findByLabelText(/enter the login name bob/), 'bob');
+    await press(opened.user, 'Delete the account for good');
+    await said(/^The change is saved, but the server could not take every site/);
+    expect(status()).toBe('');
+    expect(document.activeElement).toBe(await heading('Accounts'));
+    expect(screen.queryByText('bob')).toBeNull();
   });
 
   it.each([

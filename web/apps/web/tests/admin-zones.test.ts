@@ -201,6 +201,8 @@ describe('writing a zone', () => {
     ['a taken site base', problem(409, 'conflict'), { kind: 'conflict' }],
     ['another version', problem(412, 'precondition-failed'), { kind: 'changed' }],
     ['no answer', 'lost' as const, { kind: 'unreachable' }],
+    ['a site that stays', problem(503, 'still-served'), { kind: 'still-served' }],
+    ['another failure', problem(503, 'not-ready'), { kind: 'unreachable' }],
     ['an answer without the zone', json({ result: 'updated' }), { kind: 'unreachable' }],
     ['a zone that is none', written({}), { kind: 'unreachable' }],
     ['a bad request', problem(400, 'bad-request'), { kind: 'refused' }],
@@ -874,6 +876,28 @@ describe('a write that did not go as planned', () => {
     await press(silent.user, 'Load again');
     // What was asked is still there.
     await heading('Change the zone example.org?');
+  });
+
+  it('does not call a change done while a site stays', async () => {
+    const text = /^The change is saved, but the server could not take every site/;
+    const changed = await change(problem(503, 'still-served'), zones(theirs({ sub_level: 'web' })));
+    await heading('Zones');
+    expect(alertText()).toMatch(text);
+    expect(status()).toBe('');
+    changed.unmount();
+
+    const opened = await page(
+      (server) => {
+        server.on(DELETE, json({ result: 'deleted' }), problem(503, 'still-served'));
+      },
+      zones(zone()),
+      zones(),
+    );
+    await press(opened.user, 'Delete example.org');
+    await press(opened.user, 'Delete');
+    await heading('Zones');
+    expect(alertText()).toMatch(text);
+    expect(status()).toBe('');
   });
 
   it('says of a new zone that it was made, or that it was not', async () => {

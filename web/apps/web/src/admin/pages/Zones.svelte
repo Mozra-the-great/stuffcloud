@@ -177,6 +177,16 @@
     await show(LIST);
   }
 
+  /** The change is saved, so the list has it; what it takes away may not be gone yet. */
+  async function stillServed(): Promise<void> {
+    typed = '';
+    await desk.load();
+    if (!desk.closed()) {
+      desk.notice = (): string => t('list.stillServed');
+      await show(LIST);
+    }
+  }
+
   /** What an answer that is no success means for the page; `back` is where a refusal leads back to. */
   async function refuse(
     plan: Plan,
@@ -190,6 +200,8 @@
       await correct(plan.base, found);
     } else if (answer.kind === 'stranded') {
       await show({ kind: 'blocked', domain: plan.domain, stranded: answer, back });
+    } else if (answer.kind === 'still-served') {
+      await stillServed();
     } else if (answer.kind === 'changed' || (answer.kind === 'unreachable' && !dryRun)) {
       await settle(plan, answer.kind === 'unreachable');
     } else if (answer.kind !== 'domain') {
@@ -253,6 +265,8 @@
     if (answer.kind === 'stranded') {
       const disable = zone.settings.enabled ? zone : undefined;
       await show({ kind: 'blocked', domain: name, stranded: answer, back: LIST, disable });
+    } else if (answer.kind === 'still-served') {
+      await stillServed();
     } else if (answer.kind !== 'done') {
       await desk.stop(
         answer,

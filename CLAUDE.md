@@ -127,7 +127,7 @@ scripts/ci/     label script (opt-in via LABELS_ENABLED), npm license gate (lice
                 gate (mutation_gate.py + requirements-mutmut.txt/.in: mutmut over these scripts, config in
                 the root pyproject.toml), changelog fragments (changelog.py: check + collect), tests
 changelog.d/    one changelog fragment per PR, collected into CHANGELOG.md at a release; README.md: format and rules
-compose.dev.yml local dev stack (Caddy, app, Mailpit; `edge` joins with H-19); docker/caddy/
+compose.dev.yml local dev stack (Caddy, app, Mailpit, `connector` in the place of the tunnel connector, ADR 0051; `edge` joins with H-19); docker/caddy/
                 Caddyfile.dev, serving.caddy (generated: what Caddy serves and with which headers, ADR 0049), sites/ (three made-up sites), Dockerfile (web build baked in); .env.example
 compose.authentik.yml  the login against a real authentik (app, authentik, its database, a proxy; no way out, secrets made for the run); docker/authentik/
                 blueprints, Caddyfile, bootstrap.json; driven by scripts/ci/authentik_login.py (docs/OIDC.md)

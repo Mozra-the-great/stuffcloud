@@ -6,6 +6,8 @@
 #   caddy    reverse proxy and static web server: the web app on the app address with the index
 #            fallback for deep links, three made-up sites (docker/caddy/sites), the
 #            Mailpit UI; two listeners (docker/caddy/Caddyfile.dev, ADR 0009)
+#   connector  stands in for the tunnel connector: a shell with curl that trusts the certificate of
+#            the tunnel listener and nothing else (ADR 0051). There is no tunnel in this stack
 #   app      the LAN API (crates/app, docker/app/Dockerfile): `/api/*` on the app address goes
 #            here; not published on the host, Caddy is the only way in. Its database lives in
 #            the named volume `app-data`; on the first start it applies
@@ -80,9 +82,11 @@ services:
         source: ./docker/caddy/sites/routes
         target: /srv/routes/${STUFFCLOUD_SITES_BASE:-sites.localhost}
         read_only: true
+      # Caddy's storage: the certificate authority of the tunnel listener with its private keys.
+      - type: volume
+        source: caddy-data
+        target: /data
     tmpfs:
-      # Caddy's storage and config directories; nothing in this stack needs them to persist.
-      - /data
       - /config
     healthcheck:
       test: ["CMD", "curl", "--fail", "--silent", "--show-error", "http://127.0.0.1:8081/healthz"]
@@ -94,6 +98,46 @@ services:
       app:
         condition: service_healthy
       mailpit:
+        condition: service_healthy
+
+  connector:
+    <<: *hardened
+    build:
+      context: .
+      dockerfile: docker/caddy/Dockerfile
+    image: stuffcloud-dev-caddy:local
+    command: ["sleep", "infinity"]
+    # `sleep` alone does not stop when it is told to.
+    init: true
+    volumes:
+      # One file out of the storage of Caddy: the root certificate. The keys next to it are not here.
+      - type: volume
+        source: caddy-data
+        target: /etc/connector/root.crt
+        read_only: true
+        volume:
+          subpath: caddy/pki/authorities/stuffcloud-tunnel/root.crt
+    healthcheck:
+      # Every answer counts, also the 404 for this name. A certificate that does not fit is a failure.
+      test:
+        - CMD
+        - curl
+        - --silent
+        - --show-error
+        - --output
+        - /dev/null
+        - --cacert
+        - /etc/connector/root.crt
+        - --connect-to
+        - "::caddy:8090"
+        - https://tunnel.stuffcloud.internal:8090/
+      interval: 5s
+      timeout: 3s
+      retries: 10
+      start_period: 5s
+    depends_on:
+      # The file exists once Caddy has started.
+      caddy:
         condition: service_healthy
 
   app:
@@ -164,3 +208,4 @@ networks:
 
 volumes:
   app-data:
+  caddy-data:

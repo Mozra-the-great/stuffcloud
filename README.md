@@ -30,9 +30,9 @@ What an operator has to do for the privacy page and the imprint, and which cooki
 
 ## Local development stack
 
-One command starts the stack with the zone layout of production, on plain HTTP and only
+One command starts the stack with the zone layout of production, on plain HTTP for browsers and only
 reserved names (`*.localhost`, RFC 6761: browsers resolve them to the loopback address, no DNS
-or hosts-file entry needed). Needs Docker with the compose plugin.
+or hosts-file entry needed). Needs Docker Engine 26 or newer with the compose plugin.
 
 ```sh
 docker compose -f compose.dev.yml up --build     # or: export COMPOSE_FILE=compose.dev.yml
@@ -62,13 +62,19 @@ origin:
 Caddyfile. The real session cookies use the `__Host-` prefix (ADR 0009).
 
 **Tunnel listener.** Caddy has two listeners (ADR 0009 decision 5). The tunnel listener (port
-8090) is not published; try it from inside the container. It serves public sites; every other name gets the
-same `404` as a name that does not exist:
+8090) is not published; try it from the container `connector`, which stands in for the connector of a tunnel. It serves
+public sites; every other name gets the same `404` as a name that does not exist:
 
 ```sh
-docker compose -f compose.dev.yml exec caddy curl -si -H 'Host: public.sites.localhost' http://127.0.0.1:8090/
-docker compose -f compose.dev.yml exec caddy curl -si -H 'Host: stuff.localhost' http://127.0.0.1:8090/
+docker compose -f compose.dev.yml exec connector curl -si --cacert /etc/connector/root.crt \
+  --connect-to ::caddy:8090 -H 'Host: public.sites.localhost' https://tunnel.stuffcloud.internal:8090/
 ```
+
+It speaks TLS only. The certificate comes from an authority that Caddy makes at its first start and renews itself; the connector gets
+the root certificate, one file out of the volume of Caddy, and checks what it sees against it. On a real server cloudflared needs
+`originServerName: tunnel.stuffcloud.internal` and `caPool` with the path of that file, and never `noTLSVerify`. It has to start after Caddy and
+run as the user that owns the file. All of it, and what happens with empty volumes:
+[ADR 0051](docs/adr/0051-tls-to-the-tunnel-listener.md).
 
 **How a site is switched on.** Caddy's rules (headers, content types, listeners) are generated and the same for every
 instance (`docker/caddy/serving.caddy`). It serves the files of `<name>` only while there is an empty file
@@ -233,8 +239,10 @@ and the services around it.
 
 **Reset the data.** `docker compose -f compose.dev.yml down --volumes` stops the stack and
 deletes its named volumes: the database of `app` (volume `app-data`, so the bootstrap file is
-applied again on the next start). Caddy's state and Mailpit's messages live on tmpfs mounts and
-are gone whenever a container is recreated.
+applied again on the next start), and the storage of Caddy (volume `caddy-data`, so Caddy makes a new
+certificate authority for the tunnel listener on the next start,
+[ADR 0051](docs/adr/0051-tls-to-the-tunnel-listener.md)). Caddy's configuration directory and Mailpit's
+messages live on tmpfs mounts and are gone whenever a container is recreated.
 
 **Login through authentik.** `compose.authentik.yml` is a stack of its own that tests the login against a real authentik;
 [`docs/OIDC.md`](docs/OIDC.md#test-against-a-real-authentik) says how to run it.

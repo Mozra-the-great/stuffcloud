@@ -2,7 +2,8 @@
 
     STUFFCLOUD_CADDY=/path/to/caddy python3 tests/serving/browser_stack.py
 
-Prints one line of JSON with the ports. Each line on standard input is answered with what the stub of `app` has got so
+Prints one line of JSON with the ports; `tunnel` is where a visitor of the tunnel provider arrives, with a connector and the
+tunnel listener behind it. Each line on standard input is answered with what the stub of `app` has got so
 far. The end of standard input ends it, so it never outlives the tests.
 
 TLS because the rules depend on it: `https:` in a policy, `__Host-` cookies and service workers mean something else, or
@@ -81,7 +82,7 @@ def main() -> None:
         (stack.web / "sw.js").write_bytes(WORKER)
         (stack.web / "assets/picture.svg").write_bytes(PICTURE)
         (stack.web / "assets/script.js").write_bytes(b"globalThis.loaded = true;\n")
-        print(json.dumps({"lan": stack.lan, "tunnel": stack.tunnel}), flush=True)
+        print(json.dumps({"lan": stack.lan.port, "tunnel": stack.visitors.port}), flush=True)
         for _line in sys.stdin:
             received = [{"target": one.target, "cookie": one.get("Cookie")} for one in stack.app.received]
             print(json.dumps(received), flush=True)

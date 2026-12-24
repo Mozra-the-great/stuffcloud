@@ -5,6 +5,7 @@ image that has it (CI: the image of the dev stack, so the version is the pinned 
 """
 from __future__ import annotations
 
+import functools
 import http.client
 import http.server
 import os
@@ -30,6 +31,8 @@ APP_HOST = "stuff.example.org"
 APP_ORIGIN = f"https://{APP_HOST}"
 # The address of the tunnel connector in these tests: the one peer whose word about the client counts.
 CONNECTOR = "127.0.0.2"
+# The name in the certificate of the tunnel listener (ADR 0051).
+TUNNEL_NAME = "tunnel.stuffcloud.internal"
 
 # docs/security/hosting.md, section 6: "every other response header must be on the short list of neutral ones".
 NEUTRAL = {
@@ -101,8 +104,35 @@ class Answer:
         return self.status, tuple(pair for pair in self.headers if pair[0].lower() != "date"), self.body
 
 
+@functools.lru_cache
+def trusting(certificate: str) -> ssl.SSLContext:
+    """Checks like a client that knows this authority only. Kept, because making one takes longer than a request."""
+    context = ssl.create_default_context(cadata=certificate)
+    context.minimum_version = ssl.TLSVersion.TLSv1_2
+    return context
+
+
+@dataclass(frozen=True)
+class Listener:
+    port: int
+    # The certificate authority of the tunnel listener, the one that the connector trusts. Without one: plain HTTP.
+    root: pathlib.Path | None = None
+
+    def connect(self, source: str = "127.0.0.1", name: str = TUNNEL_NAME) -> socket.socket:
+        connection = socket.create_connection(("127.0.0.1", self.port), timeout=10, source_address=(source, 0))
+        if self.root is None:
+            return connection
+        # Otherwise the request waits 40 ms for the server to confirm the end of the handshake.
+        connection.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+        try:
+            return trusting(self.root.read_text(encoding="ascii")).wrap_socket(connection, server_hostname=name)
+        except BaseException:
+            connection.close()
+            raise
+
+
 def ask(
-    port: int, host: str, target: str = "/", method: str = "GET", headers: Mapping[str, str] | None = None,
+    listener: Listener, host: str, target: str = "/", method: str = "GET", headers: Mapping[str, str] | None = None,
     body: bytes = b"", source: str = "127.0.0.1",
 ) -> Answer:
     """One request, sent exactly as given: no library cleans the target or the host."""
@@ -110,7 +140,7 @@ def ask(
     lines += [f"{name}: {value}" for name, value in (headers or {}).items()]
     if body:
         lines.append(f"Content-Length: {len(body)}")
-    with socket.create_connection(("127.0.0.1", port), timeout=10, source_address=(source, 0)) as connection:
+    with listener.connect(source) as connection:
         connection.sendall("\r\n".join(lines).encode("utf-8") + b"\r\n\r\n" + body)
         reply = http.client.HTTPResponse(connection, method=method)
         reply.begin()
@@ -208,7 +238,7 @@ class Stack:
 
     base: str = BASE
     app_host: str = APP_HOST
-    # With certificates that Caddy makes up for the run, as browsers need them (browser_stack.py).
+    # The LAN listener and `visitors` over TLS, as browsers need it (browser_stack.py). The tunnel listener always is.
     tls: bool = False
     root: pathlib.Path = field(default_factory=lambda: pathlib.Path(tempfile.mkdtemp(prefix="stuffcloud-serving-")))
 
@@ -218,49 +248,87 @@ class Stack:
             directory.mkdir(parents=True)
         self.edge_lan, self.edge_tunnel, self.app = Stub("edge"), Stub("edge"), Stub("app")
         # Nobody listens at `dead`: `edge` that is not running.
-        self.lan, self.tunnel, self.lan_without_edge, self.dead = free_ports(4)
-        config = self.root / "Caddyfile"
-        config.write_text(self._caddyfile(), encoding="utf-8", newline="\n")
+        ports = free_ports(6)
+        self.dead = ports.pop()
+        self.authorities = self.root / "data/pki/authorities"
+        # Where the tunnel provider would be: a connector in front of the tunnel listener, as a client written in Go like the
+        # real one, and one that trusts another authority.
+        self.lan, self.lan_without_edge, self.visitors, self.stranger = (Listener(port) for port in ports[:4])
+        self.tunnel = Listener(ports[4], self.authorities / "stuffcloud-tunnel/root.crt")
+        self.config = self.root / "Caddyfile"
+        self.config.write_text(self._caddyfile(), encoding="utf-8", newline="\n")
         self.log = (self.root / "caddy.log").open("wb")
-        self.process = subprocess.Popen(self._command(config), stdout=self.log, stderr=subprocess.STDOUT)
+        self.start()
+
+    def start(self) -> None:
+        self.process = subprocess.Popen(self._command(self.config), stdout=self.log, stderr=subprocess.STDOUT)
         self._wait()
 
+    def stop(self) -> None:
+        self.process.terminate()
+        self.process.wait(timeout=30)
+
     def _caddyfile(self) -> str:
-        # Over TLS a listener has to be told the names its certificates are for.
+        # For its certificates a listener has to be told the names.
         scheme, sites = ("https", f"*.{self.base}") if self.tls else ("http", "")
-        origin = f"https://{self.app_host}:{self.lan}" if self.tls else f"https://{self.app_host}"
+        origin = f"https://{self.app_host}:{self.lan.port}" if self.tls else f"https://{self.app_host}"
         certificates = "tls internal" if self.tls else ""
+        tunnel = f"import stuffcloud_sites_tunnel {self.files} {self.routes} 127.0.0.1:{self.edge_tunnel.port}"
+        connectors = "".join(
+            f"""
+{scheme}://{sites}:{listener.port} {{
+	{certificates}
+	header {{
+		-Server
+		-Via
+		defer
+	}}
+	reverse_proxy https://127.0.0.1:{self.tunnel.port} {{
+		header_up Host {{host}}
+		transport http {{
+			tls_server_name {TUNNEL_NAME}
+			tls_trust_pool pki_root {authority}
+		}}
+	}}
+}}
+"""
+            for listener, authority in ((self.visitors, "stuffcloud-tunnel"), (self.stranger, "local"))
+        )
         return f"""
 {{
 	admin off
-	auto_https {"disable_redirects" if self.tls else "off"}
+	auto_https disable_redirects
 	skip_install_trust
 	storage file_system {self.root / "data"}
 	persist_config off
 	default_bind 127.0.0.1
-	servers 127.0.0.1:{self.tunnel} {{
+	servers 127.0.0.1:{self.tunnel.port} {{
+		protocols h1 h2
 		trusted_proxies static {CONNECTOR}/32
 		client_ip_headers Cf-Connecting-Ip
 	}}
 }}
 import {SERVING}
-{scheme}://{self.app_host}:{self.lan} {{
+{scheme}://{self.app_host}:{self.lan.port} {{
 	{certificates}
 	import stuffcloud_app {self.web} 127.0.0.1:{self.app.port}
 }}
-{scheme}://{sites}:{self.lan} {{
+{scheme}://{sites}:{self.lan.port} {{
 	{certificates}
 	import stuffcloud_sites_lan {self.files} {self.routes} 127.0.0.1:{self.edge_lan.port} {origin}
 }}
-{scheme}://{sites}:{self.lan_without_edge} {{
+{scheme}://{sites}:{self.lan_without_edge.port} {{
 	{certificates}
 	import stuffcloud_sites_lan {self.files} {self.routes} 127.0.0.1:{self.dead} {origin}
 }}
-{scheme}://{sites}:{self.tunnel} {{
-	{certificates}
-	import stuffcloud_sites_tunnel {self.files} {self.routes} 127.0.0.1:{self.edge_tunnel.port}
+https://{TUNNEL_NAME}:{self.tunnel.port} {{
+	import stuffcloud_tunnel_tls
+	{tunnel}
 }}
-"""
+https://:{self.tunnel.port} {{
+	{tunnel}
+}}
+{connectors}"""
 
     def _command(self, config: pathlib.Path) -> list[str]:
         run = ["run", "--adapter", "caddyfile", "--config", str(config)]
@@ -289,22 +357,15 @@ import {SERVING}
                 time.sleep(0.05)
 
     def _greet(self) -> None:
-        """Fails with an `OSError` until Caddy answers, over TLS until it has its certificates."""
-        if not self.tls:
-            ask(self.tunnel, "ready.invalid")
-            return
-        context = ssl.create_default_context()
-        context.minimum_version = ssl.TLSVersion.TLSv1_2
-        # A certificate for this run only, from nobody the machine knows.
-        context.check_hostname = False
-        context.verify_mode = ssl.CERT_NONE
-        for port, name in ((self.lan, self.app_host), (self.lan, f"ready.{self.base}"), (self.tunnel, f"ready.{self.base}")):
-            with socket.create_connection(("127.0.0.1", port), timeout=10) as connection:
-                context.wrap_socket(connection, server_hostname=name).close()
+        """Fails with an `OSError` until Caddy answers and has its certificates."""
+        ask(self.tunnel, "ready.invalid")
+        if self.tls:
+            site = f"ready.{self.base}"
+            for listener, name in ((self.lan, self.app_host), (self.lan, site), (self.visitors, site)):
+                Listener(listener.port, self.authorities / "local/root.crt").connect(name=name).close()
 
     def close(self) -> None:
-        self.process.terminate()
-        self.process.wait(timeout=30)
+        self.stop()
         self.log.close()
         for stub in (self.edge_lan, self.edge_tunnel, self.app):
             stub.close()

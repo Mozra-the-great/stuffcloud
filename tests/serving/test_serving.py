@@ -7,14 +7,17 @@ generated from `stuffcloud-core`, which has its own test against the same docume
 """
 from __future__ import annotations
 
+import contextlib
 import itertools
 import os
+import shutil
+import ssl
 import threading
 import time
 import unittest
 from urllib.parse import quote
 
-from harness import APP_HOST, APP_ORIGIN, BASE, CONNECTOR, Answer, Row, Stack, Stub, ask, content_types, header_set, tags
+from harness import APP_HOST, APP_ORIGIN, BASE, CONNECTOR, TUNNEL_NAME, Answer, Listener, Row, Stack, Stub, ask, content_types, header_set, tags
 
 INTERNAL = ("internal-anonymous", "internal-account", "internal-anonymous-protected", "internal-account-protected")
 PUBLIC = ("public-account", "public-account-protected")
@@ -73,7 +76,7 @@ class ServingTest(unittest.TestCase):
         self.assertEqual(answer.status, status, message)
         self.assertEqual(answer.policy(), header_set("page"), message)
 
-    def listeners(self, kind: str) -> list[tuple[str, int]]:
+    def listeners(self, kind: str) -> list[tuple[str, Listener]]:
         found = [("lan", self.stack.lan)]
         if kind in PUBLIC:
             found.append(("tunnel", self.stack.tunnel))
@@ -223,7 +226,7 @@ class ListenerTest(ServingTest):
     def test_the_tunnel_answers_every_other_name_alike(self) -> None:
         names = [host(kind) for kind in INTERNAL]
         names += [
-            APP_HOST, BASE, f"{APP_HOST}:443", host("internal-account").upper(), host("public-account") + ".",
+            APP_HOST, BASE, TUNNEL_NAME, f"{APP_HOST}:443", host("internal-account").upper(), host("public-account") + ".",
             host("x." + "public-account"), host("public-account.internal-account"), "127.0.0.1", "localhost", "[::1]",
             host("public-account", "example.net"), host("a" * 63), host("a" * 300), host("-"), "", "public-account",
             host(".."), host("%2e%2e"), "*." + BASE, host("public-account") + "/../internal-account",
@@ -460,7 +463,7 @@ class InterstitialTest(ServingTest):
 
 
 class EdgeTest(ServingTest):
-    def edge_of(self, port: int) -> Stub:
+    def edge_of(self, port: Listener) -> Stub:
         return self.stack.edge_lan if port == self.stack.lan else self.stack.edge_tunnel
 
     def test_every_path_of_a_protected_site_asks_first(self) -> None:
@@ -542,6 +545,101 @@ class EdgeTest(ServingTest):
             self.assert_page(ask(port, host(kind), headers=PASS), 502, kind)
         self.assert_page(ask(port, host("internal-account"), "/.stuffcloud/report"), 502)
         self.assertEqual(ask(port, host("internal-account")).status, 200)
+
+
+class TunnelTlsTest(ServingTest):
+    """The way from the connector to the tunnel listener (ADR 0051)."""
+
+    def test_plain_http_is_refused(self) -> None:
+        before = len(self.stack.received())
+        for name in ("public-account", "public-account-protected", "nobody"):
+            answer = b""
+            with Listener(self.stack.tunnel.port).connect(CONNECTOR) as connection:
+                connection.sendall(f"GET / HTTP/1.1\r\nHost: {host(name)}\r\nCookie: {Stub.PASS}\r\n\r\n".encode())
+                # The server hangs up without reading the request, which may arrive as a reset.
+                with contextlib.suppress(ConnectionResetError):
+                    while part := connection.recv(4096):
+                        answer += part
+            self.assertEqual(answer, b"HTTP/1.0 400 Bad Request\r\n\r\nClient sent an HTTP request to an HTTPS server.\n")
+        self.assertEqual(len(self.stack.received()), before)
+
+    def test_a_certificate_of_another_authority_is_refused(self) -> None:
+        with self.assertRaises(ssl.SSLCertVerificationError):
+            Listener(self.stack.tunnel.port, self.stack.authorities / "local/root.crt").connect()
+        public = ssl.create_default_context()
+        public.minimum_version = ssl.TLSVersion.TLSv1_2
+        with self.assertRaises(ssl.SSLCertVerificationError):
+            public.wrap_socket(Listener(self.stack.tunnel.port).connect(), server_hostname=TUNNEL_NAME)
+
+    def test_no_other_name_has_a_certificate(self) -> None:
+        for name in (host("public-account"), APP_HOST, "localhost", "127.0.0.1", "stuffcloud.internal"):
+            with self.assertRaises(ssl.SSLError, msg=name) as refused:
+                self.stack.tunnel.connect(name=name)
+            # The listener ends it, before there is a certificate to look at.
+            self.assertNotIsInstance(refused.exception, ssl.SSLCertVerificationError)
+
+    def test_tls_1_3_and_nothing_older(self) -> None:
+        with self.stack.tunnel.connect() as connection:
+            self.assertEqual(connection.version(), "TLSv1.3")  # type: ignore[attr-defined]
+        # One of its own: `trusting` hands out the same one to everybody.
+        context = ssl.create_default_context(cafile=str(self.stack.tunnel.root))
+        context.minimum_version = context.maximum_version = ssl.TLSVersion.TLSv1_2
+        with self.assertRaises(ssl.SSLError), Listener(self.stack.tunnel.port).connect() as connection:
+            context.wrap_socket(connection, server_hostname=TUNNEL_NAME)
+
+    def test_a_connector_written_in_go(self) -> None:
+        self.assertEqual(ask(self.stack.visitors, host("public-account")).body, b"<title>public-account</title>")
+        self.assert_page(ask(self.stack.visitors, host("internal-account")), 404)
+        self.assertEqual(ask(self.stack.stranger, host("public-account")).status, 502)
+
+    def test_the_private_keys_are_for_their_owner_only(self) -> None:
+        keys = list((self.stack.root / "data").rglob("*.key"))
+        self.assertIn(self.stack.authorities / "stuffcloud-tunnel/root.key", keys)
+        for key in keys:
+            self.assertEqual(key.stat().st_mode & 0o077, 0, key.name)
+        assert self.stack.tunnel.root is not None
+        self.assertNotIn("PRIVATE", self.stack.tunnel.root.read_text(encoding="ascii"))
+        self.stack.log.flush()
+        self.assertNotIn("PRIVATE KEY", (self.stack.root / "caddy.log").read_text(encoding="utf-8"))
+
+
+class TunnelRenewalTest(unittest.TestCase):
+    """What the connector notices of new certificates: nothing, as long as the storage of Caddy is there."""
+
+    def setUp(self) -> None:
+        self.stack = Stack()
+        self.addCleanup(self.stack.close)
+        assert self.stack.tunnel.root is not None
+        # The connector reads the file when it starts, and never again.
+        self.known = Listener(self.stack.tunnel.port, self.stack.root / "known.crt")
+        shutil.copyfile(self.stack.tunnel.root, self.stack.root / "known.crt")
+
+    def certificate(self, listener: Listener) -> bytes:
+        with listener.connect() as connection:
+            return connection.getpeercert(binary_form=True) or b""  # type: ignore[attr-defined]
+
+    def test_a_new_start_and_a_renewal_keep_the_root(self) -> None:
+        first = self.certificate(self.known)
+        self.stack.stop()
+        self.stack.start()
+        self.assertEqual(self.certificate(self.known), first)
+        self.stack.stop()
+        # What Caddy renews by itself: the certificate twice a day, the intermediate one once a week.
+        shutil.rmtree(self.stack.root / "data/certificates")
+        for name in ("intermediate.crt", "intermediate.key"):
+            (self.stack.authorities / "stuffcloud-tunnel" / name).unlink()
+        self.stack.start()
+        self.assertNotEqual(self.certificate(self.known), first)
+
+    def test_with_an_empty_storage_the_old_root_is_refused(self) -> None:
+        self.stack.stop()
+        for directory in (self.stack.root / "data").iterdir():
+            if directory.is_dir():
+                shutil.rmtree(directory)
+        self.stack.start()
+        with self.assertRaises(ssl.SSLCertVerificationError):
+            self.known.connect()
+        self.assertNotEqual(self.certificate(self.stack.tunnel), b"")
 
 
 class LogTest(ServingTest):

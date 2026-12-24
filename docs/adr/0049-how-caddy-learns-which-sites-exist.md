@@ -1,6 +1,7 @@
 # ADR 0049: How Caddy learns which sites exist
 
-- Status: Partly superseded by [ADR 0050](0050-routes-follow-the-database.md) (decision 6, the order of the steps)
+- Status: Partly superseded by [ADR 0050](0050-routes-follow-the-database.md) (decision 6, the order of the steps) and
+  [ADR 0051](0051-tls-to-the-tunnel-listener.md) (decision 8, plain HTTP from the connector)
 - Date: 2026-12-24
 - Decided in: issue [#47](https://github.com/Mozra-the-great/stuffcloud/issues/47) (H-03). Fills in how the two listeners of
   [ADR 0009](0009-zone-model-and-shared-domain-isolation.md) and the headers of [hosting.md](../security/hosting.md) are built, on the file

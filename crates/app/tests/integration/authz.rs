@@ -335,7 +335,35 @@ fn every_operation_of_the_document_has_a_declared_policy() {
 }
 
 /// Every declared route with the label of its requirement.
-const REQUIREMENTS: [(&str, &str, &str); 77] = [
+const REQUIREMENTS: [(&str, &str, &str); 89] = [
+    ("/api/v1/account/identities", "GET", "account:read"),
+    ("/api/v1/account/identities", "POST", "session"),
+    (
+        "/api/v1/account/identities/options",
+        "POST",
+        "account:write (step-up)",
+    ),
+    (
+        "/api/v1/account/identities/{id}",
+        "DELETE",
+        "account:write (step-up)",
+    ),
+    ("/api/v1/auth/oidc", "POST", "public"),
+    ("/api/v1/auth/oidc/account", "POST", "public"),
+    ("/api/v1/auth/oidc/options", "POST", "public"),
+    ("/api/v1/auth/step-up/oidc", "POST", "session"),
+    ("/api/v1/auth/step-up/oidc/options", "POST", "session"),
+    (
+        "/api/v1/settings/oidc",
+        "DELETE",
+        "admin:settings:write (step-up)",
+    ),
+    ("/api/v1/settings/oidc", "GET", "admin:settings:read"),
+    (
+        "/api/v1/settings/oidc",
+        "PUT",
+        "admin:settings:write (step-up)",
+    ),
     ("/api/v1/account", "GET", "account:read"),
     (
         "/api/v1/account/password",

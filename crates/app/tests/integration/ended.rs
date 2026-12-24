@@ -40,6 +40,9 @@ const TOKEN_REDUCED: &str = "the API token of this request lost permissions whil
 /// The passkey of `alice` in a [`Scene`].
 const PASSKEY: &str = "/api/v1/account/passkeys/0000000000000000000000000000000a";
 
+/// The issuer in a [`Scene`]: nobody listens there.
+const PROVIDER: &str = "http://localhost:1/";
+
 const ADMIN_SCOPES: [&str; 10] = [
     "sites:write",
     "account:write",
@@ -95,6 +98,35 @@ fn passkey_request(path: &str, method: &str) -> (Option<&'static str>, Option<Va
     }
 }
 
+/// [`write_request`] for the routes of single sign-on. The provider of the [`Scene`] does not answer.
+fn provider_request(path: &str, method: &str) -> (Option<&'static str>, Option<Value>) {
+    match (path, method) {
+        ("/api/v1/account/identities/options" | "/api/v1/auth/step-up/oidc/options", "POST") => {
+            (None, None)
+        }
+        ("/api/v1/account/identities" | "/api/v1/auth/step-up/oidc", "POST") => {
+            (None, Some(json!({"state": "0".repeat(64), "code": "code"})))
+        }
+        ("/api/v1/account/identities/{id}", "DELETE") => {
+            (Some("/api/v1/account/identities/1"), None)
+        }
+        ("/api/v1/settings/oidc", "PUT") => (
+            None,
+            Some(json!({
+                "name": "Login",
+                "issuer": PROVIDER,
+                "client_id": "stuffcloud",
+                "client_secret": null,
+                "scopes": [],
+                "provisioning": "create",
+                "groups_claim": null,
+                "roles": [],
+            })),
+        ),
+        (path, method) => panic!("{method} {path} writes: say here how to ask it"),
+    }
+}
+
 /// Every declared route that changes something for an authenticated caller, as a request that would
 /// succeed or conflict: the declared path, the method, the path to ask and the body.
 fn write_request(route: &Declared) -> (String, Option<Value>) {
@@ -123,6 +155,12 @@ fn write_request(route: &Declared) -> (String, Option<Value>) {
             "DELETE",
         ) => (None, None),
         (path, method) if path.contains("/passkey") => passkey_request(path, method),
+        (path, "POST" | "DELETE")
+            if path.contains("/identities") || path.contains("/step-up/oidc") =>
+        {
+            provider_request(path, route.method.as_str())
+        }
+        ("/api/v1/settings/oidc", "PUT") => provider_request("/api/v1/settings/oidc", "PUT"),
         ("/api/v1/admin/invitations", "POST") => (None, Some(json!({}))),
         ("/api/v1/admin/invitations/{id}", "DELETE") => (Some("/api/v1/admin/invitations/1"), None),
         ("/api/v1/admin/users/{login}/password-reset", "POST") => {
@@ -201,7 +239,9 @@ async fn scene() -> Scene {
         )
         .unwrap();
     app.sql(
-        "INSERT INTO passkeys (user_id, public_id, credential_id, public_key, user_handle, rp_id,
+        "INSERT INTO oidc_identities (user_id, issuer, subject, created_at)
+         SELECT id, 'http://localhost:1/', 'alice', 0 FROM users WHERE login = 'alice';
+         INSERT INTO passkeys (user_id, public_id, credential_id, public_key, user_handle, rp_id,
              name, sign_count, backup_eligible, backed_up, transports, created_at, updated_at)
          SELECT id, '0000000000000000000000000000000a', x'01', x'02', zeroblob(64),
              'app.example.com', 'Phone', 0, 1, 1, '', 0, 0 FROM users WHERE login = 'alice'",
@@ -295,6 +335,7 @@ fn has_dry_run(route: &Declared) -> bool {
         || route.path.contains("/service-accounts/")
         || route.path.contains("/tokens")
         || route.path.contains("/passkeys/{id}")
+        || route.path.contains("/identities/{id}")
         || route.path.contains("/secrets/")
 }
 
@@ -738,7 +779,12 @@ async fn no_route_writes_for_a_session_that_ended_meanwhile() {
         // The same request of a session that still exists is not refused.
         let alive = app_session(&scene);
         let (status, text) = send(&scene.app, &alive, route, false).await;
-        assert!(status != 401 && status < 500, "{name}: {status} {text}");
+        // This one asks the provider, which does not answer here.
+        let unanswered = route.path == "/api/v1/auth/step-up/oidc/options" && status == 503;
+        assert!(
+            unanswered || (status != 401 && status < 500),
+            "{name}: {status} {text}"
+        );
     }
 }
 

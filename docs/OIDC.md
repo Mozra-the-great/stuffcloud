@@ -1,0 +1,116 @@
+# Single sign-on (OIDC)
+
+People can log in with an account of your own identity provider. [authentik](https://goauthentik.io) is the tested
+provider; others work when they meet the [requirements](#what-the-provider-must-do). Why it is built the way it is:
+[ADR 0043](adr/0043-oidc-login.md). All names below are examples.
+
+> The web pages for this (the button, the callback page `/login/oidc`, the settings page) are the next step of
+> [#36](https://github.com/Mozra-the-great/stuffcloud/issues/36). Until they are there, leave it off.
+
+## 1. Set up the provider
+
+| Setting | Value |
+|---|---|
+| Client type | confidential (with a secret); a public client works too, with PKCE alone |
+| Redirect URI | `https://app.example.com/login/oidc`, exactly: your `STUFFCLOUD_APP_URL` and `/login/oidc`, strict matching |
+| Grant | authorization code; PKCE with `S256` |
+| Signing key | an RSA key of 2048 to 4096 bits (`RS256`) or a P-256 key (`ES256`). Without one authentik signs with the client secret (`HS256`), which is refused |
+| Scopes | `openid`, and `profile` and `email` for the login name and the address |
+
+The issuer is what the provider's discovery document says as `issuer`, letter by letter, with or without the slash at
+the end. For authentik it is `https://id.example.com/application/o/<slug>/` (issuer mode "each provider has a different
+issuer").
+
+## 2. Write the settings
+
+```sh
+stuffcloud-app settings put oidc < oidc.json
+```
+
+```json
+{
+  "name": "Login of the example",
+  "issuer": "https://id.example.com/application/o/stuffcloud/",
+  "client_id": "stuffcloud",
+  "client_secret": {"ref": "STUFFCLOUD_SECRET_OIDC"},
+  "scopes": ["profile", "email"],
+  "provisioning": "create",
+  "groups_claim": "groups",
+  "roles": [{"group": "stuffcloud-admins", "role": "admin"}]
+}
+```
+
+The same document goes to `PUT /api/v1/settings/oidc` (an admin with a fresh step-up) or into the bootstrap file. Deleting
+the group turns single sign-on off.
+
+| Field | Meaning |
+|---|---|
+| `name` | The text of the button. Everybody can read it |
+| `client_secret` | A reference to the variable `STUFFCLOUD_SECRET_...` (or the file `STUFFCLOUD_SECRET_..._FILE`), a value that is stored encrypted (`{"value": "..."}`, needs a [secrets key](../README.md)), or `null` for a public client. Another issuer needs the secret again |
+| `scopes` | Asked for besides `openid` |
+| `provisioning` | `create`: whoever the provider lets in gets an account at the first login. `linked-only`: only accounts that linked it |
+| `groups_claim`, `roles` | Both or neither, see [below](#roles-from-groups) |
+
+With `create` the provider decides who gets an account, whatever the sign-up mode is. In authentik, bind the groups that may to
+the application.
+
+## Accounts
+
+- A person is the issuer and the `sub` of the provider, never a name or an address. **If the issuer changes, the links are worth
+  nothing**: people log in with their password and link again. Accounts that came from the provider have no password;
+  give them one with `stuffcloud-app reset-link <login>`.
+- The login name of a new account is `preferred_username`. If it is taken or no login name, the person chooses another.
+  Whoever already has an account logs in to it and links the provider; nothing is linked because names are the same.
+- The address is kept only when the provider says `"email_verified": true` and nobody else has it. authentik says `false`
+  by default since 2025.10; a scope mapping of your own changes that, if you do check addresses.
+- No second factor is asked for here after a login through the provider: demand it there.
+- `stuffcloud-app identity list <login>` and `identity unlink <login> <id>` show and remove links.
+
+## Roles from groups
+
+With `roles`, every login through the provider sets the role: the highest of the person's groups, `user` without one. The
+claim is a list of texts or one text; authentik sends `groups` with the scope `profile`.
+
+- Whoever leaves a group keeps the role **until the next login through the provider**. To act at once, change the role or
+  disable the account here.
+- A login that lowers an admin does what a demotion by an admin does: sessions and tokens end. **Service accounts
+  stay**: the log has a warning, look at them and their tokens.
+- It never takes the last admin who can log in with a password: that login is refused, and the audit log says
+  `login.refused_last_admin`.
+- Roles changed by hand are overwritten at the next login.
+
+## When the provider is down
+
+The login with a password always works, and one admin with a password always remains. Keep that password (and
+the second factor) where you find it without the provider. On the host, `stuffcloud-app reset-link <login>` helps too.
+
+## What the provider must do
+
+- Every endpoint (`authorization_endpoint`, `token_endpoint`, `jwks_uri`) is on the origin of the issuer; `https`,
+  except on `localhost`. No redirects.
+- The server reaches the provider itself, within seconds. No proxy is used.
+- Its certificate is trusted by the system of the container. For a certificate authority of your own, mount its
+  certificate together with the public ones and point `SSL_CERT_FILE` at the file.
+- For a step-up through the provider it says `auth_time` and honours `prompt=login`.
+- The clocks agree within a minute.
+
+## When a login fails
+
+People see one message whatever is wrong. The log (target `stuffcloud::security`) has the reason:
+
+| Reason | Look at |
+|---|---|
+| `provider_connect`, `provider_tls`, `provider_timeout` | the network, the certificate |
+| `provider_redirect`, `provider_status`, `provider_http`, `provider_too_large` | whether the issuer is the provider's |
+| `issuer`, `answer_issuer` | the issuer, letter by letter |
+| `algorithm` | the signing key of the provider |
+| `invalid_client` | client id and secret |
+| `invalid_grant` | the redirect URI; a code that was used or is old |
+| `audience` | whether the token is for this client alone |
+| `expired`, `issued_at` | the clocks |
+| `not_fresh` | whether the provider says `auth_time` and asks for a new login |
+| `unknown_key`, `signature` | the signing key; new keys are read once a minute |
+| `groups` | the claim: it must be a text or a list of texts |
+| `settings_changed` | nothing: the settings were written while somebody logged in |
+
+`stuffcloud_auth_rejections_total` counts them by kind.

@@ -16,16 +16,24 @@ path = "src/main.rs"
 argon2.workspace = true
 axum.workspace = true
 getrandom.workspace = true
+http-body-util.workspace = true
+hyper.workspace = true
+hyper-util.workspace = true
 prometheus-client.workspace = true
+rustls.workspace = true
+rustls-native-certs.workspace = true
+rustls-webpki.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
 stuffcloud-core = { workspace = true, features = ["openapi"] }
 stuffcloud-db.workspace = true
 stuffcloud-mail.workspace = true
+stuffcloud-oidc.workspace = true
 stuffcloud-passkey.workspace = true
 time.workspace = true
 tokio.workspace = true
+tokio-rustls.workspace = true
 tower.workspace = true
 tower-http.workspace = true
 tracing.workspace = true
@@ -37,11 +45,18 @@ zeroize.workspace = true
 # Integration tests sign real passkey ceremonies (crates/passkey/tests/authenticator).
 base64.workspace = true
 ed25519-dalek.workspace = true
+getrandom = { workspace = true, features = ["sys_rng"] }
+hmac.workspace = true
 p256.workspace = true
 proptest.workspace = true
 # Integration tests make a write of the app fail from a second connection.
 rusqlite.workspace = true
+# A provider with a certificate, and one that signs real ID tokens (crates/oidc/tests/provider).
+rand_core.workspace = true
+rcgen.workspace = true
+rsa.workspace = true
 tempfile.workspace = true
+url.workspace = true
 # Integration tests hold back the body of a request on a socket of their own.
 tokio = { workspace = true, features = ["io-util"] }
 

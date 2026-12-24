@@ -33,8 +33,10 @@ use serde_json::Value;
 use stuffcloud_core::policy::{self, Decision, Denial, Requirement, Subject, grant};
 use stuffcloud_core::scope::Permission;
 use stuffcloud_core::session::Role;
-use stuffcloud_db::auth::{ACCESS_DENIED, actor, token_actor};
-use stuffcloud_db::{Database, PASSKEY_COUNTER_REGRESSED, PASSKEY_KIND};
+use stuffcloud_db::auth::{ACCESS_DENIED, USER_KIND, actor, token_actor};
+use stuffcloud_db::{
+    Database, IDENTITY_KIND, LOGIN_REFUSED_LAST_ADMIN, PASSKEY_COUNTER_REGRESSED, PASSKEY_KIND,
+};
 use utoipa::openapi::OpenApi as Document;
 
 use crate::auth::{Authentication, note_rejection};
@@ -341,6 +343,12 @@ pub(crate) enum Attempt {
     NewPasskey,
     /// A new passkey that is registered already, here or for another account.
     ExistingPasskey,
+    /// A step-up through the provider that was refused, or that another person answered.
+    StepUpProvider,
+    /// A link with an account of the provider that was refused.
+    LinkProvider,
+    /// A link with an account of the provider that belongs to another account here.
+    LinkedProvider,
 }
 
 impl Attempt {
@@ -352,6 +360,9 @@ impl Attempt {
             Self::PasswordChange => ("session", "password:wrong_password"),
             Self::NewPasskey => (PASSKEY_KIND, "add:passkey_failed"),
             Self::ExistingPasskey => (PASSKEY_KIND, "add:passkey_exists"),
+            Self::StepUpProvider => ("session", "step_up:provider_failed"),
+            Self::LinkProvider => (IDENTITY_KIND, "link:provider_failed"),
+            Self::LinkedProvider => (IDENTITY_KIND, "link:provider_taken"),
         }
     }
 }
@@ -383,6 +394,21 @@ pub(crate) async fn audit_counter(state: &AppState, user_id: i64, passkey_id: i6
             action: PASSKEY_COUNTER_REGRESSED,
             kind: PASSKEY_KIND,
             key: passkey_id.to_string(),
+        };
+        write_admitted(state, key, row).await;
+    }
+}
+
+/// Writes to the audit log that a login through the provider was refused, because the groups would have
+/// taken the role from the last usable admin (ADR 0043): once a minute.
+pub(crate) async fn audit_refused_last_admin(state: &AppState, user_id: i64) {
+    let key = (user_id, None, LOGIN_REFUSED_LAST_ADMIN, None);
+    if admit_denial(state, key) {
+        let row = Row {
+            actor: actor(user_id),
+            action: LOGIN_REFUSED_LAST_ADMIN,
+            kind: USER_KIND,
+            key: user_id.to_string(),
         };
         write_admitted(state, key, row).await;
     }

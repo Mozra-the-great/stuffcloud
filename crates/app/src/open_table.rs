@@ -1,0 +1,104 @@
+//! What a client began and has to finish soon (a passkey ceremony, a login through the provider): a bounded
+//! table in memory. Whatever is taken out is gone, so it works once; see [`crate::ceremonies`] for the
+//! rules, whose tests also cover this table.
+
+use std::sync::{Mutex, MutexGuard, PoisonError};
+
+use stuffcloud_db::TokenHash;
+
+/// Whether two owners share a number of places, and how many.
+pub(crate) type Share<K> = (fn(&K, &K) -> bool, usize);
+
+/// Something open.
+#[derive(Debug)]
+pub(crate) struct Entry<K, V> {
+    /// The hash of the secret it is found by.
+    pub(crate) token: TokenHash,
+    /// Whose it is.
+    pub(crate) owner: K,
+    /// Unix milliseconds.
+    pub(crate) opened_at: i64,
+    /// What was begun.
+    pub(crate) value: V,
+}
+
+/// Whether something opened at `opened_at` can be finished at `now`; not when it seems to be from the
+/// future (the clock was set back).
+fn is_open(opened_at: i64, now: i64, ttl_ms: i64) -> bool {
+    (0..ttl_ms).contains(&now.saturating_sub(opened_at))
+}
+
+/// What the owners of one kind have open, oldest first.
+#[derive(Debug)]
+pub(crate) struct Table<K: 'static, V> {
+    entries: Mutex<Vec<Entry<K, V>>>,
+    shares: &'static [Share<K>],
+    capacity: usize,
+    ttl_ms: i64,
+}
+
+impl<K, V> Table<K, V> {
+    /// A table of at most `capacity` entries, each open for `ttl_ms`.
+    pub(crate) const fn new(shares: &'static [Share<K>], capacity: usize, ttl_ms: i64) -> Self {
+        Self {
+            entries: Mutex::new(Vec::new()),
+            shares,
+            capacity,
+            ttl_ms,
+        }
+    }
+
+    pub(crate) fn lock(&self) -> MutexGuard<'_, Vec<Entry<K, V>>> {
+        self.entries.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Opens one, after dropping the expired ones and those of the owners that `is_over`.
+    pub(crate) fn open(&self, new: Entry<K, V>, is_over: impl Fn(&K) -> bool) {
+        let mut entries = self.lock();
+        entries.retain(|entry| {
+            is_open(entry.opened_at, new.opened_at, self.ttl_ms) && !is_over(&entry.owner)
+        });
+        let crowded = self.shares.iter().find_map(|(same, places)| {
+            let mut own = (0..)
+                .zip(entries.iter())
+                .filter_map(|(at, entry): (usize, _)| same(&entry.owner, &new.owner).then_some(at));
+            let oldest = own.next()?;
+            (own.count().saturating_add(1) >= *places).then_some(oldest)
+        });
+        let oldest = crowded.or_else(|| (entries.len() >= self.capacity).then_some(0));
+        if let Some(oldest) = oldest {
+            let _evicted = entries.remove(oldest);
+        }
+        entries.push(new);
+    }
+
+    /// Takes an open one out: it cannot be finished again.
+    pub(crate) fn take(&self, token: &TokenHash, now: i64) -> Option<Entry<K, V>> {
+        let mut entries = self.lock();
+        let at = entries.iter().position(|entry| entry.token == *token)?;
+        let entry = entries.remove(at);
+        is_open(entry.opened_at, now, self.ttl_ms).then_some(entry)
+    }
+
+    /// Puts one back that was taken a moment ago, as old as it was, if there is room.
+    pub(crate) fn put_back(&self, entry: Entry<K, V>) {
+        let mut entries = self.lock();
+        if entries.len() < self.capacity {
+            let at = entries.partition_point(|other| other.opened_at <= entry.opened_at);
+            entries.insert(at, entry);
+        }
+    }
+
+    /// Forgets those nobody finished in time; returns how many.
+    pub(crate) fn sweep(&self, now: i64) -> usize {
+        let mut entries = self.lock();
+        let before = entries.len();
+        entries.retain(|entry| is_open(entry.opened_at, now, self.ttl_ms));
+        before.saturating_sub(entries.len())
+    }
+
+    /// How many are open or not swept yet.
+    pub(crate) fn len(&self) -> usize {
+        self.lock().len()
+    }
+}

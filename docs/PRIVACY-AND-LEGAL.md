@@ -79,7 +79,7 @@ These are all of them. The tests fail when the app uses one that is not on the p
 | `stuffcloud.locale` | `localStorage` | when somebody picks a language | deleted in the browser |
 | `stuffcloud.season-decorations` | `localStorage` | when somebody uses the switch of the decoration | deleted in the browser |
 | `stuffcloud.tools-off` | `localStorage` | at the first visit | deleted in the browser |
-| `stuffcloud.provider-next` | `sessionStorage`: the page to go on to | when somebody begins to sign in through the provider | the way back, or the tab is closed |
+| `stuffcloud.provider-trip` | `sessionStorage`: why the browser goes to the provider (sign in, link the account, confirm), and the page to go on to | when somebody goes to the provider for one of these | the way back, or the tab is closed |
 | `stuffcloud-<build>` | cache of the service worker: the files of the app | at the first visit | the next version |
 
 A consent banner asks for permission to store or read something that the visitor's request does not need. The facts here:

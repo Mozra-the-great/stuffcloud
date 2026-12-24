@@ -19,7 +19,8 @@
     "lighthouse": "node scripts/lighthouse.ts",
     "new-tool": "node scripts/new-tool.ts",
     "e2e:build": "vite build --config e2e/vite.config.ts",
-    "e2e": "playwright test --config e2e/playwright.config.ts"
+    "e2e": "playwright test --config e2e/playwright.config.ts",
+    "e2e:serving": "playwright test --config e2e/serving/playwright.config.ts"
   },
   "dependencies": {
     "@jsquash/avif": "2.1.1",

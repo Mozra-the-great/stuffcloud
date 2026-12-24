@@ -34,6 +34,21 @@ The test-only tools live in `e2e/app/tools/`, outside `src/tools`, so they are n
 app (the source scan of `tests/tool-rules.test.ts` and the rule that generic components go to kern, #121, do not apply to them).
 Their texts are in `e2e/app/messages.ts`.
 
+## Hosted sites against the real Caddy
+
+`e2e/serving/` is a suite of its own: it needs no build of the app but a Caddy and Python 3.11 (Linux, WSL).
+`tests/serving/browser_stack.py` starts Caddy with `docker/caddy/serving.caddy`, made-up sites below `sites.localhost` and TLS, and
+the specs try what a site must not be able to do: read or frame the app or another site, touch the cookie of the app, install a
+service worker, run a script without an account, skip the warning page.
+
+```sh
+STUFFCLOUD_CADDY=/path/to/caddy pnpm --filter @stuffcloud/web e2e:serving
+```
+
+In CI it is a step of the job `dev-stack`, which has the image with Caddy; it runs in about 15 seconds. A new refusal gets a
+counterpart that works in the same test (the app installs its service worker, a site loads its own picture), so that it
+cannot pass because the browser refused for another reason.
+
 ## Rules for every spec
 
 - Import `test` and `expect` from `../support/fixtures.ts`. Two things then happen on their own:

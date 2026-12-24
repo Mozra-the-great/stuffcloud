@@ -131,7 +131,8 @@ compose.dev.yml local dev stack (Caddy, app, Mailpit; `edge` joins with H-19); d
                 Caddyfile.dev, serving.caddy (generated: what Caddy serves and with which headers, ADR 0049), sites/ (three made-up sites), Dockerfile (web build baked in); .env.example
 compose.authentik.yml  the login against a real authentik (app, authentik, its database, a proxy; no way out, secrets made for the run); docker/authentik/
                 blueprints, Caddyfile, bootstrap.json; driven by scripts/ci/authentik_login.py (docs/OIDC.md)
-tests/serving/  headers, content types and isolation of the serving layer against a real Caddy (Python, job `dev-stack`)
+tests/serving/  headers, content types and isolation of the serving layer against a real Caddy (Python, job `dev-stack`); browser_stack.py: the same Caddy over TLS for
+                web/apps/web/e2e/serving/ (Playwright, `pnpm --filter @stuffcloud/web e2e:serving`: isolation, service workers and the warning page in both browsers)
 docs/           SPEC.md, ACCOUNT-DATA.md (what is stored about an account, table by table; a test compares it), ACCESSIBILITY.md (a11y gate, keyboard map), adr/ (architecture decision
                 records), api/ (openapi.json generated from `app`, problems.md: the problem types),
                 security/hosting.md (threat model, header sets and content-type table; a change there changes code and tests in the same PR),

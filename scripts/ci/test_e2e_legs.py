@@ -117,5 +117,26 @@ class E2eLegs(unittest.TestCase):
                 self.assertIsNone(LEFT_OUT.search(path.read_text(encoding="utf-8")))
 
 
+class ServingSuite(unittest.TestCase):
+    """The hosted sites in the browsers (e2e/serving, #47): one step of the job `dev-stack`."""
+
+    def test_it_runs_whole_in_both_browsers(self) -> None:
+        workflow = WORKFLOW.read_text(encoding="utf-8")
+        self.assertEqual(workflow.count("        run: pnpm --filter @stuffcloud/web e2e:serving\n"), 1)
+        package = (E2E.parent / "package.json").read_text(encoding="utf-8")
+        self.assertIn('"e2e:serving": "playwright test --config e2e/serving/playwright.config.ts"', package)
+        config = (E2E / "serving" / "playwright.config.ts").read_text(encoding="utf-8")
+        self.assertEqual(re.findall(r"\bname: '([^']+)'", config), BROWSERS)
+        self.assertIsNone(FILTER.search(config))
+        self.assertIn("retries: 0,", config)
+
+    def test_no_spec_leaves_a_test_out(self) -> None:
+        specs = list((E2E / "serving").glob("*.spec.ts"))
+        self.assertTrue(specs)
+        for path in specs:
+            with self.subTest(spec=path.name):
+                self.assertIsNone(LEFT_OUT.search(path.read_text(encoding="utf-8")))
+
+
 if __name__ == "__main__":
     unittest.main()

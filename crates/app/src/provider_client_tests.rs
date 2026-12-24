@@ -107,6 +107,13 @@ impl Server {
         Self::start(Some(answer.as_bytes().to_vec()), None).await
     }
 
+    /// Waits until there were `number` connections.
+    async fn connected(&self, number: usize) {
+        while self.connections.load(Ordering::SeqCst) < number {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    }
+
     fn at(&self, path: &str) -> String {
         format!("{}{path}", self.origin)
     }
@@ -289,23 +296,44 @@ async fn nobody_there_is_an_error() {
     assert_eq!(result.unwrap_err(), CallError::Connect);
 }
 
-/// Four at a time, and the wait for a turn counts.
+/// Four at a time; the others wait for their turn, and one that is given up makes room.
 #[tokio::test]
-async fn a_silent_provider_holds_few_connections_and_not_for_long() {
+async fn a_silent_provider_holds_few_connections() {
+    let server = Server::start(None, None).await;
+    let client = ProviderClient::with_limits(LONG, Vec::new());
+    let address = server.at("/a");
+    let call = || client.get(&server.origin, &address, 10);
+    let six = async { tokio::join!(call(), call(), call(), call(), call(), call()) };
+    tokio::select! {
+        _answers = six => panic!("the server never answers"),
+        () = async {
+            server.connected(AT_ONCE).await;
+            // Time enough for one more, if there were a turn for it.
+            tokio::time::sleep(SHORT).await;
+        } => {}
+    }
+    assert_eq!(server.connections.load(Ordering::SeqCst), AT_ONCE);
+    // The turns are free again.
+    tokio::select! {
+        _answer = call() => panic!("the server never answers"),
+        () = server.connected(AT_ONCE + 1) => {}
+    }
+}
+
+/// The time for a request is over at some point, and the wait for a turn counts.
+#[tokio::test]
+async fn a_silent_provider_holds_nobody_for_long() {
     let server = Server::start(None, None).await;
     let client = ProviderClient::with_limits(SHORT, Vec::new());
     let address = server.at("/a");
     let call = || client.get(&server.origin, &address, 10);
-    let results = tokio::join!(call(), call(), call(), call(), call(), call());
-    let results: [_; 6] = results.into();
-    for result in results {
-        assert_eq!(result.unwrap_err(), CallError::Timeout);
-    }
-    let first = server.connections.load(Ordering::SeqCst);
-    assert_eq!(first, AT_ONCE);
-    // The turns are free again.
     assert_eq!(call().await.unwrap_err(), CallError::Timeout);
-    assert_eq!(server.connections.load(Ordering::SeqCst), AT_ONCE + 1);
+    let before = server.connections.load(Ordering::SeqCst);
+    let turns = client.turns.acquire_many(4).await.unwrap();
+    assert_eq!(client.turns.available_permits(), 0);
+    assert_eq!(call().await.unwrap_err(), CallError::Timeout);
+    assert_eq!(server.connections.load(Ordering::SeqCst), before);
+    drop(turns);
 }
 
 #[tokio::test]

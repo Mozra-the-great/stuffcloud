@@ -49,6 +49,10 @@ only what it has itself (A-08, ADR 0023, ADR 0046).
 | DELETE | `/api/v1/account` | `account:write` with step-up |
 | GET | `/api/v1/account` | `account:read` |
 | POST | `/api/v1/account/export` | `account:write` with step-up |
+| GET | `/api/v1/account/identities` | `account:read` |
+| POST | `/api/v1/account/identities` | session |
+| POST | `/api/v1/account/identities/options` | `account:write` with step-up |
+| DELETE | `/api/v1/account/identities/{id}` | `account:write` with step-up |
 | GET | `/api/v1/account/passkeys` | `account:read` |
 | POST | `/api/v1/account/passkeys` | session |
 | POST | `/api/v1/account/passkeys/options` | `account:write` with step-up |
@@ -86,6 +90,9 @@ only what it has itself (A-08, ADR 0023, ADR 0046).
 | POST | `/api/v1/admin/users/{login}/tokens/{name}/rotate` | `admin:tokens:write`, with step-up for a session |
 | POST | `/api/v1/auth/login` | public |
 | POST | `/api/v1/auth/login/second-factor` | public |
+| POST | `/api/v1/auth/oidc` | public |
+| POST | `/api/v1/auth/oidc/account` | public |
+| POST | `/api/v1/auth/oidc/options` | public |
 | POST | `/api/v1/auth/passkey` | public |
 | POST | `/api/v1/auth/passkey/options` | public |
 | POST | `/api/v1/auth/password-reset` | public |
@@ -95,6 +102,8 @@ only what it has itself (A-08, ADR 0023, ADR 0046).
 | GET | `/api/v1/auth/session` | public |
 | DELETE | `/api/v1/auth/sessions` | session |
 | POST | `/api/v1/auth/step-up` | session |
+| POST | `/api/v1/auth/step-up/oidc` | session |
+| POST | `/api/v1/auth/step-up/oidc/options` | session |
 | POST | `/api/v1/auth/step-up/passkey` | session |
 | POST | `/api/v1/auth/step-up/passkey/options` | session |
 | GET | `/api/v1/features` | public |
@@ -102,6 +111,9 @@ only what it has itself (A-08, ADR 0023, ADR 0046).
 | DELETE | `/api/v1/settings/appearance` | `admin:settings:write` |
 | GET | `/api/v1/settings/appearance` | public |
 | PUT | `/api/v1/settings/appearance` | `admin:settings:write` |
+| DELETE | `/api/v1/settings/oidc` | `admin:settings:write` with step-up |
+| GET | `/api/v1/settings/oidc` | `admin:settings:read` |
+| PUT | `/api/v1/settings/oidc` | `admin:settings:write` with step-up |
 | DELETE | `/api/v1/settings/reserved-names` | `admin:settings:write` |
 | GET | `/api/v1/settings/reserved-names` | public |
 | PUT | `/api/v1/settings/reserved-names` | `admin:settings:write` |

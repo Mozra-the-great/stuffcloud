@@ -2,9 +2,13 @@
 //! proposed login names.
 
 use proptest::prelude::*;
+use stuffcloud_core::account::Login;
+use stuffcloud_core::body::parse_action;
 use stuffcloud_core::csrf::Scheme;
 use stuffcloud_core::oidc::{GroupRole, Oidc, ProviderUrl, Provisioning, login_name};
+use stuffcloud_core::oidc_login::{MAX_CODE_LEN, ProviderAccountRequest, ProviderAnswer};
 use stuffcloud_core::session::Role;
+use stuffcloud_core::token::Token;
 
 fn role() -> impl Strategy<Value = Role> {
     prop_oneof![Just(Role::User), Just(Role::Moderator), Just(Role::Admin)]
@@ -87,5 +91,40 @@ proptest! {
             let lower = name.to_ascii_lowercase();
             prop_assert_eq!(Some(login.as_str()), lower.split('@').next());
         }
+    }
+
+    /// What a browser brings back from a provider is bounded and printable, or refused.
+    #[test]
+    fn an_accepted_answer_can_be_sent_on(
+        state in "[0-9a-f]{64}|[0-9a-fA-F ]{60,66}",
+        code in "[ -~]{0,20}|\\PC{0,8}",
+        iss in prop::option::of("[ -~]{0,20}|\\PC{0,8}"),
+    ) {
+        let body = serde_json::json!({"state": state, "code": code, "iss": iss}).to_string();
+        let printable = |text: &str| !text.is_empty() && text.bytes().all(|byte| (0x20..0x7f).contains(&byte));
+        let right = Token::parse(state.as_bytes()).is_ok()
+            && printable(&code)
+            && iss.as_deref().is_none_or(printable);
+        match parse_action::<ProviderAnswer>(body.as_bytes()) {
+            Ok(answer) => {
+                prop_assert!(right);
+                prop_assert_eq!((answer.state, answer.code, answer.iss), (state, code, iss));
+            }
+            Err(_refused) => prop_assert!(!right),
+        }
+    }
+
+    #[test]
+    fn a_long_code_is_refused(length in MAX_CODE_LEN.saturating_sub(2)..MAX_CODE_LEN.saturating_add(3)) {
+        let code = "c".repeat(length);
+        let body = serde_json::json!({"state": "0".repeat(64), "code": code}).to_string();
+        prop_assert_eq!(parse_action::<ProviderAnswer>(body.as_bytes()).is_ok(), length <= MAX_CODE_LEN);
+    }
+
+    #[test]
+    fn a_chosen_name_is_a_login_name(login in "[a-z0-9._-]{0,34}|\\PC{0,8}") {
+        let body = serde_json::json!({"ticket": "0".repeat(64), "login": login}).to_string();
+        let read = parse_action::<ProviderAccountRequest>(body.as_bytes());
+        prop_assert_eq!(read.is_ok(), Login::parse(&login).is_ok());
     }
 }

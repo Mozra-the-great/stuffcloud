@@ -376,27 +376,28 @@ describe('toValue: the properties it makes', () => {
 
 describe('paths: positions and segments', () => {
   const text = '{"a": 1, "b": [10, 20], "c": {"d": null}}';
-  const root = node(text);
+  // Read in each test: what runs while the file loads makes Stryker run every test for each mutant (#381).
+  const root = (): JsonNode => node(text);
   const at = (needle: string, shift = 0): number => text.indexOf(needle) + shift;
 
   it('reaches a value from its first to its last character and the offset right behind it', () => {
     // 10 is at 15..17: its path holds from the first digit to the comma behind it.
-    expect(pathAt(root, at('10'))).toEqual(['b', 0]);
-    expect(pathAt(root, at('10', 1))).toEqual(['b', 0]);
-    expect(pathAt(root, at('10', 2))).toEqual(['b', 0]);
-    expect(pathAt(root, at('20', 2))).toEqual(['b', 1]);
-    expect(pathAt(root, at('1,'))).toEqual(['a']);
-    expect(pathAt(root, at('1,', 1))).toEqual(['a']);
+    expect(pathAt(root(), at('10'))).toEqual(['b', 0]);
+    expect(pathAt(root(), at('10', 1))).toEqual(['b', 0]);
+    expect(pathAt(root(), at('10', 2))).toEqual(['b', 0]);
+    expect(pathAt(root(), at('20', 2))).toEqual(['b', 1]);
+    expect(pathAt(root(), at('1,'))).toEqual(['a']);
+    expect(pathAt(root(), at('1,', 1))).toEqual(['a']);
   });
 
   it('reaches a member from its key to the end of its value', () => {
-    expect(pathAt(root, at('"a"'))).toEqual(['a']);
-    expect(pathAt(root, at('"a"', 1))).toEqual(['a']);
-    expect(pathAt(root, at('"b"'))).toEqual(['b']);
-    expect(pathAt(root, at('"b"', 2))).toEqual(['b']);
-    expect(pathAt(root, at('"d"'))).toEqual(['c', 'd']);
+    expect(pathAt(root(), at('"a"'))).toEqual(['a']);
+    expect(pathAt(root(), at('"a"', 1))).toEqual(['a']);
+    expect(pathAt(root(), at('"b"'))).toEqual(['b']);
+    expect(pathAt(root(), at('"b"', 2))).toEqual(['b']);
+    expect(pathAt(root(), at('"d"'))).toEqual(['c', 'd']);
     // Between two members it is the object that holds them.
-    expect(pathAt(root, at(', "b"', 1))).toEqual([]);
+    expect(pathAt(root(), at(', "b"', 1))).toEqual([]);
   });
 
   it('puts an offset on a key that holds an object or array at the member, not inside it', () => {

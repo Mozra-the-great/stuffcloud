@@ -46,7 +46,7 @@ test.describe('signing in through a provider', () => {
     await open(page, '/login', 'Sign in');
     await expect(page.getByRole('link', { name: 'Forgot your password?' })).toBeVisible();
     expect(api.operations()).toContain('GET /features');
-    await expect(page.getByText('Or through the sign-in service of this server:')).toHaveCount(0);
+    await expect(page.getByText('Or through the sign-in provider of this server:')).toHaveCount(0);
   });
 
   test('the way there and back, with the keyboard alone', async ({ page, api, a11y }, testInfo) => {
@@ -121,7 +121,7 @@ test.describe('signing in through a provider', () => {
     api.plan('POST /auth/oidc/options', problem(503, 'provider-unavailable'));
     await open(page, '/login', 'Sign in');
     await button(page, PROVIDER).click();
-    await expect(alert(page)).toContainText('The sign-in service does not answer.');
+    await expect(alert(page)).toContainText('The sign-in provider does not answer.');
     await expect(button(page, PROVIDER)).toBeFocused();
     await a11y.check(page, 'provider silent');
   });

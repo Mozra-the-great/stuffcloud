@@ -73,7 +73,7 @@ describe('the button on the login page', () => {
       server.on(FEATURES, step);
     });
     await settle();
-    expect(screen.queryByText('Or through the sign-in service of this server:')).toBeNull();
+    expect(screen.queryByText('Or through the sign-in provider of this server:')).toBeNull();
     expect(button('Sign in')).toBeTruthy();
   });
 
@@ -87,16 +87,16 @@ describe('the button on the login page', () => {
       'stuffcloud.provider-next': '/account/tokens',
     });
     // The page stays as it is until the browser has gone, and is usable when it comes back to it.
-    expect(screen.getByText('Going to the sign-in service')).toBeTruthy();
+    expect(screen.getByText('Going to the sign-in provider')).toBeTruthy();
     window.dispatchEvent(new Event('pageshow'));
     await waitFor(() => {
-      expect(screen.queryByText('Going to the sign-in service')).toBeNull();
+      expect(screen.queryByText('Going to the sign-in provider')).toBeNull();
     });
   });
 
   it.each([
-    [problem(409, 'oidc-not-configured'), /does not use a sign-in service any more/],
-    [problem(503, 'provider-unavailable'), /The sign-in service does not answer\./],
+    [problem(409, 'oidc-not-configured'), /does not use a sign-in provider any more/],
+    [problem(503, 'provider-unavailable'), /The sign-in provider does not answer\./],
     ['lost' as const, /The server does not answer/],
     [problem(429, 'too-many-requests', { 'retry-after': '5' }), /Wait 5 seconds/],
   ])('says what went wrong and keeps the focus (%#)', async (step, text) => {
@@ -171,8 +171,8 @@ describe('the way back', () => {
 
   it.each([
     [problem(401, 'invalid-credentials'), /^This sign-in was not accepted\./],
-    [problem(409, 'oidc-not-configured'), /^This server does not use a sign-in service/],
-    [problem(503, 'provider-unavailable'), /^The sign-in service does not answer this server/],
+    [problem(409, 'oidc-not-configured'), /^This server does not use a sign-in provider/],
+    [problem(503, 'provider-unavailable'), /^The sign-in provider does not answer this server/],
     [problem(403, 'forbidden'), /^The server refused the request\. Start again\.$/],
   ])('ends with a reason and the way to the sign-in (%#)', async (step, text) => {
     keepNext('/account/tokens');
@@ -340,7 +340,7 @@ describe('the way back', () => {
 
     it.each([
       [problem(401, 'invalid-credentials'), /^This sign-in has ended: it lasts ten minutes/],
-      [problem(409, 'oidc-not-configured'), /does not use a sign-in service any more/],
+      [problem(409, 'oidc-not-configured'), /does not use a sign-in provider any more/],
       [problem(403, 'forbidden'), /^The server refused the request/],
     ])('ends with a reason, and the focus is on the title (%#)', async (step, text) => {
       const { user } = await ask((server) => {

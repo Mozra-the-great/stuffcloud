@@ -78,6 +78,7 @@ export const en = {
     one: '{count} note about a change to the ways to sign in',
     other: '{count} notes about changes to the ways to sign in',
   },
+  'data.goes.sites': { one: '{count} site', other: '{count} sites' },
   'data.goes.invited': 'Invitations to this e-mail address, if there are any',
   'data.goes.tokenTable': 'These API tokens stop working',
   'data.stays.audit':
@@ -86,6 +87,8 @@ export const en = {
     'Backups of the operator: the account stays in them until the operator deletes them.',
   'data.stays.file':
     'Remains in the free space of the database file. The server overwrites them, usually after about 10 minutes, sometimes after a good hour.',
+  'data.stays.siteNames':
+    'Names that were chosen for sites: nobody can take them for 90 days. They lead to nobody then.',
   'data.stays.services':
     'These service accounts and their API tokens, even if this account made them: {logins}',
   'data.last.title': 'Not possible yet: you are the last admin',
@@ -191,6 +194,7 @@ export const de: Record<keyof typeof en, Message> = {
     one: '{count} Notiz über eine Änderung an der Anmeldung',
     other: '{count} Notizen über Änderungen an der Anmeldung',
   },
+  'data.goes.sites': { one: '{count} gehostete Seite', other: '{count} gehostete Seiten' },
   'data.goes.invited': 'Einladungen an diese E-Mail-Adresse, falls es welche gibt',
   'data.goes.tokenTable': 'Diese API-Tokens funktionieren dann nicht mehr',
   'data.stays.audit':
@@ -199,6 +203,8 @@ export const de: Record<keyof typeof en, Message> = {
     'Sicherungskopien des Betreibers: Darin bleibt das Konto, bis der Betreiber sie löscht.',
   'data.stays.file':
     'Reste im freien Platz der Datenbankdatei. Der Server überschreibt sie, meist nach etwa 10 Minuten, manchmal erst nach gut einer Stunde.',
+  'data.stays.siteNames':
+    'Selbst gewählte Namen von Seiten: 90 Tage lang kann sie niemand nehmen. Sie führen dann zu niemandem mehr.',
   'data.stays.services':
     'Diese Dienstkonten und ihre API-Tokens, auch wenn dieses Konto sie erstellt hat: {logins}',
   'data.last.title': 'Das geht noch nicht: Du bist der letzte Admin',

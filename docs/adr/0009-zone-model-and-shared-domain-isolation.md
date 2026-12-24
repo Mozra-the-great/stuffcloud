@@ -143,7 +143,8 @@ site headers, `edge`) are unchanged. Each site is still its own origin.
   until answered).
 - Transport between the tunnel connector and the tunnel listener (plain HTTP on an internal
   network or TLS with an origin certificate) is decided in H-03
-  ([#47](https://github.com/Mozra-the-great/stuffcloud/issues/47)).
+  ([#47](https://github.com/Mozra-the-great/stuffcloud/issues/47)): plain HTTP,
+  [ADR 0049](0049-how-caddy-learns-which-sites-exist.md).
 - The exact policy defaults and the admin UI are built in H-02
   ([#46](https://github.com/Mozra-the-great/stuffcloud/issues/46)); the mockup `AO` in
   `docs/design/` still shows one visibility per zone and is updated there.

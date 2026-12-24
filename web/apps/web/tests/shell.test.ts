@@ -6,7 +6,7 @@ import {
   setThemeTexts,
   sharedAnnouncer,
 } from '@mozra-the-great/kern';
-import { render, screen, within } from '@testing-library/svelte';
+import { cleanup, render, screen, within } from '@testing-library/svelte';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Router } from '../src/app/router/router.svelte.ts';
@@ -54,6 +54,23 @@ describe('layout', () => {
     expect(within(footer).getByRole('link', { name: 'Source' }).getAttribute('href')).toMatch(
       /^https:\/\/github\.com\//,
     );
+  });
+
+  it('links to the pages about the server from the footer of every page (A-12)', async () => {
+    for (const [path, name] of [
+      ['/', 'Your stuff, in your cloud.'],
+      ['/tools', 'Tools'],
+      ['/nowhere', 'Nothing here'],
+    ] as const) {
+      renderShell(path);
+      await heading(name);
+      const links = within(must(screen.getAllByRole('contentinfo').at(-1))).getAllByRole('link');
+      expect(links.map((link) => link.getAttribute('href')).slice(0, 2)).toEqual([
+        '/privacy',
+        '/imprint',
+      ]);
+      cleanup();
+    }
   });
 
   it('makes the skip link the first tab stop and moves focus to main without touching the URL', async () => {

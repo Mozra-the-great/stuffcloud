@@ -20,6 +20,7 @@ export default defineConfig({
         'scripts/scaffold.ts',
         'scripts/perf-budget.ts',
         'scripts/lighthouse-scores.ts',
+        'scripts/app-headers.ts',
         'scripts/static-server.ts',
         'scripts/service-worker.ts',
         'bench/**/*.ts',

@@ -498,7 +498,7 @@ Connection: close
                 "GET /api/v1/features HTTP/1.1\r\nHost: stuff.localhost\r\nConnection: close\r\n\r\n",
             );
             assert!(
-                answer.contains(r#"{"mail":false,"password_min_length":12,"passkeys":true}"#),
+                answer.contains(r#"{"mail":false,"password_min_length":12,"passkeys":true,"retention":{"audit_log_days":365,"session_idle_minutes":480,"session_max_minutes":10080}}"#),
                 "{answer}"
             );
             let (code, lines) = stop(app);

@@ -108,6 +108,14 @@ export const APPEARANCE_SETTING = '/api/v1/settings/appearance';
 /** The other one (ADR 0038): the settings group `tools`, which tools are switched off. The same rules hold. */
 export const TOOLS_SETTING = '/api/v1/settings/tools';
 
+/**
+ * The two public pages about the server (A-12, ADR 0044) and what they read: the operator's texts and the
+ * periods. Fixed `GET`s like the two above, and only from these pages (`isLegalRead`).
+ */
+export const LEGAL_PAGES: readonly string[] = ['/privacy', '/imprint'];
+export const LEGAL_SETTING = '/api/v1/settings/legal';
+export const FEATURES = '/api/v1/features';
+
 /** The API of the app. */
 export const API_PREFIX = '/api/v1/';
 
@@ -141,6 +149,7 @@ export const ACCOUNT_PAGES: readonly string[] = [
   '/admin/tokens',
   '/admin/token-limits',
   '/admin/tools',
+  '/admin/legal',
   '/admin/audit',
   '/admin/season',
 ];
@@ -364,6 +373,20 @@ function isAccountCall(request: RecordedRequest, url: URL, appOrigin: string): b
   );
 }
 
+/** Whether one of `LEGAL_PAGES` reads what it shows; the method, body and content rules still apply. */
+function isLegalRead(request: RecordedRequest, url: URL, appOrigin: string): boolean {
+  if (request.serviceWorker || request.resourceType !== 'fetch' || request.page === undefined) {
+    return false;
+  }
+  const page = new URL(request.page);
+  return (
+    page.origin === appOrigin &&
+    LEGAL_PAGES.includes(page.pathname) &&
+    (url.pathname === LEGAL_SETTING || url.pathname === FEATURES) &&
+    url.search === ''
+  );
+}
+
 function decoded(text: string): string {
   try {
     return decodeURIComponent(text);
@@ -381,7 +404,8 @@ function decoded(text: string): string {
  * - `path` / `query`: apart from the page itself (a document), a request is one of the app's own
  *   assets, `/assets/<file>` without a query string, so loading an asset cannot carry data; the
  *   offline worker adds three narrow exemptions (`exempt` above, ADR 0017), the shell two
- *   (the page's `fetch` of `APPEARANCE_SETTING` and of `TOOLS_SETTING`). The page itself may be any route but has no
+ *   (the page's `fetch` of `APPEARANCE_SETTING` and of `TOOLS_SETTING`), the pages `LEGAL_PAGES` two
+ *   (`isLegalRead`). The page itself may be any route but has no
  *   query string except `/tools?category=<id>` (`isAppAddress`);
  * - `content`: no needle (a piece of a watched file, in any encoding) in the URL, the headers
  *   or the body.
@@ -427,7 +451,11 @@ export function inspect(
         `a document request carries a query string of ${String(url.search.length)} characters`,
       );
     }
-  } else if (!accountCall && !exempt(request, url, navigations)) {
+  } else if (
+    !accountCall &&
+    !isLegalRead(request, url, appOrigin) &&
+    !exempt(request, url, navigations)
+  ) {
     if (!url.pathname.startsWith(ASSET_PREFIX)) {
       const sender = request.serviceWorker ? ', sent by the service worker' : '';
       add(

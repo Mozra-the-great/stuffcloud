@@ -1,11 +1,16 @@
 <script lang="ts">
   import { t } from '../i18n/index.ts';
+  import { IMPRINT_PATH, PRIVACY_PATH } from '../legal/paths.ts';
   import { APP_NAME, SOURCE_URL } from './brand.ts';
 </script>
 
 <footer class="foot">
   <div>{APP_NAME} · {t('footer.tagline')}</div>
-  <span><a href={SOURCE_URL} rel="external noopener">{t('footer.source')}</a></span>
+  <span>
+    <a href={PRIVACY_PATH}>{t('footer.privacy')}</a>
+    <a href={IMPRINT_PATH}>{t('footer.imprint')}</a>
+    <a href={SOURCE_URL} rel="external noopener">{t('footer.source')}</a>
+  </span>
 </footer>
 
 <style>

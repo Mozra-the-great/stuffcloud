@@ -10,33 +10,17 @@
 #   :8080  LAN listener     the app address, the mail UI and every site of the site base
 #   :8090  tunnel listener  public sites only; not published on the host, reach it from inside
 #                           the container (README, "Local development stack")
-# Host names come from the environment (compose.dev.yml, `.env.example`).
+# Host names come from the environment (compose.dev.yml, `.env.example`). The sites are the three of
+# docker/caddy/sites until sites can be created (H-04, H-05). `edge` does not exist yet (H-19): its routes
+# answer 502.
 {
 	admin off
 	auto_https off
 	persist_config off
 }
 
-(headers_common) {
-	header {
-		X-Content-Type-Options nosniff
-		Referrer-Policy no-referrer
-		-Server
-	}
-}
-
-# Response headers of hosted sites (SPEC 8.5), here for the placeholder site: no scripts, no
-# framing, no indexing.
-(headers_site) {
-	header {
-		Content-Security-Policy "default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
-		Cross-Origin-Opener-Policy same-origin
-		X-Content-Type-Options nosniff
-		X-Robots-Tag noindex
-		Referrer-Policy no-referrer
-		-Server
-	}
-}
+# What stuffcloud serves and with which headers: generated, the same for every deployment (ADR 0049).
+import serving.caddy
 
 # Shows which cookies a request carried; dev-only helper for the cookie isolation check.
 (echo_cookie) {
@@ -55,9 +39,8 @@ http://127.0.0.1:8081 {
 
 # ── LAN listener ──────────────────────────────────────────────────────────────────────────
 
-# The app: the static web build, with the index fallback for deep links (ADR 0011 decision 3).
+# The app.
 http://{$STUFFCLOUD_APP_HOST}:8080 {
-	import headers_common
 	import echo_cookie
 
 	# Sets a host-only cookie on this origin; the site origin must never receive it.
@@ -68,79 +51,34 @@ http://{$STUFFCLOUD_APP_HOST}:8080 {
 		respond "A host-only cookie was set on {host}. Open /__dev/echo-cookie here and on a site origin to compare." 200
 	}
 
-	# The API (A-01): `app` answers every path below /api/ with JSON or RFC 9457 problem
-	# documents. Its probes and metrics (/healthz, /readyz, /metrics) are not routed from here.
-	handle /api/* {
-		reverse_proxy app:8000
-	}
-
-	handle {
-		root * /srv/app
-		encode zstd gzip
-
-		# Hashed build output: cache for good, and never fall back to the index (a missing
-		# asset is a 404, not a page of HTML).
-		@assets path /assets/*
-		handle @assets {
-			header Cache-Control "public, max-age=31536000, immutable"
-			file_server
-		}
-
-		# The offline service worker (ADR 0017): a fixed name at the root, so that its scope is the
-		# whole app. Never cached for long (the browser checks it for updates, and `no-cache` makes
-		# every cache in between ask the server too) and never the index fallback: a missing worker
-		# is a 404, which the app ignores.
-		@worker path /sw.js
-		handle @worker {
-			header Cache-Control no-cache
-			file_server
-		}
-
-		# Everything else is a route of the single-page app. (`try_files` takes no matcher of its
-		# own, hence the handle blocks.)
-		handle {
-			header Cache-Control no-cache
-			try_files {path} /index.html
-			file_server
-		}
-	}
+	# The page, its assets, the service worker and the API, with the headers of the app.
+	import stuffcloud_app /srv/app app:8000
 }
 
 # Mail catcher (Mailpit). SMTP is reachable as mailpit:1025 inside the stack.
 http://{$STUFFCLOUD_MAIL_HOST}:8080 {
-	import headers_common
+	header {
+		X-Content-Type-Options nosniff
+		Referrer-Policy no-referrer
+		-Server
+	}
 	reverse_proxy mailpit:8025
 }
 
-# Every name below the site base is a site. Until sites exist (H-04) each one shows the
-# placeholder page, so any random name works.
+# The sites, with the helper for the cookie check on every name below the site base.
 http://*.{$STUFFCLOUD_SITES_BASE}:8080 {
-	import headers_site
 	import echo_cookie
-
-	handle {
-		root * /srv/sites/placeholder
-		file_server
-	}
+	import stuffcloud_sites_lan /srv/sites /srv/routes edge:8001 {$STUFFCLOUD_APP_ORIGIN}
 }
 
-# Any other name, including the site base itself, is unknown.
+# Every other name.
 http://:8080 {
-	respond "Not found" 404
+	import stuffcloud_sites_lan /srv/sites /srv/routes edge:8001 {$STUFFCLOUD_APP_ORIGIN}
 }
 
 # ── Tunnel listener ───────────────────────────────────────────────────────────────────────
 
-# Stand-in for "a public site" until zones and per-site visibility exist (H-02, H-18):
-# `public.<site base>` is served here, every other name (internal sites, the app address,
-# unknown names) gets the same answer as a name that does not exist.
-http://public.{$STUFFCLOUD_SITES_BASE}:8090 {
-	import headers_site
-
-	root * /srv/sites/placeholder
-	file_server
-}
-
+# Public sites; an internal site, the app address and a name that does not exist get the same answer.
 http://:8090 {
-	respond "Not found" 404
+	import stuffcloud_sites_tunnel /srv/sites /srv/routes edge:8002
 }

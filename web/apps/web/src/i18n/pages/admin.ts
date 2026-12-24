@@ -80,6 +80,29 @@ export const en = {
     '1 to {max}. It holds for tokens that are created or changed from now on; the others keep their date.',
   'admin.tokens.invalid': 'Enter a whole number from 1 to {max}.',
   'admin.tokens.reset': 'Then a token with admin rights lives at most 90 days.',
+  'admin.legal.title': 'Imprint and privacy',
+  'admin.legal.about':
+    'Who runs this server, where to report misuse, and your part of the privacy page.',
+  'admin.legal.advice':
+    'stuffcloud describes on the privacy page what the software does. That is a template and no legal advice: what your server has to say depends on you and on the law that applies to you.',
+  'admin.legal.toImprint': 'Open the imprint',
+  'admin.legal.toPrivacy': 'Open the privacy page',
+  'admin.legal.missing': 'Still missing',
+  'admin.legal.missingHint': 'Visitors do not see that. The page just has no such part.',
+  'admin.legal.imprint': 'Who runs this server',
+  'admin.legal.imprintHint':
+    'Name, address, contact. Plain text, line breaks stay. Everybody can read it. At most {max} characters.',
+  'admin.legal.abuse': 'Address for reports of misuse',
+  'admin.legal.abuseHint': 'An e-mail address that somebody reads. Everybody can see it.',
+  'admin.legal.abuseInvalid': 'Enter one e-mail address, or leave the field empty.',
+  'admin.legal.additionsEn': 'Additions to the privacy page, English',
+  'admin.legal.additionsDe': 'Additions to the privacy page, German',
+  'admin.legal.additionsHint':
+    'What stuffcloud cannot know: the log of your web server, backups, your mail provider, legal bases. Plain text, at most {max} characters. With only one language, everybody sees that one.',
+  'admin.legal.textInvalid':
+    'Not possible: at most {max} characters, and no tabs or invisible characters.',
+  'admin.legal.notGiven': 'Not given',
+  'admin.legal.reset': 'Then your texts are deleted, and visitors no longer find them.',
   'admin.season.title': 'Season decoration',
   'admin.season.about': 'How this server looks on special days, for everybody.',
   'admin.season.choice': 'Decoration',
@@ -529,6 +552,29 @@ export const de: Readonly<Record<keyof typeof en, Message>> = {
     '1 bis {max}. Es gilt für Tokens, die ab jetzt erstellt oder geändert werden; die anderen behalten ihr Datum.',
   'admin.tokens.invalid': 'Gib eine ganze Zahl von 1 bis {max} ein.',
   'admin.tokens.reset': 'Dann lebt ein Token mit Admin-Rechten höchstens 90 Tage.',
+  'admin.legal.title': 'Impressum und Datenschutz',
+  'admin.legal.about':
+    'Wer diesen Server betreibt, wohin man Missbrauch meldet, und dein Teil der Datenschutzseite.',
+  'admin.legal.advice':
+    'Auf der Datenschutzseite beschreibt stuffcloud, was die Software tut. Das ist eine Vorlage und keine Rechtsberatung: Was dein Server sagen muss, hängt von dir und dem Recht ab, das für dich gilt.',
+  'admin.legal.toImprint': 'Impressum öffnen',
+  'admin.legal.toPrivacy': 'Datenschutzseite öffnen',
+  'admin.legal.missing': 'Fehlt noch',
+  'admin.legal.missingHint': 'Besucher sehen das nicht. Der Seite fehlt nur dieser Teil.',
+  'admin.legal.imprint': 'Wer diesen Server betreibt',
+  'admin.legal.imprintHint':
+    'Name, Anschrift, Kontakt. Reiner Text, Zeilenumbrüche bleiben. Alle können ihn lesen. Höchstens {max} Zeichen.',
+  'admin.legal.abuse': 'Adresse für Meldungen von Missbrauch',
+  'admin.legal.abuseHint': 'Eine E-Mail-Adresse, die jemand liest. Alle können sie sehen.',
+  'admin.legal.abuseInvalid': 'Gib eine E-Mail-Adresse ein oder lass das Feld leer.',
+  'admin.legal.additionsEn': 'Ergänzungen zur Datenschutzseite, Englisch',
+  'admin.legal.additionsDe': 'Ergänzungen zur Datenschutzseite, Deutsch',
+  'admin.legal.additionsHint':
+    'Was stuffcloud nicht wissen kann: das Protokoll deines Webservers, Sicherungen, dein Mail-Anbieter, Rechtsgrundlagen. Reiner Text, höchstens {max} Zeichen. Gibt es nur eine Sprache, sehen alle diese.',
+  'admin.legal.textInvalid':
+    'Nicht möglich: höchstens {max} Zeichen und keine Tabulatoren oder unsichtbaren Zeichen.',
+  'admin.legal.notGiven': 'Nicht angegeben',
+  'admin.legal.reset': 'Dann werden deine Texte gelöscht, und Besucher finden sie nicht mehr.',
   'admin.season.title': 'Saison-Dekoration',
   'admin.season.about': 'Wie dieser Server an besonderen Tagen aussieht, für alle.',
   'admin.season.choice': 'Dekoration',

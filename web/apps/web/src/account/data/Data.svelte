@@ -14,7 +14,15 @@
   import { ACCOUNT_PATH, ADMIN_PATH, DATA_PATH, LOGIN_PATH, loginPath } from '../paths.ts';
   import StepUp from '../second-factor/StepUp.svelte';
   import { sharedSession, type SessionStore } from '../session.ts';
-  import { askDeletion, copyName, deleteAccount, fateOf, fetchCopy, type Goes } from './data.ts';
+  import {
+    askDeletion,
+    copyName,
+    deleteAccount,
+    fateOf,
+    fetchCopy,
+    signedInAsAnother,
+    type Goes,
+  } from './data.ts';
   import Deletion from './Deletion.svelte';
 
   /** A copy of the own account, and its deletion (#41, ADR 0045). */
@@ -63,7 +71,9 @@
 
   /** The session is gone: by a deletion without an answer, or for another reason. */
   async function signedOut(): Promise<void> {
-    if (lost === undefined) {
+    // Somebody else is signed in by now: that ended the session, not the deletion, and the account was still there.
+    const switched = lost !== undefined && (await signedInAsAnother(session, lost.login));
+    if (lost === undefined || switched) {
       navigate(loginPath(DATA_PATH), { replace: true });
     } else {
       desk.clear();

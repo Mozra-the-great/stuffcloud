@@ -1120,8 +1120,8 @@ fn step() -> impl Strategy<Value = Step> {
     ]
 }
 
-proptest! {
-    #![proptest_config(crate::tests::database_cases(48))]
+crate::tests::database_proptest! {
+    #![cases(48)]
 
     /// Whatever admins, the operator and the people themselves do, in any order: a usable admin is
     /// left, nobody changes the own account, a disabled account has no way in, and a write that is

@@ -11,7 +11,7 @@ Greenfield project (public, GPL-3.0).
 Rust backend (Cargo workspace: `axum`, `tokio`, SQLite) + Svelte/Vite frontend
 (TypeScript strict), Caddy, Docker Compose. See `docs/SPEC.md` sections 4 and 14.
 Exists so far: `crates/core` (validation, no I/O), `crates/db` (SQLite, migrations),
-`crates/mail` (SMTP transport and message builder), `crates/passkey` (check of WebAuthn answers), `crates/oidc` (check of what an OpenID provider answers), `crates/app` (LAN API), `fuzz/` and the `web/` scaffold. `edge` and `cli` are added in the
+`crates/mail` (SMTP transport and message builder), `crates/passkey` (check of WebAuthn answers), `crates/oidc` (check of what an OpenID provider answers), `crates/storage` (files of hosted sites), `crates/app` (LAN API), `fuzz/` and the `web/` scaffold. `edge` and `cli` are added in the
 phase that needs them; each new crate inherits `[workspace.lints]` (`[lints] workspace = true`).
 
 ## Structure
@@ -37,6 +37,7 @@ crates/core/    domain types + validation (SafeRelPath, Subdomain), API building
                 last usable admin; ADR 0033), audit (the query of the audit log, its retention; ADR 0035), list_query (what the
                 queries of lists share: strict, percent-decoded), tool_switches (the settings group `tools` + `TOOL_IDS`, one line
                 per tool; ADR 0038), oidc (the settings group `oidc`, addresses of a provider, roles from groups; ADR 0043), oidc_login (request documents and limits of a login through it),
+                headers and content_type (the tables of docs/security/hosting.md), site_route (the file that switches a site on), caddy (the text of docker/caddy/serving.caddy; ADR 0049),
                 zone (domains, sub-levels, the document of a zone, derived names, the hold of a name; ADR 0047), no I/O
   tests/        properties.rs, api_properties.rs, auth_properties.rs, policy_properties.rs, account_properties.rs, mail_properties.rs, second_factor_properties.rs, api_token_properties.rs, secret_properties.rs, passkey_properties.rs, admin_account_properties.rs, audit_properties.rs, oidc_properties.rs, zone_properties.rs (proptest), regression.rs (attack corpus)
 crates/db/      SQLite (rusqlite, WAL): migrations/ + runner, resource store, audit log, bootstrap,
@@ -66,6 +67,10 @@ crates/passkey/ check of WebAuthn answers (`webauthn-rs-core` behind one seam, p
                 tests/authenticator: software authenticator, shared with app
 crates/oidc/    check of what an OpenID provider answers (ADR 0043): discovery, keys, ID token, the texts of the two requests; `jsonwebtoken`
                 checks the signature only; no connection, clock, randomness or storage; tests/provider: software provider
+crates/storage/ files of hosted sites (ADR 0048): backend.rs (the trait `StorageBackend`: drafts, publish, limits), index.rs (name collisions,
+                usage), fs/ (the file system: folder.rs, the only place that touches the disk, opens names relative to directory handles and never through a
+                link; mod.rs drafts, the swap, recovery, trash; upload.rs one file on its way in; tree.rs walks); src/fs_tests.rs crashes and fails every single step;
+                tests/contract (the suite for every backend), tests/hostile (planted links, pipes, races)
 crates/app/     LAN API (axum): config (env + _FILE), resource conventions (resource.rs), problem
                 details, access.rs (every route is registered with its requirement; guard, startup
                 check against OpenAPI, permissions document), auth.rs (session cookie + CSRF middleware, the only place that sets
@@ -122,7 +127,8 @@ scripts/ci/     label script (opt-in via LABELS_ENABLED), npm license gate (lice
                 the root pyproject.toml), changelog fragments (changelog.py: check + collect), tests
 changelog.d/    one changelog fragment per PR, collected into CHANGELOG.md at a release; README.md: format and rules
 compose.dev.yml local dev stack (Caddy, app, Mailpit; `edge` joins with H-19); docker/caddy/
-                Caddyfile.dev, placeholder site, Dockerfile (web build baked in); .env.example
+                Caddyfile.dev, serving.caddy (generated: what Caddy serves and with which headers, ADR 0049), sites/ (three made-up sites), Dockerfile (web build baked in); .env.example
+tests/serving/  headers, content types and isolation of the serving layer against a real Caddy (Python, job `dev-stack`)
 docs/           SPEC.md, ACCOUNT-DATA.md (what is stored about an account, table by table; a test compares it), ACCESSIBILITY.md (a11y gate, keyboard map), adr/ (architecture decision
                 records), api/ (openapi.json generated from `app`, problems.md: the problem types),
                 security/hosting.md (threat model, header sets and content-type table; a change there changes code and tests in the same PR),
@@ -152,6 +158,8 @@ python scripts/ci/changelog.py collect --dry-run   # what is unreleased; without
 python scripts/ci/license_gate.py             # npm license gate (needs pnpm; installs into a temp dir)
 python scripts/ci/third_party.py --write      # regenerate docs/THIRD-PARTY.md after a lockfile change
 cargo run -q -p stuffcloud-app -- permissions > docs/api/permissions.md   # after a route or matrix change (a test fails when stale)
+STUFFCLOUD_CADDY=/path/to/caddy python3 -m unittest discover -s tests/serving   # the serving layer against a real Caddy (Linux, WSL)
+cargo run -q -p stuffcloud-app -- caddyfile > docker/caddy/serving.caddy   # after a change of headers.rs, content_type.rs, site_route.rs or caddy.rs in crates/core/src (a test fails when stale)
 cargo run -q -p stuffcloud-app -- openapi > docs/api/openapi.json   # after a handler change, then:
 (cd web && pnpm --filter @stuffcloud/api-client generate -- --input ../../../docs/api/openapi.json)
 docker compose -f compose.dev.yml up --build  # local dev stack (README, "Local development stack")
@@ -196,7 +204,7 @@ Tests are part of the security design; err on the side of too many (SPEC section
 
 ## CI
 
-`ci.yml` job `build` is the required check: an aggregate over fmt, clippy, test (four legs: debug and release, each `db` and the other crates),
+`ci.yml` job `build` is the required check: an aggregate over fmt, clippy, test (six legs: debug and release, each `db` in two halves (`db-1`, `db-2`) and the other crates),
 docs, coverage, mutants (6 shards on the diff of a pull request, 16 on a push to main; round-robin; built with the profile `mutants`, `.cargo/mutants.toml`), mutation-python (mutmut over `scripts/ci/*.py`, gate in `mutation_gate.py`), web-mutants (StrykerJS over the scoped `.ts` files the PR changes, 5 legs: four shares of `apps/web`, split by size, and `packages/tools`; no report of an earlier run; `scripts/ci/test_web_mutants_legs.py` checks that the legs are the whole split), fuzz, web (lint, typecheck, test, build of `web/`), e2e (Playwright +
 axe a11y gate, no retries; three parallel legs, `e2e (chromium)`, `e2e (firefox-1)` and `e2e (firefox-2)`, each 20 minutes at most; `scripts/ci/test_e2e_legs.py` checks that they are the whole suite in both browsers), perf-budgets (gzip size of the shell and every tool against `perf-budgets.json` and the manifests' `budget`, `docs/PERFORMANCE.md`), lighthouse (median of 5 runs on the shell: performance, accessibility, best practices >= 95), openapi (committed OpenAPI document and generated TS client match the
 handlers), licenses (npm
@@ -248,7 +256,7 @@ content anywhere: `fileContent: 'stays-in-browser'`, no network API in tool sour
 them). Heavy work runs in a worker through `createWorkerPool`/`serveWorker`. New generic pieces
 go to kern; the base components come from `@mozra-the-great/kern` (ADR 0014; #121 and its follow-up #202 are done, the last addendum lists what stays local; only the two diff tables are still plain markup) and `src/ui` is gone. A tool gets an e2e spec in `web/apps/web/e2e/specs/` (import `test`
 from `../support/fixtures.ts`: it fails the test when the page sends anything but `GET`s of its own
-assets (plus the three narrow exemptions of the offline service worker `/sw.js`, ADR 0017, the page's reads of the season setting and of the tool switches, and the calls of the account pages to the mocked API (fixture `api`, ADR 0028); its own requests are
+assets (plus the three narrow exemptions of the offline service worker `/sw.js`, ADR 0017, the page's reads of the season setting and of the tool switches, the reads of `/api/v1/settings/legal` and `/api/v1/features` by `/privacy` and `/imprint` (ADR 0044), and the calls of the account pages to the mocked API (fixture `api`, ADR 0028); its own requests are
 recorded in Chromium); call `net.watch(file)` so a piece of an uploaded file in any request fails it too, and
 `a11y.check(page, '<state>')` after each state: that runs axe).
 

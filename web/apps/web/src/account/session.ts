@@ -157,8 +157,8 @@ export class SessionStore {
   /** Takes over who is signed in; what was said about another account goes. */
   #see(view: SessionView): void {
     if (loginOf(view) !== loginOf(this.#view)) {
+      // They stay in the set: to close a message that is closed does nothing, and a number is never given twice.
       this.#told.forEach(dismissToast);
-      this.#told.clear();
     }
     this.#view = view;
   }

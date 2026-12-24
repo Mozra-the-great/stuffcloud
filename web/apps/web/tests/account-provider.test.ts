@@ -9,7 +9,8 @@ import {
   finishSignIn,
   finishStepUp,
 } from '../src/account/provider/provider.ts';
-import { keepTrip, takeReturned, takeTrip } from '../src/account/provider/trip.ts';
+import { endTrip } from '../src/account/provider/trip-mark.ts';
+import { keepTrip, noteSent, takeReturned, takeTrip } from '../src/account/provider/trip.ts';
 import { SessionStore } from '../src/account/session.ts';
 import {
   fakeServer,
@@ -97,6 +98,29 @@ describe('why the visitor left', () => {
     expect(window.sessionStorage.length).toBe(0);
   });
 
+  // #493: another page of the app was shown, or the answer came.
+  it('is over when it is given up, and nothing begins by that', () => {
+    expect(endTrip()).toBeNull();
+    expect(window.sessionStorage.length).toBe(0);
+    expect(keepTrip({ purpose: 'link', next: '/account/provider' })).toBe(true);
+    expect(endTrip()).toBe('link /account/provider');
+    expect(endTrip()).toBe('over');
+    expect(takeTrip()).toEqual({ purpose: 'sign-in', next: '/account', begun: 'before' });
+  });
+
+  it.each(['link', 'step-up'] as const)(
+    'is known while its answer is on the way, and never begun again by that: %s',
+    (purpose) => {
+      const trip = { purpose, next: '/account/provider' };
+      noteSent(trip);
+      expect(Object.fromEntries(Object.entries(window.sessionStorage))).toEqual({
+        'stuffcloud.provider-trip': `over ${purpose} /account/provider`,
+      });
+      expect(takeTrip()).toEqual({ ...trip, begun: 'before' });
+      expect(takeTrip()).toEqual({ purpose: 'sign-in', next: '/account', begun: 'before' });
+    },
+  );
+
   it('is not kept for a second return by a storage that is full', () => {
     let kept: string | null = 'link /account';
     const win = {
@@ -128,9 +152,8 @@ describe('why the visitor left', () => {
         throw new DOMException('no', 'SecurityError');
       },
     } as unknown as Window;
-    expect(() => {
-      keepTrip({ purpose: 'link', next: '/account' }, win);
-    }).not.toThrow();
+    expect(keepTrip({ purpose: 'link', next: '/account' }, win)).toBe(false);
+    expect(endTrip(win)).toBeNull();
     expect(takeTrip(win)).toEqual({ purpose: 'sign-in', next: '/account', begun: 'never' });
   });
 });

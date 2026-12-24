@@ -10,7 +10,6 @@ use stuffcloud_core::oidc::{
 };
 use stuffcloud_core::oidc_login::{MAX_CODE_LEN, ProviderAccountRequest, ProviderAnswer};
 use stuffcloud_core::session::Role;
-use stuffcloud_core::smtp::is_unsafe_char;
 use stuffcloud_core::token::Token;
 
 fn role() -> impl Strategy<Value = Role> {
@@ -96,17 +95,16 @@ proptest! {
         }
     }
 
-    /// Whatever the provider calls somebody: what is shown is short, has nothing invisible, and is the beginning
-    /// of it.
+    /// Whatever the provider calls somebody: what is shown is short and the beginning of it. What of it is hidden
+    /// is in `hidden_char_properties.rs`.
     #[test]
-    fn a_shown_name_is_bounded_and_visible(name in "\\PC{0,80}|[a-z\u{0}-\u{20}\u{61c}\u{200b}-\u{202e}\u{2066}-\u{2069}]{0,80}") {
+    fn a_shown_name_is_bounded(name in "\\PC{0,80}|[a-z\u{0}-\u{20}\u{61c}\u{200b}-\u{202e}\u{2066}-\u{2069}]{0,80}") {
         let Some(shown) = shown_name(&name) else {
-            prop_assert!(name.trim().is_empty());
+            let start: String = name.trim().chars().take(MAX_SHOWN_NAME_CHARS).collect();
+            prop_assert!(!start.chars().any(|c| c.is_ascii_graphic()));
             return Ok(());
         };
         prop_assert!((1..=MAX_SHOWN_NAME_CHARS + 1).contains(&shown.chars().count()));
-        let invisible = |c| is_unsafe_char(c) || c == '\u{61c}';
-        prop_assert!(!shown.chars().any(invisible));
         for (is, was) in shown.chars().take(MAX_SHOWN_NAME_CHARS).zip(name.trim().chars()) {
             prop_assert!(is == was || is == char::REPLACEMENT_CHARACTER);
         }

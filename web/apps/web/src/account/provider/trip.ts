@@ -1,17 +1,13 @@
 import type { components } from '@stuffcloud/api-client';
 import { returnPath } from '../paths.ts';
+import { endTrip, OVER, TRIP_KEY } from './trip-mark.ts';
 
 /**
  * The way to the provider of single sign-on and back (#36, ADR 0043). The page load ends on the way, so
  * why the visitor left and the page to go on to are kept in the storage of this tab, and nothing else: no `state`, no code and nothing
- * about the person. After the return a mark stays that says only that there was one. What the provider says comes in
- * the address and leaves it as soon as it is read.
+ * about the person. After the return, or when another page of the app is shown first, a mark stays that says only that there
+ * was one. What the provider says comes in the address and leaves it as soon as it is read.
  */
-
-const KEY = 'stuffcloud.provider-trip';
-
-/** What is left after the return. */
-const OVER = 'over';
 
 const PURPOSES = ['sign-in', 'link', 'step-up'] as const;
 
@@ -33,35 +29,44 @@ export interface TakenTrip extends Trip {
   readonly begun: 'now' | 'before' | 'never';
 }
 
-/** Keeps why the visitor leaves and where they go on afterwards, for the one return of this tab. */
-export function keepTrip({ purpose, next }: Trip, win: Window = window): void {
+function put(text: string, win: Window): boolean {
   try {
-    win.sessionStorage.setItem(KEY, `${purpose} ${next}`);
+    win.sessionStorage.setItem(TRIP_KEY, text);
+    return true;
   } catch {
-    // No storage: the way back is taken for a sign-in that this tab did not begin, and asks first.
+    return false;
   }
 }
 
 /**
+ * Keeps why the visitor leaves and where they go on afterwards, for the one return of this tab. `false`: this tab
+ * keeps nothing. Then the way back is taken for a sign-in that it did not begin: it asks first, and a link or a
+ * confirmation cannot be finished (#493).
+ */
+export function keepTrip({ purpose, next }: Trip, win: Window = window): boolean {
+  return put(`${purpose} ${next}`, win);
+}
+
+/**
+ * Notes that the answer for a link or a confirmation is on its way to the server. When the page is loaded again
+ * before anything came back, it can still say what is not certain. `endTrip` takes the note away.
+ */
+export function noteSent({ purpose, next }: Trip, win: Window = window): void {
+  put(`${OVER} ${purpose} ${next}`, win);
+}
+
+/**
  * What was kept, once; a sign-in that ends at the account page when there is nothing. The page is checked like an
- * address (`returnPath`).
+ * address (`returnPath`). A trip that was `before` has the purpose of `noteSent`, if there was a note.
  */
 export function takeTrip(win: Window = window): TakenTrip {
-  let kept: string | null = null;
-  try {
-    kept = win.sessionStorage.getItem(KEY);
-    if (kept !== null) {
-      // First gone, then marked: a storage that is full must not keep the trip for a second return.
-      win.sessionStorage.removeItem(KEY);
-      win.sessionStorage.setItem(KEY, OVER);
-    }
-  } catch {
-    // As in `keepTrip`.
-  }
-  const [name, next] = String(kept).split(' ');
+  const kept = endTrip(win);
+  const words = String(kept).split(' ');
+  const over = words[0] === OVER;
+  const [name, next] = over ? words.slice(1) : words;
   const purpose = PURPOSES.find((one) => one === name);
   return {
-    begun: purpose !== undefined ? 'now' : kept === null ? 'never' : 'before',
+    begun: purpose !== undefined && !over ? 'now' : kept === null ? 'never' : 'before',
     purpose: purpose ?? 'sign-in',
     next: returnPath(new URLSearchParams({ next: String(next) })),
   };

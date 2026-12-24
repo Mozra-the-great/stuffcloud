@@ -134,12 +134,16 @@
         return;
       }
       if (result.kind === 'leave') {
-        keepTrip({ purpose: 'step-up', next: window.location.pathname });
-        navigate(result.address);
-        return;
+        if (keepTrip({ purpose: 'step-up', next: window.location.pathname })) {
+          navigate(result.address);
+          return;
+        }
+        leaving = false;
+        notify(() => t('factor.noStorage'));
+      } else {
+        leaving = false;
+        await show(result);
       }
-      leaving = false;
-      await show(result);
       await tick();
     });
   }

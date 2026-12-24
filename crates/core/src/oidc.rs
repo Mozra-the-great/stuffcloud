@@ -26,6 +26,7 @@ use crate::account::Login;
 use crate::body::{Rule, Writable};
 use crate::csrf::{Origin, Scheme};
 use crate::field::{FieldError, FieldErrorCode, JsonPointer};
+use crate::hidden_char::is_hidden_char;
 use crate::secret::{SecretField, SecretSlot};
 use crate::session::Role;
 use crate::smtp::{is_unsafe_char, valid_from_name};
@@ -72,22 +73,26 @@ pub fn redirect_uri(app: &Origin) -> String {
 
 /// What the provider calls somebody, to be shown once and never stored. It is a text of a stranger: at most
 /// [`MAX_SHOWN_NAME_CHARS`] characters and an ellipsis, with a replacement character for everything that is
-/// invisible or changes the direction of writing. `None` when nothing is left to show.
+/// invisible or changes the direction of writing ([`is_hidden_char`]). `None` when that leaves nothing to read.
 #[must_use]
 pub fn shown_name(text: &str) -> Option<String> {
     let text = text.trim();
     let clean = |c| {
-        if is_unsafe_char(c) || c == '\u{61C}' {
+        if is_hidden_char(c) {
             char::REPLACEMENT_CHARACTER
         } else {
             c
         }
     };
     let mut shown: String = text.chars().take(MAX_SHOWN_NAME_CHARS).map(clean).collect();
+    let says_something = |c: char| c != char::REPLACEMENT_CHARACTER && !c.is_whitespace();
+    if !shown.chars().any(says_something) {
+        return None;
+    }
     if text.chars().nth(MAX_SHOWN_NAME_CHARS).is_some() {
         shown.push('\u{2026}');
     }
-    (!shown.is_empty()).then_some(shown)
+    Some(shown)
 }
 
 /// Why a text is not an address of a provider.

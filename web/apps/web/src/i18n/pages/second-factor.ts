@@ -93,6 +93,8 @@ export const en = {
     'The sign-in provider does not answer. Try again in a moment, or confirm in another way.',
   'factor.providerOff':
     'The sign-in provider cannot confirm this account any more. Confirm in another way.',
+  'factor.noStorage':
+    'This browser does not let the page keep anything in this tab, so it could not finish the confirmation when you come back from the sign-in provider. Confirm in another way, or allow this site to store data.',
   'factor.confirmOr': 'Or without the password:',
   'factor.appOff': 'The authenticator app is off',
   'factor.appOffWhat':
@@ -202,6 +204,8 @@ export const de: Readonly<Record<keyof typeof en, Message>> = {
     'Der Anmeldeanbieter antwortet nicht. Versuch es gleich noch einmal, oder bestätige auf andere Weise.',
   'factor.providerOff':
     'Der Anmeldeanbieter kann dieses Konto nicht mehr bestätigen. Bestätige auf andere Weise.',
+  'factor.noStorage':
+    'Dieser Browser lässt die Seite in diesem Tab nichts speichern. Deshalb könnte sie die Bestätigung nicht abschließen, wenn du vom Anmeldeanbieter zurückkommst. Bestätige auf andere Weise, oder erlaube dieser Website, Daten zu speichern.',
   'factor.confirmOr': 'Oder ohne das Passwort:',
   'factor.appOff': 'Die Authenticator-App ist aus',
   'factor.appOffWhat':

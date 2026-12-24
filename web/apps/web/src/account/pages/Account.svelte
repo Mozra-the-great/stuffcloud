@@ -260,6 +260,8 @@
           </dl>
           <p class="hint">
             {t('changes.hint')}
+            <!-- Here in any case: the menu above has the page only while there is a provider (#493). -->
+            <a href={LINKS_PATH}>{t('account.manageProvider')}</a> ·
             <a href={TOKENS_PATH}>{t('account.manageTokens')}</a>
           </p>
           {#if changes.some(({ text }) => text.startsWith('changes.serviceToken'))}

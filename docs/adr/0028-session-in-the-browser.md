@@ -147,3 +147,12 @@ refused for whoever has signed in meanwhile.
 
 The page `/login/oidc` sends the answer in its address by itself only when `stuffcloud.provider-trip` was there; otherwise only after a click.
 What stays there after the return is the word `over`, no longer nothing. Why: [ADR 0054](0054-links-and-lost-logins.md), decision 5.
+
+## Addendum: a trip that was given up, and one that was cut off (2026-12-24, #493)
+
+- The shell turns `stuffcloud.provider-trip` into `over` as soon as the tab shows any page of the app but `/login/oidc`: on a page load, a change of the
+  address, and a page out of the back/forward cache. So a tool page touches this one entry too, but asks the server nothing (decision 1 stays).
+- While the answer for a link or a confirmation is on its way to the server, the entry is `over`, the purpose and the path to go back to. It is for a page
+  that is loaded again meanwhile and never starts a request.
+
+Why: [ADR 0054](0054-links-and-lost-logins.md), addendum.

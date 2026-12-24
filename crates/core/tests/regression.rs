@@ -1583,3 +1583,74 @@ fn answers_that_carry_more_than_an_answer_stay_refused() {
         assert!(parse_action::<ProviderAccountRequest>(text.as_bytes()).is_err());
     }
 }
+
+/// #493: names of a provider that looked like "anna", or like nothing, after they had been made harmless. The first
+/// kind has to look different, the second to give way to the address.
+#[test]
+fn names_that_look_like_another_or_like_none_are_seen_through() {
+    use stuffcloud_core::oidc::shown_name;
+    for hidden in [
+        '\u{ad}',
+        '\u{34f}',
+        '\u{61c}',
+        '\u{115f}',
+        '\u{1160}',
+        '\u{17b4}',
+        '\u{180b}',
+        '\u{180e}',
+        '\u{2065}',
+        '\u{206a}',
+        '\u{206f}',
+        '\u{2800}',
+        '\u{3164}',
+        '\u{fe00}',
+        '\u{fe0f}',
+        '\u{ffa0}',
+        '\u{fff9}',
+        '\u{1d173}',
+        '\u{e0001}',
+        '\u{e0061}',
+        '\u{e01ef}',
+    ] {
+        assert_eq!(
+            shown_name(&format!("an{hidden}na")).as_deref(),
+            Some("an\u{fffd}na"),
+            "{hidden:?}"
+        );
+        for empty in [format!("{hidden}"), format!(" {hidden} {hidden}")] {
+            assert_eq!(shown_name(&empty), None, "{hidden:?}");
+        }
+    }
+}
+
+/// #493: a name of a passkey or of the login button, or a text of the operator, that looks empty; emoji and
+/// soft hyphens stay possible, and what was stored under the older rule is still read.
+#[test]
+fn texts_that_look_empty_stay_refused() {
+    use stuffcloud_core::body::{Writable, parse_stored};
+    use stuffcloud_core::legal::Legal;
+    use stuffcloud_core::passkey::PasskeyName;
+    use stuffcloud_core::smtp::valid_from_name;
+    let legal = |imprint: &str| Legal {
+        imprint: imprint.to_owned(),
+        ..Legal::default()
+    };
+    for text in [
+        "\u{3164}",
+        "\u{2800}",
+        "\u{ffa0}\u{ffa0}",
+        "a\u{180e}b",
+        "a\u{e0041}b",
+    ] {
+        assert!(PasskeyName::parse(text).is_err(), "{text:?}");
+        assert!(!valid_from_name(text), "{text:?}");
+        assert_eq!(legal(text).validate().len(), 1, "{text:?}");
+        let stored = serde_json::to_string(&legal(text)).unwrap();
+        assert_eq!(parse_stored::<Legal>(&stored), Some(legal(text)));
+    }
+    for text in ["\u{260e}\u{fe0f} desk", "Dienst\u{ad}konto"] {
+        assert!(PasskeyName::parse(text).is_ok(), "{text:?}");
+        assert!(valid_from_name(text), "{text:?}");
+        assert_eq!(legal(text).validate(), [], "{text:?}");
+    }
+}

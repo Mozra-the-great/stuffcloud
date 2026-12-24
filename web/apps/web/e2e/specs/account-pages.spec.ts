@@ -190,7 +190,7 @@ test.describe('a forgotten password', () => {
     await expectHeading(page, 'Sign in');
     await expect(page).toHaveURL('/login');
     await expect(page.getByText('The new password is set.')).toContainText(
-      'sign in, remove every passkey you do not know and, on the page “Sign-in provider” of your account, unlink every account that is not yours',
+      'sign in, remove every passkey you do not know and unlink every account that is not yours on the page “Sign-in provider”, also while this server uses no provider',
     );
     await a11y.check(page, 'login after the reset');
     await signInWith(page, api, NEXT);

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Button, Input, Mascot, StatusMessage, toast } from '@mozra-the-great/kern';
+  import { Button, Input, Mascot, StatusMessage } from '@mozra-the-great/kern';
   import { onMount, tick } from 'svelte';
   import '../../app/pages/page.css';
   import { getNavigate } from '../../app/context.ts';
@@ -8,7 +8,7 @@
   import { t, type ProviderKey } from '../../i18n/pages/provider.ts';
   import { failureText } from '../failure.ts';
   import AccountForm from '../pages/AccountForm.svelte';
-  import { loginPath } from '../paths.ts';
+  import { ACCOUNT_PATH, loginPath } from '../paths.ts';
   import { sharedSession, type SessionStore } from '../session.ts';
   import {
     chooseName,
@@ -21,7 +21,8 @@
     type NameNeeded,
     type NameResult,
   } from './provider.ts';
-  import { takeReturned, takeTrip, type Purpose } from './trip.ts';
+  import { endTrip } from './trip-mark.ts';
+  import { noteSent, takeReturned, takeTrip, type Purpose } from './trip.ts';
 
   /** The page the provider sends the browser back to (#36, ADR 0043): it finishes what the visitor went for. */
   interface Props {
@@ -40,7 +41,13 @@
 
   // Before anything else of the page runs, so that the address has it for as short as possible.
   const returned = takeReturned();
-  const { purpose, next, begun } = takeTrip();
+  const trip = takeTrip();
+  const { begun } = trip;
+  /** This page was loaded again while a link or a confirmation was on its way to the server (#493). */
+  const cutOff = begun === 'before' && trip.purpose !== 'sign-in' && returned.kind === 'nothing';
+  // Whoever wrote an address that this tab did not ask for can only want a sign-in.
+  const { purpose, next } =
+    begun === 'now' || cutOff ? trip : ({ purpose: 'sign-in', next: ACCOUNT_PATH } as const);
   const signingIn = purpose === 'sign-in';
 
   const navigate = getNavigate();
@@ -133,6 +140,12 @@
   }
 
   async function finish(): Promise<void> {
+    if (cutOff) {
+      // Loaded again once more, it says the same.
+      noteSent(trip);
+      stop(() => t(purpose === 'link' ? 'link.reloaded' : 'provider.reloaded'));
+      return;
+    }
     if (returned.kind === 'nothing') {
       // Somebody who has loaded the page again and is signed in goes on.
       if (begun === 'never' || !(await isIn())) {
@@ -145,17 +158,24 @@
       stop(() => t(denied ? 'provider.denied' : 'provider.saysNo'));
       return;
     }
+    if (!signingIn) {
+      noteSent(trip);
+    }
     const result = await FINISH[purpose](session, returned.answer);
     // Said even when the visitor has left the page: it happened.
     if (result.kind === 'linked') {
       const { name } = result;
-      const text = name === undefined ? t('link.done') : t('link.doneAs', { name: isolated(name) });
-      toast.ok(text, { duration: 0 });
+      session.tell(
+        name === undefined ? t('link.doneUnnamed') : t('link.doneAs', { name: isolated(name) }),
+      );
     } else if (result.kind === 'confirmed') {
-      toast.ok(t('provider.confirmed'), { duration: 0 });
+      session.tell(t('provider.confirmed'));
     }
     if (closed()) {
       return;
+    }
+    if (result.kind !== 'unreachable') {
+      endTrip();
     }
     switch (result.kind) {
       case 'signed-in':

@@ -9,7 +9,7 @@ export const en = {
   'provider.again': 'Try again',
   'provider.toLogin': 'Back to the sign-in',
   'provider.ask':
-    'This address wants to finish a sign-in, but none was started in this tab. Go on only if you have just signed in at the sign-in provider yourself. If somebody sent you this address, leave the page.',
+    'This address wants to finish a sign-in, but none was started in this tab. Go on only if you have just signed in at the sign-in provider yourself. If somebody sent you this address, leave the page. An account cannot be linked this way, and a session not confirmed: start that again on the page where you began.',
   'provider.goOn': 'Finish the sign-in',
   'provider.nothing':
     'There is no sign-in to finish here: this page works once, right after you come back from the sign-in provider. Start again.',
@@ -35,6 +35,8 @@ export const en = {
   'provider.silentHere': 'The sign-in provider does not answer this server. Try again in a moment.',
   'provider.lostHere':
     'The server does not answer, so it is not certain that it worked. Go back and look.',
+  'provider.reloaded':
+    'This page was loaded again before the server had answered, so it is not certain that your session is confirmed. Go back and start the change again.',
   'provider.noLoginTime':
     'Nothing was changed. The sign-in provider does not say when you signed in there, so this server cannot link an account or confirm a session with it. Trying again does not help: tell the administrator of this server.',
   'provider.linkConflict':
@@ -48,20 +50,26 @@ export const en = {
   'link.list': 'Linked accounts',
   'link.none': 'Your account is not linked.',
   'link.usable': 'Signs you in.',
-  'link.unusable': 'Does not sign you in: this server does not use this provider now.',
+  'link.unusable':
+    'Does not sign you in: this server does not use this provider now. When it does again, this link signs in again: unlink it if it is not yours.',
   'link.added': 'Linked {date},',
   'link.used': 'last used {date}.',
   'link.notUsed': 'not used yet.',
   'link.remove': 'Unlink',
   'link.removeOne': 'Unlink {issuer}',
   'link.addWhat':
-    'The provider asks you to sign in again, even when somebody is signed in there already: use your own account. Then you come back here and see which account was linked. Your sessions in other browsers and on other devices end. API tokens stay valid.',
+    'The provider asks you to sign in again, even when somebody is signed in there already: use your own account. Then you come back here and see which account was linked, if the provider names it. Your sessions in other browsers and on other devices end. API tokens stay valid.',
   'link.add': 'Link with {name}',
-  'link.done': 'Your account is linked. Your other sessions have ended.',
+  'link.doneUnnamed':
+    'Your account is linked, but the sign-in provider does not say with which account there. If you are not sure that it is yours, unlink it now and link it again. Your other sessions have ended.',
   'link.doneAs':
     'Your account is linked with “{name}” at the sign-in provider. If that is not you, unlink it now. Your other sessions have ended.',
   'link.lost':
     'The server does not answer, so it is not certain that your account was linked, nor with which one. Go back and look. If it is linked and you are not sure with whom, unlink it and link it again.',
+  'link.reloaded':
+    'This page was loaded again before the server had answered, so it is not certain that your account was linked, nor with which one. Go back and look. If it is linked and you are not sure with whom, unlink it and link it again.',
+  'link.noStorage':
+    'This browser does not let the page keep anything in this tab, so it could not finish the link when you come back from the sign-in provider. Nothing was linked. Allow this site to store data, or use another browser.',
   'link.already': 'Your account is linked already. Unlink that first.',
   'link.ask': 'Unlink {issuer}?',
   'link.askWhat':
@@ -90,7 +98,7 @@ export const de: Readonly<Record<keyof typeof en, Message>> = {
   'provider.again': 'Noch einmal versuchen',
   'provider.toLogin': 'Zurück zur Anmeldung',
   'provider.ask':
-    'Diese Adresse will eine Anmeldung abschließen, aber in diesem Tab wurde keine begonnen. Mach nur weiter, wenn du dich gerade selbst beim Anmeldeanbieter angemeldet hast. Hat dir jemand diese Adresse geschickt, verlass die Seite.',
+    'Diese Adresse will eine Anmeldung abschließen, aber in diesem Tab wurde keine begonnen. Mach nur weiter, wenn du dich gerade selbst beim Anmeldeanbieter angemeldet hast. Hat dir jemand diese Adresse geschickt, verlass die Seite. Ein Konto verknüpfen oder eine Sitzung bestätigen geht so nicht: Beginne das noch einmal auf der Seite, auf der du angefangen hast.',
   'provider.goOn': 'Anmeldung abschließen',
   'provider.nothing':
     'Hier ist keine Anmeldung abzuschließen: Diese Seite gilt einmal, direkt nach der Rückkehr vom Anmeldeanbieter. Beginne von vorn.',
@@ -117,6 +125,8 @@ export const de: Readonly<Record<keyof typeof en, Message>> = {
     'Der Anmeldeanbieter antwortet diesem Server nicht. Versuch es gleich noch einmal.',
   'provider.lostHere':
     'Der Server antwortet nicht, es ist also nicht sicher, ob es geklappt hat. Geh zurück und sieh nach.',
+  'provider.reloaded':
+    'Diese Seite wurde neu geladen, bevor der Server geantwortet hatte. Es ist also nicht sicher, ob deine Sitzung bestätigt ist. Geh zurück und beginne die Änderung noch einmal.',
   'provider.noLoginTime':
     'Es wurde nichts geändert. Der Anmeldeanbieter sagt nicht, wann du dich dort angemeldet hast. Deshalb kann dieser Server damit kein Konto verknüpfen und keine Sitzung bestätigen. Noch ein Versuch hilft nicht: Sag der Administration dieses Servers Bescheid.',
   'provider.linkConflict':
@@ -130,20 +140,26 @@ export const de: Readonly<Record<keyof typeof en, Message>> = {
   'link.list': 'Verknüpfte Konten',
   'link.none': 'Dein Konto ist nicht verknüpft.',
   'link.usable': 'Meldet dich an.',
-  'link.unusable': 'Meldet dich nicht an: Dieser Server benutzt diesen Anbieter zurzeit nicht.',
+  'link.unusable':
+    'Meldet dich nicht an: Dieser Server benutzt diesen Anbieter zurzeit nicht. Tut er es wieder, gilt diese Verknüpfung wieder: Löse sie, wenn sie nicht deine ist.',
   'link.added': 'Verknüpft am {date},',
   'link.used': 'zuletzt benutzt am {date}.',
   'link.notUsed': 'noch nicht benutzt.',
   'link.remove': 'Verknüpfung lösen',
   'link.removeOne': 'Verknüpfung mit {issuer} lösen',
   'link.addWhat':
-    'Der Anbieter verlangt eine neue Anmeldung, auch wenn dort schon jemand angemeldet ist: Nimm dein eigenes Konto. Danach kommst du hierher zurück und siehst, welches Konto verknüpft wurde. Deine Sitzungen in anderen Browsern und auf anderen Geräten enden. API-Tokens bleiben gültig.',
+    'Der Anbieter verlangt eine neue Anmeldung, auch wenn dort schon jemand angemeldet ist: Nimm dein eigenes Konto. Danach kommst du hierher zurück und siehst, welches Konto verknüpft wurde, falls der Anbieter es nennt. Deine Sitzungen in anderen Browsern und auf anderen Geräten enden. API-Tokens bleiben gültig.',
   'link.add': 'Mit {name} verknüpfen',
-  'link.done': 'Dein Konto ist verknüpft. Deine anderen Sitzungen sind beendet.',
+  'link.doneUnnamed':
+    'Dein Konto ist verknüpft, aber der Anmeldeanbieter sagt nicht, mit welchem Konto dort. Bist du nicht sicher, dass es deines ist, löse die Verknüpfung sofort und verknüpfe es neu. Deine anderen Sitzungen sind beendet.',
   'link.doneAs':
     'Dein Konto ist mit „{name}“ beim Anmeldeanbieter verknüpft. Bist du das nicht, löse die Verknüpfung sofort. Deine anderen Sitzungen sind beendet.',
   'link.lost':
     'Der Server antwortet nicht, es ist also nicht sicher, ob dein Konto verknüpft wurde und mit welchem. Geh zurück und sieh nach. Ist es verknüpft und du weißt nicht, mit wem, löse die Verknüpfung und verknüpfe es neu.',
+  'link.reloaded':
+    'Diese Seite wurde neu geladen, bevor der Server geantwortet hatte. Es ist also nicht sicher, ob dein Konto verknüpft wurde und mit welchem. Geh zurück und sieh nach. Ist es verknüpft und du weißt nicht, mit wem, löse die Verknüpfung und verknüpfe es neu.',
+  'link.noStorage':
+    'Dieser Browser lässt die Seite in diesem Tab nichts speichern. Deshalb könnte sie die Verknüpfung nicht abschließen, wenn du vom Anmeldeanbieter zurückkommst. Es wurde nichts verknüpft. Erlaube dieser Website, Daten zu speichern, oder nimm einen anderen Browser.',
   'link.already': 'Dein Konto ist schon verknüpft. Löse das zuerst.',
   'link.ask': 'Verknüpfung mit {issuer} lösen?',
   'link.askWhat':

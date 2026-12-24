@@ -9,7 +9,7 @@ import {
 import { cleanup, render, screen, within } from '@testing-library/svelte';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { Router } from '../src/app/router/router.svelte.ts';
+import { Router, type RouteDefinition } from '../src/app/router/router.svelte.ts';
 import Shell from '../src/app/Shell.svelte';
 import { loadSeasonLayer, type SeasonLayer } from '../src/app/season.ts';
 import type { ToolEntry } from '../src/app/tools.ts';
@@ -36,6 +36,59 @@ afterEach(() => {
   window.history.replaceState(null, '', '/');
   window.localStorage.clear();
   vi.restoreAllMocks();
+});
+
+// #493: an address of a stranger must not pass for the end of a trip that was given up.
+describe('the way to the sign-in provider', () => {
+  const kept = (): string | null => window.sessionStorage.getItem('stuffcloud.provider-trip');
+  const show = (persisted: boolean): void => {
+    window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted }));
+  };
+
+  beforeEach(() => {
+    window.sessionStorage.setItem('stuffcloud.provider-trip', 'link /account/provider');
+  });
+
+  afterEach(() => {
+    window.sessionStorage.clear();
+  });
+
+  it.each(['/', '/login', '/nowhere'])('is over when a page of the app is loaded: %s', (path) => {
+    renderShell(path);
+    expect(kept()).toBe('over');
+  });
+
+  it.each(['/login/oidc', '/login/oidc/'])('is kept for the way back: %s', (path) => {
+    window.history.replaceState(null, '', path);
+    // Not `renderShell`: the page itself would take the trip.
+    const notFound: RouteDefinition = {
+      id: 'none',
+      path: '*',
+      load: () => new Promise(() => undefined),
+    };
+    render(Shell, { router: new Router({ routes: [], notFound }), tools: shown(TOOLS) });
+    show(true);
+    expect(kept()).toBe('link /account/provider');
+  });
+
+  it('is over when the page comes back out of the back/forward cache, not when it first shows', async () => {
+    renderShell('/login');
+    // Now the visitor leaves for the provider.
+    window.sessionStorage.setItem('stuffcloud.provider-trip', 'sign-in /account');
+    show(false);
+    expect(kept()).toBe('sign-in /account');
+    show(true);
+    expect(kept()).toBe('over');
+    await settle();
+  });
+
+  it('is over when the visitor goes on to another page instead', async () => {
+    const router = renderShell('/login');
+    window.sessionStorage.setItem('stuffcloud.provider-trip', 'sign-in /account');
+    router.navigate('/tools');
+    await heading('Tools');
+    expect(kept()).toBe('over');
+  });
 });
 
 describe('layout', () => {

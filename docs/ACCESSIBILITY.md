@@ -135,19 +135,20 @@ key (WCAG 2.1.4); the one global shortcut uses a modifier.
   button. The buttons of the list name the passkey ("Remove Laptop").
 - **Sign-in through a provider** (`/login`, `/login/oidc`): the button on the login page keeps the focus when something goes wrong, and a
   status text says that the page is on its way. The page people come back to is busy until there is an answer when this
-  tab began the sign-in. Otherwise it says that none was started here and sends nothing before a press of its button. One alert region says
+  tab began the sign-in. Otherwise it says that none was started here and sends nothing before a press of its button. Loaded again while an
+  account was being linked or a session confirmed, it says in the alert region what is not certain, with a link back. One alert region says
   how it ended and what to do next, and there is always a link back to the sign-in. The choice of a login name takes the focus to its
   heading, a refused name to the field, its end to the title; a button that goes away gives the focus to the title.
 - **Linked account of a provider** (`/account/provider`): built like the pages with a list of the admin area below. The button names the
   provider ("Unlink https://…"). The confirmation at the provider leaves the page, which its text says before; afterwards a toast that stays
-  says to start the change again.
+  says to start the change again. The toasts of this way go when the session ends. A tab that keeps nothing does not leave: the alert region says why.
 - **Own API tokens** (`/account/tokens`): built like the pages with a list of the admin area below. The buttons of a row name the token, the
   rights are words and not scopes, and what goes with a token is a table in the question.
 - **Own data** (`/account/data`): two parts with a heading each; giving up leads the focus back to the heading of the part. While the copy is
   made the button says so, and the status region says when it is complete. The question before the deletion has its lists under
   headings, and the login name is typed: a wrong one gets the focus and an error at the field. What became of the account
   is a step with a heading that takes the focus, also when the answer was lost. An admin deletes a person with the same step.
-- **Admin area** (`/admin/...`): the question before a reset, the conflict with a change of somebody else and the way back to the
+- **Admin area** (`/admin/...`): the question before a reset or before another issuer of the single sign-on is saved, the conflict with a change of somebody else and the way back to the
   form take each other's place, so the focus goes to the heading; a field the page or the server does not take gets the focus,
   and of a group of radio buttons the chosen one. "Saved" and the result of a preview are in the status region of the form while
   the focus stays on the button. The two versions of a conflict are a table with row headers, which becomes cards on a phone.

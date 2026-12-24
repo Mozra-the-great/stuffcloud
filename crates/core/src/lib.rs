@@ -76,6 +76,7 @@ pub mod etag;
 pub mod field;
 pub mod headers;
 pub mod held_name;
+pub mod hidden_char;
 pub mod hosting;
 pub mod keyring;
 pub mod legal;

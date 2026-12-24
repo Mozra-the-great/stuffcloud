@@ -43,12 +43,16 @@
   }: Props = $props();
 
   /** What the visitor asked for. */
-  type Intent = 'preview' | 'save' | 'reset' | 'ask-reset';
+  type Intent = 'preview' | 'save' | 'reset' | Question;
+  /** What is asked before it is done. */
+  type Question = 'ask-save' | 'ask-reset';
 
-  /** These two change nothing: they ask the server what would happen. */
-  const isDry = (intent: Intent): boolean => intent === 'preview' || intent === 'ask-reset';
+  /** These change nothing: they ask the server what would happen. */
+  const isDry = (intent: Intent): boolean => intent === 'preview' || isQuestion(intent);
+  const isQuestion = (intent: unknown): intent is Question =>
+    intent === 'ask-save' || intent === 'ask-reset';
 
-  type Phase = 'form' | 'ask-reset' | 'conflict' | { readonly stepUp: Intent };
+  type Phase = 'form' | Question | 'conflict' | { readonly stepUp: Intent };
 
   let base = $state.raw<Version<Value> | undefined>();
   // svelte-ignore state_referenced_locally
@@ -56,7 +60,7 @@
   let phase = $state.raw<Phase>('form');
   let errors = $state.raw<FieldErrors>({});
   let preview = $state.raw<readonly Difference[]>([]);
-  /** Who would lose the way in by a reset, as the question says it. */
+  /** Who would lose the way in, as the question says it. */
   let losing = $state.raw<LostLogins | undefined>();
   /** The version somebody else has written, while the visitor decides. */
   let theirs = $state.raw<Version<Value> | undefined>();
@@ -228,9 +232,9 @@
     if (answer.kind === 'written') {
       const { lost: lostLogins } = answer;
       previewed = intent === 'preview';
-      if (intent === 'ask-reset') {
+      if (isQuestion(intent)) {
         losing = lostLogins;
-        await show('ask-reset');
+        await show(intent);
       } else if (previewed) {
         preview = differences(rows(valueOf(base)), rows(yours), t('admin.none'));
         const count = preview.length;
@@ -270,7 +274,11 @@
         lost = intent;
         notice = () => t('admin.lost');
       } else {
-        notice = () => failureText(answer);
+        // Whoever pressed "Save" and gets no question has to hear that nothing was saved.
+        notice = () =>
+          [failureText(answer), ...(intent === 'ask-save' ? [t('admin.nothingSaved')] : [])].join(
+            ' ',
+          );
       }
       if (typeof phase === 'object') {
         // The password is confirmed; what is left is to try again.
@@ -295,6 +303,22 @@
         isDry(intent),
       ),
     );
+  }
+
+  /** Saves, or asks first when the change is one that the group asks about. */
+  function save(): Promise<string | undefined> {
+    const before = base?.value;
+    const asks =
+      before !== undefined && group.asksFirst?.when(before, group.toValue(draft)) === true;
+    return send(asks ? 'ask-save' : 'save');
+  }
+
+  /** The answer to a question is yes; a field that the server does not take after all gets the focus. */
+  async function goAhead(intent: 'save' | 'reset'): Promise<void> {
+    const wrong = await send(intent);
+    if (wrong !== undefined) {
+      focusField(box, wrong);
+    }
   }
 
   /** For the buttons outside the form. */
@@ -373,23 +397,24 @@
           void show('form');
         }}
       />
-    {:else if phase === 'ask-reset'}
-      <h2 tabindex="-1" bind:this={heading}>{t('admin.askReset')}</h2>
-      <p>{t(resetWhat)}</p>
+    {:else if isQuestion(phase)}
+      {@const saving = phase === 'ask-save' ? group.asksFirst : undefined}
+      <h2 tabindex="-1" bind:this={heading}>{t(saving?.title ?? 'admin.askReset')}</h2>
+      <p>{t(saving?.what ?? resetWhat)}</p>
       {#if losing !== undefined}
         <p>{lostText(losing)}</p>
       {/if}
       {#if base.managed}
-        <p>{t('admin.managed.reset')}</p>
+        <p>{t(saving === undefined ? 'admin.managed.reset' : 'admin.managed.hint')}</p>
       {/if}
       <div class="actions">
         <Button
           variant="danger"
           loading={working}
           loadingLabel={t('factor.working')}
-          onclick={() => void run(() => send('reset'))}
+          onclick={() => void run(() => goAhead(saving === undefined ? 'reset' : 'save'))}
         >
-          {t('admin.reset')}
+          {t(saving === undefined ? 'admin.reset' : 'admin.save')}
         </Button>
         <Button
           variant="secondary"
@@ -435,7 +460,7 @@
         other={t('admin.preview')}
         working={t('factor.working')}
         check={checkFields}
-        send={(other: boolean) => send(other ? 'preview' : 'save')}
+        send={(other: boolean) => (other ? send('preview') : save())}
       >
         {@render fields(draft, errors, edited)}
       </AccountForm>

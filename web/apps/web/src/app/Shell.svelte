@@ -1,5 +1,7 @@
 <script lang="ts">
   import { LiveAnnouncer, OnlineStatus, SkipLink, Toaster } from '@mozra-the-great/kern';
+  import { PROVIDER_PATH } from '../account/paths.ts';
+  import { endTrip } from '../account/provider/trip-mark.ts';
   import { i18n, t } from '../i18n/index.ts';
   import { provideNavigate, provideTools } from './context.ts';
   import Footer from './Footer.svelte';
@@ -58,6 +60,15 @@
   // The router's listeners live as long as the shell: link clicks, back/forward.
   $effect(() => router.start());
 
+  // Whoever sees a page of the app again has given up the way to the sign-in provider (#493). Only the page the
+  // provider sends people back to takes what was kept for it.
+  function giveUpTrip(): void {
+    if (router.current.path !== PROVIDER_PATH) {
+      endTrip();
+    }
+  }
+  $effect(giveUpTrip);
+
   function onKeydown(event: KeyboardEvent): void {
     if (isSearchShortcut(event)) {
       event.preventDefault();
@@ -66,7 +77,15 @@
   }
 </script>
 
-<svelte:window onkeydown={onKeydown} />
+<!-- `persisted`: back out of the back/forward cache, where no code of the page runs again. -->
+<svelte:window
+  onkeydown={onKeydown}
+  onpageshow={(event: PageTransitionEvent) => {
+    if (event.persisted) {
+      giveUpTrip();
+    }
+  }}
+/>
 
 <SkipLink target="main" label={t('skip.toContent')} />
 <!-- Before OnlineStatus: that component announces through the first live region that is mounted. -->

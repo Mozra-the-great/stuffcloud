@@ -4,7 +4,7 @@
 #
 # Services
 #   caddy    reverse proxy and static web server: the web app on the app address with the index
-#            fallback for deep links, a placeholder site on every name below the site base, the
+#            fallback for deep links, three made-up sites (docker/caddy/sites), the
 #            Mailpit UI; two listeners (docker/caddy/Caddyfile.dev, ADR 0009)
 #   app      the LAN API (crates/app, docker/app/Dockerfile): `/api/*` on the app address goes
 #            here; not published on the host, Caddy is the only way in. Its database lives in
@@ -48,6 +48,8 @@ services:
     image: stuffcloud-dev-caddy:local
     environment:
       STUFFCLOUD_APP_HOST: ${STUFFCLOUD_APP_HOST:-stuff.localhost}
+      # Who may frame a site on the LAN listener: the app, for its preview.
+      STUFFCLOUD_APP_ORIGIN: http://${STUFFCLOUD_APP_HOST:-stuff.localhost}:${STUFFCLOUD_HTTP_PORT:-8080}
       STUFFCLOUD_SITES_BASE: ${STUFFCLOUD_SITES_BASE:-sites.localhost}
       STUFFCLOUD_MAIL_HOST: ${STUFFCLOUD_MAIL_HOST:-mail.localhost}
     networks:
@@ -70,8 +72,13 @@ services:
         target: /etc/caddy/serving.caddy
         read_only: true
       - type: bind
-        source: ./docker/caddy/sites
-        target: /srv/sites
+        source: ./docker/caddy/sites/files
+        target: /srv/sites/${STUFFCLOUD_SITES_BASE:-sites.localhost}
+        read_only: true
+      # One empty file per site: that it is served, to whom and how (ADR 0049).
+      - type: bind
+        source: ./docker/caddy/sites/routes
+        target: /srv/routes/${STUFFCLOUD_SITES_BASE:-sites.localhost}
         read_only: true
     tmpfs:
       # Caddy's storage and config directories; nothing in this stack needs them to persist.

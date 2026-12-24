@@ -10,7 +10,9 @@
 #   :8080  LAN listener     the app address, the mail UI and every site of the site base
 #   :8090  tunnel listener  public sites only; not published on the host, reach it from inside
 #                           the container (README, "Local development stack")
-# Host names come from the environment (compose.dev.yml, `.env.example`).
+# Host names come from the environment (compose.dev.yml, `.env.example`). The sites are the three of
+# docker/caddy/sites until sites can be created (H-04, H-05). `edge` does not exist yet (H-19): its routes
+# answer 502.
 {
 	admin off
 	auto_https off
@@ -19,27 +21,6 @@
 
 # What stuffcloud serves and with which headers: generated, the same for every deployment (ADR 0049).
 import serving.caddy
-
-(headers_common) {
-	header {
-		X-Content-Type-Options nosniff
-		Referrer-Policy no-referrer
-		-Server
-	}
-}
-
-# Response headers of hosted sites (SPEC 8.5), here for the placeholder site: no scripts, no
-# framing, no indexing.
-(headers_site) {
-	header {
-		Content-Security-Policy "default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
-		Cross-Origin-Opener-Policy same-origin
-		X-Content-Type-Options nosniff
-		X-Robots-Tag noindex
-		Referrer-Policy no-referrer
-		-Server
-	}
-}
 
 # Shows which cookies a request carried; dev-only helper for the cookie isolation check.
 (echo_cookie) {
@@ -76,39 +57,28 @@ http://{$STUFFCLOUD_APP_HOST}:8080 {
 
 # Mail catcher (Mailpit). SMTP is reachable as mailpit:1025 inside the stack.
 http://{$STUFFCLOUD_MAIL_HOST}:8080 {
-	import headers_common
+	header {
+		X-Content-Type-Options nosniff
+		Referrer-Policy no-referrer
+		-Server
+	}
 	reverse_proxy mailpit:8025
 }
 
-# Every name below the site base is a site. Until sites exist (H-04) each one shows the
-# placeholder page, so any random name works.
+# The sites, with the helper for the cookie check on every name below the site base.
 http://*.{$STUFFCLOUD_SITES_BASE}:8080 {
-	import headers_site
 	import echo_cookie
-
-	handle {
-		root * /srv/sites/placeholder
-		file_server
-	}
+	import stuffcloud_sites_lan /srv/sites /srv/routes edge:8001 {$STUFFCLOUD_APP_ORIGIN}
 }
 
-# Any other name, including the site base itself, is unknown.
+# Every other name.
 http://:8080 {
-	respond "Not found" 404
+	import stuffcloud_sites_lan /srv/sites /srv/routes edge:8001 {$STUFFCLOUD_APP_ORIGIN}
 }
 
 # ── Tunnel listener ───────────────────────────────────────────────────────────────────────
 
-# Stand-in for "a public site" until zones and per-site visibility exist (H-02, H-18):
-# `public.<site base>` is served here, every other name (internal sites, the app address,
-# unknown names) gets the same answer as a name that does not exist.
-http://public.{$STUFFCLOUD_SITES_BASE}:8090 {
-	import headers_site
-
-	root * /srv/sites/placeholder
-	file_server
-}
-
+# Public sites; an internal site, the app address and a name that does not exist get the same answer.
 http://:8090 {
-	respond "Not found" 404
+	import stuffcloud_sites_tunnel /srv/sites /srv/routes edge:8002
 }

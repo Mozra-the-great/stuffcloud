@@ -30,6 +30,15 @@ pub enum Visibility {
     Public,
 }
 
+/// Whose a site is, which decides what its pages may do (`docs/security/hosting.md` section 6).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SiteClass {
+    /// Nobody's: internal, temporary, no JavaScript.
+    Anonymous,
+    /// An account's.
+    Account,
+}
+
 /// The policy of one zone, as the admin set it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ZonePolicy {

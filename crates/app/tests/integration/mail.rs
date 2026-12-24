@@ -25,7 +25,7 @@ use stuffcloud_core::account::{Email, Login};
 use stuffcloud_core::session::{Role, UserKind};
 use stuffcloud_core::token::Token;
 use stuffcloud_db::{NewAccount, Registration, User, token_hash};
-use stuffcloud_mail::{FailureKind, SendError};
+use stuffcloud_mail::{FailureKind, Outgoing, SendError};
 
 use crate::common::{
     APP_ORIGIN, Browser, EPOCH, Policy, Reply, SMTP_PASSWORD, TestApp, bearer, csrf_headers,
@@ -157,6 +157,14 @@ pub(crate) fn token_of(text: &str) -> String {
     rest.lines().next().unwrap().to_owned()
 }
 
+/// The mails with a reset link. The owner of an account also gets notices about changes of it, whenever the worker
+/// finds them (ADR 0040), so a test that makes such a change cannot count all mails.
+fn reset_mails(app: &TestApp) -> Vec<Outgoing> {
+    let mut mails = app.mail.sent();
+    mails.retain(|mail| mail.text.contains("/password-reset#token="));
+    mails
+}
+
 async fn metrics(app: &TestApp) -> String {
     app.get(METRICS).await.text()
 }
@@ -222,10 +230,11 @@ async fn the_features_follow_the_settings() {
 /// Regression of #320: a leaked token with `admin:settings:write` pointed the `smtp` group at a
 /// server of its own, asked for the reset mail of a person and redeemed the link: a lasting
 /// session of a person from a token. Every write of the group needs a browser session that just
-/// proved the password (ADR 0026), so the mail still goes to the operator's server.
+/// proved the password (ADR 0026), so the mail still goes to the operator's server. So does the notice to
+/// the admin about the token, which goes out first (#487).
 #[tokio::test]
 async fn a_token_cannot_redirect_reset_mail() {
-    let app = TestApp::with_mail(Policy::Production);
+    let app = TestApp::with_notices(Policy::Production);
     let admin = admin(&app).await;
     let _alice = account(&app, "alice", Some("alice@example.org"), Role::User).await;
     configure(&app, &admin).await;
@@ -235,6 +244,7 @@ async fn a_token_cannot_redirect_reset_mail() {
         &["admin:settings:write", "admin:settings:read"],
         None,
     );
+    until(|| app.mail.sent().len() == 1).await;
     let token = [bearer(&leaked)];
     let mut rogue = smtp_body();
     rogue["host"] = json!("mail.attacker.test");
@@ -268,16 +278,22 @@ async fn a_token_cannot_redirect_reset_mail() {
     assert!(!stored.contains("attacker"), "{stored}");
     // The reset mail goes to the operator's server, as configured by the session.
     assert_eq!(ask(&app, "alice").await.status, 202);
-    until(|| app.mail.sent().len() == 1).await;
+    until(|| app.mail.sent().len() == 2).await;
+    let sent = app.mail.sent();
+    assert_eq!(sent[0].to.as_str(), "admin@example.com");
+    assert!(sent[0].subject.contains("an API token was created"));
+    assert_eq!(sent[1].to.as_str(), "alice@example.org");
+    assert_eq!(reset_mails(&app), sent[1..]);
+    // Nor was any other server tried.
+    assert_eq!(app.mail.attempts(), 2);
     let servers = app.mail.servers();
-    assert_eq!(servers.len(), 1);
-    assert_eq!(servers[0].host, "smtp.example.com");
-    assert_eq!(app.mail.sent()[0].to.as_str(), "alice@example.org");
+    let hosts: Vec<&str> = servers.iter().map(|server| server.host.as_str()).collect();
+    assert_eq!(hosts, ["smtp.example.com"; 2]);
 }
 
 #[tokio::test]
 async fn a_reset_mail_arrives_with_a_link_that_works_once() {
-    let app = TestApp::with_mail(Policy::Production);
+    let app = TestApp::with_notices(Policy::Production);
     let admin = admin(&app).await;
     let alice = account(&app, "alice", Some("alice@example.org"), Role::User).await;
     configure(&app, &admin).await;
@@ -311,6 +327,7 @@ async fn a_reset_mail_arrives_with_a_link_that_works_once() {
     let login = server.login.unwrap();
     assert_eq!(login.username, "stuffcloud");
     assert_eq!(login.password.expose(), SMTP_PASSWORD);
+    until_metric(&app, "stuffcloud_mail_deliveries_total{result=\"sent\"} 1").await;
     // The link redeems once.
     let token = token_of(&mail.text);
     assert_eq!(token.len(), 64);
@@ -354,11 +371,10 @@ async fn a_reset_mail_arrives_with_a_link_that_works_once() {
             .await;
         assert_eq!(login.status, status, "{attempt}");
     }
-    assert!(
-        metrics(&app)
-            .await
-            .contains("stuffcloud_mail_deliveries_total{result=\"sent\"} 1")
-    );
+    // No second link, only the notice that the password was reset.
+    until(|| app.mail.sent().len() == 2).await;
+    assert!(app.mail.sent()[1].subject.contains("password was reset"));
+    assert_eq!(reset_mails(&app).len(), 1);
     // Audited by id, with no actor, and nothing personal in it.
     let rows = app.db.audit_log().unwrap();
     let requested = rows
@@ -520,7 +536,7 @@ async fn an_account_gets_one_token_per_cooldown() {
 /// account stays, and the answer names it.
 #[tokio::test]
 async fn a_demotion_locks_the_reset_mail_and_ends_what_the_role_gave() {
-    let app = TestApp::with_mail(Policy::Production);
+    let app = TestApp::with_notices(Policy::Production);
     let admin = admin(&app).await;
     let alice = account(&app, "alice", Some("alice@example.org"), Role::Admin).await;
     let _bob = account(&app, "bob", Some("bob@example.org"), Role::User).await;
@@ -545,6 +561,8 @@ async fn a_demotion_locks_the_reset_mail_and_ends_what_the_role_gave() {
     let _invited = send(&hers, Method::POST, invitations, json!({})).await;
     let wide = app.token_for(alice.id, "wide", &["admin:users:read"], None);
     let narrow = app.token_for(alice.id, "narrow", &["sites:read"], None);
+    // She is told of the tokens; what she must not get is a reset link.
+    until(|| !app.mail.sent().is_empty()).await;
 
     let role = async |role: &str, query: &str| {
         let path = format!("/api/v1/admin/users/alice{query}");
@@ -568,7 +586,7 @@ async fn a_demotion_locks_the_reset_mail_and_ends_what_the_role_gave() {
     for _ in 0..2 {
         assert_eq!(ask(&app, "alice").await.status, 202);
         settle().await;
-        assert!(app.mail.sent().is_empty(), "nothing is mailed");
+        assert!(reset_mails(&app).is_empty(), "no link is mailed");
         let left = app
             .call(Method::GET, invitations, &admin.read_headers(), None)
             .await;
@@ -584,7 +602,7 @@ async fn a_demotion_locks_the_reset_mail_and_ends_what_the_role_gave() {
     }
     // Mail does work, and it reaches her again once the operator allows it.
     assert_eq!(ask(&app, "bob").await.status, 202);
-    until(|| app.mail.sent().len() == 1).await;
+    until(|| reset_mails(&app).len() == 1).await;
     let _demoted = role("user", "").await;
     let _allowed = app
         .db
@@ -599,7 +617,10 @@ async fn a_demotion_locks_the_reset_mail_and_ends_what_the_role_gave() {
         .unwrap()
         .unwrap();
     assert_eq!(ask(&app, "alice").await.status, 202);
-    until(|| app.mail.sent().len() == 2).await;
+    until(|| reset_mails(&app).len() == 2).await;
+    let links = reset_mails(&app);
+    assert_eq!(links[0].to.as_str(), "bob@example.org");
+    assert_eq!(links[1].to.as_str(), "alice@example.org");
 }
 
 /// #307: the link the operator issued on the host has no issuing admin either, and a request
@@ -953,11 +974,14 @@ fn wrong_in_db(app: &TestApp, user: &User, from: u8, to: u8) {
 
 #[tokio::test]
 async fn wrong_second_factor_codes_in_a_row_are_reported_to_the_owner_twice_at_most() {
-    let app = TestApp::with_mail(Policy::Production);
+    let app = TestApp::with_notices(Policy::Production);
     let admin = admin(&app).await;
     configure(&app, &admin).await;
     let alice = account(&app, "alice", Some("alice@example.org"), Role::User).await;
     with_second_factor(&app, &alice);
+    // The first mail tells her that the app was set up.
+    until(|| app.mail.sent().len() == 1).await;
+    assert!(app.mail.sent()[0].subject.contains("was set up"));
     // Five wrong codes are free and silent.
     for n in 1..=2 {
         wrong_second_step(&app, &alice, n)
@@ -966,14 +990,14 @@ async fn wrong_second_factor_codes_in_a_row_are_reported_to_the_owner_twice_at_m
     }
     wrong_in_db(&app, &alice, 3, 5);
     settle().await;
-    assert_eq!(app.mail.sent().len(), 0);
+    assert_eq!(app.mail.sent().len(), 1);
     // The sixth pauses the authenticator app and tells the owner, in both languages, with no
     // link, code or secret.
     wrong_second_step(&app, &alice, 6)
         .await
         .assert_problem(401, "invalid-credentials");
-    until(|| app.mail.sent().len() == 1).await;
-    let mail = app.mail.sent().remove(0);
+    until(|| app.mail.sent().len() == 2).await;
+    let mail = app.mail.sent().remove(1);
     assert_eq!(mail.to.as_str(), "alice@example.org");
     assert_eq!(
         mail.subject,
@@ -987,13 +1011,13 @@ async fn wrong_second_factor_codes_in_a_row_are_reported_to_the_owner_twice_at_m
     // More wrong ones up to the lock send nothing; the one that locks sends the second mail.
     wrong_in_db(&app, &alice, 7, 19);
     settle().await;
-    assert_eq!(app.mail.sent().len(), 1);
+    assert_eq!(app.mail.sent().len(), 2);
     wrong_second_step(&app, &alice, 20)
         .await
         .assert_problem(401, "invalid-credentials");
-    until(|| app.mail.sent().len() == 2).await;
+    until(|| app.mail.sent().len() == 3).await;
     assert_eq!(
-        app.mail.sent()[1].subject,
+        app.mail.sent()[2].subject,
         "stuffcloud: your second factor is locked / stuffcloud: dein zweiter Faktor ist gesperrt"
     );
     // After the lock a wrong code is counted and audited but mails nobody again.
@@ -1001,11 +1025,11 @@ async fn wrong_second_factor_codes_in_a_row_are_reported_to_the_owner_twice_at_m
         .await
         .assert_problem(401, "invalid-credentials");
     settle().await;
-    assert_eq!(app.mail.sent().len(), 2);
+    assert_eq!(app.mail.sent().len(), 3);
     assert!(
         metrics(&app)
             .await
-            .contains("stuffcloud_mail_deliveries_total{result=\"sent\"} 2")
+            .contains("stuffcloud_mail_deliveries_total{result=\"sent\"} 3")
     );
 }
 

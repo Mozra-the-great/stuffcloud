@@ -70,7 +70,9 @@ pub struct Published {
 /// - An operation that failed, was dropped halfway or was cut off by a crash changed nothing or
 ///   everything. For the ones that move a tree the draft tells which: **while the draft exists, the publish
 ///   has not happened** (and the unpublish has). It cannot be turned round: a draft that was never made is missing
-///   as well, so the caller has to know that it had come to the publish (ADR 0049, second addendum).
+///   as well, so the caller has to know that it had come to the publish (ADR 0049, second and third addendum).
+/// - An operation whose future is dropped may go on. What the draft says is final only when no call is running any more: so
+///   whoever publishes waits for the result in a task of its own, not in the one of a request that can be dropped.
 /// - A call that is repeated after an error and answers that its work is done says so only when that lasts, like
 ///   `Ok`.
 /// - A reader of a site sees one whole version, the old or the new one.
@@ -78,8 +80,8 @@ pub struct Published {
 pub trait StorageBackend: Send + Sync {
     /// Starts an empty draft.
     ///
-    /// Errors: [`StorageError::DraftExists`]; [`StorageError::Foreign`] while an earlier publish under this id
-    /// cannot be settled.
+    /// Errors: [`StorageError::DraftExists`]; [`StorageError::Foreign`] or [`StorageError::Missing`] while an earlier
+    /// publish under this id cannot be settled.
     fn create<'a>(&'a self, draft: &'a DraftId) -> BoxFuture<'a, ()>;
 
     /// Stores `source` as the file `path` of a draft and returns its size. A file that is there is
@@ -112,7 +114,8 @@ pub trait StorageBackend: Send + Sync {
     /// afterwards. Of two publishes of one site at once, the later one stays, whole.
     ///
     /// Errors: [`StorageError::DraftNotFound`] (a repeated call after an error that gets it has already done its
-    /// work), [`StorageError::Limit`] and [`StorageError::Foreign`]; the site and the draft stay as they are.
+    /// work, and that lasts; after a restart it is repeated for the same reason), [`StorageError::Limit`],
+    /// [`StorageError::Foreign`] and [`StorageError::Missing`]; the site and the draft stay as they are.
     fn publish<'a>(
         &'a self,
         draft: &'a DraftId,
@@ -124,10 +127,11 @@ pub trait StorageBackend: Send + Sync {
     /// published again or discarded.
     ///
     /// Errors: [`StorageError::DraftExists`] (checked first: a repeated call after a crash that gets it has
-    /// already done its work), [`StorageError::SiteNotFound`].
+    /// already done its work), [`StorageError::SiteNotFound`], [`StorageError::Missing`].
     fn unpublish<'a>(&'a self, site: &'a SiteKey, into: &'a DraftId) -> BoxFuture<'a, ()>;
 
-    /// Takes a site offline, in one step, and deletes its files; one that is not published is no error.
+    /// Takes a site offline, in one step, and deletes its files; one that is not published is no error. Also deletes a
+    /// version that is kept because the one that replaced it is [missing](StorageError::Missing).
     fn remove<'a>(&'a self, site: &'a SiteKey) -> BoxFuture<'a, ()>;
 
     /// Opens a file.

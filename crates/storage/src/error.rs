@@ -47,6 +47,13 @@ pub enum StorageError {
         /// when it stands in the place of all sites of that base. Otherwise its name.
         path: String,
     },
+    /// A site was replaced and is not there any more, and nobody took it offline through the store. The version
+    /// before it is kept until the site is back in its place, or removed.
+    #[error("a site that was replaced is not in its place any more")]
+    Missing {
+        /// Where it was, as `<site base>/<name>`.
+        path: String,
+    },
     /// Another process uses this store.
     #[error("another process uses this store")]
     InUse,
@@ -134,6 +141,10 @@ mod tests {
             (
                 StorageError::Foreign { path: name() },
                 "the store holds something that stuffcloud did not put there",
+            ),
+            (
+                StorageError::Missing { path: name() },
+                "a site that was replaced is not in its place any more",
             ),
             (StorageError::InUse, "another process uses this store"),
         ];

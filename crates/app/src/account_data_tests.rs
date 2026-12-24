@@ -80,10 +80,13 @@ fn started() -> (AppState, Pieces) {
 fn the_pieces_are_one_document() {
     let (state, mut pieces) = started();
     let mut text = String::new();
-    while let Some(piece) = pieces.next_piece(&state.database()).unwrap() {
+    while let Piece::Text(piece) = pieces.next_piece(&state.database()).unwrap() {
         text.push_str(&piece);
     }
-    assert_eq!(pieces.next_piece(&state.database()).unwrap(), None);
+    assert_eq!(
+        pieces.next_piece(&state.database()).unwrap(),
+        Piece::End
+    );
     let document: serde_json::Value = serde_json::from_str(&text).unwrap();
     assert_eq!(document["format"], EXPORT_FORMAT);
     assert_eq!(document["profile"]["login"], "alice");
@@ -121,10 +124,10 @@ async fn read(body: Body) -> Result<Vec<u8>, axum::Error> {
 async fn a_transfer_ends_well_only_after_its_last_piece() {
     for (word, whole) in [(true, true), (false, false)] {
         let (client, pieces) = mpsc::channel(3);
-        client.send(Some("a".to_owned())).await.unwrap();
-        client.send(Some("b".to_owned())).await.unwrap();
+        client.send(Piece::Text("a".to_owned())).await.unwrap();
+        client.send(Piece::Text("b".to_owned())).await.unwrap();
         if word {
-            client.send(None).await.unwrap();
+            client.send(Piece::End).await.unwrap();
         }
         drop(client);
         let read = read(Body::from_stream(Transfer {

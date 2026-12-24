@@ -299,6 +299,15 @@ fn event(user_id: i64, row: AuditEntry) -> Result<ExportedEvent, Problem> {
 /// How the text of [`AccountExport`] ends while it has no audit rows.
 const END: &str = "]}";
 
+/// What comes next in a copy. The end is a word of its own: a copy that only stops is not whole.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Piece {
+    /// More of the text, which can be empty.
+    Text(String),
+    /// The last text was given out.
+    End,
+}
+
 /// The text of a copy, piece by piece.
 #[derive(Debug)]
 pub struct Pieces {
@@ -333,21 +342,21 @@ impl Pieces {
         })
     }
 
-    /// The next piece, which can be empty; `None` after the last one.
+    /// The next piece; [`Piece::End`] after the last text, however often it is asked for.
     ///
     /// # Errors
     ///
     /// 500 when the database fails.
-    pub fn next_piece(&mut self, db: &Database) -> Result<Option<String>, Problem> {
+    pub fn next_piece(&mut self, db: &Database) -> Result<Piece, Problem> {
         if self.done {
-            return Ok(None);
+            return Ok(Piece::End);
         }
         if let Some(head) = self.head.take() {
-            return Ok(Some(head));
+            return Ok(Piece::Text(head));
         }
         let Some(before) = self.before else {
             self.done = true;
-            return Ok(Some(END.to_owned()));
+            return Ok(Piece::Text(END.to_owned()));
         };
         let page = db
             .account_audit_page(self.user_id, before)
@@ -362,7 +371,7 @@ impl Pieces {
             text.push_str(&row);
         }
         self.before = page.next;
-        Ok(Some(text))
+        Ok(Piece::Text(text))
     }
 }
 
@@ -407,14 +416,11 @@ impl fmt::Display for BrokenOff {
 
 impl std::error::Error for BrokenOff {}
 
-/// A piece on its way to the client, or the word that it was the last one.
-type Sent = Option<String>;
-
-/// The receiving end: the pieces as a body. It ends well only after the word that the last piece was sent;
-/// a sender that is gone before that is an error.
+/// The receiving end: the pieces as a body. It ends well only after [`Piece::End`]; a sender that is gone
+/// before that is an error.
 #[derive(Debug)]
 struct Transfer {
-    pieces: mpsc::Receiver<Sent>,
+    pieces: mpsc::Receiver<Piece>,
     over: bool,
 }
 
@@ -426,8 +432,8 @@ impl Stream for Transfer {
             return Poll::Ready(None);
         }
         self.pieces.poll_recv(cx).map(|sent| match sent {
-            Some(Some(piece)) => Some(Ok(piece)),
-            Some(None) => {
+            Some(Piece::Text(text)) => Some(Ok(text)),
+            Some(Piece::End) => {
                 self.over = true;
                 None
             }
@@ -440,7 +446,7 @@ impl Stream for Transfer {
 }
 
 /// Reads one piece after the other and hands it over, each when the client took the one before.
-async fn send(state: AppState, mut pieces: Pieces, client: mpsc::Sender<Sent>, stalled: Duration) {
+async fn send(state: AppState, mut pieces: Pieces, client: mpsc::Sender<Piece>, stalled: Duration) {
     loop {
         let read = state
             .db(move |db| {
@@ -453,9 +459,13 @@ async fn send(state: AppState, mut pieces: Pieces, client: mpsc::Sender<Sent>, s
             return;
         };
         pieces = rest;
-        let last = piece.is_none();
+        let Piece::Text(_) = piece else {
+            // Whether a client is still there to read it makes no difference any more.
+            let _taken = tokio::time::timeout(stalled, client.send(Piece::End)).await;
+            return;
+        };
         let taken = tokio::time::timeout(stalled, client.send(piece)).await;
-        if last || !matches!(taken, Ok(Ok(()))) {
+        if !matches!(taken, Ok(Ok(()))) {
             return;
         }
     }

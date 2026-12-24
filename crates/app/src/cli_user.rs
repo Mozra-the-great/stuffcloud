@@ -11,6 +11,7 @@ use stuffcloud_db::Preconditions;
 
 use crate::admin_accounts;
 use crate::cli::{CommandError, Opener, json, operator_context, problem_text};
+use crate::account_data::Piece;
 use crate::{account_data, account_deletion};
 
 /// The arguments of a command with a list: words, the filters of the list and `--dry-run`.
@@ -111,8 +112,8 @@ pub(crate) fn export(
     let db = (open.write)()?;
     let mut pieces =
         account_data::begin_for(&db, login, &operator_context(false)).map_err(failed)?;
-    while let Some(piece) = pieces.next_piece(&db).map_err(failed)? {
-        out.write_all(piece.as_bytes())
+    while let Piece::Text(text) = pieces.next_piece(&db).map_err(failed)? {
+        out.write_all(text.as_bytes())
             .map_err(|error| format!("the copy is not complete: {error}"))?;
     }
     writeln!(out).map_err(|error| format!("the copy is not complete: {error}"))?;

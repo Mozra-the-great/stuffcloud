@@ -134,6 +134,55 @@ fn hex(bytes: &[u8]) -> String {
     })
 }
 
+/// Looks for the values of the account in the text of its copy: each shown one has to be there, no secret may.
+/// Returns the columns a value was looked for of.
+fn found_in_copy(app: &TestApp, id: i64, text: &str) -> BTreeSet<String> {
+    let mut looked_for = BTreeSet::new();
+    for table in TABLES {
+        // What somebody else made for the account, or the account for somebody else, is not its own.
+        let own = match table.name {
+            "invitations" => "created_by = ?1",
+            "password_resets" => "user_id = ?1",
+            "audit_log" => {
+                "actor = 'user:' || ?1 OR actor LIKE 'user:' || ?1 || '/%' OR (kind = 'user' AND key = ?1 || '')"
+            }
+            _ => match table.rows {
+                Some(rows) => rows,
+                None => continue,
+            },
+        };
+        for (column, shown) in table.columns {
+            let values = cells(app, table.name, column, own, id);
+            let place = format!("{}.{column}", table.name);
+            assert!(
+                !values.is_empty() || table.name.starts_with("second_factor"),
+                "{place}"
+            );
+            for value in values {
+                match (shown, value) {
+                    // Who did it is said in words, and a count or a mark is checked below.
+                    (Column::Shown, Cell::Integer(at)) if at > EPOCH / 2 => {
+                        assert!(text.contains(&rfc3339(at)), "{place}");
+                        let _new = looked_for.insert(place.clone());
+                    }
+                    (Column::Shown, Cell::Text(value)) if *column != "actor" => {
+                        assert!(text.contains(&value), "{place}");
+                        let _new = looked_for.insert(place.clone());
+                    }
+                    (Column::Secret, Cell::Blob(value)) => {
+                        assert!(!text.contains(&hex(&value)), "{place} is in the copy");
+                    }
+                    (Column::Secret, Cell::Text(value)) => {
+                        assert!(!text.contains(&value), "{place} is in the copy");
+                    }
+                    (_, _) => {}
+                }
+            }
+        }
+    }
+    looked_for
+}
+
 #[tokio::test]
 async fn the_copy_holds_all_that_is_stored_and_no_secret() {
     let app = TestApp::new(Policy::Production);
@@ -168,49 +217,7 @@ async fn the_copy_holds_all_that_is_stored_and_no_secret() {
     assert_eq!(reply.header("cache-control"), Some("no-store"));
     let (document, text) = (reply.json(), reply.text());
 
-    let mut looked_for = BTreeSet::new();
-    for table in TABLES {
-        // What somebody else made for the account, or the account for somebody else, is not its own.
-        let own = match table.name {
-            "invitations" => "created_by = ?1",
-            "password_resets" => "user_id = ?1",
-            "audit_log" => {
-                "actor = 'user:' || ?1 OR actor LIKE 'user:' || ?1 || '/%' OR (kind = 'user' AND key = ?1 || '')"
-            }
-            _ => match table.rows {
-                Some(rows) => rows,
-                None => continue,
-            },
-        };
-        for (column, shown) in table.columns {
-            let values = cells(&app, table.name, column, own, alice.id);
-            let place = format!("{}.{column}", table.name);
-            assert!(
-                !values.is_empty() || table.name.starts_with("second_factor"),
-                "{place}"
-            );
-            for value in values {
-                match (shown, value) {
-                    // Who did it is said in words, and a count or a mark is checked below.
-                    (Column::Shown, Cell::Integer(at)) if at > EPOCH / 2 => {
-                        assert!(text.contains(&rfc3339(at)), "{place}");
-                        let _new = looked_for.insert(place.clone());
-                    }
-                    (Column::Shown, Cell::Text(value)) if *column != "actor" => {
-                        assert!(text.contains(&value), "{place}");
-                        let _new = looked_for.insert(place.clone());
-                    }
-                    (Column::Secret, Cell::Blob(value)) => {
-                        assert!(!text.contains(&hex(&value)), "{place} is in the copy");
-                    }
-                    (Column::Secret, Cell::Text(value)) => {
-                        assert!(!text.contains(&value), "{place} is in the copy");
-                    }
-                    (_, _) => {}
-                }
-            }
-        }
-    }
+    let looked_for = found_in_copy(&app, alice.id, &text);
     let unchecked: Vec<String> = TABLES
         .iter()
         .flat_map(|table| {
@@ -316,7 +323,7 @@ async fn a_copy_that_fails_on_the_way_does_not_look_whole() {
 async fn both_need_a_session_that_just_proved_who_it_is() {
     let app = TestApp::new(Policy::Production);
     let alice = person(&app, "alice", Role::User).await;
-    let old = app.session_created_at(alice.id, EPOCH - 10 * MINUTE_MS);
+    let old = app.session_created_at(alice.id, EPOCH - 9 * MINUTE_MS);
     let token = app.token_for(alice.id, "all", &["account:write"], None);
     for (method, path) in [(Method::POST, EXPORT), (Method::DELETE, ACCOUNT)] {
         app.call(method.clone(), path, &old.write_headers(), None)
@@ -327,7 +334,7 @@ async fn both_need_a_session_that_just_proved_who_it_is() {
             .assert_problem(403, "forbidden");
         app.call(method, path, &old.read_headers(), None)
             .await
-            .assert_problem(403, "csrf-failed");
+            .assert_problem(403, "csrf-rejected");
     }
     assert_eq!(app.db.user(alice.id).unwrap(), Some(alice));
     assert!(!app.audit_actions().contains(&"user.exported".to_owned()));

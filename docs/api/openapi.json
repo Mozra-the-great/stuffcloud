@@ -49,6 +49,181 @@
             }
           }
         }
+      },
+      "delete": {
+        "tags": [
+          "account"
+        ],
+        "summary": "`DELETE /api/v1/account`.",
+        "operationId": "deleteAccount",
+        "parameters": [
+          {
+            "name": "dry_run",
+            "in": "query",
+            "description": "Report what would go, delete nothing",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "description": "The CSRF token from GET /api/v1/auth/session (required for browser sessions)",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The account and everything stored about it is gone, for good (or a dry run); both cookies are deleted. A last mail says so when the instance sends mail. Copies in backups are the operator's",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccountDeleted"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Malformed query",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The session needs a step-up (step-up-required), the caller is an API token, or the Origin or CSRF check failed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The account is the last usable admin (last-admin)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/account/export": {
+      "post": {
+        "tags": [
+          "account"
+        ],
+        "summary": "`POST /api/v1/account/export`.",
+        "operationId": "exportAccount",
+        "parameters": [
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "description": "The CSRF token from GET /api/v1/auth/session (required for browser sessions)",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Everything that is stored about the account, as a file to save: no password, secret or hash, and nothing about others. It is sent while it is read, so a document that does not end is an incomplete copy: ask again. The audit log records the request",
+            "headers": {
+              "Content-Disposition": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "attachment, with a file name"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccountExport"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Malformed query",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The session needs a step-up (step-up-required), the caller is an API token, or the Origin or CSRF check failed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many copies of this account; see Retry-After",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int64",
+                  "minimum": 0
+                },
+                "description": "Seconds until the next one"
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
       }
     },
     "/api/v1/account/passkeys": {
@@ -2408,6 +2583,129 @@
           },
           "422": {
             "description": "Invalid fields",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "`DELETE /api/v1/admin/users/{login}`.",
+        "operationId": "deleteUser",
+        "parameters": [
+          {
+            "name": "login",
+            "in": "path",
+            "description": "The person's login name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "dry_run",
+            "in": "query",
+            "description": "Report what would go, delete nothing",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "description": "Delete only if the current ETag matches",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "description": "The CSRF token from GET /api/v1/auth/session (required for browser sessions)",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The account and everything stored about it is gone, for good (or a dry run). Its login name is free again. Service accounts stay: service_accounts_to_check names those to look at when it was an admin",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccountDeleted"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Malformed header or query",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The account lacks the permission admin:users:write, the session needs a step-up (step-up-required), the caller is an API token, or the Origin or CSRF check failed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No person has this login name",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "It is the last usable admin (last-admin), or the caller's own account (own-account)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
+            "description": "If-Match failed",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -6913,6 +7211,148 @@
   },
   "components": {
     "schemas": {
+      "AccountDeleted": {
+        "type": "object",
+        "description": "The answer to the deletion of an account.",
+        "required": [
+          "dry_run",
+          "login",
+          "deleted"
+        ],
+        "properties": {
+          "affected_tokens": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TokenDocument"
+            },
+            "description": "The API tokens counted in it, with their owners and scopes; never a secret. Absent when there\nare none."
+          },
+          "deleted": {
+            "$ref": "#/components/schemas/DeletedData",
+            "description": "What went with it (or would go). The rows of the audit log stay until they are old; they name the\naccount only by a number that leads to nobody any more."
+          },
+          "dry_run": {
+            "type": "boolean",
+            "description": "Whether this was a dry run (then nothing was deleted)."
+          },
+          "login": {
+            "type": "string",
+            "description": "The login name of the account. It is free again."
+          },
+          "service_accounts_to_check": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "When it was an admin: the login names of the service accounts with more than the role `user`, or with a\nlive token that has a scope beyond the role. They and their tokens stay, also when this admin made\nthem. Absent when there are none."
+          }
+        }
+      },
+      "AccountExport": {
+        "type": "object",
+        "description": "`POST /api/v1/account/export`: everything that is stored about the account.",
+        "required": [
+          "format",
+          "exported_at",
+          "profile",
+          "second_factor",
+          "passkeys",
+          "identities",
+          "sessions",
+          "api_tokens",
+          "sign_in_changes",
+          "invitations",
+          "audit_log"
+        ],
+        "properties": {
+          "api_tokens": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TokenDocument"
+            },
+            "description": "The live API tokens, never a secret."
+          },
+          "audit_log": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ExportedEvent"
+            },
+            "description": "The audit log, newest first: what the account did and what was done to it."
+          },
+          "authenticator_last_used_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The last use of the authenticator app."
+          },
+          "exported_at": {
+            "type": "string",
+            "description": "When the copy was made."
+          },
+          "format": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The version of this document.",
+            "example": 1,
+            "minimum": 0
+          },
+          "identities": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ExportedIdentity"
+            },
+            "description": "The accounts at identity providers."
+          },
+          "invitations": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ExportedLink"
+            },
+            "description": "The pending invitations the account made; for whom is not said."
+          },
+          "passkeys": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ExportedPasskey"
+            },
+            "description": "The passkeys."
+          },
+          "password_reset": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ExportedLink",
+                "description": "The link to set a new password that waits for the account."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "profile": {
+            "$ref": "#/components/schemas/ExportedProfile",
+            "description": "The account."
+          },
+          "second_factor": {
+            "$ref": "#/components/schemas/SecondFactorState",
+            "description": "The authenticator app and the recovery codes, never a secret or a code."
+          },
+          "sessions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ExportedSession"
+            },
+            "description": "The sessions."
+          },
+          "sign_in_changes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SignInChangeEntry"
+            },
+            "description": "The last changes to the ways to log in."
+          }
+        }
+      },
       "AccountProfile": {
         "type": "object",
         "description": "`GET /api/v1/account`.",
@@ -7432,6 +7872,87 @@
           }
         }
       },
+      "DeletedData": {
+        "type": "object",
+        "description": "What went with an account.",
+        "required": [
+          "password",
+          "authenticator_app",
+          "recovery_codes",
+          "passkeys",
+          "identities",
+          "sessions",
+          "tokens",
+          "invitations",
+          "reset_links",
+          "sign_in_changes"
+        ],
+        "properties": {
+          "authenticator_app": {
+            "type": "boolean",
+            "description": "Whether it had an authenticator app."
+          },
+          "email": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The e-mail address of the account, when it had one."
+          },
+          "identities": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Links to identity providers.",
+            "minimum": 0
+          },
+          "invitations": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Pending invitations: those the account or one of its tokens made, and those for its address.",
+            "minimum": 0
+          },
+          "passkeys": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Passkeys.",
+            "minimum": 0
+          },
+          "password": {
+            "type": "boolean",
+            "description": "Whether it had a password."
+          },
+          "recovery_codes": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Recovery codes.",
+            "minimum": 0
+          },
+          "reset_links": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Password reset links that still worked: the one for the account and those it made for others.",
+            "minimum": 0
+          },
+          "sessions": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Browser sessions.",
+            "minimum": 0
+          },
+          "sign_in_changes": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The recorded changes to the ways to log in.",
+            "minimum": 0
+          },
+          "tokens": {
+            "type": "integer",
+            "format": "int64",
+            "description": "API tokens: those of the account and what they made, also for other accounts.",
+            "minimum": 0
+          }
+        }
+      },
       "EndedSessions": {
         "type": "object",
         "description": "`DELETE /api/v1/auth/sessions`.",
@@ -7704,6 +8225,250 @@
           }
         ],
         "description": "A resource as `GET` returns it: the writable shape plus `meta`."
+      },
+      "ExportedActor": {
+        "type": "string",
+        "description": "Who did something that the audit log tells of.",
+        "enum": [
+          "account",
+          "api_token",
+          "somebody_else",
+          "server"
+        ]
+      },
+      "ExportedEvent": {
+        "type": "object",
+        "description": "A row of the audit log about the account, or of something it did.",
+        "required": [
+          "at",
+          "action",
+          "kind",
+          "by"
+        ],
+        "properties": {
+          "action": {
+            "type": "string",
+            "description": "What happened, such as `session.created`."
+          },
+          "after": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The role or state after."
+          },
+          "at": {
+            "type": "string",
+            "description": "When."
+          },
+          "before": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The role or state before, when it is about the account."
+          },
+          "by": {
+            "$ref": "#/components/schemas/ExportedActor",
+            "description": "Who did it."
+          },
+          "kind": {
+            "type": "string",
+            "description": "The kind of thing it happened to, such as `session`."
+          }
+        }
+      },
+      "ExportedIdentity": {
+        "type": "object",
+        "description": "An account at an identity provider that logs in to this one.",
+        "required": [
+          "issuer",
+          "subject",
+          "created_at"
+        ],
+        "properties": {
+          "created_at": {
+            "type": "string",
+            "description": "When it was linked."
+          },
+          "issuer": {
+            "type": "string",
+            "description": "The provider."
+          },
+          "last_login_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The last login with it."
+          },
+          "subject": {
+            "type": "string",
+            "description": "What the provider calls the person."
+          }
+        }
+      },
+      "ExportedLink": {
+        "type": "object",
+        "description": "A link that works until it ends.",
+        "required": [
+          "created_at",
+          "expires_at"
+        ],
+        "properties": {
+          "created_at": {
+            "type": "string",
+            "description": "When it was made."
+          },
+          "expires_at": {
+            "type": "string",
+            "description": "When it ends."
+          }
+        }
+      },
+      "ExportedPasskey": {
+        "type": "object",
+        "description": "A passkey, without its key.",
+        "required": [
+          "id",
+          "name",
+          "rp_id",
+          "synced",
+          "created_at",
+          "updated_at"
+        ],
+        "properties": {
+          "created_at": {
+            "type": "string",
+            "description": "When it was added."
+          },
+          "id": {
+            "type": "string",
+            "description": "The key of the resource: 32 hexadecimal digits."
+          },
+          "last_used_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The last login or confirmation with it."
+          },
+          "name": {
+            "type": "string",
+            "description": "What its owner calls it."
+          },
+          "rp_id": {
+            "type": "string",
+            "description": "The host it was made for."
+          },
+          "synced": {
+            "type": "boolean",
+            "description": "Whether it was synced between devices at its last use."
+          },
+          "updated_at": {
+            "type": "string",
+            "description": "When it was last renamed."
+          }
+        }
+      },
+      "ExportedProfile": {
+        "type": "object",
+        "description": "The account itself.",
+        "required": [
+          "id",
+          "login",
+          "role",
+          "kind",
+          "created_at",
+          "updated_at"
+        ],
+        "properties": {
+          "admin_until": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "When it last stopped being an admin."
+          },
+          "created_at": {
+            "type": "string",
+            "description": "When it was made (RFC 3339, UTC, like every time here)."
+          },
+          "disabled_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "When it was disabled."
+          },
+          "email": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The e-mail address."
+          },
+          "id": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Internal id: what the audit log names the account by."
+          },
+          "kind": {
+            "$ref": "#/components/schemas/UserKind",
+            "description": "Person or service account."
+          },
+          "login": {
+            "type": "string",
+            "description": "The login name."
+          },
+          "password_last_used_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The last login with the password."
+          },
+          "password_set_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "When the password was set."
+          },
+          "role": {
+            "$ref": "#/components/schemas/Role",
+            "description": "The role."
+          },
+          "updated_at": {
+            "type": "string",
+            "description": "When it changed last."
+          }
+        }
+      },
+      "ExportedSession": {
+        "type": "object",
+        "description": "A browser session. Neither the address nor the browser is stored.",
+        "required": [
+          "created_at",
+          "last_seen_at"
+        ],
+        "properties": {
+          "created_at": {
+            "type": "string",
+            "description": "When it began."
+          },
+          "last_seen_at": {
+            "type": "string",
+            "description": "Its last recorded use."
+          },
+          "stepped_up_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "When its owner last confirmed it."
+          }
+        }
       },
       "Features": {
         "type": "object",

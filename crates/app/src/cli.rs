@@ -131,6 +131,7 @@ use crate::password::{Blocklist, Passwords};
 use crate::problem::Problem;
 use crate::secrets::{KEY_FILE_VARIABLE, Stored, Vault, log_problems, protect_totp};
 use crate::state::{AppState, Clock, SystemClock};
+use crate::stranded::{AffectedSites, check_app_address};
 use crate::tokens::issued;
 use crate::tokens::{self, Grantor, Owner, TokenRequest, new_secret};
 use crate::{
@@ -271,7 +272,7 @@ fn arguments(args: &[String]) -> Option<Arguments> {
     Some(parsed)
 }
 
-/// A problem as one sentence for the operator, with every invalid field.
+/// A problem as one sentence for the operator, with every invalid field and every site in the way.
 pub(crate) fn problem_text(problem: &Problem) -> String {
     let body = problem.body();
     let mut text = format!("{} ({})", body.title, body.status);
@@ -282,6 +283,10 @@ pub(crate) fn problem_text(problem: &Problem) -> String {
     for error in body.errors {
         text.push_str("\n  ");
         text.push_str(&error.to_string());
+    }
+    for line in body.affected_sites.iter().flat_map(AffectedSites::lines) {
+        text.push_str("\n  ");
+        text.push_str(&line);
     }
     text
 }
@@ -981,6 +986,7 @@ pub fn start(config: &Config) -> Result<(), String> {
         clock.now_millis(),
     )
     .map_err(|error| error.to_string())?;
+    check_app_address(&db, config.app_url.origin().host())?;
     let purged = db
         .purge_expired_sessions(&config.session, clock.now_millis())
         .map_err(|error| format!("cannot purge expired sessions: {error}"))?;
@@ -1191,6 +1197,26 @@ mod tests {
         // The way back: the account is still there, and the command line makes it a new token.
         let login = Login::parse("automation").unwrap();
         assert!(db.service_account(&login).unwrap().is_some());
+    }
+
+    /// A new app address that a site already has.
+    #[test]
+    fn serve_refuses_the_address_of_a_site() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut config = config::from_env(
+            &MapEnvironment::default()
+                .with("STUFFCLOUD_APP_URL", "https://garden.example.org")
+                .with("STUFFCLOUD_DATA_DIR", dir.path().to_str().unwrap()),
+        )
+        .unwrap();
+        config.listen = "127.0.0.1:0".parse().unwrap();
+        let db = Database::open(&config.database_path()).unwrap();
+        let _ = db.migrate().unwrap();
+        crate::stranded::tests::with_a_site(&db);
+        assert!(
+            refusal(&config)
+                .starts_with("STUFFCLOUD_APP_URL: the host garden.example.org belongs to a site;")
+        );
     }
 
     /// The start itself revokes it, before anybody can connect, and a token file that was emptied

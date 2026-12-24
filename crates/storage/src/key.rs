@@ -118,6 +118,8 @@ impl fmt::Display for DraftId {
 
 #[cfg(test)]
 mod tests {
+    use proptest::prelude::*;
+
     use super::*;
 
     #[test]
@@ -217,6 +219,75 @@ mod tests {
             ),
         ] {
             assert_eq!(error.to_string(), text);
+        }
+    }
+
+    /// A label by a rule written differently than [`is_label`]: letters, digits and inner hyphens.
+    fn label() -> impl Strategy<Value = String> {
+        "[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?"
+    }
+
+    /// Texts that are nearly right.
+    fn text() -> impl Strategy<Value = String> {
+        prop_oneof![any::<String>(), "[a-zA-Z0-9./\\\\_-]{0,70}", label()]
+    }
+
+    proptest! {
+        #[test]
+        fn a_site_of_labels_is_taken_as_it_is(
+            labels in proptest::collection::vec(label(), 1..4), name in label()
+        ) {
+            let base = labels.join(".");
+            let key = SiteKey::new(&base, &name).unwrap();
+            prop_assert_eq!(key.base(), base);
+            prop_assert_eq!(key.name(), name);
+        }
+
+        // Both are used as the name of one directory.
+        #[test]
+        fn no_site_leaves_its_directory(base in text(), name in text()) {
+            if let Ok(key) = SiteKey::new(&base, &name) {
+                prop_assert_eq!((key.base(), key.name()), (base.as_str(), name.as_str()));
+                for (part, dots) in [(&base, true), (&name, false)] {
+                    prop_assert!((1..=MAX_SITE_BASE_BYTES).contains(&part.len()));
+                    prop_assert!(part.starts_with(|c: char| c.is_ascii_alphanumeric()));
+                    prop_assert!(part.ends_with(|c: char| c.is_ascii_alphanumeric()));
+                    prop_assert!(!part.contains(".."));
+                    let plain = part.bytes().all(|byte| {
+                        matches!(byte, b'a'..=b'z' | b'0'..=b'9' | b'-') || (dots && byte == b'.')
+                    });
+                    prop_assert!(plain);
+                }
+            }
+        }
+
+        #[test]
+        fn a_draft_id_comes_back_from_its_text(bytes in any::<[u8; 16]>(), other in any::<[u8; 16]>()) {
+            let id = DraftId::from_bytes(bytes);
+            prop_assert_eq!(id.as_str().len(), 32);
+            let number = u128::from_str_radix(id.as_str(), 16).unwrap();
+            prop_assert_eq!(number.to_be_bytes(), bytes);
+            prop_assert_eq!(DraftId::parse(id.as_str()), Ok(id.clone()));
+            prop_assert_eq!(DraftId::from_bytes(other) == id, other == bytes);
+        }
+
+        #[test]
+        fn a_text_is_a_draft_id_only_as_it_is_written(
+            text in prop_oneof![any::<String>(), "[0-9a-f]{31,33}", "[0-9a-fA-F]{32}", "[0-9a-g./]{32}"]
+        ) {
+            match DraftId::parse(&text) {
+                Ok(id) => {
+                    prop_assert_eq!(id.as_str(), &text);
+                    let number = u128::from_str_radix(&text, 16).unwrap();
+                    prop_assert_eq!(id, DraftId::from_bytes(number.to_be_bytes()));
+                }
+                Err(error) => {
+                    prop_assert_eq!(error, KeyError::Draft);
+                    let number = u128::from_str_radix(&text, 16);
+                    let other = number.map_or(true, |number| format!("{number:032x}") != text);
+                    prop_assert!(other);
+                }
+            }
         }
     }
 }

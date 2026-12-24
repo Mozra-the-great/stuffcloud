@@ -106,3 +106,22 @@ What this does **not** promise:
   [9](../SPEC.md#9-data-model-sketch), [ADR 0003](0003-storage-abstraction.md), [threat model](../security/hosting.md)
 - Users: [#47](https://github.com/Mozra-the-great/stuffcloud/issues/47), [#49](https://github.com/Mozra-the-great/stuffcloud/issues/49),
   [#50](https://github.com/Mozra-the-great/stuffcloud/issues/50), [#60](https://github.com/Mozra-the-great/stuffcloud/issues/60)
+
+## Addendum: what the check after the merge found (2026-12-24, #468)
+
+No decision changes. Four gaps in them are closed:
+
+- **A draft is not discarded before its failed publish is undone** (decisions 1 and 3). Where a site is replaced in two steps,
+  an error after the first one could leave the old version moved away. The draft is the only sign that the publish has not
+  happened, so a `discard` right after the error made the old version look replaced, and it was deleted. Now every error
+  moves it back at once, and `discard` does it first when that failed. When it fails again, `discard` returns the
+  error and the draft stays. Discarding the draft after a failed publish is safe, in one step and in two.
+- **How to look for leftovers.** `drafts()` and `sites()` are there to be compared with the database, and a comparison in the
+  wrong order deletes what came into being in between; with an older copy of the database it deletes every newer site. The
+  rule: write the intention into the database before the call to the store; list the store first and read the database
+  after it; delete only what was unknown in several comparisons; and never many at once, but stop and ask the operator.
+- **`unpublish` waits for whoever walks through the site** (`list`, `usage`, or looking up a file), a few milliseconds.
+  The site becomes a draft that can be changed, and they would have seen a mixture. A file that is open does not hold it
+  up, and Caddy is not asked: it reads single files.
+- **`discard` reports only that the draft is still there.** What cannot be deleted from the trash is reported by `sweep`.
+  `discard` also returns after the disk knows that the draft is gone, as everything else does (decision 8).

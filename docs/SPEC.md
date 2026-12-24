@@ -110,9 +110,9 @@ Components
   Proxmox; images published to GHCR; Ansible role in `homelab-infra` later.
 
 Repository layout (Cargo workspace): `crates/core`, `crates/db`, `crates/mail` (the optional
-SMTP transport and message builder, ADR 0015), `crates/passkey` (the check of WebAuthn answers with `webauthn-rs-core`, ADR 0034), `crates/oidc` (the check of what an OpenID provider answers, ADR 0043), `crates/app`, `crates/edge`, `crates/cli`; `fuzz/` (cargo-fuzz targets, own workspace);
+SMTP transport and message builder, ADR 0015), `crates/passkey` (the check of WebAuthn answers with `webauthn-rs-core`, ADR 0034), `crates/oidc` (the check of what an OpenID provider answers, ADR 0043), `crates/storage` (the files of hosted sites, ADR 0048), `crates/app`, `crates/edge`, `crates/cli`; `fuzz/` (cargo-fuzz targets, own workspace);
 `web/` (pnpm workspace: `apps/web` Svelte + Vite SPA, `packages/tools`,
-`packages/api-client`). `crates/core`, `crates/db`, `crates/mail`, `crates/passkey`, `crates/oidc`, `crates/app`, `fuzz/` and the
+`packages/api-client`). `crates/core`, `crates/db`, `crates/mail`, `crates/passkey`, `crates/oidc`, `crates/storage`, `crates/app`, `fuzz/` and the
 `web/` scaffold exist so far; `edge` and `cli` are added in the phase that needs them
 (section 15). The SQLite driver is `rusqlite` (ADR 0001, addendum).
 
@@ -644,7 +644,8 @@ DNS provider reference), `zone_reserved_names`, `zone_hosters` (allow-list of ac
 `audit_log` (resource changes and security events, the value before and after a change of a role or
 state, internal ids only, no IP addresses). Every configurable row has a natural key and an ETag (section
 10.2). Versioned migrations; SQLite WAL; a `StorageBackend`
-interface (`put/get/delete/list/usage`).
+interface (`put/get/delete/list/usage/stat`, and `publish/unpublish` of whole trees): a site lies in
+`<root>/<site base>/<name>/` and is replaced as a whole ([ADR 0048](adr/0048-filesystem-storage.md)).
 
 ## 10. API and CLI
 

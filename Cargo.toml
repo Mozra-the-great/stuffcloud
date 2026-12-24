@@ -3,6 +3,7 @@
 # crates/core: domain types and validation without I/O; crates/db: SQLite (WAL), migrations
 # and the resource store; crates/mail: the optional SMTP transport and message builder;
 # crates/passkey: the WebAuthn ceremonies; crates/oidc: the checks of what an OpenID provider answers;
+# crates/storage: the files of hosted sites;
 # crates/app: the LAN API (axum). edge (public endpoints) and cli join them in phases 3 and later.
 # fuzz/ is a separate workspace because cargo-fuzz needs a nightly toolchain.
 
@@ -25,6 +26,7 @@ stuffcloud-core = { path = "crates/core" }
 stuffcloud-db = { path = "crates/db" }
 stuffcloud-mail = { path = "crates/mail" }
 stuffcloud-passkey = { path = "crates/passkey" }
+stuffcloud-storage = { path = "crates/storage" }
 unicode-normalization = "0.1.24"
 proptest = "1.12.0"
 # The operating system's random source, for session and CSRF tokens.
@@ -73,6 +75,12 @@ serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
 serde_path_to_error = "0.1.20"
 sha2 = "0.11.1"
+# Files of hosted sites (H-04, ADR 0048): directories as handles, every name opened relative to one and never through a
+# link (openat style), on Linux and Windows. rustix adds what cap-std has no call for: exchanging two directories in
+# one step, and modes on an open handle.
+cap-std = "4.0.2"
+cap-fs-ext = "4.0.2"
+rustix = { version = "1.1.6", default-features = false, features = ["fs", "std"] }
 tempfile = "3.27.0"
 thiserror = "2.0.21"
 time = { version = "0.3.55", features = ["formatting"] }

@@ -11,7 +11,7 @@ same gates but not listed. WASM modules, ML models, fonts and data files that
 come from neither package manager are in
 [`THIRD-PARTY-ASSETS.md`](THIRD-PARTY-ASSETS.md).
 
-## Rust (313)
+## Rust (327)
 
 | Name | Version | License | Source |
 |---|---|---|---|
@@ -19,6 +19,7 @@ come from neither package manager are in
 | aes | 0.9.4 | MIT OR Apache-2.0 | [crates.io](https://crates.io/crates/aes/0.9.4) |
 | aes-gcm | 0.11.1 | Apache-2.0 OR MIT | [crates.io](https://crates.io/crates/aes-gcm/0.11.1) |
 | aes-kw | 0.3.1 | MIT OR Apache-2.0 | [crates.io](https://crates.io/crates/aes-kw/0.3.1) |
+| ambient-authority | 0.0.2 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT | [crates.io](https://crates.io/crates/ambient-authority/0.0.2) |
 | android_system_properties | 0.1.7 | MIT OR Apache-2.0 | [crates.io](https://crates.io/crates/android_system_properties/0.1.7) |
 | argon2 | 0.6.0 | MIT OR Apache-2.0 | [crates.io](https://crates.io/crates/argon2/0.6.0) |
 | asn1-rs | 0.7.2 | MIT OR Apache-2.0 | [crates.io](https://crates.io/crates/asn1-rs/0.7.2) |
@@ -40,6 +41,9 @@ come from neither package manager are in
 | bs58 | 0.5.1 | MIT/Apache-2.0 | [crates.io](https://crates.io/crates/bs58/0.5.1) |
 | bumpalo | 3.20.4 | MIT OR Apache-2.0 | [crates.io](https://crates.io/crates/bumpalo/3.20.4) |
 | bytes | 1.12.1 | MIT | [crates.io](https://crates.io/crates/bytes/1.12.1) |
+| cap-fs-ext | 4.0.3 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT | [crates.io](https://crates.io/crates/cap-fs-ext/4.0.3) |
+| cap-primitives | 4.0.3 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT | [crates.io](https://crates.io/crates/cap-primitives/4.0.3) |
+| cap-std | 4.0.3 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT | [crates.io](https://crates.io/crates/cap-std/4.0.3) |
 | cbc | 0.2.1 | MIT OR Apache-2.0 | [crates.io](https://crates.io/crates/cbc/0.2.1) |
 | cc | 1.11.2 | MIT OR Apache-2.0 | [crates.io](https://crates.io/crates/cc/1.11.2) |
 | cfg-if | 1.0.5 | MIT OR Apache-2.0 | [crates.io](https://crates.io/crates/cfg-if/1.0.5) |
@@ -91,6 +95,7 @@ come from neither package manager are in
 | flagset | 0.4.7 | Apache-2.0 | [crates.io](https://crates.io/crates/flagset/0.4.7) |
 | foldhash | 0.2.0 | Zlib | [crates.io](https://crates.io/crates/foldhash/0.2.0) |
 | form_urlencoded | 1.2.3 | MIT OR Apache-2.0 | [crates.io](https://crates.io/crates/form_urlencoded/1.2.3) |
+| fs-set-times | 0.20.4 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT | [crates.io](https://crates.io/crates/fs-set-times/0.20.4) |
 | futures-core | 0.3.34 | MIT OR Apache-2.0 | [crates.io](https://crates.io/crates/futures-core/0.3.34) |
 | futures-io | 0.3.34 | MIT OR Apache-2.0 | [crates.io](https://crates.io/crates/futures-io/0.3.34) |
 | futures-task | 0.3.34 | MIT OR Apache-2.0 | [crates.io](https://crates.io/crates/futures-task/0.3.34) |
@@ -129,6 +134,10 @@ come from neither package manager are in
 | indexmap | 1.9.3 | Apache-2.0 OR MIT | [crates.io](https://crates.io/crates/indexmap/1.9.3) |
 | indexmap | 2.14.2 | Apache-2.0 OR MIT | [crates.io](https://crates.io/crates/indexmap/2.14.2) |
 | inout | 0.2.6 | MIT OR Apache-2.0 | [crates.io](https://crates.io/crates/inout/0.2.6) |
+| io-extras | 0.19.1 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT | [crates.io](https://crates.io/crates/io-extras/0.19.1) |
+| io-lifetimes | 2.0.4 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT | [crates.io](https://crates.io/crates/io-lifetimes/2.0.4) |
+| io-lifetimes | 3.0.2 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT | [crates.io](https://crates.io/crates/io-lifetimes/3.0.2) |
+| ipnet | 2.12.3 | MIT OR Apache-2.0 | [crates.io](https://crates.io/crates/ipnet/2.12.3) |
 | itoa | 1.0.19 | MIT OR Apache-2.0 | [crates.io](https://crates.io/crates/itoa/1.0.19) |
 | jiff | 0.2.46 | Unlicense OR MIT | [crates.io](https://crates.io/crates/jiff/0.2.46) |
 | jiff | 1.1.1 | Unlicense OR MIT | [crates.io](https://crates.io/crates/jiff/1.1.1) |
@@ -147,10 +156,12 @@ come from neither package manager are in
 | lettre | 0.11.26 | MIT | [crates.io](https://crates.io/crates/lettre/0.11.26) |
 | libc | 0.2.191 | MIT OR Apache-2.0 | [crates.io](https://crates.io/crates/libc/0.2.191) |
 | libsqlite3-sys | 0.41.0 | MIT | [crates.io](https://crates.io/crates/libsqlite3-sys/0.41.0) |
+| linux-raw-sys | 0.12.1 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT | [crates.io](https://crates.io/crates/linux-raw-sys/0.12.1) |
 | litemap | 0.8.3 | Unicode-3.0 | [crates.io](https://crates.io/crates/litemap/0.8.3) |
 | lock_api | 0.4.14 | MIT OR Apache-2.0 | [crates.io](https://crates.io/crates/lock_api/0.4.14) |
 | log | 0.4.35 | MIT OR Apache-2.0 | [crates.io](https://crates.io/crates/log/0.4.35) |
 | matchit | 0.8.4 | MIT AND BSD-3-Clause | [crates.io](https://crates.io/crates/matchit/0.8.4) |
+| maybe-owned | 0.3.4 | MIT OR Apache-2.0 | [crates.io](https://crates.io/crates/maybe-owned/0.3.4) |
 | md5 | 0.8.1 | Apache-2.0 OR MIT | [crates.io](https://crates.io/crates/md5/0.8.1) |
 | memchr | 2.8.3 | Unlicense OR MIT | [crates.io](https://crates.io/crates/memchr/2.8.3) |
 | mime | 0.3.18 | MIT OR Apache-2.0 | [crates.io](https://crates.io/crates/mime/0.3.18) |
@@ -207,6 +218,8 @@ come from neither package manager are in
 | rusqlite | 0.44.0 | MIT | [crates.io](https://crates.io/crates/rusqlite/0.44.0) |
 | rustc_version | 0.4.1 | MIT OR Apache-2.0 | [crates.io](https://crates.io/crates/rustc_version/0.4.1) |
 | rusticata-macros | 4.1.0 | MIT/Apache-2.0 | [crates.io](https://crates.io/crates/rusticata-macros/4.1.0) |
+| rustix | 1.1.6 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT | [crates.io](https://crates.io/crates/rustix/1.1.6) |
+| rustix-linux-procfs | 0.1.1 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT | [crates.io](https://crates.io/crates/rustix-linux-procfs/0.1.1) |
 | rustls | 0.23.49 | Apache-2.0 OR ISC OR MIT | [crates.io](https://crates.io/crates/rustls/0.23.49) |
 | rustls-native-certs | 0.8.5 | Apache-2.0 OR ISC OR MIT | [crates.io](https://crates.io/crates/rustls-native-certs/0.8.5) |
 | rustls-pki-types | 1.16.0 | MIT OR Apache-2.0 | [crates.io](https://crates.io/crates/rustls-pki-types/1.16.0) |
@@ -313,6 +326,7 @@ come from neither package manager are in
 | windows_x86_64_gnu | 0.52.6 | MIT OR Apache-2.0 | [crates.io](https://crates.io/crates/windows_x86_64_gnu/0.52.6) |
 | windows_x86_64_gnullvm | 0.52.6 | MIT OR Apache-2.0 | [crates.io](https://crates.io/crates/windows_x86_64_gnullvm/0.52.6) |
 | windows_x86_64_msvc | 0.52.6 | MIT OR Apache-2.0 | [crates.io](https://crates.io/crates/windows_x86_64_msvc/0.52.6) |
+| winx | 0.36.5 | Apache-2.0 WITH LLVM-exception | [crates.io](https://crates.io/crates/winx/0.36.5) |
 | wnaf | 0.14.1 | Apache-2.0 OR MIT | [crates.io](https://crates.io/crates/wnaf/0.14.1) |
 | writeable | 0.6.4 | Unicode-3.0 | [crates.io](https://crates.io/crates/writeable/0.6.4) |
 | x509-cert | 0.3.2 | Apache-2.0 OR MIT | [crates.io](https://crates.io/crates/x509-cert/0.3.2) |

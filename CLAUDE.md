@@ -11,7 +11,7 @@ Greenfield project (public, GPL-3.0).
 Rust backend (Cargo workspace: `axum`, `tokio`, SQLite) + Svelte/Vite frontend
 (TypeScript strict), Caddy, Docker Compose. See `docs/SPEC.md` sections 4 and 14.
 Exists so far: `crates/core` (validation, no I/O), `crates/db` (SQLite, migrations),
-`crates/mail` (SMTP transport and message builder), `crates/passkey` (check of WebAuthn answers), `crates/oidc` (check of what an OpenID provider answers), `crates/app` (LAN API), `fuzz/` and the `web/` scaffold. `edge` and `cli` are added in the
+`crates/mail` (SMTP transport and message builder), `crates/passkey` (check of WebAuthn answers), `crates/oidc` (check of what an OpenID provider answers), `crates/storage` (files of hosted sites), `crates/app` (LAN API), `fuzz/` and the `web/` scaffold. `edge` and `cli` are added in the
 phase that needs them; each new crate inherits `[workspace.lints]` (`[lints] workspace = true`).
 
 ## Structure
@@ -64,6 +64,10 @@ crates/passkey/ check of WebAuthn answers (`webauthn-rs-core` behind one seam, p
                 tests/authenticator: software authenticator, shared with app
 crates/oidc/    check of what an OpenID provider answers (ADR 0043): discovery, keys, ID token, the texts of the two requests; `jsonwebtoken`
                 checks the signature only; no connection, clock, randomness or storage; tests/provider: software provider
+crates/storage/ files of hosted sites (ADR 0048): backend.rs (the trait `StorageBackend`: drafts, publish, limits), index.rs (name collisions,
+                usage), fs/ (the file system: folder.rs, the only place that touches the disk, opens names relative to directory handles and never through a
+                link; mod.rs drafts, the swap, recovery, trash; upload.rs one file on its way in; tree.rs walks); src/fs_tests.rs crashes and fails every single step;
+                tests/contract (the suite for every backend), tests/hostile (planted links, pipes, races)
 crates/app/     LAN API (axum): config (env + _FILE), resource conventions (resource.rs), problem
                 details, access.rs (every route is registered with its requirement; guard, startup
                 check against OpenAPI, permissions document), auth.rs (session cookie + CSRF middleware, the only place that sets

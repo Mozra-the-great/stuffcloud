@@ -11,7 +11,7 @@ stuffcloud is, an ADR says *why* a core choice was made and what it costs.
 |---|---|---|---|
 | [0001](0001-stack.md) | Stack: Rust backend, Svelte/Vite SPA frontend | Accepted (SQLite driver: rusqlite, addendum 2026-11-19) | 2026-11-14 |
 | [0002](0002-static-hosting-and-origin-isolation.md) | Static-only hosting and origin isolation | Partly superseded by ADR 0009 (sessions and CSRF: addendum 2026-11-19) | 2026-11-05 |
-| [0003](0003-storage-abstraction.md) | Storage abstraction with a filesystem default | Accepted | 2026-11-05 |
+| [0003](0003-storage-abstraction.md) | Storage abstraction with a filesystem default | Accepted (the trait, the layout: ADR 0048) | 2026-11-05 |
 | [0004](0004-client-side-tools.md) | Client-side-first tool execution and asset loading | Accepted | 2026-11-05 |
 | [0005](0005-auth-model.md) | Auth model: local accounts, passkeys, TOTP and OIDC | Partly superseded by ADR 0009 and ADR 0036 (the actor of a refused API token) (sessions and CSRF, authorisation, local accounts, A-03 hardening: addenda 2026-11-19; which answers clear the session cookie, login and accounts after the ultrareview: addenda 2026-12-19; a credential has to hold when its write runs: addendum 2026-12-22; and a token what it was let in with, the session cap after a clock change, a lookup that never waits for a lock, where a refused write is recorded, uses from the future, an audit row that could not be written, a gap in the audit log: addenda 2026-12-23; the WebAuthn library: ADR 0031) | 2026-11-05 |
 | [0006](0006-edge-and-core.md) | Public surface: the minimal `edge` process and the shared `core` crate | Accepted | 2026-11-14 |
@@ -53,6 +53,7 @@ stuffcloud is, an ADR says *why* a core choice was made and what it costs.
 | [0042](0042-notices-of-tokens-and-their-delivery.md) | New and widened API tokens are told too; notices wait in the database and nobody else can delay them; a passkey is renamed only with a step-up; the last usable second factor stays | Accepted | 2026-12-23 |
 | [0043](0043-oidc-login.md) | Login through an OpenID provider | Accepted | 2026-12-23 |
 | [0045](0045-export-and-deletion-of-an-account.md) | A copy of an account as one JSON document, and its deletion: one list of every column, audit rows stay with a number that leads to nobody, the login name is free at once | Accepted | 2026-12-24 |
+| [0048](0048-filesystem-storage.md) | How sites lie on the disk, and how one is replaced | Accepted | 2026-12-24 |
 
 ADRs 0001 to 0007 were written together (2026-11-16, issue
 [#8](https://github.com/Mozra-the-great/stuffcloud/issues/8)) from decisions that had already

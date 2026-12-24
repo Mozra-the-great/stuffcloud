@@ -19,6 +19,7 @@ use crate::accounts::{
 };
 use crate::admin_accounts::{USER_PATH, USERS_PATH, get_user, list_users, put_user};
 use crate::audit_api::{AUDIT_PATH, list_audit_log};
+use crate::held_names::{HELD_NAME_PATH, HELD_NAMES_PATH, list_held_names, release_held_name};
 use crate::invitations::{
     INVITATION_PATH, INVITATIONS_PATH, RESET_LINK_PATH, create_invitation, create_reset_link,
     list_invitations, revoke_invitation,
@@ -48,12 +49,13 @@ use crate::second_factor::{
 use crate::secrets_api::{REWRAP_PATH, SECRETS_PATH, get_secrets_status, rewrap_secrets};
 use crate::sessions::{SESSION_PATH, SESSIONS_PATH, delete_session, delete_sessions, get_session};
 use crate::settings::{
-    APPEARANCE_PATH, LEGAL_PATH, OIDC_PATH, RESERVED_NAMES_PATH, SIGNUP_PATH, SMTP_PATH,
-    TOKENS_SETTINGS_PATH, TOOL_SWITCHES_PATH, delete_appearance, delete_legal, delete_oidc,
-    delete_reserved_names, delete_signup, delete_smtp, delete_token_settings, delete_tool_switches,
-    get_appearance, get_legal, get_oidc, get_reserved_names, get_signup, get_smtp,
-    get_token_settings, get_tool_switches, put_appearance, put_legal, put_oidc, put_reserved_names,
-    put_signup, put_smtp, put_token_settings, put_tool_switches,
+    APPEARANCE_PATH, LEGAL_PATH, OIDC_PATH, QUOTAS_PATH, RESERVED_NAMES_PATH, SIGNUP_PATH,
+    SMTP_PATH, TOKENS_SETTINGS_PATH, TOOL_SWITCHES_PATH, delete_appearance, delete_legal,
+    delete_oidc, delete_quotas, delete_reserved_names, delete_signup, delete_smtp,
+    delete_token_settings, delete_tool_switches, get_appearance, get_legal, get_oidc, get_quotas,
+    get_reserved_names, get_signup, get_smtp, get_token_settings, get_tool_switches,
+    put_appearance, put_legal, put_oidc, put_quotas, put_reserved_names, put_signup, put_smtp,
+    put_token_settings, put_tool_switches,
 };
 use crate::sign_in_changes::{SIGN_IN_CHANGES_PATH, list_sign_in_changes};
 use crate::state::AppState;
@@ -305,6 +307,7 @@ fn passkey_table(endpoints: Endpoints) -> Endpoints {
 /// rotating a token is `Requirement::Issue` (a fresh step-up for a session, the scope for a
 /// token), and so is the role of a service account, which decides what its tokens may do (ADR 0046).
 fn token_table(endpoints: Endpoints) -> Endpoints {
+    let read_settings = Requirement::Permit(Permission::new(Area::AdminSettings, Level::Read));
     let write_settings = Requirement::Permit(Permission::new(Area::AdminSettings, Level::Write));
     let read_users = Requirement::Permit(Permission::new(Area::AdminUsers, Level::Read));
     let write_users = Requirement::Permit(Permission::new(Area::AdminUsers, Level::Write));
@@ -333,6 +336,9 @@ fn token_table(endpoints: Endpoints) -> Endpoints {
             write_settings,
             delete_token_settings,
         )
+        .get(&v1(QUOTAS_PATH), read_settings, get_quotas)
+        .put(&v1(QUOTAS_PATH), write_settings, put_quotas)
+        .delete(&v1(QUOTAS_PATH), write_settings, delete_quotas)
         .get(&v1(TOKENS_PATH), read_tokens, list_own_tokens)
         .delete(&v1(TOKENS_PATH), write_tokens, revoke_all_own_tokens)
         .get(&v1(TOKEN_PATH), read_tokens, get_own_token)
@@ -370,6 +376,8 @@ fn token_table(endpoints: Endpoints) -> Endpoints {
         .get(&v1(ZONE_PATH), read_zones, get_zone)
         .put(&v1(ZONE_PATH), write_zones, put_zone)
         .delete(&v1(ZONE_PATH), write_zones, delete_zone)
+        .get(&v1(HELD_NAMES_PATH), read_zones, list_held_names)
+        .delete(&v1(HELD_NAME_PATH), write_zones, release_held_name)
 }
 
 /// The routes with a guard in front of each (what [`router`] serves).

@@ -117,10 +117,10 @@ export function wrongField(field: string, code = 'invalid_value'): Answer {
 
 /** The settings groups the admin area writes; for some a write needs a fresh step-up (ADR 0026). */
 export type Group =
-  'signup' | 'smtp' | 'reserved-names' | 'tokens' | 'appearance' | 'tools' | 'legal';
+  'signup' | 'smtp' | 'reserved-names' | 'tokens' | 'quotas' | 'appearance' | 'tools' | 'legal';
 const STEP_UP_GROUPS: ReadonlySet<string> = new Set<Group>(['signup', 'smtp']);
 const SETTINGS =
-  /^(GET|PUT|DELETE) \/settings\/(signup|smtp|reserved-names|tokens|appearance|tools|legal)$/;
+  /^(GET|PUT|DELETE) \/settings\/(signup|smtp|reserved-names|tokens|quotas|appearance|tools|legal)$/;
 
 /** The periods of the mocked server: other ones than the defaults. */
 export const RETENTION = {
@@ -253,6 +253,8 @@ export class AccountApi {
   /** The zones by domain, and the sites in them. */
   readonly zones = new Map<string, MockZone>();
   sites: MockSite[] = [];
+  /** The names of deleted sites, by the domain of their zone. */
+  readonly heldNames = new Map<string, readonly Body<'HeldNameDocument'>[]>();
   /** The API tokens of all accounts. */
   tokens: MockToken[] = [];
   /** The audit log, newest first, and how many of its rows the server looks at for one answer. */
@@ -668,7 +670,21 @@ export class AccountApi {
       return problem(403, 'forbidden');
     }
     const [method = '', path = ''] = operation.split(' ');
-    const domain = path.split('/')[2] ?? '';
+    const [, , domain = '', below, name] = path.split('/');
+    if (below === 'held-names') {
+      const names = this.heldNames.get(domain) ?? [];
+      const released = names.find((one) => one.name === name);
+      if (name === undefined) {
+        return { status: 200, body: { held_names: names } satisfies Body<'HeldNameList'> };
+      }
+      this.heldNames.set(
+        domain,
+        names.filter((one) => one !== released),
+      );
+      return released === undefined
+        ? problem(404, 'not-found')
+        : { status: 200, body: { dry_run: false, released } satisfies Body<'HeldNameReleased'> };
+    }
     if (method === 'GET') {
       const list = [...this.zones].toSorted(([one], [other]) => (one < other ? -1 : 1));
       return {
@@ -729,7 +745,13 @@ export class AccountApi {
     const result = stored === undefined ? 'created' : unchanged ? 'unchanged' : 'updated';
     return {
       status: result === 'created' && !dry ? 201 : 200,
-      body: { result, dry_run: dry, diff: [], resource: this.#zoneDocument(domain, next) },
+      body: {
+        result,
+        dry_run: dry,
+        diff: [],
+        resource: this.#zoneDocument(domain, next),
+        held_name: [...this.heldNames.values()].flat().find(({ address }) => address === domain),
+      },
     };
   }
 

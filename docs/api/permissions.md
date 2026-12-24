@@ -117,6 +117,9 @@ only what it has itself (A-08, ADR 0023, ADR 0046).
 | DELETE | `/api/v1/settings/oidc` | `admin:settings:write` with step-up |
 | GET | `/api/v1/settings/oidc` | `admin:settings:read` |
 | PUT | `/api/v1/settings/oidc` | `admin:settings:write` with step-up |
+| DELETE | `/api/v1/settings/quotas` | `admin:settings:write` |
+| GET | `/api/v1/settings/quotas` | `admin:settings:read` |
+| PUT | `/api/v1/settings/quotas` | `admin:settings:write` |
 | DELETE | `/api/v1/settings/reserved-names` | `admin:settings:write` |
 | GET | `/api/v1/settings/reserved-names` | public |
 | PUT | `/api/v1/settings/reserved-names` | `admin:settings:write` |
@@ -142,6 +145,8 @@ only what it has itself (A-08, ADR 0023, ADR 0046).
 | DELETE | `/api/v1/zones/{domain}` | `admin:zones:write` |
 | GET | `/api/v1/zones/{domain}` | `admin:zones:read` |
 | PUT | `/api/v1/zones/{domain}` | `admin:zones:write` |
+| GET | `/api/v1/zones/{domain}/held-names` | `admin:zones:read` |
+| DELETE | `/api/v1/zones/{domain}/held-names/{name}` | `admin:zones:write` |
 | GET | `/healthz` | public |
 | GET | `/metrics` | public |
 | GET | `/readyz` | public |

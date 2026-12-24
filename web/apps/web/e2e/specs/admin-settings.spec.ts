@@ -92,6 +92,27 @@ test('from the account to the sign-up mode, with the keyboard alone', async ({
   expect(api.unknown).toEqual([]);
 });
 
+test('the number of sites of an account', async ({ page, api, a11y }) => {
+  await page.goto('/admin/quotas');
+  const sites = page.getByRole('textbox', { name: 'Sites per account' });
+  await expect(sites).toHaveValue('100');
+  await a11y.check(page, 'quotas');
+  await sites.fill('0');
+  await page.keyboard.press('Enter');
+  await expect(page.getByText('Enter a whole number from 1 to 100,000.')).toBeVisible();
+  await expect(sites).toBeFocused();
+  await a11y.check(page, 'quotas, wrong number');
+  await sites.fill('5');
+  await page.keyboard.press('Enter');
+  await expect(status(page)).toHaveText('Saved.');
+  await a11y.check(page, 'quotas, saved');
+  expect(api.setting('quotas')).toEqual({ sites_per_account: 5 });
+  expect(api.unknown).toEqual([]);
+  await page.reload();
+  await expect(sites).toHaveValue('5');
+  await expectKeyboardOnly(page, 'quotas');
+});
+
 test('a change of somebody else is never overwritten', async ({ page, api, a11y }, testInfo) => {
   api.write('tokens', { admin_max_days: 30 });
   await page.goto('/admin/token-limits');

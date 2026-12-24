@@ -42,10 +42,12 @@ pub mod account_data;
 pub mod account_deletion;
 pub mod accounts;
 pub mod admin_accounts;
+pub mod app_addresses;
 pub mod audit_log;
 pub mod auth;
 pub mod caller;
 pub mod files;
+pub mod held_names;
 pub mod identities;
 pub mod migrate;
 pub mod passkeys;
@@ -82,6 +84,7 @@ pub use auth::{
     TokenHash, User, token_hash,
 };
 pub use caller::{ActingSession, Credential, CredentialKind};
+pub use held_names::{HELD_NAME_KIND, HeldNamePage, OwnedHold, RELEASED};
 pub use identities::{
     IDENTITY_KIND, Identity, IdentityLink, IdentityStepUp, IdentityUnlink,
     LOGIN_REFUSED_LAST_ADMIN, ProvidedAccount, ProviderLogin, ProviderPerson, SessionStart,
@@ -474,13 +477,14 @@ pub(crate) mod tests {
             db.check_schema(),
             Err(DbError::SchemaOutdated {
                 found: 0,
-                expected: 23
+                expected: 24
             })
         ));
         assert_eq!(
             db.migrate().unwrap().applied,
             vec![
-                1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23
+                1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23,
+                24
             ]
         );
         db.check_schema().unwrap();

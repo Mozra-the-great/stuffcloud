@@ -11,6 +11,9 @@
 //! After the deletion of an account the same run takes what is left of it out of the free space of the database
 //! file and out of the write-ahead log ([`clean_file`], ADR 0045).
 //!
+//! Every run also moves the hold of the address of the app on, so it ends 90 days after the app last ran there
+//! ([`stuffcloud_db::app_addresses`]).
+//!
 //! The rows of the audit log go when they are older than the configured retention
 //! (`STUFFCLOUD_AUDIT_RETENTION_DAYS`, 12 months by default, ADR 0035), in batches too.
 
@@ -53,8 +56,11 @@ async fn purge_with<F: AsyncFn()>(state: &AppState, between: F) -> usize {
     let _idle = state.token_paces().sweep(now);
     let _unfinished = state.passkeys().ceremonies().sweep(now);
     let _unfinished = state.single_sign_on().flows().sweep(now);
+    let app_host = state.auth().app_origin.host().to_owned();
     let mut purged = state
         .db(move |db| {
+            // The running app moves the hold of its own address on (#457).
+            db.hold_app_address(&app_host, now)?;
             let sessions = db.purge_expired_sessions(&timeouts, now)?;
             let tokens = db.purge_expired_tokens(now)?;
             let names = db.purge_ended_name_holds(now)?;
@@ -212,6 +218,18 @@ mod tests {
         assert!(deleted.is_some());
         assert_eq!(purge_once(&state).await, 1);
         assert_eq!(purge_once(&state).await, 0);
+    }
+
+    /// The running app moves the hold of its own address on, and only of that one (#457).
+    #[tokio::test]
+    async fn a_purge_holds_the_address_of_the_app() {
+        let state = crate::state::tests::state();
+        let db = state_db(&state);
+        let now = state.now_millis();
+        let host = state.auth().app_origin.host().to_owned();
+        assert_eq!(purge_once(&state).await, 0);
+        let end = now + 90 * 24 * 60 * 60 * 1000;
+        assert_eq!(db.former_app_hosts("", end - 1).unwrap(), [host]);
     }
 
     #[tokio::test]

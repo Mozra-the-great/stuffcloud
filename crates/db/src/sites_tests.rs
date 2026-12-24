@@ -633,7 +633,10 @@ fn a_deleted_name_waits_for_its_owner() {
     assert_eq!(delete(NOW), Some(first.clone()));
     assert_eq!(delete(NOW), None);
     let end = NOW + NAME_HOLD_DAYS * DAY;
-    assert_eq!(choose(&db, "garden", &bob, end - 1), SiteCreation::NameHeld);
+    assert_eq!(
+        choose(&db, "garden", &bob, end - 1),
+        SiteCreation::NameTaken
+    );
     // Its owner takes it back; the next deletion starts a new hold.
     let second = created(choose(&db, "garden", &alice, NOW + DAY));
     assert!(second.id > first.id, "an id is not used again");
@@ -645,17 +648,20 @@ fn a_deleted_name_waits_for_its_owner() {
     };
     assert_eq!(holds(), 0);
     let _ = delete(NOW + 2 * DAY);
-    assert_eq!(choose(&db, "garden", &bob, end), SiteCreation::NameHeld);
+    assert_eq!(choose(&db, "garden", &bob, end), SiteCreation::NameTaken);
     let end = end + 2 * DAY;
     assert_eq!(db.purge_ended_name_holds(end - 1).unwrap(), 0);
-    assert_eq!(choose(&db, "garden", &bob, end - 1), SiteCreation::NameHeld);
+    assert_eq!(
+        choose(&db, "garden", &bob, end - 1),
+        SiteCreation::NameTaken
+    );
     // Free at the end, whether or not the purge ran.
     let theirs = created(choose(&db, "garden", &bob, end));
     assert_eq!(theirs.owner_id, bob.user_id());
     let _ = delete(end);
     assert_eq!(
         choose(&db, "garden", &alice, end + 1),
-        SiteCreation::NameHeld,
+        SiteCreation::NameTaken,
         "the last owner is somebody else now"
     );
     assert_eq!(
@@ -696,7 +702,7 @@ fn a_hold_outlives_its_zone() {
         .delete_zone(&org(), &Preconditions::default(), &ctx(NOW))
         .unwrap();
     put(&db, "example.org", &Zone::default());
-    assert_eq!(choose(&db, "garden", &bob, NOW), SiteCreation::NameHeld);
+    assert_eq!(choose(&db, "garden", &bob, NOW), SiteCreation::NameTaken);
     let _ = created(choose(&db, "garden", &alice, NOW));
 }
 
@@ -731,7 +737,7 @@ fn the_sites_of_a_deleted_account_go() {
     }));
     let again = account();
     for host in [&bob, &host(again)] {
-        assert_eq!(choose(&db, "garden", host, NOW), SiteCreation::NameHeld);
+        assert_eq!(choose(&db, "garden", host, NOW), SiteCreation::NameTaken);
     }
 }
 
@@ -759,8 +765,175 @@ fn the_sites_of_a_deleted_person_go() {
         .unwrap();
     assert_eq!(owner, None);
     let end = NOW + NAME_HOLD_DAYS * DAY;
-    assert_eq!(choose(&db, "garden", &bob, end - 1), SiteCreation::NameHeld);
+    assert_eq!(
+        choose(&db, "garden", &bob, end - 1),
+        SiteCreation::NameTaken
+    );
     let _ = created(choose(&db, "garden", &bob, end));
+}
+
+/// #457: whoever took the old name of the app would get its bookmarks, saved passwords and browser storage.
+#[test]
+fn a_former_address_of_the_app_is_held() {
+    let (_dir, db) = db();
+    let boss = user(&db, "boss", Role::Admin);
+    put(&db, "example.org", &Zone::default());
+    db.hold_app_address("app.old.example.org", NOW).unwrap();
+    db.hold_app_address(APP, NOW + DAY).unwrap();
+    let end = NOW + DAY + HOLD;
+    for now in [NOW + DAY, end - 1] {
+        assert_eq!(
+            choose(&db, "old", &boss, now),
+            SiteCreation::NameReserved(ReservedBy::Derived)
+        );
+    }
+    let _ = created(choose(&db, "old", &boss, end));
+}
+
+/// Stores a settings group as a former or a later version of the app, or another program, may have left it.
+fn store_raw(db: &Database, group: &str, body: &str) {
+    let _ = db
+        .put(
+            "settings",
+            group,
+            body,
+            &Preconditions::default(),
+            &ctx(NOW),
+        )
+        .unwrap();
+}
+
+/// #457: a name that a later release builds in, or any other stricter rule, frees none of the others.
+#[test]
+fn a_list_that_breaks_a_rule_still_reserves_its_names() {
+    let (_dir, db) = db();
+    let alice = user(&db, "alice", Role::User);
+    put(&db, "example.org", &Zone::default());
+    for list in [
+        r#"{"names":["intranet","www"]}"#,
+        r#"{"names":["intranet","intranet"]}"#,
+        r#"{"names":["NOT A NAME","intranet"]}"#,
+    ] {
+        store_raw(&db, "reserved-names", list);
+        assert_eq!(
+            choose(&db, "intranet", &alice, NOW),
+            SiteCreation::NameReserved(ReservedBy::Instance),
+            "{list}"
+        );
+        db.check_site_settings().unwrap();
+    }
+}
+
+/// #457: settings that cannot be read are an error and never the defaults, and writing them again helps.
+#[test]
+fn settings_that_cannot_be_read_stop_new_sites() {
+    let (_dir, db) = db();
+    let alice = user(&db, "alice", Role::User);
+    put(&db, "example.org", &Zone::default());
+    db.check_site_settings().unwrap();
+    for (group, broken, good, message) in [
+        (
+            "reserved-names",
+            r#"{"names":["intranet"],"more":1}"#,
+            r#"{"names":["intranet"]}"#,
+            "the settings group reserved-names cannot be read",
+        ),
+        (
+            "quotas",
+            "{}",
+            r#"{"sites_per_account":5}"#,
+            "the settings group quotas cannot be read",
+        ),
+    ] {
+        store_raw(&db, group, broken);
+        let refused = db.create_site(
+            &NewSite {
+                zone: &org(),
+                name: SiteName::Chosen(&label("garden")),
+                visibility: Visibility::Internal,
+                app_host: APP,
+            },
+            &alice,
+            &ctx(NOW),
+        );
+        assert!(matches!(refused, Err(DbError::Corrupt(text)) if text == message));
+        assert!(matches!(db.check_site_settings(), Err(DbError::Corrupt(text)) if text == message));
+        store_raw(&db, group, good);
+        db.check_site_settings().unwrap();
+    }
+    let _ = created(choose(&db, "garden", &alice, NOW));
+}
+
+/// #457: sites and held names count together, so making and deleting sites in turn blocks no more names than
+/// the account may have.
+#[test]
+fn an_account_has_a_limited_number_of_names() {
+    let (_dir, db) = db();
+    let (alice, boss) = (
+        user(&db, "alice", Role::User),
+        user(&db, "boss", Role::Admin),
+    );
+    put(&db, "example.org", &Zone::default());
+    put(&db, "example.com", &Zone::default());
+    store_raw(&db, "quotas", r#"{"sites_per_account":3}"#);
+    let delete = |name: &str, now| {
+        let _ = db.delete_site(&org(), &label(name), &ctx(now)).unwrap();
+    };
+    let full = SiteCreation::TooManySites(3);
+    let _ = created(choose(&db, "first", &alice, NOW));
+    let _ = created(choose(&db, "second", &alice, NOW));
+    delete("first", NOW);
+    delete("second", NOW + DAY);
+    let _ = created(choose(&db, "third", &alice, NOW + DAY));
+    // One site and two held names; also elsewhere and for a drawn name.
+    assert_eq!(choose(&db, "fourth", &alice, NOW + DAY), full);
+    let draws = [drawing("abcdefghij")];
+    let random = SiteName::Random(&draws);
+    assert_eq!(
+        create(&db, random, Visibility::Internal, &alice, NOW + DAY),
+        full
+    );
+    let elsewhere = db.create_site(
+        &NewSite {
+            zone: &Domain::parse("example.com").unwrap(),
+            name: SiteName::Chosen(&label("first")),
+            visibility: Visibility::Internal,
+            app_host: APP,
+        },
+        &alice,
+        &ctx(NOW + DAY),
+    );
+    assert_eq!(elsewhere.unwrap(), full);
+    // A name of its own that is held takes no new place.
+    let _ = created(choose(&db, "first", &alice, NOW + DAY));
+    // Somebody else is not concerned, and is told the same about a taken name as ever.
+    let _ = created(choose(&db, "fourth", &boss, NOW + DAY));
+    assert_eq!(
+        choose(&db, "fourth", &alice, NOW + DAY),
+        SiteCreation::NameTaken
+    );
+    // The end of a hold frees its place, at the same moment as the name.
+    let end = NOW + DAY + HOLD;
+    assert_eq!(choose(&db, "fifth", &alice, end - 1), full);
+    let _ = created(choose(&db, "fifth", &alice, end));
+}
+
+#[test]
+fn the_limit_is_a_hundred_names_unless_the_admin_says_something_else() {
+    let (_dir, db) = db();
+    let alice = user(&db, "alice", Role::User);
+    put(&db, "example.org", &Zone::default());
+    for number in 0..100 {
+        let name = format!("word{number}");
+        let _ = created(choose(&db, &name, &alice, NOW));
+        let _ = db.delete_site(&org(), &label(&name), &ctx(NOW)).unwrap();
+    }
+    assert_eq!(
+        choose(&db, "word100", &alice, NOW),
+        SiteCreation::TooManySites(100)
+    );
+    store_raw(&db, "quotas", r#"{"sites_per_account":101}"#);
+    let _ = created(choose(&db, "word100", &alice, NOW));
 }
 
 #[test]
@@ -846,10 +1019,8 @@ crate::tests::database_proptest! {
                     let outcome = choose(&db, NAMES[name], &hosts[owner], now);
                     let held = last[name]
                         .is_some_and(|(before, at)| before != owner && now.saturating_sub(at) < HOLD);
-                    if owners[name].is_some() {
+                    if owners[name].is_some() || held {
                         prop_assert_eq!(outcome, SiteCreation::NameTaken);
-                    } else if held {
-                        prop_assert_eq!(outcome, SiteCreation::NameHeld);
                     } else {
                         let _ = created(outcome);
                         owners[name] = Some(owner);

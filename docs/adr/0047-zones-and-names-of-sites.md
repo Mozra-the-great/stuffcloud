@@ -63,3 +63,40 @@
 ## Links
 
 - SPEC sections 5.2, 5.3 and 10.3; `docs/security/hosting.md` sections 4 and 5; issues #46, #47, #48, #49.
+
+## Addendum 2026-12-24: what the check of the zones found (#457)
+
+Fills gaps before sites can be uploaded (#49); no decision above changes, except that an admin can now free a held name, which the
+consequences had left open.
+
+1. **Settings that cannot be read are an error, not the defaults.** Creating a site reads the groups `reserved-names` and `quotas`. A
+   document that only breaks a rule still counts with all it says, as `GET` shows it. One without the shape of the group stops new
+   sites, and the start says so in the log, but the app runs: `GET` answers `unreadable-document` with the way out, `PUT` and `DELETE`
+   work, a dry run shows an admin what is lost, and `stuffcloud-app settings get` prints the stored text. The instance-wide list takes built-in
+   names, like the list of a zone, so a release that builds one in breaks no list.
+2. **The app holds the names of its own former addresses for 90 days** (table `app_addresses`, one row per host). The app moves the end of
+   the hold of its own address on when it starts and with every purge, so it ends by itself after the last use. The address
+   that was in use last before a move gets its full 90 days from the first start at the new one, also when the app was off for longer
+   or comes from an old backup.
+   - Several moves: each address has its own hold. A move back: the app goes on with its row, the other address is held.
+   - Two instances with different addresses on one database hold both, for as long as both run.
+   - An address outside every zone is stored too; it counts as soon as a zone around it exists.
+   - It is a derived name (`former_app` in `meta`), with the same rule as the app address: also a parent of the old address
+     is reserved. It holds against everybody, admins too, and is not released by hand: it is the origin where admins were logged in.
+   - The app cannot know an address it had before the first start with this version.
+3. **An account has at most 100 names of sites**, settings group `quotas`, `sites_per_account`, 1 to 100000. Sites and held
+   names count together, in all zones. The default is that of SPEC 8.4 for sites, and one number is enough: whoever deletes a site keeps its
+   place for 90 days as the price of keeping its name. Drawn names are not held, so automation that makes and deletes many sites uses those. The limit
+   is per account, for admins and service accounts too. A lower number deletes nothing.
+4. **An admin can release a held name**: `GET /api/v1/zones/{domain}/held-names`, `DELETE .../held-names/{name}`,
+   `stuffcloud-app zone held-names|release-name`, permissions `admin:zones:read` and `admin:zones:write`, no step-up, like every write of a
+   zone. The audit row (`released`, kind `site-name`) has the address, because a hold has no id. The path is below the zone, because a name is
+   only worth something while a zone has that site base.
+5. **A zone may take a held name as its site base**, or lie below one, but the answer to the write and to its dry run says so (`held_name`).
+   Refusing it would let a user block an admin's zones for 90 days.
+6. **A taken name and a held one get one answer** (`NameTaken`), already in the store, so no route can tell strangers that a site was
+   deleted lately.
+
+Known and accepted: a dry run of a zone write names up to 100 sites that are in the way, so `admin:zones:write` shows addresses of sites
+without another permission. The host commands `zone put` and `zone delete` send no `If-Match`: they replace what is there, also what an
+admin wrote a moment ago.

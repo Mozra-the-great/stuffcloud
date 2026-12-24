@@ -39,6 +39,7 @@ export interface SettingsGroup<Value, Draft extends object> {
 type Signup = components['schemas']['Signup'];
 type ReservedNames = components['schemas']['ReservedNames'];
 type TokenLimits = components['schemas']['TokenLimits'];
+type Quotas = components['schemas']['Quotas'];
 type Appearance = components['schemas']['Appearance'];
 
 export const SIGNUP_MODES = [
@@ -137,6 +138,39 @@ export const tokenLimits: SettingsGroup<TokenLimits, { admin_max_days: string }>
 
 function daysInvalid(): string {
   return t('admin.tokens.invalid', { max: MAX_TOKEN_DAYS });
+}
+
+export const MAX_SITES = 100_000;
+
+export const quotas: SettingsGroup<Quotas, { sites_per_account: string }> = {
+  api: {
+    get: (client) => client.GET('/api/v1/settings/quotas'),
+    put: (client, body, params) => client.PUT('/api/v1/settings/quotas', { body, params }),
+    remove: (client, params) => client.DELETE('/api/v1/settings/quotas', { params }),
+    parse: ({ sites_per_account: sites }) =>
+      typeof sites === 'number' ? { sites_per_account: sites } : undefined,
+  },
+  defaults: { sites_per_account: 100 },
+  toDraft: (value) => ({ sites_per_account: String(value?.sites_per_account ?? 100) }),
+  check: (draft) => {
+    const number = wholeNumber(draft.sites_per_account);
+    return number >= 1 && number <= MAX_SITES ? {} : { sites_per_account: sitesInvalid };
+  },
+  toValue: (draft) => ({ sites_per_account: wholeNumber(draft.sites_per_account) }),
+  describe: (value) =>
+    value === undefined
+      ? []
+      : [
+          {
+            label: 'admin.quotas.sites',
+            text: t('admin.quotas.sitesText', { count: value.sites_per_account }),
+          },
+        ],
+  invalid: { sites_per_account: sitesInvalid },
+};
+
+function sitesInvalid(): string {
+  return t('admin.quotas.invalid', { max: MAX_SITES });
 }
 
 /** A number typed into a field; `NaN` for anything but digits. */

@@ -809,3 +809,7 @@ comparison, what a passkey proves and what happens to it are in [ADR 0031](0031-
 
 `webauthn-rs-core` with a strict reader of our own replaced `passkey-auth`, behind the same crate:
 [ADR 0034](0034-passkey-library.md).
+
+## Addendum: login through an OpenID provider (2026-12-23, #36)
+
+The open point about the OIDC implementation is decided in [ADR 0043](0043-oidc-login.md).

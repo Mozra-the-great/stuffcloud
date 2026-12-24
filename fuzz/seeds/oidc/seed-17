@@ -1,0 +1,1 @@
+{"name":"Single sign-on","issuer":"https://id.example.com/","client_id":"stuffcloud","client_secret":{"value":"hunter2"},"scopes":["profile","email"],"provisioning":"create","groups_claim":"groups","roles":[{"group":"stuffcloud-admins","role":"admin"}]}

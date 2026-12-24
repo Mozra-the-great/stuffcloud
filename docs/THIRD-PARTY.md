@@ -11,7 +11,7 @@ same gates but not listed. WASM modules, ML models, fonts and data files that
 come from neither package manager are in
 [`THIRD-PARTY-ASSETS.md`](THIRD-PARTY-ASSETS.md).
 
-## Rust (306)
+## Rust (313)
 
 | Name | Version | License | Source |
 |---|---|---|---|
@@ -61,6 +61,8 @@ come from neither package manager are in
 | ctr | 0.10.1 | MIT OR Apache-2.0 | [crates.io](https://crates.io/crates/ctr/0.10.1) |
 | cts | 0.7.0 | MIT OR Apache-2.0 | [crates.io](https://crates.io/crates/cts/0.7.0) |
 | ctutils | 0.4.8 | Apache-2.0 OR MIT | [crates.io](https://crates.io/crates/ctutils/0.4.8) |
+| curve25519-dalek | 5.1.0 | BSD-3-Clause | [crates.io](https://crates.io/crates/curve25519-dalek/5.1.0) |
+| curve25519-dalek-derive | 0.1.1 | MIT/Apache-2.0 | [crates.io](https://crates.io/crates/curve25519-dalek-derive/0.1.1) |
 | darling | 0.24.1 | MIT | [crates.io](https://crates.io/crates/darling/0.24.1) |
 | darling_core | 0.24.1 | MIT | [crates.io](https://crates.io/crates/darling_core/0.24.1) |
 | darling_macro | 0.24.1 | MIT | [crates.io](https://crates.io/crates/darling_macro/0.24.1) |
@@ -73,6 +75,8 @@ come from neither package manager are in
 | dtoa | 1.0.11 | MIT OR Apache-2.0 | [crates.io](https://crates.io/crates/dtoa/1.0.11) |
 | dyn-clone | 1.0.20 | MIT OR Apache-2.0 | [crates.io](https://crates.io/crates/dyn-clone/1.0.20) |
 | ecdsa | 0.17.1 | Apache-2.0 OR MIT | [crates.io](https://crates.io/crates/ecdsa/0.17.1) |
+| ed25519 | 3.0.0 | Apache-2.0 OR MIT | [crates.io](https://crates.io/crates/ed25519/3.0.0) |
+| ed25519-dalek | 3.0.0 | BSD-3-Clause | [crates.io](https://crates.io/crates/ed25519-dalek/3.0.0) |
 | elliptic-curve | 0.14.3 | Apache-2.0 OR MIT | [crates.io](https://crates.io/crates/elliptic-curve/0.14.3) |
 | email-encoding | 0.4.4 | MIT OR Apache-2.0 | [crates.io](https://crates.io/crates/email-encoding/0.4.4) |
 | email_address | 0.2.10 | MIT OR Apache-2.0 | [crates.io](https://crates.io/crates/email_address/0.2.10) |
@@ -137,6 +141,7 @@ come from neither package manager are in
 | jiff-tzdb-platform | 0.1.3 | Unlicense OR MIT | [crates.io](https://crates.io/crates/jiff-tzdb-platform/0.1.3) |
 | jiff-tzdb-platform | 1.0.0 | Unlicense OR MIT | [crates.io](https://crates.io/crates/jiff-tzdb-platform/1.0.0) |
 | js-sys | 0.3.107 | MIT OR Apache-2.0 | [crates.io](https://crates.io/crates/js-sys/0.3.107) |
+| jsonwebtoken | 12.0.0 | MIT | [crates.io](https://crates.io/crates/jsonwebtoken/12.0.0) |
 | kbkdf | 0.1.0-rc.1 | MIT OR Apache-2.0 | [crates.io](https://crates.io/crates/kbkdf/0.1.0-rc.1) |
 | lazy_static | 1.5.1 | MIT OR Apache-2.0 | [crates.io](https://crates.io/crates/lazy_static/1.5.1) |
 | lettre | 0.11.26 | MIT | [crates.io](https://crates.io/crates/lettre/0.11.26) |
@@ -200,6 +205,7 @@ come from neither package manager are in
 | rsa | 0.10.0 | MIT OR Apache-2.0 | [crates.io](https://crates.io/crates/rsa/0.10.0) |
 | rsqlite-vfs | 0.2.0 | MIT | [crates.io](https://crates.io/crates/rsqlite-vfs/0.2.0) |
 | rusqlite | 0.44.0 | MIT | [crates.io](https://crates.io/crates/rusqlite/0.44.0) |
+| rustc_version | 0.4.1 | MIT OR Apache-2.0 | [crates.io](https://crates.io/crates/rustc_version/0.4.1) |
 | rusticata-macros | 4.1.0 | MIT/Apache-2.0 | [crates.io](https://crates.io/crates/rusticata-macros/4.1.0) |
 | rustls | 0.23.49 | Apache-2.0 OR ISC OR MIT | [crates.io](https://crates.io/crates/rustls/0.23.49) |
 | rustls-native-certs | 0.8.5 | Apache-2.0 OR ISC OR MIT | [crates.io](https://crates.io/crates/rustls-native-certs/0.8.5) |
@@ -215,6 +221,7 @@ come from neither package manager are in
 | sec1 | 0.8.1 | Apache-2.0 OR MIT | [crates.io](https://crates.io/crates/sec1/0.8.1) |
 | security-framework | 3.7.0 | MIT OR Apache-2.0 | [crates.io](https://crates.io/crates/security-framework/3.7.0) |
 | security-framework-sys | 2.17.0 | MIT OR Apache-2.0 | [crates.io](https://crates.io/crates/security-framework-sys/2.17.0) |
+| semver | 1.0.28 | MIT OR Apache-2.0 | [crates.io](https://crates.io/crates/semver/1.0.28) |
 | serde | 1.0.230 | MIT OR Apache-2.0 | [crates.io](https://crates.io/crates/serde/1.0.230) |
 | serde_cbor_2 | 0.13.0 | MIT OR Apache-2.0 | [crates.io](https://crates.io/crates/serde_cbor_2/0.13.0) |
 | serde_core | 1.0.230 | MIT OR Apache-2.0 | [crates.io](https://crates.io/crates/serde_core/1.0.230) |

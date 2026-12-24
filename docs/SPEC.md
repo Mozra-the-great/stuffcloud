@@ -110,9 +110,9 @@ Components
   Proxmox; images published to GHCR; Ansible role in `homelab-infra` later.
 
 Repository layout (Cargo workspace): `crates/core`, `crates/db`, `crates/mail` (the optional
-SMTP transport and message builder, ADR 0015), `crates/passkey` (the check of WebAuthn answers with `webauthn-rs-core`, ADR 0034), `crates/app`, `crates/edge`, `crates/cli`; `fuzz/` (cargo-fuzz targets, own workspace);
+SMTP transport and message builder, ADR 0015), `crates/passkey` (the check of WebAuthn answers with `webauthn-rs-core`, ADR 0034), `crates/oidc` (the check of what an OpenID provider answers, ADR 0043), `crates/app`, `crates/edge`, `crates/cli`; `fuzz/` (cargo-fuzz targets, own workspace);
 `web/` (pnpm workspace: `apps/web` Svelte + Vite SPA, `packages/tools`,
-`packages/api-client`). `crates/core`, `crates/db`, `crates/mail`, `crates/passkey`, `crates/app`, `fuzz/` and the
+`packages/api-client`). `crates/core`, `crates/db`, `crates/mail`, `crates/passkey`, `crates/oidc`, `crates/app`, `fuzz/` and the
 `web/` scaffold exist so far; `edge` and `cli` are added in the phase that needs them
 (section 15). The SQLite driver is `rusqlite` (ADR 0001, addendum).
 
@@ -357,10 +357,11 @@ Authentication
   recovery codes are renewed, or the password is changed or reset, the owner gets a mail in German and English (at most
   three per kind and hour, no secret, nothing that acts), and the account page lists the last ones, with or without
   mail (`GET /api/v1/account/sign-in-changes`; `stuffcloud-app sign-in-changes <login>` on the host). The change never waits for the mail.
-- **OIDC**, generic, with **authentik as the primary and only tested provider**.
-  In the homelab OIDC is the preferred login. Roles come from group claims
-  (configurable mapping, e.g. `stuffcloud-admins` -> admin). Local accounts stay
-  available; one local break-glass admin is required.
+- **OIDC** (A-06, ADR 0043; so far the settings type and the checks), generic, with **authentik as the primary and
+  only tested provider**. Authorization code with PKCE; a person is issuer and subject, never an e-mail address or a name; ID
+  tokens signed with RS256 or ES256; every endpoint on the origin of the issuer. In the homelab OIDC is the preferred login.
+  Roles can come from group claims (configurable mapping, e.g. `stuffcloud-admins` -> admin), set at every login through
+  the provider. Local accounts stay available, and one usable local admin always remains.
 - Sign-up mode (settings group `signup`, default `invite-only`): `open`, `invite-only` (an admin
   invitation, single use, 1 to 720 hours, optionally for one e-mail address), or `oidc-only` (no
   local registration). A registration logs the new account in. Changing the mode needs a browser
@@ -665,8 +666,8 @@ configuration can be managed as code.
 
 ### 10.2 Resources and write semantics
 - Every configurable object is a resource with a stable natural key: zone by domain, site by
-  zone and name, user by login name, passkey by account and id, role by name (the four roles are read-only), OIDC group
-  mapping by group, token by owner and name, blocklist entry by hash or pattern, settings
+  zone and name, user by login name, passkey by account and id, role by name (the four roles are read-only),
+  token by owner and name, blocklist entry by hash or pattern, settings
   groups by name (`signup`, `oidc`, `smtp`, `quotas`, `tools`, `reserved-names`, `legal`,
   `appearance`).
   Keys are immutable (a rename is an explicit action); internal IDs are returned but never
@@ -1012,6 +1013,9 @@ Test layers and what each must cover:
   session; the audit log holds no login name, address or token. Fuzz targets `account` (login
   names, addresses, the password policy) and `forwarded_for` (trusted proxies and
   `X-Forwarded-For`).
+- **OIDC tests** (A-06): a software provider with keys made at run time gets everything wrong, one thing at a time (nonce, audience,
+  issuer, times, `none`, HMAC with the public key, a foreign key, a changed part), and each is refused for its own reason. Fuzz
+  target `oidc` (settings, discovery, key set, header, and the claims behind a right signature).
 - **Account administration tests** (A-09): random orders of role changes, disabling, logins, tokens, links
   and dry runs keep a usable admin and leave a disabled account no way in; two admins who remove each
   other at once, over two connections, leave one; a disabled account gets the byte-identical answer

@@ -1524,3 +1524,34 @@ fn a_step_up_after_the_clock_was_set_back_is_fresh() {
     // The login itself, "in the future" now, still proves nothing.
     assert_eq!(fresh_until(login, None, now), None);
 }
+
+/// A-06: addresses that read as the provider's and lead somewhere else. The client secret and the keys
+/// that sign a login depend on them (the same strings are seeds of the `oidc` fuzz target).
+#[test]
+fn addresses_that_lead_away_from_the_provider_stay_refused() {
+    use stuffcloud_core::oidc::ProviderUrl;
+    for text in [
+        "https://id.example.com@example.net/",
+        "https://id.example.com:x@example.net/",
+        "https://example.net\\@id.example.com/",
+        "https://example.net\\.id.example.com/",
+        "https://id.example.com\t.example.net/",
+        "https://id.example.com\r\nHost: example.net/",
+        "https://id.example.com/..//example.net/",
+        "https://id.example.com/%2e%2e/token",
+        "https://id.example.com/token?next=https://example.net",
+        "https://id.example.com/token#https://example.net",
+        "https:id.example.com/",
+        "https:/id.example.com/",
+        "//id.example.com/",
+        "javascript://id.example.com/%0aalert(1)",
+        "http://localhost.example.net/",
+        "http://127.0.0.1.example.net/",
+        "http://0x7f000001/",
+        "http://0.0.0.0/",
+        "http://[::ffff:192.0.2.1]/",
+        "https://id.ex\u{430}mple.com/",
+    ] {
+        assert!(ProviderUrl::parse(text).is_err(), "{text:?}");
+    }
+}

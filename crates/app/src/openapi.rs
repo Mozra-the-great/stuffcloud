@@ -9,6 +9,11 @@ use axum::Json;
 use utoipa::OpenApi;
 use utoipa::openapi::OpenApi as Document;
 
+use crate::account_data::{
+    self, AccountExport, ExportedActor, ExportedEvent, ExportedIdentity, ExportedLink,
+    ExportedPasskey, ExportedProfile, ExportedSession,
+};
+use crate::account_deletion::{self, AccountDeleted, DeletedData};
 use crate::accounts::{self, AccountProfile};
 use crate::admin_accounts::{
     self, AdminAccountDocument, AdminAccountEnded, AdminAccountList, AdminAccountMeta,
@@ -83,6 +88,8 @@ use stuffcloud_core::sign_in_change::SignInChange;
         mail_api::request_password_reset,
         mail_api::get_features,
         accounts::get_account,
+        account_deletion::delete_account,
+        account_data::export_account,
         accounts::change_password,
         second_factor::get_second_factor,
         sign_in_changes::list_sign_in_changes,
@@ -119,6 +126,7 @@ use stuffcloud_core::sign_in_change::SignInChange;
         admin_accounts::list_users,
         admin_accounts::get_user,
         admin_accounts::put_user,
+        account_deletion::delete_user,
         settings::get_reserved_names,
         settings::put_reserved_names,
         settings::delete_reserved_names,
@@ -188,6 +196,16 @@ use stuffcloud_core::sign_in_change::SignInChange;
         SecondFactorLoginRequest,
         TotpConfirmRequest,
         StepUpRequest,
+        AccountDeleted,
+        DeletedData,
+        AccountExport,
+        ExportedProfile,
+        ExportedPasskey,
+        ExportedIdentity,
+        ExportedSession,
+        ExportedLink,
+        ExportedEvent,
+        ExportedActor,
         SignInChanges,
         SignInChangeEntry,
         SignInChange,

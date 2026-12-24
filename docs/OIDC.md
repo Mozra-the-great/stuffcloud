@@ -64,6 +64,8 @@ the application.
 - The address is kept only when the provider says `"email_verified": true` and nobody else has it. authentik says `false`
   by default since 2025.10; a scope mapping of your own changes that, if you do check addresses.
 - No second factor is asked for here after a login through the provider: demand it there.
+- Deleting an account does not lock the person out: with `create`, the next login through the provider makes a new, empty
+  account. To keep somebody out, take them out of the application at the provider, or disable the account instead.
 - `stuffcloud-app identity list <login>` and `identity unlink <login> <id>` show and remove links.
 
 ## Roles from groups

@@ -8,6 +8,9 @@
 //! ([`crate::ceremonies::Ceremonies::sweep`]) and logins through the provider ([`crate::single_sign_on::Flows::sweep`]). It also says how many audit rows are missing, when that was not
 //! said yet (#395).
 //!
+//! After the deletion of an account the same run takes what is left of it out of the free space of the database
+//! file and out of the write-ahead log ([`clean_file`], ADR 0045).
+//!
 //! The rows of the audit log go when they are older than the configured retention
 //! (`STUFFCLOUD_AUDIT_RETENTION_DAYS`, 12 months by default, ADR 0035), in batches too.
 
@@ -100,7 +103,16 @@ async fn purge_audit_with<F: AsyncFn()>(state: &AppState, between: F) -> usize {
     purged
 }
 
-/// Runs [`purge_once`] and [`purge_audit_once`] every `period` (the first run after one period) until the task is
+/// Takes what deleted accounts left in the database file out of it; nothing to do is the usual case. Returns
+/// whether some may still be there. A failure is logged, and the next run tries again.
+pub async fn clean_file(state: &AppState) -> bool {
+    state
+        .db(stuffcloud_db::Database::remove_traces)
+        .await
+        .unwrap_or(true)
+}
+
+/// Runs [`purge_once`], [`purge_audit_once`] and [`clean_file`] every `period` (the first run after one period) until the task is
 /// aborted or the runtime stops.
 #[must_use]
 pub fn spawn_purger(state: AppState, period: Duration) -> JoinHandle<()> {
@@ -112,6 +124,7 @@ pub fn spawn_purger(state: AppState, period: Duration) -> JoinHandle<()> {
             let _tick = ticks.tick().await;
             let _purged = purge_once(&state).await;
             let _old = purge_audit_once(&state).await;
+            let _left = clean_file(&state).await;
             flush_audit_gap(&state, false);
         }
     })
@@ -147,6 +160,26 @@ mod tests {
 
     fn state_db(state: &AppState) -> std::sync::Arc<stuffcloud_db::Database> {
         state.database()
+    }
+
+    /// ADR 0045: a deletion leaves work, and the clean-up does it once. A database that fails is no clean one.
+    #[tokio::test]
+    async fn the_file_is_cleaned_after_a_deletion() {
+        let state = crate::state::tests::state();
+        assert!(!clean_file(&state).await);
+        let user = expired_session(&state);
+        let _gone = state_db(&state)
+            .delete_own_account(
+                user,
+                &stuffcloud_db::store::WriteContext {
+                    now: 1,
+                    actor: None,
+                    dry_run: false,
+                },
+            )
+            .unwrap();
+        assert!(!clean_file(&state).await);
+        assert!(!state_db(&state).remove_traces().unwrap());
     }
 
     #[tokio::test]

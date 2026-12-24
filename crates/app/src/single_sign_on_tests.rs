@@ -180,6 +180,39 @@ fn a_ticket_works_for_five_names() {
     assert!(flows.take_name(&token(4), Some(&browser), 5).is_none());
 }
 
+/// ADR 0045: nothing the account began, and no other way for the person to a new one, outlives it.
+#[test]
+fn a_deleted_account_loses_what_it_began() {
+    let flows = Flows::with_capacity(8);
+    let browser = token(BROWSER);
+    flows.open_login(begun(1, 0), &browser, client(1));
+    flows.open_in_session(begun(2, 0), InSession::Link, starter(1, 7), &[7]);
+    flows.open_in_session(begun(3, 0), InSession::StepUp, starter(1, 7), &[7]);
+    flows.open_in_session(begun(4, 0), InSession::StepUp, starter(2, 8), &[8]);
+    let other = Person {
+        subject: "canary-other".to_owned(),
+        ..somebody()
+    };
+    for (number, person) in [(5, somebody()), (6, other), (7, somebody())] {
+        let waits = pending(person, &browser, "e".to_owned());
+        flows.open_name(&token(number), waits, client(1), 0);
+    }
+    let identity = |subject: &str| LinkedIdentity {
+        issuer: "https://login.example.com/".to_owned(),
+        subject: subject.to_owned(),
+        created_at: 0,
+        last_login_at: None,
+    };
+    // An account without an identity takes nobody's choice of a name away.
+    flows.forget_account(3, &[]);
+    assert_eq!(flows.len(), [1, 3, 3]);
+    flows.forget_account(1, &[identity("canary-old"), identity("canary-subject")]);
+    assert_eq!(flows.len(), [1, 1, 1]);
+    assert!(flows.take_name(&token(6), Some(&browser), 0).is_some());
+    let step_up = flows.take_in_session(&token(4), InSession::StepUp, starter(2, 8), 0);
+    assert!(step_up.is_some());
+}
+
 /// The oldest goes first, so somebody who tries names again and again does not outlast the others.
 #[test]
 fn a_ticket_that_was_put_back_keeps_its_place() {

@@ -69,18 +69,25 @@ impl AccountDetails {
         }
     }
 
-    /// The entity tag (without quotes): it depends on the login name, the role and the state.
+    /// The entity tag (without quotes): it depends on the account, its role and its state. The id is part of
+    /// it, because the login name of a deleted account is free again: a tag of the old account must not
+    /// allow a write to the new one (ADR 0045).
     #[must_use]
     pub fn etag(&self) -> String {
         let spec = self.spec();
         etag_for(
             ACCOUNT_KIND,
             &self.user.login,
-            &format!("{} {}", spec.role.as_str(), spec.state.as_str()),
+            &format!(
+                "{} {} {}",
+                self.user.id,
+                spec.role.as_str(),
+                spec.state.as_str()
+            ),
         )
     }
 
-    fn is_usable_admin(&self) -> bool {
+    pub(crate) fn is_usable_admin(&self) -> bool {
         self.spec().is_usable_admin(self.has_password)
     }
 }
@@ -197,7 +204,7 @@ fn details(conn: &Connection, row: RawAccount) -> Result<AccountDetails, DbError
     })
 }
 
-fn read_details(conn: &Connection, id: i64) -> Result<AccountDetails, DbError> {
+pub(crate) fn read_details(conn: &Connection, id: i64) -> Result<AccountDetails, DbError> {
     let row = conn
         .query_row(&format!("{SELECT} WHERE u.id = ?1"), [id], raw)
         .optional()?
@@ -229,7 +236,7 @@ pub(crate) fn another_usable_admin(conn: &Connection, user_id: i64) -> Result<bo
 }
 
 /// How many invitations and how many reset links work at `now`.
-fn live_links(conn: &Connection, now: i64) -> Result<(usize, usize), DbError> {
+pub(crate) fn live_links(conn: &Connection, now: i64) -> Result<(usize, usize), DbError> {
     let (invitations, reset_links): (i64, i64) = conn.query_row(
         "SELECT (SELECT COUNT(*) FROM invitations WHERE expires_at > ?1),
                 (SELECT COUNT(*) FROM password_resets WHERE expires_at > ?1)",
@@ -275,15 +282,17 @@ pub(crate) fn revoke_own_invitations(
     Ok(())
 }
 
-/// Ends every way into an account that was just disabled, and what it left behind to get in by.
-/// Returns how many sessions and which live tokens went.
-fn close(
+/// Ends every way into an account that was just disabled or is being deleted, and what it left behind to
+/// get in by. `sessions_ended` is the audit action for its sessions. Returns how many sessions and which
+/// live tokens went.
+pub(crate) fn close(
     tx: &Transaction<'_>,
     user_id: i64,
     actor: Option<&str>,
+    sessions_ended: &str,
     now: i64,
 ) -> Result<(usize, Vec<ApiToken>), DbError> {
-    let sessions = end_all(tx, user_id, actor, "session.ended_by_disabling", now)?;
+    let sessions = end_all(tx, user_id, actor, sessions_ended, now)?;
     let _challenges = forget_challenges(tx, user_id)?;
     // The links the account issued for others go too: it holds their secrets.
     let _links = tx.execute(
@@ -487,7 +496,8 @@ impl Database {
             change_state(&tx, user_id, before.state, spec.state, actor, ctx.now)?;
         }
         if spec.state == AccountState::Disabled {
-            let (sessions, tokens) = close(&tx, user_id, actor, ctx.now)?;
+            let (sessions, tokens) =
+                close(&tx, user_id, actor, "session.ended_by_disabling", ctx.now)?;
             ended.sessions = ended.sessions.saturating_add(sessions);
             revoked.extend(tokens);
         }

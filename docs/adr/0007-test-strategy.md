@@ -218,6 +218,24 @@ shards and gates. What changed is how a mutant is built and tested:
   tight would hide a survivor); more shards (not needed now); the full run only at night (would change decision 2, not
   needed now).
 
+## Addendum: `web-mutants` in legs and without an earlier report (2026-12-24, #381)
+
+The job for `apps/web` passed its limit of 60 minutes on a PR that moved many scoped files (#431). Two things change; the
+scope, the gate and the limit stay:
+
+- **Legs:** the changed files of `apps/web` are split over four legs by file size, with the split of the nightly run
+  (`STRYKER_SHARD` now also applies to the list of changed files). `packages/tools` stays one leg. A leg without a
+  file passes without starting Stryker. `web/tests/stryker-scope.test.ts` holds that every changed file is in exactly one leg,
+  `scripts/ci/test_web_mutants_legs.py` that the workflow has every leg. One file is never split: a
+  mutant that spans the line of a cut would be in no part.
+- **No `--incremental`:** this replaces that part of "CI" in the addendum on the TypeScript logic. Stryker takes over "killed" from an
+  earlier report when the mutated code and the text of the killing test did not change, and does not look at any other
+  file. Tried on 2026-12-24: after the assertion in a helper of the test was made useless, the run with the
+  report of before reused 5 of 5 results and passed with 100 %; the run without it found 4 survivors. With legs, a file would also get
+  the report of whatever leg had it last. A run that reads no report cannot be wrong in this way.
+- **Alternatives considered:** a cache key over everything a result depends on (a change of any helper, component,
+  fixture or dependency drops the report, and then little is left to reuse); a higher limit (rejected).
+
 ## Links
 
 - [SPEC 4](../SPEC.md#4-architecture-overview), [14](../SPEC.md#14-quality-ci-and-testing), [15](../SPEC.md#15-phases)

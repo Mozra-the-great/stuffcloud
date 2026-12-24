@@ -335,7 +335,9 @@ fn every_operation_of_the_document_has_a_declared_policy() {
 }
 
 /// Every declared route with the label of its requirement.
-const REQUIREMENTS: [(&str, &str, &str); 89] = [
+const REQUIREMENTS: [(&str, &str, &str); 92] = [
+    // A copy of the account, and its end: never for a token (ADR 0045).
+    ("/api/v1/account", "DELETE", "account:write (step-up)"),
     ("/api/v1/account/identities", "GET", "account:read"),
     ("/api/v1/account/identities", "POST", "session"),
     (
@@ -365,6 +367,7 @@ const REQUIREMENTS: [(&str, &str, &str); 89] = [
         "admin:settings:write (step-up)",
     ),
     ("/api/v1/account", "GET", "account:read"),
+    ("/api/v1/account/export", "POST", "account:write (step-up)"),
     (
         "/api/v1/account/password",
         "POST",
@@ -409,6 +412,11 @@ const REQUIREMENTS: [(&str, &str, &str); 89] = [
     ("/api/v1/admin/users", "GET", "admin:users:read"),
     ("/api/v1/admin/users/{login}", "GET", "admin:users:read"),
     // Whoever makes an admin makes a lasting one: never a token (ADR 0033).
+    (
+        "/api/v1/admin/users/{login}",
+        "DELETE",
+        "admin:users:write (step-up)",
+    ),
     (
         "/api/v1/admin/users/{login}",
         "PUT",
@@ -588,14 +596,20 @@ async fn the_matrix_every_caller_against_every_route() {
             Caller::Anonymous => (Role::User, UserKind::Person),
             Caller::Session { role, kind, .. } | Caller::Token { role, kind, .. } => (*role, *kind),
         };
-        let user = app
-            .db
-            .create_user(&format!("caller{index}"), kind, role, None, EPOCH)
-            .unwrap();
+        let create = |suffix: &str| {
+            app.db
+                .create_user(&format!("caller{index}{suffix}"), kind, role, None, EPOCH)
+                .unwrap()
+        };
+        let mut user = create("");
         let mut router = router_for(&app, real_authentication(&app, &caller, &user));
         for route in &declared {
             // A write may end the credential it was sent with (a logout, a revocation).
             if route.method != Method::GET {
+                if app.db.user(user.id).unwrap().is_none() {
+                    // The caller deleted its own account.
+                    user = create("-again");
+                }
                 router = router_for(&app, real_authentication(&app, &caller, &user));
             }
             let reply = router.clone().oneshot(request_for(route)).await.unwrap();

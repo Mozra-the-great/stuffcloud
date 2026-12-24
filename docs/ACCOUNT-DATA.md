@@ -1,0 +1,77 @@
+# What is stored about an account
+
+For operators, for the privacy page and for whoever adds a table. The rules behind it are
+[ADR 0045](adr/0045-export-and-deletion-of-an-account.md). The list of tables is
+[`crates/db/src/account_data.rs`](../crates/db/src/account_data.rs) (`TABLES`): tests compare it with the schema, with this
+page, with the export and with what is left after a deletion.
+
+## Ways to it
+
+| | Who | How |
+|---|---|---|
+| Copy of the data | the owner | `POST /api/v1/account/export`, after confirming the session |
+| | the operator, for somebody who asks by mail | `stuffcloud-app user export <login>` |
+| Deletion | the owner | `DELETE /api/v1/account`, after confirming the session; `?dry_run=true` says what goes |
+| | an admin | `DELETE /api/v1/admin/users/{login}`, the same way |
+| | the operator | `stuffcloud-app user delete <login> [--dry-run]` |
+
+The copy is one JSON document. It has everything about the account except what proves who somebody is (hashes of passwords, tokens
+and codes, the secret of the authenticator app), numbers only the app can use (such as the key of a passkey) and what is
+about somebody else (the address in an invitation).
+
+The last admin who can log in cannot be deleted. Service accounts are nobody's and stay, also those a deleted admin made; the
+answer names those to look at.
+
+## The tables
+
+"Until" is the time it is stored without a deletion. A deletion takes it at once.
+
+| Table | What it has of an account | Until | After a deletion |
+|---|---|---|---|
+| `users` | login name, e-mail address, role, when it was made, changed, disabled | the account is deleted | gone |
+| `credentials` | hash of the password; secret of the authenticator app; when each was set and last used; wrong codes in a row | replaced or removed; an authenticator app that was never confirmed: 15 minutes | gone |
+| `recovery_codes` | hashes of the recovery codes | the next set | gone |
+| `second_factor_failures` | the times of wrong codes | 24 hours | gone |
+| `second_factor_challenges` | the hash of an open second step | 5 minutes | gone |
+| `passkeys` | public key, name, times, whether it is synced | removed | gone |
+| `oidc_identities` | the account at an identity provider: its address, the number it has there, when it was linked and last used | unlinked | gone |
+| `sessions` | hashes of the tokens, times; no address and no browser | the session ends: 8 hours without use, 7 days at most | gone |
+| `api_tokens` | name, first 12 characters, hash, scopes, times | revoked or expired | gone, with the tokens they made |
+| `password_resets` | the hash of the link | used, or 60 minutes | gone, also those an admin made for others |
+| `invitations` | the hash of the link; the address it is for | used, or its end (30 days at most) | gone: those the account made and those for its address |
+| `sign_in_changes` | the last five changes of each kind to the ways to log in | newer ones | gone |
+| `audit_log` | what was done and when, with the number of the account | 365 days (`STUFFCLOUD_AUDIT_RETENTION_DAYS`, 90 to 3650) | stays until then; the number leads to nobody any more |
+| `instance_state` | nothing | | |
+| `plain_text_traces` | nothing | | |
+| `resources` | nothing; the settings of the instance | | |
+| `schema_migrations` | nothing | | |
+| `secrets` | nothing; secrets of the settings, encrypted | | |
+
+What is over is removed every 10 minutes.
+
+## Outside the tables
+
+| Where | What | Until |
+|---|---|---|
+| Memory of the app | client addresses: failed logins 1 hour, registrations and requests for a reset link 6 hours; up to 16 addresses an account logged in from, 30 days | those times, a restart, or for the known addresses the deletion |
+| Memory of the app | an open login through the provider; name, address and number there of a person who still has to choose a login name | 10 minutes, or the deletion |
+| Memory of the app | how often a copy of the account was asked for | 6 hours after the last one, or the deletion |
+| Memory of the app | hash of the address of a deleted account, so that nobody can have mails sent to it again and again | 24 hours |
+| The last mail | says that the account was deleted; its address is only in memory after the deletion | delivered, or 22 minutes |
+| Free space of the database file, write-ahead log | old pages | rewritten within about 10 minutes after a deletion while the app runs, or 10 minutes after its next start; later while another program reads the database |
+| The disk below | the file system and an SSD can keep old blocks | nothing the app can do: encrypt the disk |
+| Server log | no login name, no address of an account | the operator's rules |
+| **Backups** | the whole account as it was | **the operator's rules: a deletion does not reach them** |
+
+A backup that is restored brings a deleted account back. Whoever restores one deletes the account again: `user.deleted` in the
+newer audit log names the numbers, and `id` in `stuffcloud-app user get <login>` is the number of an account.
+
+## A new table or column
+
+1. Add it to `TABLES`, with what the export does with each column.
+2. A row of an account refers to `users (id)` with `ON DELETE CASCADE`, or `erase` in `crates/db/src/account_deletion.rs`
+   deletes it. Files are removed by a job that `erase` writes down in the same transaction.
+3. Extend `AccountData` and the document in `crates/app/src/account_data.rs`, and this page.
+4. Give the account of the tests (`fill`) a row of it.
+
+Each step that is missing fails a test.

@@ -22,7 +22,7 @@ use stuffcloud_core::oidc_login::{FLOW_TTL_MS, MAX_NAME_TRIES, ProviderAnswer};
 use stuffcloud_core::secret::{Secret, SecretField};
 use stuffcloud_core::session::{MINUTE_MS, Role};
 use stuffcloud_core::token::Token;
-use stuffcloud_db::{StoredSecret, TokenHash, token_hash};
+use stuffcloud_db::{LinkedIdentity, StoredSecret, TokenHash, token_hash};
 use stuffcloud_oidc::{
     Authorization, DiscoveryError, Exchange, Expected, KeySet, Provider, Refusal,
     authorization_url, id_token, token_error, token_request, verify,
@@ -358,6 +358,18 @@ impl Flows {
         if entry.value.tries > 0 {
             self.names.put_back(entry);
         }
+    }
+
+    /// Forgets what an account that is deleted began, and the persons with one of its `identities` who still
+    /// had to choose a name: whoever comes back logs in to the provider again. The issuer of a waiting person
+    /// is not known here; somebody else with the same subject only has to log in again too.
+    pub fn forget_account(&self, user_id: i64, identities: &[LinkedIdentity]) {
+        self.sessions.forget(|entry| entry.owner.user_id == user_id);
+        self.names.forget(|entry| {
+            identities
+                .iter()
+                .any(|identity| identity.subject == entry.value.person.subject)
+        });
     }
 
     /// Forgets those nobody finished in time; returns how many.

@@ -45,7 +45,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use stuffcloud_core::account::{Email, Identifier};
-use stuffcloud_core::mail::{ChangeMail, FailureMail, Language, Rendered, ResetMail, retry_delay};
+use stuffcloud_core::mail::{
+    ChangeMail, DeletedMail, FailureMail, Language, Rendered, ResetMail, retry_delay,
+};
 use stuffcloud_core::second_factor::FailureAlert;
 use stuffcloud_core::secret::SecretField;
 use stuffcloud_core::session::MINUTE_MS;
@@ -125,6 +127,29 @@ pub struct FailureJob {
     pub alert: FailureAlert,
 }
 
+/// The last mail to the owner of a deleted account (ADR 0045). The address is nowhere else any more: it stays
+/// in memory until the mail is delivered or given up, and a restart loses it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DeletedJob {
+    /// The account that was.
+    pub user_id: i64,
+    /// Its e-mail address.
+    pub to: Email,
+    /// Its login name.
+    pub login: String,
+    /// When it was deleted (Unix milliseconds).
+    pub at: i64,
+}
+
+/// What the queue of the notices holds.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Notice {
+    /// Wrong second-factor codes.
+    Failure(FailureJob),
+    /// A deleted account.
+    Deleted(DeletedJob),
+}
+
 /// Why a job was not queued.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Rejected {
@@ -137,7 +162,7 @@ pub enum Rejected {
 /// The sending side of the queue. Cheap to clone.
 #[derive(Debug, Clone)]
 pub struct Mailer {
-    queues: Option<(mpsc::Sender<ResetJob>, mpsc::Sender<FailureJob>)>,
+    queues: Option<(mpsc::Sender<ResetJob>, mpsc::Sender<Notice>)>,
 }
 
 impl Mailer {
@@ -153,12 +178,12 @@ impl Mailer {
     #[must_use]
     pub fn queue(capacity: usize) -> (Self, Worker) {
         let (reset, resets) = mpsc::channel(capacity.max(1));
-        let (failure, failures) = mpsc::channel(capacity.max(1));
+        let (notice, notices) = mpsc::channel(capacity.max(1));
         (
             Self {
-                queues: Some((reset, failure)),
+                queues: Some((reset, notice)),
             },
-            Worker { resets, failures },
+            Worker { resets, notices },
         )
     }
 
@@ -178,7 +203,21 @@ impl Mailer {
     ///
     /// [`Rejected::Full`] when the queue is full, [`Rejected::Unavailable`] without a worker.
     pub fn submit_failure(&self, job: FailureJob) -> Result<(), Rejected> {
-        enqueue(self.queues.as_ref().map(|(_, failures)| failures), job)
+        self.notify(Notice::Failure(job))
+    }
+
+    /// Puts the last mail about a deleted account in the queue without waiting. The deletion does not depend
+    /// on it either.
+    ///
+    /// # Errors
+    ///
+    /// As [`Mailer::submit_failure`].
+    pub fn submit_deleted(&self, job: DeletedJob) -> Result<(), Rejected> {
+        self.notify(Notice::Deleted(job))
+    }
+
+    fn notify(&self, notice: Notice) -> Result<(), Rejected> {
+        enqueue(self.queues.as_ref().map(|(_, notices)| notices), notice)
     }
 }
 
@@ -294,7 +333,7 @@ impl Delivery {
 #[derive(Debug)]
 pub struct Worker {
     resets: mpsc::Receiver<ResetJob>,
-    failures: mpsc::Receiver<FailureJob>,
+    notices: mpsc::Receiver<Notice>,
 }
 
 impl Worker {
@@ -304,9 +343,9 @@ impl Worker {
     pub fn spawn(self, state: AppState, delivery: Delivery) -> JoinHandle<()> {
         let _noticing = tokio::spawn(notify(state.clone(), delivery.clone()));
         let (to_state, to_delivery) = (state.clone(), delivery.clone());
-        let _failures = tokio::spawn(empty(self.failures, move |job, held| {
+        let _notices = tokio::spawn(empty(self.notices, move |job, held| {
             let (state, delivery) = (to_state.clone(), to_delivery.clone());
-            async move { handle_failure(&state, &delivery, job, held).await }
+            async move { handle_notice(&state, &delivery, job, held).await }
         }));
         tokio::spawn(empty(self.resets, move |job, held| {
             let (state, delivery) = (state.clone(), delivery.clone());
@@ -554,6 +593,8 @@ struct Prepared {
     subject: String,
     text: String,
     message_id: String,
+    /// Whether it is about a deleted account; any other mail is dropped when its account is gone.
+    after_deletion: bool,
 }
 
 /// How an attempt ended.
@@ -689,10 +730,19 @@ async fn deliver(
         let Ok(_place) = place else {
             return;
         };
+        if !prepared.after_deletion && is_gone(state, user_id).await {
+            tracing::info!(target: "stuffcloud::mail", "mail dropped: its account was deleted");
+            return;
+        }
         let outcome = attempt(state, delivery, prepared).await;
         failures = failures.saturating_add(1);
         next = settle(state, delivery, outcome, failures);
     }
+}
+
+/// Whether the account was deleted. When the database cannot say, the mail goes on.
+async fn is_gone(state: &AppState, user_id: i64) -> bool {
+    matches!(state.db(move |db| db.user(user_id)).await, Ok(None))
 }
 
 /// Why a mail that waited was given up before its time.
@@ -710,10 +760,38 @@ fn message_id(smtp: &Smtp, id: [u8; stuffcloud_core::token::TOKEN_BYTES]) -> Str
 
 /// The notice to the owner of an account whose second factor is being guessed, in both languages. An
 /// account without an e-mail address, without the mailer set up or that is gone gets nothing, quietly.
-async fn handle_failure(
+async fn failure_mail(state: &AppState, smtp: &Smtp, job: FailureJob) -> Option<Prepared> {
+    to_owner(state, smtp, job.user_id, |app, login| {
+        let mail = FailureMail {
+            alert: job.alert,
+            app,
+            login,
+        };
+        Some(mail.render_bilingual())
+    })
+    .await
+}
+
+/// The last mail to the owner of a deleted account.
+fn deleted_mail(state: &AppState, smtp: &Smtp, job: DeletedJob) -> Option<Prepared> {
+    let at = rfc3339(job.at).ok()?;
+    let rendered = DeletedMail {
+        at: &at,
+        app: &state.auth().app_origin.to_string(),
+        login: &job.login,
+    }
+    .render_bilingual();
+    let prepared = prepare(smtp, job.to, rendered)?;
+    Some(Prepared {
+        after_deletion: true,
+        ..prepared
+    })
+}
+
+async fn handle_notice(
     state: &AppState,
     delivery: &Delivery,
-    job: FailureJob,
+    notice: Notice,
     held: OwnedSemaphorePermit,
 ) {
     let smtp = match smtp_settings(state).await {
@@ -724,25 +802,12 @@ async fn handle_failure(
         }
         Err(_problem) => return,
     };
-    let prepared = to_owner(state, &smtp, job.user_id, |app, login| {
-        let mail = FailureMail {
-            alert: job.alert,
-            app,
-            login,
-        };
-        Some(mail.render_bilingual())
-    })
-    .await;
+    let (user_id, prepared) = match notice {
+        Notice::Failure(job) => (job.user_id, failure_mail(state, &smtp, job).await),
+        Notice::Deleted(job) => (job.user_id, deleted_mail(state, &smtp, job)),
+    };
     if let Some(prepared) = prepared {
-        deliver(
-            state,
-            delivery,
-            &delivery.notices,
-            job.user_id,
-            &prepared,
-            held,
-        )
-        .await;
+        deliver(state, delivery, &delivery.notices, user_id, &prepared, held).await;
     }
 }
 
@@ -786,6 +851,22 @@ async fn handle_change(state: &AppState, delivery: &Delivery, notice: DueNotice,
         .await;
 }
 
+/// A mail with an id of its own.
+fn prepare(smtp: &Smtp, to: Email, rendered: Rendered) -> Option<Prepared> {
+    let mut id = [0_u8; stuffcloud_core::token::TOKEN_BYTES];
+    if let Err(error) = getrandom::fill(&mut id) {
+        tracing::error!(target: "stuffcloud::mail", %error, "no random bytes for a message id");
+        return None;
+    }
+    Some(Prepared {
+        to,
+        subject: rendered.subject,
+        text: rendered.text,
+        message_id: message_id(smtp, id),
+        after_deletion: false,
+    })
+}
+
 /// A mail to the owner of an account: looks the address up and has `render` write the text for the app
 /// address and the login name. `None` when there is no address (or no account any more).
 async fn to_owner(
@@ -799,18 +880,8 @@ async fn to_owner(
         tracing::error!(target: "stuffcloud::mail", "a stored e-mail address is not valid");
         return None;
     };
-    let mut id = [0_u8; stuffcloud_core::token::TOKEN_BYTES];
-    if let Err(error) = getrandom::fill(&mut id) {
-        tracing::error!(target: "stuffcloud::mail", %error, "no random bytes for a message id");
-        return None;
-    }
     let rendered = render(&state.auth().app_origin.to_string(), &profile.user.login)?;
-    Some(Prepared {
-        to,
-        subject: rendered.subject,
-        text: rendered.text,
-        message_id: message_id(smtp, id),
-    })
+    prepare(smtp, to, rendered)
 }
 
 /// Everything that happens to one request for a reset link after the answer: the lookup, the
@@ -877,6 +948,7 @@ async fn handle_reset(
         subject: rendered.subject,
         text: rendered.text,
         message_id: message_id(&smtp, id),
+        after_deletion: false,
     };
     deliver(state, delivery, &delivery.resets, user.id, &prepared, held).await;
 }
@@ -1103,6 +1175,47 @@ mod tests {
 
     fn counter(result: &str, count: u32) -> String {
         format!("stuffcloud_mail_deliveries_total{{result=\"{result}\"}} {count}")
+    }
+
+    /// Regression for A-11: a reset mail that waited for its next attempt went to the address of an account
+    /// that was deleted meanwhile.
+    #[tokio::test]
+    async fn a_mail_that_waits_goes_with_its_account_and_the_last_one_does_not() {
+        let log = capture();
+        let recording = Recording::new();
+        let state = state_with_delays(&log, &recording, vec![Duration::from_millis(300); 2]);
+        store(&state, &smtp());
+        alice(&state);
+        let db = state.database();
+        let user = db
+            .person(&Login::parse("alice").unwrap())
+            .unwrap()
+            .unwrap()
+            .user;
+        recording.fail_next(SendError::new(FailureKind::Timeout));
+        state.mailer().submit(job("alice", Language::En)).unwrap();
+        until(|| recording.attempts() == 1).await;
+        let _gone = db.delete_own_account(user.id, &write_context(5)).unwrap();
+        recording.fail_next(SendError::new(FailureKind::Timeout));
+        state
+            .mailer()
+            .submit_deleted(DeletedJob {
+                user_id: user.id,
+                to: Email::parse("alice@example.org").unwrap(),
+                login: "alice".to_owned(),
+                at: 0,
+            })
+            .unwrap();
+        until(|| recording.sent().len() == 1).await;
+        until(|| log.text().contains("mail dropped: its account was deleted")).await;
+        assert_eq!(recording.attempts(), 3);
+        let mail = recording.sent().remove(0);
+        assert!(
+            mail.subject
+                .starts_with("stuffcloud: your account was deleted / ")
+        );
+        assert!(mail.text.contains("was deleted at 1970-01-01T00:00:00"));
+        assert!(!log.text().contains("alice"), "the log names nobody");
     }
 
     #[test]

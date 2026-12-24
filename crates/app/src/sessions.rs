@@ -115,7 +115,7 @@ pub struct EndedSessions {
 }
 
 /// Adds the headers that delete both cookies.
-fn clear_cookies(response: &mut Response) {
+pub(crate) fn clear_cookies(response: &mut Response) {
     append_cookie(response.headers_mut(), &SESSION_COOKIE.clear());
     append_cookie(response.headers_mut(), &CSRF_COOKIE.clear());
 }

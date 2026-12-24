@@ -165,7 +165,9 @@ container is still checked while the host is throttled.
 first start; remove both from the deployment afterwards (later starts ignore them and say so). A
 reset link for an admin account comes only from the host: `stuffcloud-app reset-link <login>`.
 Accounts are managed in the admin area (`/admin/users`), through the API (`/api/v1/admin/users`) or on the host: `stuffcloud-app user
-list|get|put ...` shows them, changes a role and disables or enables one (ADR 0033).
+list|get|put ...` shows them, changes a role and disables or enables one (ADR 0033). A person gets a copy of their data and deletes
+their account over the API; for somebody who asks you, `stuffcloud-app user export <login>` and `user delete <login>` do it
+([docs/ACCOUNT-DATA.md](docs/ACCOUNT-DATA.md): what is stored, for how long, and why a deletion does not reach your backups).
 An account that was an admin keeps getting reset links only from the host; `stuffcloud-app user
 allow-reset-links <login>` ends that (ADR 0037).
 An admin switches tools off at `/admin/tools`. On the host, settings groups are read and written with `stuffcloud-app settings get|put|delete <group>`; `put` reads the

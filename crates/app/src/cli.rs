@@ -74,6 +74,12 @@
 //!                            enabling them; the last admin who can log in stays. Service accounts and
 //!                            their tokens stay too: when an admin goes because of a leak, look at
 //!                            those in `service_accounts_to_check` of the answer
+//! stuffcloud-app user export <login>
+//!                            everything stored about the account of a person, as one JSON document (A-11),
+//!                            for somebody who asks the operator for it
+//! stuffcloud-app user delete <login> [--dry-run]
+//!                            delete the account of a person with everything stored about it, for good (A-11,
+//!                            docs/ACCOUNT-DATA.md); the last admin who can log in stays. No mail is sent
 //! stuffcloud-app user allow-reset-links <login> [--dry-run]
 //!                            reset links of an admin and by mail work again for an account that was an
 //!                            admin (#388, ADR 0037); no route does this
@@ -142,7 +148,7 @@ pub const EXIT_USAGE: u8 = 2;
 /// How long the health check waits for a connection and an answer.
 pub const HEALTHCHECK_TIMEOUT: Duration = Duration::from_secs(3);
 
-const USAGE: &str = "usage: stuffcloud-app [serve | healthcheck | openapi | permissions | reset-link <login> | 2fa-status <login> | 2fa-reset <login> | sign-in-changes <login> | passkey list <login> | passkey get <login> <id> | passkey rename <login> <id> <name> [--dry-run] | passkey delete <login> <id> [--dry-run] | identity list <login> | identity unlink <login> <id> [--dry-run] | token list [<login>] | token get <login> <name> | token put <login> <name> [--scope <scope>]... [--expires <time>] [--dry-run] | token rotate <login> <name> [--dry-run] | token revoke <login> <name> [--dry-run] | token revoke-all <login> [--dry-run] | service-account list | service-account get <login> | service-account put <login> <role> [--dry-run] | service-account delete <login> [--dry-run] | user list [--search <text>] [--role <role>] [--state <state>] [--limit <n>] [--after <login>] | user get <login> | user put <login> <role> <state> [--dry-run] | user allow-reset-links <login> [--dry-run] | invitation list | invitation create [--email <address>] [--hours <n>] | invitation revoke <id> | audit list [--actor <actor>] [--action <action>] [--kind <kind>] [--key <key>] [--category <category>] [--from <time>] [--until <time>] [--limit <n>] [--after <id>] | settings get <group> | settings put <group> [--managed <true|false>] [--dry-run] < <document> | settings delete <group> [--dry-run] | secrets generate-key <id> | secrets status | secrets rewrap [--dry-run] | version]";
+const USAGE: &str = "usage: stuffcloud-app [serve | healthcheck | openapi | permissions | reset-link <login> | 2fa-status <login> | 2fa-reset <login> | sign-in-changes <login> | passkey list <login> | passkey get <login> <id> | passkey rename <login> <id> <name> [--dry-run] | passkey delete <login> <id> [--dry-run] | identity list <login> | identity unlink <login> <id> [--dry-run] | token list [<login>] | token get <login> <name> | token put <login> <name> [--scope <scope>]... [--expires <time>] [--dry-run] | token rotate <login> <name> [--dry-run] | token revoke <login> <name> [--dry-run] | token revoke-all <login> [--dry-run] | service-account list | service-account get <login> | service-account put <login> <role> [--dry-run] | service-account delete <login> [--dry-run] | user list [--search <text>] [--role <role>] [--state <state>] [--limit <n>] [--after <login>] | user get <login> | user put <login> <role> <state> [--dry-run] | user export <login> | user delete <login> [--dry-run] | user allow-reset-links <login> [--dry-run] | invitation list | invitation create [--email <address>] [--hours <n>] | invitation revoke <id> | audit list [--actor <actor>] [--action <action>] [--kind <kind>] [--key <key>] [--category <category>] [--from <time>] [--until <time>] [--limit <n>] [--after <id>] | settings get <group> | settings put <group> [--managed <true|false>] [--dry-run] < <document> | settings delete <group> [--dry-run] | secrets generate-key <id> | secrets status | secrets rewrap [--dry-run] | version]";
 
 /// Runs the command given by `args` (without the program name).
 pub fn run<E: Environment + ?Sized>(
@@ -207,6 +213,13 @@ pub fn run<E: Environment + ?Sized>(
             out,
             err,
         ),
+        [command, action, login] if command == "user" && action == "export" => {
+            // It writes itself, piece by piece: the audit rows of a year are too many for one text.
+            finish_written(
+                with_opener(env, |open| cli_user::export(open, login, out)),
+                err,
+            )
+        }
         [command, rest @ ..] if command == "user" => {
             opened_command(env, |open| cli_user::work(open, rest), out, err)
         }
@@ -341,15 +354,9 @@ fn resource_command<E: Environment + ?Sized>(
     opened_command(env, |open| work(open, &parsed), out, err)
 }
 
-/// Runs a command that opens the database itself, once its arguments are known to be right, and
-/// prints its answer.
-pub(crate) fn opened_command<E: Environment + ?Sized>(
-    env: &E,
-    work: impl FnOnce(&Opener<'_>) -> Result<String, CommandError>,
-    out: &mut dyn Write,
-    err: &mut dyn Write,
-) -> u8 {
-    let open = Opener {
+/// Runs a command that opens the database itself, once its arguments are known to be right.
+fn with_opener<E: Environment + ?Sized, T>(env: &E, work: impl FnOnce(&Opener<'_>) -> T) -> T {
+    work(&Opener {
         read: &|| open_database(env),
         write: &|| open_for_writing(env),
         app: &|| {
@@ -357,17 +364,28 @@ pub(crate) fn opened_command<E: Environment + ?Sized>(
                 .map(|config| config.app_url.origin().clone())
                 .map_err(|errors| errors.to_string())
         },
-    };
-    finish(work(&open), out, err)
+    })
+}
+
+/// [`with_opener`] for a command with an answer, which is printed.
+pub(crate) fn opened_command<E: Environment + ?Sized>(
+    env: &E,
+    work: impl FnOnce(&Opener<'_>) -> Result<String, CommandError>,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> u8 {
+    finish(with_opener(env, work), out, err)
 }
 
 /// Prints the answer of a command, or why there is none, and says how it ended.
 fn finish(result: Result<String, CommandError>, out: &mut dyn Write, err: &mut dyn Write) -> u8 {
+    finish_written(result.map(|text| report(out, &text)), err)
+}
+
+/// [`finish`] for a command that wrote its answer already.
+fn finish_written(result: Result<(), CommandError>, err: &mut dyn Write) -> u8 {
     match result {
-        Ok(text) => {
-            report(out, &text);
-            EXIT_OK
-        }
+        Ok(()) => EXIT_OK,
         Err(CommandError::Usage) => usage(err),
         Err(CommandError::Failed(message)) => {
             report(err, &message);

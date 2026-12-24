@@ -89,6 +89,11 @@ impl<K, V> Table<K, V> {
         }
     }
 
+    /// Forgets those that are `is_over`.
+    pub(crate) fn forget(&self, is_over: impl Fn(&Entry<K, V>) -> bool) {
+        self.lock().retain(|entry| !is_over(entry));
+    }
+
     /// Forgets those nobody finished in time; returns how many.
     pub(crate) fn sweep(&self, now: i64) -> usize {
         let mut entries = self.lock();

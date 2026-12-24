@@ -200,6 +200,14 @@ impl Ceremonies {
             .map(|entry| entry.value)
     }
 
+    /// Forgets the ceremonies of an account that is deleted.
+    pub fn forget_account(&self, user_id: i64) {
+        self.logins.forget(|entry| {
+            matches!(entry.value.purpose, Purpose::SecondStep { user_id: owner, .. } if owner == user_id)
+        });
+        self.sessions.forget(|entry| entry.owner.user_id == user_id);
+    }
+
     /// Forgets the ceremonies nobody finished in time; returns how many.
     pub fn sweep(&self, now: i64) -> usize {
         self.logins
@@ -373,6 +381,33 @@ mod tests {
             );
         }
         assert!(ceremonies.take_step_up(&token(1000), bob, 0).is_some());
+    }
+
+    #[test]
+    fn a_deleted_account_loses_its_ceremonies() {
+        let ceremonies = Ceremonies::default();
+        let second = |user_id: i64| Ceremony {
+            challenge: [1; CHALLENGE_BYTES],
+            purpose: Purpose::SecondStep {
+                user_id,
+                challenge: token(9),
+            },
+        };
+        ceremonies.open_login(token(1), client(1), login(1), 0);
+        ceremonies.open_login(token(2), client(1), second(1), 0);
+        ceremonies.open_login(token(3), client(1), second(2), 0);
+        ceremonies.open_in_session(token(4), starter(1, 7), &[7], step_up(1), 0);
+        ceremonies.open_in_session(token(5), starter(2, 8), &[8], step_up(1), 0);
+        ceremonies.forget_account(1);
+        assert_eq!(ceremonies.sizes(), [2, 1]);
+        assert!(ceremonies.take_login(&token(2), 0).is_none());
+        assert!(ceremonies.take_login(&token(1), 0).is_some());
+        assert!(ceremonies.take_login(&token(3), 0).is_some());
+        assert!(
+            ceremonies
+                .take_step_up(&token(5), starter(2, 8), 0)
+                .is_some()
+        );
     }
 
     /// #400: an account that logs in, starts four ceremonies and logs in again filled the table.

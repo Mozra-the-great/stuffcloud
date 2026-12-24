@@ -876,6 +876,59 @@ async fn a_disabled_account_stays_out() {
     assert_eq!(sso.rows("login.failed")[0].2, id.to_string());
 }
 
+/// ADR 0045: a deletion takes the link and all that was still open, so the next login makes a new account that has
+/// nothing of the old one, not even its role.
+#[tokio::test]
+async fn a_deleted_account_comes_back_only_as_a_new_one() {
+    let sso = Sso::with_roles().await;
+    let _taken = account(&sso.app, "alice", None, Role::User).await;
+    let claims = json!({
+        "preferred_username": "alice", "groups": ["admins"],
+        "email": "alice@example.org", "email_verified": true,
+    });
+    let choose = async |headers: &[(String, String)], ticket: &Value, name: &str| {
+        let form = json!({"ticket": ticket, "login": name});
+        post(&sso.app, ACCOUNT, headers, Some(&form)).await
+    };
+    // She began in two browsers and chose a name in one.
+    let (first, asked) = sso.log_in(&claims).await;
+    let (second, waiting) = sso.log_in(&claims).await;
+    assert_eq!((asked.status.as_u16(), waiting.status.as_u16()), (202, 202));
+    let made = choose(&first.headers, &asked.json()["ticket"], "alice-2").await;
+    assert_eq!(made.status, 200, "{}", made.text());
+    let old = browser_of(&sso.app, &made).await.session.user;
+    assert_eq!(old.role, Role::Admin);
+    let browser = sso.app.session_for(old.id);
+    let _answer = sso.answer_for(STEP_UP_OPTIONS, &browser, &claims).await;
+    let flows = sso.app.state.single_sign_on().flows();
+    assert_eq!(flows.len(), [0, 1, 1]);
+
+    // An admin without a password is not the one who has to stay; the one with a password is.
+    let delete = async |browser: &Browser, query: &str| {
+        let path = format!("/api/v1/account{query}");
+        let headers = browser.write_headers();
+        sso.app.call(Method::DELETE, &path, &headers, None).await
+    };
+    let root = sso.app.session_for(sso.admin.session.user.id);
+    delete(&root, "").await.assert_problem(409, "last-admin");
+    assert_eq!(delete(&browser, "?dry_run=true").await.status, 200);
+    assert_eq!(flows.len(), [0, 1, 1]);
+    let gone = delete(&browser, "").await;
+    assert_eq!(gone.status, 200, "{}", gone.text());
+    assert_eq!(gone.json()["deleted"]["identities"], 1);
+    assert_eq!(gone.json()["deleted"]["password"], false);
+    // Where the last mail goes.
+    assert_eq!(gone.json()["deleted"]["email"], "alice@example.org");
+    assert_eq!(flows.len(), [0, 0, 0]);
+    is_refusal(&choose(&second.headers, &waiting.json()["ticket"], "alice-3").await);
+
+    let again = json!({"preferred_username": "alice-2", "groups": []});
+    let new = sso.enters(&again).await.session.user;
+    assert_eq!((new.login.as_str(), new.role), ("alice-2", Role::User));
+    assert_ne!(new.id, old.id);
+    assert_eq!(sso.app.db.identities(new.id).unwrap().len(), 1);
+}
+
 /// A name that is taken or is none is never the way into somebody's account: the person chooses another.
 #[tokio::test]
 async fn a_name_that_cannot_be_had_is_asked_for() {

@@ -10,7 +10,6 @@ use stuffcloud_core::session::UserKind;
 use stuffcloud_core::token::Token;
 
 use super::*;
-use crate::tests::database_cases;
 use crate::{
     ActingSession, Credential, CredentialKind, MailedReset, NewPasskey, PasskeyRemoval,
     Preconditions, SessionLookup, TokenHash, token_hash,
@@ -991,8 +990,8 @@ fn debug_output_names_nobody() {
     );
 }
 
-proptest! {
-    #![proptest_config(database_cases(24))]
+crate::tests::database_proptest! {
+    #![cases(24)]
 
     /// Whatever the groups say, whoever logs in: a usable admin stays, a session has the role the
     /// provider gave, and a refused login changed nothing.

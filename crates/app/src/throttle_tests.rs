@@ -1197,6 +1197,7 @@ fn copies_of_an_account_are_held_back() {
         now += minutes * MINUTE_MS;
         assert_eq!(throttles.export_attempt(1, now), None);
     }
+    assert_eq!(throttles.sweep(now + 6 * HOUR_MS - 1), 0);
     assert_eq!(throttles.sweep(now + 6 * HOUR_MS), 1);
 }
 
@@ -1221,5 +1222,9 @@ fn last_mails_are_held_back_per_address() {
         throttles.farewell_attempt("alice@example.org", 2 + day),
         None
     );
-    assert_eq!(throttles.sweep(3 * day), 2);
+    // Each is forgotten a day after its last mail: the one to bob was at 2, the one to alice a day later.
+    assert_eq!(throttles.sweep(1 + day), 0);
+    assert_eq!(throttles.sweep(2 + day), 1);
+    assert_eq!(throttles.sweep(1 + 2 * day), 0);
+    assert_eq!(throttles.sweep(2 + 2 * day), 1);
 }

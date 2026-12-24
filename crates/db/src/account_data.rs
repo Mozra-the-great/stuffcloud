@@ -84,6 +84,15 @@ pub const TABLES: &[StoredTable] = &[
         ],
         rows: Some("user_id = ?1"),
     },
+    StoredTable {
+        name: "app_addresses",
+        columns: &[
+            ("host", Instance),
+            ("held_until", Instance),
+            ("last_used", Instance),
+        ],
+        rows: None,
+    },
     // The rows stay: they name an account by its number only, and the number leads to nobody once the
     // account is gone.
     StoredTable {

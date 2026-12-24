@@ -755,13 +755,15 @@ fn every_reason_is_listed_at_once() {
 #[test]
 fn a_long_list_is_cut_and_counted() {
     let (_dir, db) = db();
-    let owner = user(&db, "alice");
+    // One account cannot have that many.
+    let owners = [user(&db, "alice"), user(&db, "bob")];
     let _ = written(put(&db, "example.org", &Zone::default()));
     let moved = Zone {
         sub_level: Some("web".to_owned()),
         ..Zone::default()
     };
     for index in 0..=MAX_LISTED_SITES {
+        let owner = owners[index % 2];
         site(
             &db,
             "example.org",

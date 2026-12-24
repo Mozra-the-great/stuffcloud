@@ -168,6 +168,49 @@ test('a taken address, a change of somebody else and a lost answer', async ({
   await expect(row(page, 'example.org')).toContainText('name.lab.example.org');
 });
 
+test('the kept names of deleted sites, and a zone that takes one', async ({
+  page,
+  api,
+  a11y,
+}, testInfo) => {
+  api.zones.set('example.org', {
+    settings: { ...ZONE, enabled: false, public_sites: true },
+    version: 1,
+  });
+  const until = '2027-03-20T12:00:00Z';
+  api.heldNames.set('example.org', [
+    { name: 'garden', address: 'garden.example.org', owner: 'alice', held_until: until },
+    { name: 'shed', address: 'shed.example.org', held_until: until },
+  ]);
+  await page.goto('/admin/zones');
+  await hit(page, 'Kept names of example.org');
+  await expect(step(page, 'Kept names of example.org')).toBeFocused();
+  await expect(row(page, 'garden.example.org')).toContainText('alice');
+  await a11y.check(page, 'zones, kept names');
+  await attachScreenshot(page, testInfo, 'admin-zones-kept');
+  await hit(page, 'Release shed.example.org');
+  await expect(step(page, 'Release shed.example.org?')).toBeFocused();
+  await a11y.check(page, 'zones, releasing a name');
+  await hit(page, 'Release');
+  await expect(status(page)).toHaveText('The name shed.example.org was released.');
+  await expect(step(page, 'Kept names of example.org')).toBeFocused();
+  await expect(row(page, 'shed.example.org')).toHaveCount(0);
+  await a11y.check(page, 'zones, released');
+  await hit(page, 'Back to the list');
+
+  await hit(page, 'Enable example.org');
+  await expect(page.getByText('can then be reached from the internet again')).toBeVisible();
+  await a11y.check(page, 'zones, enabling');
+  await hit(page, 'Cancel');
+
+  await hit(page, 'Add a zone');
+  await field(page, 'Domain').fill('garden.example.org');
+  await hit(page, 'Continue');
+  await expect(page.getByText('There was a site at garden.example.org')).toBeVisible();
+  await a11y.check(page, 'zones, a kept name');
+  expect(api.unknown).toEqual([]);
+});
+
 test('in German on a narrow screen', async ({ page, api, a11y }, testInfo) => {
   const long = `${'a-long-name-'.repeat(4)}x.example.org`;
   api.zones.set(long, { settings: { ...ZONE, sub_level: 'web' }, version: 1 });
@@ -190,4 +233,12 @@ test('in German on a narrow screen', async ({ page, api, a11y }, testInfo) => {
   await expect(step(page, 'Seiten sind im Weg')).toBeFocused();
   await expectNoHorizontalScroll(page);
   await a11y.check(page, 'zones, German, sites in the way, 320 px');
+  api.heldNames.set(long, [
+    { name: 'garden', address: `garden.web.${long}`, held_until: '2027-03-20T12:00:00Z' },
+  ]);
+  await hit(page, 'Zurück zur Liste');
+  await hit(page, `Aufgehobene Namen: ${long}`);
+  await expect(row(page, `garden.web.${long}`)).toContainText('Niemanden');
+  await expectNoHorizontalScroll(page);
+  await a11y.check(page, 'zones, German, kept names, 320 px');
 });

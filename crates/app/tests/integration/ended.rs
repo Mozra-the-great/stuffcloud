@@ -197,10 +197,14 @@ fn write_request(route: &Declared) -> (String, Option<Value>) {
             Some(serde_json::to_value(stuffcloud_core::zone::Zone::default()).unwrap()),
         ),
         ("/api/v1/zones/{domain}", "DELETE") => (Some("/api/v1/zones/example.com"), None),
+        ("/api/v1/zones/{domain}/held-names/{name}", "DELETE") => {
+            (Some("/api/v1/zones/example.com/held-names/garden"), None)
+        }
         ("/api/v1/tokens/{name}", "PUT") => (Some("/api/v1/tokens/new"), Some(token)),
         ("/api/v1/tokens/{name}", "DELETE") => (Some("/api/v1/tokens/own"), None),
         ("/api/v1/tokens/{name}/rotate", "POST") => (Some("/api/v1/tokens/own/rotate"), None),
         ("/api/v1/settings/tokens", "PUT") => (None, Some(json!({"admin_max_days": 30}))),
+        ("/api/v1/settings/quotas", "PUT") => (None, Some(json!({"sites_per_account": 5}))),
         ("/api/v1/settings/appearance", "PUT") => (None, Some(json!({"season": "off"}))),
         ("/api/v1/settings/tools", "PUT") => (None, Some(json!({"disabled": ["jwt"]}))),
         ("/api/v1/settings/reserved-names", "PUT") => (None, Some(json!({"names": ["intranet"]}))),
@@ -252,7 +256,9 @@ async fn scene() -> Scene {
          INSERT INTO passkeys (user_id, public_id, credential_id, public_key, user_handle, rp_id,
              name, sign_count, backup_eligible, backed_up, transports, created_at, updated_at)
          SELECT id, '0000000000000000000000000000000a', x'01', x'02', zeroblob(64),
-             'app.example.com', 'Phone', 0, 1, 1, '', 0, 0 FROM users WHERE login = 'alice'",
+             'app.example.com', 'Phone', 0, 1, 1, '', 0, 0 FROM users WHERE login = 'alice';
+         INSERT INTO site_name_holds (site_base, name, owner_id, held_until)
+         VALUES ('example.com', 'garden', NULL, 9000000000000)",
     );
     let _zone = app
         .db

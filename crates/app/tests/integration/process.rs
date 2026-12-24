@@ -458,6 +458,46 @@ Connection: close
         assert!(!second.iter().any(|m| m == "first start: bootstrap applied"));
     }
 
+    /// #457: the start holds the address of the app, and settings that cannot be read are in the log while the app
+    /// serves all the same, so that an admin can replace them.
+    #[test]
+    fn a_start_holds_the_address_and_reports_unreadable_settings() {
+        let dir = tempfile::tempdir().unwrap();
+        let data = dir.path().join("data");
+        std::fs::create_dir(&data).unwrap();
+        let bootstrap = dir.path().join("bootstrap.json");
+        std::fs::write(&bootstrap, r#"{"version":1}"#).unwrap();
+        let about = |lines: &[serde_json::Value]| -> usize {
+            let lines = messages(lines);
+            lines
+                .iter()
+                .filter(|line| line.starts_with("nobody can create a site until"))
+                .count()
+        };
+        let (code, lines) = stop(start(&data, &bootstrap, &[]));
+        assert_eq!((code, about(&lines)), (Some(0), 0));
+        let path = data.join("stuffcloud.sqlite3");
+        let db = stuffcloud_db::Database::open(&path).unwrap();
+        assert_eq!(db.former_app_hosts("", 0).unwrap(), ["stuff.localhost"]);
+        let ctx = stuffcloud_db::WriteContext {
+            now: 1,
+            actor: None,
+            dry_run: false,
+        };
+        let _written = db
+            .put(
+                "settings",
+                "reserved-names",
+                "{}",
+                &stuffcloud_db::Preconditions::default(),
+                &ctx,
+            )
+            .unwrap();
+        drop(db);
+        let (code, lines) = stop(start(&data, &bootstrap, &[]));
+        assert_eq!((code, about(&lines)), (Some(0), 1));
+    }
+
     /// #152: with a wrong, a broken or no secrets key the app starts and serves, and its log says
     /// which secret is unavailable and never what was in the key.
     #[test]

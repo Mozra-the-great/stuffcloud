@@ -186,7 +186,7 @@ fn derived_names_come_from_the_app_and_the_other_zones() {
         "example.com",
     ];
     assert_eq!(
-        derived_names("example.org", "stuff.example.org", bases),
+        derived_names("example.org", "stuff.example.org", [], bases),
         [
             name("stuff", DerivedFrom::App, "stuff.example.org"),
             name("web", DerivedFrom::Zone, "a.web.example.org"),
@@ -194,10 +194,28 @@ fn derived_names_come_from_the_app_and_the_other_zones() {
         ]
     );
     assert_eq!(
-        derived_names("web.example.org", "stuff.example.org", bases),
+        derived_names("web.example.org", "stuff.example.org", [], bases),
         [name("a", DerivedFrom::Zone, "a.web.example.org")]
     );
-    assert_eq!(derived_names("example.com", "example.com", bases), []);
+    assert_eq!(derived_names("example.com", "example.com", [], bases), []);
+    // An address the app had counts like the one it has.
+    assert_eq!(
+        derived_names(
+            "example.org",
+            "stuff.example.net",
+            ["old.example.org", "stuff.example.net", "a.web.example.org"],
+            ["web.example.org"]
+        ),
+        [
+            name("old", DerivedFrom::FormerApp, "old.example.org"),
+            name("web", DerivedFrom::FormerApp, "a.web.example.org"),
+            name("web", DerivedFrom::Zone, "web.example.org"),
+        ]
+    );
+    assert_eq!(
+        serde_json::to_value(DerivedFrom::FormerApp).unwrap(),
+        json!("former_app")
+    );
     assert_eq!(
         serde_json::to_value(name("web", DerivedFrom::Zone, "web.example.org")).unwrap(),
         json!({"name": "web", "from": "zone", "address": "web.example.org"})
@@ -218,7 +236,12 @@ fn every_layer_reserves_a_name() {
         reserved_names: vec!["vault".to_owned()],
         ..Zone::default()
     };
-    let derived = derived_names("example.org", "stuffing.example.org", ["web.example.org"]);
+    let derived = derived_names(
+        "example.org",
+        "stuffing.example.org",
+        ["oldest.example.org"],
+        ["web.example.org"],
+    );
     let layer =
         |name: &str| reserved_by(&Subdomain::parse(name).unwrap(), &instance, &zone, &derived);
     assert_eq!(Subdomain::parse("www"), Err(SubdomainError::Reserved));
@@ -226,6 +249,7 @@ fn every_layer_reserves_a_name() {
     assert_eq!(layer("vault"), Some(ReservedBy::Zone));
     assert_eq!(layer("stuffing"), Some(ReservedBy::Derived));
     assert_eq!(layer("web"), Some(ReservedBy::Derived));
+    assert_eq!(layer("oldest"), Some(ReservedBy::Derived));
     assert_eq!(layer("vaults"), None);
     assert_eq!(layer("example"), None);
 }

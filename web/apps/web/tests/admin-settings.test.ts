@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { SessionStore } from '../src/account/session.ts';
-import { appearance, reservedNames, signup, tokenLimits } from '../src/admin/groups.ts';
+import { appearance, quotas, reservedNames, signup, tokenLimits } from '../src/admin/groups.ts';
 import { smtp } from '../src/admin/smtp.ts';
 import { readSettings, writeSettings, type Version } from '../src/admin/settings.ts';
 import {
@@ -211,6 +211,7 @@ describe('the requests of the groups', () => {
   it.each([
     ['reserved-names', reservedNames, { names: ['a-b'] }],
     ['tokens', tokenLimits, { admin_max_days: 5 }],
+    ['quotas', quotas, { sites_per_account: 5 }],
     ['appearance', appearance, { season: 'winter' }],
     ['signup', signup, { mode: 'open' }],
     [

@@ -36,7 +36,7 @@ use stuffcloud_core::oidc::Oidc;
 use stuffcloud_core::scope::Permission;
 use stuffcloud_core::secret::{stored_in, values_in};
 use stuffcloud_core::session::Role;
-use stuffcloud_core::settings::{Appearance, ReservedNames, Signup, TokenLimits};
+use stuffcloud_core::settings::{Appearance, Quotas, ReservedNames, Signup, TokenLimits};
 use stuffcloud_core::smtp::Smtp;
 use stuffcloud_core::tool_switches::ToolSwitches;
 use stuffcloud_db::{BootstrapOutcome, Change, Database, DbError, NewAccount, TokenFields};
@@ -211,6 +211,8 @@ pub fn parse_file(bytes: &[u8]) -> Result<Vec<BootstrapWrite>, BootstrapError> {
                             TokenLimits::GROUP,
                             parse_resource::<TokenLimits>(document, &group_at),
                         ))
+                    } else if group == Quotas::GROUP {
+                        Some((Quotas::GROUP, parse_resource::<Quotas>(document, &group_at)))
                     } else if group == ToolSwitches::GROUP {
                         Some((
                             ToolSwitches::GROUP,

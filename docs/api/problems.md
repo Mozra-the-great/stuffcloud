@@ -320,6 +320,14 @@ minute: the detail is "too many requests with unknown, revoked or expired API to
 address". A valid token from the same address is not held back; only one made less than a second ago
 may have to try again.
 
+<a id="unreadable-document"></a>
+## unreadable-document (500)
+
+The stored document of a settings group does not have the shape of the group: it was changed outside the app, or by another
+version of it. `PUT` replaces it and `DELETE` removes it, both without `If-Match`; the `diff` of a `PUT` with `dry_run=true` shows what of it is
+lost, and `stuffcloud-app settings get <group>` on the host prints the stored text (not for a group that can hold a secret). While
+`reserved-names` or `quotas` is in this state, nobody can create a site.
+
 <a id="internal"></a>
 ## internal (500)
 

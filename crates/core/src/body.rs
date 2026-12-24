@@ -237,6 +237,13 @@ pub fn canonical<T: Writable>(document: &T) -> String {
     serde_json::to_string(document).unwrap_or_default()
 }
 
+/// A stored document read back, without its rules: what is shown is what is stored, also when a rule
+/// got stricter meanwhile. `None`: it does not have the shape of the resource.
+#[must_use]
+pub fn parse_stored<T: Writable>(text: &str) -> Option<T> {
+    serde_json::from_str(text).ok()
+}
+
 /// The JSON type name of a value, for messages.
 fn kind_of(value: &Value) -> &'static str {
     match value {
@@ -362,6 +369,16 @@ mod tests {
                 }
                 other => panic!("{other:?}"),
             }
+        }
+    }
+
+    /// What only breaks a rule is read, so a stricter rule makes no stored document unreadable.
+    #[test]
+    fn a_stored_document_is_read_by_its_shape_alone() {
+        let read = parse_stored::<Sample>(r#"{"name":"","sizes":[0]}"#).unwrap();
+        assert_eq!((read.name.as_str(), read.sizes.as_slice()), ("", &[0][..]));
+        for broken in ["", "{", "{}", r#"{"name":"a","sizes":[1],"more":1}"#] {
+            assert_eq!(parse_stored::<Sample>(broken), None, "{broken}");
         }
     }
 

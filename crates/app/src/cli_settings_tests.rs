@@ -236,12 +236,44 @@ fn an_instance_before_its_first_start_is_not_written() {
     assert!(db.awaits_bootstrap().unwrap());
 }
 
+/// #457: the operator sees what a broken document holds, and replaces it. A group that may hold a secret does
+/// not show it.
+#[test]
+fn a_document_that_cannot_be_read_is_shown_and_replaced() {
+    let (_dir, env, db) = instance();
+    let break_it = |group: &str| {
+        let _written = db
+            .put(
+                "settings",
+                group,
+                "{\"names\":[\"intranet\"],\"more\":\"\u{1b}[2J\"}",
+                &Preconditions::default(),
+                &operator_context(false),
+            )
+            .unwrap();
+    };
+    for group in ["reserved-names", "smtp"] {
+        break_it(group);
+    }
+    let what = "Unreadable document (500): the stored document cannot be read: PUT replaces it, DELETE removes it, and a PUT with dry_run=true shows what of it is lost";
+    assert_eq!(
+        failure(&["get", "reserved-names"], &env, ""),
+        format!("{what}\n  stored: {{\"names\":[\"intranet\"],\"more\":\"\u{fffd}[2J\"}}")
+    );
+    assert_eq!(failure(&["get", "smtp"], &env, ""), what);
+    let names = json!({"names": ["intranet"]});
+    let put = ok(&["put", "reserved-names"], &env, &names);
+    assert_eq!(put["result"], "updated");
+    let read = ok(&["get", "reserved-names"], &env, &Value::Null);
+    assert_eq!(read["names"], names["names"]);
+}
+
 #[test]
 fn an_unknown_group_is_named() {
     for args in [&["get", "tool"][..], &["put", "tool"], &["delete", "tool"]] {
         assert_eq!(
             failure(args, &MapEnvironment::default(), ""),
-            "\"tool\" is not a settings group (appearance, oidc, reserved-names, signup, smtp, tokens, tools)"
+            "\"tool\" is not a settings group (appearance, oidc, quotas, reserved-names, signup, smtp, tokens, tools)"
         );
     }
 }

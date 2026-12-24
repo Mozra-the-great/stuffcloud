@@ -487,7 +487,9 @@ async fn a_row_that_is_no_document_can_be_replaced_and_deleted() {
         };
         destroy();
         // Reading it stays an error: there is nothing to show.
-        assert_eq!(send(Method::GET, "", None).await.status, 500, "{broken}");
+        send(Method::GET, "", None)
+            .await
+            .assert_problem(500, "unreadable-document");
         for query in ["?dry_run=true", ""] {
             let reply = send(Method::PUT, query, Some(&right)).await;
             assert_eq!(reply.status, 200, "{broken}{query}: {}", reply.text());

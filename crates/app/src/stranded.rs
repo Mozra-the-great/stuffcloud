@@ -1,5 +1,5 @@
 //! Sites in the way of a change (H-02, ADR 0047): the answer to a write that would strand them, and the check at the
-//! start that the app address is not the one of a site.
+//! start that the app address is not the one of a site, and that the settings about new sites can be read.
 
 use serde::Serialize;
 use stuffcloud_core::hosting::Visibility;
@@ -154,6 +154,34 @@ pub fn check_app_address(db: &Database, app_host: &str) -> Result<(), String> {
     Err(format!(
         "STUFFCLOUD_APP_URL: the host {app_host} belongs to a site; use another address, or start with the old one and delete the site:\n  {lines}"
     ))
+}
+
+/// What the start does about its own address: [`check_app_address`], and then the hold of the address, so that no
+/// site can take it for a while when the app moves away (#457).
+///
+/// # Errors
+///
+/// A text for the operator.
+pub fn claim_app_address(db: &Database, app_host: &str, now: i64) -> Result<(), String> {
+    check_app_address(db, app_host)?;
+    db.hold_app_address(app_host, now)
+        .map_err(|error| format!("cannot note the address of the app: {error}"))
+}
+
+/// Says in the log when a stored settings group about new sites cannot be read. The app starts all the same: an
+/// admin has to be able to replace it. Returns whether all is well.
+pub fn report_site_settings(db: &Database) -> bool {
+    match db.check_site_settings() {
+        Ok(()) => true,
+        Err(error) => {
+            tracing::error!(
+                target: "stuffcloud::error",
+                error = %error,
+                "nobody can create a site until this settings group is replaced (PUT /api/v1/settings/<group>, or stuffcloud-app settings put <group>)"
+            );
+            false
+        }
+    }
 }
 
 #[cfg(test)]

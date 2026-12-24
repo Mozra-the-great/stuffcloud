@@ -6,7 +6,8 @@
 //! - The key is the domain in lower case. `meta` says what follows from it: the site base, and the names nobody can
 //!   take because the app or another zone lives there.
 //! - A write that would strand sites is refused with the list of them (`stranded-sites`), in a dry run too.
-//! - Reading needs `admin:zones:read`, writing `admin:zones:write`.
+//! - Reading needs `admin:zones:read`, writing `admin:zones:write`. That refusal also answers a dry run, so whoever may
+//!   write zones can learn the addresses of up to 100 sites at a time without any other permission.
 
 use axum::body::Body;
 use axum::extract::{Path, State};
@@ -21,6 +22,7 @@ use stuffcloud_db::{
 };
 use utoipa::ToSchema;
 
+use crate::held_names::HeldNameDocument;
 use crate::problem::{Problem, ProblemBody, ProblemKind};
 use crate::resource::{
     FieldChange, ResourceMeta, WriteChange, actor_of, changes, not_found, parse_document,
@@ -53,7 +55,7 @@ pub struct ZoneMeta {
     /// What the names of its sites are directly below.
     #[schema(example = "web.example.org")]
     pub site_base: String,
-    /// The names nobody can take here, because the app or the site base of another zone is there or below. They
+    /// The names nobody can take here, because the app or the site base of another zone is there or below, or the app was there until a short time ago. They
     /// follow from the configuration and cannot be changed here.
     pub derived_names: Vec<DerivedName>,
     /// What every resource has.
@@ -87,6 +89,11 @@ pub struct ZoneWritten {
     pub dry_run: bool,
     /// Every field that changed (or would change).
     pub diff: Vec<FieldChange>,
+    /// When the write gives the zone a site base that is, or lies below, the name of a site deleted a short time
+    /// ago: that name. Nothing is refused, but whoever remembers the old site now reaches this zone. Absent: there
+    /// is none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub held_name: Option<HeldNameDocument>,
     /// The zone after the write; absent after a delete.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub resource: Option<ZoneDocument>,
@@ -105,18 +112,44 @@ pub(crate) struct ZoneRequest<'a> {
     pub(crate) ctx: &'a WriteContext,
 }
 
-/// The document of `zone`; `all` are the zones of the instance, itself among them or not.
-fn document(zone: StoredZone, all: &[StoredZone], app_host: &str) -> Result<ZoneDocument, Problem> {
+/// What the names of a zone depend on besides itself.
+struct Around<'a> {
+    app_host: &'a str,
+    /// The other addresses of the app that are still held.
+    former: Vec<String>,
+    /// The zones of the instance, the zone in question among them or not.
+    zones: Vec<StoredZone>,
+}
+
+impl<'a> Around<'a> {
+    fn read(db: &Database, app_host: &'a str, now: i64) -> Result<Self, Problem> {
+        let failed = |error| Problem::database(&error);
+        Ok(Self {
+            app_host,
+            former: db.former_app_hosts(app_host, now).map_err(failed)?,
+            zones: db.zones().map_err(failed)?,
+        })
+    }
+}
+
+/// The document of `zone`.
+fn document(zone: StoredZone, around: &Around<'_>) -> Result<ZoneDocument, Problem> {
     let site_base = zone.site_base();
     // A dry run may show another base for this zone than the stored one, which then leads nowhere.
-    let others: Vec<String> = all
+    let others: Vec<String> = around
+        .zones
         .iter()
         .filter(|other| other.domain != zone.domain)
         .map(StoredZone::site_base)
         .collect();
     Ok(ZoneDocument {
         meta: ZoneMeta {
-            derived_names: derived_names(&site_base, app_host, others.iter().map(String::as_str)),
+            derived_names: derived_names(
+                &site_base,
+                around.app_host,
+                around.former.iter().map(String::as_str),
+                others.iter().map(String::as_str),
+            ),
             domain: zone.domain.to_string(),
             site_base,
             resource: plain_meta(&zone.stored)?,
@@ -125,27 +158,24 @@ fn document(zone: StoredZone, all: &[StoredZone], app_host: &str) -> Result<Zone
     })
 }
 
-fn all(db: &Database) -> Result<Vec<StoredZone>, Problem> {
-    db.zones().map_err(|error| Problem::database(&error))
-}
-
 /// Every zone.
 ///
 /// # Errors
 ///
 /// 500.
-pub(crate) fn list(db: &Database, app_host: &str) -> Result<ZoneList, Problem> {
-    let all = all(db)?;
+pub(crate) fn list(db: &Database, app_host: &str, now: i64) -> Result<ZoneList, Problem> {
+    let around = Around::read(db, app_host, now)?;
     Ok(ZoneList {
-        zones: all
+        zones: around
+            .zones
             .iter()
-            .map(|zone| document(zone.clone(), &all, app_host))
+            .map(|zone| document(zone.clone(), &around))
             .collect::<Result<_, _>>()?,
     })
 }
 
 /// The key of a zone that is to exist: what is no domain does not.
-fn known(domain: &str) -> Result<Domain, Problem> {
+pub(crate) fn known(domain: &str) -> Result<Domain, Problem> {
     Domain::parse(domain).map_err(|_no_domain| not_found(ZONE_KIND, domain))
 }
 
@@ -154,13 +184,18 @@ fn known(domain: &str) -> Result<Domain, Problem> {
 /// # Errors
 ///
 /// 404, 500.
-pub(crate) fn read(db: &Database, domain: &str, app_host: &str) -> Result<ZoneDocument, Problem> {
+pub(crate) fn read(
+    db: &Database,
+    domain: &str,
+    app_host: &str,
+    now: i64,
+) -> Result<ZoneDocument, Problem> {
     let key = known(domain)?;
     let zone = db
         .zone(&key)
         .map_err(|error| Problem::database(&error))?
         .ok_or_else(|| not_found(ZONE_KIND, domain))?;
-    document(zone, &all(db)?, app_host)
+    document(zone, &Around::read(db, app_host, now)?)
 }
 
 /// 422 for the login names of the allow-list that no account has, at their places in the document.
@@ -224,15 +259,27 @@ pub(crate) fn put(
         zone,
         stored: written.current,
     };
+    let diff = changes(
+        Zone::FIELDS,
+        written.previous.as_ref(),
+        Some((&after, current.stored.managed)),
+    );
+    // Only when the site base is new: a later write of the zone has nothing to do with it.
+    let held_name = if diff.iter().any(|change| change.pointer == "/sub_level") {
+        db.held_name_at(&current.site_base(), request.ctx.now)
+            .map_err(|error| Problem::database(&error))?
+            .map(HeldNameDocument::new)
+            .transpose()?
+    } else {
+        None
+    };
+    let around = Around::read(db, request.app_host, request.ctx.now)?;
     Ok(ZoneWritten {
         result: written.change.into(),
         dry_run: request.ctx.dry_run,
-        diff: changes(
-            Zone::FIELDS,
-            written.previous.as_ref(),
-            Some((&after, current.stored.managed)),
-        ),
-        resource: Some(document(current, &all(db)?, request.app_host)?),
+        diff,
+        held_name,
+        resource: Some(document(current, &around)?),
     })
 }
 
@@ -255,6 +302,7 @@ pub(crate) fn delete(db: &Database, request: &ZoneRequest<'_>) -> Result<ZoneWri
         result: WriteChange::Deleted,
         dry_run: request.ctx.dry_run,
         diff: changes(Zone::FIELDS, Some(&previous), None),
+        held_name: None,
         resource: None,
     })
 }
@@ -285,8 +333,8 @@ fn response(written: ZoneWritten) -> Response {
     ),
 )]
 pub async fn list_zones(State(state): State<AppState>) -> Response {
-    let host = app_host(&state);
-    match run(&state, move |db| list(db, &host)).await {
+    let (host, now) = (app_host(&state), state.now_millis());
+    match run(&state, move |db| list(db, &host, now)).await {
         Ok(zones) => axum::Json(zones).into_response(),
         Err(problem) => problem.into_response(),
     }
@@ -307,8 +355,8 @@ pub async fn list_zones(State(state): State<AppState>) -> Response {
     ),
 )]
 pub async fn get_zone(State(state): State<AppState>, Path(key): Path<ZoneKey>) -> Response {
-    let host = app_host(&state);
-    match run(&state, move |db| read(db, &key.domain, &host)).await {
+    let (host, now) = (app_host(&state), state.now_millis());
+    match run(&state, move |db| read(db, &key.domain, &host, now)).await {
         Ok(zone) => {
             let etag = zone.meta.resource.etag.clone();
             with_etag(StatusCode::OK, zone, &etag)
@@ -355,7 +403,7 @@ async fn put_inner(
     operation_id = "putZone",
     params(
         ZoneKey,
-        ("dry_run" = Option<bool>, Query, description = "Validate and report the diff, change nothing"),
+        ("dry_run" = Option<bool>, Query, description = "Validate and report the diff, change nothing. When sites are in the way, the answer names up to 100 of them, as for the real write"),
         ("managed" = Option<bool>, Query, description = "Set or clear the mark \"managed as code\"; absent: keep it"),
         ("If-Match" = Option<String>, Header, description = "Write only if the current ETag matches"),
         ("If-None-Match" = Option<String>, Header, description = "`*`: create only"),

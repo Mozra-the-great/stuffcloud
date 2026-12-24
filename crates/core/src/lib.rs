@@ -22,7 +22,7 @@
 //! Authorisation (A-07) is pure too: permission names and token scopes ([`scope`]), the
 //! permission matrix and the one decision function ([`policy`]) and the zone-level rules for
 //! who may host where ([`hosting`]). The zones themselves, their settings and the names that are reserved
-//! in them are [`zone`] (H-02).
+//! in them are [`zone`] (H-02), and the list of the names that are held after a site was deleted is [`held_name`].
 //!
 //! Local accounts (A-03) add login names, e-mail addresses, the password policy and the
 //! account request documents ([`account`]), the login throttle ([`throttle`]) and the client
@@ -65,6 +65,7 @@ pub mod cookie;
 pub mod csrf;
 pub mod etag;
 pub mod field;
+pub mod held_name;
 pub mod hosting;
 pub mod keyring;
 pub mod list_query;

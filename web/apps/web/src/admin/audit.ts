@@ -226,6 +226,7 @@ export const ACTION_TEXTS = {
   'session.created': 'audit.action.sessionCreated',
   'session.ended': 'audit.action.sessionEnded',
   'session.ended_all': 'audit.action.sessionEndedAll',
+  'session.ended_by_deletion': 'audit.action.sessionDeletion',
   'session.ended_by_disabling': 'audit.action.sessionDisabling',
   'session.ended_by_password_change': 'audit.action.sessionPasswordChange',
   'session.ended_by_password_reset': 'audit.action.sessionPasswordReset',
@@ -251,6 +252,7 @@ export const ACTION_TEXTS = {
   'user.deleted': 'audit.action.userDeleted',
   'user.disabled': 'audit.action.userDisabled',
   'user.enabled': 'audit.action.userEnabled',
+  'user.exported': 'audit.action.userExported',
   'user.reset_allowed': 'audit.action.userResetAllowed',
   'user.role_changed': 'audit.action.userRole',
 } as const satisfies Readonly<Record<string, AuditKey>>;

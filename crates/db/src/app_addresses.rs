@@ -11,7 +11,7 @@
 //!   database hold both.
 //! - An address outside every zone is stored too: a zone around it may come later.
 //! - An admin can release a former address like the name of a deleted site ([`crate::held_names`]), after
-//!   a confirmation of its own (SF53). The address the app has now is never released.
+//!   a confirmation of its own (SF53, ADR 0052). The address the app has now is never released.
 
 use std::collections::BTreeMap;
 

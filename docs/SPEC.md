@@ -197,7 +197,7 @@ configuration, and every example uses the RFC 2606 names (`example.com`, `exampl
   this one. A chosen name that was deleted stays reserved for its last owner for 90 days, also when the zone is deleted
   and made again; without the account nobody can take it until then (ADR 0047). An admin can release it earlier.
 - A former address of the app is reserved like the current one for 90 days after the app last ran there. An admin can release it earlier
-  with a confirmation of its own (`former_app=true`); the address the app has now never.
+  with a confirmation of its own (`former_app=true`); the address the app has now never (ADR 0052).
 - An account has at most 100 names, its sites and the names held for it together (settings group `quotas`,
   `sites_per_account`; ADR 0047 addendum). An admin can give one account a limit of its own, more or less, down to 0
   (`/admin/users/{login}/limits`). It is looked at for new names only and deletes nothing.
@@ -783,7 +783,7 @@ configuration can be managed as code.
   `/api/v1/admin/service-accounts/{login}` (`admin:users:*`, the writable shape is the role; a `PUT` needs a step-up from a
   browser session like the write of a token, because a higher role wakes tokens, ADR 0046; the answer to a new role names
   the tokens it revokes, `affected_tokens`, and those that get scopes back, `woken_tokens`, each with an audit row `token.woken`);
-  deleting one revokes its tokens and is refused while it has sites, with the list of them (`stranded-sites`). Persons are `/api/v1/admin/users/{login}` (ADR 0033; the writable
+  deleting one revokes its tokens and is refused while it has sites, with the list of them (`stranded-sites`, ADR 0052). Persons are `/api/v1/admin/users/{login}` (ADR 0033; the writable
   shape is the role and the state; `PUT` never creates one, `DELETE` deletes the account with its data, ADR 0045).
 - Provenance (#299, ADR 0023 addendum): a token made by a token records it (`meta.issued_by`, the
   issuer's `meta.id`); revoking or rotating the issuer, or narrowing it below what a child holds

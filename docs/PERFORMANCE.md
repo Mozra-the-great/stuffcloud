@@ -73,6 +73,10 @@ The page of the own API tokens (#418) is the first page with a budget of its own
 other account pages and the admin area (kern's table and form parts, the API client). A new page may get an entry in `pages`; a page
 that is named there and not in the build fails the check.
 
+Raised with the step-up through the provider (#36): `/account/tokens` from 62 to 63 KiB. The step-up is part of the page, and its offer
+of the provider adds 2.3 KiB to it: the unit-test build measures 61259 B before and 63660 B after, 172 B over the old budget. The
+rule for a raise (the larger build plus 140 B, rounded up to a whole KiB) gives 63.
+
 Before T-25 the manifests carried budgets in minified, uncompressed KiB that nobody checked (for example
 `qr` 160, `json-yaml-xml` 150, 50 for most tools); the gzip numbers above replace them. Most tools were
 far below their old budget, so the new ones are tight on purpose.

@@ -120,7 +120,7 @@ rust-toolchain.toml  pinned stable (same as rust-version in Cargo.toml)
 scripts/ci/     label script (opt-in via LABELS_ENABLED), npm license gate (license_gate.py,
                 license-policy.toml), THIRD-PARTY.md generator (third_party.py), container
                 hardening gate (check_container_hardening.py), dev stack smoke test
-                (dev_stack_smoke.py), cookie scope gate (check_cookies.py: Rust, Cargo.toml, Caddyfiles, web/),
+                (dev_stack_smoke.py), login through a real authentik (authentik_login.py), cookie scope gate (check_cookies.py: Rust, Cargo.toml, Caddyfiles, web/),
                 crypto misuse gate (check_crypto.py: reviewed call sites of salts, literal keys, SHA-2;
                 SHA-1 only for the HMAC of TOTP; no MD5), operator-domain gate (check_operator_domains.py: domains and e-mail addresses
                 from the Actions secret/variable STUFFCLOUD_FORBIDDEN_DOMAINS, reduced check without it), mutation
@@ -129,6 +129,8 @@ scripts/ci/     label script (opt-in via LABELS_ENABLED), npm license gate (lice
 changelog.d/    one changelog fragment per PR, collected into CHANGELOG.md at a release; README.md: format and rules
 compose.dev.yml local dev stack (Caddy, app, Mailpit; `edge` joins with H-19); docker/caddy/
                 Caddyfile.dev, serving.caddy (generated: what Caddy serves and with which headers, ADR 0049), sites/ (three made-up sites), Dockerfile (web build baked in); .env.example
+compose.authentik.yml  the login against a real authentik (app, authentik, its database, a proxy; no way out, secrets made for the run); docker/authentik/
+                blueprints, Caddyfile, bootstrap.json; driven by scripts/ci/authentik_login.py (docs/OIDC.md)
 tests/serving/  headers, content types and isolation of the serving layer against a real Caddy (Python, job `dev-stack`)
 docs/           SPEC.md, ACCOUNT-DATA.md (what is stored about an account, table by table; a test compares it), ACCESSIBILITY.md (a11y gate, keyboard map), adr/ (architecture decision
                 records), api/ (openapi.json generated from `app`, problems.md: the problem types),
@@ -210,7 +212,7 @@ docs, coverage, mutants (6 shards on the diff of a pull request, 16 on a push to
 axe a11y gate, no retries; three parallel legs, `e2e (chromium)`, `e2e (firefox-1)` and `e2e (firefox-2)`, each 20 minutes at most; `scripts/ci/test_e2e_legs.py` checks that they are the whole suite in both browsers), perf-budgets (gzip size of the shell and every tool against `perf-budgets.json` and the manifests' `budget`, `docs/PERFORMANCE.md`), lighthouse (median of 5 runs on the shell: performance, accessibility, best practices >= 95), openapi (committed OpenAPI document and generated TS client match the
 handlers), licenses (npm
 license gate + THIRD-PARTY.md freshness), dev-stack (container hardening gate on every compose file
-and Dockerfile, Caddyfile check, smoke test of the dev stack), supply-chain, codeql and repo-checks (add new jobs to its `needs`; no job skips itself on changed
+and Dockerfile, Caddyfile check, smoke test of the dev stack), authentik (the login against a real authentik, `compose.authentik.yml`), supply-chain, codeql and repo-checks (add new jobs to its `needs`; no job skips itself on changed
 paths, because the aggregate counts a skipped job as a failure). `deep-tests.yml` runs nightly: long fuzzing (grows the cached corpus),
 full mutants, full mutmut run (with report artifact), the full StrykerJS run (`web-mutants-full`, report artifacts; nightly, on demand too), Miri, 500k proptest cases, fresh advisories, beta toolchain.
 Toolchain bump: `rust-toolchain.toml` + `rust-version` in `Cargo.toml` + the `rust:` image in

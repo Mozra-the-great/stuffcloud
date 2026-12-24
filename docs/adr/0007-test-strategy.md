@@ -252,6 +252,12 @@ was cancelled at its limit.
 - **Alternatives considered:** 4096 cases on a pull request and a limit only at night (rejected: the time of the job
   `test` stays); more legs or a longer limit for the nightly job (not needed).
 
+## Addendum: a second script that drives containers (2026-12-24, #36)
+
+`scripts/ci/authentik_login.py` is not mutated and not in the coverage of the helpers, for the reason given for
+`dev_stack_smoke.py` above: it does nothing but drive running containers. The CI job `authentik` runs it for real on every
+pull request. No other helper is left out.
+
 ## Links
 
 - [SPEC 4](../SPEC.md#4-architecture-overview), [14](../SPEC.md#14-quality-ci-and-testing), [15](../SPEC.md#15-phases)

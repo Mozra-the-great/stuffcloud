@@ -9,6 +9,12 @@ use stuffcloud_core::token::Token;
 use url::form_urlencoded::{Serializer, byte_serialize};
 
 use crate::provider::{ClientAuth, Provider};
+use crate::token::SKEW_MS;
+
+/// The oldest login at the provider, in seconds, that a step-up takes: as old as [`crate::verify`] allows. Not
+/// 0, which means the same as `prompt=login`: authentik (2026.11) asks because of either only once in a
+/// session of its own and answers with the old login after that, but it always looks at another age.
+const MAX_AGE_SECONDS: i64 = SKEW_MS / 1000;
 
 /// A login that begins.
 #[derive(Debug, Clone, Copy)]
@@ -55,7 +61,7 @@ pub fn authorization_url(provider: &Provider, login: &Authorization<'_>) -> Stri
     if login.reauthenticate {
         let _query = query
             .append_pair("prompt", "login")
-            .append_pair("max_age", "0");
+            .append_pair("max_age", &MAX_AGE_SECONDS.to_string());
     }
     format!(
         "{}?{}",

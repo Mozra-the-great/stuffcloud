@@ -136,6 +136,15 @@ Measured on 2026-12-23 against our `deny.toml`:
 - A key that the provider took back is accepted for up to an hour; a restart ends that at once. A shorter time would make every login
   depend more on the provider, for a case in which the operator acts anyway.
 
+## Addendum: what a real authentik showed (2026-12-24, #36)
+
+The CI job `authentik` logs people in through a real authentik (`compose.authentik.yml`). It proved the set-up in the guide, and one fault:
+
+- **A step-up asks with `max_age=60` instead of `max_age=0`** (completes 15). authentik asks for the password because of `prompt=login` or
+  `max_age=0` only the first time in one of its sessions; from then on it answered with the old login, and every further step-up was
+  refused until the person logged out there. It does look at any other age. 60 seconds are the clock tolerance within which `auth_time`
+  is taken anyway, so nothing older is accepted than before, and `prompt=login` still asks every other provider.
+
 ## Links
 
 - `crates/core/src/oidc.rs`, `crates/core/src/oidc_login.rs`, `crates/oidc/`, `crates/db/src/identities.rs`,

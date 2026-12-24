@@ -37,15 +37,16 @@ impl Upload {
         path: SafeRelPath,
         limits: Limits,
     ) -> Result<Self, StorageError> {
-        let replaces = store.change(&id, |index, _| {
+        // Taken while the draft is locked: no sweep forgets it, and what it holds, before this upload is noted.
+        let (draft, replaces) = store.change(&id, |index, draft| {
             let _usage = index.with(&path, 0, limits)?;
-            Ok(index.size(&path).unwrap_or(0))
+            Ok((Arc::clone(draft), index.size(&path).unwrap_or(0)))
         })?;
         let part = store.number();
         let _new = lock(&store.active).insert(part.clone());
         let mut upload = Self {
             store: Arc::clone(store),
-            draft: store.known(&id),
+            draft,
             id,
             path,
             limits,
@@ -83,14 +84,20 @@ impl Upload {
 
     /// Makes the part a file of the draft. The draft may have changed since the upload began, so name and
     /// limits are checked again, exactly this time.
-    pub(super) fn finish(self) -> Result<u64, StorageError> {
-        let store = &self.store;
+    pub(super) fn finish(mut self) -> Result<u64, StorageError> {
+        let store = Arc::clone(&self.store);
+        let size = self.received;
         store.change(&self.id, |index, draft| {
-            index.insert(&self.path, self.received, self.limits)?;
+            index.insert(&self.path, size, self.limits)?;
             let folder = store.draft_folder(&self.id)?;
             tree::place(folder, &self.path, &store.parts, &self.part)?;
-            lock(&draft.ledger).stored = index.usage().bytes;
-            Ok(self.received)
+            // In one step, so that nobody counts the file twice: what has arrived is stored now, and dropping
+            // the upload has nothing to give back.
+            let mut ledger = lock(&draft.ledger);
+            ledger.stored = index.usage().bytes;
+            ledger.arriving = ledger.arriving.saturating_sub(size);
+            self.received = 0;
+            Ok(size)
         })
     }
 }

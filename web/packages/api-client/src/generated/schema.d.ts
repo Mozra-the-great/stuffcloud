@@ -2183,7 +2183,7 @@ export interface components {
          * @description What changed.
          * @enum {string}
          */
-        readonly SignInChange: "passkey_added" | "passkey_removed" | "totp_on" | "totp_off" | "recovery_codes_renewed" | "password_changed" | "password_reset" | "second_factor_reset" | "api_token_created" | "api_token_changed" | "provider_linked" | "provider_unlinked";
+        readonly SignInChange: "passkey_added" | "passkey_removed" | "totp_on" | "totp_off" | "recovery_codes_renewed" | "password_changed" | "password_reset" | "second_factor_reset" | "api_token_created" | "api_token_changed" | "service_token_created" | "service_token_changed" | "provider_linked" | "provider_unlinked";
         /** @description A change to a way the account is logged in to. */
         readonly SignInChangeEntry: {
             /** @description When (RFC 3339, UTC). */
@@ -4177,7 +4177,7 @@ export interface operations {
                     readonly "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description The account or token lacks the permission admin:users:write, or the Origin or CSRF check failed */
+            /** @description The account or token lacks the permission admin:users:write, the browser session needs a step-up first (step-up-required), or the Origin or CSRF check failed */
             readonly 403: {
                 headers: {
                     readonly [name: string]: unknown;

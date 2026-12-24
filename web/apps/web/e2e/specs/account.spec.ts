@@ -394,6 +394,7 @@ test.describe('layout and language', () => {
       { kind: 'passkey_added', at: '2026-12-22T10:00:00Z' },
       { kind: 'passkey_added', at: '2026-12-21T10:00:00Z' },
       { kind: 'api_token_changed', at: '2026-12-20T10:00:00Z' },
+      { kind: 'service_token_changed', at: '2026-12-19T10:00:00Z' },
     ];
     await page.goto('/account');
     const title = page.getByRole('heading', {
@@ -402,6 +403,7 @@ test.describe('layout and language', () => {
     });
     await expect(title).toBeVisible();
     await expect(page.getByText('Passkey added')).toBeVisible();
+    await expect(page.getByText(/^A token of a service account is none of yours/)).toBeVisible();
     await a11y.check(page, 'account with changes');
     await expectKeyboardOnly(page, 'account with changes');
     await page.setViewportSize({ width: 320, height: 640 });

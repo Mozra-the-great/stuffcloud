@@ -176,6 +176,26 @@ impl Database {
         Ok(tx)
     }
 
+    /// The person whose session or API token this handle writes with; `None` for the operator and for a
+    /// token of a service account.
+    pub(crate) fn person_acting(&self, conn: &Connection) -> Result<Option<i64>, DbError> {
+        let Some(acting) = &self.acting else {
+            return Ok(None);
+        };
+        match &acting.credential {
+            Credential::Session(session) => Ok(conn
+                .query_row(
+                    "SELECT user_id FROM sessions WHERE id = ?1",
+                    [session.id],
+                    |row| row.get(0),
+                )
+                .optional()?),
+            Credential::Token { token, .. } => Ok(acting_row(conn, token, acting.now)?
+                .filter(|row| row.owner.kind == UserKind::Person)
+                .map(|row| row.owner.id)),
+        }
+    }
+
     /// Who is told of a token of `owner` that this handle makes or widens (ADR 0042): the person whose
     /// session does it, also when the token is one of a service account, because it is their session that may
     /// have been copied; or the owner, when the operator does it for a person. A token that makes another
@@ -186,13 +206,7 @@ impl Database {
         owner: &User,
     ) -> Result<Option<i64>, DbError> {
         match self.acting.as_ref().map(|acting| &acting.credential) {
-            Some(Credential::Session(session)) => Ok(conn
-                .query_row(
-                    "SELECT user_id FROM sessions WHERE id = ?1",
-                    [session.id],
-                    |row| row.get(0),
-                )
-                .optional()?),
+            Some(Credential::Session(_)) => self.person_acting(conn),
             Some(Credential::Token { .. }) => Ok(None),
             None => Ok((owner.kind == UserKind::Person).then_some(owner.id)),
         }

@@ -18,6 +18,8 @@ use std::time::Duration;
 
 use tokio::task::JoinHandle;
 
+use stuffcloud_db::Traces;
+
 use crate::access::flush_audit_gap;
 use crate::state::AppState;
 
@@ -103,12 +105,18 @@ async fn purge_audit_with<F: AsyncFn()>(state: &AppState, between: F) -> usize {
 }
 
 /// Takes what deleted accounts left in the database file out of it; nothing to do is the usual case. Returns
-/// whether some may still be there. A failure is logged, and the next run tries again.
-pub async fn clean_file(state: &AppState) -> bool {
-    state
-        .db(stuffcloud_db::Database::remove_traces)
-        .await
-        .unwrap_or(true)
+/// what is still there, `None` when that failed. The next run tries again; what another program holds up
+/// is in the log, because only the operator can end that.
+pub async fn clean_file(state: &AppState) -> Option<Traces> {
+    let now = state.now_millis();
+    let left = state.db(move |db| db.remove_traces(now)).await.ok();
+    if left == Some(Traces::Held) {
+        tracing::warn!(
+            target: "stuffcloud::maintenance",
+            "deleted accounts have traces in the write-ahead log of the database, because another program reads it; trying again in ten minutes"
+        );
+    }
+    left
 }
 
 /// Runs [`purge_once`], [`purge_audit_once`] and [`clean_file`] every `period` (the first run after one period) until the task is
@@ -161,11 +169,12 @@ mod tests {
         state.database()
     }
 
-    /// ADR 0045: a deletion leaves work, and the clean-up does it once. A database that fails is no clean one.
+    /// ADR 0045: a deletion leaves work, and the clean-up does it once. Only the operator can end what
+    /// another program holds up, so that is a warning (`tests/integration/account_data.rs`).
     #[tokio::test]
     async fn the_file_is_cleaned_after_a_deletion() {
         let state = crate::state::tests::state();
-        assert!(!clean_file(&state).await);
+        assert_eq!(clean_file(&state).await, Some(Traces::Gone));
         let user = expired_session(&state);
         let _gone = state_db(&state)
             .delete_own_account(
@@ -177,8 +186,7 @@ mod tests {
                 },
             )
             .unwrap();
-        assert!(!clean_file(&state).await);
-        assert!(!state_db(&state).remove_traces().unwrap());
+        assert_eq!(clean_file(&state).await, Some(Traces::Gone));
     }
 
     #[tokio::test]

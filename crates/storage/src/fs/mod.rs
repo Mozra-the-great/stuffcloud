@@ -23,6 +23,7 @@ use std::collections::{HashMap, HashSet};
 use std::ffi::{OsStr, OsString};
 use std::fs::TryLockError;
 use std::io;
+use std::num::NonZeroUsize;
 use std::panic::resume_unwind;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -189,7 +190,9 @@ impl FsStorage {
                 .read(&mut buffer)
                 .await
                 .map_err(StorageError::Source)?;
-            let Some(chunk) = buffer.get(..read).filter(|chunk| !chunk.is_empty()) else {
+            // Nothing read is the end; every other round has a chunk that is not empty.
+            let chunk = NonZeroUsize::new(read).and_then(|read| buffer.get(..read.get()));
+            let Some(chunk) = chunk else {
                 break;
             };
             upload.reserve(chunk.len())?;

@@ -106,6 +106,9 @@ pub struct ProvidedAccount<'a> {
     pub login: &'a Login,
     /// The address, if the provider checked it. It is left out when another account has it.
     pub email: Option<&'a Email>,
+    /// Whether the person chose the name with a ticket. What the provider said is up to ten minutes old then,
+    /// so it makes a new account or nothing: it never sets the role of one that is there (#448).
+    pub with_ticket: bool,
 }
 
 /// The session a login starts, before it is known whose it is.
@@ -132,6 +135,9 @@ pub enum ProviderLogin {
     },
     /// No account belongs to this person and none was to be made, or the settings name another issuer now.
     Unknown,
+    /// An account belongs to this person by now, and the answer of the provider is an old one
+    /// ([`ProvidedAccount::with_ticket`]): they log in again.
+    AlreadyLinked,
     /// None belongs to this person, and the login name of the new one is taken.
     LoginTaken,
     /// The account with this id is disabled.
@@ -337,6 +343,9 @@ impl Database {
         }
         let known = find(&tx, person.issuer, person.subject)?;
         let (id, user_id) = match (known, create) {
+            (Some(_known), Some(account)) if account.with_ticket => {
+                return Ok(ProviderLogin::AlreadyLinked);
+            }
             (Some(known), _) => known,
             (None, None) => return Ok(ProviderLogin::Unknown),
             (None, Some(account)) => {

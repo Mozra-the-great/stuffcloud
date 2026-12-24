@@ -3,13 +3,15 @@
 //!
 //! - It goes to the origin it is given (that of the configured issuer) and nowhere else: no redirect is
 //!   followed, no proxy asked, and every request has a connection of its own.
-//! - `https` with the roots of the system; `http` only for a provider on this machine, which
-//!   `stuffcloud_core::oidc::ProviderUrl` has checked.
+//! - `https` with the roots of the system; `http` only for a provider on this machine:
+//!   `stuffcloud_core::oidc::ProviderUrl` has checked the name, and here every address the name stands for has to be
+//!   a loopback one, because a resolver may ask the DNS for `id.localhost` (#448).
 //! - A request ends after [`TIMEOUT`], waiting for its turn included, at most [`AT_ONCE`] run at the same
 //!   time, and an answer longer than the caller allows is not read to its end.
 //! - An error is one of a few names. What the provider said is never part of it.
 
 use std::fmt;
+use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -52,6 +54,8 @@ const AGENT: HeaderValue = HeaderValue::from_static("stuffcloud");
 pub enum CallError {
     /// No connection: the name is unknown, or nobody listens there.
     Connect,
+    /// `http`, and the name of the host does not stand for this machine.
+    NotLocal,
     /// No secure connection: the certificate is not trusted, or not for this host.
     Tls,
     /// It took longer than [`TIMEOUT`].
@@ -70,6 +74,7 @@ impl CallError {
     pub const fn code(self) -> &'static str {
         match self {
             Self::Connect => "provider_connect",
+            Self::NotLocal => "provider_not_local",
             Self::Tls => "provider_tls",
             Self::Timeout => "provider_timeout",
             Self::Http => "provider_http",
@@ -181,6 +186,26 @@ where
     })
 }
 
+/// Host and port of `origin`.
+fn authority(origin: &Origin) -> String {
+    format!("{}:{}", origin.host(), origin.port())
+}
+
+/// Connects to `origin` without encryption: only to an address of this machine, whatever its name resolves
+/// to.
+async fn connect_here(origin: &Origin) -> Result<TcpStream, CallError> {
+    let found = tokio::net::lookup_host(authority(origin))
+        .await
+        .map_err(|_unknown| CallError::Connect)?;
+    let here: Vec<SocketAddr> = found.filter(|address| address.ip().is_loopback()).collect();
+    if here.is_empty() {
+        return Err(CallError::NotLocal);
+    }
+    TcpStream::connect(here.as_slice())
+        .await
+        .map_err(|_unreachable| CallError::Connect)
+}
+
 /// A request to `path` of `origin` with what every one has.
 fn request(
     method: Method,
@@ -238,14 +263,15 @@ impl ProviderClient {
             .acquire()
             .await
             .map_err(|_closed| CallError::Timeout)?;
-        let host = origin.host();
-        let stream = TcpStream::connect(format!("{host}:{}", origin.port()))
-            .await
-            .map_err(|_unreachable| CallError::Connect)?;
         if origin.scheme() == Scheme::Http {
+            let stream = connect_here(origin).await?;
             return exchange(stream, request, limit).await;
         }
-        let name = host
+        let stream = TcpStream::connect(authority(origin))
+            .await
+            .map_err(|_unreachable| CallError::Connect)?;
+        let name = origin
+            .host()
             .trim_start_matches('[')
             .trim_end_matches(']')
             .to_owned();

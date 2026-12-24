@@ -48,6 +48,13 @@
 //!   word: `crate::auth` still lets the live tokens behind that address through
 //!   ([`crate::tokens::LiveTokens`]), so a stranger cannot lock them out.
 //!
+//! - **Logins the provider could not judge, per client address** ([`PROVIDER_RULE`], #448): a provider that
+//!   is down, or that does not take our client secret, is nobody's guess. Such an attempt costs the count of
+//!   the logins nothing, so the login with a password, the way in for exactly that case, goes on; but it cost
+//!   a request to the provider. 20 are free, then the address waits up to a minute with its logins through
+//!   the provider, and the first one the provider judges again ends that. A request that hangs up while the
+//!   provider is asked counts here too, not as a guess.
+//!
 //! - **Codes that no key can open, per account** ([`UNOPENED_RULE`], #373): while the secrets key
 //!   is not usable, a code of the authenticator app cannot be judged. Such an attempt costs the
 //!   address and the account nothing, because it is the fault of the server and everybody behind the
@@ -137,6 +144,15 @@ pub const RESET_REQUEST_RULE: Rule = Rule {
 /// this bounds the lookups. The longest wait is short because the live tokens of the address are
 /// never held back, and a client with an expired token should soon hear so (401) again.
 pub const TOKEN_GUESS_RULE: Rule = Rule {
+    free: 20,
+    base_ms: 1000,
+    max_ms: MINUTE_MS,
+    window_ms: HOUR_MS,
+};
+
+/// Requests to the provider that gave no verdict, per client address. The longest wait is short, because a
+/// provider that works again must soon be asked again.
+pub const PROVIDER_RULE: Rule = Rule {
     free: 20,
     base_ms: 1000,
     max_ms: MINUTE_MS,
@@ -467,6 +483,7 @@ pub struct Throttles {
     registrations: Table<Bucket>,
     reset_requests: Table<Bucket>,
     token_guesses: Table<Bucket>,
+    provider_calls: Table<Bucket>,
     /// By the internal id of the account, like the next one.
     unopened: Table<i64>,
     enrolments: Table<i64>,
@@ -647,6 +664,42 @@ impl Drop for TokenLookupPlace<'_> {
     }
 }
 
+/// The place of one question to the provider in the count of its client address. Dropped as it is, it
+/// counts: a client that hangs up made the request too.
+#[derive(Debug)]
+#[must_use = "a question that is never settled counts as one without a verdict"]
+pub struct ProviderCall<'a> {
+    throttles: &'a Throttles,
+    client: Bucket,
+    at: i64,
+    outcome: Outcome,
+}
+
+impl ProviderCall<'_> {
+    /// The provider judged the answer, whatever it said: it works, so the count ends.
+    pub fn judged(mut self) {
+        self.outcome = Outcome::Succeeded;
+    }
+
+    /// Nobody asked the provider: nothing is counted.
+    pub fn refund(mut self) {
+        self.outcome = Outcome::Refunded;
+    }
+
+    /// There was no verdict, which is known at `now`.
+    pub fn failed(mut self, now: i64) {
+        self.at = now;
+    }
+}
+
+impl Drop for ProviderCall<'_> {
+    fn drop(&mut self) {
+        self.throttles
+            .provider_calls
+            .settle(self.client, true, self.outcome, self.at);
+    }
+}
+
 impl Throttles {
     /// Throttles whose tables hold at most `capacity` keys each.
     #[must_use]
@@ -657,6 +710,7 @@ impl Throttles {
             registrations: Table::new(REGISTER_RULE, capacity),
             reset_requests: Table::new(RESET_REQUEST_RULE, capacity),
             token_guesses: Table::new(TOKEN_GUESS_RULE, capacity),
+            provider_calls: Table::new(PROVIDER_RULE, capacity),
             unopened: Table::new(UNOPENED_RULE, capacity),
             enrolments: Table::new(ENROLMENT_RULE, capacity),
             exports: Table::new(EXPORT_RULE, capacity),
@@ -822,6 +876,28 @@ impl Throttles {
         })
     }
 
+    /// Reserves a question to the provider for `client` at `now`.
+    ///
+    /// # Errors
+    ///
+    /// The wait in milliseconds when the ones before got no verdict (those that are running count until they
+    /// have one); nothing is counted then.
+    pub fn reserve_provider(&self, client: Bucket, now: i64) -> Result<ProviderCall<'_>, i64> {
+        self.provider_calls.reserve(client, now)?;
+        Ok(ProviderCall {
+            throttles: self,
+            client,
+            at: now,
+            outcome: Outcome::Failed,
+        })
+    }
+
+    /// How many client addresses the count of [`ProviderCall`] remembers.
+    #[must_use]
+    pub fn provider_clients(&self) -> usize {
+        self.provider_calls.len()
+    }
+
     /// How long a code of the account `user_id` is answered without trying, because the ones before
     /// failed for want of a key. Attempts that run at the same time do not count: with
     /// a key that works they are judged, and the account rules bound how many run at once.
@@ -860,6 +936,7 @@ impl Throttles {
             .saturating_add(self.registrations.sweep(now))
             .saturating_add(self.reset_requests.sweep(now))
             .saturating_add(self.token_guesses.sweep(now))
+            .saturating_add(self.provider_calls.sweep(now))
             .saturating_add(self.unopened.sweep(now))
             .saturating_add(self.enrolments.sweep(now))
             .saturating_add(self.exports.sweep(now))

@@ -209,15 +209,6 @@ impl Life {
         }
     }
 
-    /// Whether the site has been kept for `grace_ms` after its end, by [`GraceClock`]. Then it is deleted.
-    #[must_use]
-    pub const fn grace_is_over(&self, grace: i64, grace_ms: i64) -> bool {
-        match self.grace_from {
-            Some(from) => grace.saturating_sub(from) >= grace_ms,
-            None => false,
-        }
-    }
-
     fn begin(self, end: Option<End>, at: Moment) -> Result<Self, Refusal> {
         match self.version {
             None => return Err(Refusal::NoVersion),

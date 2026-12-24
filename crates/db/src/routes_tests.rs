@@ -9,7 +9,7 @@ use stuffcloud_core::zone::{Domain, Zone};
 use super::*;
 use crate::{
     NewSite, PersonDeletion, PersonWrite, Preconditions, ServiceDelete, Site, SiteCreation,
-    SiteHost, SiteName, VisibilityChange, WriteContext, ZoneWrite,
+    SiteHost, SiteName, SiteOwner, SiteStep, Whose, WriteContext, ZoneWrite,
 };
 
 const NOW: i64 = 1_800_000_000_000;
@@ -266,17 +266,12 @@ fn only_a_committed_write_to_zones_or_sites_counts() {
     };
     assert_eq!(counted(make), 1);
     crate::tests::publish(&db, &domain("example.org"), &garden, NOW);
+    let owner = SiteOwner::Session { user_id: alice };
     let public = |dry_run| {
         let changed = db
-            .change_visibility(
-                &domain("example.org"),
-                &garden,
-                &host,
-                Visibility::Public,
-                &ctx(dry_run),
-            )
+            .change_visibility(1, &owner, Visibility::Public, &ctx(dry_run))
             .unwrap();
-        assert!(matches!(changed, VisibilityChange::Done(..)));
+        assert!(matches!(changed, SiteStep::Done(..)));
     };
     assert_eq!(counted(|| public(true)), 0);
     assert_eq!(counted(|| public(false)), 1);
@@ -517,24 +512,27 @@ fn an_answer_about_a_zone_or_a_site_counts_also_when_nothing_changed() {
     let publish = || crate::tests::publish(&db, &zone, &garden, NOW);
     assert_eq!(told(publish), (1, 1), "with the end it has");
 
-    let change = |name: &Subdomain, host: &SiteHost<'_>, visibility, dry_run| {
+    let id = db
+        .site(&zone, &garden, Whose::Everybody)
+        .unwrap()
+        .unwrap()
+        .id;
+    let change = |id: i64, owner: &SiteOwner<'_>, visibility, dry_run| {
         let _outcome = db
-            .change_visibility(&zone, name, host, visibility, &ctx(dry_run))
+            .change_visibility(id, owner, visibility, &ctx(dry_run))
             .unwrap();
     };
-    let bob = SiteHost::Session {
+    let owner = SiteOwner::Session { user_id: alice };
+    let bob = SiteOwner::Session {
         user_id: person("bob"),
     };
     let public = Visibility::Public;
-    assert_eq!(told(|| change(&garden, &host, public, true)), (0, 0));
-    assert_eq!(told(|| change(&garden, &host, public, false)), (1, 1));
-    assert_eq!(told(|| change(&garden, &host, public, false)), (0, 1));
-    assert_eq!(told(|| change(&garden, &host, public, true)), (0, 0));
-    assert_eq!(
-        told(|| change(&chosen("none"), &host, internal, false)),
-        (0, 1)
-    );
-    assert_eq!(told(|| change(&garden, &bob, internal, false)), (0, 1));
+    assert_eq!(told(|| change(id, &owner, public, true)), (0, 0));
+    assert_eq!(told(|| change(id, &owner, public, false)), (1, 1));
+    assert_eq!(told(|| change(id, &owner, public, false)), (0, 1));
+    assert_eq!(told(|| change(id, &owner, public, true)), (0, 0));
+    assert_eq!(told(|| change(id + 1, &owner, internal, false)), (0, 1));
+    assert_eq!(told(|| change(id, &bob, internal, false)), (0, 1));
 
     let remove_zone = |dry_run| {
         let _outcome = db
@@ -543,7 +541,7 @@ fn an_answer_about_a_zone_or_a_site_counts_also_when_nothing_changed() {
     };
     assert_eq!(told(|| remove_zone(false)), (0, 0), "refused");
     let remove = |dry_run| {
-        let _outcome = db.delete_site(&zone, &garden, &ctx(dry_run)).unwrap();
+        let _outcome = db.delete_site(id, Whose::Everybody, &ctx(dry_run)).unwrap();
     };
     assert_eq!(told(|| remove(true)), (0, 0));
     assert_eq!(told(|| remove(false)), (1, 1));

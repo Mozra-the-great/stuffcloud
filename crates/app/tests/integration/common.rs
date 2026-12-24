@@ -29,8 +29,8 @@ use stuffcloud_core::session::{Role, Timeouts, UserKind};
 use stuffcloud_core::token::Token;
 use stuffcloud_core::zone::Domain;
 use stuffcloud_db::{
-    Database, NewSession, PersonWrite, Preconditions, SecondStep, Session, SiteHost, SiteStep,
-    SiteUsage, TokenFields, TokenHash, TokenWrite, WriteContext, token_hash,
+    Change, Database, NewSession, PersonWrite, Preconditions, SecondStep, Session, SiteOwner,
+    SiteStep, SiteUsage, TokenFields, TokenHash, TokenWrite, Whose, WriteContext, token_hash,
 };
 use stuffcloud_mail::Recording;
 use tower::ServiceExt;
@@ -744,10 +744,17 @@ pub(crate) fn closed_port() -> (std::net::TcpStream, std::net::TcpStream) {
     (client, listener.accept().unwrap().0)
 }
 
+/// Deletes a site, whoever it is of.
+pub(crate) fn delete_site(db: &Database, zone: &Domain, name: &Subdomain, ctx: &WriteContext) {
+    let site = db.site(zone, name, Whose::Everybody).unwrap().unwrap();
+    let step = db.delete_site(site.id, Whose::Everybody, ctx).unwrap();
+    assert!(matches!(step, SiteStep::Done(Change::Deleted, _)));
+}
+
 /// Publishes the site of an account at `at`, for good.
 pub(crate) fn publish(db: &Database, zone: &Domain, name: &Subdomain, at: i64) {
-    let site = db.site(zone, name).unwrap().unwrap();
-    let host = SiteHost::Session {
+    let site = db.site(zone, name, Whose::Everybody).unwrap().unwrap();
+    let owner = SiteOwner::Session {
         user_id: site.owner_id.unwrap(),
     };
     let ctx = WriteContext {
@@ -758,8 +765,8 @@ pub(crate) fn publish(db: &Database, zone: &Domain, name: &Subdomain, at: i64) {
     let draft = format!("{:032x}", site.id);
     let lifetime = Some(Lifetime::Preset(Preset::Permanent));
     for step in [
-        db.start_version(site.id, &draft, &host, &ctx),
-        db.begin_publish(site.id, &draft, lifetime, &host, &ctx),
+        db.start_version(site.id, &draft, &owner, &ctx),
+        db.begin_publish(site.id, &draft, lifetime, &owner, &ctx),
         db.finish_publish(site.id, &draft, &SiteUsage::default(), &ctx),
     ] {
         assert!(matches!(step.unwrap(), SiteStep::Done(..)));

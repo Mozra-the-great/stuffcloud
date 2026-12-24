@@ -381,9 +381,17 @@ impl Database {
         };
         if change != Change::Unchanged {
             write(&tx, domain, &zone, &hosters, managed, ctx.now)?;
+            // Whoever may host now may have been unable to extend a site before.
+            let who = |zone: &Zone| {
+                (
+                    zone.enabled,
+                    zone.hosting_roles.clone(),
+                    zone.hosting_accounts.clone(),
+                )
+            };
             if let Some(old) = &old
                 && zone.enabled
-                && !old.zone.enabled
+                && who(&zone) != who(&old.zone)
             {
                 restart_grace_of_zone(&tx, old.stored.id)?;
             }

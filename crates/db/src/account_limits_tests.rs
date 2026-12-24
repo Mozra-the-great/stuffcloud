@@ -8,7 +8,7 @@ use stuffcloud_core::session::{Role, UserKind};
 use stuffcloud_core::zone::{Domain, Zone};
 
 use super::*;
-use crate::tests::{files_gone, publish};
+use crate::tests::{delete_site, files_gone, publish};
 use crate::{NewSite, SiteCreation, SiteHost, SiteName};
 
 const NOW: i64 = 1_800_000_000_000;
@@ -114,11 +114,7 @@ impl Scene {
     fn delete(&self, name: &str) {
         let name = Subdomain::parse(name).unwrap();
         publish(&self.db, &org(), &name, NOW - 86_400_000);
-        let _ = self
-            .db
-            .delete_site(&org(), &name, &ctx(false))
-            .unwrap()
-            .unwrap();
+        assert!(delete_site(&self.db, &org(), &name, &ctx(false)).is_some());
         files_gone(&self.db);
     }
 }

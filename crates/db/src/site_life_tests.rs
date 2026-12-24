@@ -3,10 +3,12 @@
 use stuffcloud_core::Subdomain;
 use stuffcloud_core::account::Login;
 use stuffcloud_core::admin_account::{AccountState, AdminAccountSpec};
+use stuffcloud_core::hosting::Visibility;
 use stuffcloud_core::lifetime::Preset;
 use stuffcloud_core::scope::Scopes;
 use stuffcloud_core::session::{Role, UserKind};
-use stuffcloud_core::zone::{NAME_HOLD_DAYS, Zone};
+use stuffcloud_core::site_state::SiteState;
+use stuffcloud_core::zone::{Domain, NAME_HOLD_DAYS, Zone};
 
 use super::*;
 use crate::routes::served;
@@ -40,6 +42,10 @@ fn dry(now: i64) -> WriteContext {
     }
 }
 
+fn limit(most: u32) -> NonZeroU32 {
+    NonZeroU32::new(most).unwrap()
+}
+
 fn org() -> Domain {
     Domain::parse("example.org").unwrap()
 }
@@ -52,8 +58,8 @@ fn draft(number: i64) -> String {
 struct Scene {
     _dir: tempfile::TempDir,
     db: Database,
-    alice: SiteHost<'static>,
-    bob: SiteHost<'static>,
+    alice: SiteOwner<'static>,
+    bob: SiteOwner<'static>,
 }
 
 impl Scene {
@@ -61,7 +67,7 @@ impl Scene {
         let dir = tempfile::tempdir().unwrap();
         let db = Database::open(&dir.path().join("life.sqlite3")).unwrap();
         let _ = db.migrate().unwrap();
-        let user = |login: &str| SiteHost::Session {
+        let user = |login: &str| SiteOwner::Session {
             user_id: db
                 .create_user(login, UserKind::Person, Role::User, None, 1)
                 .unwrap()
@@ -121,7 +127,7 @@ impl Scene {
             .unwrap();
     }
 
-    fn make(&self, name: &str, host: &SiteHost<'_>, now: i64) -> SiteCreation {
+    fn make(&self, name: &str, owner: &SiteOwner<'_>, now: i64) -> SiteCreation {
         self.db
             .create_site(
                 &NewSite {
@@ -130,10 +136,18 @@ impl Scene {
                     visibility: Visibility::Internal,
                     app_host: APP,
                 },
-                host,
+                &SiteHost::from(*owner),
                 &ctx(now),
             )
             .unwrap()
+    }
+
+    /// Deletes the site of alice.
+    fn delete(&self, id: i64, now: i64) -> Site {
+        let mine = Whose::Account(self.alice.user_id());
+        let (change, site) = changed(self.db.delete_site(id, mine, &ctx(now)));
+        assert_eq!(change, Change::Deleted);
+        site
     }
 
     /// A site of alice without content.
@@ -162,7 +176,7 @@ impl Scene {
     }
 
     fn site(&self, id: i64) -> Site {
-        self.db.site_by_id(id).unwrap().unwrap()
+        self.db.site_by_id(id, Whose::Everybody).unwrap().unwrap()
     }
 
     fn state(&self, id: i64) -> SiteState {
@@ -176,7 +190,7 @@ impl Scene {
     }
 
     fn settle(&self, now: i64) -> (usize, usize) {
-        let settled = self.db.settle_sites(now, 100).unwrap();
+        let settled = self.db.settle_sites(now, limit(100)).unwrap();
         assert!(!settled.more && !settled.settings_broken);
         (settled.ended, settled.deleted)
     }
@@ -306,13 +320,8 @@ fn only_the_state_published_is_served() {
 fn the_name_of_a_published_site_is_held() {
     let scene = Scene::new();
     let id = scene.published("garden", Preset::Permanent);
-    let label = Subdomain::parse("garden").unwrap();
-    let _deleted = scene
-        .db
-        .delete_site(&org(), &label, &ctx(NOW + DAY))
-        .unwrap()
-        .unwrap();
-    assert_eq!(scene.db.site_by_id(id).unwrap(), None);
+    let _deleted = scene.delete(id, NOW + DAY);
+    assert_eq!(scene.db.site_by_id(id, Whose::Everybody).unwrap(), None);
     // Also for the last owner while the files are there.
     let take = |host, now| scene.make("garden", host, now);
     assert_eq!(take(&scene.alice, NOW + DAY), SiteCreation::NameTaken);
@@ -330,16 +339,15 @@ fn the_name_of_a_published_site_is_held() {
 fn a_name_waits_for_the_files() {
     let scene = Scene::new();
     let db = &scene.db;
-    let label = Subdomain::parse("garden").unwrap();
-    let delete = || db.delete_site(&org(), &label, &ctx(NOW)).unwrap().unwrap();
+    let delete = |id| scene.delete(id, NOW);
     // Never published and no draft: there are none.
-    let _id = scene.new_site("garden");
-    let _site = delete();
+    let id = scene.new_site("garden");
+    let _site = delete(id);
     assert_eq!(db.site_removals(0, 9).unwrap(), []);
     // A draft lies elsewhere, so the name is free at once.
     let id = scene.new_site("garden");
     let _site = done(db.start_version(id, &draft(1), &scene.alice, &ctx(NOW)));
-    let _site = delete();
+    let _site = delete(id);
     let removals = db.site_removals(0, 9).unwrap();
     assert_eq!(removals.len(), 1);
     assert_eq!(
@@ -353,7 +361,7 @@ fn a_name_waits_for_the_files() {
     // Published, only just, so nothing holds the name but the files.
     let id = scene.published("garden", Preset::Week);
     let _site = done(db.start_version(id, &draft(2), &scene.alice, &ctx(NOW)));
-    let _site = delete();
+    let _site = delete(id);
     let removals = db.site_removals(removals[0].id, 9).unwrap();
     assert_eq!(removals.len(), 1);
     assert_eq!(
@@ -426,15 +434,27 @@ fn what_is_unfinished_is_found_again() {
             id
         })
         .collect();
-    let of = |sites: Vec<Site>| sites.into_iter().map(|site| site.id).collect::<Vec<_>>();
+    let of = |batch: SiteBatch| {
+        batch
+            .sites
+            .into_iter()
+            .map(|site| site.id)
+            .collect::<Vec<_>>()
+    };
     for id in &ids[1..] {
         let _site = done(db.begin_publish(*id, &draft(*id), WEEK, &scene.alice, &ctx(NOW)));
     }
-    assert_eq!(of(db.publishes_to_finish(0, 9).unwrap()), ids[1..]);
-    assert_eq!(of(db.publishes_to_finish(0, 2).unwrap()), ids[1..3]);
-    assert_eq!(of(db.publishes_to_finish(ids[2], 2).unwrap()), ids[3..]);
-    assert_eq!(of(db.sites_with_drafts(0, 9).unwrap()), ids);
-    assert_eq!(of(db.sites_with_drafts(ids[0], 2).unwrap()), ids[1..3]);
+    assert_eq!(of(db.publishes_to_finish(0, limit(9)).unwrap()), ids[1..]);
+    assert_eq!(of(db.publishes_to_finish(0, limit(2)).unwrap()), ids[1..3]);
+    assert_eq!(
+        of(db.publishes_to_finish(ids[2], limit(2)).unwrap()),
+        ids[3..]
+    );
+    assert_eq!(of(db.sites_with_drafts(0, limit(9)).unwrap()), ids);
+    assert_eq!(
+        of(db.sites_with_drafts(ids[0], limit(2)).unwrap()),
+        ids[1..3]
+    );
     // The store says that it is gone, or publishes it: finished either way, and only once.
     let _site = done(db.finish_publish(ids[1], &draft(ids[1]), &USAGE, &ctx(NOW)));
     assert_eq!(
@@ -442,10 +462,9 @@ fn what_is_unfinished_is_found_again() {
             .unwrap(),
         SiteStep::Refused(Refusal::NotPublishing)
     );
-    assert_eq!(of(db.publishes_to_finish(0, 9).unwrap()), ids[2..]);
+    assert_eq!(of(db.publishes_to_finish(0, limit(9)).unwrap()), ids[2..]);
     // One that was deleted meanwhile is not finished, and its files have to go.
-    let label = Subdomain::parse("three").unwrap();
-    let _site = db.delete_site(&org(), &label, &ctx(NOW)).unwrap().unwrap();
+    let _site = scene.delete(ids[2], NOW);
     assert_eq!(
         db.finish_publish(ids[2], &draft(ids[2]), &USAGE, &ctx(NOW))
             .unwrap(),
@@ -465,28 +484,27 @@ fn a_dropped_version_leaves_its_draft_to_the_clean_up() {
     let db = &scene.db;
     let id = scene.published("garden", Preset::Week);
     let before = scene.site(id);
+    let mine = Whose::Account(scene.alice.user_id());
     let refused = |step: Result<SiteStep, DbError>, refusal| {
         assert_eq!(step.unwrap(), SiteStep::Refused(refusal));
     };
-    refused(db.drop_version(id, &ctx(NOW)), Refusal::NoVersion);
+    let drop = |id, ctx: &WriteContext| db.drop_version(id, &draft(9), mine, ctx);
+    refused(drop(id, &ctx(NOW)), Refusal::NoVersion);
     let _site = done(db.start_version(id, &draft(9), &scene.alice, &ctx(NOW)));
-    let _site = done(db.drop_version(id, &dry(NOW)));
+    let _site = done(drop(id, &dry(NOW)));
     assert!(scene.site(id).version.is_some());
     assert_eq!(db.site_removals(0, 9).unwrap(), []);
     let _site = done(db.begin_publish(id, &draft(9), None, &scene.alice, &ctx(NOW)));
-    refused(db.drop_version(id, &ctx(NOW)), Refusal::Publishing);
+    refused(drop(id, &ctx(NOW)), Refusal::Publishing);
     let _site = done(db.fail_publish(id, &draft(9), &ctx(NOW)));
-    assert_eq!(done(db.drop_version(id, &ctx(NOW + 1))), before);
+    assert_eq!(done(drop(id, &ctx(NOW + 1))), before);
     let removals = db.site_removals(0, 9).unwrap();
     assert_eq!(removals.len(), 1);
     assert_eq!(
         (&removals[0].site, removals[0].draft.as_deref()),
         (&None, Some(draft(9).as_str()))
     );
-    assert_eq!(
-        db.drop_version(id + 1, &ctx(NOW)).unwrap(),
-        SiteStep::NotFound
-    );
+    assert_eq!(drop(id + 1, &ctx(NOW)).unwrap(), SiteStep::NotFound);
 }
 
 /// The wrong draft, the wrong owner, no right any more, and a dry run: nothing is written.
@@ -499,10 +517,6 @@ fn a_step_that_is_refused_writes_nothing() {
     let other = draft(2);
     let start = |host, ctx: &WriteContext| db.start_version(id, &one, host, ctx);
     assert_eq!(start(&scene.bob, &ctx(NOW)).unwrap(), SiteStep::NotFound);
-    assert_eq!(
-        start(&SiteHost::Anonymous, &ctx(NOW)).unwrap(),
-        SiteStep::NotFound
-    );
     let _site = done(start(&scene.alice, &dry(NOW)));
     assert_eq!(scene.site(id).version, None);
     let _site = done(start(&scene.alice, &ctx(NOW)));
@@ -539,7 +553,10 @@ fn a_step_that_is_refused_writes_nothing() {
         SiteStep::Refused(Refusal::NotPublishing)
     );
     let _planned = begin(&one, WEEK, &scene.alice, &dry(NOW));
-    assert_eq!(db.publishes_to_finish(0, 9).unwrap(), []);
+    assert_eq!(
+        db.publishes_to_finish(0, limit(9)).unwrap(),
+        SiteBatch::default()
+    );
     let _site = done(db.begin_publish(id, &one, WEEK, &scene.alice, &ctx(NOW)));
     assert!(
         !db.note_draft_usage(id, &one, &USAGE, NOW).unwrap(),
@@ -558,7 +575,7 @@ fn a_step_that_is_refused_writes_nothing() {
     let site = done(db.finish_publish(id, &one, &USAGE, &ctx(NOW)));
     assert_eq!(site.state, SiteState::Published);
     let denied = SiteStep::Denied(HostingDenial::ZoneDisabled);
-    let _site = done(db.take_site_down(id, &ctx(NOW)));
+    let _site = done(db.take_site_down(id, Whose::Everybody, &ctx(NOW)));
     for step in [
         db.start_version(id, &other, &scene.alice, &ctx(NOW)),
         db.begin_publish(id, &other, WEEK, &scene.alice, &ctx(NOW)),
@@ -579,16 +596,16 @@ fn a_site_goes_down_and_up() {
     let db = &scene.db;
     let id = scene.published("garden", Preset::Week);
     let skip = scene.audit(0).len();
-    let _site = done(db.take_site_down(id, &dry(NOW)));
+    let _site = done(db.take_site_down(id, Whose::Everybody, &dry(NOW)));
     assert_eq!(scene.routes().len(), 1);
-    let site = done(db.take_site_down(id, &ctx(NOW + 1)));
+    let site = done(db.take_site_down(id, Whose::Everybody, &ctx(NOW + 1)));
     assert_eq!(
         (site.state, site.expires_at),
         (SiteState::Unpublished, Some(NOW + 7 * DAY))
     );
     assert!(scene.routes().is_empty());
     assert_eq!(
-        changed(db.take_site_down(id, &ctx(NOW + 2))).0,
+        changed(db.take_site_down(id, Whose::Everybody, &ctx(NOW + 2))).0,
         Change::Unchanged
     );
     assert_eq!(
@@ -611,7 +628,7 @@ fn a_site_goes_down_and_up() {
     // While a version is published: it goes into place and stays offline.
     let _site = done(db.start_version(id, &draft(70), &scene.alice, &ctx(NOW)));
     let _site = done(db.begin_publish(id, &draft(70), None, &scene.alice, &ctx(NOW)));
-    let site = done(db.take_site_down(id, &ctx(NOW)));
+    let site = done(db.take_site_down(id, Whose::Everybody, &ctx(NOW)));
     assert_eq!(
         site.life().version,
         Some(Version::Publishing {
@@ -622,7 +639,8 @@ fn a_site_goes_down_and_up() {
     let site = done(db.finish_publish(id, &draft(70), &USAGE, &ctx(NOW)));
     assert_eq!(site.state, SiteState::Unpublished);
     assert_eq!(
-        db.take_site_down(id + 1, &ctx(NOW)).unwrap(),
+        db.take_site_down(id + 1, Whose::Everybody, &ctx(NOW))
+            .unwrap(),
         SiteStep::NotFound
     );
 }
@@ -635,7 +653,7 @@ fn a_site_that_was_never_online_holds_no_name() {
     let id = scene.new_site("garden");
     let _site = done(db.start_version(id, &draft(1), &scene.alice, &ctx(NOW)));
     let _site = done(db.begin_publish(id, &draft(1), WEEK, &scene.alice, &ctx(NOW)));
-    let _site = done(db.take_site_down(id, &ctx(NOW)));
+    let _site = done(db.take_site_down(id, Whose::Everybody, &ctx(NOW)));
     let site = done(db.finish_publish(id, &draft(1), &USAGE, &ctx(NOW)));
     assert_eq!(
         (site.state, site.first_published_at),
@@ -678,7 +696,7 @@ fn a_site_ends_and_is_deleted_after_its_grace() {
     scene.settle_through(end, end + GRACE - 1);
     assert_eq!(scene.state(id), SiteState::Expired);
     assert_eq!(scene.settle(end + GRACE), (0, 1));
-    assert_eq!(db.site_by_id(id).unwrap(), None);
+    assert_eq!(db.site_by_id(id, Whose::Everybody).unwrap(), None);
     assert_eq!(
         scene.audit(skip),
         [
@@ -703,7 +721,7 @@ fn a_site_ends_and_is_deleted_after_its_grace() {
 fn a_site_that_was_taken_offline_ends_as_well() {
     let scene = Scene::new();
     let id = scene.published("garden", Preset::Hour);
-    let _site = done(scene.db.take_site_down(id, &ctx(NOW)));
+    let _site = done(scene.db.take_site_down(id, Whose::Everybody, &ctx(NOW)));
     let skip = scene.audit(0).len();
     assert_eq!(scene.settle(NOW + HOUR), (1, 0));
     assert_eq!(scene.settle(NOW + HOUR), (0, 0));
@@ -721,7 +739,7 @@ fn a_site_that_was_taken_offline_ends_as_well() {
     );
     assert_eq!(scene.settle(NOW + 2 * HOUR), (1, 0));
     scene.settle_through(NOW + 2 * HOUR, NOW + 2 * HOUR + GRACE);
-    assert_eq!(scene.db.site_by_id(id).unwrap(), None);
+    assert_eq!(scene.db.site_by_id(id, Whose::Everybody).unwrap(), None);
 }
 
 /// A year ahead for one pass, 1970 for another one, and a machine that was off for a year.
@@ -810,7 +828,7 @@ fn only_the_own_sites_start_their_grace_anew() {
     let before = scene.site(id);
     let mut conn = scene.db.lock().unwrap();
     let tx = conn.transaction().unwrap();
-    let bob = scene.bob.user_id().unwrap();
+    let bob = scene.bob.user_id();
     restart_grace_of_account(&tx, bob).unwrap();
     let other: i64 = tx
         .query_row("SELECT max(id) + 1 FROM zones", [], |row| row.get(0))
@@ -820,7 +838,7 @@ fn only_the_own_sites_start_their_grace_anew() {
 }
 
 #[test]
-fn a_pass_does_a_bounded_part_the_oldest_first() {
+fn a_pass_does_a_bounded_part() {
     let scene = Scene::new();
     let ids: Vec<i64> = (0..5_i64)
         .map(|number| {
@@ -830,8 +848,8 @@ fn a_pass_does_a_bounded_part_the_oldest_first() {
             id
         })
         .collect();
-    let pass = |now, limit| {
-        let settled = scene.db.settle_sites(now, limit).unwrap();
+    let pass = |now, most| {
+        let settled = scene.db.settle_sites(now, limit(most)).unwrap();
         (settled.ended, settled.deleted, settled.more)
     };
     let end = NOW + DAY;
@@ -839,7 +857,7 @@ fn a_pass_does_a_bounded_part_the_oldest_first() {
     let expired = |id: &i64| scene.state(*id) == SiteState::Expired;
     assert_eq!(
         ids.iter().map(expired).collect::<Vec<_>>(),
-        [false, false, false, true, true]
+        [true, true, false, false, false]
     );
     assert_eq!(pass(end, 2), (2, 0, true));
     assert_eq!(pass(end, 2), (1, 0, false));
@@ -863,12 +881,12 @@ fn settings_that_cannot_be_read_delete_nothing() {
     let other = scene.published("shed", Preset::Month);
     scene.settings("{}");
     let end = NOW + DAY;
-    let settle = |now| scene.db.settle_sites(now, 9).unwrap();
+    let settle = |now| scene.db.settle_sites(now, limit(9)).unwrap();
     let broken = |ended| Settled {
         ended,
         deleted: 0,
-        more: false,
         settings_broken: true,
+        ..Settled::default()
     };
     assert_eq!(settle(end), broken(1));
     for hour in 1..=7 * 24 {
@@ -883,7 +901,7 @@ fn settings_that_cannot_be_read_delete_nothing() {
     assert!(matches!(step, Err(DbError::Corrupt(_))));
     scene.settings(r#"{"default_lifetime":"30d","max_days":365,"grace_days":7}"#);
     assert_eq!(scene.settle(end + 7 * DAY), (0, 1));
-    assert_eq!(scene.db.site_by_id(id).unwrap(), None);
+    assert_eq!(scene.db.site_by_id(id, Whose::Everybody).unwrap(), None);
 }
 
 /// The settings decide about the longest lifetime and the grace; permanent is for accounts.
@@ -906,55 +924,11 @@ fn the_settings_and_the_account_bound_a_lifetime() {
     );
     assert!(matches!(set(NOW + 40 * DAY), SiteStep::Done(..)));
 
-    let host = SiteHost::Anonymous;
-    let outcome = scene
-        .db
-        .create_site(
-            &NewSite {
-                zone: &org(),
-                name: SiteName::Random(&[[7; stuffcloud_core::subdomain::RANDOM_LEN]]),
-                visibility: Visibility::Internal,
-                app_host: APP,
-            },
-            &host,
-            &ctx(NOW),
-        )
-        .unwrap();
-    let SiteCreation::Created { site, .. } = outcome else {
-        panic!("the site was refused");
-    };
-    let forever = Some(Lifetime::Preset(Preset::Permanent));
-    let begin = |lifetime| {
-        scene
-            .db
-            .begin_publish(site.id, &draft(3), lifetime, &host, &ctx(NOW))
-    };
-    let _site = done(scene.db.start_version(site.id, &draft(3), &host, &ctx(NOW)));
-    assert_eq!(
-        begin(forever).unwrap(),
-        SiteStep::Lifetime(LifetimeError::NeedsAccount)
-    );
-    let _site = done(begin(Some(Lifetime::Preset(Preset::Hour))));
-    let _site = done(
-        scene
-            .db
-            .finish_publish(site.id, &draft(3), &USAGE, &ctx(NOW)),
-    );
-    let set = scene.db.set_lifetime(
-        site.id,
-        Lifetime::Preset(Preset::Permanent),
-        &host,
-        &ctx(NOW),
-    );
-    assert_eq!(
-        set.unwrap(),
-        SiteStep::Lifetime(LifetimeError::NeedsAccount)
-    );
-    // The table does not take it either.
+    // The table does not take a site for good that is nobody's.
     let conn = scene.db.lock().unwrap();
     let forced = conn.execute(
-        "UPDATE sites SET expires_at = NULL WHERE id = ?1",
-        [site.id],
+        "UPDATE sites SET owner_id = NULL, chosen = 0, expires_at = NULL WHERE id = ?1",
+        [id],
     );
     assert!(forced.is_err());
 }
@@ -995,7 +969,7 @@ fn a_failed_publish_leaves_an_expired_site_its_end() {
         );
         assert_eq!(failed.life().version, Some(Version::Draft));
         assert!(failed.grace_from.is_some() && scene.routes().is_empty());
-        let _site = done(db.drop_version(id, &now));
+        let _site = done(db.drop_version(id, &one, Whose::Everybody, &now));
     }
     // With the version it comes back, and the table takes no grace without an end.
     let site = scene.publish(id, 73, Some(Lifetime::Preset(Preset::Permanent)), end);
@@ -1062,7 +1036,7 @@ fn a_publish_that_is_finished_too_late_stays_offline() {
 #[test]
 fn an_account_knows_what_it_uses() {
     let scene = Scene::new();
-    let alice = scene.alice.user_id().unwrap();
+    let alice = scene.alice.user_id();
     let used = || scene.db.hosting_usage(alice).unwrap();
     assert_eq!(used(), HostingUsage::default());
     let id = scene.published("garden", Preset::Week);
@@ -1097,7 +1071,7 @@ fn an_account_knows_what_it_uses() {
             },
         }
     );
-    let bob = scene.bob.user_id().unwrap();
+    let bob = scene.bob.user_id();
     assert_eq!(
         scene.db.hosting_usage(bob).unwrap(),
         HostingUsage::default()
@@ -1141,10 +1115,22 @@ fn the_routes_hear_of_every_answer_about_a_state() {
     assert_eq!(told(&|| db.finish_publish(id, &one, &USAGE, &now)), (1, 1));
     assert_eq!(told(&|| db.finish_publish(id, &one, &USAGE, &now)), (0, 0));
     assert_eq!(told(&|| db.finish_publish(99, &one, &USAGE, &now)), (0, 1));
-    assert_eq!(told(&|| db.take_site_down(id, &dry(NOW))), (0, 0));
-    assert_eq!(told(&|| db.take_site_down(id, &now)), (1, 1));
-    assert_eq!(told(&|| db.take_site_down(id, &now)), (0, 1));
-    assert_eq!(told(&|| db.take_site_down(99, &now)), (0, 1));
+    assert_eq!(
+        told(&|| db.take_site_down(id, Whose::Everybody, &dry(NOW))),
+        (0, 0)
+    );
+    assert_eq!(
+        told(&|| db.take_site_down(id, Whose::Everybody, &now)),
+        (1, 1)
+    );
+    assert_eq!(
+        told(&|| db.take_site_down(id, Whose::Everybody, &now)),
+        (0, 1)
+    );
+    assert_eq!(
+        told(&|| db.take_site_down(99, Whose::Everybody, &now)),
+        (0, 1)
+    );
     assert_eq!(told(&|| db.put_site_up(id, alice, &now)), (1, 1));
     assert_eq!(told(&|| db.put_site_up(id, alice, &now)), (0, 1));
     assert_eq!(told(&|| db.put_site_up(id, bob, &now)), (0, 1));
@@ -1162,8 +1148,8 @@ fn the_right_to_host_is_asked_for_every_time() {
     let scene = Scene::new();
     let id = scene.published("garden", Preset::Week);
     let none = Scopes::parse(["sites:read"]).unwrap();
-    let token = SiteHost::Token {
-        user_id: scene.alice.user_id().unwrap(),
+    let token = SiteOwner::Token {
+        user_id: scene.alice.user_id(),
         scopes: &none,
     };
     let start = |host| scene.db.start_version(id, &draft(5), host, &ctx(NOW));
@@ -1173,4 +1159,423 @@ fn the_right_to_host_is_asked_for_every_time() {
         start(&scene.alice),
         Err(DbError::AccountDisabled(_))
     ));
+}
+
+/// #49, V1: somebody looks at a site, its owner deletes it, and another account gets the free name and publishes. What
+/// the first one still sends is about the old site.
+#[test]
+fn a_late_deletion_does_not_hit_the_next_site_of_the_name() {
+    let scene = Scene::new();
+    let db = &scene.db;
+    let old = scene.new_site("garden");
+    let seen = scene.site(old).etag();
+    let _site = scene.delete(old, NOW);
+    let SiteCreation::Created { site, .. } = scene.make("garden", &scene.bob, NOW) else {
+        panic!("the name is free");
+    };
+    assert_ne!(site.etag(), seen, "the same but for its id and its owner");
+    for whose in [
+        Whose::Account(scene.alice.user_id()),
+        Whose::Account(scene.bob.user_id()),
+        Whose::Everybody,
+    ] {
+        let late = db.delete_site(old, whose, &ctx(NOW)).unwrap();
+        assert_eq!(late, SiteStep::NotFound);
+    }
+    let alice = Whose::Account(scene.alice.user_id());
+    let foreign = db.delete_site(site.id, alice, &ctx(NOW)).unwrap();
+    assert_eq!(foreign, SiteStep::NotFound);
+    assert_eq!(
+        db.site_by_id(site.id, Whose::Everybody).unwrap(),
+        Some(*site)
+    );
+}
+
+/// Every write that somebody asks for compares the tag in its transaction.
+#[test]
+fn a_site_that_changed_meanwhile_is_not_written() {
+    let scene = Scene::new();
+    let db = &scene.db;
+    let id = scene.published("garden", Preset::Week);
+    let mine = Whose::Account(scene.alice.user_id());
+    let condition = |etag: &str| Preconditions {
+        if_match: Some(stuffcloud_core::etag::Condition::parse(&format!("\"{etag}\"")).unwrap()),
+        if_none_match: None,
+    };
+    let stale = condition(&scene.site(id).etag());
+    let _site = done(db.start_version(id, &draft(8), &scene.alice, &ctx(NOW + 1)));
+    let current = scene.site(id);
+    let target = SiteTarget {
+        id,
+        preconditions: Some(&stale),
+    };
+    let day = Lifetime::Preset(Preset::Day);
+    let (alice, now) = (&scene.alice, &ctx(NOW + 2));
+    for step in [
+        db.start_version(target, &draft(9), alice, now),
+        db.begin_publish(target, &draft(8), Some(day), alice, now),
+        db.drop_version(target, &draft(8), mine, now),
+        db.change_visibility(target, alice, Visibility::Internal, now),
+        db.set_lifetime(target, day, alice, now),
+        db.take_site_down(target, mine, now),
+        db.put_site_up(target, alice, now),
+        db.delete_site(target, mine, now),
+    ] {
+        assert_eq!(step.unwrap(), SiteStep::PreconditionFailed);
+    }
+    assert_eq!(scene.site(id), current);
+    // A file that arrives is no such change.
+    assert!(db.note_draft_usage(id, &draft(8), &USAGE, NOW + 9).unwrap());
+    assert_eq!(scene.site(id).etag(), current.etag());
+    let fresh = condition(&current.etag());
+    let target = SiteTarget {
+        id,
+        preconditions: Some(&fresh),
+    };
+    let down = done(db.take_site_down(target, mine, now));
+    assert_ne!(down.etag(), current.etag());
+}
+
+/// #49, V3: whoever drops a version says which one, and the clean-up also since when nobody has used it.
+#[test]
+fn only_the_version_that_is_meant_is_dropped() {
+    let scene = Scene::new();
+    let db = &scene.db;
+    let id = scene.new_site("garden");
+    let _site = done(db.start_version(id, &draft(1), &scene.alice, &ctx(NOW)));
+    let _site = done(db.drop_version(id, &draft(1), Whose::Everybody, &ctx(NOW)));
+    let _site = done(db.start_version(id, &draft(2), &scene.alice, &ctx(NOW + 5)));
+    let none = SiteStep::Refused(Refusal::NoVersion);
+    let late = db.drop_version(id, &draft(1), Whose::Everybody, &ctx(NOW + 6));
+    assert_eq!(late.unwrap(), none);
+    let bob = Whose::Account(scene.bob.user_id());
+    let foreign = db.drop_version(id, &draft(2), bob, &ctx(NOW + 6));
+    assert_eq!(foreign.unwrap(), SiteStep::NotFound);
+    let clean = |draft: &str, since| {
+        db.drop_idle_version(id, draft, since, &ctx(NOW + DAY))
+            .unwrap()
+    };
+    assert_eq!(clean(&draft(1), NOW + 5), none);
+    assert_eq!(clean(&draft(2), NOW + 4), none, "used a moment later");
+    assert!(scene.site(id).version.is_some());
+    assert!(matches!(clean(&draft(2), NOW + 5), SiteStep::Done(..)));
+    assert_eq!(scene.site(id).version, None);
+}
+
+/// #49, V4: whoever stops a publish is in the log with it, and the one who published is not said to have taken the site
+/// offline.
+#[test]
+fn the_audit_log_has_what_happens_to_a_version() {
+    let scene = Scene::new();
+    let db = &scene.db;
+    let id = scene.new_site("garden");
+    let by = |actor: &str| WriteContext {
+        actor: Some(actor.to_owned()),
+        ..ctx(NOW)
+    };
+    let rows = |skip: usize| {
+        let rows = db.audit_log().unwrap().into_iter();
+        rows.filter(|row| row.kind == SITE_KIND)
+            .skip(skip)
+            .map(|row| (row.actor.unwrap_or_default(), row.action))
+            .collect::<Vec<_>>()
+    };
+    let before = rows(0).len();
+    let row = |actor: &str, action: &str| (actor.to_owned(), action.to_owned());
+    let publish = |number: i64, stop: bool| {
+        let draft = draft(number);
+        let _site = done(db.start_version(id, &draft, &scene.alice, &by("alice")));
+        let _site = done(db.begin_publish(id, &draft, WEEK, &scene.alice, &by("alice")));
+        if stop {
+            let _site = done(db.take_site_down(id, Whose::Everybody, &by("mod")));
+        }
+        done(db.finish_publish(id, &draft, &USAGE, &by("alice"))).state
+    };
+    // The first version, and a later one of a site that is online.
+    assert_eq!(publish(1, true), SiteState::Unpublished);
+    let stopped = [
+        row("mod", SITE_UNPUBLISHED),
+        row("alice", SITE_VERSION_STORED),
+    ];
+    assert_eq!(rows(before), stopped);
+    assert_eq!(publish(2, false), SiteState::Published);
+    assert_eq!(rows(before + 2), [row("alice", SITE_PUBLISHED)]);
+    assert_eq!(publish(3, true), SiteState::Unpublished);
+    assert_eq!(rows(before + 3), stopped);
+    let _site = done(db.start_version(id, &draft(4), &scene.alice, &by("alice")));
+    let _site = done(db.drop_version(id, &draft(4), Whose::Everybody, &by("mod")));
+    assert_eq!(rows(before + 5), [row("mod", SITE_VERSION_DROPPED)]);
+}
+
+/// Decided in ADR 0056 (#49, K1): who may not host any more cannot extend a site either, so it is kept as with a disabled
+/// zone. With the right back its time starts anew.
+#[test]
+fn a_site_is_kept_while_its_owner_may_not_host() {
+    let hosting = |roles: &[Role], accounts: Option<&[&str]>| Zone {
+        hosting_roles: roles.to_vec(),
+        hosting_accounts: accounts
+            .map(|list| list.iter().map(|login| (*login).to_owned()).collect()),
+        ..Zone::default()
+    };
+    let everybody = hosting(&[Role::User, Role::Moderator, Role::Admin], None);
+    let set_zone = |scene: &Scene, zone: &Zone| {
+        let none = Preconditions::default();
+        let _written = scene
+            .db
+            .put_zone(&org(), zone, None, &none, &ctx(NOW))
+            .unwrap();
+    };
+    let set_role = |scene: &Scene, role| {
+        let spec = AdminAccountSpec {
+            role,
+            state: AccountState::Active,
+        };
+        let login = Login::parse("alice").unwrap();
+        let none = Preconditions::default();
+        let _written = scene
+            .db
+            .put_person(&login, spec, None, &none, &ctx(NOW))
+            .unwrap();
+    };
+    let staff = hosting(&[Role::Moderator, Role::Admin], None);
+    let listed = hosting(&[Role::User], Some(&["alice"]));
+    let unlisted = hosting(&[Role::User], Some(&["bob"]));
+    // The zone without the right, and the zone that gives it back; without one the role of alice does.
+    for (without, back) in [
+        (&staff, Some(&everybody)),
+        (&unlisted, Some(&listed)),
+        (&staff, None),
+    ] {
+        let scene = Scene::new();
+        let id = scene.published("garden", Preset::Day);
+        let forever = scene.published("shed", Preset::Permanent);
+        let SiteCreation::Created { site: other, .. } = scene.make("pond", &scene.bob, NOW) else {
+            panic!("the site was refused");
+        };
+        set_zone(&scene, without);
+        let end = NOW + DAY;
+        assert_eq!(scene.settle(end), (1, 0), "the end comes all the same");
+        let long = end + GRACE + 2 * HOUR;
+        scene.settle_through(end, long);
+        assert_eq!(scene.state(id), SiteState::Expired);
+        match back {
+            Some(zone) => set_zone(&scene, zone),
+            None => set_role(&scene, Role::Moderator),
+        }
+        scene.settle_through(long, long + GRACE - 1);
+        assert_eq!(scene.state(id), SiteState::Expired);
+        assert_eq!(scene.settle(long + GRACE), (0, 1));
+        assert_eq!(scene.state(forever), SiteState::Published);
+        assert_eq!(scene.site(other.id), *other);
+    }
+}
+
+/// The same for the role of a service account.
+#[test]
+fn a_service_account_that_may_host_again_has_its_whole_grace() {
+    let scene = Scene::new();
+    let login = Login::parse("deploy").unwrap();
+    let role = |role| {
+        let none = Preconditions::default();
+        let _written = scene
+            .db
+            .put_service_account(&login, role, &none, &ctx(NOW))
+            .unwrap();
+    };
+    role(Role::User);
+    let user_id = scene.db.service_account(&login).unwrap().unwrap().id;
+    let scopes = Scopes::parse(["sites:write"]).unwrap();
+    let deploy = SiteOwner::Token {
+        user_id,
+        scopes: &scopes,
+    };
+    let SiteCreation::Created { site, .. } = scene.make("garden", &deploy, NOW) else {
+        panic!("the site was refused");
+    };
+    let day = Some(Lifetime::Preset(Preset::Day));
+    let _site = done(
+        scene
+            .db
+            .start_version(site.id, &draft(1), &deploy, &ctx(NOW)),
+    );
+    let _site = done(
+        scene
+            .db
+            .begin_publish(site.id, &draft(1), day, &deploy, &ctx(NOW)),
+    );
+    let _site = done(
+        scene
+            .db
+            .finish_publish(site.id, &draft(1), &USAGE, &ctx(NOW)),
+    );
+    let end = NOW + DAY;
+    scene.settle_through(end, end + 3 * HOUR);
+    let before = scene.site(site.id).grace_from.unwrap();
+    role(Role::Moderator);
+    assert_eq!(scene.site(site.id).grace_from, Some(before + 3 * HOUR));
+    // It has no sessions, and its sites are deleted like those of a person.
+    let next = end + 3 * HOUR + GRACE;
+    scene.settle_through(end + 3 * HOUR, next - 1);
+    assert_eq!(scene.settle(next), (0, 1));
+}
+
+/// Sites that are kept for good fill no pass: those behind them have their turn.
+#[test]
+fn sites_that_are_kept_hold_up_no_other() {
+    let scene = Scene::new();
+    for number in 0..5 {
+        let _id = scene.published(&format!("site-{number}"), Preset::Day);
+    }
+    let SiteCreation::Created { site, .. } = scene.make("pond", &scene.bob, NOW) else {
+        panic!("the site was refused");
+    };
+    let bob = &scene.bob;
+    let day = Some(Lifetime::Preset(Preset::Day));
+    let _site = done(scene.db.start_version(site.id, &draft(99), bob, &ctx(NOW)));
+    let _site = done(
+        scene
+            .db
+            .begin_publish(site.id, &draft(99), day, bob, &ctx(NOW)),
+    );
+    let _site = done(
+        scene
+            .db
+            .finish_publish(site.id, &draft(99), &USAGE, &ctx(NOW)),
+    );
+    let zone = Zone {
+        hosting_accounts: Some(vec!["bob".to_owned()]),
+        ..Zone::default()
+    };
+    let none = Preconditions::default();
+    let _written = scene
+        .db
+        .put_zone(&org(), &zone, None, &none, &ctx(NOW))
+        .unwrap();
+    let end = NOW + DAY;
+    scene.settle_through(end, end + GRACE - HOUR);
+    let settled = scene.db.settle_sites(end + GRACE, limit(2)).unwrap();
+    assert_eq!((settled.deleted, settled.more), (1, false));
+    assert_eq!(
+        scene.db.site_by_id(site.id, Whose::Everybody).unwrap(),
+        None
+    );
+}
+
+/// #49, K2: a row that this build cannot read is left out and named, whichever step meets it.
+#[test]
+fn a_row_that_cannot_be_read_holds_up_no_other_site() {
+    let scene = Scene::new();
+    let ids: Vec<i64> = ["one", "two", "three"]
+        .into_iter()
+        .map(|name| scene.published(name, Preset::Day))
+        .collect();
+    let set = |state: &str| {
+        let conn = scene.db.lock().unwrap();
+        conn.execute_batch(&format!(
+            "PRAGMA ignore_check_constraints = ON; UPDATE sites SET state = '{state}' WHERE id = {};
+             PRAGMA ignore_check_constraints = OFF;",
+            ids[0]
+        ))
+        .unwrap();
+    };
+    let settle = |now| scene.db.settle_sites(now, limit(1)).unwrap();
+    let left_out = |ended, deleted, more| Settled {
+        ended,
+        deleted,
+        more,
+        unreadable: vec![ids[0]],
+        ..Settled::default()
+    };
+    set("later");
+    let end = NOW + DAY;
+    assert_eq!(settle(end), left_out(1, 0, true));
+    assert_eq!(settle(end), left_out(1, 0, true));
+    assert_eq!(settle(end), left_out(0, 0, false));
+    set("published");
+    assert_eq!(settle(end).ended, 1);
+    let mut now = end;
+    while now < end + GRACE - HOUR {
+        now += HOUR;
+        assert_eq!(settle(now), Settled::default());
+    }
+    set("later");
+    assert_eq!(settle(end + GRACE), left_out(0, 1, true));
+    assert_eq!(settle(end + GRACE), left_out(0, 1, true));
+    assert_eq!(settle(end + GRACE), left_out(0, 0, false));
+
+    set("published");
+    let _site = done(scene.db.set_lifetime(
+        ids[0],
+        Lifetime::Preset(Preset::Permanent),
+        &scene.alice,
+        &ctx(NOW),
+    ));
+    let _site = done(
+        scene
+            .db
+            .start_version(ids[0], &draft(7), &scene.alice, &ctx(NOW)),
+    );
+    let _site = done(
+        scene
+            .db
+            .begin_publish(ids[0], &draft(7), None, &scene.alice, &ctx(NOW)),
+    );
+    set("later");
+    let named = SiteBatch {
+        sites: Vec::new(),
+        unreadable: vec![ids[0]],
+    };
+    assert_eq!(scene.db.publishes_to_finish(0, limit(9)).unwrap(), named);
+    assert_eq!(scene.db.sites_with_drafts(0, limit(9)).unwrap(), named);
+    assert_eq!(named.last(), Some(ids[0]));
+    assert_eq!(SiteBatch::default().last(), None);
+}
+
+/// A pass that has done its share looks no further: the row after its last site is one of the next pass.
+#[test]
+fn a_pass_ends_with_its_last_site() {
+    let scene = Scene::new();
+    let _readable = scene.published("one", Preset::Day);
+    let broken = scene.published("two", Preset::Day);
+    let set = |state: &str| {
+        let conn = scene.db.lock().unwrap();
+        conn.execute_batch(&format!(
+            "PRAGMA ignore_check_constraints = ON; UPDATE sites SET state = '{state}' WHERE id = {broken};
+             PRAGMA ignore_check_constraints = OFF;"
+        ))
+        .unwrap();
+    };
+    let settle = |now| scene.db.settle_sites(now, limit(1)).unwrap();
+    let one = |ended, deleted| Settled {
+        ended,
+        deleted,
+        more: true,
+        ..Settled::default()
+    };
+    let named = Settled {
+        unreadable: vec![broken],
+        ..Settled::default()
+    };
+    let end = NOW + DAY;
+    set("later");
+    assert_eq!(settle(end), one(1, 0));
+    assert_eq!(settle(end), named);
+    set("published");
+    assert_eq!(settle(end), one(1, 0));
+    let mut now = end;
+    while now < end + GRACE - HOUR {
+        now += HOUR;
+        assert_eq!(settle(now), Settled::default());
+    }
+    set("later");
+    assert_eq!(settle(end + GRACE), one(0, 1));
+    assert_eq!(settle(end + GRACE), named);
+}
+
+/// A loop over the batches ends when one does not bring it further.
+#[test]
+fn only_a_higher_id_moves_on() {
+    assert!(!moves_on(5, 4));
+    assert!(!moves_on(5, 5));
+    assert!(moves_on(5, 6));
 }

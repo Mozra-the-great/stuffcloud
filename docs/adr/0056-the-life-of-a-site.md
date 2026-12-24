@@ -100,6 +100,25 @@
 - **Bringing sites back when the clock turns out to be right**: see decision 7.
 - **Stopping the lifetime while an account is disabled**: a site for one day would be online again after months.
 
+## Addendum: who may change a site, and what is kept for whom (2026-12-24, #49)
+
+A check of part 1 found these before anything used it. No decision above changes, except that 8 covers one more case.
+
+- **A deletion goes by the id too** (decision 11). It went by the name: the owner of a site deletes it, somebody else gets the free name and publishes, and an older
+  deletion that is still on its way hits the new site, for good. Every write takes the id, compares an entity tag that has the id in it when the caller
+  sent one, and checks the owner in its own transaction. A call for the sites of everybody says so in its arguments.
+- **An anonymous caller owns no site.** Before, "no account" was the owner of each anonymous site. A caller without an account cannot be passed to these calls
+  any more, until there is a way to prove whose an anonymous site is ([#54](https://github.com/Mozra-the-great/stuffcloud/issues/54)).
+- **Whoever drops a version says which one**, by the id of its draft. The clean-up also says since when nobody has used it. A version that was begun a moment ago is
+  not dropped in the place of an old one.
+- **The audit log names who stopped a publish.** Taking a site offline while its version is published has its row (`site.unpublished`), and the end of that publish has its
+  own (`site.version_stored`), which does not say that the publisher took it offline. Dropping a version has one as well (`site.version_dropped`).
+- **Who may not host in a zone any more** (another role, or no longer on the list) **is treated like the owner of a site in a zone that is switched off** (decision 8): the
+  site goes on to its end, nothing is deleted for good while the owner could not extend it, and the grace starts anew with the right. A permanent site stays
+  online until its owner or an admin takes it down. *Taking the sites offline at once* was weighed: a change of a role would take many sites away that nobody
+  looked at. The owner of the instance has not confirmed this yet.
+- **A row that cannot be read holds up no other site.** It is left out and named for the operator.
+
 ## Links
 
 - SPEC sections 5.3, 8.2 and 9; [hosting.md](../security/hosting.md) HT-08, HT-12, HT-15, HT-16; ADR 0047 to 0050, ADR 0055.

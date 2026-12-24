@@ -27,7 +27,7 @@ use std::num::NonZeroUsize;
 use std::panic::resume_unwind;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock, RwLockWriteGuard};
 use std::time::{Duration, Instant};
 
 use stuffcloud_core::path::SafeRelPath;
@@ -82,6 +82,15 @@ struct Ledger {
     arriving: u64,
 }
 
+/// The store.
+///
+/// **Order of the locks.** Whoever holds one takes only those that come later:
+///
+/// - `index` of one draft, then `switch`, then `reading`
+/// - `emptying`, then `reading`; never together with `switch` or an `index`
+///
+/// Whoever has `reading` waits for none of these. `known`, `ledger`, `active` and `resting` are held for a moment
+/// each, and nobody waits for a lock of the list meanwhile.
 #[derive(Debug)]
 struct Store {
     /// Closing the file releases the lock.
@@ -104,9 +113,12 @@ struct Store {
     resting: Mutex<HashMap<OsString, Instant>>,
     /// Held while the directory of a site is moved: one publish at a time.
     switch: Mutex<()>,
-    /// Shared by everybody who reads a site, alone by whoever deletes trash or makes a site a draft: a site
-    /// that is replaced or taken offline while it is read is read to its end, unchanged.
+    /// Shared by everybody who reads a site, alone by whoever looks for trash to delete or makes a site a draft:
+    /// a site that is replaced or taken offline while it is read is read to its end, unchanged. Held alone for a
+    /// moment only, because `switch` may be held by whoever waits for it.
     reading: RwLock<()>,
+    /// Held while trash is deleted, which can take long: one run at a time.
+    emptying: Mutex<()>,
 }
 
 /// A panic while a lock was held is a bug; what the locks guard is read from the disk again when in doubt.
@@ -360,6 +372,7 @@ impl Store {
             resting: Mutex::default(),
             switch: Mutex::default(),
             reading: RwLock::default(),
+            emptying: Mutex::default(),
         };
         store.swaps = store.can_swap()?;
         store.recover(&lock(&store.switch))?;
@@ -498,15 +511,18 @@ impl Store {
         Ok(())
     }
 
-    /// Moves a draft to the trash, if there is one.
+    /// Moves a draft to the trash, if there is one. The caller has locked its index.
     fn throw_away(&self, id: &DraftId) -> Result<(), StorageError> {
-        if self.drafts.kind(id.as_str())?.is_none() {
-            return Ok(());
+        // After the index. Until the draft is moved: nobody else settles or clears away in between.
+        let guard = lock(&self.switch);
+        if self.drafts.kind(id.as_str())?.is_some() {
+            // The draft is what says that a publish has not happened: without it the version that was moved away
+            // for the publish would be taken for replaced. So that one goes back first, or the draft stays.
+            self.settle_one(&guard, OsStr::new(id.as_str()))?;
+            self.discard_folder(&self.drafts, id.as_str(), false)?;
         }
-        // The draft is what says that a publish has not happened: without it the version that was moved away
-        // for the publish would be taken for replaced. So that one goes back first, or the draft stays.
-        self.settle_one(&lock(&self.switch), OsStr::new(id.as_str()))?;
-        self.discard_folder(&self.drafts, id.as_str(), false)?;
+        drop(guard);
+        // Also when it is not there: the attempt before may have failed right here.
         self.drafts.sync()
     }
 
@@ -535,8 +551,10 @@ impl Store {
         result
     }
 
-    /// Puts the directory of a draft where the site is; says whether there was one.
+    /// Puts the directory of a draft where the site is; says whether there was one. The caller has locked the
+    /// index of the draft.
     fn switch(&self, id: &DraftId, site: &SiteKey) -> Result<bool, StorageError> {
+        // After the index.
         let guard = lock(&self.switch);
         self.settle(&guard)?;
         let base = self.root.ensure(site.base(), FOLDER_MODE)?;
@@ -562,19 +580,26 @@ impl Store {
             }
             Some(live) => {
                 drop(live);
-                let result = self.switch_in_two_steps(id, site, &base);
-                // Throws the old version away, or after an error moves it back. When this fails too, it is done
-                // before the next change of a site and before the draft is discarded.
-                let _later = self.settle_one(&guard, OsStr::new(id.as_str()));
-                result?;
+                if let Err(error) = self.switch_in_two_steps(id, site, &base) {
+                    // Moves the old version back. When this fails too, it is done before the next change of a
+                    // site and before the draft is discarded.
+                    let _later = self.settle_one(&guard, OsStr::new(id.as_str()));
+                    return Err(error);
+                }
                 true
             }
         };
+        // Before the old version goes: a crash must not bring back the state in which it is needed.
         base.sync()?;
         self.drafts.sync()?;
-        if replaced && self.swaps {
-            // Marked, so it is no draft any more; when this fails, the next sweep moves it.
-            let _later = self.discard_folder(&self.drafts, id.as_str(), true);
+        if replaced {
+            // When this fails, the next sweep does it: the old version is marked, or stands in `moved` without a
+            // draft.
+            let _later = if self.swaps {
+                self.discard_folder(&self.drafts, id.as_str(), true)
+            } else {
+                self.settle_one(&guard, OsStr::new(id.as_str()))
+            };
         }
         Ok(replaced)
     }
@@ -603,30 +628,56 @@ impl Store {
     }
 
     /// Finishes the publish in two steps of one draft: while the draft exists, it has not happened, and the old
-    /// version comes back; otherwise it goes to the trash. Nothing to do is no error.
+    /// version comes back; otherwise it goes to the trash. Nothing to do is no error. After an error the old
+    /// version is still where it was, and the next call goes on.
     fn settle_one(&self, _switch: &MutexGuard<'_, ()>, id: &OsStr) -> Result<(), StorageError> {
         let Some(kind) = self.moved.kind(id)? else {
             return Ok(());
         };
         if kind == Kind::Folder
-            && self.drafts.kind(id)?.is_some()
             && let Some(outer) = self.moved.folder(id)?
         {
-            for (base, _) in outer.names()? {
-                let (Some(away), Some(to)) = (outer.folder(&base)?, self.root.folder(&base)?)
-                else {
-                    continue;
-                };
-                for (name, _) in away.names()? {
-                    if to.kind(&name)?.is_none() {
-                        away.rename(&name, &to, &name)?;
+            if self.drafts.kind(id)?.is_some() {
+                self.bring_back(&outer)?;
+            } else {
+                // The publish may have failed at noting on the disk that it has happened.
+                for (base, _) in outer.names()? {
+                    if let Some(base) = self.root.folder(&base)? {
+                        base.sync()?;
                     }
                 }
-                // Also when it is back already: the attempt before may have failed right here.
-                to.sync()?;
+                self.drafts.sync()?;
             }
         }
         self.discard_folder(&self.moved, id, true)
+    }
+
+    /// Moves every site in `outer`, which has a directory for each site base, back to its place. `Ok` says that
+    /// all of them are there, also on the disk.
+    fn bring_back(&self, outer: &Folder) -> Result<(), StorageError> {
+        for (base, _) in outer.names()? {
+            let Some(away) = outer.folder(&base)? else {
+                continue;
+            };
+            // Without its only site the directory looks empty, and somebody may have deleted it.
+            let to = self.root.ensure(&base, FOLDER_MODE)?;
+            for (name, _) in away.names()? {
+                match to.kind(&name)? {
+                    None => away.rename(&name, &to, &name)?,
+                    // A newer version: the publish had happened, and the draft was made again under the same id.
+                    Some(Kind::Folder) => {}
+                    Some(_) => {
+                        return Err(StorageError::Foreign {
+                            path: name.to_string_lossy().into_owned(),
+                        });
+                    }
+                }
+            }
+            // Also when it is back already: the attempt before may have failed right here.
+            to.sync()?;
+            self.root.sync()?;
+        }
+        Ok(())
     }
 
     fn unpublish(&self, site: &SiteKey, into: &DraftId) -> Result<(), StorageError> {
@@ -647,7 +698,8 @@ impl Store {
         live.set_mode(FOLDER_MODE)?;
         live.sync()?;
         drop(live);
-        // A draft can be changed, so whoever walks through the site finishes first.
+        // A draft can be changed, so whoever walks through the site finishes first. After `switch`: whoever has
+        // `reading` never waits for `switch`, and nobody keeps it while deleting trash.
         let alone = self.reading.write().unwrap_or_else(PoisonError::into_inner);
         base.rename(site.name(), &self.drafts, into.as_str())?;
         drop(alone);
@@ -661,10 +713,10 @@ impl Store {
         let Some(base) = self.root.folder(site.base())? else {
             return Ok(());
         };
-        if base.kind(site.name())?.is_none() {
-            return Ok(());
+        if base.kind(site.name())?.is_some() {
+            self.discard_folder(&base, site.name(), true)?;
         }
-        self.discard_folder(&base, site.name(), true)?;
+        // Also when it is not there: the attempt before may have failed right here.
         base.sync()
     }
 
@@ -684,6 +736,7 @@ impl Store {
                 result
             }
             Tree::Site(site) => {
+                // The last lock: `work` takes none.
                 let _reading = self.reading.read().unwrap_or_else(PoisonError::into_inner);
                 let live = match self.root.folder(site.base())? {
                     Some(base) => base.folder(site.name())?,
@@ -788,10 +841,26 @@ impl Store {
         self.empty_trash()
     }
 
-    /// Deletes the trash, except what still rests. Goes on after an error and returns the first one.
+    /// Deletes the trash, except what still rests. Goes on after an error and returns the first one. The caller
+    /// holds no lock.
     fn empty_trash(&self) -> Result<(), StorageError> {
-        let _alone = self.reading.write().unwrap_or_else(PoisonError::into_inner);
-        let mut names: Vec<OsString> = Vec::new();
+        // Two runs would delete the same names.
+        let _emptying = lock(&self.emptying);
+        // `reading` is free again after this line: an `unpublish` waits for it and keeps every other change of a
+        // site waiting.
+        let mut names =
+            self.due_trash(&self.reading.write().unwrap_or_else(PoisonError::into_inner))?;
+        let mut result = Ok(());
+        while let Some(name) = names.pop() {
+            result = result.and(self.destroy(&name, &mut names));
+        }
+        result
+    }
+
+    /// The names of the trash that may be deleted. While `reading` is held alone nobody reads any of them, and
+    /// nobody finds them afterwards: a reader looks only where sites are served.
+    fn due_trash(&self, _alone: &RwLockWriteGuard<'_, ()>) -> Result<Vec<OsString>, StorageError> {
+        let mut names = Vec::new();
         for (name, _) in self.trash.names()? {
             let mut resting = lock(&self.resting);
             if let Some(since) = resting.get(&name) {
@@ -802,11 +871,7 @@ impl Store {
             }
             names.push(name);
         }
-        let mut result = Ok(());
-        while let Some(name) = names.pop() {
-            result = result.and(self.destroy(&name, &mut names));
-        }
-        result
+        Ok(names)
     }
 
     /// Deletes one name of the trash. The directories in it become names of the trash themselves, so

@@ -124,7 +124,10 @@
         'privacy.provider.learns',
       ],
     ],
-    ['privacy.sites.title', ['privacy.sites.text', ['privacy.sites.held', { time: held }]]],
+    [
+      'privacy.sites.title',
+      ['privacy.sites.text', ['privacy.sites.held', { time: held }], 'privacy.sites.limit'],
+    ],
     ['privacy.audit.title', [['privacy.audit.text', { time: text(days(periods.audit_log_days)) }]]],
     [
       'privacy.deletion.title',

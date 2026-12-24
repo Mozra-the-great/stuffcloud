@@ -9,7 +9,7 @@ Basis: [SPEC](../SPEC.md) 4, 5, 8, 11; ADR [0002](../adr/0002-static-hosting-and
 
 This document sets the rules that the hosting issues build and test. The header sets and the content types are data in `crates/core/src`
 (`headers.rs`, `content_type.rs`); Caddy's configuration is generated from them ([ADR 0049](../adr/0049-how-caddy-learns-which-sites-exist.md)), and
-`tests/serving` checks a real Caddy against the tables below.
+`tests/serving` checks a real Caddy against the tables below, and `web/apps/web/e2e/serving` what Chromium and Firefox make of it.
 Short on time? Read sections 4.3 (accepted risks), 6 (headers) and 9 (decisions).
 
 Names used in examples: app `https://stuff.example.org`, sites `https://<name>.example.org`, another service of the

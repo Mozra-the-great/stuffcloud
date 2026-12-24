@@ -9,7 +9,13 @@
   import { t, type AccountKey } from '../../i18n/pages/account.ts';
   import { keepingFocus } from '../focus.ts';
   import { readSecondFactor, type SecondFactor } from '../second-factor/second-factor.ts';
-  import { readFeatures, readProfile, type Profile } from '../offers.ts';
+  import {
+    readFeatures,
+    readProfile,
+    readSiteLimit,
+    type Profile,
+    type SiteLimit,
+  } from '../offers.ts';
   import {
     ACCOUNT_PATH,
     ADMIN_PATH,
@@ -40,6 +46,7 @@
   let view = $state.raw(session.view);
   let profile = $state.raw<Profile | undefined>();
   let factor = $state.raw<SecondFactor | undefined>();
+  let sites = $state.raw<SiteLimit | undefined>();
   let profileMissing = $state(false);
   let changes = $state.raw<readonly ChangeGroup[] | undefined>();
   let changesMissing = $state(false);
@@ -71,14 +78,16 @@
       void readFeatures(session).then((features) => {
         provider = features?.provider !== undefined;
       });
-      const [found, second, changed] = await Promise.all([
+      const [found, second, changed, limit] = await Promise.all([
         readProfile(session),
         readSecondFactor(session),
         readSignInChanges(session),
+        readSiteLimit(session),
       ]);
       profile = found;
       profileMissing = found === undefined;
       factor = second;
+      sites = limit;
       changes = changed;
       changesMissing = changed === undefined;
     } else {
@@ -171,6 +180,15 @@
           <dd>{t(ROLES[profile.role])}</dd>
           <dt>{t('account.created')}</dt>
           <dd>{day(profile.created_at)}</dd>
+        {/if}
+        {#if sites !== undefined}
+          <dt>{t('account.sites')}</dt>
+          <dd>
+            {t('account.sitesText', {
+              used: i18n.number(sites.used),
+              most: i18n.number(sites.most),
+            })}
+          </dd>
         {/if}
         {#if factor !== undefined && hasFactor}
           <dt>{t('account.factor')}</dt>

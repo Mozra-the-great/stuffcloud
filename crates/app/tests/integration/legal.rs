@@ -187,6 +187,7 @@ fn the_privacy_page_was_written_for_these_tables() {
         .map(Result::unwrap)
         .collect();
     let covered = [
+        "account_limits",
         "api_tokens",
         // The addresses the app itself had.
         "app_addresses",

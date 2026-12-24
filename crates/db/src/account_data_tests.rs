@@ -196,6 +196,10 @@ pub(crate) fn fill(db: &Database, name: &str, role: Role, first: u8) -> User {
          VALUES ('example.org', ?1, ?2, ?3)",
         &[&format!("held{first}"), &id, &(NOW + 1_000_029)],
     );
+    run(
+        "INSERT INTO account_limits (user_id, sites, updated_at) VALUES (?1, 4711, ?2)",
+        &[&id, &(NOW + 30)],
+    );
     user
 }
 
@@ -387,6 +391,8 @@ fn an_account_is_read_with_all_that_is_stored_about_it() {
             expires_at: NOW + 1_000_016,
         })
     );
+    assert_eq!(data.limits.sites, Some(4711));
+    assert_eq!(data.limits_changed_at, Some(NOW + 30));
     let site = &data.sites[0];
     assert_eq!(data.sites.len(), 1);
     assert_eq!(site.address, "personal-wanda-site.example.org");

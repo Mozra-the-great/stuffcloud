@@ -76,6 +76,7 @@ test.describe('signing in', () => {
 
     await signIn(page);
     await expectAccount(page);
+    await expect(page.getByText('0 of 100', { exact: true })).toBeVisible();
     await expect(page).toHaveURL('/account');
     await expect(page.getByText(ALICE.email)).toBeVisible();
     await a11y.check(page, 'account');

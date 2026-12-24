@@ -201,7 +201,8 @@ configuration, and every example uses the RFC 2606 names (`example.com`, `exampl
 - A former address of the app is reserved like the current one for 90 days after the app last ran there. An admin can release it earlier
   with a confirmation of its own (`former_app=true`); the address the app has now never (ADR 0052).
 - An account has at most 100 names, its sites and the names held for it together (settings group `quotas`,
-  `sites_per_account`; ADR 0047 addendum).
+  `sites_per_account`; ADR 0047 addendum). An admin can give one account a limit of its own, more or less, down to 0
+  (`/admin/users/{login}/limits`). It is looked at for new names only and deletes nothing (ADR 0053).
 - A name is unique per site base. Each site is its own origin.
 
 ### 5.4 Listeners, split-horizon DNS and the tunnel
@@ -618,7 +619,7 @@ Rules
 | Size per site | 10 MB | 200 MB |
 | Files per site | 100 | 5 000 |
 | Total storage | n/a (temporary only) | 5 GB |
-| Number of sites, with the names held after a deletion | rate-limited | 100 (`quotas`: `sites_per_account`; extendable per user) |
+| Number of sites, with the names held after a deletion | rate-limited | 100 (`quotas`: `sites_per_account`; more or less for one account: `/admin/users/{login}/limits`) |
 | JavaScript in site | no | yes |
 | Lifetime | temporary only | up to permanent |
 
@@ -914,13 +915,26 @@ zones:
   (the account data as one JSON document; a ZIP with the sites when they exist) and account deletion
   ([ADR 0045](adr/0045-export-and-deletion-of-an-account.md)); a deletion does not reach backups. What is stored about an account and for
   how long: [ACCOUNT-DATA.md](ACCOUNT-DATA.md).
-- Files of the sites ([ADR 0048](adr/0048-filesystem-storage.md)): only `app` writes below the root of the store. Never delete
-  anything in `.work` by hand: drafts are there, and where the file system cannot swap two directories, also the version of a site
-  that has to go back after a publish that was cut off. If something else stands in its place by then, that site stays offline and cannot be changed;
-  all others work. To repair it: `ls -d .work/moved/*/*/*` in the root of the store shows the waiting versions as
-  `<draft>/<site base>/<name>`; `ls -ld <site base> <site base>/<name>` shows what is in the way: anything at the second path, or a
-  first path that is no directory. Move that out of the store (`mv`; look at it before you delete it). The next
-  clean-up, or a restart, brings the site back.
+- Files of the sites ([ADR 0048](adr/0048-filesystem-storage.md)): only `app` writes below the root of the store, and nothing else
+  belongs there, no backup and no directory of another program: the clean-up opens every directory whose name could be a site
+  base, and one that it cannot read keeps it from deleting replaced versions. Never delete anything in `.work` by hand: drafts are
+  there, and where the file system cannot swap two directories, also old versions of sites.
+- A site that needs the operator (only where the file system cannot swap two directories). The store lists these sites itself
+  (`FsStorage::unsettled()`; the app logs them once it uses the store, #49). Start from that list, not from what lies in `.work`: an
+  old version there can be a leftover that the next clean-up deletes, next to a healthy site. For each site `<site base>/<name>`
+  and its draft the list says one of these:
+  - *In the way* (`in_the_way`): a publish was cut off, and something foreign stands where the old version has to go back. The site
+    cannot be changed; what visitors get is whatever stands there, or nothing. Check that `.work/drafts/<draft>` exists. **If it does not,
+    touch nothing**: then the publish has happened, and what stands in the place is the new, valid version. If it does, look with
+    `ls -ld <site base> <site base>/<name>`: in the way is anything at the second path, or a first path that is no directory. Move that
+    out of the store (`mv`; look at it before you delete it).
+  - *Missing* (`missing`): the publish has happened, but the new version is gone; somebody took it away. The old one is kept in
+    `.work/moved/<draft>/<site base>/<name>`. Move the new version back to its place, or remove the site in the app, which deletes
+    the old one too.
+  - Neither: the storage failed; the log of the clean-up says how. Repair the disk or the rights, and touch nothing in the store.
+
+  The next clean-up, or a restart, does the rest. All other sites work meanwhile, unless the entry has no draft: then the store cannot read
+  what is waiting, and changes no site until it can.
 - Observability: `/healthz` (liveness), `/readyz` (database ready, and no site served that should not be), Prometheus metrics
   (`/metrics`, OpenMetrics), structured logs **without IP
   addresses**, optional OpenTelemetry tracing, **Wazuh integration** via log

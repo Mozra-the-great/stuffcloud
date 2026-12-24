@@ -148,6 +148,11 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "app_addresses",
         sql: include_str!("../migrations/0024_app_addresses.sql"),
     },
+    Migration {
+        version: 25,
+        name: "account_limits",
+        sql: include_str!("../migrations/0025_account_limits.sql"),
+    },
 ];
 
 /// What [`migrate`] did.
@@ -479,6 +484,7 @@ mod tests {
         assert_eq!(
             tables(&conn),
             vec![
+                "account_limits",
                 "api_tokens",
                 "app_addresses",
                 "audit_log",
@@ -537,7 +543,7 @@ mod tests {
         assert_eq!(
             report.applied,
             vec![
-                9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24
+                9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25
             ]
         );
         let provenance: Option<i64> = conn
@@ -605,7 +611,9 @@ mod tests {
         let report = migrate(&mut conn, MIGRATIONS).unwrap();
         assert_eq!(
             report.applied,
-            vec![10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24]
+            vec![
+                10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25
+            ]
         );
         let origins: Vec<(i64, String)> = {
             let mut statement = conn

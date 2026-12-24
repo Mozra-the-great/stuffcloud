@@ -472,12 +472,17 @@ fn the_operator_deletes_an_account() {
 }
 
 /// Every operation on the accounts of persons, and the host command that does it.
-const PARITY: [(&str, &str); 5] = [
+const PARITY: [(&str, &str); 7] = [
     ("deleteUser", "user delete <login>"),
     ("listUsers", "user list ["),
     ("getUser", "user get <login>"),
     ("putUser", "user put <login> <role> <state>"),
     ("createPasswordResetLink", "reset-link <login>"),
+    ("getUserLimits", "limits get <login>"),
+    (
+        "putUserLimits",
+        "limits put <login> [--dry-run] < <document>",
+    ),
 ];
 
 #[test]

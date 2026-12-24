@@ -11,9 +11,12 @@ use utoipa::openapi::OpenApi as Document;
 
 use crate::account_data::{
     self, AccountExport, ExportedActor, ExportedEvent, ExportedHeldName, ExportedIdentity,
-    ExportedLink, ExportedPasskey, ExportedProfile, ExportedSession, ExportedSite,
+    ExportedLimits, ExportedLink, ExportedPasskey, ExportedProfile, ExportedSession, ExportedSite,
 };
 use crate::account_deletion::{self, AccountDeleted, DeletedData};
+use crate::account_limits::{
+    self, AccountLimitsDocument, AccountLimitsMeta, AccountLimitsWritten, LimitedAmounts, OwnLimits,
+};
 use crate::accounts::{self, AccountProfile};
 use crate::admin_accounts::{
     self, AdminAccountDocument, AdminAccountEnded, AdminAccountList, AdminAccountMeta,
@@ -57,6 +60,7 @@ use crate::zones::{self, ZoneDocument, ZoneList, ZoneMeta, ZoneWritten};
 use stuffcloud_core::account::{
     InvitationRequest, LoginRequest, PasswordChangeRequest, PasswordResetRequest, RegisterRequest,
 };
+use stuffcloud_core::account_limits::AccountLimits;
 use stuffcloud_core::admin_account::{AccountState, AdminAccountSpec};
 use stuffcloud_core::api_token::{ServiceAccountSpec, TokenSpec};
 use stuffcloud_core::hosting::Visibility;
@@ -93,6 +97,9 @@ use stuffcloud_core::zone::{DerivedFrom, DerivedName, Zone};
         mail_api::request_password_reset,
         mail_api::get_features,
         accounts::get_account,
+        account_limits::get_own_limits,
+        account_limits::get_user_limits,
+        account_limits::put_user_limits,
         account_deletion::delete_account,
         account_data::export_account,
         accounts::change_password,
@@ -237,6 +244,13 @@ use stuffcloud_core::zone::{DerivedFrom, DerivedName, Zone};
         ExportedLink,
         ExportedSite,
         ExportedHeldName,
+        ExportedLimits,
+        AccountLimits,
+        AccountLimitsDocument,
+        AccountLimitsMeta,
+        AccountLimitsWritten,
+        LimitedAmounts,
+        OwnLimits,
         ExportedEvent,
         ExportedActor,
         SignInChanges,

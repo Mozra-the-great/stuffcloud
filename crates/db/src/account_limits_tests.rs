@@ -1,0 +1,269 @@
+//! Tests of [`crate::account_limits`].
+
+use stuffcloud_core::Subdomain;
+use stuffcloud_core::etag::Condition;
+use stuffcloud_core::hosting::Visibility;
+use stuffcloud_core::scope::Scopes;
+use stuffcloud_core::session::{Role, UserKind};
+use stuffcloud_core::zone::{Domain, Zone};
+
+use super::*;
+use crate::{NewSite, SiteCreation, SiteHost, SiteName};
+
+const NOW: i64 = 1_800_000_000_000;
+/// 90 days, written out a second time.
+const HOLD: i64 = 7_776_000_000;
+
+struct Scene {
+    _dir: tempfile::TempDir,
+    db: Database,
+}
+
+fn ctx(dry_run: bool) -> WriteContext {
+    WriteContext {
+        now: NOW,
+        actor: Some("user:1/session".to_owned()),
+        dry_run,
+    }
+}
+
+fn login(text: &str) -> Login {
+    Login::parse(text).unwrap()
+}
+
+fn org() -> Domain {
+    Domain::parse("example.org").unwrap()
+}
+
+const fn sites(sites: u32) -> AccountLimits {
+    AccountLimits { sites: Some(sites) }
+}
+
+const INSTANCE: AccountLimits = AccountLimits { sites: None };
+
+impl Scene {
+    fn new() -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Database::open(&dir.path().join("limits.sqlite3")).unwrap();
+        let _ = db.migrate().unwrap();
+        for (name, kind) in [
+            ("alice", UserKind::Person),
+            ("bob", UserKind::Person),
+            ("deploy", UserKind::Service),
+        ] {
+            let _ = db.create_user(name, kind, Role::User, None, 1).unwrap();
+        }
+        let none = Preconditions::default();
+        let _ = db
+            .put_zone(&org(), &Zone::default(), None, &none, &ctx(false))
+            .unwrap();
+        Self { _dir: dir, db }
+    }
+
+    fn quotas(&self, sites_per_account: u32) {
+        let body = format!(r#"{{"sites_per_account":{sites_per_account}}}"#);
+        let none = Preconditions::default();
+        let _ = self
+            .db
+            .put("settings", "quotas", &body, &none, &ctx(false))
+            .unwrap();
+    }
+
+    fn of(&self, name: &str) -> LimitsOfAccount {
+        self.db.account_limits(&login(name), NOW).unwrap().unwrap()
+    }
+
+    fn put(&self, name: &str, limits: &AccountLimits, dry_run: bool) -> LimitsWrite {
+        let none = Preconditions::default();
+        self.db
+            .put_account_limits(&login(name), limits, &none, &ctx(dry_run))
+            .unwrap()
+    }
+
+    fn create(&self, owner: &str, name: &str) -> SiteCreation {
+        let user_id = self.of(owner).user_id;
+        let scopes = Scopes::parse(["sites:write"]).unwrap();
+        let host = if owner == "deploy" {
+            SiteHost::Token {
+                user_id,
+                scopes: &scopes,
+            }
+        } else {
+            SiteHost::Session { user_id }
+        };
+        self.db
+            .create_site(
+                &NewSite {
+                    zone: &org(),
+                    name: SiteName::Chosen(&Subdomain::parse(name).unwrap()),
+                    visibility: Visibility::Internal,
+                    app_host: "app.example.net",
+                },
+                &host,
+                &ctx(false),
+            )
+            .unwrap()
+    }
+
+    fn made(&self, owner: &str, name: &str) -> bool {
+        matches!(self.create(owner, name), SiteCreation::Created { .. })
+    }
+
+    fn delete(&self, name: &str) {
+        let name = Subdomain::parse(name).unwrap();
+        let _ = self
+            .db
+            .delete_site(&org(), &name, &ctx(false))
+            .unwrap()
+            .unwrap();
+    }
+}
+
+#[test]
+fn without_a_value_an_account_follows_the_instance() {
+    let scene = Scene::new();
+    let before = scene.of("alice");
+    assert_eq!((before.own, before.updated_at), (INSTANCE, None));
+    assert_eq!((before.sites, before.sites_used), (100, 0));
+    scene.quotas(2);
+    assert_eq!(scene.of("alice").sites, 2);
+    let _ = scene.put("alice", &sites(3), false);
+    scene.quotas(1);
+    assert_eq!(scene.of("alice").sites, 3);
+    assert_eq!(scene.of("bob").sites, 1);
+    // The value is taken away again, and nothing of it is left.
+    let _ = scene.put("alice", &INSTANCE, false);
+    scene.quotas(9);
+    let after = scene.of("alice");
+    assert_eq!(
+        (after.own, after.updated_at, after.sites),
+        (INSTANCE, None, 9)
+    );
+    let conn = scene.db.lock().unwrap();
+    let rows: i64 = conn
+        .query_row("SELECT count(*) FROM account_limits", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(rows, 0);
+}
+
+#[test]
+fn a_write_says_what_it_did_and_is_audited() {
+    let scene = Scene::new();
+    let skip = scene.db.audit_log().unwrap().len();
+    let LimitsWrite::Written {
+        change,
+        previous,
+        current,
+    } = scene.put("alice", &sites(5), true)
+    else {
+        panic!("not written");
+    };
+    assert_eq!(change, Change::Updated);
+    assert_eq!((&previous.own, previous.sites), (&INSTANCE, 100));
+    assert_eq!(
+        (&current.own, current.sites, current.updated_at),
+        (&sites(5), 5, Some(NOW))
+    );
+    // That was a dry run.
+    assert_eq!(scene.of("alice"), previous);
+    assert_eq!(scene.db.audit_log().unwrap().len(), skip);
+
+    let _ = scene.put("alice", &sites(5), false);
+    assert_eq!(scene.of("alice"), current);
+    assert!(matches!(
+        scene.put("alice", &sites(5), false),
+        LimitsWrite::Written { change: Change::Unchanged, previous, current }
+            if previous == current && current.own == sites(5)
+    ));
+    let _ = scene.put("alice", &sites(0), false);
+    let _ = scene.put("alice", &INSTANCE, false);
+    let _ = scene.put("alice", &INSTANCE, false);
+    let log = scene.db.audit_log().unwrap();
+    let id = current.user_id.to_string();
+    let rows: Vec<_> = log[skip..]
+        .iter()
+        .map(|row| {
+            assert_eq!(row.action, "user.site_limit_changed");
+            assert_eq!((row.kind.as_str(), &row.key), ("user", &id));
+            assert_eq!(row.actor.as_deref(), Some("user:1/session"));
+            (
+                row.before.as_deref().unwrap(),
+                row.after.as_deref().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(rows, [("instance", "5"), ("5", "0"), ("0", "instance")]);
+}
+
+#[test]
+fn a_write_names_the_version_it_is_based_on() {
+    let scene = Scene::new();
+    let etag = |name: &str| scene.of(name).etag();
+    let first = etag("alice");
+    assert_ne!(first, etag("bob"));
+    // What the account does changes no version.
+    assert!(scene.made("alice", "garden"));
+    assert_eq!(etag("alice"), first);
+    let based = Preconditions {
+        if_match: Some(Condition::parse(&format!("\"{first}\"")).unwrap()),
+        ..Preconditions::default()
+    };
+    let put = |limits: &AccountLimits| {
+        scene
+            .db
+            .put_account_limits(&login("alice"), limits, &based, &ctx(false))
+            .unwrap()
+    };
+    assert!(matches!(put(&sites(5)), LimitsWrite::Written { .. }));
+    assert_ne!(etag("alice"), first);
+    assert_eq!(put(&sites(6)), LimitsWrite::PreconditionFailed);
+    assert_eq!(scene.of("alice").own, sites(5));
+    assert_eq!(scene.put("nobody", &sites(5), false), LimitsWrite::NotFound);
+    assert_eq!(
+        scene.db.account_limits(&login("nobody"), NOW).unwrap(),
+        None
+    );
+}
+
+/// A limit counts for new sites only, for programs as for persons; the names held after a deletion count as well.
+#[test]
+fn a_limit_refuses_new_sites_and_takes_none() {
+    let scene = Scene::new();
+    scene.quotas(1);
+    for owner in ["alice", "deploy"] {
+        let name = |number: u32| format!("{owner}-{number}");
+        assert!(scene.made(owner, &name(1)));
+        assert_eq!(scene.create(owner, &name(2)), SiteCreation::TooManySites(1));
+        let _ = scene.put(owner, &sites(2), false);
+        assert!(scene.made(owner, &name(2)));
+        assert_eq!(scene.create(owner, &name(3)), SiteCreation::TooManySites(2));
+        let _ = scene.put(owner, &sites(0), false);
+        scene.delete(&name(1));
+        let now = scene.of(owner);
+        assert_eq!((now.sites, now.sites_used), (0, 2));
+        assert_eq!(scene.create(owner, &name(1)), SiteCreation::TooManySites(0));
+        // The end of the hold frees the place.
+        let later = scene.db.account_limits(&login(owner), NOW + HOLD);
+        assert_eq!(later.unwrap().unwrap().sites_used, 1);
+    }
+    assert!(scene.made("bob", "bob-1"));
+}
+
+#[test]
+fn settings_that_cannot_be_read_are_an_error() {
+    let scene = Scene::new();
+    let _ = scene
+        .db
+        .put(
+            "settings",
+            "quotas",
+            "{}",
+            &Preconditions::default(),
+            &ctx(false),
+        )
+        .unwrap();
+    assert!(matches!(
+        scene.db.account_limits(&login("alice"), NOW),
+        Err(DbError::Corrupt("the settings group quotas cannot be read"))
+    ));
+}

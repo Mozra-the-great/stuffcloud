@@ -13,6 +13,9 @@ use tower_http::catch_panic::CatchPanicLayer;
 use crate::access::{Declared, Endpoints};
 use crate::account_data::{EXPORT_PATH, export_account};
 use crate::account_deletion::{delete_account, delete_user};
+use crate::account_limits::{
+    OWN_LIMITS_PATH, USER_LIMITS_PATH, get_own_limits, get_user_limits, put_user_limits,
+};
 use crate::accounts::{
     ACCOUNT_PATH, LOGIN_PATH, PASSWORD_PATH, REGISTER_PATH, RESET_PATH, change_password,
     get_account, login, register, reset_password,
@@ -225,7 +228,19 @@ fn table(endpoints: Endpoints) -> Endpoints {
             write_settings,
             delete_tool_switches,
         );
-    token_table(oidc_table(passkey_table(endpoints)))
+    limits_table(token_table(oidc_table(passkey_table(endpoints))))
+}
+
+/// The routes of the limits of one account (SF53, ADR 0053). A limit is a number and gives no right, so a
+/// write needs no step-up.
+fn limits_table(endpoints: Endpoints) -> Endpoints {
+    let read_account = Requirement::Permit(Permission::new(Area::Account, Level::Read));
+    let read_users = Requirement::Permit(Permission::new(Area::AdminUsers, Level::Read));
+    let write_users = Requirement::Permit(Permission::new(Area::AdminUsers, Level::Write));
+    endpoints
+        .get(&v1(OWN_LIMITS_PATH), read_account, get_own_limits)
+        .get(&v1(USER_LIMITS_PATH), read_users, get_user_limits)
+        .put(&v1(USER_LIMITS_PATH), write_users, put_user_limits)
 }
 
 /// The routes of single sign-on (A-06, ADR 0043). A login is public like the one with a password. Linking and

@@ -58,6 +58,7 @@
 //! configuration made from all of them ([`caddy`]).
 
 pub mod account;
+pub mod account_limits;
 pub mod admin_account;
 pub mod api_token;
 pub mod audit;

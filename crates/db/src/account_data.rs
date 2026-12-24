@@ -14,7 +14,9 @@
 //! the one part without a fixed bound.
 
 use rusqlite::{Connection, OptionalExtension, params};
+use stuffcloud_core::account_limits::AccountLimits;
 
+use crate::account_limits::own_limits;
 use crate::admin_accounts::read_details;
 use crate::audit_log::{AUDIT_PAGE_SPAN, AuditPage, COLUMNS, entry};
 use crate::auth::{USER_KIND, actor, audit, read_user};
@@ -67,6 +69,15 @@ use Column::{Instance, Internal, Others, Secret, Shown};
 /// - Something about a person in a column that is listed already: `resources.body`, a new `credentials.kind`, a new name
 ///   in `instance_state`. No schema changes, so no test fails.
 pub const TABLES: &[StoredTable] = &[
+    StoredTable {
+        name: "account_limits",
+        columns: &[
+            ("user_id", Internal),
+            ("sites", Shown),
+            ("updated_at", Shown),
+        ],
+        rows: Some("user_id = ?1"),
+    },
     StoredTable {
         name: "api_tokens",
         columns: &[
@@ -436,6 +447,10 @@ pub struct AccountData {
     pub sites: Vec<Site>,
     /// The names of deleted sites that only this account can take.
     pub held_names: Vec<HeldName>,
+    /// The limits an admin set for this account.
+    pub limits: AccountLimits,
+    /// When they were set last; `None` without any.
+    pub limits_changed_at: Option<i64>,
     /// The domains of the zones that name this account among those who may host.
     pub hosting_zones: Vec<String>,
     /// The id the audit rows of this export lie before: where [`Database::account_audit_page`] starts.
@@ -501,6 +516,7 @@ fn valid(conn: &Connection, sql: &str, user_id: i64, now: i64) -> Result<Vec<Val
 
 fn read(conn: &Connection, user_id: i64, now: i64) -> Result<AccountData, DbError> {
     let password = credential_times(conn, user_id, "password")?;
+    let (limits, limits_changed_at) = own_limits(conn, user_id)?;
     Ok(AccountData {
         account: read_details(conn, user_id)?,
         password_set_at: password.map(|(set_at, _used)| set_at),
@@ -528,6 +544,8 @@ fn read(conn: &Connection, user_id: i64, now: i64) -> Result<AccountData, DbErro
         .pop(),
         sites: sites::sites_of(conn, user_id)?,
         held_names: sites::names_held_for(conn, user_id, now)?,
+        limits,
+        limits_changed_at,
         hosting_zones: zones::zones_naming(conn, user_id)?,
         audit_before: conn.query_row(
             "SELECT COALESCE(MAX(id), 0) + 1 FROM audit_log",

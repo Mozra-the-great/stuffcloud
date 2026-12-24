@@ -100,6 +100,7 @@ const SHOWN: ReadonlySet<string> = new Set([
   'GET /account/passkeys',
   'GET /account/identities',
   'GET /account/sign-in-changes',
+  'GET /account/limits',
 ]);
 
 export function fakeServer(): FakeServer {

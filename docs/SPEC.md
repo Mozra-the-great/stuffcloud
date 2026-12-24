@@ -362,7 +362,7 @@ Authentication
   three per kind and hour, no secret, nothing that acts), and the account page lists the last ones, with or without
   mail (`GET /api/v1/account/sign-in-changes`; `stuffcloud-app sign-in-changes <login>` on the host). The change never waits for the mail, and a mail that waits for a retry holds up nobody else's.
 - **OIDC** (A-06, ADR 0043, set-up in `docs/OIDC.md`; the login page and `/login/oidc` are built, the account page for linking and the settings page follow), generic, with **authentik as the primary and
-  only tested provider**. Authorization code with PKCE; a person is issuer and subject, never an e-mail address or a name; ID
+  only tested provider** (a real one in the CI job `authentik`). Authorization code with PKCE; a person is issuer and subject, never an e-mail address or a name; ID
   tokens signed with RS256 or ES256; every endpoint on the origin of the issuer. In the homelab OIDC is the preferred login.
   Roles can come from group claims (configurable mapping, e.g. `stuffcloud-admins` -> admin), set at every login through
   the provider. Local accounts stay available, and one usable local admin always remains. Every login that fails is the same `401`,

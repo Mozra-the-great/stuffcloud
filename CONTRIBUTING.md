@@ -90,7 +90,7 @@ and fails on a survivor, on a mutant without any test, and on an empty run.
   comment says why it is equivalent.
 - **Scope:** every `scripts/ci/*.py` except the tests and `conftest.py`. `dev_stack_smoke.py` drives a
   running Docker stack and is not mutated (the CI job `dev-stack` runs it for real; importing it also
-  patches `socket.getaddrinfo`). `check_container_hardening.py` is mutated completely: its Docker calls
+  patches `socket.getaddrinfo`), and so is `authentik_login.py` (CI job `authentik`). `check_container_hardening.py` is mutated completely: its Docker calls
   all go through `run`, which the tests replace by a recorder, so no Docker is needed.
 - **Layout:** the helpers find the repository from their own location, so `pyproject.toml`
   (`[tool.mutmut]`) copies the files the tests read into `mutants/` (`also_copy`). A new helper or a

@@ -14,7 +14,7 @@ provider; others work when they meet the [requirements](#what-the-provider-must-
 |---|---|
 | Client type | confidential (with a secret); a public client works too, with PKCE alone |
 | Redirect URI | `https://app.example.com/login/oidc`, exactly: your `STUFFCLOUD_APP_URL` and `/login/oidc`, strict matching |
-| Grant | authorization code; PKCE with `S256` |
+| Grant | authorization code; PKCE with `S256`. authentik has a list of grant types for each provider: "Authorization Code" has to be in it, and a provider made through its API or a blueprint starts with an empty list |
 | Signing key | an RSA key of 2048 to 4096 bits (`RS256`) or a P-256 key (`ES256`). Without one authentik signs with the client secret (`HS256`), which is refused |
 | Subject (`sub`) | a fixed id that is never given to somebody else, see [below](#which-id-the-provider-sends). In authentik the subject mode "Based on the Hashed User ID" (the default) or "Based on user UUID" |
 | Scopes | `openid`, and `profile` and `email` for the login name and the address |
@@ -111,7 +111,8 @@ the second factor) where you find it without the provider. On the host, `stuffcl
 - The server reaches the provider itself, within seconds. No proxy is used.
 - Its certificate is trusted by the system of the container. For a certificate authority of your own, mount its
   certificate together with the public ones and point `SSL_CERT_FILE` at the file.
-- For a step-up through the provider it says `auth_time` and honours `prompt=login`.
+- For a step-up through the provider it says `auth_time` and asks for the password again when the request says `prompt=login` and
+  `max_age=60`. Whoever logged in there within the last minute may not be asked.
 - The clocks agree within a minute.
 
 ## When a key of the provider is no longer to be trusted
@@ -120,6 +121,22 @@ The app keeps the signing keys in memory for up to 60 minutes. A new key is foun
 accepted until the keys are read again. When a key was stolen, change it at the provider and then **restart the app**: it keeps no
 key on disk and reads them again at the next login. Sessions that were started with a false token go on; end them by disabling the account,
 or by a password reset.
+
+## Test against a real authentik
+
+The CI job `authentik` logs people in through a real authentik on every pull request: the set-up above, a taken login name, groups and
+roles, a step-up, a changed client secret, and the login with a password while authentik is stopped. On your own machine it needs Docker
+with the compose plugin, Python 3.11 and `openssl`, about 2 GB of memory and the free port 8443. It is no part of the development stack:
+
+```sh
+python3 scripts/ci/authentik_login.py prepare                     # secrets and a certificate for this run, in /secrets
+docker compose -f compose.authentik.yml up --build --wait
+python3 scripts/ci/authentik_login.py check                       # once for each start: the first login is part of it
+docker compose -f compose.authentik.yml down --volumes
+```
+
+`docker/authentik/blueprints/provider.yaml` is the provider of this guide as an authentik blueprint. The containers have no way
+out of the machine, and all their data is in memory.
 
 ## When a login fails
 

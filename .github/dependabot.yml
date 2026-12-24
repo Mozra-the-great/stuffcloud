@@ -116,7 +116,8 @@ updates:
       - dependency-name: "rust"
         update-types: ["version-update:semver-minor", "version-update:semver-patch"]
 
-  # compose.dev.yml images (one PR per image, so a failure maps to one update)
+  # Images of compose.dev.yml and compose.authentik.yml (one PR per image, so a failure maps to one update).
+  # The CI job `authentik` logs people in with a proposed authentik before anybody merges it.
   - package-ecosystem: "docker-compose"
     directory: "/"
     schedule:

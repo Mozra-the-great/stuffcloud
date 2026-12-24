@@ -97,7 +97,10 @@ signs in wait in the database and survive a restart.
 The bootstrap file is applied once: run `docker compose -f compose.dev.yml down --volumes` to see a
 changed one.
 
-**Secrets entered through the API** (ADR 0010, optional). With a secrets key the SMTP password can be
+**Single sign-on** (ADR 0043, optional): log in with accounts of your own OpenID provider, the settings group `oidc`.
+How to set it up: [docs/OIDC.md](docs/OIDC.md).
+
+**Secrets entered through the API** (ADR 0010, optional). With a secrets key the SMTP password and the client secret of `oidc` can be
 sent as `{"value": "..."}`: it is stored encrypted and never shown again (`GET` answers
 `{"stored": true}`). Without a key only references work. The same key encrypts the secrets of the
 authenticator apps (TOTP) of all accounts; without one they are stored in plain text, and the app

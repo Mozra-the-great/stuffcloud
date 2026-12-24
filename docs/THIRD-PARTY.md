@@ -11,7 +11,7 @@ same gates but not listed. WASM modules, ML models, fonts and data files that
 come from neither package manager are in
 [`THIRD-PARTY-ASSETS.md`](THIRD-PARTY-ASSETS.md).
 
-## Rust (327)
+## Rust (329)
 
 | Name | Version | License | Source |
 |---|---|---|---|
@@ -287,6 +287,7 @@ come from neither package manager are in
 | tracing-core | 0.1.36 | MIT | [crates.io](https://crates.io/crates/tracing-core/0.1.36) |
 | tracing-serde | 0.2.0 | MIT | [crates.io](https://crates.io/crates/tracing-serde/0.2.0) |
 | tracing-subscriber | 0.3.24 | MIT | [crates.io](https://crates.io/crates/tracing-subscriber/0.3.24) |
+| try-lock | 0.2.5 | MIT | [crates.io](https://crates.io/crates/try-lock/0.2.5) |
 | typenum | 1.20.1 | MIT OR Apache-2.0 | [crates.io](https://crates.io/crates/typenum/1.20.1) |
 | unicode-ident | 1.0.27 | (MIT OR Apache-2.0) AND Unicode-3.0 | [crates.io](https://crates.io/crates/unicode-ident/1.0.27) |
 | unicode-normalization | 0.1.26 | (MIT OR Apache-2.0) AND Unicode-3.0 | [crates.io](https://crates.io/crates/unicode-normalization/0.1.26) |
@@ -300,6 +301,7 @@ come from neither package manager are in
 | uuid | 1.30.0 | Apache-2.0 OR MIT | [crates.io](https://crates.io/crates/uuid/1.30.0) |
 | valuable | 0.1.1 | MIT | [crates.io](https://crates.io/crates/valuable/0.1.1) |
 | vcpkg | 0.2.15 | MIT/Apache-2.0 | [crates.io](https://crates.io/crates/vcpkg/0.2.15) |
+| want | 0.3.2 | MIT | [crates.io](https://crates.io/crates/want/0.3.2) |
 | wasi | 0.11.1+wasi-snapshot-preview1 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT | [crates.io](https://crates.io/crates/wasi/0.11.1+wasi-snapshot-preview1) |
 | wasm-bindgen | 0.2.130 | MIT OR Apache-2.0 | [crates.io](https://crates.io/crates/wasm-bindgen/0.2.130) |
 | wasm-bindgen-macro | 0.2.130 | MIT OR Apache-2.0 | [crates.io](https://crates.io/crates/wasm-bindgen-macro/0.2.130) |

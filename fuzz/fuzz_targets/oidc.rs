@@ -6,7 +6,8 @@
 //! - accepted settings are valid and survive their canonical form, which shows no typed secret;
 //! - an accepted provider names the configured issuer and keeps every endpoint on its origin;
 //! - an accepted token has the issuer, the audience and the nonce of this login and its times are right;
-//! - without the signature nothing is accepted.
+//! - without the signature nothing is accepted;
+//! - an accepted answer that a browser brought back is short and printable.
 #![no_main]
 
 use std::sync::LazyLock;
@@ -17,8 +18,10 @@ use libfuzzer_sys::fuzz_target;
 use p256::ecdsa::signature::Signer as _;
 use p256::ecdsa::{Signature, SigningKey};
 use serde_json::{Value, json};
-use stuffcloud_core::body::{Writable, canonical, parse_writable};
+use stuffcloud_core::account::Login;
+use stuffcloud_core::body::{Writable, canonical, parse_action, parse_writable};
 use stuffcloud_core::oidc::{Oidc, ProviderUrl, login_name};
+use stuffcloud_core::oidc_login::{MAX_CODE_LEN, ProviderAccountRequest, ProviderAnswer};
 use stuffcloud_core::secret::SecretField;
 use stuffcloud_core::token::Token;
 use stuffcloud_oidc::{
@@ -136,6 +139,24 @@ fn check_header(header: &[u8]) {
     }
 }
 
+fn check_answer(bytes: &[u8]) {
+    if let Ok(answer) = parse_action::<ProviderAnswer>(bytes) {
+        assert!(Token::parse(answer.state.as_bytes()).is_ok());
+        assert!((1..=MAX_CODE_LEN).contains(&answer.code.len()));
+        for text in [Some(&answer.code), answer.iss.as_ref()]
+            .into_iter()
+            .flatten()
+        {
+            assert!(text.bytes().all(|byte| (0x20..0x7f).contains(&byte)));
+        }
+        assert_eq!(format!("{answer:?}"), "ProviderAnswer { .. }");
+    }
+    if let Ok(request) = parse_action::<ProviderAccountRequest>(bytes) {
+        assert!(Token::parse(request.ticket.as_bytes()).is_ok());
+        assert!(Login::parse(&request.login).is_ok());
+    }
+}
+
 fuzz_target!(|data: &[u8]| {
     let Some((reader, rest)) = data.split_first() else {
         return;
@@ -163,6 +184,7 @@ fuzz_target!(|data: &[u8]| {
                 }
             }
         }
+        6 => check_answer(rest),
         _ => check_settings(data),
     }
 });

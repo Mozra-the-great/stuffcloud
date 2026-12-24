@@ -55,7 +55,7 @@ fn put(db: &Database, key: &str, zone: &Zone) -> ZoneWrite {
 fn written(outcome: ZoneWrite) -> Written {
     match outcome {
         ZoneWrite::Written(written) => *written,
-        other => panic!("refused: {other:?}"),
+        _ => panic!("the write was refused"),
     }
 }
 
@@ -78,7 +78,7 @@ fn listed(found: &StrandedSites) -> Vec<(Stranding, &str, Visibility)> {
 fn stranded_by(outcome: ZoneWrite) -> StrandedSites {
     match outcome {
         ZoneWrite::Stranded(found) => found,
-        other => panic!("not refused for its sites: {other:?}"),
+        _ => panic!("not refused for its sites"),
     }
 }
 

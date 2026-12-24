@@ -132,6 +132,7 @@ export const ACCOUNT_PAGES: readonly string[] = [
   '/admin/mail',
   '/admin/secrets',
   '/admin/reserved-names',
+  '/admin/zones',
   '/admin/service-accounts',
   '/admin/tokens',
   '/admin/token-limits',
@@ -149,6 +150,8 @@ const TOKEN_CALL = /^\/api\/v1\/admin\/users\/[a-z0-9._-]+\/tokens\/[a-z0-9._-]+
 const TOKENS_CALL = /^\/api\/v1\/admin\/users\/[a-z0-9._-]+\/tokens$/;
 /** One service account. */
 const SERVICE_ACCOUNT = /^\/api\/v1\/admin\/service-accounts\/[a-z0-9._-]+$/;
+/** One zone (#46). */
+const ZONE = /^\/api\/v1\/zones\/[a-z0-9.-]+$/;
 /** The own API tokens, one of them and its rotation, and the page of them (#418). */
 const OWN_TOKENS = /^\/api\/v1\/tokens(?:\/[a-z0-9._-]+(?:\/rotate)?)?$/;
 const OWN_TOKENS_PAGE = '/account/tokens';
@@ -200,6 +203,7 @@ function isDryRun(request: RecordedRequest, { pathname, search }: URL, page: URL
         pathname === REWRAP ||
         PERSON.test(pathname) ||
         SERVICE_ACCOUNT.test(pathname) ||
+        ZONE.test(pathname) ||
         TOKENS_CALL.test(pathname) ||
         TOKEN_CALL.test(pathname)
     : page.pathname === OWN_TOKENS_PAGE && OWN_TOKENS.test(pathname);
@@ -320,7 +324,7 @@ function exempt(request: RecordedRequest, url: URL, navigations: Navigations): b
  * The exemption for the account pages (#141, ADR 0028): a `fetch` of a page whose own address is one of
  * `ACCOUNT_PAGES`, to `/api/v1/…` of the same origin, without a query string (an admin page may add
  * exactly `?dry_run=true` to a write of a settings group, of the stored secrets, of one account or of its API
- * tokens, the page of the own tokens the same to a write of those, `isDryRun`, and the pages of the accounts
+ * tokens or of a zone, the page of the own tokens the same to a write of those, `isDryRun`, and the pages of the accounts
  * and of the audit log may filter their list, `isListSearch`). It may
  * be a write with a body. A tool page, a frame inside one, the service worker, another origin, another path and a query
  * string stay violations, and a watched file must not be in such a request either.

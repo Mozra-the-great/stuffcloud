@@ -69,6 +69,9 @@ export const en = {
   'admin.names.tooMany': 'These are too many names. At most 1000 are possible.',
   'admin.names.reset':
     'Then only the names stuffcloud reserves itself are taken. The list is deleted.',
+  'admin.zones.title': 'Zones',
+  'admin.zones.about':
+    'The domains sites are hosted on: who may host there, and who can see the sites.',
   'admin.tokens.title': 'Limits of API tokens',
   'admin.tokens.about': 'How long an API token with admin rights can live.',
   'admin.tokens.days': 'Longest life in days',
@@ -438,6 +441,9 @@ export const de: Readonly<Record<keyof typeof en, Message>> = {
   'admin.names.tooMany': 'Das sind zu viele Namen. Höchstens 1000 sind möglich.',
   'admin.names.reset':
     'Dann sind nur noch die Namen vergeben, die stuffcloud selbst reserviert. Die Liste wird gelöscht.',
+  'admin.zones.title': 'Zonen',
+  'admin.zones.about':
+    'Die Domains, auf denen Seiten liegen: wer dort etwas veröffentlichen darf, und wer es sehen kann.',
   'admin.tokens.title': 'Grenzen für API-Tokens',
   'admin.tokens.about': 'Wie lange ein API-Token mit Admin-Rechten leben kann.',
   'admin.tokens.days': 'Längste Lebensdauer in Tagen',

@@ -13,8 +13,8 @@ import type { SecretProblem, SettingsApi } from './settings.ts';
 export type { FieldErrors };
 
 /** One line of a settings group in words. */
-export interface Row {
-  readonly label: AdminKey;
+export interface Row<Label = AdminKey> {
+  readonly label: Label;
   readonly text: string;
 }
 

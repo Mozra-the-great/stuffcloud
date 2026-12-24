@@ -31,7 +31,6 @@ export function baseOptions() {
     reporters: ['clear-text', 'progress', 'html', 'json'],
     htmlReporter: { fileName: 'reports/mutation/mutation.html' },
     jsonReporter: { fileName: 'reports/mutation/mutation.json' },
-    incrementalFile: 'reports/mutation/stryker-incremental.json',
   };
 }
 

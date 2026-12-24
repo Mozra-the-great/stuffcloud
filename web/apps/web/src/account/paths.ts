@@ -8,6 +8,8 @@ import { normalisePath } from '../app/router/match.ts';
 /** The account of the signed-in person; asks for a sign-in when there is none. */
 export const ACCOUNT_PATH = '/account';
 export const LOGIN_PATH = '/login';
+/** The page a provider of single sign-on sends the browser back to; the server builds the address too (`redirect_uri`). */
+export const PROVIDER_PATH = `${LOGIN_PATH}/oidc`;
 /** The address of the invitation links (`#invitation=`). */
 export const REGISTER_PATH = '/register';
 /** The address of the reset links (`#token=`), and the place to ask for one. */
@@ -28,7 +30,9 @@ const BASE = 'http://app.invalid';
 /** Whether the header entry is the current one: the pages of this module and everything of the account and the admin area. */
 export function isAccountArea(path: string): boolean {
   return (
-    [LOGIN_PATH, REGISTER_PATH, RESET_PATH, ACCOUNT_PATH, ADMIN_PATH].includes(path) ||
+    [LOGIN_PATH, PROVIDER_PATH, REGISTER_PATH, RESET_PATH, ACCOUNT_PATH, ADMIN_PATH].includes(
+      path,
+    ) ||
     path.startsWith(`${ACCOUNT_PATH}/`) ||
     path.startsWith(`${ADMIN_PATH}/`)
   );
@@ -43,7 +47,7 @@ export function loginPath(path: string): string {
  * Where to go after a sign-in: the `next` of the query when it is a path of this app, else the account
  * page. The value comes from the address bar, so anybody can write it: it is resolved like the browser
  * would, and anything that ends at another host (`https://…`, `//host`, `/\host`, a tab or newline in
- * between, dot segments that leave `//host` behind) or at the login page itself is dropped.
+ * between, dot segments that leave `//host` behind) or at the login page itself, or the page a provider sends people back to, is dropped.
  */
 export function returnPath(query: URLSearchParams): string {
   const next = String(query.get(NEXT));
@@ -59,7 +63,7 @@ export function returnPath(query: URLSearchParams): string {
   if (
     url.origin !== BASE ||
     url.pathname.startsWith('//') ||
-    normalisePath(url.pathname) === LOGIN_PATH
+    [LOGIN_PATH, PROVIDER_PATH].includes(normalisePath(url.pathname))
   ) {
     return ACCOUNT_PATH;
   }

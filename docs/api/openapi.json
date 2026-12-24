@@ -4336,7 +4336,7 @@
             }
           },
           "422": {
-            "description": "Invalid fields, or the login name is taken: the ticket works for four more names",
+            "description": "Invalid fields, or the login name is taken (code taken): the ticket works for four more names",
             "content": {
               "application/problem+json": {
                 "schema": {

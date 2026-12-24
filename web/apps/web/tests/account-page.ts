@@ -21,6 +21,7 @@ export interface Opened {
 export function open(
   page:
     | 'login'
+    | 'provider'
     | 'account'
     | 'register'
     | 'reset'

@@ -971,6 +971,7 @@ async fn a_name_that_cannot_be_had_is_asked_for() {
             .await
             .problem(422, "validation-failed");
         assert_eq!(problem["errors"][0]["pointer"], "/login");
+        assert_eq!(problem["errors"][0]["code"], "taken");
         assert_eq!(problem["errors"][0]["detail"], "this login name is taken");
     }
     let made = choose(&begun.headers, "alice-2").await;

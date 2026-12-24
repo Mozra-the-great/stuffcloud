@@ -117,6 +117,7 @@ export const API_PREFIX = '/api/v1/';
  */
 export const ACCOUNT_PAGES: readonly string[] = [
   '/login',
+  '/login/oidc',
   '/register',
   '/password-reset',
   '/account',
@@ -219,6 +220,15 @@ const LOGIN_QUERIES: ReadonlySet<string> = new Set(
   ACCOUNT_PAGES.map((path) => `?next=${encodeURIComponent(path)}`),
 );
 
+/** The page a provider of single sign-on sends the browser back to, and what it may put in the address, each at most once. */
+const PROVIDER_PAGE = '/login/oidc';
+const PROVIDER_ANSWER: Readonly<Record<string, RegExp>> = {
+  state: /^[0-9a-f]{64}$/,
+  code: /^[A-Za-z0-9_-]{1,64}$/,
+  iss: /^https:\/\/id\.example\.com\/$/,
+  error: /^[a-z_]{1,32}$/,
+};
+
 /** The page that lists the tools; its address may have the category filter as its query string. */
 const TOOLS_PAGE = '/tools';
 
@@ -231,7 +241,8 @@ const CATEGORY_QUERY = '?category=';
  * deep link of the filtered list sends that address as a document request; a value from a fixed
  * list of seven words cannot carry what a person put into a tool. Anything else, a second
  * parameter, another path or an unknown value, is not an address of the app. The same goes for the
- * login page: `/login?next=<page>` with `<page>` one of `ACCOUNT_PAGES`, percent-encoded.
+ * login page: `/login?next=<page>` with `<page>` one of `ACCOUNT_PAGES`, percent-encoded, and for the way back from
+ * a provider (`PROVIDER_ANSWER`): that address is written by the provider, never by a page.
  */
 export function isAppAddress(url: URL): boolean {
   if (url.search === '') {
@@ -239,6 +250,9 @@ export function isAppAddress(url: URL): boolean {
   }
   if (url.pathname === '/login') {
     return LOGIN_QUERIES.has(url.search);
+  }
+  if (url.pathname === PROVIDER_PAGE) {
+    return hasOnly(url, PROVIDER_ANSWER);
   }
   if (url.pathname !== TOOLS_PAGE || !url.search.startsWith(CATEGORY_QUERY)) {
     return false;

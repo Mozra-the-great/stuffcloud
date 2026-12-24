@@ -4,8 +4,9 @@ People can log in with an account of your own identity provider. [authentik](htt
 provider; others work when they meet the [requirements](#what-the-provider-must-do). Why it is built the way it is:
 [ADR 0043](adr/0043-oidc-login.md). All names below are examples.
 
-> The web pages for this (the button, the callback page `/login/oidc`, the settings page) are the next step of
-> [#36](https://github.com/Mozra-the-great/stuffcloud/issues/36). Until they are there, leave it off.
+> The login page has the button, `/login/oidc` finishes the login. Linking and unlinking on the account page, the step-up
+> through the provider and the settings page are the next step of
+> [#36](https://github.com/Mozra-the-great/stuffcloud/issues/36); until then the API does them.
 
 ## 1. Set up the provider
 
@@ -98,7 +99,7 @@ the second factor) where you find it without the provider. On the host, `stuffcl
 
 ## When a login fails
 
-People see one message whatever is wrong. The log (target `stuffcloud::security`) has the reason:
+People see one message whatever is wrong with the answer of the provider. The log (target `stuffcloud::security`) has the reason:
 
 | Reason | Look at |
 |---|---|

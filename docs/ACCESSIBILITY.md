@@ -133,6 +133,10 @@ key (WCAG 2.1.4); the one global shortcut uses a modifier.
   the other ways (the password, a recovery code, "Cancel") can still be used; they close the prompt and take the focus. Afterwards the focus is back on the
   button, and the alert region says what happened and what to do next. Where the browser has no passkeys a text stands in the place of the
   button. The buttons of the list name the passkey ("Remove Laptop").
+- **Sign-in through a provider** (`/login`, `/login/oidc`): the button on the login page keeps the focus when something goes wrong, and a
+  status text says that the page is on its way. The page people come back to is busy until there is an answer; one alert region says
+  how it ended and what to do next, and there is always a link back to the sign-in. The choice of a login name takes the focus to its
+  heading, a refused name to the field, its end to the title; a button that goes away gives the focus to the title.
 - **Own API tokens** (`/account/tokens`): built like the pages with a list of the admin area below. The buttons of a row name the token, the
   rights are words and not scopes, and what goes with a token is a table in the question.
 - **Admin area** (`/admin/...`): the question before a reset, the conflict with a change of somebody else and the way back to the

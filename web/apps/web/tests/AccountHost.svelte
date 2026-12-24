@@ -7,6 +7,7 @@
   import PasswordReset from '../src/account/pages/PasswordReset.svelte';
   import Register from '../src/account/pages/Register.svelte';
   import Passkeys from '../src/account/passkeys/Passkeys.svelte';
+  import ProviderReturn from '../src/account/provider/Return.svelte';
   import SecondFactor from '../src/account/second-factor/SecondFactor.svelte';
   import Tokens from '../src/account/tokens/Tokens.svelte';
   import Admin from '../src/admin/Admin.svelte';
@@ -20,6 +21,7 @@
   interface Props {
     page:
       | 'login'
+      | 'provider'
       | 'account'
       | 'register'
       | 'reset'
@@ -52,6 +54,8 @@
 <main>
   {#if page === 'login'}
     <Login {session} params={{}} query={new URLSearchParams(query)} />
+  {:else if page === 'provider'}
+    <ProviderReturn {session} />
   {:else if page === 'register'}
     <Register {session} />
   {:else if page === 'reset'}

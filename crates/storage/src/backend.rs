@@ -99,7 +99,8 @@ pub trait StorageBackend: Send + Sync {
     /// Errors: [`StorageError::DraftNotFound`].
     fn delete<'a>(&'a self, draft: &'a DraftId, path: &'a SafeRelPath) -> BoxFuture<'a, ()>;
 
-    /// Deletes a draft with all its files; one that is not there is no error.
+    /// Deletes a draft with all its files; one that is not there is no error. Never touches a site, also not
+    /// after a publish of the draft that failed. After an error the draft may still be there.
     fn discard<'a>(&'a self, draft: &'a DraftId) -> BoxFuture<'a, ()>;
 
     /// Makes the draft the site, in one step, instead of what was served there. The draft is gone
@@ -144,13 +145,26 @@ pub trait StorageBackend: Send + Sync {
     /// Errors: [`StorageError::DraftNotFound`], [`StorageError::SiteNotFound`], [`StorageError::Foreign`].
     fn usage<'a>(&'a self, tree: &'a Tree) -> BoxFuture<'a, Usage>;
 
-    /// The ids of all drafts, sorted. What the database does not know is a leftover: discard it.
+    /// The ids of all drafts, sorted, to find leftovers: drafts the database does not know.
+    ///
+    /// **Whoever deletes by comparing two lists can delete what was made in between**, so:
+    ///
+    /// - List the store first, then read the database. The other way round, a draft that came into being between
+    ///   the two looks like a leftover.
+    /// - Write the intention into the database before the call here: the id before [`create`](Self::create) and
+    ///   [`unpublish`](Self::unpublish), the site before [`publish`](Self::publish). Then nothing in use is
+    ///   unknown.
+    /// - Delete only what was unknown for a while, in more than one comparison.
+    /// - Never delete many at once: when much is unknown, the database is the wrong one. After an older
+    ///   copy of it was restored, everything newer looks like a leftover. Stop and ask the operator.
     fn drafts(&self) -> BoxFuture<'_, Vec<DraftId>>;
 
-    /// All published sites, sorted. What the database does not know is a leftover: remove it.
+    /// All published sites, sorted, to find leftovers: sites the database does not know. The rules of
+    /// [`drafts`](Self::drafts) hold here all the more, because a removed site does not come back.
     fn sites(&self) -> BoxFuture<'_, Vec<SiteKey>>;
 
-    /// Deletes what replaced and removed sites and interrupted operations left behind. Safe at any
-    /// time; has to run regularly, because the files of a replaced site stay for a moment.
+    /// Deletes what replaced and removed sites and interrupted operations left behind, and reports what
+    /// cannot be deleted. Safe at any time; has to run regularly, because the files of a replaced site stay for a
+    /// moment, and because what is remembered about a draft goes here when nobody uses it any more.
     fn sweep(&self) -> BoxFuture<'_, ()>;
 }

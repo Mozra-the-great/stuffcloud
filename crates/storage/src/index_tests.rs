@@ -178,3 +178,107 @@ proptest! {
         }
     }
 }
+
+/// Names as an upload can have them: any character, more of those that have a case or a decomposed form.
+fn name() -> impl Strategy<Value = String> {
+    let special = "aA\u{e9}\u{c9}\u{df}\u{1e9e}\u{130}\u{131}\u{3c3}\u{3c2}\u{3a3}\u{1fb3}\u{1f80}\u{390}\u{149}\u{1f0}\u{fb01}\u{ac00}\u{301}\u{307}\u{323}\u{345}\u{13a0}\u{ab70}";
+    let special: Vec<char> = special.chars().collect();
+    let character = prop_oneof![
+        2 => proptest::sample::select(special),
+        1 => any::<char>(),
+    ];
+    proptest::collection::vec(character, 1..12)
+        .prop_map(String::from_iter)
+        .prop_filter("no single name", |name| {
+            !name.contains('/') && SafeRelPath::parse(name).is_ok()
+        })
+}
+
+/// Other spellings of a name: composed, decomposed, and in the other case.
+///
+/// The case is changed in the decomposed name, as Unicode says for a comparison without case (D145): the capital
+/// of a composed letter with an iota below it has the next accent on the iota, which is another name.
+fn spellings(name: &str) -> [String; 6] {
+    let name: String = name.nfd().collect();
+    let (upper, lower) = (name.to_uppercase(), name.to_lowercase());
+    [
+        name.nfc().collect(),
+        name.nfd().collect(),
+        upper.nfc().collect(),
+        upper.nfd().collect(),
+        lower.nfc().collect(),
+        lower.nfd().collect(),
+    ]
+}
+
+/// Every single character, so that nothing depends on what is drawn below.
+#[test]
+fn every_character_is_equal_to_itself_in_the_other_case_and_form() {
+    let mut compared = 0_u32;
+    for character in '\0'..=char::MAX {
+        // Most have neither another case nor another form; to compare them with themselves only takes time.
+        if character.to_uppercase().eq([character])
+            && character.to_lowercase().eq([character])
+            && [character].into_iter().nfd().eq([character])
+            && [character].into_iter().nfc().eq([character])
+        {
+            continue;
+        }
+        compared += 1;
+        let name = character.to_string();
+        for other in spellings(&name) {
+            assert_eq!(folded(&other), folded(&name), "{character:?} {other:?}");
+        }
+    }
+    // More than the 11 172 syllables of Hangul alone.
+    assert!(compared > 12_000, "{compared}");
+}
+
+proptest! {
+    // Whatever two spellings of a name are, a draft holds one file for them, and says so.
+    #[test]
+    fn spellings_of_one_name_never_make_two_files(first in name(), below in name()) {
+        let mut index = Index::default();
+        let there = path(&first);
+        index.insert(&there, 1, Limits::NONE).unwrap();
+        for other in spellings(&first) {
+            // In another case it may be a name no upload can have.
+            let Ok(other) = SafeRelPath::parse(&other) else {
+                continue;
+            };
+            match index.with(&other, 2, Limits::NONE) {
+                Ok(usage) => {
+                    prop_assert_eq!(&other, &there);
+                    prop_assert_eq!(usage.files, 1);
+                    prop_assert_eq!(usage.bytes, 2);
+                }
+                Err(StorageError::Collision { existing }) => {
+                    prop_assert_ne!(&other, &there);
+                    prop_assert_eq!(existing.as_str(), there.as_str());
+                }
+                Err(error) => prop_assert!(false, "{error:?}"),
+            }
+            // Nor a directory next to the file.
+            let inner = path(&format!("{}/{below}", other.as_str()));
+            let refused = matches!(
+                index.with(&inner, 0, Limits::NONE),
+                Err(StorageError::Collision { existing }) if existing == there.as_str()
+            );
+            prop_assert!(refused);
+        }
+        prop_assert_eq!(index.remove(&there), Some(0));
+        prop_assert_eq!(index.usage(), Usage::default());
+    }
+
+    // Names that differ in more than case and form are two files.
+    #[test]
+    fn other_names_make_two_files(first in name(), second in name()) {
+        prop_assume!(folded(&first) != folded(&second));
+        let mut index = Index::default();
+        index.insert(&path(&first), 1, Limits::NONE).unwrap();
+        index.insert(&path(&second), 2, Limits::NONE).unwrap();
+        prop_assert_eq!(index.usage(), Usage { bytes: 3, files: 2, folders: 0 });
+        prop_assert_eq!(index.size(&path(&first)), Some(1));
+        prop_assert_eq!(index.size(&path(&second)), Some(2));
+    }
+}

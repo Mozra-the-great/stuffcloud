@@ -17,7 +17,7 @@ WORKFLOW = pathlib.Path(__file__).resolve().parents[2] / ".github" / "workflows"
 SPLIT = "stuffcloud-db"
 
 
-def test_job(workflow: str) -> str:
+def rust_test_job(workflow: str) -> str:
     """The text of the job `test`, without its comments."""
     match = re.search(r"^  test:\n(.*?)(?=^  [\w-]+:|\Z)", workflow, flags=re.MULTILINE | re.DOTALL)
     if match is None:
@@ -28,7 +28,7 @@ def test_job(workflow: str) -> str:
 class RustTestLegs(unittest.TestCase):
     def setUp(self) -> None:
         self.workflow = WORKFLOW.read_text(encoding="utf-8")
-        self.job = test_job(self.workflow)
+        self.job = rust_test_job(self.workflow)
 
     def test_every_part_runs_in_both_profiles(self) -> None:
         self.assertRegex(self.job, r"(?m)^        profile: \[debug, release\]\n        part: \[db, others\]$")
@@ -57,7 +57,7 @@ class RustTestLegs(unittest.TestCase):
 
     def test_a_workflow_without_the_job_is_an_error(self) -> None:
         with self.assertRaises(ValueError):
-            test_job("jobs:\n  build:\n")
+            rust_test_job("jobs:\n  build:\n")
 
 
 if __name__ == "__main__":

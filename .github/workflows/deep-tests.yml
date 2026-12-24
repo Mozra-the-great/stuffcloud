@@ -41,7 +41,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        target: [safe_rel_path, subdomain, entity_tags, write_query, writable_body, cookie_header, origin, csrf_check, authorization, scope, account, forwarded_for, smtp_settings, second_factor, api_token, passkey, secrets_key_file, user_query, audit_query, oidc]
+        target: [safe_rel_path, subdomain, entity_tags, write_query, writable_body, cookie_header, origin, csrf_check, authorization, scope, account, forwarded_for, smtp_settings, second_factor, api_token, passkey, secrets_key_file, user_query, audit_query, oidc, zone]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -247,7 +247,7 @@ jobs:
           - leg: mail
             targets: --test mail_properties --test api_properties
           - leg: paths
-            targets: --test properties --test policy_properties --test admin_account_properties --test audit_properties
+            targets: --test properties --test policy_properties --test admin_account_properties --test audit_properties --test zone_properties
           - leg: secrets
             targets: --test second_factor_properties --test secret_properties --test passkey_properties --test oidc_properties
           - leg: regression

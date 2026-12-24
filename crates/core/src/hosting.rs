@@ -17,17 +17,47 @@
 
 use std::collections::BTreeSet;
 
+use serde::{Deserialize, Serialize};
+
 use crate::policy::{Decision, Denial, Requirement, Subject, decide};
 use crate::scope::{Area, Level, Permission};
-use crate::session::Role;
+use crate::session::{Role, UnknownName};
 
 /// Who may see a site (ADR 0009 decision 2).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "lowercase")]
 pub enum Visibility {
     /// Served only to the LAN.
     Internal,
     /// Served to the LAN and through the tunnel.
     Public,
+}
+
+impl Visibility {
+    /// Both.
+    pub const ALL: [Self; 2] = [Self::Internal, Self::Public];
+
+    /// The stored and serialised name.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Internal => "internal",
+            Self::Public => "public",
+        }
+    }
+
+    /// Parses a stored name.
+    ///
+    /// # Errors
+    ///
+    /// [`UnknownName`] for any other text.
+    pub fn parse(text: &str) -> Result<Self, UnknownName> {
+        Self::ALL
+            .into_iter()
+            .find(|visibility| visibility.as_str() == text)
+            .ok_or_else(|| UnknownName(text.to_owned()))
+    }
 }
 
 /// Whose a site is, which decides what its pages may do (`docs/security/hosting.md` section 6).
@@ -478,6 +508,28 @@ mod tests {
             may_host(&Subject::Anonymous, &policy, Visibility::Public),
             Err(HostingDenial::AnonymousNotAllowed)
         );
+    }
+
+    #[test]
+    fn visibility_names() {
+        for (visibility, name) in [
+            (Visibility::Internal, "internal"),
+            (Visibility::Public, "public"),
+        ] {
+            assert_eq!(visibility.as_str(), name);
+            assert_eq!(Visibility::parse(name), Ok(visibility));
+            assert_eq!(
+                serde_json::to_value(visibility).unwrap(),
+                serde_json::json!(name)
+            );
+        }
+        assert_eq!(Visibility::ALL.len(), 2);
+        for unknown in ["", "Public", "secret"] {
+            assert_eq!(
+                Visibility::parse(unknown),
+                Err(UnknownName(unknown.to_owned()))
+            );
+        }
     }
 
     #[test]

@@ -92,6 +92,7 @@ pub mod settings;
 pub mod sign_in_changes;
 pub mod single_sign_on;
 pub mod state;
+pub mod stranded;
 pub mod telemetry;
 pub mod throttle;
 mod tls_provider;

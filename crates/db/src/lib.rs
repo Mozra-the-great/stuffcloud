@@ -29,6 +29,9 @@
 //!   existing ones too, and removes their plain text from the file.
 //! - [`tokens`] holds API tokens and service accounts (A-08): hashed secrets with a visible
 //!   prefix, scopes, expiry, last use, rotation and revocation.
+//! - [`zones`] holds the zones (H-02): their settings, and the refusal of every write that would strand a site.
+//! - [`sites`] holds what is known of sites so far: who has which name with which visibility, and the names
+//!   that stay with their last owner after a deletion.
 //!
 //! The crate is synchronous (`rusqlite`). One connection is shared behind a mutex: SQLite
 //! has a single writer anyway, and the `app` crate calls every method from
@@ -49,9 +52,11 @@ pub mod passkeys;
 pub mod second_factor;
 pub mod secrets;
 pub mod sign_in_changes;
+pub mod sites;
 pub mod store;
 pub mod tokens;
 pub mod totp_secrets;
+pub mod zones;
 
 use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard, RwLock};
@@ -98,6 +103,10 @@ pub use secrets::{
     StoredSecret,
 };
 pub use sign_in_changes::{DueNotice, RecordedChange, Round};
+pub use sites::{
+    AffectedSite, HeldName, ListedSite, MAX_LISTED_SITES, NewSite, SITE_KIND, Site, SiteCreation,
+    SiteHost, SiteName, StrandedSites, Stranding, VisibilityChange,
+};
 pub use store::{
     AuditEntry, BootstrapOutcome, Change, DeleteOutcome, Document, Preconditions, PutOutcome,
     REPAIRED, Stored, WriteContext, Written,
@@ -108,6 +117,7 @@ pub use tokens::{
     WrittenToken,
 };
 pub use totp_secrets::{StoredTotp, TotpForm, TotpRewrap};
+pub use zones::{StoredZone, ZONE_KIND, ZoneDelete, ZoneWrite};
 
 /// How long a statement waits for a lock held by another connection (for example `edge`)
 /// before it fails with "database is locked".
@@ -351,13 +361,13 @@ pub(crate) mod tests {
             db.check_schema(),
             Err(DbError::SchemaOutdated {
                 found: 0,
-                expected: 21
+                expected: 22
             })
         ));
         assert_eq!(
             db.migrate().unwrap().applied,
             vec![
-                1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21
+                1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22
             ]
         );
         db.check_schema().unwrap();

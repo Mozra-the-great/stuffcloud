@@ -1,19 +1,23 @@
 import { createHash } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import {
+  CUBE_ROOTS,
+  SQUARE_ROOTS_1_TO_8,
+  SQUARE_ROOTS_9_TO_16,
+} from '../../src/tools/hash/constants.ts';
+import {
   ALGORITHMS,
   DIGEST_BYTES,
-  createHasher,
   digestBytes,
   digestText,
   fromHex,
-  lengthField,
   matchingAlgorithms,
   parseExpected,
   toBase64,
   toHex,
   type HashAlgorithm,
 } from '../../src/tools/hash/digest.ts';
+import { createHasher, lengthField } from '../../src/tools/hash/hasher.ts';
 
 const NODE_NAMES: Readonly<Record<HashAlgorithm, string>> = {
   'SHA-1': 'sha1',
@@ -55,6 +59,37 @@ function hashed(algorithm: HashAlgorithm, chunks: readonly Uint8Array[]): string
   }
   return toHex(hasher.digest());
 }
+
+describe('the constants of SHA-2', () => {
+  const PRIMES = Array.from({ length: 408 }, (_, index) => index + 2).filter((n) =>
+    Array.from({ length: n - 2 }, (_, index) => index + 2).every((divisor) => n % divisor !== 0),
+  );
+
+  /** `root` is the first 64 bits behind the point of the root: the whole number below it, and not the next one. */
+  function expectRoots(roots: readonly bigint[], primes: readonly number[], degree: 2 | 3): void {
+    expect(roots).toHaveLength(primes.length);
+    for (const [index, prime] of primes.entries()) {
+      const whole = BigInt(Math.floor(degree === 2 ? Math.sqrt(prime) : Math.cbrt(prime)));
+      const root = (whole << 64n) + (roots[index] ?? -1n);
+      const scaled = BigInt(prime) << BigInt(64 * degree);
+      expect(root ** BigInt(degree) <= scaled, `prime ${String(prime)}`).toBe(true);
+      expect((root + 1n) ** BigInt(degree) > scaled, `prime ${String(prime)}`).toBe(true);
+    }
+  }
+
+  it('are the roots of the first primes, as FIPS 180-4 defines them', () => {
+    expect(PRIMES).toHaveLength(80);
+    expectRoots(CUBE_ROOTS, PRIMES, 3);
+    expectRoots(SQUARE_ROOTS_1_TO_8, PRIMES.slice(0, 8), 2);
+    expectRoots(SQUARE_ROOTS_9_TO_16, PRIMES.slice(8, 16), 2);
+  });
+
+  it('have 64 bits', () => {
+    for (const root of [...CUBE_ROOTS, ...SQUARE_ROOTS_1_TO_8, ...SQUARE_ROOTS_9_TO_16]) {
+      expect(root >= 0n && root < 1n << 64n).toBe(true);
+    }
+  });
+});
 
 describe.each(ALGORITHMS)('%s (incremental)', (algorithm) => {
   it('hashes the empty input and the standard test strings (FIPS 180-4 examples)', () => {

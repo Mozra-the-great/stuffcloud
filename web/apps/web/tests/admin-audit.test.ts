@@ -409,7 +409,12 @@ function serverSources(): readonly (readonly [name: string, text: string])[] {
 describe('every action and kind the server writes', () => {
   // The server has no list of its actions: they are literals next to the write. A literal of this form that is
   // none is named here, so that a new action cannot be taken for one of these by mistake.
-  const NO_ACTION: readonly string[] = ['app.example.com', 'localhost.invalid'];
+  const NO_ACTION: readonly string[] = [
+    'app.example.com',
+    'example.org',
+    'garden.example.org',
+    'localhost.invalid',
+  ];
   const sources = serverSources();
   const all = sources.map(([, text]) => text).join('\n');
 

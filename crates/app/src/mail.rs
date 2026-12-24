@@ -1984,10 +1984,10 @@ mod tests {
             .unwrap();
         until(|| to_alice(&recording) == (1, 2)).await;
         assert_eq!(recording.attempts(), 2 * strangers + 3);
-        // And no place is held while they wait.
+        // And no place is held while they wait. The last mail gives its place back a moment after it was sent.
         for lane in [&delivery.resets, &delivery.notices] {
-            assert_eq!(lane.first.available_permits(), FIRST_AT_ONCE);
-            assert_eq!(lane.again.available_permits(), RETRIES_AT_ONCE);
+            until(|| lane.first.available_permits() == FIRST_AT_ONCE).await;
+            until(|| lane.again.available_permits() == RETRIES_AT_ONCE).await;
         }
     }
 

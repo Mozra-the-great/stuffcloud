@@ -41,6 +41,7 @@ export const en = {
   'admin.saved': 'Saved.',
   'admin.unchanged': 'It was already set like this, so nothing was changed.',
   'admin.notSaved': 'The change did not reach the server. Try again.',
+  'admin.nothingSaved': 'Nothing was saved.',
   'admin.lost':
     'The server did not answer, so it is not certain that the change was saved. Check now.',
   'admin.toReset': 'Reset to the default',
@@ -209,6 +210,9 @@ export const en = {
   'admin.sso.about': 'Let people sign in through your own sign-in provider (OpenID Connect).',
   'admin.sso.reset':
     'Then nobody can sign in through the provider. A stored secret is deleted. The links of the accounts stay and work again with the same issuer. An account that the provider made has no password: whoever has no passkey either needs a password link from you to get in.',
+  'admin.sso.askIssuer': 'Save another issuer?',
+  'admin.sso.askIssuerWhat':
+    'The links with the issuer until now no longer sign anybody in. They stay, and work again with that issuer.',
   'admin.sso.callback': 'Enter this address at the provider as the redirect URI, exactly:',
   'admin.sso.emergency':
     'The sign-in with a password always stays. Keep one admin account with a password for the case that the provider is down.',
@@ -559,6 +563,7 @@ export const de: Readonly<Record<keyof typeof en, Message>> = {
   'admin.saved': 'Gespeichert.',
   'admin.unchanged': 'Es war schon so eingestellt, deshalb wurde nichts geändert.',
   'admin.notSaved': 'Die Änderung kam nicht beim Server an. Versuche es noch einmal.',
+  'admin.nothingSaved': 'Es wurde nichts gespeichert.',
   'admin.lost':
     'Der Server hat nicht geantwortet, es ist also nicht sicher, dass die Änderung gespeichert ist. Prüfe es jetzt.',
   'admin.toReset': 'Auf die Vorgabe zurücksetzen',
@@ -734,6 +739,9 @@ export const de: Readonly<Record<keyof typeof en, Message>> = {
     'Lass Leute sich über deinen eigenen Anmeldeanbieter anmelden (OpenID Connect).',
   'admin.sso.reset':
     'Dann kann sich niemand mehr über den Anbieter anmelden. Ein gespeichertes Geheimnis wird gelöscht. Die Verknüpfungen der Konten bleiben und gelten mit demselben Aussteller wieder. Ein Konto, das der Anbieter angelegt hat, hat kein Passwort: Wer auch keinen Passkey hat, braucht einen Passwort-Link von dir, um hereinzukommen.',
+  'admin.sso.askIssuer': 'Anderen Aussteller speichern?',
+  'admin.sso.askIssuerWhat':
+    'Die Verknüpfungen mit dem bisherigen Aussteller melden dann niemanden mehr an. Sie bleiben und gelten mit diesem Aussteller wieder.',
   'admin.sso.callback': 'Trag diese Adresse beim Anbieter als Redirect-URI ein, genau so:',
   'admin.sso.emergency':
     'Die Anmeldung mit Passwort bleibt immer. Behalte ein Admin-Konto mit Passwort für den Fall, dass der Anbieter ausfällt.',

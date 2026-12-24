@@ -113,8 +113,12 @@
       return;
     }
     if (answer.kind === 'leave') {
-      keepTrip({ purpose: 'link', next: LINKS_PATH });
-      navigate(answer.address);
+      if (keepTrip({ purpose: 'link', next: LINKS_PATH })) {
+        navigate(answer.address);
+        return;
+      }
+      desk.notice = () => t('link.noStorage');
+      await show('list');
     } else if (answer.kind === 'provider-off' || answer.kind === 'provider-silent') {
       const { kind } = answer;
       desk.notice = () => t(kind === 'provider-off' ? 'provider.offHere' : 'provider.silentHere');

@@ -133,21 +133,14 @@ pub fn valid_host(host: &str) -> bool {
     !last_is_numeric
 }
 
-/// Whether a character has no place in a name or a login: a control character, a line or
-/// paragraph separator (they end a line in other readers than ours), or an invisible formatting
-/// character (zero-width characters, the direction overrides that make a name read differently
-/// than it is written, the byte order mark).
+/// Whether a character has no place in a name, a login or a text of the operator: a control character, a
+/// line or paragraph separator (they end a line in other readers than ours), or one that does not show
+/// ([`is_hidden_char`]: zero-width characters, the direction overrides that make a name read differently
+/// than it is written, fillers that look like nothing). What ordinary writing has is fine: soft hyphens,
+/// the variation selectors of emoji. For a text of a stranger use [`is_hidden_char`].
 #[must_use]
 pub fn is_unsafe_char(c: char) -> bool {
-    c.is_control()
-        || matches!(
-            c,
-            '\u{200B}'..='\u{200F}'
-                | '\u{2028}'..='\u{202E}'
-                | '\u{2060}'..='\u{2064}'
-                | '\u{2066}'..='\u{2069}'
-                | '\u{FEFF}'
-        )
+    is_hidden_char(c) && !belongs_to_writing(c)
 }
 
 /// Whether a text is a login name of an SMTP server: 1 to [`MAX_USERNAME_LEN`] bytes, no
@@ -940,7 +933,8 @@ mod tests {
         for c in [
             '\0', '\r', '\n', '\t', '\u{7f}', '\u{85}', '\u{2028}', '\u{2029}', '\u{202a}',
             '\u{202e}', '\u{200b}', '\u{200f}', '\u{2060}', '\u{2064}', '\u{2066}', '\u{2069}',
-            '\u{feff}',
+            '\u{feff}', '\u{34f}', '\u{61c}', '\u{115f}', '\u{180e}', '\u{2065}', '\u{206a}',
+            '\u{206f}', '\u{2800}', '\u{3164}', '\u{ffa0}', '\u{fffb}', '\u{e0041}',
         ] {
             assert!(is_unsafe_char(c), "{c:?}");
         }
@@ -955,10 +949,14 @@ mod tests {
             '\u{2027}',
             '\u{202f}',
             '\u{205f}',
-            '\u{2065}',
-            '\u{206a}',
+            '\u{2070}',
             '\u{fefe}',
             '\u{1f600}',
+            // Not to be seen, but part of ordinary writing.
+            '\u{ad}',
+            '\u{600}',
+            '\u{fe0f}',
+            '\u{e0100}',
         ] {
             assert!(!is_unsafe_char(c), "{c:?}");
         }

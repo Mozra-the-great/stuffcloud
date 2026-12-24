@@ -42,7 +42,8 @@ Positive
 
 Negative
 - Linking takes one password more, and does not work with a provider without `auth_time`. OpenID Connect demands the claim when `max_age` is asked for.
-- Whoever has no storage in the tab (some private windows) clicks once more at every login through the provider.
+- Whoever has no storage in the tab (some private windows) clicks once more at every login through the provider, and cannot link or confirm there
+  (addendum).
 - A passkey counts as another way in although one of a former address of the app does not work. The database does not know the address, and the
   number is a warning, not a rule.
 
@@ -58,6 +59,36 @@ None.
 - **`prompt=select_account`**: optional in the protocol, and proves nothing afterwards. Rejected.
 - **Refuse a new issuer while accounts would be locked out**: a provider that is gone could not be replaced. Rejected.
 - **Drop an answer that this tab did not ask for**: browsers without a storage could not log in at all. Rejected.
+
+## Addendum: what the check after the merge found (2026-12-24, #493)
+
+No decision changes; in these places the text above said more than the code did, or left a case out.
+
+- **An invisible character is what Unicode calls one** (completes 2): a control character, a line separator, a format character
+  (`General_Category=Cf`), a default ignorable code point, and the empty Braille pattern U+2800. The table and its source are in
+  `crates/core/src/hidden_char.rs`. A name with nothing else in it is no name, so the checked address is shown instead. Texts that their owner
+  or an admin types (names of passkeys, the name of the button, the sender of mails and its login, groups, the texts of the operator) follow
+  the same table, but may have what ordinary writing has: soft hyphens, variation selectors (many emoji have one) and drawn signs of a few
+  scripts. What was stored under the older rule is still read and shown; it has to be corrected when it is written again.
+- **A provider may name nobody** (completes 2). Then the page says so, and to unlink and link again when in doubt.
+- **The message with the name goes with the session** (completes 2): when the page hears that the account is no longer signed in, the message
+  is closed, so the next person at the screen does not read it.
+- **The page asks before another issuer is saved, too** (completes 4). It does the dry run first and shows the number in a question. When the
+  dry run fails or somebody else changed the settings meanwhile, it says so and writes nothing. The API and the command line have the dry run
+  for that, and ask nothing.
+- **A trip ends as soon as the tab shows another page of the app** (completes 5), also one out of the back/forward cache. Before, somebody who came
+  back with "back" had a trip that waited for the next address of `/login/oidc`, whoever wrote it. One gap stays: whoever follows
+  such an address while still at the provider, before any page of the app is shown, has a trip that is open. The server then refuses the answer, and
+  it counts as one failed attempt.
+- **A link or a confirmation on its way leaves a note** (completes 5): the mark is `over link <page>` or `over step-up <page>` until the
+  server has answered. A page that is loaded again in that time says what is not certain, sends nothing, and leads back.
+- **A tab without a storage can log in, but can neither link an account nor confirm a session through the provider** (corrects "clicks once more"
+  above, which is true for the login only). The way back would be taken for a login that nobody began, and the click would count
+  as a failed attempt. So the page does not leave for the provider then and says why; the question on `/login/oidc` says that neither
+  can be finished there. Passing the purpose through the address instead was rejected: a stranger could write it.
+- **The page of the links is reachable while single sign-on is off**: the advice after a change that somebody does not know links to it. The menu of the
+  account shows it only while there is a provider. A link that somebody else made works again when the same issuer is
+  switched on, and the page says so next to it.
 
 ## Links
 

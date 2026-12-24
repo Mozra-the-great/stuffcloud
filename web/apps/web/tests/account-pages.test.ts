@@ -590,6 +590,13 @@ describe('the account page', () => {
     expect(within(hint).getByRole('link', { name: 'Manage API tokens' }).getAttribute('href')).toBe(
       '/account/tokens',
     );
+    // Not in the menu while there is no provider, and needed all the same (#493).
+    expect(
+      screen
+        .getAllByRole('link', { name: 'Manage the sign-in provider' })
+        .map((link) => [link.getAttribute('href'), hint.contains(link)]),
+    ).toEqual([['/account/provider', true]]);
+    expect(hint.textContent).toContain('also while this server uses no provider');
     expect(screen.queryByText('The last changes could not be loaded.')).toBeNull();
     expect(screen.queryByText(/^A token of a service account is none of yours/)).toBeNull();
   });

@@ -1,5 +1,5 @@
-import { toast } from '@mozra-the-great/kern';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { toast, toasts } from '@mozra-the-great/kern';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { SessionStore, sharedSession, SIGN_OUT_ATTEMPTS } from '../src/account/session.ts';
 import {
   challenged,
@@ -584,6 +584,50 @@ describe('signing out', () => {
     server.on(LEAVE, problem(401, 'unauthenticated'));
     server.on(READ, 'lost');
     await expect(session.signOut('here')).resolves.toEqual({ kind: 'unreachable' });
+  });
+});
+
+describe('what is said about the account that is signed in (#493)', () => {
+  const shown = (): string[] => toasts.map(({ message }) => message);
+
+  beforeEach(() => {
+    toast.clear();
+  });
+
+  afterEach(() => {
+    toast.clear();
+  });
+
+  it('stays as long as that account is signed in, and nobody else reads it', async () => {
+    const { server, session } = await inside();
+    toast.ok('of somebody else', { duration: 0 });
+    session.tell('linked with alice-there');
+    session.tell('confirmed');
+    expect(toasts.map(({ duration }) => duration)).toEqual([0, 0, 0]);
+    server.on(READ, signedIn(TOKENS.second));
+    await session.read();
+    expect(shown()).toEqual(['of somebody else', 'linked with alice-there', 'confirmed']);
+    server.on(LEAVE, new Response(null, { status: 204 }));
+    await session.signOut('here');
+    expect(shown()).toEqual(['of somebody else']);
+  });
+
+  it.each([
+    ['the session is found to have ended', signedOut()],
+    ['somebody else is signed in', signedIn(TOKENS.second, { user: { login: 'bob' } })],
+  ])('goes when %s', async (_name, answer) => {
+    const { server, session } = await inside();
+    session.tell('linked with alice-there');
+    server.on(READ, answer);
+    await session.read();
+    expect(shown()).not.toContain('linked with alice-there');
+  });
+
+  it('is not said when nobody is signed in any more', async () => {
+    const { session } = await inside();
+    session.left();
+    session.tell('linked with alice-there');
+    expect(shown()).toEqual([]);
   });
 });
 

@@ -3,7 +3,7 @@ import {
   type components,
   type StuffcloudClient,
 } from '@stuffcloud/api-client';
-import { toast } from '@mozra-the-great/kern';
+import { dismissToast, toast } from '@mozra-the-great/kern';
 import { t } from '../i18n/pages/account.ts';
 import {
   isProblem,
@@ -138,6 +138,8 @@ export class SessionStore {
   readonly #owners = new Map<string, string | undefined>();
   /** A write was refused because the session is one of another account. */
   #replaced = false;
+  /** The messages about the account that is signed in (`tell`). */
+  #told: number[] = [];
   /** Reads sent so far; a read is known by its number. */
   #reads = 0;
   /** Answers to reads up to this number are out of date: a later answer has been taken over. */
@@ -152,10 +154,19 @@ export class SessionStore {
     });
   }
 
+  /** Takes over who is signed in; what was said about another account goes. */
+  #see(view: SessionView): void {
+    if (loginOf(view) !== loginOf(this.#view)) {
+      this.#told.forEach(dismissToast);
+      this.#told = [];
+    }
+    this.#view = view;
+  }
+
   /** Takes over a token, and with it the account it is for. */
   #keep(token: string, view: SessionView): void {
     this.#csrfToken = token;
-    this.#view = view;
+    this.#see(view);
     this.#owners.set(token, loginOf(view));
     this.#replaced = false;
   }
@@ -201,6 +212,16 @@ export class SessionStore {
       this.#keep(state.csrf_token, view);
     }
     return state.csrf_token;
+  }
+
+  /**
+   * Says something about the account that is signed in. It stays until the visitor closes it, or until this page
+   * hears that the account is no longer signed in: the next person at the screen must not read it (#493).
+   */
+  tell(message: string): void {
+    if (loginOf(this.#view) !== undefined) {
+      this.#told.push(toast.ok(message, { duration: 0 }));
+    }
   }
 
   /** What is known right now, without asking. */
@@ -403,7 +424,7 @@ export class SessionStore {
     this.#outdated = this.#reads;
     // Both cookies are gone, so the token is of no use: the next write asks for a new one.
     this.#csrfToken = undefined;
-    this.#view = { kind: 'signed-out' };
+    this.#see({ kind: 'signed-out' });
   }
 }
 

@@ -379,8 +379,8 @@ Authentication
   the provider. Local accounts stay available, and one usable local admin always remains. Every login that fails is the same `401`,
   a provider that does not work, or does not take our client secret, is `503` and never counts as a wrong password (#448); the open logins and the requests to the provider are bounded.
   `GET /api/v1/features` names the button (`oidc`); `stuffcloud-app identity list|unlink` works on the host.
-  Linking needs a new login at the provider like a step-up, and says once whose account it was; a write that changes or removes the
-  issuer says how many accounts lose this login (`lost_logins`, ADR 0054).
+  Linking needs a new login at the provider like a step-up, and says once whose account it was, if the provider names it; a write that changes or removes the
+  issuer says how many accounts lose this login (`lost_logins`, ADR 0054), and the page asks before it.
 - Sign-up mode (settings group `signup`, default `invite-only`): `open`, `invite-only` (an admin
   invitation, single use, 1 to 720 hours, optionally for one e-mail address), or `oidc-only` (no
   local registration). A registration logs the new account in. Changing the mode needs a browser
@@ -463,13 +463,13 @@ Authentication
   `/admin/reserved-names`, `/admin/token-limits`, `/admin/season`) and to the stored secrets (`/admin/secrets`). Every write
   names the version the visitor has seen (`If-Match`, or `If-None-Match: *` for a group that was never written). When
   somebody else was faster (`412`), the page shows both versions and writes nothing until the visitor has decided; a lost
-  answer is looked up the same way. "Preview" is a dry run, "Reset to the default" is the `DELETE`, after a question. The
+  answer is looked up the same way. "Preview" is a dry run, "Reset to the default" is the `DELETE`, after a question. Another issuer of the single sign-on is saved after a question too. The
   password of the mail server is a reference, a new value, the stored one or none; only the time it was set is shown,
   what is typed is in the memory of the page only, and without a key for secrets the field is off and says why.
 - Single sign-on in the web app (#36, ADR 0043): the login page has a button with the name of the settings, `/login/oidc` finishes
   the login and asks somebody new for a login name when theirs is taken, `/account/provider` links and unlinks, a session can be
   confirmed at the provider, and `/admin/single-sign-on` is the page of the group `oidc`. What the provider sends leaves the address first,
-  and is sent on without a click only when this tab began the trip (ADR 0054).
+  and is sent on without a click only when this tab began the trip and showed no other page of the app since (ADR 0054).
 - Admin area, part 2 (#39): `/admin/invitations` (list, create, withdraw), `/admin/reset-link` (a link for one account, by its
   login name), `/admin/service-accounts` (list, create, role, delete, and the tokens of one: create, change, rotate, revoke) and
   `/admin/tokens` (the tokens of all accounts, which can only be revoked there). A link or secret is shown once, in the step

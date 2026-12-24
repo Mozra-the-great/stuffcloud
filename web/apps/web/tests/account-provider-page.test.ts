@@ -1,7 +1,7 @@
 import { toast } from '@mozra-the-great/kern';
 import { screen, waitFor } from '@testing-library/svelte';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { keepTrip } from '../src/account/provider/trip.ts';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { keepTrip, noteSent } from '../src/account/provider/trip.ts';
 import { i18n } from '../src/i18n/index.ts';
 import {
   factor,
@@ -42,6 +42,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.restoreAllMocks();
   toast.clear();
   window.history.replaceState(null, '', '/');
   window.localStorage.clear();
@@ -478,6 +479,17 @@ const links = (...entries: readonly object[]): Response =>
     })),
   });
 
+/** What a link says when the provider names nobody (#493). */
+const UNNAMED =
+  'Your account is linked, but the sign-in provider does not say with which account there. If you are not sure that it is yours, unlink it now and link it again. Your other sessions have ended.';
+
+/** A tab that keeps nothing. */
+function withoutStorage(): void {
+  vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+    throw new DOMException('no', 'SecurityError');
+  });
+}
+
 describe('the way back with a session', () => {
   function back(
     purpose: 'link' | 'step-up',
@@ -493,7 +505,7 @@ describe('the way back with a session', () => {
   }
 
   it.each([
-    ['link', LINK, 'Your account is linked. Your other sessions have ended.'],
+    ['link', LINK, UNNAMED],
     [
       'step-up',
       PROVIDER_STEP_UP,
@@ -506,6 +518,52 @@ describe('the way back with a session', () => {
     expect(await screen.findByText(text)).toBeTruthy();
     expect(navigations).toEqual([['/account/provider', { replace: true }]]);
     expect(server.operations()).toEqual([READ, operation]);
+    expect(Object.values(window.sessionStorage)).toEqual(['over']);
+  });
+
+  // #493: the server may have done it, and nobody has said so.
+  it.each([
+    ['link', LINK, 'Sign-in provider', /^This page was loaded again.* was linked, nor with which/],
+    [
+      'step-up',
+      PROVIDER_STEP_UP,
+      'Confirm that it is you',
+      /^This page was loaded again.* that your session is confirmed\./,
+    ],
+  ] as const)(
+    'says what is not certain when it is loaded again meanwhile: %s',
+    async (purpose, operation, title, text) => {
+      const answer = later();
+      const { server, unmount } = back(purpose, (fake) => {
+        fake.on(operation, answer.answer);
+      });
+      await waitFor(() => {
+        expect(calls(server, operation)).toBe(1);
+      });
+      unmount();
+      for (let load = 0; load < 2; load += 1) {
+        window.history.replaceState(null, '', '/login/oidc');
+        const again = open('provider', () => undefined);
+        await waitFor(() => {
+          expect(alertText()).toMatch(text);
+        });
+        expect(screen.getByRole('heading', { level: 1, name: title })).toBeTruthy();
+        expect(screen.getByRole('link', { name: 'Back' }).getAttribute('href')).toBe(
+          '/account/provider',
+        );
+        expect(again.server.operations()).toEqual([]);
+        again.unmount();
+      }
+    },
+  );
+
+  it('takes an answer that arrives after that for a sign-in nobody began', () => {
+    noteSent({ purpose: 'link', next: '/account/provider' });
+    window.history.replaceState(null, '', `/login/oidc?state=${STATE}&code=c0de`);
+    const { server } = open('provider', () => undefined);
+    expect(screen.getByRole('heading', { level: 1, name: 'Sign in' })).toBeTruthy();
+    expect(screen.getByText(/An account cannot be linked this way/)).toBeTruthy();
+    expect(server.operations()).toEqual([]);
   });
 
   it.each([
@@ -533,9 +591,7 @@ describe('the way back with a session', () => {
       const { navigations } = back('link', (fake) => {
         fake.on(LINK, json({ csrf_token: '4'.repeat(64), account_name: name }));
       });
-      expect(
-        await screen.findByText('Your account is linked. Your other sessions have ended.'),
-      ).toBeTruthy();
+      expect(await screen.findByText(UNNAMED)).toBeTruthy();
       expect(navigations).toEqual([['/account/provider', { replace: true }]]);
     },
   );
@@ -724,6 +780,18 @@ describe('the page of the linked accounts', () => {
     expect(window.sessionStorage.length).toBe(0);
   });
 
+  it('does not leave for a link that could not be finished here (#493)', async () => {
+    const { user, navigations } = await openLinks((server) => {
+      server.on(BEGIN_LINK, json({ authorization_url: PROVIDER, expires_at: 'x' }));
+    });
+    withoutStorage();
+    await press(user, 'Link with Example login');
+    await waitFor(() => {
+      expect(alertText()).toMatch(/keep anything in this tab.* Nothing was linked\./);
+    });
+    expect(navigations).toEqual([]);
+  });
+
   it('unlinks after a question', async () => {
     const { user, server } = await openLinks((fake) => {
       fake.on(LINKS, links({}), links());
@@ -824,6 +892,19 @@ describe('the page of the linked accounts', () => {
         expect(alertText()).toMatch(text);
       });
       expect(screen.queryByRole('button', { name: 'Example login' }) !== null).toBe(offered);
+    });
+
+    it('does not leave when it could not be finished here (#493)', async () => {
+      const { user, navigations } = await openStepUp((server) => {
+        server.on(BEGIN_STEP_UP, json({ authorization_url: PROVIDER, expires_at: 'x' }));
+      });
+      withoutStorage();
+      await press(user, 'Example login');
+      await waitFor(() => {
+        expect(alertText()).toMatch(/keep anything in this tab.* Confirm in another way/);
+        expect(document.activeElement).toBe(button('Example login'));
+      });
+      expect(navigations).toEqual([]);
     });
 
     it('gives way to the password: a late address is not followed', async () => {

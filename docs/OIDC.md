@@ -76,17 +76,22 @@ the application.
   their owners cannot get in, and with `create` the next login through the new provider makes a second, empty account. Give them a
   password with `stuffcloud-app reset-link <login>` first. A dry run says how many accounts it is about, before a new issuer as before
   turning single sign-on off: `lost_logins` in the answer of `settings put oidc --dry-run` and `settings delete oidc --dry-run`, of the
-  API with `?dry_run=true`, and in words on the settings page.
+  API with `?dry_run=true`, and in words on the settings page, which asks before it saves another issuer.
 - The login name of a new account is `preferred_username`. If it is taken or no login name, the person chooses another.
   Whoever already has an account logs in to it and links the provider (account page, "Manage the sign-in provider"); nothing is linked because names are the same.
-- Linking asks for a new login at the provider, also when somebody is logged in there, and says once which account it was.
+- Linking asks for a new login at the provider, also when somebody is logged in there, and says once which account it was: by
+  `preferred_username`, or else by the address the provider has checked. When it sends neither, the page says that it does not know.
+- Linking and a step-up through the provider need a browser that keeps data for the site in the tab (`sessionStorage`). Without it the page
+  says so and does not leave for the provider; the login works, with one click more.
 - The address is kept only when the provider says `"email_verified": true` and nobody else has it. authentik says `false`
   by default since 2025.10; a scope mapping of your own changes that, if you do check addresses.
 - No second factor is asked for here after a login through the provider: demand it there.
 - Deleting an account does not lock the person out: with `create`, the next login through the provider makes a new, empty
   account. To keep somebody out, take them out of the application at the provider, or disable the account instead.
 - `stuffcloud-app identity list <login>` and `identity unlink <login> <id>` show and remove links. **A new password removes no link**:
-  when somebody else had an account in their hands, look at its links too, and remove those the owner does not know.
+  when somebody else had an account in their hands, look at its links too, and remove those the owner does not know. Do that also
+  while single sign-on is off: the links stay, and count again as soon as the same issuer is switched on. The owner finds them at
+  `/account/provider`, which the account page names below the last changes.
 
 ## Roles from groups
 

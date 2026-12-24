@@ -62,7 +62,7 @@ stuffcloud is, an ADR says *why* a core choice was made and what it costs.
 | [0051](0051-tls-to-the-tunnel-listener.md) | TLS from the tunnel connector to Caddy: the listener speaks nothing else, the certificate comes from an authority of Caddy's own under a fixed `.internal` name, the connector gets its root as one file and always verifies | Accepted | 2026-12-24 |
 | [0052](0052-what-stays-of-a-service-account-and-of-a-former-app-address.md) | A service account with sites is not deleted; an admin can release a former address of the app before its time, after a confirmation of its own | Accepted | 2026-12-24 |
 | [0053](0053-limits-of-one-account.md) | An admin can give one account a limit of its own for sites, more or less than the instance says; it deletes nothing | Accepted | 2026-12-24 |
-| [0054](0054-links-and-lost-logins.md) | A link asks for a new login at the provider and names the account once; a new issuer says who loses the login; an answer that this tab did not ask for is sent only after a click | Accepted | 2026-12-24 |
+| [0054](0054-links-and-lost-logins.md) | A link asks for a new login at the provider and names the account once; a new issuer says who loses the login; an answer that this tab did not ask for is sent only after a click | Accepted (invisible characters, trips that were given up, tabs without a storage: addendum 2026-12-24) | 2026-12-24 |
 
 ADRs 0001 to 0007 were written together (2026-11-16, issue
 [#8](https://github.com/Mozra-the-great/stuffcloud/issues/8)) from decisions that had already

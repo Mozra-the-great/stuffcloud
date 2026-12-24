@@ -1550,6 +1550,12 @@ async fn a_link_needs_a_new_login_at_the_provider_and_names_the_account() {
             json!({"email_verified": true}),
             json!("b@example.com"),
         ),
+        // A name that looks like none is none (#493).
+        (
+            "dora",
+            json!({"email_verified": true, "preferred_username": "\u{3164}"}),
+            json!("b@example.com"),
+        ),
         ("carol", json!({}), Value::Null),
     ] {
         let user = account(&sso.app, subject, None, Role::User).await;

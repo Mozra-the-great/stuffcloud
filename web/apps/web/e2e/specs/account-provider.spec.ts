@@ -111,6 +111,22 @@ test.describe('signing in through a provider', () => {
     expect(api.operations()).toContain('POST /auth/oidc');
   });
 
+  // #493: an address of a stranger is not the end of a trip that was given up.
+  test('a way to the provider that was given up is over', async ({ page, api }) => {
+    api.provider = PROVIDER;
+    api.providerOpen = true;
+    await open(page, '/login', 'Sign in');
+    // As if the button had been pressed and the visitor had come back with "back".
+    await page.evaluate(() => {
+      window.sessionStorage.setItem('stuffcloud.provider-trip', 'sign-in /account');
+    });
+    await page.reload();
+    await expect(button(page, PROVIDER)).toBeVisible();
+    await page.goto(RETURN);
+    await expect(page.getByText('none was started in this tab')).toBeVisible();
+    expect(api.operations()).not.toContain('POST /auth/oidc');
+  });
+
   test('an answer that is not accepted, and an address without one', async ({
     page,
     api,
@@ -249,6 +265,47 @@ test.describe('the account and the provider', () => {
     await attachScreenshot(page, testInfo, 'provider-linked');
     await page.setViewportSize({ width: 320, height: 640 });
     await expectNoHorizontalScroll(page);
+  });
+
+  test('the name of the linked account goes with the session (#493)', async ({
+    page,
+    api,
+    a11y,
+  }) => {
+    api.provider = PROVIDER;
+    api.signedIn = true;
+    api.fresh = true;
+    await open(page, PATH, 'Sign-in provider');
+    await button(page, `Link with ${PROVIDER}`).click();
+    const linked = page.getByText(/^Your account is linked with/);
+    await expect(linked).toContainText(PROVIDER_NAME);
+    await page.getByRole('link', { name: 'Back to the account' }).click();
+    await expect(linked).toBeVisible();
+    await button(page, 'Sign out').click();
+    await expect(page.getByRole('heading', { level: 1, name: 'Sign in' })).toBeVisible();
+    await expect(linked).toHaveCount(0);
+    await a11y.check(page, 'signed out after a link');
+  });
+
+  test('loaded again while the account is being linked, it says what is not certain', async ({
+    page,
+    api,
+    a11y,
+  }) => {
+    api.provider = PROVIDER;
+    api.signedIn = true;
+    // As if the page had been loaded again while its answer was on the way.
+    await page.addInitScript(() => {
+      window.sessionStorage.setItem('stuffcloud.provider-trip', 'over link /account/provider');
+    });
+    await page.goto('/login/oidc');
+    await expect(alert(page)).toContainText('it is not certain that your account was linked');
+    await expect(page.getByRole('heading', { level: 1, name: 'Sign-in provider' })).toBeVisible();
+    await a11y.check(page, 'loaded again while linking');
+    await expectKeyboardOnly(page, 'loaded again while linking');
+    expect(api.operations()).toEqual([]);
+    await page.getByRole('link', { name: 'Back', exact: true }).click();
+    await expect(page).toHaveURL(PATH);
   });
 
   test('unlinking after a confirmation at the provider, with the keyboard alone', async ({

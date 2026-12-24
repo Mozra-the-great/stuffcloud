@@ -431,6 +431,8 @@ describe('the page of single sign-on', () => {
     expect(variable.getAttribute('aria-invalid')).not.toBe('true');
     server.on('PUT /settings/oidc', saved({ client_secret: { ref: REF } }));
     await press(user, 'Save');
+    await heading('Save another issuer?');
+    await press(user, 'Save');
     await waitFor(() => {
       expect(status()).toBe('Saved.');
     });
@@ -449,6 +451,7 @@ describe('the page of single sign-on', () => {
 
   describe('who loses the way in (#479)', () => {
     const RESET = 'DELETE /settings/oidc';
+    const PUT = 'PUT /settings/oidc';
     const lost = (accounts: number, alone: number): object => ({
       lost_logins: { accounts, without_other_login: alone },
     });
@@ -464,9 +467,9 @@ describe('the page of single sign-on', () => {
       '2 accounts are linked with the issuer until now and lose the sign-in through the provider.';
     const ONE = '1 of them has neither a password nor a passkey and needs a password link.';
 
-    it('is in the preview and after the save', async () => {
-      const { user } = await openPage(answer(), (server) => {
-        server.on('PUT /settings/oidc', moved(lost(2, 1)), moved(lost(2, 0)), moved(lost(2, 1)));
+    it('is in the preview, in the question and after the save', async () => {
+      const { user, server } = await openPage(answer(), (fake) => {
+        fake.on(PUT, moved(lost(2, 1)), moved(lost(2, 0)), moved(lost(2, 1)), moved(lost(2, 1)));
       });
       await user.type(box('Issuer'), 'x');
       await press(user, 'Preview');
@@ -478,8 +481,116 @@ describe('the page of single sign-on', () => {
         expect(status()).toBe(`Saving would change 1 setting. Nothing is saved yet. ${TWO}`);
       });
       await press(user, 'Save');
+      expect(document.activeElement).toBe(await heading('Save another issuer?'));
+      expect(screen.getByText(`${TWO} ${ONE}`)).toBeTruthy();
+      expect(screen.getByText(/^The links with the issuer until now no longer sign/)).toBeTruthy();
+      expect(server.seen.at(-1)?.url).toMatch(/\?dry_run=true$/);
+      await press(user, 'Save');
       await waitFor(() => {
         expect(status()).toBe(`Saved. ${TWO} ${ONE}`);
+      });
+      expect(server.seen.at(-1)?.url).not.toContain('dry_run');
+    });
+
+    // #493: the number is seen before anything is written.
+    const writes = (server: FakeServer): number =>
+      server.seen.filter(({ operation, url }) => operation === PUT && !url.includes('dry_run'))
+        .length;
+
+    it('keeps what was typed when the question is answered with no', async () => {
+      const { user, server } = await openPage(answer(), (fake) => {
+        fake.on(PUT, moved({}));
+      });
+      await user.type(box('Issuer'), 'x');
+      await press(user, 'Save');
+      await heading('Save another issuer?');
+      expect(screen.queryByText(/lose the sign-in|loses the sign-in/)).toBeNull();
+      await press(user, 'Cancel');
+      expect(document.activeElement).toBe(await heading('Setting'));
+      expect(box('Issuer').value).toBe(`${BODY.issuer}x`);
+      expect(writes(server)).toBe(0);
+    });
+
+    it('is not asked for another change, nor for the first provider', async () => {
+      const { user, server } = await openPage(answer(), (fake) => {
+        fake.on(PUT, saved());
+      });
+      await user.type(box('Text of the button'), 'x');
+      await press(user, 'Save');
+      await waitFor(() => {
+        expect(status()).toBe('Saved.');
+      });
+      expect([
+        server.seen.filter(({ operation }) => operation === PUT).length,
+        writes(server),
+      ]).toEqual([1, 1]);
+      expect(oidc.asksFirst?.when(STATE, { ...STATE, name: 'x' })).toBe(false);
+      expect(oidc.asksFirst?.when(STATE, { ...STATE, issuer: 'x' })).toBe(true);
+    });
+
+    it.each([
+      ['lost' as const, /does not answer.* Nothing was saved\.$/],
+      [problem(403, 'x'), /refused.* Nothing was saved\.$/],
+    ])('writes nothing when the server cannot be asked (%#)', async (step, text) => {
+      const { user, server } = await openPage(answer(), (fake) => {
+        fake.on(PUT, step);
+      });
+      await user.type(box('Issuer'), 'x');
+      await press(user, 'Save');
+      await waitFor(() => {
+        expect(alertText()).toMatch(text);
+      });
+      expect(screen.queryByRole('heading', { name: 'Save another issuer?' })).toBeNull();
+      expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Save' }));
+      // Nothing was to change, so there is nothing to look for.
+      expect(screen.queryByRole('button', { name: 'Check now' })).toBeNull();
+      expect(writes(server)).toBe(0);
+    });
+
+    it.each(['before the question', 'after it'])(
+      'writes nothing over a change of somebody else: %s',
+      async (when) => {
+        const changed = problem(412, 'precondition-failed');
+        const { user, server } = await openPage(answer(), (fake) => {
+          fake.on(PUT, ...(when === 'after it' ? [moved(lost(2, 1))] : []), changed);
+        });
+        await user.type(box('Issuer'), 'x');
+        server.on(
+          'GET /settings/oidc',
+          json({ ...BODY, name: 'x', meta: meta(AVAILABLE, '"v3"') }),
+        );
+        await press(user, 'Save');
+        if (when === 'after it') {
+          await heading('Save another issuer?');
+          await press(user, 'Save');
+        }
+        expect(document.activeElement).toBe(
+          await heading('This setting was changed in the meantime'),
+        );
+        expect(writes(server)).toBe(when === 'after it' ? 1 : 0);
+      },
+    );
+
+    it('is asked after the password, and a field that is refused then has the focus', async () => {
+      const { user } = await openPage(answer(), (server) => {
+        server.on(
+          PUT,
+          problem(403, 'step-up-required'),
+          moved(lost(2, 1)),
+          wrongFields({ issuer: 'invalid_value' }),
+        );
+      });
+      await user.type(box('Issuer'), 'x');
+      await press(user, 'Save');
+      await heading('Enter your password again');
+      await user.click(screen.getByLabelText('Current password'));
+      await user.paste(PASSWORD);
+      await user.keyboard('{Enter}');
+      await heading('Save another issuer?');
+      expect(screen.getByText(`${TWO} ${ONE}`)).toBeTruthy();
+      await press(user, 'Save');
+      await waitFor(() => {
+        expect(document.activeElement).toBe(box('Issuer'));
       });
     });
 

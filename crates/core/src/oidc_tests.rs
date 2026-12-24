@@ -411,6 +411,12 @@ fn a_name_of_the_provider_is_shown_harmless() {
         ("a\nb\0c", Some("a\u{fffd}b\u{fffd}c")),
         ("a\u{202e}b", Some("a\u{fffd}b")),
         ("a\u{61c}b\u{200b}", Some("a\u{fffd}b\u{fffd}")),
+        ("anna\u{ad}", Some("anna\u{fffd}")),
+        ("an\u{fe0f}na", Some("an\u{fffd}na")),
+        ("\u{3164}", None),
+        ("\u{2800} \u{200b}", None),
+        ("\u{fffd}", None),
+        ("\u{3164}a", Some("\u{fffd}a")),
         (full.as_str(), Some(full.as_str())),
     ] {
         assert_eq!(shown_name(name).as_deref(), shown, "{name:?}");
@@ -419,6 +425,9 @@ fn a_name_of_the_provider_is_shown_harmless() {
         shown_name(&format!("{full}b")),
         Some(format!("{full}\u{2026}"))
     );
+    // What is cut off does not count: nothing of it is shown.
+    let empty = "\u{3164}".repeat(MAX_SHOWN_NAME_CHARS);
+    assert_eq!(shown_name(&format!("{empty}b")), None);
     assert_eq!(MAX_SHOWN_NAME_CHARS, 64);
 }
 

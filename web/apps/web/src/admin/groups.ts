@@ -31,6 +31,12 @@ export interface SettingsGroup<Value, Draft extends object> {
   readonly invalid: Readonly<Record<string, (places: readonly number[]) => string>>;
   /** A reset can take the way in from accounts: the question before it says from how many. */
   readonly takesLogins?: true;
+  /** A change that can take the way in from accounts, too: it is asked about before it is saved (#493). */
+  readonly asksFirst?: {
+    readonly when: (before: Value, after: Value) => boolean;
+    readonly title: AdminKey;
+    readonly what: AdminKey;
+  };
   /** For a group with a secret: the field it is about, and what to say when the server refuses it. */
   readonly secret?: {
     readonly field: string;

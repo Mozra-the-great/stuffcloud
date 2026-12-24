@@ -115,7 +115,7 @@ export const en = {
   'reset.effect':
     'With the new password, every session and every API token of the account ends. Passkeys, the second factor and linked accounts of a sign-in provider stay: the new password alone does not lock out someone who added a passkey or linked an account of their own.',
   'reset.done':
-    'The new password is set. Every session and every API token of the account has ended. Passkeys, the second factor and linked accounts of a sign-in provider stayed as they were: sign in, remove every passkey you do not know and, on the page “Sign-in provider” of your account, unlink every account that is not yours. If you cannot sign in, ask the administrator of this server.',
+    'The new password is set. Every session and every API token of the account has ended. Passkeys, the second factor and linked accounts of a sign-in provider stayed as they were: sign in, remove every passkey you do not know and unlink every account that is not yours on the page “Sign-in provider”, also while this server uses no provider: your account page links to it below the last changes. If you cannot sign in, ask the administrator of this server.',
   'reset.linkBroken': 'This link is incomplete. Open it again from the message you got.',
   'reset.linkUsed':
     'This link does not work: it was used, has expired or was replaced by a newer one. The password was not changed.',
@@ -181,7 +181,7 @@ export const en = {
   'changes.none': 'None so far.',
   'changes.missing': 'The last changes could not be loaded.',
   'changes.hint':
-    'If you do not recognise one, somebody else can use your account: remove every passkey you do not know, unlink every account of a sign-in provider that is not yours (on the page “Sign-in provider”), turn off an authenticator app that is not yours, renew the recovery codes, revoke every API token you do not know, change your password and sign out everywhere.',
+    'If you do not recognise one, somebody else can use your account: remove every passkey you do not know, unlink every account of a sign-in provider that is not yours (on the page “Sign-in provider”, also while this server uses no provider: when it does again, the link signs in again), turn off an authenticator app that is not yours, renew the recovery codes, revoke every API token you do not know, change your password and sign out everywhere.',
   'changes.passkeyAdded': 'Passkey added',
   'changes.passkeyRemoved': 'Passkey removed',
   'changes.totpOn': 'Authenticator app set up',
@@ -351,7 +351,7 @@ export const de: Readonly<Record<keyof typeof en, Message>> = {
   'reset.effect':
     'Mit dem neuen Passwort enden alle Sitzungen und alle API-Tokens des Kontos. Passkeys, der zweite Faktor und verknüpfte Konten eines Anmeldeanbieters bleiben: Wer einen eigenen Passkey hinzugefügt oder ein eigenes Konto verknüpft hat, ist mit dem neuen Passwort allein nicht ausgesperrt.',
   'reset.done':
-    'Das neue Passwort ist gesetzt. Alle Sitzungen und alle API-Tokens des Kontos sind beendet. Passkeys, der zweite Faktor und verknüpfte Konten eines Anmeldeanbieters sind geblieben: Melde dich an, entferne jeden Passkey, den du nicht kennst, und löse auf der Seite „Anmeldeanbieter“ deines Kontos jede Verknüpfung, die nicht deine ist. Kannst du dich nicht anmelden, frage die Administration dieses Servers.',
+    'Das neue Passwort ist gesetzt. Alle Sitzungen und alle API-Tokens des Kontos sind beendet. Passkeys, der zweite Faktor und verknüpfte Konten eines Anmeldeanbieters sind geblieben: Melde dich an, entferne jeden Passkey, den du nicht kennst, und löse auf der Seite „Anmeldeanbieter“ jede Verknüpfung, die nicht deine ist, auch wenn dieser Server gerade keinen Anbieter benutzt: Der Link dorthin steht auf deiner Kontoseite unter den letzten Änderungen. Kannst du dich nicht anmelden, frage die Administration dieses Servers.',
   'reset.linkBroken':
     'Dieser Link ist unvollständig. Öffne ihn noch einmal aus der Nachricht, die du bekommen hast.',
   'reset.linkUsed':
@@ -418,7 +418,7 @@ export const de: Readonly<Record<keyof typeof en, Message>> = {
   'changes.none': 'Bisher keine.',
   'changes.missing': 'Die letzten Änderungen konnten nicht geladen werden.',
   'changes.hint':
-    'Erkennst du eine nicht wieder, kann jemand anderes dein Konto benutzen: Entferne jeden Passkey, den du nicht kennst, löse jede Verknüpfung mit einem Anmeldeanbieter, die nicht deine ist (auf der Seite „Anmeldeanbieter“), schalte eine Authenticator-App ab, die nicht deine ist, erneuere die Wiederherstellungscodes, widerrufe jeden API-Token, den du nicht kennst, ändere dein Passwort und melde dich überall ab.',
+    'Erkennst du eine nicht wieder, kann jemand anderes dein Konto benutzen: Entferne jeden Passkey, den du nicht kennst, löse jede Verknüpfung mit einem Anmeldeanbieter, die nicht deine ist (auf der Seite „Anmeldeanbieter“, auch wenn dieser Server gerade keinen Anbieter benutzt: Tut er es wieder, gilt die Verknüpfung wieder), schalte eine Authenticator-App ab, die nicht deine ist, erneuere die Wiederherstellungscodes, widerrufe jeden API-Token, den du nicht kennst, ändere dein Passwort und melde dich überall ab.',
   'changes.passkeyAdded': 'Passkey hinzugefügt',
   'changes.passkeyRemoved': 'Passkey entfernt',
   'changes.totpOn': 'Authenticator-App eingerichtet',

@@ -340,6 +340,21 @@ test('single sign-on: who loses the way in, and roles without an admin', async (
   await expect(status(page)).toContainText('12 accounts are linked with the issuer until now');
   await expect(status(page)).toContainText('3 of them have neither a password nor a passkey');
   await a11y.check(page, 'single sign-on, lost logins in the preview');
+  // Asked before it is saved, with the keyboard alone (#493).
+  await hit(page, 'Save');
+  await expect(page.getByRole('heading', { name: 'Save another issuer?' })).toBeFocused();
+  await expect(page.getByText('12 accounts are linked with')).toBeVisible();
+  await a11y.check(page, 'single sign-on, question before another issuer');
+  await page.keyboard.press('Tab');
+  await expect(button(page, 'Save')).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(button(page, 'Cancel')).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('heading', { name: 'Setting', exact: true })).toBeFocused();
+  await expect(page.getByRole('textbox', { name: 'Issuer' })).toHaveValue(
+    'https://id.example.org/',
+  );
+  expect(api.setting('oidc')).toMatchObject({ issuer: OIDC.issuer });
   await hit(page, 'Reset to the default');
   await expect(page.getByRole('heading', { name: 'Reset this setting?' })).toBeFocused();
   await expect(page.getByText('12 accounts are linked with')).toBeVisible();

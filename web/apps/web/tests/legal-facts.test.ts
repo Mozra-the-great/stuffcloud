@@ -55,12 +55,17 @@ describe('the names on the privacy page', () => {
       return uses.length === 0 ? [] : [[relative(root, path).replaceAll('\\', '/'), uses]];
     });
     // The way through a provider comes with #450; whichever of the two is merged first, the page names its key.
-    const trip = 'account/provider/trip.ts';
+    const trip = 'account/provider/trip-mark.ts';
     const provider = existsSync(join(root, trip));
     // Something new here needs an entry in `facts.json` and a sentence on the page (both languages).
     expect(Object.fromEntries(found)).toEqual({
-      // Kept, taken, deleted, and the mark that stays (ADR 0054).
-      ...(provider ? { [trip]: Array.from({ length: 4 }, () => 'sessionStorage') } : {}),
+      // Read, deleted, and the mark that stays (ADR 0054); the other file writes the same entry.
+      ...(provider
+        ? {
+            [trip]: Array.from({ length: 3 }, () => 'sessionStorage'),
+            'account/provider/trip.ts': ['sessionStorage'],
+          }
+        : {}),
       'app/season-layer.ts': ['persist:'],
       'app/shown-tools.svelte.ts': ['localStorage'],
       'app/tool-switches.ts': ['localStorage'],

@@ -6,6 +6,7 @@
 //! - accepted settings are valid and survive their canonical form, which shows no typed secret;
 //! - an accepted provider names the configured issuer and keeps every endpoint on its origin;
 //! - an accepted token has the issuer, the audience and the nonce of this login and its times are right;
+//! - what is shown of a name is short and hides nothing;
 //! - without the signature nothing is accepted;
 //! - an accepted answer that a browser brought back is short and printable.
 #![no_main]
@@ -20,7 +21,8 @@ use p256::ecdsa::{Signature, SigningKey};
 use serde_json::{Value, json};
 use stuffcloud_core::account::Login;
 use stuffcloud_core::body::{Writable, canonical, parse_action, parse_writable};
-use stuffcloud_core::oidc::{Oidc, ProviderUrl, login_name};
+use stuffcloud_core::hidden_char::is_hidden_char;
+use stuffcloud_core::oidc::{MAX_SHOWN_NAME_CHARS, Oidc, ProviderUrl, login_name, shown_name};
 use stuffcloud_core::oidc_login::{MAX_CODE_LEN, ProviderAccountRequest, ProviderAnswer};
 use stuffcloud_core::secret::SecretField;
 use stuffcloud_core::token::Token;
@@ -107,6 +109,10 @@ fn accepted(token: &str) -> bool {
     assert!((1..=MAX_SUBJECT_LEN).contains(&identity.subject.len()));
     let latest = identity.authenticated_at.unwrap_or_default();
     assert!(latest <= NOW * 1000);
+    if let Some(shown) = identity.username.as_deref().and_then(shown_name) {
+        assert!(shown.chars().count() <= MAX_SHOWN_NAME_CHARS + 1);
+        assert!(!shown.chars().any(is_hidden_char));
+    }
     if let Some(login) = identity.username.as_deref().and_then(login_name) {
         assert!((3..=32).contains(&login.as_str().len()));
     }

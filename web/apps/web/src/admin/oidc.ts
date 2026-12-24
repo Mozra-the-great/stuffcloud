@@ -238,6 +238,11 @@ export const oidc: SettingsGroup<OidcState, OidcDraft> = {
   },
   invalid: INVALID,
   takesLogins: true,
+  asksFirst: {
+    when: (before, after) => before.issuer !== after.issuer,
+    title: 'admin.sso.askIssuer',
+    what: 'admin.sso.askIssuerWhat',
+  },
   secret: {
     field: 'client_secret',
     texts: {

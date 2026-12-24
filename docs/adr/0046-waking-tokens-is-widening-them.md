@@ -47,7 +47,7 @@
 
 - An admin confirms the password or a passkey before creating a service account or changing its role, if the last confirmation is older
   than five minutes. The page asks for it and goes on.
-- Up to 36 mails an hour for an account instead of 30, still three of a kind.
+- Up to 42 mails an hour for an account instead of 36, still three of a kind.
 - No migration: the kind of a notice is text in the database.
 
 ## Alternatives considered

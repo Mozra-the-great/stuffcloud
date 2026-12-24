@@ -46,7 +46,9 @@ only what it has itself (A-08, ADR 0023, ADR 0046).
 
 | Method | Path | Requirement |
 |---|---|---|
+| DELETE | `/api/v1/account` | `account:write` with step-up |
 | GET | `/api/v1/account` | `account:read` |
+| POST | `/api/v1/account/export` | `account:write` with step-up |
 | GET | `/api/v1/account/passkeys` | `account:read` |
 | POST | `/api/v1/account/passkeys` | session |
 | POST | `/api/v1/account/passkeys/options` | `account:write` with step-up |
@@ -72,6 +74,7 @@ only what it has itself (A-08, ADR 0023, ADR 0046).
 | PUT | `/api/v1/admin/service-accounts/{login}` | `admin:users:write`, with step-up for a session |
 | GET | `/api/v1/admin/tokens` | `admin:tokens:read` |
 | GET | `/api/v1/admin/users` | `admin:users:read` |
+| DELETE | `/api/v1/admin/users/{login}` | `admin:users:write` with step-up |
 | GET | `/api/v1/admin/users/{login}` | `admin:users:read` |
 | PUT | `/api/v1/admin/users/{login}` | `admin:users:write` with step-up |
 | POST | `/api/v1/admin/users/{login}/password-reset` | `admin:users:write` with step-up |

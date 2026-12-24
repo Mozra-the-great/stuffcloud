@@ -7,7 +7,7 @@
 //! nothing about the change waits for it, and a mail that waits for a retry waits here and holds nothing else
 //! (ADR 0042).
 
-use rusqlite::{Transaction, params};
+use rusqlite::{Connection, Transaction, params};
 use stuffcloud_core::sign_in_change::{
     KEPT_PER_KIND, MAIL_WINDOW_MS, Mailing, NOTICE_ATTEMPT_MS, NOTICE_MAX_AGE_MS, SignInChange,
     mailing,
@@ -91,6 +91,23 @@ pub(crate) fn record(
     Ok(())
 }
 
+/// The last changes to the ways an account is logged in to, newest first.
+pub(crate) fn read(conn: &Connection, user_id: i64) -> Result<Vec<RecordedChange>, DbError> {
+    let mut statement =
+        conn.prepare("SELECT kind, at FROM sign_in_changes WHERE user_id = ?1 ORDER BY id DESC")?;
+    let rows = statement.query_map([user_id], |row| {
+        Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
+    })?;
+    rows.map(|row| {
+        let (kind, at) = row?;
+        Ok(RecordedChange {
+            kind: kind_of(&kind)?,
+            at,
+        })
+    })
+    .collect()
+}
+
 impl Database {
     /// The last changes to the ways an account is logged in to, newest first.
     ///
@@ -98,20 +115,7 @@ impl Database {
     ///
     /// [`DbError::Sqlite`], [`DbError::Corrupt`] or [`DbError::Poisoned`].
     pub fn sign_in_changes(&self, user_id: i64) -> Result<Vec<RecordedChange>, DbError> {
-        let conn = self.lock()?;
-        let mut statement = conn
-            .prepare("SELECT kind, at FROM sign_in_changes WHERE user_id = ?1 ORDER BY id DESC")?;
-        let rows = statement.query_map([user_id], |row| {
-            Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
-        })?;
-        rows.map(|row| {
-            let (kind, at) = row?;
-            Ok(RecordedChange {
-                kind: kind_of(&kind)?,
-                at,
-            })
-        })
-        .collect()
+        read(&*self.lock()?, user_id)
     }
 
     /// Gives up the mails of the changes that are older than [`NOTICE_MAX_AGE_MS`], and says how many there were.

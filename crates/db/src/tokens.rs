@@ -478,6 +478,19 @@ fn read_live_tokens<P: Params>(
     Ok(tokens)
 }
 
+/// The live tokens of an account, by name.
+pub(crate) fn live_tokens_of(
+    conn: &Connection,
+    owner_id: i64,
+    now: i64,
+) -> Result<Vec<ApiToken>, DbError> {
+    read_live_tokens(
+        conn,
+        "t.user_id = ?1 AND (t.expires_at IS NULL OR t.expires_at > ?2)",
+        params![owner_id, now],
+    )
+}
+
 /// The token of an owner with this name, expired or not.
 fn read_named(conn: &Connection, owner_id: i64, name: &str) -> Result<Option<ApiToken>, DbError> {
     read_token(
@@ -1047,11 +1060,7 @@ impl Database {
     ///
     /// [`DbError::Sqlite`], [`DbError::Corrupt`] or [`DbError::Poisoned`].
     pub fn tokens_of(&self, owner_id: i64, now: i64) -> Result<Vec<ApiToken>, DbError> {
-        read_live_tokens(
-            &*self.lock()?,
-            "t.user_id = ?1 AND (t.expires_at IS NULL OR t.expires_at > ?2)",
-            params![owner_id, now],
-        )
+        live_tokens_of(&*self.lock()?, owner_id, now)
     }
 
     /// The live tokens of every account, by owner login and name.

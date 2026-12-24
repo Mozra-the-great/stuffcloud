@@ -1,6 +1,6 @@
 import { isRecord } from '../account/answers.ts';
 import type { SessionStore } from '../account/session.ts';
-import { readList, stopOf, timeOf, type ListResult, type Stop } from './resources.ts';
+import { readList, stopOf, timeOf, type ListResult, type Stop } from '../account/desk/lists.ts';
 
 /**
  * Invitations and reset links (#39, SPEC 6). The link is a secret that comes in one answer and never again:

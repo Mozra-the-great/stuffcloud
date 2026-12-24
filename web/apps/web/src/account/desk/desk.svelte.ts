@@ -1,14 +1,14 @@
 import { tick } from 'svelte';
-import { failureText } from '../account/failure.ts';
-import { keepingFocus } from '../account/focus.ts';
-import type { Failure } from '../account/session.ts';
-import { t } from '../i18n/pages/admin.ts';
-import type { ListResult, Stop } from './resources.ts';
+import { failureText } from '../failure.ts';
+import { keepingFocus } from '../focus.ts';
+import type { Failure } from '../session.ts';
+import { t } from '../../i18n/pages/tokens.ts';
+import type { ListResult, Stop } from './lists.ts';
 
 /** A text that follows the language of the page. */
 export type Text = () => string;
 
-/** What the frame of the admin area does with an answer that ends the page. */
+/** What the frame of the page does with an answer that ends it. */
 export interface Exits {
   readonly onsignedout: () => void;
   readonly onforbidden: () => void;
@@ -18,7 +18,7 @@ export interface Exits {
 export type Texts = Readonly<Partial<Record<Stop['kind'], Text>>>;
 
 /**
- * The state of an admin page with a list (#39): what is on it, what it says, and that it does one thing at a
+ * The state of a page with a list (#39, #418): what is on it, what it says, and that it does one thing at a
  * time. No answer ends in silence: each kind of `Stop` has a text or leaves the page.
  */
 export class Desk<Item> {
@@ -97,7 +97,7 @@ export class Desk<Item> {
       if (!this.closed()) {
         // Without an answer to that either there is no list.
         const now = this.items;
-        this.notice = now === undefined ? (): string => t('admin.list.lost') : lost(before, now);
+        this.notice = now === undefined ? (): string => t('list.lost') : lost(before, now);
       }
     } else if (stop.kind === 'changed' || stop.kind === 'gone') {
       if (await this.load()) {
@@ -117,9 +117,9 @@ export class Desk<Item> {
     } else if (stop.kind === 'forbidden') {
       this.#exits().onforbidden();
     } else if (stop.kind === 'changed') {
-      this.notice = (): string => t('admin.list.changed');
+      this.notice = (): string => t('list.changed');
     } else if (stop.kind === 'gone') {
-      this.notice = (): string => t('admin.list.gone');
+      this.notice = (): string => t('list.gone');
     } else {
       // What a page has no text of its own for is no mistake of the visitor: the server refused. Every other
       // kind is a failure, and `failureText` knows them all.

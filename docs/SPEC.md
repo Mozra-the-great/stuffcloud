@@ -430,6 +430,11 @@ Authentication
   second one after the password; `/account/passkeys` lists, adds, renames and removes them; every confirmation of a session takes
   one in place of the password. The browser is asked only after a press of a button (no autofill). Without WebAuthn a text says
   so and the password with a code does everything. The recovery codes of the first passkey are shown once.
+- Web page of the own API tokens (#418): `/account/tokens`, linked from the account page, lists them with name, first characters,
+  rights in words, when they were made and last used, and their end. It makes, changes, rotates and revokes one, and revokes all. It
+  offers only the rights the role can give; the server decides. Before something is taken away a dry run says which tokens go
+  with it, also those of other accounts. A secret is shown once, in the step that made it, and leaves with it. The admin area
+  uses the same parts for the tokens of others, on the routes below `/api/v1/admin`.
 - Admin area, part 1 (#39, #152): `/admin` leads to a page per settings group (`/admin/sign-up`, `/admin/mail`,
   `/admin/reserved-names`, `/admin/token-limits`, `/admin/season`) and to the stored secrets (`/admin/secrets`). Every write
   names the version the visitor has seen (`If-Match`, or `If-None-Match: *` for a group that was never written). When
@@ -455,7 +460,8 @@ Authentication
   does not know is shown as the server writes it, and a test compares the names with the actions in the server's sources. An account is
   found by its login name; the rows hold only its number, which the lists of accounts show too. A token of a service account can get other scopes or
   another expiry, and all tokens of any account can be revoked at once, after a dry run that names what goes. A new role, of a
-  person or a service account, names the tokens it revokes (`affected_tokens`). A settings group that is managed as code says
+  person or a service account, names the tokens it revokes (`affected_tokens`), and one of a service account those that work again
+  (`woken_tokens`). The filters of the audit log and of the accounts are closed at first and named while they are set, so the list comes first. A settings group that is managed as code says
   so before it is edited. The list of invitations says who made each one.
 - A request writes only while its session or API token still holds: the write transaction looks it
   up again, and one that was ended, revoked, rotated or expired while the request ran (its body
@@ -749,7 +755,7 @@ configuration can be managed as code.
   browser session like the write of a token, because a higher role wakes tokens, ADR 0046; the answer to a new role names
   the tokens it revokes, `affected_tokens`, and those that get scopes back, `woken_tokens`);
   deleting one revokes its tokens. Persons are `/api/v1/admin/users/{login}` (ADR 0033; the writable
-  shape is the role and the state; `PUT` never creates one).
+  shape is the role and the state; `PUT` never creates one, `DELETE` deletes the account with its data, ADR 0045).
 - Provenance (#299, ADR 0023 addendum): a token made by a token records it (`meta.issued_by`, the
   issuer's `meta.id`); revoking or rotating the issuer, or narrowing it below what a child holds
   (fewer scopes, an earlier expiry), revokes the children and what they made, and the answer
@@ -871,7 +877,9 @@ zones:
   directory: grant it to the service account only. Keep a restored backup at 0600 too. A second
   process that opens the database (the planned `edge`, ADR 0006) runs as the same user, or the
   operator widens the mode knowingly and accepts the warning. Built-in **per-user export**
-  (ZIP of sites and account data) and account deletion.
+  (the account data as one JSON document; a ZIP with the sites when they exist) and account deletion
+  ([ADR 0045](adr/0045-export-and-deletion-of-an-account.md)); a deletion does not reach backups. What is stored about an account and for
+  how long: [ACCOUNT-DATA.md](ACCOUNT-DATA.md).
 - Observability: `/healthz` (liveness), `/readyz` (database ready), Prometheus metrics
   (`/metrics`, OpenMetrics), structured logs **without IP
   addresses**, optional OpenTelemetry tracing, **Wazuh integration** via log
@@ -939,7 +947,7 @@ zones:
   every navigation; 404, error and offline states (ADR 0011).
 - No third-party trackers or analytics; no IP storage; only technically necessary
   cookies (no consent banner); privacy-policy template included; data export and
-  deletion on request.
+  deletion by the person (`POST /api/v1/account/export`, `DELETE /api/v1/account`, ADR 0045).
 
 ## 14. Quality, CI and testing
 

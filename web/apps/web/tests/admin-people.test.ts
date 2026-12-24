@@ -245,7 +245,13 @@ describe('changing an account', () => {
   it('names the tokens that go, or takes the answer for none', async () => {
     const token = {
       scopes: ['sites:read'],
-      meta: { owner: 'carol', name: 'child', prefix: 'sct_11111111', etag: '"v1"' },
+      meta: {
+        owner: 'carol',
+        name: 'child',
+        prefix: 'sct_11111111',
+        etag: '"v1"',
+        created_at: '2026-12-20T12:00:00Z',
+      },
     };
     const answer = (affected: unknown): Response =>
       json({ result: 'updated', ended: { ...NOTHING, tokens: 1 }, affected_tokens: affected });
@@ -379,6 +385,11 @@ describe('the page of the accounts', () => {
       people([]),
     );
     const { user } = opened;
+    const finder = (): HTMLElement => screen.getByRole('button', { name: /^Find accounts/ });
+    expect(finder().getAttribute('aria-expanded')).toBe('false');
+    expect(finder().textContent.trim()).toBe('Find accounts');
+    await user.click(finder());
+    expect(finder().getAttribute('aria-expanded')).toBe('true');
     const search = screen.getByRole('searchbox', { name: 'Login name or e-mail address contains' });
     await user.type(search, ' example.com ');
     await user.selectOptions(screen.getByRole('combobox', { name: 'Role' }), 'Moderator');
@@ -388,6 +399,14 @@ describe('the page of the accounts', () => {
       expect(status()).toBe('1 account on this page.');
     });
     expect(rows().map(([login]) => login)).toEqual(['bob']);
+    // The list is what comes next: the form is closed, and says what it was.
+    expect(finder().getAttribute('aria-expanded')).toBe('false');
+    expect(finder().textContent.replace(/\s+/g, ' ').trim()).toBe(
+      'Find accounts Filtered by Text: example.com, Role: Moderator, State: Disabled',
+    );
+    expect(document.activeElement).toBe(
+      screen.getByRole('heading', { level: 2, name: 'Accounts' }),
+    );
     await press(user, 'Show');
     await waitFor(() => {
       expect(status()).toBe('0 accounts on this page.');
@@ -502,7 +521,13 @@ describe('changing an account on the page', () => {
   it('names the tokens that go with a role', async () => {
     const child = {
       scopes: ['sites:read'],
-      meta: { owner: 'carol', name: 'child', prefix: 'sct_11111111', etag: '"v1"' },
+      meta: {
+        owner: 'carol',
+        name: 'child',
+        prefix: 'sct_11111111',
+        etag: '"v1"',
+        created_at: '2026-12-20T12:00:00Z',
+      },
     };
     const { user } = await page(
       (server) => {

@@ -52,6 +52,7 @@ stuffcloud is, an ADR says *why* a core choice was made and what it costs.
 | [0041](0041-second-step-with-a-wrong-passkey.md) | A wrong passkey after the right password has an audit row that nothing holds back, and the fifth ends the password step | Accepted | 2026-12-23 |
 | [0042](0042-notices-of-tokens-and-their-delivery.md) | New and widened API tokens are told too; notices wait in the database and nobody else can delay them; a passkey is renamed only with a step-up; the last usable second factor stays | Partly superseded by ADR 0046 (the kinds for service accounts, a token that wakes others, when a notice is marked) | 2026-12-23 |
 | [0043](0043-oidc-login.md) | Login through an OpenID provider | Accepted | 2026-12-23 |
+| [0045](0045-export-and-deletion-of-an-account.md) | A copy of an account as one JSON document, and its deletion: one list of every column, audit rows stay with a number that leads to nobody, the login name is free at once | Accepted | 2026-12-24 |
 | [0046](0046-waking-tokens-is-widening-them.md) | Waking the tokens of a service account counts as widening them: its role needs a step-up from a session, and the person behind it is told; tokens of service accounts have notices of their own | Accepted | 2026-12-24 |
 
 ADRs 0001 to 0007 were written together (2026-11-16, issue

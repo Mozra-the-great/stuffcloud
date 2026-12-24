@@ -1,11 +1,20 @@
 import { isRecord } from '../account/answers.ts';
 import type { SessionStore } from '../account/session.ts';
+import {
+  every,
+  refusalOf,
+  stopOf,
+  timeOf,
+  type Refusal,
+  type Stop,
+} from '../account/desk/lists.ts';
+import { AREA_TEXTS } from '../account/tokens/token-form.ts';
+import { timestamp } from '../account/tokens/tokens.ts';
+import { i18n } from '../i18n/index.ts';
 import { t, type AuditKey } from '../i18n/pages/audit.ts';
 import { actorText } from './actor.ts';
-import { every, ROLE_TEXTS, stopOf, timeOf, type Stop } from './resources.ts';
-import { refusalOf, type Refusal } from './settings.ts';
-import { AREA_TEXTS } from './token-form.ts';
-import { timestamp } from './tokens.ts';
+import type { NamedFilter } from './filters.ts';
+import { ROLE_TEXTS } from './resources.ts';
 
 /** The audit log (#39, ADR 0035): who did what to which object, newest first. A row holds ids and fixed names. */
 
@@ -231,6 +240,7 @@ export const ACTION_TEXTS = {
   'session.created': 'audit.action.sessionCreated',
   'session.ended': 'audit.action.sessionEnded',
   'session.ended_all': 'audit.action.sessionEndedAll',
+  'session.ended_by_deletion': 'audit.action.sessionDeletion',
   'session.ended_by_disabling': 'audit.action.sessionDisabling',
   'session.ended_by_password_change': 'audit.action.sessionPasswordChange',
   'session.ended_by_password_reset': 'audit.action.sessionPasswordReset',
@@ -256,6 +266,7 @@ export const ACTION_TEXTS = {
   'user.deleted': 'audit.action.userDeleted',
   'user.disabled': 'audit.action.userDisabled',
   'user.enabled': 'audit.action.userEnabled',
+  'user.exported': 'audit.action.userExported',
   'user.reset_allowed': 'audit.action.userResetAllowed',
   'user.role_changed': 'audit.action.userRole',
 } as const satisfies Readonly<Record<string, AuditKey>>;
@@ -297,6 +308,22 @@ function named(texts: Readonly<Record<string, AuditKey>>, value: string): string
 export const actionText = (action: string): string => named(ACTION_TEXTS, action);
 export const kindText = (kind: string): string => named(KIND_TEXTS, kind);
 export const categoryText = (category: string): string => named(CATEGORY_TEXTS, category);
+
+/** The filter in words; `account` is what was typed for the actor. */
+export function namedFilters(filter: AuditFilter, account: string): readonly NamedFilter[] {
+  const { actor, action, kind, key, category, from, until } = filter;
+  const time = (at: Date | undefined): string =>
+    at === undefined ? '' : i18n.date(at, { dateStyle: 'medium', timeStyle: 'short' });
+  return [
+    [t('audit.who'), actor === NOBODY ? t('audit.nobody') : actor === '' ? '' : account],
+    [t('audit.what'), actionText(action)],
+    [t('audit.about'), kindText(kind)],
+    [t('audit.key'), key],
+    [t('audit.category'), categoryText(category)],
+    [t('audit.from'), time(from)],
+    [t('audit.until'), time(until)],
+  ];
+}
 
 export function whoText({ actor }: AuditRow): string {
   return actor === undefined ? t('audit.nobody') : actorText(actor);

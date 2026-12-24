@@ -7,6 +7,7 @@ import {
   REGISTER_PATH,
   RESET_PATH,
   SECOND_FACTOR_PATH,
+  TOKENS_PATH,
 } from '../account/paths.ts';
 import type { RouteDefinition, RouteModule } from './router/router.svelte.ts';
 import { toolPath, type ToolEntry } from './tools.ts';
@@ -51,6 +52,11 @@ export function buildRoutes(
         id: 'passkeys',
         path: PASSKEYS_PATH,
         load: () => import('../account/passkeys/Passkeys.svelte'),
+      },
+      {
+        id: 'account-tokens',
+        path: TOKENS_PATH,
+        load: () => import('../account/tokens/Tokens.svelte'),
       },
       { id: 'admin', path: ADMIN_PATH, load: loadAdmin },
       { id: 'admin-page', path: `${ADMIN_PATH}/:page`, load: loadAdmin },

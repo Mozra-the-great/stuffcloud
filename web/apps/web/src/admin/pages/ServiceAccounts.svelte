@@ -3,12 +3,16 @@
   import { tick } from 'svelte';
   import { focusField } from '../../account/focus.ts';
   import AccountForm from '../../account/pages/AccountForm.svelte';
+  import Ask from '../../account/desk/Ask.svelte';
+  import { Desk } from '../../account/desk/desk.svelte.ts';
+  import DeskFrame from '../../account/desk/DeskFrame.svelte';
+  import Step from '../../account/desk/Step.svelte';
   import StepUp from '../../account/second-factor/StepUp.svelte';
+  import TokenDesk from '../../account/tokens/TokenDesk.svelte';
+  import type { ApiToken } from '../../account/tokens/tokens.ts';
+  import TokenTable from '../../account/tokens/TokenTable.svelte';
   import { i18n } from '../../i18n/index.ts';
   import { t, type AdminKey } from '../../i18n/pages/admin.ts';
-  import Ask from '../Ask.svelte';
-  import { Desk } from '../desk.svelte.ts';
-  import DeskFrame from '../DeskFrame.svelte';
   import type { AdminPageProps } from '../pages.ts';
   import { isLogin, isLower, ROLE_TEXTS, ROLES, type Role } from '../resources.ts';
   import {
@@ -17,10 +21,7 @@
     readServiceAccounts,
     type ServiceAccount,
   } from '../service-accounts.ts';
-  import Step from '../Step.svelte';
-  import TokenDesk from '../TokenDesk.svelte';
-  import TokenTable from '../TokenTable.svelte';
-  import type { ApiToken } from '../tokens.ts';
+  import { accountTokens } from '../tokens.ts';
 
   /** The accounts of programs: their role, and the tokens they work with. */
   let props: AdminPageProps = $props();
@@ -36,6 +37,7 @@
         readonly account: ServiceAccount;
         readonly role: Role;
         readonly tokens: readonly ApiToken[];
+        readonly woken: readonly ApiToken[];
       };
 
   const uid = $props.id();
@@ -96,7 +98,7 @@
       // One of this name that was there before is not the new one.
       (before, now) => () =>
         find(now, login) === undefined || find(before, login) !== undefined
-          ? t('admin.list.notDone')
+          ? t('list.notDone')
           : t('admin.service.created', { login }),
     );
     if (confirmed) {
@@ -105,7 +107,7 @@
     return undefined;
   }
 
-  /** Asks the server which tokens the new role would revoke, and then the visitor. */
+  /** Asks the server which tokens the new role would revoke or wake up, and then the visitor. */
   async function review(account: ServiceAccount): Promise<undefined> {
     desk.clear();
     const wanted = next;
@@ -114,7 +116,8 @@
       return;
     }
     if (answer.kind === 'done') {
-      await show({ kind: 'confirm', account, role: wanted, tokens: answer.tokens });
+      const { tokens, woken } = answer;
+      await show({ kind: 'confirm', account, role: wanted, tokens, woken });
     } else if (answer.kind === 'step-up-needed') {
       phase = { kind: 'step-up', again: () => review(account) };
     } else {
@@ -142,8 +145,7 @@
       await desk.stop(
         answer,
         {},
-        (_before, now) => () =>
-          find(now, login)?.role === wanted ? done() : t('admin.list.notDone'),
+        (_before, now) => () => (find(now, login)?.role === wanted ? done() : t('list.notDone')),
       );
     }
     await show('list');
@@ -163,7 +165,7 @@
       await desk.stop(
         answer,
         {},
-        (_before, now) => () => (find(now, login) === undefined ? done() : t('admin.list.notDone')),
+        (_before, now) => () => (find(now, login) === undefined ? done() : t('list.notDone')),
       );
     }
     await show('list');
@@ -197,9 +199,9 @@
           columns={[
             { key: 'login', label: t('admin.service.login'), rowHeader: true },
             { key: 'role', label: t('admin.service.role') },
-            { key: 'created', label: t('admin.list.created') },
-            { key: 'id', label: t('admin.list.id') },
-            { key: 'account', label: t('admin.list.actions'), labelHidden: true },
+            { key: 'created', label: t('list.created') },
+            { key: 'id', label: t('list.id') },
+            { key: 'account', label: t('list.actions'), labelHidden: true },
           ]}
           rows={items.map((account) => ({
             login: account.login,
@@ -318,7 +320,7 @@
         {@render back(t('factor.cancel'))}
       </Step>
     {:else if phase.kind === 'confirm'}
-      {@const { account, role: wanted, tokens } = phase}
+      {@const { account, role: wanted, tokens, woken } = phase}
       {@const lower = isLower(account.role, wanted)}
       <Ask
         {desk}
@@ -331,6 +333,9 @@
       >
         {#if tokens.length > 0}
           <TokenTable caption={t('admin.people.willGo')} {tokens} />
+        {/if}
+        {#if woken.length > 0}
+          <TokenTable caption={t('admin.service.woken')} tokens={woken} />
         {/if}
       </Ask>
     {:else if phase.kind === 'step-up'}
@@ -367,7 +372,7 @@
         oncancel={() => void show('list')}
       />
     {:else}
-      <TokenDesk {...props} owner={phase.account.login} />
+      <TokenDesk {...props} api={accountTokens(phase.account.login)} owner={phase.account.login} />
       {@render back(t('admin.service.back'))}
     {/if}
   {/snippet}

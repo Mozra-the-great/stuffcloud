@@ -105,7 +105,8 @@ Negative
 - The audit log over the API and its retention, the tool toggles and the mark for resources that are
   managed as code (open point of ADR 0010) are the second part of the API of #39.
 - Deleting an account ([#41](https://github.com/Mozra-the-great/stuffcloud/issues/41)) and removing a password
-  have to ask the same rule of the last admin.
+  have to ask the same rule of the last admin. The deletion does:
+  [ADR 0045](0045-export-and-deletion-of-an-account.md).
 
 ## Alternatives considered
 

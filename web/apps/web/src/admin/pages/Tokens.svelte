@@ -1,8 +1,9 @@
 <script lang="ts">
+  import TokenDesk from '../../account/tokens/TokenDesk.svelte';
   import type { AdminPageProps } from '../pages.ts';
-  import TokenDesk from '../TokenDesk.svelte';
+  import { accountTokens } from '../tokens.ts';
 
-  let props: AdminPageProps = $props();
+  let { session, login, onsignedout, onforbidden }: AdminPageProps = $props();
 </script>
 
-<TokenDesk {...props} />
+<TokenDesk {session} {login} {onsignedout} {onforbidden} api={accountTokens()} />

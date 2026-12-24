@@ -582,7 +582,11 @@ describe('the account page', () => {
       ['dt', 'API token created'],
       ['dd', shown('2026-12-20T06:00:00Z')],
     ]);
-    expect(screen.getByText(/^If you do not recognise one, somebody else can use/)).toBeTruthy();
+    const hint = screen.getByText(/^If you do not recognise one, somebody else can use/);
+    expect(hint.textContent).toContain('revoke every API token you do not know');
+    expect(within(hint).getByRole('link', { name: 'Manage API tokens' }).getAttribute('href')).toBe(
+      '/account/tokens',
+    );
     expect(screen.queryByText('The last changes could not be loaded.')).toBeNull();
     expect(screen.queryByText(/^A token of a service account is none of yours/)).toBeNull();
   });

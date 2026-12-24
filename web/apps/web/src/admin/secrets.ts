@@ -1,8 +1,8 @@
 import type { components } from '@stuffcloud/api-client';
 import { isProblem, isRecord } from '../account/answers.ts';
 import type { SessionStore } from '../account/session.ts';
+import { refusalOf, type Refusal } from '../account/desk/lists.ts';
 import { t, type AdminKey } from '../i18n/pages/admin.ts';
-import { refusalOf, type Refusal } from './settings.ts';
 
 /** Stored secrets (#152, ADR 0010): what the server says about them, which is never what they are. */
 

@@ -1136,3 +1136,95 @@ fn starts_of_an_enrolment_are_held_back_per_account() {
     assert_eq!(throttles.sweep(now + HOUR_MS - 1), 0);
     assert_eq!(throttles.sweep(now + HOUR_MS), 2);
 }
+
+/// ADR 0045: a deletion takes what is counted and known for the account, under all its names, and nothing of
+/// anybody else.
+#[test]
+fn a_deleted_account_is_forgotten() {
+    let throttles = Throttles::default();
+    throttles.unopened(7, 0);
+    for user in [7, 8] {
+        for _ in 0..6 {
+            assert_eq!(throttles.export_attempt(user, 0), None);
+            assert_eq!(throttles.enrolment_attempt(user, 0), None);
+        }
+        assert_eq!(throttles.export_attempt(user, 0), Some(MINUTE_MS));
+    }
+    {
+        let mut known = throttles.known.lock().unwrap();
+        for key in [
+            account_key("alice"),
+            account_key("alice@example.org"),
+            id_key(7),
+            account_key("bob"),
+            id_key(8),
+        ] {
+            let _none = known.accounts.insert(
+                key,
+                [1, 2]
+                    .map(|host| (Bucket::of(IpAddr::from([192, 0, 2, host])), 0))
+                    .into(),
+            );
+            known.pairs += 2;
+        }
+    }
+    for key in ["alice", "alice@example.org", "bob"].map(account_key) {
+        throttles.accounts.settle(key, false, Outcome::Failed, 0);
+    }
+    throttles.forget_account(7, "alice", Some("alice@example.org"));
+    assert_eq!(throttles.sizes(), [0, 1, 0, 4, 0]);
+    assert!(account_entry(&throttles, account_key("bob")).is_some());
+    assert_eq!(throttles.export_attempt(7, 0), None);
+    assert_eq!(throttles.enrolment_attempt(7, 0), None);
+    assert_eq!(throttles.export_attempt(8, 0), Some(MINUTE_MS));
+    assert!(throttles.enrolment_attempt(8, 0).is_some());
+    // An account without an address, and one nobody knows.
+    throttles.forget_account(8, "bob", None);
+    throttles.forget_account(9, "carol", None);
+    assert_eq!(throttles.sizes(), [0, 0, 0, 0, 0]);
+}
+
+/// Six copies, then waits that grow from a minute to an hour.
+#[test]
+fn copies_of_an_account_are_held_back() {
+    let throttles = Throttles::default();
+    let mut now = 0;
+    for _ in 0..6 {
+        assert_eq!(throttles.export_attempt(1, now), None);
+    }
+    for minutes in [1, 2, 4, 8, 16, 32, 60, 60] {
+        assert_eq!(throttles.export_attempt(1, now), Some(minutes * MINUTE_MS));
+        now += minutes * MINUTE_MS;
+        assert_eq!(throttles.export_attempt(1, now), None);
+    }
+    assert_eq!(throttles.sweep(now + 6 * HOUR_MS - 1), 0);
+    assert_eq!(throttles.sweep(now + 6 * HOUR_MS), 1);
+}
+
+/// Three last mails to an address in a day, however it is written, and none to it because of another.
+#[test]
+fn last_mails_are_held_back_per_address() {
+    let throttles = Throttles::default();
+    for now in [0, 1, 2] {
+        assert_eq!(throttles.farewell_attempt("alice@example.org", now), None);
+    }
+    let day = 24 * HOUR_MS;
+    assert_eq!(
+        throttles.farewell_attempt("alice@example.org", 2),
+        Some(day)
+    );
+    assert_eq!(
+        throttles.farewell_attempt("alice@example.org", 1 + day),
+        Some(1)
+    );
+    assert_eq!(throttles.farewell_attempt("bob@example.org", 2), None);
+    assert_eq!(
+        throttles.farewell_attempt("alice@example.org", 2 + day),
+        None
+    );
+    // Each is forgotten a day after its last mail: the one to bob was at 2, the one to alice a day later.
+    assert_eq!(throttles.sweep(1 + day), 0);
+    assert_eq!(throttles.sweep(2 + day), 1);
+    assert_eq!(throttles.sweep(1 + 2 * day), 0);
+    assert_eq!(throttles.sweep(2 + 2 * day), 1);
+}

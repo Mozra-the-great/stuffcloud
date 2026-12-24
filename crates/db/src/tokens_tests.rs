@@ -4003,31 +4003,32 @@ fn who_wakes_the_tokens_of_a_service_account_is_told() {
     let robot = db
         .create_user("robot", UserKind::Service, Role::User, None, 1)
         .unwrap();
-    let raise = |by: &Database, role, dry_run| {
+    // Says nothing of the answer when it fails: it holds the tokens.
+    let raise = |by: &Database, role, dry_run, wakes: usize| {
         let login = Login::parse("robot").unwrap();
         let written = by
             .put_service_account(&login, role, &Preconditions::default(), &ctx(NOW, dry_run))
             .unwrap();
-        match written {
-            ServiceWrite::Written { woken, .. } => woken.len(),
-            other => panic!("{other:?}"),
-        }
+        let ServiceWrite::Written { woken, .. } = written else {
+            panic!("the role was not written");
+        };
+        assert!(woken.len() == wakes, "another number of tokens woke up");
     };
     let by_session = db.acting_as(session_of(&db, &alice), NOW);
     // Nothing sleeps: a role alone is no news.
-    assert_eq!(raise(&by_session, Role::Admin, false), 0);
-    assert_eq!(raise(&by_session, Role::User, false), 0);
+    raise(&by_session, Role::Admin, false, 0);
+    raise(&by_session, Role::User, false, 0);
     assert_eq!(told(&db, alice.id), []);
     let asleep = fields(&["admin:audit:read"], None);
     let _ = put(&db, &robot, "asleep", &asleep, 1, NOW);
-    assert_eq!(raise(&by_session, Role::Admin, true), 1);
+    raise(&by_session, Role::Admin, true, 1);
     assert_eq!(told(&db, alice.id), []);
-    assert_eq!(raise(&by_session, Role::Admin, false), 1);
+    raise(&by_session, Role::Admin, false, 1);
     assert_eq!(told(&db, alice.id), [SignInChange::ServiceTokenChanged]);
     // Going down again tells nobody, and neither does the operator.
-    assert_eq!(raise(&by_session, Role::User, false), 0);
-    assert_eq!(raise(&db, Role::Admin, false), 1);
-    assert_eq!(raise(&db, Role::User, false), 0);
+    raise(&by_session, Role::User, false, 0);
+    raise(&db, Role::Admin, false, 1);
+    raise(&db, Role::User, false, 0);
     assert_eq!(told(&db, alice.id).len(), 1);
 
     let by_token_of = |owner: &User, byte: u8| {
@@ -4047,15 +4048,15 @@ fn who_wakes_the_tokens_of_a_service_account_is_told() {
     let before = told(&db, alice.id).len() + 1;
     let by_token = by_token_of(&alice, 2);
     assert_eq!(told(&db, alice.id).len(), before, "her own new token");
-    assert_eq!(raise(&by_token, Role::Admin, false), 1);
+    raise(&by_token, Role::Admin, false, 1);
     assert_eq!(told(&db, alice.id).len(), before + 1);
     assert_eq!(told(&db, alice.id)[0], SignInChange::ServiceTokenChanged);
-    assert_eq!(raise(&by_token, Role::User, false), 0);
+    raise(&by_token, Role::User, false, 0);
     // A token of a service account has nobody behind it who could be told.
     let deployer = db
         .create_user("deployer", UserKind::Service, Role::Admin, None, 1)
         .unwrap();
-    assert_eq!(raise(&by_token_of(&deployer, 3), Role::Admin, false), 1);
+    raise(&by_token_of(&deployer, 3), Role::Admin, false, 1);
     assert_eq!(told(&db, alice.id).len(), before + 1);
     assert_eq!(told(&db, deployer.id), []);
     assert_eq!(told(&db, robot.id), []);

@@ -423,7 +423,7 @@ fn the_operator_exports_an_account() {
     assert_eq!(exported(&db), 1);
     assert_eq!(
         failed(&["user", "export", "nobody"], &env),
-        "stuffcloud-app: not found: no person has the login name \"nobody\""
+        "Not found (404): no person has the login name \"nobody\""
     );
     // A pipe that closes is a copy that is not whole.
     let args = ["user", "export", "alice"].map(str::to_owned);

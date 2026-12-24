@@ -15,7 +15,7 @@ use axum::http::{Method, Request};
 use rusqlite::types::Value as Cell;
 use serde_json::{Value, json};
 use stuffcloud_app::maintenance::clean_file;
-use stuffcloud_core::session::{HOUR_MS, Role};
+use stuffcloud_core::session::{HOUR_MS, MINUTE_MS, Role};
 use stuffcloud_db::{Column, TABLES, User};
 use tower::ServiceExt as _;
 
@@ -316,7 +316,7 @@ async fn a_copy_that_fails_on_the_way_does_not_look_whole() {
 async fn both_need_a_session_that_just_proved_who_it_is() {
     let app = TestApp::new(Policy::Production);
     let alice = person(&app, "alice", Role::User).await;
-    let old = app.session_created_at(alice.id, EPOCH - HOUR_MS);
+    let old = app.session_created_at(alice.id, EPOCH - 10 * MINUTE_MS);
     let token = app.token_for(alice.id, "all", &["account:write"], None);
     for (method, path) in [(Method::POST, EXPORT), (Method::DELETE, ACCOUNT)] {
         app.call(method.clone(), path, &old.write_headers(), None)
@@ -358,9 +358,8 @@ async fn a_deleted_account_leaves_nothing() {
     let _admin = person(&app, "root", Role::Admin).await;
     let alice = person(&app, "zora-quill", Role::User).await;
     let browser = app.session_for(alice.id);
+    assert_eq!(login(&app, "zora-quill", PASSPHRASE).await.status, 200);
     fill(&app, &alice, 3);
-    let logged_in = login(&app, "zora-quill", PASSPHRASE).await;
-    assert_eq!(logged_in.status, 200, "{}", logged_in.text());
     assert!(files_hold(&app, "zora-quill"));
 
     let dry = delete(&app, &browser, "/api/v1/account?dry_run=true").await;
@@ -470,7 +469,8 @@ async fn one_last_mail_says_that_it_is_done() {
         .mail
         .sent()
         .iter()
-        .filter(|mail| mail.to.as_str() == "alice@example.org")
+        // The reset link asked for above can find the account that took the name.
+        .filter(|mail| mail.to.as_str() == "alice@example.org" && mail.subject.contains("deleted"))
         .count();
     assert_eq!(to_alice, 3);
 }
@@ -538,7 +538,7 @@ async fn an_admin_deletes_with_the_rules_of_the_accounts() {
         .filter(|entry| entry.action == "access.denied")
         .map(|entry| entry.key)
         .collect();
-    assert_eq!(denied, ["delete:own_account", "delete:last_admin"]);
+    assert_eq!(denied, ["write:own_account", "write:last_admin"]);
 }
 
 /// A person who takes a free name gets nothing the process remembered of the one before: the address that

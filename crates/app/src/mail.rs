@@ -2126,9 +2126,7 @@ mod tests {
         let alice = person(&state, "alice", "example.org");
         change(&state, alice);
         let db = state.database();
-        let mut due = db
-            .due_notices(Round::First, 8, state.now_millis())
-            .unwrap();
+        let mut due = db.due_notices(Round::First, 8, state.now_millis()).unwrap();
         let notice = due.pop().unwrap();
         let places = u32::try_from(FIRST_AT_ONCE).unwrap();
         let taken = delivery.notices.first.acquire_many(places).await.unwrap();

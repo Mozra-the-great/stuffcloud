@@ -467,7 +467,8 @@ Authentication
   disables and enables. Every change is a dry run first, after the step-up: the page says what ends, that the reset links of a
   former admin come only from the host (ADR 0037) and which service accounts stay and should be looked at
   (`service_accounts_to_check`, #399). The own account has no buttons, and the refusal for the last admin is explained. After
-  a lost answer the account itself is read. `/admin/tools` has a switch per tool of the build (settings group `tools`, ADR 0038).
+  a lost answer the account itself is read. `/admin/tools` has a switch per tool of the build (settings group `tools`, ADR 0038), and
+  `/admin/legal` the operator's texts for `/imprint` and `/privacy`, with a list of what is still missing (ADR 0044).
 - Admin area, part 4 (#39): `/admin/audit` shows the audit log, newest first, filtered by who acted, action, object, category
   and time (ADR 0035). An answer of the API can be short or empty although there is more, so the page asks on until it has
   enough rows, says that it is searching, and can be stopped and go on. Actions have names in both languages; one that the page
@@ -967,9 +968,15 @@ zones:
   footer, skip link; path URLs with lazy-loaded routes and deep links per tool (the web server
   falls back to `index.html`); focus moves to the page heading and the title is announced on
   every navigation; 404, error and offline states (ADR 0011).
-- No third-party trackers or analytics; no IP storage; only technically necessary
-  cookies (no consent banner); privacy-policy template included; data export and
+- No third-party trackers or analytics; no IP address in the database or the log (the throttles keep
+  addresses in memory for a while); only technically necessary cookies (no consent banner, reasoning in
+  [PRIVACY-AND-LEGAL.md](PRIVACY-AND-LEGAL.md)); data export and
   deletion by the person (`POST /api/v1/account/export`, `DELETE /api/v1/account`, ADR 0045).
+- Pages about the server (A-12, [ADR 0044](adr/0044-privacy-and-legal-pages.md)): `/privacy` describes what the software
+  stores, with the periods of this server; `/imprint` shows who runs it and where to report misuse. The operator writes their
+  texts in the settings group `legal` (plain text, empty by default; `/admin/legal`). Both are in the footer of every page, in German
+  and English, without an account and readable offline. They are a template and no legal advice; tests fail when a
+  cookie, a browser storage key or a database table is added that the page was not written for.
 
 ## 14. Quality, CI and testing
 
@@ -996,7 +1003,7 @@ On every PR and push (`ci.yml`):
 | `mutation-python` | `mutmut` over every `scripts/ci/*.py` (when a PR touches them, and on `main`), with line and branch coverage of the helpers first; `scripts/ci/mutation_gate.py` fails on a surviving mutant (ADR 0007, addendum) |
 | `web-mutants` | StrykerJS over the scoped `.ts` files of `web/apps/web` (`src/tools`, `src/pdf`, `src/images`, `src/account`) and `web/packages/tools` that the PR changes, in four legs for `apps/web` (split by size) and one for `packages/tools`, without the results of an earlier run; any surviving mutant fails; never skips itself (ADR 0007, addendum) |
 | `fuzz` | every cargo-fuzz target for 2 minutes with AddressSanitizer, starting from the committed seeds and the nightly corpus |
-| `e2e` | Playwright in Chromium and Firefox against the built app: app shell, tool registry, worker pool in a real browser, and the privacy test (no request carries file content, no request leaves the own origin or is anything but a `GET` of an own asset, apart from the three narrow exemptions of the offline service worker, ADR 0017, the page's `fetch` of the season setting `/api/v1/settings/appearance`, ADR 0016 addendum, and of the tool switches `/api/v1/settings/tools`, ADR 0038, and the calls of the account pages to the mocked API, ADR 0028); one leg for Chromium, two for Firefox (`--shard`), a test holds that every spec runs in both; no retries; axe joins with T-05 |
+| `e2e` | Playwright in Chromium and Firefox against the built app: app shell, tool registry, worker pool in a real browser, and the privacy test (no request carries file content, no request leaves the own origin or is anything but a `GET` of an own asset, apart from the three narrow exemptions of the offline service worker, ADR 0017, the page's `fetch` of the season setting `/api/v1/settings/appearance`, ADR 0016 addendum, and of the tool switches `/api/v1/settings/tools`, ADR 0038, the reads of `/api/v1/settings/legal` and `/api/v1/features` by `/privacy` and `/imprint`, ADR 0044, and the calls of the account pages to the mocked API, ADR 0028); one leg for Chromium, two for Firefox (`--shard`), a test holds that every spec runs in both; no retries; axe joins with T-05 |
 | `perf-budgets` | gzip size of the shell (first-load JavaScript, CSS, fonts) and of every tool (its lazy code, and what its workers can download) against the budgets in `perf-budgets.json` and the tool manifests; exact numbers in the job summary, fails with the files and the overshoot ([`docs/PERFORMANCE.md`](PERFORMANCE.md), T-25) |
 | `lighthouse` | Lighthouse on the shell of the production build, median of 5 runs in a pinned Chromium: performance, accessibility and best practices at least 95; the minimum is never lowered (T-25) |
 | `codeql` | CodeQL `security-extended` for Rust, Python and the workflows (JavaScript/TypeScript with `web/`); fails on any result, also weekly on `main` |

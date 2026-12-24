@@ -136,6 +136,23 @@ test.describe('offline use', () => {
     await expect(page.getByRole('heading', { level: 1 })).toHaveText('Nothing here');
   });
 
+  test.describe('the pages about the server', () => {
+    test.use({ legal: 'no-answer' });
+
+    // Nobody has opened them before: they come with the shell (A-12, ADR 0044).
+    test('can be read while the server is down', async ({ page }) => {
+      await openHome(page);
+      await waitForServiceWorker(page);
+      await goOffline(page);
+      await page.goto('/privacy');
+      await expect(page.getByRole('heading', { level: 1 })).toHaveText('Privacy');
+      await expect(page.getByText('__Host-stuffcloud-session')).toBeVisible();
+      await expect(page.getByRole('button', { name: 'Ask again' })).toBeVisible();
+      await page.goto('/imprint');
+      await expect(page.getByRole('heading', { level: 1 })).toHaveText('Imprint and contact');
+    });
+  });
+
   test('the worker registers and takes over under the policy of the app', async ({
     page,
     refused,

@@ -83,9 +83,11 @@ newer audit log names the numbers, and `id` in `stuffcloud-app user get <login>`
    deletes it. Files are removed by a job that `erase` writes down in the same transaction.
 3. Extend `AccountData` and the document in `crates/app/src/account_data.rs`, and this page.
 4. Give the account of the tests (`fill`) a row of it.
+5. Say it on the privacy page, in both languages ([PRIVACY-AND-LEGAL.md](PRIVACY-AND-LEGAL.md#for-developers)).
 
-Each step that is missing fails a test, with two exceptions that only a review finds:
+Each step that is missing fails a test, with these exceptions that only a review finds:
 
 - A new table without a reference to `users`, with every column marked `Instance`, although it does hold something about a person.
 - Something about a person in a field that exists already: the `body` of `resources`, a new `kind` of `credentials`, a new name in
   `instance_state`.
+- The privacy page: a new table fails its test, a new column does not.

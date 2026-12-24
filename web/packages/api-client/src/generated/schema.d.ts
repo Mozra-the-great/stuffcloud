@@ -833,6 +833,25 @@ export interface paths {
         readonly patch?: never;
         readonly trace?: never;
     };
+    readonly "/api/v1/settings/legal": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        /** `GET /api/v1/settings/legal`. */
+        readonly get: operations["getLegal"];
+        /** `PUT /api/v1/settings/legal`. */
+        readonly put: operations["putLegal"];
+        readonly post?: never;
+        /** `DELETE /api/v1/settings/legal` (reset to the defaults). */
+        readonly delete: operations["deleteLegal"];
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
     readonly "/api/v1/settings/oidc": {
         readonly parameters: {
             readonly query?: never;
@@ -1592,6 +1611,36 @@ export interface components {
             readonly meta: components["schemas"]["ResourceMeta"];
         };
         /** @description A resource as `GET` returns it: the writable shape plus `meta`. */
+        readonly Envelope_Legal: {
+            /**
+             * @description The e-mail address for reports of misuse. Empty: not given.
+             * @example abuse@example.com
+             */
+            readonly abuse_email: string;
+            /**
+             * @description Who runs the instance and how to reach them: plain text with line breaks, at most 4000
+             *     characters. Empty: not given.
+             * @example Example Operator
+             *     1 Example Street
+             *     contact@example.com
+             */
+            readonly imprint: string;
+            /**
+             * @description The same in German.
+             * @example Der Reverse-Proxy bewahrt sein Protokoll 7 Tage auf.
+             */
+            readonly privacy_additions_de: string;
+            /**
+             * @description What the operator adds to the privacy page, in English: plain text with line breaks, at most
+             *     10000 characters. Empty: nothing.
+             * @example The reverse proxy keeps its log for 7 days.
+             */
+            readonly privacy_additions_en: string;
+        } & {
+            /** @description Read-only facts; ignored when the document is sent back with `PUT`. */
+            readonly meta: components["schemas"]["ResourceMeta"];
+        };
+        /** @description A resource as `GET` returns it: the writable shape plus `meta`. */
         readonly Envelope_Oidc: {
             /**
              * @description The client id the provider gave this instance.
@@ -1883,6 +1932,11 @@ export interface components {
              * @example 12
              */
             readonly password_min_length: number;
+            /**
+             * @description How long the instance keeps what it stores about people; the privacy page says it (A-12).
+             *     Always sent; optional in the schema because it came later.
+             */
+            readonly retention?: components["schemas"]["Retention"];
         };
         /** @description One changed field. */
         readonly FieldChange: {
@@ -2082,6 +2136,36 @@ export interface components {
          * @enum {string}
          */
         readonly Language: "en" | "de";
+        /**
+         * @description Settings group `legal`. A group that was never written means that every field is empty. Its `GET` is
+         *     public: the pages show it to visitors who are not signed in.
+         */
+        readonly Legal: {
+            /**
+             * @description The e-mail address for reports of misuse. Empty: not given.
+             * @example abuse@example.com
+             */
+            readonly abuse_email: string;
+            /**
+             * @description Who runs the instance and how to reach them: plain text with line breaks, at most 4000
+             *     characters. Empty: not given.
+             * @example Example Operator
+             *     1 Example Street
+             *     contact@example.com
+             */
+            readonly imprint: string;
+            /**
+             * @description The same in German.
+             * @example Der Reverse-Proxy bewahrt sein Protokoll 7 Tage auf.
+             */
+            readonly privacy_additions_de: string;
+            /**
+             * @description What the operator adds to the privacy page, in English: plain text with line breaks, at most
+             *     10000 characters. Empty: nothing.
+             * @example The reverse proxy keeps its log for 7 days.
+             */
+            readonly privacy_additions_en: string;
+        };
         /** @description `POST /api/v1/auth/login`. */
         readonly LoginRequest: {
             /**
@@ -2514,6 +2598,28 @@ export interface components {
             };
             /** @description Time of the last change (RFC 3339, UTC). */
             readonly updated_at: string;
+        };
+        /** @description The periods the operator sets in the deployment configuration. */
+        readonly Retention: {
+            /**
+             * Format: int64
+             * @description Days until a row of the audit log is removed (`STUFFCLOUD_AUDIT_RETENTION_DAYS`).
+             * @example 365
+             */
+            readonly audit_log_days: number;
+            /**
+             * Format: int64
+             * @description Minutes without use after which a session ends (`STUFFCLOUD_SESSION_IDLE_MINUTES`).
+             * @example 480
+             */
+            readonly session_idle_minutes: number;
+            /**
+             * Format: int64
+             * @description Minutes after the login at which a session ends in any case
+             *     (`STUFFCLOUD_SESSION_ABSOLUTE_HOURS`).
+             * @example 10080
+             */
+            readonly session_max_minutes: number;
         };
         /** @description What encrypting again did (or would do). */
         readonly RewrapResult: {
@@ -3189,6 +3295,21 @@ export interface components {
             /** @description Whether this was a dry run (then nothing was changed). */
             readonly dry_run: boolean;
             readonly resource?: components["schemas"]["Envelope_Appearance"] | null;
+            /** @description What happened. */
+            readonly result: components["schemas"]["WriteChange"];
+            /**
+             * @description What happened (or would happen) to each stored secret; absent when none was touched. A new
+             *     value is always `set` or `replaced`, never compared with the stored one.
+             */
+            readonly secrets?: readonly components["schemas"]["SecretFieldChange"][];
+        };
+        /** @description The answer to a write. */
+        readonly WriteResult_Legal: {
+            /** @description Every field that changed (or would change). */
+            readonly diff: readonly components["schemas"]["FieldChange"][];
+            /** @description Whether this was a dry run (then nothing was changed). */
+            readonly dry_run: boolean;
+            readonly resource?: components["schemas"]["Envelope_Legal"] | null;
             /** @description What happened. */
             readonly result: components["schemas"]["WriteChange"];
             /**
@@ -7835,6 +7956,215 @@ export interface operations {
                 };
                 content: {
                     readonly "application/json": components["schemas"]["WriteResult_Appearance"];
+                };
+            };
+            /** @description Malformed header or query */
+            readonly 400: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not authenticated */
+            readonly 401: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Authenticated, but the account or token lacks the permission admin:settings:write (docs/api/permissions.md) */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Never written */
+            readonly 404: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description If-Match failed */
+            readonly 412: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readonly getLegal: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description What the operator says about themselves; an empty field is not given */
+            readonly 200: {
+                headers: {
+                    /** @description Strong entity tag, for If-Match */
+                    readonly ETag?: string;
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["Envelope_Legal"];
+                };
+            };
+            /** @description Never written; no imprint and no additions to the privacy page are given */
+            readonly 404: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readonly putLegal: {
+        readonly parameters: {
+            readonly query?: {
+                /** @description Validate and report the diff, change nothing */
+                readonly dry_run?: boolean;
+                /** @description Set (true) or clear (false) the mark "managed as code" (meta.managed); without it the mark stays as it is */
+                readonly managed?: boolean;
+            };
+            readonly header?: {
+                /** @description Write only if the current ETag matches */
+                readonly "If-Match"?: string | null;
+                /** @description `*`: create only */
+                readonly "If-None-Match"?: string | null;
+            };
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        /** @description The full writable shape; a `meta` member is ignored */
+        readonly requestBody: {
+            readonly content: {
+                readonly "application/json": components["schemas"]["Legal"];
+            };
+        };
+        readonly responses: {
+            /** @description Updated or unchanged (or a dry run) */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["WriteResult_Legal"];
+                };
+            };
+            /** @description Created */
+            readonly 201: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["WriteResult_Legal"];
+                };
+            };
+            /** @description Malformed body, header or query */
+            readonly 400: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not authenticated */
+            readonly 401: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Authenticated, but the account or token lacks the permission admin:settings:write (docs/api/permissions.md) */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description If-Match / If-None-Match failed */
+            readonly 412: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Body too large */
+            readonly 413: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Body is not JSON */
+            readonly 415: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Invalid fields (an unknown tool id among them), all of them listed */
+            readonly 422: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readonly deleteLegal: {
+        readonly parameters: {
+            readonly query?: {
+                /** @description Report what would be deleted, change nothing */
+                readonly dry_run?: boolean;
+            };
+            readonly header?: {
+                /** @description Delete only if the current ETag matches */
+                readonly "If-Match"?: string | null;
+            };
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description Deleted (or a dry run) */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["WriteResult_Legal"];
                 };
             };
             /** @description Malformed header or query */

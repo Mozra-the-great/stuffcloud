@@ -240,6 +240,8 @@ describe('loading', () => {
     expect(routes.map((route) => route.path)).toEqual([
       '/',
       '/tools',
+      '/privacy',
+      '/imprint',
       '/login',
       '/login/oidc',
       '/account',
@@ -257,6 +259,8 @@ describe('loading', () => {
     expect(routes.map((route) => route.id)).toEqual([
       'home',
       'tools',
+      'privacy',
+      'imprint',
       'login',
       'provider',
       'account',

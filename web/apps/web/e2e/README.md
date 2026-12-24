@@ -156,7 +156,8 @@ did not close either. Measured on a CI runner (#381), two browsers at a time:
 
 - a new page and axe's source evaluated in it at once: 31 hangs in 2207 rounds, always in that first evaluation. The page
   before and new pages still answered. In the 9 hangs whose processes were recorded, the main thread of a content process
-  waited for a lock and used no CPU, so this is a deadlock in Firefox and not slowness;
+  waited for a lock and used no CPU, so this is a deadlock in Firefox and not slowness. With trace recording on it did not
+  happen in 1318 rounds, though the CI test that hung the same way recorded one: it depends on timing;
 - a new page and only `1` evaluated in it: none in 4068; axe's source after a `goto('about:blank')`: none in 1576;
 - this runner, which opens no page: none in 3640.
 

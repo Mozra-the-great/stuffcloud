@@ -781,15 +781,17 @@ fn lost(db: &Database, issuer: Option<&str>, dry_run: bool) -> Option<LostLogins
     let any = Preconditions::default();
     if let Some(issuer) = issuer {
         let body = format!(r#"{{"name":"Another","issuer":"{issuer}"}}"#);
-        match db.put("settings", "oidc", &body, &any, &ctx).unwrap() {
-            crate::PutOutcome::Written(written) => written.lost_logins,
-            other => panic!("{other:?}"),
-        }
+        let answer = db.put("settings", "oidc", &body, &any, &ctx).unwrap();
+        let crate::PutOutcome::Written(written) = answer else {
+            panic!("the group is not written");
+        };
+        written.lost_logins
     } else {
-        match db.delete("settings", "oidc", &any, &ctx).unwrap() {
-            crate::DeleteOutcome::Deleted { lost_logins, .. } => lost_logins,
-            other => panic!("{other:?}"),
-        }
+        let answer = db.delete("settings", "oidc", &any, &ctx).unwrap();
+        let crate::DeleteOutcome::Deleted { lost_logins, .. } = answer else {
+            panic!("the group is not deleted");
+        };
+        lost_logins
     }
 }
 

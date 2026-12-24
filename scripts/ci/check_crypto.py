@@ -115,6 +115,9 @@ ALLOWLIST: dict[tuple[str, str], Allowed] = {
         "HmacSha1: the HMAC-SHA1 of RFC 4226/6238 TOTP codes (type alias, one line); keyed with a "
         "160-bit secret, never a bare hash, never for a password or a token",
     ),
+    ("crates/oidc/src/request.rs", "sha2"): Allowed(
+        1, "challenge: the PKCE challenge of a random 32-byte verifier (RFC 7636 prescribes SHA-256)"
+    ),
     ("crates/db/src/auth.rs", "sha2"): Allowed(
         1,
         "token_hash: session, CSRF, invitation, reset and API tokens are 256 random bits, "

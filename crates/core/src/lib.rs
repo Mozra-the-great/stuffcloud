@@ -42,6 +42,9 @@
 //! The optional mailer (A-10) adds the `smtp` settings group ([`smtp`]) and the texts and the
 //! retry schedule of the mails ([`mail`]).
 //!
+//! Single sign-on (A-06) adds the `oidc` settings group, the addresses of a provider and the roles its
+//! groups give ([`oidc`]); its answers are checked in the `oidc` crate.
+//!
 //! What the owner of an account is told about changes to the ways it is logged in to is in
 //! [`sign_in_change`].
 //!
@@ -65,6 +68,7 @@ pub mod hosting;
 pub mod keyring;
 pub mod list_query;
 pub mod mail;
+pub mod oidc;
 pub mod passkey;
 pub mod path;
 pub mod policy;

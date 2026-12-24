@@ -423,6 +423,51 @@ export const en = {
   'admin.token.ready': 'The token {name} is ready',
   'admin.token.readyWhat':
     'Put it where the program reads its secrets. The server keeps only its first characters.',
+  'admin.audit.title': 'Audit log',
+  'admin.audit.about': 'Who changed what, and when: accounts, logins, settings and API tokens.',
+  'admin.actor.account': 'Account {id}',
+  'admin.actor.session': '{who}, in the browser',
+  'admin.actor.token': '{who}, with API token {token}',
+  'admin.actor.bootstrap': 'The first set-up of the server',
+  'admin.managed.hint':
+    'This setting is managed as code. You can change it here, but the next time the configuration is applied, it may overwrite your change.',
+  'admin.managed.reset':
+    'It also loses the mark "managed as code", until the configuration is applied again.',
+  'admin.managed.set': 'It is managed as code from now on.',
+  'admin.managed.cleared': 'It is no longer managed as code.',
+  'admin.invite.madeBy': 'Made by',
+  'admin.invite.operator': 'The operator, on the machine of the server',
+  'admin.list.id': 'Number',
+  'admin.service.askRole': 'Give {login} the role {role}?',
+  'admin.service.ownTokens':
+    'Its own tokens stay, but can do no more than the new role allows. The server does not say which of them that touches.',
+  'admin.people.willGo': 'These API tokens are revoked',
+  'admin.token.change': 'Change',
+  'admin.token.changeOne': 'Change {name}',
+  'admin.token.changeOf': 'Change {name} of {login}',
+  'admin.token.changeHint': 'Choose when it ends and what it may do. The secret stays the same.',
+  'admin.token.askChange': 'Change {name} of {login}?',
+  'admin.token.changeWhat': 'The secret stays the same. This applies at once:',
+  'admin.token.changed': 'The token {name} is changed.',
+  'admin.token.narrowed': 'These tokens are revoked, because they go beyond what is left',
+  'admin.token.expiry': 'When it ends',
+  'admin.token.keepExpiry': 'As before',
+  'admin.token.newExpiry': 'Count again from today',
+  'admin.token.same': 'This is what the token has already. Change a right or when it ends.',
+  'admin.token.unknownScopes':
+    'It keeps these rights too, which this page does not know: {scopes}.',
+  'admin.token.before': 'Now',
+  'admin.token.after': 'Then',
+  'admin.token.revokeAll': 'Revoke all tokens',
+  'admin.token.revokeAllOf': 'Revoke all tokens of an account',
+  'admin.token.askAll': 'Revoke all tokens of {login}?',
+  'admin.token.allWhat':
+    'They stop working at once, and so do the tokens they made, also for other accounts. This cannot be undone.',
+  'admin.token.allGo': 'These tokens are revoked',
+  'admin.token.allRevoked': {
+    one: '{count} token is revoked.',
+    other: '{count} tokens are revoked.',
+  },
 } as const satisfies Readonly<Record<string, Message>>;
 
 /** German texts: exactly the keys of `en` (a missing or an extra key does not compile). */
@@ -860,6 +905,53 @@ export const de: Readonly<Record<keyof typeof en, Message>> = {
   'admin.token.ready': 'Das Token {name} ist fertig',
   'admin.token.readyWhat':
     'Leg es dort ab, wo das Programm seine Geheimnisse liest. Der Server behält nur die ersten Zeichen.',
+  'admin.audit.title': 'Audit-Log',
+  'admin.audit.about':
+    'Wer wann was geändert hat: Konten, Anmeldungen, Einstellungen und API-Tokens.',
+  'admin.actor.account': 'Konto {id}',
+  'admin.actor.session': '{who}, im Browser',
+  'admin.actor.token': '{who}, mit API-Token {token}',
+  'admin.actor.bootstrap': 'Die erste Einrichtung des Servers',
+  'admin.managed.hint':
+    'Diese Einstellung wird als Code verwaltet. Du kannst sie hier ändern, aber wenn die Konfiguration das nächste Mal angewendet wird, überschreibt sie deine Änderung vielleicht.',
+  'admin.managed.reset':
+    'Sie verliert auch die Markierung „als Code verwaltet“, bis die Konfiguration wieder angewendet wird.',
+  'admin.managed.set': 'Sie wird ab jetzt als Code verwaltet.',
+  'admin.managed.cleared': 'Sie wird nicht mehr als Code verwaltet.',
+  'admin.invite.madeBy': 'Erstellt von',
+  'admin.invite.operator': 'Der Betreiber, auf dem Rechner des Servers',
+  'admin.list.id': 'Nummer',
+  'admin.service.askRole': '{login} die Rolle {role} geben?',
+  'admin.service.ownTokens':
+    'Seine eigenen Tokens bleiben, können aber nicht mehr, als die neue Rolle erlaubt. Welche das betrifft, sagt der Server nicht.',
+  'admin.people.willGo': 'Diese API-Tokens werden widerrufen',
+  'admin.token.change': 'Ändern',
+  'admin.token.changeOne': 'Ändern: {name}',
+  'admin.token.changeOf': '{name} von {login} ändern',
+  'admin.token.changeHint': 'Wähle, wann es endet und was es darf. Das Geheimnis bleibt gleich.',
+  'admin.token.askChange': '{name} von {login} ändern?',
+  'admin.token.changeWhat': 'Das Geheimnis bleibt gleich. Das gilt sofort:',
+  'admin.token.changed': 'Das Token {name} ist geändert.',
+  'admin.token.narrowed':
+    'Diese Tokens werden widerrufen, weil sie über das hinausgehen, was bleibt',
+  'admin.token.expiry': 'Wann es endet',
+  'admin.token.keepExpiry': 'Wie bisher',
+  'admin.token.newExpiry': 'Ab heute neu zählen',
+  'admin.token.same': 'Das hat das Token schon. Ändere ein Recht oder wann es endet.',
+  'admin.token.unknownScopes':
+    'Diese Rechte behält es auch, die diese Seite nicht kennt: {scopes}.',
+  'admin.token.before': 'Jetzt',
+  'admin.token.after': 'Danach',
+  'admin.token.revokeAll': 'Alle Tokens widerrufen',
+  'admin.token.revokeAllOf': 'Alle Tokens eines Kontos widerrufen',
+  'admin.token.askAll': 'Alle Tokens von {login} widerrufen?',
+  'admin.token.allWhat':
+    'Sie funktionieren sofort nicht mehr, und die Tokens, die sie erstellt haben, auch nicht, auch die anderer Konten. Das lässt sich nicht rückgängig machen.',
+  'admin.token.allGo': 'Diese Tokens werden widerrufen',
+  'admin.token.allRevoked': {
+    one: '{count} Token ist widerrufen.',
+    other: '{count} Tokens sind widerrufen.',
+  },
 };
 
 export const messages = defineMessages(en, de, [factor]);

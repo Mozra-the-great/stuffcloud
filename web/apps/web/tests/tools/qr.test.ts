@@ -111,6 +111,19 @@ async function picked(): Promise<HTMLImageElement> {
   });
 }
 
+/**
+ * Waits until the page shows the code of `text` in this style and level. A choice shows only after the
+ * pause of the tool, so until then the picture is the one of the choice before; "another picture than
+ * before" can be the one of a choice in between (#381).
+ */
+async function pictureOf(text: string, requested: Parameters<typeof buildQr>[1]): Promise<void> {
+  const built = buildQr(text, requested);
+  const expected = built.ok ? built.code.svg : 'no code';
+  await waitFor(async () => {
+    expect(await shownSvg(picture())).toBe(expected);
+  });
+}
+
 describe('qr', () => {
   it('keeps the privacy promise in its manifest', () => {
     expect(manifest.fileContent).toBe('stays-in-browser');
@@ -170,13 +183,9 @@ describe('a code for a text', () => {
     await user.selectOptions(screen.getByRole('combobox', { name: 'Style' }), 'raw');
     const raw = screen.getByRole<HTMLSelectElement>('combobox', { name: 'Error correction' });
     expect(raw.disabled).toBe(false);
-    const before = (await picked()).src;
+    await pictureOf('level', { style: 'raw', ecc: 'H' });
     await user.selectOptions(raw, 'L');
-    await waitFor(() => {
-      expect(picture()?.src).not.toBe(before);
-    });
-    const built = buildQr('level', { style: 'raw', ecc: 'L' });
-    expect(built.ok && built.code.svg).toBe(await shownSvg(picture()));
+    await pictureOf('level', { style: 'raw', ecc: 'L' });
     expect(screen.queryByText(/always uses level H/)).toBeNull();
   });
 
@@ -286,7 +295,7 @@ describe('downloads', () => {
     expect(statusText()).toBe('Saved qr-code.svg.');
   });
 
-  it.each(['stuffcloud', 'raw'])(
+  it.each(['stuffcloud', 'raw'] as const)(
     'downloads a PNG of the chosen size that a QR reader decodes (%s style)',
     async (style) => {
       const user = userEvent.setup();
@@ -296,12 +305,8 @@ describe('downloads', () => {
       await picked();
       await user.selectOptions(screen.getByRole('combobox', { name: 'Style' }), style);
       await user.selectOptions(screen.getByRole('combobox', { name: 'Size of the PNG' }), '512');
-      await waitFor(() => {
-        expect(screen.getByRole('button', { name: 'Download PNG' })).toBeTruthy();
-      });
-      await waitFor(() => {
-        expect(document.querySelector('.scan')).not.toBeNull();
-      });
+      await pictureOf(text, { style, ecc: 'H' });
+      expect(document.querySelector('.scan')).not.toBeNull();
       await user.click(screen.getByRole('button', { name: 'Download PNG' }));
       await waitFor(() => {
         expect(downloads.files).toHaveLength(1);

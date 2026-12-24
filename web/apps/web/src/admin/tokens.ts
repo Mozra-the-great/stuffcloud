@@ -25,7 +25,8 @@ function optionalTime(value: unknown): Date | undefined | false {
   return value === undefined || value === null ? undefined : (timeOf(value) ?? false);
 }
 
-function tokenOf(entry: Readonly<Record<string, unknown>>): ApiToken | undefined {
+/** A token of an answer. */
+export function tokenOf(entry: Readonly<Record<string, unknown>>): ApiToken | undefined {
   const { meta, scopes } = entry;
   const expires = optionalTime(entry['expires_at']);
   if (!isRecord(meta) || !Array.isArray(scopes) || expires === false) {
@@ -87,6 +88,18 @@ export function timestamp(time: Date): string {
   return time.toISOString().replace(/\.\d+Z/, 'Z');
 }
 
+/** Whether these are the same rights, in any order. */
+export function sameScopes(one: readonly string[], other: readonly string[]): boolean {
+  return String(one.toSorted()) === String(other.toSorted());
+}
+
+/** Whether the token is as `draft` wants it; the server keeps whole seconds. */
+export function isAs(token: ApiToken, draft: Omit<TokenDraft, 'name'>): boolean {
+  const end = ({ expires }: Pick<TokenDraft, 'expires'>): string | undefined =>
+    expires === undefined ? undefined : timestamp(expires);
+  return sameScopes(token.scopes, draft.scopes) && end(token) === end(draft);
+}
+
 /** Creates a token for a service account; one that is there already is never changed (`changed`). */
 export async function createToken(
   session: SessionStore,
@@ -104,6 +117,52 @@ export async function createToken(
       }),
     ),
   );
+}
+
+/** Changes what a token may do and when it ends, from the version the visitor has seen. Its secret stays. */
+export async function updateToken(
+  session: SessionStore,
+  { owner, name, etag }: ApiToken,
+  { scopes, expires }: Omit<TokenDraft, 'name'>,
+  dryRun: boolean,
+): Promise<TokenDone | Stop> {
+  return doneOf(
+    await session.write((client) =>
+      client.PUT('/api/v1/admin/users/{login}/tokens/{name}', {
+        params: {
+          path: { login: owner, name },
+          header: { 'If-Match': etag },
+          ...(dryRun ? { query: { dry_run: true } } : {}),
+        },
+        body: {
+          scopes: [...scopes],
+          expires_at: expires === undefined ? null : timestamp(expires),
+        },
+      }),
+    ),
+  );
+}
+
+/** The tokens that are revoked: those of an account and what they made, also for other accounts. */
+export interface AllRevoked {
+  readonly kind: 'done';
+  readonly tokens: readonly ApiToken[];
+}
+
+/** Revokes every token of an account; `dryRun` only says which ones that are. */
+export async function revokeAllTokens(
+  session: SessionStore,
+  owner: string,
+  dryRun: boolean,
+): Promise<AllRevoked | Stop> {
+  const reply = await session.write((client) =>
+    client.DELETE('/api/v1/admin/users/{login}/tokens', {
+      params: { path: { login: owner }, ...(dryRun ? { query: { dry_run: true } } : {}) },
+    }),
+  );
+  const data = reply?.data;
+  const tokens = isRecord(data) ? every(data['tokens'], tokenOf) : undefined;
+  return tokens === undefined ? stopOf(reply) : { kind: 'done', tokens };
 }
 
 /** What can be done with a token that is there. */

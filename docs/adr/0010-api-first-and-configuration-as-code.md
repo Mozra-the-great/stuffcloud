@@ -1,6 +1,7 @@
 # ADR 0010: API-first and configuration as code
 
-- Status: Accepted
+- Status: Accepted; partly superseded by [ADR 0043](0043-oidc-login.md) (the OIDC group mapping is part of the
+  settings group `oidc`)
 - Date: 2026-11-16 (owner requirements in issue #116 and owner answer to SF9; written down
   2026-11-18)
 - Decided in: issue [#116](https://github.com/Mozra-the-great/stuffcloud/issues/116), owner
@@ -583,7 +584,7 @@ settings groups; `plan` and `apply` come with H-13.
   --managed <true|false>`. There is no permission of its own, and a group that asks for a step-up asks for it
   here too. `apply` will send `managed=true` for what its file lists. `DELETE` removes the mark with the
   resource, and the difference and the audit log say so (`managed.cleared`, #414); the bootstrap sets none, because it writes only once.
-- **What it does.** `meta.managed` is `true` (absent otherwise), and the web UI is to warn before an edit (the next part of #39).
+- **What it does.** `meta.managed` is `true` (absent otherwise), and the web UI warns before an edit.
   **Nothing refuses a write because of it**: a mark that did would let whoever sets it lock the admins out
   of a setting, and in an emergency the change by hand has to work first. So the API needs no way around it.
 - **What is written down.** A change of the mark alone is `updated`, with the difference at `/meta/managed`,

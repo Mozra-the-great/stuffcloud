@@ -110,9 +110,9 @@ Components
   Proxmox; images published to GHCR; Ansible role in `homelab-infra` later.
 
 Repository layout (Cargo workspace): `crates/core`, `crates/db`, `crates/mail` (the optional
-SMTP transport and message builder, ADR 0015), `crates/passkey` (the check of WebAuthn answers with `webauthn-rs-core`, ADR 0034), `crates/app`, `crates/edge`, `crates/cli`; `fuzz/` (cargo-fuzz targets, own workspace);
+SMTP transport and message builder, ADR 0015), `crates/passkey` (the check of WebAuthn answers with `webauthn-rs-core`, ADR 0034), `crates/oidc` (the check of what an OpenID provider answers, ADR 0043), `crates/app`, `crates/edge`, `crates/cli`; `fuzz/` (cargo-fuzz targets, own workspace);
 `web/` (pnpm workspace: `apps/web` Svelte + Vite SPA, `packages/tools`,
-`packages/api-client`). `crates/core`, `crates/db`, `crates/mail`, `crates/passkey`, `crates/app`, `fuzz/` and the
+`packages/api-client`). `crates/core`, `crates/db`, `crates/mail`, `crates/passkey`, `crates/oidc`, `crates/app`, `fuzz/` and the
 `web/` scaffold exist so far; `edge` and `cli` are added in the phase that needs them
 (section 15). The SQLite driver is `rusqlite` (ADR 0001, addendum).
 
@@ -357,10 +357,11 @@ Authentication
   recovery codes are renewed, or the password is changed or reset, or when a session (or the operator) makes an API token or gives one a new secret, more scopes or a later end, the owner gets a mail in German and English (at most
   three per kind and hour, no secret, nothing that acts), and the account page lists the last ones, with or without
   mail (`GET /api/v1/account/sign-in-changes`; `stuffcloud-app sign-in-changes <login>` on the host). The change never waits for the mail, and a mail that waits for a retry holds up nobody else's.
-- **OIDC**, generic, with **authentik as the primary and only tested provider**.
-  In the homelab OIDC is the preferred login. Roles come from group claims
-  (configurable mapping, e.g. `stuffcloud-admins` -> admin). Local accounts stay
-  available; one local break-glass admin is required.
+- **OIDC** (A-06, ADR 0043; so far the settings type and the checks), generic, with **authentik as the primary and
+  only tested provider**. Authorization code with PKCE; a person is issuer and subject, never an e-mail address or a name; ID
+  tokens signed with RS256 or ES256; every endpoint on the origin of the issuer. In the homelab OIDC is the preferred login.
+  Roles can come from group claims (configurable mapping, e.g. `stuffcloud-admins` -> admin), set at every login through
+  the provider. Local accounts stay available, and one usable local admin always remains.
 - Sign-up mode (settings group `signup`, default `invite-only`): `open`, `invite-only` (an admin
   invitation, single use, 1 to 720 hours, optionally for one e-mail address), or `oidc-only` (no
   local registration). A registration logs the new account in. Changing the mode needs a browser
@@ -436,9 +437,8 @@ Authentication
   answer is looked up the same way. "Preview" is a dry run, "Reset to the default" is the `DELETE`, after a question. The
   password of the mail server is a reference, a new value, the stored one or none; only the time it was set is shown,
   what is typed is in the memory of the page only, and without a key for secrets the field is off and says why.
-  The page for the audit log (its API exists) is not built yet.
 - Admin area, part 2 (#39): `/admin/invitations` (list, create, withdraw), `/admin/reset-link` (a link for one account, by its
-  login name), `/admin/service-accounts` (list, create, role, delete, and the tokens of one: create, rotate, revoke) and
+  login name), `/admin/service-accounts` (list, create, role, delete, and the tokens of one: create, change, rotate, revoke) and
   `/admin/tokens` (the tokens of all accounts, which can only be revoked there). A link or secret is shown once, in the step
   that made it, and leaves with it; it is in no address, storage or message. A write names the version it is about; when it
   is another one (`412`) nothing is done and the list is read again. Before a token is revoked or rotated, a dry run says
@@ -449,6 +449,14 @@ Authentication
   former admin come only from the host (ADR 0037) and which service accounts stay and should be looked at
   (`service_accounts_to_check`, #399). The own account has no buttons, and the refusal for the last admin is explained. After
   a lost answer the account itself is read. `/admin/tools` has a switch per tool of the build (settings group `tools`, ADR 0038).
+- Admin area, part 4 (#39): `/admin/audit` shows the audit log, newest first, filtered by who acted, action, object, category
+  and time (ADR 0035). An answer of the API can be short or empty although there is more, so the page asks on until it has
+  enough rows, says that it is searching, and can be stopped and go on. Actions have names in both languages; one that the page
+  does not know is shown as the server writes it, and a test compares the names with the actions in the server's sources. An account is
+  found by its login name; the rows hold only its number, which the lists of accounts show too. A token of a service account can get other scopes or
+  another expiry, and all tokens of any account can be revoked at once, after a dry run that names what goes. A new role, of a
+  person or a service account, names the tokens it revokes (`affected_tokens`). A settings group that is managed as code says
+  so before it is edited. The list of invitations says who made each one.
 - A request writes only while its session or API token still holds: the write transaction looks it
   up again, and one that was ended, revoked, rotated or expired while the request ran (its body
   arrived slowly, say) gets 401 and changes nothing, an idempotent write or a dry run included (#327).
@@ -658,8 +666,8 @@ configuration can be managed as code.
 
 ### 10.2 Resources and write semantics
 - Every configurable object is a resource with a stable natural key: zone by domain, site by
-  zone and name, user by login name, passkey by account and id, role by name (the four roles are read-only), OIDC group
-  mapping by group, token by owner and name, blocklist entry by hash or pattern, settings
+  zone and name, user by login name, passkey by account and id, role by name (the four roles are read-only),
+  token by owner and name, blocklist entry by hash or pattern, settings
   groups by name (`signup`, `oidc`, `smtp`, `quotas`, `tools`, `reserved-names`, `legal`,
   `appearance`).
   Keys are immutable (a rename is an explicit action); internal IDs are returned but never
@@ -676,7 +684,7 @@ configuration can be managed as code.
 - Every write accepts `?dry_run=true`: authentication, authorisation and validation run, the
   response carries a field-level diff, nothing changes.
 - A settings group can carry the mark "managed as code" (ADR 0010 addendum): `PUT ...?managed=true|false` sets
-  or clears it, any other write keeps it, `meta.managed` shows it. The UI warns before an edit (next part of #39); nothing is
+  or clears it, any other write keeps it, `meta.managed` shows it. The UI warns before an edit; nothing is
   refused because of it, so it locks nobody out.
 - Errors are RFC 9457 problem details with a stable `type` and every invalid field at once
   (JSON Pointer per field); the types are documented in `docs/api/problems.md`.
@@ -955,7 +963,7 @@ On every PR and push (`ci.yml`):
 | `mutation-python` | `mutmut` over every `scripts/ci/*.py` (when a PR touches them, and on `main`), with line and branch coverage of the helpers first; `scripts/ci/mutation_gate.py` fails on a surviving mutant (ADR 0007, addendum) |
 | `web-mutants` | StrykerJS over the scoped `.ts` files of `web/apps/web` (`src/tools`, `src/pdf`, `src/images`, `src/account`) and `web/packages/tools` that the PR changes, with `--incremental`; any surviving mutant fails; never skips itself (ADR 0007, addendum) |
 | `fuzz` | every cargo-fuzz target for 2 minutes with AddressSanitizer, starting from the committed seeds and the nightly corpus |
-| `e2e` | Playwright in Chromium and Firefox against the built app: app shell, tool registry, worker pool in a real browser, and the privacy test (no request carries file content, no request leaves the own origin or is anything but a `GET` of an own asset, apart from the three narrow exemptions of the offline service worker, ADR 0017, the page's `fetch` of the season setting `/api/v1/settings/appearance`, ADR 0016 addendum, and of the tool switches `/api/v1/settings/tools`, ADR 0038, and the calls of the account pages to the mocked API, ADR 0028); no retries; axe joins with T-05 |
+| `e2e` | Playwright in Chromium and Firefox against the built app: app shell, tool registry, worker pool in a real browser, and the privacy test (no request carries file content, no request leaves the own origin or is anything but a `GET` of an own asset, apart from the three narrow exemptions of the offline service worker, ADR 0017, the page's `fetch` of the season setting `/api/v1/settings/appearance`, ADR 0016 addendum, and of the tool switches `/api/v1/settings/tools`, ADR 0038, and the calls of the account pages to the mocked API, ADR 0028); one leg for Chromium, two for Firefox (`--shard`), a test holds that every spec runs in both; no retries; axe joins with T-05 |
 | `perf-budgets` | gzip size of the shell (first-load JavaScript, CSS, fonts) and of every tool (its lazy code, and what its workers can download) against the budgets in `perf-budgets.json` and the tool manifests; exact numbers in the job summary, fails with the files and the overshoot ([`docs/PERFORMANCE.md`](PERFORMANCE.md), T-25) |
 | `lighthouse` | Lighthouse on the shell of the production build, median of 5 runs in a pinned Chromium: performance, accessibility and best practices at least 95; the minimum is never lowered (T-25) |
 | `codeql` | CodeQL `security-extended` for Rust, Python and the workflows (JavaScript/TypeScript with `web/`); fails on any result, also weekly on `main` |
@@ -1005,6 +1013,9 @@ Test layers and what each must cover:
   session; the audit log holds no login name, address or token. Fuzz targets `account` (login
   names, addresses, the password policy) and `forwarded_for` (trusted proxies and
   `X-Forwarded-For`).
+- **OIDC tests** (A-06): a software provider with keys made at run time gets everything wrong, one thing at a time (nonce, audience,
+  issuer, times, `none`, HMAC with the public key, a foreign key, a changed part), and each is refused for its own reason. Fuzz
+  target `oidc` (settings, discovery, key set, header, and the claims behind a right signature).
 - **Account administration tests** (A-09): random orders of role changes, disabling, logins, tokens, links
   and dry runs keep a usable admin and leave a disabled account no way in; two admins who remove each
   other at once, over two connections, leave one; a disabled account gets the byte-identical answer

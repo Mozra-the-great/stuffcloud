@@ -18,7 +18,7 @@ stuffcloud is, an ADR says *why* a core choice was made and what it costs.
 | [0007](0007-test-strategy.md) | Test strategy: err on the side of too many tests | Accepted (Python CI helpers and the TypeScript logic of web/ under the mutation rule: addenda 2026-11-26) | 2026-11-14 |
 | [0008](0008-pixel-art-animation-runtime.md) | Pixel-art animation runtime: CSS transform keyframes with `steps()` | Accepted | 2026-11-16 |
 | [0009](0009-zone-model-and-shared-domain-isolation.md) | Zone model: per-site visibility, per-zone policy, app on a shared domain | Accepted (visibility of anonymous and signed-in sites: addendum 2026-11-19) | 2026-11-16 |
-| [0010](0010-api-first-and-configuration-as-code.md) | API-first and configuration as code | Accepted (write-only secrets: addendum 2026-11-19, how they are built, bound to their server, entering one again and changed rows, the mark "managed as code": 2026-12-23) | 2026-11-16 |
+| [0010](0010-api-first-and-configuration-as-code.md) | API-first and configuration as code | Partly superseded by ADR 0043 (the OIDC group mapping) (write-only secrets: addendum 2026-11-19, how they are built, bound to their server, entering one again and changed rows, the mark "managed as code": 2026-12-23) | 2026-11-16 |
 | [0011](0011-spa-routing-and-i18n.md) | SPA routing, focus management and internationalisation | Accepted (the tools' own texts load with the tool: addendum 2026-12-09) | 2026-11-19 |
 | [0012](0012-tool-registry-and-worker-pool.md) | Tool registry, manifest schema and worker pool | Partly superseded by ADR 0038 (decision 7, the admin toggle replaces the file) (a tool's own texts: addendum 2026-12-09) | 2026-11-19 |
 | [0013](0013-pdf-tools.md) | PDF tools: engines, workers, what a new file keeps, limits | Accepted | 2026-11-19 |
@@ -51,6 +51,7 @@ stuffcloud is, an ADR says *why* a core choice was made and what it costs.
 | [0040](0040-notices-of-sign-in-changes.md) | The owner of an account is told by mail and on the account page when a way to log in changes; limits per kind of change | Partly superseded by ADR 0042 (decision 1, API tokens are told too; decisions 7 and 8, the delivery) | 2026-12-23 |
 | [0041](0041-second-step-with-a-wrong-passkey.md) | A wrong passkey after the right password has an audit row that nothing holds back, and the fifth ends the password step | Accepted | 2026-12-23 |
 | [0042](0042-notices-of-tokens-and-their-delivery.md) | New and widened API tokens are told too; notices wait in the database and nobody else can delay them; a passkey is renamed only with a step-up; the last usable second factor stays | Accepted | 2026-12-23 |
+| [0043](0043-oidc-login.md) | Login through an OpenID provider | Accepted | 2026-12-23 |
 
 ADRs 0001 to 0007 were written together (2026-11-16, issue
 [#8](https://github.com/Mozra-the-great/stuffcloud/issues/8)) from decisions that had already

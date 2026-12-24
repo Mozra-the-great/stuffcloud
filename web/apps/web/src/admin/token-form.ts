@@ -1,8 +1,18 @@
+import { i18n } from '../i18n/index.ts';
 import { t, type AdminKey } from '../i18n/pages/admin.ts';
 import type { FieldErrors } from './groups.ts';
-import { AREAS, DEFAULT_DAYS, expiryOf, isTokenName, type Area } from './tokens.ts';
+import {
+  AREAS,
+  DEFAULT_DAYS,
+  expiryOf,
+  isTokenName,
+  sameScopes,
+  type ApiToken,
+  type Area,
+  type TokenDraft,
+} from './tokens.ts';
 
-/** The form of a new API token: what is typed into it, and what of it the server does not take. */
+/** The form of a new API token, or of one that is changed: what is typed into it, and what of it the server does not take. */
 
 type Level = '' | 'read' | 'write';
 
@@ -11,6 +21,10 @@ export interface TokenFields {
   /** How many days it lives; empty: for ever. */
   days: string;
   levels: Record<Area, Level>;
+  /** Whether a token that is changed ends as before; `days` counts only without it. */
+  expiry: 'keep' | 'new';
+  /** Rights of a token that is changed which this page does not know: they stay. */
+  readonly unknown: readonly string[];
 }
 
 export const AREA_TEXTS: Readonly<Record<Area, AdminKey>> = {
@@ -25,6 +39,13 @@ export const AREA_TEXTS: Readonly<Record<Area, AdminKey>> = {
   'admin:audit': 'admin.token.area.audit',
   moderation: 'admin.token.area.moderation',
 };
+
+/** When a token ends, or was used. */
+export function endText(date: Date | undefined): string {
+  return date === undefined
+    ? t('admin.token.never')
+    : i18n.date(date, { dateStyle: 'medium', timeStyle: 'short' });
+}
 
 export function emptyFields(): TokenFields {
   return {
@@ -42,7 +63,24 @@ export function emptyFields(): TokenFields {
       'admin:audit': '',
       moderation: '',
     },
+    expiry: 'new',
+    unknown: [],
   };
+}
+
+/** The form for a token that is there: what it may do, and that it ends as before. */
+export function fieldsOf({ name, scopes }: ApiToken): TokenFields {
+  const fields = emptyFields();
+  const unknown: string[] = [];
+  for (const scope of scopes) {
+    const area = AREAS.find((one) => scope === `${one}:read` || scope === `${one}:write`);
+    if (area === undefined) {
+      unknown.push(scope);
+    } else {
+      fields.levels[area] = scope.endsWith(':write') ? 'write' : 'read';
+    }
+  }
+  return { ...fields, name, expiry: 'keep', unknown };
 }
 
 const chosen = ({ levels }: TokenFields): readonly Area[] =>
@@ -50,19 +88,32 @@ const chosen = ({ levels }: TokenFields): readonly Area[] =>
 
 /** The scopes of the form, in the order of its fields. */
 export function scopesOf(fields: TokenFields): readonly string[] {
-  return chosen(fields).map((area) => `${area}:${fields.levels[area]}`);
+  return [...chosen(fields).map((area) => `${area}:${fields.levels[area]}`), ...fields.unknown];
 }
 
-/** What can be said before asking the server; the first wrong field comes first. */
-export function checkForm(fields: TokenFields): FieldErrors {
+/** What the form makes of a token that is there. */
+export function changeOf(
+  fields: TokenFields,
+  token: ApiToken,
+  now: Date,
+): Omit<TokenDraft, 'name'> {
+  const expires = fields.expiry === 'keep' ? token.expires : expiryOf(fields.days, now);
+  return { scopes: scopesOf(fields), expires: expires === false ? undefined : expires };
+}
+
+/** What can be said before asking the server; the first wrong field comes first. `token`: the one that is changed. */
+export function checkForm(fields: TokenFields, token?: ApiToken): FieldErrors {
+  const same =
+    token !== undefined && fields.expiry === 'keep' && sameScopes(scopesOf(fields), token.scopes);
   return {
     ...(isTokenName(fields.name) ? {} : { name: (): string => t('admin.token.nameInvalid') }),
-    ...(expiryOf(fields.days, new Date(0)) === false
+    ...(fields.expiry === 'new' && expiryOf(fields.days, new Date(0)) === false
       ? { expires_at: (): string => t('admin.token.daysInvalid') }
       : {}),
-    ...(chosen(fields).length === 0
+    ...(scopesOf(fields).length === 0
       ? { [AREAS[0]]: (): string => t('admin.token.scopesMissing') }
       : {}),
+    ...(same ? { [AREAS[0]]: (): string => t('admin.token.same') } : {}),
   };
 }
 

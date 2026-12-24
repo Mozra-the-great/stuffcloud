@@ -47,7 +47,14 @@ const account = (
 ): Record<string, unknown> => ({
   role,
   state,
-  meta: { login, etag: `"${role}-${state}"`, created_at: CREATED, second_factor: false, ...meta },
+  meta: {
+    id: 7,
+    login,
+    etag: `"${role}-${state}"`,
+    created_at: CREATED,
+    second_factor: false,
+    ...meta,
+  },
 });
 const people = (list: readonly object[], next?: string): Response =>
   json({ users: list, ...(next === undefined ? {} : { next }) });
@@ -62,6 +69,7 @@ const written = (ended: object = NOTHING, toCheck?: unknown): Response =>
   });
 
 const PERSON: Person = {
+  id: 7,
   login: 'bob',
   email: undefined,
   role: 'user',
@@ -171,6 +179,7 @@ describe('reading the accounts', () => {
     ['another role', account('bob', 'owner')],
     ['another state', account('bob', 'user', 'asleep')],
     ['no meta', { role: 'user', state: 'active' }],
+    ['no number', account('bob', 'user', 'active', { id: '7' })],
     ['no login', account('bob', 'user', 'active', { login: 7 })],
     ['no version', account('bob', 'user', 'active', { etag: null })],
     ['no time', account('bob', 'user', 'active', { created_at: 'soon' })],
@@ -213,11 +222,13 @@ describe('changing an account', () => {
       kind: 'done',
       ended,
       toCheck: [],
+      tokens: [],
     });
     await expect(changePerson(session, wanted, false)).resolves.toEqual({
       kind: 'done',
       ended,
       toCheck: ['backup-bot'],
+      tokens: [],
     });
     await expect(changePerson(session, wanted, true)).resolves.toMatchObject({ toCheck: [] });
     expect(
@@ -229,6 +240,25 @@ describe('changing an account', () => {
       ['', '"user-active"', '{"role":"moderator","state":"active"}'],
       ['?dry_run=true', '"user-active"', '{"role":"moderator","state":"active"}'],
     ]);
+  });
+
+  it('names the tokens that go, or takes the answer for none', async () => {
+    const token = {
+      scopes: ['sites:read'],
+      meta: { owner: 'carol', name: 'child', prefix: 'sct_11111111', etag: '"v1"' },
+    };
+    const answer = (affected: unknown): Response =>
+      json({ result: 'updated', ended: { ...NOTHING, tokens: 1 }, affected_tokens: affected });
+    const [session] = store((server) => {
+      server.on(PUT, answer([token]), answer([token, {}]));
+    });
+    await expect(changePerson(session, change({}, {}), true)).resolves.toMatchObject({
+      tokens: [{ owner: 'carol', name: 'child' }],
+    });
+    // Half a list would hide what is revoked.
+    await expect(changePerson(session, change({}, {}), true)).resolves.toEqual({
+      kind: 'unreachable',
+    });
   });
 
   it.each([
@@ -467,6 +497,33 @@ describe('changing an account on the page', () => {
         .filter(({ operation }) => operation === PUT)
         .map(({ url }) => new URL(url).search),
     ).toEqual(['?dry_run=true', '?dry_run=true', '']);
+  });
+
+  it('names the tokens that go with a role', async () => {
+    const child = {
+      scopes: ['sites:read'],
+      meta: { owner: 'carol', name: 'child', prefix: 'sct_11111111', etag: '"v1"' },
+    };
+    const { user } = await page(
+      (server) => {
+        server.on(
+          PUT,
+          json({
+            result: 'updated',
+            ended: { ...NOTHING, tokens: 1 },
+            affected_tokens: [child],
+          }),
+        );
+      },
+      people([account('bob', 'moderator')]),
+    );
+    await press(user, 'Change role of bob');
+    await user.selectOptions(screen.getByRole('combobox', { name: 'New role' }), 'user');
+    await press(user, 'Continue');
+    await heading('Give bob the role User?');
+    const table = screen.getByRole('table', { name: 'These API tokens are revoked' });
+    expect(within(table).getByRole('rowheader').textContent).toContain('child');
+    expect(within(table).getByText('carol')).toBeTruthy();
   });
 
   it('says what a demotion leaves and what only the operator can do then', async () => {

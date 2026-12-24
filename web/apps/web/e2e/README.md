@@ -1,9 +1,12 @@
 # End-to-end tests (Playwright)
 
 Browser tests of the built app in Chromium and Firefox (issue #14, SPEC 14, ADR 0007). CI job:
-`e2e` in `.github/workflows/ci.yml`, part of `needs` of `build`: one parallel matrix leg per browser
-(`e2e (chromium)`, `e2e (firefox)`, each `--project=<browser>`, own browser cache and report artifact
-`playwright-report-<browser>`), so a leg stays well inside its timeout as tools are added.
+`e2e` in `.github/workflows/ci.yml`, part of `needs` of `build`: parallel matrix legs, one for
+Chromium and two for Firefox, which needs about half as long again (`e2e (chromium)`, `e2e (firefox-1)`,
+`e2e (firefox-2)`, each `--project=<browser> --shard=<part>/<parts>`, a browser cache per browser and a report
+artifact `playwright-report-<leg>`), so a leg stays well inside its timeout as tools are added.
+`scripts/ci/test_e2e_legs.py` fails when a part of a browser is in no leg or a spec leaves a test out
+(`test.skip`, `test.only`, a file that is not `*.spec.ts`).
 
 ```sh
 # once: the browsers (about 300 MB, cached by Playwright)
@@ -91,8 +94,10 @@ For the admin area the mock has a role (`api.role`), the settings groups (`api.s
 as somebody else would, with a new version) and the keys for secrets (`api.keys`, `api.smtpKey`). A write must name the version
 it is based on, in exactly one way, or the mock throws; another version is answered with `412`, a dry run changes nothing, and
 `signup` and `smtp` want a step-up (`api.fresh`). It also has pending invitations (`api.invitations`), service accounts
-(`api.services`) and API tokens (`api.tokens`; `madeBy` names the token that made one, which goes with it), and one other person, `bob`. The list of accounts is
-`api.people`, on pages of `api.peoplePerPage`, with the rules of the last admin and of the own account.
+(`api.services`) and API tokens (`api.tokens`; `madeBy` names the token that made one, which goes with it, `maker` the other account whose rights it needs), and one other person, `bob`. The list of accounts is
+`api.people`, on pages of `api.peoplePerPage`, with the rules of the last admin and of the own account. The audit log is
+`api.audit`, newest first; an answer looks at `api.auditScan` rows, so a filter makes it short or empty. `api.managed` has the groups
+that are managed as code.
 
 **Passkeys** (#34, ADR 0031, `support/passkeys.ts`, `specs/account-passkeys.spec.ts`). In Chromium the browser's own WebAuthn answers, with
 a virtual authenticator (`virtualAuthenticator`, over CDP); it insists on a domain name, so that test runs on `localhost` in place
@@ -109,8 +114,9 @@ Asking for `api` also switches on the one exemption of the privacy check (ADR 00
 - the address of the page at that moment is in `ACCOUNT_PAGES`, a closed list (a new account page is added there, a
   tool never is);
 - it goes to the own origin, below `/api/v1/`, without a query string; an admin page may add exactly `?dry_run=true` to a write of a settings
-  group, to encrypting the stored secrets again, to changing one account or to revoking or rotating one API token, and `/admin/users` may
-  filter the list of accounts (`search`, `role`, `state`, `after`, each once and nothing else).
+  group, to encrypting the stored secrets again, to changing one account, or to changing, revoking or rotating one API token or revoking all of an account;
+  `/admin/users` may filter the list of accounts (`search`, `role`, `state`, `after`) and `/admin/audit` the audit log (`actor`, `action`,
+  `kind`, `key`, `category`, `from`, `until`, `after`), each once, with a value of the right form, and nothing else.
 
 Everything else stays a violation, on account pages too: another origin, another path, data in a query string, and a
 piece of a file registered with `net.watch`. On every other page an API call fails the test even with `api` in use:

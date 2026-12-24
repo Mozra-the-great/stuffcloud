@@ -6,7 +6,7 @@ import {
   readInvitations,
   withdrawInvitation,
 } from '../src/admin/links.ts';
-import { isLogin, stopOf } from '../src/admin/resources.ts';
+import { isLogin, isLower, stopOf } from '../src/admin/resources.ts';
 import {
   deleteServiceAccount,
   putServiceAccount,
@@ -15,8 +15,11 @@ import {
 } from '../src/admin/service-accounts.ts';
 import {
   AREA_TEXTS,
+  changeOf,
   checkForm,
   emptyFields,
+  endText,
+  fieldsOf,
   formErrors,
   scopesOf,
 } from '../src/admin/token-form.ts';
@@ -25,9 +28,13 @@ import {
   changeToken,
   createToken,
   expiryOf,
+  isAs,
   isTokenName,
   readTokens,
+  revokeAllTokens,
+  sameScopes,
   timestamp,
+  updateToken,
   type ApiToken,
 } from '../src/admin/tokens.ts';
 import { i18n } from '../src/i18n/index.ts';
@@ -96,6 +103,7 @@ const STOPS: readonly (readonly [string, () => Response | 'lost', object])[] = [
 ];
 
 const ACCOUNT: ServiceAccount = {
+  id: 7,
   login: 'backup-bot',
   role: 'user',
   etag: '"v1"',
@@ -129,6 +137,14 @@ const WRITES: readonly (readonly [string, (session: SessionStore) => Promise<unk
     (session) =>
       createToken(session, 'backup-bot', { name: 'nightly', scopes: [], expires: undefined }),
   ],
+  [
+    `PUT ${TOKEN_PATH}`,
+    (session) => updateToken(session, TOKEN, { scopes: [], expires: undefined }, false),
+  ],
+  [
+    'DELETE /admin/users/backup-bot/tokens',
+    (session) => revokeAllTokens(session, 'backup-bot', false),
+  ],
   [`DELETE ${TOKEN_PATH}`, (session) => changeToken(session, 'revoke', TOKEN, false)],
   [`POST ${TOKEN_PATH}/rotate`, (session) => changeToken(session, 'rotate', TOKEN, false)],
 ];
@@ -151,7 +167,7 @@ describe('the lists', () => {
   const invitation = { id: 4, created_at: CREATED, expires_at: EXPIRES };
   const account = {
     role: 'user',
-    meta: { login: 'backup-bot', etag: '"v1"', created_at: CREATED },
+    meta: { id: 7, login: 'backup-bot', etag: '"v1"', created_at: CREATED },
   };
   const meta = { owner: 'backup-bot', name: 'nightly', prefix: 'sct_aaaaaaaa', etag: '"v1"' };
   const token = { scopes: ['sites:read'], meta };
@@ -191,7 +207,12 @@ describe('the lists', () => {
 
   it('has invitations with and without an address', async () => {
     const [list] = LISTS;
-    const dates = { created: new Date(CREATED), expires: new Date(EXPIRES) };
+    const dates = {
+      created: new Date(CREATED),
+      expires: new Date(EXPIRES),
+      by: undefined,
+      actor: undefined,
+    };
     expect(await only(list, invitation)).toEqual({ id: 4, email: undefined, ...dates });
     expect(await only(list, { ...invitation, email: 7 })).toEqual({
       id: 4,
@@ -203,6 +224,10 @@ describe('the lists', () => {
       email: 'bob@example.com',
       ...dates,
     });
+    expect(
+      await only(list, { ...invitation, created_by: 'alice', actor: 'user:1/token:7' }),
+    ).toMatchObject({ by: 'alice', actor: 'user:1/token:7' });
+    expect(await only(list, { ...invitation, created_by: 1, actor: 1 })).toMatchObject(dates);
     for (const bad of [{ id: '4' }, { created_at: 'soon' }, { expires_at: 'soon' }]) {
       expect(await only(list, { ...invitation, ...bad })).toBeUndefined();
     }
@@ -216,7 +241,7 @@ describe('the lists', () => {
     });
     expect(await only(list, { ...account, role: 'owner' })).toBeUndefined();
     expect(await only(list, { role: 'user' })).toBeUndefined();
-    for (const bad of [{ login: 1 }, { etag: 1 }, { created_at: 'soon' }]) {
+    for (const bad of [{ id: '7' }, { login: 1 }, { etag: 1 }, { created_at: 'soon' }]) {
       expect(await only(list, { ...account, meta: { ...account.meta, ...bad } })).toBeUndefined();
     }
   });
@@ -253,6 +278,13 @@ describe('the lists', () => {
     );
     expect(found).toEqual({ kind: 'read', items: [TOKEN] });
   });
+});
+
+it('knows a lower role', () => {
+  expect(isLower('admin', 'moderator')).toBe(true);
+  expect(isLower('moderator', 'user')).toBe(true);
+  expect(isLower('user', 'user')).toBe(false);
+  expect(isLower('user', 'admin')).toBe(false);
 });
 
 describe('links', () => {
@@ -305,12 +337,29 @@ describe('service accounts', () => {
     const [found, request] = await sent(`PUT ${path}`, json({ result: 'created' }), (session) =>
       putServiceAccount(session, 'backup-bot', 'admin'),
     );
-    expect(found).toEqual({ kind: 'done' });
+    expect(found).toEqual({ kind: 'done', tokens: [] });
     expect(request).toMatchObject({ based: 'new', body: '{"role":"admin"}' });
+    expect(request?.url).not.toContain('?');
     const [, change] = await sent(`PUT ${path}`, json({ result: 'updated' }), (session) =>
       putServiceAccount(session, 'backup-bot', 'user', ACCOUNT),
     );
     expect(change).toMatchObject({ based: '"v1"', body: '{"role":"user"}' });
+    expect(change?.url).not.toContain('?');
+  });
+
+  it('asks which tokens a new role would revoke', async () => {
+    const child = {
+      scopes: ['sites:read'],
+      meta: { owner: 'backup-bot', name: 'nightly', prefix: 'sct_aaaaaaaa', etag: '"v1"' },
+    };
+    const ask = (answer: object): Promise<[unknown, FakeServer['seen'][number] | undefined]> =>
+      sent(`PUT ${path}`, json(answer), (session) =>
+        putServiceAccount(session, 'backup-bot', 'user', ACCOUNT, true),
+      );
+    const [found, request] = await ask({ affected_tokens: [child] });
+    expect(found).toEqual({ kind: 'done', tokens: [TOKEN] });
+    expect(request?.url).toMatch(/\/backup-bot\?dry_run=true$/);
+    expect((await ask({ affected_tokens: [{}] }))[0]).toEqual({ kind: 'unreachable' });
   });
 
   it('deletes the version it has seen', async () => {
@@ -376,6 +425,63 @@ describe('tokens', () => {
       changeToken(session, 'revoke', TOKEN, true),
     );
     expect(found).toEqual({ kind: 'unreachable' });
+  });
+
+  it('changes what one may do and when it ends, from the version it has seen', async () => {
+    const update = (expires: Date | undefined, dryRun: boolean) => (session: SessionStore) =>
+      updateToken(session, TOKEN, { scopes: ['sites:write'], expires }, dryRun);
+    const [asked, dry] = await sent(
+      `PUT ${TOKEN_PATH}`,
+      json({ result: 'updated', cascaded: [child] }),
+      update(new Date(EXPIRES), true),
+    );
+    expect(asked).toEqual({
+      kind: 'done',
+      secret: undefined,
+      cascaded: [{ ...TOKEN, name: 'child' }],
+    });
+    expect(dry?.url).toBe(`${ORIGIN}/api/v1${TOKEN_PATH}?dry_run=true`);
+    expect(dry?.based).toBe('"v1"');
+    expect(JSON.parse(String(dry?.body))).toEqual({ scopes: ['sites:write'], expires_at: EXPIRES });
+    const [, real] = await sent(
+      `PUT ${TOKEN_PATH}`,
+      json({ result: 'updated' }),
+      update(undefined, false),
+    );
+    expect(real?.url).not.toContain('?');
+    expect(real?.based).toBe('"v1"');
+    expect(JSON.parse(String(real?.body))).toEqual({ scopes: ['sites:write'], expires_at: null });
+  });
+
+  it('revokes all of an account, also those they made for others', async () => {
+    const all = '/admin/users/backup-bot/tokens';
+    const run = (answer: object, dryRun: boolean): Promise<[unknown, unknown]> =>
+      sent(`DELETE ${all}`, json(answer), (session) =>
+        revokeAllTokens(session, 'backup-bot', dryRun),
+      );
+    const [asked, dry] = await run({ dry_run: true, revoked: 1, tokens: [child] }, true);
+    expect(asked).toEqual({ kind: 'done', tokens: [{ ...TOKEN, name: 'child' }] });
+    expect(dry).toMatchObject({ url: `${ORIGIN}/api/v1${all}?dry_run=true` });
+    const [done, real] = await run({ tokens: [] }, false);
+    expect(done).toEqual({ kind: 'done', tokens: [] });
+    expect(real).toMatchObject({ url: `${ORIGIN}/api/v1${all}` });
+    // An answer that does not name them must not read as "none".
+    for (const bad of [{ revoked: 1 }, { tokens: [{}] }]) {
+      expect((await run(bad, true))[0]).toEqual({ kind: 'unreachable' });
+    }
+  });
+
+  it('knows the same rights in another order, and the same end', () => {
+    expect(sameScopes(['a', 'b'], ['b', 'a'])).toBe(true);
+    expect(sameScopes(['b', 'a'], ['a', 'b'])).toBe(true);
+    expect(sameScopes(['a'], ['a', 'b'])).toBe(false);
+    const ends = { ...TOKEN, expires: new Date(EXPIRES) };
+    const { scopes } = TOKEN;
+    expect(isAs(TOKEN, { scopes, expires: undefined })).toBe(true);
+    expect(isAs(ends, { scopes, expires: new Date('2027-01-20T12:00:00.789Z') })).toBe(true);
+    expect(isAs(ends, { scopes, expires: undefined })).toBe(false);
+    expect(isAs(ends, { scopes, expires: new Date(CREATED) })).toBe(false);
+    expect(isAs(TOKEN, { scopes: ['sites:write'], expires: undefined })).toBe(false);
   });
 
   it('writes a time in whole seconds', () => {
@@ -469,6 +575,71 @@ describe('the form of a token', () => {
     expect([name, days]).toEqual(['', '90']);
     expect(levels).toEqual(Object.fromEntries(AREAS.map((area) => [area, ''])));
     expect(new Set(Object.values(AREA_TEXTS)).size).toBe(AREAS.length);
+  });
+
+  const changed = (scopes: readonly string[], expires?: Date): ApiToken => ({
+    ...TOKEN,
+    scopes,
+    expires,
+  });
+
+  it('is filled with a token that is there, and keeps the rights it does not know', () => {
+    const scopes = ['sites:write', 'admin:users:read', 'admin:new:write', 'sites:own'];
+    const fields = fieldsOf(changed(scopes));
+    expect(fields).toEqual({
+      ...emptyFields(),
+      name: 'nightly',
+      expiry: 'keep',
+      levels: { ...emptyFields().levels, sites: 'write', 'admin:users': 'read' },
+      unknown: ['admin:new:write', 'sites:own'],
+    });
+    expect(scopesOf(fields)).toEqual(scopes);
+    expect(emptyFields()).toMatchObject({ expiry: 'new', unknown: [] });
+  });
+
+  it('makes a change of it', () => {
+    const token = changed(['sites:read'], new Date(EXPIRES));
+    const fields = fieldsOf(token);
+    const now = new Date(0);
+    fields.days = '1';
+    expect(changeOf(fields, token, now)).toEqual({
+      scopes: ['sites:read'],
+      expires: new Date(EXPIRES),
+    });
+    fields.expiry = 'new';
+    expect(changeOf(fields, token, now).expires).toEqual(new Date(86_400_000));
+    fields.days = '';
+    expect(changeOf(fields, token, now).expires).toBeUndefined();
+    fields.days = 'x';
+    expect(changeOf(fields, token, now).expires).toBeUndefined();
+  });
+
+  it('says that a token is like this already, or has no right left', () => {
+    const token = changed(['sites:read']);
+    const fields = fieldsOf(token);
+    const same = 'This is what the token has already. Change a right or when it ends.';
+    expect(texts(checkForm(fields, token))).toEqual({ sites: same });
+    expect(checkForm(fields)).toEqual({});
+    // The days count only when the end changes.
+    fields.days = '0';
+    fields.levels.sites = 'write';
+    expect(checkForm(fields, token)).toEqual({});
+    fields.expiry = 'new';
+    expect(Object.keys(checkForm(fields, token))).toEqual(['expires_at']);
+    fields.days = '1';
+    fields.levels.sites = 'read';
+    expect(checkForm(fields, token)).toEqual({});
+    fields.levels.sites = '';
+    expect(texts(checkForm(fields, token))).toEqual({ sites: 'Choose at least one right.' });
+    const other = changed(['admin:new:read', 'sites:read']);
+    const kept = fieldsOf(other);
+    kept.levels.sites = '';
+    expect(checkForm(kept, other)).toEqual({});
+  });
+
+  it('says when a token ends', () => {
+    expect(endText(undefined)).toBe('Never');
+    expect(endText(new Date(2027, 0, 20, 12, 0))).toMatch(/^Jan 20, 2027, 12:00\sPM$/);
   });
 
   it('turns into scopes', () => {

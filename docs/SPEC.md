@@ -291,7 +291,8 @@ Authorisation (A-07, ADR 0005 addendum "Authorisation")
 - **Account administration** (A-09, ADR 0033): an admin lists the accounts of persons (search in the login
   name and the address, role, state, pages by login name) and sets the role and the state of one,
   `active` or `disabled`. Disabling ends its sessions, API tokens with what they made, sign-in
-  challenges, reset link and invitations in the same transaction; enabling gives none of them back. A
+  challenges, reset link and invitations in the same transaction; enabling gives none of them back. Its
+  sites are offline while it is disabled, and come back as they were (ADR 0050). A
   disabled account answers a login exactly like a wrong password, and no reset link, passkey or
   second factor lets it in. The last usable admin (a person, active, with a password) can neither be
   demoted nor disabled, by nobody and in no order of parallel requests; nobody changes their own role
@@ -462,7 +463,7 @@ Authentication
   which others go with it. After a lost answer the list says what became of it, and when a link or secret was made that
   nobody has, the page says so.
 - Admin area, part 3 (#39): `/admin/users` lists the accounts of persons (search, role, state, page by page), gives a role,
-  disables and enables. Every change is a dry run first, after the step-up: the page says what ends, that the reset links of a
+  disables and enables. Every change is a dry run first, after the step-up: the page says what ends, how many sites go offline or come back, that the reset links of a
   former admin come only from the host (ADR 0037) and which service accounts stay and should be looked at
   (`service_accounts_to_check`, #399). The own account has no buttons, and the refusal for the last admin is explained. After
   a lost answer the account itself is read. `/admin/tools` has a switch per tool of the build (settings group `tools`, ADR 0038).

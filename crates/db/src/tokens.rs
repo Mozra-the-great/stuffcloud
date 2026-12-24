@@ -75,6 +75,7 @@ use crate::admin_accounts::{is_disabled, revoke_own_invitations};
 use crate::auth::{
     USER_KIND, User, audit, audit_role, end_all, read_user, token_actor, touch_due, user_from,
 };
+use crate::routes::{answers_for_routes, owns_sites};
 use crate::sign_in_changes::record as record_change;
 use crate::sites::delete_sites_of;
 use crate::store::{Change, Preconditions, WriteContext, etag_for, finish};
@@ -1636,6 +1637,8 @@ impl Database {
         let mut conn = self.lock()?;
         let tx = self.begin(&mut conn)?;
         let Some(account) = read_service(&tx, login)? else {
+            // Perhaps deleted a moment ago, with its sites.
+            answers_for_routes(ctx);
             return Ok(ServiceDelete::NotFound);
         };
         let tag = EntityTag::strong(&service_account_etag(&account)).ok();
@@ -1646,6 +1649,7 @@ impl Database {
         // Its tokens, and what they made for other accounts, are revoked and audited one by one
         // before the account goes.
         let _revoked = revoke_account_tokens(&tx, account.id, actor, ctx.now)?;
+        let had_sites = owns_sites(&tx, account.id)?;
         delete_sites_of(&tx, account.id, ctx)?;
         let _rows = tx.execute("DELETE FROM users WHERE id = ?1", [account.id])?;
         audit(
@@ -1657,6 +1661,9 @@ impl Database {
             &account.id.to_string(),
         )?;
         finish(tx, ctx.dry_run)?;
+        if had_sites {
+            answers_for_routes(ctx);
+        }
         Ok(ServiceDelete::Deleted(account))
     }
 }

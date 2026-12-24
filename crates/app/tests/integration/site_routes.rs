@@ -215,3 +215,67 @@ async fn a_site_that_is_not_served_is_in_the_metrics() {
     assert_eq!(scene.gauge("left_open").await, "0");
     assert_eq!(scene.app.get("/readyz").await.status.as_u16(), 200);
 }
+
+/// SF54: disabling an account takes its sites offline, enabling it brings them back as they were.
+#[tokio::test]
+async fn the_sites_of_a_disabled_account_are_offline() {
+    let scene = Scene::new();
+    scene.put_ok("example.org", &json!({})).await;
+    scene.site("garden", Visibility::Public).await;
+    scene.site("diary", Visibility::Internal).await;
+    let sites = [
+        "example.org/diary.internal-account",
+        "example.org/garden.public-account",
+    ];
+    assert_eq!(scene.files(), sites);
+    let nobody = Vec::<String>::new();
+    let set = async |state: &str, query: &str| {
+        let body = json!({"role": "user", "state": state});
+        let path = format!("/api/v1/admin/users/alice{query}");
+        let headers = scene.admin.write_headers();
+        scene
+            .app
+            .call(Method::PUT, &path, &headers, Some(&body))
+            .await
+    };
+
+    let planned = set("disabled", "?dry_run=true").await.json();
+    assert_eq!(planned["sites_offline"], 2);
+    assert!(planned.get("sites_online").is_none(), "{planned}");
+    assert_eq!(scene.files(), sites);
+
+    // The files cannot be reached: it is saved, and no success, however often it is sent.
+    let away = scene.app.dir.path().join("away");
+    std::fs::rename(scene.root(), &away).unwrap();
+    for detail in [
+        "the change is saved, but a site may",
+        "nothing had to be changed, but a site may",
+    ] {
+        let reply = set("disabled", "").await;
+        assert_eq!(reply.status.as_u16(), 503, "{}", reply.text());
+        let problem = reply.json();
+        assert!(problem["type"].as_str().unwrap().ends_with("#still-served"));
+        let said = problem["detail"].as_str().unwrap();
+        assert!(said.starts_with(detail), "{said}");
+    }
+    std::fs::rename(&away, scene.root()).unwrap();
+    assert_eq!(scene.files(), sites, "still there");
+    let done = set("disabled", "").await;
+    assert_eq!(done.status.as_u16(), 200, "{}", done.text());
+    assert_eq!(done.json()["result"], "unchanged");
+    assert_eq!(scene.files(), nobody);
+
+    // The zone is off and on meanwhile: the account alone keeps them offline.
+    scene
+        .put_ok("example.org", &json!({"enabled": false}))
+        .await;
+    scene.put_ok("example.org", &json!({})).await;
+    assert_eq!(scene.files(), nobody);
+
+    let back = set("active", "").await;
+    assert_eq!(back.status.as_u16(), 200, "{}", back.text());
+    let back = back.json();
+    assert_eq!(back["sites_online"], 2);
+    assert!(back.get("sites_offline").is_none(), "{back}");
+    assert_eq!(scene.files(), sites);
+}

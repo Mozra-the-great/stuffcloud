@@ -1,13 +1,15 @@
 //! Tests of [`crate::routes`].
 
 use stuffcloud_core::account::Login;
+use stuffcloud_core::admin_account::{AccountState, AdminAccountSpec};
+use stuffcloud_core::scope::Scopes;
 use stuffcloud_core::session::{Role, UserKind};
 use stuffcloud_core::zone::{Domain, Zone};
 
 use super::*;
 use crate::{
-    NewSite, PersonDeletion, Preconditions, SiteCreation, SiteHost, SiteName, VisibilityChange,
-    WriteContext, ZoneWrite,
+    NewSite, PersonDeletion, PersonWrite, Preconditions, SiteCreation, SiteHost, SiteName,
+    VisibilityChange, WriteContext, ZoneWrite,
 };
 
 const NOW: i64 = 1_800_000_000_000;
@@ -277,6 +279,176 @@ fn only_a_committed_write_to_zones_or_sites_counts() {
     });
     assert_eq!(elsewhere, 1);
     assert_eq!(counted(|| ()), 0);
+}
+
+/// SF54: the sites of a disabled account are offline. They are not changed, so they come back as they were.
+#[test]
+fn the_sites_of_a_disabled_account_are_not_served() {
+    let (_dir, db) = db();
+    let zone = Zone {
+        interstitial: false,
+        ..open_zone()
+    };
+    put(&db, "example.org", &zone, false);
+    put(&db, "example.net", &open_zone(), false);
+    let mut ids = Vec::new();
+    for login in ["alice", "bob"] {
+        let user = db
+            .create_user(login, UserKind::Person, Role::User, None, 1)
+            .unwrap();
+        ids.push(user.id);
+    }
+    let alice = SiteHost::Session { user_id: ids[0] };
+    let bob = SiteHost::Session { user_id: ids[1] };
+    let make = |zone: &str, name: &str, visibility, host: &SiteHost<'_>| {
+        site(&db, zone, SiteName::Chosen(&chosen(name)), visibility, host);
+    };
+    make("example.org", "garden", Visibility::Public, &alice);
+    make("example.org", "diary", Visibility::Internal, &alice);
+    make("example.net", "old", Visibility::Internal, &alice);
+    make("example.org", "other", Visibility::Public, &bob);
+    // One site was off already.
+    let off = Zone {
+        enabled: false,
+        ..open_zone()
+    };
+    put(&db, "example.net", &off, false);
+
+    let all = [one(
+        "example.org",
+        &[
+            ".no-interstitial",
+            "diary.internal-account",
+            "garden.public-account",
+            "other.public-account",
+        ],
+    )];
+    let without = [one(
+        "example.org",
+        &[".no-interstitial", "other.public-account"],
+    )];
+    let set = |state, role, dry_run| {
+        let written = db
+            .put_person(
+                &Login::parse("alice").unwrap(),
+                AdminAccountSpec { role, state },
+                None,
+                &Preconditions::default(),
+                &ctx(dry_run),
+            )
+            .unwrap();
+        let PersonWrite::Written { sites, .. } = written else {
+            panic!("the write did not go ahead");
+        };
+        (sites.offline, sites.online)
+    };
+    let (active, disabled) = (AccountState::Active, AccountState::Disabled);
+    assert_eq!(listed(&db), all);
+    assert_eq!(set(disabled, Role::User, true), (2, 0));
+    assert_eq!(listed(&db), all);
+    assert_eq!(set(disabled, Role::User, false), (2, 0));
+    assert_eq!(listed(&db), without);
+    assert_eq!(set(disabled, Role::User, false), (0, 0));
+    assert_eq!(set(disabled, Role::Moderator, false), (0, 0));
+    // Its zone is on again, the account is not.
+    put(&db, "example.net", &open_zone(), false);
+    assert_eq!(listed(&db), without);
+    put(&db, "example.net", &off, false);
+    assert_eq!(set(active, Role::User, true), (0, 2));
+    assert_eq!(listed(&db), without);
+    assert_eq!(set(active, Role::User, false), (0, 2));
+    assert_eq!(listed(&db), all);
+    assert_eq!(set(active, Role::Moderator, false), (0, 0));
+}
+
+/// Disabling and enabling say something about the sites of the account, if it has any, also when repeated.
+#[test]
+fn an_answer_about_the_state_of_an_account_counts_when_it_has_sites() {
+    let (_dir, db) = db();
+    put(&db, "example.org", &open_zone(), false);
+    let set = |login: &str, role, state, dry_run| {
+        let _outcome = db
+            .put_person(
+                &Login::parse(login).unwrap(),
+                AdminAccountSpec { role, state },
+                None,
+                &Preconditions::default(),
+                &ctx(dry_run),
+            )
+            .unwrap();
+    };
+    let (active, disabled) = (AccountState::Active, AccountState::Disabled);
+    let (user, moderator) = (Role::User, Role::Moderator);
+    for login in ["alice", "bob"] {
+        let made = db
+            .create_user(login, UserKind::Person, user, None, 1)
+            .unwrap();
+        let host = SiteHost::Session { user_id: made.id };
+        if login == "alice" {
+            let name = chosen("garden");
+            site(
+                &db,
+                "example.org",
+                SiteName::Chosen(&name),
+                Visibility::Internal,
+                &host,
+            );
+        }
+    }
+    for (role, state, dry_run, counts) in [
+        (user, disabled, true, (0, 0)),
+        (user, disabled, false, (1, 1)),
+        (user, disabled, false, (0, 1)),
+        (moderator, disabled, false, (1, 1)),
+        (moderator, active, false, (1, 1)),
+        (moderator, active, false, (0, 1)),
+        (moderator, active, true, (0, 0)),
+        (user, active, false, (0, 0)),
+    ] {
+        let step = format!("{role:?} {state:?} {dry_run}");
+        assert_eq!(
+            told(|| set("alice", role, state, dry_run)),
+            counts,
+            "{step}"
+        );
+        assert_eq!(told(|| set("bob", role, state, dry_run)), (0, 0), "{step}");
+    }
+}
+
+#[test]
+fn an_answer_about_a_deleted_service_account_counts() {
+    let (_dir, db) = db();
+    put(&db, "example.org", &open_zone(), false);
+    for login in ["robot", "idle"] {
+        let made = db
+            .create_user(login, UserKind::Service, Role::User, None, 1)
+            .unwrap();
+        if login == "robot" {
+            site(
+                &db,
+                "example.org",
+                SiteName::Chosen(&chosen("garden")),
+                Visibility::Internal,
+                &SiteHost::Token {
+                    user_id: made.id,
+                    scopes: &Scopes::parse(["sites:write"]).unwrap(),
+                },
+            );
+        }
+    }
+    let delete = |login: &str, dry_run| {
+        let _outcome = db
+            .delete_service_account(
+                &Login::parse(login).unwrap(),
+                &Preconditions::default(),
+                &ctx(dry_run),
+            )
+            .unwrap();
+    };
+    assert_eq!(told(|| delete("robot", true)), (0, 0));
+    assert_eq!(told(|| delete("robot", false)), (1, 1));
+    assert_eq!(told(|| delete("robot", false)), (0, 1));
+    assert_eq!(told(|| delete("idle", false)), (0, 0));
 }
 
 /// (writes, answers) of everything that changes, removes or makes a site or a zone.

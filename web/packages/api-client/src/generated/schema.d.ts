@@ -1278,6 +1278,17 @@ export interface components {
              *     the account may have leaked. Absent when there are none, and for every other change.
              */
             readonly service_accounts_to_check?: readonly string[];
+            /**
+             * Format: int64
+             * @description How many sites of the account go offline, because it is disabled. They are not changed and come back as they
+             *     were when it is enabled. Absent when there are none.
+             */
+            readonly sites_offline?: number;
+            /**
+             * Format: int64
+             * @description How many sites of the account are served again, because it is enabled. Absent when there are none.
+             */
+            readonly sites_online?: number;
         };
         /** @description A site that is in the way of a change. */
         readonly AffectedSiteDocument: {
@@ -5367,7 +5378,7 @@ export interface operations {
             };
         };
         readonly responses: {
-            /** @description Updated or unchanged (or a dry run). A new role ends the sessions of the account; disabling ends its sessions, API tokens, sign-in challenges, reset links and invitations. Service accounts stay: service_accounts_to_check names those with a higher role or a token beyond their role when an admin loses the role or is disabled */
+            /** @description Updated or unchanged (or a dry run). A new role ends the sessions of the account; disabling ends its sessions, API tokens, sign-in challenges, reset links and invitations, and takes its sites offline until it is enabled again. Service accounts stay: service_accounts_to_check names those with a higher role or a token beyond their role when an admin loses the role or is disabled */
             readonly 200: {
                 headers: {
                     readonly [name: string]: unknown;

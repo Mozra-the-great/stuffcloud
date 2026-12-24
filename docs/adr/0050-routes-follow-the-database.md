@@ -48,6 +48,14 @@ of write (a zone switched off, an account deleted with twenty sites) would have 
 10. **A site without files is an unknown name.** Caddy asks for the directory of the site too. So it does not matter whether the files or the route come
    first, and a site whose files are lost gives nothing away.
 
+11. **The sites of a disabled account are offline** and come back when it is enabled (owner's decision, 2026-12-24): an account is mostly disabled for
+    abuse or because somebody else got into it, and then its sites are part of the problem. The state of the account
+    ([ADR 0033](0033-account-administration.md)) is a condition of what is served; the sites are not changed. So a site
+    that was internal, or in a disabled zone, is that again afterwards, and one that expired meanwhile does not come back. Disabling and enabling are
+    answers in the sense of point 5 when the account has sites, also when they change nothing. The dry run says how many sites go or come back
+    (`sites_offline`, `sites_online`), and the admin area says it before the admin confirms. Only persons can be disabled; a
+    service account can be deleted, with its sites.
+
 What a visitor gets while something goes wrong:
 
 | What happens | A site that goes | A site that comes |
@@ -75,8 +83,6 @@ What a visitor gets while something goes wrong:
 
 ## Not decided here
 
-- Disabling an account ([ADR 0033](0033-account-administration.md)) does not touch its sites: they stay up. If they should go, it is one
-  condition in the query of `stuffcloud_db::routes`.
 - Expiry, blocking and passwords of sites (#49, #50) are conditions in the same query. An expiry is no write, so the site goes with the next
   comparison, a minute later at most, unless the job that expires sites writes a row, which it should.
 
@@ -91,5 +97,5 @@ What a visitor gets while something goes wrong:
 ## Links
 
 - Code: `crates/app/src/site_routes.rs` (the pass), `crates/db/src/routes.rs` (what should be there, the hooks), `crates/core/src/site_route.rs`
-  (the names and the order), `crates/core/src/caddy.rs` (decision 9).
+  (the names and the order), `crates/core/src/caddy.rs` (decision 10).
 - SPEC sections 4, 5.2 and 11; [hosting.md](../security/hosting.md) ZT-06.

@@ -249,3 +249,41 @@ fn a_command_that_changes_a_zone_writes_the_routes() {
     assert_eq!(ok(&put, &env, &zone)["result"], "updated");
     assert!(!marker.exists() && !site.exists());
 }
+
+/// SF54, on the host: the sites of a disabled account go, and the command fails while one may be left.
+#[test]
+fn a_command_that_disables_an_account_takes_its_sites_down() {
+    let (dir, env, db) = instance();
+    let routes = dir.path().join("routes");
+    std::fs::create_dir(&routes).unwrap();
+    let env = env.with("STUFFCLOUD_ROUTES_DIR", routes.to_str().unwrap());
+    crate::stranded::tests::with_a_site(&db);
+    let site = routes.join("example.org/garden.internal-account");
+    let set = |state: &str| {
+        let args = ["user", "put", "alice", "user", state].map(str::to_owned);
+        let (mut out, mut err) = (Vec::new(), Vec::new());
+        let code = run(&args, &env, &mut out, &mut err);
+        let text = |bytes| String::from_utf8(bytes).unwrap();
+        (code, text(out), text(err))
+    };
+    let (code, _, err) = set("active");
+    assert_eq!((code, err.as_str()), (EXIT_OK, ""));
+    assert!(site.exists());
+
+    let away = dir.path().join("away");
+    std::fs::rename(&routes, &away).unwrap();
+    for start in ["the change is saved, ", "nothing had to be changed, "] {
+        let (code, _, err) = set("disabled");
+        assert_eq!(code, EXIT_FAILURE);
+        assert!(err.starts_with(start), "{err}");
+    }
+    std::fs::rename(&away, &routes).unwrap();
+    let (code, out, err) = set("disabled");
+    assert_eq!((code, err.as_str()), (EXIT_OK, ""));
+    assert!(out.contains("\"unchanged\""), "{out}");
+    assert!(!site.exists());
+    let (code, out, _) = set("active");
+    assert_eq!(code, EXIT_OK);
+    assert!(out.contains("\"sites_online\""), "{out}");
+    assert!(site.exists());
+}

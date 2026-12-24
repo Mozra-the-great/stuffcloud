@@ -8,7 +8,6 @@
   import Ask from '../../account/desk/Ask.svelte';
   import { Desk, type Text } from '../../account/desk/desk.svelte.ts';
   import DeskFrame from '../../account/desk/DeskFrame.svelte';
-  import type { StillServed } from '../../account/desk/lists.ts';
   import Step from '../../account/desk/Step.svelte';
   import TokenTable from '../../account/tokens/TokenTable.svelte';
   import { i18n } from '../../i18n/index.ts';
@@ -115,6 +114,10 @@
       desk.notice = () => t('admin.people.lastAdmin', { login: person.login });
     } else if (answer.kind === 'own-account') {
       desk.notice = own;
+    } else if (answer.kind === 'still-served') {
+      // The account is disabled or gone, its sites may not be.
+      await desk.load();
+      desk.notice = () => t('list.stillServed');
     } else {
       await desk.stop(answer, {});
     }
@@ -206,15 +209,10 @@
 
   async function refuseDeletion(
     person: Person,
-    answer: Exclude<ChangeResult, { kind: 'done' }> | StillServed,
+    answer: Exclude<ChangeResult, { kind: 'done' }>,
   ): Promise<void> {
     if (answer.kind === 'step-up-needed') {
       phase = { kind: 'step-up', again: () => reviewDeletion(person) };
-    } else if (answer.kind === 'still-served') {
-      // The account is gone, its sites may not be.
-      await desk.load();
-      desk.notice = () => t('list.stillServed');
-      await show('list');
     } else {
       await refuse(person, answer, () => t('admin.people.deleteOwn'));
     }
@@ -500,6 +498,12 @@
         <p>
           {what === undefined ? t('admin.people.endsNothing') : t('admin.people.ends', { what })}
         </p>
+        {#if outcome.sites.offline > 0}
+          <p>{t('admin.people.sitesOffline', { count: outcome.sites.offline })}</p>
+        {/if}
+        {#if outcome.sites.online > 0}
+          <p>{t('admin.people.sitesOnline', { count: outcome.sites.online })}</p>
+        {/if}
         {#if outcome.ended.tokens > 0}
           <p>{t('admin.people.tokensWhat')}</p>
         {/if}

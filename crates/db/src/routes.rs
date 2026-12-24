@@ -27,7 +27,7 @@ thread_local! {
 /// whether the routes have to follow, and whether the answer promises something about them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Served {
-    /// Committed transactions that wrote to the zones or the sites.
+    /// Committed transactions that wrote to the zones or the sites, or changed an account that has sites.
     pub writes: u64,
     /// Answers that a zone or a site is now as it was asked for, or gone, also when it was so before and nothing was
     /// written. A client takes such an answer as "done", so none of them may be given while a site stays (ADR 0050).
@@ -50,6 +50,15 @@ pub(crate) fn answers_for_routes(ctx: &WriteContext) {
     if !ctx.dry_run {
         ANSWERED.set(ANSWERED.get().wrapping_add(1));
     }
+}
+
+/// Notes a committed change of an account that decides about its sites, and the answer to it. The hooks do not count
+/// it: they watch the zones and the sites, and accounts are written at every turn for other reasons.
+pub(crate) fn account_moved_sites(ctx: &WriteContext) {
+    if !ctx.dry_run {
+        COMMITTED.set(COMMITTED.get().wrapping_add(1));
+    }
+    answers_for_routes(ctx);
 }
 
 /// Counts the writes of `conn`. SQLite calls the hooks on the thread that runs the statement.
@@ -98,33 +107,65 @@ fn file_of(name: &str, visibility: &str, owned: bool, public_sites: bool) -> Opt
     Some(SiteKind::new(visibility, class, false)?.file_name(&name))
 }
 
+/// The one statement that says which sites are served: `?1` limits it to the sites of an account. A zone that is
+/// switched off has none, and a disabled account neither ([ADR 0050], decision 11). Nothing is written to a site for
+/// that, so it is as before once the account is enabled. The site lifecycle (#49, #50) adds its conditions here: a
+/// site that expired or was blocked has no file.
+///
+/// [ADR 0050]: https://github.com/Mozra-the-great/stuffcloud/blob/main/docs/adr/0050-routes-follow-the-database.md
+const SERVED: &str = "SELECT zones.site_base, zones.interstitial, zones.public_sites,
+            sites.name, sites.visibility, sites.owner_id IS NOT NULL
+     FROM zones LEFT JOIN sites ON sites.zone_id = zones.id
+          AND NOT EXISTS (
+              SELECT 1 FROM users WHERE users.id = sites.owner_id AND users.disabled_at IS NOT NULL)
+     WHERE zones.enabled = 1 AND (?1 IS NULL OR sites.owner_id = ?1)";
+
+fn row_of(row: &rusqlite::Row<'_>) -> rusqlite::Result<Row> {
+    let name: Option<String> = row.get(3)?;
+    Ok(Row {
+        site_base: row.get(0)?,
+        interstitial: row.get(1)?,
+        public_sites: row.get(2)?,
+        site: match name {
+            Some(name) => Some((name, row.get(4)?, row.get(5)?)),
+            None => None,
+        },
+    })
+}
+
+/// How many sites of an account are served.
+pub(crate) fn served_sites(conn: &Connection, owner_id: i64) -> Result<u64, DbError> {
+    let mut statement = conn.prepare(SERVED)?;
+    let mut count: u64 = 0;
+    for row in statement.query_map([owner_id], row_of)? {
+        let row = row?;
+        let file = row.site.and_then(|(name, visibility, owned)| {
+            file_of(&name, &visibility, owned, row.public_sites)
+        });
+        count = count.saturating_add(u64::from(file.is_some()));
+    }
+    Ok(count)
+}
+
+/// Whether an account has sites, served or not.
+pub(crate) fn owns_sites(conn: &Connection, owner_id: i64) -> Result<bool, DbError> {
+    Ok(conn.query_row(
+        "SELECT EXISTS (SELECT 1 FROM sites WHERE owner_id = ?1)",
+        [owner_id],
+        |row| row.get(0),
+    )?)
+}
+
 impl Database {
-    /// The route files that should be there, as of now. A zone that is switched off has none. The site lifecycle
-    /// (#49, #50) adds its conditions here: a site that expired or was blocked has no file.
+    /// The route files that should be there, as of now.
     ///
     /// # Errors
     ///
     /// [`DbError::Sqlite`] or [`DbError::Poisoned`].
     pub fn routes(&self) -> Result<Routes, DbError> {
         let conn = self.lock()?;
-        let mut statement = conn.prepare(
-            "SELECT zones.site_base, zones.interstitial, zones.public_sites,
-                    sites.name, sites.visibility, sites.owner_id IS NOT NULL
-             FROM zones LEFT JOIN sites ON sites.zone_id = zones.id
-             WHERE zones.enabled = 1",
-        )?;
-        let rows = statement.query_map([], |row| {
-            let name: Option<String> = row.get(3)?;
-            Ok(Row {
-                site_base: row.get(0)?,
-                interstitial: row.get(1)?,
-                public_sites: row.get(2)?,
-                site: match name {
-                    Some(name) => Some((name, row.get(4)?, row.get(5)?)),
-                    None => None,
-                },
-            })
-        })?;
+        let mut statement = conn.prepare(SERVED)?;
+        let rows = statement.query_map([None::<i64>], row_of)?;
         let mut routes = Routes::new();
         for row in rows {
             let row = row?;

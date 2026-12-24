@@ -63,3 +63,44 @@
   table, and hides nothing more, because the number leads nowhere already. Rejected.
 - **Building the copy as a file and sending a link**: a second place with everything in it, with an end, a clean-up and a secret of its own.
   Rejected.
+
+## Addendum: what a deletion costs the others, and whom its answer tells what (2026-12-24, #438)
+
+**The rebuild (decision 11).** It is needed: with `secure_delete` and an emptied log, but without `VACUUM`, a test database of 66 MB still
+had 17 deleted names in it, because SQLite leaves copies of rows when it moves them. What it costs was measured (SQLite 3.46, one
+developer machine):
+
+| Database | Everybody waits | Most memory, copy in memory | Most memory, copy in a file |
+|---|---|---|---|
+| 63 MB | 0.3 s | 84 MB | 19 MB |
+| 293 MB | 1.2 s | 333 MB | 19 MB |
+
+Reads wait too, not only writes as "What remains" says: there is one connection, and the rebuild holds it, about four seconds for
+each GB. A second connection would not help, because writes would run into the lock of the rebuild and fail. So:
+
+- **The copy is a file next to the database**, the one place where the container can write. It has the same content as the database, is
+  readable for the same user only, and has no name on Linux. For the moment of the rebuild the disk needs up to twice the size
+  of the database: the copy, and the write-ahead log.
+- **At most one rebuild an hour**, for all deletions since the last one. With open sign-up anybody can delete accounts, and before this
+  each could cost everybody a rebuild every ten minutes. The start is written down first, so a rebuild that fails or ends the process waits too.
+- **So the traces leave the file later in one case**: about ten minutes after a deletion as before, but up to about 70 when the file was
+  rebuilt shortly before. That they leave it stays promised. A shorter pause protects less, and a longer one makes "deleted" less true.
+- **When another program reads the database**, the log cannot be emptied. The rebuild is done then, so only the log is tried again every ten
+  minutes, and each time a warning says so: only the operator can end the other program.
+
+**Invitations for the address (decision 7).** Nobody confirms the address of an account. Whoever signs up with that of an
+invited person could read in the dry run that there is an invitation, and take it back by deleting the account.
+
+- **The owner's answer does not count them** any more. An admin and the operator see them.
+- **They still go.** The person who deletes the account is, as a rule, the owner of the address, and it would stay stored for up to 30
+  days after "everything is gone", with a link that lets its reader in again. The harm of the other case is small: it needs open sign-up,
+  where nobody needs an invitation to register, or an invitation of one's own; the invitation cannot be accepted anyway while the
+  account has the address; the audit log has a row `invitation.revoked`; and an admin invites again.
+- *Keeping them and telling the admin* was weighed: a mail or a notice about somebody who wanted to be forgotten. Rejected.
+- Once addresses are confirmed, only a confirmed one should take invitations of others along.
+
+**A login that is still running** when its account is deleted made its client address known under the old name afterwards. Now no login
+that began before a deletion makes an address known, whoever's it is: which account was deleted is not kept, and the
+next login makes up for it. The limit for the host command under "What remains" stays.
+
+**The `ETag` of a service account** contains its number too, as that of a person does (decision 9).

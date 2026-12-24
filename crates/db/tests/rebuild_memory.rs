@@ -12,20 +12,19 @@ use stuffcloud_db::{Database, PersonDeletion, Traces};
 const DATABASE_KIB: u64 = 64 * 1024;
 const ALLOWED_KIB: u64 = 16 * 1024;
 
-/// The most memory this process ever had, in KiB.
-fn peak() -> u64 {
-    std::fs::read_to_string("/proc/self/status")
-        .unwrap()
-        .lines()
-        .find_map(|line| line.strip_prefix("VmHWM:"))
-        .and_then(|rest| rest.split_whitespace().next())
-        .unwrap()
-        .parse()
-        .unwrap()
-}
-
 #[test]
 fn a_rebuild_does_not_copy_the_database_into_memory() {
+    // The most memory this process ever had, in KiB.
+    let peak = || -> u64 {
+        std::fs::read_to_string("/proc/self/status")
+            .unwrap()
+            .lines()
+            .find_map(|line| line.strip_prefix("VmHWM:"))
+            .and_then(|rest| rest.split_whitespace().next())
+            .unwrap()
+            .parse()
+            .unwrap()
+    };
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("big.sqlite3");
     let db = Database::open(&file).unwrap();

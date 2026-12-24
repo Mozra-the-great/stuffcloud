@@ -648,6 +648,8 @@ impl MakeWriter<'_> for Log {
     }
 }
 
+/// #438: only the operator can end the other program, so the log has to say it. No other test of this program reaches
+/// that line, so none without a subscriber can hide it (`tests/callsite_interest.rs`).
 #[tokio::test]
 async fn traces_that_another_program_holds_are_in_the_log() {
     const WARNING: &str = "deleted accounts have traces in the write-ahead log";

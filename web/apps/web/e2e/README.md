@@ -40,7 +40,8 @@ Their texts are in `e2e/app/messages.ts`.
     tool list's `/tools?category=<id>` with a known category and the login page's `/login?next=<account page>`), one of the three narrow exemptions of the
     offline service worker (`/sw.js`, the worker's `fetch` of `/`, the navigations it passes on, one per navigation; see "The offline
     service worker" below) or one of the page's two API reads, a `fetch` of `/api/v1/settings/appearance` (the season setting, SPEC 12) or of
-    `/api/v1/settings/tools` (the tool switches, ADR 0038) without a query, or a call of an account page to the mocked API (see "Account pages
+    `/api/v1/settings/tools` (the tool switches, ADR 0038) without a query, or what `/privacy` and `/imprint` read (`/api/v1/settings/legal` and `/api/v1/features`,
+    ADR 0044), or a call of an account page to the mocked API (see "Account pages
     and the mocked API" below), if anything went to another origin,
     if a WebSocket was opened, or if a piece of a file registered with `net.watch(buffer)` is in a URL,
     header or body (raw, hex, base64, base64url, percent-escaped). Workers are recorded too. The rules

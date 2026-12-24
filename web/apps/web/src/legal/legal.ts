@@ -80,5 +80,5 @@ export function additionsOf(legal: Legal | undefined, locale: Locale): Additions
 
 /** The address for a mail program: only an address, whatever is in the text. */
 export function mailto(address: string): string {
-  return `mailto:${encodeURIComponent(address).replace('%40', '@')}`;
+  return `mailto:${address.split('@').map(encodeURIComponent).join('@')}`;
 }

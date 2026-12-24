@@ -1,0 +1,591 @@
+//! Export and deletion of an account (A-11, ADR 0045), end to end:
+//!
+//! - the copy holds every value that `stuffcloud_db::TABLES` marks as shown, no secret, and nothing about
+//!   others; it is whole however long the audit log is, and breaks off as a broken transfer;
+//! - both ask for a session that just proved who it is, never a token; the copy has a limit per account;
+//! - a deletion ends the session, sends one last mail and leaves nothing of the person: not in a table, not in
+//!   the database files after the clean-up, not in the memory of the process for whoever takes the name next;
+//! - an admin deletes with the rules of the accounts (own account, last admin, `If-Match`).
+
+use std::collections::BTreeSet;
+use std::fmt::Write as _;
+
+use axum::body::Body;
+use axum::http::{Method, Request};
+use rusqlite::types::Value as Cell;
+use serde_json::{Value, json};
+use stuffcloud_app::maintenance::clean_file;
+use stuffcloud_core::session::{HOUR_MS, MINUTE_MS, Role};
+use stuffcloud_db::{Column, TABLES, User};
+use tower::ServiceExt as _;
+
+use crate::accounts::login;
+use crate::common::{Browser, EPOCH, Policy, Reply, TestApp, bearer};
+use crate::mail::{account, ask, configure, until};
+
+const EXPORT: &str = "/api/v1/account/export";
+const ACCOUNT: &str = "/api/v1/account";
+const USERS: &str = "/api/v1/admin/users";
+const PASSPHRASE: &str = "an old passphrase";
+
+async fn person(app: &TestApp, name: &str, role: Role) -> User {
+    account(app, name, Some(&format!("{name}@example.org")), role).await
+}
+
+async fn export(app: &TestApp, browser: &Browser) -> Reply {
+    app.call(Method::POST, EXPORT, &browser.write_headers(), None)
+        .await
+}
+
+async fn delete(app: &TestApp, browser: &Browser, path: &str) -> Reply {
+    app.call(Method::DELETE, path, &browser.write_headers(), None)
+        .await
+}
+
+/// The number of the account `name`, as SQL.
+fn id_of(name: &str) -> String {
+    format!("(SELECT id FROM users WHERE login = '{name}')")
+}
+
+/// A row for the account `name` in every table that can have one; `n` makes its values its own.
+fn fill(app: &TestApp, name: &str, n: i64) {
+    let id = id_of(name);
+    let at = |offset: i64| EPOCH + n * 1_000_000 + offset * 1000;
+    let live = |offset: i64| at(offset) + 24 * HOUR_MS;
+    let mut sql = String::new();
+    write!(
+        sql,
+        "UPDATE users SET updated_at = {}, admin_until = {} WHERE id = {id};
+         UPDATE credentials SET created_at = {}, last_used_at = {} WHERE user_id = {id};
+         INSERT INTO credentials (user_id, kind, data, created_at, last_used_at, confirmed_at,
+                                  failed_attempts, last_failed_at)
+         VALUES ({id}, 'totp', '{name}-totp', {}, {}, {}, 2, {});
+         INSERT INTO oidc_identities (user_id, issuer, subject, created_at, last_login_at)
+         VALUES ({id}, 'https://login.example.com', '{name}-subject', {}, {});
+         INSERT INTO recovery_codes (user_id, code_hash, created_at, salt)
+         VALUES ({id}, randomblob(32), {}, randomblob(16));
+         INSERT INTO sessions (token_hash, csrf_hash, user_id, created_at, last_seen_at, stepped_up_at)
+         VALUES (randomblob(32), randomblob(32), {id}, {}, {}, {});",
+        at(1),
+        at(2),
+        at(3),
+        at(4),
+        at(5),
+        at(6),
+        at(5),
+        at(7),
+        at(8),
+        at(9),
+        at(10),
+        at(11),
+        at(12),
+        at(13),
+    )
+    .unwrap();
+    write!(
+        sql,
+        "INSERT INTO password_resets (token_hash, user_id, created_at, expires_at)
+         VALUES (randomblob(32), {id}, {}, {});
+         INSERT INTO invitations (token_hash, email, created_by, created_at, expires_at)
+         VALUES (randomblob(32), 'guest-of-{name}@example.net', {id}, {}, {});
+         INSERT INTO api_tokens (user_id, name, token_hash, prefix, scopes, expires_at, created_at,
+                                 updated_at, last_used_at)
+         VALUES ({id}, '{name}-laptop', randomblob(32), 'sct_0000000{n}', 'account:read', {}, {}, {}, {});
+         INSERT INTO passkeys (user_id, public_id, credential_id, public_key, user_handle, rp_id, name,
+                               sign_count, backup_eligible, backed_up, transports, created_at, updated_at,
+                               last_used_at)
+         VALUES ({id}, '{n:032x}', randomblob(32), randomblob(64), randomblob(64), 'app.example.com',
+                 '{name}-phone', 7, 1, 1, 'internal', {}, {}, {});
+         INSERT INTO sign_in_changes (user_id, kind, at, mail) VALUES ({id}, 'passkey_added', {}, 0);",
+        at(14),
+        live(15),
+        at(16),
+        live(17),
+        live(18),
+        at(19),
+        at(20),
+        at(21),
+        at(22),
+        at(23),
+        at(24),
+        at(25),
+    )
+    .unwrap();
+    app.sql(&sql);
+}
+
+fn connection(app: &TestApp) -> rusqlite::Connection {
+    rusqlite::Connection::open(app.dir.path().join("test.sqlite3")).unwrap()
+}
+
+fn cells(app: &TestApp, table: &str, column: &str, condition: &str, id: i64) -> Vec<Cell> {
+    connection(app)
+        .prepare(&format!("SELECT {column} FROM {table} WHERE {condition}"))
+        .unwrap()
+        .query_map([id], |row| row.get(0))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap()
+}
+
+fn rfc3339(millis: i64) -> String {
+    stuffcloud_app::resource::rfc3339(millis).unwrap()
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().fold(String::new(), |mut text, byte| {
+        write!(text, "{byte:02x}").unwrap();
+        text
+    })
+}
+
+/// Looks for the values of the account in the text of its copy: each shown one has to be there, no secret may.
+/// Returns the columns a value was looked for of.
+fn found_in_copy(app: &TestApp, id: i64, text: &str) -> BTreeSet<String> {
+    let mut looked_for = BTreeSet::new();
+    for table in TABLES {
+        // What somebody else made for the account, or the account for somebody else, is not its own.
+        let own = match table.name {
+            "invitations" => "created_by = ?1",
+            "password_resets" => "user_id = ?1",
+            "audit_log" => {
+                "actor = 'user:' || ?1 OR actor LIKE 'user:' || ?1 || '/%' OR (kind = 'user' AND key = ?1 || '')"
+            }
+            _ => match table.rows {
+                Some(rows) => rows,
+                None => continue,
+            },
+        };
+        for (column, shown) in table.columns {
+            let values = cells(app, table.name, column, own, id);
+            let place = format!("{}.{column}", table.name);
+            assert!(
+                !values.is_empty() || table.name.starts_with("second_factor"),
+                "{place}"
+            );
+            for value in values {
+                match (shown, value) {
+                    // Who did it is said in words, and a count or a mark is checked below.
+                    (Column::Shown, Cell::Integer(at)) if at > EPOCH / 2 => {
+                        assert!(text.contains(&rfc3339(at)), "{place}");
+                        let _new = looked_for.insert(place.clone());
+                    }
+                    (Column::Shown, Cell::Text(value)) if *column != "actor" => {
+                        assert!(text.contains(&value), "{place}");
+                        let _new = looked_for.insert(place.clone());
+                    }
+                    (Column::Secret, Cell::Blob(value)) => {
+                        assert!(!text.contains(&hex(&value)), "{place} is in the copy");
+                    }
+                    (Column::Secret, Cell::Text(value)) => {
+                        assert!(!text.contains(&value), "{place} is in the copy");
+                    }
+                    (_, _) => {}
+                }
+            }
+        }
+    }
+    looked_for
+}
+
+#[tokio::test]
+async fn the_copy_holds_all_that_is_stored_and_no_secret() {
+    let app = TestApp::new(Policy::Production);
+    let alice = person(&app, "alice", Role::User).await;
+    let bob = person(&app, "bob", Role::Admin).await;
+    let browser = app.session_for(alice.id);
+    let admin = app.session_for(bob.id);
+    // Something another account did to it.
+    let put = app
+        .call(
+            Method::PUT,
+            &format!("{USERS}/alice"),
+            &admin.write_headers(),
+            Some(&json!({"role": "moderator", "state": "active"})),
+        )
+        .await;
+    assert_eq!(put.status, 200, "{}", put.text());
+    let browser = if app.db.session_count(alice.id).unwrap() == 0 {
+        app.session_for(alice.id)
+    } else {
+        browser
+    };
+    fill(&app, "alice", 1);
+    fill(&app, "bob", 2);
+    let reply = export(&app, &browser).await;
+    assert_eq!(reply.status, 200, "{}", reply.text());
+    assert_eq!(reply.header("content-type"), Some("application/json"));
+    assert_eq!(
+        reply.header("content-disposition"),
+        Some("attachment; filename=\"stuffcloud-account.json\"")
+    );
+    assert_eq!(reply.header("cache-control"), Some("no-store"));
+    let (document, text) = (reply.json(), reply.text());
+
+    let looked_for = found_in_copy(&app, alice.id, &text);
+    let unchecked: Vec<String> = TABLES
+        .iter()
+        .flat_map(|table| {
+            table
+                .columns
+                .iter()
+                .filter(|(_, shown)| *shown == Column::Shown)
+                .map(|(column, _)| format!("{}.{column}", table.name))
+        })
+        .filter(|place| !looked_for.contains(place))
+        .collect();
+    assert_eq!(
+        unchecked,
+        [
+            "audit_log.actor",
+            "credentials.failed_attempts",
+            "passkeys.backed_up",
+            "users.disabled_at"
+        ]
+    );
+    assert_eq!(document["second_factor"]["failed_attempts"], 2);
+    assert_eq!(document["passkeys"][0]["synced"], true);
+    assert!(document["profile"]["disabled_at"].is_null());
+    let events = document["audit_log"].as_array().unwrap();
+    assert_eq!(events[0]["action"], "user.exported");
+    assert_eq!(events[0]["by"], "account");
+    let changed = events
+        .iter()
+        .find(|event| event["action"] == "user.role_changed")
+        .unwrap();
+    assert_eq!(changed["by"], "somebody_else");
+    assert_eq!(changed["before"], "user");
+    assert_eq!(changed["after"], "moderator");
+    // Nothing about the others: not the guest, not the admin.
+    for other in ["guest-of", "bob", "sct_00000002"] {
+        assert!(!text.contains(other), "{other}");
+    }
+}
+
+/// The audit rows are the part without a bound: more of them than one page looks at, most of them of others.
+#[tokio::test]
+async fn a_long_audit_log_is_copied_whole() {
+    let app = TestApp::new(Policy::Production);
+    let alice = person(&app, "alice", Role::User).await;
+    let browser = app.session_for(alice.id);
+    app.sql(&format!(
+        "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 45000)
+         INSERT INTO audit_log (at, actor, action, kind, key, category)
+         SELECT {EPOCH} + i, CASE WHEN i % 5 = 0 OR i > 44000 THEN 'user:' || {id} ELSE 'user:999' END,
+                'row.' || i, 'session', i, 'security' FROM n;",
+        id = id_of("alice")
+    ));
+    let reply = export(&app, &browser).await;
+    assert_eq!(reply.status, 200);
+    let document = reply.json();
+    let copied: Vec<u32> = document["audit_log"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|event| event["action"].as_str()?.strip_prefix("row.")?.parse().ok())
+        .collect();
+    let expected: Vec<u32> = (1..=45_000)
+        .rev()
+        .filter(|i| i % 5 == 0 || *i > 44_000)
+        .collect();
+    assert_eq!(copied.len(), expected.len());
+    assert!(copied == expected, "another order or other rows");
+}
+
+/// The status is out before the audit rows are read, so a failure there must break the transfer: a document
+/// that looks whole and is not would be worse than none.
+#[tokio::test]
+async fn a_copy_that_fails_on_the_way_does_not_look_whole() {
+    let app = TestApp::new(Policy::Production);
+    let alice = person(&app, "alice", Role::User).await;
+    let browser = app.session_for(alice.id);
+    // A time that no calendar has.
+    app.sql(&format!(
+        "INSERT INTO audit_log (at, actor, action, kind, key, category)
+         VALUES ({}, 'user:' || {}, 'session.created', 'session', '1', 'security');",
+        i64::MAX,
+        id_of("alice")
+    ));
+    let mut request = Request::builder().method(Method::POST).uri(EXPORT);
+    for (name, value) in browser.write_headers() {
+        request = request.header(name, value);
+    }
+    let reply = app
+        .router
+        .clone()
+        .oneshot(request.body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(reply.status(), 200);
+    assert!(
+        axum::body::to_bytes(reply.into_body(), usize::MAX)
+            .await
+            .is_err()
+    );
+}
+
+#[tokio::test]
+async fn both_need_a_session_that_just_proved_who_it_is() {
+    let app = TestApp::new(Policy::Production);
+    let alice = person(&app, "alice", Role::User).await;
+    let old = app.session_created_at(alice.id, EPOCH - 9 * MINUTE_MS);
+    let token = app.token_for(alice.id, "all", &["account:write"], None);
+    for (method, path) in [(Method::POST, EXPORT), (Method::DELETE, ACCOUNT)] {
+        app.call(method.clone(), path, &old.write_headers(), None)
+            .await
+            .assert_problem(403, "step-up-required");
+        app.call(method.clone(), path, &[bearer(&token)], None)
+            .await
+            .assert_problem(403, "forbidden");
+        app.call(method, path, &old.read_headers(), None)
+            .await
+            .assert_problem(403, "csrf-rejected");
+    }
+    assert_eq!(app.db.user(alice.id).unwrap(), Some(alice));
+    assert!(!app.audit_actions().contains(&"user.exported".to_owned()));
+}
+
+/// A copy hands out the data whatever the query says, so its audit row is always written.
+#[tokio::test]
+async fn no_dry_run_takes_a_copy_without_a_trace() {
+    let app = TestApp::new(Policy::Production);
+    let alice = person(&app, "alice", Role::User).await;
+    let browser = app.session_for(alice.id);
+    let headers = browser.write_headers();
+    let path = format!("{EXPORT}?dry_run=true");
+    let reply = app.call(Method::POST, &path, &headers, None).await;
+    assert_eq!(reply.status, 200);
+    assert_eq!(reply.json()["profile"]["login"], "alice");
+    assert!(app.audit_actions().contains(&"user.exported".to_owned()));
+}
+
+#[tokio::test]
+async fn an_account_gets_six_copies_and_then_waits() {
+    let app = TestApp::frozen(Policy::Production);
+    let alice = person(&app, "alice", Role::User).await;
+    let bob = person(&app, "bob", Role::User).await;
+    let (browser, other) = (app.session_for(alice.id), app.session_for(bob.id));
+    for _ in 0..6 {
+        assert_eq!(export(&app, &browser).await.status, 200);
+    }
+    let refused = export(&app, &browser).await;
+    refused.assert_problem(429, "too-many-requests");
+    assert_eq!(refused.header("retry-after"), Some("60"));
+    assert_eq!(export(&app, &other).await.status, 200);
+    app.clock.advance(60_000);
+    assert_eq!(export(&app, &browser).await.status, 200);
+}
+
+/// The acceptance test of A-11: after the deletion through the API and the next clean-up, no value of the person
+/// is in any table or in the database files.
+#[tokio::test]
+async fn a_deleted_account_leaves_nothing() {
+    let app = TestApp::new(Policy::Production);
+    let _admin = person(&app, "root", Role::Admin).await;
+    let alice = person(&app, "zora-quill", Role::User).await;
+    let browser = app.session_for(alice.id);
+    assert_eq!(login(&app, "zora-quill", PASSPHRASE).await.status, 200);
+    fill(&app, "zora-quill", 3);
+    assert!(files_hold(&app, "zora-quill"));
+
+    let dry = delete(&app, &browser, "/api/v1/account?dry_run=true").await;
+    assert_eq!(dry.status, 200, "{}", dry.text());
+    assert_eq!(dry.set_cookies(), Vec::<String>::new());
+    assert_eq!(app.db.user(alice.id).unwrap(), Some(alice.clone()));
+
+    let gone = delete(&app, &browser, ACCOUNT).await;
+    assert_eq!(gone.status, 200, "{}", gone.text());
+    let (mut foretold, told) = (dry.json(), gone.json());
+    foretold["dry_run"] = json!(false);
+    assert_eq!(foretold, told);
+    assert_eq!(told["login"], "zora-quill");
+    assert_eq!(told["deleted"]["email"], "zora-quill@example.org");
+    assert_eq!(told["deleted"]["password"], true);
+    assert_eq!(told["deleted"]["authenticator_app"], true);
+    assert_eq!(told["deleted"]["recovery_codes"], 1);
+    assert_eq!(told["deleted"]["passkeys"], 1);
+    assert_eq!(told["deleted"]["identities"], 1);
+    assert_eq!(told["deleted"]["tokens"], 1);
+    assert_eq!(told["deleted"]["invitations"], 1);
+    assert_eq!(told["deleted"]["reset_links"], 1);
+    assert_eq!(told["deleted"]["sign_in_changes"], 1);
+    assert_eq!(
+        told["affected_tokens"][0]["meta"]["name"],
+        "zora-quill-laptop"
+    );
+    assert!(told.get("service_accounts_to_check").is_none());
+    // Both cookies go, and the session is over.
+    let cookies = gone.set_cookies();
+    assert_eq!(cookies.len(), 2, "{cookies:?}");
+    assert!(cookies.iter().all(|cookie| cookie.contains("Max-Age=0")));
+    app.call(Method::GET, ACCOUNT, &browser.read_headers(), None)
+        .await
+        .assert_problem(401, "unauthenticated");
+    login(&app, "zora-quill", PASSPHRASE)
+        .await
+        .assert_problem(401, "invalid-credentials");
+
+    assert!(!clean_file(&app.state).await, "something is left");
+    assert!(!files_hold(&app, "zora-quill"));
+    for table in TABLES {
+        let Some(rows) = table.rows else { continue };
+        assert_eq!(
+            cells(&app, table.name, "1", rows, alice.id),
+            [],
+            "{}",
+            table.name
+        );
+    }
+}
+
+/// Whether the text is in the database file or its write-ahead log.
+fn files_hold(app: &TestApp, text: &str) -> bool {
+    ["test.sqlite3", "test.sqlite3-wal"].iter().any(|name| {
+        std::fs::read(app.dir.path().join(name))
+            .unwrap_or_default()
+            .windows(text.len())
+            .any(|window| window == text.as_bytes())
+    })
+}
+
+#[tokio::test]
+async fn one_last_mail_says_that_it_is_done() {
+    let app = TestApp::with_mail(Policy::Production);
+    let admin = person(&app, "root", Role::Admin).await;
+    let admin = app.session_for(admin.id);
+    configure(&app, &admin).await;
+    let alice = person(&app, "alice", Role::User).await;
+    let browser = app.session_for(alice.id);
+    let dry = delete(&app, &browser, "/api/v1/account?dry_run=true").await;
+    assert_eq!(dry.status, 200);
+    assert_eq!(delete(&app, &browser, ACCOUNT).await.status, 200);
+    until(|| app.mail.sent().len() == 1).await;
+    let mail = app.mail.sent().remove(0);
+    assert_eq!(mail.to.as_str(), "alice@example.org");
+    assert_eq!(
+        mail.subject,
+        "stuffcloud: your account was deleted / stuffcloud: dein Konto wurde gel\u{f6}scht"
+    );
+    assert!(mail.text.contains("the account \"alice\" on"));
+    // Nothing in it acts, and nobody else is told by the reset page.
+    assert!(!mail.text.contains("token="));
+    assert_eq!(ask(&app, "alice").await.status, 202);
+
+    // Whoever makes and deletes accounts with an address that is not theirs fills no mailbox with it: three a
+    // day, also when an admin deletes.
+    for round in 0..4 {
+        let _again = person(&app, "alice", Role::User).await;
+        let gone = delete(&app, &admin, &format!("{USERS}/alice")).await;
+        assert_eq!(gone.status, 200, "{round}: {}", gone.text());
+    }
+    // One more to another address goes out after them.
+    let _bob = person(&app, "bob", Role::User).await;
+    assert_eq!(
+        delete(&app, &admin, &format!("{USERS}/bob")).await.status,
+        200
+    );
+    until(|| {
+        app.mail
+            .sent()
+            .iter()
+            .any(|mail| mail.to.as_str() == "bob@example.org")
+    })
+    .await;
+    let to_alice = app
+        .mail
+        .sent()
+        .iter()
+        // The reset link asked for above can find the account that took the name.
+        .filter(|mail| mail.to.as_str() == "alice@example.org" && mail.subject.contains("deleted"))
+        .count();
+    assert_eq!(to_alice, 3);
+}
+
+#[tokio::test]
+async fn an_admin_deletes_with_the_rules_of_the_accounts() {
+    let app = TestApp::new(Policy::Production);
+    let root = person(&app, "root", Role::Admin).await;
+    let admin = app.session_for(root.id);
+    let alice = person(&app, "alice", Role::Admin).await;
+    let _robot = app.service_token("robot", Role::Admin, &["admin:users:read"]);
+    for (path, status, slug) in [
+        ("root", 409, "own-account"),
+        ("robot", 404, "not-found"),
+        ("nobody", 404, "not-found"),
+        ("NOT%20A%20LOGIN", 404, "not-found"),
+        ("alice?dry_run=perhaps", 400, "bad-request"),
+    ] {
+        delete(&app, &admin, &format!("{USERS}/{path}"))
+            .await
+            .assert_problem(status, slug);
+    }
+    let path = format!("{USERS}/alice");
+    let read = app
+        .call(Method::GET, &path, &admin.read_headers(), None)
+        .await;
+    let etag = read.header("etag").unwrap().to_owned();
+    let with_tag = |tag: &str| {
+        let mut headers = admin.write_headers();
+        headers.push(("if-match".to_owned(), tag.to_owned()));
+        headers
+    };
+    app.call(Method::DELETE, &path, &with_tag("\"other\""), None)
+        .await
+        .assert_problem(412, "precondition-failed");
+    assert_eq!(app.db.user(alice.id).unwrap(), Some(alice.clone()));
+    let gone = app
+        .call(Method::DELETE, &path, &with_tag(&etag), None)
+        .await;
+    assert_eq!(gone.status, 200, "{}", gone.text());
+    assert_eq!(gone.json()["service_accounts_to_check"], json!(["robot"]));
+    assert_eq!(gone.set_cookies(), Vec::<String>::new());
+    // The name is free, and what was read of the old account does not fit the new one.
+    let newcomer = person(&app, "alice", Role::Admin).await;
+    assert_ne!(newcomer.id, alice.id);
+    app.call(Method::DELETE, &path, &with_tag(&etag), None)
+        .await
+        .assert_problem(412, "precondition-failed");
+    assert_eq!(delete(&app, &admin, &path).await.status, 200);
+
+    // The last admin stays, whoever asks, and the refusal is in the audit log.
+    let refused = delete(&app, &admin, ACCOUNT).await;
+    let problem = refused.problem(409, "last-admin");
+    assert_eq!(
+        problem["detail"],
+        "\"root\" is the only active admin with a password; make another person an admin first"
+    );
+    assert_eq!(refused.set_cookies(), Vec::<String>::new());
+    assert_eq!(app.db.user(root.id).unwrap(), Some(root));
+    let denied: Vec<String> = app
+        .db
+        .audit_log()
+        .unwrap()
+        .into_iter()
+        .filter(|entry| entry.action == "access.denied")
+        .map(|entry| entry.key)
+        .collect();
+    assert_eq!(denied, ["write:own_account", "write:last_admin"]);
+}
+
+/// A person who takes a free name gets nothing the process remembered of the one before: the address that
+/// was known for the old account is a stranger's for the new one.
+#[tokio::test]
+async fn a_newcomer_with_the_name_starts_from_nothing() {
+    let app = TestApp::frozen(Policy::Production);
+    let _root = person(&app, "root", Role::Admin).await;
+    let alice = person(&app, "alice", Role::User).await;
+    assert_eq!(login(&app, "alice", PASSPHRASE).await.status, 200);
+    let browser = app.session_for(alice.id);
+    let _copy = export(&app, &browser).await;
+    assert!(app.state.accounts().throttles().sizes()[3] > 0);
+    assert_eq!(delete(&app, &browser, ACCOUNT).await.status, 200);
+    assert_eq!(app.state.accounts().throttles().sizes()[3], 0);
+    let newcomer = person(&app, "alice", Role::User).await;
+    let copy = export(&app, &app.session_for(newcomer.id)).await.json();
+    let events: Vec<&Value> = copy["audit_log"].as_array().unwrap().iter().collect();
+    assert!(
+        events.iter().all(|event| event["action"] != "user.deleted"
+            && event["action"] != "session.ended_by_deletion"),
+        "{events:?}"
+    );
+}

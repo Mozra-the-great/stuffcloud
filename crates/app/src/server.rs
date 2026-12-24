@@ -11,6 +11,8 @@ use tokio::net::TcpListener;
 use tower_http::catch_panic::CatchPanicLayer;
 
 use crate::access::{Declared, Endpoints};
+use crate::account_data::{EXPORT_PATH, export_account};
+use crate::account_deletion::{delete_account, delete_user};
 use crate::accounts::{
     ACCOUNT_PATH, LOGIN_PATH, PASSWORD_PATH, REGISTER_PATH, RESET_PATH, change_password,
     get_account, login, register, reset_password,
@@ -143,6 +145,9 @@ fn table(endpoints: Endpoints) -> Endpoints {
         )
         .get(&v1(FEATURES_PATH), Requirement::Public, get_features)
         .get(&v1(ACCOUNT_PATH), read_account, get_account)
+        // Neither can be undone, so both ask for a confirmed session (A-11, ADR 0045).
+        .delete(&v1(ACCOUNT_PATH), step_up_account, delete_account)
+        .post(&v1(EXPORT_PATH), step_up_account, export_account)
         .post(&v1(PASSWORD_PATH), step_up_account, change_password)
         .get(&v1(SECOND_FACTOR_PATH), read_account, get_second_factor)
         .get(
@@ -172,6 +177,7 @@ fn table(endpoints: Endpoints) -> Endpoints {
         .get(&v1(USERS_PATH), read_users, list_users)
         .get(&v1(USER_PATH), read_users, get_user)
         .put(&v1(USER_PATH), step_up_users, put_user)
+        .delete(&v1(USER_PATH), step_up_users, delete_user)
         .get(
             &v1(RESERVED_NAMES_PATH),
             Requirement::Public,

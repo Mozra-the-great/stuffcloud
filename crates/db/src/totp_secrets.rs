@@ -331,13 +331,7 @@ impl Database {
         if !left || in_use {
             return Ok(left);
         }
-        // The copy is made in memory: the container has no place for temporary files.
-        conn.execute_batch("PRAGMA temp_store = MEMORY;")?;
-        let rebuilt = conn.execute_batch("VACUUM;");
-        conn.execute_batch("PRAGMA temp_store = DEFAULT;")?;
-        rebuilt?;
-        let busy: bool = conn.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |row| row.get(0))?;
-        if busy {
+        if self.rebuild(&mut conn)? {
             return Ok(true);
         }
         // Counted, not set to "clean": another process may have written one meanwhile.
@@ -346,6 +340,20 @@ impl Database {
         let (_written, left) = traces(&tx)?;
         tx.commit()?;
         Ok(left)
+    }
+
+    /// Rebuilds the database without its free space (`VACUUM`), so that nothing deleted is left in the
+    /// file, and empties the write-ahead log. Returns whether the log is still there, because another process
+    /// reads the database.
+    pub(crate) fn rebuild(&self, conn: &mut Connection) -> Result<bool, DbError> {
+        // `VACUUM` runs in no transaction, so the caller of the handle is checked before it.
+        self.begin(conn)?.commit()?;
+        // The copy is made in memory: the container has no place for temporary files.
+        conn.execute_batch("PRAGMA temp_store = MEMORY;")?;
+        let rebuilt = conn.execute_batch("VACUUM;");
+        conn.execute_batch("PRAGMA temp_store = DEFAULT;")?;
+        rebuilt?;
+        Ok(conn.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |row| row.get(0))?)
     }
 }
 

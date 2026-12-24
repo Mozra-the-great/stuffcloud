@@ -260,7 +260,7 @@ fn passkey_from(row: &Row<'_>) -> rusqlite::Result<Option<Passkey>> {
 }
 
 /// The passkeys a condition selects, oldest first.
-fn select(
+pub(crate) fn select(
     conn: &Connection,
     condition: &str,
     values: impl rusqlite::Params,

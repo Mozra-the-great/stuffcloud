@@ -62,6 +62,12 @@
 //!   recovery codes, passkeys and logins go on. It ends with the sessions of the account
 //!   ([`Throttles::forget_sessions`]).
 //!
+//! - **Copies of the data per account** ([`EXPORT_RULE`]) and **last mails per address of a deleted account**
+//!   ([`FAREWELL_RULE`], by the hash of the address), ADR 0045.
+//!
+//! What is counted for an account, and the addresses that are known for it, go when it is deleted
+//! ([`Throttles::forget_account`]): its login name is free again, and whoever takes it must not have them.
+//!
 //! **Attempts are reserved before they are checked** (#145). [`Throttles::reserve_login`]
 //! takes the attempt's place in the address and account counts under the same lock that reads
 //! them, so attempts that are still running count like failures ([`Rule::wait_in_flight`]): a
@@ -154,6 +160,23 @@ pub const ENROLMENT_RULE: Rule = Rule {
     base_ms: 1000,
     max_ms: MINUTE_MS,
     window_ms: HOUR_MS,
+};
+
+/// Copies of the data of one account; each one reads all that is stored about it.
+pub const EXPORT_RULE: Rule = Rule {
+    free: 5,
+    base_ms: MINUTE_MS,
+    max_ms: HOUR_MS,
+    window_ms: 6 * HOUR_MS,
+};
+
+/// Last mails to the address of deleted accounts: three in a day. Nobody confirmed the address, so
+/// somebody could make and delete accounts with that of another person.
+pub const FAREWELL_RULE: Rule = Rule {
+    free: 2,
+    base_ms: 24 * HOUR_MS,
+    max_ms: 24 * HOUR_MS,
+    window_ms: 24 * HOUR_MS,
 };
 
 /// A client address that logged in to an account is exempt from that account's rule for this
@@ -416,6 +439,11 @@ impl KnownTable {
         self.pairs = self.pairs.saturating_add(1);
     }
 
+    fn forget(&mut self, account: AccountKey) {
+        let addresses = self.accounts.remove(&account).unwrap_or_default();
+        self.pairs = self.pairs.saturating_sub(addresses.len());
+    }
+
     fn sweep(&mut self, now: i64) -> usize {
         let before = self.pairs;
         let mut pairs = 0_usize;
@@ -440,6 +468,8 @@ pub struct Throttles {
     /// By the internal id of the account, like the next one.
     unopened: Table<i64>,
     enrolments: Table<i64>,
+    exports: Table<i64>,
+    farewells: Table<AccountKey>,
     known: Mutex<KnownTable>,
     capacity: usize,
 }
@@ -621,6 +651,8 @@ impl Throttles {
             token_guesses: Table::new(TOKEN_GUESS_RULE, capacity),
             unopened: Table::new(UNOPENED_RULE, capacity),
             enrolments: Table::new(ENROLMENT_RULE, capacity),
+            exports: Table::new(EXPORT_RULE, capacity),
+            farewells: Table::new(FAREWELL_RULE, capacity),
             known: Mutex::new(KnownTable::default()),
             capacity,
         }
@@ -687,6 +719,33 @@ impl Throttles {
             .settle(in_session_key(user_id), false, Outcome::Succeeded, 0);
         self.enrolments
             .settle(user_id, false, Outcome::Succeeded, 0);
+    }
+
+    /// Forgets everything about an account that is deleted: its counts, and the client addresses that
+    /// logged in to it, also those kept under its login name and its e-mail address.
+    pub fn forget_account(&self, user_id: i64, login: &str, email: Option<&str>) {
+        self.forget_sessions(user_id);
+        for table in [&self.unopened, &self.exports] {
+            table.settle(user_id, false, Outcome::Succeeded, 0);
+        }
+        let names = [Some(login), email].into_iter().flatten().map(account_key);
+        let mut known = self.known.lock().unwrap_or_else(PoisonError::into_inner);
+        for key in names.chain([id_key(user_id)]) {
+            self.accounts.settle(key, false, Outcome::Succeeded, 0);
+            known.forget(key);
+        }
+    }
+
+    /// Counts a copy of the data of the account `user_id`, unless it has to wait: then the wait.
+    #[must_use]
+    pub fn export_attempt(&self, user_id: i64, now: i64) -> Option<i64> {
+        self.exports.attempt(user_id, now)
+    }
+
+    /// Counts a last mail to `address`, unless it had enough of them: then the wait.
+    #[must_use]
+    pub fn farewell_attempt(&self, address: &str, now: i64) -> Option<i64> {
+        self.farewells.attempt(account_key(address), now)
     }
 
     /// Counts the start of an enrolment of the account `user_id`, unless it has to wait: then the
@@ -787,6 +846,8 @@ impl Throttles {
             .saturating_add(self.token_guesses.sweep(now))
             .saturating_add(self.unopened.sweep(now))
             .saturating_add(self.enrolments.sweep(now))
+            .saturating_add(self.exports.sweep(now))
+            .saturating_add(self.farewells.sweep(now))
             .saturating_add(known)
     }
 

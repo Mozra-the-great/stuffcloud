@@ -87,6 +87,12 @@ export const ADMIN_PAGES: readonly AdminPage[] = [
     load: () => import('./pages/Quotas.svelte'),
   },
   {
+    id: 'lifetimes',
+    title: 'admin.lifetimes.title',
+    about: 'admin.lifetimes.about',
+    load: () => import('./pages/Lifetimes.svelte'),
+  },
+  {
     id: 'service-accounts',
     title: 'admin.service.title',
     about: 'admin.service.about',

@@ -146,6 +146,7 @@ export const ACCOUNT_PAGES: readonly string[] = [
   '/admin/reserved-names',
   '/admin/zones',
   '/admin/quotas',
+  '/admin/lifetimes',
   '/admin/service-accounts',
   '/admin/tokens',
   '/admin/token-limits',

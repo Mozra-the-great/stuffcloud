@@ -84,7 +84,7 @@
 
 - Part 2 of #49: the routes, the commands, the pages (also one for the group `lifetimes`), the pass each minute, the clean-up of files and the start. Drafts that nobody
   touched for 7 days are dropped (decided by the owner); the list of drafts has the time.
-  *Done with [ADR 0057](0057-hosting-in-the-running-app.md), except the page for `lifetimes` (the next pull request) and the pages for owners (#58).*
+  *Done with [ADR 0057](0057-hosting-in-the-running-app.md), and the page for `lifetimes` is `/admin/lifetimes`. The pages for owners are #58.*
 - Part 3 of #49: the files of a deleted account. They are in `site_removals` already. After the last one of an account is gone, the traces in the file of the database are to be
   removed again ([ADR 0045](0045-export-and-deletion-of-an-account.md)), because the name of a site can be personal.
 - [#50](https://github.com/Mozra-the-great/stuffcloud/issues/50) compares the counted usage with limits.

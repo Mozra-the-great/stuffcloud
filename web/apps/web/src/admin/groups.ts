@@ -48,6 +48,7 @@ type Signup = components['schemas']['Signup'];
 type ReservedNames = components['schemas']['ReservedNames'];
 type TokenLimits = components['schemas']['TokenLimits'];
 type Quotas = components['schemas']['Quotas'];
+type Lifetimes = components['schemas']['Lifetimes'];
 type Appearance = components['schemas']['Appearance'];
 
 export const SIGNUP_MODES = [
@@ -242,6 +243,89 @@ export const quotas: SettingsGroup<Quotas, Record<Quota, string>> = {
       ? []
       : QUOTAS.map(({ name, label, text }) => ({ label, text: t(text, { count: value[name] }) })),
   invalid: quotaInvalid,
+};
+
+export const LIFETIMES = [
+  '1h',
+  '1d',
+  '7d',
+  '30d',
+  'permanent',
+] as const satisfies readonly Lifetimes['default_lifetime'][];
+
+const LIFETIME_TEXTS: Readonly<Record<Lifetimes['default_lifetime'], AdminKey>> = {
+  '1h': 'admin.lifetimes.hour',
+  '1d': 'admin.lifetimes.day',
+  '7d': 'admin.lifetimes.week',
+  '30d': 'admin.lifetimes.month',
+  permanent: 'admin.lifetimes.permanent',
+};
+
+export function lifetimeText(lifetime: Lifetimes['default_lifetime']): string {
+  return t(LIFETIME_TEXTS[lifetime]);
+}
+
+/** The smallest and the largest number of days. The latest end is never before the longest lifetime with a name. */
+export const DAYS = {
+  max_days: { min: 30, max: 3650 },
+  grace_days: { min: 1, max: 90 },
+} as const;
+
+const lifetimesInvalid = {
+  max_days: (): string => t('admin.lifetimes.invalid', DAYS.max_days),
+  grace_days: (): string => t('admin.lifetimes.invalid', DAYS.grace_days),
+};
+
+export const lifetimes: SettingsGroup<
+  Lifetimes,
+  { default_lifetime: string; max_days: string; grace_days: string }
+> = {
+  api: {
+    get: (client) => client.GET('/api/v1/settings/lifetimes'),
+    put: (client, body, params) => client.PUT('/api/v1/settings/lifetimes', { body, params }),
+    remove: (client, params) => client.DELETE('/api/v1/settings/lifetimes', { params }),
+    parse: ({ default_lifetime: lifetime, max_days: most, grace_days: grace }) => {
+      const known = LIFETIMES.find((one) => one === lifetime);
+      return known === undefined || typeof most !== 'number' || typeof grace !== 'number'
+        ? undefined
+        : { default_lifetime: known, max_days: most, grace_days: grace };
+    },
+  },
+  defaults: { default_lifetime: '30d', max_days: 365, grace_days: 7 },
+  toDraft: (value) => ({
+    default_lifetime: value?.default_lifetime ?? '30d',
+    max_days: String(value?.max_days ?? 365),
+    grace_days: String(value?.grace_days ?? 7),
+  }),
+  check: (draft) =>
+    Object.fromEntries(
+      (['max_days', 'grace_days'] as const)
+        .filter((name) => {
+          const number = wholeNumber(draft[name]);
+          return !(number >= DAYS[name].min && number <= DAYS[name].max);
+        })
+        .map((name) => [name, lifetimesInvalid[name]]),
+    ),
+  toValue: (draft) => ({
+    default_lifetime: draft.default_lifetime as Lifetimes['default_lifetime'],
+    max_days: wholeNumber(draft.max_days),
+    grace_days: wholeNumber(draft.grace_days),
+  }),
+  describe: (value) =>
+    value === undefined
+      ? []
+      : [
+          { label: 'admin.lifetimes.first', text: lifetimeText(value.default_lifetime) },
+          {
+            label: 'admin.lifetimes.latest',
+            text: t('admin.lifetimes.days', { count: value.max_days }),
+          },
+          {
+            label: 'admin.lifetimes.grace',
+            text: t('admin.lifetimes.days', { count: value.grace_days }),
+          },
+        ],
+  invalid: lifetimesInvalid,
 };
 
 /** A number typed into a field; `NaN` for anything but digits. */

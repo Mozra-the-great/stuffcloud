@@ -104,6 +104,26 @@ export const en = {
   'admin.quotas.invalid': 'Enter a whole number from 1 to {max}.',
   'admin.quotas.reset':
     'Then an account without a limit of its own can have 100 sites and 5,000 MB, and a site 200 MB, 5,000 files and 5,000 folders.',
+  'admin.lifetimes.title': 'How long sites stay',
+  'admin.lifetimes.about': 'When sites end, and how long they are kept after that.',
+  'admin.lifetimes.first': 'Suggested time',
+  'admin.lifetimes.firstHint':
+    'It applies when nobody chooses a time while publishing. The other times can always be chosen, too.',
+  'admin.lifetimes.hour': '1 hour',
+  'admin.lifetimes.day': '1 day',
+  'admin.lifetimes.week': '7 days',
+  'admin.lifetimes.month': '30 days',
+  'admin.lifetimes.permanent': 'Without an end',
+  'admin.lifetimes.latest': 'Latest end in days',
+  'admin.lifetimes.latestHint':
+    'From {min} to {max}. How far away a date can be that somebody picks as the end. It changes no site that has an end already, and sites without an end stay possible.',
+  'admin.lifetimes.grace': 'Days until a site that is over is deleted',
+  'admin.lifetimes.graceHint':
+    'From {min} to {max}. Until then the site is offline, and its owner can bring it back. A new number also counts for sites that are over already.',
+  'admin.lifetimes.days': { one: '{count} day', other: '{count} days' },
+  'admin.lifetimes.invalid': 'Enter a whole number from {min} to {max}.',
+  'admin.lifetimes.reset':
+    'Then 30 days are suggested, the latest end is 365 days away, and a site that is over is deleted after 7 days.',
   'admin.limits.open': 'Limits',
   'admin.limits.of': 'Limits of {login}',
   'admin.limits.now': {
@@ -642,6 +662,26 @@ export const de: Readonly<Record<keyof typeof en, Message>> = {
   'admin.quotas.invalid': 'Gib eine ganze Zahl von 1 bis {max} ein.',
   'admin.quotas.reset':
     'Dann kann ein Konto ohne eigene Grenze 100 Seiten und 5.000 MB haben, und eine Seite 200 MB, 5.000 Dateien und 5.000 Ordner.',
+  'admin.lifetimes.title': 'Wie lange Seiten bleiben',
+  'admin.lifetimes.about': 'Wann Seiten enden, und wie lange sie danach aufgehoben werden.',
+  'admin.lifetimes.first': 'Vorgeschlagene Zeit',
+  'admin.lifetimes.firstHint':
+    'Sie gilt, wenn beim Veröffentlichen niemand eine Zeit wählt. Die anderen Zeiten lassen sich immer auch wählen.',
+  'admin.lifetimes.hour': '1 Stunde',
+  'admin.lifetimes.day': '1 Tag',
+  'admin.lifetimes.week': '7 Tage',
+  'admin.lifetimes.month': '30 Tage',
+  'admin.lifetimes.permanent': 'Ohne Ende',
+  'admin.lifetimes.latest': 'Spätestes Ende in Tagen',
+  'admin.lifetimes.latestHint':
+    'Von {min} bis {max}. Wie weit weg ein Datum sein kann, das jemand als Ende wählt. Seiten, die schon ein Ende haben, ändert das nicht, und Seiten ohne Ende bleiben möglich.',
+  'admin.lifetimes.grace': 'Tage, bis eine abgelaufene Seite gelöscht wird',
+  'admin.lifetimes.graceHint':
+    'Von {min} bis {max}. Bis dahin ist die Seite offline, und wem sie gehört, kann sie zurückholen. Eine neue Zahl gilt auch für Seiten, die schon abgelaufen sind.',
+  'admin.lifetimes.days': { one: '{count} Tag', other: '{count} Tage' },
+  'admin.lifetimes.invalid': 'Gib eine ganze Zahl von {min} bis {max} ein.',
+  'admin.lifetimes.reset':
+    'Dann werden 30 Tage vorgeschlagen, das späteste Ende liegt 365 Tage entfernt, und eine abgelaufene Seite wird nach 7 Tagen gelöscht.',
   'admin.limits.open': 'Grenzen',
   'admin.limits.of': 'Grenzen von {login}',
   'admin.limits.now': {

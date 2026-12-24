@@ -5,6 +5,9 @@ import {
   appearance,
   namesOf,
   QUOTAS,
+  lifetimes,
+  LIFETIMES,
+  lifetimeText,
   quotas,
   reservedNames,
   SEASONS,
@@ -268,6 +271,64 @@ describe('errorsOf', () => {
   });
 });
 
+describe('the lifetimes of sites', () => {
+  const START = { default_lifetime: '30d', max_days: 365, grace_days: 7 } as const;
+  const TYPED = { default_lifetime: '30d', max_days: '365', grace_days: '7' };
+
+  it.each([
+    ['max_days', 30, 3650, '30 to 3,650'],
+    ['grace_days', 1, 90, '1 to 90'],
+  ] as const)('%s', (name, min, max, range) => {
+    const said = (text: string): (readonly [string, string | undefined])[] =>
+      Object.entries(lifetimes.check({ ...TYPED, [name]: text })).map(([field, say]) => [
+        field,
+        say?.(),
+      ]);
+    for (const good of [String(min), ` ${String(max)} `]) {
+      expect(said(good)).toEqual([]);
+    }
+    for (const bad of [String(min - 1), String(max + 1), '', '40.5']) {
+      expect(said(bad)).toEqual([[name, `Enter a whole number from ${range}.`]]);
+    }
+    expect(lifetimes.invalid[name]?.([])).toBe(`Enter a whole number from ${range}.`);
+    expect(lifetimes.api.parse({ ...START, [name]: '40' })).toBeUndefined();
+  });
+
+  it('go into the form and back', () => {
+    const other = { default_lifetime: 'permanent', max_days: 40, grace_days: 2 } as const;
+    expect(lifetimes.defaults).toEqual(START);
+    expect(lifetimes.toDraft(undefined)).toEqual(TYPED);
+    expect(lifetimes.toDraft(other)).toEqual({
+      default_lifetime: 'permanent',
+      max_days: '40',
+      grace_days: '2',
+    });
+    expect(lifetimes.toValue({ ...TYPED, max_days: ' 40', grace_days: '2 ' })).toEqual({
+      ...START,
+      max_days: 40,
+      grace_days: 2,
+    });
+    expect(lifetimes.api.parse({ ...other, meta: {} })).toEqual(other);
+    expect(lifetimes.api.parse({ ...START, default_lifetime: '2d' })).toBeUndefined();
+  });
+
+  it('read as times', () => {
+    expect(LIFETIMES.map(lifetimeText)).toEqual([
+      '1 hour',
+      '1 day',
+      '7 days',
+      '30 days',
+      'Without an end',
+    ]);
+    expect(lifetimes.describe({ ...START, grace_days: 1 })).toEqual([
+      { label: 'admin.lifetimes.first', text: '30 days' },
+      { label: 'admin.lifetimes.latest', text: '365 days' },
+      { label: 'admin.lifetimes.grace', text: '1 day' },
+    ]);
+    expect(lifetimes.describe(undefined)).toEqual([]);
+  });
+});
+
 describe('the pages of the admin area', () => {
   it('have an address each, and a component', async () => {
     expect(ADMIN_PAGES.map(adminPath)).toEqual([
@@ -281,6 +342,7 @@ describe('the pages of the admin area', () => {
       '/admin/reserved-names',
       '/admin/zones',
       '/admin/quotas',
+      '/admin/lifetimes',
       '/admin/service-accounts',
       '/admin/tokens',
       '/admin/token-limits',
@@ -301,6 +363,7 @@ describe('the pages of the admin area', () => {
         'names',
         'zones',
         'quotas',
+        'lifetimes',
         'service',
         'token',
         'tokens',

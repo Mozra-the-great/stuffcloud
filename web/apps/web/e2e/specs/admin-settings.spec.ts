@@ -134,6 +134,36 @@ test('the limits for sites', async ({ page, api, a11y }) => {
   await expectKeyboardOnly(page, 'quotas');
 });
 
+test('how long sites stay, with the keyboard alone', async ({ page, api, a11y }) => {
+  await page.goto('/admin/lifetimes');
+  const first = page.getByRole('combobox', { name: 'Suggested time' });
+  await expect(first).toHaveValue('30d');
+  await a11y.check(page, 'lifetimes');
+  await first.focus();
+  await page.keyboard.press('End');
+  await expect(first).toHaveValue('permanent');
+  const latest = page.getByRole('textbox', { name: 'Latest end in days' });
+  await latest.fill('29');
+  await page.keyboard.press('Enter');
+  await expect(page.getByText('Enter a whole number from 30 to 3,650.')).toBeVisible();
+  await expect(latest).toBeFocused();
+  await a11y.check(page, 'lifetimes, wrong number');
+  await latest.fill('30');
+  await page.getByRole('textbox', { name: /^Days until a site/ }).fill('90');
+  await page.keyboard.press('Enter');
+  await expect(status(page)).toHaveText('Saved.');
+  await a11y.check(page, 'lifetimes, saved');
+  expect(api.setting('lifetimes')).toEqual({
+    default_lifetime: 'permanent',
+    max_days: 30,
+    grace_days: 90,
+  });
+  expect(api.unknown).toEqual([]);
+  await page.reload();
+  await expect(first).toHaveValue('permanent');
+  await expectKeyboardOnly(page, 'lifetimes');
+});
+
 test('a change of somebody else is never overwritten', async ({ page, api, a11y }, testInfo) => {
   api.write('tokens', { admin_max_days: 30 });
   await page.goto('/admin/token-limits');

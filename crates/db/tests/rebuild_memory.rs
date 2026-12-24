@@ -12,6 +12,8 @@ use stuffcloud_db::{Database, PersonDeletion, Traces};
 const DATABASE_KIB: u64 = 64 * 1024;
 const ALLOWED_KIB: u64 = 16 * 1024;
 
+const NOW: i64 = 1_800_000_000_000;
+
 #[test]
 fn a_rebuild_does_not_copy_the_database_into_memory() {
     // The most memory this process ever had, in KiB.
@@ -41,14 +43,14 @@ fn a_rebuild_does_not_copy_the_database_into_memory() {
         ))
         .unwrap();
     let context = WriteContext {
-        now: 2,
+        now: NOW,
         actor: None,
         dry_run: false,
     };
     let deleted = db.delete_own_account(person.id, &context).unwrap();
     assert!(matches!(deleted, PersonDeletion::Deleted(_)));
     let before = peak();
-    assert_eq!(db.remove_traces(3).unwrap(), Traces::Gone);
+    assert_eq!(db.remove_traces(NOW).unwrap(), Traces::Gone);
     let grown = peak().saturating_sub(before);
     assert!(std::fs::metadata(&file).unwrap().len() / 1024 > DATABASE_KIB);
     assert!(grown < ALLOWED_KIB, "{grown} KiB more");

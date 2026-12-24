@@ -8,17 +8,16 @@ import {
 import {
   ALGORITHMS,
   DIGEST_BYTES,
-  createHasher,
   digestBytes,
   digestText,
   fromHex,
-  lengthField,
   matchingAlgorithms,
   parseExpected,
   toBase64,
   toHex,
   type HashAlgorithm,
 } from '../../src/tools/hash/digest.ts';
+import { createHasher, lengthField } from '../../src/tools/hash/hasher.ts';
 
 const NODE_NAMES: Readonly<Record<HashAlgorithm, string>> = {
   'SHA-1': 'sha1',

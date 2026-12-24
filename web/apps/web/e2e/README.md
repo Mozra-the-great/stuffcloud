@@ -7,6 +7,8 @@ Chromium and two for Firefox, which needs about half as long again (`e2e (chromi
 artifact `playwright-report-<leg>`), so a leg stays well inside its timeout as tools are added.
 `scripts/ci/test_e2e_legs.py` fails when a part of a browser is in no leg or a spec leaves a test out
 (`test.skip`, `test.only`, a file that is not `*.spec.ts`).
+The legs install no system packages: the runner image has the libraries, and `check-browser.ts` starts the browser
+once before the build, so an image without one of them fails there with a message.
 
 ```sh
 # once: the browsers (about 300 MB, cached by Playwright)

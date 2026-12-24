@@ -1,0 +1,72 @@
+# Containers, CI and the root
+
+## Files in the root
+
+- `.cargo/mutants.toml`: how `cargo mutants` builds
+- `.env.example`: the variables of the local dev stack
+- `Cargo.toml`: workspace, lint set, release profile (overflow checks on)
+- `compose.authentik.yml`: the login against a real authentik (app, authentik, its database, a proxy; no way out,
+  secrets made for the run); driven by `scripts/ci/authentik_login.py` (`docs/OIDC.md`)
+- `compose.dev.yml`: local dev stack (Caddy, app, Mailpit, `connector` in the place of the tunnel connector, ADR 0051;
+  `edge` joins with H-19)
+- `deny.toml`: cargo-deny: advisories, GPL-compatible licenses, sources
+- `pyproject.toml`: mutmut and coverage of the CI helpers
+- `rust-toolchain.toml`: pinned stable (same as rust-version in `Cargo.toml`)
+
+## `docker/`
+
+- `app/bootstrap.dev.json`: bootstrap of the dev stack (reserved names, open sign-up, `smtp` group for Mailpit)
+- `app/Dockerfile`: distroless, non-root
+- `authentik/`: blueprints, `Caddyfile`, `bootstrap.json` of `compose.authentik.yml`
+- `caddy/Caddyfile.dev`: the Caddy of the dev stack
+- `caddy/Dockerfile`: web build baked in
+- `caddy/serving.caddy`: generated: what Caddy serves and with which headers, ADR 0049
+- `caddy/sites/`: three made-up sites
+
+## `.github/` and `.claude/`
+
+- `.claude/agents/`: the roles of the CI review
+- `.github/` besides the workflows: rulesets, templates, Dependabot, CodeQL configuration, `labels.json`
+- `.github/workflows/ci.yml`: ci, the required check
+- `.github/workflows/claude-code-review.yml`: claude review
+- `.github/workflows/claude.yml`: answers a mention of Claude in issues and PRs
+- `.github/workflows/codeql.yml`: CodeQL, called by `ci.yml`
+- `.github/workflows/deep-tests.yml`: deep-tests, nightly
+- `.github/workflows/labels.yml`: applies `labels.json`, opt-in
+- `.github/workflows/secret-scan.yml`: secret-scan
+- `.github/workflows/workflow-lint.yml`: workflow-lint
+
+## `scripts/ci/`
+
+- `authentik_login.py`: login through a real authentik
+- `changelog.py`: changelog fragments: check + collect
+- `check_container_hardening.py`: container hardening gate
+- `check_cookies.py`: cookie scope gate: Rust, `Cargo.toml`, Caddyfiles, `web/`
+- `check_crypto.py`: crypto misuse gate: reviewed call sites of salts, literal keys, SHA-2; SHA-1 only for the HMAC of
+  TOTP; no MD5
+- `check_operator_domains.py`: operator-domain gate: domains and e-mail addresses from the Actions secret/variable
+  `STUFFCLOUD_FORBIDDEN_DOMAINS`, reduced check without it
+- `dev_stack_smoke.py`: dev stack smoke test
+- `labels.py`: label script (opt-in via `LABELS_ENABLED`)
+- `license-policy.toml`: the policy of `license_gate.py`
+- `license_gate.py`: npm license gate; `license_policy.py`, `npm_licenses.py` and `spdx.py` are its parts
+- `mutation_gate.py`: mutation gate: mutmut over these scripts, config in the root `pyproject.toml`
+- `requirements-mutmut.txt`, `requirements-mutmut.in`: the pinned mutmut
+- `test_*.py`: tests of the helpers, and checks of workflows, compose files and `docs/structure/`
+- `third_party.py`: `THIRD-PARTY.md` generator
+
+## `tests/serving/`
+
+Headers, content types and isolation of the serving layer against a real Caddy (Python, job `dev-stack`).
+
+- `browser_stack.py`: the same Caddy over TLS for `web/apps/web/e2e/serving/`
+- `harness.py`: the Caddy, made-up sites, stubs for `edge` and `app`
+- `test_serving.py`: the tests
+
+## `fuzz/`
+
+cargo-fuzz, own workspace, nightly.
+
+- `dicts/`: dictionary
+- `fuzz_targets/`: targets
+- `seeds/<target>/`: seeds

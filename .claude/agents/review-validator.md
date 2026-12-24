@@ -11,7 +11,7 @@ Your job is to decide independently whether it is.
 
 Run `gh pr diff <PR> --repo <REPO>` and read the code the finding points to,
 including callers and tests where they settle the question. For a CLAUDE.md
-finding, read the quoted rule in its file and check that it really applies to
+or docs/structure/ finding, read the quoted rule in its file and check that it really applies to
 that file and really is broken.
 
 Reject the finding if it is pre-existing, if the code is in fact correct, if it

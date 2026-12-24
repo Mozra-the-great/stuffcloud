@@ -1,0 +1,137 @@
+# `crates/app`
+
+LAN API (axum) and command line, the binary `stuffcloud-app`.
+
+## Base (`src/`)
+
+- `access.rs`: every route is registered with its requirement; guard, startup check against OpenAPI, permissions
+  document
+- `bootstrap.rs`: bootstrap of an empty database (+ the bootstrap token)
+- `config.rs`: config (env + _FILE)
+- `health.rs`: liveness and readiness
+- `maintenance.rs`: periodic purge
+- `metrics.rs`: Prometheus metrics
+- `middleware.rs`: middleware of every route, the access log line
+- `open_table.rs`: the bounded in-memory table behind `ceremonies.rs` and `single_sign_on.rs`
+- `openapi.rs`: OpenAPI (utoipa)
+- `problem.rs`: problem details
+- `resource.rs`: resource conventions
+- `sampler.rs`: rate-limited log lines
+- `server.rs`: the router (`table`) and the HTTP server
+- `settings.rs`: the settings groups, shared with `cli_settings.rs`
+- `state.rs`: shared state of the handlers
+- `telemetry.rs`: structured logs
+
+## Accounts and sessions (`src/`)
+
+- `account_data.rs`: the export, sent while it is read
+- `account_deletion.rs`: deleting an account; ADR 0045
+- `account_limits.rs`: the limits of one account, shared with `cli_limits.rs`
+- `accounts.rs`: login, register, reset, password change, profile
+- `admin_accounts.rs`: the accounts of persons for an admin, shared by the routes and `cli_user.rs`
+- `audit_api.rs`: reading the audit log, shared with `cli_audit.rs`
+- `auth.rs`: session cookie + CSRF middleware, the only place that sets cookies
+- `invitations.rs`: admin invitations + reset links
+- `password.rs`: Argon2id, dummy hash, offline breached list
+- `sessions.rs`: session endpoints
+- `sign_in_changes.rs`: what changed about the own login: route + CLI; the mails are sent by `mail.rs`
+- `throttle.rs`: login throttles
+- `token_api.rs`: the routes of `tokens.rs`
+- `tokens.rs`: API tokens and service accounts: secrets, the grant check, per-token pace; shared by the routes and the
+  CLI
+
+## Second factor and passkeys (`src/`)
+
+- `ceremonies.rs`: open passkey ceremonies, in memory, each answered once
+- `passkey_api.rs`: the routes of `passkeys.rs`
+- `passkeys.rs`: relying party, passkey operations shared by routes and CLI
+- `second_factor.rs`: TOTP enrolment, recovery codes, the second login step, step-up
+
+## Single sign-on (`src/`)
+
+Operator guide: `docs/OIDC.md`.
+
+- `identities.rs`: linked accounts, shared by the routes and `cli_identities.rs`
+- `oidc_api.rs`: the routes of single sign-on
+- `provider_client.rs`: the only outbound requests besides mail: to the origin of the issuer, bounded
+- `single_sign_on.rs`: what is known of the provider, open logins, the exchange of a code
+- `tls_provider.rs`: the cryptography of the TLS connection of `provider_client.rs`
+
+## Mail (`src/`)
+
+- `mail.rs`: the optional mailer: in-memory queues, worker, places by sort of mail, retries, secret references
+- `mail_api.rs`: `GET /features`, `POST /auth/password-reset/request`
+- `mail_waiting.rs`: the mails that wait in memory for a retry
+
+## Secrets (`src/`)
+
+- `secrets.rs`: the vault: the only place that reads the secrets key, draws a nonce and decrypts
+- `secrets_api.rs`: status, rewrap
+
+## Hosting (`src/`)
+
+- `held_names.rs`: the names held after a deletion, shared with `cli_zones.rs`
+- `site_routes.rs`: keeps the route files as the database says; ADR 0050
+- `stranded.rs`: the answer that lists sites in the way, the check of the app address at the start
+- `zones.rs`: the zones, shared by the routes and `cli_zones.rs`; ADR 0047
+
+## Command line (`src/`)
+
+`cli.rs` reads the arguments; a group of commands has its own file. `cli_*_tests.rs` hold their tests and the parity
+with the OpenAPI document.
+
+- `2fa-status`, `2fa-reset`: `cli.rs`
+- `audit list`: `cli_audit.rs`
+- `caddyfile`: `cli.rs`, prints `docker/caddy/serving.caddy`
+- `healthcheck`: `cli.rs`
+- `identity ...`: `cli_identities.rs`
+- `invitation list|create|revoke`: `cli_invitations.rs`
+- `limits get|put`: `cli_limits.rs`
+- `openapi`: `cli.rs`
+- `passkey ...`: `cli_passkeys.rs`
+- `permissions`: `cli.rs`
+- `reset-link`: `cli.rs`
+- `secrets generate-key|status|rewrap`: `cli_secrets.rs`
+- `serve`: `cli.rs`
+- `service-account ...`: `cli.rs`, tests in `cli_token_tests.rs`
+- `settings get|put|delete <group>`: `cli_settings.rs`
+- `sign-in-changes`: `cli_sign_in_changes.rs`
+- `token ...`: `cli.rs`, tests in `cli_token_tests.rs`
+- `user ...`: `cli_user.rs`, tests in `cli_user_tests.rs`
+- `version`: `cli.rs`
+- `zone ...`: `cli_zones.rs`
+
+## Tests (`tests/`)
+
+- `callsite_interest.rs`: why a test that reads the log has a subscriber on every thread
+- `logging.rs`: log redaction, a test binary of its own
+
+One test binary, `tests/integration/`:
+
+- `account_data.rs`: export and deletion of an account
+- `accounts.rs`: enumeration, sign-up modes, throttles, reset
+- `appearance.rs`: the settings group `appearance`
+- `audit.rs`: the audit log
+- `auth.rs`: cookies/CSRF of every route
+- `authz.rs`: permission matrix of every route x caller
+- `common.rs`: shared helpers
+- `conventions.rs`: the resource conventions of ADR 0010, through the router
+- `ended.rs`: requests whose session or token ends while they run, #327
+- `fake_provider.rs`: a provider that can misbehave, for `oidc.rs`
+- `legal.rs`: the settings group `legal`, the facts of the privacy page
+- `limits.rs`: the limits of one account
+- `mail.rs`: the reset mail end to end + the `smtp` group
+- `oidc.rs`: single sign-on against `fake_provider.rs`
+- `operations.rs`: probes, metrics, router errors, security headers, limits
+- `passkeys.rs`: passkeys end to end
+- `process.rs`: the binary as a process
+- `second_factor.rs`: the second factor end to end
+- `secrets.rs`: canary, rotation, missing key, races
+- `session_cookies.rs`: which answers clear the session cookie, #308
+- `sign_in_changes.rs`: the list and the mails about a changed login
+- `site_routes.rs`: the route files end to end
+- `tokens.rs`: API tokens end to end
+- `tool_switches.rs`: the settings group `tools`
+- `totp_secrets.rs`: encrypted TOTP secrets, #350
+- `users.rs`: account administration
+- `zones.rs`: zones and what would strand sites

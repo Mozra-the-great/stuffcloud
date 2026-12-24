@@ -1,6 +1,6 @@
 ---
 name: review-docs
-description: Finds documentation that a pull request makes wrong - README, CLAUDE.md, docs, CLI help and docstrings that still describe the old behaviour. Part of the tiered CI pull-request review; use only from the claude-code-review.yml workflow.
+description: Finds documentation that a pull request makes wrong - README, CLAUDE.md, docs/structure/, docs, CLI help and docstrings that still describe the old behaviour. Part of the tiered CI pull-request review; use only from the claude-code-review.yml workflow.
 tools: Bash, Read, Grep, Glob
 model: sonnet
 ---
@@ -16,8 +16,10 @@ You get the repository, PR number, title and description.
    environment variables, exit codes, user-visible behaviour.
 2. For each item, Grep the repository for the old name and the old value - in
    README files, CLAUDE.md files, CONTRIBUTING, the changelog fragments of unreleased
-   work (changelog.d/), docs/, CLI help texts and docstrings. Search for the value in the forms
-   people write it ("30s", "30 s", "30 seconds", "30.0").
+   work (changelog.d/), docs/, CLI help texts and docstrings.
+   For every file or folder the change adds, moves, renames, removes or gives another purpose,
+   also read its entry in docs/structure/ (docs/structure/README.md says in which file it is).
+   Search for the value in the forms people write it ("30s", "30 s", "30 seconds", "30.0").
 3. Read each hit in context and decide whether the sentence is false now.
 
 Report a statement only when the change made it false and you can quote it.

@@ -1,0 +1,80 @@
+# Web app: account pages and admin area
+
+## `web/apps/web/src/account`
+
+Login, second step, registration, password reset and change, account page. Nothing here imports `src/admin` (a test
+checks it), and a tool never imports anything from here. The `.ts` files are mutated like `src/tools`.
+
+- `answers.ts`: the shape of the answers of the API
+- `ceremony.ts`: what every passkey ceremony shares: sign-in and step-up
+- `changes.ts`: the writes of registration, password reset and password change
+- `code.ts`: what people type as a code
+- `failure.ts`: what the page says about a request that failed
+- `focus.ts`: gives the focus back after a piece of work
+- `fragment.ts`: the secret of a link leaves the address first, ADR 0030
+- `new-password.ts`: what is wrong with a new password
+- `offers.ts`: what the instance offers a visitor
+- `outcomes.ts`: the fields that the server refused
+- `pages/`: the pages of login, registration and password, the account page
+- `passkey-text.ts`: passkeys: what went wrong and what to do next
+- `passkey.ts`: passkeys: sign-in and step-up
+- `PasskeyOffer.svelte`: the button or the reason there is none
+- `paths.ts`: the addresses of the account pages
+- `session.ts`: the session store on the API client; read only on these pages, ADR 0028
+- `sign-in-changes.ts`: the last changes to the login, as the account page shows them
+- `step-up.ts`: the confirmation of an older session, shared
+- `wait.ts`: a wait in the unit people think in
+- `webauthn.ts`: passkeys: the browser prompt and byte conversion
+
+### Folders
+
+- `data/`: the page `/account/data`, the copy and the deletion of the account, #41, and the question that the admin area
+  shares
+- `desk/`: what every page with a list shares
+- `desk/Ask.svelte`: the question
+- `desk/desk.svelte.ts`: its state (what an answer that changed nothing says, lost answers, focus)
+- `desk/DeskFrame.svelte`: the frame
+- `desk/lists.ts`: reading a list and why a write changed nothing
+- `desk/Once.svelte`: a link or secret shown once
+- `desk/Step.svelte`: one step
+- `passkeys/`: the page `/account/passkeys`
+- `provider/`: the sign-in through a provider
+- `provider/links.ts`, `provider/Links.svelte`: the page `/account/provider`
+- `provider/Return.svelte`: the page `/login/oidc`
+- `provider/trip-mark.ts`: the entry of the trip in the storage of the tab, which the shell ends
+- `provider/trip.ts`: the way there and back
+- `second-factor/`: set-up, recovery codes, turning off, with the QR code of `src/tools/qr`, #347
+- `tokens/`: the page `/account/tokens` of the own API tokens (#418) and what the admin area shares with it
+- `tokens/token-form.ts`: rights in words, which a role can give
+- `tokens/TokenDesk.svelte`: the list of tokens with its steps
+- `tokens/tokens.ts`: `TokenApi`: whose tokens
+
+## `web/apps/web/src/admin`
+
+The admin area, #39. The pages with a list are built on `src/account/desk` and `src/account/tokens`. A new page is also
+added to `ACCOUNT_PAGES` of the e2e privacy check. Mutated like `src/tools`, never imported by a tool.
+
+- `actor.ts`: who acted
+- `Admin.svelte`: the frame
+- `audit.ts`: the audit log and the names of its actions (a test compares them with the Rust sources: a new action needs
+  a name there)
+- `compare.ts`, `Differences.svelte`: what differs between two versions of a settings group
+- `filters.ts`, `Finder.svelte`: the filters of a long list, closed at first
+- `groups.ts`: describes the settings groups
+- `held-names.ts`: the held names of a zone
+- `legal.ts`: describes the group `legal`
+- `limits.ts`, `limits/`: the limits of one account
+- `links.ts`: invitations and reset links
+- `oidc.ts`: describes the group `oidc`
+- `pages.ts`, `pages/`: the pages, each a lazy chunk
+- `people.ts`: the accounts of persons
+- `resources.ts`: the roles and login names of accounts
+- `secret-field.ts`: where a secret comes from
+- `secrets.ts`: the state of the stored secrets
+- `service-accounts.ts`: the accounts of programs
+- `settings.ts`: reads and writes a settings group with ETag, dry run and conflict
+- `SettingsForm.svelte`: the one form for all settings groups
+- `smtp.ts`: describes the group `smtp`
+- `tokens.ts`: the tokens of one or of all accounts
+- `tools.ts`: the tool switches
+- `zones.ts`, `zones/`: the zones (#46)

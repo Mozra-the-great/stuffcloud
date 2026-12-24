@@ -21,7 +21,9 @@ DESCRIPTION: the PR body, shortened to its first 15 lines.
 CHANGED_FILES: one path per line.
 GUIDELINE_FILES: the paths of every CLAUDE.md that applies to a changed file -
 the repository root CLAUDE.md and any CLAUDE.md in a directory that contains a
-changed file or one of its parents. Use Glob; list paths only, not contents.
+changed file or one of its parents. If docs/structure/README.md exists, also that file
+and the files of docs/structure/ it names for the areas of the changed files. Use Glob;
+list paths only, not contents.
 
 Working environment: the current directory is a checkout of this pull request
 (its merge commit), so the files there already contain the change - read them

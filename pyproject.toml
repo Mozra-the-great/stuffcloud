@@ -21,6 +21,7 @@ also_copy = [
     ".github",
     "crates",
     "docker",
+    "docs/structure",
     "fuzz",
     "web",
     "Cargo.toml",

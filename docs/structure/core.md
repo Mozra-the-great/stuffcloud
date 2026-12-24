@@ -1,0 +1,93 @@
+# `crates/core`
+
+Domain types and validation, API building blocks. No I/O.
+
+## Hosting (`src/`)
+
+- `caddy.rs`: the text of `docker/caddy/serving.caddy`; ADR 0049
+- `content_type.rs`: which files a site may hold and as what they are served, a table of `docs/security/hosting.md`
+- `headers.rs`: the response headers of the app and of sites, a table of `docs/security/hosting.md`
+- `held_name.rs`: the query of the held names
+- `hosting.rs`: zone rules, `may_host`
+- `lifetime.rs`: how long a site may last, the settings group `lifetimes`
+- `path.rs`: `SafeRelPath`, the relative path of a file in a site
+- `site_route.rs`: the file that switches a site on, what has to change; ADR 0050
+- `site_state.rs`: the life of a site: states, versions, the grace clock; ADR 0056
+- `subdomain.rs`: `Subdomain`, the name of a site
+- `zone.rs`: domains, sub-levels, the document of a zone, derived names, the hold of a name; ADR 0047
+
+## API building blocks (`src/`)
+
+- `body.rs`: parsing of the body of a write
+- `etag.rs`: entity tags and preconditions
+- `field.rs`: field errors
+- `hidden_char.rs`: the characters that do not show, from the Unicode data
+- `list_query.rs`: what the queries of lists share: strict, percent-decoded
+- `query.rs`: the query of a write
+
+## Settings (`src/`)
+
+- `legal.rs`: the settings group `legal`, what the operator says about themselves; ADR 0044
+- `settings.rs`: the shapes of the settings groups
+- `tool_switches.rs`: the settings group `tools` + `TOOL_IDS`, one line per tool; ADR 0038
+
+## Requests, sessions and authorisation (`src/`)
+
+- `authorization.rs`: the `Authorization` header (only a well-formed Bearer skips CSRF)
+- `client_ip.rs`: trusted proxies + X-Forwarded-For + unlisted-proxy detection
+- `cookie.rs`: `__Host-` cookies + `SetCookie` + Cookie lookup
+- `csrf.rs`: Origin + CSRF check
+- `policy.rs`: the permission matrix + `decide`
+- `scope.rs`: permission names + token scopes
+- `session.rs`: timeouts, roles
+- `throttle.rs`: backoff rule; `throttle::Pace`: per-token rate
+- `token.rs`: opaque secret tokens (session IDs, CSRF tokens)
+
+## Accounts (`src/`)
+
+- `account.rs`: login names, e-mail addresses, password policy, action bodies
+- `account_limits.rs`: what an account may have, over the group `quotas`; ADR 0053
+- `admin_account.rs`: role + state of a person, the query of the list, the rule of the last usable admin; ADR 0033
+- `api_token.rs`: API tokens: secret format + visible prefix, token names, expiry timestamps, the `TokenSpec` shape,
+  `check_grant`: subset + expiry rules
+- `audit.rs`: the query of the audit log, its retention; ADR 0035
+- `sign_in_change.rs`: the kinds of changes to the ways to log in and to API tokens; ADR 0040, ADR 0042
+
+## Ways to log in (`src/`)
+
+- `base32.rs`: the text form of TOTP secrets and recovery codes
+- `oidc.rs`: the settings group `oidc`, addresses of a provider, roles from groups; ADR 0043
+- `oidc_login.rs`: request documents and limits of a login through a provider
+- `passkey.rs`: relying party of the app address, passkey ids and names, request documents
+- `recovery.rs`: recovery codes
+- `second_factor.rs`: login challenge numbers, step-up window, request documents
+- `totp.rs`: RFC 6238 codes, drift window, replay rule, otpauth URI
+
+## Mail and secrets (`src/`)
+
+- `keyring.rs`: key file + XChaCha20-Poly1305 with a given nonce
+- `mail.rs`: DE/EN mail texts, request document, retry schedule
+- `secret.rs`: write-only secrets: `Secret`, the `ref|value|stored` field, binding fields
+- `smtp.rs`: the `smtp` settings group + secret references
+
+## Tests (`tests/`)
+
+Property tests (proptest), one file per topic, and the attack corpus:
+
+- `account_properties.rs`
+- `admin_account_properties.rs`
+- `api_properties.rs`
+- `api_token_properties.rs`
+- `audit_properties.rs`
+- `auth_properties.rs`
+- `hidden_char_properties.rs`
+- `mail_properties.rs`
+- `oidc_properties.rs`
+- `passkey_properties.rs`
+- `policy_properties.rs`
+- `properties.rs`
+- `regression.rs`: attack corpus
+- `second_factor_properties.rs`
+- `secret_properties.rs`
+- `site_state_properties.rs`
+- `zone_properties.rs`

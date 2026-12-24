@@ -692,6 +692,10 @@ export class AccountApi {
       return { status: 200, body: { service_accounts: [...this.services.keys()].map(view) } };
     }
     const stored = this.services.get(login);
+    // A higher role wakes tokens (ADR 0046); taking an account away needs no confirmation.
+    if (method === 'PUT' && !this.fresh) {
+      return problem(403, 'step-up-required');
+    }
     if (method === 'PUT' && (login === ALICE.login || login === 'bob')) {
       return problem(409, 'conflict');
     }

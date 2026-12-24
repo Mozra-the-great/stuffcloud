@@ -539,6 +539,84 @@ describe('service accounts', () => {
     await heading('Service accounts');
   });
 
+  it('confirms the session before it creates one, and goes on with what was typed', async () => {
+    const opened = await list(
+      (server) => {
+        server.on(
+          `PUT ${PATH}`,
+          ...[STEP_UP, STEP_UP, problem(409, 'conflict')],
+          ...[STEP_UP, 'lost' as const, STEP_UP, json({ result: 'created' }, 201)],
+        );
+      },
+      accounts(),
+      accounts(),
+      accounts('user'),
+    );
+    await create(opened);
+    await screen.findByLabelText('Current password');
+    await press(opened.user, 'Cancel');
+    expect(document.activeElement).toBe(await heading('Service accounts'));
+    expect(field('Login name').value).toBe('backup-bot');
+    await create(opened);
+    await confirm(opened);
+    await screen.findByText('The account of a person has this name.');
+    expect(document.activeElement).toBe(field('Login name'));
+    expect(field('Login name').value).toBe('backup-bot');
+    await create(opened);
+    await confirm(opened);
+    await said(/nothing has changed so far/);
+    expect(document.activeElement).toBe(await heading('Service accounts'));
+    await create(opened);
+    await confirm(opened);
+    await waitFor(() => {
+      expect(status()).toBe('The account backup-bot is there. It still needs a token.');
+    });
+    expect(document.activeElement).toBe(await heading('Service accounts'));
+    expect(rows()).toHaveLength(1);
+  });
+
+  it('confirms the session before it changes a role, and asks again when that has run out', async () => {
+    const asked = json({ result: 'updated', dry_run: true });
+    const opened = await list(
+      (server) => {
+        server.on(`PUT ${PATH}`, STEP_UP, asked, STEP_UP, asked, json({ result: 'updated' }));
+      },
+      accounts('user'),
+      accounts('admin'),
+    );
+    const question = 'Give backup-bot the role Admin?';
+    await press(opened.user, 'Change role of backup-bot');
+    await opened.user.selectOptions(screen.getByRole('combobox', { name: 'New role' }), 'admin');
+    await press(opened.user, 'Continue');
+    await confirm(opened);
+    expect(document.activeElement).toBe(await heading(question));
+    await press(opened.user, 'Change role');
+    await confirm(opened);
+    expect(document.activeElement).toBe(await heading(question));
+    expect(opened.server.seen.at(-1)?.url).toMatch(/\?dry_run=true$/);
+    await press(opened.user, 'Change role');
+    await waitFor(() => {
+      expect(status()).toBe('The role of backup-bot is changed.');
+    });
+    expect(rows()[0]).toContain('Admin');
+  });
+
+  it('leaves when the session has ended at the confirmation', async () => {
+    const opened = await list((server) => {
+      server.on(`PUT ${PATH}`, STEP_UP);
+      server.on('POST /auth/step-up', OUT);
+    }, accounts());
+    await create(opened);
+    await screen.findByLabelText('Current password');
+    opened.server.on('GET /auth/session', json({ authenticated: false, csrf_token: TOKENS.first }));
+    await confirm(opened);
+    await waitFor(() => {
+      expect(opened.navigations).toEqual([
+        ['/login?next=%2Fadmin%2Fservice-accounts', { replace: true }],
+      ]);
+    });
+  });
+
   it('names the tokens that a higher role wakes up', async () => {
     const { user } = await list((server) => {
       server.on(`PUT ${PATH}`, json({ woken_tokens: [token('sleeper')] }));

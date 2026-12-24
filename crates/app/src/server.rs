@@ -99,7 +99,8 @@ fn v1(path: &str) -> String {
 /// declares `Requirement::Issue`: a browser session needs a fresh step-up (ADR 0020), a token
 /// the scope (and it grants only what it has itself, `crate::tokens`). Reading and revoking need
 /// only the permission. The `tokens` settings group is public to read (a client offers an
-/// expiry from it). Service accounts are administered with `admin:users:*`.
+/// expiry from it). Service accounts are administered with `admin:users:*`; creating one or changing its role is
+/// `Requirement::Issue` too (ADR 0046), because a higher role wakes the tokens the lower one kept asleep.
 ///
 /// A password reset link for an account is `Requirement::StepUp(admin:users:write)` (#299): it
 /// turns whoever holds it into a lasting interactive session of a person, so only a browser
@@ -298,7 +299,7 @@ fn passkey_table(endpoints: Endpoints) -> Endpoints {
 
 /// The routes of API tokens and service accounts (A-08, ADR 0023): creating, changing and
 /// rotating a token is `Requirement::Issue` (a fresh step-up for a session, the scope for a
-/// token).
+/// token), and so is the role of a service account, which decides what its tokens may do (ADR 0046).
 fn token_table(endpoints: Endpoints) -> Endpoints {
     let write_settings = Requirement::Permit(Permission::new(Area::AdminSettings, Level::Write));
     let read_users = Requirement::Permit(Permission::new(Area::AdminUsers, Level::Read));
@@ -309,6 +310,7 @@ fn token_table(endpoints: Endpoints) -> Endpoints {
     let read_all_tokens = Requirement::Permit(Permission::new(Area::AdminTokens, Level::Read));
     let write_all_tokens = Requirement::Permit(Permission::new(Area::AdminTokens, Level::Write));
     let issue_all_tokens = Requirement::Issue(Permission::new(Area::AdminTokens, Level::Write));
+    let issue_users = Requirement::Issue(Permission::new(Area::AdminUsers, Level::Write));
     endpoints
         .get(
             &v1(TOKENS_SETTINGS_PATH),
@@ -352,7 +354,7 @@ fn token_table(endpoints: Endpoints) -> Endpoints {
             list_service_accounts,
         )
         .get(&v1(SERVICE_ACCOUNT_PATH), read_users, get_service_account)
-        .put(&v1(SERVICE_ACCOUNT_PATH), write_users, put_service_account)
+        .put(&v1(SERVICE_ACCOUNT_PATH), issue_users, put_service_account)
         .delete(
             &v1(SERVICE_ACCOUNT_PATH),
             write_users,

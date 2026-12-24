@@ -345,6 +345,20 @@ async fn both_need_a_session_that_just_proved_who_it_is() {
     assert!(!app.audit_actions().contains(&"user.exported".to_owned()));
 }
 
+/// A copy hands out the data whatever the query says, so its audit row is always written.
+#[tokio::test]
+async fn no_dry_run_takes_a_copy_without_a_trace() {
+    let app = TestApp::new(Policy::Production);
+    let alice = person(&app, "alice", Role::User).await;
+    let browser = app.session_for(alice.id);
+    let headers = browser.write_headers();
+    let path = format!("{EXPORT}?dry_run=true");
+    let reply = app.call(Method::POST, &path, &headers, None).await;
+    assert_eq!(reply.status, 200);
+    assert_eq!(reply.json()["profile"]["login"], "alice");
+    assert!(app.audit_actions().contains(&"user.exported".to_owned()));
+}
+
 #[tokio::test]
 async fn an_account_gets_six_copies_and_then_waits() {
     let app = TestApp::frozen(Policy::Production);

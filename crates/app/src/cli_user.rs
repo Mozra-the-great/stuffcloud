@@ -9,9 +9,9 @@ use stuffcloud_core::list_query::Parameter;
 use stuffcloud_core::session::Role;
 use stuffcloud_db::Preconditions;
 
+use crate::account_data::Piece;
 use crate::admin_accounts;
 use crate::cli::{CommandError, Opener, json, operator_context, problem_text};
-use crate::account_data::Piece;
 use crate::{account_data, account_deletion};
 
 /// The arguments of a command with a list: words, the filters of the list and `--dry-run`.

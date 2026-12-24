@@ -83,10 +83,7 @@ fn the_pieces_are_one_document() {
     while let Piece::Text(piece) = pieces.next_piece(&state.database()).unwrap() {
         text.push_str(&piece);
     }
-    assert_eq!(
-        pieces.next_piece(&state.database()).unwrap(),
-        Piece::End
-    );
+    assert_eq!(pieces.next_piece(&state.database()).unwrap(), Piece::End);
     let document: serde_json::Value = serde_json::from_str(&text).unwrap();
     assert_eq!(document["format"], EXPORT_FORMAT);
     assert_eq!(document["profile"]["login"], "alice");

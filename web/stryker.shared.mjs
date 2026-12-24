@@ -31,7 +31,6 @@ export function baseOptions() {
     reporters: ['clear-text', 'progress', 'html', 'json'],
     htmlReporter: { fileName: 'reports/mutation/mutation.html' },
     jsonReporter: { fileName: 'reports/mutation/mutation.json' },
-    incrementalFile: 'reports/mutation/stryker-incremental.json',
   };
 }
 
@@ -41,8 +40,9 @@ export function baseOptions() {
  *
  * - `STRYKER_CHANGED_FILES_FILE` (a text file, paths relative to `web/`, one per line; the PR job): only the files of
  *   that list. An empty result is fine there, and the CI job does not start Stryker for it.
- * - `STRYKER_SHARD` (`<index>/<count>`; the nightly run): one share of the files, split by size so
- *   the shares take about as long as each other.
+ * - `STRYKER_SHARD` (`<index>/<count>`; the PR job and the nightly run): one share of the files, split by
+ *   size so the shares take about as long as each other. With a list of changed files it is a share of those.
+ *   Every file is in exactly one share, so the shares `0/n` to `n-1/n` together are the whole scope.
  *
  * A full run that finds no file at all is a broken glob and throws: it must never pass as "nothing
  * to mutate".
@@ -62,21 +62,28 @@ export function scope(packageDir, include, exclude) {
     throw new Error(`The Stryker scope of ${packageDir} matches no file`);
   }
   const changedFile = process.env.STRYKER_CHANGED_FILES_FILE;
-  if (changedFile !== undefined) {
-    const changedSet = new Set(
-      readFileSync(changedFile, 'utf8')
-        .split('\n')
-        .map((line) => line.trim())
-        .filter((line) => line !== '')
-        .map((line) => relative(packageDir, resolve(workspaceRoot, line)).replaceAll(sep, '/')),
-    );
-    return all.filter((path) => changedSet.has(path));
-  }
+  const files = changedFile === undefined ? all : changedOf(packageDir, all, changedFile);
   const shard = process.env.STRYKER_SHARD;
-  if (shard !== undefined) {
-    return shardOf(packageDir, all, shard);
-  }
-  return all;
+  return shard === undefined ? files : shardOf(packageDir, files, shard);
+}
+
+/**
+ * The files of the scope that the list names.
+ *
+ * @param {string} packageDir
+ * @param {readonly string[]} files
+ * @param {string} changedFile
+ * @returns {string[]}
+ */
+function changedOf(packageDir, files, changedFile) {
+  const changedSet = new Set(
+    readFileSync(changedFile, 'utf8')
+      .split('\n')
+      .map((line) => line.trim())
+      .filter((line) => line !== '')
+      .map((line) => relative(packageDir, resolve(workspaceRoot, line)).replaceAll(sep, '/')),
+  );
+  return files.filter((path) => changedSet.has(path));
 }
 
 /**

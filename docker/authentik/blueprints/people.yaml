@@ -1,0 +1,28 @@
+# Two people. One has the name of the admin here at the provider; the other one is in the group of the admins.
+# Applied by scripts/ci/authentik_login.py, never by authentik itself (the label).
+version: 1
+metadata:
+  name: stuffcloud test - people
+  labels:
+    blueprints.goauthentik.io/instantiate: "false"
+entries:
+  - model: authentik_core.group
+    id: admins
+    identifiers:
+      name: stuffcloud-admins
+  - model: authentik_core.user
+    identifiers:
+      email: robin@example.com
+    attrs:
+      username: root
+      name: Root
+      groups: []
+      password: !File /run/secrets/person_password
+  - model: authentik_core.user
+    identifiers:
+      email: alice@example.com
+    attrs:
+      username: alice
+      name: Alice
+      groups: [!KeyOf admins]
+      password: !File /run/secrets/person_password

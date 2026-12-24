@@ -791,7 +791,7 @@ fn the_browser_is_sent_to_the_provider() {
         again[8..],
         [
             ("prompt".to_owned(), "login".to_owned()),
-            ("max_age".to_owned(), "0".to_owned())
+            ("max_age".to_owned(), "60".to_owned())
         ]
     );
 }

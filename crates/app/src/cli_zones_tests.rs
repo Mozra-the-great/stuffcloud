@@ -301,3 +301,98 @@ fn every_operation_on_zones_has_a_command() {
     let code = run(&words(&["zone", "list"]), &env, &mut out, &mut err);
     assert_eq!(code, EXIT_OK, "{}", String::from_utf8_lossy(&err));
 }
+
+/// ADR 0050: the app may not run, so the command makes the routes itself, and says when it could not.
+#[test]
+fn a_command_that_changes_a_zone_writes_the_routes() {
+    let (dir, env, db) = instance();
+    let routes = dir.path().join("routes");
+    let env = env.with("STUFFCLOUD_ROUTES_DIR", routes.to_str().unwrap());
+    let mut zone = defaults();
+    zone["interstitial"] = json!(false);
+    let put = ["put", "example.org"];
+    let (code, out, err) = call(&put, &env, &zone.to_string());
+    assert_eq!(code, EXIT_FAILURE);
+    assert!(out.contains("\"created\""), "it is saved: {out}");
+    let start = "the change is saved, but a site may still be served as it was";
+    assert!(err.starts_with(start), "{err}");
+    let reason = ": the directory of the routes cannot be read: ";
+    assert!(err.contains(reason), "{err}");
+
+    // The same again changes nothing, and is no success either.
+    let (code, out, err) = call(&put, &env, &zone.to_string());
+    assert_eq!(code, EXIT_FAILURE);
+    assert!(out.contains("\"unchanged\""), "{out}");
+    let start = "nothing had to be changed, but a site may still be served that should not be";
+    assert!(err.starts_with(start) && err.contains(reason), "{err}");
+    let (code, _, err) = call(&["delete", "example.net"], &env, "");
+    assert_eq!(code, EXIT_FAILURE);
+    assert!(err.contains(start), "{err}");
+    // A question promises nothing.
+    let (code, _, err) = call(
+        &["put", "example.org", "--dry-run"],
+        &env,
+        &zone.to_string(),
+    );
+    assert_eq!(code, EXIT_OK, "{err}");
+
+    std::fs::create_dir(&routes).unwrap();
+    assert_eq!(ok(&put, &env, &zone)["result"], "unchanged");
+    assert_eq!(
+        ok(&["list"], &env, &Value::Null)["zones"][0]["interstitial"],
+        false
+    );
+    let marker = routes.join("example.org/.no-interstitial");
+    assert!(marker.exists(), "the command compares all the same");
+
+    let site = routes.join("example.org/garden.internal-account");
+    crate::stranded::tests::with_a_site(&db);
+    zone["public_sites"] = json!(true);
+    assert_eq!(ok(&put, &env, &zone)["result"], "updated");
+    assert!(marker.exists() && site.exists());
+    zone["enabled"] = json!(false);
+    let mut planned = put.to_vec();
+    planned.push("--dry-run");
+    assert_eq!(ok(&planned, &env, &zone)["result"], "updated");
+    assert!(site.exists());
+    assert_eq!(ok(&put, &env, &zone)["result"], "updated");
+    assert!(!marker.exists() && !site.exists());
+}
+
+/// SF54, on the host: the sites of a disabled account go, and the command fails while one may be left.
+#[test]
+fn a_command_that_disables_an_account_takes_its_sites_down() {
+    let (dir, env, db) = instance();
+    let routes = dir.path().join("routes");
+    std::fs::create_dir(&routes).unwrap();
+    let env = env.with("STUFFCLOUD_ROUTES_DIR", routes.to_str().unwrap());
+    crate::stranded::tests::with_a_site(&db);
+    let site = routes.join("example.org/garden.internal-account");
+    let set = |state: &str| {
+        let args = ["user", "put", "alice", "user", state].map(str::to_owned);
+        let (mut out, mut err) = (Vec::new(), Vec::new());
+        let code = run(&args, &env, &mut out, &mut err);
+        let text = |bytes| String::from_utf8(bytes).unwrap();
+        (code, text(out), text(err))
+    };
+    let (code, _, err) = set("active");
+    assert_eq!((code, err.as_str()), (EXIT_OK, ""));
+    assert!(site.exists());
+
+    let away = dir.path().join("away");
+    std::fs::rename(&routes, &away).unwrap();
+    for start in ["the change is saved, ", "nothing had to be changed, "] {
+        let (code, _, err) = set("disabled");
+        assert_eq!(code, EXIT_FAILURE);
+        assert!(err.starts_with(start), "{err}");
+    }
+    std::fs::rename(&away, &routes).unwrap();
+    let (code, out, err) = set("disabled");
+    assert_eq!((code, err.as_str()), (EXIT_OK, ""));
+    assert!(out.contains("\"unchanged\""), "{out}");
+    assert!(!site.exists());
+    let (code, out, _) = set("active");
+    assert_eq!(code, EXIT_OK);
+    assert!(out.contains("\"sites_online\""), "{out}");
+    assert!(site.exists());
+}

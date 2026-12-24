@@ -11,6 +11,7 @@
 //! |---|---|---|
 //! | `STUFFCLOUD_APP_URL` | required | the app address (`http(s)://host[:port]`); passkeys are bound to its host, so another host makes them unusable (ADR 0031) |
 //! | `STUFFCLOUD_DATA_DIR` | required | directory of the database (must exist) |
+//! | `STUFFCLOUD_ROUTES_DIR` | unset | directory of the files that tell the web server which sites there are (must exist, writable for the app and read-only for the web server; [`crate::site_routes`], ADR 0050). Unset, no site is served; unsetting it later leaves the files as they are, so empty the directory then |
 //! | `STUFFCLOUD_LISTEN` | `127.0.0.1:8000` | address the API listens on; with port 0 the system chooses a free port, and the log line `listening` names it |
 //! | `STUFFCLOUD_LOG_LEVEL` | `info` | `error`, `warn`, `info`, `debug` or `trace` |
 //! | `STUFFCLOUD_LOG_FORMAT` | `json` | `json` or `text` |
@@ -59,6 +60,7 @@ use crate::password::{
     Argon2Settings, DEFAULT_ITERATIONS, DEFAULT_MEMORY_KIB, DEFAULT_PARALLELISM, MAX_ITERATIONS,
     MAX_MEMORY_KIB, MAX_PARALLELISM, MIN_MEMORY_KIB, owasp_min_memory_kib,
 };
+use crate::site_routes::SiteRoutes;
 
 /// Default listen address: loopback only. The container sets `0.0.0.0:8000`.
 pub const DEFAULT_LISTEN: &str = "127.0.0.1:8000";
@@ -303,6 +305,8 @@ pub struct Config {
     pub listen: SocketAddr,
     /// Directory holding the database.
     pub data_dir: PathBuf,
+    /// Directory of the route files of the sites; `None`: this instance serves none.
+    pub routes_dir: Option<PathBuf>,
     /// The app address.
     pub app_url: AppUrl,
     /// Log verbosity.
@@ -334,6 +338,15 @@ impl Config {
     #[must_use]
     pub fn database_path(&self) -> PathBuf {
         self.data_dir.join("stuffcloud.sqlite3")
+    }
+
+    /// The route files of this instance. Every process that writes to the database makes its own.
+    #[must_use]
+    pub fn site_routes(&self) -> SiteRoutes {
+        SiteRoutes::new(
+            self.routes_dir.clone(),
+            self.data_dir.join("stuffcloud-routes.lock"),
+        )
     }
 }
 
@@ -810,6 +823,10 @@ pub fn from_env<E: Environment + ?Sized>(env: &E) -> Result<Config, ConfigErrors
         );
     }
 
+    // Not checked here: a directory that is missing is no reason to refuse the start, but one not to be ready
+    // (ADR 0050).
+    let routes_dir = reader.var("STUFFCLOUD_ROUTES_DIR").map(PathBuf::from);
+
     let log_level = match reader.var("STUFFCLOUD_LOG_LEVEL").as_deref() {
         None | Some("info") => LogLevel::Info,
         Some("error") => LogLevel::Error,
@@ -868,6 +885,7 @@ pub fn from_env<E: Environment + ?Sized>(env: &E) -> Result<Config, ConfigErrors
         (Ok(listen), Some(Ok(app_url)), Some(data_dir)) if reader.errors.is_empty() => Ok(Config {
             listen,
             data_dir,
+            routes_dir,
             app_url,
             log_level,
             log_format,
@@ -1020,6 +1038,19 @@ mod tests {
                 "STUFFCLOUD_SESSION_ABSOLUTE_HOURS: must not be shorter than STUFFCLOUD_SESSION_IDLE_MINUTES"
             ]
         );
+    }
+
+    #[test]
+    fn a_missing_routes_directory_does_not_stop_the_start() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = from_env(&base(dir.path())).unwrap();
+        assert_eq!(config.routes_dir, None);
+        assert!(!config.site_routes().enabled());
+        let missing = dir.path().join("missing");
+        let env = base(dir.path()).with("STUFFCLOUD_ROUTES_DIR", missing.to_str().unwrap());
+        let config = from_env(&env).unwrap();
+        assert_eq!(config.routes_dir, Some(missing));
+        assert!(config.site_routes().enabled());
     }
 
     #[test]

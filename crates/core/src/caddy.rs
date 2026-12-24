@@ -527,6 +527,14 @@ fn site(listener: Listener, kind: SiteKind) -> String {
 \t\t\t\t}}
 \t\t\t\thandle @{suffix} {{
 \t\t\t\t\troute {{
+\t\t\t\t\t\t# The slash asks for a directory. A site without files is the same as no site.
+\t\t\t\t\t\t@empty not file {{
+\t\t\t\t\t\t\troot {{args[0]}}
+\t\t\t\t\t\t\ttry_files /{BASE}/{NAME}/
+\t\t\t\t\t\t}}
+\t\t\t\t\t\thandle @empty {{
+\t\t\t\t\t\t\timport stuffcloud_page_unknown
+\t\t\t\t\t\t}}
 "
     );
     if listener == Listener::Tunnel {

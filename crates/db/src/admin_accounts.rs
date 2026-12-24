@@ -27,6 +27,7 @@ use stuffcloud_core::session::{Role, UserKind};
 use crate::accounts::{INVITATION_KIND, read_record};
 use crate::auth::{USER_KIND, audit, audit_change, change_role, end_all, user_from};
 use crate::passkeys::second_step_on;
+use crate::routes::{account_moved_sites, answers_for_routes, owns_sites, served_sites};
 use crate::second_factor::forget_challenges;
 use crate::store::{Change, Preconditions, WriteContext, etag_for, finish};
 use crate::tokens::{ApiToken, revoke_account_tokens, service_accounts_to_check};
@@ -114,6 +115,16 @@ pub struct Ended {
     pub reset_links: usize,
 }
 
+/// Sites of an account that a change of its state takes off the web or puts back (SF54, ADR 0050). A site that is not
+/// served anyway, for example in a disabled zone, is in neither.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct MovedSites {
+    /// How many go offline, because the account is disabled.
+    pub offline: u64,
+    /// How many come back, because it is enabled.
+    pub online: u64,
+}
+
 /// Result of [`Database::put_person`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PersonWrite {
@@ -129,6 +140,8 @@ pub enum PersonWrite {
         ended: Ended,
         /// The live tokens counted in it.
         revoked: Vec<ApiToken>,
+        /// Its sites that went offline or came back.
+        sites: MovedSites,
         /// When an admin lost the powers of one: the service accounts to look at, as they are after the
         /// change. They stay, also those the account made.
         service_accounts_to_check: Vec<String>,
@@ -434,7 +447,8 @@ impl Database {
     ///
     /// A change of the role follows [`Database::set_role`]. Disabling ends every session, API
     /// token (with what it made), open sign-in challenge, reset link and invitation of the
-    /// account; enabling gives nothing of it back. A write that would take the last usable admin
+    /// account; enabling gives nothing of it back. Its sites are served only while it is active; they are not
+    /// changed for that ([`crate::routes`]). A write that would take the last usable admin
     /// from the instance is refused, whoever sends it.
     ///
     /// # Errors
@@ -463,13 +477,22 @@ impl Database {
             return Ok(PersonWrite::PreconditionFailed);
         }
         let before = previous.spec();
+        // The answer says whether its sites are served, so it is none while one of them may be, also when nothing
+        // changes (ADR 0050). A new role of an active account says nothing about them.
+        let about_sites =
+            (before == spec || spec.state != before.state || spec.state == AccountState::Disabled)
+                && owns_sites(&tx, user_id)?;
         if before == spec {
+            if about_sites {
+                answers_for_routes(ctx);
+            }
             return Ok(PersonWrite::Written {
                 change: Change::Unchanged,
                 current: Box::new(previous.clone()),
                 previous: Box::new(previous),
                 ended: Ended::default(),
                 revoked: Vec::new(),
+                sites: MovedSites::default(),
                 service_accounts_to_check: Vec::new(),
             });
         }
@@ -492,9 +515,11 @@ impl Database {
             ended.sessions = sessions;
             revoked = tokens;
         }
+        let served_before = served_sites(&tx, user_id)?;
         if before.state != spec.state {
             change_state(&tx, user_id, before.state, spec.state, actor, ctx.now)?;
         }
+        let served_after = served_sites(&tx, user_id)?;
         if spec.state == AccountState::Disabled {
             let (sessions, tokens) =
                 close(&tx, user_id, actor, "session.ended_by_disabling", ctx.now)?;
@@ -513,12 +538,19 @@ impl Database {
         };
         let current = read_details(&tx, user_id)?;
         finish(tx, ctx.dry_run)?;
+        if about_sites {
+            account_moved_sites(ctx);
+        }
         Ok(PersonWrite::Written {
             change: Change::Updated,
             previous: Box::new(previous),
             current: Box::new(current),
             ended,
             revoked,
+            sites: MovedSites {
+                offline: served_before.saturating_sub(served_after),
+                online: served_after.saturating_sub(served_before),
+            },
             service_accounts_to_check,
         })
     }

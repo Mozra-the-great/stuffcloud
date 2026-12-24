@@ -566,6 +566,55 @@ Connection: close
         }
     }
 
+    /// ADR 0050: what changed while the app was down, or was cut off by a crash, is right before it listens.
+    #[test]
+    fn the_start_makes_the_routes_right() {
+        let dir = tempfile::tempdir().unwrap();
+        let data = dir.path().join("data");
+        std::fs::create_dir(&data).unwrap();
+        let bootstrap = dir.path().join("bootstrap.json");
+        std::fs::write(&bootstrap, r#"{"version":1,"settings":{}}"#).unwrap();
+        {
+            let db = stuffcloud_db::Database::open(&data.join("stuffcloud.sqlite3")).unwrap();
+            let _ = db.migrate().unwrap();
+            let zone = stuffcloud_core::zone::Zone {
+                interstitial: false,
+                ..stuffcloud_core::zone::Zone::default()
+            };
+            let _ = db
+                .put_zone(
+                    &stuffcloud_core::zone::Domain::parse("example.org").unwrap(),
+                    &zone,
+                    None,
+                    &stuffcloud_db::Preconditions::default(),
+                    &stuffcloud_db::WriteContext {
+                        now: 1,
+                        actor: None,
+                        dry_run: false,
+                    },
+                )
+                .unwrap();
+        }
+        let warning = "there are zones, but STUFFCLOUD_ROUTES_DIR is not set";
+        let warned = |lines: &[serde_json::Value]| {
+            let log = messages(lines);
+            log.iter().filter(|line| line.starts_with(warning)).count()
+        };
+        let (code, lines) = stop(start(&data, &bootstrap, &[]));
+        assert_eq!((code, warned(&lines)), (Some(0), 1));
+
+        let routes = dir.path().join("routes");
+        let old = routes.join("example.net/gone.public-account");
+        std::fs::create_dir_all(old.parent().unwrap()).unwrap();
+        std::fs::write(&old, "").unwrap();
+        let extra = [("STUFFCLOUD_ROUTES_DIR", routes.to_str().unwrap())];
+        let app = start(&data, &bootstrap, &extra);
+        assert!(!old.exists());
+        assert!(routes.join("example.org/.no-interstitial").is_file());
+        let (code, lines) = stop(app);
+        assert_eq!((code, warned(&lines)), (Some(0), 0));
+    }
+
     /// #350: a start without a key warns that TOTP secrets are plain text, the next one with a key
     /// encrypts them, and the one without that key says how many accounts cannot use their app.
     #[test]

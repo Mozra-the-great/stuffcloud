@@ -8,7 +8,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use stuffcloud_core::api_token::DAY_MS;
 use stuffcloud_core::audit::DEFAULT_RETENTION_DAYS;
-use stuffcloud_db::{Database, DbError};
+use stuffcloud_db::{Database, DbError, served};
 
 use crate::access::{AccessPolicy, DenialKey, PERMISSIONS_REDUCED, Refused, note_refused_write};
 use crate::accounts::Accounts;
@@ -17,10 +17,11 @@ use crate::config::Limits;
 use crate::mail::Mailer;
 use crate::metrics::Metrics;
 use crate::passkeys::Passkeys;
-use crate::problem::Problem;
+use crate::problem::{Problem, ProblemKind};
 use crate::sampler::{KeyedLimiter, LogSampler};
 use crate::secrets::Vault;
 use crate::single_sign_on::SingleSignOn;
+use crate::site_routes::SiteRoutes;
 use crate::tokens::{LiveTokens, TOKEN_PACE, TokenPaces};
 
 /// Source of the current time, replaceable in tests.
@@ -78,6 +79,7 @@ pub struct AppState {
     vault: Arc<Vault>,
     single_sign_on: Arc<SingleSignOn>,
     audit_retention_days: i64,
+    site_routes: Arc<SiteRoutes>,
 }
 
 #[derive(Debug)]
@@ -136,7 +138,23 @@ impl AppState {
             vault: Arc::new(Vault::without_key()),
             single_sign_on: Arc::new(SingleSignOn::default()),
             audit_retention_days: DEFAULT_RETENTION_DAYS,
+            site_routes: Arc::default(),
         }
+    }
+
+    /// The same state that keeps these route files as the database says (ADR 0050).
+    #[must_use]
+    pub fn with_site_routes(self, site_routes: Arc<SiteRoutes>) -> Self {
+        Self {
+            site_routes,
+            ..self
+        }
+    }
+
+    /// The route files of the sites.
+    #[must_use]
+    pub const fn site_routes(&self) -> &Arc<SiteRoutes> {
+        &self.site_routes
     }
 
     /// The same state that keeps the rows of the audit log for `days`
@@ -302,18 +320,33 @@ impl AppState {
     /// Runs a database operation on the blocking thread pool (never on an async worker) and
     /// hands back its own error, for callers that react to a specific [`DbError`].
     ///
+    /// Every operation goes through here, so this is where the routes of the sites follow a committed write to
+    /// a zone or a site ([`crate::site_routes`]): in the same job, so a client that hangs up changes nothing
+    /// about it, and before anybody is told that the write is done.
+    ///
     /// # Errors
     ///
-    /// An internal problem when the operation's thread panics.
+    /// An internal problem when the operation's thread panics; 503 (`still-served`) when the operation is done, but
+    /// the web server may still serve what it took away, or what the same request took away before.
     pub async fn db_outcome<T, F>(&self, operation: F) -> Result<Result<T, DbError>, Problem>
     where
         T: Send + 'static,
         F: FnOnce(&Database) -> Result<T, DbError> + Send + 'static,
     {
         let db = Arc::clone(&self.inner.db);
-        tokio::task::spawn_blocking(move || operation(&db))
-            .await
-            .map_err(|join_error| Problem::internal(&join_error))
+        let routes = Arc::clone(&self.site_routes);
+        tokio::task::spawn_blocking(move || {
+            let before = served();
+            let outcome = operation(&db);
+            if let Err(sentence) = routes.follow(&db, before)
+                && outcome.is_ok()
+            {
+                return Err(Problem::with_detail(ProblemKind::StillServed, sentence));
+            }
+            Ok(outcome)
+        })
+        .await
+        .map_err(|join_error| Problem::internal(&join_error))?
     }
 
     /// Runs a database operation on the blocking thread pool (never on an async worker).
@@ -384,7 +417,6 @@ impl AppState {
 pub(crate) mod tests {
     use super::*;
     use crate::access::MatrixPolicy;
-    use crate::problem::ProblemKind;
 
     fn settings() -> AuthSettings {
         AuthSettings {

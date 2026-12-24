@@ -23,6 +23,7 @@ use crate::account_data::identities;
 use crate::accounts::{INVITATION_KIND, read_record};
 use crate::admin_accounts::{another_usable_admin, close, live_links, read_details};
 use crate::auth::{USER_KIND, audit};
+use crate::sign_in_changes::service_token_untold;
 use crate::sites::delete_sites_of;
 use crate::store::{Preconditions, WriteContext, finish};
 use crate::tokens::service_accounts_to_check;
@@ -83,6 +84,18 @@ pub struct DeletedPerson {
     pub sites: u64,
     /// When it was an admin: the service accounts to look at. They stay, also those it made.
     pub service_accounts_to_check: Vec<String>,
+    /// Whether a mail about a token of a service account had not been sent yet. It went with the account, and the
+    /// token stays.
+    pub service_token_untold: bool,
+}
+
+impl DeletedPerson {
+    /// Whether somebody should look at the service accounts: what is left there may be the work of an intruder,
+    /// and the owner of the account cannot see it any more.
+    #[must_use]
+    pub const fn leaves_service_accounts(&self) -> bool {
+        self.service_token_untold || !self.service_accounts_to_check.is_empty()
+    }
 }
 
 /// Result of a deletion.
@@ -162,6 +175,7 @@ fn erase(
         "SELECT COUNT(*) FROM sign_in_changes WHERE user_id = ?1",
         user_id,
     )?;
+    let service_token_untold = service_token_untold(tx, user_id)?;
     let sites = count(
         tx,
         "SELECT COUNT(*) FROM sites WHERE owner_id = ?1",
@@ -205,6 +219,7 @@ fn erase(
         sign_in_changes,
         sites,
         service_accounts_to_check,
+        service_token_untold,
     })
 }
 

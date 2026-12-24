@@ -20,7 +20,6 @@ use stuffcloud_core::token::Token;
 use stuffcloud_core::totp::{Code, code_at, step_at};
 
 use super::*;
-use crate::tests::database_cases;
 use crate::{
     Blocked, Confirmation, Enrolment, NewPasskey, NewSession, PasskeyAddition, PasskeyUse,
     PasskeyUseOutcome, Rotation, SecondStep, StepUpOutcome, TotpState, Used, User, recovery_entry,
@@ -1051,8 +1050,8 @@ fn an_enrolment_a_confirmation_a_login_and_two_rotations_at_once() {
     }
 }
 
-proptest! {
-    #![proptest_config(database_cases(24))]
+crate::tests::database_proptest! {
+    #![cases(24)]
 
     /// Any order of enrolments and rotations: the secret of every account is the one it got last.
     #[test]

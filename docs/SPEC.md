@@ -112,9 +112,9 @@ Components
   Proxmox; images published to GHCR; Ansible role in `homelab-infra` later.
 
 Repository layout (Cargo workspace): `crates/core`, `crates/db`, `crates/mail` (the optional
-SMTP transport and message builder, ADR 0015), `crates/passkey` (the check of WebAuthn answers with `webauthn-rs-core`, ADR 0034), `crates/oidc` (the check of what an OpenID provider answers, ADR 0043), `crates/app`, `crates/edge`, `crates/cli`; `fuzz/` (cargo-fuzz targets, own workspace);
+SMTP transport and message builder, ADR 0015), `crates/passkey` (the check of WebAuthn answers with `webauthn-rs-core`, ADR 0034), `crates/oidc` (the check of what an OpenID provider answers, ADR 0043), `crates/storage` (the files of hosted sites, ADR 0048), `crates/app`, `crates/edge`, `crates/cli`; `fuzz/` (cargo-fuzz targets, own workspace);
 `web/` (pnpm workspace: `apps/web` Svelte + Vite SPA, `packages/tools`,
-`packages/api-client`). `crates/core`, `crates/db`, `crates/mail`, `crates/passkey`, `crates/oidc`, `crates/app`, `fuzz/` and the
+`packages/api-client`). `crates/core`, `crates/db`, `crates/mail`, `crates/passkey`, `crates/oidc`, `crates/storage`, `crates/app`, `fuzz/` and the
 `web/` scaffold exist so far; `edge` and `cli` are added in the phase that needs them
 (section 15). The SQLite driver is `rusqlite` (ADR 0001, addendum).
 
@@ -659,7 +659,8 @@ DNS provider reference), `zone_reserved_names`, `zone_hosters` (allow-list of ac
 `audit_log` (resource changes and security events, the value before and after a change of a role or
 state, internal ids only, no IP addresses). Every configurable row has a natural key and an ETag (section
 10.2). Versioned migrations; SQLite WAL; a `StorageBackend`
-interface (`put/get/delete/list/usage`).
+interface (`put/get/delete/list/usage/stat`, and `publish/unpublish` of whole trees): a site lies in
+`<root>/<site base>/<name>/` and is replaced as a whole ([ADR 0048](adr/0048-filesystem-storage.md)).
 
 ## 10. API and CLI
 
@@ -996,7 +997,7 @@ On every PR and push (`ci.yml`):
 |---|---|
 | `fmt` | `rustfmt` on the workspace and the fuzz targets |
 | `clippy` | pedantic lint set from `Cargo.toml`, every warning an error: `unsafe` forbidden, no `unwrap`/`expect`/`panic`/indexing/unchecked arithmetic in non-test code |
-| `test` | unit, property (proptest, 4096 cases, about 100 for the ones that open a database), regression and doc tests, in debug and release (six legs side by side: per profile the crate `db` in two halves and all others); `--locked` everywhere |
+| `test` | unit, property (proptest, 4096 cases, 48 to 256 for the ones that open a database), regression and doc tests, in debug and release (six legs side by side: per profile the crate `db` in two halves and all others); `--locked` everywhere |
 | `docs` | rustdoc without warnings or broken links |
 | `coverage` | `cargo-llvm-cov`, fails below 95 % of lines and of regions |
 | `mutants` | `cargo-mutants` on the lines the PR changes (all mutants on `main`), built with the profile `mutants`; a surviving mutant fails |
@@ -1013,7 +1014,7 @@ On every PR and push (`ci.yml`):
 Nightly and on demand (`deep-tests.yml`, not required, failures handled like a red
 PR): fuzzing for 45 minutes per target that grows and minimises the shared
 corpus, the full mutation run (Rust and the Python CI helpers; StrykerJS over the whole `web/` scope), Miri over the whole test suite, property tests with
-500 000 cases, a fresh advisory check, and tests plus lints on the beta toolchain.
+500 000 cases (528 to 2 816 for the ones that open a database), a fresh advisory check, and tests plus lints on the beta toolchain.
 
 Test layers and what each must cover:
 - **Unit tests** next to the code: every rule, every boundary on both sides

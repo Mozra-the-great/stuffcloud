@@ -322,7 +322,14 @@ impl Database {
 
 #[cfg(test)]
 pub(crate) mod tests {
-    use proptest::prelude::ProptestConfig;
+    use std::env;
+    use std::fs;
+    use std::io::Write as _;
+    use std::path::Path;
+    use std::process::Command;
+
+    use proptest::prelude::{ProptestConfig, Strategy, any};
+    use proptest::test_runner::{TestCaseResult, TestRunner};
 
     use super::*;
 
@@ -330,13 +337,60 @@ pub(crate) mod tests {
     /// `cases` of them, and more with `PROPTEST_CASES`, so CI and the nightly run reach these tests
     /// too (#291). A case costs a thousand times one without a database, so they grow with the square
     /// root: 4096 (a pull request, 16 times the 256 of proptest) means 4 times `cases`, 500 000 (the
-    /// nightly run) 44 times.
-    pub(crate) fn database_cases(cases: u32) -> ProptestConfig {
+    /// nightly run) 44 times. Only [`database_proptest`] keeps to it.
+    fn database_cases(cases: u32) -> ProptestConfig {
         let config = ProptestConfig::default();
         ProptestConfig {
             cases: scaled(cases, config.cases),
             ..config
         }
+    }
+
+    /// `proptest!` for tests that open a database for every case, with the number of cases of
+    /// [`database_cases`]. `proptest!` itself puts `PROPTEST_CASES` over whatever its configuration
+    /// says, so such a test ran 4096 cases on every pull request and 500 000 at night (#372).
+    macro_rules! database_proptest {
+        (
+            #![cases($cases:expr)]
+            $(
+                $(#[$meta:meta])*
+                fn $name:ident($($parm:pat in $strategy:expr),+ $(,)?) $body:block
+            )+
+        ) => {
+            $(
+                $(#[$meta])*
+                fn $name() {
+                    $crate::tests::run_database_cases(
+                        $cases,
+                        concat!(module_path!(), "::", stringify!($name)),
+                        file!(),
+                        &($($strategy,)+),
+                        |($($parm,)+)| {
+                            $body
+                            Ok(())
+                        },
+                    );
+                }
+            )+
+        };
+    }
+    pub(crate) use database_proptest;
+
+    /// What [`database_proptest`] does; `name` and `file` are for the message and the seeds of a failure.
+    pub(crate) fn run_database_cases<S: Strategy>(
+        cases: u32,
+        name: &'static str,
+        file: &'static str,
+        strategy: &S,
+        body: impl Fn(S::Value) -> TestCaseResult,
+    ) {
+        let mut runner = TestRunner::new(ProptestConfig {
+            test_name: Some(name),
+            source_file: Some(file),
+            ..database_cases(cases)
+        });
+        let result = runner.run(strategy, body);
+        assert!(result.is_ok(), "{}\n{runner}", result.unwrap_err());
     }
 
     /// `cases` times the square root of `wanted` / 256, at least `cases`.
@@ -353,6 +407,65 @@ pub(crate) mod tests {
         assert_eq!(scaled(u32::MAX, 4096), u32::MAX);
         let config = database_cases(24);
         assert_eq!(config.cases, scaled(24, ProptestConfig::default().cases));
+    }
+
+    /// Names the file in which [`counts_its_cases`] leaves a byte per case.
+    const COUNT_FILE: &str = "STUFFCLOUD_TEST_COUNT_FILE";
+
+    database_proptest! {
+        #![cases(3)]
+
+        /// Does something only when the test below runs it.
+        #[test]
+        fn counts_its_cases(_case in any::<bool>()) {
+            if let Some(file) = env::var_os(COUNT_FILE) {
+                let mut file = fs::OpenOptions::new().create(true).append(true).open(file).unwrap();
+                file.write_all(b".").unwrap();
+            }
+        }
+    }
+
+    /// #372: the number of cases that really run, not the one of a configuration, in a process of its own
+    /// because the environment belongs to the whole process.
+    #[test]
+    fn the_environment_does_not_lift_the_limit_of_a_database_property_test() {
+        for (wanted, expected) in [("1", 3), ("256", 3), ("4096", 12), ("500000", 132)] {
+            let dir = tempfile::tempdir().unwrap();
+            let file = dir.path().join("cases");
+            let output = Command::new(env::current_exe().unwrap())
+                .args(["--exact", "tests::counts_its_cases"])
+                .env("PROPTEST_CASES", wanted)
+                .env(COUNT_FILE, &file)
+                .output()
+                .unwrap();
+            assert!(output.status.success(), "{output:?}");
+            assert_eq!(fs::read(&file).unwrap().len(), expected, "{wanted}");
+        }
+    }
+
+    /// Every property test of this crate opens a database for every case, but for one that only hashes. A
+    /// new one that uses `proptest!` would run without the limit.
+    #[test]
+    fn the_property_tests_that_open_a_database_have_the_limit() {
+        let mut plain = Vec::new();
+        let mut limited = Vec::new();
+        for entry in fs::read_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("src")).unwrap() {
+            let entry = entry.unwrap();
+            let text = fs::read_to_string(entry.path()).unwrap();
+            assert!(
+                !text.contains(concat!("#![proptest", "_config(")),
+                "{entry:?}"
+            );
+            for line in text.lines().map(str::trim) {
+                if line.ends_with("database_proptest! {") {
+                    limited.push(entry.file_name());
+                } else if line.ends_with(concat!("proptest", "! {")) {
+                    plain.push(entry.file_name().into_string().unwrap());
+                }
+            }
+        }
+        assert_eq!(plain, ["second_factor_tests.rs"]);
+        assert!(limited.len() > 1, "{limited:?}");
     }
 
     #[test]

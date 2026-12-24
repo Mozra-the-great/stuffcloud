@@ -313,8 +313,8 @@ fn made() -> impl Strategy<Value = Made> {
         })
 }
 
-proptest! {
-    #![proptest_config(ProptestConfig::with_cases(64))]
+crate::tests::database_proptest! {
+    #![cases(64)]
 
     /// The pages of any filter are, put together, the rows that a plain reading of the rules chooses,
     /// whatever the size of a page and of the stretch it looks at.

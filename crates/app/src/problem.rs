@@ -550,7 +550,7 @@ mod tests {
 
     use super::*;
 
-    const ALL: [ProblemKind; 36] = [
+    const ALL: [ProblemKind; 37] = [
         ProblemKind::BadRequest,
         ProblemKind::MalformedBody,
         ProblemKind::Unauthenticated,

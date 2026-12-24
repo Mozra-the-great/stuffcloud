@@ -93,6 +93,9 @@ jobs:
       fail-fast: false
       matrix:
         shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
+    # The files of the tests lie in memory, because each commit of a database waits for the disk (ci.yml, job `test`).
+    env:
+      CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER: env TMPDIR=/dev/shm
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -293,8 +296,10 @@ jobs:
       # The ones of `db` are unit tests and open a database for every case: 44 times the cases that
       # each of them names, about 1 000 for most (`database_proptest` in crates/db/src/lib.rs scales the
       # variable down). The other unit tests of the crate run along.
+      # The databases lie in memory, because each commit waits for the disk (ci.yml, job `test`).
       - name: Property tests of the store, about 1 000 databases each
         env:
+          CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER: env TMPDIR=/dev/shm
           PROPTEST_CASES: '500000'
         run: cargo test -p stuffcloud-db --lib --all-features --locked --release
 
@@ -325,6 +330,8 @@ jobs:
       - name: Install beta
         run: rustup toolchain install beta --profile minimal --component clippy
       - name: Tests and lints on beta
+        env:
+          CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER: env TMPDIR=/dev/shm # ci.yml, job `test`
         run: |
           cargo +beta test --workspace --all-targets --all-features --locked
           cargo +beta clippy --workspace --all-targets --all-features --locked --keep-going -- -D warnings

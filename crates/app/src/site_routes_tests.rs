@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use axum::http::StatusCode;
 use proptest::prelude::*;
 use stuffcloud_core::Subdomain;
 use stuffcloud_core::hosting::Visibility;
@@ -155,9 +156,14 @@ fn files(bases: &[(&str, &[&str])]) -> Files {
 }
 
 fn pass(disk: &dyn Disk, root: &Path, wanted: &Routes) -> Standing {
+    pass_with(disk, root, wanted, true)
+}
+
+fn pass_with(disk: &dyn Disk, root: &Path, wanted: &Routes, locked: bool) -> Standing {
     Pass {
         disk,
         root,
+        locked,
         standing: Standing::default(),
     }
     .run(wanted)
@@ -432,6 +438,25 @@ proptest! {
         let mut after = disk.files();
         after.retain(|_, files| !files.is_empty());
         prop_assert_eq!(after, wanted);
+    }
+
+    /// #492: without the lock files only go, whatever is wanted, and what is missing is counted.
+    #[test]
+    fn without_the_lock_files_only_go(found in some_files(), wanted in some_files()) {
+        let (before, wanted) = (of_sites(&found), one_each(&wanted));
+        let disk = Memory::new(before.clone(), |_, _| false);
+        let standing = pass_with(&disk, Path::new(ROOT), &wanted, false);
+        let nothing = BTreeSet::new();
+        let of = |files: &Files| files.get(BASE).unwrap_or(&nothing).clone();
+        for files in disk.history.lock().unwrap().iter() {
+            prop_assert!(files.keys().eq(before.keys()));
+            prop_assert!(of(files).is_subset(&of(&before)));
+        }
+        let stays: BTreeSet<String> = of(&before).intersection(&of(&wanted)).cloned().collect();
+        prop_assert_eq!(of(&disk.files()), stays.clone());
+        prop_assert_eq!(standing.left_open, BTreeSet::new());
+        prop_assert_eq!(standing.missing, of(&wanted).difference(&stays).count());
+        prop_assert_eq!(standing.error, None);
     }
 
     #[test]
@@ -788,18 +813,80 @@ fn the_lock_is_waited_for_but_not_for_ever() {
     let (sender, receiver) = std::sync::mpsc::channel();
     let contested = path.clone();
     let _waiter = std::thread::spawn(move || {
-        sender.send(locked(&contested, Duration::from_millis(50)).is_none())
+        sender.send(locked(&contested, Duration::from_millis(50)).map(drop))
     });
-    assert_eq!(receiver.recv_timeout(Duration::from_secs(10)), Ok(true));
+    assert_eq!(
+        receiver.recv_timeout(Duration::from_secs(10)),
+        Ok(Err(LOCK_HELD.to_owned()))
+    );
     assert!(start.elapsed() >= Duration::from_millis(50));
     std::thread::scope(|scope| {
-        let waiting = scope.spawn(|| locked(&path, long).is_some());
+        let waiting = scope.spawn(|| locked(&path, long).is_ok());
         std::thread::sleep(Duration::from_millis(30));
         drop(held);
         assert!(waiting.join().unwrap());
     });
-    // Without a place for the lock, a site has to go all the same.
-    assert!(locked(&dir.path().join("missing/lock"), long).is_none());
+    let reason = locked(&dir.path().join("missing/lock"), long).unwrap_err();
+    assert!(
+        reason.starts_with("the lock of the routes cannot be had: "),
+        "{reason}"
+    );
+}
+
+/// #492: whoever has the lock may have read the database before a site was taken away. A pass without the lock takes
+/// the site away all the same, promises nothing, and opens nothing. The next one with the lock is right again.
+#[tokio::test]
+async fn without_the_lock_a_site_goes_and_nobody_is_told_that_it_is_done() {
+    let scene = Scene::new();
+    let lock = scene.dir.path().join("lock");
+    let routes = SiteRoutes {
+        patience: Duration::from_millis(20),
+        ..scene.routes()
+    };
+    let state = crate::state::tests::state().with_site_routes(Arc::new(routes));
+    let ready = async || {
+        crate::health::ready(axum::extract::State(state.clone()))
+            .await
+            .status()
+    };
+    let db = state.database();
+    let alice = db
+        .create_user("alice", UserKind::Person, Role::User, None, 1)
+        .unwrap()
+        .id;
+    put_zone(&db, &public_zone());
+    for name in ["garden", "shed"] {
+        make_site(&db, alice, name);
+    }
+    make_visible(&db, alice, "garden", Visibility::Public);
+    assert!(keep(&state, true).await);
+    let before = files(&[(ZONE, &["garden.public-account", "shed.internal-account"])]);
+    assert_eq!(scene.files(), before);
+    assert_eq!(ready().await, StatusCode::OK);
+
+    let held = locked(&lock, Duration::ZERO).unwrap();
+    let swap = move |db: &Database| {
+        make_visible(db, alice, "garden", Visibility::Internal);
+        make_visible(db, alice, "shed", Visibility::Public);
+        Ok(())
+    };
+    let problem = state.db(swap).await.unwrap_err();
+    assert_eq!(problem.kind(), ProblemKind::StillServed);
+    assert_eq!(problem.body().detail.as_deref(), Some(STILL_SERVED));
+    assert_eq!(scene.files(), files(&[(ZONE, &[])]));
+    let standing = state.site_routes().standing();
+    assert_eq!(standing.unchecked.as_deref(), Some(LOCK_HELD));
+    assert_eq!((standing.left_open.len(), standing.missing), (0, 2));
+    assert_eq!(ready().await, StatusCode::SERVICE_UNAVAILABLE);
+
+    // The other one goes on with what it read before the change.
+    std::fs::write(scene.root().join(ZONE).join("garden.public-account"), "").unwrap();
+    drop(held);
+    assert!(keep(&state, false).await, "it is tried again at once");
+    let after = files(&[(ZONE, &["garden.internal-account", "shed.public-account"])]);
+    assert_eq!(scene.files(), after);
+    assert_eq!(state.site_routes().standing(), Standing::default());
+    assert_eq!(ready().await, StatusCode::OK);
 }
 
 #[test]

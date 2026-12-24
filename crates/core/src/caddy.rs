@@ -377,20 +377,48 @@ fn files(class: SiteClass) -> String {
 }
 
 const EDGE: &str = "
-# To `edge`: <its address for this listener>. It learns the listener from that port and the client from the one
-# address in X-Forwarded-For; every such header of the client is gone by then.
+# To `edge`: <its address for this listener> <the path>. It learns the listener from that port and the client from the
+# one address in X-Forwarded-For; every such header of the client is gone by then. The path is written out, because Caddy
+# compares a cleaned one (`/x/../`, `%2f`, upper case) and would pass on what the client sent. The query stays.
 (stuffcloud_edge) {
 	request_body {
 		max_size 64KB
 	}
+	rewrite * {args[1]}
 	reverse_proxy {args[0]} {
 		header_up X-Forwarded-For {client_ip}
 	}
 }
 ";
 
+/// The routes of `edge`: the name of the matcher, the methods, the path.
+const EDGE_ROUTES: [(&str, &str, &str); 3] = [
+    ("report", "GET POST", "/.stuffcloud/report"),
+    ("unlock", "POST", "/.stuffcloud/unlock"),
+    ("view", "POST", "/.stuffcloud/view"),
+];
+
+fn edge_routes() -> String {
+    let mut text = String::new();
+    for (name, methods, path) in EDGE_ROUTES {
+        let _ = write!(
+            text,
+            "	@{name} {{
+		method {methods}
+		path {path}
+	}}
+	handle @{name} {{
+		import stuffcloud_edge {{args[0]}} {path}
+	}}
+"
+        );
+    }
+    text
+}
+
 /// The parts of a site that do not depend on its kind.
 fn site_parts() -> String {
+    let edge_routes = edge_routes();
     format!(
         "
 # What comes first on every site: <address of edge>.
@@ -402,21 +430,7 @@ fn site_parts() -> String {
 	}}
 
 	# The routes of `edge`, and nothing else below /.stuffcloud/.
-	@report {{
-		method GET POST
-		path /.stuffcloud/report
-	}}
-	handle @report {{
-		import stuffcloud_edge {{args[0]}}
-	}}
-	@form {{
-		method POST
-		path /.stuffcloud/unlock /.stuffcloud/view
-	}}
-	handle @form {{
-		import stuffcloud_edge {{args[0]}}
-	}}
-
+{edge_routes}
 	# No upload can have such a name.
 	@hidden path_regexp (^|/)\\.
 	handle @hidden {{
@@ -457,7 +471,7 @@ fn site_parts() -> String {
 /// use, so no public certificate authority gives a certificate for it to somebody else (ADR 0051).
 const TUNNEL_NAME: &str = "tunnel.stuffcloud.internal";
 
-/// The certificate of the tunnel listener.
+/// The certificate of the tunnel listener, and the version of TLS on its whole port.
 fn tunnel_tls() -> String {
     format!(
         "
@@ -465,13 +479,21 @@ fn tunnel_tls() -> String {
 # its storage and that signs nothing else. The connector gets the file `root.crt` of it and expects the name below. The
 # listener has two blocks, because the connector asks for this name while `Host` is that of the site:
 #   https://{TUNNEL_NAME}:<port>   import stuffcloud_tunnel_tls, then stuffcloud_sites_tunnel
-#   https://:<port>                              import stuffcloud_sites_tunnel
+#   https://:<port>                              import stuffcloud_tunnel_tls_other, then stuffcloud_sites_tunnel
 (stuffcloud_tunnel_tls) {{
 	tls {{
 		protocols tls1.3
 		issuer internal {{
 			ca stuffcloud-tunnel
 		}}
+	}}
+}}
+
+# For whoever asks for another name, or for none. No certificate comes from here, but Caddy presents one that it has for
+# another listener, and without this it would speak TLS 1.2 there.
+(stuffcloud_tunnel_tls_other) {{
+	tls {{
+		protocols tls1.3
 	}}
 }}
 "

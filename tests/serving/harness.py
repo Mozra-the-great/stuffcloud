@@ -8,6 +8,7 @@ from __future__ import annotations
 import functools
 import http.client
 import http.server
+import json
 import os
 import pathlib
 import random
@@ -21,6 +22,7 @@ import threading
 import time
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass, field
+from typing import Any
 
 REPO = pathlib.Path(__file__).resolve().parents[2]
 SERVING = REPO / "docker/caddy/serving.caddy"
@@ -232,6 +234,30 @@ def free_ports(count: int) -> list[int]:
     raise AssertionError("no free ports")
 
 
+def caddy(arguments: list[str], mounts: list[str], environment: Mapping[str, str] | None = None) -> list[str]:
+    """The command that runs Caddy; `mounts` and `environment` are for the container, if it runs in one."""
+    image = os.environ.get("STUFFCLOUD_CADDY_IMAGE")
+    if image is None:
+        return [os.environ.get("STUFFCLOUD_CADDY", "caddy"), *arguments]
+    options = [part for mount in mounts for part in ("--volume", mount)]
+    options += [part for name, value in (environment or {}).items() for part in ("--env", f"{name}={value}")]
+    return [
+        "docker", "run", "--rm", "--network", "host", "--user", f"{os.getuid()}:{os.getgid()}", "--read-only", "--cap-drop", "ALL",
+        "--security-opt", "no-new-privileges:true", *options, "--entrypoint", "caddy", image, *arguments,
+    ]
+
+
+def adapted(config: pathlib.Path, environment: Mapping[str, str]) -> dict[str, Any]:
+    """What Caddy makes of a Caddyfile, with the files beside it."""
+    arguments = ["adapt", "--adapter", "caddyfile", "--config", str(config)]
+    command = caddy(arguments, [f"{config.parent}:{config.parent}:ro"], environment)
+    done = subprocess.run(command, env={**os.environ, **environment}, capture_output=True, check=False, timeout=60)
+    if done.returncode != 0:
+        raise AssertionError(done.stderr.decode("utf-8", "replace"))
+    made: dict[str, Any] = json.loads(done.stdout)
+    return made
+
+
 @dataclass
 class Stack:
     """Caddy, its stubs and its files. `site` and `file` add to them while it runs."""
@@ -326,22 +352,15 @@ https://{TUNNEL_NAME}:{self.tunnel.port} {{
 	{tunnel}
 }}
 https://:{self.tunnel.port} {{
+	import stuffcloud_tunnel_tls_other
 	{tunnel}
 }}
 {connectors}"""
 
     def _command(self, config: pathlib.Path) -> list[str]:
-        run = ["run", "--adapter", "caddyfile", "--config", str(config)]
-        image = os.environ.get("STUFFCLOUD_CADDY_IMAGE")
-        if image is None:
-            return [os.environ.get("STUFFCLOUD_CADDY", "caddy"), *run]
-        user = f"{os.getuid()}:{os.getgid()}"
-        return [
-            "docker", "run", "--rm", "--network", "host", "--user", user, "--read-only", "--cap-drop", "ALL",
-            "--security-opt", "no-new-privileges:true", "--volume", f"{self.root}:{self.root}:ro",
-            "--volume", f"{self.root / 'data'}:{self.root / 'data'}",
-            "--volume", f"{SERVING}:{SERVING}:ro", "--entrypoint", "caddy", image, *run,
-        ]
+        data = self.root / "data"
+        mounts = [f"{self.root}:{self.root}:ro", f"{data}:{data}", f"{SERVING}:{SERVING}:ro"]
+        return caddy(["run", "--adapter", "caddyfile", "--config", str(config)], mounts)
 
     def _wait(self) -> None:
         deadline = time.monotonic() + 30

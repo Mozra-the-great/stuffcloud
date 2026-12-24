@@ -210,7 +210,7 @@ configuration, and every example uses the RFC 2606 names (`example.com`, `exampl
 - Caddy has two listeners. The **LAN listener** answers the app address and every enabled
   site. The **tunnel listener** is a separate port reachable only by the tunnel connector
   (an internal network, not published on the host); it answers only `public` sites and
-  their `edge` routes. It speaks TLS only, also inside that network, with a certificate of an
+  their `edge` routes. It speaks TLS 1.3 only, also inside that network, with a certificate of an
   authority that Caddy makes and renews itself; the connector trusts that authority and never
   skips the check ([ADR 0051](adr/0051-tls-to-the-tunnel-listener.md)).
 - Whether a request came from the internet is decided by the listener it arrived on,
@@ -672,7 +672,7 @@ DNS provider reference), `zone_reserved_names`, `zone_hosters` (allow-list of ac
 `settings`, `secrets` (write-only secret values, AEAD ciphertext only; section 10.2),
 `audit_log` (resource changes and security events, the value before and after a change of a role or
 state, internal ids only, no IP addresses). Every configurable row has a natural key and an ETag (section
-10.2). Versioned migrations; SQLite WAL; a `StorageBackend`
+10.2). Versioned migrations; SQLite WAL with `synchronous = FULL` (ADR 0001); a `StorageBackend`
 interface (`put/get/delete/list/usage/stat`, and `publish/unpublish` of whole trees): a site lies in
 `<root>/<site base>/<name>/` and is replaced as a whole ([ADR 0048](adr/0048-filesystem-storage.md)).
 
@@ -831,7 +831,7 @@ configuration can be managed as code.
   operation with the API's JSON documents, and a test keeps them in step with the OpenAPI
   document; so do `user list|get|put` and `reset-link` for the accounts of persons and
   `settings get|put|delete <group>` for every settings group (A-09, ADR 0038; `put --managed <true|false>` for the mark of section
-  10.2), `zone list|get|put|delete` for the zones (H-02), and `invitation list|create|revoke` for the invitations.
+  10.2), `zone list|get|put|delete` for the zones (H-02; a command that changes what is served warns when it does not know `STUFFCLOUD_ROUTES_DIR`), and `invitation list|create|revoke` for the invitations.
 
 ### 10.6 Declarative configuration
 - A configuration file (`stuffcloud.yaml`, YAML or JSON, with a `version` field) lists the
@@ -1147,7 +1147,7 @@ Test layers and what each must cover:
 - **Listener tests** (hosting): on the tunnel listener the app address, internal sites
   and unknown names give the same response; forged `Host`, `X-Forwarded-*` and tunnel
   headers on the LAN listener never make a request count as coming from the internet. Plain HTTP
-  on the tunnel listener is refused, and a certificate of an authority the connector does not know
+  on the tunnel listener is refused, an older TLS version too for every name, and a certificate of an authority the connector does not know
   ends the connection.
 - **Edge tests**: the public routes in isolation, with hostile `Host`, cookie and
   header combinations; the response headers (CSP, `nosniff`, COOP, `noindex`)

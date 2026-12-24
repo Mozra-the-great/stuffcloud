@@ -130,3 +130,11 @@ the disk knows it.
 - **Back to "draft"** only after a publish that returned an error other than `DraftNotFound`, while the task still holds the state. When the
   storage itself has failed (`Io`, `Full`), the state stays "publishing" and the publish is repeated later: the error may have come after the
   swap.
+
+## Addendum: the path that `edge` gets (2026-12-24, #492)
+
+The table above says which paths reach `edge`. Caddy compares a cleaned path, without regard to upper case, `%2f` or `/x/../`, but it passed on the one
+of the client. So `edge` got `/authorize%2f..%2f.stuffcloud/report` as it was, and a server that reads such a path in another way could have
+found another route in it. Now Caddy writes the path out before it passes the request on: `edge` gets exactly `/.stuffcloud/report`, `/.stuffcloud/unlock`
+or `/.stuffcloud/view`, with the query of the client. `/authorize` was a fixed path before; the path of the visitor is in `X-Forwarded-Uri`, unchanged, and is
+data there, not a route.

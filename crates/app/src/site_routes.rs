@@ -11,6 +11,9 @@
 //! A write therefore says "done" only when a site that it takes away is gone. A crash before that leaves the old
 //! state until the next start, and nobody was told otherwise.
 //!
+//! Processes take turns with a lock. A pass that does not get it takes files away and makes none, and it counts as
+//! not checked: whoever has the lock may have read the database before the change, and open a site again.
+//!
 //! Each file stands for itself: one that cannot be removed or made does not hold up the others, and taking
 //! away needs no space on the disk. Only names that Caddy would look up are touched
 //! ([`is_site_base`], [`is_route_file`]), so a wrong directory in the configuration loses nothing.
@@ -127,7 +130,8 @@ impl Disk for RealDisk {
 /// How the routes compare with the database after a pass.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Standing {
-    /// Why it is not known what is still served: the database or a directory cannot be read.
+    /// Why it is not known what is still served: the database or a directory cannot be read, or another process has the
+    /// lock.
     pub unchecked: Option<String>,
     /// Files that have to go and are still there, below the directory of the routes.
     pub left_open: BTreeSet<PathBuf>,
@@ -165,6 +169,9 @@ impl Standing {
 struct Pass<'a> {
     disk: &'a dyn Disk,
     root: &'a Path,
+    /// Whether this pass has the lock. Without it files only go: what the database said may be old by now, and a file
+    /// that is made or renamed could bring a site back that another process has just taken away.
+    locked: bool,
     standing: Standing,
 }
 
@@ -275,7 +282,9 @@ impl Pass<'_> {
         let directory = PathBuf::from(&base.name);
         for change in &mut base.changes {
             let mut extra = std::mem::take(&mut change.extra).into_iter().peekable();
-            if let (Some(from), Some(to)) = (extra.peek(), &change.missing) {
+            if self.locked
+                && let (Some(from), Some(to)) = (extra.peek(), &change.missing)
+            {
                 let (from, to) = (directory.join(from), directory.join(to));
                 match self.disk.rename(&self.root.join(from), &self.root.join(to)) {
                     Ok(()) => {
@@ -308,6 +317,11 @@ impl Pass<'_> {
             .iter()
             .filter_map(|change| change.missing.as_ref())
             .collect();
+        if !self.locked {
+            // An empty directory stays too: whoever has the lock may be about to use it.
+            self.standing.missing = self.standing.missing.saturating_add(files.len());
+            return;
+        }
         let directory = self.root.join(&base.name);
         if files.is_empty() {
             // Only after a file of ours went: an empty directory with a strange name may be somebody else's.
@@ -347,6 +361,8 @@ pub struct SiteRoutes {
     directory: Option<PathBuf>,
     /// Held during a pass, so that two processes do not work against each other.
     lock_file: PathBuf,
+    /// How long a pass waits for it.
+    patience: Duration,
     disk: Box<dyn Disk>,
     /// One pass at a time in this process.
     turn: Mutex<()>,
@@ -364,23 +380,28 @@ fn unpoisoned<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// The lock of the routes, or `None` when there is none to be had: the disk is full, or another process holds it
-/// too long. A site has to go in that case too, and the next pass mends what two of them did at once.
-fn locked(path: &Path, patience: Duration) -> Option<File> {
+/// The lock of the routes, or why there is none to be had: the disk is full, or another process holds it too long.
+fn locked(path: &Path, patience: Duration) -> Result<File, String> {
+    let failed = |error: io::Error| format!("the lock of the routes cannot be had: {error}");
     let mut options = File::options();
     let _same = options.write(true).create(true).truncate(false);
-    let file = options.open(path).ok()?;
+    let file = options.open(path).map_err(failed)?;
     let start = Instant::now();
     loop {
         match file.try_lock() {
-            Ok(()) => return Some(file),
+            Ok(()) => return Ok(file),
             Err(TryLockError::WouldBlock) if patience.checked_sub(start.elapsed()).is_some() => {
                 std::thread::sleep(Duration::from_millis(10));
             }
-            Err(_) => return None,
+            Err(TryLockError::WouldBlock) => return Err(LOCK_HELD.to_owned()),
+            Err(TryLockError::Error(error)) => return Err(failed(error)),
         }
     }
 }
+
+/// Why it is not known what is served when another process has the lock.
+const LOCK_HELD: &str =
+    "another process holds the lock of the routes and may open a site again that was taken away";
 
 impl SiteRoutes {
     /// The routes in `directory`, or none at all; `lock_file` is made when it is not there.
@@ -389,6 +410,7 @@ impl SiteRoutes {
         Self {
             directory,
             lock_file,
+            patience: LOCK_PATIENCE,
             disk: Box::new(RealDisk),
             turn: Mutex::new(()),
             standing: Mutex::default(),
@@ -454,20 +476,25 @@ impl SiteRoutes {
     fn compare(&self, db: &Database) -> Option<(Standing, bool)> {
         let root = self.directory.as_ref()?;
         let _turn = unpoisoned(&self.turn);
-        let _lock = locked(&self.lock_file, LOCK_PATIENCE);
+        let lock = locked(&self.lock_file, self.patience);
         // Read with the lock: whoever comes last has seen every write that came before.
-        let standing = self.pass(root, db.routes());
+        let mut standing = self.pass(root, db.routes(), lock.is_ok());
+        if let Err(reason) = &lock {
+            // What has to go is gone for now. Nobody can promise that it stays so, so nobody gets a success.
+            let _first = standing.unchecked.get_or_insert_with(|| reason.clone());
+        }
         let _line = self.report(&standing);
         let before = std::mem::replace(&mut *unpoisoned(&self.standing), standing.clone());
         let worse = standing.worse_than(&before);
         Some((standing, worse))
     }
 
-    fn pass(&self, root: &Path, wanted: Result<Routes, DbError>) -> Standing {
+    fn pass(&self, root: &Path, wanted: Result<Routes, DbError>, locked: bool) -> Standing {
         match wanted {
             Ok(wanted) => Pass {
                 disk: &*self.disk,
                 root,
+                locked,
                 standing: Standing::default(),
             }
             .run(&wanted),

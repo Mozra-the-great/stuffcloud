@@ -431,12 +431,14 @@
 	file_server
 }
 
-# To `edge`: <its address for this listener>. It learns the listener from that port and the client from the one
-# address in X-Forwarded-For; every such header of the client is gone by then.
+# To `edge`: <its address for this listener> <the path>. It learns the listener from that port and the client from the
+# one address in X-Forwarded-For; every such header of the client is gone by then. The path is written out, because Caddy
+# compares a cleaned one (`/x/../`, `%2f`, upper case) and would pass on what the client sent. The query stays.
 (stuffcloud_edge) {
 	request_body {
 		max_size 64KB
 	}
+	rewrite * {args[1]}
 	reverse_proxy {args[0]} {
 		header_up X-Forwarded-For {client_ip}
 	}
@@ -446,13 +448,21 @@
 # its storage and that signs nothing else. The connector gets the file `root.crt` of it and expects the name below. The
 # listener has two blocks, because the connector asks for this name while `Host` is that of the site:
 #   https://tunnel.stuffcloud.internal:<port>   import stuffcloud_tunnel_tls, then stuffcloud_sites_tunnel
-#   https://:<port>                              import stuffcloud_sites_tunnel
+#   https://:<port>                              import stuffcloud_tunnel_tls_other, then stuffcloud_sites_tunnel
 (stuffcloud_tunnel_tls) {
 	tls {
 		protocols tls1.3
 		issuer internal {
 			ca stuffcloud-tunnel
 		}
+	}
+}
+
+# For whoever asks for another name, or for none. No certificate comes from here, but Caddy presents one that it has for
+# another listener, and without this it would speak TLS 1.2 there.
+(stuffcloud_tunnel_tls_other) {
+	tls {
+		protocols tls1.3
 	}
 }
 
@@ -470,14 +480,21 @@
 		path /.stuffcloud/report
 	}
 	handle @report {
-		import stuffcloud_edge {args[0]}
+		import stuffcloud_edge {args[0]} /.stuffcloud/report
 	}
-	@form {
+	@unlock {
 		method POST
-		path /.stuffcloud/unlock /.stuffcloud/view
+		path /.stuffcloud/unlock
 	}
-	handle @form {
-		import stuffcloud_edge {args[0]}
+	handle @unlock {
+		import stuffcloud_edge {args[0]} /.stuffcloud/unlock
+	}
+	@view {
+		method POST
+		path /.stuffcloud/view
+	}
+	handle @view {
+		import stuffcloud_edge {args[0]} /.stuffcloud/view
 	}
 
 	# No upload can have such a name.

@@ -1,7 +1,7 @@
 //! The SQLite database of stuffcloud (SPEC 9, ADR 0001 addendum "SQLite driver").
 //!
 //! - [`Database::open`] opens (or creates) the database file in WAL mode with foreign keys
-//!   on, a busy timeout and `trusted_schema` off, and checks that WAL is really active.
+//!   on, `synchronous = FULL`, a busy timeout and `trusted_schema` off, and checks that WAL is really active.
 //! - [`migrate`] holds the versioned migrations and their runner.
 //! - [`store`] is the resource store behind the API conventions of ADR 0010 (idempotent
 //!   create-or-replace, strong entity tags, preconditions, dry runs, audit rows) and the
@@ -273,9 +273,11 @@ impl Database {
         conn.busy_timeout(BUSY_TIMEOUT)?;
         enable_wal(&conn)?;
         files::tighten(path);
+        // FULL: a commit is on the disk when it returns. With NORMAL the last ones could be lost when the machine goes
+        // down, and a site that somebody switched off would be public again (ADR 0050, ADR 0001 addendum).
         conn.execute_batch(
             "PRAGMA foreign_keys = ON;
-             PRAGMA synchronous = NORMAL;
+             PRAGMA synchronous = FULL;
              PRAGMA trusted_schema = OFF;",
         )?;
         // What is deleted or replaced is overwritten with zeros instead of staying in the file.
@@ -510,7 +512,7 @@ pub(crate) mod tests {
         let synchronous: i64 = conn
             .query_row("PRAGMA synchronous", [], |row| row.get(0))
             .unwrap();
-        assert_eq!(synchronous, 1, "NORMAL");
+        assert_eq!(synchronous, 2, "FULL");
     }
 
     #[test]

@@ -1,6 +1,6 @@
 # ADR 0050: The routes of the sites follow the database
 
-- Status: Accepted
+- Status: Accepted (without the lock: addendum 2026-12-24)
 - Date: 2026-12-24
 - Decided in: issue [#47](https://github.com/Mozra-the-great/stuffcloud/issues/47) (H-03). Supersedes decision 6 of
   [ADR 0049](0049-how-caddy-learns-which-sites-exist.md) (the order of the steps) and decides its open point "when `app` compares".
@@ -100,3 +100,17 @@ What a visitor gets while something goes wrong:
 - Code: `crates/app/src/site_routes.rs` (the pass), `crates/db/src/routes.rs` (what should be there, the hooks), `crates/core/src/site_route.rs`
   (the names and the order), `crates/core/src/caddy.rs` (decision 10).
 - SPEC sections 4, 5.2 and 11; [hosting.md](../security/hosting.md) ZT-06.
+
+## Addendum: without the lock, and the committed row (2026-12-24, #492)
+
+- **A pass without the lock (point 9) takes files away and makes none,** not even by renaming one. What it read may be old, and a file it makes
+  could bring a site back that the other process has just taken away. So a site that changes its kind meanwhile is offline until the next pass.
+- **It is no success either.** The process with the lock may have read the database before the change and make the file again. So it is
+  not known what is served, as when a directory cannot be read (point 4): the request answers `503` `still-served`, `GET /readyz` answers `503`, a
+  host command fails, and the log names the lock. `app` tries again every five seconds, and the first pass with the lock makes everything right.
+  The same holds when the lock file cannot be opened: nobody knows then whether another process works.
+- **The committed row can only be the memory of what has to happen (point 1) when it outlasts a power failure.** The files do, they are
+  synced. The database does since this addendum: `synchronous = FULL`
+  ([ADR 0001](0001-stack.md), "Addendum: a commit outlasts a power failure").
+- **A host command without `STUFFCLOUD_ROUTES_DIR` warns** when it changed a zone or a site, or found it as it should be: it changed the
+  database only. It does not fail, because an instance may serve no sites.

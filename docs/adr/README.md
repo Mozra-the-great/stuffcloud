@@ -9,7 +9,7 @@ stuffcloud is, an ADR says *why* a core choice was made and what it costs.
 
 | ADR | Title | Status | Date |
 |---|---|---|---|
-| [0001](0001-stack.md) | Stack: Rust backend, Svelte/Vite SPA frontend | Accepted (SQLite driver: rusqlite, addendum 2026-11-19) | 2026-11-14 |
+| [0001](0001-stack.md) | Stack: Rust backend, Svelte/Vite SPA frontend | Accepted (SQLite driver: rusqlite, addendum 2026-11-19; `synchronous = FULL`, addendum 2026-12-24) | 2026-11-14 |
 | [0002](0002-static-hosting-and-origin-isolation.md) | Static-only hosting and origin isolation | Partly superseded by ADR 0009 (sessions and CSRF: addendum 2026-11-19) | 2026-11-05 |
 | [0003](0003-storage-abstraction.md) | Storage abstraction with a filesystem default | Accepted (the trait, the layout: ADR 0048) | 2026-11-05 |
 | [0004](0004-client-side-tools.md) | Client-side-first tool execution and asset loading | Accepted | 2026-11-05 |
@@ -58,7 +58,7 @@ stuffcloud is, an ADR says *why* a core choice was made and what it costs.
 | [0047](0047-zones-and-names-of-sites.md) | Zones and the names of sites: a table with a unique site base, writes that would strand sites are refused with their list, a chosen name is held for 90 days | Partly superseded by ADR 0052 (decision 10 for service accounts, the release of a former address of the app) and ADR 0053 (one limit for every account) (former addresses of the app, limit per account, releasing a held name: addendum 2026-12-24) | 2026-12-24 |
 | [0048](0048-filesystem-storage.md) | How sites lie on the disk, and how one is replaced | Accepted (a discard after a failed publish, how to look for leftovers, something foreign in the place of a site: addenda 2026-12-24) | 2026-12-24 |
 | [0049](0049-how-caddy-learns-which-sites-exist.md) | One generated Caddy configuration for every instance; one empty file per site says that it is served, to whom and how, read at every request; plain HTTP from the tunnel connector | Partly superseded by ADR 0050 (decision 6, the order of the steps) and ADR 0051 (decision 8, plain HTTP from the tunnel connector); the steps of a publish and its states: addenda 2026-12-24 | 2026-12-24 |
-| [0050](0050-routes-follow-the-database.md) | The routes of the sites follow the database: commit first, then the files, then the answer; one pass that compares everything, closing before opening; a site that stays is a 503 and an instance that is not ready | Accepted | 2026-12-24 |
+| [0050](0050-routes-follow-the-database.md) | The routes of the sites follow the database: commit first, then the files, then the answer; one pass that compares everything, closing before opening; a site that stays is a 503 and an instance that is not ready | Accepted (without the lock files only go: addendum) | 2026-12-24 |
 | [0051](0051-tls-to-the-tunnel-listener.md) | TLS from the tunnel connector to Caddy: the listener speaks nothing else, the certificate comes from an authority of Caddy's own under a fixed `.internal` name, the connector gets its root as one file and always verifies | Accepted | 2026-12-24 |
 | [0052](0052-what-stays-of-a-service-account-and-of-a-former-app-address.md) | A service account with sites is not deleted; an admin can release a former address of the app before its time, after a confirmation of its own | Accepted | 2026-12-24 |
 | [0053](0053-limits-of-one-account.md) | An admin can give one account a limit of its own for sites, more or less than the instance says; it deletes nothing | Accepted | 2026-12-24 |

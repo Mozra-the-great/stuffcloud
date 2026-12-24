@@ -91,5 +91,6 @@ https://tunnel.stuffcloud.internal:8090 {
 }
 
 https://:8090 {
+	import stuffcloud_tunnel_tls_other
 	import stuffcloud_sites_tunnel /srv/sites /srv/routes edge:8002
 }

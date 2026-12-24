@@ -56,7 +56,7 @@ flowchart LR
 
 | Boundary | Rule |
 |---|---|
-| B1, B2 | Everything is hostile. Only public sites and their `edge` routes answer. The app address is not configured here. |
+| B1, B2 | Everything is hostile. Only public sites and their `edge` routes answer. The app address is not configured here. B2 is TLS and the connector checks the certificate (ZT-12). |
 | B3 | Hostile too: the LAN holds phones, guests and browsers that run foreign pages. |
 | B4 | `edge` treats every header and body as hostile. It learns the listener from **the port Caddy connects to** (one port per listener), never from a header. |
 | B5 | Only the LAN listener has this route. |
@@ -115,6 +115,7 @@ flowchart LR
 | ZT-09 Visibility change | public to internal: the site stays reachable or cached. internal to public: something private goes online. | To internal: takes effect with the next request, without restart. The database changes first, then `app` renames the route file, or removes it when that fails, so the site is offline and not public. When it can do neither, the site may stay public: the request answers `503` `still-served`, `/readyz` answers `503`, and `app` tries again until the file is gone ([ADR 0050](../adr/0050-routes-follow-the-database.md)). To public: `may_host` is checked again, and UI, API and CLI need an explicit value, never a default. | #46, #47, #58 | Switch in both directions under load; a failed rename takes the site offline; a file that cannot be removed gives `503` `still-served` and an instance that is not ready, and is tried again |
 | ZT-10 Anonymous content on the internet | An anonymous client gets a public site by a detour (create, switch, API, CLI). | Owner answer SF10: **anonymous content is never public**, in any zone. Internet-reachable content always has an account behind it. One function decides (`core::hosting::may_host`). As a second lock, publishing to the tunnel listener refuses a site without an owner. | #47, #54, #61 | Policy matrix; a database row forced to "public, no owner" is not served |
 | ZT-11 A site named like another host | A site takes a name of the app, of a service, or of a nested zone. | Section 5. | #46 | One test per layer |
+| ZT-12 A third party between connector and Caddy | Another container in their network reads the requests of visitors, with the password or the cookie of a protected site, or answers in the place of Caddy. | The tunnel listener speaks TLS only. Its certificate comes from an authority that Caddy keeps for this alone; the connector trusts it, gets its root certificate and no key, and never skips the check ([ADR 0051](../adr/0051-tls-to-the-tunnel-listener.md)). Who may connect at all is a matter of the network: the listener answers public sites only. | #47 | Plain HTTP, another authority, another name and an older TLS version are refused; a renewal and a new start keep the root |
 
 ### 4.3 Accepted residual risks
 

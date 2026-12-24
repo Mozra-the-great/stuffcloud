@@ -442,6 +442,20 @@
 	}
 }
 
+# The certificate that the tunnel connector checks (ADR 0051), from a certificate authority of its own that Caddy keeps in
+# its storage and that signs nothing else. The connector gets the file `root.crt` of it and expects the name below. The
+# listener has two blocks, because the connector asks for this name while `Host` is that of the site:
+#   https://tunnel.stuffcloud.internal:<port>   import stuffcloud_tunnel_tls, then stuffcloud_sites_tunnel
+#   https://:<port>                              import stuffcloud_sites_tunnel
+(stuffcloud_tunnel_tls) {
+	tls {
+		protocols tls1.3
+		issuer internal {
+			ca stuffcloud-tunnel
+		}
+	}
+}
+
 # What comes first on every site: <address of edge>.
 (stuffcloud_site_first) {
 	# ADR 0032. The browser sends this header for the script of a service worker, and pages cannot set it.

@@ -108,7 +108,8 @@ Components
   change before it answers, at its start and every minute; a site that it cannot take down is an error for whoever asked and makes
   the instance not ready ([ADR 0050](adr/0050-routes-follow-the-database.md)).
 - **cloudflared**: connects **only** to the tunnel listener, so only public sites are
-  reachable through it. The app address is never routed through the tunnel.
+  reachable through it. The app address is never routed through the tunnel. It talks TLS to that
+  listener and verifies its certificate ([ADR 0051](adr/0051-tls-to-the-tunnel-listener.md)).
 - **Jobs**: in-process scheduler in `app` for expiry cleanup, reminders, reports.
 - **Deployment**: Docker Compose (app, edge, Caddy, cloudflared) in an LXC/VM on
   Proxmox; images published to GHCR; Ansible role in `homelab-infra` later.
@@ -208,7 +209,9 @@ configuration, and every example uses the RFC 2606 names (`example.com`, `exampl
 - Caddy has two listeners. The **LAN listener** answers the app address and every enabled
   site. The **tunnel listener** is a separate port reachable only by the tunnel connector
   (an internal network, not published on the host); it answers only `public` sites and
-  their `edge` routes.
+  their `edge` routes. It speaks TLS only, also inside that network, with a certificate of an
+  authority that Caddy makes and renews itself; the connector trusts that authority and never
+  skips the check ([ADR 0051](adr/0051-tls-to-the-tunnel-listener.md)).
 - Whether a request came from the internet is decided by the listener it arrived on,
   **never by a header** (`Host`, `X-Forwarded-*`, `Forwarded`, tunnel headers). On the
   tunnel listener an internal site, the app address and an unknown name get the same
@@ -1126,7 +1129,9 @@ Test layers and what each must cover:
   tests use only reserved names, with a failing fixture per rule.
 - **Listener tests** (hosting): on the tunnel listener the app address, internal sites
   and unknown names give the same response; forged `Host`, `X-Forwarded-*` and tunnel
-  headers on the LAN listener never make a request count as coming from the internet.
+  headers on the LAN listener never make a request count as coming from the internet. Plain HTTP
+  on the tunnel listener is refused, and a certificate of an authority the connector does not know
+  ends the connection.
 - **Edge tests**: the public routes in isolation, with hostile `Host`, cookie and
   header combinations; the response headers (CSP, `nosniff`, COOP, `noindex`)
   asserted for every kind of hosted content.

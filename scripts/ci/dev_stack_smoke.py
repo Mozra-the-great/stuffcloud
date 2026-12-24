@@ -19,8 +19,10 @@ script, no DNS or hosts entry needed):
   the probes of `app` are not reachable from outside
 - the three made-up sites answer, the site base itself and other names do not
 - a cookie set on the app origin is not sent to a site origin (acceptance criterion of F-04)
-- the tunnel listener (inside the container, it is not published) serves `public.<site base>`
-  and answers every other name exactly like a name that does not exist (ADR 0009)
+- the tunnel listener (from the container `connector`, it is not published) serves `public.<site base>`
+  and answers every other name exactly like a name that does not exist (ADR 0009); it refuses plain
+  HTTP, its certificate is refused by a client that does not know its authority, and the connector has the
+  certificate of that authority and nothing else of Caddy's storage (ADR 0051)
 - Mailpit takes a message over SMTP and shows it through the Caddy route
 - the password reset mail (A-10): an account registers (the dev bootstrap file opens sign-up), asks
   for a reset link by e-mail, the mail arrives in Mailpit in German with a link that redeems
@@ -105,12 +107,22 @@ def check(name: str, ok: bool, detail: str = "") -> None:
         FAILURES.append(name)
 
 
+TUNNEL_ORIGIN = "https://tunnel.stuffcloud.internal:8090"
+
+
+def in_connector(*command: str) -> subprocess.CompletedProcess[str]:
+    """A command in the container that stands in for the tunnel connector."""
+    return subprocess.run(
+        ["docker", "compose", "-f", COMPOSE_FILE, "exec", "-T", "connector", *command],
+        check=False, capture_output=True, text=True, timeout=60,
+    )
+
+
 def tunnel(host: str, path: str = "/") -> str:
     """Raw HTTP answer (status line, headers, body, without Date) of the tunnel listener."""
-    done = subprocess.run(
-        ["docker", "compose", "-f", COMPOSE_FILE, "exec", "-T", "caddy",
-         "curl", "--silent", "--include", "--header", f"Host: {host}", f"http://127.0.0.1:8090{path}"],
-        check=False, capture_output=True, text=True, timeout=60,
+    done = in_connector(
+        "curl", "--silent", "--show-error", "--include", "--http1.1", "--cacert", "/etc/connector/root.crt",
+        "--connect-to", "::caddy:8090", "--header", f"Host: {host}", TUNNEL_ORIGIN + path,
     )
     if done.returncode != 0:
         raise RuntimeError(f"docker compose exec failed: {done.stderr.strip()}")
@@ -312,6 +324,13 @@ def tunnel_listener() -> None:
     check("tunnel does not route the API", "200" not in api_status, api_status)
     helper_status = tunnel(f"public.{SITES_BASE}", "/__dev/echo-cookie").split("\n", 1)[0]
     check("tunnel does not offer dev helpers", "200" not in helper_status, helper_status)
+    plain = in_connector("curl", "--silent", "--include", "--header", f"Host: public.{SITES_BASE}", "http://caddy:8090/")
+    check("tunnel refuses plain HTTP", " 400 " in plain.stdout.split("\n", 1)[0] and "Public site" not in plain.stdout, plain.stdout[:200])
+    stranger = in_connector("curl", "--silent", "--show-error", "--connect-to", "::caddy:8090", TUNNEL_ORIGIN)
+    # 60: the certificate could not be verified.
+    check("the certificate of the tunnel listener is unknown to everybody else", stranger.returncode == 60, stranger.stderr.strip())
+    given = in_connector("ls", "-A", "/etc/connector", "/data/caddy").stdout.split()
+    check("the connector has the root certificate and no key", given == ["/data/caddy:", "/etc/connector:", "root.crt"], str(given))
 
 
 def mail() -> None:

@@ -21,6 +21,7 @@ pub fn serving() -> String {
         text.push_str(&files(class));
     }
     text.push_str(EDGE);
+    text.push_str(&tunnel_tls());
     text.push_str(&site_parts());
     for listener in [Listener::Lan, Listener::Tunnel] {
         text.push_str(&sites(listener));
@@ -446,6 +447,31 @@ fn site_parts() -> String {
 	forward_auth {{args[0]}} {{
 		uri /authorize?
 		header_up X-Forwarded-For {{client_ip}}
+	}}
+}}
+"
+    )
+}
+
+/// The name in the certificate of the tunnel listener, the same for every instance. `.internal` is reserved for private
+/// use, so no public certificate authority gives a certificate for it to somebody else (ADR 0051).
+const TUNNEL_NAME: &str = "tunnel.stuffcloud.internal";
+
+/// The certificate of the tunnel listener.
+fn tunnel_tls() -> String {
+    format!(
+        "
+# The certificate that the tunnel connector checks (ADR 0051), from a certificate authority of its own that Caddy keeps in
+# its storage and that signs nothing else. The connector gets the file `root.crt` of it and expects the name below. The
+# listener has two blocks, because the connector asks for this name while `Host` is that of the site:
+#   https://{TUNNEL_NAME}:<port>   import stuffcloud_tunnel_tls, then stuffcloud_sites_tunnel
+#   https://:<port>                              import stuffcloud_sites_tunnel
+(stuffcloud_tunnel_tls) {{
+	tls {{
+		protocols tls1.3
+		issuer internal {{
+			ca stuffcloud-tunnel
+		}}
 	}}
 }}
 "

@@ -33,6 +33,9 @@ FROM caddy:2.11.9-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20f
 # then cannot gain one back through the file either.
 RUN setcap -r /usr/bin/caddy
 
+# A new volume takes over the owner of the directory it is mounted on.
+RUN mkdir -p /data && chown -R 65532:65532 /data
+
 USER 65532:65532
 
 # ── Stage 3: Caddy with the web build ──────────────────────────────────────────────────────

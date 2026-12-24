@@ -5,21 +5,27 @@
 //!   [`stuffcloud_core::hosting::may_host`] with the zone and the account as they are stored, inside the
 //!   transaction of the write.
 //! - A name is refused when a layer reserves it ([`stuffcloud_core::zone::reserved_by`]), when a site has
-//!   it, or while it is held for the last owner of a deleted site.
+//!   it, or while it is held for the last owner of a deleted site. The last two are one answer: that
+//!   somebody deleted a site lately is nobody's business (#457).
+//! - An account has at most [`Quotas::sites_per_account`] names: its sites and what is held for it.
+//!   Without the second half, making and deleting sites in turn would block names without an end.
+//! - A stored settings group that cannot be read stops new sites with an error and never counts as
+//!   the defaults, which would free every name it reserves.
 //! - A write elsewhere that would strand sites is refused with the list of them ([`StrandedSites`]).
 
 use rusqlite::{Connection, OptionalExtension, Params, Row, Transaction, params};
-use stuffcloud_core::body::{canonical, parse_writable};
+use stuffcloud_core::body::{Writable, canonical, parse_stored, parse_writable};
 use stuffcloud_core::hosting::{HostingDenial, HostingGrant, Visibility, may_host};
 use stuffcloud_core::policy::{Account, Subject};
 use stuffcloud_core::scope::Scopes;
-use stuffcloud_core::settings::ReservedNames;
+use stuffcloud_core::settings::{Quotas, ReservedNames};
 use stuffcloud_core::subdomain::{RANDOM_LEN, Subdomain};
 use stuffcloud_core::zone::{
     Domain, ReservedBy, derived_names, held_until, label_towards, reserved_by, site_address,
 };
 
 use crate::admin_accounts::is_disabled;
+use crate::app_addresses::former_hosts;
 use crate::auth::read_user;
 use crate::store::{self, Change, WriteContext, audit, finish};
 use crate::zones::{StoredZone, read_zone, site_bases};
@@ -218,10 +224,10 @@ pub enum SiteCreation {
     ChoiceNeedsAccount,
     /// Nobody can have the name.
     NameReserved(ReservedBy),
-    /// Another site has the name.
+    /// Another site has the name, or had it until a short time ago; which of the two is not said.
     NameTaken,
-    /// The name belonged to a site that somebody else deleted a short time ago.
-    NameHeld,
+    /// The account has this many names already ([`Quotas::sites_per_account`]).
+    TooManySites(u32),
     /// None of the draws was free.
     NoFreeDraw,
 }
@@ -297,11 +303,52 @@ fn read_site(conn: &Connection, zone: &Domain, name: &str) -> Result<Option<Site
     .transpose()
 }
 
-/// The instance-wide reserved names as stored; none for a body that is no such document.
+/// A settings group as stored, the defaults when it was never written. What breaks only a rule still
+/// counts, as `GET` shows it: a stricter release must not forget the rest of a list.
+fn group<T: Default + Writable>(
+    conn: &Connection,
+    name: &str,
+    broken: &'static str,
+) -> Result<T, DbError> {
+    store::read(conn, "settings", name)?.map_or_else(
+        || Ok(T::default()),
+        |stored| parse_stored(&stored.body).ok_or(DbError::Corrupt(broken)),
+    )
+}
+
+/// The instance-wide reserved names.
 fn instance_names(conn: &Connection) -> Result<ReservedNames, DbError> {
-    Ok(store::read(conn, "settings", ReservedNames::GROUP)?
-        .and_then(|stored| parse_writable(stored.body.as_bytes()).ok())
-        .unwrap_or_default())
+    group(
+        conn,
+        ReservedNames::GROUP,
+        "the settings group reserved-names cannot be read",
+    )
+}
+
+/// How much an account may have.
+fn quotas(conn: &Connection) -> Result<Quotas, DbError> {
+    group(
+        conn,
+        Quotas::GROUP,
+        "the settings group quotas cannot be read",
+    )
+}
+
+/// How many names an account takes up at `now`: its sites, and the held names besides `except`, the
+/// site base and the name it is about to take.
+fn names_of(
+    conn: &Connection,
+    user_id: i64,
+    except: (&str, &str),
+    now: i64,
+) -> Result<u32, DbError> {
+    Ok(conn.query_row(
+        "SELECT (SELECT count(*) FROM sites WHERE owner_id = ?1)
+              + (SELECT count(*) FROM site_name_holds
+                 WHERE owner_id = ?1 AND held_until > ?2 AND NOT (site_base = ?3 AND name = ?4))",
+        params![user_id, now, except.0, except.1],
+        |row| row.get(0),
+    )?)
 }
 
 /// Adds the sites whose name is one of `names`: of the zone `zone_id`, or of all zones.
@@ -411,7 +458,7 @@ fn obstacle(
         params![zone.site_base(), name.as_str(), now, user_id],
         |row| row.get(0),
     )?;
-    Ok(held.then_some(SiteCreation::NameHeld))
+    Ok(held.then_some(SiteCreation::NameTaken))
 }
 
 /// Deletes a site; a chosen name is held for its owner from now on.
@@ -523,9 +570,11 @@ impl Database {
         let user_id = host.user_id();
         let instance = instance_names(&tx)?;
         let bases = site_bases(&tx)?;
+        let former = former_hosts(&tx, new.app_host, ctx.now)?;
         let derived = derived_names(
             &zone.site_base(),
             new.app_host,
+            former.iter().map(String::as_str),
             bases.iter().map(String::as_str),
         );
         let layers = (&instance, derived.as_slice());
@@ -557,6 +606,12 @@ impl Database {
             }
         };
         let base = zone.site_base();
+        if let Some(user_id) = user_id {
+            let most = quotas(&tx)?.sites_per_account;
+            if names_of(&tx, user_id, (&base, name.as_str()), ctx.now)? >= most {
+                return Ok(SiteCreation::TooManySites(most));
+            }
+        }
         let _rows = tx.execute(
             "DELETE FROM site_name_holds WHERE site_base = ?1 AND name = ?2",
             params![base, name.as_str()],
@@ -700,7 +755,21 @@ impl Database {
         Ok(found.found())
     }
 
-    /// Forgets the holds of names that have ended at `now`; returns how many.
+    /// Whether the settings that decide about new sites can be read. When one cannot, no site is created
+    /// until an admin replaces it, which works all the same.
+    ///
+    /// # Errors
+    ///
+    /// [`DbError::Corrupt`] naming the settings group, [`DbError::Sqlite`] or [`DbError::Poisoned`].
+    pub fn check_site_settings(&self) -> Result<(), DbError> {
+        let conn = self.lock()?;
+        let _names = instance_names(&conn)?;
+        let _quotas = quotas(&conn)?;
+        Ok(())
+    }
+
+    /// Forgets the holds of names and of former addresses of the app that have ended at `now`; returns
+    /// how many.
     ///
     /// # Errors
     ///
@@ -709,8 +778,9 @@ impl Database {
         let mut conn = self.lock()?;
         let tx = self.begin(&mut conn)?;
         let ended = tx.execute("DELETE FROM site_name_holds WHERE held_until <= ?1", [now])?;
+        let former = tx.execute("DELETE FROM app_addresses WHERE held_until <= ?1", [now])?;
         tx.commit()?;
-        Ok(ended)
+        Ok(ended.saturating_add(former))
     }
 }
 

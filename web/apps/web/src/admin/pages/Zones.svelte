@@ -10,6 +10,7 @@
   import AccountForm from '../../account/pages/AccountForm.svelte';
   import { t, type ZonesKey } from '../../i18n/pages/zones.ts';
   import { errorsOf } from '../compare.ts';
+  import { readHeldNames, type HeldName, type HeldNames } from '../held-names.ts';
   import type { AdminPageProps } from '../pages.ts';
   import {
     changesOf,
@@ -30,6 +31,7 @@
     type ZoneWrite,
   } from '../zones.ts';
   import DerivedNames from '../zones/DerivedNames.svelte';
+  import HeldNamesStep from '../zones/HeldNames.svelte';
   import SitesInTheWay from '../zones/SitesInTheWay.svelte';
   import ZoneFields from '../zones/ZoneFields.svelte';
 
@@ -47,6 +49,8 @@
     readonly wanted: ZoneSettings;
     /** The zone as the dry run says it will be; `undefined` when only the switch of the list was pressed. */
     readonly after: Zone | undefined;
+    /** The name of a deleted site that the zone takes. */
+    readonly held?: HeldName | undefined;
   }
 
   type Phase =
@@ -55,6 +59,8 @@
     | { readonly kind: 'form'; readonly base: Zone | undefined }
     | ({ readonly kind: 'confirm' } & Plan)
     | { readonly kind: 'remove'; readonly zone: Zone }
+    /** The names of deleted sites that are kept in the zone. */
+    | { readonly kind: 'held'; readonly domain: string; readonly first: HeldNames }
     | {
         readonly kind: 'blocked';
         readonly domain: string;
@@ -212,7 +218,8 @@
     } else if (answer.unchanged) {
       desk.result = (): string => t('admin.previewNone');
     } else {
-      await show({ kind: 'confirm', domain: name, base, wanted, after: answer.zone });
+      const { zone: after, heldName: held } = answer;
+      await show({ kind: 'confirm', domain: name, base, wanted, after, held });
     }
   }
 
@@ -272,6 +279,14 @@
     }
   }
 
+  async function openHeld(domain: string): Promise<void> {
+    const first = await readHeldNames(session, domain);
+    if (desk.closed()) {
+      return;
+    }
+    await (first.kind === 'read' ? show({ kind: 'held', domain, first }) : desk.stop(first, {}));
+  }
+
   /** The question, what it means and the button of a write. */
   function question({ base, after, wanted }: Plan): readonly [ZonesKey, string, ZonesKey] {
     if (after !== undefined) {
@@ -287,6 +302,10 @@
 
   const opens = ({ base, wanted }: Plan): boolean =>
     wanted.public_sites && base?.settings.public_sites !== true;
+
+  /** The zone may have public sites, and they come back with it. */
+  const reopens = ({ base, wanted }: Plan): boolean =>
+    base?.settings.enabled === false && base.settings.public_sites && wanted.enabled;
 </script>
 
 {#snippet managed(zone: Zone | undefined)}
@@ -349,6 +368,17 @@
                     onclick={leave(toggle(zone))}
                   >
                     {t(enabled ? 'zones.disable' : 'zones.enable')}
+                  </Button>
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    disabled={desk.working}
+                    aria-label={t('zones.heldOne', { domain: zone.domain })}
+                    onclick={() => {
+                      start(() => openHeld(zone.domain));
+                    }}
+                  >
+                    {t('zones.held')}
                   </Button>
                   <Button
                     variant="secondary"
@@ -444,6 +474,12 @@
             <p><strong>{t('zones.public')}</strong></p>
             <p>{t('zones.publicOn')}</p>
           {/if}
+          {#if reopens(plan)}
+            <p>{t('zones.publicAgain')}</p>
+          {/if}
+          {#if plan.held !== undefined}
+            <p>{t('zones.heldBase', { address: plan.held.address })}</p>
+          {/if}
           {@render managed(plan.base)}
           {#if plan.base === undefined}
             <Table
@@ -480,6 +516,9 @@
         >
           {@render managed(zone)}
         </Ask>
+      {:else if phase.kind === 'held'}
+        {@const { domain, first } = phase}
+        <HeldNamesStep {session} {desk} {domain} {first} onback={leave(LIST)} />
       {:else if phase.kind === 'blocked'}
         {@const { domain: name, stranded, back, disable } = phase}
         <Step {desk} title={t('zones.blocked')}>

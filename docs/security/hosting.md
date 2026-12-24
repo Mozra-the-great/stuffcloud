@@ -98,7 +98,7 @@ flowchart LR
 | HT-13 Malware and illegal content | A site is used to hand out files. | Program files are refused from anonymous users and only downloadable from accounts (D4). Blocklist by content hash, at publish and republish. | #52, #55 | Table test; blocked hash stays blocked under a new name |
 | HT-14 Encrypted one-time texts (#111) | Content the server cannot read cannot be moderated or matched by the blocklist. | Text only, a few KB, short expiry, one view, rate limits, no attachments. Anonymous links work on the LAN only. | #111 | Limit tests; anonymous client cannot get a public link |
 | HT-15 Taken-down content stays online | A cache at the tunnel provider or in a browser keeps serving it. | `Cache-Control: private, no-cache` on all site content (D6). | #47, #49 | Header test; expired and taken-down sites answer like unknown names on the next request |
-| HT-16 Name takeover | A site is deleted, somebody else claims the name and inherits its links, bookmarks and the visitors' local storage. The same happens to a zone whose DNS still points here. | A chosen name stays reserved for its last owner for 90 days (D5). Random names have 50 bits, so one practically never comes back. A disabled or unknown zone serves nothing. Operator docs: remove DNS records before giving up a zone. | #46, #49 | Claim by another account inside and after the hold; request for a disabled zone |
+| HT-16 Name takeover | A site is deleted, somebody else claims the name and inherits its links, bookmarks and the visitors' local storage. The same happens to a zone whose DNS still points here. | A chosen name stays reserved for its last owner for 90 days (D5), and a former address of the app for everybody. Sites and held names of an account are limited together, so nobody blocks names without an end; an admin can release one (audited). Random names have 50 bits, so one practically never comes back. A disabled or unknown zone serves nothing. Operator docs: remove DNS records before giving up a zone. | #46, #49 | Claim by another account inside and after the hold; request for a disabled zone |
 
 ### 4.2 Zone model
 
@@ -142,7 +142,7 @@ A name is refused when **any** layer has it. The check runs on create, on rename
 | Built in | `core::subdomain::RESERVED` | A release |
 | Instance-wide | Settings group `reserved-names` | Admin |
 | Per zone | `reserved_names` of the zone | Admin |
-| Derived | App address and other site bases, computed at runtime | Nobody; shown in the zone's `meta` |
+| Derived | App address, its former addresses (90 days after the last use) and other site bases, computed at runtime | Nobody; shown in the zone's `meta` |
 
 The derived label is the label **directly below the site base** on the way to the other name:
 
@@ -150,9 +150,13 @@ The derived label is the label **directly below the site base** on the way to th
 |---|---|---|
 | `example.org` | app at `stuff.example.org` | `stuff` |
 | `example.org` | app at `a.stuff.example.org` | `stuff` (a site there would be the parent of the app) |
+| `example.org` | app was at `old.example.org` until a month ago | `old`: whoever took it would get bookmarks, saved passwords and browser storage of the app |
 | `example.org` | app at `example.org` | nothing: a site base is never a site |
 | `example.org` | another zone's site base `web.example.org` | `web` |
 | `web.example.org` | app at `stuff.example.org` | nothing: not inside this base |
+
+The settings behind the instance-wide layer fail closed: when the stored list cannot be read, no site is created until an admin has
+replaced it (ADR 0047 addendum).
 
 Reserving a name that a site already uses is refused with the list of sites (SPEC 10.3). A new app address that equals an
 existing site name must stop the start with a clear message, not silently win.

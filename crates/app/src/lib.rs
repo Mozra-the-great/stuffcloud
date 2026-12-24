@@ -66,6 +66,7 @@ mod cli_user;
 mod cli_zones;
 pub mod config;
 pub mod health;
+pub mod held_names;
 pub mod identities;
 pub mod invitations;
 pub mod mail;

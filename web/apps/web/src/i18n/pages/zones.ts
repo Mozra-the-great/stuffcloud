@@ -78,6 +78,8 @@ export const en = {
     'Enter only a name: at most 64 small letters, digits, hyphens and underscores, with a letter or digit first.',
   'zones.derived': 'Also reserved, because something else is there',
   'zones.derivedApp': '{name}: this server is at {address}',
+  'zones.derivedFormerApp':
+    '{name}: this server was at {address} until a short time ago. The name is free 90 days after that.',
   'zones.derivedZone': '{name}: another zone has its sites below {address}',
   'zones.on': 'On',
   'zones.off': 'Off',
@@ -91,6 +93,29 @@ export const en = {
   'zones.whatDisable':
     'None of its sites can be opened any more, and it takes no new ones. The sites and their names stay, and you can enable the zone again.',
   'zones.whatEnable': 'Its sites can be opened again, and it takes new ones.',
+  'zones.publicAgain':
+    'The public sites in it can then be reached from the internet again at once, without signing in.',
+  'zones.heldBase':
+    'There was a site at {address} until a short time ago, and its name is still kept for its last owner. Old links and bookmarks to that site will lead into this zone.',
+  'zones.held': 'Kept names',
+  'zones.heldOne': 'Kept names of {domain}',
+  'zones.heldWhat':
+    'After a site is deleted, only its last owner can take its name again for 90 days, so that nobody else gets its visitors. When a name is needed earlier, you can release it.',
+  'zones.heldEmpty': 'No name is kept in this zone.',
+  'zones.heldFor': 'Kept for',
+  'zones.heldForNobody': 'Nobody, the account is deleted',
+  'zones.heldUntil': 'Until',
+  'zones.heldShowMore': 'Show more names',
+  'zones.heldMore': { one: '{count} more name is shown.', other: '{count} more names are shown.' },
+  'zones.release': 'Release',
+  'zones.releaseOne': 'Release {address}',
+  'zones.askRelease': 'Release {address}?',
+  'zones.whatRelease':
+    'Then everybody who may host in this zone can take the name at once. Whoever does gets the visitors who follow old links and bookmarks, and what the old site stored in their browsers. This cannot be undone.',
+  'zones.released': 'The name {address} was released.',
+  'zones.releasedBefore': 'The name {address} was no longer kept.',
+  'zones.releaseUnsure':
+    'The server did not answer, so it is not certain that the name was released. Try again: that does no harm.',
   'zones.whatDelete':
     'It has no sites. Its settings are lost. A name that belonged to a deleted site stays kept for its last owner for 90 days, also when you add the zone again.',
   'zones.settings': 'Settings of the zone',
@@ -209,6 +234,8 @@ export const de: Readonly<Record<keyof typeof en, Message>> = {
     'Gib nur einen Namen ein: höchstens 64 Kleinbuchstaben, Ziffern, Bindestriche und Unterstriche, vorne ein Buchstabe oder eine Ziffer.',
   'zones.derived': 'Ebenfalls reserviert, weil dort etwas anderes liegt',
   'zones.derivedApp': '{name}: Dieser Server liegt unter {address}',
+  'zones.derivedFormerApp':
+    '{name}: Dieser Server lag bis vor Kurzem unter {address}. 90 Tage danach ist der Name frei.',
   'zones.derivedZone': '{name}: Eine andere Zone hat ihre Seiten unterhalb von {address}',
   'zones.on': 'Ein',
   'zones.off': 'Aus',
@@ -222,6 +249,32 @@ export const de: Readonly<Record<keyof typeof en, Message>> = {
   'zones.whatDisable':
     'Keine ihrer Seiten lässt sich mehr öffnen, und sie nimmt keine neuen an. Die Seiten und ihre Namen bleiben, und du kannst die Zone wieder einschalten.',
   'zones.whatEnable': 'Ihre Seiten lassen sich wieder öffnen, und sie nimmt neue an.',
+  'zones.publicAgain':
+    'Die öffentlichen Seiten darin sind dann sofort wieder aus dem Internet erreichbar, ohne Anmeldung.',
+  'zones.heldBase':
+    'Unter {address} lag bis vor Kurzem eine Seite, und ihr Name ist noch für den letzten Besitzer aufgehoben. Alte Links und Lesezeichen zu dieser Seite führen dann in diese Zone.',
+  'zones.held': 'Aufgehobene Namen',
+  'zones.heldOne': 'Aufgehobene Namen: {domain}',
+  'zones.heldWhat':
+    'Nachdem eine Seite gelöscht wurde, kann 90 Tage lang nur ihr letzter Besitzer den Namen wieder nehmen, damit niemand anderes ihre Besucher bekommt. Wird ein Name früher gebraucht, kannst du ihn freigeben.',
+  'zones.heldEmpty': 'In dieser Zone ist kein Name aufgehoben.',
+  'zones.heldFor': 'Aufgehoben für',
+  'zones.heldForNobody': 'Niemanden, das Konto ist gelöscht',
+  'zones.heldUntil': 'Bis',
+  'zones.heldShowMore': 'Weitere Namen zeigen',
+  'zones.heldMore': {
+    one: '{count} weiterer Name wird angezeigt.',
+    other: '{count} weitere Namen werden angezeigt.',
+  },
+  'zones.release': 'Freigeben',
+  'zones.releaseOne': 'Freigeben: {address}',
+  'zones.askRelease': '{address} freigeben?',
+  'zones.whatRelease':
+    'Dann kann jeder, der in dieser Zone veröffentlichen darf, den Namen sofort nehmen. Wer das tut, bekommt die Besucher, die alten Links und Lesezeichen folgen, und das, was die alte Seite in ihren Browsern gespeichert hat. Das lässt sich nicht rückgängig machen.',
+  'zones.released': 'Der Name {address} ist freigegeben.',
+  'zones.releasedBefore': 'Der Name {address} war nicht mehr aufgehoben.',
+  'zones.releaseUnsure':
+    'Der Server hat nicht geantwortet, deshalb ist nicht sicher, ob der Name freigegeben wurde. Versuch es noch einmal, das schadet nicht.',
   'zones.whatDelete':
     'Sie hat keine Seiten. Ihre Einstellungen gehen verloren. Der Name einer gelöschten Seite bleibt 90 Tage lang für den letzten Besitzer aufgehoben, auch wenn du die Zone neu hinzufügst.',
   'zones.settings': 'Einstellungen der Zone',

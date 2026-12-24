@@ -143,6 +143,11 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "identity_ids",
         sql: include_str!("../migrations/0023_identity_ids.sql"),
     },
+    Migration {
+        version: 24,
+        name: "app_addresses",
+        sql: include_str!("../migrations/0024_app_addresses.sql"),
+    },
 ];
 
 /// What [`migrate`] did.
@@ -475,6 +480,7 @@ mod tests {
             tables(&conn),
             vec![
                 "api_tokens",
+                "app_addresses",
                 "audit_log",
                 "credentials",
                 "instance_state",
@@ -530,7 +536,9 @@ mod tests {
         let report = migrate(&mut conn, MIGRATIONS).unwrap();
         assert_eq!(
             report.applied,
-            vec![9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23]
+            vec![
+                9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24
+            ]
         );
         let provenance: Option<i64> = conn
             .query_row(
@@ -597,7 +605,7 @@ mod tests {
         let report = migrate(&mut conn, MIGRATIONS).unwrap();
         assert_eq!(
             report.applied,
-            vec![10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23]
+            vec![10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24]
         );
         let origins: Vec<(i64, String)> = {
             let mut statement = conn
@@ -752,7 +760,10 @@ mod tests {
             }
             let before = links(&conn);
             assert_eq!(before.len(), 2);
-            assert_eq!(migrate(&mut conn, MIGRATIONS).unwrap().applied, vec![23]);
+            assert_eq!(
+                migrate(&mut conn, &MIGRATIONS[..23]).unwrap().applied,
+                vec![23]
+            );
             assert_eq!(links(&conn), before);
             // The rules of the table are still there.
             for (user, issuer, subject) in [

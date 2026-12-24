@@ -4,6 +4,7 @@ import { differences, errorsOf } from '../src/admin/compare.ts';
 import {
   appearance,
   namesOf,
+  quotas,
   reservedNames,
   SEASONS,
   seasonText,
@@ -73,6 +74,39 @@ describe('the reserved names', () => {
   it('says which names are wrong, or that there are too many', () => {
     expect(reservedNames.invalid['names']?.([2, 5])).toMatch(/^Not possible: name number 2, 5\. /);
     expect(reservedNames.invalid['names']?.([])).toMatch(/^These are too many names\. /);
+  });
+});
+
+describe('the limits for sites', () => {
+  it.each([
+    ['0', false],
+    ['1', true],
+    [' 100000 ', true],
+    ['100001', false],
+    ['', false],
+    ['1.5', false],
+  ])('%j: %s', (sites, good) => {
+    const errors = quotas.check({ sites_per_account: sites });
+    expect(errors['sites_per_account']?.()).toBe(
+      good ? undefined : 'Enter a whole number from 1 to 100,000.',
+    );
+  });
+
+  it('goes into the form and back', () => {
+    expect(quotas.defaults).toEqual({ sites_per_account: 100 });
+    expect(quotas.toDraft(undefined)).toEqual({ sites_per_account: '100' });
+    expect(quotas.toDraft({ sites_per_account: 7 })).toEqual({ sites_per_account: '7' });
+    expect(quotas.toValue({ sites_per_account: ' 7' })).toEqual({ sites_per_account: 7 });
+    expect(quotas.api.parse({ sites_per_account: '7' })).toBeUndefined();
+    expect(quotas.invalid['sites_per_account']?.([])).toMatch(/^Enter a whole number/);
+  });
+
+  it('reads as sites', () => {
+    expect(quotas.describe({ sites_per_account: 1 })).toEqual([
+      { label: 'admin.quotas.sites', text: '1 site' },
+    ]);
+    expect(quotas.describe({ sites_per_account: 100 })[0]?.text).toBe('100 sites');
+    expect(quotas.describe(undefined)).toEqual([]);
   });
 });
 
@@ -199,6 +233,7 @@ describe('the pages of the admin area', () => {
       '/admin/secrets',
       '/admin/reserved-names',
       '/admin/zones',
+      '/admin/quotas',
       '/admin/service-accounts',
       '/admin/tokens',
       '/admin/token-limits',
@@ -218,6 +253,7 @@ describe('the pages of the admin area', () => {
         'secrets',
         'names',
         'zones',
+        'quotas',
         'service',
         'token',
         'tokens',

@@ -195,7 +195,10 @@ configuration, and every example uses the RFC 2606 names (`example.com`, `exampl
   app address's label when the app lies inside that site base.
 - The label of another zone's site base is reserved in the same way when that base lies inside
   this one. A chosen name that was deleted stays reserved for its last owner for 90 days, also when the zone is deleted
-  and made again; without the account nobody can take it until then (ADR 0047).
+  and made again; without the account nobody can take it until then (ADR 0047). An admin can release it earlier.
+- A former address of the app is reserved like the current one for 90 days after the app last ran there.
+- An account has at most 100 names, its sites and the names held for it together (settings group `quotas`,
+  `sites_per_account`; ADR 0047 addendum).
 - A name is unique per site base. Each site is its own origin.
 
 ### 5.4 Listeners, split-horizon DNS and the tunnel
@@ -608,7 +611,7 @@ Rules
 | Size per site | 10 MB | 200 MB |
 | Files per site | 100 | 5 000 |
 | Total storage | n/a (temporary only) | 5 GB |
-| Number of sites | rate-limited | 100 (extendable per user) |
+| Number of sites, with the names held after a deletion | rate-limited | 100 (`quotas`: `sites_per_account`; extendable per user) |
 | JavaScript in site | no | yes |
 | Lifetime | temporary only | up to permanent |
 
@@ -739,6 +742,10 @@ configuration can be managed as code.
   shows it first: changing `sub_level` of a zone with sites, switching `public_sites` off
   while public sites exist, reserving a name in use (in the zone or in the instance-wide list), a zone whose site base is
   the address of a site or lies below one, and deleting a zone with sites. Disabling a zone is allowed.
+  A dry run gives the same list, so `admin:zones:write` shows up to 100 addresses of sites at a time. The host commands
+  write without `If-Match`: they replace what is there.
+- `/api/v1/zones/{domain}/held-names` lists the names held after a deletion, `DELETE .../held-names/{name}` releases one
+  (`stuffcloud-app zone held-names|release-name`). A zone may take a held name as its site base; the answer has it as `held_name`.
 - `hosting_accounts` names existing accounts; `null` leaves the decision to the roles, an empty list lets nobody host. An
   account that is deleted leaves the lists. The lists are sets: another order is no change.
 - A site's visibility is a field of the site resource and passes the same `core` policy as

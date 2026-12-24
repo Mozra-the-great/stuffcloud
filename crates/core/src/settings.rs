@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::body::{Rule, Writable};
 use crate::field::{FieldError, FieldErrorCode, JsonPointer};
-use crate::subdomain::Subdomain;
+use crate::subdomain::{Subdomain, SubdomainError};
 
 /// Most names the instance-wide reserved list may hold.
 pub const MAX_RESERVED_NAMES: usize = 1000;
@@ -18,8 +18,9 @@ pub const MAX_RESERVED_NAMES: usize = 1000;
 /// names stuffcloud reserves itself ([`crate::subdomain::RESERVED`]) and those a zone
 /// reserves (ADR 0009).
 ///
-/// Each name must be a valid site name in canonical form (lowercase, see [`Subdomain`]),
-/// may appear only once, and the list keeps the order it was written in, so a `GET` returns
+/// Each name must be a valid site name in canonical form (lowercase, see [`Subdomain`]); a
+/// built-in one says twice what holds anyway, so a name that a later release builds in does not
+/// make a stored list invalid (#457). A name may appear only once, and the list keeps the order it was written in, so a `GET` returns
 /// exactly what the last `PUT` sent.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
@@ -33,16 +34,6 @@ pub struct ReservedNames {
 impl ReservedNames {
     /// Name of the settings group in URLs and configuration files.
     pub const GROUP: &'static str = "reserved-names";
-
-    /// The names as validated site names. Only meaningful for a value that passed
-    /// [`Writable::validate`]; invalid entries are skipped.
-    #[must_use]
-    pub fn subdomains(&self) -> Vec<Subdomain> {
-        self.names
-            .iter()
-            .filter_map(|name| Subdomain::parse(name).ok())
-            .collect()
-    }
 
     /// The one rule: at most [`MAX_RESERVED_NAMES`] names, each a valid site name, none twice.
     fn check_names(&self) -> Vec<FieldError> {
@@ -60,7 +51,9 @@ impl ReservedNames {
         }
         let mut first_seen: HashMap<&str, usize> = HashMap::new();
         for (index, name) in self.names.iter().enumerate() {
-            if let Err(error) = Subdomain::parse(name) {
+            if let Err(error) = Subdomain::parse(name)
+                && error != SubdomainError::Reserved
+            {
                 errors.push(FieldError::new(
                     field.index(index),
                     FieldErrorCode::InvalidValue,
@@ -317,6 +310,62 @@ impl TokenLimits {
     }
 }
 
+/// Default of [`Quotas::sites_per_account`] (SPEC 8.4).
+pub const DEFAULT_SITES_PER_ACCOUNT: u32 = 100;
+
+/// Largest accepted [`Quotas::sites_per_account`].
+pub const MAX_SITES_PER_ACCOUNT: u32 = 100_000;
+
+/// Settings group `quotas`: how much an account may have (SPEC 8.4). A group that was never written
+/// means the defaults.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(deny_unknown_fields)]
+pub struct Quotas {
+    /// How many names of sites an account may take up, in all zones together (1 to 100000, default
+    /// 100): its sites, and the names that are still held for it after it deleted a site. A lower
+    /// number takes nothing away; it only refuses new sites.
+    #[cfg_attr(
+        feature = "openapi",
+        schema(example = 100, minimum = 1, maximum = 100_000)
+    )]
+    pub sites_per_account: u32,
+}
+
+impl Default for Quotas {
+    fn default() -> Self {
+        Self {
+            sites_per_account: DEFAULT_SITES_PER_ACCOUNT,
+        }
+    }
+}
+
+impl Quotas {
+    /// Name of the settings group in URLs and configuration files.
+    pub const GROUP: &'static str = "quotas";
+
+    /// The one rule: 1 to [`MAX_SITES_PER_ACCOUNT`] sites.
+    fn check_sites(&self) -> Vec<FieldError> {
+        if (1..=MAX_SITES_PER_ACCOUNT).contains(&self.sites_per_account) {
+            Vec::new()
+        } else {
+            vec![FieldError::new(
+                JsonPointer::root().key("sites_per_account"),
+                FieldErrorCode::InvalidValue,
+                format!(
+                    "{} sites: an account may have 1 to {MAX_SITES_PER_ACCOUNT}",
+                    self.sites_per_account
+                ),
+            )]
+        }
+    }
+}
+
+impl Writable for Quotas {
+    const FIELDS: &'static [&'static str] = &["sites_per_account"];
+    const RULES: &'static [Rule<Self>] = &[Self::check_sites];
+}
+
 impl Writable for TokenLimits {
     const FIELDS: &'static [&'static str] = &["admin_max_days"];
     const RULES: &'static [Rule<Self>] = &[Self::check_days];
@@ -339,6 +388,10 @@ mod tests {
     fn valid_lists() {
         assert_eq!(names(&[]).validate(), Vec::new());
         assert_eq!(names(&["intranet", "wiki", "a-b"]).validate(), Vec::new());
+        // A later release may build in a name that an admin listed (#457).
+        for name in crate::subdomain::RESERVED {
+            assert_eq!(names(&["intranet", name]).validate(), Vec::new(), "{name}");
+        }
         let full: Vec<String> = (0..MAX_RESERVED_NAMES)
             .map(|i| format!("n{i:04}"))
             .collect();
@@ -362,10 +415,8 @@ mod tests {
 
     #[test]
     fn every_invalid_and_duplicate_name_is_reported() {
-        let errors = names(&[
-            "intranet", "Auth", "ab", "intranet", "wpad", "x_y", "intranet",
-        ])
-        .validate();
+        let errors =
+            names(&["intranet", "Auth", "ab", "intranet", "wpad", "x_y", "wpad"]).validate();
         let summary: Vec<(&str, FieldErrorCode)> = errors
             .iter()
             .map(|e| (e.pointer.as_str(), e.code))
@@ -376,7 +427,6 @@ mod tests {
                 ("/names/1", FieldErrorCode::InvalidValue),
                 ("/names/2", FieldErrorCode::InvalidValue),
                 ("/names/3", FieldErrorCode::Duplicate),
-                ("/names/4", FieldErrorCode::InvalidValue),
                 ("/names/5", FieldErrorCode::InvalidValue),
                 ("/names/6", FieldErrorCode::Duplicate),
             ]
@@ -386,29 +436,10 @@ mod tests {
             "\"Auth\" is not a site name that can be reserved: subdomain has a character other than a-z, 0-9 or '-' at byte 0"
         );
         assert_eq!(
-            errors[3].detail,
-            "\"wpad\" is not a site name that can be reserved: subdomain is reserved"
-        );
-        assert_eq!(
             errors[2].detail,
             "\"intranet\" is already listed at /names/0"
         );
-        assert_eq!(
-            errors[5].detail,
-            "\"intranet\" is already listed at /names/0"
-        );
-    }
-
-    #[test]
-    fn subdomains_of_a_valid_list() {
-        let list = names(&["intranet", "wiki"]);
-        let parsed: Vec<String> = list
-            .subdomains()
-            .iter()
-            .map(|s| s.as_str().to_owned())
-            .collect();
-        assert_eq!(parsed, vec!["intranet", "wiki"]);
-        assert_eq!(names(&["Bad", "ok1"]).subdomains().len(), 1);
+        assert_eq!(errors[4].detail, "\"wpad\" is already listed at /names/4");
     }
 
     #[test]
@@ -546,6 +577,32 @@ mod tests {
             }
             other => panic!("{other:?}"),
         }
+    }
+
+    #[test]
+    fn quotas() {
+        assert_eq!(Quotas::GROUP, "quotas");
+        assert_eq!(Quotas::default().sites_per_account, 100);
+        let of = |sites_per_account| Quotas { sites_per_account }.validate();
+        for good in [1, 100, 100_000] {
+            assert_eq!(of(good), [], "{good}");
+        }
+        for bad in [0, 100_001, u32::MAX] {
+            assert_eq!(
+                of(bad),
+                [FieldError::new(
+                    JsonPointer::root().key("sites_per_account"),
+                    FieldErrorCode::InvalidValue,
+                    format!("{bad} sites: an account may have 1 to 100000")
+                )]
+            );
+        }
+        let parsed: Quotas = parse_writable(br#"{"sites_per_account": 5, "meta": {}}"#).unwrap();
+        assert_eq!(parsed.sites_per_account, 5);
+        assert!(matches!(
+            parse_writable::<Quotas>(b"{}"),
+            Err(BodyError::Invalid(_))
+        ));
     }
 
     #[test]

@@ -1,6 +1,6 @@
 # ADR 0043: Login through an OpenID provider
 
-- Status: Accepted
+- Status: Accepted; partly superseded by [ADR 0054](0054-links-and-lost-logins.md) (what linking asks of the provider)
 - Date: 2026-12-23
 - Decided in: issue [#36](https://github.com/Mozra-the-great/stuffcloud/issues/36), [SPEC 6](../SPEC.md)
 - Fills the open point "OIDC" of [ADR 0005](0005-auth-model.md). Supersedes one row of the resource table of

@@ -772,6 +772,89 @@ fn the_last_way_in_stays() {
     ));
 }
 
+/// What a write of the group `oidc` with this issuer (`None`: its deletion) says about lost logins.
+fn lost(db: &Database, issuer: Option<&str>, dry_run: bool) -> Option<LostLogins> {
+    let ctx = WriteContext {
+        dry_run,
+        ..ctx(None)
+    };
+    let any = Preconditions::default();
+    if let Some(issuer) = issuer {
+        let body = format!(r#"{{"name":"Another","issuer":"{issuer}"}}"#);
+        let answer = db.put("settings", "oidc", &body, &any, &ctx).unwrap();
+        let crate::PutOutcome::Written(written) = answer else {
+            panic!("the group is not written");
+        };
+        written.lost_logins
+    } else {
+        let answer = db.delete("settings", "oidc", &any, &ctx).unwrap();
+        let crate::DeleteOutcome::Deleted { lost_logins, .. } = answer else {
+            panic!("the group is not deleted");
+        };
+        lost_logins
+    }
+}
+
+#[test]
+fn a_new_issuer_says_who_loses_the_login() {
+    let (_dir, db) = db();
+    assert_eq!(lost(&db, Some(OTHER), true), None, "nobody is linked");
+    // One with nothing else, one with a password, one with a passkey, and one who is not linked.
+    let _alice = provided(&db, "alice", "s-1", 1);
+    let bob = local(&db, "bob", Role::User);
+    let _linked = link(&db, bob, "s-2", 2);
+    let carol = provided(&db, "carol", "s-3", 3);
+    passkey(&db, carol, 4, HOST);
+    let dave = local(&db, "dave", Role::User);
+    let all = Some(LostLogins {
+        accounts: 3,
+        without_other_login: 1,
+    });
+    assert_eq!(lost(&db, Some(OTHER), true), all);
+    assert_eq!(lost(&db, None, true), all);
+    // The same issuer costs nobody anything, and another resource is no provider.
+    assert_eq!(lost(&db, Some(ISSUER), true), None);
+    let old = format!(r#"{{"issuer":"{ISSUER}"}}"#);
+    for resource in [("settings", "signup"), ("zone", "oidc")] {
+        let conn = db.lock().unwrap();
+        assert_eq!(
+            lost_logins(&conn, resource, Some(&old), None).unwrap(),
+            None
+        );
+    }
+    // The real write says it too. Then the links of the old issuer are lost already.
+    assert_eq!(lost(&db, Some(OTHER), false), all);
+    assert_eq!(lost(&db, None, true), None);
+    // Whoever is linked with both goes on; whoever has the new one only is not counted either.
+    let other = |subject| ProviderPerson {
+        issuer: OTHER,
+        ..person(subject)
+    };
+    for (id, subject, byte) in [(bob, "o-2", 5), (dave, "o-4", 6)] {
+        let own = session(&db, id, byte);
+        let linked = db.link_identity(id, &other(subject), own.id, &rotation(byte), NOW);
+        assert!(matches!(linked.unwrap(), IdentityLink::Linked(_)));
+    }
+    configure(&db, ISSUER);
+    assert_eq!(
+        lost(&db, Some(OTHER), true),
+        Some(LostLogins {
+            accounts: 2,
+            without_other_login: 1
+        })
+    );
+    assert_eq!(lost(&db, None, false), all);
+    // Without a document before there is nothing to lose, also with one that cannot be read.
+    assert_eq!(lost(&db, Some(OTHER), false), None);
+    let conn = db.lock().unwrap();
+    for before in [None, Some("{"), Some("{}")] {
+        assert_eq!(
+            lost_logins(&conn, ("settings", "oidc"), before, None).unwrap(),
+            None
+        );
+    }
+}
+
 fn stored(db: &Database, user_id: i64, byte: u8) -> crate::Passkey {
     db.passkey(user_id, PasskeyId::from_bytes([byte; 16]))
         .unwrap()

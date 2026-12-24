@@ -145,10 +145,19 @@ describe('the button on the login page', () => {
 });
 
 describe('the way back', () => {
+  /** This tab began the sign-in, unless the test says otherwise. */
   function back(
     prepare: (server: FakeServer) => void,
     search = `?state=${STATE}&code=c0de`,
+    begun: 'now' | 'before' | 'never' = 'now',
   ): Opened {
+    if (begun === 'never') {
+      window.sessionStorage.clear();
+    } else if (begun === 'before') {
+      window.sessionStorage.setItem('stuffcloud.provider-trip', 'over');
+    } else if (window.sessionStorage.length === 0) {
+      keepTrip({ purpose: 'sign-in', next: '/account' });
+    }
     window.history.replaceState(null, '', `/login/oidc${search}`);
     return open('provider', prepare);
   }
@@ -160,7 +169,7 @@ describe('the way back', () => {
       fake.on(FINISH, answer.answer);
     });
     expect(window.location.href).toMatch(/\/login\/oidc$/);
-    expect(window.sessionStorage.length).toBe(0);
+    expect(Object.values(window.sessionStorage)).toEqual(['over']);
     expect(screen.getByText('Finishing the sign-in')).toBeTruthy();
     expect(screen.queryByRole('link')).toBeNull();
     answer.send(signedIn());
@@ -202,18 +211,72 @@ describe('the way back', () => {
     expect(server.operations()).toEqual([]);
   });
 
-  it('has nothing to finish when it is opened by hand', async () => {
-    const { server } = back(() => undefined, '');
+  it.each([
+    ['never', []],
+    ['before', [READ]],
+  ] as const)(
+    'has nothing to finish without an answer, and asks the server only after a trip: %s',
+    async (begun, operations) => {
+      const { server } = back(() => undefined, '', begun);
+      await waitFor(() => {
+        expect(alertText()).toMatch(/^There is no sign-in to finish here/);
+      });
+      expect(server.operations()).toEqual(operations);
+    },
+  );
+
+  // Somebody else may have written the address (#479): it costs no attempt and starts no session by itself.
+  it.each(['never', 'before'] as const)(
+    'sends an answer that this tab did not ask for only after a click: %s',
+    async (begun) => {
+      const { user, navigations, server } = back(
+        (fake) => {
+          fake.on(FINISH, signedIn());
+        },
+        undefined,
+        begun,
+      );
+      expect(screen.getByText(/none was started in this tab\. Go on only if/)).toBeTruthy();
+      expect(screen.getByRole('link', { name: 'Back to the sign-in' })).toBeTruthy();
+      expect(window.location.href).toMatch(/\/login\/oidc$/);
+      await settle();
+      expect(server.operations()).toEqual([]);
+      await press(user, 'Finish the sign-in');
+      await waitFor(() => {
+        expect(navigations).toEqual([['/account', { replace: true }]]);
+      });
+      expect(calls(server, FINISH)).toBe(1);
+      const sent = server.seen.find((call) => call.operation === FINISH);
+      expect(JSON.parse(sent?.body ?? '')).toMatchObject({ state: STATE, code: 'c0de' });
+    },
+  );
+
+  it('says after the click what went wrong, and can send it again', async () => {
+    const { user } = back(
+      (server) => {
+        server.on(FINISH, 'lost', problem(401, 'invalid-credentials'));
+      },
+      undefined,
+      'never',
+    );
+    await press(user, 'Finish the sign-in');
+    await screen.findByRole('button', { name: 'Try again' });
+    expect(screen.queryByText(/none was started in this tab/)).toBeNull();
+    await press(user, 'Try again');
     await waitFor(() => {
-      expect(alertText()).toMatch(/^There is no sign-in to finish here/);
+      expect(alertText()).toMatch(/^This sign-in was not accepted/);
+      expect(document.activeElement).toBe(screen.getByRole('heading', { level: 1 }));
     });
-    expect(server.operations()).toEqual([READ]);
   });
 
-  it('goes on when it is opened by hand with a session', async () => {
-    const { navigations } = back((server) => {
-      server.on(READ, signedIn());
-    }, '');
+  it('goes on when the page is loaded again with a session', async () => {
+    const { navigations } = back(
+      (server) => {
+        server.on(READ, signedIn());
+      },
+      '',
+      'before',
+    );
     await waitFor(() => {
       expect(navigations).toEqual([['/account', { replace: true }]]);
     });
@@ -446,16 +509,53 @@ describe('the way back with a session', () => {
   });
 
   it.each([
-    ['link', LINK, 'Sign-in provider'],
-    ['step-up', PROVIDER_STEP_UP, 'Confirm that it is you'],
+    [
+      'en',
+      'Your account is linked with “\u2068mallory\u2069” at the sign-in provider. If that is not you,',
+    ],
+    [
+      'de',
+      'Dein Konto ist mit „\u2068mallory\u2069“ beim Anmeldeanbieter verknüpft. Bist du das nicht,',
+    ],
+  ] as const)('says once which account was linked: %s', async (locale, text) => {
+    i18n.setLocale(locale);
+    const { navigations } = back('link', (fake) => {
+      fake.on(LINK, json({ csrf_token: '4'.repeat(64), account_name: 'mallory' }));
+    });
+    expect(await screen.findByText((shown) => shown.startsWith(text))).toBeTruthy();
+    expect(navigations).toEqual([['/account/provider', { replace: true }]]);
+    expect(JSON.stringify(Object.entries(window.sessionStorage))).not.toContain('mallory');
+  });
+
+  it.each([undefined, null, 7, ['mallory']])(
+    'names no account when the answer has none: %j',
+    async (name) => {
+      const { navigations } = back('link', (fake) => {
+        fake.on(LINK, json({ csrf_token: '4'.repeat(64), account_name: name }));
+      });
+      expect(
+        await screen.findByText('Your account is linked. Your other sessions have ended.'),
+      ).toBeTruthy();
+      expect(navigations).toEqual([['/account/provider', { replace: true }]]);
+    },
+  );
+
+  it.each([
+    ['link', LINK, 'Sign-in provider', /was linked, nor with which one\. Go back and look/],
+    [
+      'step-up',
+      PROVIDER_STEP_UP,
+      'Confirm that it is you',
+      /not certain that it worked\. Go back and look/,
+    ],
   ] as const)(
     'says that it is not certain when no answer comes: %s',
-    async (purpose, operation, title) => {
+    async (purpose, operation, title, text) => {
       const { navigations } = back(purpose, (server) => {
         server.on(operation, 'lost');
       });
       await waitFor(() => {
-        expect(alertText()).toMatch(/not certain that it worked\. Go back and look/);
+        expect(alertText()).toMatch(text);
       });
       expect(screen.getByRole('heading', { level: 1, name: title })).toBeTruthy();
       expect(screen.getByRole('link', { name: 'Back' }).getAttribute('href')).toBe(
@@ -469,7 +569,11 @@ describe('the way back with a session', () => {
   it.each([
     [
       wrongFields({ code: 'invalid_value' }),
-      /Nothing was changed\..* or somebody else has signed in here/,
+      /Nothing was changed\..* may not have asked for a new sign-in, or somebody else has signed in here/,
+    ],
+    [
+      problem(409, 'provider-without-login-time'),
+      /does not say when you signed in there.* tell the administrator of this server\.$/,
     ],
     [problem(409, 'conflict'), /^Nothing was linked/],
     [problem(409, 'oidc-not-configured'), /^This server does not use a sign-in provider now/],

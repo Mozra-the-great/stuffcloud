@@ -134,23 +134,24 @@ export async function finishSignIn(
     : (nameNeeded(reply?.data) ?? troubleOf(reply));
 }
 
-export type InSessionResult<Done extends string> =
-  | { readonly kind: Done }
+export type InSessionFailure =
   | { readonly kind: 'invalid' }
+  /** The provider does not say when somebody signed in there: this cannot work until the operator changes that. */
+  | { readonly kind: 'no-login-time' }
   /** The account at the provider belongs to somebody else here, or this account is linked already. */
   | { readonly kind: 'link-conflict' }
   | ProviderTrouble
   | SignedOut
   | Failure;
 
-function inSession<Done extends string>(
+/** `undefined` when it worked. */
+function failureInSession(
   session: SessionStore,
   reply: Reply | undefined,
-  done: Done,
-): InSessionResult<Done> {
+): InSessionFailure | undefined {
   // Both answers bring new tokens.
   if (session.renew(reply?.data) !== undefined) {
-    return { kind: done };
+    return undefined;
   }
   const trouble = providerTrouble(reply);
   if (trouble !== undefined) {
@@ -159,30 +160,51 @@ function inSession<Done extends string>(
   if (isProblem(reply?.error, 'conflict')) {
     return { kind: 'link-conflict' };
   }
+  if (isProblem(reply?.error, 'provider-without-login-time')) {
+    return { kind: 'no-login-time' };
+  }
   const outcome = outcomeOf(reply?.data === undefined ? reply : undefined);
   return outcome.kind === 'fields' ? { kind: 'invalid' } : outcome;
+}
+
+/** A name of the provider for a sentence: isolated, so that its direction of writing cannot turn the rest around. */
+export function isolated(name: string): string {
+  return `\u2068${name}\u2069`;
+}
+
+/** `name`: what the provider calls the account that was linked; the server says it this once. */
+export interface Linked {
+  readonly kind: 'linked';
+  readonly name: string | undefined;
 }
 
 /** Links the account with the one at the provider that has answered. */
 export async function finishLink(
   session: SessionStore,
   answer: components['schemas']['ProviderAnswer'],
-): Promise<InSessionResult<'linked'>> {
+): Promise<Linked | InSessionFailure> {
   const reply = await session.write((client, token) =>
     client.POST('/api/v1/account/identities', { params: tokenParams(token), body: answer }),
   );
-  return inSession(session, reply, 'linked');
+  const data = reply?.data;
+  const name = isRecord(data) ? data['account_name'] : undefined;
+  return (
+    failureInSession(session, reply) ?? {
+      kind: 'linked',
+      name: typeof name === 'string' ? name : undefined,
+    }
+  );
 }
 
 /** Confirms the session with the new login at the provider. */
 export async function finishStepUp(
   session: SessionStore,
   answer: components['schemas']['ProviderAnswer'],
-): Promise<InSessionResult<'confirmed'>> {
+): Promise<{ readonly kind: 'confirmed' } | InSessionFailure> {
   const reply = await session.write((client, token) =>
     client.POST('/api/v1/auth/step-up/oidc', { params: tokenParams(token), body: answer }),
   );
-  return inSession(session, reply, 'confirmed');
+  return failureInSession(session, reply) ?? { kind: 'confirmed' };
 }
 
 export type NameResult =

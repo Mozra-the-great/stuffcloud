@@ -237,6 +237,7 @@ export const oidc: SettingsGroup<OidcState, OidcDraft> = {
     ];
   },
   invalid: INVALID,
+  takesLogins: true,
   secret: {
     field: 'client_secret',
     texts: {
@@ -245,6 +246,15 @@ export const oidc: SettingsGroup<OidcState, OidcDraft> = {
     },
   },
 };
+
+/**
+ * Whether the groups give roles and none gives the one of an admin: then every admin who signs in through the
+ * provider loses it, except the last usable one (ADR 0043).
+ */
+export function mapsNoAdmin(draft: OidcDraft): boolean {
+  const { roles } = toValue(draft);
+  return roles.length > 0 && !roles.some(({ role }) => role === 'admin');
+}
 
 export function provisioningText(provisioning: Provisioning): string {
   return t(PROVISIONING_TEXTS[provisioning]);

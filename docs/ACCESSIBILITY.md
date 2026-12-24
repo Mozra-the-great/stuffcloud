@@ -134,7 +134,8 @@ key (WCAG 2.1.4); the one global shortcut uses a modifier.
   button, and the alert region says what happened and what to do next. Where the browser has no passkeys a text stands in the place of the
   button. The buttons of the list name the passkey ("Remove Laptop").
 - **Sign-in through a provider** (`/login`, `/login/oidc`): the button on the login page keeps the focus when something goes wrong, and a
-  status text says that the page is on its way. The page people come back to is busy until there is an answer; one alert region says
+  status text says that the page is on its way. The page people come back to is busy until there is an answer when this
+  tab began the sign-in. Otherwise it says that none was started here and sends nothing before a press of its button. One alert region says
   how it ended and what to do next, and there is always a link back to the sign-in. The choice of a login name takes the focus to its
   heading, a refused name to the field, its end to the title; a button that goes away gives the focus to the title.
 - **Linked account of a provider** (`/account/provider`): built like the pages with a list of the admin area below. The button names the

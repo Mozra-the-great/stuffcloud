@@ -2148,6 +2148,13 @@ export interface components {
         /** @description `POST /api/v1/account/identities`: the link and the new CSRF token of the session. */
         readonly IdentityLinked: {
             /**
+             * @description What the provider calls the person whose account was linked, or their address there: show it, so that
+             *     somebody else's is noticed. At most 65 characters, none of them invisible. It is only in this answer
+             *     and is not stored. Absent when the provider says neither.
+             * @example alice
+             */
+            readonly account_name?: string | null;
+            /**
              * @description Send this in the `X-CSRF-Token` header of every write from now on; the matching cookie
              *     is set by this answer. The CSRF token of the request no longer works.
              * @example 0f1e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c4b5a69788796a5b4c3d2e1f0
@@ -2297,6 +2304,22 @@ export interface components {
             readonly login: string;
             /** @description The password. */
             readonly password: string;
+        };
+        /** @description The accounts that lose their login through the provider, because the issuer changes or goes (ADR 0054). */
+        readonly LostLoginsDocument: {
+            /**
+             * Format: int32
+             * @description How many are linked with the old issuer and not with the new one.
+             * @example 12
+             */
+            readonly accounts: number;
+            /**
+             * Format: int32
+             * @description How many of them have neither a password nor a passkey: they need a reset link to get in again. A
+             *     passkey that was made for another address of the app is counted as one, although it does not work.
+             * @example 3
+             */
+            readonly without_other_login: number;
         };
         /** @description The answer to somebody whose account needs a login name. */
         readonly NameRequired: {
@@ -3423,6 +3446,7 @@ export interface components {
             readonly diff: readonly components["schemas"]["FieldChange"][];
             /** @description Whether this was a dry run (then nothing was changed). */
             readonly dry_run: boolean;
+            readonly lost_logins?: components["schemas"]["LostLoginsDocument"] | null;
             readonly resource?: components["schemas"]["Envelope_Appearance"] | null;
             /** @description What happened. */
             readonly result: components["schemas"]["WriteChange"];
@@ -3438,6 +3462,7 @@ export interface components {
             readonly diff: readonly components["schemas"]["FieldChange"][];
             /** @description Whether this was a dry run (then nothing was changed). */
             readonly dry_run: boolean;
+            readonly lost_logins?: components["schemas"]["LostLoginsDocument"] | null;
             readonly resource?: components["schemas"]["Envelope_Legal"] | null;
             /** @description What happened. */
             readonly result: components["schemas"]["WriteChange"];
@@ -3453,6 +3478,7 @@ export interface components {
             readonly diff: readonly components["schemas"]["FieldChange"][];
             /** @description Whether this was a dry run (then nothing was changed). */
             readonly dry_run: boolean;
+            readonly lost_logins?: components["schemas"]["LostLoginsDocument"] | null;
             readonly resource?: components["schemas"]["Envelope_Oidc"] | null;
             /** @description What happened. */
             readonly result: components["schemas"]["WriteChange"];
@@ -3468,6 +3494,7 @@ export interface components {
             readonly diff: readonly components["schemas"]["FieldChange"][];
             /** @description Whether this was a dry run (then nothing was changed). */
             readonly dry_run: boolean;
+            readonly lost_logins?: components["schemas"]["LostLoginsDocument"] | null;
             readonly resource?: components["schemas"]["Envelope_Quotas"] | null;
             /** @description What happened. */
             readonly result: components["schemas"]["WriteChange"];
@@ -3483,6 +3510,7 @@ export interface components {
             readonly diff: readonly components["schemas"]["FieldChange"][];
             /** @description Whether this was a dry run (then nothing was changed). */
             readonly dry_run: boolean;
+            readonly lost_logins?: components["schemas"]["LostLoginsDocument"] | null;
             readonly resource?: components["schemas"]["Envelope_ReservedNames"] | null;
             /** @description What happened. */
             readonly result: components["schemas"]["WriteChange"];
@@ -3498,6 +3526,7 @@ export interface components {
             readonly diff: readonly components["schemas"]["FieldChange"][];
             /** @description Whether this was a dry run (then nothing was changed). */
             readonly dry_run: boolean;
+            readonly lost_logins?: components["schemas"]["LostLoginsDocument"] | null;
             readonly resource?: components["schemas"]["Envelope_Signup"] | null;
             /** @description What happened. */
             readonly result: components["schemas"]["WriteChange"];
@@ -3513,6 +3542,7 @@ export interface components {
             readonly diff: readonly components["schemas"]["FieldChange"][];
             /** @description Whether this was a dry run (then nothing was changed). */
             readonly dry_run: boolean;
+            readonly lost_logins?: components["schemas"]["LostLoginsDocument"] | null;
             readonly resource?: components["schemas"]["Envelope_Smtp"] | null;
             /** @description What happened. */
             readonly result: components["schemas"]["WriteChange"];
@@ -3528,6 +3558,7 @@ export interface components {
             readonly diff: readonly components["schemas"]["FieldChange"][];
             /** @description Whether this was a dry run (then nothing was changed). */
             readonly dry_run: boolean;
+            readonly lost_logins?: components["schemas"]["LostLoginsDocument"] | null;
             readonly resource?: components["schemas"]["Envelope_TokenLimits"] | null;
             /** @description What happened. */
             readonly result: components["schemas"]["WriteChange"];
@@ -3543,6 +3574,7 @@ export interface components {
             readonly diff: readonly components["schemas"]["FieldChange"][];
             /** @description Whether this was a dry run (then nothing was changed). */
             readonly dry_run: boolean;
+            readonly lost_logins?: components["schemas"]["LostLoginsDocument"] | null;
             readonly resource?: components["schemas"]["Envelope_ToolSwitches"] | null;
             /** @description What happened. */
             readonly result: components["schemas"]["WriteChange"];
@@ -3891,7 +3923,7 @@ export interface operations {
             };
         };
         readonly responses: {
-            /** @description Linked: that account of the provider logs in to this account from now on. Every other session of the account has ended, and this session got new tokens (both cookies are set, the new CSRF token is in the body) */
+            /** @description Linked: that account of the provider logs in to this account from now on; `account_name` says whose it is there. Every other session of the account has ended, and this session got new tokens (both cookies are set, the new CSRF token is in the body) */
             readonly 201: {
                 headers: {
                     readonly [name: string]: unknown;
@@ -3927,7 +3959,7 @@ export interface operations {
                     readonly "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description The account of the provider belongs to another account here, this account is linked already, or this instance has no single sign-on (oidc-not-configured) */
+            /** @description The account of the provider belongs to another account here, this account is linked already, the provider does not say when the person logged in there (provider-without-login-time), or this instance has no single sign-on (oidc-not-configured) */
             readonly 409: {
                 headers: {
                     readonly [name: string]: unknown;
@@ -3954,7 +3986,7 @@ export interface operations {
                     readonly "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description Invalid fields, or an answer that was refused or belongs to a login that is unknown, used, expired or of another session (field `code`) */
+            /** @description Invalid fields, or an answer that was refused, shows no new login, or belongs to a login that is unknown, used, expired or of another session (field `code`) */
             readonly 422: {
                 headers: {
                     readonly [name: string]: unknown;
@@ -4071,7 +4103,7 @@ export interface operations {
         };
         readonly requestBody?: never;
         readonly responses: {
-            /** @description Where the browser goes to log in to the account of the provider that is to be linked. Only this session can finish it, once, within ten minutes */
+            /** @description Where the browser goes to log in to the account of the provider that is to be linked: the provider is asked for a new login, whatever session somebody has there. Only this session can finish it, once, within ten minutes */
             readonly 200: {
                 headers: {
                     readonly [name: string]: unknown;
@@ -7823,7 +7855,7 @@ export interface operations {
                     readonly "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description This instance has no single sign-on (oidc-not-configured) */
+            /** @description This instance has no single sign-on (oidc-not-configured), or the provider does not say when the person logged in there (provider-without-login-time) */
             readonly 409: {
                 headers: {
                     readonly [name: string]: unknown;

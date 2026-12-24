@@ -4,6 +4,7 @@ import {
   IDENTITY,
   NAME_TICKET,
   PROVIDER_CODE,
+  PROVIDER_NAME,
   PROVIDER_STATE,
   problem,
 } from '../support/account-api.ts';
@@ -21,6 +22,16 @@ const alert = (page: Page): Locator => page.locator('main .k-status-message[role
 const button = (page: Page, name: string): Locator =>
   page.getByRole('button', { name, exact: true });
 const nameField = (page: Page): Locator => page.getByRole('textbox', { name: 'Login name' });
+
+/** As if this tab had begun a sign-in: the next load of the way back is its end. */
+async function beginTrip(page: Page): Promise<void> {
+  await page.addInitScript(() => {
+    const key = 'stuffcloud.provider-trip';
+    if (window.sessionStorage.getItem(key) === null) {
+      window.sessionStorage.setItem(key, 'sign-in /account');
+    }
+  });
+}
 
 async function expectAccount(page: Page): Promise<void> {
   await expect(page.getByRole('heading', { level: 1, name: 'Account' })).toBeVisible();
@@ -70,6 +81,7 @@ test.describe('signing in through a provider', () => {
   }) => {
     api.provider = PROVIDER;
     api.providerOpen = true;
+    await beginTrip(page);
     await page.goto(RETURN);
     await expectAccount(page);
     await expectNoTrace(page);
@@ -78,12 +90,34 @@ test.describe('signing in through a provider', () => {
     await expectAccount(page);
   });
 
+  test('an address that this tab did not ask for is sent only on demand, with the keyboard alone', async ({
+    page,
+    api,
+    a11y,
+  }, testInfo) => {
+    api.provider = PROVIDER;
+    api.providerOpen = true;
+    await page.goto(RETURN);
+    await expect(page.getByText('none was started in this tab')).toBeVisible();
+    await expect(page).toHaveURL('/login/oidc');
+    await expectNoTrace(page);
+    await a11y.check(page, 'an answer nobody asked for');
+    await expectKeyboardOnly(page, 'an answer nobody asked for');
+    await attachScreenshot(page, testInfo, 'provider-ask');
+    expect(api.operations()).toEqual([]);
+    await button(page, 'Finish the sign-in').focus();
+    await page.keyboard.press('Enter');
+    await expectAccount(page);
+    expect(api.operations()).toContain('POST /auth/oidc');
+  });
+
   test('an answer that is not accepted, and an address without one', async ({
     page,
     api,
     a11y,
   }) => {
     api.provider = PROVIDER;
+    await beginTrip(page);
     await page.goto(RETURN);
     await expect(alert(page)).toContainText('This sign-in was not accepted.');
     await expect(page).toHaveURL('/login/oidc');
@@ -110,6 +144,7 @@ test.describe('signing in through a provider', () => {
     api.provider = PROVIDER;
     api.providerOpen = true;
     api.plan('POST /auth/oidc', problem(500, 'internal'));
+    await beginTrip(page);
     await page.goto(RETURN);
     await expect(alert(page)).toContainText('it is not certain that you are signed in');
     await a11y.check(page, 'lost answer');
@@ -135,6 +170,7 @@ test.describe('signing in through a provider', () => {
     api.provider = PROVIDER;
     api.newcomer = true;
     api.providerOpen = true;
+    await beginTrip(page);
     await page.goto(RETURN);
     await expect(
       page.getByRole('heading', { level: 2, name: 'Choose a login name' }),
@@ -172,6 +208,7 @@ test.describe('signing in through a provider', () => {
     api.newcomer = true;
     api.providerOpen = true;
     api.plan('POST /auth/oidc/account', problem(401, 'invalid-credentials'));
+    await beginTrip(page);
     await page.goto(RETURN);
     await nameField(page).fill('alice-2');
     await button(page, 'Create account').click();
@@ -204,7 +241,7 @@ test.describe('the account and the provider', () => {
     await a11y.check(page, 'confirm before linking');
     await page.keyboard.type(ALICE.password);
     await page.keyboard.press('Enter');
-    await expect(page.getByText('Your account is linked.')).toBeVisible();
+    await expect(page.getByText(/^Your account is linked with/)).toContainText(PROVIDER_NAME);
     await expect(page).toHaveURL(PATH);
     await expect(page.getByText('Signs you in.')).toBeVisible();
     await expectNoTrace(page);

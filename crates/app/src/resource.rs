@@ -32,8 +32,8 @@ use stuffcloud_core::etag::Condition;
 use stuffcloud_core::query::{ResourceQuery, WriteQuery};
 use stuffcloud_core::secret::SecretField;
 use stuffcloud_db::{
-    Change, DeleteOutcome, Document, Preconditions, PutOutcome, SecretWrite, Stored, StoredSecret,
-    WriteContext,
+    Change, DeleteOutcome, Document, LostLogins, Preconditions, PutOutcome, SecretWrite, Stored,
+    StoredSecret, WriteContext,
 };
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
@@ -128,6 +128,27 @@ pub struct FieldChange {
     pub after: Option<Value>,
 }
 
+/// The accounts that lose their login through the provider, because the issuer changes or goes (ADR 0054).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
+pub struct LostLoginsDocument {
+    /// How many are linked with the old issuer and not with the new one.
+    #[schema(example = 12)]
+    pub accounts: u32,
+    /// How many of them have neither a password nor a passkey: they need a reset link to get in again. A
+    /// passkey that was made for another address of the app is counted as one, although it does not work.
+    #[schema(example = 3)]
+    pub without_other_login: u32,
+}
+
+impl From<LostLogins> for LostLoginsDocument {
+    fn from(lost: LostLogins) -> Self {
+        Self {
+            accounts: lost.accounts,
+            without_other_login: lost.without_other_login,
+        }
+    }
+}
+
 /// The answer to a write.
 #[derive(Debug, Clone, PartialEq, Serialize, ToSchema)]
 pub struct WriteResult<T: ToSchema> {
@@ -141,6 +162,10 @@ pub struct WriteResult<T: ToSchema> {
     /// value is always `set` or `replaced`, never compared with the stored one.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub secrets: Vec<SecretFieldChange>,
+    /// The accounts that can no longer log in through the sign-in provider after the write. Only for the
+    /// settings group `oidc`, when its issuer changes or the group is deleted; absent when there are none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub lost_logins: Option<LostLoginsDocument>,
     /// The resource after the write; absent after a delete.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub resource: Option<Envelope<T>>,
@@ -464,6 +489,7 @@ pub(crate) fn written<T: Writable + ToSchema>(
             Some((after, written.current.managed)),
         ),
         secrets: written.effects.iter().copied().map(Into::into).collect(),
+        lost_logins: written.lost_logins.map(Into::into),
         resource: Some(envelope::<T>(vault, &written.current, &written.secrets)?),
     };
     Ok((result, written.current))
@@ -480,8 +506,11 @@ pub(crate) fn deleted<T: Writable + ToSchema>(
     key: &str,
     dry_run: bool,
 ) -> Result<WriteResult<T>, Problem> {
-    let previous = match outcome {
-        DeleteOutcome::Deleted { previous } => previous,
+    let (previous, lost_logins) = match outcome {
+        DeleteOutcome::Deleted {
+            previous,
+            lost_logins,
+        } => (previous, lost_logins),
         DeleteOutcome::NotFound => return Err(not_found(kind, key)),
         DeleteOutcome::PreconditionFailed { .. } => return Err(precondition_failed()),
     };
@@ -490,6 +519,7 @@ pub(crate) fn deleted<T: Writable + ToSchema>(
         dry_run,
         diff: changes(T::FIELDS, Some(&previous), None),
         secrets: cleared_with::<T>(&previous),
+        lost_logins: lost_logins.map(Into::into),
         resource: None,
     })
 }

@@ -197,6 +197,58 @@ fn configured_issuer(conn: &Connection) -> Result<Option<String>, DbError> {
         .optional()?)
 }
 
+/// The accounts that a write of the settings group `oidc` keeps from logging in through the provider, because
+/// its issuer changes or goes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LostLogins {
+    /// How many are linked with the old issuer and not with the new one.
+    pub accounts: u32,
+    /// How many of them have neither a password nor a passkey. A passkey of another app address counts as one:
+    /// the store does not know the address.
+    pub without_other_login: u32,
+}
+
+/// The issuer in a document of the group; `None` also for one that is no document.
+fn issuer_in(conn: &Connection, body: Option<&str>) -> Result<Option<String>, DbError> {
+    Ok(conn.query_row(
+        "SELECT CASE WHEN json_valid(?1) THEN json_extract(?1, '$.issuer') END",
+        [body],
+        |row| row.get(0),
+    )?)
+}
+
+/// Who loses the login through the provider when the resource `kind`/`key` changes from the document `before` to
+/// `after`; `None` for nobody, and for every other resource than the group `oidc`.
+pub(crate) fn lost_logins(
+    conn: &Connection,
+    (kind, key): (&str, &str),
+    before: Option<&str>,
+    after: Option<&str>,
+) -> Result<Option<LostLogins>, DbError> {
+    if (kind, key) != ("settings", Oidc::GROUP) {
+        return Ok(None);
+    }
+    let Some(old) = issuer_in(conn, before)? else {
+        return Ok(None);
+    };
+    let lost = conn.query_row(
+        "SELECT COUNT(*), COUNT(*) FILTER (WHERE
+             NOT EXISTS (SELECT 1 FROM credentials c WHERE c.user_id = u.id AND c.kind = 'password')
+             AND NOT EXISTS (SELECT 1 FROM passkeys p WHERE p.user_id = u.id))
+         FROM users u
+         WHERE EXISTS (SELECT 1 FROM oidc_identities i WHERE i.user_id = u.id AND i.issuer = ?1)
+           AND NOT EXISTS (SELECT 1 FROM oidc_identities i WHERE i.user_id = u.id AND i.issuer = ?2)",
+        params![old, issuer_in(conn, after)?],
+        |row| {
+            Ok(LostLogins {
+                accounts: row.get(0)?,
+                without_other_login: row.get(1)?,
+            })
+        },
+    )?;
+    Ok((lost.accounts > 0).then_some(lost))
+}
+
 /// Whether the settings name `issuer`: they may have changed since the login began.
 fn is_configured(conn: &Connection, issuer: &str) -> Result<bool, DbError> {
     Ok(configured_issuer(conn)?.as_deref() == Some(issuer))

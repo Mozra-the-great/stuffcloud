@@ -377,7 +377,9 @@ describe('the reset link', () => {
     expect(window.location.href).toMatch(/\/reset$/);
     expect(document.documentElement.outerHTML).not.toContain(SECRET);
     expect(
-      screen.getByText(/API token of the account ends\. Passkeys and the second factor stay/),
+      screen.getByText(
+        /API token of the account ends\. Passkeys, the second factor and linked accounts of a sign-in provider stay/,
+      ),
     ).toBeTruthy();
     // Nothing is sent before the visitor sends something.
     expect(server.operations()).toEqual([]);
@@ -390,7 +392,7 @@ describe('the reset link', () => {
     expect(screen.getByText(/^The new password is set\. Every session and every API/)).toBeTruthy();
     expect(
       screen.getByText(
-        /remove every passkey you do not know\. If you cannot sign in, ask the admin/,
+        /unlink every account that is not yours\. If you cannot sign in, ask the admin/,
       ),
     ).toBeTruthy();
   });

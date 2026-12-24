@@ -15,8 +15,9 @@
     finishLink,
     finishSignIn,
     finishStepUp,
+    isolated,
     type FinishResult,
-    type InSessionResult,
+    type InSessionFailure,
     type NameNeeded,
     type NameResult,
   } from './provider.ts';
@@ -31,20 +32,24 @@
 
   type Phase =
     | { readonly kind: 'working' }
+    /** This tab did not begin what the address wants to finish, so the visitor decides (#479). */
+    | { readonly kind: 'ask' }
     /** `again`: the same answer can be sent once more. */
     | { readonly kind: 'stopped'; readonly again: boolean }
     | NameNeeded;
 
   // Before anything else of the page runs, so that the address has it for as short as possible.
   const returned = takeReturned();
-  const { purpose, next } = takeTrip();
+  const { purpose, next, begun } = takeTrip();
   const signingIn = purpose === 'sign-in';
 
   const navigate = getNavigate();
   const uid = $props.id();
   const headingId = `${uid}-name`;
-  let phase = $state.raw<Phase>({ kind: 'working' });
-  /** The same answer is on its way once more: its button stays. */
+  let phase = $state.raw<Phase>({
+    kind: returned.kind === 'answer' && begun !== 'now' ? 'ask' : 'working',
+  });
+  /** The answer is on its way after a click: the button stays. */
   let retrying = $state(false);
   let login = $state('');
   let error = $state<
@@ -83,16 +88,9 @@
   }
 
   type Rest = Exclude<
-    FinishResult | NameResult | InSessionResult<'linked' | 'confirmed'>,
+    FinishResult | NameResult | InSessionFailure,
     {
-      kind:
-        | 'signed-in'
-        | 'linked'
-        | 'confirmed'
-        | 'name-needed'
-        | 'name-refused'
-        | 'wait'
-        | 'unreachable';
+      kind: 'signed-in' | 'name-needed' | 'name-refused' | 'wait' | 'unreachable';
     }
   >;
 
@@ -106,6 +104,7 @@
     'app-unavailable': 'provider.refused',
     refused: 'provider.refused',
     'link-conflict': 'provider.linkConflict',
+    'no-login-time': 'provider.noLoginTime',
     'signed-out': 'provider.signedOut',
   };
 
@@ -135,8 +134,8 @@
 
   async function finish(): Promise<void> {
     if (returned.kind === 'nothing') {
-      // Somebody who is signed in already goes on.
-      if (!(await isIn())) {
+      // Somebody who has loaded the page again and is signed in goes on.
+      if (begun === 'never' || !(await isIn())) {
         stop(() => t('provider.nothing'));
       }
       return;
@@ -147,11 +146,13 @@
       return;
     }
     const result = await FINISH[purpose](session, returned.answer);
-    if (result.kind === 'linked' || result.kind === 'confirmed') {
-      // Said even when the visitor has left the page: it happened.
-      toast.ok(t(result.kind === 'linked' ? 'link.done' : 'provider.confirmed'), {
-        duration: 0,
-      });
+    // Said even when the visitor has left the page: it happened.
+    if (result.kind === 'linked') {
+      const { name } = result;
+      const text = name === undefined ? t('link.done') : t('link.doneAs', { name: isolated(name) });
+      toast.ok(text, { duration: 0 });
+    } else if (result.kind === 'confirmed') {
+      toast.ok(t('provider.confirmed'), { duration: 0 });
     }
     if (closed()) {
       return;
@@ -174,7 +175,7 @@
       case 'unreachable':
         if (!signingIn) {
           // There is a session either way: the page they came from shows what became of it.
-          stop(() => t('provider.lostHere'));
+          stop(() => t(purpose === 'link' ? 'link.lost' : 'provider.lostHere'));
         } else if (!(await isIn())) {
           stop(() => t('provider.lost'), true);
         }
@@ -186,16 +187,17 @@
       case 'app-unavailable':
       case 'refused':
       case 'link-conflict':
+      case 'no-login-time':
       case 'signed-out':
         end(result.kind);
     }
   }
 
-  async function again(): Promise<void> {
+  /** `sent`: the same answer was sent before, and may have started a session although nothing came back. */
+  async function send(sent: boolean): Promise<void> {
     notice = undefined;
     retrying = true;
-    // The answer that was lost may have started a session.
-    if (!signingIn || !(await isIn())) {
+    if (!sent || !signingIn || !(await isIn())) {
       await finish();
     }
     retrying = false;
@@ -206,7 +208,9 @@
   }
 
   onMount(() => {
-    void finish();
+    if (phase.kind === 'working') {
+      void finish();
+    }
     return (): void => {
       open = false;
     };
@@ -217,7 +221,7 @@
     return error === undefined ? undefined : 'username';
   }
 
-  async function send(ticket: string): Promise<string | undefined> {
+  async function create(ticket: string): Promise<string | undefined> {
     notice = undefined;
     const result = await chooseName(session, ticket, login.trim());
     if (closed()) {
@@ -264,6 +268,15 @@
   <h1 class="page-title" tabindex="-1" bind:this={title}>{t(TITLES[purpose])}</h1>
   {#if phase.kind === 'working'}
     <p>{t('provider.working')}</p>
+  {:else if phase.kind === 'ask'}
+    <p>{t('provider.ask')}</p>
+    <Button
+      loading={retrying}
+      loadingLabel={t('provider.working')}
+      onclick={() => void send(false)}
+    >
+      {t('provider.goOn')}
+    </Button>
   {:else if phase.kind === 'name-needed'}
     {@const { ticket, taken, until } = phase}
     <h2 id={headingId} tabindex="-1" bind:this={heading}>{t('provider.nameTitle')}</h2>
@@ -278,7 +291,7 @@
       submit={t('register.submit')}
       working={t('register.working')}
       check={checkName}
-      send={() => send(ticket)}
+      send={() => create(ticket)}
     >
       <Input
         label={t('register.login')}
@@ -299,7 +312,7 @@
   <!-- One region for all steps, there before it has anything to say. -->
   <StatusMessage kind="alert" {message} />
   {#if phase.kind === 'stopped' && phase.again}
-    <Button loading={retrying} loadingLabel={t('provider.working')} onclick={() => void again()}>
+    <Button loading={retrying} loadingLabel={t('provider.working')} onclick={() => void send(true)}>
       {t('provider.again')}
     </Button>
   {/if}

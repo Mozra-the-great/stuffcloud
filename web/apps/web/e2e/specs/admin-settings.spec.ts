@@ -15,7 +15,8 @@ import { expectNoHorizontalScroll } from '../support/reflow.ts';
 // write is based on and asks for a step-up where the server does (ADR 0026).
 
 const alert = (page: Page): Locator => page.locator('main .k-status-message[role="alert"]');
-const status = (page: Page): Locator => page.locator('main .k-status-message[role="status"]');
+const status = (page: Page): Locator =>
+  page.locator('main .k-status-message[role="status"]:not(form *)');
 const button = (page: Page, name: string): Locator =>
   page.getByRole('button', { name, exact: true });
 const step = (page: Page, name: string): Locator => page.getByRole('heading', { level: 2, name });
@@ -263,6 +264,7 @@ test('the mail server with a password, with the keyboard alone', async ({
   await a11y.check(page, 'mail server, password again');
   await page.getByRole('radio', { name: /^From a variable/ }).check();
   await page.getByRole('textbox', { name: 'Name of the variable' }).fill('STUFFCLOUD_SECRET_SMTP');
+  await expect(page.getByText(/^It begins with .* This password is sent to /)).toBeVisible();
   await a11y.check(page, 'mail server, variable');
   await hit(page, 'Save');
   await expect(status(page)).toHaveText('Saved.');
@@ -318,6 +320,35 @@ test('single sign-on with a secret and roles, with the keyboard alone', async ({
   await a11y.check(page, 'single sign-on, secret again');
   await page.setViewportSize({ width: 320, height: 640 });
   await expectNoHorizontalScroll(page);
+  expect(api.unknown).toEqual([]);
+});
+
+test('single sign-on: who loses the way in, and roles without an admin', async ({
+  page,
+  api,
+  a11y,
+}) => {
+  api.write('oidc', { ...OIDC, client_secret: null });
+  api.fresh = true;
+  api.lostLogins = { accounts: 12, without_other_login: 3 };
+  await page.goto('/admin/single-sign-on');
+  await page.getByRole('textbox', { name: 'Groups of the admins' }).fill('');
+  await page.getByRole('textbox', { name: 'Groups of the users' }).fill('everybody');
+  await expect(page.getByText('No group gives the role of an admin.')).toBeVisible();
+  await page.getByRole('textbox', { name: 'Issuer' }).fill('https://id.example.org/');
+  await hit(page, 'Preview');
+  await expect(status(page)).toContainText('12 accounts are linked with the issuer until now');
+  await expect(status(page)).toContainText('3 of them have neither a password nor a passkey');
+  await a11y.check(page, 'single sign-on, lost logins in the preview');
+  await hit(page, 'Reset to the default');
+  await expect(page.getByRole('heading', { name: 'Reset this setting?' })).toBeFocused();
+  await expect(page.getByText('12 accounts are linked with')).toBeVisible();
+  await a11y.check(page, 'single sign-on, question before the reset');
+  await page.keyboard.press('Tab');
+  await expect(button(page, 'Reset')).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(status(page)).toContainText('The default applies again. 12 accounts');
+  expect(api.setting('oidc')).toBeUndefined();
   expect(api.unknown).toEqual([]);
 });
 

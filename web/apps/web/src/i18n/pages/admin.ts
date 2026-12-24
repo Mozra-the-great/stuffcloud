@@ -26,6 +26,15 @@ export const en = {
     one: 'Saving would change {count} setting. Nothing is saved yet.',
     other: 'Saving would change {count} settings. Nothing is saved yet.',
   },
+  'admin.lostLogins': {
+    one: '{count} account is linked with the issuer until now and loses the sign-in through the provider.',
+    other:
+      '{count} accounts are linked with the issuer until now and lose the sign-in through the provider.',
+  },
+  'admin.lostAlone': {
+    one: '{count} of them has neither a password nor a passkey and needs a password link.',
+    other: '{count} of them have neither a password nor a passkey and need a password link.',
+  },
   'admin.previewTable': 'What would change',
   'admin.now': 'Now',
   'admin.then': 'After saving',
@@ -199,7 +208,7 @@ export const en = {
   'admin.sso.title': 'Single sign-on',
   'admin.sso.about': 'Let people sign in through your own sign-in provider (OpenID Connect).',
   'admin.sso.reset':
-    'Then nobody can sign in through the provider. A stored secret is deleted. The links of the accounts stay and work again with the same issuer.',
+    'Then nobody can sign in through the provider. A stored secret is deleted. The links of the accounts stay and work again with the same issuer. An account that the provider made has no password: whoever has no passkey either needs a password link from you to get in.',
   'admin.sso.callback': 'Enter this address at the provider as the redirect URI, exactly:',
   'admin.sso.emergency':
     'The sign-in with a password always stays. Keep one admin account with a password for the case that the provider is down.',
@@ -209,7 +218,7 @@ export const en = {
     'Enter 1 to 64 characters, without quotation marks, angle brackets and backslashes.',
   'admin.sso.issuer': 'Issuer',
   'admin.sso.issuerHint':
-    'Exactly as the provider writes it, with or without the slash at the end. When it changes, everybody has to link their account again.',
+    'Exactly as the provider writes it, with or without the slash at the end. When it changes, no link works any more. Whoever has a password or a passkey signs in with it and links the account again. An account that the provider made has neither at first: send its owner a password link, or they do not get in, or get a second, empty account.',
   'admin.sso.issuerInvalid':
     'Enter an address that begins with https://, without a query. Only localhost can do without encryption.',
   'admin.sso.clientId': 'Client ID',
@@ -252,7 +261,8 @@ export const en = {
   'admin.sso.rolesAbout':
     'The groups of the provider can set the roles here. Then every sign-in through the provider sets the role again, and what you changed by hand is lost. Leave the next fields empty to give the roles here.',
   'admin.sso.claim': 'Claim with the groups',
-  'admin.sso.claimHint': 'Often “groups”.',
+  'admin.sso.claimHint':
+    'Often “groups”. Only take a claim that people cannot change themselves at the provider: it gives the roles here.',
   'admin.sso.claimInvalid':
     'Enter the name of the claim that lists the groups, without spaces, or remove the groups below.',
   'admin.sso.admins': 'Groups of the admins',
@@ -260,6 +270,8 @@ export const en = {
   'admin.sso.users': 'Groups of the users',
   'admin.sso.groupsHint': 'One per line, exactly as the provider names them.',
   'admin.sso.usersHint': 'Usually empty: whoever is in no group of these fields is a user.',
+  'admin.sso.noAdmins':
+    'No group gives the role of an admin. Then every admin who signs in through the provider loses this role; only the last usable admin keeps it.',
   'admin.sso.rolesMissing':
     'Enter at least one group for a role, at most 100 in all, or leave the claim empty.',
   'admin.sso.rolesInvalid':
@@ -532,6 +544,15 @@ export const de: Readonly<Record<keyof typeof en, Message>> = {
     one: 'Speichern würde {count} Einstellung ändern. Noch ist nichts gespeichert.',
     other: 'Speichern würde {count} Einstellungen ändern. Noch ist nichts gespeichert.',
   },
+  'admin.lostLogins': {
+    one: '{count} Konto ist mit dem bisherigen Aussteller verknüpft und verliert die Anmeldung über den Anbieter.',
+    other:
+      '{count} Konten sind mit dem bisherigen Aussteller verknüpft und verlieren die Anmeldung über den Anbieter.',
+  },
+  'admin.lostAlone': {
+    one: '{count} davon hat weder Passwort noch Passkey und braucht einen Passwort-Link.',
+    other: '{count} davon haben weder Passwort noch Passkey und brauchen einen Passwort-Link.',
+  },
   'admin.previewTable': 'Was sich ändern würde',
   'admin.now': 'Jetzt',
   'admin.then': 'Nach dem Speichern',
@@ -712,7 +733,7 @@ export const de: Readonly<Record<keyof typeof en, Message>> = {
   'admin.sso.about':
     'Lass Leute sich über deinen eigenen Anmeldeanbieter anmelden (OpenID Connect).',
   'admin.sso.reset':
-    'Dann kann sich niemand mehr über den Anbieter anmelden. Ein gespeichertes Geheimnis wird gelöscht. Die Verknüpfungen der Konten bleiben und gelten mit demselben Aussteller wieder.',
+    'Dann kann sich niemand mehr über den Anbieter anmelden. Ein gespeichertes Geheimnis wird gelöscht. Die Verknüpfungen der Konten bleiben und gelten mit demselben Aussteller wieder. Ein Konto, das der Anbieter angelegt hat, hat kein Passwort: Wer auch keinen Passkey hat, braucht einen Passwort-Link von dir, um hereinzukommen.',
   'admin.sso.callback': 'Trag diese Adresse beim Anbieter als Redirect-URI ein, genau so:',
   'admin.sso.emergency':
     'Die Anmeldung mit Passwort bleibt immer. Behalte ein Admin-Konto mit Passwort für den Fall, dass der Anbieter ausfällt.',
@@ -722,7 +743,7 @@ export const de: Readonly<Record<keyof typeof en, Message>> = {
     'Gib 1 bis 64 Zeichen ein, ohne Anführungszeichen, spitze Klammern und Backslashes.',
   'admin.sso.issuer': 'Aussteller (Issuer)',
   'admin.sso.issuerHint':
-    'Genau so, wie der Anbieter ihn schreibt, mit oder ohne Schrägstrich am Ende. Ändert er sich, müssen alle ihr Konto neu verknüpfen.',
+    'Genau so, wie der Anbieter ihn schreibt, mit oder ohne Schrägstrich am Ende. Ändert er sich, gilt keine Verknüpfung mehr. Wer ein Passwort oder einen Passkey hat, meldet sich damit an und verknüpft das Konto neu. Ein Konto, das der Anbieter angelegt hat, hat anfangs beides nicht: Schick der Person einen Passwort-Link, sonst kommt sie nicht herein oder bekommt ein zweites, leeres Konto.',
   'admin.sso.issuerInvalid':
     'Gib eine Adresse ein, die mit https:// beginnt, ohne Abfrage. Nur localhost geht ohne Verschlüsselung.',
   'admin.sso.clientId': 'Client-ID',
@@ -767,7 +788,8 @@ export const de: Readonly<Record<keyof typeof en, Message>> = {
   'admin.sso.rolesAbout':
     'Die Gruppen des Anbieters können hier die Rollen bestimmen. Dann setzt jede Anmeldung über den Anbieter die Rolle neu, und was du von Hand geändert hast, geht verloren. Lass die nächsten Felder leer, um die Rollen hier zu vergeben.',
   'admin.sso.claim': 'Claim mit den Gruppen',
-  'admin.sso.claimHint': 'Oft „groups“.',
+  'admin.sso.claimHint':
+    'Oft „groups“. Nimm nur einen Claim, den die Leute beim Anbieter nicht selbst ändern können: Er bestimmt die Rollen hier.',
   'admin.sso.claimInvalid':
     'Gib den Namen des Claims ein, der die Gruppen nennt, ohne Leerzeichen, oder entferne die Gruppen darunter.',
   'admin.sso.admins': 'Gruppen der Admins',
@@ -775,6 +797,8 @@ export const de: Readonly<Record<keyof typeof en, Message>> = {
   'admin.sso.users': 'Gruppen der Benutzer',
   'admin.sso.groupsHint': 'Eine pro Zeile, genau so, wie der Anbieter sie nennt.',
   'admin.sso.usersHint': 'Meistens leer: Wer in keiner Gruppe dieser Felder ist, ist Benutzer.',
+  'admin.sso.noAdmins':
+    'Keine Gruppe gibt die Rolle Admin. Dann verliert jeder Admin, der sich über den Anbieter anmeldet, diese Rolle; nur der letzte benutzbare Admin behält sie.',
   'admin.sso.rolesMissing':
     'Gib mindestens eine Gruppe für eine Rolle ein, höchstens 100 insgesamt, oder lass den Claim leer.',
   'admin.sso.rolesInvalid':

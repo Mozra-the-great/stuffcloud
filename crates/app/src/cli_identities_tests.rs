@@ -170,6 +170,20 @@ fn the_operator_lists_and_unlinks() {
     }
 }
 
+/// Before the operator turns single sign-on off, the dry run says whom it locks out (#479).
+#[test]
+fn the_settings_command_says_who_loses_the_login() {
+    let (_dir, env, db) = instance();
+    let dry = ["settings", "delete", "oidc", "--dry-run"];
+    assert!(answer(&dry, &env).get("lost_logins").is_none());
+    let alice = log_in(&db, "canary-subject", "alice", 1);
+    let lost = |without: usize| json!({"accounts": 1, "without_other_login": without});
+    assert_eq!(answer(&dry, &env)["lost_logins"], lost(1));
+    let _ended = db.set_password(alice, "phc", None, 3000).unwrap();
+    assert_eq!(answer(&dry, &env)["lost_logins"], lost(0));
+    assert_eq!(answer(&dry[..3], &env)["lost_logins"], lost(0));
+}
+
 /// A passkey of the app address is a way in, so the link may go.
 #[test]
 fn a_passkey_of_the_app_address_is_another_way_in() {

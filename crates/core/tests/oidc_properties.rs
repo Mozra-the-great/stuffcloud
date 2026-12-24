@@ -5,9 +5,12 @@ use proptest::prelude::*;
 use stuffcloud_core::account::Login;
 use stuffcloud_core::body::parse_action;
 use stuffcloud_core::csrf::Scheme;
-use stuffcloud_core::oidc::{GroupRole, Oidc, ProviderUrl, Provisioning, login_name};
+use stuffcloud_core::oidc::{
+    GroupRole, MAX_SHOWN_NAME_CHARS, Oidc, ProviderUrl, Provisioning, login_name, shown_name,
+};
 use stuffcloud_core::oidc_login::{MAX_CODE_LEN, ProviderAccountRequest, ProviderAnswer};
 use stuffcloud_core::session::Role;
+use stuffcloud_core::smtp::is_unsafe_char;
 use stuffcloud_core::token::Token;
 
 fn role() -> impl Strategy<Value = Role> {
@@ -90,6 +93,22 @@ proptest! {
         if let Some(login) = login_name(&name) {
             let lower = name.to_ascii_lowercase();
             prop_assert_eq!(Some(login.as_str()), lower.split('@').next());
+        }
+    }
+
+    /// Whatever the provider calls somebody: what is shown is short, has nothing invisible, and is the beginning
+    /// of it.
+    #[test]
+    fn a_shown_name_is_bounded_and_visible(name in "\\PC{0,80}|[a-z\u{0}-\u{20}\u{61c}\u{200b}-\u{202e}\u{2066}-\u{2069}]{0,80}") {
+        let Some(shown) = shown_name(&name) else {
+            prop_assert!(name.trim().is_empty());
+            return Ok(());
+        };
+        prop_assert!((1..=MAX_SHOWN_NAME_CHARS + 1).contains(&shown.chars().count()));
+        let invisible = |c| is_unsafe_char(c) || c == '\u{61c}';
+        prop_assert!(!shown.chars().any(invisible));
+        for (is, was) in shown.chars().take(MAX_SHOWN_NAME_CHARS).zip(name.trim().chars()) {
+            prop_assert!(is == was || is == char::REPLACEMENT_CHARACTER);
         }
     }
 

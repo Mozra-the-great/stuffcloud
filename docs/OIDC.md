@@ -72,22 +72,31 @@ the application.
 ## Accounts
 
 - A person is the issuer and the `sub` of the provider, never a name or an address. **If the issuer changes, the links are worth
-  nothing**: people log in with their password and link again. Accounts that came from the provider have no password;
-  give them one with `stuffcloud-app reset-link <login>`.
+  nothing**: people log in with their password or passkey and link again. Accounts that came from the provider have neither at first:
+  their owners cannot get in, and with `create` the next login through the new provider makes a second, empty account. Give them a
+  password with `stuffcloud-app reset-link <login>` first. A dry run says how many accounts it is about, before a new issuer as before
+  turning single sign-on off: `lost_logins` in the answer of `settings put oidc --dry-run` and `settings delete oidc --dry-run`, of the
+  API with `?dry_run=true`, and in words on the settings page.
 - The login name of a new account is `preferred_username`. If it is taken or no login name, the person chooses another.
   Whoever already has an account logs in to it and links the provider (account page, "Manage the sign-in provider"); nothing is linked because names are the same.
+- Linking asks for a new login at the provider, also when somebody is logged in there, and says once which account it was.
 - The address is kept only when the provider says `"email_verified": true` and nobody else has it. authentik says `false`
   by default since 2025.10; a scope mapping of your own changes that, if you do check addresses.
 - No second factor is asked for here after a login through the provider: demand it there.
 - Deleting an account does not lock the person out: with `create`, the next login through the provider makes a new, empty
   account. To keep somebody out, take them out of the application at the provider, or disable the account instead.
-- `stuffcloud-app identity list <login>` and `identity unlink <login> <id>` show and remove links.
+- `stuffcloud-app identity list <login>` and `identity unlink <login> <id>` show and remove links. **A new password removes no link**:
+  when somebody else had an account in their hands, look at its links too, and remove those the owner does not know.
 
 ## Roles from groups
 
 With `roles`, every login through the provider sets the role: the highest of the person's groups, `user` without one. The
 claim is a list of texts or one text; authentik sends `groups` with the scope `profile`.
 
+- **Take only a claim that people cannot change themselves at the provider.** Whoever can write their own groups, or a profile field
+  that the claim is made from, makes themselves an admin here.
+- When no entry of `roles` gives `admin`, every admin loses the role at the next login through the provider, except the last one who
+  can log in with a password. The settings page says so while you fill it in.
 - Whoever leaves a group keeps the role **until the next login through the provider**. To act at once, change the role or
   disable the account here.
 - A login that lowers an admin does what a demotion by an admin does: sessions and tokens end. **Service accounts
@@ -109,8 +118,9 @@ the second factor) where you find it without the provider. On the host, `stuffcl
 - The server reaches the provider itself, within seconds. No proxy is used.
 - Its certificate is trusted by the system of the container. For a certificate authority of your own, mount its
   certificate together with the public ones and point `SSL_CERT_FILE` at the file.
-- For a step-up through the provider it says `auth_time` and asks for the password again when the request says `prompt=login` and
+- For linking an account and for a step-up it says `auth_time` in the ID token and asks for the password again when the request says `prompt=login` and
   `max_age=60`. Whoever logged in there within the last minute may not be asked.
+  Without `auth_time` both are refused with a message of their own (`provider-without-login-time`); logging in works.
 - The clocks agree within a minute.
 
 ## When a key of the provider is no longer to be trusted
@@ -123,7 +133,7 @@ or by a password reset.
 ## Test against a real authentik
 
 The CI job `authentik` logs people in through a real authentik on every pull request: the set-up above, a taken login name, groups and
-roles, a step-up, a changed client secret, and the login with a password while authentik is stopped. On your own machine it needs Docker
+roles, a step-up, linking an account, a changed client secret, and the login with a password while authentik is stopped. On your own machine it needs Docker
 with the compose plugin, Python 3.11 and `openssl`, about 2 GB of memory and the free port 8443. It is no part of the development stack:
 
 ```sh
@@ -152,7 +162,8 @@ People see one message whatever is wrong with the answer of the provider. The lo
 | `invalid_grant` | the redirect URI; a code that was used or is old |
 | `audience` | whether the token is for this client alone |
 | `expired`, `issued_at` | the clocks |
-| `not_fresh` | whether the provider says `auth_time` and asks for a new login |
+| `not_fresh` | whether the provider asks for a new login when a link or a step-up demands one |
+| `no_auth_time` | the provider sends no `auth_time`: no account can be linked and no session confirmed until it does |
 | `unknown_key`, `signature` | the signing key; new keys are read once a minute |
 | `groups` | the claim: it must be a text or a list of texts |
 | `settings_changed` | nothing: the settings were written while somebody logged in |

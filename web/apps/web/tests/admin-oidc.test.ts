@@ -1,7 +1,14 @@
 import { screen, waitFor, within } from '@testing-library/svelte';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { errorsOf } from '../src/admin/compare.ts';
-import { oidc, PROVISIONINGS, ROLES, type OidcDraft, type OidcState } from '../src/admin/oidc.ts';
+import {
+  mapsNoAdmin,
+  oidc,
+  PROVISIONINGS,
+  ROLES,
+  type OidcDraft,
+  type OidcState,
+} from '../src/admin/oidc.ts';
 import { i18n } from '../src/i18n/index.ts';
 import {
   json,
@@ -222,6 +229,15 @@ describe('the group oidc', () => {
     );
   });
 
+  it('knows when groups give roles and none gives the one of an admin', () => {
+    expect(mapsNoAdmin(draft())).toBe(false);
+    expect(mapsNoAdmin(draft({}, PLAIN))).toBe(false);
+    expect(mapsNoAdmin(draft({ groups: { ...NO_GROUPS, admin: ' \n', moderator: 'x' } }))).toBe(
+      true,
+    );
+    expect(mapsNoAdmin(draft({ groups: { ...NO_GROUPS, user: 'x' } }))).toBe(true);
+  });
+
   it('has a text for every field the server can name', () => {
     const texts = (...fields: string[]): string | undefined => {
       const errors = errorsOf(oidc, new Map(fields.map((field) => [field, 'invalid_value'])));
@@ -284,7 +300,8 @@ describe('the page of single sign-on', () => {
   const heading = (name: string | RegExp): Promise<HTMLElement> =>
     screen.findByRole('heading', { level: 2, name });
   const status = (): string =>
-    document.querySelector('main .k-status-message[role="status"]')?.textContent.trim() ?? '';
+    document.querySelector('main form ~ .k-status-message[role="status"]')?.textContent.trim() ??
+    '';
   const radio = (name: RegExp): HTMLInputElement => screen.getByRole('radio', { name });
   const box = (name: string): HTMLInputElement => screen.getByRole('textbox', { name });
 
@@ -402,6 +419,12 @@ describe('the page of single sign-on', () => {
     });
     await user.click(radio(/^From a variable/));
     const variable = box('Name of the variable');
+    // A variable goes to the issuer that is there now, just like a typed secret (#479).
+    expect(
+      screen.getByText(
+        /^It begins with STUFFCLOUD_SECRET_\. .* This secret is sent to https:\/\/id\.example\.com\/x\. Check first/,
+      ).id,
+    ).toBe(variable.getAttribute('aria-describedby'));
     await press(user, 'Save');
     expect(variable.getAttribute('aria-invalid')).toBe('true');
     await user.type(variable, REF);
@@ -412,6 +435,111 @@ describe('the page of single sign-on', () => {
       expect(status()).toBe('Saved.');
     });
     expect(server.seen.at(-1)?.body).toContain(`"client_secret":{"ref":"${REF}"}`);
+  });
+
+  it('says when no group makes anybody an admin', async () => {
+    const opened = await openPage(answer());
+    const hint = /^No group gives the role of an admin\. .* only the last usable admin keeps it\.$/;
+    expect(screen.queryByText(hint)).toBeNull();
+    await opened.user.clear(box('Groups of the admins'));
+    expect(screen.getByText(hint).closest('[role="status"]')).toBeTruthy();
+    await paste(opened, box('Groups of the admins'), 'x');
+    expect(screen.queryByText(hint)).toBeNull();
+  });
+
+  describe('who loses the way in (#479)', () => {
+    const RESET = 'DELETE /settings/oidc';
+    const lost = (accounts: number, alone: number): object => ({
+      lost_logins: { accounts, without_other_login: alone },
+    });
+    const moved = (more: object): Response =>
+      json({
+        result: 'updated',
+        diff: [],
+        resource: { ...BODY, issuer: `${BODY.issuer}x`, meta: meta(AVAILABLE, '"v2"') },
+        ...more,
+      });
+    const gone = (more: object = {}): Response => json({ result: 'deleted', diff: [], ...more });
+    const TWO =
+      '2 accounts are linked with the issuer until now and lose the sign-in through the provider.';
+    const ONE = '1 of them has neither a password nor a passkey and needs a password link.';
+
+    it('is in the preview and after the save', async () => {
+      const { user } = await openPage(answer(), (server) => {
+        server.on('PUT /settings/oidc', moved(lost(2, 1)), moved(lost(2, 0)), moved(lost(2, 1)));
+      });
+      await user.type(box('Issuer'), 'x');
+      await press(user, 'Preview');
+      await waitFor(() => {
+        expect(status()).toBe(`Saving would change 1 setting. Nothing is saved yet. ${TWO} ${ONE}`);
+      });
+      await press(user, 'Preview');
+      await waitFor(() => {
+        expect(status()).toBe(`Saving would change 1 setting. Nothing is saved yet. ${TWO}`);
+      });
+      await press(user, 'Save');
+      await waitFor(() => {
+        expect(status()).toBe(`Saved. ${TWO} ${ONE}`);
+      });
+    });
+
+    it('is asked of the server before the question of a reset', async () => {
+      const { user, server } = await openPage(answer(), (fake) => {
+        fake.on(
+          RESET,
+          problem(500, 'internal'),
+          problem(403, 'step-up-required'),
+          gone(lost(2, 1)),
+          gone(),
+          gone(lost(2, 1)),
+        );
+      });
+      await press(user, 'Reset to the default');
+      await waitFor(() => {
+        expect(alertText()).not.toBe('');
+      });
+      await heading('Setting');
+      await press(user, 'Reset to the default');
+      await heading('Enter your password again');
+      await user.click(screen.getByLabelText('Current password'));
+      await user.paste(PASSWORD);
+      await user.keyboard('{Enter}');
+      expect(document.activeElement).toBe(await heading('Reset this setting?'));
+      expect(screen.getByText(`${TWO} ${ONE}`)).toBeTruthy();
+      expect(server.seen.at(-1)?.url).toMatch(/\?dry_run=true$/);
+      await press(user, 'Cancel');
+      await press(user, 'Reset to the default');
+      await heading('Reset this setting?');
+      expect(screen.queryByText(/^2 accounts/)).toBeNull();
+      await press(user, 'Reset');
+      await heading('Setting');
+      expect(status()).toBe(`The default applies again. ${TWO} ${ONE}`);
+      expect(server.seen.at(-1)?.url).not.toContain('dry_run');
+    });
+
+    it('goes back to the form when it cannot be asked after the password', async () => {
+      const { user } = await openPage(answer(), (server) => {
+        server.on(RESET, problem(403, 'step-up-required'), 'lost');
+      });
+      await press(user, 'Reset to the default');
+      await heading('Enter your password again');
+      await user.click(screen.getByLabelText('Current password'));
+      await user.paste(PASSWORD);
+      await user.keyboard('{Enter}');
+      await heading('Setting');
+      expect(alertText()).not.toBe('');
+      // Nothing was to change, so there is nothing to look for.
+      expect(screen.queryByRole('button', { name: 'Check now' })).toBeNull();
+    });
+
+    it('is a conflict when somebody else has changed the group', async () => {
+      const { user, server } = await openPage(answer(), (fake) => {
+        fake.on(RESET, problem(412, 'precondition-failed'));
+      });
+      server.on('GET /settings/oidc', json({ ...BODY, name: 'x', meta: meta(AVAILABLE, '"v3"') }));
+      await press(user, 'Reset to the default');
+      await heading('This setting was changed in the meantime');
+    });
   });
 
   it('cannot take a secret without a key, and says why', async () => {

@@ -21,7 +21,7 @@
     secrets = found.kind === 'read' ? found.status : undefined;
   });
 
-  /** Who gets a password that is typed in: somebody else may have changed the server (#383). */
+  /** Who gets a new password, typed in or from a variable: somebody else may have changed the server (#383). */
   function receiver(draft: SmtpDraft): string {
     const { host, security } = smtp.toValue(draft);
     return host === ''
@@ -157,7 +157,9 @@
       <Input
         keepHint
         label={t('admin.smtp.refName')}
-        hint={t('admin.smtp.refNameHint', { prefix: SECRET_PREFIX })}
+        hint={[t('admin.smtp.refNameHint', { prefix: SECRET_PREFIX }), receiver(draft)]
+          .join(' ')
+          .trim()}
         name="password/ref"
         autocomplete="off"
         autocapitalize="off"

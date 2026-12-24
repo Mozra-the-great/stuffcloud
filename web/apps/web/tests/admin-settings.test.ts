@@ -138,6 +138,28 @@ describe('writeSettings', () => {
     expect(await marked('x', 'true')).toEqual([undefined, false]);
   });
 
+  it('says who loses the sign-in through the provider', async () => {
+    const lost = async (more: object): Promise<unknown> => {
+      const [session] = store((fake) => {
+        fake.on(`DELETE ${PATH}`, json({ result: 'deleted', diff: [], ...more }));
+      });
+      const found = await writeSettings(session, signup.api, undefined, BASE, true);
+      return found.kind === 'written' ? found.lost : found.kind;
+    };
+    expect(await lost({ lost_logins: { accounts: 2, without_other_login: 0 } })).toEqual({
+      accounts: 2,
+      alone: 0,
+    });
+    for (const nobody of [
+      {},
+      { lost_logins: 2 },
+      { lost_logins: { accounts: '2', without_other_login: 0 } },
+      { lost_logins: { accounts: 2 } },
+    ]) {
+      expect(await lost(nobody)).toBeUndefined();
+    }
+  });
+
   it('creates a group only while there is none', async () => {
     const [session, server] = store((fake) => {
       fake.on(`PUT ${PATH}`, written('created', { mode: 'open' }));

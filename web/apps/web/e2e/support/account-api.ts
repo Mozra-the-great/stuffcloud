@@ -29,6 +29,9 @@ export const BOB = {
 export const INVITATION = 'ab'.repeat(32);
 export const RESET_LINK = 'cd'.repeat(32);
 
+/** What the provider calls the person whose account is linked. */
+export const PROVIDER_NAME = 'alice.there';
+
 /** What the provider of single sign-on sends back: the state of the mock's one open sign-in, and a code. */
 export const PROVIDER_STATE = '5a'.repeat(32);
 export const PROVIDER_CODE = 'c0de_from-the-provider';
@@ -316,6 +319,8 @@ export class AccountApi {
   /** Whether a sign-in through the provider is open; an answer uses it up. */
   providerOpen = false;
   #nameTries = 0;
+  /** Whom a new issuer, or none, keeps from signing in through the provider. */
+  lostLogins: components['schemas']['LostLoginsDocument'] | undefined;
   /** Whether the account of alice is linked with one at the provider. */
   linked = false;
   /** Whether the account can sign in without its passkeys. */
@@ -1367,13 +1372,17 @@ export class AccountApi {
       return problem(412, 'precondition-failed');
     }
     const dry = new URL(request.url()).searchParams.get('dry_run') === 'true';
+    const lost = (issuer: unknown): object =>
+      group === 'oidc' && this.lostLogins !== undefined && stored?.value['issuer'] !== issuer
+        ? { lost_logins: this.lostLogins }
+        : {};
     if (method === 'DELETE') {
       const diff = this.managed.has(group) ? [{ pointer: '/meta/managed', before: true }] : [];
       if (!dry) {
         this.managed.delete(group);
         this.write(group, undefined);
       }
-      return { status: 200, body: { result: 'deleted', dry_run: dry, diff } };
+      return { status: 200, body: { result: 'deleted', dry_run: dry, diff, ...lost(undefined) } };
     }
     let value = request.postDataJSON() as Readonly<Record<string, unknown>>;
     const secret = value[secretName];
@@ -1415,7 +1424,13 @@ export class AccountApi {
       : (this.#settings.get(group) ?? { value, version: 0 });
     return {
       status: result === 'created' && !dry ? 201 : 200,
-      body: { result, dry_run: dry, diff: [], resource: answer(written) },
+      body: {
+        result,
+        dry_run: dry,
+        diff: [],
+        ...lost(value['issuer']),
+        resource: answer(written),
+      },
     };
   }
 
@@ -1530,7 +1545,11 @@ export class AccountApi {
     this.linked = true;
     return {
       status: 201,
-      body: { identity: IDENTITY, csrf_token: this.token } satisfies Body<'IdentityLinked'>,
+      body: {
+        identity: IDENTITY,
+        account_name: PROVIDER_NAME,
+        csrf_token: this.token,
+      } satisfies Body<'IdentityLinked'>,
     };
   }
 

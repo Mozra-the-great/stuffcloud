@@ -94,8 +94,8 @@ pub use held_names::{
 };
 pub use identities::{
     IDENTITY_KIND, Identity, IdentityLink, IdentityStepUp, IdentityUnlink,
-    LOGIN_REFUSED_LAST_ADMIN, ProvidedAccount, ProviderLogin, ProviderPerson, SessionStart,
-    provider_actor,
+    LOGIN_REFUSED_LAST_ADMIN, LostLogins, ProvidedAccount, ProviderLogin, ProviderPerson,
+    SessionStart, provider_actor,
 };
 pub use migrate::{MIGRATIONS, Migration, MigrationReport};
 pub use passkeys::{

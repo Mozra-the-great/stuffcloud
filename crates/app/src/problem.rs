@@ -71,6 +71,9 @@ pub enum ProblemKind {
     OidcNotConfigured,
     /// 503: the sign-in provider does not answer as it should (ADR 0043).
     ProviderUnavailable,
+    /// 409: the sign-in provider does not say when a person logged in there, so nothing can rest on a new
+    /// login (ADR 0054).
+    ProviderWithoutLoginTime,
     /// 409: the passkey is the only way left to log in, so it is not removed (A-04).
     LastLoginMethod,
     /// 409: without this factor nothing would be left to pass the second step that stays on (ADR 0042).
@@ -132,6 +135,7 @@ impl ProblemKind {
             | Self::MailNotConfigured
             | Self::PasskeysUnavailable
             | Self::OidcNotConfigured
+            | Self::ProviderWithoutLoginTime
             | Self::LastLoginMethod
             | Self::LastSecondFactor
             | Self::SecretsNotConfigured
@@ -175,6 +179,7 @@ impl ProblemKind {
             Self::PasskeysUnavailable => Some("passkeys-unavailable"),
             Self::OidcNotConfigured => Some("oidc-not-configured"),
             Self::ProviderUnavailable => Some("provider-unavailable"),
+            Self::ProviderWithoutLoginTime => Some("provider-without-login-time"),
             Self::LastLoginMethod => Some("last-login-method"),
             Self::LastSecondFactor => Some("last-second-factor"),
             Self::SecretsNotConfigured => Some("secrets-not-configured"),
@@ -229,6 +234,7 @@ impl ProblemKind {
             Self::PasskeysUnavailable => "Passkeys unavailable",
             Self::OidcNotConfigured => "Single sign-on not configured",
             Self::ProviderUnavailable => "Sign-in provider unavailable",
+            Self::ProviderWithoutLoginTime => "Sign-in provider without login time",
             Self::LastLoginMethod => "Last login method",
             Self::LastSecondFactor => "Last second factor",
             Self::SecretsNotConfigured => "Secrets not configured",
@@ -555,7 +561,7 @@ mod tests {
 
     use super::*;
 
-    const ALL: [ProblemKind; 38] = [
+    const ALL: [ProblemKind; 39] = [
         ProblemKind::BadRequest,
         ProblemKind::MalformedBody,
         ProblemKind::Unauthenticated,
@@ -574,6 +580,7 @@ mod tests {
         ProblemKind::MailNotConfigured,
         ProblemKind::OidcNotConfigured,
         ProblemKind::ProviderUnavailable,
+        ProblemKind::ProviderWithoutLoginTime,
         ProblemKind::PasskeysUnavailable,
         ProblemKind::LastLoginMethod,
         ProblemKind::LastSecondFactor,
@@ -650,6 +657,11 @@ mod tests {
                     503,
                     "Sign-in provider unavailable",
                     t("provider-unavailable")
+                ),
+                (
+                    409,
+                    "Sign-in provider without login time",
+                    t("provider-without-login-time")
                 ),
                 (409, "Passkeys unavailable", t("passkeys-unavailable")),
                 (409, "Last login method", t("last-login-method")),

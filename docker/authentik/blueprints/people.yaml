@@ -1,4 +1,5 @@
-# Two people. One has the name of the admin here at the provider; the other one is in the group of the admins.
+# Three people. One has the name of the admin here at the provider, one is in the group of the admins, and the
+# account of the third one is linked with an account here.
 # Applied by scripts/ci/authentik_login.py, never by authentik itself (the label).
 version: 1
 metadata:
@@ -25,4 +26,12 @@ entries:
       username: alice
       name: Alice
       groups: [!KeyOf admins]
+      password: !File /run/secrets/person_password
+  - model: authentik_core.user
+    identifiers:
+      email: carol@example.com
+    attrs:
+      username: carol
+      name: Carol
+      groups: []
       password: !File /run/secrets/person_password

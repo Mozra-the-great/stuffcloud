@@ -17,6 +17,7 @@ use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use sha2::{Digest, Sha256};
 use stuffcloud_core::etag::{Condition, EntityTag};
 
+use crate::identities::{LostLogins, lost_logins};
 use crate::migrate::hex;
 use crate::secrets::{self, SecretEffect, SecretRefusal, SecretWrite, StoredSecret};
 use crate::sites::{self, StrandedSites};
@@ -144,6 +145,8 @@ pub struct Written {
     /// Whether the row before was not as the app had left it (its tag did not fit its body), and was
     /// replaced. Its audit row is [`REPAIRED`].
     pub repaired: bool,
+    /// The accounts that can no longer log in through the provider (settings group `oidc` only).
+    pub lost_logins: Option<LostLogins>,
 }
 
 /// Result of [`Database::put`].
@@ -169,6 +172,8 @@ pub enum DeleteOutcome {
     Deleted {
         /// The resource before the delete.
         previous: Stored,
+        /// As in [`Written::lost_logins`].
+        lost_logins: Option<LostLogins>,
     },
     /// There is no such resource.
     NotFound,
@@ -370,6 +375,7 @@ pub(crate) fn put_in(
     audit_managed(tx, ctx, was_managed, managed, (kind, key))?;
     Ok(PutOutcome::Written(Written {
         repaired: foreign,
+        lost_logins: lost_logins(tx, (kind, key), before, Some(body))?,
         change,
         previous,
         current,
@@ -457,13 +463,17 @@ impl Database {
         if !preconditions.allow(previous.entity_tag().as_ref()) {
             return Ok(DeleteOutcome::PreconditionFailed { current: previous });
         }
+        let lost_logins = lost_logins(&tx, (kind, key), Some(&previous.body), None)?;
         secrets::clear_all(&tx, kind, key, &previous.body, ctx)?;
         let _rows = tx.execute("DELETE FROM resources WHERE id = ?1", [previous.id])?;
         audit(&tx, ctx, Change::Deleted.as_str(), kind, key)?;
         // The mark goes with the row, and that has its row like every change of it (#414).
         audit_managed(&tx, ctx, previous.managed, false, (kind, key))?;
         finish(tx, ctx.dry_run)?;
-        Ok(DeleteOutcome::Deleted { previous })
+        Ok(DeleteOutcome::Deleted {
+            previous,
+            lost_logins,
+        })
     }
 
     /// The whole audit log, oldest first: for tests. [`Database::audit_page`] reads a page of it.
@@ -895,7 +905,7 @@ mod tests {
             .delete(KIND, KEY, &Preconditions::default(), &ctx(40, true))
             .unwrap()
         {
-            DeleteOutcome::Deleted { previous } => assert_eq!(previous, created.current),
+            DeleteOutcome::Deleted { previous, .. } => assert_eq!(previous, created.current),
             other => panic!("{other:?}"),
         }
         assert_eq!(db.get(KIND, KEY).unwrap(), Some(created.current));
@@ -984,7 +994,8 @@ mod tests {
         assert_eq!(
             db.delete(KIND, KEY, &fresh, &ctx(3, false)).unwrap(),
             DeleteOutcome::Deleted {
-                previous: created.current
+                previous: created.current,
+                lost_logins: None,
             }
         );
         assert_eq!(db.get(KIND, KEY).unwrap(), None);

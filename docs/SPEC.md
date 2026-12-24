@@ -379,6 +379,8 @@ Authentication
   the provider. Local accounts stay available, and one usable local admin always remains. Every login that fails is the same `401`,
   a provider that does not work, or does not take our client secret, is `503` and never counts as a wrong password (#448); the open logins and the requests to the provider are bounded.
   `GET /api/v1/features` names the button (`oidc`); `stuffcloud-app identity list|unlink` works on the host.
+  Linking needs a new login at the provider like a step-up, and says once whose account it was; a write that changes or removes the
+  issuer says how many accounts lose this login (`lost_logins`, ADR 0054).
 - Sign-up mode (settings group `signup`, default `invite-only`): `open`, `invite-only` (an admin
   invitation, single use, 1 to 720 hours, optionally for one e-mail address), or `oidc-only` (no
   local registration). A registration logs the new account in. Changing the mode needs a browser
@@ -466,7 +468,8 @@ Authentication
   what is typed is in the memory of the page only, and without a key for secrets the field is off and says why.
 - Single sign-on in the web app (#36, ADR 0043): the login page has a button with the name of the settings, `/login/oidc` finishes
   the login and asks somebody new for a login name when theirs is taken, `/account/provider` links and unlinks, a session can be
-  confirmed at the provider, and `/admin/single-sign-on` is the page of the group `oidc`. What the provider sends leaves the address first.
+  confirmed at the provider, and `/admin/single-sign-on` is the page of the group `oidc`. What the provider sends leaves the address first,
+  and is sent on without a click only when this tab began the trip (ADR 0054).
 - Admin area, part 2 (#39): `/admin/invitations` (list, create, withdraw), `/admin/reset-link` (a link for one account, by its
   login name), `/admin/service-accounts` (list, create, role, delete, and the tokens of one: create, change, rotate, revoke) and
   `/admin/tokens` (the tokens of all accounts, which can only be revoked there). A link or secret is shown once, in the step

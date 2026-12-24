@@ -527,6 +527,19 @@ describe('the way back with a session', () => {
     expect(JSON.stringify(Object.entries(window.sessionStorage))).not.toContain('mallory');
   });
 
+  it.each([undefined, null, 7, ['mallory']])(
+    'names no account when the answer has none: %j',
+    async (name) => {
+      const { navigations } = back('link', (fake) => {
+        fake.on(LINK, json({ csrf_token: '4'.repeat(64), account_name: name }));
+      });
+      expect(
+        await screen.findByText('Your account is linked. Your other sessions have ended.'),
+      ).toBeTruthy();
+      expect(navigations).toEqual([['/account/provider', { replace: true }]]);
+    },
+  );
+
   it.each([
     ['link', LINK, 'Sign-in provider', /was linked, nor with which one\. Go back and look/],
     [

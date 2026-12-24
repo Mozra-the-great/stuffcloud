@@ -54,6 +54,12 @@ invariant with a property test; a new parser of untrusted input with a fuzz
 target; a fixed bug with an entry in `tests/regression.rs` and a seed in
 `fuzz/seeds/`. Never lower a threshold or skip a check to get green.
 
+**Rust on Windows** needs a complete toolchain, because SQLite and `ring` compile C and assembly: the MSVC
+target with the C++ build tools of Visual Studio, or the GNU target with MinGW-w64 (`gcc`, `ar` and `dlltool` in
+`PATH`). Without one, use WSL. A replacement for these tools may satisfy the linker and still give a program that dies
+with an access violation (a "segmentation fault" in Git Bash) before `main`, whatever the command (#427). So if
+`stuffcloud-app openapi` crashes, try `stuffcloud-app version` first: when that crashes too, it is the build.
+
 ### Mutation testing of the Python CI helpers
 
 The helpers in `scripts/ci/` are security gates whose only visible output is "pass", so the

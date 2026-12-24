@@ -1112,6 +1112,21 @@ mod tests {
         assert_eq!(out, openapi::to_json().unwrap());
     }
 
+    /// The main thread of a program has 1 MiB of stack with the Windows linker, an eighth of what Linux gives
+    /// it, and every new route makes the document bigger (#427).
+    #[test]
+    fn the_documents_fit_into_the_smallest_main_stack() {
+        for command in ["openapi", "permissions"] {
+            let printed = std::thread::Builder::new()
+                .stack_size(1 << 20)
+                .spawn(move || call(&[command], &MapEnvironment::default()))
+                .unwrap();
+            let (code, out, _err) = printed.join().unwrap();
+            assert_eq!(code, EXIT_OK, "{command}");
+            assert!(out.ends_with('\n'), "{command}");
+        }
+    }
+
     #[test]
     fn permissions_prints_the_matrix_and_the_routes() {
         let (code, out, err) = call(&["permissions"], &MapEnvironment::default());

@@ -182,10 +182,11 @@ fn a_name_has_1_to_64_visible_characters() {
 
 #[test]
 fn a_login_is_kept_by_a_password_or_a_usable_passkey() {
-    assert!(!keeps_a_login(false, 0));
-    assert!(keeps_a_login(false, 1));
-    assert!(keeps_a_login(true, 0));
-    assert!(keeps_a_login(true, 2));
+    assert!(!keeps_a_login(false, false, false));
+    assert!(keeps_a_login(true, false, false));
+    assert!(keeps_a_login(false, true, false));
+    assert!(keeps_a_login(false, false, true));
+    assert!(keeps_a_login(true, true, true));
 }
 
 #[test]

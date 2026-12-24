@@ -19,6 +19,8 @@
 //!   protection, recovery codes, sign-in challenges and step-up.
 //! - [`passkeys`] holds passkeys (A-04): what is kept of them, logins and step-ups with one, and
 //!   the rule that the last way to log in stays.
+//! - [`identities`] holds the accounts of a provider that log in here (A-06): the login, the role the
+//!   provider gives, linking and unlinking.
 //! - [`secrets`] holds the write-only secrets of resources (#152): ciphertexts only, written in
 //!   the transaction of their resource, and encrypted again in batches when the key changes.
 //! - [`totp_secrets`] encrypts the TOTP secrets of the second factor with the same keys (#350), the
@@ -37,6 +39,7 @@ pub mod audit_log;
 pub mod auth;
 pub mod caller;
 pub mod files;
+pub mod identities;
 pub mod migrate;
 pub mod passkeys;
 pub mod second_factor;
@@ -65,6 +68,11 @@ pub use auth::{
     TokenHash, User, token_hash,
 };
 pub use caller::{ActingSession, Credential, CredentialKind};
+pub use identities::{
+    IDENTITY_KIND, Identity, IdentityLink, IdentityStepUp, IdentityUnlink,
+    LOGIN_REFUSED_LAST_ADMIN, ProvidedAccount, ProviderLogin, ProviderPerson, SessionStart,
+    provider_actor,
+};
 pub use migrate::{MIGRATIONS, Migration, MigrationReport};
 pub use passkeys::{
     IsUsable, NewPasskey, PASSKEY_COUNTER_REGRESSED, PASSKEY_KIND, Passkey, PasskeyAddition,
@@ -334,13 +342,13 @@ pub(crate) mod tests {
             db.check_schema(),
             Err(DbError::SchemaOutdated {
                 found: 0,
-                expected: 20
+                expected: 21
             })
         ));
         assert_eq!(
             db.migrate().unwrap().applied,
             vec![
-                1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20
+                1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21
             ]
         );
         db.check_schema().unwrap();

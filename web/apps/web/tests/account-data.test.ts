@@ -8,6 +8,7 @@ import {
   fateOf,
   fetchCopy,
   goesLines,
+  signedInAsAnother,
   staysLines,
   type Goes,
 } from '../src/account/data/data.ts';
@@ -318,6 +319,18 @@ describe('deleting the account', () => {
   it('does not take the session of somebody else for the account', async () => {
     const [session] = store(() => undefined);
     expect(await fateOf(session, 'bob')).toBe('left');
+  });
+
+  it.each([
+    ['the same account is signed in', signedIn(), 'alice', false],
+    ['another account is signed in', signedIn(), 'bob', true],
+    ['nobody is signed in', signedOut(), 'alice', false],
+    ['the server does not answer', 'lost' as const, 'alice', false],
+  ])('knows whether somebody else came when %s', async (_name, answer, login, another) => {
+    const [session] = store((server) => {
+      server.on(SESSION, answer);
+    });
+    expect(await signedInAsAnother(session, login)).toBe(another);
   });
 });
 

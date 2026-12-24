@@ -6,6 +6,7 @@
  * SHA-1 is offered for checking downloads and old checksums only: collisions can be made on purpose, so it
  * must never be trusted to prove that a file was not tampered with. The page says so.
  */
+import { CUBE_ROOTS, SQUARE_ROOTS_1_TO_8, SQUARE_ROOTS_9_TO_16 } from './constants.ts';
 
 export const ALGORITHMS = ['SHA-1', 'SHA-256', 'SHA-384', 'SHA-512'] as const;
 export type HashAlgorithm = (typeof ALGORITHMS)[number];
@@ -28,7 +29,6 @@ export interface Hasher {
 }
 
 const TWO_32 = 4_294_967_296;
-const MASK_64 = (1n << 64n) - 1n;
 
 /** The word at `index`; the indices used here are always inside the array (a missing one reads as 0). */
 function at(words: ArrayLike<number>, index: number): number {
@@ -189,49 +189,6 @@ class Sha1 extends BlockHasher {
   }
 }
 
-/** The first `count` primes. */
-function primes(count: number): number[] {
-  const found: number[] = [];
-  // Stryker disable next-line EqualityOperator: with `<=` one prime more is found; the constants below are read for at most the first 80 primes, so the extra one is never used
-  for (let n = 2; found.length < count; n += 1) {
-    if (found.every((p) => n % p !== 0)) {
-      found.push(n);
-    }
-  }
-  return found;
-}
-
-/** The largest integer whose `degree`-th power is at most `value` (Newton's method on BigInt). */
-function integerRoot(value: bigint, degree: bigint): bigint {
-  // Stryker disable next-line ArithmeticOperator: Newton's iteration falls from any start at or above the root to the integer root, so a larger start only takes more steps; the start 2^ceil(bits / degree) is above the root and so is any larger one
-  let x = 1n << BigInt(Math.ceil(value.toString(2).length / Number(degree)));
-  for (;;) {
-    const next = ((degree - 1n) * x + value / x ** (degree - 1n)) / degree;
-    if (next >= x) {
-      return x;
-    }
-    x = next;
-  }
-}
-
-/**
- * FIPS 180-4 defines the SHA-2 constants as the first 64 bits of the fractional parts of the square and
- * cube roots of the first primes (4.2.2, 5.3.3, 5.3.5). They are derived from that definition, not
- * typed in; the tests compare every digest with WebCrypto, which would fail on a wrong constant.
- */
-const PRIMES = primes(80);
-
-function fractionalRoot(prime: number, degree: bigint): bigint {
-  const scaled = BigInt(prime) << (64n * degree);
-  return integerRoot(scaled, degree) & MASK_64;
-}
-
-/** Cube-root constants: 80 of 64 bits (SHA-512); SHA-256 uses the high 32 bits of the first 64. */
-const K512: readonly bigint[] = PRIMES.map((prime) => fractionalRoot(prime, 3n));
-/** Square-root initial values of the primes 1 to 8 (SHA-256, SHA-512) and 9 to 16 (SHA-384). */
-// Stryker disable next-line MethodExpression: the slices of `SQRT` below take the entries 0 to 15 only; more entries would not be read
-const SQRT: readonly bigint[] = PRIMES.slice(0, 16).map((prime) => fractionalRoot(prime, 2n));
-
 function high(value: bigint): number {
   return Number(value >> 32n);
 }
@@ -241,11 +198,10 @@ function low(value: bigint): number {
 }
 
 // Stryker disable next-line MethodExpression: the rounds read `K256[t]` for `t < 64` only
-const K256 = Uint32Array.from(K512.slice(0, 64), high);
+const K256 = Uint32Array.from(CUBE_ROOTS.slice(0, 64), high);
 
 class Sha256 extends BlockHasher {
-  // Stryker disable next-line MethodExpression: the rounds and the output read the words 0 to 7 of the state only
-  readonly #state = Uint32Array.from(SQRT.slice(0, 8), high);
+  readonly #state = Uint32Array.from(SQUARE_ROOTS_1_TO_8, high);
   readonly #w = new Uint32Array(64);
 
   constructor() {
@@ -307,7 +263,7 @@ class Sha256 extends BlockHasher {
 }
 
 /** The K constants of SHA-512 as (high, low) pairs. */
-const K512_WORDS = Uint32Array.from(K512.flatMap((k) => [high(k), low(k)]));
+const K512_WORDS = Uint32Array.from(CUBE_ROOTS.flatMap((k) => [high(k), low(k)]));
 
 /**
  * SHA-512 and SHA-384 (same compression, other initial values and a shorter output). Every 64-bit word
@@ -442,10 +398,9 @@ export function createHasher(algorithm: HashAlgorithm): Hasher {
     case 'SHA-256':
       return new Sha256();
     case 'SHA-384':
-      return new Sha512(SQRT.slice(8, 16), 48);
+      return new Sha512(SQUARE_ROOTS_9_TO_16, 48);
     case 'SHA-512':
-      // Stryker disable next-line MethodExpression: the state takes the first 8 words (16 halves) of what it is given and the output reads those only
-      return new Sha512(SQRT.slice(0, 8), 64);
+      return new Sha512(SQUARE_ROOTS_1_TO_8, 64);
   }
 }
 

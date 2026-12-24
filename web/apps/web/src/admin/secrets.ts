@@ -95,9 +95,14 @@ export async function rewrapSecrets(session: SessionStore, dryRun: boolean): Pro
     : refusalOf(reply);
 }
 
+const PLACES: Readonly<Record<string, AdminKey>> = {
+  'settings / smtp / password': 'admin.secrets.smtp',
+  'settings / oidc / client_secret': 'admin.secrets.oidc',
+};
+
 /** The place of a stored secret in words. */
 export function placeText({ kind, key, field }: SecretsStatus['unavailable'][number]): string {
-  return kind === 'settings' && key === 'smtp' && field === 'password'
-    ? t('admin.secrets.smtp')
-    : [kind, key, field].join(' / ');
+  const place = [kind, key, field].join(' / ');
+  const known = Object.entries(PLACES).find(([name]) => name === place);
+  return known === undefined ? place : t(known[1]);
 }

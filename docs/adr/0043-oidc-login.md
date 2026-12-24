@@ -139,4 +139,6 @@ Measured on 2026-12-23 against our `deny.toml`:
 - Whoever has to confirm the session can do it at the provider, when their account is linked with the one of the settings. That leaves the
   page, so the change is not kept: the visitor starts it again, within the five minutes of the step-up. Keeping it would mean to write
   what somebody was about to do, a new password among it, into the storage of the browser.
-- The settings page and the test against authentik follow.
+- The settings page is `/admin/single-sign-on`. The groups of each role are a field of their own, one group per line, so the order of
+  `roles` is always admin, moderator, user after a change there; it has no meaning.
+- The test against authentik follows.

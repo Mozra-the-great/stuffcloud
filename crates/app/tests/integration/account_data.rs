@@ -42,9 +42,14 @@ async fn delete(app: &TestApp, browser: &Browser, path: &str) -> Reply {
         .await
 }
 
-/// A row for the account in every table that can have one; `n` makes its values its own.
-fn fill(app: &TestApp, user: &User, n: i64) {
-    let (id, name) = (user.id, &user.login);
+/// The number of the account `name`, as SQL.
+fn id_of(name: &str) -> String {
+    format!("(SELECT id FROM users WHERE login = '{name}')")
+}
+
+/// A row for the account `name` in every table that can have one; `n` makes its values its own.
+fn fill(app: &TestApp, name: &str, n: i64) {
+    let id = id_of(name);
     let at = |offset: i64| EPOCH + n * 1_000_000 + offset * 1000;
     let live = |offset: i64| at(offset) + 24 * HOUR_MS;
     let mut sql = String::new();
@@ -205,8 +210,8 @@ async fn the_copy_holds_all_that_is_stored_and_no_secret() {
     } else {
         browser
     };
-    fill(&app, &alice, 1);
-    fill(&app, &bob, 2);
+    fill(&app, "alice", 1);
+    fill(&app, "bob", 2);
     let reply = export(&app, &browser).await;
     assert_eq!(reply.status, 200, "{}", reply.text());
     assert_eq!(reply.header("content-type"), Some("application/json"));
@@ -266,9 +271,9 @@ async fn a_long_audit_log_is_copied_whole() {
     app.sql(&format!(
         "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 45000)
          INSERT INTO audit_log (at, actor, action, kind, key, category)
-         SELECT {EPOCH} + i, CASE WHEN i % 5 = 0 OR i > 44000 THEN 'user:{id}' ELSE 'user:999' END,
+         SELECT {EPOCH} + i, CASE WHEN i % 5 = 0 OR i > 44000 THEN 'user:' || {id} ELSE 'user:999' END,
                 'row.' || i, 'session', i, 'security' FROM n;",
-        id = alice.id
+        id = id_of("alice")
     ));
     let reply = export(&app, &browser).await;
     assert_eq!(reply.status, 200);
@@ -297,9 +302,9 @@ async fn a_copy_that_fails_on_the_way_does_not_look_whole() {
     // A time that no calendar has.
     app.sql(&format!(
         "INSERT INTO audit_log (at, actor, action, kind, key, category)
-         VALUES ({}, 'user:{}', 'session.created', 'session', '1', 'security');",
+         VALUES ({}, 'user:' || {}, 'session.created', 'session', '1', 'security');",
         i64::MAX,
-        alice.id
+        id_of("alice")
     ));
     let mut request = Request::builder().method(Method::POST).uri(EXPORT);
     for (name, value) in browser.write_headers() {
@@ -366,7 +371,7 @@ async fn a_deleted_account_leaves_nothing() {
     let alice = person(&app, "zora-quill", Role::User).await;
     let browser = app.session_for(alice.id);
     assert_eq!(login(&app, "zora-quill", PASSPHRASE).await.status, 200);
-    fill(&app, &alice, 3);
+    fill(&app, "zora-quill", 3);
     assert!(files_hold(&app, "zora-quill"));
 
     let dry = delete(&app, &browser, "/api/v1/account?dry_run=true").await;

@@ -1,0 +1,534 @@
+//! A copy of everything that is stored about an account, for its owner (A-11, ADR 0045): `POST
+//! /api/v1/account/export` and `stuffcloud-app user export <login>` give the same document
+//! ([`AccountExport`]).
+//!
+//! - **What is in it** is decided by `stuffcloud_db::TABLES`: all of it except hashes, secrets, numbers only
+//!   the app can use and what is about somebody else. A test looks for every value.
+//! - **It is written in pieces** ([`Pieces`]). All but the audit rows has a fixed bound; those are read page by page,
+//!   and the next page is read when the client took the one before. Nothing is stored on the way.
+//! - **A broken copy is not a whole one**: when the database fails, or the client takes nothing for
+//!   [`STALLED`], the answer breaks off as a broken transfer ([`BrokenOff`]), never as a shorter document.
+//! - It is `Requirement::StepUp(account:write)`: a copied session, or a token, must not carry the whole account
+//!   away. How often is limited per account ([`crate::throttle::EXPORT_RULE`]).
+
+use std::fmt;
+use std::pin::Pin;
+use std::task::{Context, Poll};
+use std::time::Duration;
+
+use axum::body::Body;
+use axum::extract::State;
+use axum::http::header::{CONTENT_DISPOSITION, CONTENT_TYPE};
+use axum::http::{HeaderValue, Request};
+use axum::response::{IntoResponse, Response};
+use futures_core::Stream;
+use serde::Serialize;
+use stuffcloud_core::account::Login;
+use stuffcloud_core::session::{Role, UserKind};
+use stuffcloud_db::auth::{USER_KIND, actor, session_actor};
+use stuffcloud_db::{AccountData, AuditEntry, Database, Validity, WriteContext};
+use tokio::sync::mpsc;
+use utoipa::ToSchema;
+
+use crate::accounts::throttled;
+use crate::problem::{Problem, ProblemBody, ProblemKind};
+use crate::resource::rfc3339;
+use crate::second_factor::{SecondFactorState, describe_state};
+use crate::sign_in_changes::{SignInChangeEntry, document as describe_changes};
+use crate::state::AppState;
+use crate::token_api::{caller, write, write_context};
+use crate::tokens::{TokenDocument, cascaded};
+
+/// Route of the copy below `/api/v1`.
+pub const EXPORT_PATH: &str = "/account/export";
+
+/// The version of [`AccountExport`]; it goes up when a field changes its meaning or goes.
+pub const EXPORT_FORMAT: u32 = 1;
+
+/// How long a client may take nothing before its copy breaks off.
+pub const STALLED: Duration = Duration::from_secs(30);
+
+/// The account itself.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
+pub struct ExportedProfile {
+    /// Internal id: what the audit log names the account by.
+    pub id: i64,
+    /// The login name.
+    pub login: String,
+    /// The e-mail address.
+    pub email: Option<String>,
+    /// The role.
+    pub role: Role,
+    /// Person or service account.
+    pub kind: UserKind,
+    /// When it was made (RFC 3339, UTC, like every time here).
+    pub created_at: String,
+    /// When it changed last.
+    pub updated_at: String,
+    /// When it was disabled.
+    pub disabled_at: Option<String>,
+    /// When it last stopped being an admin.
+    pub admin_until: Option<String>,
+    /// When the password was set.
+    pub password_set_at: Option<String>,
+    /// The last login with the password.
+    pub password_last_used_at: Option<String>,
+}
+
+/// A passkey, without its key.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
+pub struct ExportedPasskey {
+    /// The key of the resource: 32 hexadecimal digits.
+    pub id: String,
+    /// What its owner calls it.
+    pub name: String,
+    /// The host it was made for.
+    pub rp_id: String,
+    /// Whether it was synced between devices at its last use.
+    pub synced: bool,
+    /// When it was added.
+    pub created_at: String,
+    /// When it was last renamed.
+    pub updated_at: String,
+    /// The last login or confirmation with it.
+    pub last_used_at: Option<String>,
+}
+
+/// An account at an identity provider that logs in to this one.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
+pub struct ExportedIdentity {
+    /// The provider.
+    pub issuer: String,
+    /// What the provider calls the person.
+    pub subject: String,
+    /// When it was linked.
+    pub created_at: String,
+    /// The last login with it.
+    pub last_login_at: Option<String>,
+}
+
+/// A browser session. Neither the address nor the browser is stored.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
+pub struct ExportedSession {
+    /// When it began.
+    pub created_at: String,
+    /// Its last recorded use.
+    pub last_seen_at: String,
+    /// When its owner last confirmed it.
+    pub stepped_up_at: Option<String>,
+}
+
+/// A link that works until it ends.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
+pub struct ExportedLink {
+    /// When it was made.
+    pub created_at: String,
+    /// When it ends.
+    pub expires_at: String,
+}
+
+/// Who did something that the audit log tells of.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ExportedActor {
+    /// The account itself.
+    Account,
+    /// An API token of the account.
+    ApiToken,
+    /// Another account; which one is not said.
+    SomebodyElse,
+    /// The server, or its operator on the host.
+    Server,
+}
+
+/// A row of the audit log about the account, or of something it did.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
+pub struct ExportedEvent {
+    /// When.
+    pub at: String,
+    /// What happened, such as `session.created`.
+    pub action: String,
+    /// The kind of thing it happened to, such as `session`.
+    pub kind: String,
+    /// Who did it.
+    pub by: ExportedActor,
+    /// The role or state before, when it is about the account.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub before: Option<String>,
+    /// The role or state after.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub after: Option<String>,
+}
+
+/// `POST /api/v1/account/export`: everything that is stored about the account.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
+pub struct AccountExport {
+    /// The version of this document.
+    #[schema(example = 1)]
+    pub format: u32,
+    /// When the copy was made.
+    pub exported_at: String,
+    /// The account.
+    pub profile: ExportedProfile,
+    /// The authenticator app and the recovery codes, never a secret or a code.
+    pub second_factor: SecondFactorState,
+    /// The last use of the authenticator app.
+    pub authenticator_last_used_at: Option<String>,
+    /// The passkeys.
+    pub passkeys: Vec<ExportedPasskey>,
+    /// The accounts at identity providers.
+    pub identities: Vec<ExportedIdentity>,
+    /// The sessions.
+    pub sessions: Vec<ExportedSession>,
+    /// The live API tokens, never a secret.
+    pub api_tokens: Vec<TokenDocument>,
+    /// The last changes to the ways to log in.
+    pub sign_in_changes: Vec<SignInChangeEntry>,
+    /// The pending invitations the account made; for whom is not said.
+    pub invitations: Vec<ExportedLink>,
+    /// The link to set a new password that waits for the account.
+    pub password_reset: Option<ExportedLink>,
+    /// The audit log, newest first: what the account did and what was done to it.
+    pub audit_log: Vec<ExportedEvent>,
+}
+
+fn time(at: Option<i64>) -> Result<Option<String>, Problem> {
+    at.map(rfc3339).transpose()
+}
+
+fn link(valid: Validity) -> Result<ExportedLink, Problem> {
+    Ok(ExportedLink {
+        created_at: rfc3339(valid.created_at)?,
+        expires_at: rfc3339(valid.expires_at)?,
+    })
+}
+
+/// The document without its audit rows.
+fn describe(data: AccountData, now: i64) -> Result<AccountExport, Problem> {
+    let user = data.account.user;
+    Ok(AccountExport {
+        format: EXPORT_FORMAT,
+        exported_at: rfc3339(now)?,
+        profile: ExportedProfile {
+            id: user.id,
+            login: user.login,
+            email: data.account.email,
+            role: user.role,
+            kind: user.kind,
+            created_at: rfc3339(user.created_at)?,
+            updated_at: rfc3339(data.account.updated_at)?,
+            disabled_at: time(data.account.disabled_at)?,
+            admin_until: time(data.account.admin_until)?,
+            password_set_at: time(data.password_set_at)?,
+            password_last_used_at: time(data.password_last_used_at)?,
+        },
+        second_factor: describe_state(data.second_factor)?,
+        authenticator_last_used_at: time(data.totp_last_used_at)?,
+        passkeys: data
+            .passkeys
+            .into_iter()
+            .map(|passkey| {
+                Ok(ExportedPasskey {
+                    id: passkey.public_id.to_string(),
+                    name: passkey.name,
+                    rp_id: passkey.rp_id,
+                    synced: passkey.backed_up,
+                    created_at: rfc3339(passkey.created_at)?,
+                    updated_at: rfc3339(passkey.updated_at)?,
+                    last_used_at: time(passkey.last_used_at)?,
+                })
+            })
+            .collect::<Result<_, Problem>>()?,
+        identities: data
+            .identities
+            .into_iter()
+            .map(|identity| {
+                Ok(ExportedIdentity {
+                    issuer: identity.issuer,
+                    subject: identity.subject,
+                    created_at: rfc3339(identity.created_at)?,
+                    last_login_at: time(identity.last_login_at)?,
+                })
+            })
+            .collect::<Result<_, Problem>>()?,
+        sessions: data
+            .sessions
+            .into_iter()
+            .map(|session| {
+                Ok(ExportedSession {
+                    created_at: rfc3339(session.created_at)?,
+                    last_seen_at: rfc3339(session.last_seen_at)?,
+                    stepped_up_at: time(session.stepped_up_at)?,
+                })
+            })
+            .collect::<Result<_, Problem>>()?,
+        api_tokens: cascaded(&data.tokens)?,
+        sign_in_changes: describe_changes(data.sign_in_changes)?.changes,
+        invitations: data
+            .invitations
+            .into_iter()
+            .map(link)
+            .collect::<Result<_, Problem>>()?,
+        password_reset: data.reset_link.map(link).transpose()?,
+        audit_log: Vec::new(),
+    })
+}
+
+/// A row of the audit log as the account `user_id` sees it: without the numbers of other accounts and things.
+fn event(user_id: i64, row: AuditEntry) -> Result<ExportedEvent, Problem> {
+    let by = match row.actor {
+        None => ExportedActor::Server,
+        Some(who) if who == actor(user_id) || who == session_actor(user_id) => {
+            ExportedActor::Account
+        }
+        Some(who) if who.starts_with(&format!("{}/", actor(user_id))) => ExportedActor::ApiToken,
+        Some(_other) => ExportedActor::SomebodyElse,
+    };
+    // An admin's own rows also tell how the role of others changed.
+    let own = row.kind == USER_KIND && row.key == user_id.to_string();
+    Ok(ExportedEvent {
+        at: rfc3339(row.at)?,
+        action: row.action,
+        kind: row.kind,
+        by,
+        before: row.before.filter(|_value| own),
+        after: row.after.filter(|_value| own),
+    })
+}
+
+/// How the text of [`AccountExport`] ends while it has no audit rows.
+const END: &str = "]}";
+
+/// What comes next in a copy. The end is a word of its own: a copy that only stops is not whole.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Piece {
+    /// More of the text, which can be empty.
+    Text(String),
+    /// The last text was given out.
+    End,
+}
+
+/// The text of a copy, piece by piece.
+#[derive(Debug)]
+pub struct Pieces {
+    user_id: i64,
+    /// Everything before the first audit row, until it was given out.
+    head: Option<String>,
+    /// Where the next page of audit rows starts; `None`: only the end is missing.
+    before: Option<i64>,
+    /// Whether an audit row was written, so the next one needs a comma.
+    rows: bool,
+    done: bool,
+}
+
+impl Pieces {
+    /// The copy of what `data` holds.
+    ///
+    /// # Errors
+    ///
+    /// 500 for a stored time that is none.
+    pub fn new(data: AccountData, now: i64) -> Result<Self, Problem> {
+        let (user_id, before) = (data.account.user.id, data.audit_before);
+        let mut head = serde_json::to_string(&describe(data, now)?)
+            .map_err(|error| Problem::internal(&error))?;
+        // `audit_log` is the last field, and empty: the rows go between its brackets.
+        head.truncate(head.len().saturating_sub(END.len()));
+        Ok(Self {
+            user_id,
+            head: Some(head),
+            before: Some(before),
+            rows: false,
+            done: false,
+        })
+    }
+
+    /// The next piece; [`Piece::End`] after the last text, however often it is asked for.
+    ///
+    /// # Errors
+    ///
+    /// 500 when the database fails.
+    pub fn next_piece(&mut self, db: &Database) -> Result<Piece, Problem> {
+        if self.done {
+            return Ok(Piece::End);
+        }
+        if let Some(head) = self.head.take() {
+            return Ok(Piece::Text(head));
+        }
+        let Some(before) = self.before else {
+            self.done = true;
+            return Ok(Piece::Text(END.to_owned()));
+        };
+        let page = db
+            .account_audit_page(self.user_id, before)
+            .map_err(|error| Problem::database(&error))?;
+        let mut text = String::new();
+        for row in page.entries {
+            if std::mem::replace(&mut self.rows, true) {
+                text.push(',');
+            }
+            let row = serde_json::to_string(&event(self.user_id, row)?)
+                .map_err(|error| Problem::internal(&error))?;
+            text.push_str(&row);
+        }
+        self.before = page.next;
+        Ok(Piece::Text(text))
+    }
+}
+
+/// Starts the copy of an account and writes down that it was asked for.
+fn begin(db: &Database, user_id: i64, ctx: &WriteContext) -> Result<Pieces, Problem> {
+    let data = db
+        .export_account(user_id, ctx)
+        .map_err(|error| Problem::database(&error))?
+        .ok_or_else(|| Problem::with_detail(ProblemKind::NotFound, "the account does not exist"))?;
+    Pieces::new(data, ctx.now)
+}
+
+/// The copy of the account of a person, for the operator.
+///
+/// # Errors
+///
+/// 404 (also for a service account), 500.
+pub fn begin_for(db: &Database, login: &str, ctx: &WriteContext) -> Result<Pieces, Problem> {
+    let unknown = || {
+        Problem::with_detail(
+            ProblemKind::NotFound,
+            format!("no person has the login name {login:?}"),
+        )
+    };
+    let parsed = Login::parse(login).map_err(|_not_a_login| unknown())?;
+    let account = db
+        .person(&parsed)
+        .map_err(|error| Problem::database(&error))?
+        .ok_or_else(unknown)?;
+    begin(db, account.user.id, ctx)
+}
+
+/// Why a copy broke off, for the connection: the client sees a transfer that never ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BrokenOff;
+
+impl fmt::Display for BrokenOff {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("the copy of the account broke off")
+    }
+}
+
+impl std::error::Error for BrokenOff {}
+
+/// The receiving end: the pieces as a body. It ends well only after [`Piece::End`]; a sender that is gone
+/// before that is an error.
+#[derive(Debug)]
+struct Transfer {
+    pieces: mpsc::Receiver<Piece>,
+    over: bool,
+}
+
+impl Stream for Transfer {
+    type Item = Result<String, BrokenOff>;
+
+    fn poll_next(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
+        if self.over {
+            return Poll::Ready(None);
+        }
+        self.pieces.poll_recv(cx).map(|sent| match sent {
+            Some(Piece::Text(text)) => Some(Ok(text)),
+            Some(Piece::End) => {
+                self.over = true;
+                None
+            }
+            None => {
+                self.over = true;
+                Some(Err(BrokenOff))
+            }
+        })
+    }
+}
+
+/// Reads one piece after the other and hands it over, each when the client took the one before.
+async fn send(state: AppState, mut pieces: Pieces, client: mpsc::Sender<Piece>, stalled: Duration) {
+    loop {
+        let read = state
+            .db(move |db| {
+                let piece = pieces.next_piece(db);
+                Ok((pieces, piece))
+            })
+            .await;
+        // A failure of the database is in the log already.
+        let Ok((rest, Ok(piece))) = read else {
+            return;
+        };
+        pieces = rest;
+        let Piece::Text(_) = piece else {
+            // Whether a client is still there to read it makes no difference any more.
+            let _taken = tokio::time::timeout(stalled, client.send(Piece::End)).await;
+            return;
+        };
+        let taken = tokio::time::timeout(stalled, client.send(piece)).await;
+        if !matches!(taken, Ok(Ok(()))) {
+            return;
+        }
+    }
+}
+
+/// The copy as a body that is read while it is sent.
+fn body(state: &AppState, pieces: Pieces, stalled: Duration) -> Body {
+    let (client, receiver) = mpsc::channel(1);
+    let _task = tokio::spawn(send(state.clone(), pieces, client, stalled));
+    Body::from_stream(Transfer {
+        pieces: receiver,
+        over: false,
+    })
+}
+
+async fn export_inner(state: &AppState, request: Request<Body>) -> Result<Response, Problem> {
+    let (parts, _body) = request.into_parts();
+    let user_id = caller(&parts)?.id;
+    // `export_account` writes its audit row in a dry run too: a copy is never without a trace.
+    let ctx = write_context(state, &parts)?;
+    if let Some(wait) = state
+        .accounts()
+        .throttles()
+        .export_attempt(user_id, ctx.now)
+    {
+        return Err(throttled(state, wait, parts.method.as_str()));
+    }
+    let pieces = write(state, &parts, move |db| begin(db, user_id, &ctx)).await?;
+    let mut response = body(state, pieces, STALLED).into_response();
+    let headers = response.headers_mut();
+    let _none = headers.insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));
+    let _none = headers.insert(
+        CONTENT_DISPOSITION,
+        HeaderValue::from_static("attachment; filename=\"stuffcloud-account.json\""),
+    );
+    Ok(response)
+}
+
+/// `POST /api/v1/account/export`.
+#[utoipa::path(
+    post,
+    path = "/api/v1/account/export",
+    tag = "account",
+    operation_id = "exportAccount",
+    params(
+        ("X-CSRF-Token" = Option<String>, Header, description = "The CSRF token from GET /api/v1/auth/session (required for browser sessions)"),
+    ),
+    responses(
+        (status = 200, description = "Everything that is stored about the account, as a file to save: no password, secret or hash, and nothing about others. It is sent while it is read, so a document that does not end is an incomplete copy: ask again. The audit log records the request", body = AccountExport,
+            headers(("Content-Disposition" = String, description = "attachment, with a file name"))),
+        (status = 400, description = "Malformed query", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 401, description = "Not authenticated", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 403, description = "The session needs a step-up (step-up-required), the caller is an API token, or the Origin or CSRF check failed", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 429, description = "Too many copies of this account; see Retry-After", body = ProblemBody, content_type = "application/problem+json",
+            headers(("Retry-After" = u64, description = "Seconds until the next one"))),
+    ),
+)]
+pub async fn export_account(State(state): State<AppState>, request: Request<Body>) -> Response {
+    export_inner(&state, request)
+        .await
+        .unwrap_or_else(IntoResponse::into_response)
+}
+
+#[cfg(test)]
+#[path = "account_data_tests.rs"]
+mod tests;

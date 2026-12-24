@@ -8,6 +8,8 @@
 //!   one-time bootstrap.
 //! - [`auth`] holds accounts and sessions (A-02): hashed session and CSRF tokens, timeouts,
 //!   rotation, logout, the session cap, and the security events of the audit log.
+//! - [`account_data`] names what is stored about an account, table by table, and reads it for its owner;
+//!   [`account_deletion`] deletes it (A-11).
 //! - [`accounts`] holds local accounts (A-03): passwords, registration, invitations and
 //!   password reset tokens.
 //! - [`admin_accounts`] is what an admin does with the accounts of persons (A-09): the list, the
@@ -19,6 +21,8 @@
 //!   protection, recovery codes, sign-in challenges and step-up.
 //! - [`passkeys`] holds passkeys (A-04): what is kept of them, logins and step-ups with one, and
 //!   the rule that the last way to log in stays.
+//! - [`identities`] holds the accounts of a provider that log in here (A-06): the login, the role the
+//!   provider gives, linking and unlinking.
 //! - [`secrets`] holds the write-only secrets of resources (#152): ciphertexts only, written in
 //!   the transaction of their resource, and encrypted again in batches when the key changes.
 //! - [`totp_secrets`] encrypts the TOTP secrets of the second factor with the same keys (#350), the
@@ -31,12 +35,15 @@
 //! `tokio::task::spawn_blocking`, never on an async worker. The crate reads no clock: every
 //! write takes the time as an argument, which keeps it deterministic under test.
 
+pub mod account_data;
+pub mod account_deletion;
 pub mod accounts;
 pub mod admin_accounts;
 pub mod audit_log;
 pub mod auth;
 pub mod caller;
 pub mod files;
+pub mod identities;
 pub mod migrate;
 pub mod passkeys;
 pub mod second_factor;
@@ -53,6 +60,11 @@ use std::time::Duration;
 use rusqlite::{Connection, OpenFlags};
 use stuffcloud_core::keyring::SecretCipher;
 
+pub use account_data::{
+    ACCOUNT_EXPORTED, AccountData, Column, LinkedIdentity, SessionTimes, StoredTable, TABLES,
+    Validity,
+};
+pub use account_deletion::{DeletedPerson, PersonDeletion};
 pub use accounts::{
     CheckedLogin, Invitation, InvitationOutcome, MAX_MAILED_PER_HOUR, MailedReset, NewAccount,
     PasswordChange, PasswordLogin, PasswordRecord, Profile, Registration, ResetIssue, ResetOrigin,
@@ -65,6 +77,11 @@ pub use auth::{
     TokenHash, User, token_hash,
 };
 pub use caller::{ActingSession, Credential, CredentialKind};
+pub use identities::{
+    IDENTITY_KIND, Identity, IdentityLink, IdentityStepUp, IdentityUnlink,
+    LOGIN_REFUSED_LAST_ADMIN, ProvidedAccount, ProviderLogin, ProviderPerson, SessionStart,
+    provider_actor,
+};
 pub use migrate::{MIGRATIONS, Migration, MigrationReport};
 pub use passkeys::{
     IsUsable, NewPasskey, PASSKEY_COUNTER_REGRESSED, PASSKEY_KIND, Passkey, PasskeyAddition,
@@ -334,13 +351,13 @@ pub(crate) mod tests {
             db.check_schema(),
             Err(DbError::SchemaOutdated {
                 found: 0,
-                expected: 20
+                expected: 21
             })
         ));
         assert_eq!(
             db.migrate().unwrap().applied,
             vec![
-                1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20
+                1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21
             ]
         );
         db.check_schema().unwrap();

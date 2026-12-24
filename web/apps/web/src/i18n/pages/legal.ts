@@ -83,9 +83,19 @@ const en = {
   'privacy.audit.text':
     'So that misuse can be looked into, the server notes sign-ins, refused attempts and changes: when, what, which account did it and what it was about. The log has internal numbers and no login names, e-mail addresses or IP addresses. An admin can look up which account a number belongs to. An entry is kept for {time}.',
 
+  'privacy.deletion.title': 'When an account is deleted',
+  'privacy.deletion.text':
+    'What the database has stored about the account goes at once and for good, with its sessions, passkeys, codes, links and API tokens. What is left of it in the free space of the database file is normally overwritten within about {time}, while the server runs. The last admin account that can sign in cannot be deleted.',
+  'privacy.deletion.audit':
+    'The entries of the audit log stay until their time is over. They have only the number of the account, and stuffcloud can no longer say whose it was. Whoever noted the number before, or has a backup, still can.',
+  'privacy.deletion.memory':
+    'If there is a last mail, your address is only in the memory of the server until the mail has been delivered or given up, about {mail} at most. A hash of the address stays there for {hash}, so that nobody can have such mails sent to it again and again. How often a copy of the data was asked for is forgotten with the account, otherwise after {copy}.',
+  'privacy.deletion.backups':
+    'A deletion does not reach backups. There the account stays as it was until the operator deletes them.',
+
   'privacy.mail.title': 'Mails',
   'privacy.mail.text':
-    'If the operator has set up a mail server, stuffcloud sends mails through it: a reset link when one was asked for, and a notice when the way you sign in or your API tokens have changed. That mail server gets your e-mail address and the mail with your login name and the address of this server. There are no other mails.',
+    'If the operator has set up a mail server, stuffcloud sends mails through it: a reset link when one was asked for, a notice when the way you sign in or your API tokens have changed or when too many wrong codes were entered for your account, and a last one when your account has been deleted. That mail server gets your e-mail address and the mail with your login name and the address of this server. There are no other mails.',
 
   'privacy.others.title': 'Who gets the data',
   'privacy.others.text':
@@ -116,7 +126,7 @@ const en = {
 
   'privacy.rights.title': 'Your data',
   'privacy.rights.text':
-    'On the account page you see what is stored about you in the main, and change your password, your passkeys and your second factor. There is no button yet for a copy of your data or for deleting your account: ask the operator. Depending on the law that applies, you may have further rights, for example to complain to an authority.',
+    'On the account page you see what is stored about you in the main, and change your password, your passkeys and your second factor. The server can make a copy of what is stored about your account and delete the account. There is no button for either in the app yet, only the interface for programs (API): ask the operator, who can do both. The copy leaves out passwords, keys and the like, and what is about others. Depending on the law that applies, you may have further rights, for example to complain to an authority.',
 
   'privacy.operator.title': 'From the operator of this server',
 } as const;
@@ -197,9 +207,19 @@ const de: Readonly<Record<keyof typeof en, string>> = {
   'privacy.audit.text':
     'Damit sich Missbrauch aufklären lässt, hält der Server Anmeldungen, abgelehnte Versuche und Änderungen fest: wann, was, welches Konto es war und worum es ging. Im Log stehen interne Nummern und keine Anmeldenamen, E-Mail-Adressen oder IP-Adressen. Ein Admin kann nachsehen, zu welchem Konto eine Nummer gehört. Ein Eintrag bleibt für {time}.',
 
+  'privacy.deletion.title': 'Wenn ein Konto gelöscht wird',
+  'privacy.deletion.text':
+    'Was die Datenbank zu dem Konto gespeichert hat, ist sofort und endgültig weg, mit seinen Sitzungen, Passkeys, Codes, Links und API-Token. Was davon im freien Platz der Datenbankdatei übrig ist, wird normalerweise innerhalb von etwa {time} überschrieben, solange der Server läuft. Das letzte Admin-Konto, das sich anmelden kann, lässt sich nicht löschen.',
+  'privacy.deletion.audit':
+    'Die Einträge im Audit-Log bleiben, bis ihre Zeit um ist. Darin steht nur die Nummer des Kontos, und stuffcloud kann nicht mehr sagen, wem sie gehörte. Wer sich die Nummer vorher notiert oder eine Sicherung hat, kann es noch.',
+  'privacy.deletion.memory':
+    'Gibt es eine letzte Mail, steht deine Adresse nur noch im Arbeitsspeicher des Servers, bis die Mail zugestellt oder aufgegeben ist, höchstens etwa {mail}. Ein Hash der Adresse bleibt dort für {hash}, damit niemand immer wieder solche Mails an sie auslösen kann. Wie oft eine Kopie der Daten verlangt wurde, wird mit dem Konto vergessen, sonst nach {copy}.',
+  'privacy.deletion.backups':
+    'Eine Löschung erreicht keine Sicherungen. Dort bleibt das Konto, wie es war, bis der Betreiber sie löscht.',
+
   'privacy.mail.title': 'Mails',
   'privacy.mail.text':
-    'Hat der Betreiber einen Mailserver eingerichtet, verschickt stuffcloud darüber Mails: einen Link zum Zurücksetzen, wenn jemand danach gefragt hat, und einen Hinweis, wenn sich deine Anmeldung oder deine API-Token geändert haben. Dieser Mailserver bekommt deine E-Mail-Adresse und die Mail mit deinem Anmeldenamen und der Adresse dieses Servers. Andere Mails gibt es nicht.',
+    'Hat der Betreiber einen Mailserver eingerichtet, verschickt stuffcloud darüber Mails: einen Link zum Zurücksetzen, wenn jemand danach gefragt hat, einen Hinweis, wenn sich deine Anmeldung oder deine API-Token geändert haben oder wenn für dein Konto zu viele falsche Codes eingegeben wurden, und eine letzte, wenn dein Konto gelöscht wurde. Dieser Mailserver bekommt deine E-Mail-Adresse und die Mail mit deinem Anmeldenamen und der Adresse dieses Servers. Andere Mails gibt es nicht.',
 
   'privacy.others.title': 'Wer die Daten bekommt',
   'privacy.others.text':
@@ -230,7 +250,7 @@ const de: Readonly<Record<keyof typeof en, string>> = {
 
   'privacy.rights.title': 'Deine Daten',
   'privacy.rights.text':
-    'Auf der Kontoseite siehst du das Wichtigste, was über dich gespeichert ist, und änderst dein Passwort, deine Passkeys und deinen zweiten Faktor. Einen Knopf für eine Kopie deiner Daten oder zum Löschen deines Kontos gibt es noch nicht: Frage den Betreiber. Je nach geltendem Recht hast du vielleicht weitere Rechte, zum Beispiel dich bei einer Behörde zu beschweren.',
+    'Auf der Kontoseite siehst du das Wichtigste, was über dich gespeichert ist, und änderst dein Passwort, deine Passkeys und deinen zweiten Faktor. Der Server kann eine Kopie dessen erstellen, was zu deinem Konto gespeichert ist, und das Konto löschen. Einen Knopf dafür gibt es in der App noch nicht, nur die Schnittstelle für Programme (API): Frage den Betreiber, er kann beides. In der Kopie fehlen Passwörter, Schlüssel und Ähnliches und was andere betrifft. Je nach geltendem Recht hast du vielleicht weitere Rechte, zum Beispiel dich bei einer Behörde zu beschweren.',
 
   'privacy.operator.title': 'Vom Betreiber dieses Servers',
 };

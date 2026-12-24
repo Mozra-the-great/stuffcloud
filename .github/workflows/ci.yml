@@ -146,16 +146,18 @@ jobs:
         run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
 
   # ── Rust: unit, property, regression and doc tests ─────────────────────────
-  # Two legs side by side, one per profile: one after the other they no longer fit into the time of
-  # the job. The aggregate `build` needs both.
+  # Four legs side by side, per profile the tests of `db` (they open a database for every case and take
+  # most of the time) and all others: together they no longer fit into the time of the job. The
+  # aggregate `build` needs all four; scripts/ci/test_rust_test_legs.py checks that no crate is left out.
   test:
-    name: test (${{ matrix.profile }})
+    name: test (${{ matrix.profile }}, ${{ matrix.part }})
     runs-on: ubuntu-latest
     timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
         profile: [debug, release]
+        part: [db, others]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -164,23 +166,30 @@ jobs:
         run: rustup toolchain install && rustup show active-toolchain
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          key: ${{ matrix.profile }}
+          key: ${{ matrix.profile }}-${{ matrix.part }}
           save-if: ${{ github.ref == 'refs/heads/main' }}
       # --locked everywhere: a Cargo.lock that does not match Cargo.toml fails.
-      - name: Tests (debug)
-        if: ${{ matrix.profile == 'debug' }}
+      # The release profile too: other optimisations, same overflow checks.
+      - name: Tests
         env:
           PROPTEST_CASES: '4096'
-        run: cargo test --workspace --all-targets --all-features --locked
+          PROFILE: ${{ matrix.profile }}
+          PART: ${{ matrix.part }}
+        run: |
+          case "$PART" in
+            db) scope=(--package stuffcloud-db) ;;
+            others) scope=(--workspace --exclude stuffcloud-db) ;;
+            *) exit 1 ;;
+          esac
+          case "$PROFILE" in
+            debug) ;;
+            release) scope+=(--release) ;;
+            *) exit 1 ;;
+          esac
+          cargo test "${scope[@]}" --all-targets --all-features --locked
       - name: Doc tests
-        if: ${{ matrix.profile == 'debug' }}
+        if: ${{ matrix.profile == 'debug' && matrix.part == 'others' }}
         run: cargo test --workspace --doc --locked
-      # Release profile too: other optimisations, same overflow checks.
-      - name: Tests (release)
-        if: ${{ matrix.profile == 'release' }}
-        env:
-          PROPTEST_CASES: '4096'
-        run: cargo test --workspace --all-targets --all-features --locked --release
 
   # ── Rust: API docs build without broken links or warnings ──────────────────
   docs:
@@ -843,13 +852,16 @@ jobs:
   # scope and exclusions with their reasons in web/stryker.shared.mjs and the stryker.config.mjs
   # of each package) and reruns only the Vitest tests that cover the mutated line;
   # `thresholds.break: 100` fails the job on any survivor, so a file a PR touches must be clean.
-  # `--incremental` reuses the results of an earlier run (cache `web-stryker-incremental-*`, saved
-  # on pushes to main) for mutants whose code and tests did not change. The job never skips itself
+  # The changed files of apps/web are split over four legs by size (`STRYKER_SHARD`), so that a change of many
+  # files fits into the limit of a leg; scripts/ci/test_web_mutants_legs.py fails when the legs are not
+  # the whole split. No leg uses `--incremental`: Stryker takes over "killed" from an earlier report when the
+  # mutated line and the text of its test are the same, and does not see a changed helper, component or
+  # fixture that lets the mutant live (ADR 0007, addendum of 2026-12-24). The job never skips itself
   # (the `build` aggregate counts a skipped job as a failure): a change without a scoped file runs
-  # its steps and passes with nothing to do. The full run of every file is the nightly (and
+  # its steps and passes with nothing to do, and so does a leg without a file. The full run of every file is the nightly (and
   # on-demand) job `web-mutants-full` in deep-tests.yml.
   web-mutants:
-    name: web-mutants (${{ matrix.package }})
+    name: web-mutants (${{ matrix.package }} ${{ matrix.shard }})
     runs-on: ubuntu-latest
     timeout-minutes: 60
     defaults:
@@ -860,7 +872,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        package: [apps/web, packages/tools]
+        include:
+          - { package: packages/tools, shard: '0/1', report: tools-0 }
+          - { package: apps/web, shard: '0/4', report: web-0 }
+          - { package: apps/web, shard: '1/4', report: web-1 }
+          - { package: apps/web, shard: '2/4', report: web-2 }
+          - { package: apps/web, shard: '3/4', report: web-3 }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -899,44 +916,31 @@ jobs:
             git diff --name-only --relative "${BEFORE}...HEAD" -- . > "$RUNNER_TEMP/changed.txt"
           fi
           cat "$RUNNER_TEMP/changed.txt"
-      - name: How many scoped files are that?
+      - name: How many scoped files does this leg have?
         id: scope
         working-directory: web/${{ matrix.package }}
         env:
           STRYKER_CHANGED_FILES_FILE: ${{ runner.temp }}/changed.txt
-          PACKAGE: ${{ matrix.package }}
+          STRYKER_SHARD: ${{ matrix.shard }}
         run: |
           set -euo pipefail
-          files="$(node --input-type=module -e "const { default: config } = await import('./stryker.config.mjs'); console.log(config.mutate.length);")"
+          files="$(node --input-type=module -e "const { default: config } = await import('./stryker.config.mjs'); console.error(config.mutate.join('\n')); console.log(config.mutate.length);")"
           echo "files=$files" >> "$GITHUB_OUTPUT"
           if [ "$files" = "0" ]; then
-            echo "No scoped file of $PACKAGE changed: nothing to mutate."
+            echo "No changed file of the scope is in this leg: nothing to mutate."
           fi
-      - name: Restore the incremental report of main
-        if: ${{ steps.scope.outputs.files != '0' }}
-        id: incremental
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: web/${{ matrix.package }}/reports/mutation/stryker-incremental.json
-          key: web-stryker-incremental-${{ matrix.package }}-${{ github.sha }}
-          restore-keys: web-stryker-incremental-${{ matrix.package }}-
       - name: Mutation run (changed files)
         if: ${{ steps.scope.outputs.files != '0' }}
         working-directory: web/${{ matrix.package }}
         env:
           STRYKER_CHANGED_FILES_FILE: ${{ runner.temp }}/changed.txt
-        run: pnpm exec stryker run --incremental
-      - name: Save the incremental report
-        if: ${{ github.event_name == 'push' && steps.scope.outputs.files != '0' && !cancelled() }}
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: web/${{ matrix.package }}/reports/mutation/stryker-incremental.json
-          key: web-stryker-incremental-${{ matrix.package }}-${{ github.sha }}
+          STRYKER_SHARD: ${{ matrix.shard }}
+        run: pnpm exec stryker run
       - name: Upload the mutation report
         if: ${{ always() && steps.scope.outputs.files != '0' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: stryker-report-${{ strategy.job-index }}
+          name: stryker-report-${{ matrix.report }}
           path: |
             web/${{ matrix.package }}/reports/mutation/mutation.html
             web/${{ matrix.package }}/reports/mutation/mutation.json

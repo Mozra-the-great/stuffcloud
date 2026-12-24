@@ -11,6 +11,24 @@ export interface paths {
         readonly get: operations["getAccount"];
         readonly put?: never;
         readonly post?: never;
+        /** `DELETE /api/v1/account`. */
+        readonly delete: operations["deleteAccount"];
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/api/v1/account/export": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        readonly put?: never;
+        /** `POST /api/v1/account/export`. */
+        readonly post: operations["exportAccount"];
         readonly delete?: never;
         readonly options?: never;
         readonly head?: never;
@@ -342,7 +360,8 @@ export interface paths {
         /** `PUT /api/v1/admin/users/{login}`. */
         readonly put: operations["putUser"];
         readonly post?: never;
-        readonly delete?: never;
+        /** `DELETE /api/v1/admin/users/{login}`. */
+        readonly delete: operations["deleteUser"];
         readonly options?: never;
         readonly head?: never;
         readonly patch?: never;
@@ -900,6 +919,61 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** @description The answer to the deletion of an account. */
+        readonly AccountDeleted: {
+            /**
+             * @description The API tokens counted in it, with their owners and scopes; never a secret. Absent when there
+             *     are none.
+             */
+            readonly affected_tokens?: readonly components["schemas"]["TokenDocument"][];
+            /**
+             * @description What went with it (or would go). The rows of the audit log stay until they are old; they name the
+             *     account only by a number that leads to nobody any more.
+             */
+            readonly deleted: components["schemas"]["DeletedData"];
+            /** @description Whether this was a dry run (then nothing was deleted). */
+            readonly dry_run: boolean;
+            /** @description The login name of the account. It is free again. */
+            readonly login: string;
+            /**
+             * @description When it was an admin: the login names of the service accounts with more than the role `user`, or with a
+             *     live token that has a scope beyond the role. They and their tokens stay, also when this admin made
+             *     them. Absent when there are none.
+             */
+            readonly service_accounts_to_check?: readonly string[];
+        };
+        /** @description `POST /api/v1/account/export`: everything that is stored about the account. */
+        readonly AccountExport: {
+            /** @description The live API tokens, never a secret. */
+            readonly api_tokens: readonly components["schemas"]["TokenDocument"][];
+            /** @description The audit log, newest first: what the account did and what was done to it. */
+            readonly audit_log: readonly components["schemas"]["ExportedEvent"][];
+            /** @description The last use of the authenticator app. */
+            readonly authenticator_last_used_at?: string | null;
+            /** @description When the copy was made. */
+            readonly exported_at: string;
+            /**
+             * Format: int32
+             * @description The version of this document.
+             * @example 1
+             */
+            readonly format: number;
+            /** @description The accounts at identity providers. */
+            readonly identities: readonly components["schemas"]["ExportedIdentity"][];
+            /** @description The pending invitations the account made; for whom is not said. */
+            readonly invitations: readonly components["schemas"]["ExportedLink"][];
+            /** @description The passkeys. */
+            readonly passkeys: readonly components["schemas"]["ExportedPasskey"][];
+            readonly password_reset?: components["schemas"]["ExportedLink"] | null;
+            /** @description The account. */
+            readonly profile: components["schemas"]["ExportedProfile"];
+            /** @description The authenticator app and the recovery codes, never a secret or a code. */
+            readonly second_factor: components["schemas"]["SecondFactorState"];
+            /** @description The sessions. */
+            readonly sessions: readonly components["schemas"]["ExportedSession"][];
+            /** @description The last changes to the ways to log in. */
+            readonly sign_in_changes: readonly components["schemas"]["SignInChangeEntry"][];
+        };
         /** @description `GET /api/v1/account`. */
         readonly AccountProfile: {
             /** @description Creation time (RFC 3339, UTC). */
@@ -1073,9 +1147,9 @@ export interface components {
             /** @description What happened, such as `updated` or `user.disabled`. */
             readonly action: string;
             /**
-             * @description Who acted: `user:<id>`, with `/session` or `/token:<id>` when that is known, or `bootstrap`.
-             *     Absent: the operator on the host, the app itself, or
-             *     a request nobody was signed in for (somebody asked for a reset link).
+             * @description Who acted: `user:<id>`, with `/session` or `/token:<id>` when that is known, `/provider` for a
+             *     role that a login through the provider set, or `bootstrap`. Absent: the operator on the host, the
+             *     app itself, or a request nobody was signed in for (somebody asked for a reset link).
              */
             readonly actor?: string | null;
             /** @description The value after it. */
@@ -1141,6 +1215,55 @@ export interface components {
             readonly transports: readonly string[];
             /** @description Always `public-key`. */
             readonly type: string;
+        };
+        /** @description What went with an account. */
+        readonly DeletedData: {
+            /** @description Whether it had an authenticator app. */
+            readonly authenticator_app: boolean;
+            /** @description The e-mail address of the account, when it had one. */
+            readonly email?: string | null;
+            /**
+             * Format: int64
+             * @description Links to identity providers.
+             */
+            readonly identities: number;
+            /**
+             * Format: int64
+             * @description Pending invitations: those the account or one of its tokens made, and those for its address.
+             */
+            readonly invitations: number;
+            /**
+             * Format: int64
+             * @description Passkeys.
+             */
+            readonly passkeys: number;
+            /** @description Whether it had a password. */
+            readonly password: boolean;
+            /**
+             * Format: int64
+             * @description Recovery codes.
+             */
+            readonly recovery_codes: number;
+            /**
+             * Format: int64
+             * @description Password reset links that still worked: the one for the account and those it made for others.
+             */
+            readonly reset_links: number;
+            /**
+             * Format: int64
+             * @description Browser sessions.
+             */
+            readonly sessions: number;
+            /**
+             * Format: int64
+             * @description The recorded changes to the ways to log in.
+             */
+            readonly sign_in_changes: number;
+            /**
+             * Format: int64
+             * @description API tokens: those of the account and what they made, also for other accounts.
+             */
+            readonly tokens: number;
         };
         /** @description `DELETE /api/v1/auth/sessions`. */
         readonly EndedSessions: {
@@ -1281,6 +1404,98 @@ export interface components {
         } & {
             /** @description Read-only facts; ignored when the document is sent back with `PUT`. */
             readonly meta: components["schemas"]["ResourceMeta"];
+        };
+        /**
+         * @description Who did something that the audit log tells of.
+         * @enum {string}
+         */
+        readonly ExportedActor: "account" | "api_token" | "somebody_else" | "server";
+        /** @description A row of the audit log about the account, or of something it did. */
+        readonly ExportedEvent: {
+            /** @description What happened, such as `session.created`. */
+            readonly action: string;
+            /** @description The role or state after. */
+            readonly after?: string | null;
+            /** @description When. */
+            readonly at: string;
+            /** @description The role or state before, when it is about the account. */
+            readonly before?: string | null;
+            /** @description Who did it. */
+            readonly by: components["schemas"]["ExportedActor"];
+            /** @description The kind of thing it happened to, such as `session`. */
+            readonly kind: string;
+        };
+        /** @description An account at an identity provider that logs in to this one. */
+        readonly ExportedIdentity: {
+            /** @description When it was linked. */
+            readonly created_at: string;
+            /** @description The provider. */
+            readonly issuer: string;
+            /** @description The last login with it. */
+            readonly last_login_at?: string | null;
+            /** @description What the provider calls the person. */
+            readonly subject: string;
+        };
+        /** @description A link that works until it ends. */
+        readonly ExportedLink: {
+            /** @description When it was made. */
+            readonly created_at: string;
+            /** @description When it ends. */
+            readonly expires_at: string;
+        };
+        /** @description A passkey, without its key. */
+        readonly ExportedPasskey: {
+            /** @description When it was added. */
+            readonly created_at: string;
+            /** @description The key of the resource: 32 hexadecimal digits. */
+            readonly id: string;
+            /** @description The last login or confirmation with it. */
+            readonly last_used_at?: string | null;
+            /** @description What its owner calls it. */
+            readonly name: string;
+            /** @description The host it was made for. */
+            readonly rp_id: string;
+            /** @description Whether it was synced between devices at its last use. */
+            readonly synced: boolean;
+            /** @description When it was last renamed. */
+            readonly updated_at: string;
+        };
+        /** @description The account itself. */
+        readonly ExportedProfile: {
+            /** @description When it last stopped being an admin. */
+            readonly admin_until?: string | null;
+            /** @description When it was made (RFC 3339, UTC, like every time here). */
+            readonly created_at: string;
+            /** @description When it was disabled. */
+            readonly disabled_at?: string | null;
+            /** @description The e-mail address. */
+            readonly email?: string | null;
+            /**
+             * Format: int64
+             * @description Internal id: what the audit log names the account by.
+             */
+            readonly id: number;
+            /** @description Person or service account. */
+            readonly kind: components["schemas"]["UserKind"];
+            /** @description The login name. */
+            readonly login: string;
+            /** @description The last login with the password. */
+            readonly password_last_used_at?: string | null;
+            /** @description When the password was set. */
+            readonly password_set_at?: string | null;
+            /** @description The role. */
+            readonly role: components["schemas"]["Role"];
+            /** @description When it changed last. */
+            readonly updated_at: string;
+        };
+        /** @description A browser session. Neither the address nor the browser is stored. */
+        readonly ExportedSession: {
+            /** @description When it began. */
+            readonly created_at: string;
+            /** @description Its last recorded use. */
+            readonly last_seen_at: string;
+            /** @description When its owner last confirmed it. */
+            readonly stepped_up_at?: string | null;
         };
         /** @description What this instance can do that depends on how it is set up. */
         readonly Features: {
@@ -2073,7 +2288,7 @@ export interface components {
          * @description What changed.
          * @enum {string}
          */
-        readonly SignInChange: "passkey_added" | "passkey_removed" | "totp_on" | "totp_off" | "recovery_codes_renewed" | "password_changed" | "password_reset" | "second_factor_reset" | "api_token_created" | "api_token_changed";
+        readonly SignInChange: "passkey_added" | "passkey_removed" | "totp_on" | "totp_off" | "recovery_codes_renewed" | "password_changed" | "password_reset" | "second_factor_reset" | "api_token_created" | "api_token_changed" | "provider_linked" | "provider_unlinked";
         /** @description A change to a way the account is logged in to. */
         readonly SignInChangeEntry: {
             /** @description When (RFC 3339, UTC). */
@@ -2593,6 +2808,131 @@ export interface operations {
             /** @description The token lacks the scope account:read */
             readonly 403: {
                 headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readonly deleteAccount: {
+        readonly parameters: {
+            readonly query?: {
+                /** @description Report what would go, delete nothing */
+                readonly dry_run?: boolean;
+            };
+            readonly header?: {
+                /** @description The CSRF token from GET /api/v1/auth/session (required for browser sessions) */
+                readonly "X-CSRF-Token"?: string | null;
+            };
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description The account and everything stored about it is gone, for good (or a dry run); both cookies are deleted. A last mail says so when the instance sends mail. Copies in backups are the operator's */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["AccountDeleted"];
+                };
+            };
+            /** @description Malformed query */
+            readonly 400: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not authenticated */
+            readonly 401: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The session needs a step-up (step-up-required), the caller is an API token, or the Origin or CSRF check failed */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The account is the last usable admin (last-admin) */
+            readonly 409: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readonly exportAccount: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: {
+                /** @description The CSRF token from GET /api/v1/auth/session (required for browser sessions) */
+                readonly "X-CSRF-Token"?: string | null;
+            };
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description Everything that is stored about the account, as a file to save: no password, secret or hash, and nothing about others. It is sent while it is read, so a document that does not end is an incomplete copy: ask again. The audit log records the request */
+            readonly 200: {
+                headers: {
+                    /** @description attachment, with a file name */
+                    readonly "Content-Disposition"?: string;
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["AccountExport"];
+                };
+            };
+            /** @description Malformed query */
+            readonly 400: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not authenticated */
+            readonly 401: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The session needs a step-up (step-up-required), the caller is an API token, or the Origin or CSRF check failed */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Too many copies of this account; see Retry-After */
+            readonly 429: {
+                headers: {
+                    /** @description Seconds until the next one */
+                    readonly "Retry-After"?: number;
                     readonly [name: string]: unknown;
                 };
                 content: {
@@ -4345,6 +4685,91 @@ export interface operations {
             };
             /** @description Invalid fields */
             readonly 422: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readonly deleteUser: {
+        readonly parameters: {
+            readonly query?: {
+                /** @description Report what would go, delete nothing */
+                readonly dry_run?: boolean;
+            };
+            readonly header?: {
+                /** @description Delete only if the current ETag matches */
+                readonly "If-Match"?: string | null;
+                /** @description The CSRF token from GET /api/v1/auth/session (required for browser sessions) */
+                readonly "X-CSRF-Token"?: string | null;
+            };
+            readonly path: {
+                /** @description The person's login name */
+                readonly login: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description The account and everything stored about it is gone, for good (or a dry run). Its login name is free again. Service accounts stay: service_accounts_to_check names those to look at when it was an admin */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["AccountDeleted"];
+                };
+            };
+            /** @description Malformed header or query */
+            readonly 400: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not authenticated */
+            readonly 401: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The account lacks the permission admin:users:write, the session needs a step-up (step-up-required), the caller is an API token, or the Origin or CSRF check failed */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description No person has this login name */
+            readonly 404: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description It is the last usable admin (last-admin), or the caller's own account (own-account) */
+            readonly 409: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description If-Match failed */
+            readonly 412: {
                 headers: {
                     readonly [name: string]: unknown;
                 };

@@ -357,7 +357,7 @@ Authentication
   recovery codes are renewed, or the password is changed or reset, or when a session (or the operator) makes an API token or gives one a new secret, more scopes or a later end, the owner gets a mail in German and English (at most
   three per kind and hour, no secret, nothing that acts), and the account page lists the last ones, with or without
   mail (`GET /api/v1/account/sign-in-changes`; `stuffcloud-app sign-in-changes <login>` on the host). The change never waits for the mail, and a mail that waits for a retry holds up nobody else's.
-- **OIDC** (A-06, ADR 0043; so far the settings type and the checks), generic, with **authentik as the primary and
+- **OIDC** (A-06, ADR 0043; so far the settings type, the checks and the storage), generic, with **authentik as the primary and
   only tested provider**. Authorization code with PKCE; a person is issuer and subject, never an e-mail address or a name; ID
   tokens signed with RS256 or ES256; every endpoint on the origin of the issuer. In the homelab OIDC is the preferred login.
   Roles can come from group claims (configurable mapping, e.g. `stuffcloud-admins` -> admin), set at every login through
@@ -749,7 +749,7 @@ configuration can be managed as code.
   `/api/v1/admin/service-accounts/{login}` (`admin:users:*`, the writable shape is the role; the answer to a new role names
   the tokens it revokes, `affected_tokens`, and those that get scopes back, `woken_tokens`);
   deleting one revokes its tokens. Persons are `/api/v1/admin/users/{login}` (ADR 0033; the writable
-  shape is the role and the state; `PUT` never creates one).
+  shape is the role and the state; `PUT` never creates one, `DELETE` deletes the account with its data, ADR 0045).
 - Provenance (#299, ADR 0023 addendum): a token made by a token records it (`meta.issued_by`, the
   issuer's `meta.id`); revoking or rotating the issuer, or narrowing it below what a child holds
   (fewer scopes, an earlier expiry), revokes the children and what they made, and the answer
@@ -871,7 +871,9 @@ zones:
   directory: grant it to the service account only. Keep a restored backup at 0600 too. A second
   process that opens the database (the planned `edge`, ADR 0006) runs as the same user, or the
   operator widens the mode knowingly and accepts the warning. Built-in **per-user export**
-  (ZIP of sites and account data) and account deletion.
+  (the account data as one JSON document; a ZIP with the sites when they exist) and account deletion
+  ([ADR 0045](adr/0045-export-and-deletion-of-an-account.md)); a deletion does not reach backups. What is stored about an account and for
+  how long: [ACCOUNT-DATA.md](ACCOUNT-DATA.md).
 - Observability: `/healthz` (liveness), `/readyz` (database ready), Prometheus metrics
   (`/metrics`, OpenMetrics), structured logs **without IP
   addresses**, optional OpenTelemetry tracing, **Wazuh integration** via log
@@ -939,7 +941,8 @@ zones:
   every navigation; 404, error and offline states (ADR 0011).
 - No third-party trackers or analytics; no IP address in the database or the log (the throttles keep
   addresses in memory for a while); only technically necessary cookies (no consent banner, reasoning in
-  [PRIVACY-AND-LEGAL.md](PRIVACY-AND-LEGAL.md)); data export and deletion on request (A-11, #41).
+  [PRIVACY-AND-LEGAL.md](PRIVACY-AND-LEGAL.md)); data export and
+  deletion by the person (`POST /api/v1/account/export`, `DELETE /api/v1/account`, ADR 0045).
 - Pages about the server (A-12, [ADR 0044](adr/0044-privacy-and-legal-pages.md)): `/privacy` describes what the software
   stores, with the periods of this server; `/imprint` shows who runs it and where to report misuse. The operator writes their
   texts in the settings group `legal` (plain text, empty by default; `/admin/legal`). Both are in the footer of every page, in German
@@ -964,12 +967,12 @@ On every PR and push (`ci.yml`):
 |---|---|
 | `fmt` | `rustfmt` on the workspace and the fuzz targets |
 | `clippy` | pedantic lint set from `Cargo.toml`, every warning an error: `unsafe` forbidden, no `unwrap`/`expect`/`panic`/indexing/unchecked arithmetic in non-test code |
-| `test` | unit, property (proptest, 4096 cases, about 100 for the ones that open a database), regression and doc tests, in debug and release (one leg each, side by side); `--locked` everywhere |
+| `test` | unit, property (proptest, 4096 cases, about 100 for the ones that open a database), regression and doc tests, in debug and release (four legs side by side: per profile the crate `db` and all others); `--locked` everywhere |
 | `docs` | rustdoc without warnings or broken links |
 | `coverage` | `cargo-llvm-cov`, fails below 95 % of lines and of regions |
 | `mutants` | `cargo-mutants` on the lines the PR changes (all mutants on `main`), built with the profile `mutants`; a surviving mutant fails |
 | `mutation-python` | `mutmut` over every `scripts/ci/*.py` (when a PR touches them, and on `main`), with line and branch coverage of the helpers first; `scripts/ci/mutation_gate.py` fails on a surviving mutant (ADR 0007, addendum) |
-| `web-mutants` | StrykerJS over the scoped `.ts` files of `web/apps/web` (`src/tools`, `src/pdf`, `src/images`, `src/account`) and `web/packages/tools` that the PR changes, with `--incremental`; any surviving mutant fails; never skips itself (ADR 0007, addendum) |
+| `web-mutants` | StrykerJS over the scoped `.ts` files of `web/apps/web` (`src/tools`, `src/pdf`, `src/images`, `src/account`) and `web/packages/tools` that the PR changes, in four legs for `apps/web` (split by size) and one for `packages/tools`, without the results of an earlier run; any surviving mutant fails; never skips itself (ADR 0007, addendum) |
 | `fuzz` | every cargo-fuzz target for 2 minutes with AddressSanitizer, starting from the committed seeds and the nightly corpus |
 | `e2e` | Playwright in Chromium and Firefox against the built app: app shell, tool registry, worker pool in a real browser, and the privacy test (no request carries file content, no request leaves the own origin or is anything but a `GET` of an own asset, apart from the three narrow exemptions of the offline service worker, ADR 0017, the page's `fetch` of the season setting `/api/v1/settings/appearance`, ADR 0016 addendum, and of the tool switches `/api/v1/settings/tools`, ADR 0038, the reads of `/api/v1/settings/legal` and `/api/v1/features` by `/privacy` and `/imprint`, ADR 0044, and the calls of the account pages to the mocked API, ADR 0028); one leg for Chromium, two for Firefox (`--shard`), a test holds that every spec runs in both; no retries; axe joins with T-05 |
 | `perf-budgets` | gzip size of the shell (first-load JavaScript, CSS, fonts) and of every tool (its lazy code, and what its workers can download) against the budgets in `perf-budgets.json` and the tool manifests; exact numbers in the job summary, fails with the files and the overshoot ([`docs/PERFORMANCE.md`](PERFORMANCE.md), T-25) |

@@ -14,6 +14,8 @@
 //! - [`ChangeMail`]: the notice to the owner that a way to log in to their account changed
 //!   (ADR 0040), in both languages too: what changed, when, and what to do if it was somebody else.
 //!   Nothing in it acts, and nothing in it is more than the owner needs to recognise their own change.
+//! - [`DeletedMail`]: the last mail to the owner of a deleted account (ADR 0045), in both languages. It says
+//!   that it is done and holds nothing else: no way back, no link that acts.
 //! - [`retry_delay`]: the back-off between delivery attempts. A mail carries a one-time reset
 //!   token, so the attempts stop well before the token expires.
 //!
@@ -327,6 +329,14 @@ impl ChangeMail<'_> {
                 "an API token was changed",
                 "An API token got a new secret, more rights or a longer life.",
             ),
+            (Language::En, SignInChange::ProviderLinked) => (
+                "an account of the sign-in provider was linked",
+                "An account of the sign-in provider was linked. Whoever has it can sign in without the password.",
+            ),
+            (Language::En, SignInChange::ProviderUnlinked) => (
+                "an account of the sign-in provider was unlinked",
+                "An account of the sign-in provider was unlinked.",
+            ),
             (Language::De, SignInChange::PasskeyAdded) => (
                 "ein Passkey wurde hinzugef\u{fc}gt",
                 "Ein Passkey wurde hinzugef\u{fc}gt. Wer ihn hat, kann sich ohne Passwort anmelden.",
@@ -366,6 +376,14 @@ impl ChangeMail<'_> {
                 "ein API-Token wurde ge\u{e4}ndert",
                 "Ein API-Token bekam ein neues Geheimnis, mehr Rechte oder eine l\u{e4}ngere Laufzeit.",
             ),
+            (Language::De, SignInChange::ProviderLinked) => (
+                "ein Konto des Anmeldeanbieters wurde verkn\u{fc}pft",
+                "Ein Konto des Anmeldeanbieters wurde verkn\u{fc}pft. Wer es hat, kann sich ohne Passwort anmelden.",
+            ),
+            (Language::De, SignInChange::ProviderUnlinked) => (
+                "die Verkn\u{fc}pfung mit dem Anmeldeanbieter wurde entfernt",
+                "Die Verkn\u{fc}pfung mit einem Konto des Anmeldeanbieters wurde entfernt.",
+            ),
         }
     }
 
@@ -394,6 +412,7 @@ impl ChangeMail<'_> {
                      \n\
                      If it was not, somebody else can use your account. Sign in and\n\
                      - remove every passkey you do not know,\n\
+                     - unlink an account of the sign-in provider that is not yours,\n\
                      - turn off an authenticator app that is not yours,\n\
                      - renew the recovery codes,\n\
                      - change your password and sign out everywhere.\n\
@@ -424,6 +443,7 @@ impl ChangeMail<'_> {
                      \n\
                      Warst du es nicht, kann jemand anderes dein Konto benutzen. Melde dich an,\n\
                      - entferne jeden Passkey, den du nicht kennst,\n\
+                     - entferne eine Verkn\u{fc}pfung mit dem Anmeldeanbieter, die nicht deine ist,\n\
                      - schalte eine Authenticator-App ab, die nicht deine ist,\n\
                      - erneuere die Wiederherstellungscodes,\n\
                      - \u{e4}ndere dein Passwort und melde dich \u{fc}berall ab.\n\
@@ -439,6 +459,65 @@ impl ChangeMail<'_> {
         Rendered {
             subject: format!("stuffcloud: {subject}"),
             text,
+        }
+    }
+
+    /// The mail in both languages, English first.
+    #[must_use]
+    pub fn render_bilingual(&self) -> Rendered {
+        both(&self.render(Language::En), &self.render(Language::De))
+    }
+}
+
+/// The last mail to the owner of an account that was deleted.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DeletedMail<'a> {
+    /// When, as text in UTC.
+    pub at: &'a str,
+    /// The app address, so a person with several instances knows which one wrote.
+    pub app: &'a str,
+    /// The login name the account had.
+    pub login: &'a str,
+}
+
+impl DeletedMail<'_> {
+    /// The subject and the text of the mail.
+    #[must_use]
+    pub fn render(&self, language: Language) -> Rendered {
+        let Self { at, app, login } = self;
+        match language {
+            Language::En => Rendered {
+                subject: "stuffcloud: your account was deleted".to_owned(),
+                text: format!(
+                    "Hello {login},\n\
+                     \n\
+                     the account \"{login}\" on\n\
+                     {app}\n\
+                     was deleted at {at}, with everything stored about it.\n\
+                     Nobody can bring it back. This is the last mail about it.\n\
+                     \n\
+                     If you did not want this, ask the operator of this instance.\n\
+                     \n\
+                     -- \n\
+                     stuffcloud on {app}\n"
+                ),
+            },
+            Language::De => Rendered {
+                subject: "stuffcloud: dein Konto wurde gel\u{f6}scht".to_owned(),
+                text: format!(
+                    "Hallo {login},\n\
+                     \n\
+                     das Konto \"{login}\" auf\n\
+                     {app}\n\
+                     wurde am {at} gel\u{f6}scht, mit allem, was dazu gespeichert war.\n\
+                     Niemand kann es zur\u{fc}ckholen. Das ist die letzte Mail dazu.\n\
+                     \n\
+                     Wolltest du das nicht, frage den Betreiber dieser Instanz.\n\
+                     \n\
+                     -- \n\
+                     stuffcloud auf {app}\n"
+                ),
+            },
         }
     }
 
@@ -590,6 +669,7 @@ mod tests {
              \n\
              If it was not, somebody else can use your account. Sign in and\n\
              - remove every passkey you do not know,\n\
+             - unlink an account of the sign-in provider that is not yours,\n\
              - turn off an authenticator app that is not yours,\n\
              - renew the recovery codes,\n\
              - change your password and sign out everywhere.\n\
@@ -623,6 +703,7 @@ mod tests {
              \n\
              Warst du es nicht, kann jemand anderes dein Konto benutzen. Melde dich an,\n\
              - entferne jeden Passkey, den du nicht kennst,\n\
+             - entferne eine Verkn\u{fc}pfung mit dem Anmeldeanbieter, die nicht deine ist,\n\
              - schalte eine Authenticator-App ab, die nicht deine ist,\n\
              - erneuere die Wiederherstellungscodes,\n\
              - \u{e4}ndere dein Passwort und melde dich \u{fc}berall ab.\n\
@@ -678,6 +759,54 @@ mod tests {
                 assert!(subjects.insert(subject), "{subject} twice");
             }
         }
+    }
+
+    #[test]
+    fn the_mail_about_a_deleted_account() {
+        let mail = DeletedMail {
+            at: "2026-12-24T10:00:00Z",
+            app: "https://app.example.com",
+            login: "alice",
+        };
+        let english = mail.render(Language::En);
+        assert_eq!(english.subject, "stuffcloud: your account was deleted");
+        assert_eq!(
+            english.text,
+            "Hello alice,\n\
+             \n\
+             the account \"alice\" on\n\
+             https://app.example.com\n\
+             was deleted at 2026-12-24T10:00:00Z, with everything stored about it.\n\
+             Nobody can bring it back. This is the last mail about it.\n\
+             \n\
+             If you did not want this, ask the operator of this instance.\n\
+             \n\
+             -- \n\
+             stuffcloud on https://app.example.com\n"
+        );
+        let german = mail.render(Language::De);
+        assert_eq!(german.subject, "stuffcloud: dein Konto wurde gel\u{f6}scht");
+        assert_eq!(
+            german.text,
+            "Hallo alice,\n\
+             \n\
+             das Konto \"alice\" auf\n\
+             https://app.example.com\n\
+             wurde am 2026-12-24T10:00:00Z gel\u{f6}scht, mit allem, was dazu gespeichert war.\n\
+             Niemand kann es zur\u{fc}ckholen. Das ist die letzte Mail dazu.\n\
+             \n\
+             Wolltest du das nicht, frage den Betreiber dieser Instanz.\n\
+             \n\
+             -- \n\
+             stuffcloud auf https://app.example.com\n"
+        );
+        assert_eq!(
+            mail.render_bilingual(),
+            Rendered {
+                subject: format!("{} / {}", english.subject, german.subject),
+                text: format!("{}\n==========\n\n{}", english.text, german.text),
+            }
+        );
     }
 
     #[test]

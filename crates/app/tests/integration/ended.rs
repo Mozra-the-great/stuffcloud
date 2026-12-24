@@ -110,13 +110,15 @@ fn write_request(route: &Declared) -> (String, Option<Value>) {
         ("/api/v1/auth/step-up", "POST") => (None, Some(json!({"password": PASSPHRASE}))),
         ("/api/v1/account/totp/confirm", "POST") => (None, Some(json!({"code": "000000"}))),
         (
-            "/api/v1/account/recovery-codes"
+            "/api/v1/account/export"
+            | "/api/v1/account/recovery-codes"
             | "/api/v1/account/totp"
             | "/api/v1/admin/secrets/rewrap",
             "POST",
         )
         | (
-            "/api/v1/account/totp"
+            "/api/v1/account"
+            | "/api/v1/account/totp"
             | "/api/v1/auth/session"
             | "/api/v1/auth/sessions"
             | "/api/v1/tokens",
@@ -128,6 +130,7 @@ fn write_request(route: &Declared) -> (String, Option<Value>) {
         ("/api/v1/admin/users/{login}/password-reset", "POST") => {
             (Some("/api/v1/admin/users/bob/password-reset"), None)
         }
+        ("/api/v1/admin/users/{login}", "DELETE") => (Some("/api/v1/admin/users/bob"), None),
         ("/api/v1/admin/users/{login}", "PUT") => (
             Some("/api/v1/admin/users/bob"),
             Some(json!({"role": "moderator", "state": "active"})),

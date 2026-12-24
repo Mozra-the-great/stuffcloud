@@ -71,9 +71,10 @@ A mistake here opens other people's accounts.
 14. **Roles.** Without `roles` the provider says nothing about them. With at least one, every login through the provider sets the role
     before the session starts: the highest of the person's groups, `user` without one or without the claim. A claim that is
     neither a text nor a list of texts refuses the login. A demotion is the one of ADR 0033 and 0037, with all it ends.
+    What the login sets is audited as done by `user:<id>/provider`.
     When it would take the last usable admin, the login is refused and audited; the role stays, and so does the login with the password.
 15. **No local second factor** is asked for after a login through the provider: that is the provider's to demand, and
-    linking needed the local one. Such a login counts as a step-up only when `auth_time` is within the step-up window.
+    linking needed the local one. The owner confirmed this on 2026-12-24. The session keeps the time of that proof, so it counts as a step-up only when `auth_time` is within the step-up window.
     A step-up through the provider asks for a new login there (`prompt=login`, `max_age=0`) and is refused when `auth_time`
     does not show one; so an account without a password has a step-up too.
 
@@ -98,11 +99,12 @@ Negative
 
 ## Open points
 
-- For the owner: whether the local second factor should be asked for after all (decision 15), and whether "the break-glass admin can
-  be disabled" means more than decision 16 (a switch that turns all local passwords off is not planned).
+- Waits for the owner's confirmation and is built as decided here: whether "the break-glass admin can be disabled" means more than
+  decision 16. A switch that turns all local passwords off is not planned.
 - Logout started by the provider (back-channel logout) is not built.
-- Built so far: the settings type and the checks (`crates/core`, `crates/oidc`). Storage, routes and host commands, the web pages, and
-  the test against authentik follow in #36.
+- Built so far: the settings type and the checks (`crates/core`, `crates/oidc`), and what a login does to the accounts
+  (`crates/db/src/identities.rs`). Nothing can be switched on yet: routes and host commands, the web pages, and the test against authentik
+  follow in #36.
 
 ## Alternatives considered
 

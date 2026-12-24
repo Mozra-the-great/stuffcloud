@@ -450,6 +450,7 @@ export const en = {
   'admin.audit.about': 'Who changed what, and when: accounts, logins, settings and API tokens.',
   'admin.actor.account': 'Account {id}',
   'admin.actor.session': '{who}, in the browser',
+  'admin.actor.provider': '{who}, by a login through the provider',
   'admin.actor.token': '{who}, with API token {token}',
   'admin.actor.bootstrap': 'The first set-up of the server',
   'admin.managed.hint':
@@ -956,6 +957,7 @@ export const de: Readonly<Record<keyof typeof en, Message>> = {
     'Wer wann was geändert hat: Konten, Anmeldungen, Einstellungen und API-Tokens.',
   'admin.actor.account': 'Konto {id}',
   'admin.actor.session': '{who}, im Browser',
+  'admin.actor.provider': '{who}, durch eine Anmeldung über den Anbieter',
   'admin.actor.token': '{who}, mit API-Token {token}',
   'admin.actor.bootstrap': 'Die erste Einrichtung des Servers',
   'admin.managed.hint':

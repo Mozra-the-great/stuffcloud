@@ -99,6 +99,10 @@ describe('the privacy page', () => {
     });
     expect(text()).toContain('A session lasts at most 24 hours, and without use 45 minutes.');
     expect(text()).toContain('for at most 6 hours after the last one');
+    expect(text()).toContain('overwritten within about 10 minutes, while the server runs');
+    expect(text()).toContain('delivered or given up, about 22 minutes at most');
+    expect(text()).toContain('A hash of the address stays there for 24 hours');
+    expect(text()).toContain('forgotten with the account, otherwise after 6 hours');
     expect(names()).toEqual([
       ...Object.values(facts.cookies),
       ...Object.values(facts.storage),

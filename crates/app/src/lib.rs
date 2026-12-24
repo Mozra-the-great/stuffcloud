@@ -26,6 +26,8 @@
 //!   opening values, encrypting again under a new key; [`secrets_api`]: their routes.
 //! - [`admin_accounts`]: the accounts of persons for an admin (A-09): the list, the role, disabling
 //!   and enabling.
+//! - [`account_data`] and [`account_deletion`]: a copy of everything stored about an account, and deleting
+//!   it (A-11, ADR 0045).
 //! - [`audit_api`]: the audit log for an admin (A-09): one route that reads, with filters and pages.
 //! - [`sign_in_changes`]: the last changes to the ways the own account is logged in to (ADR 0040).
 //! - [`mail`]: the optional mailer (A-10): a bounded queue in memory, a worker that issues the reset
@@ -43,6 +45,8 @@
 //! async worker.
 
 pub mod access;
+pub mod account_data;
+pub mod account_deletion;
 pub mod accounts;
 pub mod admin_accounts;
 pub mod audit_api;

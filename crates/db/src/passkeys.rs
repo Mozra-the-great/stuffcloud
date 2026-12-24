@@ -10,8 +10,8 @@
 //!   recovery codes; they go with the last one.
 //! - **A login with a passkey** needs nothing else. When it answers a password step, it also uses
 //!   up that challenge.
-//! - **The last way to log in stays**: a passkey is not removed when the account has no password
-//!   and no other passkey that can log in now ([`IsUsable`]). The rule is checked in the transaction that
+//! - **The last way to log in stays**: a passkey is not removed when the account has no password,
+//!   no other passkey that can log in now ([`IsUsable`]) and no account at the provider ([`crate::identities`]). The rule is checked in the transaction that
 //!   removes, so parallel requests cannot remove two passkeys that each looked like not the last.
 //! - Adding or removing a passkey ends the other sessions of the account and gives the one that did
 //!   it new tokens, like every change of the second factor.
@@ -28,6 +28,7 @@ use stuffcloud_core::sign_in_change::SignInChange;
 use crate::accounts::has_password;
 use crate::admin_accounts::is_disabled;
 use crate::auth::{actor, audit, insert_session, rotate_in};
+use crate::identities::has_usable_identity;
 use crate::second_factor::{
     end_other_sessions, forget_challenges, is_active, refuse_passkey_in, remaining_codes,
     reset_failures, store_recovery_codes,
@@ -259,7 +260,7 @@ fn passkey_from(row: &Row<'_>) -> rusqlite::Result<Option<Passkey>> {
 }
 
 /// The passkeys a condition selects, oldest first.
-fn select(
+pub(crate) fn select(
     conn: &Connection,
     condition: &str,
     values: impl rusqlite::Params,
@@ -532,8 +533,8 @@ impl Database {
         })
     }
 
-    /// Removes a passkey, unless it is the last way to log in: the account has no password and no
-    /// other passkey that `is_usable`. Every session of the account ends except
+    /// Removes a passkey, unless it is the last way to log in: the account has no password, no
+    /// other passkey that `is_usable` and no identity of the provider in the settings. Every session of the account ends except
     /// `keep`, which gets new tokens; the open password steps end too, and with the last second
     /// factor the recovery codes go.
     ///
@@ -560,7 +561,11 @@ impl Database {
         }
         let others = has_usable_passkey(&tx, user_id, is_usable, Some(previous.id))?;
         // A disabled account keeps its password for the day it is enabled again.
-        if !keeps_a_login(has_password(&tx, user_id)?, usize::from(others)) {
+        if !keeps_a_login(
+            has_password(&tx, user_id)?,
+            others,
+            has_usable_identity(&tx, user_id, None)?,
+        ) {
             return Ok(PasskeyRemoval::LastLogin);
         }
         let _rows = tx.execute("DELETE FROM passkeys WHERE id = ?1", [previous.id])?;

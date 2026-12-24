@@ -55,8 +55,8 @@ Negative
 
 ## Open points
 
-- Deleting an account and a copy of its data come with [#41](https://github.com/Mozra-the-great/stuffcloud/issues/41); until then the page says to ask
-  the operator.
+- Deleting an account and a copy of its data ([ADR 0045](0045-export-and-deletion-of-an-account.md)) have an API and a host command, but no
+  page in the web app; until it is there the privacy page says to ask the operator.
 
 ## Alternatives considered
 
@@ -69,5 +69,5 @@ Negative
 
 ## Links
 
-- Checklist for operators: [PRIVACY-AND-LEGAL.md](../PRIVACY-AND-LEGAL.md)
+- Checklist for operators: [PRIVACY-AND-LEGAL.md](../PRIVACY-AND-LEGAL.md); every table: [ACCOUNT-DATA.md](../ACCOUNT-DATA.md)
 - [ADR 0010](0010-api-first-and-configuration-as-code.md), [ADR 0028](0028-session-in-the-browser.md), [ADR 0035](0035-audit-log.md), [ADR 0038](0038-tool-switches.md)

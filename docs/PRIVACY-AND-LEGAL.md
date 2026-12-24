@@ -17,10 +17,11 @@ Before others use the server:
   - [ ] the log of the reverse proxy: does it have IP addresses, and how long is it kept? Shorten or switch it off if you do not
         need it. The Caddyfile of stuffcloud is only an example here;
   - [ ] the log of stuffcloud (standard output): it has no IP addresses and no names, but your container runtime decides how long it stays;
-  - [ ] backups: what is in them, where they are and when they are deleted. A deleted entry lives on in an old backup;
+  - [ ] backups: what is in them, where they are and when they are deleted. A deleted
+        account lives on in an old backup, and a restored one brings it back ([what to do then](ACCOUNT-DATA.md#outside-the-tables));
   - [ ] the host and the mail provider, if somebody else runs them: who they are, and whether you need a contract with them;
   - [ ] the legal bases, the rights of the people and the authority they can turn to, if your law asks for that;
-  - [ ] how somebody gets a copy of their data or has their account deleted.
+  - [ ] how somebody reaches you who wants a copy of their data or their account deleted (see below).
 - [ ] Set the periods you need: `STUFFCLOUD_AUDIT_RETENTION_DAYS` (90 to 3650, 365 without it), `STUFFCLOUD_SESSION_IDLE_MINUTES`,
       `STUFFCLOUD_SESSION_ABSOLUTE_HOURS`. The privacy page shows the values of your server.
 - [ ] Set up a key for stored secrets (`stuffcloud-app secrets generate-key`). Without one, the secrets of authenticator apps are stored
@@ -31,9 +32,19 @@ Later:
 - [ ] After an update, look into the changelog for changes to what is stored, and read `/privacy` again.
 - [ ] Check now and then that the address for reports of misuse still works.
 
-**Not there yet:** stuffcloud can neither delete the account of a person nor export its data
-([#41](https://github.com/Mozra-the-great/stuffcloud/issues/41)). An admin can disable an account; its data stays in the database.
-Until that is done you have to answer such requests by hand.
+## When somebody asks for a copy or a deletion
+
+The API and the host command can do both ([ACCOUNT-DATA.md](ACCOUNT-DATA.md) has the ways, every table, and what a deletion does not
+reach):
+
+```sh
+stuffcloud-app user export <login>              # one JSON document
+stuffcloud-app user delete <login> --dry-run    # what would go; without --dry-run it goes for good
+```
+
+Check first that it is really the owner who asks. The host command sends no mail; a deletion over the API sends a last one.
+
+**Not there yet:** a page in the web app for either. The privacy page says so and sends people to you.
 
 ## Filling in the texts
 

@@ -485,7 +485,7 @@ fn codes_left(used: Used) -> Option<u64> {
     used.recovery_codes_remaining().map(shown_count)
 }
 
-fn describe_state(status: SecondFactorStatus) -> Result<SecondFactorState, Problem> {
+pub(crate) fn describe_state(status: SecondFactorStatus) -> Result<SecondFactorState, Problem> {
     Ok(SecondFactorState {
         totp: match status.totp {
             TotpState::Off => TotpStatus::Off,

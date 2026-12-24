@@ -24,5 +24,8 @@
   "invitationDays": 30,
   "tokenPrefix": 12,
   "changesKept": 5,
-  "cleanUpMinutes": 10
+  "cleanUpMinutes": 10,
+  "copyRequestHours": 6,
+  "deletedAddressHours": 24,
+  "lastMailMinutes": 22
 }

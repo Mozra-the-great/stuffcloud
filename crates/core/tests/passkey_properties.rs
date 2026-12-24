@@ -77,7 +77,8 @@ proptest! {
     }
 
     #[test]
-    fn an_account_is_locked_out_only_with_nothing_left(password in any::<bool>(), passkeys in 0_usize..30) {
-        prop_assert_eq!(!keeps_a_login(password, passkeys), !password && passkeys == 0);
+    fn an_account_is_locked_out_only_with_nothing_left(ways in any::<[bool; 3]>()) {
+        let [password, passkey, identity] = ways;
+        prop_assert_eq!(keeps_a_login(password, passkey, identity), ways.contains(&true));
     }
 }

@@ -5,7 +5,7 @@ use axum::http::Method;
 use serde_json::{Value, json};
 use stuffcloud_app::auth::{CSRF_COOKIE, SESSION_COOKIE};
 use stuffcloud_app::throttle::{
-    ACCOUNT_RULE, CLIENT_RULE, KNOWN_FOR_MS, KNOWN_PER_ACCOUNT, REGISTER_RULE, RESET_REQUEST_RULE,
+    ACCOUNT_RULE, CLIENT_RULE, EXPORT_RULE, FAREWELL_RULE, KNOWN_FOR_MS, KNOWN_PER_ACCOUNT, REGISTER_RULE, RESET_REQUEST_RULE,
     TOKEN_GUESS_RULE,
 };
 use stuffcloud_core::session::{HOUR_MS, MINUTE_MS, Role, Timeouts};
@@ -155,6 +155,9 @@ fn the_facts_of_the_privacy_page_are_those_of_the_code() {
             "invitationDays": stuffcloud_core::account::MAX_INVITATION_HOURS / 24,
             "tokenPrefix": stuffcloud_core::api_token::VISIBLE_LEN,
             "cleanUpMinutes": stuffcloud_app::maintenance::PURGE_INTERVAL.as_secs() / 60,
+            "copyRequestHours": EXPORT_RULE.window_ms / HOUR_MS,
+            "deletedAddressHours": FAREWELL_RULE.window_ms / HOUR_MS,
+            "lastMailMinutes": stuffcloud_core::mail::RETRY_DELAYS_SECS.iter().sum::<u64>().div_ceil(60),
             "changesKept": stuffcloud_core::sign_in_change::KEPT_PER_KIND,
         })
     );
@@ -183,7 +186,7 @@ fn the_privacy_page_was_written_for_these_tables() {
         // About the instance, not about a person.
         "instance_state",
         "invitations",
-        // Nothing writes it yet (A-06); the test below notices when that changes.
+        // No login uses it yet (A-06); the test below notices when that changes.
         "oidc_identities",
         "passkeys",
         "password_resets",
@@ -205,18 +208,20 @@ fn the_privacy_page_was_written_for_these_tables() {
     assert_eq!(tables, covered);
 }
 
-/// The privacy page says nothing about a login through an OpenID provider, because there is none yet: no code
-/// uses the table. When this fails, the page needs a part about it (what is stored, what the provider learns).
+/// The privacy page says nothing about a login through an OpenID provider, because there is none yet: the store
+/// can do it, but the app never asks it to. When this fails, the page needs a part about it (what is stored, what the provider learns).
 #[test]
-fn no_code_stores_identities_of_a_provider() {
-    let sources = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../db/src");
+fn no_route_or_command_stores_identities_of_a_provider() {
+    let sources = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
     let mut read = 0;
     for entry in std::fs::read_dir(sources).unwrap() {
         let path = entry.unwrap().path();
         if path.extension().is_some_and(|extension| extension == "rs") {
             read += 1;
             let text = std::fs::read_to_string(&path).unwrap();
-            assert!(!text.contains("INTO oidc_identities"), "{}", path.display());
+            for call in ["complete_provider_login", "link_identity"] {
+                assert!(!text.contains(call), "{call} in {}", path.display());
+            }
         }
     }
     assert!(read > 5, "only {read} files read");

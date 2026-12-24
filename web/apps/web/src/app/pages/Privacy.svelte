@@ -112,6 +112,22 @@
       ],
     ],
     ['privacy.audit.title', [['privacy.audit.text', { time: text(days(periods.audit_log_days)) }]]],
+    [
+      'privacy.deletion.title',
+      [
+        ['privacy.deletion.text', { time: cleanUp }],
+        'privacy.deletion.audit',
+        [
+          'privacy.deletion.memory',
+          {
+            mail: text(periodOf(facts.lastMailMinutes)),
+            hash: text(hours(facts.deletedAddressHours)),
+            copy: text(hours(facts.copyRequestHours)),
+          },
+        ],
+        'privacy.deletion.backups',
+      ],
+    ],
     ['privacy.mail.title', ['privacy.mail.text']],
     ['privacy.others.title', ['privacy.others.text']],
   ]);

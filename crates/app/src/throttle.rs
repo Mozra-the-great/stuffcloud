@@ -405,6 +405,8 @@ impl<K: Eq + Hash + Copy> Table<K> {
 struct KnownTable {
     accounts: HashMap<AccountKey, Vec<(Bucket, i64)>>,
     pairs: usize,
+    /// How many accounts were forgotten so far.
+    forgotten: u64,
 }
 
 impl KnownTable {
@@ -487,6 +489,8 @@ impl Default for Throttles {
 pub struct Reservation<'a> {
     throttles: &'a Throttles,
     client: Bucket,
+    /// [`KnownTable::forgotten`] when the attempt began.
+    forgotten: u64,
     /// The account keys, and whether each took a place (a known address skips the rule).
     accounts: Vec<(AccountKey, bool)>,
     exemptions: bool,
@@ -584,8 +588,12 @@ impl<'a> Reservation<'a> {
                 .known
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner);
-            for (account, _reserved) in &self.accounts {
-                known.record(*account, self.client, now, self.throttles.capacity);
+            // An account that was deleted meanwhile must not be known again under its names. Which one it was
+            // is not kept; the next login makes the address known.
+            if known.forgotten == self.forgotten {
+                for (account, _reserved) in &self.accounts {
+                    known.record(*account, self.client, now, self.throttles.capacity);
+                }
             }
         }
     }
@@ -722,7 +730,8 @@ impl Throttles {
     }
 
     /// Forgets everything about an account that is deleted: its counts, and the client addresses that
-    /// logged in to it, also those kept under its login name and its e-mail address.
+    /// logged in to it, also those kept under its login name and its e-mail address. A login that
+    /// is still running makes none known any more.
     pub fn forget_account(&self, user_id: i64, login: &str, email: Option<&str>) {
         self.forget_sessions(user_id);
         for table in [&self.unopened, &self.exports] {
@@ -730,6 +739,7 @@ impl Throttles {
         }
         let names = [Some(login), email].into_iter().flatten().map(account_key);
         let mut known = self.known.lock().unwrap_or_else(PoisonError::into_inner);
+        known.forgotten = known.forgotten.wrapping_add(1);
         for key in names.chain([id_key(user_id)]) {
             self.accounts.settle(key, false, Outcome::Succeeded, 0);
             known.forget(key);
@@ -762,9 +772,15 @@ impl Throttles {
     /// The wait in milliseconds when the address rule refuses the attempt.
     pub fn reserve_client(&self, client: Bucket, now: i64) -> Result<Reservation<'_>, i64> {
         self.clients.reserve(client, now)?;
+        let forgotten = self
+            .known
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .forgotten;
         Ok(Reservation {
             throttles: self,
             client,
+            forgotten,
             accounts: Vec::with_capacity(2),
             exemptions: false,
             at: now,

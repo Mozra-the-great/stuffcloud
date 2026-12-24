@@ -58,6 +58,14 @@ pub struct StoredTable {
 use Column::{Instance, Internal, Others, Secret, Shown};
 
 /// Every table of the database, by name.
+///
+/// **For reviewers**: the tests compare this list with the schema, and they believe what it says. Two things get past
+/// them, so look for them in every change:
+///
+/// - A new table without a foreign key to `users` that is marked [`Column::Instance`] as a whole, although it holds
+///   something about a person.
+/// - Something about a person in a column that is listed already: `resources.body`, a new `credentials.kind`, a new name
+///   in `instance_state`. No schema changes, so no test fails.
 pub const TABLES: &[StoredTable] = &[
     StoredTable {
         name: "api_tokens",

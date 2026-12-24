@@ -713,7 +713,8 @@ from now on; after the rows are encrypted, `VACUUM` rebuilds the file and a trun
 the log; and the table `plain_text_traces` (migration `0012`) counts the secrets written as plain text
 and up to which one the file was cleaned, so a crash, a full disk or another reader only postpones it to
 the next start or rewrap. The answer of `rewrap` and the status say whether some may be left. The copy is
-built in memory, because the container has no writable place for temporary files. *Limits:* old backups
+built in memory, because the container has no writable place for temporary files (since #438 in a file next to the
+database, [ADR 0045](0045-export-and-deletion-of-an-account.md), addendum). *Limits:* old backups
 and snapshots keep the plain text, and so may the blocks of an SSD or a copy-on-write file system.
 
 **Recovery codes are not stretched** (the question that #284, section 9, left to this change). They

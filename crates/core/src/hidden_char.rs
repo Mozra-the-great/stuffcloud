@@ -98,7 +98,7 @@ mod tests {
                 char::from_u32(u32::from(last).saturating_add(1)),
             ];
             for c in outside.into_iter().flatten() {
-                assert!(!is_hidden_char(c), "{c:?}");
+                assert!(!is_in(NOT_SHOWN, c), "{c:?}");
             }
         }
     }

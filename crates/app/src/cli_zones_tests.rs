@@ -137,7 +137,7 @@ fn the_operator_releases_a_held_name() {
     let ctx = operator_context(false);
     let site = stuffcloud_core::zone::Domain::parse("example.org").unwrap();
     let name = stuffcloud_core::Subdomain::parse("garden").unwrap();
-    db.note_published(&site, &name, 1).unwrap();
+    crate::stranded::tests::publish(&db, &site, &name, 1);
     let _site = db.delete_site(&site, &name, &ctx).unwrap().unwrap();
     let none = Value::Null;
     let list = ["held-names", "example.org", "--limit", "5"];
@@ -351,7 +351,7 @@ fn a_command_that_changes_a_zone_writes_the_routes() {
     assert!(marker.exists(), "the command compares all the same");
 
     let site = routes.join("example.org/garden.internal-account");
-    crate::stranded::tests::with_a_site(&db);
+    crate::stranded::tests::with_a_published_site(&db);
     zone["public_sites"] = json!(true);
     assert_eq!(ok(&put, &env, &zone)["result"], "updated");
     assert!(marker.exists() && site.exists());
@@ -371,7 +371,7 @@ fn a_command_that_disables_an_account_takes_its_sites_down() {
     let routes = dir.path().join("routes");
     std::fs::create_dir(&routes).unwrap();
     let env = env.with("STUFFCLOUD_ROUTES_DIR", routes.to_str().unwrap());
-    crate::stranded::tests::with_a_site(&db);
+    crate::stranded::tests::with_a_published_site(&db);
     let site = routes.join("example.org/garden.internal-account");
     let set = |state: &str| {
         let args = ["user", "put", "alice", "user", state].map(str::to_owned);

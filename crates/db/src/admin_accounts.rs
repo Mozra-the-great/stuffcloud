@@ -29,6 +29,7 @@ use crate::auth::{USER_KIND, audit, audit_change, change_role, end_all, user_fro
 use crate::passkeys::second_step_on;
 use crate::routes::{account_moved_sites, answers_for_routes, owns_sites, served_sites};
 use crate::second_factor::forget_challenges;
+use crate::site_life::restart_grace_of_account;
 use crate::store::{Change, Preconditions, WriteContext, etag_for, finish};
 use crate::tokens::{ApiToken, revoke_account_tokens, service_accounts_to_check};
 use crate::{Database, DbError, User};
@@ -334,6 +335,9 @@ fn change_state(
         "UPDATE users SET disabled_at = ?1, updated_at = ?2 WHERE id = ?3",
         params![disabled_at, now, user_id],
     )?;
+    if after == AccountState::Active {
+        restart_grace_of_account(tx, user_id)?;
+    }
     audit_change(
         tx,
         now,

@@ -13,7 +13,7 @@
 //! ```
 //!
 //! Only the resources that exist so far are accepted (the settings groups `reserved-names`,
-//! `signup`, `smtp`, `oidc`, `appearance`, `tokens` and `tools`); every problem in the file is reported at once with a JSON Pointer, and
+//! `signup`, `smtp`, `oidc`, `appearance`, `legal`, `tokens`, `quotas`, `lifetimes` and `tools`); every problem in the file is reported at once with a JSON Pointer, and
 //! the app refuses to start. The file never holds secrets (ADR 0010 decision 4). YAML
 //! arrives with the CLI's `validate`/`plan`/`apply` (H-13, #57), which shares this format.
 //! The first admin (`STUFFCLOUD_BOOTSTRAP_ADMIN_*`, the local break-glass admin) is created in
@@ -33,6 +33,7 @@ use stuffcloud_core::api_token::{DAY_MS, GrantLimits, Issuer, check_grant};
 use stuffcloud_core::body::{Writable, canonical, parse_writable_value};
 use stuffcloud_core::field::{FieldError, FieldErrorCode, JsonPointer};
 use stuffcloud_core::legal::Legal;
+use stuffcloud_core::lifetime::Lifetimes;
 use stuffcloud_core::oidc::Oidc;
 use stuffcloud_core::scope::Permission;
 use stuffcloud_core::secret::{stored_in, values_in};
@@ -211,6 +212,11 @@ pub fn parse_file(bytes: &[u8]) -> Result<Vec<BootstrapWrite>, BootstrapError> {
                         Some((
                             TokenLimits::GROUP,
                             parse_resource::<TokenLimits>(document, &group_at),
+                        ))
+                    } else if group == Lifetimes::GROUP {
+                        Some((
+                            Lifetimes::GROUP,
+                            parse_resource::<Lifetimes>(document, &group_at),
                         ))
                     } else if group == Quotas::GROUP {
                         Some((Quotas::GROUP, parse_resource::<Quotas>(document, &group_at)))
@@ -834,6 +840,20 @@ mod tests {
         ));
         assert_eq!(db.bootstrapped_at().unwrap(), None);
         assert_eq!(db.service_account(&admin.login).unwrap(), None);
+    }
+
+    #[test]
+    fn the_file_sets_the_groups_about_sites() {
+        let writes = parse_file(
+            br#"{"version":1,"settings":{
+                "lifetimes":{"default_lifetime":"7d","max_days":90,"grace_days":3},
+                "quotas":{"sites_per_account":5}}}"#,
+        )
+        .unwrap();
+        let groups: Vec<_> = writes.iter().map(|write| write.1).collect();
+        assert_eq!(groups, ["lifetimes", "quotas"]);
+        assert!(writes[0].2.contains("\"grace_days\":3"));
+        assert!(writes[1].2.contains("\"sites_per_account\":5"));
     }
 
     #[test]

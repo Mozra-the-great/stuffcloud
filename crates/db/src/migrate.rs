@@ -158,6 +158,11 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "name_holds",
         sql: include_str!("../migrations/0026_name_holds.sql"),
     },
+    Migration {
+        version: 27,
+        name: "site_states",
+        sql: include_str!("../migrations/0027_site_states.sql"),
+    },
 ];
 
 /// What [`migrate`] did.
@@ -508,7 +513,9 @@ mod tests {
                 "secrets",
                 "sessions",
                 "sign_in_changes",
+                "site_drafts",
                 "site_name_holds",
+                "site_removals",
                 "sites",
                 "sqlite_sequence",
                 "users",
@@ -536,7 +543,7 @@ mod tests {
             100 * DAY
         ))
         .unwrap();
-        assert_eq!(migrate(&mut conn, MIGRATIONS).unwrap().applied, [26]);
+        assert_eq!(migrate(&mut conn, &MIGRATIONS[..26]).unwrap().applied, [26]);
         let seen: i64 = conn
             .query_row("SELECT last_seen FROM app_addresses", [], |row| row.get(0))
             .unwrap();
@@ -549,6 +556,35 @@ mod tests {
             )
             .unwrap();
         assert_eq!(site, (None, None));
+    }
+
+    /// Migration 27 on a database with sites, of an account and of nobody: nothing says that they were ever published,
+    /// so they are drafts, which nobody is served and no clock deletes.
+    #[test]
+    fn the_site_states_migration_makes_every_site_a_draft() {
+        let mut conn = memory();
+        assert_eq!(migrate(&mut conn, &MIGRATIONS[..26]).unwrap().version, 26);
+        conn.execute_batch(
+            "INSERT INTO users (id, login, kind, role, created_at, updated_at)
+             VALUES (1, 'alice', 'person', 'user', 1, 1);
+             INSERT INTO zones (id, dns_name, enabled, hosting_roles, accounts_only, anonymous_hosting,
+                                public_sites, interstitial, managed, created_at, updated_at)
+             VALUES (1, 'example.org', 1, 'user', 0, 1, 1, 1, 0, 1, 1);
+             INSERT INTO sites (zone_id, name, chosen, owner_id, visibility, created_at, updated_at,
+                                first_published_at)
+             VALUES (1, 'garden', 1, 1, 'public', 1, 1, 5), (1, 'nobodys', 0, NULL, 'internal', 1, 1, NULL);",
+        )
+        .unwrap();
+        assert_eq!(migrate(&mut conn, MIGRATIONS).unwrap().applied, [27]);
+        let drafts: i64 = conn
+            .query_row(
+                "SELECT count(*) FROM sites WHERE state = 'draft' AND expires_at IS NULL
+                 AND grace_from IS NULL AND bytes + files + folders = 0",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(drafts, 2);
     }
 
     /// Migration 9 on a database that already holds tokens (what an upgrade finds): the old
@@ -580,7 +616,7 @@ mod tests {
         assert_eq!(
             report.applied,
             vec![
-                9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26
+                9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27
             ]
         );
         let provenance: Option<i64> = conn
@@ -649,7 +685,7 @@ mod tests {
         assert_eq!(
             report.applied,
             vec![
-                10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26
+                10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27
             ]
         );
         let origins: Vec<(i64, String)> = {

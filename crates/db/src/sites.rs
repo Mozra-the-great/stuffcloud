@@ -1,5 +1,5 @@
-//! What is known of sites so far (H-02, ADR 0047): who has which name in which zone, and with which
-//! visibility. The site lifecycle (H-05, #49) adds content, states and expiry.
+//! The sites (H-02, ADR 0047): who has which name in which zone, and with which visibility. Their life, from the
+//! first draft to the end, is in [`crate::site_life`].
 //!
 //! - Whether somebody may create a site or make one public is decided by
 //!   [`stuffcloud_core::hosting::may_host`] with the zone and the account as they are stored, inside the
@@ -8,7 +8,9 @@
 //!   it, or while it is held for the last owner of a deleted site. The last two are one answer: that
 //!   somebody deleted a site lately is nobody's business (#457).
 //! - The chosen name of a deleted site is held only when the site was published at least a day before
-//!   ([`Site::name_hold`], ADR 0055). [`Database::note_published`] notes the first time.
+//!   ([`Site::name_hold`], ADR 0055). [`Database::finish_publish`] notes the first time.
+//! - Nobody gets the name of a deleted site while its files may still be there (`site_removals`, ADR 0056), not
+//!   even its last owner. That is one more case of the same answer.
 //! - An account has at most [`Quotas::sites_per_account`] names, or what its own limit says ([`crate::account_limits`]): its
 //!   sites and what is held for it below the site base of a zone.
 //!   Without the second half, making and deleting sites in turn would block names without an end.
@@ -19,9 +21,11 @@
 use rusqlite::{Connection, OptionalExtension, Params, Row, Transaction, params};
 use stuffcloud_core::body::{Writable, canonical, parse_stored, parse_writable};
 use stuffcloud_core::hosting::{HostingDenial, HostingGrant, Visibility, may_host};
+use stuffcloud_core::lifetime::Lifetimes;
 use stuffcloud_core::policy::{Account, Subject};
 use stuffcloud_core::scope::Scopes;
 use stuffcloud_core::settings::{Quotas, ReservedNames};
+use stuffcloud_core::site_state::{Life, SiteState, Version};
 use stuffcloud_core::subdomain::{RANDOM_LEN, Subdomain};
 use stuffcloud_core::zone::{
     Domain, ReservedBy, derived_names, label_towards, name_hold, reserved_by, site_address,
@@ -68,9 +72,64 @@ pub struct Site {
     pub first_published_at: Option<i64>,
     /// Until when the name was held for the owner when the site was made; `None`: it was not.
     pub name_held_until: Option<i64>,
+    /// Its state.
+    pub state: SiteState,
+    /// From when on it is over; `None`: never, or not known yet in a draft.
+    pub expires_at: Option<i64>,
+    /// What the grace clock showed when it was over ([`Life::grace_from`]).
+    pub grace_from: Option<i64>,
+    /// What the published version uses.
+    pub usage: SiteUsage,
+    /// The version on its way in.
+    pub version: Option<SiteVersion>,
+}
+
+/// What the files of a site or of a draft use, as the store counts it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct SiteUsage {
+    /// The bytes of all files.
+    pub bytes: u64,
+    /// The number of files.
+    pub files: u64,
+    /// The number of directories.
+    pub folders: u64,
+}
+
+/// The version of a site that is on its way in.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SiteVersion {
+    /// The id of its draft in the store.
+    pub draft: String,
+    /// How far it is.
+    pub stage: Version,
+    /// What its files use, as noted last ([`Database::note_draft_usage`]).
+    pub usage: SiteUsage,
+    /// When it was started (Unix milliseconds).
+    pub created_at: i64,
+    /// Its last change.
+    pub updated_at: i64,
 }
 
 impl Site {
+    /// What its life depends on.
+    #[must_use]
+    pub fn life(&self) -> Life {
+        Life {
+            state: self.state,
+            expires_at: self.expires_at,
+            grace_from: self.grace_from,
+            version: self.version.as_ref().map(|version| version.stage),
+        }
+    }
+
+    /// The part of its address below which it has its name: with the name the key of its files in the store.
+    #[must_use]
+    pub fn site_base(&self) -> &str {
+        self.address
+            .split_once('.')
+            .map_or("", |(_name, base)| base)
+    }
+
     /// Until when the name stays with the owner when the site is deleted at `now`; `None`: everybody can
     /// have it at once.
     ///
@@ -241,7 +300,7 @@ pub enum SiteCreation {
     /// The site exists now (or would, in a dry run).
     Created {
         /// The site.
-        site: Site,
+        site: Box<Site>,
         /// What it may be.
         grant: HostingGrant,
     },
@@ -265,7 +324,7 @@ pub enum SiteCreation {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum VisibilityChange {
     /// `Updated` or `Unchanged`, and the site after it.
-    Done(Change, Site),
+    Done(Change, Box<Site>),
     /// The caller owns no such site.
     NotFound,
     /// The caller may not have a public site here.
@@ -275,8 +334,10 @@ pub enum VisibilityChange {
 /// The columns every read of a site selects.
 const SELECT_SITE: &str =
     "SELECT s.id, z.dns_name, z.site_base, s.name, s.chosen, s.owner_id, s.visibility,
-            s.created_at, s.updated_at, s.first_published_at, s.name_held_until
-     FROM sites s JOIN zones z ON z.id = s.zone_id";
+            s.created_at, s.updated_at, s.first_published_at, s.name_held_until, s.state, s.expires_at,
+            s.grace_from, s.bytes, s.files, s.folders, d.draft, d.state = 'publishing', d.goes_online,
+            d.bytes, d.files, d.folders, d.created_at, d.updated_at
+     FROM sites s JOIN zones z ON z.id = s.zone_id LEFT JOIN site_drafts d ON d.site_id = s.id";
 
 struct RawSite {
     id: i64,
@@ -290,6 +351,44 @@ struct RawSite {
     updated_at: i64,
     first_published_at: Option<i64>,
     name_held_until: Option<i64>,
+    state: String,
+    expires_at: Option<i64>,
+    grace_from: Option<i64>,
+    usage: SiteUsage,
+    version: Option<SiteVersion>,
+}
+
+/// The three numbers of a usage from the column `first` on. The table holds none below zero.
+fn usage(row: &Row<'_>, first: usize) -> rusqlite::Result<SiteUsage> {
+    let number = |offset: usize| -> rusqlite::Result<u64> {
+        let stored: i64 = row.get(first.saturating_add(offset))?;
+        Ok(u64::try_from(stored).unwrap_or_default())
+    };
+    Ok(SiteUsage {
+        bytes: number(0)?,
+        files: number(1)?,
+        folders: number(2)?,
+    })
+}
+
+fn version(row: &Row<'_>) -> rusqlite::Result<Option<SiteVersion>> {
+    let Some(draft) = row.get(17)? else {
+        return Ok(None);
+    };
+    let publishing: bool = row.get(18)?;
+    Ok(Some(SiteVersion {
+        draft,
+        stage: if publishing {
+            Version::Publishing {
+                goes_online: row.get(19)?,
+            }
+        } else {
+            Version::Draft
+        },
+        usage: usage(row, 20)?,
+        created_at: row.get(23)?,
+        updated_at: row.get(24)?,
+    }))
 }
 
 fn raw(row: &Row<'_>) -> rusqlite::Result<RawSite> {
@@ -305,6 +404,11 @@ fn raw(row: &Row<'_>) -> rusqlite::Result<RawSite> {
         updated_at: row.get(8)?,
         first_published_at: row.get(9)?,
         name_held_until: row.get(10)?,
+        state: row.get(11)?,
+        expires_at: row.get(12)?,
+        grace_from: row.get(13)?,
+        usage: usage(row, 14)?,
+        version: version(row)?,
     })
 }
 
@@ -323,19 +427,36 @@ impl RawSite {
             updated_at: self.updated_at,
             first_published_at: self.first_published_at,
             name_held_until: self.name_held_until,
+            state: SiteState::parse(&self.state)
+                .map_err(|_unknown| DbError::Corrupt("a site has an unknown state"))?,
+            expires_at: self.expires_at,
+            grace_from: self.grace_from,
+            usage: self.usage,
+            version: self.version,
         })
     }
 }
 
 fn read_site(conn: &Connection, zone: &Domain, name: &str) -> Result<Option<Site>, DbError> {
-    conn.query_row(
-        &format!("{SELECT_SITE} WHERE z.dns_name = ?1 AND s.name = ?2"),
+    let mut found = select(
+        conn,
+        "WHERE z.dns_name = ?1 AND s.name = ?2",
         params![zone.as_str(), name],
-        raw,
-    )
-    .optional()?
-    .map(RawSite::into_site)
-    .transpose()
+    )?;
+    Ok(found.pop())
+}
+
+/// The sites that `condition` finds on `s` (the site), `z` (its zone) and `d` (its new version).
+pub(crate) fn select<P: Params>(
+    conn: &Connection,
+    condition: &str,
+    values: P,
+) -> Result<Vec<Site>, DbError> {
+    let mut statement = conn.prepare(&format!("{SELECT_SITE} {condition}"))?;
+    let rows: Vec<RawSite> = statement
+        .query_map(values, raw)?
+        .collect::<Result<_, _>>()?;
+    rows.into_iter().map(RawSite::into_site).collect()
 }
 
 /// A settings group as stored, the defaults when it was never written. What breaks only a rule still
@@ -394,6 +515,15 @@ pub(crate) fn names_of(
     )?)
 }
 
+/// How long sites live.
+pub(crate) fn lifetimes(conn: &Connection) -> Result<Lifetimes, DbError> {
+    group(
+        conn,
+        Lifetimes::GROUP,
+        "the settings group lifetimes cannot be read",
+    )
+}
+
 /// Adds the sites whose name is one of `names`: of the zone `zone_id`, or of all zones.
 pub(crate) fn add_named(
     conn: &Connection,
@@ -449,7 +579,7 @@ pub(crate) fn add_towards(
 }
 
 /// What `host` may do in `zone`, with its account as stored now.
-fn decide(
+pub(crate) fn decide(
     conn: &Connection,
     zone: &StoredZone,
     host: &SiteHost<'_>,
@@ -493,19 +623,25 @@ fn obstacle(
     if read_site(conn, &zone.domain, name.as_str())?.is_some() {
         return Ok(Some(SiteCreation::NameTaken));
     }
-    // A name without an owner is held against everybody, an anonymous caller too.
+    // A name without an owner is held against everybody, an anonymous caller too. So is one whose files are not gone.
     let held: bool = conn.query_row(
         "SELECT EXISTS (SELECT 1 FROM site_name_holds
              WHERE site_base = ?1 AND name = ?2 AND held_until > ?3
-               AND (owner_id IS NULL OR owner_id IS NOT ?4))",
+               AND (owner_id IS NULL OR owner_id IS NOT ?4))
+             OR EXISTS (SELECT 1 FROM site_removals WHERE site_base = ?1 AND name = ?2)",
         params![zone.site_base(), name.as_str(), now, user_id],
         |row| row.get(0),
     )?;
     Ok(held.then_some(SiteCreation::NameTaken))
 }
 
-/// Deletes a site; its name is held for the owner when [`Site::name_hold`] says so.
-fn delete_in(tx: &Transaction<'_>, site: &Site, ctx: &WriteContext) -> Result<(), DbError> {
+/// Deletes a site; its name is held for the owner when [`Site::name_hold`] says so. The files it may have are
+/// written down to be removed. Every deletion comes here.
+pub(crate) fn delete_in(
+    tx: &Transaction<'_>,
+    site: &Site,
+    ctx: &WriteContext,
+) -> Result<(), DbError> {
     if let Some(until) = site.name_hold(ctx.now) {
         let _rows = tx.execute(
             "INSERT INTO site_name_holds (site_base, name, owner_id, held_until)
@@ -516,6 +652,7 @@ fn delete_in(tx: &Transaction<'_>, site: &Site, ctx: &WriteContext) -> Result<()
             params![site.id, until],
         )?;
     }
+    remove_files(tx, site, site.life().leaves().site, ctx.now)?;
     let _rows = tx.execute("DELETE FROM sites WHERE id = ?1", [site.id])?;
     audit(
         tx,
@@ -524,6 +661,56 @@ fn delete_in(tx: &Transaction<'_>, site: &Site, ctx: &WriteContext) -> Result<()
         SITE_KIND,
         &site.id.to_string(),
     )
+}
+
+/// Writes down that the files of the draft of a site, if it has one, and with `in_place` those under its name have to go.
+/// The version is none of the site any more.
+pub(crate) fn remove_files(
+    tx: &Transaction<'_>,
+    site: &Site,
+    in_place: bool,
+    now: i64,
+) -> Result<(), DbError> {
+    let draft = site.version.as_ref().map(|version| &version.draft);
+    if in_place || draft.is_some() {
+        let _rows = tx.execute(
+            "INSERT INTO site_removals (site_base, name, draft, owner_id, requested_at)
+             VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![
+                in_place.then(|| site.site_base()),
+                in_place.then_some(&site.name),
+                draft,
+                site.owner_id,
+                now
+            ],
+        )?;
+    }
+    let _rows = tx.execute("DELETE FROM site_drafts WHERE site_id = ?1", [site.id])?;
+    Ok(())
+}
+
+/// An audit row about a site with a value before and after.
+pub(crate) fn audit_site(
+    tx: &Transaction<'_>,
+    ctx: &WriteContext,
+    action: &str,
+    id: i64,
+    (before, after): (&str, &str),
+) -> Result<(), DbError> {
+    let _rows = tx.execute(
+        "INSERT INTO audit_log (at, actor, action, kind, key, before, after)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+        params![
+            ctx.now,
+            ctx.actor,
+            action,
+            SITE_KIND,
+            id.to_string(),
+            before,
+            after
+        ],
+    )?;
+    Ok(())
 }
 
 /// The sites of a service account that is to be deleted; `None` when it has none. Programs often
@@ -558,13 +745,7 @@ pub(crate) fn delete_sites_of(
 
 /// The sites of an account.
 pub(crate) fn sites_of(conn: &Connection, user_id: i64) -> Result<Vec<Site>, DbError> {
-    let mut statement = conn.prepare(&format!(
-        "{SELECT_SITE} WHERE s.owner_id = ?1 ORDER BY s.id"
-    ))?;
-    let rows: Vec<RawSite> = statement
-        .query_map([user_id], raw)?
-        .collect::<Result<_, _>>()?;
-    rows.into_iter().map(RawSite::into_site).collect()
+    select(conn, "WHERE s.owner_id = ?1 ORDER BY s.id", [user_id])
 }
 
 /// The names that are held for an account at `now`.
@@ -607,7 +788,7 @@ impl Database {
             .transpose()
     }
 
-    /// Creates a site for `host`.
+    /// Creates a site for `host`: a name without content, which nobody is served.
     ///
     /// # Errors
     ///
@@ -696,19 +877,9 @@ impl Database {
                 name_held_until
             ],
         )?;
-        let site = Site {
-            id: tx.last_insert_rowid(),
-            zone: zone.domain.to_string(),
-            address: site_address(name.as_str(), &base),
-            name: name.to_string(),
-            chosen,
-            owner_id: user_id,
-            visibility: new.visibility,
-            created_at: ctx.now,
-            updated_at: ctx.now,
-            first_published_at: None,
-            name_held_until,
-        };
+        let site = select(&tx, "WHERE s.id = ?1", [tx.last_insert_rowid()])?
+            .pop()
+            .ok_or(DbError::Corrupt("a site is gone after its creation"))?;
         audit(
             &tx,
             ctx,
@@ -717,7 +888,10 @@ impl Database {
             &site.id.to_string(),
         )?;
         finish(tx, ctx.dry_run)?;
-        Ok(SiteCreation::Created { site, grant })
+        Ok(SiteCreation::Created {
+            site: Box::new(site),
+            grant,
+        })
     }
 
     /// Changes who may see a site of `host`. To make it public, the caller must be allowed to have a
@@ -754,61 +928,34 @@ impl Database {
         }
         if site.visibility == visibility {
             answers_for_routes(ctx);
-            return Ok(VisibilityChange::Done(Change::Unchanged, site));
+            return Ok(VisibilityChange::Done(Change::Unchanged, Box::new(site)));
         }
         let _rows = tx.execute(
             "UPDATE sites SET visibility = ?1, updated_at = ?2 WHERE id = ?3",
             params![visibility.as_str(), ctx.now, site.id],
         )?;
-        let _rows = tx.execute(
-            "INSERT INTO audit_log (at, actor, action, kind, key, before, after)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-            params![
-                ctx.now,
-                ctx.actor,
-                Change::Updated.as_str(),
-                SITE_KIND,
-                site.id.to_string(),
-                site.visibility.as_str(),
-                visibility.as_str()
-            ],
+        audit_site(
+            &tx,
+            ctx,
+            Change::Updated.as_str(),
+            site.id,
+            (site.visibility.as_str(), visibility.as_str()),
         )?;
         finish(tx, ctx.dry_run)?;
         answers_for_routes(ctx);
         Ok(VisibilityChange::Done(
             Change::Updated,
-            Site {
+            Box::new(Site {
                 visibility,
                 updated_at: ctx.now,
                 ..site
-            },
+            }),
         ))
     }
 
-    /// Notes that a site is published at `now`. Only the first time counts: a later one, with other content or
-    /// after the site was offline, changes nothing. An unknown site is no error, it may just have been deleted.
-    ///
-    /// Whoever publishes a site calls this (#49), for a site of any visibility. Without it the name of the site
-    /// is not held after its deletion.
-    ///
-    /// # Errors
-    ///
-    /// [`DbError::Sqlite`] or [`DbError::Poisoned`].
-    pub fn note_published(&self, zone: &Domain, name: &Subdomain, now: i64) -> Result<(), DbError> {
-        let mut conn = self.lock()?;
-        let tx = self.begin(&mut conn)?;
-        let _rows = tx.execute(
-            "UPDATE sites SET first_published_at = ?3
-             WHERE zone_id = (SELECT id FROM zones WHERE dns_name = ?1) AND name = ?2
-               AND first_published_at IS NULL",
-            params![zone.as_str(), name.as_str(), now],
-        )?;
-        tx.commit()?;
-        Ok(())
-    }
-
     /// Deletes a site; `None` when there is none. Who may do that is up to the caller. The name stays with
-    /// its owner until [`Site::name_hold`].
+    /// its owner until [`Site::name_hold`], and nobody gets it before the files are gone
+    /// ([`Database::site_removals`]).
     ///
     /// # Errors
     ///
@@ -853,8 +1000,9 @@ impl Database {
         Ok(found.found())
     }
 
-    /// What is wrong with the settings that decide about new sites, a sentence for each group that cannot be
-    /// read. While there is one, no site is created until an admin replaces it, which works all the same.
+    /// What is wrong with the settings that decide about sites, a sentence for each group that cannot be read. While
+    /// there is one, no site is created, or with `lifetimes` none gets an end or is deleted after it, until an admin
+    /// replaces it, which works all the same.
     ///
     /// # Errors
     ///
@@ -864,6 +1012,7 @@ impl Database {
         let groups = [
             instance_names(&conn).map(|_names| ()),
             quotas(&conn).map(|_quotas| ()),
+            lifetimes(&conn).map(|_lifetimes| ()),
         ];
         let mut broken = Vec::new();
         for group in groups {

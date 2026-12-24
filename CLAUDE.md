@@ -38,8 +38,8 @@ crates/core/    domain types + validation (SafeRelPath, Subdomain), API building
                 queries of lists share: strict, percent-decoded), tool_switches (the settings group `tools` + `TOOL_IDS`, one line
                 per tool; ADR 0038), oidc (the settings group `oidc`, addresses of a provider, roles from groups; ADR 0043), oidc_login (request documents and limits of a login through it),
                 headers and content_type (the tables of docs/security/hosting.md), site_route (the file that switches a site on, what has to change; ADR 0050), caddy (the text of docker/caddy/serving.caddy; ADR 0049),
-                account_limits (what an account may have, over the group `quotas`; ADR 0053), zone (domains, sub-levels, the document of a zone, derived names, the hold of a name; ADR 0047), held_name (the query of the held names), no I/O
-  tests/        properties.rs, api_properties.rs, auth_properties.rs, policy_properties.rs, account_properties.rs, mail_properties.rs, second_factor_properties.rs, api_token_properties.rs, secret_properties.rs, passkey_properties.rs, admin_account_properties.rs, audit_properties.rs, oidc_properties.rs, zone_properties.rs (proptest), regression.rs (attack corpus)
+                account_limits (what an account may have, over the group `quotas`; ADR 0053), zone (domains, sub-levels, the document of a zone, derived names, the hold of a name; ADR 0047), site_state (the life of a site: states, versions, the grace clock; ADR 0056), lifetime (how long a site may last, the settings group `lifetimes`), held_name (the query of the held names), no I/O
+  tests/        properties.rs, api_properties.rs, auth_properties.rs, policy_properties.rs, account_properties.rs, mail_properties.rs, second_factor_properties.rs, api_token_properties.rs, secret_properties.rs, passkey_properties.rs, admin_account_properties.rs, audit_properties.rs, oidc_properties.rs, zone_properties.rs, site_state_properties.rs (proptest), regression.rs (attack corpus)
 crates/db/      SQLite (rusqlite, WAL): migrations/ + runner, resource store, audit log, bootstrap,
                 caller.rs (`acting_as`: every write transaction checks the caller's session or token first; the
                 one place that opens them), auth.rs (users, hashed sessions, timeouts, rotation, session cap, security audit events),
@@ -57,7 +57,7 @@ crates/db/      SQLite (rusqlite, WAL): migrations/ + runner, resource store, au
                 audit_log.rs (pages of the audit log with filters, the purge by age), account_data.rs (`TABLES`: every column, what the
                 export does with it, whose the row is; a new table or column is added there), account_deletion.rs (deleting a
                 person, cleaning the file afterwards; ADR 0045),
-                account_limits.rs (the limits of one account), zones.rs (zones and what a write would strand), sites.rs (names, visibility and holds of sites, names per account; ADR 0047), held_names.rs (the held names for an admin), app_addresses.rs (the hold of former addresses of the app),
+                account_limits.rs (the limits of one account), zones.rs (zones and what a write would strand), sites.rs (names, visibility and holds of sites, names per account; ADR 0047), site_life.rs (their states, ends and versions, the files that have to go; ADR 0056), held_names.rs (the held names for an admin), app_addresses.rs (the hold of former addresses of the app),
                 routes.rs (which route files there should be, hooks that notice writes to zones and sites; ADR 0050),
                 files.rs (database files owner-only on Unix, `exposed_files` for the warning at `serve`)
 crates/mail/    optional mailer, delivery side (lettre): message.rs (the message, injection-proof), transport.rs

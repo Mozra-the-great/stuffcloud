@@ -124,6 +124,16 @@ fn nothing_personal_is_left_of_a_deleted_account() {
             table.name
         );
     }
+    // The name of a site stays until its files are gone, without the account.
+    assert_eq!(found_in_rows(&db, &texts, &hashes), ["site_removals.name"]);
+    for removal in db.site_removals(0, 9).unwrap() {
+        if removal
+            .site
+            .is_some_and(|(_base, name)| name.contains(WANDA))
+        {
+            assert!(db.removal_done(removal.id).unwrap());
+        }
+    }
     assert_eq!(found_in_rows(&db, &texts, &hashes), Vec::<String>::new());
     // The log still has the old pages: this is what the clean-up is for.
     assert_ne!(

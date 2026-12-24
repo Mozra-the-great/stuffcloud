@@ -27,7 +27,9 @@ use stuffcloud_core::account::Login;
 use stuffcloud_core::hosting::Visibility;
 use stuffcloud_core::session::{Role, UserKind};
 use stuffcloud_db::auth::{USER_KIND, actor, session_actor};
-use stuffcloud_db::{AccountData, AuditEntry, Database, Validity, WriteContext, provider_actor};
+use stuffcloud_db::{
+    AccountData, AuditEntry, Database, Site, SiteUsage, Validity, WriteContext, provider_actor,
+};
 use tokio::sync::mpsc;
 use utoipa::ToSchema;
 
@@ -149,6 +151,47 @@ pub struct ExportedSite {
     pub first_published_at: Option<String>,
     /// Until when the name was held for the account when it took it back for this site.
     pub name_held_until: Option<String>,
+    /// Its state: `draft` (never published), `published`, `expired` or `unpublished` (taken offline).
+    #[schema(example = "published")]
+    pub state: String,
+    /// When it ends or ended; null: never, or not published yet.
+    pub expires_at: Option<String>,
+    /// What the published version uses.
+    pub usage: ExportedUsage,
+    /// The version that was not published yet.
+    pub draft: Option<ExportedDraft>,
+}
+
+/// How much is stored of a site.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
+pub struct ExportedUsage {
+    /// The bytes of all files.
+    pub bytes: u64,
+    /// The number of files.
+    pub files: u64,
+    /// The number of directories.
+    pub folders: u64,
+}
+
+impl From<SiteUsage> for ExportedUsage {
+    fn from(usage: SiteUsage) -> Self {
+        Self {
+            bytes: usage.bytes,
+            files: usage.files,
+            folders: usage.folders,
+        }
+    }
+}
+
+/// A version of a site that was not published yet.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
+pub struct ExportedDraft {
+    /// When it was started.
+    pub created_at: String,
+    /// When it changed last.
+    pub updated_at: String,
+    /// What it uses.
+    pub usage: ExportedUsage,
 }
 
 /// The name of a deleted site that only the account can take until then.
@@ -256,6 +299,33 @@ fn link(valid: Validity) -> Result<ExportedLink, Problem> {
     })
 }
 
+/// A site as its owner knows it.
+fn site(site: Site) -> Result<ExportedSite, Problem> {
+    Ok(ExportedSite {
+        address: site.address,
+        zone: site.zone,
+        chosen_name: site.chosen,
+        visibility: site.visibility,
+        created_at: rfc3339(site.created_at)?,
+        updated_at: rfc3339(site.updated_at)?,
+        first_published_at: time(site.first_published_at)?,
+        name_held_until: time(site.name_held_until)?,
+        state: site.state.as_str().to_owned(),
+        expires_at: time(site.expires_at)?,
+        usage: site.usage.into(),
+        draft: site
+            .version
+            .map(|version| {
+                Ok::<_, Problem>(ExportedDraft {
+                    created_at: rfc3339(version.created_at)?,
+                    updated_at: rfc3339(version.updated_at)?,
+                    usage: version.usage.into(),
+                })
+            })
+            .transpose()?,
+    })
+}
+
 /// The document without its audit rows.
 fn describe(data: AccountData, now: i64) -> Result<AccountExport, Problem> {
     let user = data.account.user;
@@ -326,18 +396,7 @@ fn describe(data: AccountData, now: i64) -> Result<AccountExport, Problem> {
         sites: data
             .sites
             .into_iter()
-            .map(|site| {
-                Ok(ExportedSite {
-                    address: site.address,
-                    zone: site.zone,
-                    chosen_name: site.chosen,
-                    visibility: site.visibility,
-                    created_at: rfc3339(site.created_at)?,
-                    updated_at: rfc3339(site.updated_at)?,
-                    first_published_at: time(site.first_published_at)?,
-                    name_held_until: time(site.name_held_until)?,
-                })
-            })
+            .map(site)
             .collect::<Result<_, Problem>>()?,
         held_site_names: data
             .held_names

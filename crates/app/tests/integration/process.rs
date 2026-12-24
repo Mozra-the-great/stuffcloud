@@ -471,7 +471,7 @@ Connection: close
             let lines = messages(lines);
             lines
                 .iter()
-                .filter(|line| line.starts_with("nobody can create a site until"))
+                .filter(|line| line.starts_with("until this settings group is replaced"))
                 .count()
         };
         let (code, lines) = stop(start(&data, &bootstrap, &[]));

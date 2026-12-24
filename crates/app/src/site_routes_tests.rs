@@ -511,7 +511,8 @@ fn public_zone() -> Zone {
     }
 }
 
-fn make_site(db: &Database, owner: i64, name: &str) {
+/// A site without content.
+fn new_site(db: &Database, owner: i64, name: &str) {
     let created = db
         .create_site(
             &NewSite {
@@ -525,6 +526,17 @@ fn make_site(db: &Database, owner: i64, name: &str) {
         )
         .unwrap();
     assert!(matches!(created, SiteCreation::Created { .. }));
+}
+
+/// A published site.
+fn make_site(db: &Database, owner: i64, name: &str) {
+    new_site(db, owner, name);
+    crate::stranded::tests::publish(
+        db,
+        &Domain::parse(ZONE).unwrap(),
+        &Subdomain::parse(name).unwrap(),
+        context().now,
+    );
 }
 
 fn make_visible(db: &Database, owner: i64, name: &str, visibility: Visibility) {
@@ -744,8 +756,8 @@ fn thousands_of_sites_come_and_go() {
         .unwrap()
         .execute(
             "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 5000)
-             INSERT INTO sites (zone_id, name, chosen, owner_id, visibility, created_at, updated_at)
-             SELECT (SELECT id FROM zones), 'site-' || i, 1, ?1, 'public', 1, 1 FROM n",
+             INSERT INTO sites (zone_id, name, chosen, owner_id, visibility, created_at, updated_at, state)
+             SELECT (SELECT id FROM zones), 'site-' || i, 1, ?1, 'public', 1, 1, 'published' FROM n",
             [alice],
         )
         .unwrap();
@@ -1027,7 +1039,7 @@ async fn a_write_waits_for_the_routes_and_says_when_a_site_stays() {
         .unwrap_err();
     assert_eq!(more.body().detail.as_deref(), Some(STILL_SERVED));
     let new = move |db: &Database| {
-        make_site(db, alice, "new");
+        new_site(db, alice, "new");
         Ok(())
     };
     state.db(new).await.unwrap();

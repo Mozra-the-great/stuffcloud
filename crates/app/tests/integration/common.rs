@@ -15,19 +15,22 @@ use stuffcloud_app::secrets::{KEY_FILE_VARIABLE, Vault};
 use stuffcloud_app::server::router;
 use stuffcloud_app::single_sign_on::SingleSignOn;
 use stuffcloud_app::state::{AppState, Clock};
+use stuffcloud_core::Subdomain;
 use stuffcloud_core::account::Login;
 use stuffcloud_core::admin_account::{AccountState, AdminAccountSpec};
 use stuffcloud_core::api_token::ApiSecret;
 use stuffcloud_core::csrf::Origin;
 use stuffcloud_core::keyring::{KEY_BYTES, key_line};
+use stuffcloud_core::lifetime::{Lifetime, Preset};
 use stuffcloud_core::policy::{Decision, Requirement, Subject};
 use stuffcloud_core::scope::Scopes;
 use stuffcloud_core::second_factor::SecondFactor;
 use stuffcloud_core::session::{Role, Timeouts, UserKind};
 use stuffcloud_core::token::Token;
+use stuffcloud_core::zone::Domain;
 use stuffcloud_db::{
-    Database, NewSession, PersonWrite, Preconditions, SecondStep, Session, TokenFields, TokenHash,
-    TokenWrite, WriteContext, token_hash,
+    Database, NewSession, PersonWrite, Preconditions, SecondStep, Session, SiteHost, SiteStep,
+    SiteUsage, TokenFields, TokenHash, TokenWrite, WriteContext, token_hash,
 };
 use stuffcloud_mail::Recording;
 use tower::ServiceExt;
@@ -739,4 +742,26 @@ pub(crate) fn closed_port() -> (std::net::TcpStream, std::net::TcpStream) {
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let client = std::net::TcpStream::connect(listener.local_addr().unwrap()).unwrap();
     (client, listener.accept().unwrap().0)
+}
+
+/// Publishes the site of an account at `at`, for good.
+pub(crate) fn publish(db: &Database, zone: &Domain, name: &Subdomain, at: i64) {
+    let site = db.site(zone, name).unwrap().unwrap();
+    let host = SiteHost::Session {
+        user_id: site.owner_id.unwrap(),
+    };
+    let ctx = WriteContext {
+        now: at,
+        actor: None,
+        dry_run: false,
+    };
+    let draft = format!("{:032x}", site.id);
+    let lifetime = Some(Lifetime::Preset(Preset::Permanent));
+    for step in [
+        db.start_version(site.id, &draft, &host, &ctx),
+        db.begin_publish(site.id, &draft, lifetime, &host, &ctx),
+        db.finish_publish(site.id, &draft, &SiteUsage::default(), &ctx),
+    ] {
+        assert!(matches!(step.unwrap(), SiteStep::Done(..)));
+    }
 }

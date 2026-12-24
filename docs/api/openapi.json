@@ -6592,6 +6592,311 @@
         }
       }
     },
+    "/api/v1/settings/lifetimes": {
+      "get": {
+        "tags": [
+          "settings"
+        ],
+        "summary": "`GET /api/v1/settings/lifetimes`.",
+        "operationId": "getLifetimes",
+        "responses": {
+          "200": {
+            "description": "How long sites live",
+            "headers": {
+              "ETag": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Strong entity tag, for If-Match"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope_Lifetimes"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The account or token lacks the permission admin:settings:read",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Never written; the defaults apply (30 days, 365 at most, kept for 7 days after the end)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "settings"
+        ],
+        "summary": "`PUT /api/v1/settings/lifetimes`.",
+        "operationId": "putLifetimes",
+        "parameters": [
+          {
+            "name": "dry_run",
+            "in": "query",
+            "description": "Validate and report the diff, change nothing",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "managed",
+            "in": "query",
+            "description": "Set (true) or clear (false) the mark \"managed as code\" (meta.managed); without it the mark stays as it is",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "description": "Write only if the current ETag matches",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "If-None-Match",
+            "in": "header",
+            "description": "`*`: create only",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "requestBody": {
+          "description": "The full writable shape; a `meta` member is ignored",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Lifetimes"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Updated or unchanged (or a dry run)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WriteResult_Lifetimes"
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "Created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WriteResult_Lifetimes"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Malformed body, header or query",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated, but the account or token lacks the permission admin:settings:write (docs/api/permissions.md)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
+            "description": "If-Match / If-None-Match failed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Body too large",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Body is not JSON",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid fields, all of them listed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "settings"
+        ],
+        "summary": "`DELETE /api/v1/settings/lifetimes` (reset to the defaults).",
+        "operationId": "deleteLifetimes",
+        "parameters": [
+          {
+            "name": "dry_run",
+            "in": "query",
+            "description": "Report what would be deleted, change nothing",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "description": "Delete only if the current ETag matches",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Deleted (or a dry run)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WriteResult_Lifetimes"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Malformed header or query",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated, but the account or token lacks the permission admin:settings:write (docs/api/permissions.md)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Never written",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
+            "description": "If-Match failed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/settings/oidc": {
       "get": {
         "tags": [
@@ -11098,6 +11403,55 @@
         ],
         "description": "A resource as `GET` returns it: the writable shape plus `meta`."
       },
+      "Envelope_Lifetimes": {
+        "allOf": [
+          {
+            "type": "object",
+            "description": "Settings group `lifetimes`: how long sites live (SPEC 8.2). A group that was never written means the defaults.",
+            "required": [
+              "default_lifetime",
+              "max_days",
+              "grace_days"
+            ],
+            "properties": {
+              "default_lifetime": {
+                "$ref": "#/components/schemas/Preset",
+                "description": "The lifetime of a new site for which none is chosen (default `30d`). With `permanent`, a site without an\naccount gets `30d`."
+              },
+              "grace_days": {
+                "type": "integer",
+                "format": "int32",
+                "description": "How many days a site that is over is kept, offline, before it is deleted for good (1 to 90, default 7). In\nthis time its owner can extend it. A lower number also counts for sites that are over already.",
+                "example": 7,
+                "maximum": 90,
+                "minimum": 1
+              },
+              "max_days": {
+                "type": "integer",
+                "format": "int32",
+                "description": "The latest end that can be chosen as a date, in days from then (30 to 3650, default 365). It says nothing\nabout permanent sites, and changes no site that has an end already.",
+                "example": 365,
+                "maximum": 3650,
+                "minimum": 30
+              }
+            },
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "required": [
+              "meta"
+            ],
+            "properties": {
+              "meta": {
+                "$ref": "#/components/schemas/ResourceMeta",
+                "description": "Read-only facts; ignored when the document is sent back with `PUT`."
+              }
+            }
+          }
+        ],
+        "description": "A resource as `GET` returns it: the writable shape plus `meta`."
+      },
       "Envelope_Oidc": {
         "allOf": [
           {
@@ -11452,6 +11806,29 @@
           "server"
         ]
       },
+      "ExportedDraft": {
+        "type": "object",
+        "description": "A version of a site that was not published yet.",
+        "required": [
+          "created_at",
+          "updated_at",
+          "usage"
+        ],
+        "properties": {
+          "created_at": {
+            "type": "string",
+            "description": "When it was started."
+          },
+          "updated_at": {
+            "type": "string",
+            "description": "When it changed last."
+          },
+          "usage": {
+            "$ref": "#/components/schemas/ExportedUsage",
+            "description": "What it uses."
+          }
+        }
+      },
       "ExportedEvent": {
         "type": "object",
         "description": "A row of the audit log about the account, or of something it did.",
@@ -11736,7 +12113,9 @@
           "chosen_name",
           "visibility",
           "created_at",
-          "updated_at"
+          "updated_at",
+          "state",
+          "usage"
         ],
         "properties": {
           "address": {
@@ -11752,6 +12131,24 @@
             "type": "string",
             "description": "When it was made."
           },
+          "draft": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ExportedDraft",
+                "description": "The version that was not published yet."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "expires_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "When it ends or ended; null: never, or not published yet."
+          },
           "first_published_at": {
             "type": [
               "string",
@@ -11766,9 +12163,18 @@
             ],
             "description": "Until when the name was held for the account when it took it back for this site."
           },
+          "state": {
+            "type": "string",
+            "description": "Its state: `draft` (never published), `published`, `expired` or `unpublished` (taken offline).",
+            "example": "published"
+          },
           "updated_at": {
             "type": "string",
             "description": "When it changed last."
+          },
+          "usage": {
+            "$ref": "#/components/schemas/ExportedUsage",
+            "description": "What the published version uses."
           },
           "visibility": {
             "$ref": "#/components/schemas/Visibility",
@@ -11778,6 +12184,35 @@
             "type": "string",
             "description": "The domain of its zone.",
             "example": "example.org"
+          }
+        }
+      },
+      "ExportedUsage": {
+        "type": "object",
+        "description": "How much is stored of a site.",
+        "required": [
+          "bytes",
+          "files",
+          "folders"
+        ],
+        "properties": {
+          "bytes": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The bytes of all files.",
+            "minimum": 0
+          },
+          "files": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The number of files.",
+            "minimum": 0
+          },
+          "folders": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The number of directories.",
+            "minimum": 0
           }
         }
       },
@@ -12291,6 +12726,38 @@
             "description": "What the operator adds to the privacy page, in English: plain text with line breaks, at most\n10000 characters. Empty: nothing.",
             "example": "The reverse proxy keeps its log for 7 days.",
             "maxLength": 10000
+          }
+        },
+        "additionalProperties": false
+      },
+      "Lifetimes": {
+        "type": "object",
+        "description": "Settings group `lifetimes`: how long sites live (SPEC 8.2). A group that was never written means the defaults.",
+        "required": [
+          "default_lifetime",
+          "max_days",
+          "grace_days"
+        ],
+        "properties": {
+          "default_lifetime": {
+            "$ref": "#/components/schemas/Preset",
+            "description": "The lifetime of a new site for which none is chosen (default `30d`). With `permanent`, a site without an\naccount gets `30d`."
+          },
+          "grace_days": {
+            "type": "integer",
+            "format": "int32",
+            "description": "How many days a site that is over is kept, offline, before it is deleted for good (1 to 90, default 7). In\nthis time its owner can extend it. A lower number also counts for sites that are over already.",
+            "example": 7,
+            "maximum": 90,
+            "minimum": 1
+          },
+          "max_days": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The latest end that can be chosen as a date, in days from then (30 to 3650, default 365). It says nothing\nabout permanent sites, and changes no site that has an end already.",
+            "example": 365,
+            "maximum": 3650,
+            "minimum": 30
           }
         },
         "additionalProperties": false
@@ -12839,6 +13306,17 @@
           }
         },
         "additionalProperties": false
+      },
+      "Preset": {
+        "type": "string",
+        "description": "A lifetime with a name. `permanent` is for accounts only.",
+        "enum": [
+          "1h",
+          "1d",
+          "7d",
+          "30d",
+          "permanent"
+        ]
       },
       "Problem": {
         "type": "object",
@@ -14675,6 +15153,61 @@
             "oneOf": [
               {
                 "$ref": "#/components/schemas/Envelope_Legal",
+                "description": "The resource after the write; absent after a delete."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "result": {
+            "$ref": "#/components/schemas/WriteChange",
+            "description": "What happened."
+          },
+          "secrets": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SecretFieldChange"
+            },
+            "description": "What happened (or would happen) to each stored secret; absent when none was touched. A new\nvalue is always `set` or `replaced`, never compared with the stored one."
+          }
+        }
+      },
+      "WriteResult_Lifetimes": {
+        "type": "object",
+        "description": "The answer to a write.",
+        "required": [
+          "result",
+          "dry_run",
+          "diff"
+        ],
+        "properties": {
+          "diff": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FieldChange"
+            },
+            "description": "Every field that changed (or would change). When the stored document was changed outside the app, also what\nis lost of it: each field that is unknown, or one entry with an empty pointer when it is no JSON object.\nA value that may be a secret shows as `[redacted]`."
+          },
+          "dry_run": {
+            "type": "boolean",
+            "description": "Whether this was a dry run (then nothing was changed)."
+          },
+          "lost_logins": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/LostLoginsDocument",
+                "description": "The accounts that can no longer log in through the sign-in provider after the write. Only for the\nsettings group `oidc`, when its issuer changes or the group is deleted; absent when there are none."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "resource": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Envelope_Lifetimes",
                 "description": "The resource after the write; absent after a delete."
               },
               {

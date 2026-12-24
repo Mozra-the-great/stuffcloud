@@ -253,6 +253,10 @@ export const ACTION_TEXTS = {
   'session.rotated': 'audit.action.sessionRotated',
   'step_up.granted': 'audit.action.stepUp',
   'step_up.second_factor_failed': 'audit.action.stepUpFactorFailed',
+  'site.end_changed': 'audit.action.siteEndChanged',
+  'site.expired': 'audit.action.siteExpired',
+  'site.published': 'audit.action.sitePublished',
+  'site.unpublished': 'audit.action.siteUnpublished',
   'token.created': 'audit.action.tokenCreated',
   'token.expired': 'audit.action.tokenExpired',
   'token.known_secret': 'audit.action.tokenKnown',
@@ -299,12 +303,16 @@ const CATEGORY_TEXTS = {
   security: 'audit.category.security',
 } as const satisfies Readonly<Record<(typeof CATEGORIES)[number], AuditKey>>;
 
-/** The values a row can have before and after: roles, the states of an account, and no limit of its own. */
+/** The values a row can have before and after: roles, the states of an account and of a site, and no limit of its own. */
 const VALUE_TEXTS = {
   ...ROLE_TEXTS,
   active: 'admin.people.active',
   disabled: 'admin.people.disabled',
   instance: 'audit.value.instance',
+  draft: 'audit.value.draft',
+  published: 'audit.value.published',
+  expired: 'audit.value.expired',
+  unpublished: 'audit.value.unpublished',
 } as const satisfies Readonly<Record<string, AuditKey>>;
 
 /** The name of `value`, or `value` itself: a newer server may know more than this page. */

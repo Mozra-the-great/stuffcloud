@@ -23,6 +23,8 @@
 //! permission matrix and the one decision function ([`policy`]) and the zone-level rules for
 //! who may host where ([`hosting`]). The zones themselves, their settings and the names that are reserved
 //! in them are [`zone`] (H-02), and the list of the names that are held after a site was deleted is [`held_name`].
+//! The life of a site (H-05, ADR 0056) is a state machine ([`site_state`]); how long it may last, with the settings
+//! group `lifetimes`, is [`lifetime`].
 //!
 //! Local accounts (A-03) add login names, e-mail addresses, the password policy and the
 //! account request documents ([`account`]), the login throttle ([`throttle`]) and the client
@@ -77,6 +79,7 @@ pub mod held_name;
 pub mod hosting;
 pub mod keyring;
 pub mod legal;
+pub mod lifetime;
 pub mod list_query;
 pub mod mail;
 pub mod oidc;
@@ -93,6 +96,7 @@ pub mod session;
 pub mod settings;
 pub mod sign_in_change;
 pub mod site_route;
+pub mod site_state;
 pub mod smtp;
 pub mod subdomain;
 pub mod throttle;

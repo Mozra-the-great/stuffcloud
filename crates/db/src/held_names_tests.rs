@@ -7,6 +7,7 @@ use stuffcloud_core::zone::Zone;
 
 use super::*;
 use crate::store::Preconditions;
+use crate::tests::{files_gone, publish};
 use crate::{NewSite, SiteCreation, SiteHost, SiteName};
 
 const NOW: i64 = 1_800_000_000_000;
@@ -84,9 +85,7 @@ impl Scene {
     /// Publishes a site in time for its name to be held.
     fn publish(&self, name: &str) {
         let name = Subdomain::parse(name).unwrap();
-        self.db
-            .note_published(&org(), &name, NOW - 86_400_000)
-            .unwrap();
+        publish(&self.db, &org(), &name, NOW - 86_400_000);
     }
 
     /// Makes a site of alice that is in use, and deletes it.
@@ -97,6 +96,7 @@ impl Scene {
             .db
             .delete_site(&org(), &Subdomain::parse(name).unwrap(), &ctx(NOW, false))
             .unwrap();
+        files_gone(&self.db);
     }
 
     fn page(&self, after: Option<&str>, limit: u16, now: i64) -> (Vec<String>, Option<String>) {
@@ -235,6 +235,7 @@ fn the_name_of_a_deleted_account_can_be_released() {
         .db
         .delete_person(&login, None, &Preconditions::default(), &ctx(NOW, false))
         .unwrap();
+    files_gone(&scene.db);
     assert_eq!(scene.page(None, 9, NOW).0, ["garden", "shed"]);
     for name in ["garden", "shed"] {
         assert!(!scene.create(name, scene.bob));

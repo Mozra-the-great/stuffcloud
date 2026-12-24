@@ -326,7 +326,8 @@ impl Folder {
     #[cfg(unix)]
     fn handle(&self) -> io::Result<rustix::fd::OwnedFd> {
         use rustix::fs::{Mode, OFlags, openat};
-        let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC;
+        // Read-only is the default (`RDONLY` is 0).
+        let flags = OFlags::DIRECTORY.union(OFlags::CLOEXEC);
         Ok(openat(&self.dir, ".", flags, Mode::empty())?)
     }
 

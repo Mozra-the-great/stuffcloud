@@ -289,13 +289,21 @@ describe('the kept names', () => {
     const [session, server] = store((fake) => {
       fake.on(
         HELD,
-        heldNames([held('garden'), held('shed', { owner: undefined })], 'shed'),
+        // An account that is deleted is absent or `null`.
+        heldNames(
+          [held('garden'), held('pond', { owner: null }), held('shed', { owner: undefined })],
+          'shed',
+        ),
         heldNames([], 7),
       );
     });
     await expect(readHeldNames(session, 'example.org')).resolves.toEqual({
       kind: 'read',
-      items: [GARDEN, { ...GARDEN, name: 'shed', address: 'shed.example.org', owner: undefined }],
+      items: [
+        GARDEN,
+        { ...GARDEN, name: 'pond', address: 'pond.example.org', owner: undefined },
+        { ...GARDEN, name: 'shed', address: 'shed.example.org', owner: undefined },
+      ],
       next: 'shed',
     });
     await expect(readHeldNames(session, 'example.org', 'shed')).resolves.toEqual({

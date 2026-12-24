@@ -399,6 +399,9 @@ test('the tokens of all accounts', async ({ page, api, a11y }, testInfo) => {
   await hit(page, 'Revoke all tokens');
   await expect(status(page)).toHaveText('1 token is revoked.');
   expect(api.tokens.map(({ owner }) => owner)).toEqual(['alice']);
+  // The page reads the list again after that; the answer planned below is for the next page, not for this read.
+  await expect(page.getByRole('row', { name: /laptop/ })).toHaveCount(0);
+  await expect(page.getByRole('row', { name: /desk/ })).toBeVisible();
   api.tokens = [];
 
   api.plan('GET /admin/tokens', problem(500, 'internal'));

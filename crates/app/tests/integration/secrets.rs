@@ -425,6 +425,11 @@ async fn putting_the_right_document_repairs_a_changed_row() {
             json!({"season": "auto"}),
         ),
         (
+            "legal",
+            json!({"imprint": "a", "abuse_email": "", "privacy_additions_en": "", "privacy_additions_de": ""}),
+            json!({"imprint": "b", "abuse_email": "", "privacy_additions_en": "", "privacy_additions_de": ""}),
+        ),
+        (
             "tools",
             json!({"disabled": ["jwt"]}),
             json!({"disabled": []}),

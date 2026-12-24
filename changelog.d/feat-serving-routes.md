@@ -1,7 +1,7 @@
 ### Added
 - `app` tells Caddy which sites there are (H-03, #47): with `STUFFCLOUD_ROUTES_DIR` set it keeps the files that switch sites on as the
   database says, at the start, after every change before it answers, and every minute. A site that cannot be taken down answers `503`
-  `still-served`, makes `GET /readyz` fail and is tried again; the metrics `stuffcloud_site_routes_left_open`, `..._missing` and
+  `still-served` (also when the same request is sent again), makes `GET /readyz` fail and is tried again; the metrics `stuffcloud_site_routes_left_open`, `..._missing` and
   `..._unchecked` count what is wrong (ADR 0050).
 - The warning page before public sites can be switched off for a zone (`interstitial`), from the next request on (#47).
 

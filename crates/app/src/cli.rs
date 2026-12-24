@@ -118,7 +118,7 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
-use stuffcloud_db::{Database, DbError, served_writes};
+use stuffcloud_db::{Database, DbError, Served, served};
 
 use stuffcloud_core::account::{Login, PasswordContext};
 use stuffcloud_core::api_token::{ApiSecret, ServiceAccountSpec, TokenSpec};
@@ -400,12 +400,12 @@ pub(crate) fn opened_command<E: Environment + ?Sized>(
     out: &mut dyn Write,
     err: &mut dyn Write,
 ) -> u8 {
-    let before = served_writes();
+    let before = served();
     let code = finish(with_opener(env, work), out, err);
-    if served_writes() == before {
+    if served() == before {
         return code;
     }
-    match follow_routes(env) {
+    match follow_routes(env, before) {
         Ok(()) => code,
         Err(sentence) => {
             report(err, &sentence);
@@ -414,19 +414,21 @@ pub(crate) fn opened_command<E: Environment + ?Sized>(
     }
 }
 
-/// The routes of the sites after a command that wrote to a zone or a site: this process makes them itself, the app
-/// may not run (ADR 0050).
-fn follow_routes<E: Environment + ?Sized>(env: &E) -> Result<(), String> {
+/// The routes of the sites after a command that had to do with zones or sites: this process makes them itself, the
+/// app may not run (ADR 0050). `before` is [`served`] from before the command.
+fn follow_routes<E: Environment + ?Sized>(env: &E, before: Served) -> Result<(), String> {
     let config = config::from_env(env).map_err(|errors| errors.to_string())?;
     let routes = config.site_routes();
     if !routes.enabled() {
         return Ok(());
     }
-    routes.apply(&open_database(env)?).map_err(|sentence| {
-        let standing = routes.standing();
-        let reason = standing.unchecked.or(standing.error).unwrap_or_default();
-        format!("{sentence}: {reason}")
-    })
+    routes
+        .follow(&open_database(env)?, before)
+        .map_err(|sentence| {
+            let standing = routes.standing();
+            let reason = standing.unchecked.or(standing.error).unwrap_or_default();
+            format!("{sentence}: {reason}")
+        })
 }
 
 /// The routes at the start. Whatever goes wrong is in the log and in the readiness; the app starts, because

@@ -25,21 +25,27 @@ of write (a zone switched off, an account deleted with twenty sites) would have 
    everything that opens one. A site that changes its kind is one rename; when that fails, the old file is deleted.
 3. **When it runs:** at the start before `app` listens, after each committed write to a zone or a site, every minute, and every five
    seconds while something is wrong. SQLite itself reports the writes (update and commit hooks), and the one function through which `app`
-   uses the database reacts, so a new operation needs no call. A host command makes its own pass: `app` may not run.
+   uses the database reacts, so no write can be forgotten (point 5 is the one thing to add). A host command makes its own pass: `app` may not run.
 4. **When a site stays,** because its file cannot be removed or the directory cannot be read, the request answers `503` `still-served`: saved, but
    maybe still served. `GET /readyz` answers `503`, and the log says it once a minute until it is over. A site that cannot be put
    *up* is an error in the log and a number in the metrics (`stuffcloud_site_routes_missing`), nothing more: nobody sees what they should not.
-5. **Every file stands for itself.** One that cannot be changed holds up no other. Taking away needs no space: deleting works
+5. **The same request again gets the same truth.** Somebody who took a site down and got the `503` tries again. That changes nothing in the
+   database, and must not look like a success. So each answer that says how a zone or a site is now (changed, already so, deleted, not
+   there) makes a pass as well, and is `503` `still-served` while *any* site is left open. Exempt are dry runs, refusals, and making a site
+   while the directory can be read: it takes nothing away, and its answer is needed. The database layer notes these answers where it gives
+   them (`answers_for_routes`), because no hook sees a write that did not happen; a new operation on zones or sites has to do so too. Host
+   commands do the same and end with an error.
+6. **Every file stands for itself.** One that cannot be changed holds up no other. Taking away needs no space: deleting works
    on a full disk, making a file does not. Only where one site has several files does the order matter: the one that opens it furthest goes
    first, and while that one stays, the stricter ones stay too, because Caddy follows the strictest.
-6. **A file nobody expects is removed,** and so is a link in its place. That holds for names that Caddy would look up, and only for them: anything
+7. **A file nobody expects is removed,** and so is a link in its place. That holds for names that Caddy would look up, and only for them: anything
    else in the directory is left alone, so a wrong path in the configuration deletes nobody's files.
-7. **`app` starts whatever the directory is like,** and never creates it. Without `app` nobody could take a site down, and a directory made
+8. **`app` starts whatever the directory is like,** and never creates it. Without `app` nobody could take a site down, and a directory made
    in the place of a missing mount would look right and change nothing. Without `STUFFCLOUD_ROUTES_DIR` no routes are written; with zones
    the start warns about it.
-8. **Two processes take turns** with a file lock in the data directory, and read the database only once they have it: the last one has seen
+9. **Two processes take turns** with a file lock in the data directory, and read the database only once they have it: the last one has seen
    everything. A lock that cannot be had within five seconds, or for lack of space, is not waited for any longer; the next pass mends it.
-9. **A site without files is an unknown name.** Caddy asks for the directory of the site too. So it does not matter whether the files or the route come
+10. **A site without files is an unknown name.** Caddy asks for the directory of the site too. So it does not matter whether the files or the route come
    first, and a site whose files are lost gives nothing away.
 
 What a visitor gets while something goes wrong:
@@ -61,8 +67,8 @@ What a visitor gets while something goes wrong:
 - Negative: each write to a zone or a site compares everything. With 5,000 sites that takes about 10 ms (measured, release build, a normal disk);
   a pass per zone would be possible later.
 - Negative: a crash in the window leaves a site up for as long as `app` is down. Its owner got an error or no answer, not a success.
-- Negative: the same request sent again after a `503` changes nothing in the database and answers with a success, although the file may still be
-  there. `GET /readyz`, the metrics and the log keep saying so.
+- Negative: a stuck file makes other writes answer `503` too: every change of a zone, and the ones of point 5 for sites of other people. They are
+  saved, and `still-served` says so. Whose site a file belonged to is not known any more once its row is gone.
 - Negative: an operator who removes `STUFFCLOUD_ROUTES_DIR` leaves the files behind. The description of the variable says to empty the directory.
 - `/readyz` is also the health check of the container. An orchestrator that restarts `app` for it gains nothing and loses nothing: the start makes a
   pass too. Caddy serves the sites meanwhile.

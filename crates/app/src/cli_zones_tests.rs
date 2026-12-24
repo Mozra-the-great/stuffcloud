@@ -210,15 +210,31 @@ fn a_command_that_changes_a_zone_writes_the_routes() {
     let reason = ": the directory of the routes cannot be read: ";
     assert!(err.contains(reason), "{err}");
 
+    // The same again changes nothing, and is no success either.
+    let (code, out, err) = call(&put, &env, &zone.to_string());
+    assert_eq!(code, EXIT_FAILURE);
+    assert!(out.contains("\"unchanged\""), "{out}");
+    let start = "nothing had to be changed, but a site may still be served that should not be";
+    assert!(err.starts_with(start) && err.contains(reason), "{err}");
+    let (code, _, err) = call(&["delete", "example.net"], &env, "");
+    assert_eq!(code, EXIT_FAILURE);
+    assert!(err.contains(start), "{err}");
+    // A question promises nothing.
+    let (code, _, err) = call(
+        &["put", "example.org", "--dry-run"],
+        &env,
+        &zone.to_string(),
+    );
+    assert_eq!(code, EXIT_OK, "{err}");
+
     std::fs::create_dir(&routes).unwrap();
-    // Nothing changes, so nothing is written: the app compares at its start and from time to time.
     assert_eq!(ok(&put, &env, &zone)["result"], "unchanged");
     assert_eq!(
         ok(&["list"], &env, &Value::Null)["zones"][0]["interstitial"],
         false
     );
     let marker = routes.join("example.org/.no-interstitial");
-    assert!(!marker.exists());
+    assert!(marker.exists(), "the command compares all the same");
 
     let site = routes.join("example.org/garden.internal-account");
     crate::stranded::tests::with_a_site(&db);

@@ -179,7 +179,25 @@ async fn an_unreadable_directory_is_no_success() {
     );
     assert_eq!(scene.gauge("unchecked").await, "1");
 
+    // The same request again: nothing changes, and it is no success. Neither is the deletion of what is not there.
+    let off = json!({"enabled": false});
+    let again = scene.put("example.org", &off).await;
+    assert_eq!(again.status.as_u16(), 503);
+    let detail = again.json()["detail"].as_str().unwrap().to_owned();
+    assert!(
+        detail.starts_with("nothing had to be changed, but a site may still be served"),
+        "{detail}"
+    );
+    let headers = scene.admin.write_headers();
+    for path in ["/api/v1/zones/example.net", "/api/v1/admin/users/nobody"] {
+        let gone = scene.app.call(Method::DELETE, path, &headers, None).await;
+        assert_eq!(gone.status.as_u16(), 503, "{path}");
+    }
+    let planned = scene.put("example.org?dry_run=true", &off).await;
+    assert_eq!(planned.status.as_u16(), 200, "a question promises nothing");
+
     std::fs::create_dir(scene.root()).unwrap();
+    scene.put_ok("example.org", &off).await;
     scene.put_ok("example.org", &json!({})).await;
     assert_eq!(scene.app.get("/readyz").await.status.as_u16(), 200);
     assert_eq!(scene.gauge("unchecked").await, "0");

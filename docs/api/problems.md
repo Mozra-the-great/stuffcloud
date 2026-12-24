@@ -336,10 +336,13 @@ serve a site that the database does not want served (ADR 0050; the detail says w
 
 The change is saved, but a site that it takes away, or takes off the internet, may still be served as it was: the
 server could not remove the file that switches it on, or cannot read the directory of these files (ADR 0050). It
-tries again every few seconds until it is done; nothing has to be sent again, and the same request once more changes
-nothing. Until then `GET /readyz` answers `not-ready` and the metric `stuffcloud_site_routes_left_open` or
-`stuffcloud_site_routes_unchecked` is not 0. The reason is in the log. Any write to a zone or a site can get this
-answer, so the operations do not list it one by one, like `internal`.
+tries again every few seconds until it is done; nothing has to be sent again.
+
+The same request once more gets this answer too, and so does every other change of a zone, change or deletion of a
+site, or deletion of something that is not there, as long as any site is left open. When there was nothing to change,
+the detail says so. Until it is over `GET /readyz` answers `not-ready` and the metric
+`stuffcloud_site_routes_left_open` or `stuffcloud_site_routes_unchecked` is not 0. The reason is in the log. Any write
+to a zone or a site can get this answer, so the operations do not list it one by one, like `internal`.
 
 <a id="second-factor-unavailable"></a>
 ## second-factor-unavailable (503)

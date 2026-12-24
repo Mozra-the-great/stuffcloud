@@ -95,7 +95,7 @@ pub use passkeys::{
     IsUsable, NewPasskey, PASSKEY_COUNTER_REGRESSED, PASSKEY_KIND, Passkey, PasskeyAddition,
     PasskeyRemoval, PasskeyRename, PasskeyUse, PasskeyUseOutcome,
 };
-pub use routes::served_writes;
+pub use routes::{Served, served};
 pub use second_factor::{
     Blocked, Confirmation, Disabling, Enrolment, FactorOutcome, Failure,
     LOGIN_SECOND_FACTOR_FAILED, LOGIN_SECOND_FACTOR_PASSKEY_FAILED, RecoveryEntry, RecoveryHash,

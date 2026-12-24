@@ -12,20 +12,44 @@ use stuffcloud_core::Subdomain;
 use stuffcloud_core::hosting::{SiteClass, Visibility};
 use stuffcloud_core::site_route::{NO_INTERSTITIAL, Routes, SiteKind, is_site_base};
 
-use crate::{Database, DbError};
+use crate::{Database, DbError, WriteContext};
 
 thread_local! {
     /// The open transaction of this thread wrote to `zones` or `sites`.
     static WRITTEN: Cell<bool> = const { Cell::new(false) };
     /// How many such transactions of this thread were committed.
     static COMMITTED: Cell<u64> = const { Cell::new(0) };
+    /// How many answers of this thread said how a zone or a site is now.
+    static ANSWERED: Cell<u64> = const { Cell::new(0) };
 }
 
-/// How many transactions of this thread that wrote to the zones or the sites were committed so far. Whoever
-/// compares it before and after a piece of work knows whether the routes have to follow.
+/// What this thread did to the zones and the sites so far. Whoever compares it before and after a piece of work knows
+/// whether the routes have to follow, and whether the answer promises something about them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Served {
+    /// Committed transactions that wrote to the zones or the sites.
+    pub writes: u64,
+    /// Answers that a zone or a site is now as it was asked for, or gone, also when it was so before and nothing was
+    /// written. A client takes such an answer as "done", so none of them may be given while a site stays (ADR 0050).
+    /// A new site is none: it takes nothing away.
+    pub answers: u64,
+}
+
+/// See [`Served`].
 #[must_use]
-pub fn served_writes() -> u64 {
-    COMMITTED.get()
+pub fn served() -> Served {
+    Served {
+        writes: COMMITTED.get(),
+        answers: ANSWERED.get(),
+    }
+}
+
+/// Notes an answer that counts as one of [`Served::answers`]; a dry run promises nothing. The hooks cannot see it: a
+/// write that is sent again changes nothing.
+pub(crate) fn answers_for_routes(ctx: &WriteContext) {
+    if !ctx.dry_run {
+        ANSWERED.set(ANSWERED.get().wrapping_add(1));
+    }
 }
 
 /// Counts the writes of `conn`. SQLite calls the hooks on the thread that runs the statement.

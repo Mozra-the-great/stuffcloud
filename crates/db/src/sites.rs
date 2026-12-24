@@ -21,6 +21,7 @@ use stuffcloud_core::zone::{
 
 use crate::admin_accounts::is_disabled;
 use crate::auth::read_user;
+use crate::routes::answers_for_routes;
 use crate::store::{self, Change, WriteContext, audit, finish};
 use crate::zones::{StoredZone, read_zone, site_bases};
 use crate::{Database, DbError};
@@ -615,9 +616,11 @@ impl Database {
         let (Some(stored), Some(site)) =
             (read_zone(&tx, zone)?, read_site(&tx, zone, name.as_str())?)
         else {
+            answers_for_routes(ctx);
             return Ok(VisibilityChange::NotFound);
         };
         if site.owner_id.is_none() || site.owner_id != host.user_id() {
+            answers_for_routes(ctx);
             return Ok(VisibilityChange::NotFound);
         }
         if visibility == Visibility::Public
@@ -626,6 +629,7 @@ impl Database {
             return Ok(VisibilityChange::Refused(denial));
         }
         if site.visibility == visibility {
+            answers_for_routes(ctx);
             return Ok(VisibilityChange::Done(Change::Unchanged, site));
         }
         let _rows = tx.execute(
@@ -646,6 +650,7 @@ impl Database {
             ],
         )?;
         finish(tx, ctx.dry_run)?;
+        answers_for_routes(ctx);
         Ok(VisibilityChange::Done(
             Change::Updated,
             Site {
@@ -671,10 +676,12 @@ impl Database {
         let mut conn = self.lock()?;
         let tx = self.begin(&mut conn)?;
         let Some(site) = read_site(&tx, zone, name.as_str())? else {
+            answers_for_routes(ctx);
             return Ok(None);
         };
         delete_in(&tx, &site, ctx)?;
         finish(tx, ctx.dry_run)?;
+        answers_for_routes(ctx);
         Ok(Some(site))
     }
 

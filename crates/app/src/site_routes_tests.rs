@@ -855,6 +855,39 @@ async fn a_write_waits_for_the_routes_and_says_when_a_site_stays() {
     assert_eq!(problem.body().detail.as_deref(), Some(STILL_SERVED));
     let left = Path::new(ZONE).join("garden.public-account");
     assert_eq!(state.site_routes().standing().left_open, [left].into());
+    // The same again changes nothing and is still no success, whoever sends it; nor is a deletion of what is gone.
+    let again = state.db(hide).await.unwrap_err();
+    assert_eq!(again.kind(), ProblemKind::StillServed);
+    assert_eq!(again.body().detail.as_deref(), Some(STILL_THERE));
+    let gone = |db: &Database| {
+        let (zone, name) = (
+            Domain::parse(ZONE).unwrap(),
+            Subdomain::parse("other").unwrap(),
+        );
+        db.delete_site(&zone, &name, &context())
+    };
+    let missing = state.db(gone).await.unwrap_err();
+    assert_eq!(missing.body().detail.as_deref(), Some(STILL_THERE));
+    // Another write is saved and says so too; a new site takes nothing away.
+    let more = state
+        .db(|db| {
+            put_zone(
+                db,
+                &Zone {
+                    interstitial: false,
+                    ..public_zone()
+                },
+            );
+            Ok(())
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(more.body().detail.as_deref(), Some(STILL_SERVED));
+    let new = move |db: &Database| {
+        make_site(db, alice, "new");
+        Ok(())
+    };
+    state.db(new).await.unwrap();
     // It is saved, reads work, and an operation that failed itself keeps its own error.
     state.db(|db| db.routes().map(drop)).await.unwrap();
     let own = state
@@ -871,7 +904,31 @@ async fn a_write_waits_for_the_routes_and_says_when_a_site_stays() {
     assert!(keep(&state, false).await, "a failure is tried again");
     assert!(!state.site_routes().standing().failed());
     assert!(!keep(&state, false).await, "nothing is left to do");
+    state.db(hide).await.unwrap();
+    let _none = state.db(gone).await.unwrap();
     assert!(keep(&state, true).await);
+}
+
+/// Nobody knows what is served then, so a write that promises nothing is no success either: it may be one that takes
+/// a site away and was never noted as such.
+#[tokio::test]
+async fn no_write_is_a_success_while_the_directory_cannot_be_read() {
+    let scene = Scene::new();
+    let routes = Arc::new(scene.routes());
+    let state = crate::state::tests::state().with_site_routes(routes);
+    let alice = state
+        .database()
+        .create_user("alice", UserKind::Person, Role::User, None, 1)
+        .unwrap()
+        .id;
+    put_zone(&state.database(), &public_zone());
+    std::fs::remove_dir(scene.root()).unwrap();
+    let new = move |db: &Database| {
+        make_site(db, alice, "garden");
+        Ok(())
+    };
+    let problem = state.db(new).await.unwrap_err();
+    assert_eq!(problem.body().detail.as_deref(), Some(STILL_SERVED));
 }
 
 /// What changed without the app noticing is found by the comparison, and a failure at once.

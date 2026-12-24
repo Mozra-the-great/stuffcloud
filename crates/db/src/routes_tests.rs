@@ -1,5 +1,6 @@
 //! Tests of [`crate::routes`].
 
+use stuffcloud_core::account::Login;
 use stuffcloud_core::session::{Role, UserKind};
 use stuffcloud_core::zone::{Domain, Zone};
 
@@ -95,9 +96,20 @@ fn one(base: &str, files: &[&str]) -> (String, Vec<String>) {
 
 /// How many counted transactions `work` committed.
 fn counted(work: impl FnOnce()) -> u64 {
-    let before = served_writes();
+    let before = served().writes;
     work();
-    served_writes().wrapping_sub(before)
+    served().writes.wrapping_sub(before)
+}
+
+/// The same with how many answers `work` gave that say how a zone or a site is.
+fn told(work: impl FnOnce()) -> (u64, u64) {
+    let before = served();
+    work();
+    let now = served();
+    (
+        now.writes.wrapping_sub(before.writes),
+        now.answers.wrapping_sub(before.answers),
+    )
 }
 
 #[test]
@@ -265,4 +277,98 @@ fn only_a_committed_write_to_zones_or_sites_counts() {
     });
     assert_eq!(elsewhere, 1);
     assert_eq!(counted(|| ()), 0);
+}
+
+/// (writes, answers) of everything that changes, removes or makes a site or a zone.
+#[test]
+fn an_answer_about_a_zone_or_a_site_counts_also_when_nothing_changed() {
+    let (_dir, db) = db();
+    let person = |login: &str| {
+        db.create_user(login, UserKind::Person, Role::User, None, 1)
+            .unwrap()
+            .id
+    };
+    let alice = person("alice");
+    let host = SiteHost::Session { user_id: alice };
+    let zone = domain("example.org");
+    let garden = chosen("garden");
+    let internal = Visibility::Internal;
+
+    let write = |dry_run| put(&db, "example.org", &open_zone(), dry_run);
+    assert_eq!(told(|| write(true)), (0, 0));
+    assert_eq!(told(|| write(false)), (1, 1));
+    assert_eq!(told(|| write(false)), (0, 1));
+    assert_eq!(told(|| write(true)), (0, 0));
+
+    let make = || {
+        site(
+            &db,
+            "example.org",
+            SiteName::Chosen(&garden),
+            internal,
+            &host,
+        );
+    };
+    assert_eq!(told(make), (1, 0), "a new site takes nothing away");
+
+    let change = |name: &Subdomain, host: &SiteHost<'_>, visibility, dry_run| {
+        let _outcome = db
+            .change_visibility(&zone, name, host, visibility, &ctx(dry_run))
+            .unwrap();
+    };
+    let bob = SiteHost::Session {
+        user_id: person("bob"),
+    };
+    let public = Visibility::Public;
+    assert_eq!(told(|| change(&garden, &host, public, true)), (0, 0));
+    assert_eq!(told(|| change(&garden, &host, public, false)), (1, 1));
+    assert_eq!(told(|| change(&garden, &host, public, false)), (0, 1));
+    assert_eq!(told(|| change(&garden, &host, public, true)), (0, 0));
+    assert_eq!(
+        told(|| change(&chosen("none"), &host, internal, false)),
+        (0, 1)
+    );
+    assert_eq!(told(|| change(&garden, &bob, internal, false)), (0, 1));
+
+    let remove_zone = |dry_run| {
+        let _outcome = db
+            .delete_zone(&zone, &Preconditions::default(), &ctx(dry_run))
+            .unwrap();
+    };
+    assert_eq!(told(|| remove_zone(false)), (0, 0), "refused");
+    let remove = |dry_run| {
+        let _outcome = db.delete_site(&zone, &garden, &ctx(dry_run)).unwrap();
+    };
+    assert_eq!(told(|| remove(true)), (0, 0));
+    assert_eq!(told(|| remove(false)), (1, 1));
+    assert_eq!(told(|| remove(false)), (0, 1));
+
+    let erase = |login: &str, dry_run| {
+        let _outcome = db
+            .delete_person(
+                &Login::parse(login).unwrap(),
+                None,
+                &Preconditions::default(),
+                &ctx(dry_run),
+            )
+            .unwrap();
+    };
+    assert_eq!(told(|| erase("bob", false)), (0, 0), "nothing to take away");
+    let make_again = || {
+        site(
+            &db,
+            "example.org",
+            SiteName::Chosen(&garden),
+            internal,
+            &host,
+        );
+    };
+    make_again();
+    assert_eq!(told(|| erase("alice", true)), (0, 0));
+    assert_eq!(told(|| erase("alice", false)), (1, 1));
+    assert_eq!(told(|| erase("alice", false)), (0, 1));
+
+    assert_eq!(told(|| remove_zone(true)), (0, 0));
+    assert_eq!(told(|| remove_zone(false)), (1, 1));
+    assert_eq!(told(|| remove_zone(false)), (0, 1));
 }

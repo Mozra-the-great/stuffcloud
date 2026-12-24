@@ -24,7 +24,7 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use stuffcloud_core::site_route::{Change, Routes, changes, is_route_file, is_site_base};
-use stuffcloud_db::{Database, DbError};
+use stuffcloud_db::{Database, DbError, Served, served};
 use tokio::task::JoinHandle;
 
 use crate::sampler::LogSampler;
@@ -416,20 +416,51 @@ impl SiteRoutes {
     /// When something is still served, or may be, that was not before: a sentence for whoever made the change. The
     /// change is in the database, and [`spawn_keeper`] tries again.
     pub fn apply(&self, db: &Database) -> Result<(), &'static str> {
-        let Some(root) = &self.directory else {
+        match self.compare(db) {
+            Some((_, true)) => Err(STILL_SERVED),
+            _ => Ok(()),
+        }
+    }
+
+    /// [`SiteRoutes::apply`] after a piece of work of this thread, if it had to do with zones or sites; `before` is
+    /// [`served`] from before it.
+    ///
+    /// # Errors
+    ///
+    /// When the work took something away that stays, and also when it said how a zone or a site is now while any site
+    /// stays, whoever left it: the same request sent again changes nothing, and must not look like a success. Whose
+    /// site a file was is not known any more once its row is gone, so every one counts.
+    pub fn follow(&self, db: &Database, before: Served) -> Result<(), &'static str> {
+        let now = served();
+        if now == before {
             return Ok(());
-        };
+        }
+        match self.compare(db) {
+            Some((standing, worse))
+                if worse || (now.answers != before.answers && standing.is_unsafe()) =>
+            {
+                Err(if now.writes == before.writes {
+                    STILL_THERE
+                } else {
+                    STILL_SERVED
+                })
+            }
+            _ => Ok(()),
+        }
+    }
+
+    /// One pass: how it ended, and whether something stays that was not left open before. `None` when this instance
+    /// writes no routes.
+    fn compare(&self, db: &Database) -> Option<(Standing, bool)> {
+        let root = self.directory.as_ref()?;
         let _turn = unpoisoned(&self.turn);
         let _lock = locked(&self.lock_file, LOCK_PATIENCE);
         // Read with the lock: whoever comes last has seen every write that came before.
         let standing = self.pass(root, db.routes());
         let _line = self.report(&standing);
         let before = std::mem::replace(&mut *unpoisoned(&self.standing), standing.clone());
-        if standing.worse_than(&before) {
-            Err(STILL_SERVED)
-        } else {
-            Ok(())
-        }
+        let worse = standing.worse_than(&before);
+        Some((standing, worse))
     }
 
     fn pass(&self, root: &Path, wanted: Result<Routes, DbError>) -> Standing {
@@ -477,6 +508,9 @@ impl SiteRoutes {
 
 /// What a request or a command says that took a site away in the database only.
 pub const STILL_SERVED: &str = "the change is saved, but a site may still be served as it was: its route could not be removed or checked; the server tries again until it is done, and the reason is in its log";
+
+/// The same when the database was already as it was asked to be.
+pub const STILL_THERE: &str = "nothing had to be changed, but a site may still be served that should not be: its route could not be removed or checked; the server tries again until it is done, and the reason is in its log";
 
 /// One look of the keeper: a pass when one is due or the last one failed. Returns whether there was one.
 async fn keep(state: &AppState, due: bool) -> bool {

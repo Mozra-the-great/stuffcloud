@@ -8,7 +8,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use stuffcloud_core::api_token::DAY_MS;
 use stuffcloud_core::audit::DEFAULT_RETENTION_DAYS;
-use stuffcloud_db::{Database, DbError, served_writes};
+use stuffcloud_db::{Database, DbError, served};
 
 use crate::access::{AccessPolicy, DenialKey, PERMISSIONS_REDUCED, Refused, note_refused_write};
 use crate::accounts::Accounts;
@@ -321,7 +321,7 @@ impl AppState {
     /// # Errors
     ///
     /// An internal problem when the operation's thread panics; 503 (`still-served`) when the operation is done, but
-    /// the web server may still serve what it took away.
+    /// the web server may still serve what it took away, or what the same request took away before.
     pub async fn db_outcome<T, F>(&self, operation: F) -> Result<Result<T, DbError>, Problem>
     where
         T: Send + 'static,
@@ -330,10 +330,9 @@ impl AppState {
         let db = Arc::clone(&self.inner.db);
         let routes = Arc::clone(&self.site_routes);
         tokio::task::spawn_blocking(move || {
-            let before = served_writes();
+            let before = served();
             let outcome = operation(&db);
-            if served_writes() != before
-                && let Err(sentence) = routes.apply(&db)
+            if let Err(sentence) = routes.follow(&db, before)
                 && outcome.is_ok()
             {
                 return Err(Problem::with_detail(ProblemKind::StillServed, sentence));

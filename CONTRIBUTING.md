@@ -135,14 +135,15 @@ reruns the Vitest tests that cover that line; a mutant that no test notices fail
 - **Locally**, from `web/`: `pnpm test:mutation` runs both packages, `pnpm --filter @stuffcloud/tools test:mutation`
   one. A single file: `pnpm exec stryker run --mutate src/tools/subnet/net.ts` in the package directory.
   `STRYKER_CHANGED_FILES_FILE=<list>` restricts a run to the listed files (paths relative to `web/`, one per
-  line) and `STRYKER_SHARD=<index>/<count>` to one share of the scope, split by file size; the HTML
+  line) and `STRYKER_SHARD=<index>/<count>` to one share of the scope (or of the listed files), split by file size; the HTML
   report is `reports/mutation/mutation.html`. While a survivor is being killed,
   `STRYKER_TESTS="tests/tools/subnet*.test.ts"` runs only those test files (seconds instead of minutes for the
   initial run); the final check runs them all. Stryker instruments the files in place (the tests read
   files outside their package) and puts them back at the end; do not edit sources while it runs.
-- **CI:** the job `web-mutants` in `ci.yml` (part of `build`, one leg per package) mutates the scoped files
-  the PR changes, with `--incremental` and the report that the last push to `main` cached; it never skips
-  itself, a PR without a scoped file runs its steps and passes with nothing to do.
+- **CI:** the job `web-mutants` in `ci.yml` (part of `build`) mutates the scoped files
+  the PR changes, in four legs for `apps/web`, split by file size, and one for `packages/tools`. It uses no
+  report of an earlier run (`--incremental`), because such a report can hide a survivor (ADR 0007). It never skips
+  itself: a leg without a file runs its steps and passes with nothing to do.
   `thresholds.break: 100` fails the job on any survivor, on a mutant that no test covers and on a
   run that mutated nothing. The full run of every file is the job `web-mutants-full` in `deep-tests.yml`
   (8 shards of `apps/web` and one of `packages/tools`, sharded by file size, HTML and JSON reports as

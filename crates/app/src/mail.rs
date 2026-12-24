@@ -1258,7 +1258,9 @@ mod tests {
         recording.fail_next(SendError::new(FailureKind::Timeout));
         state.mailer().submit(job("alice", Language::En)).unwrap();
         until(|| recording.attempts() == 1).await;
-        let _gone = db.delete_own_account(user.id, &write_context(5)).unwrap();
+        let _gone = db
+            .delete_own_account(user.id, &Preconditions::default(), &write_context(5))
+            .unwrap();
         recording.fail_next(SendError::new(FailureKind::Timeout));
         state
             .mailer()
@@ -2142,7 +2144,9 @@ mod tests {
             () = &mut starting => panic!("it did not wait for a place"),
             () = std::future::ready(()) => {}
         }
-        let _gone = db.delete_own_account(alice, &write_context(5)).unwrap();
+        let _gone = db
+            .delete_own_account(alice, &Preconditions::default(), &write_context(5))
+            .unwrap();
         drop(taken);
         // Its place is taken while the database is asked, and free again when it is done: no attempt has it.
         starting.await;

@@ -26,8 +26,12 @@ export interface ApiClientOptions {
    * again with the new token. A second refusal is returned as the result; other refusals
    * (foreign origin, cross-site request) are never retried. Without `csrfToken` this has no
    * effect.
+   *
+   * `refused` is the token the write was sent with. The session can belong to another account by
+   * now, and the write was not meant for that one: answer `undefined` then. The write is not sent
+   * again, and its refusal is the result.
    */
-  readonly refreshCsrfToken?: () => Promise<string | undefined>;
+  readonly refreshCsrfToken?: (refused: string | undefined) => Promise<string | undefined>;
 }
 
 /** The marker of the problem type of a refused CSRF check (`docs/api/problems.md`). */
@@ -61,7 +65,7 @@ async function refusedForToken(response: Response): Promise<boolean> {
 /** Wraps `send` so a write refused for its CSRF token is sent once more with a fresh one. */
 function retryingFetch(
   send: (request: Request) => Promise<Response>,
-  refresh: () => Promise<string | undefined>,
+  refresh: (refused: string | undefined) => Promise<string | undefined>,
 ): (request: Request) => Promise<Response> {
   return async (request: Request): Promise<Response> => {
     const again = SAFE_METHODS.has(request.method) ? undefined : request.clone();
@@ -69,7 +73,7 @@ function retryingFetch(
     if (again === undefined || !(await refusedForToken(response))) {
       return response;
     }
-    const token = await refresh();
+    const token = await refresh(again.headers.get(CSRF_HEADER) ?? undefined);
     if (token === undefined) {
       return response;
     }

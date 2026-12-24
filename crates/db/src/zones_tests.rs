@@ -235,7 +235,7 @@ fn a_repeated_write_changes_nothing() {
     let planned = write(&full(), NOW, true);
     assert_eq!(planned.change, Change::Created);
     assert_eq!(db.zone(&key).unwrap(), None, "a dry run");
-    assert!(log(&db).is_empty());
+    assert_eq!(log(&db), []);
     let created = write(&full(), NOW, false);
     assert_eq!(created.current.etag, planned.current.etag);
     // The same settings, in the stored order and in another one.

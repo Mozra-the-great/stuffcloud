@@ -1,4 +1,4 @@
-import type { Locator } from '@playwright/test';
+import type { Locator, Page } from '@playwright/test';
 import { sampleFile } from '../support/files.ts';
 import { expect, test } from '../support/fixtures.ts';
 import {
@@ -77,13 +77,22 @@ test.describe('walking a page with Tab alone', () => {
   });
 });
 
+/** Adds a style rule from a script: the policy of the app refuses a `<style>` element, and stays on here. */
+async function addRule(page: Page, rule: string): Promise<void> {
+  await page.evaluate((text) => {
+    const sheet = new CSSStyleSheet();
+    sheet.replaceSync(text);
+    document.adoptedStyleSheets.push(sheet);
+  }, rule);
+}
+
 test.describe('the checks can fail', () => {
   test('a page that hides its focus ring is caught', async ({ page }) => {
     await open(page, '/', 'Your stuff, in your cloud.');
-    await page.addStyleTag({
-      content:
-        '*:focus, *:focus-visible { outline: none !important; box-shadow: none !important; }',
-    });
+    await addRule(
+      page,
+      '*:focus, *:focus-visible { outline: none !important; box-shadow: none !important; }',
+    );
     await expect(expectKeyboardOnly(page, 'home without a ring')).rejects.toThrow(
       'shows its focus',
     );
@@ -108,9 +117,10 @@ test.describe('the checks can fail', () => {
     expect(ring).toEqual({ own: 'none', wrapper: 'solid' });
     await page.reload();
     await expect(count).toBeVisible();
-    await page.addStyleTag({
-      content: '*:focus-within { outline: none !important; box-shadow: none !important; }',
-    });
+    await addRule(
+      page,
+      '*:focus-within { outline: none !important; box-shadow: none !important; }',
+    );
     await expect(expectKeyboardOnly(page, 'uuid without the wrapper ring')).rejects.toThrow(
       'shows its focus',
     );

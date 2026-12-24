@@ -102,7 +102,9 @@ Components
   routing by `Host` header, on two listeners: the LAN listener (app address and every
   site) and the tunnel listener (public sites and their `edge` routes only). Wildcard
   certificates per site base via DNS-01. Caddy, not stuffcloud, is the hot path for
-  site traffic.
+  site traffic. Its rules are generated and the same for every instance; an empty file per
+  site, written by `app`, says whether, to whom and how it is served
+  ([ADR 0049](adr/0049-how-caddy-learns-which-sites-exist.md)).
 - **cloudflared**: connects **only** to the tunnel listener, so only public sites are
   reachable through it. The app address is never routed through the tunnel.
 - **Jobs**: in-process scheduler in `app` for expiry cleanup, reminders, reports.
@@ -444,7 +446,8 @@ Authentication
   uses the same parts for the tokens of others, on the routes below `/api/v1/admin`.
 - Web page of the own data (#41, ADR 0045): `/account/data`, linked from the account page. It downloads the copy of the account and checks that it
   is whole before the browser saves it; the page keeps nothing of it. Before the deletion a dry run shows what goes, the page adds what
-  stays (log, backups, remains in the file), and the login name is typed. The last usable admin gets the reason and the way to the
+  stays (log, backups, remains in the file), and the login name is typed. The deletion names the account of that answer (`If-Match`), so it
+  never hits the one that somebody signed in to in another tab meanwhile (#453). The last usable admin gets the reason and the way to the
   people. After a lost answer the session says what became of the account. The page of the people in the admin area deletes with the same step.
 - Admin area, part 1 (#39, #152): `/admin` leads to a page per settings group (`/admin/sign-up`, `/admin/mail`,
   `/admin/reserved-names`, `/admin/token-limits`, `/admin/season`) and to the stored secrets (`/admin/secrets`). Every write
@@ -986,7 +989,7 @@ On every PR and push (`ci.yml`):
 |---|---|
 | `fmt` | `rustfmt` on the workspace and the fuzz targets |
 | `clippy` | pedantic lint set from `Cargo.toml`, every warning an error: `unsafe` forbidden, no `unwrap`/`expect`/`panic`/indexing/unchecked arithmetic in non-test code |
-| `test` | unit, property (proptest, 4096 cases, about 100 for the ones that open a database), regression and doc tests, in debug and release (four legs side by side: per profile the crate `db` and all others); `--locked` everywhere |
+| `test` | unit, property (proptest, 4096 cases, about 100 for the ones that open a database), regression and doc tests, in debug and release (six legs side by side: per profile the crate `db` in two halves and all others); `--locked` everywhere |
 | `docs` | rustdoc without warnings or broken links |
 | `coverage` | `cargo-llvm-cov`, fails below 95 % of lines and of regions |
 | `mutants` | `cargo-mutants` on the lines the PR changes (all mutants on `main`), built with the profile `mutants`; a surviving mutant fails |

@@ -89,6 +89,7 @@ describe('who gets into the admin area', () => {
     expect(screen.getAllByRole('link').map((one) => one.getAttribute('href'))).toEqual([
       '/admin/users',
       '/admin/sign-up',
+      '/admin/single-sign-on',
       '/admin/invitations',
       '/admin/reset-link',
       '/admin/mail',

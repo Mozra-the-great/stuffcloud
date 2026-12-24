@@ -1,7 +1,16 @@
 import type { components } from '@stuffcloud/api-client';
-import { isRecord } from '../account/answers.ts';
 import { t, type AdminKey } from '../i18n/pages/admin.ts';
 import { wholeNumber, type FieldErrors, type SettingsGroup } from './groups.ts';
+import {
+  isWrongRef,
+  readSecret,
+  refOf,
+  SECRET_PREFIX,
+  secretFrom,
+  secretOf,
+  type SecretField,
+  type SecretFrom,
+} from './secret-field.ts';
 import { storedSecret, type StoredSecret } from './secrets.ts';
 
 /** The settings group `smtp`: the mail server, with the password as a secret field (#152, ADR 0010). */
@@ -9,8 +18,6 @@ import { storedSecret, type StoredSecret } from './secrets.ts';
 type Smtp = components['schemas']['Smtp'];
 
 export type Security = Smtp['security'];
-
-type Password = NonNullable<Smtp['password']>;
 
 export const SECURITIES = ['starttls', 'tls', 'none'] as const satisfies readonly Security[];
 
@@ -20,22 +27,16 @@ export const SECURITY_TEXTS: Readonly<Record<Security, AdminKey>> = {
   none: 'admin.smtp.plain',
 };
 
-/** Every variable that can hold a secret begins like this. */
-export const SECRET_PREFIX = 'STUFFCLOUD_SECRET_';
-
 export const MAX_PORT = 65_535;
 
 /** The group as the server has it: the password is never in it, only that there is one. */
 export interface SmtpState extends Required<Smtp> {
   readonly username: string | null;
-  readonly password: Password | null;
+  readonly password: SecretField | null;
   readonly from_name: string | null;
   /** What is known about the stored password. */
   readonly secret: StoredSecret | undefined;
 }
-
-/** Where the password comes from: no sign-in, the stored one, a variable of the server, or typed in now. */
-export type PasswordFrom = 'none' | 'stored' | 'ref' | 'value';
 
 export interface SmtpDraft {
   host: string;
@@ -55,20 +56,10 @@ function isText(value: unknown): value is string {
   return typeof value === 'string';
 }
 
-function readPassword(value: unknown): Password | null | undefined {
-  if (!isRecord(value)) {
-    return value === null || value === undefined ? null : undefined;
-  }
-  if (isText(value['ref'])) {
-    return { ref: value['ref'] };
-  }
-  return value['stored'] === true ? { stored: true } : undefined;
-}
-
 function parse(data: Readonly<Record<string, unknown>>): SmtpState | undefined {
   const { host, port, from, username, from_name: fromName } = data;
   const security = SECURITIES.find((one) => one === data['security']);
-  const password = readPassword(data['password']);
+  const password = readSecret(data['password']);
   if (
     !isText(host) ||
     typeof port !== 'number' ||
@@ -90,22 +81,15 @@ function parse(data: Readonly<Record<string, unknown>>): SmtpState | undefined {
   };
 }
 
-function passwordFrom(password: Password | null): PasswordFrom {
-  if (password === null) {
-    return 'none';
-  }
-  return 'ref' in password ? 'ref' : 'stored' in password ? 'stored' : 'value';
-}
-
 function toDraft(value: SmtpState | undefined): SmtpDraft {
   const password = value?.password ?? null;
   return {
     host: value?.host ?? '',
     port: String(value?.port ?? 587),
     security: value?.security ?? 'starttls',
-    passwordFrom: passwordFrom(password),
+    passwordFrom: secretFrom(password),
     username: value?.username ?? '',
-    ref: password !== null && 'ref' in password ? password.ref : '',
+    ref: refOf(password),
     value: '',
     from: value?.from ?? '',
     fromName: value?.from_name ?? '',
@@ -113,21 +97,8 @@ function toDraft(value: SmtpState | undefined): SmtpDraft {
   };
 }
 
-function passwordOf(draft: SmtpDraft): Password | null {
-  switch (draft.passwordFrom as PasswordFrom) {
-    case 'none':
-      return null;
-    case 'stored':
-      return { stored: true };
-    case 'ref':
-      return { ref: draft.ref.trim() };
-    case 'value':
-      return { value: draft.value };
-  }
-}
-
 function toValue(draft: SmtpDraft): SmtpState {
-  const password = passwordOf(draft);
+  const password = secretOf(draft.passwordFrom as SecretFrom, draft);
   const fromName = draft.fromName.trim();
   return {
     host: draft.host.trim(),
@@ -156,13 +127,13 @@ const INVALID = {
 /** What is plainly missing; the server knows the rules. */
 function check(draft: SmtpDraft): FieldErrors {
   const { host, port, security, username, password, from } = toValue(draft);
-  const kind = passwordFrom(password);
+  const kind = secretFrom(password);
   const wrong: Readonly<Record<string, boolean>> = {
     host: host === '',
     port: !(port >= 1 && port <= MAX_PORT),
     security: security === 'none' && kind !== 'none',
     username: username === '',
-    'password/ref': kind === 'ref' && !draft.ref.trim().startsWith(SECRET_PREFIX),
+    'password/ref': isWrongRef(kind, draft.ref),
     'password/value': kind === 'value' && draft.value === '',
     from: !from.includes('@'),
   };
@@ -170,7 +141,7 @@ function check(draft: SmtpDraft): FieldErrors {
 }
 
 /** The password in words: what it comes from, never what it is. */
-function passwordText(password: Password): string {
+function passwordText(password: SecretField): string {
   if ('ref' in password) {
     return t('admin.smtp.refText', { name: password.ref });
   }

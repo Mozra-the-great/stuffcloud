@@ -137,6 +137,9 @@ key (WCAG 2.1.4); the one global shortcut uses a modifier.
   status text says that the page is on its way. The page people come back to is busy until there is an answer; one alert region says
   how it ended and what to do next, and there is always a link back to the sign-in. The choice of a login name takes the focus to its
   heading, a refused name to the field, its end to the title; a button that goes away gives the focus to the title.
+- **Linked account of a provider** (`/account/provider`): built like the pages with a list of the admin area below. The button names the
+  provider ("Unlink https://…"). The confirmation at the provider leaves the page, which its text says before; afterwards a toast that stays
+  says to start the change again.
 - **Own API tokens** (`/account/tokens`): built like the pages with a list of the admin area below. The buttons of a row name the token, the
   rights are words and not scopes, and what goes with a token is a table in the question.
 - **Own data** (`/account/data`): two parts with a heading each; giving up leads the focus back to the heading of the part. While the copy is

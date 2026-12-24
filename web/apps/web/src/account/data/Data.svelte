@@ -20,6 +20,7 @@
     deleteAccount,
     fateOf,
     fetchCopy,
+    signedInAsAnother,
     type DeletionResult,
     type Goes,
   } from './data.ts';
@@ -71,7 +72,9 @@
 
   /** The session is gone: by a deletion without an answer, or for another reason. */
   async function signedOut(): Promise<void> {
-    if (lost === undefined) {
+    // Somebody else is signed in by now: that ended the session, not the deletion, and the account was still there.
+    const switched = lost !== undefined && (await signedInAsAnother(session, lost.login));
+    if (lost === undefined || switched) {
       navigate(loginPath(DATA_PATH), { replace: true });
     } else {
       desk.clear();

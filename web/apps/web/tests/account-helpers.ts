@@ -98,6 +98,7 @@ const SHOWN: ReadonlySet<string> = new Set([
   'GET /account',
   'GET /account/second-factor',
   'GET /account/passkeys',
+  'GET /account/identities',
   'GET /account/sign-in-changes',
 ]);
 

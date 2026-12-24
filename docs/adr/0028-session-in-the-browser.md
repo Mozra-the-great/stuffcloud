@@ -132,3 +132,13 @@ their account. What is confirmed on a page is meant for the account the page sho
 
 One gap stays: an account that was deleted and made again with the same login name looks the same to the store. For the deletion the
 `ETag` tells them apart ([ADR 0045](0045-export-and-deletion-of-an-account.md)).
+
+## Addendum: why the visitor went to the provider (2026-12-24, #36)
+
+The way back from a provider finishes a link and a confirmation too, so the one entry in the storage of the tab is `stuffcloud.provider-trip`
+now (before: `stuffcloud.provider-next`) and says why the visitor left (`sign-in`, `link` or `step-up`) next to the path to go on to.
+Still nothing else: no `state`, code, ticket or name.
+
+The page load on the way back is a new one: the store does not know whose page began it, so it cannot tell another account from the same
+one. The server does: an open link or confirmation belongs to one session of one account ([ADR 0043](0043-oidc-login.md)), and is
+refused for whoever has signed in meanwhile.

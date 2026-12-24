@@ -790,7 +790,9 @@ fn a_name_that_is_taken_back_keeps_its_hold() {
         SiteCreation::NameTaken
     );
     // When the old hold is over before the site goes, nothing is left of it.
-    let _ = created(choose(&db, "garden", &alice, end - 1));
+    let site = created(choose(&db, "garden", &alice, end - 1));
+    assert_eq!(site.name_hold(end - 1), Some(end));
+    assert_eq!(site.name_hold(end), None);
     delete(end);
     let _ = created(choose(&db, "garden", &bob, end));
     // A hold that the site earned itself starts with the deletion.

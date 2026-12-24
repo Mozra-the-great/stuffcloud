@@ -35,7 +35,8 @@ pub const OWN_LIMITS_PATH: &str = "/account/limits";
 /// A number for each thing that is limited.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
 pub struct LimitedAmounts {
-    /// Names of sites: the sites, and the names that are held for the account after it deleted one.
+    /// Names of sites: the sites, and the names that are held for the account after it deleted one, below the site base
+    /// of a zone.
     #[schema(example = 100)]
     pub sites: u32,
 }

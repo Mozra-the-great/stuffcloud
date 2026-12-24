@@ -41,8 +41,8 @@ answer names those to look at.
 | `password_resets` | the hash of the link | used, or 60 minutes | gone, also those an admin made for others |
 | `invitations` | the hash of the link; the address it is for | used, or its end (30 days at most) | gone: those the account made and those for its address, whoever made them; only an admin sees in the answer that others had made some |
 | `sign_in_changes` | the last five changes of each kind to the ways to log in | newer ones | gone |
-| `sites` | address and visibility of its sites, whether it chose the name, times | the site is deleted | gone |
-| `site_name_holds` | the chosen names of its deleted sites, kept for it alone | 90 days after the site | the name stays to its end, without the account: nobody can take the address over; an admin can release it earlier; the answer counts these names (`held_names`) |
+| `sites` | address and visibility of its sites, whether it chose the name, times (made, changed, first published, and the end of the hold when it took the name back) | the site is deleted | gone |
+| `site_name_holds` | the chosen names of its deleted sites that were published for a day or longer, kept for it alone | 90 days after the site | the name stays to its end, without the account: nobody can take the address over; an admin can release it earlier; the answer counts these names (`held_names`) |
 | `zone_hosters` | the zones that name it among those who may host | taken from the list | gone |
 | `audit_log` | what was done and when, with the number of the account; the address of a held name that an admin released | 365 days (`STUFFCLOUD_AUDIT_RETENTION_DAYS`, 90 to 3650) | stays until then; the number leads to nobody any more |
 | `app_addresses` | nothing; the addresses the app had | | |

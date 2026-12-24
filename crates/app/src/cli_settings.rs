@@ -80,7 +80,7 @@ fn get<T: Writable + Serialize + ToSchema>(host: &Host<'_>) -> Result<String, Co
         .map_err(|error| database(&error))?
         .ok_or_else(|| failed(&not_found(KIND, host.group)))?;
     json(
-        &envelope::<T>(host.vault, &stored, &secrets).map_err(|problem| {
+        &envelope::<T>(host.vault, (KIND, host.group), &stored, &secrets).map_err(|problem| {
             if problem.kind() == ProblemKind::UnreadableDocument && T::SECRETS.is_empty() {
                 // The operator sees what has to be entered again. Not for a group with a secret: nobody
                 // knows what a document that was changed outside the app holds.

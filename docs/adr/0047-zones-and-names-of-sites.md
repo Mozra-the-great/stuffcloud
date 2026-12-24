@@ -1,8 +1,10 @@
 # ADR 0047: Zones and the names of sites
 
 - Status: Partly superseded by [ADR 0052](0052-what-stays-of-a-service-account-and-of-a-former-app-address.md) (decision 10 for service
-  accounts; point 2 of the addendum for #457, the release of a former address of the app) and
-  [ADR 0053](0053-limits-of-one-account.md) (point 3 of that addendum: one limit for every account)
+  accounts; point 2 of the addendum for #457, the release of a former address of the app),
+  [ADR 0053](0053-limits-of-one-account.md) (point 3 of that addendum: one limit for every account) and
+  [ADR 0055](0055-only-names-that-were-in-use-are-held.md) (decision 9: only a name that was in use for a day is held; points 2 and 3 of that
+  addendum: a wrong clock, a start that fails, held names below a former site base)
 - Date: 2026-12-24
 - Decided in: issue [#46](https://github.com/Mozra-the-great/stuffcloud/issues/46) (H-02)
 - Builds on [ADR 0009](0009-zone-model-and-shared-domain-isolation.md) (what a zone is) and
@@ -100,5 +102,6 @@ consequences had left open.
    deleted lately.
 
 Known and accepted: a dry run of a zone write names up to 100 sites that are in the way, so `admin:zones:write` shows addresses of sites
-without another permission. The host commands `zone put` and `zone delete` send no `If-Match`: they replace what is there, also what an
+without another permission. So does `admin:settings:write`, through a dry run on the settings group `reserved-names`. The list of held names
+shows the login names of their last owners to `admin:zones:read`. The host commands `zone put` and `zone delete` send no `If-Match`: they replace what is there, also what an
 admin wrote a moment ago.

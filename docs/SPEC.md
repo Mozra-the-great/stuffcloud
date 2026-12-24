@@ -197,12 +197,14 @@ configuration, and every example uses the RFC 2606 names (`example.com`, `exampl
   `openpgpkey`, ...), the instance-wide list (admin settings), the zone's own list, and the
   app address's label when the app lies inside that site base.
 - The label of another zone's site base is reserved in the same way when that base lies inside
-  this one. A chosen name that was deleted stays reserved for its last owner for 90 days, also when the zone is deleted
+  this one. A chosen name of a deleted site stays reserved for its last owner for 90 days when the site was published at least 24 hours
+  before; otherwise it is free at once (ADR 0055). It stays reserved also when the zone is deleted
   and made again; without the account nobody can take it until then (ADR 0047). An admin can release it earlier.
-- A former address of the app is reserved like the current one for 90 days after the app last ran there. An admin can release it earlier
+- A former address of the app is reserved like the current one for 90 days after the app last ran there, also when the clock is wrong at
+  the start after the move (ADR 0055). An admin can release it earlier
   with a confirmation of its own (`former_app=true`); the address the app has now never (ADR 0052).
 - An account has at most 100 names, its sites and the names held for it together (settings group `quotas`,
-  `sites_per_account`; ADR 0047 addendum). An admin can give one account a limit of its own, more or less, down to 0
+  `sites_per_account`; ADR 0047 addendum). A held name counts while a zone has its site base (ADR 0055). An admin can give one account a limit of its own, more or less, down to 0
   (`/admin/users/{login}/limits`). It is looked at for new names only and deletes nothing (ADR 0053).
 - A name is unique per site base. Each site is its own origin.
 
@@ -753,10 +755,11 @@ configuration can be managed as code.
   shows it first: changing `sub_level` of a zone with sites, switching `public_sites` off
   while public sites exist, reserving a name in use (in the zone or in the instance-wide list), a zone whose site base is
   the address of a site or lies below one, and deleting a zone or a service account with sites. Disabling a zone is allowed.
-  A dry run gives the same list, so `admin:zones:write` shows up to 100 addresses of sites at a time. The host commands
+  A dry run gives the same list, so `admin:zones:write` shows up to 100 addresses of sites at a time, and so does
+  `admin:settings:write` with a dry run on the settings group `reserved-names`. The host commands
   write without `If-Match`: they replace what is there.
 - `/api/v1/zones/{domain}/held-names` lists the names held after a deletion, `DELETE .../held-names/{name}` releases one
-  (`stuffcloud-app zone held-names|release-name`). A zone may take a held name as its site base; the answer has it as `held_name`.
+  (`stuffcloud-app zone held-names|release-name`). The list has the login names of the last owners, so `admin:zones:read` shows those. A zone may take a held name as its site base; the answer has it as `held_name`.
 - `hosting_accounts` names existing accounts; `null` leaves the decision to the roles, an empty list lets nobody host. An
   account that is deleted leaves the lists. The lists are sets: another order is no change.
 - A site's visibility is a field of the site resource and passes the same `core` policy as

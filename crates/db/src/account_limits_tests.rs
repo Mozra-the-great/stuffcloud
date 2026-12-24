@@ -109,8 +109,12 @@ impl Scene {
         matches!(self.create(owner, name), SiteCreation::Created { .. })
     }
 
+    /// Deletes a site that was published for a day, so its name is held.
     fn delete(&self, name: &str) {
         let name = Subdomain::parse(name).unwrap();
+        self.db
+            .note_published(&org(), &name, NOW - 86_400_000)
+            .unwrap();
         let _ = self
             .db
             .delete_site(&org(), &name, &ctx(false))

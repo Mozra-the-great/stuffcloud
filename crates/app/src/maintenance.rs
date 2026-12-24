@@ -11,7 +11,8 @@
 //! After the deletion of an account the same run takes what is left of it out of the free space of the database
 //! file and out of the write-ahead log ([`clean_file`], ADR 0045).
 //!
-//! Every run also moves the hold of the address of the app on, so it ends 90 days after the app last ran there
+//! Every run also moves the hold of the address of the app on, so it ends 90 days after the app last ran there, and cuts
+//! the hold of a former address that a wrong clock made too long
 //! ([`stuffcloud_db::app_addresses`]).
 //!
 //! The rows of the audit log go when they are older than the configured retention
@@ -208,6 +209,13 @@ mod tests {
             actor: None,
             dry_run: false,
         };
+        state_db(&state)
+            .note_published(
+                &stuffcloud_core::zone::Domain::parse("example.org").unwrap(),
+                &stuffcloud_core::Subdomain::parse("garden").unwrap(),
+                1,
+            )
+            .unwrap();
         let deleted = state_db(&state)
             .delete_site(
                 &stuffcloud_core::zone::Domain::parse("example.org").unwrap(),

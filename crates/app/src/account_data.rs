@@ -145,6 +145,10 @@ pub struct ExportedSite {
     pub created_at: String,
     /// When it changed last.
     pub updated_at: String,
+    /// When it was published for the first time.
+    pub first_published_at: Option<String>,
+    /// Until when the name was held for the account when it took it back for this site.
+    pub name_held_until: Option<String>,
 }
 
 /// The name of a deleted site that only the account can take until then.
@@ -330,6 +334,8 @@ fn describe(data: AccountData, now: i64) -> Result<AccountExport, Problem> {
                     visibility: site.visibility,
                     created_at: rfc3339(site.created_at)?,
                     updated_at: rfc3339(site.updated_at)?,
+                    first_published_at: time(site.first_published_at)?,
+                    name_held_until: time(site.name_held_until)?,
                 })
             })
             .collect::<Result<_, Problem>>()?,

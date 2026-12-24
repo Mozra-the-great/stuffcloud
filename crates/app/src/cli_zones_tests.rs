@@ -133,6 +133,7 @@ fn the_operator_releases_a_held_name() {
     let ctx = operator_context(false);
     let site = stuffcloud_core::zone::Domain::parse("example.org").unwrap();
     let name = stuffcloud_core::Subdomain::parse("garden").unwrap();
+    db.note_published(&site, &name, 1).unwrap();
     let _site = db.delete_site(&site, &name, &ctx).unwrap().unwrap();
     let none = Value::Null;
     let list = ["held-names", "example.org", "--limit", "5"];

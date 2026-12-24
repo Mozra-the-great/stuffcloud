@@ -153,6 +153,11 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "account_limits",
         sql: include_str!("../migrations/0025_account_limits.sql"),
     },
+    Migration {
+        version: 26,
+        name: "name_holds",
+        sql: include_str!("../migrations/0026_name_holds.sql"),
+    },
 ];
 
 /// What [`migrate`] did.
@@ -514,6 +519,38 @@ mod tests {
         );
     }
 
+    /// Migration 26 on a database that knows addresses of the app: each was seen 90 days before the end of its hold.
+    /// A site from before was never published.
+    #[test]
+    fn the_name_holds_migration_derives_when_an_address_was_seen() {
+        const DAY: i64 = 86_400_000;
+        let mut conn = memory();
+        assert_eq!(migrate(&mut conn, &MIGRATIONS[..25]).unwrap().version, 25);
+        conn.execute_batch(&format!(
+            "INSERT INTO app_addresses (host, held_until, last_used) VALUES ('old.example.org', {}, 0);
+             INSERT INTO zones (id, dns_name, enabled, hosting_roles, accounts_only, anonymous_hosting,
+                                public_sites, interstitial, managed, created_at, updated_at)
+             VALUES (1, 'example.org', 1, 'user', 0, 0, 1, 1, 0, 1, 1);
+             INSERT INTO sites (zone_id, name, chosen, visibility, created_at, updated_at)
+             VALUES (1, 'garden', 0, 'internal', 1, 1);",
+            100 * DAY
+        ))
+        .unwrap();
+        assert_eq!(migrate(&mut conn, MIGRATIONS).unwrap().applied, [26]);
+        let seen: i64 = conn
+            .query_row("SELECT last_seen FROM app_addresses", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(seen, 10 * DAY);
+        let site: (Option<i64>, Option<i64>) = conn
+            .query_row(
+                "SELECT first_published_at, name_held_until FROM sites",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(site, (None, None));
+    }
+
     /// Migration 9 on a database that already holds tokens (what an upgrade finds): the old
     /// tokens survive with no recorded provenance, the column is a real reference to a token
     /// (a missing parent is refused, a deleted parent takes its children with it) and nothing
@@ -543,7 +580,7 @@ mod tests {
         assert_eq!(
             report.applied,
             vec![
-                9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25
+                9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26
             ]
         );
         let provenance: Option<i64> = conn
@@ -612,7 +649,7 @@ mod tests {
         assert_eq!(
             report.applied,
             vec![
-                10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25
+                10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26
             ]
         );
         let origins: Vec<(i64, String)> = {

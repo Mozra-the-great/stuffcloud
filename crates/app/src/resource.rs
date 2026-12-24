@@ -29,8 +29,9 @@ use serde::Serialize;
 use serde_json::Value;
 use stuffcloud_core::body::{BodyError, Writable, canonical, parse_writable};
 use stuffcloud_core::etag::Condition;
+use stuffcloud_core::field::JsonPointer;
 use stuffcloud_core::query::{ResourceQuery, WriteQuery};
-use stuffcloud_core::secret::SecretField;
+use stuffcloud_core::secret::{REDACTED, SecretField, shown};
 use stuffcloud_db::{
     Change, DeleteOutcome, Document, LostLogins, Preconditions, PutOutcome, SecretWrite, Stored,
     StoredSecret, WriteContext,
@@ -156,7 +157,9 @@ pub struct WriteResult<T: ToSchema> {
     pub result: WriteChange,
     /// Whether this was a dry run (then nothing was changed).
     pub dry_run: bool,
-    /// Every field that changed (or would change).
+    /// Every field that changed (or would change). When the stored document was changed outside the app, also what
+    /// is lost of it: each field that is unknown, or one entry with an empty pointer when it is no JSON object.
+    /// A value that may be a secret shows as `[redacted]`.
     pub diff: Vec<FieldChange>,
     /// What happened (or would happen) to each stored secret; absent when none was touched. A new
     /// value is always `set` or `replaced`, never compared with the stored one.
@@ -227,14 +230,15 @@ pub(crate) fn plain_meta(stored: &Stored) -> Result<ResourceMeta, Problem> {
 /// # Errors
 ///
 /// The problem `unreadable-document` when the stored body no longer parses: it was changed outside the
-/// app, or by another version of it.
+/// app, or by another version of it. `kind` and `key` name it in the log.
 pub fn envelope<T: Writable + ToSchema>(
     vault: &Vault,
+    (kind, key): (&str, &str),
     stored: &Stored,
     secrets: &[StoredSecret],
 ) -> Result<Envelope<T>, Problem> {
-    let body: T =
-        serde_json::from_str(&stored.body).map_err(|error| Problem::unreadable(&error))?;
+    let body: T = serde_json::from_str(&stored.body)
+        .map_err(|error| Problem::unreadable(kind, key, &error))?;
     Ok(Envelope {
         body,
         meta: meta(vault, stored, secrets)?,
@@ -265,15 +269,62 @@ fn parse_stored(stored: Option<&Stored>) -> Option<Value> {
     serde_json::from_str(&stored?.body).ok()
 }
 
-/// What a write changes: the fields, and the mark "managed as code". `after` is the document and the mark
-/// after the write, `None` for a delete.
-pub(crate) fn changes(
-    fields: &[&str],
+/// What is lost of a stored document besides the fields of `T`, which the app never writes (#477): every
+/// unknown field by its name. When it is no JSON object at all, one entry with the pointer of the whole document
+/// says that something was there that has no fields to list.
+///
+/// The value of an unknown field is shown only when `T` has no secret: it may be one under a wrong name.
+fn lost<T: Writable>(previous: Option<&Stored>, before: Option<&Value>) -> Vec<FieldChange> {
+    let entry = |pointer: JsonPointer, before: Value| FieldChange {
+        pointer: pointer.as_str().to_owned(),
+        before: Some(before),
+        after: None,
+    };
+    let redacted = || Value::String(REDACTED.to_owned());
+    let root = JsonPointer::root();
+    match before {
+        Some(Value::Object(members)) => members
+            .iter()
+            .filter(|(name, _)| !T::FIELDS.contains(&name.as_str()))
+            .map(|(name, value)| {
+                let value = if T::SECRETS.is_empty() {
+                    value.clone()
+                } else {
+                    redacted()
+                };
+                entry(root.key(name), value)
+            })
+            .collect(),
+        _ => previous
+            .map(|_not_an_object| entry(root, redacted()))
+            .into_iter()
+            .collect(),
+    }
+}
+
+/// The stored body with nothing of a secret in it, whoever wrote it ([`shown`]).
+fn without_secrets<T: Writable>(mut body: Value) -> Value {
+    for slot in T::SECRETS {
+        if let Some(value) = body.get_mut(slot.field) {
+            *value = shown(value);
+        }
+    }
+    body
+}
+
+/// What a write changes: the fields, what is lost of a document that was changed outside the app, and the
+/// mark "managed as code". `after` is the document and the mark after the write, `None` for a delete.
+pub(crate) fn changes<T: Writable>(
     previous: Option<&Stored>,
     after: Option<(&Value, bool)>,
 ) -> Vec<FieldChange> {
-    let before = parse_stored(previous);
-    let mut changes = diff(fields, before.as_ref(), after.map(|(document, _)| document));
+    let before = parse_stored(previous).map(without_secrets::<T>);
+    let mut changes = diff(
+        T::FIELDS,
+        before.as_ref(),
+        after.map(|(document, _)| document),
+    );
+    changes.extend(lost::<T>(previous, before.as_ref()));
     let was = previous.map(|old| old.managed);
     let is = after.map(|(_, managed)| managed);
     if was.unwrap_or(false) != is.unwrap_or(false) {
@@ -483,14 +534,18 @@ pub(crate) fn written<T: Writable + ToSchema>(
     let result = WriteResult {
         result: written.change.into(),
         dry_run,
-        diff: changes(
-            T::FIELDS,
+        diff: changes::<T>(
             written.previous.as_ref(),
             Some((after, written.current.managed)),
         ),
         secrets: written.effects.iter().copied().map(Into::into).collect(),
         lost_logins: written.lost_logins.map(Into::into),
-        resource: Some(envelope::<T>(vault, &written.current, &written.secrets)?),
+        resource: Some(envelope::<T>(
+            vault,
+            (kind, key),
+            &written.current,
+            &written.secrets,
+        )?),
     };
     Ok((result, written.current))
 }
@@ -517,7 +572,7 @@ pub(crate) fn deleted<T: Writable + ToSchema>(
     Ok(WriteResult {
         result: WriteChange::Deleted,
         dry_run,
-        diff: changes(T::FIELDS, Some(&previous), None),
+        diff: changes::<T>(Some(&previous), None),
         secrets: cleared_with::<T>(&previous),
         lost_logins: lost_logins.map(Into::into),
         resource: None,
@@ -539,7 +594,7 @@ pub async fn get<T: Writable + ToSchema + Send + 'static>(
         .db(move |db| db.get_with_secrets(kind, key))
         .await?
         .ok_or_else(|| not_found(kind, key))?;
-    let document = envelope::<T>(state.vault(), &stored, &secrets)?;
+    let document = envelope::<T>(state.vault(), (kind, key), &stored, &secrets)?;
     Ok(with_etag(axum::Json(document).into_response(), &stored))
 }
 
@@ -699,11 +754,76 @@ mod tests {
         );
     }
 
+    const NAMES: (&str, &str) = ("settings", "reserved-names");
+
+    fn with_body(body: &str) -> Stored {
+        Stored {
+            body: body.to_owned(),
+            ..stored("abc", 0, 0)
+        }
+    }
+
+    /// #477: a write that replaces a document from outside names all that is lost, and shows no secret.
+    #[test]
+    fn what_is_lost_of_a_foreign_document_is_named() {
+        use stuffcloud_core::settings::ReservedNames;
+        use stuffcloud_core::smtp::Smtp;
+        let redacted = json!("[redacted]");
+        let list = |body: &str| changes::<ReservedNames>(Some(&with_body(body)), None);
+        let entry = |pointer: &str, before: Value| FieldChange {
+            pointer: pointer.to_owned(),
+            before: Some(before),
+            after: None,
+        };
+        assert_eq!(
+            list(r#"{"names":["a"],"more/less":[1],"meta":2}"#),
+            [
+                entry("/names", json!(["a"])),
+                entry("/meta", json!(2)),
+                entry("/more~1less", json!([1])),
+            ]
+        );
+        assert_eq!(list(r#"{"names":["a"]}"#), [entry("/names", json!(["a"]))]);
+        assert_eq!(list("{}"), []);
+        for broken in ["", "{", "[1]", "null"] {
+            assert_eq!(list(broken), [entry("", redacted.clone())], "{broken}");
+        }
+        assert_eq!(changes::<ReservedNames>(None, None), []);
+
+        let mail = |body: &str| changes::<Smtp>(Some(&with_body(body)), None);
+        for password in [
+            r#""canary""#,
+            r#"{"value":"canary"}"#,
+            r#"{"ref":"canary"}"#,
+            r#"["canary"]"#,
+        ] {
+            let body = format!(r#"{{"host":"mail.example.org","password":{password},"pass":"x"}}"#);
+            assert_eq!(
+                mail(&body),
+                [
+                    entry("/host", json!("mail.example.org")),
+                    entry("/password", redacted.clone()),
+                    entry("/pass", redacted.clone()),
+                ]
+            );
+        }
+        // What the app writes itself is shown as ever.
+        for password in [
+            json!(null),
+            json!({"stored": true}),
+            json!({"ref": "STUFFCLOUD_SECRET_SMTP"}),
+        ] {
+            let body = json!({"password": password}).to_string();
+            assert_eq!(mail(&body), [entry("/password", password)]);
+        }
+    }
+
     #[test]
     fn envelope_flattens_the_body() {
         use stuffcloud_core::settings::ReservedNames;
         let document =
-            envelope::<ReservedNames>(&Vault::without_key(), &stored("abc", 0, 0), &[]).unwrap();
+            envelope::<ReservedNames>(&Vault::without_key(), NAMES, &stored("abc", 0, 0), &[])
+                .unwrap();
         assert_eq!(
             serde_json::to_value(&document).unwrap(),
             json!({
@@ -716,7 +836,7 @@ mod tests {
             ..stored("abc", 0, 0)
         };
         assert_eq!(
-            envelope::<ReservedNames>(&Vault::without_key(), &corrupt, &[])
+            envelope::<ReservedNames>(&Vault::without_key(), NAMES, &corrupt, &[])
                 .unwrap_err()
                 .kind(),
             ProblemKind::UnreadableDocument

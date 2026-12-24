@@ -484,7 +484,12 @@ async fn a_row_that_is_no_document_can_be_replaced_and_deleted() {
             .await
     };
     assert_eq!(send(Method::PUT, "", Some(&right)).await.status, 201);
-    for broken in ["{", "[]", "{}"] {
+    // Without fields that could be listed the difference says that something was there.
+    let changes = [
+        json!({"pointer": "/mode", "after": "invite-only"}),
+        json!({"pointer": "", "before": "[redacted]"}),
+    ];
+    for (broken, entries) in [("{", 2), ("[]", 2), ("{}", 1)] {
         let destroy = || {
             app.sql(&format!(
                 "UPDATE resources SET body = '{broken}' WHERE key = 'signup'"
@@ -502,7 +507,7 @@ async fn a_row_that_is_no_document_can_be_replaced_and_deleted() {
             assert_eq!(written["result"], "updated", "{broken}{query}");
             assert_eq!(
                 written["diff"],
-                json!([{"pointer": "/mode", "after": "invite-only"}]),
+                json!(&changes[..entries]),
                 "{broken}{query}"
             );
         }
@@ -514,7 +519,11 @@ async fn a_row_that_is_no_document_can_be_replaced_and_deleted() {
         for query in ["?dry_run=true", ""] {
             let reply = send(Method::DELETE, query, None).await;
             assert_eq!(reply.status, 200, "{broken}{query}: {}", reply.text());
-            assert_eq!(reply.json()["diff"], json!([]), "{broken}{query}");
+            assert_eq!(
+                reply.json()["diff"],
+                json!(&changes[1..entries]),
+                "{broken}{query}"
+            );
         }
         assert_eq!(send(Method::GET, "", None).await.status, 404, "{broken}");
         assert_eq!(send(Method::PUT, "", Some(&right)).await.status, 201);

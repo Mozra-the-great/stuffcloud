@@ -92,7 +92,7 @@ export const en = {
   'data.stays.file':
     'Remains in the free space of the database file. The server overwrites them, usually after about 10 minutes, sometimes after a good hour.',
   'data.stays.siteNames':
-    'Names that were chosen for sites, also for sites that are deleted already: nobody can take them for up to 90 days. They lead to nobody then.',
+    'Names that were chosen for sites that first went online at least a day before their deletion, also for sites that are deleted already: nobody can take them for up to 90 days. They lead to nobody then.',
   'data.stays.services':
     'These service accounts and their API tokens, even if this account made them: {logins}',
   'data.last.title': 'Not possible yet: you are the last admin',
@@ -214,7 +214,7 @@ export const de: Record<keyof typeof en, Message> = {
   'data.stays.file':
     'Reste im freien Platz der Datenbankdatei. Der Server überschreibt sie, meist nach etwa 10 Minuten, manchmal erst nach gut einer Stunde.',
   'data.stays.siteNames':
-    'Selbst gewählte Namen von Seiten, auch von schon gelöschten: Bis zu 90 Tage lang kann sie niemand nehmen. Sie führen dann zu niemandem mehr.',
+    'Selbst gewählte Namen von Seiten, die mindestens einen Tag vor dem Löschen zum ersten Mal online gingen, auch von schon gelöschten: Bis zu 90 Tage lang kann sie niemand nehmen. Sie führen dann zu niemandem mehr.',
   'data.stays.services':
     'Diese Dienstkonten und ihre API-Tokens, auch wenn dieses Konto sie erstellt hat: {logins}',
   'data.last.title': 'Das geht noch nicht: Du bist der letzte Admin',

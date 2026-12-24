@@ -90,6 +90,11 @@ fn choose(db: &Database, name: &str, host: &SiteHost<'_>, now: i64) -> SiteCreat
     )
 }
 
+/// Publishes the site in time for its name to be held when it is deleted at [`NOW`] or later.
+fn in_use(db: &Database, name: &str) {
+    db.note_published(&org(), &label(name), NOW - DAY).unwrap();
+}
+
 fn created(outcome: SiteCreation) -> Site {
     match outcome {
         SiteCreation::Created { site, .. } => site,
@@ -274,6 +279,8 @@ fn a_site_is_created_as_the_policy_says() {
             visibility: Visibility::Internal,
             created_at: NOW,
             updated_at: NOW,
+            first_published_at: None,
+            name_held_until: None,
         }
     );
     assert_eq!(
@@ -424,6 +431,7 @@ fn a_drawn_name_is_the_first_free_one() {
     };
     let _taken = created(choose(&db, "takenabcde", &alice, NOW));
     let _gone = created(choose(&db, "heyabcdefg", &alice, NOW));
+    in_use(&db, "heyabcdefg");
     let _ = db
         .delete_site(&org(), &label("heyabcdefg"), &ctx(NOW))
         .unwrap();
@@ -620,7 +628,7 @@ fn an_account_that_is_gone_or_disabled_hosts_nothing() {
     assert!(matches!(ask(&alice), Err(DbError::AccountDisabled(_))));
 }
 
-/// HT-16: a deleted chosen name is free for its last owner and for nobody else, for exactly 90 days.
+/// HT-16: a deleted chosen name that was in use is free for its last owner and for nobody else, for exactly 90 days.
 #[test]
 fn a_deleted_name_waits_for_its_owner() {
     let (_dir, db) = db();
@@ -629,7 +637,12 @@ fn a_deleted_name_waits_for_its_owner() {
         user(&db, "bob", Role::Admin),
     );
     put(&db, "example.org", &Zone::default());
-    let first = created(choose(&db, "garden", &alice, NOW));
+    let first = Site {
+        first_published_at: Some(NOW - DAY),
+        ..created(choose(&db, "garden", &alice, NOW))
+    };
+    assert_eq!(first.name_held_until, None);
+    in_use(&db, "garden");
     let delete = |now| db.delete_site(&org(), &label("garden"), &ctx(now)).unwrap();
     assert_eq!(delete(NOW), Some(first.clone()));
     assert_eq!(delete(NOW), None);
@@ -641,6 +654,11 @@ fn a_deleted_name_waits_for_its_owner() {
     // Its owner takes it back; the next deletion starts a new hold.
     let second = created(choose(&db, "garden", &alice, NOW + DAY));
     assert!(second.id > first.id, "an id is not used again");
+    assert_eq!(
+        (second.first_published_at, second.name_held_until),
+        (None, Some(end))
+    );
+    in_use(&db, "garden");
     let holds = || -> i64 {
         db.lock()
             .unwrap()
@@ -659,6 +677,11 @@ fn a_deleted_name_waits_for_its_owner() {
     // Free at the end, whether or not the purge ran.
     let theirs = created(choose(&db, "garden", &bob, end));
     assert_eq!(theirs.owner_id, bob.user_id());
+    assert_eq!(
+        theirs.name_held_until, None,
+        "the hold of somebody else is over"
+    );
+    in_use(&db, "garden");
     let _ = delete(end);
     assert_eq!(
         choose(&db, "garden", &alice, end + 1),
@@ -670,6 +693,198 @@ fn a_deleted_name_waits_for_its_owner() {
             .unwrap(),
         1
     );
+}
+
+/// ADR 0055: a name is held only when its site was published for a day, however it is deleted.
+#[test]
+fn a_name_that_was_hardly_used_is_free_at_once() {
+    let (_dir, db) = db();
+    let (alice, bob) = (user(&db, "alice", Role::User), user(&db, "bob", Role::User));
+    put(&db, "example.org", &Zone::default());
+    let delete = |now| {
+        let _ = db
+            .delete_site(&org(), &label("garden"), &ctx(now))
+            .unwrap()
+            .unwrap();
+    };
+    // Never published, however old it is.
+    let _ = created(choose(&db, "garden", &alice, NOW));
+    delete(NOW + 400 * DAY);
+    // Published for a moment less than a day.
+    let _ = created(choose(&db, "garden", &bob, NOW));
+    db.note_published(&org(), &label("garden"), NOW + 5)
+        .unwrap();
+    delete(NOW + 5 + DAY - 1);
+    let _ = created(choose(&db, "garden", &alice, NOW));
+    // For a day. A later publication and an offline time count for nothing.
+    for at in [NOW + 5, NOW + 6, NOW + DAY] {
+        db.note_published(&org(), &label("garden"), at).unwrap();
+    }
+    let site = db.site(&org(), &label("garden")).unwrap().unwrap();
+    assert_eq!(site.first_published_at, Some(NOW + 5));
+    assert_eq!(site.name_hold(NOW + 5 + DAY - 1), None);
+    assert_eq!(
+        site.name_hold(NOW + 5 + DAY),
+        Some(NOW + 5 + DAY + HOLD),
+        "the owner can be told before the deletion"
+    );
+    delete(NOW + 5 + DAY);
+    assert_eq!(
+        choose(&db, "garden", &bob, NOW + 4 + DAY + HOLD),
+        SiteCreation::NameTaken
+    );
+    // Neither an unknown site nor one in another zone is touched.
+    db.note_published(&org(), &label("shed"), NOW).unwrap();
+}
+
+/// Only the site itself is published, not one of the same name in another zone.
+#[test]
+fn a_publication_belongs_to_one_site() {
+    let (_dir, db) = db();
+    let alice = user(&db, "alice", Role::User);
+    let com = Domain::parse("example.com").unwrap();
+    put(&db, "example.org", &Zone::default());
+    put(&db, "example.com", &Zone::default());
+    let _ = created(choose(&db, "garden", &alice, NOW));
+    let _ = created(choose(&db, "shed", &alice, NOW));
+    let other = NewSite {
+        zone: &com,
+        name: SiteName::Chosen(&label("garden")),
+        visibility: Visibility::Internal,
+        app_host: APP,
+    };
+    let _ = created(db.create_site(&other, &alice, &ctx(NOW)).unwrap());
+    in_use(&db, "garden");
+    let first = |zone: &Domain, name: &str| {
+        let site = db.site(zone, &label(name)).unwrap().unwrap();
+        (site.first_published_at, site.updated_at)
+    };
+    assert_eq!(first(&org(), "garden"), (Some(NOW - DAY), NOW));
+    assert_eq!(first(&org(), "shed"), (None, NOW));
+    assert_eq!(first(&com, "garden"), (None, NOW));
+}
+
+/// ADR 0055: whoever takes a name back that was in use, and deletes it again at once, does not free it for a
+/// stranger. The hold goes on as if the name had not been taken back.
+#[test]
+fn a_name_that_is_taken_back_keeps_its_hold() {
+    let (_dir, db) = db();
+    let (alice, bob) = (user(&db, "alice", Role::User), user(&db, "bob", Role::User));
+    put(&db, "example.org", &Zone::default());
+    let delete = |now| {
+        let _ = db
+            .delete_site(&org(), &label("garden"), &ctx(now))
+            .unwrap()
+            .unwrap();
+    };
+    let _ = created(choose(&db, "garden", &alice, NOW));
+    in_use(&db, "garden");
+    delete(NOW);
+    let end = NOW + HOLD;
+    for day in 1..4 {
+        let _ = created(choose(&db, "garden", &alice, NOW + day * DAY));
+        delete(NOW + day * DAY + 1);
+    }
+    assert_eq!(
+        choose(&db, "garden", &bob, end - 1),
+        SiteCreation::NameTaken
+    );
+    // When the old hold is over before the site goes, nothing is left of it.
+    let site = created(choose(&db, "garden", &alice, end - 1));
+    assert_eq!(site.name_hold(end - 1), Some(end));
+    assert_eq!(site.name_hold(end), None);
+    delete(end);
+    let _ = created(choose(&db, "garden", &bob, end));
+    // A hold that the site earned itself starts with the deletion.
+    in_use(&db, "garden");
+    delete(end);
+    let _ = created(choose(&db, "garden", &bob, end + DAY));
+    db.note_published(&org(), &label("garden"), end + DAY)
+        .unwrap();
+    delete(end + 2 * DAY);
+    assert_eq!(
+        choose(&db, "garden", &alice, end + 2 * DAY + HOLD - 1),
+        SiteCreation::NameTaken
+    );
+}
+
+/// #477: throw-away accounts cannot block names. What was in use stays held after the account.
+#[test]
+fn an_account_that_comes_and_goes_blocks_no_names() {
+    let (_dir, db) = db();
+    let bob = user(&db, "bob", Role::User);
+    put(&db, "example.org", &Zone::default());
+    let count = || -> i64 {
+        db.lock()
+            .unwrap()
+            .query_row("SELECT COUNT(*) FROM site_name_holds", [], |row| row.get(0))
+            .unwrap()
+    };
+    // How many sites went with the account, and how many names stay.
+    let leave = || {
+        let login = Login::parse("guest").unwrap();
+        match db
+            .delete_person(&login, None, &Preconditions::default(), &ctx(NOW))
+            .unwrap()
+        {
+            crate::PersonDeletion::Deleted(gone) => (gone.sites, gone.held_names),
+            _ => panic!("the account stayed"),
+        }
+    };
+    for round in 0..3 {
+        let guest = user(&db, "guest", Role::User);
+        for number in 0..100 {
+            let name = format!("word{round}-{number}");
+            let _ = created(choose(&db, &name, &guest, NOW));
+            // Published, but only just.
+            db.note_published(&org(), &label(&name), NOW - DAY + 1)
+                .unwrap();
+        }
+        assert_eq!(leave(), (100, 0), "round {round}");
+        assert_eq!(count(), 0, "round {round}");
+    }
+    let _ = created(choose(&db, "word0-0", &bob, NOW));
+    let guest = user(&db, "guest", Role::User);
+    let _ = created(choose(&db, "garden", &guest, NOW));
+    in_use(&db, "garden");
+    assert_eq!(leave(), (1, 1));
+    assert_eq!(count(), 1);
+    assert_eq!(choose(&db, "garden", &bob, NOW), SiteCreation::NameTaken);
+}
+
+/// #477: what is held below a site base that no zone has any more does not count, because nobody could release it.
+/// The names stay held, and count again when a zone has the base again.
+#[test]
+fn names_below_a_former_site_base_do_not_count() {
+    let (_dir, db) = db();
+    let (alice, bob) = (user(&db, "alice", Role::User), user(&db, "bob", Role::User));
+    let id = alice.user_id().unwrap();
+    let moved = Zone {
+        sub_level: Some("sites".to_owned()),
+        ..Zone::default()
+    };
+    put(&db, "example.org", &Zone::default());
+    store_raw(&db, "quotas", r#"{"sites_per_account":1}"#);
+    let _ = created(choose(&db, "garden", &alice, NOW));
+    in_use(&db, "garden");
+    let _ = db.delete_site(&org(), &label("garden"), &ctx(NOW)).unwrap();
+    let used = || names_of(&db.lock().unwrap(), id, None, NOW).unwrap();
+    let full = SiteCreation::TooManySites(1);
+    assert_eq!(used(), 1);
+    assert_eq!(choose(&db, "shed", &alice, NOW), full);
+    // Another zone does not make it count.
+    put(&db, "example.org", &moved);
+    put(&db, "example.com", &Zone::default());
+    assert_eq!(used(), 0);
+    put(&db, "example.org", &Zone::default());
+    assert_eq!(used(), 1);
+    assert_eq!(choose(&db, "garden", &bob, NOW), SiteCreation::NameTaken);
+    let _ = db
+        .delete_zone(&org(), &Preconditions::default(), &ctx(NOW))
+        .unwrap();
+    assert_eq!(used(), 0);
+    put(&db, "example.org", &moved);
+    let _ = created(choose(&db, "shed", &alice, NOW));
 }
 
 #[test]
@@ -685,6 +900,7 @@ fn a_drawn_name_is_not_held() {
         &alice,
         NOW,
     ));
+    in_use(&db, "abcdefghij");
     let _ = db
         .delete_site(&org(), &label("abcdefghij"), &ctx(NOW))
         .unwrap();
@@ -698,6 +914,7 @@ fn a_hold_outlives_its_zone() {
     let (alice, bob) = (user(&db, "alice", Role::User), user(&db, "bob", Role::User));
     put(&db, "example.org", &Zone::default());
     let _ = created(choose(&db, "garden", &alice, NOW));
+    in_use(&db, "garden");
     let _ = db.delete_site(&org(), &label("garden"), &ctx(NOW)).unwrap();
     let _ = db
         .delete_zone(&org(), &Preconditions::default(), &ctx(NOW))
@@ -768,6 +985,7 @@ fn a_service_account_with_sites_stays() {
     let _ = db.delete_site(&org(), &label("attic"), &ctx(NOW)).unwrap();
     assert!(matches!(delete(false), ServiceDelete::Stranded(found) if found.total == 1));
 
+    in_use(&db, "garden");
     // Without sites it goes. The names are held for nobody then, also not for a new account with the login.
     let _ = db.delete_site(&org(), &label("garden"), &ctx(NOW)).unwrap();
     assert!(matches!(delete(true), ServiceDelete::Deleted(_)));
@@ -841,6 +1059,7 @@ fn the_sites_of_a_deleted_person_go() {
     let (alice, bob) = (user(&db, "alice", Role::User), user(&db, "bob", Role::User));
     put(&db, "example.org", &Zone::default());
     let _ = created(choose(&db, "garden", &alice, NOW));
+    in_use(&db, "garden");
     let outcome = db
         .delete_person(
             &Login::parse("alice").unwrap(),
@@ -913,7 +1132,7 @@ fn a_list_that_breaks_a_rule_still_reserves_its_names() {
             SiteCreation::NameReserved(ReservedBy::Instance),
             "{list}"
         );
-        db.check_site_settings().unwrap();
+        assert_eq!(db.broken_site_settings().unwrap(), Vec::<&str>::new());
     }
 }
 
@@ -923,7 +1142,8 @@ fn settings_that_cannot_be_read_stop_new_sites() {
     let (_dir, db) = db();
     let alice = user(&db, "alice", Role::User);
     put(&db, "example.org", &Zone::default());
-    db.check_site_settings().unwrap();
+    let wrong = || db.broken_site_settings().unwrap();
+    assert_eq!(wrong(), Vec::<&str>::new());
     for (group, broken, good, message) in [
         (
             "reserved-names",
@@ -950,10 +1170,32 @@ fn settings_that_cannot_be_read_stop_new_sites() {
             &ctx(NOW),
         );
         assert!(matches!(refused, Err(DbError::Corrupt(text)) if text == message));
-        assert!(matches!(db.check_site_settings(), Err(DbError::Corrupt(text)) if text == message));
+        assert_eq!(wrong(), [message]);
         store_raw(&db, group, good);
-        db.check_site_settings().unwrap();
+        assert_eq!(wrong(), Vec::<&str>::new());
     }
+    // #477: two broken groups are two sentences.
+    for group in ["quotas", "reserved-names"] {
+        store_raw(&db, group, "[]");
+    }
+    assert_eq!(
+        wrong(),
+        [
+            "the settings group reserved-names cannot be read",
+            "the settings group quotas cannot be read"
+        ]
+    );
+    let conn = db.lock().unwrap();
+    conn.execute_batch("ALTER TABLE resources RENAME TO elsewhere")
+        .unwrap();
+    drop(conn);
+    assert!(matches!(db.broken_site_settings(), Err(DbError::Sqlite(_))));
+    let conn = db.lock().unwrap();
+    conn.execute_batch(
+        "ALTER TABLE elsewhere RENAME TO resources; DELETE FROM resources WHERE kind = 'settings'",
+    )
+    .unwrap();
+    drop(conn);
     let _ = created(choose(&db, "garden", &alice, NOW));
 }
 
@@ -970,6 +1212,7 @@ fn an_account_has_a_limited_number_of_names() {
     put(&db, "example.com", &Zone::default());
     store_raw(&db, "quotas", r#"{"sites_per_account":3}"#);
     let delete = |name: &str, now| {
+        in_use(&db, name);
         let _ = db.delete_site(&org(), &label(name), &ctx(now)).unwrap();
     };
     let full = SiteCreation::TooManySites(3);
@@ -1019,6 +1262,7 @@ fn the_limit_is_a_hundred_names_unless_the_admin_says_something_else() {
     for number in 0..100 {
         let name = format!("word{number}");
         let _ = created(choose(&db, &name, &alice, NOW));
+        in_use(&db, &name);
         let _ = db.delete_site(&org(), &label(&name), &ctx(NOW)).unwrap();
     }
     assert_eq!(
@@ -1071,6 +1315,7 @@ fn an_impossible_visibility_is_an_error() {
 #[derive(Debug, Clone)]
 enum Step {
     Create(usize, usize),
+    Publish(usize),
     Delete(usize),
     Wait(i64),
 }
@@ -1078,6 +1323,7 @@ enum Step {
 fn step() -> impl Strategy<Value = Step> {
     prop_oneof![
         3 => (0..3_usize, 0..2_usize).prop_map(|(name, owner)| Step::Create(name, owner)),
+        2 => (0..3_usize).prop_map(Step::Publish),
         2 => (0..3_usize).prop_map(Step::Delete),
         1 => (0..=60_i64).prop_map(Step::Wait),
     ]
@@ -1086,8 +1332,8 @@ fn step() -> impl Strategy<Value = Step> {
 crate::tests::database_proptest! {
     #![cases(24)]
 
-    /// In every order of creating, deleting and waiting, a name has one site at most and changes hands only
-    /// after 90 days without one.
+    /// In every order of creating, publishing, deleting and waiting, a name has one site at most, and once it was in
+    /// use for a day it changes hands only after 90 days without a site that was.
     #[test]
     fn a_name_changes_hands_only_after_the_hold(steps in prop::collection::vec(step(), 1..24)) {
         const NAMES: [&str; 3] = ["garden", "shed", "notes"];
@@ -1095,16 +1341,24 @@ crate::tests::database_proptest! {
         let hosts = [user(&db, "alice", Role::User), user(&db, "bob", Role::User)];
         put(&db, "example.org", &Zone::default());
         let mut now = NOW;
-        // For each name: who has it, and who had it until when.
-        let mut owners: [Option<usize>; 3] = [None; 3];
+        // For each name: who has it and since when it is published, and who had it in use until when.
+        let mut owners: [Option<(usize, Option<i64>)>; 3] = [None; 3];
         let mut last: [Option<(usize, i64)>; 3] = [None; 3];
         for step in steps {
             match step {
                 Step::Wait(days) => now = now.saturating_add(days.saturating_mul(DAY)),
+                Step::Publish(name) => {
+                    db.note_published(&org(), &label(NAMES[name]), now).unwrap();
+                    if let Some((_owner, published)) = &mut owners[name] {
+                        let _first = published.get_or_insert(now);
+                    }
+                }
                 Step::Delete(name) => {
                     let gone = db.delete_site(&org(), &label(NAMES[name]), &ctx(now)).unwrap();
                     prop_assert_eq!(gone.is_some(), owners[name].is_some());
-                    if let Some(owner) = owners[name].take() {
+                    if let Some((owner, Some(first))) = owners[name].take()
+                        && now.saturating_sub(first) >= DAY
+                    {
                         last[name] = Some((owner, now));
                     }
                 }
@@ -1116,8 +1370,9 @@ crate::tests::database_proptest! {
                         prop_assert_eq!(outcome, SiteCreation::NameTaken);
                     } else {
                         let _ = created(outcome);
-                        owners[name] = Some(owner);
-                        last[name] = None;
+                        owners[name] = Some((owner, None));
+                        // Whoever takes the own name back keeps the hold, another one starts without.
+                        last[name] = last[name].filter(|(before, _at)| *before == owner);
                     }
                 }
             }

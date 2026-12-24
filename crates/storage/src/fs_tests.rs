@@ -527,6 +527,7 @@ async fn a_crash_between_a_failed_publish_and_the_end_of_the_discard_leaves_the_
             };
             world.script.set(hook(for_good));
             let _result = Action::Publish.run(&world.storage).await;
+            world.script.clear();
             let happened = world.storage.drafts().await.unwrap().is_empty();
             world.script.set(hook(false));
             world.storage.discard(&id(2)).await.unwrap();

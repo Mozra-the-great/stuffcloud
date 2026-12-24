@@ -485,9 +485,10 @@ Authentication
   value (section 10.2) and the sender. Writing
   the group (`PUT`, `DELETE`) needs a browser session with a fresh step-up, never an API token: it
   decides where every reset link goes (#320, ADR 0026). Mail
-  is plain text in German or English, with no remote image and no tracking, queued in memory (never
-  stored with a token in it), retried after 15 seconds, 1, 5 and 15 minutes, and logged without any
-  address, name or token. The dev stack's Mailpit catches it.
+  is plain text in German or English, with no remote image and no tracking. A reset mail is queued in
+  memory (never stored with a token in it); a notice about a change of a way to log in waits in the
+  database until it is sent or given up (ADR 0042). Both are retried after 15 seconds, 1, 5 and 15
+  minutes, and logged without any address, name or token. The dev stack's Mailpit catches it.
 
 ## 7. Toolbox
 

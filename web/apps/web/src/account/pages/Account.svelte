@@ -13,11 +13,8 @@
   import {
     ACCOUNT_PATH,
     ADMIN_PATH,
-<<<<<<< HEAD
-    LINKS_PATH,
-=======
     DATA_PATH,
->>>>>>> fix/deletion-of-the-right-account
+    LINKS_PATH,
     LOGIN_PATH,
     loginPath,
     PASSKEYS_PATH,

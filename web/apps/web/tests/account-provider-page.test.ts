@@ -467,7 +467,10 @@ describe('the way back with a session', () => {
   );
 
   it.each([
-    [wrongFields({ code: 'invalid_value' }), /or belong to somebody else\. Go back/],
+    [
+      wrongFields({ code: 'invalid_value' }),
+      /Nothing was changed\..* or somebody else has signed in here/,
+    ],
     [problem(409, 'conflict'), /^Nothing was linked/],
     [problem(409, 'oidc-not-configured'), /^This server does not use a sign-in provider now/],
     [problem(503, 'provider-unavailable'), /Try again in a moment\.$/],

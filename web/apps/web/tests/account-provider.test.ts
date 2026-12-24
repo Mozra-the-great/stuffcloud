@@ -259,7 +259,6 @@ describe('choosing a login name', () => {
   });
 });
 
-<<<<<<< HEAD
 const BEGIN_LINK = 'POST /account/identities/options';
 const LINK = 'POST /account/identities';
 const BEGIN_STEP_UP = 'POST /auth/step-up/oidc/options';
@@ -416,7 +415,9 @@ describe('the linked accounts', () => {
     const { server, session } = setup();
     server.on(UNLINK, step);
     await expect(unlink(session, ITEM)).resolves.toEqual(expected);
-=======
+  });
+});
+
 describe('a sign-in while somebody else has signed in in another tab', () => {
   const address = 'https://id.example.com/authorize';
   it.each([
@@ -458,6 +459,5 @@ describe('a sign-in while somebody else has signed in in another tab', () => {
     await expect(send(session)).resolves.toEqual(expected);
     const sent = server.seen.filter((call) => call.operation === operation);
     expect(sent.map(({ token }) => token)).toEqual([TOKENS.first, TOKENS.second]);
->>>>>>> fix/deletion-of-the-right-account
   });
 });

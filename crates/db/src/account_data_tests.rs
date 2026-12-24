@@ -461,6 +461,19 @@ fn the_pages_of_audit_rows_cover_the_log_once() {
     }
 }
 
+/// A page that ends exactly at the oldest row is the last one; one row earlier it is not.
+#[test]
+fn no_empty_page_follows_the_oldest_row() {
+    let (_dir, db) = db();
+    for _row in 0..10 {
+        log(&db, Some("user:3"), "session", "8");
+    }
+    let next = |span| db.account_audit_within(3, 11, span).unwrap().next;
+    assert_eq!(next(9), Some(2));
+    assert_eq!(next(10), None);
+    assert_eq!(next(11), None);
+}
+
 #[test]
 fn an_empty_log_has_one_empty_page() {
     let (_dir, db) = db();

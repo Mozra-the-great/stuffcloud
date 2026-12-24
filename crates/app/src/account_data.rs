@@ -484,10 +484,8 @@ fn body(state: &AppState, pieces: Pieces, stalled: Duration) -> Body {
 async fn export_inner(state: &AppState, request: Request<Body>) -> Result<Response, Problem> {
     let (parts, _body) = request.into_parts();
     let user_id = caller(&parts)?.id;
-    let ctx = WriteContext {
-        dry_run: false,
-        ..write_context(state, &parts)?
-    };
+    // `export_account` writes its audit row in a dry run too: a copy is never without a trace.
+    let ctx = write_context(state, &parts)?;
     if let Some(wait) = state
         .accounts()
         .throttles()

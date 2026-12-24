@@ -458,6 +458,8 @@ impl Database {
     /// Reads all that is stored about an account, for its owner, and writes down that this was asked
     /// ([`ACCOUNT_EXPORTED`]). `None`: there is no such account.
     ///
+    /// The audit row is written whatever `ctx.dry_run` says: the data is handed out either way.
+    ///
     /// # Errors
     ///
     /// [`DbError::Sqlite`], [`DbError::Corrupt`], [`DbError::Poisoned`], and what [`crate::caller`] refuses.

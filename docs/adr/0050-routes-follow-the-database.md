@@ -54,7 +54,8 @@ of write (a zone switched off, an account deleted with twenty sites) would have 
     that was internal, or in a disabled zone, is that again afterwards, and one that expired meanwhile does not come back. Disabling and enabling are
     answers in the sense of point 5 when the account has sites, also when they change nothing. The dry run says how many sites go or come back
     (`sites_offline`, `sites_online`), and the admin area says it before the admin confirms. Only persons can be disabled; a
-    service account can be deleted, with its sites.
+    service account is not deleted while it has sites ([ADR 0052](0052-what-stays-of-a-service-account-and-of-a-former-app-address.md)), so its sites
+    are taken offline one by one.
 
 What a visitor gets while something goes wrong:
 

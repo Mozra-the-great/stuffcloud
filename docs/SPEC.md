@@ -198,7 +198,8 @@ configuration, and every example uses the RFC 2606 names (`example.com`, `exampl
 - The label of another zone's site base is reserved in the same way when that base lies inside
   this one. A chosen name that was deleted stays reserved for its last owner for 90 days, also when the zone is deleted
   and made again; without the account nobody can take it until then (ADR 0047). An admin can release it earlier.
-- A former address of the app is reserved like the current one for 90 days after the app last ran there.
+- A former address of the app is reserved like the current one for 90 days after the app last ran there. An admin can release it earlier
+  with a confirmation of its own (`former_app=true`); the address the app has now never (ADR 0052).
 - An account has at most 100 names, its sites and the names held for it together (settings group `quotas`,
   `sites_per_account`; ADR 0047 addendum).
 - A name is unique per site base. Each site is its own origin.
@@ -744,7 +745,7 @@ configuration can be managed as code.
 - A write that would strand sites is refused with a problem detail listing them, so a plan
   shows it first: changing `sub_level` of a zone with sites, switching `public_sites` off
   while public sites exist, reserving a name in use (in the zone or in the instance-wide list), a zone whose site base is
-  the address of a site or lies below one, and deleting a zone with sites. Disabling a zone is allowed.
+  the address of a site or lies below one, and deleting a zone or a service account with sites. Disabling a zone is allowed.
   A dry run gives the same list, so `admin:zones:write` shows up to 100 addresses of sites at a time. The host commands
   write without `If-Match`: they replace what is there.
 - `/api/v1/zones/{domain}/held-names` lists the names held after a deletion, `DELETE .../held-names/{name}` releases one
@@ -784,7 +785,7 @@ configuration can be managed as code.
   `/api/v1/admin/service-accounts/{login}` (`admin:users:*`, the writable shape is the role; a `PUT` needs a step-up from a
   browser session like the write of a token, because a higher role wakes tokens, ADR 0046; the answer to a new role names
   the tokens it revokes, `affected_tokens`, and those that get scopes back, `woken_tokens`, each with an audit row `token.woken`);
-  deleting one revokes its tokens. Persons are `/api/v1/admin/users/{login}` (ADR 0033; the writable
+  deleting one revokes its tokens and is refused while it has sites, with the list of them (`stranded-sites`, ADR 0052). Persons are `/api/v1/admin/users/{login}` (ADR 0033; the writable
   shape is the role and the state; `PUT` never creates one, `DELETE` deletes the account with its data, ADR 0045).
 - Provenance (#299, ADR 0023 addendum): a token made by a token records it (`meta.issued_by`, the
   issuer's `meta.id`); revoking or rotating the issuer, or narrowing it below what a child holds

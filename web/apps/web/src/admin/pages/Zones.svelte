@@ -536,7 +536,10 @@
       {:else if phase.kind === 'blocked'}
         {@const { domain: name, stranded, back, disable } = phase}
         <Step {desk} title={t('zones.blocked')}>
-          <SitesInTheWay domain={name} {stranded} />
+          <SitesInTheWay
+            what={t('zones.blockedWhat', { domain: name, count: stranded.total })}
+            {stranded}
+          />
           <div class="actions">
             <Button onclick={leave(back)}>
               {t(back.kind === 'form' ? 'zones.backToForm' : 'zones.backToList')}

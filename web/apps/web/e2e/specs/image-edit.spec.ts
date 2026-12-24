@@ -510,6 +510,71 @@ test.describe('image-edit', () => {
   });
 });
 
+// #474: the number fields took the notation of the browser, so "1,000" was 1 on the English page of a German browser.
+const NOTATIONS = {
+  en: {
+    mode: 'Resize',
+    side: 'Width (px)',
+    thousand: '1,000',
+    decimal: '12.5',
+    results: ['Result: 1,000 × 750 px', 'Result: 13 × 10 px'],
+  },
+  de: {
+    mode: 'Größe ändern',
+    side: 'Breite (px)',
+    thousand: '1.000',
+    decimal: '12,5',
+    results: ['Ergebnis: 1.000 × 750 px', 'Ergebnis: 13 × 10 px'],
+  },
+} as const;
+
+// The season layer tells kern the language too, but late: in one case its first request is never answered, so it does not start.
+for (const { browser, first, second, change, layer } of [
+  { browser: 'de-DE', first: 'en', second: 'de', change: 'Deutsch', layer: true },
+  { browser: 'en-US', first: 'de', second: 'en', change: 'English', layer: false },
+] as const) {
+  test.describe(`image-edit in a browser with the language ${browser}`, () => {
+    test.use({ locale: browser });
+
+    test(`reads numbers as the page (${first}) writes them, and follows it to ${second}`, async ({
+      page,
+      net,
+      a11y,
+    }) => {
+      await page.addInitScript((locale) => {
+        window.localStorage.setItem('stuffcloud.locale', locale);
+      }, first);
+      if (!layer) {
+        await page.route('**/api/v1/settings/appearance', () => undefined);
+      }
+      await page.goto('/tools/image-edit');
+      expect(await page.evaluate(() => new Intl.NumberFormat().resolvedOptions().locale)).toBe(
+        browser,
+      );
+      const picture = await makePicture(page, 'image/png', 40, 30, QUARTERS);
+      net.watch(picture);
+      await upload(page, imageSample('quarters.png', 'image/png', picture));
+      await page.getByLabel(NOTATIONS[first].mode, { exact: true }).selectOption('pixels');
+
+      const reads = async (language: keyof typeof NOTATIONS): Promise<void> => {
+        const { side, thousand, decimal, results } = NOTATIONS[language];
+        await enter(page, side, thousand);
+        await expect(page.getByText(results[0], { exact: true })).toBeVisible();
+        await enter(page, side, decimal);
+        await expect(page.getByText(results[1], { exact: true })).toBeVisible();
+        await expect(page.getByLabel(side, { exact: true })).toHaveValue(decimal);
+      };
+      await reads(first);
+      // The number on screen changes its notation with the page, and what is typed next is read in it.
+      await page.getByRole('button', { name: change, exact: true }).click();
+      const { side, decimal } = NOTATIONS[second];
+      await expect(page.getByLabel(side, { exact: true })).toHaveValue(decimal);
+      await reads(second);
+      await a11y.check(page, `image-edit ${second} in a ${browser} browser`);
+    });
+  });
+}
+
 test.describe('image-edit with prefers-reduced-motion: reduce', () => {
   test.use({ reducedMotion: 'reduce' });
 

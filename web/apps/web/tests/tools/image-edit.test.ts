@@ -1,4 +1,3 @@
-import { setStrings } from '@mozra-the-great/kern';
 import { fireEvent, screen, waitFor, within } from '@testing-library/svelte';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -10,6 +9,7 @@ import type { PdfRunner } from '../../src/pdf/types.ts';
 import { createEditTask, transferOf } from '../../src/tools/image-edit/task.ts';
 import manifest from '../../src/tools/image-edit/manifest.ts';
 import type { EditJob, EditResult } from '../../src/tools/image-edit/types.ts';
+import { stubBrowserLanguage } from '../browser-language.ts';
 import { jpeg, png } from '../image-fixtures.ts';
 import { stubObjectUrls, stubWorkerCapability } from '../pdf-helpers.ts';
 import { flat } from '../raster-helpers.ts';
@@ -100,7 +100,6 @@ afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
   i18n.setLocale('en');
-  setStrings();
 });
 
 function image(bytes: Uint8Array<ArrayBuffer>, name: string, type = 'image/png'): File {
@@ -537,8 +536,6 @@ describe('image-edit', () => {
   });
 
   it('reads a comma before one digit as the decimal point, never as another number', async () => {
-    // The numbers of kern follow the browser unless a language is set; here the machine must not decide.
-    setStrings({ lang: 'en' });
     const { user } = await open();
     await user.selectOptions(screen.getByLabelText('Resize'), 'pixels');
     // Was read as 125 (kern#260).
@@ -548,6 +545,63 @@ describe('image-edit', () => {
     await user.type(field('Width (px)'), '1,000');
     expect(result()).toBe('Result: 1,000 × 667 px');
   });
+
+  // #474: kern's field takes the language of the browser when nobody names one. The season layer, which
+  // tells kern the language later, is not loaded here.
+  it.each([
+    {
+      page: 'en',
+      browser: 'de-DE',
+      labels: ['Resize', 'Width (px)'],
+      thousand: '1,000',
+      decimal: '12.5',
+      results: ['Result: 1,000 × 667 px', 'Result: 13 × 9 px'],
+    },
+    {
+      page: 'de',
+      browser: 'en-US',
+      labels: ['Größe ändern', 'Breite (px)'],
+      thousand: '1.000',
+      decimal: '12,5',
+      results: ['Ergebnis: 1.000 × 667 px', 'Ergebnis: 13 × 9 px'],
+    },
+  ] as const)(
+    'reads and shows numbers in the language of the page ($page), not of the browser ($browser)',
+    async ({ page, browser, labels: [mode, side], thousand, decimal, results }) => {
+      stubBrowserLanguage(browser);
+      const { user } = await open();
+      i18n.setLocale(page);
+      await tick();
+      await user.selectOptions(screen.getByLabelText(mode), 'pixels');
+      await type(user, side, thousand);
+      expect(field(side).value).toBe('1000');
+      expect(screen.getByText(results[0])).toBeDefined();
+      await type(user, side, decimal);
+      expect(field(side).value).toBe(decimal);
+      expect(screen.getByText(results[1])).toBeDefined();
+    },
+  );
+
+  it.each(['de-DE', 'en-US'])(
+    'follows a switch of the language while the tool is open (browser: %s)',
+    async (browser) => {
+      stubBrowserLanguage(browser);
+      const { user } = await open();
+      await user.selectOptions(screen.getByLabelText('Resize'), 'pixels');
+      await type(user, 'Width (px)', '12.5');
+      expect(field('Width (px)').value).toBe('12.5');
+      i18n.setLocale('de');
+      await tick();
+      expect(field('Breite (px)').value).toBe('12,5');
+      await type(user, 'Breite (px)', '1.000');
+      expect(screen.getByText('Ergebnis: 1.000 × 667 px')).toBeDefined();
+      i18n.setLocale('en');
+      await tick();
+      expect(field('Width (px)').value).toBe('1000');
+      await type(user, 'Width (px)', '2,000');
+      expect(result()).toBe('Result: 2,000 × 1,333 px');
+    },
+  );
 
   it('says in the language of the page what is wrong with a typed number, and names the steps', async () => {
     const { user } = await open();

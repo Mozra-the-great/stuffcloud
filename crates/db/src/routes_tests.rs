@@ -8,8 +8,8 @@ use stuffcloud_core::zone::{Domain, Zone};
 
 use super::*;
 use crate::{
-    NewSite, PersonDeletion, PersonWrite, Preconditions, SiteCreation, SiteHost, SiteName,
-    VisibilityChange, WriteContext, ZoneWrite,
+    NewSite, PersonDeletion, PersonWrite, Preconditions, ServiceDelete, SiteCreation, SiteHost,
+    SiteName, VisibilityChange, WriteContext, ZoneWrite,
 };
 
 const NOW: i64 = 1_800_000_000_000;
@@ -417,8 +417,9 @@ fn an_answer_about_the_state_of_an_account_counts_when_it_has_sites() {
     }
 }
 
+/// It has no sites when it goes (ADR 0052), so its deletion takes none away.
 #[test]
-fn an_answer_about_a_deleted_service_account_counts() {
+fn the_deletion_of_a_service_account_is_no_answer_about_a_site() {
     let (_dir, db) = db();
     put(&db, "example.org", &open_zone(), false);
     for login in ["robot", "idle"] {
@@ -439,18 +440,30 @@ fn an_answer_about_a_deleted_service_account_counts() {
         }
     }
     let delete = |login: &str, dry_run| {
-        let _outcome = db
-            .delete_service_account(
-                &Login::parse(login).unwrap(),
-                &Preconditions::default(),
-                &ctx(dry_run),
-            )
-            .unwrap();
+        db.delete_service_account(
+            &Login::parse(login).unwrap(),
+            &Preconditions::default(),
+            &ctx(dry_run),
+        )
+        .unwrap()
     };
-    assert_eq!(told(|| delete("robot", true)), (0, 0));
-    assert_eq!(told(|| delete("robot", false)), (1, 1));
-    assert_eq!(told(|| delete("robot", false)), (0, 1));
-    assert_eq!(told(|| delete("idle", false)), (0, 0));
+    for (login, dry_run, refused) in [
+        ("robot", true, true),
+        ("robot", false, true),
+        ("idle", true, false),
+        ("idle", false, false),
+    ] {
+        let step = format!("{login} {dry_run}");
+        let counts = told(|| {
+            let outcome = delete(login, dry_run);
+            let stranded = matches!(outcome, ServiceDelete::Stranded(_));
+            let deleted = matches!(outcome, ServiceDelete::Deleted(_));
+            assert_eq!((stranded, deleted), (refused, !refused), "{step}");
+        });
+        assert_eq!(counts, (0, 0), "{step}");
+    }
+    let missing = told(|| assert_eq!(delete("idle", false), ServiceDelete::NotFound));
+    assert_eq!(missing, (0, 0));
 }
 
 /// (writes, answers) of everything that changes, removes or makes a site or a zone.

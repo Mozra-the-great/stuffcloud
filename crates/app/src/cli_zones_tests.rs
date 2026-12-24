@@ -166,6 +166,37 @@ fn the_operator_releases_a_held_name() {
     );
 }
 
+/// SF53: a former address of the app goes only with the flag, and the refusal says what that means.
+#[test]
+fn the_operator_releases_a_former_address_of_the_app() {
+    let (_dir, env, db) = instance();
+    let now = operator_context(false).now;
+    db.hold_app_address("old.example.org", now).unwrap();
+    db.hold_app_address("stuff.example.org", now).unwrap();
+    let _zone = ok(&["put", "example.org"], &env, &defaults());
+    let none = Value::Null;
+    let release = ["release-name", "example.org", "old"];
+    let why = "Former address of the app (409): this app was at old.example.org until a short time ago: whoever gets the name inherits the bookmarks and the saved passwords of the old app, and what browsers stored for it; to release it all the same, confirm that with former_app=true (on the host: --former-app)";
+    assert_eq!(failure(&release, &env, &none), why);
+    let dry = ["release-name", "example.org", "old", "--dry-run"];
+    assert_eq!(failure(&dry, &env, &none), why);
+    let dry = [&dry[..], &["--former-app"]].concat();
+    assert_eq!(ok(&dry, &env, &none)["dry_run"], true);
+    let done = ok(&[&release[..], &["--former-app"]].concat(), &env, &none);
+    assert_eq!(done["released"]["former_app"], json!(["old.example.org"]));
+    assert_eq!(done["released"].get("owner"), None);
+    let list = ok(&["held-names", "example.org"], &env, &none);
+    assert_eq!(list, json!({"held_names": []}));
+    assert_eq!(
+        failure(
+            &["release-name", "example.org", "stuff", "--former-app"],
+            &env,
+            &none
+        ),
+        "Conflict (409): this app is at stuff.example.org; the address it has is never released"
+    );
+}
+
 /// The commands see a former address of the app as the API does.
 #[test]
 fn a_former_address_of_the_app_is_shown() {
@@ -183,7 +214,7 @@ fn a_former_address_of_the_app_is_shown() {
 #[test]
 fn wrong_arguments_print_the_usage() {
     let (_dir, env, db) = instance();
-    let wrong: [&[&str]; 21] = [
+    let wrong: [&[&str]; 23] = [
         &[],
         &["list", "x"],
         &["list", "--dry-run"],
@@ -203,6 +234,14 @@ fn wrong_arguments_print_the_usage() {
         &["held-names", "example.org", "--managed", "true"],
         &["list", "--limit", "5"],
         &["release-name", "example.org"],
+        &[
+            "release-name",
+            "example.org",
+            "garden",
+            "--former-app",
+            "--former-app",
+        ],
+        &["held-names", "example.org", "--former-app"],
         &["release-name", "example.org", "garden", "shed"],
         &["release-name", "example.org", "garden", "--managed", "true"],
     ];
@@ -239,7 +278,7 @@ fn every_operation_on_zones_has_a_command() {
         ),
         (
             "releaseHeldName",
-            "zone release-name <domain> <name> [--dry-run]",
+            "zone release-name <domain> <name> [--former-app] [--dry-run]",
         ),
     ];
     let known: BTreeSet<String> = commands.iter().map(|(id, _)| (*id).to_owned()).collect();

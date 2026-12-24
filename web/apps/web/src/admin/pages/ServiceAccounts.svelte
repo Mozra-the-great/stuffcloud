@@ -22,6 +22,8 @@
     type ServiceAccount,
   } from '../service-accounts.ts';
   import { accountTokens } from '../tokens.ts';
+  import type { Stranded } from '../zones.ts';
+  import BlockedAccount from '../zones/BlockedAccount.svelte';
 
   /** The accounts of programs: their role, and the tokens they work with. */
   let props: AdminPageProps = $props();
@@ -30,6 +32,8 @@
   type Phase =
     | 'list'
     | { readonly kind: 'role' | 'remove' | 'tokens'; readonly account: ServiceAccount }
+    /** It has sites, so it is not deleted. */
+    | { readonly kind: 'blocked'; readonly login: string; readonly stranded: Stranded }
     /** The session has to be confirmed first; `again` then goes on with what was asked for. */
     | { readonly kind: 'step-up'; readonly again: () => Promise<string | undefined> }
     | {
@@ -151,24 +155,32 @@
     await show('list');
   }
 
-  async function remove(account: ServiceAccount): Promise<void> {
+  /** Deletes the account; `dryRun` only asks the server whether sites are in the way, and then the visitor. */
+  async function remove(account: ServiceAccount, dryRun: boolean): Promise<void> {
     const { login } = account;
-    const answer = await deleteServiceAccount(session, account);
+    const answer = await deleteServiceAccount(session, account, dryRun);
     const done = (): string => t('admin.service.deleted', { login });
     if (desk.closed()) {
       return;
     }
-    if (answer.kind === 'done') {
-      desk.result = done;
-      await desk.load();
-    } else {
+    if (answer.kind === 'stranded') {
+      await show({ kind: 'blocked', login, stranded: answer });
+    } else if (answer.kind !== 'done') {
       await desk.stop(
         answer,
         {},
-        (_before, now) => () => (find(now, login) === undefined ? done() : t('list.notDone')),
+        dryRun
+          ? undefined
+          : (_before, now) => () => (find(now, login) === undefined ? done() : t('list.notDone')),
       );
+      await show('list');
+    } else if (dryRun) {
+      await show({ kind: 'remove', account });
+    } else {
+      desk.result = done;
+      await desk.load();
+      await show('list');
     }
-    await show('list');
   }
 </script>
 
@@ -242,10 +254,11 @@
                 <Button
                   variant="secondary"
                   size="sm"
+                  disabled={desk.working}
                   aria-label={t('admin.service.deleteOne', { login: account.login })}
                   onclick={() => {
                     desk.clear();
-                    void show({ kind: 'remove', account });
+                    void desk.run(() => remove(account, true));
                   }}
                 >
                   {t('admin.service.delete')}
@@ -368,8 +381,19 @@
         title={t('admin.service.ask', { login: account.login })}
         what={t('admin.service.askWhat')}
         action={t('admin.service.delete')}
-        onconfirm={() => remove(account)}
+        onconfirm={() => remove(account, false)}
         oncancel={() => void show('list')}
+      />
+    {:else if phase.kind === 'blocked'}
+      {@const { login, stranded } = phase}
+      <BlockedAccount
+        {desk}
+        {login}
+        {stranded}
+        onback={() => {
+          desk.clear();
+          void show('list');
+        }}
       />
     {:else}
       <TokenDesk {...props} api={accountTokens(phase.account.login)} owner={phase.account.login} />

@@ -154,7 +154,8 @@ key (WCAG 2.1.4); the one global shortcut uses a modifier.
   the link or secret, and the list afterwards. The buttons of a row name the entry they are about. When the entry or the whole
   list is gone, the focus goes to the heading instead of being lost. Copying a link or secret never says it aloud.
   The page of the zones works the same way: the form, the question with what changes, the sites in the way and a conflict are steps with
-  a heading, and so are the kept names of a zone and the question before one is released. What public sites mean is the description of the switch, so a screen reader says it with the switch, and it stands
+  a heading, and so are the kept names of a zone and the question before one is released (a former address of the server has one of its own).
+  The page of the service accounts shows the sites that keep an account from being deleted in the same step. What public sites mean is the description of the switch, so a screen reader says it with the switch, and it stands
   again as text in the question before it is switched on.
   Turning a page of the list of people moves the focus to its heading, which names the page. The filters of the people and of the
   audit log are behind a button (`aria-expanded`), closed at first; a search closes them, the button then names them, the focus goes to

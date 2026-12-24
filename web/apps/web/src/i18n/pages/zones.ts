@@ -79,7 +79,7 @@ export const en = {
   'zones.derived': 'Also reserved, because something else is there',
   'zones.derivedApp': '{name}: this server is at {address}',
   'zones.derivedFormerApp':
-    '{name}: this server was at {address} until a short time ago. The name is free 90 days after that.',
+    '{name}: this server was at {address} until a short time ago. The name is free 90 days after that, or when you release it under Kept names.',
   'zones.derivedZone': '{name}: another zone has its sites below {address}',
   'zones.on': 'On',
   'zones.off': 'Off',
@@ -100,10 +100,11 @@ export const en = {
   'zones.held': 'Kept names',
   'zones.heldOne': 'Kept names of {domain}',
   'zones.heldWhat':
-    'After a site is deleted, only its last owner can take its name again for 90 days, so that nobody else gets its visitors. When a name is needed earlier, you can release it.',
+    'After a site is deleted, only its last owner can take its name again for 90 days, so that nobody else gets its visitors. An address this server had is kept just as long, for nobody. When a name is needed earlier, you can release it.',
   'zones.heldEmpty': 'No name is kept in this zone.',
   'zones.heldFor': 'Kept for',
   'zones.heldForNobody': 'Nobody, the account is deleted',
+  'zones.heldFormerApp': 'Nobody, this server was at {addresses}',
   'zones.heldUntil': 'Until',
   'zones.heldShowMore': 'Show more names',
   'zones.heldMore': { one: '{count} more name is shown.', other: '{count} more names are shown.' },
@@ -112,6 +113,10 @@ export const en = {
   'zones.askRelease': 'Release {address}?',
   'zones.whatRelease':
     'Then everybody who may host in this zone can take the name at once. Whoever does gets the visitors who follow old links and bookmarks, and what the old site stored in their browsers. This cannot be undone.',
+  'zones.askReleaseFormer': 'Release {address}, a former address of this server?',
+  'zones.whatReleaseFormer':
+    'This server was at {addresses} until a short time ago. Whoever takes the name gets everybody who still opens the old address, and browsers may fill in the passwords they saved for this server there. Release it only when all accounts know the new address and have deleted the old saved passwords. This cannot be undone.',
+  'zones.releaseFormer': 'Release the former address',
   'zones.released': 'The name {address} was released.',
   'zones.releasedBefore': 'The name {address} was no longer kept.',
   'zones.releaseUnsure':
@@ -127,6 +132,10 @@ export const en = {
     one: 'This change to {domain} would cut off {count} site, so nothing was changed.',
     other: 'This change to {domain} would cut off {count} sites, so nothing was changed.',
   },
+  'zones.accountBlocked': {
+    one: '{login} still has {count} site, so it was not deleted.',
+    other: '{login} still has {count} sites, so it was not deleted.',
+  },
   'zones.blockedMore': { one: 'And {count} more.', other: 'And {count} more.' },
   'zones.blockedTable': 'Sites in the way',
   'zones.site': 'Address',
@@ -141,6 +150,7 @@ export const en = {
   'zones.why.nested': 'A zone would take its address',
   'zones.why.deleted': 'Its zone would be gone',
   'zones.why.app': 'This server has its address',
+  'zones.why.account': 'Its account would be gone',
   'zones.way.subLevel':
     'Leave the sub-level as it is and add a second zone for the new addresses, or have the sites deleted first.',
   'zones.way.public':
@@ -152,6 +162,8 @@ export const en = {
   'zones.way.deleted':
     'Have the sites deleted first. Or disable the zone: then none of its sites can be opened, and nothing is lost.',
   'zones.way.app': 'Have the site deleted, or give this server another address.',
+  'zones.way.account':
+    'Have the sites deleted first. Or keep the account and revoke all its tokens: then no program can use it any more, and the sites stay.',
   'zones.backToForm': 'Back to the form',
   'zones.backToList': 'Back to the list',
   'zones.disableInstead': 'Disable the zone instead',
@@ -235,7 +247,7 @@ export const de: Readonly<Record<keyof typeof en, Message>> = {
   'zones.derived': 'Ebenfalls reserviert, weil dort etwas anderes liegt',
   'zones.derivedApp': '{name}: Dieser Server liegt unter {address}',
   'zones.derivedFormerApp':
-    '{name}: Dieser Server lag bis vor Kurzem unter {address}. 90 Tage danach ist der Name frei.',
+    '{name}: Dieser Server lag bis vor Kurzem unter {address}. 90 Tage danach ist der Name frei, oder sobald du ihn unter „Aufgehobene Namen“ freigibst.',
   'zones.derivedZone': '{name}: Eine andere Zone hat ihre Seiten unterhalb von {address}',
   'zones.on': 'Ein',
   'zones.off': 'Aus',
@@ -256,10 +268,11 @@ export const de: Readonly<Record<keyof typeof en, Message>> = {
   'zones.held': 'Aufgehobene Namen',
   'zones.heldOne': 'Aufgehobene Namen: {domain}',
   'zones.heldWhat':
-    'Nachdem eine Seite gelöscht wurde, kann 90 Tage lang nur ihr letzter Besitzer den Namen wieder nehmen, damit niemand anderes ihre Besucher bekommt. Wird ein Name früher gebraucht, kannst du ihn freigeben.',
+    'Nachdem eine Seite gelöscht wurde, kann 90 Tage lang nur ihr letzter Besitzer den Namen wieder nehmen, damit niemand anderes ihre Besucher bekommt. Eine Adresse, die dieser Server hatte, ist genauso lange aufgehoben, für niemanden. Wird ein Name früher gebraucht, kannst du ihn freigeben.',
   'zones.heldEmpty': 'In dieser Zone ist kein Name aufgehoben.',
   'zones.heldFor': 'Aufgehoben für',
   'zones.heldForNobody': 'Niemanden, das Konto ist gelöscht',
+  'zones.heldFormerApp': 'Niemanden, dieser Server lag unter {addresses}',
   'zones.heldUntil': 'Bis',
   'zones.heldShowMore': 'Weitere Namen zeigen',
   'zones.heldMore': {
@@ -271,6 +284,10 @@ export const de: Readonly<Record<keyof typeof en, Message>> = {
   'zones.askRelease': '{address} freigeben?',
   'zones.whatRelease':
     'Dann kann jeder, der in dieser Zone veröffentlichen darf, den Namen sofort nehmen. Wer das tut, bekommt die Besucher, die alten Links und Lesezeichen folgen, und das, was die alte Seite in ihren Browsern gespeichert hat. Das lässt sich nicht rückgängig machen.',
+  'zones.askReleaseFormer': '{address} freigeben, eine frühere Adresse dieses Servers?',
+  'zones.whatReleaseFormer':
+    'Dieser Server lag bis vor Kurzem unter {addresses}. Wer den Namen nimmt, bekommt alle, die noch die alte Adresse öffnen, und Browser füllen dort womöglich die Passwörter ein, die für diesen Server gespeichert sind. Gib sie erst frei, wenn alle Konten die neue Adresse kennen und die alten gespeicherten Passwörter gelöscht haben. Das lässt sich nicht rückgängig machen.',
+  'zones.releaseFormer': 'Frühere Adresse freigeben',
   'zones.released': 'Der Name {address} ist freigegeben.',
   'zones.releasedBefore': 'Der Name {address} war nicht mehr aufgehoben.',
   'zones.releaseUnsure':
@@ -287,6 +304,10 @@ export const de: Readonly<Record<keyof typeof en, Message>> = {
     other:
       'Diese Änderung an {domain} würde {count} Seiten abschneiden, deshalb wurde nichts geändert.',
   },
+  'zones.accountBlocked': {
+    one: '{login} hat noch {count} Seite, deshalb wurde das Konto nicht gelöscht.',
+    other: '{login} hat noch {count} Seiten, deshalb wurde das Konto nicht gelöscht.',
+  },
   'zones.blockedMore': { one: 'Und {count} weitere.', other: 'Und {count} weitere.' },
   'zones.blockedTable': 'Seiten im Weg',
   'zones.site': 'Adresse',
@@ -301,6 +322,7 @@ export const de: Readonly<Record<keyof typeof en, Message>> = {
   'zones.why.nested': 'Eine Zone würde ihre Adresse übernehmen',
   'zones.why.deleted': 'Ihre Zone wäre weg',
   'zones.why.app': 'Dieser Server hat ihre Adresse',
+  'zones.why.account': 'Ihr Konto wäre weg',
   'zones.way.subLevel':
     'Lass die Unterebene, wie sie ist, und füge für die neuen Adressen eine zweite Zone hinzu, oder lass die Seiten vorher löschen.',
   'zones.way.public':
@@ -312,6 +334,8 @@ export const de: Readonly<Record<keyof typeof en, Message>> = {
   'zones.way.deleted':
     'Lass die Seiten vorher löschen. Oder schalte die Zone aus: Dann lässt sich keine ihrer Seiten öffnen, und nichts geht verloren.',
   'zones.way.app': 'Lass die Seite löschen, oder gib diesem Server eine andere Adresse.',
+  'zones.way.account':
+    'Lass die Seiten vorher löschen. Oder behalte das Konto und widerrufe alle seine Tokens: Dann kann kein Programm es mehr benutzen, und die Seiten bleiben.',
   'zones.backToForm': 'Zurück zum Formular',
   'zones.backToList': 'Zurück zur Liste',
   'zones.disableInstead': 'Zone stattdessen ausschalten',

@@ -87,7 +87,9 @@ pub use auth::{
     TokenHash, User, token_hash,
 };
 pub use caller::{ActingSession, Credential, CredentialKind};
-pub use held_names::{HELD_NAME_KIND, HeldNamePage, OwnedHold, RELEASED};
+pub use held_names::{
+    APP_ADDRESS_KIND, HELD_NAME_KIND, HeldNamePage, NameRelease, NameReleased, OwnedHold, RELEASED,
+};
 pub use identities::{
     IDENTITY_KIND, Identity, IdentityLink, IdentityStepUp, IdentityUnlink,
     LOGIN_REFUSED_LAST_ADMIN, ProvidedAccount, ProviderLogin, ProviderPerson, SessionStart,

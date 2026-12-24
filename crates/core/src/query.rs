@@ -96,7 +96,7 @@ pub(crate) fn clip_name(name: &str) -> String {
 
 /// Parses a query string of boolean parameters: each of `names` at most once, `true` or
 /// `false`, nothing else. Returns the value of each name in the order given (`None` for one that
-/// is absent). [`WriteQuery`], [`ResourceQuery`] and [`SessionsQuery`] are this with their own names.
+/// is absent). [`WriteQuery`], [`ResourceQuery`], [`ReleaseQuery`] and [`SessionsQuery`] are this with their own names.
 fn parse_flags<const N: usize>(
     query: Option<&str>,
     names: [&str; N],
@@ -171,6 +171,31 @@ impl ResourceQuery {
         Ok(Self {
             dry_run: dry_run.unwrap_or(false),
             managed,
+        })
+    }
+}
+
+/// The parameters of the release of a held name (`DELETE /api/v1/zones/{domain}/held-names/{name}`, ADR 0047
+/// addendum).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ReleaseQuery {
+    /// `dry_run=true`: validate and report, change nothing.
+    pub dry_run: bool,
+    /// `former_app=true`: release the name although the app was there a short time ago.
+    pub former_app: bool,
+}
+
+impl ReleaseQuery {
+    /// Parses the query string (`None`: the URL had no `?`), as strict as [`WriteQuery`].
+    ///
+    /// # Errors
+    ///
+    /// See [`QueryError`].
+    pub fn parse(query: Option<&str>) -> Result<Self, QueryError> {
+        let [dry_run, former_app] = parse_flags(query, ["dry_run", "former_app"])?;
+        Ok(Self {
+            dry_run: dry_run.unwrap_or(false),
+            former_app: former_app.unwrap_or(false),
         })
     }
 }
@@ -382,6 +407,38 @@ mod tests {
             }
             .to_string(),
             "query parameter \"dry_run\" must be true or false, not \"1\""
+        );
+    }
+
+    #[test]
+    fn the_release_query_takes_a_dry_run_and_the_confirmation() {
+        for (query, dry_run, former_app) in [
+            (None, false, false),
+            (Some(""), false, false),
+            (Some("dry_run=true"), true, false),
+            (Some("former_app=true"), false, true),
+            (Some("former_app=true&dry_run=true"), true, true),
+            (Some("former_app=false&dry_run=false"), false, false),
+        ] {
+            assert_eq!(
+                ReleaseQuery::parse(query),
+                Ok(ReleaseQuery {
+                    dry_run,
+                    former_app
+                }),
+                "{query:?}"
+            );
+        }
+        assert_eq!(
+            ReleaseQuery::parse(Some("managed=true")),
+            Err(QueryError::Unknown("managed".to_owned()))
+        );
+        assert_eq!(
+            ReleaseQuery::parse(Some("former_app=yes")),
+            Err(QueryError::InvalidValue {
+                name: "former_app".to_owned(),
+                value: Some("yes".to_owned()),
+            })
         );
     }
 

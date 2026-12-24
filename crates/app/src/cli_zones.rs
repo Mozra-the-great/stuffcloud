@@ -10,7 +10,7 @@ use stuffcloud_db::Preconditions;
 use crate::cli::{CommandError, Opener, json, operator_context, problem_text};
 use crate::cli_settings::{PARAMETERS, document, mark};
 use crate::cli_user::arguments;
-use crate::held_names;
+use crate::held_names::{self, HeldNameKey};
 use crate::problem::Problem;
 use crate::resource::parse_document;
 use crate::zones::{self, ZoneRequest};
@@ -28,9 +28,36 @@ fn held(open: &Opener<'_>, args: &[String]) -> Result<String, CommandError> {
             .map_err(|error| CommandError::Failed(error.to_string()))?;
     }
     let now = operator_context(false).now;
+    let app = (open.app)()?;
     json(
-        &held_names::list(&(open.read)()?, domain, &query, now)
+        &held_names::list(&(open.read)()?, domain, &query, app.host(), now)
             .map_err(|problem| CommandError::Failed(problem_text(&problem)))?,
+    )
+}
+
+/// `zone release-name <domain> <name>`. `--former-app` confirms that a former address of the app goes.
+fn release(open: &Opener<'_>, args: &[String]) -> Result<String, CommandError> {
+    let (confirmed, rest): (Vec<_>, Vec<_>) =
+        args.iter().cloned().partition(|arg| arg == "--former-app");
+    let args = arguments(&rest, &[]).ok_or(CommandError::Usage)?;
+    let (["release-name", domain, name], 0 | 1) = (args.words.as_slice(), confirmed.len()) else {
+        return Err(CommandError::Usage);
+    };
+    let key = HeldNameKey {
+        domain: (*domain).to_owned(),
+        name: (*name).to_owned(),
+    };
+    let app = (open.app)()?;
+    let ctx = operator_context(args.dry_run);
+    json(
+        &held_names::release(
+            &(open.write)()?,
+            &key,
+            app.host(),
+            !confirmed.is_empty(),
+            &ctx,
+        )
+        .map_err(|problem| CommandError::Failed(problem_text(&problem)))?,
     )
 }
 
@@ -40,8 +67,10 @@ pub(crate) fn work(
     args: &[String],
     input: &mut dyn Read,
 ) -> Result<String, CommandError> {
-    if args.first().is_some_and(|verb| verb == "held-names") {
-        return held(open, args);
+    match args.first().map(String::as_str) {
+        Some("held-names") => return held(open, args),
+        Some("release-name") => return release(open, args),
+        _ => {}
     }
     let args = arguments(args, &PARAMETERS).ok_or(CommandError::Usage)?;
     let failed = |problem: Problem| CommandError::Failed(problem_text(&problem));
@@ -74,9 +103,6 @@ pub(crate) fn work(
         (["delete", domain], None, _) => {
             let request = request(domain)?;
             json(&zones::delete(&(open.write)()?, &request).map_err(failed)?)
-        }
-        (["release-name", domain, name], None, _) => {
-            json(&held_names::release(&(open.write)()?, domain, name, &ctx).map_err(failed)?)
         }
         _ => Err(CommandError::Usage),
     }

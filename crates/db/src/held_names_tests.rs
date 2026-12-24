@@ -12,6 +12,7 @@ use crate::{NewSite, SiteCreation, SiteHost, SiteName};
 const NOW: i64 = 1_800_000_000_000;
 /// 90 days, written out a second time.
 const HOLD: i64 = 7_776_000_000;
+const APP: &str = "app.example.net";
 
 struct Scene {
     _dir: tempfile::TempDir,
@@ -72,7 +73,7 @@ impl Scene {
                 zone: &org(),
                 name: SiteName::Chosen(&Subdomain::parse(name).unwrap()),
                 visibility: Visibility::Internal,
-                app_host: "app.example.net",
+                app_host: APP,
             },
             &SiteHost::Session { user_id },
             &ctx(NOW, false),
@@ -94,9 +95,31 @@ impl Scene {
             after: after.map(str::to_owned),
             limit,
         };
-        let page = self.db.held_names(&org(), &query, now).unwrap().unwrap();
+        let page = self.db.held_names(&org(), &query, APP, now);
+        let page = page.unwrap().unwrap();
         let names = page.names.into_iter().map(|hold| hold.name).collect();
         (names, page.next)
+    }
+
+    fn answer(&self, name: &str, now: i64, dry_run: bool, former_app: bool) -> NameReleased {
+        let release = NameRelease {
+            zone: &org(),
+            name,
+            app_host: APP,
+            former_app,
+        };
+        self.db.release_name(&release, &ctx(now, dry_run)).unwrap()
+    }
+
+    /// Releases a name that belongs to no former address of the app.
+    fn release(&self, name: &str, now: i64, dry_run: bool) -> Option<OwnedHold> {
+        match self.answer(name, now, dry_run, false) {
+            NameReleased::Released(hold) => Some(hold),
+            NameReleased::NotHeld => None,
+            NameReleased::FormerApp(_) | NameReleased::AppAddress(_) => {
+                panic!("an address of the app")
+            }
+        }
     }
 
     fn released(&self) -> Vec<(String, Option<String>)> {
@@ -131,10 +154,14 @@ fn the_held_names_of_a_zone_come_in_pages() {
     scene.put_zone("example.com");
     let query = HeldNameQuery::default();
     let com = Domain::parse("example.com").unwrap();
-    let page = scene.db.held_names(&com, &query, NOW).unwrap().unwrap();
+    let page = scene
+        .db
+        .held_names(&com, &query, APP, NOW)
+        .unwrap()
+        .unwrap();
     assert_eq!(page.names, []);
     let none = Domain::parse("example.net").unwrap();
-    assert_eq!(scene.db.held_names(&none, &query, NOW).unwrap(), None);
+    assert_eq!(scene.db.held_names(&none, &query, APP, NOW).unwrap(), None);
 }
 
 #[test]
@@ -148,13 +175,9 @@ fn a_released_name_is_free_for_everybody() {
         address: "garden.example.org".to_owned(),
         owner: Some("alice".to_owned()),
         held_until: NOW + HOLD,
+        former_app: Vec::new(),
     };
-    let release = |name: &str, now, dry_run| {
-        scene
-            .db
-            .release_name(&org(), name, &ctx(now, dry_run))
-            .unwrap()
-    };
+    let release = |name: &str, now, dry_run| scene.release(name, now, dry_run);
     // A dry run says the same and changes nothing.
     assert_eq!(release("garden", NOW, true).as_ref(), Some(&expected));
     assert!(!scene.create("garden", scene.bob));
@@ -175,8 +198,16 @@ fn a_released_name_is_free_for_everybody() {
     assert_eq!(release("roof", NOW, false), None);
     assert_eq!(release("shed", NOW + HOLD, false), None);
     let none = Domain::parse("example.net").unwrap();
-    let elsewhere = scene.db.release_name(&none, "shed", &ctx(NOW, false));
-    assert_eq!(elsewhere.unwrap(), None);
+    let elsewhere = NameRelease {
+        zone: &none,
+        name: "shed",
+        app_host: APP,
+        former_app: false,
+    };
+    assert_eq!(
+        scene.db.release_name(&elsewhere, &ctx(NOW, false)).unwrap(),
+        NameReleased::NotHeld
+    );
     assert_eq!(scene.released().len(), 1);
 }
 
@@ -184,19 +215,29 @@ fn a_released_name_is_free_for_everybody() {
 #[test]
 fn the_name_of_a_deleted_account_can_be_released() {
     let scene = Scene::new();
+    // One site is gone before the account, the other goes with it.
     scene.hold("garden");
+    assert!(scene.create("shed", scene.alice));
     let login = stuffcloud_core::account::Login::parse("alice").unwrap();
     let _ = scene
         .db
         .delete_person(&login, None, &Preconditions::default(), &ctx(NOW, false))
         .unwrap();
-    let released = scene
-        .db
-        .release_name(&org(), "garden", &ctx(NOW, false))
-        .unwrap()
-        .unwrap();
-    assert_eq!(released.owner, None);
-    assert!(scene.create("garden", scene.bob));
+    assert_eq!(scene.page(None, 9, NOW).0, ["garden", "shed"]);
+    for name in ["garden", "shed"] {
+        assert!(!scene.create(name, scene.bob));
+        let released = scene.release(name, NOW, false).unwrap();
+        assert_eq!(released.owner, None);
+        assert!(scene.create(name, scene.bob));
+    }
+    let actor = Some("user:1/session".to_owned());
+    assert_eq!(
+        scene.released(),
+        [
+            ("garden.example.org".to_owned(), actor.clone()),
+            ("shed.example.org".to_owned(), actor)
+        ]
+    );
 }
 
 #[test]
@@ -214,4 +255,181 @@ fn a_site_base_finds_the_held_name_it_is_or_lies_below() {
     for other in ["example.org", "shed.example.org", "garden.example.com"] {
         assert_eq!(at(other, NOW), None, "{other}");
     }
+}
+
+/// SF53: a former address of the app is on the list and can be released, but only on purpose.
+#[test]
+fn a_former_address_of_the_app_needs_a_confirmation() {
+    let scene = Scene::new();
+    let hold = |host: &str, now| scene.db.hold_app_address(host, now).unwrap();
+    scene.hold("garden");
+    scene.hold("old");
+    hold("old.example.org", NOW);
+    hold("deep.old.example.org", NOW + 1);
+    hold("shed.example.org", NOW + 2);
+    hold(APP, NOW + 3);
+    let old = OwnedHold {
+        name: "old".to_owned(),
+        address: "old.example.org".to_owned(),
+        owner: Some("alice".to_owned()),
+        held_until: NOW + 2 + HOLD,
+        former_app: vec![
+            "deep.old.example.org".to_owned(),
+            "old.example.org".to_owned(),
+        ],
+    };
+    let shed = OwnedHold {
+        name: "shed".to_owned(),
+        address: "shed.example.org".to_owned(),
+        owner: None,
+        held_until: NOW + 3 + HOLD,
+        former_app: vec!["shed.example.org".to_owned()],
+    };
+    let page = |after: Option<&str>, limit, now| {
+        let query = HeldNameQuery {
+            after: after.map(str::to_owned),
+            limit,
+        };
+        let page = scene.db.held_names(&org(), &query, APP, now).unwrap();
+        page.unwrap()
+    };
+    let all = page(None, 50, NOW + 3);
+    assert_eq!(all.next, None);
+    assert_eq!(all.names[1..], [old.clone(), shed.clone()]);
+    assert_eq!(all.names[0].former_app, Vec::<String>::new());
+    // The two sorts of holds are one list, also from page to page.
+    let first = page(None, 1, NOW + 3);
+    assert_eq!(
+        (first.names.len(), first.next.as_deref()),
+        (1, Some("garden"))
+    );
+    let second = page(Some("garden"), 1, NOW + 3);
+    assert_eq!(
+        (second.names, second.next.as_deref()),
+        (vec![old.clone()], Some("old"))
+    );
+    let third = page(Some("old"), 1, NOW + 3);
+    assert_eq!((third.names, third.next), (vec![shed.clone()], None));
+
+    let rows = scene.db.audit_log().unwrap().len();
+    for dry_run in [true, false] {
+        assert_eq!(
+            scene.answer("old", NOW + 3, dry_run, false),
+            NameReleased::FormerApp(old.former_app.clone())
+        );
+    }
+    assert_eq!(
+        scene.answer("old", NOW + 3, true, true),
+        NameReleased::Released(old.clone())
+    );
+    assert_eq!(scene.db.audit_log().unwrap().len(), rows);
+    assert!(!scene.create("old", scene.bob));
+    assert_eq!(
+        scene.answer("old", NOW + 3, false, true),
+        NameReleased::Released(old)
+    );
+    let log = scene.db.audit_log().unwrap();
+    let new: Vec<_> = log[rows..]
+        .iter()
+        .map(|row| (row.kind.as_str(), row.action.as_str(), row.key.as_str()))
+        .collect();
+    assert_eq!(
+        new,
+        [
+            ("site-name", "released", "old.example.org"),
+            ("app-address", "released", "deep.old.example.org"),
+            ("app-address", "released", "old.example.org"),
+        ]
+    );
+    assert!(scene.create("old", scene.bob));
+    // Without a deleted site behind it, one row.
+    assert!(!scene.create("shed", scene.bob));
+    assert_eq!(
+        scene.answer("shed", NOW + 3, false, true),
+        NameReleased::Released(shed)
+    );
+    assert_eq!(scene.db.audit_log().unwrap().len(), rows + 5);
+    assert_eq!(
+        scene.answer("shed", NOW + 3, false, true),
+        NameReleased::NotHeld
+    );
+    assert_eq!(
+        scene.db.former_app_hosts(APP, NOW + 3).unwrap(),
+        Vec::<String>::new()
+    );
+    // The confirmation does no harm where it is not needed.
+    assert!(matches!(
+        scene.answer("garden", NOW + 3, false, true),
+        NameReleased::Released(_)
+    ));
+}
+
+/// The hold of a former address ends by itself, and then it is on no list.
+#[test]
+fn a_former_address_is_listed_until_its_end() {
+    let scene = Scene::new();
+    scene.db.hold_app_address("old.example.org", NOW).unwrap();
+    scene.db.hold_app_address(APP, NOW + 1).unwrap();
+    assert_eq!(scene.page(None, 9, NOW + HOLD).0, ["old"]);
+    assert_eq!(scene.page(None, 9, NOW + 1 + HOLD).0, Vec::<String>::new());
+    assert_eq!(
+        scene.answer("old", NOW + 1 + HOLD, false, true),
+        NameReleased::NotHeld
+    );
+}
+
+/// The address the app has is never released: not the one of the caller, nor the one that was in use last, which
+/// is another one when a host command runs with a new configuration before the app does.
+#[test]
+fn the_address_of_the_app_is_never_released() {
+    let scene = Scene::new();
+    scene.hold("lodge");
+    scene.hold("harbour");
+    scene.db.hold_app_address("old.example.org", NOW).unwrap();
+    scene.db.hold_app_address("a.old.example.org", NOW).unwrap();
+    scene
+        .db
+        .hold_app_address("a.lodge.example.org", NOW)
+        .unwrap();
+    let answer = |name, host| {
+        let release = NameRelease {
+            zone: &org(),
+            name,
+            app_host: host,
+            former_app: true,
+        };
+        scene.db.release_name(&release, &ctx(NOW, false)).unwrap()
+    };
+    let used = |host: &str| NameReleased::AppAddress(host.to_owned());
+    for host in ["a.lodge.example.org", "harbour.example.org"] {
+        assert_eq!(answer("lodge", host), used("a.lodge.example.org"));
+    }
+    assert_eq!(
+        answer("harbour", "harbour.example.org"),
+        used("harbour.example.org")
+    );
+    // A parent of the present address is needed as well, also when the app was there before.
+    let query = HeldNameQuery::default();
+    let page = scene
+        .db
+        .held_names(&org(), &query, "b.old.example.org", NOW);
+    let names: Vec<_> = page.unwrap().unwrap().names;
+    let names: Vec<_> = names.iter().map(|hold| hold.name.as_str()).collect();
+    assert_eq!(names, ["harbour", "lodge"]);
+    assert_eq!(
+        answer("old", "b.old.example.org"),
+        used("b.old.example.org")
+    );
+    // The end of the hold is no matter for the address in use: the app may have been off for long.
+    let release = NameRelease {
+        zone: &org(),
+        name: "lodge",
+        app_host: APP,
+        former_app: true,
+    };
+    let later = ctx(NOW + 2 * HOLD, false);
+    assert_eq!(
+        scene.db.release_name(&release, &later).unwrap(),
+        used("a.lodge.example.org")
+    );
 }

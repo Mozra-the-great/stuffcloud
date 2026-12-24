@@ -10,6 +10,7 @@ import {
 } from '../account/desk/lists.ts';
 import { tokenOf, type ApiToken } from '../account/tokens/tokens.ts';
 import { ROLES, type Role } from './resources.ts';
+import { strandedOf, type Stranded } from './zones.ts';
 
 /** Service accounts (#39, SPEC 10.4): accounts of programs, with tokens and without a password. */
 
@@ -47,8 +48,6 @@ export function readServiceAccounts(session: SessionStore): Promise<ListResult<S
   );
 }
 
-type Written = { readonly kind: 'done' } | Stop;
-
 /** A new or another role, and the tokens that are revoked with it (after a dry run: that would be). */
 export interface RoleGiven {
   readonly kind: 'done';
@@ -84,15 +83,20 @@ export async function putServiceAccount(
     : { kind: 'done', tokens, woken };
 }
 
-/** Deletes the account and with it every token it has. */
+/** Deletes the account and with it every token it has, unless it has sites (SF50). `dryRun` only asks. */
 export async function deleteServiceAccount(
   session: SessionStore,
   { login, etag }: ServiceAccount,
-): Promise<Written> {
+  dryRun: boolean,
+): Promise<{ readonly kind: 'done' } | Stranded | Stop> {
   const reply = await session.write((client) =>
     client.DELETE('/api/v1/admin/service-accounts/{login}', {
-      params: { path: { login }, header: { 'If-Match': etag } },
+      params: {
+        path: { login },
+        header: { 'If-Match': etag },
+        ...(dryRun ? { query: { dry_run: true } } : {}),
+      },
     }),
   );
-  return isRecord(reply?.data) ? { kind: 'done' } : stopOf(reply);
+  return isRecord(reply?.data) ? { kind: 'done' } : (strandedOf(reply) ?? stopOf(reply));
 }

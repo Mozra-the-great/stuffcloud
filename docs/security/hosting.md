@@ -142,7 +142,7 @@ A name is refused when **any** layer has it. The check runs on create, on rename
 | Built in | `core::subdomain::RESERVED` | A release |
 | Instance-wide | Settings group `reserved-names` | Admin |
 | Per zone | `reserved_names` of the zone | Admin |
-| Derived | App address, its former addresses (90 days after the last use) and other site bases, computed at runtime | Nobody; shown in the zone's `meta` |
+| Derived | App address, its former addresses (90 days after the last use) and other site bases, computed at runtime | Nobody; shown in the zone's `meta`. An admin can release a former address of the app after a warning (audited) |
 
 The derived label is the label **directly below the site base** on the way to the other name:
 

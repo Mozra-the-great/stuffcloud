@@ -180,8 +180,12 @@
       : FORMAT_INFO[format].lossy,
   );
 
-  /** What kern's number field says by itself, in the language of the page; kern fills in `{min}` and `{max}`. */
+  /**
+   * What kern's number field says by itself, and how it reads and shows numbers: in the language of the page, else it
+   * would take the browser's (#474). kern fills in `{min}` and `{max}`.
+   */
   const numberTexts = $derived({
+    locale: i18n.locale,
     decrementLabel: t('imgedit.number.less'),
     incrementLabel: t('imgedit.number.more'),
     invalidText: t('imgedit.number.invalid'),

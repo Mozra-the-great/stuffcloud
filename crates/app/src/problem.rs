@@ -82,6 +82,8 @@ pub enum ProblemKind {
     SecretNeedsReentry,
     /// 409: sites are in the way of the change; the answer lists them (H-02).
     StrandedSites,
+    /// 409: the name is a former address of the app, and the request did not confirm that it goes (SF53).
+    FormerAppAddress,
     /// 405: the route exists but not with this method.
     MethodNotAllowed,
     /// 412: an `If-Match` / `If-None-Match` precondition failed.
@@ -134,7 +136,8 @@ impl ProblemKind {
             | Self::LastSecondFactor
             | Self::SecretsNotConfigured
             | Self::SecretNeedsReentry
-            | Self::StrandedSites => StatusCode::CONFLICT,
+            | Self::StrandedSites
+            | Self::FormerAppAddress => StatusCode::CONFLICT,
             Self::TooManyRequests => StatusCode::TOO_MANY_REQUESTS,
             Self::MethodNotAllowed => StatusCode::METHOD_NOT_ALLOWED,
             Self::PreconditionFailed => StatusCode::PRECONDITION_FAILED,
@@ -177,6 +180,7 @@ impl ProblemKind {
             Self::SecretsNotConfigured => Some("secrets-not-configured"),
             Self::SecretNeedsReentry => Some("secret-needs-reentry"),
             Self::StrandedSites => Some("stranded-sites"),
+            Self::FormerAppAddress => Some("former-app-address"),
             Self::TooManyRequests => Some("too-many-requests"),
             Self::Forbidden => Some("forbidden"),
             Self::StepUpRequired => Some("step-up-required"),
@@ -230,6 +234,7 @@ impl ProblemKind {
             Self::SecretsNotConfigured => "Secrets not configured",
             Self::SecretNeedsReentry => "Secret has to be entered again",
             Self::StrandedSites => "Sites in the way",
+            Self::FormerAppAddress => "Former address of the app",
             Self::TooManyRequests => "Too many requests",
             Self::Forbidden => "Forbidden",
             Self::StepUpRequired => "Step-up required",
@@ -550,7 +555,7 @@ mod tests {
 
     use super::*;
 
-    const ALL: [ProblemKind; 37] = [
+    const ALL: [ProblemKind; 38] = [
         ProblemKind::BadRequest,
         ProblemKind::MalformedBody,
         ProblemKind::Unauthenticated,
@@ -575,6 +580,7 @@ mod tests {
         ProblemKind::SecretsNotConfigured,
         ProblemKind::SecretNeedsReentry,
         ProblemKind::StrandedSites,
+        ProblemKind::FormerAppAddress,
         ProblemKind::MethodNotAllowed,
         ProblemKind::PreconditionFailed,
         ProblemKind::PreconditionRequired,
@@ -655,6 +661,7 @@ mod tests {
                     t("secret-needs-reentry")
                 ),
                 (409, "Sites in the way", t("stranded-sites")),
+                (409, "Former address of the app", t("former-app-address")),
                 (405, "Method not allowed", t("method-not-allowed")),
                 (412, "Precondition failed", t("precondition-failed")),
                 (428, "Precondition required", t("precondition-required")),

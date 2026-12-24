@@ -457,6 +457,18 @@ async fn only_admins_and_their_tokens_get_to_zones() {
 }
 
 impl Scene {
+    /// What was released, from the audit log: kind and key.
+    fn releases(&self) -> Vec<String> {
+        let actor = format!("user:{}/session", self.admin.session.user.id);
+        let log = self.app.db.audit_log().unwrap().into_iter();
+        log.filter(|row| row.action == "released")
+            .map(|row| {
+                assert_eq!(row.actor.as_ref(), Some(&actor));
+                format!("{} {}", row.kind, row.key)
+            })
+            .collect()
+    }
+
     /// Makes the site `name` of `alice` in the zone `domain` and deletes it.
     fn held(&self, domain: &str, name: &str) {
         self.site(domain, name, Visibility::Internal);
@@ -642,4 +654,131 @@ async fn an_unreadable_list_of_names_can_be_replaced() {
     let put = send(Method::PUT, "", Some(&listed)).await;
     assert_eq!(put.status, 201, "{}", put.text());
     assert_eq!(scene.get(path).await.json()["names"], listed["names"]);
+}
+
+/// SF50: the names a deleted account leaves are listed without an owner, and an admin can release them too.
+#[tokio::test]
+async fn an_admin_releases_the_name_of_a_deleted_account() {
+    let scene = Scene::new();
+    let _zone = scene.put_ok(ORG, &json!({})).await;
+    scene.site("example.org", "garden", Visibility::Internal);
+    let gone = scene.delete("/api/v1/admin/users/alice").await;
+    assert_eq!(gone.status, 200, "{}", gone.text());
+    let held = scene.get(&format!("{ORG}/held-names")).await.json();
+    let entry = &held["held_names"][0];
+    assert_eq!(entry["address"], "garden.example.org");
+    assert_eq!(entry.get("owner"), None);
+    let released = scene.delete(&format!("{ORG}/held-names/garden")).await;
+    assert_eq!(released.status, 200, "{}", released.text());
+    assert_eq!(&released.json()["released"], entry);
+    assert_eq!(scene.releases(), ["site-name garden.example.org"]);
+    assert_eq!(
+        scene.get(&format!("{ORG}/held-names")).await.json(),
+        json!({"held_names": []})
+    );
+}
+
+/// SF50: a service account is not deleted while it has sites; the answer lists them, also in a dry run.
+#[tokio::test]
+async fn a_service_account_with_sites_is_not_deleted() {
+    const DEPLOY: &str = "/api/v1/admin/service-accounts/deploy";
+    let scene = Scene::new();
+    let _zone = scene.put_ok(ORG, &json!({})).await;
+    let db = &scene.app.db;
+    let login = stuffcloud_core::account::Login::parse("deploy").unwrap();
+    let ctx = WriteContext {
+        now: EPOCH,
+        actor: None,
+        dry_run: false,
+    };
+    let none = stuffcloud_db::Preconditions::default();
+    let _ = db
+        .put_service_account(&login, Role::User, &none, &ctx)
+        .unwrap();
+    let scopes = stuffcloud_core::scope::Scopes::parse(["sites:write"]).unwrap();
+    let zone = Domain::parse("example.org").unwrap();
+    let name = Subdomain::parse("garden").unwrap();
+    let created = db
+        .create_site(
+            &NewSite {
+                zone: &zone,
+                name: SiteName::Chosen(&name),
+                visibility: Visibility::Internal,
+                app_host: "app.example.com",
+            },
+            &SiteHost::Token {
+                user_id: db.service_account(&login).unwrap().unwrap().id,
+                scopes: &scopes,
+            },
+            &ctx,
+        )
+        .unwrap();
+    assert!(matches!(created, SiteCreation::Created { .. }));
+    for path in [format!("{DEPLOY}?dry_run=true"), DEPLOY.to_owned()] {
+        let refused = scene.delete(&path).await;
+        assert_eq!(
+            refused.problem(409, "stranded-sites")["affected_sites"],
+            json!({
+                "total": 1,
+                "sites": [{
+                    "address": "garden.example.org",
+                    "zone": "example.org",
+                    "name": "garden",
+                    "visibility": "internal",
+                    "reason": "account_deleted",
+                }],
+            })
+        );
+    }
+    assert_eq!(scene.get(DEPLOY).await.status, 200);
+    let _ = db.delete_site(&zone, &name, &ctx).unwrap().unwrap();
+    assert_eq!(scene.delete(DEPLOY).await.status, 200);
+    scene.get(DEPLOY).await.assert_problem(404, "not-found");
+}
+
+/// SF53: a former address of the app is released like a held name, but only with a confirmation of its own; the address
+/// it has now never.
+#[tokio::test]
+async fn an_admin_releases_a_former_address_of_the_app_on_purpose() {
+    let scene = Scene::new();
+    let _zone = scene.put_ok(ORG, &json!({})).await;
+    let _zone = scene.put_ok(COM, &json!({})).await;
+    let db = &scene.app.db;
+    db.hold_app_address("old.example.org", EPOCH).unwrap();
+    db.hold_app_address("app.example.com", EPOCH).unwrap();
+    let old = format!("{ORG}/held-names/old");
+    let held = scene.get(&format!("{ORG}/held-names")).await.json();
+    let entry = &held["held_names"][0];
+    assert_eq!(entry["former_app"], json!(["old.example.org"]));
+    assert_eq!(entry.get("owner"), None);
+    for query in ["", "?dry_run=true", "?former_app=false"] {
+        let refused = scene.delete(&format!("{old}{query}")).await;
+        let problem = refused.problem(409, "former-app-address");
+        let detail = problem["detail"].as_str().unwrap();
+        assert!(
+            detail.contains("saved passwords of the old app"),
+            "{detail}"
+        );
+    }
+    let dry = scene
+        .delete(&format!("{old}?former_app=true&dry_run=true"))
+        .await;
+    assert_eq!(dry.json(), json!({"dry_run": true, "released": entry}));
+    assert_eq!(scene.releases(), [""; 0]);
+    let done = scene.delete(&format!("{old}?former_app=true")).await;
+    assert_eq!(done.json(), json!({"dry_run": false, "released": entry}));
+    assert_eq!(scene.releases(), ["app-address old.example.org"]);
+    let meta = &scene.get(ORG).await.json()["meta"];
+    assert_eq!(meta["derived_names"], json!([]));
+
+    let own = format!("{COM}/held-names/app?former_app=true");
+    let refused = scene.delete(&own).await;
+    assert_eq!(
+        refused.problem(409, "conflict")["detail"],
+        "this app is at app.example.com; the address it has is never released"
+    );
+    scene
+        .delete(&format!("{old}?former=true"))
+        .await
+        .assert_problem(400, "bad-request");
 }

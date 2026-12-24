@@ -158,6 +158,7 @@ const REASON_TEXTS: Readonly<Record<StrandingReason, readonly [why: ZonesKey, wa
   nested_zone: ['zones.why.nested', 'zones.way.nested'],
   zone_deleted: ['zones.why.deleted', 'zones.way.deleted'],
   app_address: ['zones.why.app', 'zones.way.app'],
+  account_deleted: ['zones.why.account', 'zones.way.account'],
 };
 
 /** What the change would do to the site. */
@@ -183,8 +184,8 @@ function siteOf({
     : undefined;
 }
 
-/** Why a write changed nothing; a list of sites that is not understood is no list. */
-function refusedOf(reply: Reply | undefined): StillServed | Stranded | Stop {
+/** The sites in the way of a write; a list that is not understood is no list. */
+export function strandedOf(reply: Reply | undefined): Stranded | undefined {
   const error = reply?.error;
   const affected =
     isProblem(error, 'stranded-sites') && isRecord(error) ? error['affected_sites'] : undefined;
@@ -195,7 +196,12 @@ function refusedOf(reply: Reply | undefined): StillServed | Stranded | Stop {
       return { kind: 'stranded', total, sites };
     }
   }
-  return stillServedOf(reply) ?? stopOf(reply);
+  return undefined;
+}
+
+/** Why a write did not simply succeed. */
+function refusedOf(reply: Reply | undefined): StillServed | Stranded | Stop {
+  return strandedOf(reply) ?? stillServedOf(reply) ?? stopOf(reply);
 }
 
 /** Creates the zone, or replaces the settings of `base`, the version the visitor has seen. `dryRun` only asks. */

@@ -234,10 +234,7 @@ fn a_draft_has_no_route_and_the_old_version_keeps_its_own() {
     assert_eq!(site.version.unwrap().draft, first);
     assert!(db.note_draft_usage(id, &first, &USAGE, NOW).unwrap());
     let site = done(db.begin_publish(id, &first, WEEK, &scene.alice, &ctx(NOW)));
-    assert_eq!(
-        (site.state, site.expires_at),
-        (SiteState::Draft, Some(NOW + 7 * DAY))
-    );
+    assert_eq!((site.state, site.expires_at), (SiteState::Draft, None));
     // The store has it in its place by now.
     assert!(scene.routes().is_empty());
     let site = done(db.finish_publish(id, &first, &USAGE, &ctx(NOW + 5)));
@@ -245,6 +242,7 @@ fn a_draft_has_no_route_and_the_old_version_keeps_its_own() {
         (site.state, site.usage, site.version.as_ref()),
         (SiteState::Published, USAGE, None)
     );
+    assert_eq!(site.expires_at, Some(NOW + 7 * DAY));
     assert_eq!(site.first_published_at, Some(NOW + 5));
     assert_eq!(scene.routes(), route);
 
@@ -616,7 +614,10 @@ fn a_site_goes_down_and_up() {
     let site = done(db.take_site_down(id, &ctx(NOW)));
     assert_eq!(
         site.life().version,
-        Some(Version::Publishing { goes_online: false })
+        Some(Version::Publishing {
+            goes_online: false,
+            end: None
+        })
     );
     let site = done(db.finish_publish(id, &draft(70), &USAGE, &ctx(NOW)));
     assert_eq!(site.state, SiteState::Unpublished);
@@ -956,6 +957,80 @@ fn the_settings_and_the_account_bound_a_lifetime() {
         [site.id],
     );
     assert!(forced.is_err());
+}
+
+/// The property test of core found it: an expired site whose publish with a new end failed had that end and was
+/// deleted after the grace all the same, though its row said never.
+#[test]
+fn a_failed_publish_leaves_an_expired_site_its_end() {
+    let scene = Scene::new();
+    let db = &scene.db;
+    let id = scene.published("garden", Preset::Day);
+    let end = NOW + DAY;
+    assert_eq!(scene.settle(end), (1, 0));
+    let now = ctx(end);
+    for (number, preset, new_end) in [
+        (71, Preset::Permanent, End::Never),
+        (72, Preset::Week, End::At(end + 7 * DAY)),
+    ] {
+        let one = draft(number);
+        let new = Some(Lifetime::Preset(preset));
+        let _site = done(db.start_version(id, &one, &scene.alice, &now));
+        let begun = done(db.begin_publish(id, &one, new, &scene.alice, &now));
+        assert_eq!(
+            (begun.state, begun.expires_at),
+            (SiteState::Expired, Some(end))
+        );
+        assert_eq!(
+            begun.life().version,
+            Some(Version::Publishing {
+                goes_online: true,
+                end: Some(new_end)
+            })
+        );
+        let failed = done(db.fail_publish(id, &one, &now));
+        assert_eq!(
+            (failed.state, failed.expires_at),
+            (SiteState::Expired, Some(end))
+        );
+        assert_eq!(failed.life().version, Some(Version::Draft));
+        assert!(failed.grace_from.is_some() && scene.routes().is_empty());
+        let _site = done(db.drop_version(id, &now));
+    }
+    // With the version it comes back, and the table takes no grace without an end.
+    let site = scene.publish(id, 73, Some(Lifetime::Preset(Preset::Permanent)), end);
+    assert_eq!(
+        (site.state, site.expires_at, site.grace_from),
+        (SiteState::Published, None, None)
+    );
+    let forced = db.lock().unwrap().execute(
+        "UPDATE sites SET state = 'expired', grace_from = 1 WHERE id = ?1",
+        [id],
+    );
+    assert!(forced.is_err());
+}
+
+/// An end that somebody sets while a version is published counts. Without one the old version ends by its own end, and the
+/// new one comes with its own.
+#[test]
+fn an_end_set_during_a_publish_counts() {
+    let scene = Scene::new();
+    let db = &scene.db;
+    let id = scene.published("garden", Preset::Hour);
+    let _site = done(db.start_version(id, &draft(80), &scene.alice, &ctx(NOW)));
+    let _site = done(db.begin_publish(id, &draft(80), WEEK, &scene.alice, &ctx(NOW)));
+    let day = Lifetime::Preset(Preset::Day);
+    let _site = done(db.set_lifetime(id, day, &scene.alice, &ctx(NOW)));
+    let site = done(db.finish_publish(id, &draft(80), &USAGE, &ctx(NOW)));
+    assert_eq!(site.expires_at, Some(NOW + DAY));
+    let _site = done(db.start_version(id, &draft(81), &scene.alice, &ctx(NOW)));
+    let _site = done(db.begin_publish(id, &draft(81), WEEK, &scene.alice, &ctx(NOW)));
+    assert_eq!(scene.settle(NOW + DAY), (1, 0));
+    let site = done(db.finish_publish(id, &draft(81), &USAGE, &ctx(NOW + DAY)));
+    assert_eq!(
+        (site.state, site.expires_at),
+        (SiteState::Published, Some(NOW + 7 * DAY))
+    );
 }
 
 /// A publish that is cut off and finished after the end of the site brings nothing online.

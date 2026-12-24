@@ -7,8 +7,12 @@ const AT: Moment = Moment {
     now: NOW,
     grace: 500,
 };
-const ONLINE: Version = Version::Publishing { goes_online: true };
-const OFFLINE: Version = Version::Publishing { goes_online: false };
+const ONLINE: Version = publishing(true, None);
+const OFFLINE: Version = publishing(false, None);
+
+const fn publishing(goes_online: bool, end: Option<End>) -> Version {
+    Version::Publishing { goes_online, end }
+}
 
 const fn life(state: SiteState, expires_at: Option<i64>, grace_from: Option<i64>) -> Life {
     Life {
@@ -130,16 +134,15 @@ fn a_publish_begins_with_an_end() {
         for passed in [NOW - 1, NOW] {
             assert_eq!(begin(draft, Some(End::At(passed))), Err(Refusal::EndPassed));
         }
-        // The grace of an expired site starts anew, the other sites are not over any more.
-        let grace_from = (life == EXPIRED).then_some(AT.grace);
+        // The site stays as it is, with the end it had. Only a grace that has begun starts anew.
+        let grace_from = life.grace_from.map(|_before| AT.grace);
         for end in [End::Never, End::At(NOW + 1)] {
             assert_eq!(
                 begin(draft, Some(end)),
                 Ok(Life {
-                    state: life.state,
-                    expires_at: end.millis(),
                     grace_from,
-                    version: Some(ONLINE),
+                    version: Some(publishing(true, Some(end))),
+                    ..life
                 })
             );
         }
@@ -183,6 +186,83 @@ fn a_finished_publish_puts_the_site_up() {
         assert_eq!(finish(before, ONLINE), over(SiteState::Expired));
         assert_eq!(finish(before, OFFLINE), over(SiteState::Unpublished));
     }
+}
+
+/// The end that was chosen with the version comes with it, whatever end the site had.
+#[test]
+fn a_finished_publish_brings_its_end() {
+    for before in ALL {
+        for (goes_online, state) in [
+            (true, SiteState::Published),
+            (false, SiteState::Unpublished),
+        ] {
+            for end in [End::Never, End::At(NOW + 1)] {
+                assert_eq!(
+                    with(before, publishing(goes_online, Some(end)))
+                        .after(Event::FinishPublish, AT),
+                    Ok(life(state, end.millis(), None))
+                );
+            }
+        }
+        // It has passed since.
+        let late = with(before, publishing(true, Some(End::At(NOW))));
+        assert_eq!(
+            late.after(Event::FinishPublish, AT),
+            Ok(life(SiteState::Expired, Some(NOW), Some(AT.grace)))
+        );
+    }
+}
+
+/// Found by `no_sequence_of_events_breaks_a_life`: the new end was the end of the site from the begin on, so an expired
+/// site had none, or one in the future, while its grace ran. After a failed publish it was deleted all the same.
+#[test]
+fn a_publish_of_an_expired_site_changes_its_end_only_when_it_is_finished() {
+    for end in [End::Never, End::At(NOW + 1)] {
+        let begun = with(EXPIRED, Version::Draft)
+            .after(Event::BeginPublish { end: Some(end) }, AT)
+            .unwrap();
+        assert_eq!(
+            (begun.state, begun.expires_at, begun.grace_from),
+            (SiteState::Expired, EXPIRED.expires_at, Some(AT.grace))
+        );
+        let failed = begun.after(Event::FailPublish, AT).unwrap();
+        assert_eq!(failed.expires_at, EXPIRED.expires_at);
+        assert_eq!(
+            begun.after(Event::FinishPublish, AT),
+            Ok(life(SiteState::Published, end.millis(), None))
+        );
+    }
+}
+
+/// Every step of somebody while a version with an end of its own is published.
+#[test]
+fn the_end_of_a_version_survives_all_but_a_newer_one() {
+    let own = Some(End::At(NOW + 9));
+    let (up, down) = (publishing(true, own), publishing(false, own));
+    let after = |life: Life, event| life.after(event, AT);
+    assert_eq!(
+        after(with(PUBLISHED, up), Event::TakeDown),
+        Ok(with(UNPUBLISHED, down))
+    );
+    assert_eq!(
+        after(with(UNPUBLISHED, down), Event::PutUp),
+        Ok(with(PUBLISHED, up))
+    );
+    for (before, version, state) in [
+        (PUBLISHED, up, SiteState::Published),
+        (UNPUBLISHED, down, SiteState::Unpublished),
+        (EXPIRED, up, SiteState::Published),
+    ] {
+        let goes_online = version == up;
+        assert_eq!(
+            after(with(before, version), Event::SetEnd(End::Never)),
+            Ok(with(life(state, None, None), publishing(goes_online, None)))
+        );
+    }
+    assert_eq!(
+        after(with(PUBLISHED, Version::Draft), Event::SetEnd(End::Never)),
+        Ok(with(PERMANENT, Version::Draft))
+    );
 }
 
 #[test]

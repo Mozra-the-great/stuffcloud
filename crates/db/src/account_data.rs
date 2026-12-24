@@ -316,6 +316,9 @@ pub const TABLES: &[StoredTable] = &[
             ("draft", Internal),
             ("state", Internal),
             ("goes_online", Internal),
+            // The end that the site gets in a moment, when this version is in its place.
+            ("sets_end", Internal),
+            ("ends_at", Internal),
             ("bytes", Shown),
             ("files", Shown),
             ("folders", Shown),

@@ -36,7 +36,8 @@
    it. The row has the id of the draft, written before the store makes it.
 3. **The intention is written first.**
    - *Publish*: the version becomes `publishing`, then the store publishes, then the site is `published`. After a crash the publish is repeated for each version
-     that is `publishing`. Only there a missing draft means "done".
+     that is `publishing`. Only there a missing draft means "done". An end that was chosen with the version is written with it and is the end of the site
+     only when the publish is finished, so one that fails leaves the site as it was. An end that somebody sets meanwhile counts instead.
    - *Delete*: the row of the site goes, and its files are written down in `site_removals` in the same transaction. The entry stays until the store has
      deleted them: first the draft, then the site, so that a publish that is still running can bring nothing back.
    - Whoever takes a site offline while a version is published is heard: the version goes into its place, and the site stays offline.

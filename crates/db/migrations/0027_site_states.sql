@@ -14,7 +14,7 @@ ALTER TABLE sites ADD COLUMN expires_at INTEGER
 -- What the grace clock (`grace_clock_*` in `instance_state`, no time of day) showed when the site was over. It is
 -- deleted when that is long enough ago. NULL: it is not over.
 ALTER TABLE sites ADD COLUMN grace_from INTEGER
-    CHECK (grace_from IS NOT NULL OR state <> 'expired');
+    CHECK ((grace_from IS NOT NULL OR state <> 'expired') AND (grace_from IS NULL OR expires_at IS NOT NULL));
 
 -- What the published version uses, as the store counted it.
 ALTER TABLE sites ADD COLUMN bytes INTEGER NOT NULL DEFAULT 0 CHECK (bytes >= 0);
@@ -26,17 +26,22 @@ CREATE INDEX sites_by_grace ON sites (grace_from) WHERE grace_from IS NOT NULL;
 
 -- The version of a site that is on its way in, one at most. `draft` is its id in the store, written before the store
 -- makes it. 'publishing' is written right before the publish in the store; `goes_online` is cleared by whoever takes
--- the site offline meanwhile. RESTRICT: a site cannot go before its draft is written down in `site_removals`.
+-- the site offline meanwhile. With `sets_end` the site gets the end `ends_at` when the publish is finished (NULL: never);
+-- until then it has its own. RESTRICT: a site cannot go before its draft is written down in `site_removals`.
 CREATE TABLE site_drafts (
     site_id      INTEGER PRIMARY KEY REFERENCES sites (id) ON DELETE RESTRICT,
     draft        TEXT    NOT NULL UNIQUE CHECK (length(draft) = 32 AND draft NOT GLOB '*[^0-9a-f]*'),
     state        TEXT    NOT NULL CHECK (state IN ('draft', 'publishing')),
     goes_online  INTEGER NOT NULL DEFAULT 1 CHECK (goes_online IN (0, 1)),
+    sets_end     INTEGER NOT NULL DEFAULT 0 CHECK (sets_end IN (0, 1)),
+    ends_at      INTEGER,
     bytes        INTEGER NOT NULL DEFAULT 0 CHECK (bytes >= 0),
     files        INTEGER NOT NULL DEFAULT 0 CHECK (files >= 0),
     folders      INTEGER NOT NULL DEFAULT 0 CHECK (folders >= 0),
     created_at   INTEGER NOT NULL,
-    updated_at   INTEGER NOT NULL
+    updated_at   INTEGER NOT NULL,
+    CHECK (sets_end = 0 OR state = 'publishing'),
+    CHECK (sets_end = 1 OR ends_at IS NULL)
 ) STRICT;
 
 -- Files that have to go: those of a deleted site (`site_base` and `name`), of a draft, or both. A row stays until the

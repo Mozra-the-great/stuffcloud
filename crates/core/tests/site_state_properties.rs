@@ -81,9 +81,19 @@ proptest! {
             if life.grace_from.is_some() {
                 prop_assert!(matches!(life.state, SiteState::Expired | SiteState::Unpublished));
             }
+            if life.grace_from.is_some() {
+                prop_assert!(life.expires_at.is_some());
+            }
+            // Until a version is published, nothing about it changes the site. A grace can start anew.
+            if let Event::StartVersion | Event::DropVersion | Event::BeginPublish { .. } | Event::FailPublish = event {
+                prop_assert_eq!((life.state, life.expires_at), (before.state, before.expires_at));
+                prop_assert_eq!(life.grace_from.is_some(), before.grace_from.is_some());
+            }
             // Only an end that has come takes a site offline without somebody.
             if before.is_served() && !life.is_served() && event != Event::TakeDown {
-                prop_assert!(before.expires_at.is_some_and(|end| end <= now));
+                // The end it has now: a version that is finished late brings its own.
+                prop_assert!(life.expires_at.is_some_and(|end| end <= now));
+                prop_assert!(life.expires_at == before.expires_at || event == Event::FinishPublish);
             }
             // After a look at the clock nothing is served that is over, and a second look changes nothing.
             let ticked = life.after(Event::Tick, at).unwrap();

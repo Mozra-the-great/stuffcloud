@@ -14,7 +14,7 @@
 
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use stuffcloud_core::hosting::{HostingDenial, Visibility};
-use stuffcloud_core::lifetime::{Lifetime, LifetimeError};
+use stuffcloud_core::lifetime::{End, Lifetime, LifetimeError};
 use stuffcloud_core::site_state::{Event, GraceClock, Life, Moment, Refusal, SiteState, Version};
 use stuffcloud_core::zone::Domain;
 
@@ -211,18 +211,24 @@ fn step(
     if after.version != before.version {
         let _rows = match after.version {
             None => tx.execute("DELETE FROM site_drafts WHERE site_id = ?1", [site.id])?,
-            Some(version) => tx.execute(
-                "UPDATE site_drafts SET state = ?2, goes_online = ?3, updated_at = ?4 WHERE site_id = ?1",
-                params![
-                    site.id,
-                    match version {
-                        Version::Draft => "draft",
-                        Version::Publishing { .. } => "publishing",
-                    },
-                    version != Version::Publishing { goes_online: false },
-                    ctx.now
-                ],
-            )?,
+            Some(version) => {
+                let (state, goes_online, end) = match version {
+                    Version::Draft => ("draft", true, None),
+                    Version::Publishing { goes_online, end } => ("publishing", goes_online, end),
+                };
+                tx.execute(
+                    "UPDATE site_drafts SET state = ?2, goes_online = ?3, sets_end = ?4, ends_at = ?5, updated_at = ?6
+                     WHERE site_id = ?1",
+                    params![
+                        site.id,
+                        state,
+                        goes_online,
+                        end.is_some(),
+                        end.and_then(End::millis),
+                        ctx.now
+                    ],
+                )?
+            }
         };
     }
     if let Some(action) = action(event, &before, &after) {
@@ -381,8 +387,9 @@ impl Database {
     /// task that goes on to [`Database::finish_publish`] or [`Database::fail_publish`] whatever becomes of the request
     /// (ADR 0049, addenda). The caller must be allowed to host there now, as with [`Database::start_version`].
     ///
-    /// `lifetime` gives the site a new end, counted from now; `None` keeps the one it has, which a site needs that was
-    /// never published or is over. The site has the new end from now on, also when the publish fails.
+    /// `lifetime` gives the site a new end, counted from now; `None` keeps the one it has, which is refused for a site
+    /// that was never published or is over. The site gets the new end with the version: a publish that fails leaves it
+    /// the old one. Whoever sets another end meanwhile ([`Database::set_lifetime`]) is heard.
     ///
     /// # Errors
     ///

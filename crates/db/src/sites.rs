@@ -21,7 +21,7 @@
 use rusqlite::{Connection, OptionalExtension, Params, Row, Transaction, params};
 use stuffcloud_core::body::{Writable, canonical, parse_stored, parse_writable};
 use stuffcloud_core::hosting::{HostingDenial, HostingGrant, Visibility, may_host};
-use stuffcloud_core::lifetime::Lifetimes;
+use stuffcloud_core::lifetime::{End, Lifetimes};
 use stuffcloud_core::policy::{Account, Subject};
 use stuffcloud_core::scope::Scopes;
 use stuffcloud_core::settings::{Quotas, ReservedNames};
@@ -336,7 +336,8 @@ const SELECT_SITE: &str =
     "SELECT s.id, z.dns_name, z.site_base, s.name, s.chosen, s.owner_id, s.visibility,
             s.created_at, s.updated_at, s.first_published_at, s.name_held_until, s.state, s.expires_at,
             s.grace_from, s.bytes, s.files, s.folders, d.draft, d.state = 'publishing', d.goes_online,
-            d.bytes, d.files, d.folders, d.created_at, d.updated_at
+            d.bytes, d.files, d.folders, d.created_at, d.updated_at,
+            d.sets_end, d.ends_at
      FROM sites s JOIN zones z ON z.id = s.zone_id LEFT JOIN site_drafts d ON d.site_id = s.id";
 
 struct RawSite {
@@ -381,6 +382,13 @@ fn version(row: &Row<'_>) -> rusqlite::Result<Option<SiteVersion>> {
         stage: if publishing {
             Version::Publishing {
                 goes_online: row.get(19)?,
+                end: row
+                    .get::<_, bool>(25)?
+                    .then(|| {
+                        row.get(26)
+                            .map(|at: Option<i64>| at.map_or(End::Never, End::At))
+                    })
+                    .transpose()?,
             }
         } else {
             Version::Draft

@@ -70,7 +70,7 @@ impl SiteState {
 }
 
 /// The version of a site that is on its way in. A site has one at most.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Version {
     /// Its files arrive. A missing draft in the store was never made.
     Draft,
@@ -78,6 +78,9 @@ pub enum Version {
     Publishing {
         /// Whether the site is online afterwards. Somebody who takes the site offline meanwhile clears it.
         goes_online: bool,
+        /// The end that the site gets with this version; `None`: it keeps its own. Until the publish is finished it
+        /// says nothing about the site, so one that fails leaves the site as it was.
+        end: Option<End>,
     },
 }
 
@@ -110,7 +113,7 @@ pub enum Event {
     StartVersion,
     /// Somebody drops the new version.
     DropVersion,
-    /// The publish of the new version begins. `end` is the new end of the site; `None` keeps the one it has.
+    /// The publish of the new version begins. `end` is the end of the site from its finish on; `None` keeps the one it has.
     BeginPublish {
         /// See above.
         end: Option<End>,
@@ -215,63 +218,58 @@ impl Life {
         }
     }
 
-    fn with_end(self, end: End, now: i64) -> Result<Self, Refusal> {
-        if is_over(end.millis(), now) {
-            return Err(Refusal::EndPassed);
-        }
-        Ok(Self {
-            expires_at: end.millis(),
-            ..self
-        })
-    }
-
     fn begin(self, end: Option<End>, at: Moment) -> Result<Self, Refusal> {
         match self.version {
             None => return Err(Refusal::NoVersion),
             Some(Version::Publishing { .. }) => return Err(Refusal::Publishing),
             Some(Version::Draft) => {}
         }
-        let begun = match end {
-            // The old version does not come back for the new end. Should the publish fail, the grace starts anew.
-            Some(end) => Self {
-                grace_from: (self.state == SiteState::Expired).then_some(at.grace),
-                ..self.with_end(end, at.now)?
-            },
+        match end {
+            Some(end) if is_over(end.millis(), at.now) => return Err(Refusal::EndPassed),
             None if self.state == SiteState::Draft
                 || self.grace_from.is_some()
                 || is_over(self.expires_at, at.now) =>
             {
                 return Err(Refusal::NeedsEnd);
             }
-            None => self,
-        };
+            _ => {}
+        }
         Ok(Self {
-            version: Some(Version::Publishing { goes_online: true }),
-            ..begun
+            version: Some(Version::Publishing {
+                goes_online: true,
+                end,
+            }),
+            // Somebody wants to keep a site that is over: it is not deleted under the publish.
+            grace_from: self.grace_from.map(|_before| at.grace),
+            ..self
         })
     }
 
     fn finish(self, at: Moment) -> Result<Self, Refusal> {
-        let Some(Version::Publishing { goes_online }) = self.version else {
+        let Some(Version::Publishing { goes_online, end }) = self.version else {
             return Err(Refusal::NotPublishing);
         };
+        let expires_at = end.map_or(self.expires_at, End::millis);
         // A publish that was cut off can be finished after the end of the site. Then nobody gets to see it.
-        let over = is_over(self.expires_at, at.now);
+        let over = is_over(expires_at, at.now);
         Ok(Self {
             state: match (goes_online, over) {
                 (false, _) => SiteState::Unpublished,
                 (true, false) => SiteState::Published,
                 (true, true) => SiteState::Expired,
             },
+            expires_at,
             grace_from: over.then_some(at.grace),
             version: None,
-            ..self
         })
     }
 
     fn take_down(self) -> Result<Self, Refusal> {
         let version = match self.version {
-            Some(Version::Publishing { .. }) => Some(Version::Publishing { goes_online: false }),
+            Some(Version::Publishing { end, .. }) => Some(Version::Publishing {
+                goes_online: false,
+                end,
+            }),
             _ if self.state == SiteState::Draft => return Err(Refusal::NeverPublished),
             other => other,
         };
@@ -295,7 +293,10 @@ impl Life {
         Ok(Self {
             state: SiteState::Published,
             version: self.version.map(|version| match version {
-                Version::Publishing { .. } => Version::Publishing { goes_online: true },
+                Version::Publishing { end, .. } => Version::Publishing {
+                    goes_online: true,
+                    end,
+                },
                 Version::Draft => Version::Draft,
             }),
             ..self
@@ -306,13 +307,24 @@ impl Life {
         if self.state == SiteState::Draft {
             return Err(Refusal::NeverPublished);
         }
+        if is_over(end.millis(), now) {
+            return Err(Refusal::EndPassed);
+        }
         Ok(Self {
             state: match self.state {
                 SiteState::Expired => SiteState::Published,
                 other => other,
             },
+            expires_at: end.millis(),
             grace_from: None,
-            ..self.with_end(end, now)?
+            // Chosen after the one of a version that is being published, so it counts.
+            version: self.version.map(|version| match version {
+                Version::Publishing { goes_online, .. } => Version::Publishing {
+                    goes_online,
+                    end: None,
+                },
+                Version::Draft => Version::Draft,
+            }),
         })
     }
 

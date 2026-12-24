@@ -73,6 +73,9 @@ function scopeNameOf(path: string): string | undefined {
   if (parts[0] === 'account') {
     return 'pages/account';
   }
+  if (/^app[\\/]pages[\\/](?:Privacy|Imprint)\.svelte$/.test(relative(srcRoot, path))) {
+    return 'pages/legal';
+  }
   if (/^admin[\\/](?:audit\.ts|pages[\\/]AuditLog\.svelte)$/.test(relative(srcRoot, path))) {
     return 'pages/audit';
   }
@@ -159,6 +162,7 @@ describe('tool catalogues', () => {
     expect(names).toContain('pages/passkeys');
     expect(names).toContain('pages/provider');
     expect(names).toContain('pages/admin');
+    expect(names).toContain('pages/legal');
   });
 
   it.each(names)('%s has the same keys in every language and consistent messages', (name) => {

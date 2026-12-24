@@ -1,0 +1,43 @@
+/* The two pages of running text: /privacy and /imprint. */
+.legal {
+  gap: var(--k-space-4);
+}
+
+.legal h2 {
+  margin: var(--k-space-5) 0 0;
+  font-size: var(--k-text-lg);
+}
+
+.legal p,
+.legal ul,
+.legal dl {
+  margin: 0;
+  max-width: var(--k-prose-measure);
+  overflow-wrap: anywhere;
+}
+
+.legal .note {
+  color: var(--k-fg-muted);
+}
+
+/* The operator's text: its line breaks count, everything else is text. */
+.legal .own {
+  white-space: pre-line;
+}
+
+.legal ul {
+  padding-inline-start: var(--k-space-5);
+}
+
+.legal dt {
+  margin-top: var(--k-space-3);
+}
+
+.legal dd {
+  margin: var(--k-space-1) 0 0;
+}
+
+.legal p a {
+  text-decoration: underline;
+  text-underline-offset: var(--k-space-1);
+}

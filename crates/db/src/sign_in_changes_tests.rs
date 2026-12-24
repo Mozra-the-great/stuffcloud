@@ -229,12 +229,13 @@ fn a_token_of_a_service_account_is_untold_until_its_mail_is_done() {
         note(&db, alice, kind, now);
         assert!(untold(alice), "{kind}");
         assert!(!untold(bob), "{kind}");
-        for one in db.due_notices(Round::First, 9, now).unwrap() {
-            db.finish_notice(one.id, None).unwrap();
+        // Bounded: a mail that is never done has to fail here, not to keep the test going (#372).
+        for _ in 0..9 {
+            for one in db.due_notices(Round::First, 9, now).unwrap() {
+                db.finish_notice(one.id, None).unwrap();
+            }
         }
-        while let Some(one) = db.due_notices(Round::First, 9, now).unwrap().first() {
-            db.finish_notice(one.id, None).unwrap();
-        }
+        assert_eq!(db.due_notices(Round::First, 9, now).unwrap(), []);
         assert!(!untold(alice), "{kind}");
     }
 }
@@ -361,7 +362,9 @@ fn the_accounts_take_turns() {
     assert_eq!(users(&again), [alice, bob, carol]);
 }
 
-proptest! {
+crate::tests::database_proptest! {
+    #![cases(64)]
+
     /// Whatever one account does, in whatever order: each kind has at most three mails in any hour, the
     /// first change of a kind in an hour is always mailed, the newest five of a kind are listed, and
     /// the rows of an account stay few.

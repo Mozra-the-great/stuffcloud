@@ -111,6 +111,9 @@ only what it has itself (A-08, ADR 0023, ADR 0046).
 | DELETE | `/api/v1/settings/appearance` | `admin:settings:write` |
 | GET | `/api/v1/settings/appearance` | public |
 | PUT | `/api/v1/settings/appearance` | `admin:settings:write` |
+| DELETE | `/api/v1/settings/legal` | `admin:settings:write` |
+| GET | `/api/v1/settings/legal` | public |
+| PUT | `/api/v1/settings/legal` | `admin:settings:write` |
 | DELETE | `/api/v1/settings/oidc` | `admin:settings:write` with step-up |
 | GET | `/api/v1/settings/oidc` | `admin:settings:read` |
 | PUT | `/api/v1/settings/oidc` | `admin:settings:write` with step-up |

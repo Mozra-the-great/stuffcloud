@@ -167,6 +167,12 @@ impl AppState {
         }
     }
 
+    /// How long a row of the audit log is kept, in days.
+    #[must_use]
+    pub const fn audit_retention_days(&self) -> i64 {
+        self.audit_retention_days
+    }
+
     /// The time before which a row of the audit log is old at `now` (Unix milliseconds).
     #[must_use]
     pub const fn audit_cutoff(&self, now: i64) -> i64 {

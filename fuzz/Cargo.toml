@@ -119,6 +119,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "legal_settings"
+path = "fuzz_targets/legal_settings.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "second_factor"
 path = "fuzz_targets/second_factor.rs"
 test = false

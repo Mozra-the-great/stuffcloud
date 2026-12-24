@@ -26,6 +26,8 @@ export const en = {
 
   'footer.tagline': 'GPL-3.0 · no trackers',
   'footer.source': 'Source',
+  'footer.privacy': 'Privacy',
+  'footer.imprint': 'Imprint',
 
   'offline.title': 'No connection',
   'offline.hint': 'Tools you already opened keep working.',

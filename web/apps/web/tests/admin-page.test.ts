@@ -99,6 +99,7 @@ describe('who gets into the admin area', () => {
       '/admin/tokens',
       '/admin/token-limits',
       '/admin/tools',
+      '/admin/legal',
       '/admin/audit',
       '/admin/season',
       '/account',

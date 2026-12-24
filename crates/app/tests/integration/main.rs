@@ -22,6 +22,7 @@ mod common;
 mod conventions;
 mod ended;
 mod fake_provider;
+mod legal;
 mod mail;
 mod oidc;
 mod operations;

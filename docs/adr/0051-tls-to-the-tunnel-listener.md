@@ -88,3 +88,14 @@ Setting for the connector:
 - [SPEC 5.4](../SPEC.md#54-listeners-split-horizon-dns-and-the-tunnel); [hosting.md](../security/hosting.md) ZT-12.
 - cloudflared: [origin parameters](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/configure-tunnels/origin-parameters/);
   Caddy: [`tls`](https://caddyserver.com/docs/caddyfile/directives/tls), [`pki`](https://caddyserver.com/docs/caddyfile/options#pki-options).
+
+## Addendum: TLS 1.3 on the whole port (2026-12-24, #492)
+
+Decision 1 held for the fixed name only. Whoever asked for another name, or for none, came to the second block of the listener, which said nothing about TLS, so
+Caddy spoke TLS 1.2 there when it had a certificate for that name. The snippet `stuffcloud_tunnel_tls_other` belongs into that block now and
+requires TLS 1.3 as well.
+
+What is left: Caddy has one store of certificates for all its listeners. Whoever connects to the tunnel port and asks for the name of a site gets the public
+certificate of its zone, if the same Caddy has it for the LAN listener. That tells that the zone exists, to somebody who is in the network of the
+connector already and could read the same in the certificate logs. It opens nothing: the site is chosen by `Host`, for the public sites only,
+and the connector accepts no certificate but the one of the fixed name.

@@ -70,7 +70,7 @@ docker compose -f compose.dev.yml exec connector curl -si --cacert /etc/connecto
   --connect-to ::caddy:8090 -H 'Host: public.sites.localhost' https://tunnel.stuffcloud.internal:8090/
 ```
 
-It speaks TLS only. The certificate comes from an authority that Caddy makes at its first start and renews itself; the connector gets
+It speaks TLS 1.3 only. The certificate comes from an authority that Caddy makes at its first start and renews itself; the connector gets
 the root certificate, one file out of the volume of Caddy, and checks what it sees against it. On a real server cloudflared needs
 `originServerName: tunnel.stuffcloud.internal` and `caPool` with the path of that file, and never `noTLSVerify`. It has to start after Caddy and
 run as the user that owns the file. All of it, and what happens with empty volumes:
@@ -87,7 +87,7 @@ What browsers make of it: `STUFFCLOUD_CADDY=/path/to/caddy pnpm --filter @stuffc
 
 On a real server `app` writes these files: set `STUFFCLOUD_ROUTES_DIR` to a directory that exists, writable for `app` and read-only
 for Caddy ([ADR 0050](docs/adr/0050-routes-follow-the-database.md)). The database decides what is in it, so files made by hand
-disappear. The dev stack does not set it: sites cannot be created yet (#49), and its three sites are files in the repository.
+disappear. Host commands (`stuffcloud-app zone ...`) need the same variable, and warn without it. The dev stack does not set it: sites cannot be created yet (#49), and its three sites are files in the repository.
 
 **The API.** `app` (`crates/app`, image from `docker/app/Dockerfile`) serves `/api/v1` behind
 Caddy; it is not published on the host. On its first start it applies

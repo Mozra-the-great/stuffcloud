@@ -54,6 +54,9 @@ invariant with a property test; a new parser of untrusted input with a fuzz
 target; a fixed bug with an entry in `tests/regression.rs` and a seed in
 `fuzz/seeds/`. Never lower a threshold or skip a check to get green.
 
+**Rust tests on a slow disk:** each commit of a database waits for the disk (ADR 0001, `synchronous = FULL`), and the tests make
+thousands of databases. On Linux `TMPDIR=/dev/shm cargo test ...` keeps them in memory, as CI does. A directory `/tmp` in memory does the same.
+
 **Rust on Windows** needs a complete toolchain, because SQLite and `ring` compile C and assembly: the MSVC
 target with the C++ build tools of Visual Studio, or the GNU target with MinGW-w64 (`gcc`, `ar` and `dlltool` in
 `PATH`). Without one, use WSL. A replacement for these tools may satisfy the linker and still give a program that dies

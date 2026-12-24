@@ -100,7 +100,8 @@ pub trait StorageBackend: Send + Sync {
     fn delete<'a>(&'a self, draft: &'a DraftId, path: &'a SafeRelPath) -> BoxFuture<'a, ()>;
 
     /// Deletes a draft with all its files; one that is not there is no error. Never touches a site, also not
-    /// after a publish of the draft that failed. After an error the draft may still be there.
+    /// after a publish of the draft that failed. After an error the draft may still be there, or be back after a
+    /// crash; calling it again until it returns `Ok` settles both.
     fn discard<'a>(&'a self, draft: &'a DraftId) -> BoxFuture<'a, ()>;
 
     /// Makes the draft the site, in one step, instead of what was served there. The draft is gone

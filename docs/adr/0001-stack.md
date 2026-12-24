@@ -134,3 +134,24 @@ Alternatives considered:
   ~100-line runner does, with less control over the checks above.
 - **A system `libsqlite3`:** rejected for the distroless image (no package manager, and the
   SQLite version would depend on the base image).
+
+## Addendum: a commit outlasts a power failure (2026-12-24, #492)
+
+The addendum on the driver says nothing about `synchronous`. The code had `NORMAL`, and in WAL mode SQLite then writes a commit to the
+disk with the next checkpoint only. The database never gets damaged that way, but when the machine goes down (not just the process), the last
+commits can be missing. That is wrong here: the routes of the sites are written to the disk at once and follow the database
+([ADR 0050](0050-routes-follow-the-database.md)). After such a loss the start would read the old row and make a site public again that its owner had
+switched off, a disabled account would be active again, and a revoked token valid.
+
+- **`Database::open` sets `synchronous = FULL`:** a commit returns once it is on the disk. It is the only place in the product that opens a connection, so
+  it holds for `app`, the host commands and later `edge`. A test pins the value.
+- **What it costs:** one `fsync` for each commit. Measured on a virtual disk (ext4 in WSL 2 on an SSD, where an `fdatasync` alone takes 12 ms), release
+  build, 2 000 new accounts one after the other: 0.02 ms for a write before, 12 ms now (median; 95 % below 17 ms). A new database with its 25
+  migrations: 50 ms before, 360 ms now. Reads cost nothing more. All writes share one connection, so that disk allows about 80 of them in a
+  second; a request that only reads writes the time of the last use, once a minute at most for each session or token.
+- **The tests of `db`** make thousands of databases: 89 s before and 563 s now on that disk, 50 s in memory. The integration
+  tests of `app` went from 30 s to 140 s, and a unit test that waits for something missed its deadline there. So CI starts the test programs with `TMPDIR=/dev/shm`: the files are in memory, the setting of the database
+  is the same. Only the tests of `storage` run on the disk as well. Locally, `TMPDIR=/dev/shm cargo test` does the same on Linux (CONTRIBUTING.md).
+
+Alternatives considered: `FULL` only for writes to zones, sites and accounts (rejected: a revoked token or a new password must not come back
+either, and each new write would need the decision); another setting for tests (rejected: they would test what nobody runs).

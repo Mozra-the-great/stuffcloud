@@ -179,6 +179,9 @@ jobs:
           PROFILE: ${{ matrix.profile }}
           PART: ${{ matrix.part }}
           DB_FIRST: 'account_deletion:: second_factor:: sign_in_changes:: tokens::'
+          # How the test programs are started: their files lie in memory. Each commit of a database waits for the disk
+          # (ADR 0001, `synchronous = FULL`), and the tests make thousands of databases.
+          CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER: env TMPDIR=/dev/shm
         run: |
           read -ra first <<< "$DB_FIRST"
           case "$PART" in
@@ -193,6 +196,10 @@ jobs:
             *) exit 1 ;;
           esac
           cargo test "${scope[@]}" --all-targets --all-features --locked -- "${names[@]}"
+      # The files of the sites on a real file system as well: what the store does depends on it.
+      - name: Tests of the storage on the disk
+        if: ${{ matrix.profile == 'debug' && matrix.part == 'others' }}
+        run: cargo test --package stuffcloud-storage --all-targets --all-features --locked
       - name: Doc tests
         if: ${{ matrix.profile == 'debug' && matrix.part == 'others' }}
         run: cargo test --workspace --doc --locked
@@ -236,6 +243,8 @@ jobs:
       # 95 % of lines and regions. Raising it is fine; lowering it needs a reason
       # in the PR. Code that cannot be reached by tests is a design smell here.
       - name: Coverage (fails below 95 %)
+        env:
+          CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER: env TMPDIR=/dev/shm # as in the job `test`
         run: |
           cargo llvm-cov --workspace --all-targets --all-features --locked \
             --fail-under-lines 95 --fail-under-regions 95 \
@@ -261,6 +270,7 @@ jobs:
   # together they cover all of them. The diff of a PR takes 6 shards, the full run 16.
   # The profile `mutants` (Cargo.toml, .cargo/mutants.toml) builds incrementally. Its
   # CARGO_INCREMENTAL is set per step: the variable wins over the profile, and rust-cache sets it to 0.
+  # The test programs, and only they, put their files into memory, as in the job `test`.
   mutants:
     name: mutants (${{ matrix.shard }}/${{ strategy.job-total }})
     runs-on: ubuntu-latest
@@ -269,6 +279,8 @@ jobs:
       fail-fast: false
       matrix:
         shard: ${{ fromJSON(github.event_name == 'pull_request' && '[0, 1, 2, 3, 4, 5]' || '[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]') }}
+    env:
+      CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER: env TMPDIR=/dev/shm
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

@@ -15,9 +15,13 @@ import ssl
 import threading
 import time
 import unittest
+from pathlib import Path
 from urllib.parse import quote
 
-from harness import APP_HOST, APP_ORIGIN, BASE, CONNECTOR, TUNNEL_NAME, Answer, Listener, Row, Stack, Stub, ask, content_types, header_set, tags
+from harness import (
+    APP_HOST, APP_ORIGIN, BASE, CONNECTOR, REPO, TUNNEL_NAME, Answer, Listener, Row, Stack, Stub, adapted, ask, content_types, header_set,
+    tags,
+)
 
 INTERNAL = ("internal-anonymous", "internal-account", "internal-anonymous-protected", "internal-account-protected")
 PUBLIC = ("public-account", "public-account-protected")
@@ -306,18 +310,24 @@ class PathTest(ServingTest):
 
     def test_a_name_with_a_dot_in_front_is_never_served(self) -> None:
         for path in (".env", ".git/config", "dir/.htpasswd", ".well-known/acme-challenge/x", ".stuffcloud/x", ".stuffcloud/report"):
-            self.stack.file("internal-account", path, b"hidden")
-            for target in (f"/{path}", f"/{path.replace('.', '%2e')}", f"/dir/../{path}", f"//{path}"):
-                answer = self.lan("internal-account", target)
-                self.assertNotEqual(answer.body, b"hidden", target)
-                if "report" not in path:
-                    self.assert_page(answer, 404, target)
+            for name, port in (("internal-account", self.stack.lan), ("public-account", self.stack.tunnel)):
+                self.stack.file(name, path, b"hidden")
+                for target in (f"/{path}", f"/{path.replace('.', '%2e')}", f"/dir/../{path}", f"//{path}"):
+                    with self.subTest(name=name, target=target):
+                        answer = ask(port, host(name), target)
+                        self.assertNotIn(b"hidden", answer.body)
+                        if "report" not in path:
+                            self.assert_page(answer, 404)
 
     def test_a_link_is_followed_so_the_store_must_never_hold_one(self) -> None:
         # Not a wish but how Caddy is (HT-07, ADR 0048): the store refuses a tree with a link in it, and only `app` can write
         # there. When this test fails, Caddy has learned to refuse them, and the rule has a second lock.
-        os.symlink(self.stack.root / "outside.txt", self.stack.files / BASE / "internal-account/link.txt")
-        self.assertEqual(self.lan("internal-account", "/link.txt").body, b"outside")
+        for name, port in (("internal-account", self.stack.lan), ("public-account", self.stack.tunnel)):
+            os.symlink(self.stack.root / "outside.txt", self.stack.files / BASE / name / "link.txt")
+            self.assertEqual(ask(port, host(name), "/link.txt").body, b"outside")
+            # Under a name that is refused, a link opens nothing either.
+            os.symlink(self.stack.root / "outside.txt", self.stack.files / BASE / name / ".link.txt")
+            self.assert_page(ask(port, host(name), "/.link.txt"), 404)
 
     def test_no_listing(self) -> None:
         self.assertNotIn(b"file.txt", self.lan("internal-account", "/empty/").body)
@@ -527,6 +537,26 @@ class EdgeTest(ServingTest):
                 self.assertIn(answer.status, (404, 405))
                 self.assertEqual(answer.policy(), header_set("page"))
 
+    def test_edge_gets_the_path_of_its_route_and_not_what_the_client_wrote(self) -> None:
+        # Caddy compares a cleaned path (#492). A server that reads the original one otherwise could find another route in it.
+        ways = (
+            "/.stuffcloud/{0}", "/.STUFFCLOUD/{1}", "/x/../.stuffcloud/{0}", "/.stuffcloud/%{2:02x}{3}", "/authorize%2f..%2f.stuffcloud/{0}",
+            "//.stuffcloud//{0}", "/%2estuffcloud/{0}", "/.stuffcloud/./{0}", "/authorize/../.stuffcloud/{0}", "/.stuffcloud%2f{0}",
+        )
+        for port, name in ((self.stack.lan, "internal-account"), (self.stack.tunnel, "public-account")):
+            received = self.edge_of(port).received
+            for route, method in (("report", "GET"), ("report", "POST"), ("unlock", "POST"), ("view", "POST")):
+                cases = [(way, "", "") for way in ways]
+                cases += [(ways[4], "?", ""), (ways[4], "?a=/authorize&b=%2f..", ""), (ways[4], "", f"http://{host(name)}")]
+                for way, query, origin in cases:
+                    target = origin + way.format(route, route.upper(), ord(route[0]), route[1:]) + query
+                    with self.subTest(target=target, method=method):
+                        before = len(received)
+                        answer = ask(port, host(name), target, method)
+                        self.assertIn(answer.status, (200, 303))
+                        self.assertEqual(len(received), before + 1)
+                        self.assertEqual((received[-1].method, received[-1].target), (method, f"/.stuffcloud/{route}{query}"))
+
     def test_the_cookie_of_the_password_reaches_the_visitor_from_its_route_only(self) -> None:
         answer = self.lan("internal-account-protected", "/.stuffcloud/unlock", method="POST", body=b"password=x")
         self.assertEqual((answer.status, answer.get("Location")), (303, "/"))
@@ -587,6 +617,18 @@ class TunnelTlsTest(ServingTest):
         with self.assertRaises(ssl.SSLError), Listener(self.stack.tunnel.port).connect() as connection:
             context.wrap_socket(connection, server_hostname=TUNNEL_NAME)
 
+    def test_the_dev_stack_says_the_same(self) -> None:
+        names = {
+            "STUFFCLOUD_APP_HOST": "stuff.localhost", "STUFFCLOUD_MAIL_HOST": "mail.localhost", "STUFFCLOUD_SITES_BASE": "sites.localhost",
+            "STUFFCLOUD_APP_ORIGIN": "http://stuff.localhost:8080",
+        }
+        servers = adapted(REPO / "docker/caddy/Caddyfile.dev", names)["apps"]["http"]["servers"].values()
+        (tunnel,) = (server for server in servers if server["listen"] == [":8090"])
+        policies = tunnel["tls_connection_policies"]
+        self.assertEqual([policy.get("protocol_min") for policy in policies], ["tls1.3"] * len(policies))
+        # The last one is for every other name.
+        self.assertEqual([policy.get("match") for policy in policies], [{"sni": [TUNNEL_NAME]}, None])
+
     def test_a_connector_written_in_go(self) -> None:
         self.assertEqual(ask(self.stack.visitors, host("public-account")).body, b"<title>public-account</title>")
         self.assert_page(ask(self.stack.visitors, host("internal-account")), 404)
@@ -601,6 +643,45 @@ class TunnelTlsTest(ServingTest):
         self.assertNotIn("PRIVATE", self.stack.tunnel.root.read_text(encoding="ascii"))
         self.stack.log.flush()
         self.assertNotIn("PRIVATE KEY", (self.stack.root / "caddy.log").read_text(encoding="utf-8"))
+
+
+class TunnelWithSiteCertificatesTest(unittest.TestCase):
+    """Caddy has the certificates of the sites as well, for the LAN listener. They are there for the whole program."""
+
+    stack: Stack
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.stack = Stack(tls=True)
+        cls.addClassCleanup(cls.stack.close)
+        cls.stack.site("public-account", "public-account")
+
+    def shake(self, name: str | None, version: ssl.TLSVersion, trusted: Path) -> str | None:
+        """Greets the tunnel listener with exactly this version of TLS; without a name, the client asks for none."""
+        context = ssl.create_default_context(cafile=str(trusted))
+        context.minimum_version = context.maximum_version = version
+        context.check_hostname = name is not None
+        with Listener(self.stack.tunnel.port).connect() as connection:
+            with context.wrap_socket(connection, server_hostname=name) as secured:
+                return secured.version()
+
+    def test_no_name_gets_an_older_version(self) -> None:
+        own, sites = (self.stack.authorities / name / "root.crt" for name in ("stuffcloud-tunnel", "local"))
+        names = ((TUNNEL_NAME, own), (host("public-account"), sites), (host("nobody"), sites), (APP_HOST, sites), ("other.invalid", sites), (None, sites))
+        for name, trusted in names:
+            with self.subTest(name=name):
+                with self.assertRaises(ssl.SSLError) as refused:
+                    self.shake(name, ssl.TLSVersion.TLSv1_2, trusted)
+                # Because of the version, and not because there is no certificate.
+                self.assertEqual(refused.exception.reason, "TLSV1_ALERT_PROTOCOL_VERSION")
+
+    def test_another_name_gets_the_certificate_that_caddy_has_and_the_connector_refuses_it(self) -> None:
+        # What is left, and why it is harmless: ADR 0051, addendum.
+        own, sites = (self.stack.authorities / name / "root.crt" for name in ("stuffcloud-tunnel", "local"))
+        self.assertEqual(self.shake(host("public-account"), ssl.TLSVersion.TLSv1_3, sites), "TLSv1.3")
+        with self.assertRaises(ssl.SSLCertVerificationError):
+            self.shake(host("public-account"), ssl.TLSVersion.TLSv1_3, own)
+        self.assertEqual(ask(self.stack.tunnel, host("public-account")).status, 200)
 
 
 class TunnelRenewalTest(unittest.TestCase):

@@ -108,7 +108,8 @@
 //! The `stuffcloud` client over the API (H-13, #57) takes them over.
 //!
 //! A command that changes a zone, or takes sites away with an account, brings the route files to the new state itself
-//! (`STUFFCLOUD_ROUTES_DIR`, ADR 0050), and fails when a site stays.
+//! (`STUFFCLOUD_ROUTES_DIR`, ADR 0050), and fails when a site stays. Without that variable it changes the database only,
+//! and warns about it.
 //!
 //! Exit codes: `0` success, `1` failure (configuration, database, bootstrap, server, not
 //! healthy), `2` usage error.
@@ -416,7 +417,14 @@ pub(crate) fn opened_command<E: Environment + ?Sized>(
         return code;
     }
     match follow_routes(env, before) {
-        Ok(()) => code,
+        Ok(true) => code,
+        Ok(false) => {
+            // A command that found nothing to do its work on has said so.
+            if code == EXIT_OK {
+                report(err, ROUTES_NOT_CHANGED);
+            }
+            code
+        }
         Err(sentence) => {
             report(err, &sentence);
             EXIT_FAILURE
@@ -424,16 +432,21 @@ pub(crate) fn opened_command<E: Environment + ?Sized>(
     }
 }
 
+/// What a command says that changed zones or sites, or found them as they should be, and knows no directory of the
+/// routes. No error: an instance may serve no sites at all.
+const ROUTES_NOT_CHANGED: &str = "warning: STUFFCLOUD_ROUTES_DIR is not set for this command, so it did not touch what the web server serves; a running app that has the variable does that within a minute, otherwise nothing does (docs/adr/0050-routes-follow-the-database.md)";
+
 /// The routes of the sites after a command that had to do with zones or sites: this process makes them itself, the
-/// app may not run (ADR 0050). `before` is [`served`] from before the command.
-fn follow_routes<E: Environment + ?Sized>(env: &E, before: Served) -> Result<(), String> {
+/// app may not run (ADR 0050). `before` is [`served`] from before the command. `false`: it knows no directory for them.
+fn follow_routes<E: Environment + ?Sized>(env: &E, before: Served) -> Result<bool, String> {
     let config = config::from_env(env).map_err(|errors| errors.to_string())?;
     let routes = config.site_routes();
     if !routes.enabled() {
-        return Ok(());
+        return Ok(false);
     }
     routes
         .follow(&open_database(env)?, before)
+        .map(|()| true)
         .map_err(|sentence| {
             let standing = routes.standing();
             let reason = standing.unchecked.or(standing.error).unwrap_or_default();
@@ -1199,6 +1212,45 @@ mod tests {
         let routes = start_routes(&config::from_env(&env).unwrap(), &db);
         assert!(routes.enabled() && routes.standing().is_unsafe());
         assert!(!missing.exists(), "a mount that is missing is not made up");
+    }
+
+    /// #492: a command that knows no directory of the routes says that it changed the database only, and nothing else
+    /// does. It is no failure: an instance may serve no sites.
+    #[test]
+    fn a_command_without_a_directory_for_the_routes_warns() {
+        let dir = tempfile::tempdir().unwrap();
+        let env = MapEnvironment::default()
+            .with("STUFFCLOUD_APP_URL", "https://stuff.example.org")
+            .with("STUFFCLOUD_DATA_DIR", dir.path().to_str().unwrap());
+        let db = Database::open(&dir.path().join("stuffcloud.sqlite3")).unwrap();
+        let _ = db.migrate().unwrap();
+        let _ = db.bootstrap(&[], None, 1000).unwrap();
+        crate::stranded::tests::with_a_site(&db);
+        let said = |env: &MapEnvironment, args: &[&str]| {
+            let (code, _, err) = call(args, env);
+            assert_eq!(code, EXIT_OK, "{args:?}: {err}");
+            err
+        };
+        let warning = format!("{ROUTES_NOT_CHANGED}\n");
+        let disable = ["user", "put", "alice", "user", "disabled"];
+        // The second time nothing changes, and the web server is still not told.
+        assert_eq!(said(&env, &disable), warning);
+        assert_eq!(said(&env, &disable), warning);
+        for quiet in [
+            &["user", "put", "alice", "user", "active", "--dry-run"][..],
+            &["user", "get", "alice"],
+            &["zone", "list"],
+            &["service-account", "put", "robot", "user"],
+        ] {
+            assert_eq!(said(&env, quiet), "", "{quiet:?}");
+        }
+        let (code, _, err) = call(&["zone", "delete", "example.net"], &env);
+        assert_eq!(code, EXIT_FAILURE);
+        assert!(!err.contains(&warning), "{err}");
+        let routes = dir.path().join("routes");
+        std::fs::create_dir(&routes).unwrap();
+        let env = env.with("STUFFCLOUD_ROUTES_DIR", routes.to_str().unwrap());
+        assert_eq!(said(&env, &disable), "");
     }
 
     #[test]

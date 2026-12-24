@@ -71,11 +71,12 @@ class RustTestLegs(unittest.TestCase):
             commands,
             [
                 'cargo test "${scope[@]}" --all-targets --all-features --locked -- "${names[@]}"',
+                "cargo test --package stuffcloud-storage --all-targets --all-features --locked",
                 "cargo test --workspace --doc --locked",
             ],
         )
         self.assertEqual(re.findall(r"^        if: .*$", self.job, flags=re.MULTILINE),
-                         ["        if: ${{ matrix.profile == 'debug' && matrix.part == 'others' }}"])
+                         ["        if: ${{ matrix.profile == 'debug' && matrix.part == 'others' }}"] * 2)
 
     def test_a_workflow_without_the_job_is_an_error(self) -> None:
         with self.assertRaises(ValueError):

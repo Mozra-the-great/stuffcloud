@@ -122,6 +122,10 @@ permission; it grants only what it has itself (A-08, ADR 0023).
 | GET | `/api/v1/tokens/{name}` | `tokens:read` |
 | PUT | `/api/v1/tokens/{name}` | `tokens:write`, with step-up for a session |
 | POST | `/api/v1/tokens/{name}/rotate` | `tokens:write`, with step-up for a session |
+| GET | `/api/v1/zones` | `admin:zones:read` |
+| DELETE | `/api/v1/zones/{domain}` | `admin:zones:write` |
+| GET | `/api/v1/zones/{domain}` | `admin:zones:read` |
+| PUT | `/api/v1/zones/{domain}` | `admin:zones:write` |
 | GET | `/healthz` | public |
 | GET | `/metrics` | public |
 | GET | `/readyz` | public |

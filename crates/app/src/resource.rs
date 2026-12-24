@@ -176,11 +176,23 @@ pub fn meta(
     secrets: &[StoredSecret],
 ) -> Result<ResourceMeta, Problem> {
     Ok(ResourceMeta {
+        secrets: secrets_meta(vault, secrets)?,
+        ..plain_meta(stored)?
+    })
+}
+
+/// `meta` of a resource that has no secrets.
+///
+/// # Errors
+///
+/// An internal problem for a corrupt timestamp.
+pub(crate) fn plain_meta(stored: &Stored) -> Result<ResourceMeta, Problem> {
+    Ok(ResourceMeta {
         id: stored.id,
         etag: etag_header(stored),
         created_at: rfc3339(stored.created_at)?,
         updated_at: rfc3339(stored.updated_at)?,
-        secrets: secrets_meta(vault, secrets)?,
+        secrets: BTreeMap::new(),
         managed: stored.managed,
     })
 }
@@ -225,6 +237,27 @@ pub fn diff(fields: &[&str], before: Option<&Value>, after: Option<&Value>) -> V
 /// error after it was done (#395).
 fn parse_stored(stored: Option<&Stored>) -> Option<Value> {
     serde_json::from_str(&stored?.body).ok()
+}
+
+/// What a write changes: the fields, and the mark "managed as code". `after` is the document and the mark
+/// after the write, `None` for a delete.
+pub(crate) fn changes(
+    fields: &[&str],
+    previous: Option<&Stored>,
+    after: Option<(&Value, bool)>,
+) -> Vec<FieldChange> {
+    let before = parse_stored(previous);
+    let mut changes = diff(fields, before.as_ref(), after.map(|(document, _)| document));
+    let was = previous.map(|old| old.managed);
+    let is = after.map(|(_, managed)| managed);
+    if was.unwrap_or(false) != is.unwrap_or(false) {
+        changes.push(FieldChange {
+            pointer: "/meta/managed".to_owned(),
+            before: was.map(Value::Bool),
+            after: is.map(Value::Bool),
+        });
+    }
+    changes
 }
 
 /// Reads one precondition header; repeated header lines form one list (RFC 9110, 5.3).
@@ -274,7 +307,7 @@ pub fn write_query(parts: &Parts) -> Result<WriteQuery, Problem> {
 /// # Errors
 ///
 /// A 400 problem naming the bad parameter.
-fn resource_query(parts: &Parts) -> Result<ResourceQuery, Problem> {
+pub(crate) fn resource_query(parts: &Parts) -> Result<ResourceQuery, Problem> {
     ResourceQuery::parse(parts.uri.query())
         .map_err(|error| Problem::with_detail(ProblemKind::BadRequest, error.to_string()))
 }
@@ -350,7 +383,7 @@ fn with_etag(mut response: Response, stored: &Stored) -> Response {
     response
 }
 
-fn precondition_failed() -> Problem {
+pub(crate) fn precondition_failed() -> Problem {
     Problem::with_detail(
         ProblemKind::PreconditionFailed,
         "the resource does not match If-Match / If-None-Match; read it again and retry",
@@ -421,20 +454,14 @@ pub(crate) fn written<T: Writable + ToSchema>(
             "a stored resource had been changed outside the app, and this write replaced it: somebody or something else writes to the database"
         );
     }
-    let before = parse_stored(written.previous.as_ref());
-    let mut changes = diff(T::FIELDS, before.as_ref(), Some(after));
-    let was_managed = written.previous.as_ref().map(|old| old.managed);
-    if was_managed.unwrap_or(false) != written.current.managed {
-        changes.push(FieldChange {
-            pointer: "/meta/managed".to_owned(),
-            before: was_managed.map(Value::Bool),
-            after: Some(Value::Bool(written.current.managed)),
-        });
-    }
     let result = WriteResult {
         result: written.change.into(),
         dry_run,
-        diff: changes,
+        diff: changes(
+            T::FIELDS,
+            written.previous.as_ref(),
+            Some((after, written.current.managed)),
+        ),
         secrets: written.effects.iter().copied().map(Into::into).collect(),
         resource: Some(envelope::<T>(vault, &written.current, &written.secrets)?),
     };
@@ -457,19 +484,10 @@ pub(crate) fn deleted<T: Writable + ToSchema>(
         DeleteOutcome::NotFound => return Err(not_found(kind, key)),
         DeleteOutcome::PreconditionFailed { .. } => return Err(precondition_failed()),
     };
-    let before = parse_stored(Some(&previous));
-    let mut changes = diff(T::FIELDS, before.as_ref(), None);
-    if previous.managed {
-        changes.push(FieldChange {
-            pointer: "/meta/managed".to_owned(),
-            before: Some(Value::Bool(true)),
-            after: None,
-        });
-    }
     Ok(WriteResult {
         result: WriteChange::Deleted,
         dry_run,
-        diff: changes,
+        diff: changes(T::FIELDS, Some(&previous), None),
         secrets: cleared_with::<T>(&previous),
         resource: None,
     })

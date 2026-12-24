@@ -33,3 +33,4 @@ mod tokens;
 mod tool_switches;
 mod totp_secrets;
 mod users;
+mod zones;

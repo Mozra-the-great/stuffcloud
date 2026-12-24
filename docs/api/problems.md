@@ -154,6 +154,7 @@ when no enrolment is pending, and recovery codes when there is no second factor 
 A service account (`PUT /api/v1/admin/service-accounts/{login}`) whose login name a person has
 gets it too: a person never becomes a service account. So does a reset link for a disabled account
 (`POST /api/v1/admin/users/{login}/password-reset`): enable it first.
+A zone (`PUT /api/v1/zones/{domain}`) whose site base another zone already has gets it as well.
 The `detail` names the state and the way out.
 
 <a id="last-admin"></a>

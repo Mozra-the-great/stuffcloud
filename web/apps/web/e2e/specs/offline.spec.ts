@@ -1,6 +1,7 @@
 import type { BrowserContext, Page, Route } from '@playwright/test';
 import { sampleFile } from '../support/files.ts';
 import { expect, test } from '../support/fixtures.ts';
+import { appHeaders } from '../../scripts/app-headers.ts';
 import {
   cachedPaths,
   cacheNames,
@@ -135,35 +136,18 @@ test.describe('offline use', () => {
     await expect(page.getByRole('heading', { level: 1 })).toHaveText('Nothing here');
   });
 
-  test('the worker registers and takes over under a strict CSP', async ({ page }) => {
-    const policy =
-      "default-src 'self'; script-src 'self'; worker-src 'self'; style-src 'self' 'unsafe-inline'; " +
-      "img-src 'self' data:; font-src 'self'; connect-src 'self'; object-src 'none'; " +
-      "base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
-    // The page of the first visit comes with the policy: no `blob:`, no `eval`, the worker from
-    // the own origin only. A violation would be reported to the page.
-    await page.route(
-      (url) => url.pathname === '/',
-      async (route) => {
-        const response = await route.fetch();
-        await route.fulfill({
-          response,
-          headers: { ...response.headers(), 'content-security-policy': policy },
-        });
-      },
+  test('the worker registers and takes over under the policy of the app', async ({
+    page,
+    refused,
+  }) => {
+    // The page, the script of the worker and the assets all come with the header set of the app
+    // (docs/security/hosting.md, section 6.5): `worker-src` and `connect-src` allow the own origin only.
+    const answer = await page.goto('/');
+    expect(answer?.headers()['content-security-policy']).toBe(
+      appHeaders()['Content-Security-Policy'],
     );
-    await page.addInitScript(() => {
-      const seen: string[] = [];
-      (window as unknown as { cspViolations: string[] }).cspViolations = seen;
-      document.addEventListener('securitypolicyviolation', (event) => {
-        seen.push(`${event.effectiveDirective} ${event.blockedURI}`);
-      });
-    });
-    await openHome(page);
     await waitForServiceWorker(page);
-    expect(
-      await page.evaluate(() => (window as unknown as { cspViolations: string[] }).cspViolations),
-    ).toEqual([]);
+    expect(refused).toEqual([]);
   });
 });
 
@@ -249,6 +233,18 @@ test.describe('a new deployment', () => {
 });
 
 test.describe('the privacy check sees the service worker', () => {
+  // The policy of the app would keep the worker from sending anything to another origin, so the answer for its
+  // script, and only that one, comes without it.
+  test.use({
+    // eslint-disable-next-line no-empty-pattern
+    baseURL: async ({}, use) => {
+      copy = await serveBuildCopy({ withoutPolicy: '/sw.js' });
+      await use(copy.origin);
+      await copy.close();
+      copy = undefined;
+    },
+  });
+
   // A test-only worker: the real `/sw.js` with a listener appended that sends what the page posts
   // to it, three ways. The check must report each request, as sent by the worker: in Chromium from
   // Playwright's own record and from the server's log, in Firefox (where Playwright does not report

@@ -66,6 +66,10 @@ services:
         target: /etc/caddy/Caddyfile
         read_only: true
       - type: bind
+        source: ./docker/caddy/serving.caddy
+        target: /etc/caddy/serving.caddy
+        read_only: true
+      - type: bind
         source: ./docker/caddy/sites
         target: /srv/sites
         read_only: true

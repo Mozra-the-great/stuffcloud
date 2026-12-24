@@ -3,9 +3,9 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import type { AddressInfo } from 'node:net';
 import { extname, join, resolve, sep } from 'node:path';
 import { gzipSync } from 'node:zlib';
+import { appHeaders } from './app-headers.ts';
 
-// Serves a production build the way the Caddyfile does (docker/caddy/Caddyfile.dev, section "The
-// app"): gzip for text, hashed files under /assets/ cached for good, every other path falls back to
+// Serves a production build the way Caddy does (docker/caddy/serving.caddy): the header set of the app, gzip for text, hashed files under /assets/ cached for good, every other path falls back to
 // the index page (ADR 0011) and is never cached. `vite preview` does none of the compression, and the
 // transfer sizes it would report make Lighthouse's simulated throttling pessimistic compared with what a
 // visitor of the real server gets. Used by the Lighthouse gate (T-25, #29); GET and HEAD only.
@@ -46,6 +46,8 @@ export interface ServedRequest {
 export interface ServeOptions {
   /** Called for every request (any method, any path, answered or not) before the answer is sent. */
   readonly onRequest?: (request: ServedRequest) => void;
+  /** A path (such as `/sw.js`) whose answer carries no Content-Security-Policy: for a test whose script there leaks on purpose. */
+  readonly withoutPolicy?: string;
 }
 
 export interface RunningServer {
@@ -144,7 +146,6 @@ async function respond(
   const headers: Record<string, string> = {
     'Content-Type': found.type,
     'Cache-Control': found.cache,
-    'X-Content-Type-Options': 'nosniff',
   };
   if (compressible(found.type)) {
     headers['Vary'] = 'Accept-Encoding';
@@ -164,8 +165,14 @@ async function respond(
  */
 export async function serveBuild(dist: string, options: ServeOptions = {}): Promise<RunningServer> {
   const root = resolve(dist);
-  const { onRequest } = options;
+  const { onRequest, withoutPolicy } = options;
+  const set = appHeaders();
   const server: Server = createServer((request, response) => {
+    for (const [name, value] of Object.entries(set)) {
+      if (name !== 'Content-Security-Policy' || request.url !== withoutPolicy) {
+        response.setHeader(name, value);
+      }
+    }
     const answer = (): Promise<void> => respond(root, request, response);
     const served =
       onRequest === undefined

@@ -1530,3 +1530,52 @@ fn a_row_that_cannot_be_read_holds_up_no_other_site() {
     assert_eq!(named.last(), Some(ids[0]));
     assert_eq!(SiteBatch::default().last(), None);
 }
+
+/// A pass that has done its share looks no further: the row after its last site is one of the next pass.
+#[test]
+fn a_pass_ends_with_its_last_site() {
+    let scene = Scene::new();
+    let _readable = scene.published("one", Preset::Day);
+    let broken = scene.published("two", Preset::Day);
+    let set = |state: &str| {
+        let conn = scene.db.lock().unwrap();
+        conn.execute_batch(&format!(
+            "PRAGMA ignore_check_constraints = ON; UPDATE sites SET state = '{state}' WHERE id = {broken};
+             PRAGMA ignore_check_constraints = OFF;"
+        ))
+        .unwrap();
+    };
+    let settle = |now| scene.db.settle_sites(now, limit(1)).unwrap();
+    let one = |ended, deleted| Settled {
+        ended,
+        deleted,
+        more: true,
+        ..Settled::default()
+    };
+    let named = Settled {
+        unreadable: vec![broken],
+        ..Settled::default()
+    };
+    let end = NOW + DAY;
+    set("later");
+    assert_eq!(settle(end), one(1, 0));
+    assert_eq!(settle(end), named);
+    set("published");
+    assert_eq!(settle(end), one(1, 0));
+    let mut now = end;
+    while now < end + GRACE - HOUR {
+        now += HOUR;
+        assert_eq!(settle(now), Settled::default());
+    }
+    set("later");
+    assert_eq!(settle(end + GRACE), one(0, 1));
+    assert_eq!(settle(end + GRACE), named);
+}
+
+/// A loop over the batches ends when one does not bring it further.
+#[test]
+fn only_a_higher_id_moves_on() {
+    assert!(!moves_on(5, 4));
+    assert!(!moves_on(5, 5));
+    assert!(moves_on(5, 6));
+}

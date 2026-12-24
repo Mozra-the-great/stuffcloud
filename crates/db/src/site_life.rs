@@ -93,12 +93,20 @@ pub struct SiteBatch {
 }
 
 impl SiteBatch {
-    /// The highest id in it, after which the next batch begins; `None`: there are no more.
+    /// The highest id in it, after which the next batch begins; `None`: there are no more. Whoever goes through all batches
+    /// ends when it does not [move on](moves_on).
     #[must_use]
     pub fn last(&self) -> Option<i64> {
         let ids = self.sites.iter().map(|site| site.id);
         ids.chain(self.unreadable.iter().copied()).max()
     }
+}
+
+/// Whether the batch after the site `after`, which ends with the site `last`, brings a loop over the batches further. One that
+/// does not would come again for ever, and the loop holds up everything the app does by itself; so it ends instead.
+#[must_use]
+pub const fn moves_on(after: i64, last: i64) -> bool {
+    last > after
 }
 
 /// Files that have to go ([`Database::site_removals`]).
@@ -340,7 +348,7 @@ fn delete_over(
              AND NOT EXISTS (SELECT 1 FROM users u WHERE u.id = s.owner_id AND u.disabled_at IS NOT NULL)",
             (after, limit, kept_since),
         )?;
-        let Some(last) = over.last() else {
+        let Some(last) = over.last().filter(|last| moves_on(after, *last)) else {
             break;
         };
         after = last;
@@ -745,7 +753,7 @@ impl Database {
                 "s.expires_at <= ?3 AND s.grace_from IS NULL AND s.state <> 'draft'",
                 (after, limit, now),
             )?;
-            let Some(last) = due.last() else {
+            let Some(last) = due.last().filter(|last| moves_on(after, *last)) else {
                 break;
             };
             after = last;

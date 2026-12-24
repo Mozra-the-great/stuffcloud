@@ -115,7 +115,7 @@ pub use secrets::{
     StoredSecret,
 };
 pub use sign_in_changes::{DueNotice, RecordedChange, Round};
-pub use site_life::{HostingUsage, Settled, SiteBatch, SiteRemoval, SiteStep};
+pub use site_life::{HostingUsage, Settled, SiteBatch, SiteRemoval, SiteStep, moves_on};
 pub use sites::{
     AffectedSite, HeldName, ListedSite, MAX_LISTED_SITES, NewSite, SITE_KIND, Site, SiteCreation,
     SiteHost, SiteName, SiteOwner, SiteTarget, SiteUsage, SiteVersion, StrandedSites, Stranding,

@@ -236,6 +236,12 @@ scope, the gate and the limit stay:
 - **Alternatives considered:** a cache key over everything a result depends on (a change of any helper, component,
   fixture or dependency drops the report, and then little is left to reuse); a higher limit (rejected).
 
+## Addendum: a second script that drives containers (2026-12-24, #36)
+
+`scripts/ci/authentik_login.py` is not mutated and not in the coverage of the helpers, for the reason given for
+`dev_stack_smoke.py` above: it does nothing but drive running containers. The CI job `authentik` runs it for real on every
+pull request. No other helper is left out.
+
 ## Links
 
 - [SPEC 4](../SPEC.md#4-architecture-overview), [14](../SPEC.md#14-quality-ci-and-testing), [15](../SPEC.md#15-phases)

@@ -1411,7 +1411,7 @@ async fn a_step_up_needs_a_new_login_at_the_provider() {
         .as_str()
         .unwrap()
         .to_owned();
-    assert!(address.contains("&prompt=login&max_age=0"));
+    assert!(address.contains("&prompt=login&max_age=60"));
     let done = step_up(&alice, json!({"auth_time": now})).await;
     let alice = rotated(&alice, &done);
     // Fresh now: she may link and unlink; what comes next is about the link, not the session.

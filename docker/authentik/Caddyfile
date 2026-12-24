@@ -1,0 +1,26 @@
+# Reverse proxy of the test against a real authentik (compose.authentik.yml). The certificate is made for
+# each run by `scripts/ci/authentik_login.py prepare`.
+{
+	admin off
+	auto_https off
+	persist_config off
+}
+
+http://127.0.0.1:8081 {
+	bind 127.0.0.1
+	respond /healthz "ok" 200
+}
+
+(certificate) {
+	tls /run/secrets/tls_certificate /run/secrets/tls_private
+}
+
+https://app.example.test:8443 {
+	import certificate
+	reverse_proxy app:8000
+}
+
+https://id.example.test:8443 {
+	import certificate
+	reverse_proxy authentik:9000
+}

@@ -1,7 +1,8 @@
 # ADR 0023: API tokens and service accounts
 
 - Status: Partly superseded by [ADR 0036](0036-refusals-name-the-token.md) (the actor in the audit row of a
-  refusal: point 5 of the addendum for #299 and point 1 of the addendum for #367)
+  refusal: point 5 of the addendum for #299 and point 1 of the addendum for #367) and
+  [ADR 0046](0046-waking-tokens-is-widening-them.md) (decision 8: the role of a service account needs a step-up from a session)
 - Date: 2026-12-10
 - Decided in: issue [#38](https://github.com/Mozra-the-great/stuffcloud/issues/38) (A-08),
   [SPEC 10.4](../SPEC.md#104-tokens-and-service-accounts), [10.7](../SPEC.md#107-bootstrap)

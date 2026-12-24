@@ -3947,7 +3947,15 @@ fn whose_session_made_the_token_is_told_and_a_token_tells_nobody() {
     let acting = db.acting_as(session_of(&db, &alice), NOW);
     let read = fields(&["tokens:write"], None);
     let _ = put(&acting, &robot, "ci", &read, 1, NOW);
-    assert_eq!(told(&db, alice.id), [SignInChange::ApiTokenCreated]);
+    let service = [
+        SignInChange::ServiceTokenChanged,
+        SignInChange::ServiceTokenCreated,
+    ];
+    assert_eq!(told(&db, alice.id), service[1..]);
+    // More rights: it is still none of hers.
+    let wider = fields(&["tokens:write", "sites:write"], None);
+    let _ = put(&acting, &robot, "ci", &wider, 1, NOW);
+    assert_eq!(told(&db, alice.id), service);
     assert_eq!(told(&db, robot.id), []);
     // The operator makes one: the person is told, a service account has nobody.
     let _ = put(&db, &robot, "host", &read, 2, NOW);
@@ -3984,4 +3992,71 @@ fn whose_session_made_the_token_is_told_and_a_token_tells_nobody() {
         .unwrap();
     assert!(matches!(rotated, TokenRotate::Rotated { .. }));
     assert_eq!(told(&db, bob.id), [SignInChange::ApiTokenCreated]);
+}
+
+/// #430: a higher role wakes the tokens that slept, and the person behind it is told, also when a token of
+/// theirs gave the role: what wakes up may do more than that token and outlives it.
+#[test]
+fn who_wakes_the_tokens_of_a_service_account_is_told() {
+    let (_dir, db) = db();
+    let alice = person(&db, "alice", Role::Admin);
+    let robot = db
+        .create_user("robot", UserKind::Service, Role::User, None, 1)
+        .unwrap();
+    let raise = |by: &Database, role, dry_run| {
+        let login = Login::parse("robot").unwrap();
+        let written = by
+            .put_service_account(&login, role, &Preconditions::default(), &ctx(NOW, dry_run))
+            .unwrap();
+        match written {
+            ServiceWrite::Written { woken, .. } => woken.len(),
+            other => panic!("{other:?}"),
+        }
+    };
+    let by_session = db.acting_as(session_of(&db, &alice), NOW);
+    // Nothing sleeps: a role alone is no news.
+    assert_eq!(raise(&by_session, Role::Admin, false), 0);
+    assert_eq!(raise(&by_session, Role::User, false), 0);
+    assert_eq!(told(&db, alice.id), []);
+    let asleep = fields(&["admin:audit:read"], None);
+    let _ = put(&db, &robot, "asleep", &asleep, 1, NOW);
+    assert_eq!(raise(&by_session, Role::Admin, true), 1);
+    assert_eq!(told(&db, alice.id), []);
+    assert_eq!(raise(&by_session, Role::Admin, false), 1);
+    assert_eq!(told(&db, alice.id), [SignInChange::ServiceTokenChanged]);
+    // Going down again tells nobody, and neither does the operator.
+    assert_eq!(raise(&by_session, Role::User, false), 0);
+    assert_eq!(raise(&db, Role::Admin, false), 1);
+    assert_eq!(raise(&db, Role::User, false), 0);
+    assert_eq!(told(&db, alice.id).len(), 1);
+
+    let by_token_of = |owner: &User, byte: u8| {
+        let users = fields(&["admin:users:write"], None);
+        let (_, _, token) = put(&db, owner, "gitops", &users, byte, NOW);
+        db.acting_as(
+            crate::Credential::Token {
+                token: ActingToken {
+                    id: token.id,
+                    hash: secret(byte).hash,
+                },
+                permissions: users.scopes,
+            },
+            NOW,
+        )
+    };
+    let before = told(&db, alice.id).len() + 1;
+    let by_token = by_token_of(&alice, 2);
+    assert_eq!(told(&db, alice.id).len(), before, "her own new token");
+    assert_eq!(raise(&by_token, Role::Admin, false), 1);
+    assert_eq!(told(&db, alice.id).len(), before + 1);
+    assert_eq!(told(&db, alice.id)[0], SignInChange::ServiceTokenChanged);
+    assert_eq!(raise(&by_token, Role::User, false), 0);
+    // A token of a service account has nobody behind it who could be told.
+    let deployer = db
+        .create_user("deployer", UserKind::Service, Role::Admin, None, 1)
+        .unwrap();
+    assert_eq!(raise(&by_token_of(&deployer, 3), Role::Admin, false), 1);
+    assert_eq!(told(&db, alice.id).len(), before + 1);
+    assert_eq!(told(&db, deployer.id), []);
+    assert_eq!(told(&db, robot.id), []);
 }

@@ -1,6 +1,7 @@
 # ADR 0042: Notices of API tokens, and notices that nobody else can delay
 
-- Status: Accepted
+- Status: Partly superseded by [ADR 0046](0046-waking-tokens-is-widening-them.md): tokens of service accounts have kinds of their own
+  (decision 1), a token that wakes others is told (decision 2), and a notice is marked when its attempt starts (decision 4)
 - Date: 2026-12-23
 - Decided in: issue [#415](https://github.com/Mozra-the-great/stuffcloud/issues/415), after the security review of #361 and #400
 - Supersedes in part [ADR 0040](0040-notices-of-sign-in-changes.md) (decisions 1, 7 and 8: what is told, how a notice is

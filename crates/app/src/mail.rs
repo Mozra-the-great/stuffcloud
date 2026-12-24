@@ -34,7 +34,7 @@
 //! - **Nothing personal in the logs.** A line says what became of a mail (`sent`, `retry`,
 //!   `failed`) with the kind of failure and the SMTP status code; never an address, a name, a
 //!   token or what the server said. The counter `stuffcloud_mail_deliveries_total{result}` has
-//!   the same words.
+//!   the same words, and `expired` for a notice that became too old before it could be sent.
 //! - **The SMTP password** is a reference to the deployment configuration ([`resolve_secret`]) or a
 //!   stored secret (#152, [`crate::secrets`]), decrypted for each attempt ([`server_of`]). A stored
 //!   one that does not open (no key, another key) turns mail off: [`MailSetup::blocked`] tells the
@@ -54,7 +54,7 @@ use stuffcloud_core::token::Token;
 use stuffcloud_db::{DueNotice, MailedReset, Round, StoredSecret, token_hash};
 use stuffcloud_mail::{Login, Outgoing, Password, Server, Transport};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore, mpsc};
-use tokio::task::JoinHandle;
+use tokio::task::{JoinHandle, JoinSet};
 use zeroize::Zeroizing;
 
 use crate::accounts::RESET_TTL_MS;
@@ -76,6 +76,9 @@ pub const RESULT_FAILED: &str = "failed";
 /// Metric label and log word: the settings group `smtp` is gone, so the mail was dropped.
 pub const RESULT_NOT_CONFIGURED: &str = "not_configured";
 
+/// Metric label and log word: a change is so old that nobody is told of it by mail any more.
+pub const RESULT_EXPIRED: &str = "expired";
+
 /// How many requests may wait in each queue.
 pub const QUEUE_CAPACITY: usize = 64;
 
@@ -94,10 +97,10 @@ pub const RETRIES_WAITING: usize = 256;
 /// How often the mailer looks for changes to tell an owner of.
 pub const NOTICE_INTERVAL: Duration = Duration::from_secs(10);
 
-/// How many first mails about changes are taken from the database at a time; the others wait there.
+/// How many first mails about changes wait for their place at a time; the others wait in the database.
 pub const NOTICES_AT_ONCE: usize = 8;
 
-/// How many retries of mails about changes are taken from the database at a time.
+/// How many retries of mails about changes wait for their place at a time.
 pub const NOTICE_RETRIES_AT_ONCE: usize = 4;
 
 /// An account that got a reset token less than this ago gets no second one (5 minutes).
@@ -194,9 +197,9 @@ fn enqueue<T>(queue: Option<&mpsc::Sender<T>>, job: T) -> Result<(), Rejected> {
 #[derive(Debug)]
 struct Lane {
     /// For talking to the server the first time: [`FIRST_AT_ONCE`].
-    first: Semaphore,
+    first: Arc<Semaphore>,
     /// For talking to the server again: [`RETRIES_AT_ONCE`].
-    again: Semaphore,
+    again: Arc<Semaphore>,
     /// The mails that wait in memory for that: [`RETRIES_WAITING`].
     waiting: Arc<Waiting>,
 }
@@ -204,13 +207,13 @@ struct Lane {
 impl Lane {
     fn new() -> Arc<Self> {
         Arc::new(Self {
-            first: Semaphore::new(FIRST_AT_ONCE),
-            again: Semaphore::new(RETRIES_AT_ONCE),
+            first: Arc::new(Semaphore::new(FIRST_AT_ONCE)),
+            again: Arc::new(Semaphore::new(RETRIES_AT_ONCE)),
             waiting: Waiting::new(RETRIES_WAITING),
         })
     }
 
-    const fn places(&self, round: Round) -> &Semaphore {
+    const fn places(&self, round: Round) -> &Arc<Semaphore> {
         match round {
             Round::First => &self.first,
             Round::Again => &self.again,
@@ -229,10 +232,6 @@ pub struct Delivery {
     resets: Arc<Lane>,
     /// Mail to an owner about their account.
     notices: Arc<Lane>,
-    /// How many changes may be taken from the database: [`NOTICES_AT_ONCE`].
-    room: Arc<Semaphore>,
-    /// How many retries: [`NOTICE_RETRIES_AT_ONCE`].
-    retry_room: Arc<Semaphore>,
     /// How often to look for changes.
     notice_interval: Duration,
 }
@@ -267,8 +266,6 @@ impl Delivery {
             delays: delays.into(),
             resets: Lane::new(),
             notices: Lane::new(),
-            room: Arc::new(Semaphore::new(NOTICES_AT_ONCE)),
-            retry_room: Arc::new(Semaphore::new(NOTICE_RETRIES_AT_ONCE)),
             notice_interval: NOTICE_INTERVAL,
         }
     }
@@ -302,7 +299,9 @@ impl Worker {
     /// `notify_once` meanwhile.
     #[must_use]
     pub fn spawn(self, state: AppState, delivery: Delivery) -> JoinHandle<()> {
-        let _noticing = tokio::spawn(notify(state.clone(), delivery.clone()));
+        for round in [Round::First, Round::Again] {
+            let _noticing = tokio::spawn(notify(state.clone(), delivery.clone(), round));
+        }
         let (to_state, to_delivery) = (state.clone(), delivery.clone());
         let _failures = tokio::spawn(empty(self.failures, move |job, held| {
             let (state, delivery) = (to_state.clone(), to_delivery.clone());
@@ -331,46 +330,82 @@ where
     }
 }
 
-/// Looks for changes to mail, again and again.
-async fn notify(state: AppState, delivery: Delivery) {
+/// Looks for changes to mail, again and again. First attempts and retries each have a loop, so that neither waits
+/// for the places of the other.
+async fn notify(state: AppState, delivery: Delivery, round: Round) {
     loop {
-        notify_once(&state, &delivery).await;
+        notify_once(&state, &delivery, round).await;
         tokio::time::sleep(delivery.notice_interval).await;
     }
 }
 
-/// Takes the changes whose mail is due, as many as there are places, and makes one attempt for each. While mail
-/// is not set up (or its stored password does not open), they stay where they are.
-async fn notify_once(state: &AppState, delivery: &Delivery) {
-    match smtp_settings(state).await {
-        Ok(Some(setup)) if setup.blocked(state.vault()).is_none() => {}
-        _ => return,
+/// The settings group, when a mail can be sent with it: it is there, and its stored password opens.
+async fn working_settings(state: &AppState) -> Option<Smtp> {
+    let setup = smtp_settings(state).await.ok()??;
+    setup.blocked(state.vault()).is_none().then_some(setup.smtp)
+}
+
+/// Starts an attempt for the changes whose mail is due, and returns when each has started. While mail is not set up
+/// (or its stored password does not open), they stay where they are.
+async fn notify_once(state: &AppState, delivery: &Delivery, round: Round) {
+    if working_settings(state).await.is_none() {
+        return;
     }
-    for (round, room) in [
-        (Round::First, &delivery.room),
-        (Round::Again, &delivery.retry_room),
-    ] {
-        let free = room.available_permits();
-        let now = state.now_millis();
-        // A failure is logged by `db`; the changes are still there the next time.
-        let Ok(due) = state
-            .db(move |db| db.take_due_notices(round, free, now))
-            .await
-        else {
-            return;
-        };
-        for notice in due {
-            let Ok(place) = Arc::clone(room).acquire_owned().await else {
-                return;
-            };
-            let state = state.clone();
-            let delivery = delivery.clone();
-            let _task = tokio::spawn(async move {
-                handle_change(&state, &delivery, notice, round).await;
-                drop(place);
-            });
+    let limit = match round {
+        Round::First => NOTICES_AT_ONCE,
+        Round::Again => NOTICE_RETRIES_AT_ONCE,
+    };
+    let now = state.now_millis();
+    // A failure is logged by `db`; the changes are still there the next time.
+    let Ok((expired, due)) = state
+        .db(move |db| Ok((db.expire_notices(now)?, db.due_notices(round, limit, now)?)))
+        .await
+    else {
+        return;
+    };
+    if expired > 0 {
+        for _ in 0..expired {
+            state.metrics().record_mail(RESULT_EXPIRED);
         }
+        tracing::warn!(
+            target: "stuffcloud::mail",
+            result = RESULT_EXPIRED,
+            count = expired,
+            "mails about changes given up: they could not be sent for an hour"
+        );
     }
+    let mut starting = JoinSet::new();
+    for notice in due {
+        let _task = starting.spawn(start_change(state.clone(), delivery.clone(), notice, round));
+    }
+    while starting.join_next().await.is_some() {}
+}
+
+/// Waits for a place, marks the change and starts the attempt. The place comes first: however long the mail waits for
+/// it, the time of the attempt has not begun, so nobody else makes the same one (#430).
+async fn start_change(state: AppState, delivery: Delivery, notice: DueNotice, round: Round) {
+    let Ok(place) = Arc::clone(delivery.notices.places(round))
+        .acquire_owned()
+        .await
+    else {
+        return;
+    };
+    // Without settings (they went away just now) the change stays as it is.
+    let Some(smtp) = working_settings(&state).await else {
+        return;
+    };
+    let now = state.now_millis();
+    // Not marked: somebody else had it, it is too old now, or the database failed (logged by `db`).
+    if !matches!(
+        state.db(move |db| db.begin_notice(&notice, now)).await,
+        Ok(true)
+    ) {
+        return;
+    }
+    let _attempt = tokio::spawn(async move {
+        handle_change(&state, &delivery, &smtp, notice).await;
+        drop(place);
+    });
 }
 
 /// The settings group `smtp` with its stored password, read together.
@@ -733,6 +768,10 @@ async fn handle_failure(
         Some(mail.render_bilingual())
     })
     .await;
+    let Ok(prepared) = prepared else {
+        give_up(state, 1, UNREAD_ADDRESS);
+        return;
+    };
     if let Some(prepared) = prepared {
         deliver(
             state,
@@ -747,16 +786,10 @@ async fn handle_failure(
 }
 
 /// One attempt to tell the owner that a way to log in to their account changed (ADR 0040). When it is to be
-/// made again, the change goes back to the database with the time; nothing here waits for that.
-async fn handle_change(state: &AppState, delivery: &Delivery, notice: DueNotice, round: Round) {
-    let Ok(_place) = delivery.notices.places(round).acquire().await else {
-        return;
-    };
-    // Without settings (they went away just now) the change is taken again later.
-    let Ok(Some(setup)) = smtp_settings(state).await else {
-        return;
-    };
-    let prepared = to_owner(state, &setup.smtp, notice.user_id, |app, login| {
+/// made again, the change goes back to the database with the time; nothing here waits for that. The caller
+/// holds the place and has marked the change.
+async fn handle_change(state: &AppState, delivery: &Delivery, smtp: &Smtp, notice: DueNotice) {
+    let prepared = to_owner(state, smtp, notice.user_id, |app, login| {
         // A time that cannot be written fails the page of the account too, and is logged there.
         let at = rfc3339(notice.change.at).ok()?;
         let mail = ChangeMail {
@@ -769,48 +802,57 @@ async fn handle_change(state: &AppState, delivery: &Delivery, notice: DueNotice,
         Some(mail.render_bilingual())
     })
     .await;
-    let retry_at = match prepared {
-        None => None,
-        Some(prepared) => {
-            let outcome = attempt(state, delivery, &prepared).await;
-            let failures = notice.failures.saturating_add(1);
-            settle(state, delivery, outcome, failures).map(|wait| {
-                let wait = i64::try_from(wait.as_millis()).unwrap_or(i64::MAX);
-                state.now_millis().saturating_add(wait)
-            })
-        }
+    let outcome = match prepared {
+        Ok(None) => None,
+        Ok(Some(prepared)) => Some(attempt(state, delivery, &prepared).await),
+        Err(_problem) => Some(failed(true, UNREAD_ADDRESS)),
     };
+    let retry_at = outcome.and_then(|outcome| {
+        let failures = notice.failures.saturating_add(1);
+        let wait = settle(state, delivery, outcome, failures)?;
+        let wait = i64::try_from(wait.as_millis()).unwrap_or(i64::MAX);
+        Some(state.now_millis().saturating_add(wait))
+    });
     // A failure is logged by `db`; the change is then taken again when the time of the attempt is over.
     let _written = state
         .db(move |db| db.finish_notice(notice.id, retry_at))
         .await;
 }
 
+/// Why a mail to an owner failed before the server was asked.
+const UNREAD_ADDRESS: &str = "the address could not be read";
+
 /// A mail to the owner of an account: looks the address up and has `render` write the text for the app
-/// address and the login name. `None` when there is no address (or no account any more).
+/// address and the login name. `None` when there is no address (or no account any more), which is no error: only an
+/// error may pass.
 async fn to_owner(
     state: &AppState,
     smtp: &Smtp,
     user_id: i64,
     render: impl FnOnce(&str, &str) -> Option<Rendered>,
-) -> Option<Prepared> {
-    let profile = state.db(move |db| db.profile(user_id)).await.ok()??;
-    let Ok(to) = Email::parse(&profile.email?) else {
+) -> Result<Option<Prepared>, Problem> {
+    let Some(profile) = state.db(move |db| db.profile(user_id)).await? else {
+        return Ok(None);
+    };
+    let Some(address) = profile.email else {
+        return Ok(None);
+    };
+    let Ok(to) = Email::parse(&address) else {
         tracing::error!(target: "stuffcloud::mail", "a stored e-mail address is not valid");
-        return None;
+        return Ok(None);
     };
     let mut id = [0_u8; stuffcloud_core::token::TOKEN_BYTES];
     if let Err(error) = getrandom::fill(&mut id) {
         tracing::error!(target: "stuffcloud::mail", %error, "no random bytes for a message id");
-        return None;
+        return Ok(None);
     }
-    let rendered = render(&state.auth().app_origin.to_string(), &profile.user.login)?;
-    Some(Prepared {
+    let rendered = render(&state.auth().app_origin.to_string(), &profile.user.login);
+    Ok(rendered.map(|rendered| Prepared {
         to,
         subject: rendered.subject,
         text: rendered.text,
         message_id: message_id(smtp, id),
-    })
+    }))
 }
 
 /// Everything that happens to one request for a reset link after the answer: the lookup, the
@@ -889,6 +931,7 @@ mod tests {
     use stuffcloud_core::account::Login;
     use stuffcloud_core::body::canonical;
     use stuffcloud_core::session::Role;
+    use stuffcloud_core::sign_in_change::NOTICE_MAX_AGE_MS;
     use stuffcloud_core::smtp::SmtpSecurity;
     use stuffcloud_db::NewAccount;
     use stuffcloud_db::store::{Preconditions, WriteContext};
@@ -1723,6 +1766,10 @@ mod tests {
 
     /// Something the owner is told of by mail: a token the operator makes.
     fn change(state: &AppState, user_id: i64) {
+        change_at(state, user_id, state.now_millis());
+    }
+
+    fn change_at(state: &AppState, user_id: i64, at: i64) {
         let written = state
             .database()
             .put_token(
@@ -1740,7 +1787,7 @@ mod tests {
                     prefix: "sct_00000000".to_owned(),
                 },
                 &Preconditions::default(),
-                &write_context(state.now_millis()),
+                &write_context(at),
             )
             .unwrap();
         assert!(matches!(written, stuffcloud_db::TokenWrite::Written(_)));
@@ -1805,7 +1852,6 @@ mod tests {
         until(|| to_alice(&recording) == (1, 2)).await;
         assert_eq!(recording.attempts(), 2 * strangers + 3);
         // And no place is held while they wait.
-        until(|| delivery.room.available_permits() == NOTICES_AT_ONCE).await;
         for lane in [&delivery.resets, &delivery.notices] {
             assert_eq!(lane.first.available_permits(), FIRST_AT_ONCE);
             assert_eq!(lane.again.available_permits(), RETRIES_AT_ONCE);
@@ -1880,6 +1926,84 @@ mod tests {
             }
             until(|| to_alice(&recording) == expected).await;
         }
+    }
+
+    /// A server that answers a mail when it gets a permit for it.
+    #[derive(Debug)]
+    struct Gated {
+        recording: Recording,
+        gate: Semaphore,
+    }
+
+    impl Transport for Gated {
+        fn send<'a>(&'a self, server: &'a Server, mail: &'a Outgoing) -> SendFuture<'a> {
+            Box::pin(async move {
+                self.gate.acquire().await.unwrap().forget();
+                self.recording.send(server, mail).await
+            })
+        }
+    }
+
+    /// #430: a change that waited for its place longer than the time of an attempt was taken a second time.
+    #[tokio::test]
+    async fn a_change_that_waits_for_its_place_is_not_marked_yet() {
+        let log = capture();
+        let recording = Recording::new();
+        let transport = Arc::new(Gated {
+            recording: recording.clone(),
+            gate: Semaphore::new(0),
+        });
+        let (state, delivery) =
+            worker_with(&log, transport.clone(), vec![Duration::from_millis(1)]);
+        store(&state, &smtp());
+        for n in 0..FIRST_AT_ONCE {
+            let id = person(&state, &format!("stranger{n}"), "example.org");
+            let job = notice(id, FailureAlert::Paused);
+            state.mailer().submit_failure(job).unwrap();
+        }
+        until(|| delivery.notices.first.available_permits() == 0).await;
+        let alice = person(&state, "alice", "example.org");
+        change(&state, alice);
+        // Many looks at the database later it still waits there, as if nobody had seen it.
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        let due = || {
+            let now = state.now_millis();
+            let due = state.database().due_notices(Round::First, 8, now);
+            due.unwrap().len()
+        };
+        assert_eq!(due(), 1);
+        transport.gate.add_permits(FIRST_AT_ONCE);
+        until(|| recording.sent().len() == FIRST_AT_ONCE).await;
+        // Its attempt has begun, and nobody else makes it.
+        until(|| due() == 0).await;
+        assert_eq!(to_alice(&recording), (0, 0));
+        transport.gate.add_permits(10);
+        until(|| to_alice(&recording) == (0, 1)).await;
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert_eq!(recording.attempts(), FIRST_AT_ONCE + 1);
+    }
+
+    /// #430: a change that got too old before it could be sent went without a trace.
+    #[tokio::test]
+    async fn a_change_that_is_too_old_is_counted_and_logged() {
+        let log = capture();
+        let recording = Recording::new();
+        let state = state_with_recording(&log, &recording);
+        let now = state.now_millis();
+        for name in ["alice", "bob"] {
+            let id = person(&state, name, "example.org");
+            change_at(&state, id, now - NOTICE_MAX_AGE_MS);
+        }
+        // Without mail nobody expects one, so nothing is counted.
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert!(!metrics_of(&state).contains("expired"));
+        store(&state, &smtp());
+        until(|| metrics_of(&state).contains(&counter("expired", 2))).await;
+        until(|| log.text().contains("they could not be sent for an hour")).await;
+        assert!(log.text().contains("count=2"), "{}", log.text());
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert!(metrics_of(&state).contains(&counter("expired", 2)));
+        assert_eq!(recording.attempts(), 0);
     }
 
     /// A reset mail that waits gives way to a newer one to the same account, and says so in the log.
@@ -2042,9 +2166,10 @@ mod tests {
                 RESULT_SENT,
                 RESULT_RETRY,
                 RESULT_FAILED,
-                RESULT_NOT_CONFIGURED
+                RESULT_NOT_CONFIGURED,
+                RESULT_EXPIRED
             ],
-            ["sent", "retry", "failed", "not_configured"]
+            ["sent", "retry", "failed", "not_configured", "expired"]
         );
         let mut sink = Log::default();
         sink.flush().unwrap();

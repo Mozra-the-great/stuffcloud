@@ -8,7 +8,8 @@
 
 use axum::http::Method;
 use serde_json::{Value, json};
-use stuffcloud_core::second_factor::STEP_UP_MS;
+use stuffcloud_app::mail::FailureJob;
+use stuffcloud_core::second_factor::{FailureAlert, STEP_UP_MS};
 use stuffcloud_core::session::Role;
 use stuffcloud_core::sign_in_change::SignInChange;
 use stuffcloud_core::token::Token;
@@ -20,7 +21,7 @@ use stuffcloud_mail::{FailureKind, SendError};
 
 use crate::authenticator::Authenticator;
 use crate::common::{APP_ORIGIN, Browser, Policy, Reply, TestApp, bearer, csrf_headers};
-use crate::mail::{account, admin, ask, configure, token_of, until};
+use crate::mail::{account, admin, ask, configure, token_of, until, until_metric};
 use crate::passkeys::register;
 use crate::second_factor::{CONFIRM, PASSWORD, RECOVERY, TOTP, now_digits, post, rotated};
 
@@ -267,8 +268,14 @@ async fn every_change_is_listed_and_mailed() {
             "password_changed",
         ]
     );
+    // Only an admin does something to a token of a service account: a test of its own, below.
+    let elsewhere = [
+        SignInChange::ServiceTokenCreated,
+        SignInChange::ServiceTokenChanged,
+    ];
     for kind in SignInChange::ALL {
-        assert!(listed.contains(&kind.as_str()), "{kind} has no case here");
+        let has_case = listed.contains(&kind.as_str());
+        assert_ne!(has_case, elsewhere.contains(&kind), "{kind}");
     }
     // What and when, nothing else.
     for change in &list {
@@ -282,6 +289,86 @@ async fn every_change_is_listed_and_mailed() {
     assert_nothing_acts(&app, id, &codes);
     // Nobody else was told, and nobody else sees it.
     assert_eq!(changes(&app, &admin).await, Vec::<Value>::new());
+}
+
+/// #430: the mail about a token of a service account called it one of the own account, and a higher role that
+/// woke such tokens was not told at all.
+#[tokio::test]
+async fn an_admin_is_told_of_the_tokens_of_a_service_account() {
+    let app = TestApp::with_notices(Policy::Production);
+    let root = admin(&app).await;
+    configure(&app, &root).await;
+    let carol = account(&app, "carol", Some("carol@example.org"), Role::Admin).await;
+    let browser = app.session_for(carol.id);
+    let put = async |path: &str, body: Value| {
+        let reply = app
+            .call(Method::PUT, path, &browser.write_headers(), Some(&body))
+            .await;
+        assert!(reply.status.is_success(), "{}", reply.text());
+        reply.json()
+    };
+    let robot = "/api/v1/admin/service-accounts/robot";
+    let _made = put(robot, json!({"role": "admin"})).await;
+    let spec = json!({"scopes": ["admin:audit:read"], "expires_at": "2025-12-01T00:00:00Z"});
+    let token = "/api/v1/admin/users/robot/tokens/ci";
+    let _made = put(token, spec).await;
+    assert!(
+        subject(&app, 1)
+            .await
+            .contains("an API token of a service account was created / ")
+    );
+    // The role goes down and up again: the token sleeps and wakes, and only that is told.
+    let lower = put(robot, json!({"role": "user"})).await;
+    assert!(lower.get("woken_tokens").is_none());
+    let raised = put(robot, json!({"role": "admin"})).await;
+    assert_eq!(raised["woken_tokens"][0]["meta"]["name"], "ci");
+    assert!(
+        subject(&app, 2)
+            .await
+            .contains("an API token of a service account was changed / ")
+    );
+    for mail in app.mail.sent() {
+        assert_eq!(mail.to.as_str(), "carol@example.org");
+        assert!(mail.text.contains("belongs to the service account"));
+        // The names are for the page, not for a mailbox somebody else may read.
+        assert!(!mail.text.contains("robot"), "{}", mail.text);
+    }
+    assert_eq!(
+        kinds(&app, &browser).await,
+        ["service_token_changed", "service_token_created"]
+    );
+    assert_eq!(app.mail.sent().len(), 2);
+}
+
+/// #430: an error of the database while the address is read is not "there is no address".
+#[tokio::test]
+async fn a_change_whose_address_cannot_be_read_is_tried_again() {
+    let app = TestApp::with_notices(Policy::Production);
+    let root = admin(&app).await;
+    configure(&app, &root).await;
+    let alice = account(&app, "alice", Some("alice@example.org"), Role::User).await;
+    app.sql("ALTER TABLE credentials RENAME TO hidden;");
+    let _secret = app.token_for(alice.id, "ci", &["sites:read"], None);
+    let count = |result: &str, count: u32| {
+        format!("stuffcloud_mail_deliveries_total{{result=\"{result}\"}} {count}")
+    };
+    until_metric(&app, &count("retry", 1)).await;
+    // A notice that waits only in memory has no second chance, but it leaves a trace.
+    app.state
+        .mailer()
+        .submit_failure(FailureJob {
+            user_id: alice.id,
+            alert: FailureAlert::Paused,
+        })
+        .unwrap();
+    until_metric(&app, &count("failed", 1)).await;
+    assert_eq!(app.mail.attempts(), 0);
+    app.sql("ALTER TABLE hidden RENAME TO credentials;");
+    // The clock stands still, so the retry is due when it moves on.
+    app.clock.advance(60_000);
+    assert!(subject(&app, 1).await.contains("API token was created / "));
+    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    assert_eq!(app.mail.attempts(), 1);
 }
 
 #[tokio::test]
@@ -394,7 +481,7 @@ async fn a_change_waits_in_the_database_until_the_mailer_looks() {
     let browser = app.session_for(alice.id);
     change_password(&app, &browser, OLD_PASSWORD, NEW_PASSWORD).await;
     let now = stuffcloud_app::state::Clock::now_millis(&*app.clock);
-    let due = app.db.take_due_notices(Round::First, 10, now).unwrap();
+    let due = app.db.due_notices(Round::First, 10, now).unwrap();
     assert_eq!(due.len(), 1);
     assert_eq!(due[0].user_id, alice.id);
     assert_eq!(due[0].change.kind, SignInChange::PasswordChanged);

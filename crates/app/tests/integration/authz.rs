@@ -412,7 +412,7 @@ const REQUIREMENTS: [(&str, &str, &str); 77] = [
     (
         "/api/v1/admin/service-accounts/{login}",
         "PUT",
-        "admin:users:write",
+        "admin:users:write (step-up for a session)",
     ),
     ("/api/v1/admin/tokens", "GET", "admin:tokens:read"),
     (

@@ -192,6 +192,11 @@ fn write_request(route: &Declared) -> (String, Option<Value>) {
         ("/api/v1/admin/users/{login}/tokens/{name}/rotate", "POST") => {
             (Some("/api/v1/admin/users/robot/tokens/test/rotate"), None)
         }
+        ("/api/v1/zones/{domain}", "PUT") => (
+            Some("/api/v1/zones/example.org"),
+            Some(serde_json::to_value(stuffcloud_core::zone::Zone::default()).unwrap()),
+        ),
+        ("/api/v1/zones/{domain}", "DELETE") => (Some("/api/v1/zones/example.com"), None),
         ("/api/v1/tokens/{name}", "PUT") => (Some("/api/v1/tokens/new"), Some(token)),
         ("/api/v1/tokens/{name}", "DELETE") => (Some("/api/v1/tokens/own"), None),
         ("/api/v1/tokens/{name}/rotate", "POST") => (Some("/api/v1/tokens/own/rotate"), None),
@@ -249,6 +254,20 @@ async fn scene() -> Scene {
          SELECT id, '0000000000000000000000000000000a', x'01', x'02', zeroblob(64),
              'app.example.com', 'Phone', 0, 1, 1, '', 0, 0 FROM users WHERE login = 'alice'",
     );
+    let _zone = app
+        .db
+        .put_zone(
+            &stuffcloud_core::zone::Domain::parse("example.com").unwrap(),
+            &stuffcloud_core::zone::Zone::default(),
+            None,
+            &stuffcloud_db::Preconditions::default(),
+            &stuffcloud_db::WriteContext {
+                now: EPOCH,
+                actor: None,
+                dry_run: false,
+            },
+        )
+        .unwrap();
     let admin = app.session_for(user.id);
     for group in declared_routes() {
         if group.method == Method::PUT && group.path.starts_with("/api/v1/settings/") {

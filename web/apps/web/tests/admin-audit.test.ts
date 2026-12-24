@@ -414,6 +414,7 @@ describe('every action and kind the server writes', () => {
     'example.org',
     'garden.example.org',
     'localhost.invalid',
+    'web.example.org',
   ];
   const sources = serverSources();
   const all = sources.map(([, text]) => text).join('\n');

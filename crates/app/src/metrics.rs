@@ -21,6 +21,7 @@ use prometheus_client::registry::Registry;
 
 use crate::problem::Problem;
 use crate::secrets::Stored;
+use crate::site_routes::Standing;
 use crate::state::AppState;
 
 /// Media type of the OpenMetrics text format.
@@ -80,6 +81,9 @@ pub struct Metrics {
     rejections: Family<ReasonLabels, Counter>,
     mails: Family<MailLabels, Counter>,
     secrets_unavailable: Gauge,
+    routes_left_open: Gauge,
+    routes_missing: Gauge,
+    routes_unchecked: Gauge,
 }
 
 impl fmt::Debug for Metrics {
@@ -144,6 +148,24 @@ impl Metrics {
             "Stored secrets, TOTP secrets of accounts included, that cannot be decrypted with the configured secrets key",
             secrets_unavailable.clone(),
         );
+        let routes_left_open = Gauge::default();
+        registry.register(
+            "site_routes_left_open",
+            "Route files that have to go and could not be removed: these sites are still served",
+            routes_left_open.clone(),
+        );
+        let routes_missing = Gauge::default();
+        registry.register(
+            "site_routes_missing",
+            "Route files that could not be made: these sites are not served",
+            routes_missing.clone(),
+        );
+        let routes_unchecked = Gauge::default();
+        registry.register(
+            "site_routes_unchecked",
+            "1 when the last comparison of the route files with the database could not read one of them",
+            routes_unchecked.clone(),
+        );
         registry.register(
             "build",
             "Version of the running build",
@@ -159,7 +181,20 @@ impl Metrics {
             rejections,
             mails,
             secrets_unavailable,
+            routes_left_open,
+            routes_missing,
+            routes_unchecked,
         }
+    }
+
+    /// Records how the route files of the sites stand.
+    pub fn set_site_routes(&self, standing: &Standing) {
+        let count = |number: usize| i64::try_from(number).unwrap_or(i64::MAX);
+        let _before = self.routes_left_open.set(count(standing.left_open.len()));
+        let _before = self.routes_missing.set(count(standing.missing));
+        let _before = self
+            .routes_unchecked
+            .set(i64::from(standing.unchecked.is_some()));
     }
 
     /// Records how many stored secrets cannot be used now.
@@ -239,6 +274,9 @@ pub async fn render(State(state): State<AppState>) -> Response {
         let count = stored.unavailable_count(state.vault());
         state.metrics().set_secrets_unavailable(count);
     }
+    state
+        .metrics()
+        .set_site_routes(&state.site_routes().standing());
     match state.metrics().render() {
         Ok(text) => {
             let mut response = text.into_response();
@@ -311,6 +349,32 @@ mod tests {
         assert!(metrics.render().unwrap().contains(&line(3)));
         metrics.set_secrets_unavailable(1);
         assert!(metrics.render().unwrap().contains(&line(1)));
+    }
+
+    #[test]
+    fn renders_how_the_site_routes_stand() {
+        let metrics = Metrics::default();
+        let lines = |open, missing, unchecked| {
+            [
+                format!("\nstuffcloud_site_routes_left_open {open}\n"),
+                format!("\nstuffcloud_site_routes_missing {missing}\n"),
+                format!("\nstuffcloud_site_routes_unchecked {unchecked}\n"),
+            ]
+        };
+        let shown = |lines: [String; 3]| {
+            let text = metrics.render().unwrap();
+            lines.iter().all(|line| text.contains(line))
+        };
+        assert!(shown(lines(0, 0, 0)));
+        metrics.set_site_routes(&Standing {
+            unchecked: Some("unreadable".to_owned()),
+            left_open: ["a".into(), "b".into()].into(),
+            missing: 3,
+            error: None,
+        });
+        assert!(shown(lines(2, 3, 1)));
+        metrics.set_site_routes(&Standing::default());
+        assert!(shown(lines(0, 0, 0)));
     }
 
     #[test]

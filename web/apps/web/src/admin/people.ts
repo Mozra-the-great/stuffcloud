@@ -5,9 +5,11 @@ import type { Reply, SessionStore } from '../account/session.ts';
 import {
   every,
   refusalOf,
+  stillServedOf,
   stopOf,
   timeOf,
   type Refusal,
+  type StillServed,
   type Stop,
 } from '../account/desk/lists.ts';
 import { tokenOf, type ApiToken } from '../account/tokens/tokens.ts';
@@ -128,18 +130,17 @@ export async function deletePerson(
   session: SessionStore,
   { login, etag }: Person,
   dryRun: boolean,
-): Promise<DeletionResult> {
-  return deletionOf(
-    await session.write((client) =>
-      client.DELETE('/api/v1/admin/users/{login}', {
-        params: {
-          path: { login },
-          header: { 'If-Match': etag },
-          ...(dryRun ? { query: { dry_run: true } } : {}),
-        },
-      }),
-    ),
+): Promise<DeletionResult | StillServed> {
+  const reply = await session.write((client) =>
+    client.DELETE('/api/v1/admin/users/{login}', {
+      params: {
+        path: { login },
+        header: { 'If-Match': etag },
+        ...(dryRun ? { query: { dry_run: true } } : {}),
+      },
+    }),
   );
+  return stillServedOf(reply) ?? deletionOf(reply);
 }
 
 /**
@@ -182,12 +183,17 @@ export interface Outcome {
    * token beyond their role (#414). They and their tokens stay, also those this admin made (#399).
    */
   readonly toCheck: readonly string[];
+  /** How many sites of the account go offline (it is disabled) or come back (it is enabled). */
+  readonly sites: { readonly offline: number; readonly online: number };
   /** The API tokens that `ended` counts. */
   readonly tokens: readonly ApiToken[];
 }
 
 export type ChangeResult =
-  Outcome | { readonly kind: 'last-admin' } | { readonly kind: 'own-account' } | Stop;
+  Outcome | StillServed | { readonly kind: 'last-admin' } | { readonly kind: 'own-account' } | Stop;
+
+/** A count of sites; missing when there are none. */
+const count = (value: unknown): number => (typeof value === 'number' ? value : 0);
 
 function outcomeOf(reply: Reply | undefined): Outcome | undefined {
   const data = isRecord(reply?.data) ? reply.data : {};
@@ -206,6 +212,7 @@ function outcomeOf(reply: Reply | undefined): Outcome | undefined {
         kind: 'done',
         ended: { sessions, tokens, invitations, reset_links },
         toCheck: Array.isArray(toCheck) ? toCheck.map(String) : [],
+        sites: { offline: count(data['sites_offline']), online: count(data['sites_online']) },
         tokens: revoked,
       }
     : undefined;
@@ -232,7 +239,7 @@ export async function changePerson(
     return outcome;
   }
   const rule = RULES.find(({ kind }) => isProblem(reply?.error, kind));
-  return rule ?? stopOf(reply);
+  return rule ?? stillServedOf(reply) ?? stopOf(reply);
 }
 
 function listed(parts: readonly string[]): string {

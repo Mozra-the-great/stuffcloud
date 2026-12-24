@@ -21,6 +21,7 @@
     fateOf,
     fetchCopy,
     signedInAsAnother,
+    type DeletionResult,
     type Goes,
   } from './data.ts';
   import Deletion from './Deletion.svelte';
@@ -43,8 +44,8 @@
     | 'last-admin'
     | { readonly kind: 'step-up'; readonly task: Task }
     | { readonly kind: 'confirm'; readonly goes: Goes }
-    /** The account is deleted, or it is not certain. There is nothing to go back to. */
-    | { readonly kind: 'deleted' | 'left' | 'unknown'; readonly goes: Goes };
+    /** The account is deleted (perhaps not yet its sites), or it is not certain. There is nothing to go back to. */
+    | { readonly kind: 'deleted' | 'still-served' | 'left' | 'unknown'; readonly goes: Goes };
 
   const navigate = getNavigate();
   let phase = $state.raw<Phase>('start');
@@ -144,9 +145,7 @@
     }
   }
 
-  async function refuse(
-    answer: Exclude<Awaited<ReturnType<typeof deleteAccount>>, Goes>,
-  ): Promise<void> {
+  async function refuse(answer: Exclude<DeletionResult, Goes>): Promise<void> {
     if (answer.kind === 'last-admin') {
       await show('last-admin');
     } else if (answer.kind === 'step-up-needed') {
@@ -163,11 +162,15 @@
       // They asked for it, so it is said wherever they are now.
       if (answer.kind === 'done') {
         toast.ok(t('data.end.deleted'), { duration: 0 });
+      } else if (answer.kind === 'still-served') {
+        toast.warn(`${t('data.end.deleted')}. ${t('data.end.sites')}`, { duration: 0 });
       } else if (answer.kind === 'unreachable') {
         toast.warn(t('data.end.left'), { duration: 0 });
       }
     } else if (answer.kind === 'done') {
       await show({ kind: 'deleted', goes: answer });
+    } else if (answer.kind === 'still-served') {
+      await show({ kind: 'still-served', goes });
     } else if (answer.kind === 'unreachable') {
       lost = goes;
       await settle(goes);
@@ -318,13 +321,16 @@
           </Step>
         {:else}
           {@const { kind, goes } = phase}
-          <Step {desk} title={t(kind === 'deleted' ? 'data.end.deleted' : 'data.end.likely')}>
+          <Step {desk} title={t(kind === 'left' ? 'data.end.likely' : 'data.end.deleted')}>
             <p>
-              {t(kind === 'deleted' ? 'data.end.what' : 'data.end.likelyWhy', {
+              {t(kind === 'left' ? 'data.end.likelyWhy' : 'data.end.what', {
                 login: goes.login,
               })}
             </p>
-            {#if kind === 'deleted'}
+            {#if kind === 'still-served'}
+              <p>{t('data.end.sites')}</p>
+            {/if}
+            {#if kind !== 'left'}
               {#if mail && goes.email !== undefined}
                 <p>{t('data.end.mail', { email: goes.email })}</p>
               {/if}

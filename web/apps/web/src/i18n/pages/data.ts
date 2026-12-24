@@ -105,6 +105,8 @@ export const en = {
   'data.end.deleted': 'Your account is deleted',
   'data.end.what':
     'The account {login} and everything that was stored about it is deleted. You are signed out everywhere.',
+  'data.end.sites':
+    'The server could not take every site off the web yet, so one of yours may still be up. It keeps trying by itself. If a site stays, tell the operator of this server.',
   'data.end.mail':
     'A last e-mail to {email} should confirm it in a few minutes. If none comes, the account is deleted all the same.',
   'data.end.tools': 'You can go on using the tools without an account.',
@@ -225,6 +227,8 @@ export const de: Record<keyof typeof en, Message> = {
   'data.end.deleted': 'Dein Konto ist gelöscht',
   'data.end.what':
     'Das Konto {login} und alles, was dazu gespeichert war, ist gelöscht. Du bist überall abgemeldet.',
+  'data.end.sites':
+    'Der Server konnte noch nicht jede Seite aus dem Netz nehmen, eine von deinen kann also noch erreichbar sein. Er versucht es von selbst weiter. Wenn eine Seite bleibt, sag dem Betreiber dieses Servers Bescheid.',
   'data.end.mail':
     'Eine letzte E-Mail an {email} sollte das in ein paar Minuten bestätigen. Kommt keine, ist das Konto trotzdem gelöscht.',
   'data.end.tools': 'Die Werkzeuge kannst du ohne Konto weiter benutzen.',

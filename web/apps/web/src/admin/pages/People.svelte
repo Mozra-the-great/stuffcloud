@@ -117,6 +117,10 @@
       desk.notice = () => t('admin.people.lastAdmin', { login: person.login });
     } else if (answer.kind === 'own-account') {
       desk.notice = own;
+    } else if (answer.kind === 'still-served') {
+      // The account is disabled or gone, its sites may not be.
+      await desk.load();
+      desk.notice = () => t('list.stillServed');
     } else {
       await desk.stop(answer, {});
     }
@@ -533,6 +537,12 @@
         <p>
           {what === undefined ? t('admin.people.endsNothing') : t('admin.people.ends', { what })}
         </p>
+        {#if outcome.sites.offline > 0}
+          <p>{t('admin.people.sitesOffline', { count: outcome.sites.offline })}</p>
+        {/if}
+        {#if outcome.sites.online > 0}
+          <p>{t('admin.people.sitesOnline', { count: outcome.sites.online })}</p>
+        {/if}
         {#if outcome.ended.tokens > 0}
           <p>{t('admin.people.tokensWhat')}</p>
         {/if}

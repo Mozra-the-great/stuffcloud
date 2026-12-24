@@ -56,6 +56,15 @@ export function stopOf(reply: Reply | undefined): Stop {
   return isProblem(error, 'step-up-required') ? { kind: 'step-up-needed' } : refusalOf(reply);
 }
 
+/** The write is done, but a site that it takes away may still be there for its visitors (ADR 0050). */
+export interface StillServed {
+  readonly kind: 'still-served';
+}
+
+export function stillServedOf(reply: Reply | undefined): StillServed | undefined {
+  return isProblem(reply?.error, 'still-served') ? { kind: 'still-served' } : undefined;
+}
+
 export type ListResult<Item> = { readonly kind: 'read'; readonly items: readonly Item[] } | Refusal;
 
 /** Every entry of a list, or `undefined` when one of them is not what this page knows. */

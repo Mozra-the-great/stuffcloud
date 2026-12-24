@@ -396,6 +396,7 @@ fn a_write_changes_role_and_state_and_says_what_was() {
             current: Box::new(after),
             ended: Ended::default(),
             revoked: Vec::new(),
+            sites: MovedSites::default(),
             service_accounts_to_check: Vec::new(),
         }
     );
@@ -473,6 +474,7 @@ fn the_same_values_change_nothing_not_even_for_oneself() {
             current: Box::new(before.clone()),
             ended: Ended::default(),
             revoked: Vec::new(),
+            sites: MovedSites::default(),
             service_accounts_to_check: Vec::new(),
         }
     );

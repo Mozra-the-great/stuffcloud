@@ -19,6 +19,8 @@ export const en = {
   'list.notDone': 'The server did not answer, and nothing has changed so far. Try again.',
   'list.lost':
     'The server did not answer, so it is not certain that it was done. Load the list again to find out.',
+  'list.stillServed':
+    'The change is saved, but the server could not take every site it affects off the web yet. It keeps trying by itself. If this lasts, the log of the server says why.',
   'list.id': 'Number',
   'once.what': 'This is shown only now. Copy it before you go on.',
   'once.done': 'Done',
@@ -152,6 +154,8 @@ export const de: Readonly<Record<keyof typeof en, Message>> = {
     'Der Server hat nicht geantwortet, und bisher hat sich nichts geändert. Versuche es noch einmal.',
   'list.lost':
     'Der Server hat nicht geantwortet, es ist also nicht sicher, dass es geklappt hat. Lade die Liste neu, um es zu sehen.',
+  'list.stillServed':
+    'Die Änderung ist gespeichert, aber der Server konnte noch nicht jede betroffene Seite aus dem Netz nehmen. Er versucht es von selbst weiter. Wenn das so bleibt, steht der Grund im Log des Servers.',
   'list.id': 'Nummer',
   'once.what': 'Das wird nur jetzt angezeigt. Kopiere es, bevor du weitermachst.',
   'once.done': 'Fertig',

@@ -401,6 +401,11 @@
     });
   }
 
+  function psnrText(psnr: number): string {
+    const digits = { minimumFractionDigits: 1, maximumFractionDigits: 1 };
+    return t('imgconv.compare.psnr', { value: i18n.number(psnr, digits) });
+  }
+
   function sizesText(entry: Entry, done: Done): string {
     return t('imgconv.compare.sizes', {
       before: formatBytes(entry.file.size, i18n.locale),
@@ -782,7 +787,7 @@
           <p class="hint">
             {compare.comparison.psnr === null
               ? t('imgconv.compare.identical')
-              : t('imgconv.compare.psnr', { value: compare.comparison.psnr.toFixed(1) })}
+              : psnrText(compare.comparison.psnr)}
           </p>
         {:else if stage !== undefined}
           <!-- The same boxes and lines as the finished comparison, so nothing below moves when it arrives. -->
@@ -792,7 +797,7 @@
             style:aspect-ratio="{stage.width} / {stage.height}"
           ></div>
           <p class="hint">{t('imgconv.compare.drawing')}</p>
-          <p class="hint held" aria-hidden="true">{t('imgconv.compare.psnr', { value: '40.0' })}</p>
+          <p class="hint held" aria-hidden="true">{psnrText(40)}</p>
         {/if}
         {#if view === 'difference'}
           <p class="hint">{t('imgconv.compare.gain', { gain: DIFFERENCE_GAIN })}</p>

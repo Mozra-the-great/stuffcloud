@@ -2937,7 +2937,7 @@
         },
         "responses": {
           "200": {
-            "description": "Updated or unchanged (or a dry run). A new role ends the sessions of the account; disabling ends its sessions, API tokens, sign-in challenges, reset links and invitations. Service accounts stay: service_accounts_to_check names those with a higher role or a token beyond their role when an admin loses the role or is disabled",
+            "description": "Updated or unchanged (or a dry run). A new role ends the sessions of the account; disabling ends its sessions, API tokens, sign-in challenges, reset links and invitations, and takes its sites offline until it is enabled again. Service accounts stay: service_accounts_to_check names those with a higher role or a token beyond their role when an admin loses the role or is disabled",
             "content": {
               "application/json": {
                 "schema": {
@@ -9961,7 +9961,7 @@
         "tags": [
           "operations"
         ],
-        "summary": "`GET /readyz`: the database answers and has the schema this build needs.",
+        "summary": "`GET /readyz`: the database answers and has the schema this build needs, and no site is served that should not\nbe. A site that cannot be put up is in the metrics and in the log only.",
         "operationId": "readiness",
         "responses": {
           "200": {
@@ -10532,6 +10532,18 @@
               "type": "string"
             },
             "description": "When an admin is demoted or disabled: the login names of the service accounts with more than\nthe role `user`, or with a live token that has a scope beyond the role (it works again when the\nrole is raised). They and their tokens stay, also when this admin made them, so check them if\nthe account may have leaked. Absent when there are none, and for every other change."
+          },
+          "sites_offline": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many sites of the account go offline, because it is disabled. They are not changed and come back as they\nwere when it is enabled. Absent when there are none.",
+            "minimum": 0
+          },
+          "sites_online": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many sites of the account are served again, because it is enabled. Absent when there are none.",
+            "minimum": 0
           }
         }
       },

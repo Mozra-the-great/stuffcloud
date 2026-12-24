@@ -77,6 +77,7 @@ instance (`docker/caddy/serving.caddy`). It serves the files of `<name>` only wh
 `docker/caddy/sites/routes/public.public-account` to `public.internal-account` and the tunnel listener stops serving the site at
 once. `tests/serving` checks all of this against a real Caddy without Docker:
 `STUFFCLOUD_CADDY=/path/to/caddy python3 -m unittest discover -s tests/serving` (Linux, about 20 seconds).
+What browsers make of it: `STUFFCLOUD_CADDY=/path/to/caddy pnpm --filter @stuffcloud/web e2e:serving` from `web/`.
 
 On a real server `app` writes these files: set `STUFFCLOUD_ROUTES_DIR` to a directory that exists, writable for `app` and read-only
 for Caddy ([ADR 0050](docs/adr/0050-routes-follow-the-database.md)). The database decides what is in it, so files made by hand

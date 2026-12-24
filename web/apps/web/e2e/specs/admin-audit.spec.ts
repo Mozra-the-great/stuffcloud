@@ -1,7 +1,7 @@
 import type { Locator, Page } from '@playwright/test';
 import type { AccountApi, MockEntry } from '../support/account-api.ts';
 import { attachScreenshot, expect, test } from '../support/fixtures.ts';
-import { expectKeyboardOnly } from '../support/keyboard.ts';
+import { expectKeyboardOnly, focusableNames, walkWithTab } from '../support/keyboard.ts';
 import { expectNoHorizontalScroll } from '../support/reflow.ts';
 
 // The audit log in the admin area (#39, ADR 0035) against the mocked API, whose answers can be short or empty
@@ -79,7 +79,17 @@ test('reading and finding, with the keyboard alone', async ({ page, api, a11y },
   await attachScreenshot(page, testInfo, 'admin-audit');
   await expectKeyboardOnly(page, 'audit');
 
+  await expect(page.getByRole('combobox', { name: 'Who' })).toBeHidden();
+  await hit(page, 'Find entries');
   const who = page.getByRole('combobox', { name: 'Who' });
+  await a11y.check(page, 'audit, the filters');
+  // From the button on, Tab goes through every filter and on to the end of the page.
+  const names = await focusableNames(page);
+  const rest = names.slice(names.indexOf('Find entries') + 1);
+  expect(rest).toContain('Show');
+  const stops = await walkWithTab(page, rest.length);
+  expect(stops.map(({ name }) => name)).toEqual(rest);
+  expect(stops.filter(({ visibleFocus, obscured }) => !visibleFocus || obscured)).toEqual([]);
   await who.selectOption({ label: 'One account' });
   const account = page.getByRole('textbox', { name: 'Account' });
   await account.fill('nobody');
@@ -91,12 +101,20 @@ test('reading and finding, with the keyboard alone', async ({ page, api, a11y },
   await page.keyboard.press('Enter');
   await expect(status(page, '1 entry found.')).toBeVisible();
   await expect(table.getByRole('rowheader')).toHaveText(['planet.moved']);
+  // The entries come next: the filters are closed, and named.
+  await expect(entries(page)).toBeFocused();
+  await expect(who).toBeHidden();
+  await a11y.check(page, 'audit, found');
+  await page.keyboard.press('Tab');
+  await expect(button(page, 'Find entries Filtered by Who: bob')).toBeFocused();
+  await page.keyboard.press('Enter');
 
   await who.selectOption({ label: 'Everybody' });
   await page.getByRole('combobox', { name: 'Area' }).selectOption('resource');
   await page.getByLabel('Before', { exact: true }).fill('2026-12-10T00:00');
   await hit(page, 'Show');
   await expect(table.getByRole('rowheader')).toHaveText(['Changed']);
+  await page.getByRole('button', { name: /^Find entries/ }).press('Enter');
   await page.getByLabel('From', { exact: true }).fill('2026-12-11T00:00');
   await hit(page, 'Show');
   await expect(page.getByText('This must be later than the start.')).toBeVisible();
@@ -133,6 +151,7 @@ test('a long search says so and can be stopped, with the keyboard alone', async 
   await page.goto('/admin/audit');
   await expect(entries(page)).toBeVisible();
   await expect(page.getByRole('rowheader')).toHaveCount(100);
+  await hit(page, 'Find entries');
   await page.getByRole('combobox', { name: 'Area' }).selectOption('resource');
   await hit(page, 'Show');
   await expect(status(page, 'Searching older entries.')).toBeVisible();
@@ -179,6 +198,9 @@ test('in German on a narrow screen', async ({ page, api, a11y }, testInfo) => {
   await page.goto('/admin/audit');
   await expect(page.getByRole('heading', { level: 2, name: 'Einträge' })).toBeVisible();
   await expect(page.getByRole('rowheader', { name: 'Anmeldung fehlgeschlagen' })).toHaveCount(2);
+  // The first entry is there without scrolling.
+  await expect(page.getByRole('rowheader').first()).toBeInViewport();
+  await hit(page, 'Einträge finden');
   await page.getByRole('combobox', { name: 'Wer' }).selectOption('one');
   await expectNoHorizontalScroll(page);
   await a11y.check(page, 'audit, German, 320 px');

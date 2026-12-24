@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { stopOf } from '../src/account/desk/lists.ts';
 import { SessionStore } from '../src/account/session.ts';
 import {
   createInvitation,
@@ -6,7 +7,8 @@ import {
   readInvitations,
   withdrawInvitation,
 } from '../src/admin/links.ts';
-import { isLogin, isLower, stopOf } from '../src/admin/resources.ts';
+import { isLogin, isLower } from '../src/admin/resources.ts';
+import { accountTokens } from '../src/admin/tokens.ts';
 import {
   deleteServiceAccount,
   putServiceAccount,
@@ -22,7 +24,7 @@ import {
   fieldsOf,
   formErrors,
   scopesOf,
-} from '../src/admin/token-form.ts';
+} from '../src/account/tokens/token-form.ts';
 import {
   AREAS,
   changeToken,
@@ -30,13 +32,14 @@ import {
   expiryOf,
   isAs,
   isTokenName,
+  ownTokens,
   readTokens,
   revokeAllTokens,
   sameScopes,
   timestamp,
   updateToken,
   type ApiToken,
-} from '../src/admin/tokens.ts';
+} from '../src/account/tokens/tokens.ts';
 import { i18n } from '../src/i18n/index.ts';
 import { t } from '../src/i18n/pages/admin.ts';
 import {
@@ -115,10 +118,12 @@ const TOKEN: ApiToken = {
   prefix: 'sct_aaaaaaaa',
   etag: '"v1"',
   scopes: ['sites:read'],
+  created: new Date(CREATED),
   expires: undefined,
   used: undefined,
 };
 const TOKEN_PATH = '/admin/users/backup-bot/tokens/nightly';
+const OF_ALL = accountTokens();
 
 const WRITES: readonly (readonly [string, (session: SessionStore) => Promise<unknown>])[] = [
   ['POST /admin/invitations', (session) => createInvitation(session, '', 1)],
@@ -135,18 +140,41 @@ const WRITES: readonly (readonly [string, (session: SessionStore) => Promise<unk
   [
     `PUT ${TOKEN_PATH}`,
     (session) =>
-      createToken(session, 'backup-bot', { name: 'nightly', scopes: [], expires: undefined }),
+      createToken(session, OF_ALL, 'backup-bot', {
+        name: 'nightly',
+        scopes: [],
+        expires: undefined,
+      }),
   ],
   [
     `PUT ${TOKEN_PATH}`,
-    (session) => updateToken(session, TOKEN, { scopes: [], expires: undefined }, false),
+    (session) => updateToken(session, OF_ALL, TOKEN, { scopes: [], expires: undefined }, false),
   ],
   [
     'DELETE /admin/users/backup-bot/tokens',
-    (session) => revokeAllTokens(session, 'backup-bot', false),
+    (session) => revokeAllTokens(session, OF_ALL, 'backup-bot', false),
   ],
-  [`DELETE ${TOKEN_PATH}`, (session) => changeToken(session, 'revoke', TOKEN, false)],
-  [`POST ${TOKEN_PATH}/rotate`, (session) => changeToken(session, 'rotate', TOKEN, false)],
+  [`DELETE ${TOKEN_PATH}`, (session) => changeToken(session, OF_ALL, 'revoke', TOKEN, false)],
+  [`POST ${TOKEN_PATH}/rotate`, (session) => changeToken(session, OF_ALL, 'rotate', TOKEN, false)],
+  [
+    'PUT /tokens/nightly',
+    (session) =>
+      createToken(session, ownTokens, 'alice', {
+        name: 'nightly',
+        scopes: [],
+        expires: undefined,
+      }),
+  ],
+  [
+    'PUT /tokens/nightly',
+    (session) => updateToken(session, ownTokens, TOKEN, { scopes: [], expires: undefined }, false),
+  ],
+  ['DELETE /tokens', (session) => revokeAllTokens(session, ownTokens, 'alice', false)],
+  ['DELETE /tokens/nightly', (session) => changeToken(session, ownTokens, 'revoke', TOKEN, false)],
+  [
+    'POST /tokens/nightly/rotate',
+    (session) => changeToken(session, ownTokens, 'rotate', TOKEN, false),
+  ],
 ];
 
 describe.each(WRITES)('%s', (operation, write) => {
@@ -169,12 +197,21 @@ describe('the lists', () => {
     role: 'user',
     meta: { id: 7, login: 'backup-bot', etag: '"v1"', created_at: CREATED },
   };
-  const meta = { owner: 'backup-bot', name: 'nightly', prefix: 'sct_aaaaaaaa', etag: '"v1"' };
+  const meta = {
+    owner: 'backup-bot',
+    name: 'nightly',
+    prefix: 'sct_aaaaaaaa',
+    etag: '"v1"',
+    created_at: CREATED,
+  };
   const token = { scopes: ['sites:read'], meta };
+  const readAll = (session: SessionStore): Promise<unknown> => readTokens(session, OF_ALL);
+  const readOwn = (session: SessionStore): Promise<unknown> => readTokens(session, ownTokens);
   const LISTS = [
     ['GET /admin/invitations', 'invitations', readInvitations, invitation],
     ['GET /admin/service-accounts', 'service_accounts', readServiceAccounts, account],
-    ['GET /admin/tokens', 'tokens', readTokens, token],
+    ['GET /admin/tokens', 'tokens', readAll, token],
+    ['GET /tokens', 'tokens', readOwn, token],
   ] as const;
 
   it.each(LISTS)('%s: none, and what it is not', async (operation, name, read, entry) => {
@@ -265,6 +302,8 @@ describe('the lists', () => {
       { prefix: 1 },
       { etag: 1 },
       { last_used_at: 'x' },
+      { created_at: undefined },
+      { created_at: 'soon' },
     ]) {
       expect(await only(list, { ...token, meta: { ...meta, ...bad } })).toBeUndefined();
     }
@@ -274,7 +313,7 @@ describe('the lists', () => {
     const [found] = await sent(
       'GET /admin/users/backup-bot/tokens',
       json({ tokens: [token] }),
-      (session) => readTokens(session, 'backup-bot'),
+      (session) => readTokens(session, accountTokens('backup-bot')),
     );
     expect(found).toEqual({ kind: 'read', items: [TOKEN] });
   });
@@ -337,7 +376,7 @@ describe('service accounts', () => {
     const [found, request] = await sent(`PUT ${path}`, json({ result: 'created' }), (session) =>
       putServiceAccount(session, 'backup-bot', 'admin'),
     );
-    expect(found).toEqual({ kind: 'done', tokens: [] });
+    expect(found).toEqual({ kind: 'done', tokens: [], woken: [] });
     expect(request).toMatchObject({ based: 'new', body: '{"role":"admin"}' });
     expect(request?.url).not.toContain('?');
     const [, change] = await sent(`PUT ${path}`, json({ result: 'updated' }), (session) =>
@@ -347,17 +386,29 @@ describe('service accounts', () => {
     expect(change?.url).not.toContain('?');
   });
 
-  it('asks which tokens a new role would revoke', async () => {
+  it('asks which tokens a new role would revoke or wake up', async () => {
     const child = {
       scopes: ['sites:read'],
-      meta: { owner: 'backup-bot', name: 'nightly', prefix: 'sct_aaaaaaaa', etag: '"v1"' },
+      meta: {
+        owner: 'backup-bot',
+        name: 'nightly',
+        prefix: 'sct_aaaaaaaa',
+        etag: '"v1"',
+        created_at: CREATED,
+      },
     };
     const ask = (answer: object): Promise<[unknown, FakeServer['seen'][number] | undefined]> =>
       sent(`PUT ${path}`, json(answer), (session) =>
         putServiceAccount(session, 'backup-bot', 'user', ACCOUNT, true),
       );
     const [found, request] = await ask({ affected_tokens: [child] });
-    expect(found).toEqual({ kind: 'done', tokens: [TOKEN] });
+    expect(found).toEqual({ kind: 'done', tokens: [TOKEN], woken: [] });
+    expect((await ask({ woken_tokens: [child] }))[0]).toEqual({
+      kind: 'done',
+      tokens: [],
+      woken: [TOKEN],
+    });
+    expect((await ask({ woken_tokens: [{}] }))[0]).toEqual({ kind: 'unreachable' });
     expect(request?.url).toMatch(/\/backup-bot\?dry_run=true$/);
     expect((await ask({ affected_tokens: [{}] }))[0]).toEqual({ kind: 'unreachable' });
   });
@@ -375,12 +426,22 @@ describe('tokens', () => {
   const secret = `sct_${'a'.repeat(64)}`;
   const child = {
     scopes: ['sites:read'],
-    meta: { owner: 'backup-bot', name: 'child', prefix: 'sct_aaaaaaaa', etag: '"v1"' },
+    meta: {
+      owner: 'backup-bot',
+      name: 'child',
+      prefix: 'sct_aaaaaaaa',
+      etag: '"v1"',
+      created_at: CREATED,
+    },
   };
 
   it('creates one and never changes one that is there', async () => {
     const create = (expires: Date | undefined) => (session: SessionStore) =>
-      createToken(session, 'backup-bot', { name: 'nightly', scopes: ['sites:read'], expires });
+      createToken(session, OF_ALL, 'backup-bot', {
+        name: 'nightly',
+        scopes: ['sites:read'],
+        expires,
+      });
     const [found, request] = await sent(
       `PUT ${TOKEN_PATH}`,
       json({ result: 'created', secret }, 201),
@@ -403,7 +464,7 @@ describe('tokens', () => {
     const [asked, dry] = await sent(
       operation,
       json({ dry_run: true, secret: null, cascaded: [child] }),
-      (session) => changeToken(session, action, TOKEN, true),
+      (session) => changeToken(session, OF_ALL, action, TOKEN, true),
     );
     expect(asked).toEqual({
       kind: 'done',
@@ -413,7 +474,7 @@ describe('tokens', () => {
     expect(dry?.url).toBe(`${ORIGIN}/api/v1${operation.split(' ')[1] ?? ''}?dry_run=true`);
     expect(dry?.based).toBe('"v1"');
     const [done, real] = await sent(operation, json({ secret }), (session) =>
-      changeToken(session, action, TOKEN, false),
+      changeToken(session, OF_ALL, action, TOKEN, false),
     );
     expect(done).toEqual({ kind: 'done', secret, cascaded: [] });
     expect(real?.url).not.toContain('?');
@@ -422,14 +483,14 @@ describe('tokens', () => {
 
   it('does not hide other tokens it cannot read', async () => {
     const [found] = await sent(`DELETE ${TOKEN_PATH}`, json({ cascaded: [{}] }), (session) =>
-      changeToken(session, 'revoke', TOKEN, true),
+      changeToken(session, OF_ALL, 'revoke', TOKEN, true),
     );
     expect(found).toEqual({ kind: 'unreachable' });
   });
 
   it('changes what one may do and when it ends, from the version it has seen', async () => {
     const update = (expires: Date | undefined, dryRun: boolean) => (session: SessionStore) =>
-      updateToken(session, TOKEN, { scopes: ['sites:write'], expires }, dryRun);
+      updateToken(session, OF_ALL, TOKEN, { scopes: ['sites:write'], expires }, dryRun);
     const [asked, dry] = await sent(
       `PUT ${TOKEN_PATH}`,
       json({ result: 'updated', cascaded: [child] }),
@@ -457,7 +518,7 @@ describe('tokens', () => {
     const all = '/admin/users/backup-bot/tokens';
     const run = (answer: object, dryRun: boolean): Promise<[unknown, unknown]> =>
       sent(`DELETE ${all}`, json(answer), (session) =>
-        revokeAllTokens(session, 'backup-bot', dryRun),
+        revokeAllTokens(session, OF_ALL, 'backup-bot', dryRun),
       );
     const [asked, dry] = await run({ dry_run: true, revoked: 1, tokens: [child] }, true);
     expect(asked).toEqual({ kind: 'done', tokens: [{ ...TOKEN, name: 'child' }] });

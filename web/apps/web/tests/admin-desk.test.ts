@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { Desk } from '../src/admin/desk.svelte.ts';
-import type { ListResult, Stop } from '../src/admin/resources.ts';
+import { Desk } from '../src/account/desk/desk.svelte.ts';
+import type { ListResult, Stop } from '../src/account/desk/lists.ts';
 import { i18n } from '../src/i18n/index.ts';
 
 // What an admin page with a list does with an answer (#39); the pages are in admin-access.test.ts.

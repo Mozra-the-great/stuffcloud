@@ -3,11 +3,14 @@
   import AccountForm from '../../account/pages/AccountForm.svelte';
   import { ADMIN_PATH } from '../../account/paths.ts';
   import StepUp from '../../account/second-factor/StepUp.svelte';
+  import Ask from '../../account/desk/Ask.svelte';
+  import { Desk, type Text } from '../../account/desk/desk.svelte.ts';
+  import DeskFrame from '../../account/desk/DeskFrame.svelte';
+  import Step from '../../account/desk/Step.svelte';
+  import TokenTable from '../../account/tokens/TokenTable.svelte';
   import { i18n } from '../../i18n/index.ts';
   import { t, type AdminKey } from '../../i18n/pages/admin.ts';
-  import Ask from '../Ask.svelte';
-  import { Desk, type Text } from '../desk.svelte.ts';
-  import DeskFrame from '../DeskFrame.svelte';
+  import Finder from '../Finder.svelte';
   import type { AdminPageProps } from '../pages.ts';
   import {
     changePerson,
@@ -27,8 +30,6 @@
     type State,
   } from '../people.ts';
   import { ROLE_TEXTS, ROLES, type Role } from '../resources.ts';
-  import Step from '../Step.svelte';
-  import TokenTable from '../TokenTable.svelte';
 
   /** The accounts of people: finding one, its role, and whether it can be used. */
   let { session, login, onsignedout, onforbidden }: AdminPageProps = $props();
@@ -48,6 +49,8 @@
 
   /** The filter the list was read with; the form may already say something else. */
   let filter = $state.raw<Filter>(NO_FILTER);
+  /** Whether the form of the filter is open. */
+  let finding = $state(false);
   /** Where the pages before this one ended: the last one is the start of this page. */
   let starts = $state.raw<readonly string[]>([]);
   let next = $state<string | undefined>();
@@ -83,6 +86,8 @@
     starts = [];
     if (await desk.load()) {
       desk.result = () => t('admin.people.found', { count: desk.items?.length ?? 0 });
+      finding = false;
+      await desk.arrive();
     }
   }
 
@@ -168,11 +173,11 @@
       return;
     }
     if (now === undefined) {
-      desk.notice = () => t('admin.list.lost');
+      desk.notice = () => t('list.lost');
     } else if (now.role === change.role && now.state === change.state) {
       desk.result = doneText(change);
     } else {
-      desk.notice = () => t('admin.list.notDone');
+      desk.notice = () => t('list.notDone');
     }
     await show('list');
   }
@@ -215,11 +220,14 @@
           ? t('admin.people.list')
           : t('admin.people.page', { page: starts.length + 1 })}
       >
-        <h3 id="{uid}-find">{t('admin.people.find')}</h3>
-        <AccountForm
-          labelledby="{uid}-find"
-          submit={t('admin.people.show')}
-          working={t('factor.working')}
+        <Finder
+          label={t('admin.people.find')}
+          filters={[
+            [t('admin.people.text'), filter.search],
+            [t('admin.service.role'), filter.role === '' ? '' : t(ROLE_TEXTS[filter.role])],
+            [t('admin.people.state'), filter.state === '' ? '' : t(STATE_TEXTS[filter.state])],
+          ]}
+          bind:open={finding}
           check={() => {
             searchError = !isSearch(search.trim());
             return searchError ? 'search' : undefined;
@@ -251,7 +259,7 @@
             options={[{ value: '', label: t('admin.people.anyState') }, ...states]}
             bind:value={chosenState}
           />
-        </AccountForm>
+        </Finder>
         <Table
           stack
           caption={t('admin.people.list')}
@@ -263,9 +271,9 @@
             { key: 'role', label: t('admin.service.role') },
             { key: 'state', label: t('admin.people.state') },
             { key: 'factor', label: t('admin.people.factor') },
-            { key: 'created', label: t('admin.list.created') },
-            { key: 'id', label: t('admin.list.id') },
-            { key: 'person', label: t('admin.list.actions'), labelHidden: true },
+            { key: 'created', label: t('list.created') },
+            { key: 'id', label: t('list.id') },
+            { key: 'person', label: t('list.actions'), labelHidden: true },
           ]}
           rows={items.map((person) => ({
             login: person.login,
@@ -430,12 +438,6 @@
 </DeskFrame>
 
 <style>
-  h3 {
-    margin: 0;
-    font-size: var(--k-text-lg);
-    font-weight: 500;
-  }
-
   a {
     text-decoration: underline;
     text-underline-offset: var(--k-space-1);

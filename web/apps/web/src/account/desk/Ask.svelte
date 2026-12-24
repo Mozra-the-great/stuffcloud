@@ -1,7 +1,7 @@
 <script lang="ts" generics="Item">
   import { Button } from '@mozra-the-great/kern';
   import type { Snippet } from 'svelte';
-  import { t } from '../i18n/pages/admin.ts';
+  import { t } from '../../i18n/pages/tokens.ts';
   import type { Desk } from './desk.svelte.ts';
   import Step from './Step.svelte';
 

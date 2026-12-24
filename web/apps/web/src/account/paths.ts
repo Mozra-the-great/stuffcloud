@@ -15,6 +15,7 @@ export const RESET_PATH = '/password-reset';
 export const PASSWORD_PATH = `${ACCOUNT_PATH}/password`;
 export const SECOND_FACTOR_PATH = `${ACCOUNT_PATH}/second-factor`;
 export const PASSKEYS_PATH = `${ACCOUNT_PATH}/passkeys`;
+export const TOKENS_PATH = `${ACCOUNT_PATH}/tokens`;
 /** The admin area (#39); its pages are one segment below (`src/admin/pages.ts`). */
 export const ADMIN_PATH = '/admin';
 

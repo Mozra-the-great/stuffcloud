@@ -177,6 +177,7 @@ test('finding accounts and turning pages, with the keyboard alone', async ({ pag
   await hit(page, 'Previous page');
   await expect(row(page, 'dave')).toBeVisible();
 
+  await hit(page, 'Find accounts');
   const search = page.getByRole('searchbox', { name: 'Login name or e-mail address contains' });
   await search.focus();
   await page.keyboard.type('example.com');
@@ -185,6 +186,8 @@ test('finding accounts and turning pages, with the keyboard alone', async ({ pag
   await expect(status(page)).toHaveText('1 account on this page.');
   await expect(step(page, 'Accounts')).toBeVisible();
   await expect(row(page, 'dave')).toBeVisible();
+  await button(page, 'Find accounts Filtered by Text: example.com, State: Disabled').press('Enter');
+  await a11y.check(page, 'people, the filters');
   await search.fill('nobody');
   await search.press('Enter');
   await expect(page.getByText('No account matches.')).toBeVisible();

@@ -1,7 +1,10 @@
 <script lang="ts">
   import { Button, Input, Select, StatusMessage, Table } from '@mozra-the-great/kern';
   import { tick } from 'svelte';
-  import AccountForm from '../../account/pages/AccountForm.svelte';
+  import type { ListResult } from '../../account/desk/lists.ts';
+  import { Desk } from '../../account/desk/desk.svelte.ts';
+  import DeskFrame from '../../account/desk/DeskFrame.svelte';
+  import Step from '../../account/desk/Step.svelte';
   import { i18n } from '../../i18n/index.ts';
   import { t, type AuditKey } from '../../i18n/pages/audit.ts';
   import {
@@ -14,6 +17,7 @@
     isFilterText,
     KIND_TEXTS,
     lookFor,
+    namedFilters,
     NO_AUDIT_FILTER,
     NO_TRAIL,
     NOBODY,
@@ -24,19 +28,19 @@
     type AuditRow,
     type Trail,
   } from '../audit.ts';
-  import { Desk } from '../desk.svelte.ts';
-  import DeskFrame from '../DeskFrame.svelte';
+  import Finder from '../Finder.svelte';
   import type { AdminPageProps } from '../pages.ts';
-  import { isLogin, type ListResult } from '../resources.ts';
-  import Step from '../Step.svelte';
+  import { isLogin } from '../resources.ts';
 
   /** The audit log: what happened, newest first, and finding it (ADR 0035). */
   let { session, onsignedout, onforbidden }: AdminPageProps = $props();
 
-  const uid = $props.id();
-
   /** The filter the rows were found with; the form may already say something else. */
   let filter = $state.raw<AuditFilter>(NO_AUDIT_FILTER);
+  /** The account of that filter, as it was typed. */
+  let named = $state('');
+  /** Whether the form is open. */
+  let finding = $state(false);
   let next = $state<number | undefined>();
   /** The server is still looking, after an answer that was not enough. */
   let searching = $state(false);
@@ -73,6 +77,9 @@
   const edited = (name: string): void => {
     errors = { ...errors, [name]: undefined };
   };
+
+  /** Read by a call: the visitor changes it while a search is awaited, which the type checker cannot see. */
+  const isStopped = (): boolean => stopped;
 
   /** Looks for more rows behind `trail`, and shows what it finds on the way. */
   async function look(trail: Trail): Promise<ListResult<AuditRow>> {
@@ -169,6 +176,7 @@
       busy = false;
       return Object.keys(errors)[0];
     }
+    named = account.trim();
     filter = {
       actor,
       action,
@@ -182,6 +190,11 @@
     busy = false;
     if (shown && desk.notice === undefined) {
       desk.result = () => t('audit.found', { count: desk.items?.length ?? 0 });
+      finding = false;
+      // Who stopped the search is on its button, which goes on with it.
+      if (!isStopped()) {
+        await desk.arrive();
+      }
     }
     return undefined;
   }
@@ -217,11 +230,10 @@
   <DeskFrame {desk}>
     {#snippet children(items: readonly AuditRow[])}
       <Step {desk} title={t('audit.entries')}>
-        <h3 id="{uid}-find">{t('audit.find')}</h3>
-        <AccountForm
-          labelledby="{uid}-find"
-          submit={t('admin.people.show')}
-          working={t('factor.working')}
+        <Finder
+          label={t('audit.find')}
+          filters={namedFilters(filter, named)}
+          bind:open={finding}
           {check}
           send={find}
         >
@@ -326,7 +338,7 @@
             }}
             bind:value={until}
           />
-        </AccountForm>
+        </Finder>
         <Table
           stack
           caption={t('audit.entries')}
@@ -376,11 +388,3 @@
     {/snippet}
   </DeskFrame>
 </div>
-
-<style>
-  h3 {
-    margin: 0;
-    font-size: var(--k-text-lg);
-    font-weight: 500;
-  }
-</style>

@@ -67,6 +67,12 @@
   account. Rejected.
 - **Warning instead of refusing in decision 10**: the API has no way to ask back, and the way out is one request. Rejected.
 
+## Addendum: the page of the own tokens (2026-12-24, #418)
+
+The page exists: `/account/tokens`. The hint on the account page links to it, and the mail names the link ("Manage API tokens"). Decision 3 gets
+one more step, before the change of the password: revoke every API token you do not know. The mail still says that only a password set with a reset link
+revokes them all, for somebody who cannot sign in.
+
 ## Links
 
 - `crates/core/src/sign_in_change.rs`, `crates/db/src/sign_in_changes.rs`, `crates/db/migrations/0020_notice_retries.sql`,

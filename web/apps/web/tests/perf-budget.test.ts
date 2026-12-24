@@ -11,6 +11,7 @@ import {
   formatFailures,
   formatTable,
   gzipBytes,
+  measurePage,
   measureShell,
   measureTool,
   parseBudgets,
@@ -141,6 +142,7 @@ function app(extra: Partial<DistSpec> = {}): DistSpec {
 }
 
 const BUDGETS: Budgets = {
+  pages: {},
   shell: { scriptKb: 100, styleKb: 100, fontsKb: 100 },
   lighthouse: {
     runs: 5,
@@ -155,6 +157,7 @@ function names(items: readonly Sized[]): string[] {
 describe('parseBudgets', () => {
   const valid = {
     shell: { scriptKb: 100, styleKb: 10, fontsKb: 200 },
+    pages: { 'src/account/Page.svelte': 7 },
     lighthouse: {
       runs: 5,
       minScores: { performance: 0.95, accessibility: 1, 'best-practices': 0.9 },
@@ -188,9 +191,10 @@ describe('parseBudgets', () => {
     const cases: [unknown, string][] = [
       [null, 'must be a JSON object'],
       [[], 'must be a JSON object'],
-      [{ ...valid, extra: 1 }, '$.extra is not a budget field (shell, lighthouse)'],
+      [{ ...valid, extra: 1 }, '$.extra is not a budget field (shell, pages, lighthouse)'],
       [{ lighthouse: valid.lighthouse }, '"shell" must be an object'],
-      [{ shell: valid.shell }, '"lighthouse" must be an object'],
+      [{ shell: valid.shell, pages: {} }, '"lighthouse" must be an object'],
+      [{ shell: valid.shell, lighthouse: valid.lighthouse }, '"pages" must be an object'],
       [
         edited(['shell', 'bytes'], 1),
         'shell.bytes is not a budget field (scriptKb, styleKb, fontsKb)',
@@ -224,6 +228,16 @@ describe('parseBudgets', () => {
     ];
     for (const [input, message] of cases) {
       expect(() => parseBudgets(input), message).toThrow(message);
+    }
+  });
+
+  it('reads the budgets of the pages, and names a broken one', () => {
+    expect(parseBudgets(edited(['pages'], {})).pages).toEqual({});
+    expect(() => parseBudgets(edited(['pages'], undefined))).toThrow('"pages" must be an object');
+    for (const wrong of [0, 1.5, '7']) {
+      expect(() => parseBudgets(edited(['pages', 'src/account/Page.svelte'], wrong))).toThrow(
+        'pages["src/account/Page.svelte"] must be a whole number of at least 1',
+      );
     }
   });
 
@@ -488,6 +502,28 @@ describe('check', () => {
     expect(findings[0]?.limitBytes).toBe(100 * KIB);
   });
 
+  it('holds a page to a budget of its own, without what the shell has fetched', () => {
+    const page = 'src/account/Page.svelte';
+    const spec = app();
+    const build = (size: number): BuildOutput =>
+      readBuild(
+        makeDist({
+          ...spec,
+          chunks: { ...spec.chunks, [page]: { file: 'assets/page-a.js' } },
+          files: { ...spec.files, 'assets/page-a.js': gzipping(size, 5) },
+        }),
+      );
+    const budgets = { ...BUDGETS, pages: { [page]: 1 } };
+    const found = (size: number): Finding | undefined =>
+      check(build(size), budgets, new Map()).find(({ scope }) => scope === `page ${page}`);
+    expect(found(KIB)).toMatchObject({ metric: 'script', gzipBytes: KIB, ok: true });
+    expect(found(KIB + 1)).toMatchObject({ gzipBytes: KIB + 1, ok: false });
+    const built = build(KIB);
+    expect(() => measurePage(built, measureShell(built), 'src/x.svelte')).toThrow(
+      'the build has no chunk for the page src/x.svelte',
+    );
+  });
+
   it('fails exactly one byte over a tool limit, in script and in assets', () => {
     const solo = (script: Buffer, engine: Buffer): BuildOutput => {
       const spec = app({
@@ -665,6 +701,7 @@ describe('runBudgetCli', () => {
       BUDGETS_FILE,
       JSON.stringify({
         shell: { scriptKb: shellKb, styleKb: shellKb, fontsKb: shellKb },
+        pages: {},
         lighthouse: BUDGETS.lighthouse,
       }),
     );

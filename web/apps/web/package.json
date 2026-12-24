@@ -24,7 +24,7 @@
   "dependencies": {
     "@jsquash/avif": "2.1.1",
     "@jsquash/oxipng": "2.3.0",
-    "@mozra-the-great/kern": "https://github.com/Mozra-the-great/kern/releases/download/v0.19.0/mozra-the-great-kern-0.19.0.tgz",
+    "@mozra-the-great/kern": "https://github.com/Mozra-the-great/kern/releases/download/v0.20.0/mozra-the-great-kern-0.20.0.tgz",
     "@neslinesli93/qpdf-wasm": "0.3.1",
     "@stuffcloud/api-client": "workspace:*",
     "@stuffcloud/tools": "workspace:*",

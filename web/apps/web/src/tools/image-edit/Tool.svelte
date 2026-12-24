@@ -180,6 +180,15 @@
       : FORMAT_INFO[format].lossy,
   );
 
+  /** What kern's number field says by itself, in the language of the page; kern fills in `{min}` and `{max}`. */
+  const numberTexts = $derived({
+    decrementLabel: t('imgedit.number.less'),
+    incrementLabel: t('imgedit.number.more'),
+    invalidText: t('imgedit.number.invalid'),
+    minText: t('imgedit.number.min'),
+    maxText: t('imgedit.number.max'),
+  });
+
   const crop: CropSetting = $derived.by(() => {
     if (preset === 'original') {
       return { kind: 'none' };
@@ -867,6 +876,7 @@
             onfocusout={syncFields}
           >
             <NumberInput
+              {...numberTexts}
               label={t('imgedit.crop.x')}
               min={0}
               max={frame.width - rect.width}
@@ -877,6 +887,7 @@
               }}
             />
             <NumberInput
+              {...numberTexts}
               label={t('imgedit.crop.y')}
               min={0}
               max={frame.height - rect.height}
@@ -887,6 +898,7 @@
               }}
             />
             <NumberInput
+              {...numberTexts}
               label={t('imgedit.crop.width')}
               min={1}
               max={frame.width}
@@ -897,6 +909,7 @@
               }}
             />
             <NumberInput
+              {...numberTexts}
               label={t('imgedit.crop.height')}
               min={1}
               max={frame.height}
@@ -923,6 +936,7 @@
         {#if resizeMode === 'pixels'}
           <div class="fields" role="group" aria-label={t('imgedit.resize.sides')}>
             <NumberInput
+              {...numberTexts}
               label={t('imgedit.resize.width')}
               min={1}
               max={MAX_SIDE}
@@ -930,6 +944,7 @@
               bind:value={widthValue}
             />
             <NumberInput
+              {...numberTexts}
               label={t('imgedit.resize.height')}
               min={1}
               max={MAX_SIDE}
@@ -948,6 +963,7 @@
           {/if}
         {:else if resizeMode === 'percent'}
           <NumberInput
+            {...numberTexts}
             label={t('imgedit.resize.percentLabel')}
             hint={t('imgedit.resize.percentHint', { max: MAX_PERCENT })}
             min={1}

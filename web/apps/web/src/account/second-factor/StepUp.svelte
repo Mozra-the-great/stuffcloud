@@ -138,11 +138,12 @@
           navigate(result.address);
           return;
         }
+        leaving = false;
         notify(() => t('factor.noStorage'));
       } else {
+        leaving = false;
         await show(result);
       }
-      leaving = false;
       await tick();
     });
   }

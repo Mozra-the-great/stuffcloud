@@ -19,9 +19,7 @@ const WRITING: &str = r"[\x{AD}\x{600}-\x{605}\x{FE00}-\x{FE0F}\x{E0100}-\x{E01E
 
 /// One character of a class.
 fn of(class: &'static str) -> impl Strategy<Value = char> {
-    proptest::string::string_regex(class)
-        .unwrap()
-        .prop_map(|text| text.chars().next().unwrap())
+    class.prop_filter_map("one character", |text| text.chars().next())
 }
 
 /// A character, and whether it can be seen.

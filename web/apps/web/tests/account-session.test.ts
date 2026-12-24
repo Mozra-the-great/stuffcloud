@@ -141,6 +141,20 @@ describe('an answer that is out of date', () => {
     expect(server.seen.at(-1)).toMatchObject({ operation: LEAVE, token: TOKENS.second });
   });
 
+  it('does not let one through that was asked before the latest answer', async () => {
+    const { server, session } = setup();
+    const [first, second] = [later(), later()];
+    server.on(READ, first.answer, second.answer, signedIn(TOKENS.third));
+    const old = [session.read(), session.read()];
+    await expect(session.read()).resolves.toEqual(ALICE);
+    // The first question is answered late and must not make the second one the latest.
+    first.send(signedOut(TOKENS.first));
+    await old[0];
+    second.send(signedOut(TOKENS.second));
+    await old[1];
+    expect(session.view).toEqual(ALICE);
+  });
+
   it('counts again once it was asked after the change', async () => {
     const { server, session } = await inside();
     session.renew({ csrf_token: TOKENS.second });
@@ -471,6 +485,14 @@ describe('a session that is one of another account now', () => {
 });
 
 describe('signing out', () => {
+  it('says nothing about another account when it knows of none', async () => {
+    const { server, session } = setup();
+    server.on(LEAVE, problem(403, 'csrf-rejected', {}, 'the CSRF token is missing'));
+    server.on(READ, 'lost');
+    await expect(session.signOut('here')).resolves.toEqual({ kind: 'refused' });
+    expect(server.operations()).toEqual([LEAVE, READ]);
+  });
+
   it('ends this session and forgets the token', async () => {
     const { server, session } = await inside();
     server.on(LEAVE, new Response(null, { status: 204 }));

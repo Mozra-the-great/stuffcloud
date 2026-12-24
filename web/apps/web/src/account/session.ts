@@ -108,7 +108,9 @@ export const tokenParams = (token: string) => ({ header: { 'X-CSRF-Token': token
 const REPLACED: Reply = { response: { status: 401, headers: new Headers() } };
 
 function loginOf(view: SessionView): string | undefined {
-  return view.kind === 'signed-in' ? view.login : undefined;
+  // Only a session that is signed in has a login name.
+  const { login }: { readonly kind: string; readonly login?: string } = view;
+  return login;
 }
 
 /** Whether somebody else is signed in than before; signing in or out is no such change. */

@@ -132,6 +132,7 @@ test.describe('markdown', () => {
 
   test('makes every payload of the XSS corpus safe in the real parsers of the browser', async ({
     page,
+    refused,
   }) => {
     test.setTimeout(180_000);
     const dialogs: string[] = [];
@@ -172,6 +173,9 @@ test.describe('markdown', () => {
       expect(found, payload).toEqual([]);
     }
     expect(dialogs).toEqual([]);
+    // Chromium reports the `<base>` of a payload while the sanitizer still parses it; the page never gets it.
+    expect(refused.every((entry) => entry === 'base-uri https://example.org/')).toBe(true);
+    refused.length = 0;
   });
 
   test('shows a picture that is part of the text, and no other', async ({ page, a11y }) => {

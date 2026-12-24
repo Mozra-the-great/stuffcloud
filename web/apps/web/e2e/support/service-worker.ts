@@ -2,7 +2,7 @@ import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:f
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, type Page } from '@playwright/test';
-import { serveBuild, type ServedRequest } from '../../scripts/static-server.ts';
+import { serveBuild, type ServedRequest, type ServeOptions } from '../../scripts/static-server.ts';
 import { E2E_DIST } from '../paths.ts';
 
 // Helpers for the offline service worker (T-25b, #190, ADR 0017). The app registers `/sw.js` after
@@ -56,11 +56,14 @@ export interface BuildCopy {
  * Stopping the server is a real loss of the network for the page and the worker in both browsers
  * (Firefox's offline emulation does not reach the service worker).
  */
-export async function serveBuildCopy(): Promise<BuildCopy> {
+export async function serveBuildCopy(
+  options: Pick<ServeOptions, 'withoutPolicy'> = {},
+): Promise<BuildCopy> {
   const dir = mkdtempSync(join(tmpdir(), 'stuffcloud-e2e-build-'));
   cpSync(E2E_DIST, dir, { recursive: true, filter: (source) => !source.endsWith('.map') });
   const received: ServedRequest[] = [];
   const server = await serveBuild(dir, {
+    ...options,
     onRequest: (request) => {
       received.push(request);
     },

@@ -19,7 +19,7 @@ pnpm --filter @stuffcloud/web exec playwright show-report         # after a CI-s
 ## What runs against what
 
 The tests run against `vite build` + `vite preview`, never the dev server, so minified chunks,
-hashed assets and lazy routes are what is tested. The build (`pnpm e2e:build`, output `dist-e2e/`)
+hashed assets and lazy routes are what is tested, under the headers a real instance sends. The build (`pnpm e2e:build`, output `dist-e2e/`)
 is the production app with one difference: `e2e/vite.config.ts` swaps `src/app/tool-entries.ts` for
 `e2e/app/tool-entries.ts`, which adds to the real tools (`src/tools/*`)
 
@@ -46,6 +46,11 @@ Their texts are in `e2e/app/messages.ts`.
     header or body (raw, hex, base64, base64url, percent-escaped). Workers are recorded too. The rules
     are in `support/network.ts` and tested without a browser in `tests/e2e-support.test.ts`.
   - **Uncaught errors** in the page fail the test.
+  - **The policy of the app.** Page, assets and service worker come with the header set of `docs/security/hosting.md`, section 6.5
+    (`scripts/app-headers.ts` reads it there), and a test fails when the Content-Security-Policy refused anything to its page (fixture
+    `refused`; what happens inside a worker is not reported). A test that wants a refusal takes it out of the list. To add a style rule
+    in a test, use `document.adoptedStyleSheets`: `page.addStyleTag` with a text is refused. A test that leaks on purpose takes the policy
+    off one answer (`support/policy.ts`, or `serveBuildCopy({ withoutPolicy })`), never off all. `specs/policy.spec.ts` proves that the check can fail.
 - `leaky-tool` proves the privacy check can fail (`specs/privacy.spec.ts`, "the check can fail").
 - **Season setting.** The preview server has no API; the fixture answers `GET /api/v1/settings/appearance` for every
   page with `{"season": "off"}`, so no spec depends on the date it runs on. A spec that tests the season layer sets

@@ -1403,7 +1403,9 @@ async fn an_answer_does_nothing_for_whoever_signed_in_meanwhile() {
     let hers = sso.app.session_for(carol.id);
     let now = sso.provider.now();
     // Bob came from the provider, which did not say when he logged in there: his session is not fresh.
-    let bob = sso.enters(&json!({"sub": "bob", "preferred_username": "bob"})).await;
+    let bob = sso
+        .enters(&json!({"sub": "bob", "preferred_username": "bob"}))
+        .await;
     let dave = account(&sso.app, "dave", None, Role::User).await;
     let his = sso.app.session_for(dave.id);
     for (options, path, starter, now_here, subject) in [

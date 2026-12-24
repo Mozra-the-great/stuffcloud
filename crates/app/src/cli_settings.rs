@@ -54,7 +54,7 @@ impl Group {
 }
 
 /// Every settings group (a test compares them with the `OpenAPI` document).
-const GROUPS: [Group; 8] = [
+const GROUPS: [Group; 9] = [
     Group::new::<Appearance>(Appearance::GROUP),
     Group::new::<Legal>(Legal::GROUP),
     Group::new::<Oidc>(Oidc::GROUP),

@@ -28,6 +28,8 @@ fn an_event_says_who_but_never_which_other_account() {
         (None, ExportedActor::Server),
         (Some("user:7"), ExportedActor::Account),
         (Some("user:7/token:3"), ExportedActor::ApiToken),
+        (Some("user:7/provider"), ExportedActor::Provider),
+        (Some("user:70/provider"), ExportedActor::SomebodyElse),
         // Neither a longer number nor the token of another account is the own one.
         (Some("user:70"), ExportedActor::SomebodyElse),
         (Some("user:70/token:3"), ExportedActor::SomebodyElse),

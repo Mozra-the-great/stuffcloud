@@ -53,8 +53,7 @@ use crate::settings::{
     delete_reserved_names, delete_signup, delete_smtp, delete_token_settings, delete_tool_switches,
     get_appearance, get_legal, get_oidc, get_reserved_names, get_signup, get_smtp,
     get_token_settings, get_tool_switches, put_appearance, put_legal, put_oidc, put_reserved_names,
-    put_signup, put_smtp, put_token_settings,
-    put_tool_switches,
+    put_signup, put_smtp, put_token_settings, put_tool_switches,
 };
 use crate::sign_in_changes::{SIGN_IN_CHANGES_PATH, list_sign_in_changes};
 use crate::state::AppState;

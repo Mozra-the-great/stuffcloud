@@ -193,7 +193,6 @@ fn the_privacy_page_was_written_for_these_tables() {
         // About the instance, not about a person.
         "instance_state",
         "invitations",
-        // No login uses it yet (A-06); the test below notices when that changes.
         "oidc_identities",
         "passkeys",
         "password_resets",
@@ -210,7 +209,13 @@ fn the_privacy_page_was_written_for_these_tables() {
         "secrets",
         "sessions",
         "sign_in_changes",
+        "site_name_holds",
+        "sites",
         "users",
+        "zone_hosters",
+        // Settings of the zones.
+        "zone_reserved_names",
+        "zones",
     ];
     assert_eq!(tables, covered);
 }

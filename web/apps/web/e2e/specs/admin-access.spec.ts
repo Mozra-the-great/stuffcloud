@@ -195,7 +195,7 @@ test('the first token of a service account, with the keyboard alone', async ({
   await a11y.check(page, 'tokens of an account, the secret');
   await attachScreenshot(page, testInfo, 'admin-token-secret');
   await hit(page, 'Done');
-  await expect(page.getByRole('row', { name: /nightly/ })).toContainText('sites:write');
+  await expect(page.getByRole('row', { name: /nightly/ })).toContainText('Sites (read and change)');
   await expect(page.getByText(API_SECRET, { exact: true })).toHaveCount(0);
   await a11y.check(page, 'tokens of an account');
   expect(api.unknown).toEqual([]);
@@ -275,7 +275,7 @@ test('changing a token and revoking all of an account, with the keyboard alone',
   await a11y.check(page, 'token, change, question');
   await hit(page, 'Change');
   await expect(status(page).filter({ hasText: 'The token nightly is changed.' })).toBeVisible();
-  await expect(page.getByRole('row', { name: /nightly/ })).toContainText('sites:read');
+  await expect(page.getByRole('row', { name: /nightly/ })).toContainText('Sites (read)');
   await expect(page.getByRole('row', { name: /child/ })).toHaveCount(0);
 
   await hit(page, 'Revoke all tokens');
@@ -337,6 +337,19 @@ test('the role of a service account and its end, with the keyboard alone', async
   await expect(status(page)).toHaveText('The role of backup-bot is changed.');
   expect(api.tokens).toEqual([]);
 
+  // A higher one says which of its own work again.
+  api.tokens = [
+    { owner: 'backup-bot', name: 'reports', scopes: ['admin:audit:read'], expires: null },
+  ];
+  await hit(page, 'Change role of backup-bot');
+  await role.selectOption({ label: 'Admin' });
+  await hit(page, 'Continue');
+  await expect(page.getByRole('table', { name: 'These tokens work again' })).toContainText(
+    'reports',
+  );
+  await a11y.check(page, 'service accounts, higher role');
+  await hit(page, 'Cancel');
+
   await hit(page, 'Delete backup-bot');
   await expect(step(page, 'Delete backup-bot?')).toBeFocused();
   await a11y.check(page, 'service accounts, question');
@@ -386,6 +399,9 @@ test('the tokens of all accounts', async ({ page, api, a11y }, testInfo) => {
   await hit(page, 'Revoke all tokens');
   await expect(status(page)).toHaveText('1 token is revoked.');
   expect(api.tokens.map(({ owner }) => owner)).toEqual(['alice']);
+  // The page reads the list again after that; the answer planned below is for the next page, not for this read.
+  await expect(page.getByRole('row', { name: /laptop/ })).toHaveCount(0);
+  await expect(page.getByRole('row', { name: /desk/ })).toBeVisible();
   api.tokens = [];
 
   api.plan('GET /admin/tokens', problem(500, 'internal'));

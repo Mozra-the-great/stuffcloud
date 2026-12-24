@@ -1,7 +1,7 @@
 <script lang="ts" generics="Item">
   import { Button, StatusMessage } from '@mozra-the-great/kern';
   import { onMount, type Snippet } from 'svelte';
-  import { t } from '../i18n/pages/admin.ts';
+  import { t } from '../../i18n/pages/tokens.ts';
   import type { Desk } from './desk.svelte.ts';
 
   /** What every page with a list looks like: loading, no list, the page itself, and what it says. */
@@ -24,7 +24,7 @@
   {#if desk.items !== undefined}
     {@render children(desk.items)}
   {:else if desk.silent}
-    <h2 tabindex="-1" bind:this={desk.heading}>{t('admin.list.silent')}</h2>
+    <h2 tabindex="-1" bind:this={desk.heading}>{t('list.silent')}</h2>
     <div>
       <Button
         variant="secondary"
@@ -33,11 +33,11 @@
           void desk.load();
         }}
       >
-        {t('admin.retry')}
+        {t('list.retry')}
       </Button>
     </div>
   {:else}
-    <p>{t('admin.list.loading')}</p>
+    <p>{t('list.loading')}</p>
   {/if}
   <StatusMessage kind="status" tone="ok" message={desk.result?.() ?? ''} />
   <StatusMessage kind="alert" message={desk.notice?.() ?? ''} />

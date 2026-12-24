@@ -1,11 +1,18 @@
 import type { components } from '@stuffcloud/api-client';
 import { isProblem, isRecord } from '../account/answers.ts';
 import type { Reply, SessionStore } from '../account/session.ts';
+import {
+  every,
+  refusalOf,
+  stopOf,
+  timeOf,
+  type Refusal,
+  type Stop,
+} from '../account/desk/lists.ts';
+import { tokenOf, type ApiToken } from '../account/tokens/tokens.ts';
 import { i18n } from '../i18n/index.ts';
 import { t } from '../i18n/pages/admin.ts';
-import { every, ROLES, stopOf, timeOf, type Role, type Stop } from './resources.ts';
-import { refusalOf, type Refusal } from './settings.ts';
-import { tokenOf, type ApiToken } from './tokens.ts';
+import { ROLES, type Role } from './resources.ts';
 
 /** The accounts of people (#39, ADR 0033): the list, and changing the role or the state of one. */
 

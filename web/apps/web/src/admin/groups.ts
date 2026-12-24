@@ -1,5 +1,6 @@
 import type { components } from '@stuffcloud/api-client';
 import { de as kernDe, en as kernEn, SEASON_SETS, isSeasonChoice } from '@mozra-the-great/kern';
+import type { FieldErrors } from '../account/desk/lists.ts';
 import { i18n } from '../i18n/index.ts';
 import { t, type AdminKey } from '../i18n/pages/admin.ts';
 import type { SecretProblem, SettingsApi } from './settings.ts';
@@ -9,8 +10,7 @@ import type { SecretProblem, SettingsApi } from './settings.ts';
  * into the fields of the form and back, and how it reads as text (for a preview and for a conflict).
  */
 
-/** What is wrong with the fields of a form, by their names. The texts are asked for when they are shown. */
-export type FieldErrors = Readonly<Record<string, (() => string) | undefined>>;
+export type { FieldErrors };
 
 /** One line of a settings group in words. */
 export interface Row {

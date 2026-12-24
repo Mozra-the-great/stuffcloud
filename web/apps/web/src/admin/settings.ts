@@ -1,6 +1,7 @@
 import type { components, StuffcloudClient } from '@stuffcloud/api-client';
 import { isProblem, isRecord } from '../account/answers.ts';
-import { outcomeOf, type SignedOut, type WrongFields } from '../account/outcomes.ts';
+import { refusalOf, type Forbidden } from '../account/desk/lists.ts';
+import type { SignedOut, WrongFields } from '../account/outcomes.ts';
 import type { Failure, Reply, SessionStore } from '../account/session.ts';
 
 /**
@@ -40,11 +41,6 @@ export interface Version<Value> {
   readonly changed: Date | undefined;
   /** Whether it is managed as code: then a change by hand lasts until that is applied again (ADR 0010). */
   readonly managed: boolean;
-}
-
-/** The server does not let this account do it. */
-export interface Forbidden {
-  readonly kind: 'forbidden';
 }
 
 export type ReadResult<Value> =
@@ -114,16 +110,6 @@ function versionOf<Value>(api: SettingsApi<Value>, data: unknown): Version<Value
         changed: Number.isNaN(changed.getTime()) ? undefined : changed,
         managed: data['meta']['managed'] === true,
       };
-}
-
-/** Why nothing came of a request, whatever it was about. */
-export type Refusal = SignedOut | Forbidden | WrongFields | Failure;
-
-/** An answer that is no success; one of something else than this API is no answer. */
-export function refusalOf(reply: Reply | undefined): Refusal {
-  return isProblem(reply?.error, 'forbidden')
-    ? { kind: 'forbidden' }
-    : outcomeOf(reply?.data === undefined ? reply : undefined);
 }
 
 export async function readSettings<Value>(

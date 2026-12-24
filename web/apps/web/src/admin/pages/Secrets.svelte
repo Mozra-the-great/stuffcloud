@@ -6,6 +6,7 @@
   import { keepingFocus } from '../../account/focus.ts';
   import type { Failure } from '../../account/session.ts';
   import type { SignedOut } from '../../account/outcomes.ts';
+  import type { Forbidden } from '../../account/desk/lists.ts';
   import { t } from '../../i18n/pages/admin.ts';
   import type { AdminPageProps } from '../pages.ts';
   import {
@@ -16,7 +17,6 @@
     rewrapSecrets,
     type SecretsStatus,
   } from '../secrets.ts';
-  import type { Forbidden } from '../settings.ts';
 
   /** What the server says about the secrets it stores, and the step after a new key: encrypting them again. */
   let { session, onsignedout, onforbidden }: AdminPageProps = $props();

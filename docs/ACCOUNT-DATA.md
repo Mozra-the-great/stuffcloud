@@ -35,10 +35,10 @@ answer names those to look at.
 | `second_factor_challenges` | the hash of an open second step | 5 minutes | gone |
 | `passkeys` | public key, name, times, whether it is synced | removed | gone |
 | `oidc_identities` | the account at an identity provider: its address, the number it has there, when it was linked and last used | unlinked | gone |
-| `sessions` | hashes of the tokens, times; no address and no browser | the session ends: 8 hours without use, 7 days at most | gone |
+| `sessions` | hashes of the tokens, times; no address and no browser | the session ends: 8 hours without use, 7 days at most (the defaults of `STUFFCLOUD_SESSION_IDLE_MINUTES`, 5 minutes to 7 days, and `STUFFCLOUD_SESSION_ABSOLUTE_HOURS`, 1 hour to 90 days) | gone |
 | `api_tokens` | name, first 12 characters, hash, scopes, times | revoked or expired | gone, with the tokens they made |
 | `password_resets` | the hash of the link | used, or 60 minutes | gone, also those an admin made for others |
-| `invitations` | the hash of the link; the address it is for | used, or its end (30 days at most) | gone: those the account made and those for its address |
+| `invitations` | the hash of the link; the address it is for | used, or its end (30 days at most) | gone: those the account made and those for its address, whoever made them; only an admin sees in the answer that others had made some |
 | `sign_in_changes` | the last five changes of each kind to the ways to log in | newer ones | gone |
 | `audit_log` | what was done and when, with the number of the account | 365 days (`STUFFCLOUD_AUDIT_RETENTION_DAYS`, 90 to 3650) | stays until then; the number leads to nobody any more |
 | `instance_state` | nothing | | |
@@ -56,9 +56,13 @@ What is over is removed every 10 minutes.
 | Memory of the app | client addresses: failed logins 1 hour, registrations and requests for a reset link 6 hours; up to 16 addresses an account logged in from, 30 days | those times, a restart, or for the known addresses the deletion |
 | Memory of the app | an open login through the provider; name, address and number there of a person who still has to choose a login name | 10 minutes, or the deletion |
 | Memory of the app | how often a copy of the account was asked for | 6 hours after the last one, or the deletion |
+| Memory of the app | counts per account: failed logins, also under a hash of the name that was typed; failed confirmations in a session; codes that could not be checked; started set-ups of an authenticator app | 1 hour after the last one, or the deletion |
+| Memory of the app | open passkey sign-ins, set-ups and confirmations: a random number, and the account where it is known | 5 minutes, used, or the deletion |
+| Memory of the app | when a failed login or a refused request of the account was last written to the audit log; the pace of each API token. Numbers only | they mean nothing after a minute, and go when the table needs the place, or with a restart |
 | Memory of the app | hash of the address of a deleted account, so that nobody can have mails sent to it again and again | 24 hours |
 | The last mail | says that the account was deleted; its address is only in memory after the deletion | delivered, or 22 minutes |
-| Free space of the database file, write-ahead log | old pages | rewritten within about 10 minutes after a deletion while the app runs, or 10 minutes after its next start; later while another program reads the database |
+| Free space of the database file, write-ahead log | old pages | rewritten about 10 minutes after a deletion while the app runs, or 10 minutes after its next start. The file is rebuilt at most once an hour, so it is up to about 70 minutes when another account was deleted shortly before. Later while another program reads the database (the app warns in its log) or when the rebuild fails, for example on a full disk |
+| A temporary file next to the database | a copy of the database while it is rebuilt | seconds; on Linux it has no name, so a crash leaves none |
 | The disk below | the file system and an SSD can keep old blocks | nothing the app can do: encrypt the disk |
 | Server log | no login name, no address of an account | the operator's rules |
 | **Backups** | the whole account as it was | **the operator's rules: a deletion does not reach them** |
@@ -74,4 +78,8 @@ newer audit log names the numbers, and `id` in `stuffcloud-app user get <login>`
 3. Extend `AccountData` and the document in `crates/app/src/account_data.rs`, and this page.
 4. Give the account of the tests (`fill`) a row of it.
 
-Each step that is missing fails a test.
+Each step that is missing fails a test, with two exceptions that only a review finds:
+
+- A new table without a reference to `users`, with every column marked `Instance`, although it does hold something about a person.
+- Something about a person in a field that exists already: the `body` of `resources`, a new `kind` of `credentials`, a new name in
+  `instance_state`.

@@ -10,13 +10,14 @@
 //! - **The last usable admin stays** (ADR 0033), whoever asks, and an admin deletes the own account as its owner,
 //!   not as an admin.
 //! - **The file is cleaned afterwards** ([`Database::remove_traces`]): the write-ahead log still has the old
-//!   pages when the transaction is over. `instance_state` counts the deletions, so a crash loses none.
+//!   pages when the transaction is over. `instance_state` counts the deletions, so a crash loses none. Everybody
+//!   waits while the file is rebuilt, so that happens at most once in [`REBUILD_PAUSE_MS`].
 
 use rusqlite::{Connection, Transaction, params};
 use stuffcloud_core::account::{Identifier, Login};
 use stuffcloud_core::admin_account::takes_the_last_admin;
 use stuffcloud_core::etag::EntityTag;
-use stuffcloud_core::session::{Role, UserKind};
+use stuffcloud_core::session::{HOUR_MS, Role, UserKind};
 
 use crate::account_data::identities;
 use crate::accounts::{INVITATION_KIND, read_record};
@@ -24,6 +25,7 @@ use crate::admin_accounts::{another_usable_admin, close, live_links, read_detail
 use crate::auth::{USER_KIND, audit};
 use crate::store::{Preconditions, WriteContext, finish};
 use crate::tokens::service_accounts_to_check;
+use crate::totp_secrets::empty_log;
 use crate::{AccountDetails, ApiToken, Database, DbError, Ended, LinkedIdentity};
 
 /// Audit action of the sessions that end with their account.
@@ -32,16 +34,38 @@ const SESSIONS_ENDED: &str = "session.ended_by_deletion";
 const DELETED: &str = "user.deleted";
 /// The deletions so far, in `instance_state`.
 const TRACES_WRITTEN: &str = "deletions_written";
+/// Those the file was rebuilt after. Their traces are gone once the write-ahead log is emptied.
+const TRACES_REBUILT: &str = "deletions_rebuilt";
 /// Those whose traces are out of the file.
 const TRACES_REMOVED: &str = "deletions_removed";
+/// When the last rebuild began (Unix milliseconds). It is written before, so a process that does not
+/// survive the rebuild does not start with the next one.
+const REBUILD_BEGUN: &str = "deletions_rebuild_begun";
+
+/// The shortest time from one rebuild of the file to the next.
+pub const REBUILD_PAUSE_MS: i64 = HOUR_MS;
+
+/// What deleted accounts have left in the database file ([`Database::remove_traces`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Traces {
+    /// Nothing.
+    Gone,
+    /// Something, for at most [`REBUILD_PAUSE_MS`]: the file was rebuilt a short time ago.
+    Waiting,
+    /// Something, until another process stops reading the database: it keeps the write-ahead log.
+    Held,
+}
 
 /// What went with an account (or would).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DeletedPerson {
     /// The account as it was.
     pub account: AccountDetails,
-    /// The ways in that ended.
+    /// The ways in that ended, without [`DeletedPerson::invitations_for_address`].
     pub ended: Ended,
+    /// The pending invitations of others for the address of the account. Nobody confirmed the address, so this
+    /// number is not for the owner of the account: it would say whether somebody invited the address.
+    pub invitations_for_address: usize,
     /// The live tokens counted in it.
     pub revoked: Vec<ApiToken>,
     /// Its passkeys.
@@ -81,7 +105,8 @@ fn count(conn: &Connection, sql: &str, user_id: i64) -> Result<u64, DbError> {
 }
 
 /// Deletes the invitations for the address of the account, whoever made them: nobody can accept one while the
-/// account has the address, and afterwards it would keep the address and let its reader in again.
+/// account has the address, and afterwards it would keep the address and let its reader in again. The address may be
+/// somebody else's; why their invitation goes all the same is in the addendum of ADR 0045.
 fn revoke_invitations_for(
     tx: &Transaction<'_>,
     email: &str,
@@ -136,6 +161,7 @@ fn erase(
     )?;
     let (invitations, reset_links) = live_links(tx, ctx.now)?;
     let (sessions, revoked) = close(tx, user_id, actor, SESSIONS_ENDED, ctx.now)?;
+    let (invitations_of_others, _links) = live_links(tx, ctx.now)?;
     if let Some(email) = &account.email {
         revoke_invitations_for(tx, email, ctx)?;
     }
@@ -157,9 +183,10 @@ fn erase(
         ended: Ended {
             sessions,
             tokens: revoked.len(),
-            invitations: invitations.saturating_sub(invitations_left),
+            invitations: invitations.saturating_sub(invitations_of_others),
             reset_links: reset_links.saturating_sub(reset_links_left),
         },
+        invitations_for_address: invitations_of_others.saturating_sub(invitations_left),
         account,
         revoked,
         passkeys,
@@ -189,17 +216,28 @@ fn delete(
     Ok(PersonDeletion::Deleted(Box::new(deleted)))
 }
 
-/// How many deletions there were, and whether some of them may still have traces in the file.
-fn traces(conn: &Connection) -> Result<(i64, bool), DbError> {
-    let number = |name: &str| -> Result<i64, DbError> {
-        Ok(conn.query_row(
-            "SELECT COALESCE((SELECT CAST(value AS INTEGER) FROM instance_state WHERE name = ?1), 0)",
-            [name],
-            |row| row.get(0),
-        )?)
-    };
-    let written = number(TRACES_WRITTEN)?;
-    Ok((written, written > number(TRACES_REMOVED)?))
+/// A number in `instance_state`; 0 when it is not there.
+fn number(conn: &Connection, name: &str) -> Result<i64, DbError> {
+    Ok(conn.query_row(
+        "SELECT COALESCE((SELECT CAST(value AS INTEGER) FROM instance_state WHERE name = ?1), 0)",
+        [name],
+        |row| row.get(0),
+    )?)
+}
+
+fn set_number(tx: &Transaction<'_>, name: &str, value: i64) -> Result<(), DbError> {
+    let _rows = tx.execute(
+        "INSERT INTO instance_state (name, value) VALUES (?1, CAST(?2 AS TEXT))
+         ON CONFLICT (name) DO UPDATE SET value = excluded.value",
+        params![name, value],
+    )?;
+    Ok(())
+}
+
+/// Whether a rebuild that began at `begun` is too short ago at `now` for the next one. One from the future does not
+/// count: the clock was set back.
+const fn rebuilt_lately(begun: i64, now: i64) -> bool {
+    begun <= now && now.saturating_sub(begun) < REBUILD_PAUSE_MS
 }
 
 impl Database {
@@ -254,34 +292,43 @@ impl Database {
         delete(tx, account, ctx)
     }
 
-    /// Removes what deleted accounts left in the file: rebuilds the database without its free space and
-    /// empties the write-ahead log. Does nothing when nothing was deleted since. Returns whether some may still
-    /// be there, because another process reads the database; the next call tries again.
+    /// Removes what deleted accounts left in the file: rebuilds the database without its free space, at most
+    /// once in [`REBUILD_PAUSE_MS`], and empties the write-ahead log. Does nothing when nothing was deleted since.
+    /// When another process kept the log, the next call only empties that.
     ///
     /// # Errors
     ///
     /// [`DbError::Sqlite`] (for example when the disk is full or another process writes for longer
     /// than [`crate::BUSY_TIMEOUT`]) or [`DbError::Poisoned`]. The data is intact and the clean-up is
     /// still to do.
-    pub fn remove_traces(&self) -> Result<bool, DbError> {
+    pub fn remove_traces(&self, now: i64) -> Result<Traces, DbError> {
         let mut conn = self.lock()?;
-        let (written, left) = traces(&conn)?;
-        if !left {
-            return Ok(false);
+        // Counted, not set to "clean": another process may delete an account meanwhile.
+        let written = number(&conn, TRACES_WRITTEN)?;
+        let mut rebuilt = number(&conn, TRACES_REBUILT)?;
+        if written > rebuilt && !rebuilt_lately(number(&conn, REBUILD_BEGUN)?, now) {
+            let tx = self.begin(&mut conn)?;
+            set_number(&tx, REBUILD_BEGUN, now)?;
+            tx.commit()?;
+            self.rebuild(&mut conn)?;
+            let tx = self.begin(&mut conn)?;
+            set_number(&tx, TRACES_REBUILT, written)?;
+            tx.commit()?;
+            rebuilt = written;
         }
-        if self.rebuild(&mut conn)? {
-            return Ok(true);
+        if rebuilt > number(&conn, TRACES_REMOVED)? {
+            if empty_log(&conn)? {
+                return Ok(Traces::Held);
+            }
+            let tx = self.begin(&mut conn)?;
+            set_number(&tx, TRACES_REMOVED, rebuilt)?;
+            tx.commit()?;
         }
-        // Counted, not set to "clean": another process may have deleted an account meanwhile.
-        let tx = self.begin(&mut conn)?;
-        let _rows = tx.execute(
-            "INSERT INTO instance_state (name, value) VALUES (?1, CAST(?2 AS TEXT))
-             ON CONFLICT (name) DO UPDATE SET value = excluded.value",
-            params![TRACES_REMOVED, written],
-        )?;
-        let (_written, left) = traces(&tx)?;
-        tx.commit()?;
-        Ok(left)
+        if number(&conn, TRACES_WRITTEN)? > rebuilt {
+            Ok(Traces::Waiting)
+        } else {
+            Ok(Traces::Gone)
+        }
     }
 }
 

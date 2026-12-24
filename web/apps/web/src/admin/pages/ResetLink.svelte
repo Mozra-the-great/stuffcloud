@@ -5,14 +5,14 @@
   import { readProfile } from '../../account/offers.ts';
   import AccountForm from '../../account/pages/AccountForm.svelte';
   import StepUp from '../../account/second-factor/StepUp.svelte';
+  import { Desk } from '../../account/desk/desk.svelte.ts';
+  import Once from '../../account/desk/Once.svelte';
+  import Step from '../../account/desk/Step.svelte';
   import { i18n } from '../../i18n/index.ts';
   import { t } from '../../i18n/pages/admin.ts';
-  import { Desk } from '../desk.svelte.ts';
   import { createResetLink, type Link } from '../links.ts';
-  import Once from '../Once.svelte';
   import type { AdminPageProps } from '../pages.ts';
   import { isLogin } from '../resources.ts';
-  import Step from '../Step.svelte';
 
   /** A link with which somebody sets a new password, for a server that sends no mail. */
   let { session, login, headingId, onsignedout, onforbidden }: AdminPageProps = $props();
@@ -44,7 +44,7 @@
     const answer = await createResetLink(session, account.trim());
     if (desk.closed()) {
       if (answer.kind === 'link') {
-        toast.warn(t('admin.once.left'), { duration: 0 });
+        toast.warn(t('once.left'), { duration: 0 });
       }
       return undefined;
     }
@@ -147,8 +147,8 @@
         date: i18n.date(phase.expires, { dateStyle: 'medium', timeStyle: 'short' }),
       })}
       value={phase.link}
-      copy={t('admin.once.copyLink')}
-      name={t('admin.once.link')}
+      copy={t('once.copyLink')}
+      name={t('once.link')}
       ondone={() => {
         account = '';
         void show('form');

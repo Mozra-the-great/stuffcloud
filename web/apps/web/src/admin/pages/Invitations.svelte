@@ -1,13 +1,15 @@
 <script lang="ts">
   import { Button, Input, Table, toast } from '@mozra-the-great/kern';
   import AccountForm from '../../account/pages/AccountForm.svelte';
+  import Ask from '../../account/desk/Ask.svelte';
+  import { Desk } from '../../account/desk/desk.svelte.ts';
+  import DeskFrame from '../../account/desk/DeskFrame.svelte';
+  import Once from '../../account/desk/Once.svelte';
+  import Step from '../../account/desk/Step.svelte';
   import { i18n } from '../../i18n/index.ts';
   import { t } from '../../i18n/pages/admin.ts';
   import { actorText } from '../actor.ts';
-  import Ask from '../Ask.svelte';
   import { errorsOf } from '../compare.ts';
-  import { Desk } from '../desk.svelte.ts';
-  import DeskFrame from '../DeskFrame.svelte';
   import { wholeNumber, type FieldErrors } from '../groups.ts';
   import {
     createInvitation,
@@ -18,9 +20,7 @@
     type Invitation,
     type Link,
   } from '../links.ts';
-  import Once from '../Once.svelte';
   import type { AdminPageProps } from '../pages.ts';
-  import Step from '../Step.svelte';
 
   /** The pending invitations; the link of a new one is shown once. */
   let { session, onsignedout, onforbidden }: AdminPageProps = $props();
@@ -70,7 +70,7 @@
     const answer = await createInvitation(session, email.trim(), wholeNumber(hours));
     if (desk.closed()) {
       if (answer.kind === 'link') {
-        toast.warn(t('admin.once.left'), { duration: 0 });
+        toast.warn(t('once.left'), { duration: 0 });
       }
       return undefined;
     }
@@ -91,7 +91,7 @@
         t(
           now.some(({ id }) => before.every((known) => known.id !== id))
             ? 'admin.invite.lostNew'
-            : 'admin.list.notDone',
+            : 'list.notDone',
         ),
     );
     return undefined;
@@ -111,7 +111,7 @@
         answer,
         {},
         (_before, now) => () =>
-          now.some((one) => one.id === id) ? t('admin.list.notDone') : t('admin.invite.withdrawn'),
+          now.some((one) => one.id === id) ? t('list.notDone') : t('admin.invite.withdrawn'),
       );
     }
     await show('list');
@@ -131,9 +131,9 @@
             { key: 'id', label: t('admin.invite.number'), rowHeader: true },
             { key: 'whom', label: t('admin.invite.whom') },
             { key: 'by', label: t('admin.invite.madeBy') },
-            { key: 'created', label: t('admin.list.created') },
-            { key: 'expires', label: t('admin.list.expires') },
-            { key: 'invitation', label: t('admin.list.actions'), labelHidden: true },
+            { key: 'created', label: t('list.created') },
+            { key: 'expires', label: t('list.expires') },
+            { key: 'invitation', label: t('list.actions'), labelHidden: true },
           ]}
           rows={items.map((invitation) => ({
             id: String(invitation.id),
@@ -215,8 +215,8 @@
         title={t('admin.invite.ready')}
         what={t('admin.invite.readyWhat', { date: dateText(phase.created.expires) })}
         value={phase.created.link}
-        copy={t('admin.once.copyLink')}
-        name={t('admin.once.link')}
+        copy={t('once.copyLink')}
+        name={t('once.link')}
         ondone={() => {
           void show('list');
           void desk.load();

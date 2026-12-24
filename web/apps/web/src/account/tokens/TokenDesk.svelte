@@ -1,19 +1,27 @@
 <script lang="ts">
   import { Button, Select, Table, toast } from '@mozra-the-great/kern';
   import { tick } from 'svelte';
-  import { focusField } from '../account/focus.ts';
-  import AccountForm from '../account/pages/AccountForm.svelte';
-  import StepUp from '../account/second-factor/StepUp.svelte';
-  import { t } from '../i18n/pages/admin.ts';
-  import Ask from './Ask.svelte';
-  import { Desk } from './desk.svelte.ts';
-  import DeskFrame from './DeskFrame.svelte';
-  import type { FieldErrors } from './groups.ts';
-  import Once from './Once.svelte';
-  import type { AdminPageProps } from './pages.ts';
-  import type { Stop } from './resources.ts';
-  import Step from './Step.svelte';
-  import { changeOf, emptyFields, endText, fieldsOf, formErrors, scopesOf } from './token-form.ts';
+  import { focusField } from '../focus.ts';
+  import type { Profile } from '../offers.ts';
+  import AccountForm from '../pages/AccountForm.svelte';
+  import StepUp from '../second-factor/StepUp.svelte';
+  import type { SessionStore } from '../session.ts';
+  import { t } from '../../i18n/pages/tokens.ts';
+  import Ask from '../desk/Ask.svelte';
+  import { Desk, type Exits } from '../desk/desk.svelte.ts';
+  import DeskFrame from '../desk/DeskFrame.svelte';
+  import type { FieldErrors, Stop } from '../desk/lists.ts';
+  import Once from '../desk/Once.svelte';
+  import Step from '../desk/Step.svelte';
+  import {
+    changeOf,
+    emptyFields,
+    endText,
+    fieldsOf,
+    formErrors,
+    rightsText,
+    scopesOf,
+  } from './token-form.ts';
   import {
     changeToken,
     createToken,
@@ -23,6 +31,7 @@
     revokeAllTokens,
     updateToken,
     type ApiToken,
+    type TokenApi,
     type TokenAction,
     type TokenDone,
     type TokenDraft,
@@ -31,14 +40,20 @@
   import TokenTable from './TokenTable.svelte';
 
   /**
-   * The API tokens of all accounts, which can be revoked, or those of one service account (`owner`), which can
-   * be created, changed and rotated as well: the server does that for no person's account here.
+   * The API tokens of all accounts, which can be revoked, or those of one account (`owner`), which can be
+   * created, changed and rotated as well: the own ones, or those of a service account in the admin area.
    */
-  interface Props extends AdminPageProps {
+  interface Props extends Exits {
+    session: SessionStore;
+    api: TokenApi;
+    /** Whose password a step-up asks for. */
+    login: string;
     owner?: string;
+    /** The role of the account the tokens belong to, where it is known. */
+    role?: Profile['role'];
   }
 
-  let { session, login, onsignedout, onforbidden, owner }: Props = $props();
+  let { session, api, login, onsignedout, onforbidden, owner, role }: Props = $props();
 
   type Phase =
     | 'list'
@@ -70,8 +85,12 @@
       };
 
   const uid = $props.id();
+  /** The visitor's own tokens: then nothing has to say whose they are. */
+  const own = $derived(owner === login);
+  const nameOf = (token: ApiToken): string =>
+    own ? token.name : t('token.of', { name: token.name, login: token.owner });
   const desk = new Desk<ApiToken>(
-    () => readTokens(session, owner),
+    () => readTokens(session, api),
     () => ({ onsignedout, onforbidden }),
   );
 
@@ -124,7 +143,7 @@
       return false;
     }
     if (desk.closed()) {
-      toast.warn(t('admin.once.left'), { duration: 0 });
+      toast.warn(t('once.left'), { duration: 0 });
     } else {
       await show({ kind: 'secret', name, secret, cascaded });
     }
@@ -135,7 +154,7 @@
     desk.clear();
     const { name, days } = fields;
     const expires = expiryOf(days, new Date());
-    const answer = await createToken(session, account, {
+    const answer = await createToken(session, api, account, {
       name,
       scopes: scopesOf(fields),
       expires: expires === false ? undefined : expires,
@@ -153,7 +172,7 @@
     }
     const wrong: FieldErrors | undefined =
       answer.kind === 'changed'
-        ? { name: () => t('admin.token.taken') }
+        ? { name: () => t('token.taken') }
         : answer.kind === 'fields'
           ? formErrors(fields, answer.fields)
           : undefined;
@@ -166,12 +185,12 @@
     await stopped(
       answer,
       () => create(account),
-      { limit: () => t('admin.token.limit') },
+      { limit: () => t('token.limit') },
       // One of this name that was there before is not the new one.
       (before, now) => () =>
         now.some((one) => one.name === name) && before.every((one) => one.name !== name)
-          ? t('admin.token.lostNew', { name })
-          : t('admin.list.notDone'),
+          ? t('token.lostNew', { name })
+          : t('list.notDone'),
     );
     return undefined;
   }
@@ -179,7 +198,7 @@
   /** Asks what would happen first: other tokens may go with this one. */
   async function ask(action: TokenAction, token: ApiToken): Promise<undefined> {
     desk.clear();
-    const answer = await changeToken(session, action, token, true);
+    const answer = await changeToken(session, api, action, token, true);
     if (desk.closed()) {
       return;
     }
@@ -192,13 +211,13 @@
 
   async function change(action: TokenAction, token: ApiToken): Promise<undefined> {
     desk.clear();
-    const answer = await changeToken(session, action, token, false);
+    const answer = await changeToken(session, api, action, token, false);
     const { name } = token;
     if (answer.kind === 'done') {
       if ((await reveal(name, answer)) || desk.closed()) {
         return;
       }
-      desk.result = () => t('admin.token.revoked', { name });
+      desk.result = () => t('token.revoked', { name });
       await desk.load();
       await show('list');
       return;
@@ -209,15 +228,13 @@
     await stopped(
       answer,
       () => change(action, token),
-      { fields: () => t('admin.token.stale') },
+      { fields: () => t('token.stale') },
       (_before, now) => () => {
         const found = now.find((one) => same(one, token));
         if (found === undefined) {
-          return t('admin.token.revoked', { name });
+          return t('token.revoked', { name });
         }
-        return found.prefix === token.prefix
-          ? t('admin.list.notDone')
-          : t('admin.token.lostRotated', { name });
+        return found.prefix === token.prefix ? t('list.notDone') : t('token.lostRotated', { name });
       },
     );
   }
@@ -226,7 +243,7 @@
   async function review(token: ApiToken): Promise<string | undefined> {
     desk.clear();
     const draft = changeOf(edited, token, new Date());
-    const answer = await updateToken(session, token, draft, true);
+    const answer = await updateToken(session, api, token, draft, true);
     if (desk.closed()) {
       return undefined;
     }
@@ -249,13 +266,13 @@
 
   async function update(token: ApiToken, draft: Omit<TokenDraft, 'name'>): Promise<undefined> {
     desk.clear();
-    const answer = await updateToken(session, token, draft, false);
+    const answer = await updateToken(session, api, token, draft, false);
     const { name } = token;
     if (desk.closed()) {
       return;
     }
     if (answer.kind === 'done') {
-      desk.result = () => t('admin.token.changed', { name });
+      desk.result = () => t('token.changed', { name });
       await desk.load();
       await show('list');
       return;
@@ -267,9 +284,9 @@
       (_before, now) => () => {
         const found = now.find((one) => same(one, token));
         if (found !== undefined && isAs(found, draft)) {
-          return t('admin.token.changed', { name });
+          return t('token.changed', { name });
         }
-        return t(found?.etag === token.etag ? 'admin.list.notDone' : 'admin.list.changed');
+        return t(found?.etag === token.etag ? 'list.notDone' : 'list.changed');
       },
     );
   }
@@ -277,7 +294,7 @@
   /** Asks which tokens of the account, and made by them, there are. */
   async function askAll(login: string): Promise<undefined> {
     desk.clear();
-    const answer = await revokeAllTokens(session, login, true);
+    const answer = await revokeAllTokens(session, api, login, true);
     if (desk.closed()) {
       return;
     }
@@ -289,13 +306,13 @@
   }
 
   async function revokeAll(login: string): Promise<undefined> {
-    const answer = await revokeAllTokens(session, login, false);
+    const answer = await revokeAllTokens(session, api, login, false);
     if (desk.closed()) {
       return;
     }
     if (answer.kind === 'done') {
       const count = answer.tokens.length;
-      desk.result = () => t('admin.token.allRevoked', { count });
+      desk.result = () => t('token.allRevoked', { count });
       await desk.load();
       await show('list');
       return;
@@ -307,7 +324,7 @@
       (before, now) => () => {
         const left = now.filter((one) => one.owner === login).length;
         const count = before.length - now.length;
-        return left > 0 ? t('admin.list.notDone') : t('admin.token.allRevoked', { count });
+        return left > 0 ? t('list.notDone') : t('token.allRevoked', { count });
       },
     );
   }
@@ -315,7 +332,7 @@
 
 {#snippet cascade(tokens: readonly ApiToken[], caption: string)}
   {#if tokens.length > 0}
-    <TokenTable {caption} {tokens} />
+    <TokenTable {caption} {tokens} login={own ? login : undefined} />
   {/if}
 {/snippet}
 
@@ -326,10 +343,20 @@
         <Step
           {desk}
           title={owner === undefined
-            ? t('admin.token.list')
-            : t('admin.token.listOf', { login: owner })}
+            ? t('token.list')
+            : own
+              ? t('token.mine')
+              : t('token.listOf', { login: owner })}
         >
-          <TokenTable caption={t('admin.token.list')} captionHidden tokens={items}>
+          {#if own && items.length > 0}
+            <p>{t('token.unknown')}</p>
+          {/if}
+          <TokenTable
+            caption={t('token.list')}
+            captionHidden
+            tokens={items}
+            login={own ? login : undefined}
+          >
             {#snippet actions(token: ApiToken)}
               <div class="actions">
                 {#if owner !== undefined}
@@ -337,7 +364,7 @@
                     variant="secondary"
                     size="sm"
                     disabled={desk.working}
-                    aria-label={t('admin.token.changeOne', { name: token.name })}
+                    aria-label={t('token.changeOne', { name: token.name })}
                     onclick={() => {
                       desk.clear();
                       edited = fieldsOf(token);
@@ -345,42 +372,42 @@
                       void show({ kind: 'edit', token });
                     }}
                   >
-                    {t('admin.token.change')}
+                    {t('token.change')}
                   </Button>
                   <Button
                     variant="secondary"
                     size="sm"
                     disabled={desk.working}
-                    aria-label={t('admin.token.rotateOne', { name: token.name })}
+                    aria-label={t('token.rotateOne', { name: token.name })}
                     onclick={() => void desk.run(() => ask('rotate', token))}
                   >
-                    {t('admin.token.rotate')}
+                    {t('token.rotate')}
                   </Button>
                 {/if}
                 <Button
                   variant="secondary"
                   size="sm"
                   disabled={desk.working}
-                  aria-label={t('admin.token.revokeOne', { name: token.name, login: token.owner })}
+                  aria-label={t('token.revokeOne', { token: nameOf(token) })}
                   onclick={() => void desk.run(() => ask('revoke', token))}
                 >
-                  {t('admin.token.revoke')}
+                  {t('token.revoke')}
                 </Button>
               </div>
             {/snippet}
           </TokenTable>
           {#if items.length > 0}
             {#if owner === undefined}
-              <h2 id="{uid}-all">{t('admin.token.revokeAllOf')}</h2>
+              <h2 id="{uid}-all">{t('token.revokeAllOf')}</h2>
               <AccountForm
                 labelledby="{uid}-all"
-                submit={t('admin.people.continue')}
+                submit={t('token.continue')}
                 working={t('factor.working')}
                 check={() => undefined}
                 send={() => askAll(chosen(items))}
               >
                 <Select
-                  label={t('admin.token.owner')}
+                  label={t('token.owner')}
                   name="account"
                   options={owners(items).map((login) => ({ value: login, label: login }))}
                   bind:value={() => chosen(items), (login: string) => (account = login)}
@@ -394,39 +421,45 @@
                   disabled={desk.working}
                   onclick={() => void desk.run(() => askAll(login))}
                 >
-                  {t('admin.token.revokeAll')}
+                  {t('token.revokeAll')}
                 </Button>
               </div>
             {/if}
           {/if}
           {#if owner !== undefined}
             {@const login = owner}
-            <h2 id="{uid}-new">{t('admin.token.new')}</h2>
-            <TokenForm labelledby="{uid}-new" bind:fields bind:errors send={() => create(login)} />
+            <h2 id="{uid}-new">{t('token.new')}</h2>
+            <TokenForm
+              labelledby="{uid}-new"
+              bind:fields
+              bind:errors
+              {role}
+              send={() => create(login)}
+            />
           {/if}
         </Step>
       {:else if phase.kind === 'ask'}
         {@const { action, token, cascaded } = phase}
         <Ask
           {desk}
-          title={t(action === 'revoke' ? 'admin.token.askRevoke' : 'admin.token.askRotate', {
-            name: token.name,
-            login: token.owner,
+          title={t(action === 'revoke' ? 'token.askRevoke' : 'token.askRotate', {
+            token: nameOf(token),
           })}
-          what={t(action === 'revoke' ? 'admin.token.revokeWhat' : 'admin.token.rotateWhat')}
-          action={t(action === 'revoke' ? 'admin.token.revoke' : 'admin.token.rotate')}
+          what={t(action === 'revoke' ? 'token.revokeWhat' : 'token.rotateWhat')}
+          action={t(action === 'revoke' ? 'token.revoke' : 'token.rotate')}
           onconfirm={() => change(action, token)}
           oncancel={() => void show('list')}
         >
-          {@render cascade(cascaded, t('admin.token.willGo'))}
+          {@render cascade(cascaded, t('token.willGo'))}
         </Ask>
       {:else if phase.kind === 'edit'}
         {@const { token } = phase}
-        <Step {desk} title={t('admin.token.changeOf', { name: token.name, login: token.owner })}>
-          <p id="{uid}-edit">{t('admin.token.changeHint')}</p>
+        <Step {desk} title={t('token.changeOf', { token: nameOf(token) })}>
+          <p id="{uid}-edit">{t('token.changeHint')}</p>
           <TokenForm
             labelledby="{uid}-edit"
             {token}
+            {role}
             bind:fields={edited}
             bind:errors={editErrors}
             send={() => review(token)}
@@ -447,48 +480,48 @@
         {@const { token, draft, cascaded } = phase}
         <Ask
           {desk}
-          title={t('admin.token.askChange', { name: token.name, login: token.owner })}
-          what={t('admin.token.changeWhat')}
-          action={t('admin.token.change')}
+          title={t('token.askChange', { token: nameOf(token) })}
+          what={t('token.changeWhat')}
+          action={t('token.change')}
           danger={cascaded.length > 0}
           onconfirm={() => update(token, draft)}
           oncancel={() => void show('list')}
         >
           <Table
             stack
-            caption={t('admin.token.askChange', { name: token.name, login: token.owner })}
+            caption={t('token.askChange', { token: nameOf(token) })}
             captionHidden
             columns={[
-              { key: 'name', label: t('admin.field'), rowHeader: true },
-              { key: 'before', label: t('admin.token.before') },
-              { key: 'after', label: t('admin.token.after') },
+              { key: 'name', label: t('token.field'), rowHeader: true },
+              { key: 'before', label: t('token.before') },
+              { key: 'after', label: t('token.after') },
             ]}
             rows={[
               {
-                name: t('admin.token.scopes'),
-                before: token.scopes.join(', '),
-                after: draft.scopes.join(', '),
+                name: t('token.scopes'),
+                before: rightsText(token.scopes),
+                after: rightsText(draft.scopes),
               },
               {
-                name: t('admin.list.expires'),
+                name: t('list.expires'),
                 before: endText(token.expires),
                 after: endText(draft.expires),
               },
             ]}
           />
-          {@render cascade(cascaded, t('admin.token.narrowed'))}
+          {@render cascade(cascaded, t('token.narrowed'))}
         </Ask>
       {:else if phase.kind === 'ask-all'}
-        {@const { account: login, tokens } = phase}
+        {@const { account, tokens } = phase}
         <Ask
           {desk}
-          title={t('admin.token.askAll', { login })}
-          what={t('admin.token.allWhat')}
-          action={t('admin.token.revokeAll')}
-          onconfirm={() => revokeAll(login)}
+          title={own ? t('token.askAllMine') : t('token.askAll', { login: account })}
+          what={t('token.allWhat')}
+          action={t('token.revokeAll')}
+          onconfirm={() => revokeAll(account)}
           oncancel={() => void show('list')}
         >
-          {@render cascade(tokens, t('admin.token.allGo'))}
+          {@render cascade(tokens, t('token.allGo'))}
         </Ask>
       {:else if phase.kind === 'step-up'}
         {@const { again } = phase}
@@ -516,17 +549,17 @@
       {:else}
         <Once
           {desk}
-          title={t('admin.token.ready', { name: phase.name })}
-          what={t('admin.token.readyWhat')}
+          title={t('token.ready', { name: phase.name })}
+          what={t('token.readyWhat')}
           value={phase.secret}
-          copy={t('admin.once.copySecret')}
-          name={t('admin.once.secret')}
+          copy={t('once.copySecret')}
+          name={t('once.secret')}
           ondone={() => {
             void show('list');
             void desk.load();
           }}
         >
-          {@render cascade(phase.cascaded, t('admin.token.gone'))}
+          {@render cascade(phase.cascaded, t('token.gone'))}
         </Once>
       {/if}
     {/snippet}

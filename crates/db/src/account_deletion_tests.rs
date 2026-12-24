@@ -127,7 +127,7 @@ fn nothing_personal_is_left_of_a_deleted_account() {
     assert_eq!(found_in_rows(&db, &texts, &hashes), Vec::<String>::new());
     // The log still has the old pages: this is what the clean-up is for.
     assert!(!found_in_files(dir.path(), &texts, &hashes).is_empty());
-    assert!(!db.remove_traces().unwrap());
+    assert_eq!(db.remove_traces(NOW).unwrap(), Traces::Gone);
     assert_eq!(
         found_in_files(dir.path(), &texts, &hashes),
         Vec::<String>::new()
@@ -155,10 +155,10 @@ fn a_deletion_says_what_went() {
         ended: Ended {
             sessions: 1,
             tokens: 1,
-            // Its own and the one for its address.
-            invitations: 2,
+            invitations: 1,
             reset_links: 1,
         },
+        invitations_for_address: 1,
         revoked: tokens,
         passkeys: 1,
         authenticator_app: true,
@@ -171,9 +171,9 @@ fn a_deletion_says_what_went() {
     assert_eq!(gone(delete(&db, WANDA, true)), expected);
     assert_eq!(db.audit_log().unwrap().len(), skip);
     assert!(db.person(&login(WANDA)).unwrap().is_some());
-    assert_eq!(traces(&db.lock().unwrap()).unwrap(), (0, false));
+    assert_eq!(counts(&db), [0, 0, 0, 0]);
     assert_eq!(gone(delete(&db, WANDA, false)), expected);
-    assert_eq!(traces(&db.lock().unwrap()).unwrap(), (1, true));
+    assert_eq!(counts(&db), [1, 0, 0, 0]);
 
     let rows: Vec<String> = db
         .audit_log()
@@ -386,7 +386,7 @@ fn a_request_from_before_the_deletion_does_nothing_after_it() {
     assert!(ended(
         acting.export_account(wanda.id, &ctx(false)).unwrap_err()
     ));
-    assert!(ended(acting.remove_traces().unwrap_err()));
+    assert!(ended(acting.remove_traces(NOW).unwrap_err()));
     let written = acting.put_token(
         wanda.id,
         "late",
@@ -436,20 +436,57 @@ fn a_newcomer_with_the_name_and_address_has_nothing_of_the_old_account() {
     assert_eq!(actions, ["user.created"]);
 }
 
-#[test]
-fn the_file_is_cleaned_once_for_all_deletions_and_again_when_it_was_busy() {
-    let (dir, db) = db();
-    assert!(!db.remove_traces().unwrap(), "nothing to do");
-    assert_eq!(traces(&db.lock().unwrap()).unwrap(), (0, false));
-    let _root = fill(&db, ROOT, Role::Admin, 100);
-    let _wanda = fill(&db, WANDA, Role::User, 1);
-    let _bare = db
-        .create_user("bare", UserKind::Person, Role::User, None, NOW)
+/// The deletions written, rebuilt after and removed, and when the last rebuild began.
+fn counts(db: &Database) -> [i64; 4] {
+    let conn = db.lock().unwrap();
+    [
+        TRACES_WRITTEN,
+        TRACES_REBUILT,
+        TRACES_REMOVED,
+        REBUILD_BEGUN,
+    ]
+    .map(|name| number(&conn, name).unwrap())
+}
+
+/// Makes a person and deletes them.
+fn pass_through(db: &Database, name: &str) {
+    let _person = db
+        .create_user(name, UserKind::Person, Role::User, None, NOW)
         .unwrap();
-    let _gone = gone(delete(&db, "bare", false));
-    let _gone = gone(delete(&db, WANDA, false));
-    assert_eq!(traces(&db.lock().unwrap()).unwrap(), (2, true));
-    // Another process is reading: the log cannot be emptied.
+    let _gone = gone(delete(db, name, false));
+}
+
+#[test]
+fn the_file_is_rebuilt_once_for_all_deletions_and_at_most_once_an_hour() {
+    let (dir, db) = db();
+    assert_eq!(db.remove_traces(NOW).unwrap(), Traces::Gone);
+    assert_eq!(counts(&db), [0, 0, 0, 0], "nothing to do");
+    pass_through(&db, "first-person");
+    pass_through(&db, "second-person");
+    assert_eq!(db.remove_traces(NOW).unwrap(), Traces::Gone);
+    assert_eq!(counts(&db), [2, 2, 2, NOW]);
+    pass_through(&db, "third-person");
+    let last = NOW + REBUILD_PAUSE_MS - 1;
+    for now in [NOW, last] {
+        assert_eq!(db.remove_traces(now).unwrap(), Traces::Waiting);
+        assert_eq!(counts(&db), [3, 2, 2, NOW]);
+    }
+    let third = ["third-person".to_owned()];
+    assert!(!found_in_files(dir.path(), &third, &[]).is_empty());
+    assert_eq!(db.remove_traces(last + 1).unwrap(), Traces::Gone);
+    assert_eq!(counts(&db), [3, 3, 3, last + 1]);
+    assert!(found_in_files(dir.path(), &third, &[]).is_empty());
+    // A rebuild from the future is one before the clock was set back.
+    pass_through(&db, "fourth-person");
+    assert_eq!(db.remove_traces(NOW).unwrap(), Traces::Gone);
+    assert_eq!(counts(&db), [4, 4, 4, NOW]);
+    assert_eq!(REBUILD_PAUSE_MS, 3_600_000);
+}
+
+#[test]
+fn a_log_that_somebody_reads_is_emptied_later_without_another_rebuild() {
+    let (dir, db) = db();
+    pass_through(&db, "first-person");
     db.lock()
         .unwrap()
         .busy_timeout(std::time::Duration::ZERO)
@@ -460,17 +497,39 @@ fn the_file_is_cleaned_once_for_all_deletions_and_again_when_it_was_busy() {
         let _rows: i64 = tx
             .query_row("SELECT COUNT(*) FROM users", [], |row| row.get(0))
             .unwrap();
-        assert!(db.remove_traces().unwrap());
-        assert_eq!(traces(&db.lock().unwrap()).unwrap(), (2, true));
+        for now in [NOW, NOW + 1, NOW + 2] {
+            assert_eq!(db.remove_traces(now).unwrap(), Traces::Held);
+            assert_eq!(counts(&db), [1, 1, 0, NOW]);
+        }
+        pass_through(&db, "second-person");
+        assert_eq!(db.remove_traces(NOW + 3).unwrap(), Traces::Held);
     }
     drop(reader);
-    assert!(!db.remove_traces().unwrap());
-    assert_eq!(traces(&db.lock().unwrap()).unwrap(), (2, false));
-    let _carl = db
-        .create_user("carl", UserKind::Person, Role::User, None, NOW)
-        .unwrap();
-    let _gone = gone(delete(&db, "carl", false));
-    assert_eq!(traces(&db.lock().unwrap()).unwrap(), (3, true));
+    let names = ["first-person", "second-person"].map(str::to_owned);
+    // The log goes, and with it the first one; the second waits for its rebuild.
+    assert_eq!(db.remove_traces(NOW + 4).unwrap(), Traces::Waiting);
+    assert_eq!(counts(&db), [2, 1, 1, NOW]);
+    assert!(found_in_files(dir.path(), &names[..1], &[]).is_empty());
+    assert_eq!(
+        db.remove_traces(NOW + REBUILD_PAUSE_MS).unwrap(),
+        Traces::Gone
+    );
+    assert_eq!(counts(&db), [2, 2, 2, NOW + REBUILD_PAUSE_MS]);
+    assert!(found_in_files(dir.path(), &names, &[]).is_empty());
+}
+
+/// A rebuild that fails, or takes the process with it, is not the first thing the next run does again.
+#[cfg(unix)]
+#[test]
+fn a_rebuild_that_failed_waits_too() {
+    let (dir, db) = db();
+    pass_through(&db, "first-person");
+    // The open files work on without their directory, but there is no place for the copy.
+    std::fs::remove_dir_all(dir.path()).unwrap();
+    let _error = db.remove_traces(NOW).unwrap_err();
+    assert_eq!(counts(&db), [1, 0, 0, NOW]);
+    assert_eq!(db.remove_traces(NOW + 1).unwrap(), Traces::Waiting);
+    assert!(db.remove_traces(NOW + REBUILD_PAUSE_MS).is_err());
 }
 
 proptest! {

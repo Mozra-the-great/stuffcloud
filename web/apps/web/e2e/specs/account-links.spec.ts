@@ -26,7 +26,7 @@ import {
 // The secret of an authenticator app and the recovery codes (#347) are searched for in the same places: they
 // arrive in an answer, are on the page while it shows them, and leave with it. The password of the mail server
 // (#39, #152) is typed in: it goes into the body of the write, and nothing brings it back. The links and token
-// secrets an admin makes (#39) are shown once, like the recovery codes.
+// secrets that are made in the admin area (#39) and for the own account (#418) are shown once, like the recovery codes.
 
 const NEXT = 'another long phrase';
 
@@ -435,6 +435,27 @@ const SHOWN_ONCE: readonly Shown[] = [
     },
     write: 'POST /admin/users/backup-bot/tokens/nightly/rotate',
   },
+  {
+    name: 'the secret of a new token of the own account',
+    path: '/account/tokens',
+    secret: API_SECRET,
+    make: async (page) => {
+      await page.getByRole('textbox', { name: 'Name' }).fill('hourly');
+      await page.getByRole('combobox', { name: 'Sites' }).selectOption({ label: 'Read' });
+      await press(page, 'Create the token');
+    },
+    write: 'PUT /tokens/hourly',
+  },
+  {
+    name: 'the new secret of a token of the own account',
+    path: '/account/tokens',
+    secret: NEXT_API_SECRET,
+    make: async (page) => {
+      await press(page, 'New secret for desk');
+      await press(page, 'New secret');
+    },
+    write: 'POST /tokens/desk/rotate',
+  },
 ];
 
 for (const { name, path, secret, make, write } of SHOWN_ONCE) {
@@ -443,7 +464,11 @@ for (const { name, path, secret, make, write } of SHOWN_ONCE) {
     api.fresh = true;
     api.role = 'admin';
     api.services.set('backup-bot', { role: 'user', version: 1 });
-    api.tokens = [{ owner: 'backup-bot', name: 'nightly', scopes: ['sites:read'], expires: null }];
+    const known = [
+      { owner: 'backup-bot', name: 'nightly', scopes: ['sites:read'], expires: null },
+      { owner: ALICE.login, name: 'desk', scopes: ['sites:read'], expires: null },
+    ];
+    api.tokens = known;
     const messages: string[] = [];
     page.on('console', (message) => messages.push(message.text()));
     await page.goto('/');
@@ -465,12 +490,17 @@ for (const { name, path, secret, make, write } of SHOWN_ONCE) {
     await clean();
 
     // So do another page, "back" and a reload.
-    api.tokens = api.tokens.filter((token) => token.name === 'nightly');
+    api.tokens = known;
     await page.reload();
     await make(page);
     await expect(shown).toBeVisible();
-    await page.getByRole('link', { name: 'Back to the admin area' }).click();
-    await expect(page.getByRole('link', { name: 'Reserved names' })).toBeVisible();
+    const own = path.startsWith('/account/');
+    await page
+      .getByRole('link', { name: own ? 'Back to the account' : 'Back to the admin area' })
+      .click();
+    await expect(
+      page.getByRole('link', { name: own ? 'Manage passkeys' : 'Reserved names' }),
+    ).toBeVisible();
     await clean();
     await page.goBack();
     await expect(page.getByRole('heading', { level: 2 }).first()).toBeVisible();

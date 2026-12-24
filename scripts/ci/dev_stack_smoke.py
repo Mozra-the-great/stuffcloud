@@ -17,8 +17,7 @@ script, no DNS or hosts entry needed):
   with a 401 problem document (nobody can log in yet); an unknown API path is a 404 problem
   document;
   the probes of `app` are not reachable from outside
-- a placeholder site answers on a random name below the site base, the site base itself and
-  an unknown name do not
+- the three made-up sites answer, the site base itself and other names do not
 - a cookie set on the app origin is not sent to a site origin (acceptance criterion of F-04)
 - the tunnel listener (inside the container, it is not published) serves `public.<site base>`
   and answers every other name exactly like a name that does not exist (ADR 0009)
@@ -270,14 +269,17 @@ def api() -> None:
 
 
 def sites() -> None:
-    name = "s" + secrets.token_hex(6)
-    site = get(url(f"{name}.{SITES_BASE}"))
-    check("random site name serves the placeholder", site.status == 200 and "Placeholder site" in site.body, str(site.status))
-    csp = site.headers.get("content-security-policy", "")
-    check("site has a strict CSP and noindex", "default-src 'none'" in csp and site.headers.get("x-robots-tag") == "noindex")
-    check("site base itself is not a site", get(url(SITES_BASE)).status == 404)
-    check("unknown name is a 404", get(url("unknown.invalid")).status == 404)
-    check("site does not serve the app", get(url(f"{name}.{SITES_BASE}", "/assets/missing.js")).status == 404)
+    # The rules are tested in tests/serving; here only that the stack uses them.
+    for name, title in (("internal", "Internal site"), ("public", "Public site"), ("anonymous", "Anonymous site")):
+        site = get(url(f"{name}.{SITES_BASE}"))
+        check(f"the {name} site is served", site.status == 200 and title in site.body, str(site.status))
+        csp = site.headers.get("content-security-policy", "")
+        check(f"the app may frame the {name} site", csp.endswith(f"frame-ancestors 'self' http://{APP_HOST}:{HTTP_PORT}"), csp)
+    unknown = get(url("unknown.invalid"))
+    check("unknown name is a 404", unknown.status == 404 and "Nothing here" in unknown.body, str(unknown.status))
+    for host in (SITES_BASE, f"s{secrets.token_hex(6)}.{SITES_BASE}"):
+        check(f"{'the site base' if host == SITES_BASE else 'a random name'} is no site", get(url(host)).body == unknown.body)
+    check("site does not serve the app", get(url(f"internal.{SITES_BASE}", "/assets/missing.js")).status == 404)
 
 
 def cookies() -> None:
@@ -296,7 +298,7 @@ def cookies() -> None:
 
 def tunnel_listener() -> None:
     public = tunnel(f"public.{SITES_BASE}")
-    check("tunnel serves the public site", "200 OK" in public.split("\n", 1)[0] and "Placeholder site" in public)
+    check("tunnel serves the public site", "200 OK" in public.split("\n", 1)[0] and "Public site" in public)
     unknown = tunnel("nonexistent.invalid")
     check("tunnel answers an unknown name with 404", "404" in unknown.split("\n", 1)[0])
     for label, host in (

@@ -40,7 +40,8 @@ pub const STRICT_TRANSPORT_SECURITY: (&str, &str) =
 
 const NO_INDEX: (&str, &str) = ("X-Robots-Tag", "noindex");
 const NO_FRAME: (&str, &str) = ("X-Frame-Options", "DENY");
-const REVALIDATE: (&str, &str) = ("Cache-Control", "private, no-cache");
+/// What a site says about caches, unless it is protected: ask before each use.
+pub const REVALIDATE: (&str, &str) = ("Cache-Control", "private, no-cache");
 
 /// Never kept by anybody: every page of ours, and what replaces the `Cache-Control` of a site for
 /// protected content (section 6.3).

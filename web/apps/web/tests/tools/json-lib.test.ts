@@ -182,6 +182,25 @@ describe('parseJson: JSON5 and comments', () => {
     expect(features('[1,\u00a02]')).toEqual(['whitespace']);
   });
 
+  it.each([0x0b, 0x0c, 0xa0, 0xfeff, 0x2028, 0x2029])(
+    'reads the character %i as white space, and refuses it in strict mode',
+    (code) => {
+      const text = `[1,${String.fromCharCode(code)}2]`;
+      expect(toValue(node(text))).toEqual([1, 2]);
+      expect(features(text)).toEqual(['whitespace']);
+      expect(error(text, true)).toMatchObject({
+        code: 'feature',
+        feature: 'whitespace',
+        offset: 3,
+      });
+    },
+  );
+
+  it('ends at white space of JSON5 at the end of the text', () => {
+    expect(toValue(node('[1]\u00a0'))).toEqual([1]);
+    expect(error('[1,\u00a0')).toMatchObject({ code: 'unexpectedEnd', offset: 4 });
+  });
+
   it('lists every feature once, in a fixed order', () => {
     expect(features("// c\n{a: 'x', b: +1, c: [1,],}")).toEqual([
       'comment',
@@ -410,7 +429,8 @@ describe('losesPrecision and statsOf', () => {
 
 describe('paths', () => {
   const text = '{\n  "a": [10, {"b c": true}],\n  "d": null\n}';
-  const root = node(text);
+  // Read in each test: what runs while the file loads makes Stryker run every test for each mutant (#381).
+  const root = (): JsonNode => node(text);
 
   it('writes a path like JSONPath', () => {
     expect(formatPath([])).toBe('$');
@@ -426,13 +446,13 @@ describe('paths', () => {
     ['"b c"', ['a', 1, 'b c']],
     ['null', ['d']],
   ])('finds the path of the cursor inside %s', (needle, expected) => {
-    expect(pathAt(root, text.indexOf(needle) + (needle.length > 1 ? 1 : 0))).toEqual(expected);
+    expect(pathAt(root(), text.indexOf(needle) + (needle.length > 1 ? 1 : 0))).toEqual(expected);
   });
 
   it('answers with the enclosing value between two values and outside the document', () => {
-    expect(pathAt(root, text.indexOf(',') + 1)).toEqual(['a']);
-    expect(pathAt(root, text.indexOf('"d"') - 2)).toEqual([]);
-    expect(pathAt(root, 10_000)).toEqual([]);
+    expect(pathAt(root(), text.indexOf(',') + 1)).toEqual(['a']);
+    expect(pathAt(root(), text.indexOf('"d"') - 2)).toEqual([]);
+    expect(pathAt(root(), 10_000)).toEqual([]);
     expect(pathAt(node('[]'), 1)).toEqual([]);
     expect(pathAt(node('[ ]'), 1)).toEqual([]);
   });
@@ -481,19 +501,20 @@ describe('paths', () => {
   });
 
   it('finds the value at a path', () => {
-    expect(valueAt(root, [])).toBe(root);
-    expect(valueAt(root, ['a', 1, 'b c'])?.kind).toBe('boolean');
-    expect(valueAt(root, ['a', 0])).toMatchObject({ kind: 'number', raw: '10' });
-    expect(valueAt(root, ['d'])?.kind).toBe('null');
+    const document = root();
+    expect(valueAt(document, [])).toBe(document);
+    expect(valueAt(root(), ['a', 1, 'b c'])?.kind).toBe('boolean');
+    expect(valueAt(root(), ['a', 0])).toMatchObject({ kind: 'number', raw: '10' });
+    expect(valueAt(root(), ['d'])?.kind).toBe('null');
   });
 
   it('finds nothing where the document has nothing', () => {
-    expect(valueAt(root, ['x'])).toBeUndefined();
-    expect(valueAt(root, ['a', 5])).toBeUndefined();
-    expect(valueAt(root, [0])).toBeUndefined();
-    expect(valueAt(root, ['a', 'b'])).toBeUndefined();
-    expect(valueAt(root, ['d', 'x'])).toBeUndefined();
-    expect(valueAt(root, ['x', 'y', 'z'])).toBeUndefined();
+    expect(valueAt(root(), ['x'])).toBeUndefined();
+    expect(valueAt(root(), ['a', 5])).toBeUndefined();
+    expect(valueAt(root(), [0])).toBeUndefined();
+    expect(valueAt(root(), ['a', 'b'])).toBeUndefined();
+    expect(valueAt(root(), ['d', 'x'])).toBeUndefined();
+    expect(valueAt(root(), ['x', 'y', 'z'])).toBeUndefined();
   });
 
   it('takes the last of two equal keys, like JSON.parse', () => {

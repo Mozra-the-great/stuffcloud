@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { createHasher, parseExpected, toHex } from '../../src/tools/hash/digest.ts';
+import { parseExpected, toHex } from '../../src/tools/hash/digest.ts';
+import { createHasher } from '../../src/tools/hash/hasher.ts';
 
 // What the other hash tests leave open (issue #162, StrykerJS survivors): a pasted checksum with a
 // character that is not hexadecimal at the front, and a hash that is fed in pieces which end exactly

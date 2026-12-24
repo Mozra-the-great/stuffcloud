@@ -35,6 +35,11 @@ pub enum SignInChange {
     ApiTokenCreated,
     /// An API token got a new secret, more scopes or a later end that way.
     ApiTokenChanged,
+    /// A session of the account made an API token of a service account, which is none of its own (ADR 0046).
+    ServiceTokenCreated,
+    /// With the account, an API token of a service account got a new secret, more scopes or a later end, or a
+    /// higher role of the service account gave it back scopes that slept.
+    ServiceTokenChanged,
     /// An account of the provider was linked: whoever has it logs in without the password (ADR 0043).
     ProviderLinked,
     /// An account of the provider was unlinked.
@@ -43,7 +48,7 @@ pub enum SignInChange {
 
 impl SignInChange {
     /// Every kind.
-    pub const ALL: [Self; 12] = [
+    pub const ALL: [Self; 14] = [
         Self::PasskeyAdded,
         Self::PasskeyRemoved,
         Self::TotpOn,
@@ -54,6 +59,8 @@ impl SignInChange {
         Self::SecondFactorReset,
         Self::ApiTokenCreated,
         Self::ApiTokenChanged,
+        Self::ServiceTokenCreated,
+        Self::ServiceTokenChanged,
         Self::ProviderLinked,
         Self::ProviderUnlinked,
     ];
@@ -72,6 +79,8 @@ impl SignInChange {
             Self::SecondFactorReset => "second_factor_reset",
             Self::ApiTokenCreated => "api_token_created",
             Self::ApiTokenChanged => "api_token_changed",
+            Self::ServiceTokenCreated => "service_token_created",
+            Self::ServiceTokenChanged => "service_token_changed",
             Self::ProviderLinked => "provider_linked",
             Self::ProviderUnlinked => "provider_unlinked",
         }
@@ -105,8 +114,9 @@ pub const MAIL_WINDOW_MS: i64 = 60 * MINUTE_MS;
 /// takes, and time enough to put mail settings right that somebody broke; after that it is old news.
 pub const NOTICE_MAX_AGE_MS: i64 = 60 * MINUTE_MS;
 
-/// How long the one who makes an attempt has for it before another one may be made: 20 minutes, more than
-/// the attempts that are made at the same time can take. It only runs out when the process stopped.
+/// How long the one who makes an attempt has for it before another one may be made: 20 minutes, many times
+/// what one attempt can take. It starts with the attempt and not while the mail waits for its place, so it only
+/// runs out when the process stopped.
 pub const NOTICE_ATTEMPT_MS: i64 = 20 * MINUTE_MS;
 
 /// Whether a change is mailed.
@@ -150,6 +160,8 @@ mod tests {
                 "second_factor_reset",
                 "api_token_created",
                 "api_token_changed",
+                "service_token_created",
+                "service_token_changed",
                 "provider_linked",
                 "provider_unlinked",
             ]

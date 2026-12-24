@@ -40,7 +40,7 @@
 //!    (every 10 minutes, [`crate::maintenance`]) deletes it; after that its token names no
 //!    session and stays until its `Max-Age`, which is harmless for the same reason.
 //!
-//! Every `Set-Cookie` of the app is built here from [`SESSION_COOKIE`] and [`CSRF_COOKIE`]
+//! Every `Set-Cookie` of the app is built here from [`SESSION_COOKIE`], [`CSRF_COOKIE`] and [`PROVIDER_COOKIE`]
 //! (`__Host-`, `Secure`, `Path=/`, `HttpOnly`, never `Domain`) and is a
 //! [`stuffcloud_core::cookie::SetCookie`], the only type the helper that adds a `Set-Cookie` header takes;
 //! `scripts/ci/check_cookies.py` fails the build if another file sets a cookie.
@@ -62,6 +62,7 @@ use stuffcloud_core::cookie::{HostCookie, Lookup, SameSite, SetCookie, lookup};
 use stuffcloud_core::csrf::{
     CSRF_HEADER, CsrfPass, CsrfRefusal, CsrfRequest, Origin, check, may_bind_token,
 };
+use stuffcloud_core::oidc_login::FLOW_TTL_MS;
 use stuffcloud_core::policy::{Account, Subject, effective};
 use stuffcloud_core::scope::Scopes;
 use stuffcloud_core::second_factor::fresh_until;
@@ -250,6 +251,32 @@ impl Authentication {
             },
         }
     }
+}
+
+/// The cookie that binds a login through the provider to the browser that began it (ADR 0043). It says nothing
+/// about a session and is of no use without the answer of the provider.
+pub const PROVIDER_COOKIE: HostCookie =
+    match HostCookie::new("__Host-stuffcloud-oidc", SameSite::Strict) {
+        Some(cookie) => cookie,
+        None => unreachable!(),
+    };
+
+/// Gives a browser the cookie of a login that began.
+pub(crate) fn set_provider_cookie(headers: &mut HeaderMap, browser: &Token) {
+    let seconds = u64::try_from(FLOW_TTL_MS / 1000).unwrap_or_default();
+    append_cookie(headers, &PROVIDER_COOKIE.set(browser, Some(seconds)));
+}
+
+/// Takes the cookie away once the login has ended.
+pub(crate) fn clear_provider_cookie(headers: &mut HeaderMap) {
+    append_cookie(headers, &PROVIDER_COOKIE.clear());
+}
+
+/// The browser of a login that began, if its cookie is there exactly once and well-formed.
+pub(crate) fn provider_cookie(headers: &HeaderMap) -> Option<Token> {
+    lookup(cookie_values(headers), PROVIDER_COOKIE.name())
+        .value()
+        .and_then(|value| Token::parse(value).ok())
 }
 
 /// A new random token from the operating system.
@@ -790,6 +817,8 @@ mod tests {
         assert_eq!(SESSION_COOKIE.same_site(), SameSite::Lax);
         assert_eq!(CSRF_COOKIE.name(), "__Host-stuffcloud-csrf");
         assert_eq!(CSRF_COOKIE.same_site(), SameSite::Strict);
+        assert_eq!(PROVIDER_COOKIE.name(), "__Host-stuffcloud-oidc");
+        assert_eq!(PROVIDER_COOKIE.same_site(), SameSite::Strict);
     }
 
     #[test]

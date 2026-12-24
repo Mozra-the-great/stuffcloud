@@ -1555,3 +1555,31 @@ fn addresses_that_lead_away_from_the_provider_stay_refused() {
         assert!(ProviderUrl::parse(text).is_err(), "{text:?}");
     }
 }
+
+/// A-06: what somebody can put into the address the provider sends a browser back to. None of it reaches the
+/// token endpoint or an account (the first ones are seeds of the `oidc` fuzz target).
+#[test]
+fn answers_that_carry_more_than_an_answer_stay_refused() {
+    use stuffcloud_core::body::parse_action;
+    use stuffcloud_core::oidc_login::{ProviderAccountRequest, ProviderAnswer};
+    let state = "42".repeat(32);
+    for body in [
+        serde_json::json!({"state": state, "code": "a\ncode"}),
+        serde_json::json!({"state": state, "code": "a\r\nAuthorization: x"}),
+        serde_json::json!({"state": state, "code": "a\0"}),
+        serde_json::json!({"state": state, "code": ["a", "b"]}),
+        serde_json::json!({"state": state, "code": "a", "error": "access_denied"}),
+        serde_json::json!({"state": state, "code": "a", "id_token": "e30.e30."}),
+        serde_json::json!({"state": state.to_uppercase() + "0", "code": "a"}),
+    ] {
+        let text = body.to_string();
+        assert!(
+            parse_action::<ProviderAnswer>(text.as_bytes()).is_err(),
+            "{text}"
+        );
+    }
+    for login in ["\u{202e}root", "r\u{43e}ot", "root ", "root\0", "../root"] {
+        let text = serde_json::json!({"ticket": state, "login": login}).to_string();
+        assert!(parse_action::<ProviderAccountRequest>(text.as_bytes()).is_err());
+    }
+}

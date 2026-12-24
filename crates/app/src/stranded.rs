@@ -160,7 +160,7 @@ pub fn check_app_address(db: &Database, app_host: &str) -> Result<(), String> {
     ))
 }
 
-/// Says in the log which stored settings groups about new sites cannot be read, a line for each. The app starts all
+/// Says in the log which stored settings groups about sites cannot be read, a line for each. The app starts all
 /// the same: an admin has to be able to replace them. Returns how many lines it wrote.
 pub fn report_site_settings(db: &Database) -> usize {
     let broken: Vec<String> = match db.broken_site_settings() {
@@ -171,7 +171,7 @@ pub fn report_site_settings(db: &Database) -> usize {
         tracing::error!(
             target: "stuffcloud::error",
             error = %error,
-            "nobody can create a site until this settings group is replaced (PUT /api/v1/settings/<group>, or stuffcloud-app settings put <group>)"
+            "until this settings group is replaced nobody can create a site, or with lifetimes give one an end (PUT /api/v1/settings/<group>, or stuffcloud-app settings put <group>)"
         );
     }
     broken.len()

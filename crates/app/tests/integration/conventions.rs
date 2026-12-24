@@ -550,6 +550,11 @@ fn two_documents(group: &str) -> (Value, Value) {
             };
             (legal("Example Operator"), legal(""))
         }
+        "lifetimes" => {
+            let lifetimes =
+                |days: u32| json!({"default_lifetime": "7d", "max_days": days, "grace_days": 3});
+            (lifetimes(90), lifetimes(91))
+        }
         "oidc" => (oidc("Login"), oidc("Sign in")),
         "quotas" => (
             json!({"sites_per_account": 5}),

@@ -109,13 +109,14 @@ fn file_of(name: &str, visibility: &str, owned: bool, public_sites: bool) -> Opt
 
 /// The one statement that says which sites are served: `?1` limits it to the sites of an account. A zone that is
 /// switched off has none, and a disabled account neither ([ADR 0050], decision 11). Nothing is written to a site for
-/// that, so it is as before once the account is enabled. The site lifecycle (#49, #50) adds its conditions here: a
-/// site that expired or was blocked has no file.
+/// that, so it is as before once the account is enabled. **Only a published site has a file** ([ADR 0056]): the files of
+/// one in any other state may lie in their place. What else keeps a site offline (a block, #55) is one more condition here.
 ///
+/// [ADR 0056]: https://github.com/Mozra-the-great/stuffcloud/blob/main/docs/adr/0056-the-life-of-a-site.md
 /// [ADR 0050]: https://github.com/Mozra-the-great/stuffcloud/blob/main/docs/adr/0050-routes-follow-the-database.md
 const SERVED: &str = "SELECT zones.site_base, zones.interstitial, zones.public_sites,
             sites.name, sites.visibility, sites.owner_id IS NOT NULL
-     FROM zones LEFT JOIN sites ON sites.zone_id = zones.id
+     FROM zones LEFT JOIN sites ON sites.zone_id = zones.id AND sites.state = 'published'
           AND NOT EXISTS (
               SELECT 1 FROM users WHERE users.id = sites.owner_id AND users.disabled_at IS NOT NULL)
      WHERE zones.enabled = 1 AND (?1 IS NULL OR sites.owner_id = ?1)";

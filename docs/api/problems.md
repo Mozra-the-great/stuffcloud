@@ -350,7 +350,7 @@ version of it. `PUT` replaces it and `DELETE` removes it, both without `If-Match
 lost: the fields of the group, each unknown field by its name, or one entry with an empty `pointer` when the document is no JSON object and has
 no fields to list. A value that may be a secret shows as `[redacted]`. The log of the server has the group and the place where the document breaks,
 not what is in it, and `stuffcloud-app settings get <group>` on the host prints the stored text (not for a group that can hold a secret). While
-`reserved-names` or `quotas` is in this state, nobody can create a site.
+`reserved-names` or `quotas` is in this state, nobody can create a site. While `lifetimes` is, no site gets a new end and none is deleted after its end.
 
 <a id="internal"></a>
 ## internal (500)

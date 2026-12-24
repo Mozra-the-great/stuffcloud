@@ -64,6 +64,7 @@ stuffcloud is, an ADR says *why* a core choice was made and what it costs.
 | [0053](0053-limits-of-one-account.md) | An admin can give one account a limit of its own for sites, more or less than the instance says; it deletes nothing | Accepted | 2026-12-24 |
 | [0054](0054-links-and-lost-logins.md) | A link asks for a new login at the provider and names the account once; a new issuer says who loses the login; an answer that this tab did not ask for is sent only after a click | Accepted (invisible characters, trips that were given up, tabs without a storage: addendum 2026-12-24) | 2026-12-24 |
 | [0055](0055-only-names-that-were-in-use-are-held.md) | The name of a deleted site is held only when the site was published for a day; what counts as published; a wrong clock neither ends the hold of a former address of the app nor makes it last for years | Accepted | 2026-12-24 |
+| [0056](0056-the-life-of-a-site.md) | The life of a site: four states and only a published one is served; the intention is written before the store does it; the end, the grace after it, and a wrong clock deletes nothing for good | Accepted | 2026-12-24 |
 
 ADRs 0001 to 0007 were written together (2026-11-16, issue
 [#8](https://github.com/Mozra-the-great/stuffcloud/issues/8)) from decisions that had already

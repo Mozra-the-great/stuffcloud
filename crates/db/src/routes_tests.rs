@@ -8,8 +8,8 @@ use stuffcloud_core::zone::{Domain, Zone};
 
 use super::*;
 use crate::{
-    NewSite, PersonDeletion, PersonWrite, Preconditions, ServiceDelete, SiteCreation, SiteHost,
-    SiteName, VisibilityChange, WriteContext, ZoneWrite,
+    NewSite, PersonDeletion, PersonWrite, Preconditions, ServiceDelete, Site, SiteCreation,
+    SiteHost, SiteName, VisibilityChange, WriteContext, ZoneWrite,
 };
 
 const NOW: i64 = 1_800_000_000_000;
@@ -54,14 +54,15 @@ fn open_zone() -> Zone {
     }
 }
 
-fn site(
+/// A site without content.
+fn new_site(
     db: &Database,
     zone: &str,
     name: SiteName<'_>,
     visibility: Visibility,
     host: &SiteHost<'_>,
-) {
-    let created = db
+) -> Site {
+    let SiteCreation::Created { site, .. } = db
         .create_site(
             &NewSite {
                 zone: &domain(zone),
@@ -72,8 +73,23 @@ fn site(
             host,
             &ctx(false),
         )
-        .unwrap();
-    assert!(matches!(created, SiteCreation::Created { .. }));
+        .unwrap()
+    else {
+        panic!("the site was refused");
+    };
+    *site
+}
+
+/// A published site.
+fn site(
+    db: &Database,
+    zone: &str,
+    name: SiteName<'_>,
+    visibility: Visibility,
+    host: &SiteHost<'_>,
+) {
+    let made = new_site(db, zone, name, visibility, host);
+    crate::tests::publish(db, &domain(zone), &chosen(&made.name), NOW);
 }
 
 fn chosen(name: &str) -> Subdomain {
@@ -240,7 +256,7 @@ fn only_a_committed_write_to_zones_or_sites_counts() {
     let garden = chosen("garden");
     let internal = Visibility::Internal;
     let make = || {
-        site(
+        let _site = new_site(
             &db,
             "example.org",
             SiteName::Chosen(&garden),
@@ -249,6 +265,7 @@ fn only_a_committed_write_to_zones_or_sites_counts() {
         );
     };
     assert_eq!(counted(make), 1);
+    crate::tests::publish(&db, &domain("example.org"), &garden, NOW);
     let public = |dry_run| {
         let changed = db
             .change_visibility(
@@ -488,7 +505,7 @@ fn an_answer_about_a_zone_or_a_site_counts_also_when_nothing_changed() {
     assert_eq!(told(|| write(true)), (0, 0));
 
     let make = || {
-        site(
+        let _site = new_site(
             &db,
             "example.org",
             SiteName::Chosen(&garden),
@@ -497,6 +514,8 @@ fn an_answer_about_a_zone_or_a_site_counts_also_when_nothing_changed() {
         );
     };
     assert_eq!(told(make), (1, 0), "a new site takes nothing away");
+    let publish = || crate::tests::publish(&db, &zone, &garden, NOW);
+    assert_eq!(told(publish), (1, 1), "with the end it has");
 
     let change = |name: &Subdomain, host: &SiteHost<'_>, visibility, dry_run| {
         let _outcome = db
@@ -550,6 +569,7 @@ fn an_answer_about_a_zone_or_a_site_counts_also_when_nothing_changed() {
             &host,
         );
     };
+    crate::tests::files_gone(&db);
     make_again();
     assert_eq!(told(|| erase("alice", true)), (0, 0));
     assert_eq!(told(|| erase("alice", false)), (1, 1));

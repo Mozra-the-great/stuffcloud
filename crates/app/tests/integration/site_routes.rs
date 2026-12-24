@@ -78,17 +78,19 @@ impl Scene {
         assert!(reply.status.is_success(), "{}", reply.text());
     }
 
-    /// Makes a site as #49 will: through the state of the app, and nothing else.
+    /// Makes a published site as the routes of #49 will: through the state of the app, and nothing else.
     async fn site(&self, name: &'static str, visibility: Visibility) {
         let user_id = self.alice;
         let created = self
             .app
             .state
             .db(move |db| {
-                db.create_site(
+                let zone = Domain::parse("example.org").unwrap();
+                let name = Subdomain::parse(name).unwrap();
+                let created = db.create_site(
                     &NewSite {
-                        zone: &Domain::parse("example.org").unwrap(),
-                        name: SiteName::Chosen(&Subdomain::parse(name).unwrap()),
+                        zone: &zone,
+                        name: SiteName::Chosen(&name),
                         visibility,
                         app_host: "app.example.com",
                     },
@@ -98,7 +100,9 @@ impl Scene {
                         actor: None,
                         dry_run: false,
                     },
-                )
+                )?;
+                crate::common::publish(db, &zone, &name, EPOCH);
+                Ok(created)
             })
             .await
             .unwrap();

@@ -8,6 +8,7 @@ use stuffcloud_core::zone::{NAME_HOLD_DAYS, Zone};
 
 use super::*;
 use crate::store::Preconditions;
+use crate::tests::{files_gone, publish};
 use crate::tokens::ServiceDelete;
 use crate::zones::ZoneWrite;
 
@@ -92,12 +93,19 @@ fn choose(db: &Database, name: &str, host: &SiteHost<'_>, now: i64) -> SiteCreat
 
 /// Publishes the site in time for its name to be held when it is deleted at [`NOW`] or later.
 fn in_use(db: &Database, name: &str) {
-    db.note_published(&org(), &label(name), NOW - DAY).unwrap();
+    publish(db, &org(), &label(name), NOW - DAY);
+}
+
+/// Deletes the site `name` if there is one, and its files.
+fn gone(db: &Database, name: &str, now: i64) -> Option<Site> {
+    let site = db.delete_site(&org(), &label(name), &ctx(now)).unwrap();
+    files_gone(db);
+    site
 }
 
 fn created(outcome: SiteCreation) -> Site {
     match outcome {
-        SiteCreation::Created { site, .. } => site,
+        SiteCreation::Created { site, .. } => *site,
         _ => panic!("the site was refused"),
     }
 }
@@ -267,6 +275,7 @@ fn a_site_is_created_as_the_policy_says() {
         panic!("refused");
     };
     assert!(grant.permanent && !grant.public);
+    let site = *site;
     assert_eq!(
         site,
         Site {
@@ -281,6 +290,11 @@ fn a_site_is_created_as_the_policy_says() {
             updated_at: NOW,
             first_published_at: None,
             name_held_until: None,
+            state: SiteState::Draft,
+            expires_at: None,
+            grace_from: None,
+            usage: SiteUsage::default(),
+            version: None,
         }
     );
     assert_eq!(
@@ -432,9 +446,7 @@ fn a_drawn_name_is_the_first_free_one() {
     let _taken = created(choose(&db, "takenabcde", &alice, NOW));
     let _gone = created(choose(&db, "heyabcdefg", &alice, NOW));
     in_use(&db, "heyabcdefg");
-    let _ = db
-        .delete_site(&org(), &label("heyabcdefg"), &ctx(NOW))
-        .unwrap();
+    let _ = gone(&db, "heyabcdefg", NOW);
     let unusable = ["reservedaa", "takenabcde", "heyabcdefg"];
     for host in [&bob, &SiteHost::Anonymous] {
         assert_eq!(random(&unusable, host), SiteCreation::NoFreeDraw);
@@ -523,7 +535,7 @@ fn the_owner_changes_the_visibility_within_the_policy() {
     };
     assert_eq!(
         switch("garden", &alice, Visibility::Public),
-        VisibilityChange::Done(Change::Updated, open.clone())
+        VisibilityChange::Done(Change::Updated, Box::new(open.clone()))
     );
     assert_eq!(
         db.site(&org(), &label("garden")).unwrap(),
@@ -546,7 +558,7 @@ fn the_owner_changes_the_visibility_within_the_policy() {
     );
     assert_eq!(
         switch("garden", &alice, Visibility::Public),
-        VisibilityChange::Done(Change::Unchanged, open)
+        VisibilityChange::Done(Change::Unchanged, Box::new(open))
     );
     // Switched off: it can still be withdrawn, and not published again.
     put(
@@ -561,10 +573,10 @@ fn the_owner_changes_the_visibility_within_the_policy() {
         switch("garden", &alice, Visibility::Internal),
         VisibilityChange::Done(
             Change::Updated,
-            Site {
+            Box::new(Site {
                 updated_at: NOW + 1,
                 ..site
-            }
+            })
         )
     );
     assert_eq!(
@@ -637,13 +649,14 @@ fn a_deleted_name_waits_for_its_owner() {
         user(&db, "bob", Role::Admin),
     );
     put(&db, "example.org", &Zone::default());
-    let first = Site {
-        first_published_at: Some(NOW - DAY),
-        ..created(choose(&db, "garden", &alice, NOW))
-    };
-    assert_eq!(first.name_held_until, None);
+    let _ = created(choose(&db, "garden", &alice, NOW));
     in_use(&db, "garden");
-    let delete = |now| db.delete_site(&org(), &label("garden"), &ctx(now)).unwrap();
+    let first = db.site(&org(), &label("garden")).unwrap().unwrap();
+    assert_eq!(
+        (first.first_published_at, first.name_held_until),
+        (Some(NOW - DAY), None)
+    );
+    let delete = |now| gone(&db, "garden", now);
     assert_eq!(delete(NOW), Some(first.clone()));
     assert_eq!(delete(NOW), None);
     let end = NOW + NAME_HOLD_DAYS * DAY;
@@ -702,23 +715,19 @@ fn a_name_that_was_hardly_used_is_free_at_once() {
     let (alice, bob) = (user(&db, "alice", Role::User), user(&db, "bob", Role::User));
     put(&db, "example.org", &Zone::default());
     let delete = |now| {
-        let _ = db
-            .delete_site(&org(), &label("garden"), &ctx(now))
-            .unwrap()
-            .unwrap();
+        let _ = gone(&db, "garden", now);
     };
     // Never published, however old it is.
     let _ = created(choose(&db, "garden", &alice, NOW));
     delete(NOW + 400 * DAY);
     // Published for a moment less than a day.
     let _ = created(choose(&db, "garden", &bob, NOW));
-    db.note_published(&org(), &label("garden"), NOW + 5)
-        .unwrap();
+    publish(&db, &org(), &label("garden"), NOW + 5);
     delete(NOW + 5 + DAY - 1);
     let _ = created(choose(&db, "garden", &alice, NOW));
     // For a day. A later publication and an offline time count for nothing.
     for at in [NOW + 5, NOW + 6, NOW + DAY] {
-        db.note_published(&org(), &label("garden"), at).unwrap();
+        publish(&db, &org(), &label("garden"), at);
     }
     let site = db.site(&org(), &label("garden")).unwrap().unwrap();
     assert_eq!(site.first_published_at, Some(NOW + 5));
@@ -734,7 +743,7 @@ fn a_name_that_was_hardly_used_is_free_at_once() {
         SiteCreation::NameTaken
     );
     // Neither an unknown site nor one in another zone is touched.
-    db.note_published(&org(), &label("shed"), NOW).unwrap();
+    publish(&db, &org(), &label("shed"), NOW);
 }
 
 /// Only the site itself is published, not one of the same name in another zone.
@@ -759,7 +768,7 @@ fn a_publication_belongs_to_one_site() {
         let site = db.site(zone, &label(name)).unwrap().unwrap();
         (site.first_published_at, site.updated_at)
     };
-    assert_eq!(first(&org(), "garden"), (Some(NOW - DAY), NOW));
+    assert_eq!(first(&org(), "garden"), (Some(NOW - DAY), NOW - DAY));
     assert_eq!(first(&org(), "shed"), (None, NOW));
     assert_eq!(first(&com, "garden"), (None, NOW));
 }
@@ -772,10 +781,7 @@ fn a_name_that_is_taken_back_keeps_its_hold() {
     let (alice, bob) = (user(&db, "alice", Role::User), user(&db, "bob", Role::User));
     put(&db, "example.org", &Zone::default());
     let delete = |now| {
-        let _ = db
-            .delete_site(&org(), &label("garden"), &ctx(now))
-            .unwrap()
-            .unwrap();
+        let _ = gone(&db, "garden", now);
     };
     let _ = created(choose(&db, "garden", &alice, NOW));
     in_use(&db, "garden");
@@ -799,8 +805,7 @@ fn a_name_that_is_taken_back_keeps_its_hold() {
     in_use(&db, "garden");
     delete(end);
     let _ = created(choose(&db, "garden", &bob, end + DAY));
-    db.note_published(&org(), &label("garden"), end + DAY)
-        .unwrap();
+    publish(&db, &org(), &label("garden"), end + DAY);
     delete(end + 2 * DAY);
     assert_eq!(
         choose(&db, "garden", &alice, end + 2 * DAY + HOLD - 1),
@@ -825,6 +830,7 @@ fn an_account_that_comes_and_goes_blocks_no_names() {
         let login = Login::parse("guest").unwrap();
         match db
             .delete_person(&login, None, &Preconditions::default(), &ctx(NOW))
+            .inspect(|_deleted| files_gone(&db))
             .unwrap()
         {
             crate::PersonDeletion::Deleted(gone) => (gone.sites, gone.held_names),
@@ -837,8 +843,7 @@ fn an_account_that_comes_and_goes_blocks_no_names() {
             let name = format!("word{round}-{number}");
             let _ = created(choose(&db, &name, &guest, NOW));
             // Published, but only just.
-            db.note_published(&org(), &label(&name), NOW - DAY + 1)
-                .unwrap();
+            publish(&db, &org(), &label(&name), NOW - DAY + 1);
         }
         assert_eq!(leave(), (100, 0), "round {round}");
         assert_eq!(count(), 0, "round {round}");
@@ -867,7 +872,7 @@ fn names_below_a_former_site_base_do_not_count() {
     store_raw(&db, "quotas", r#"{"sites_per_account":1}"#);
     let _ = created(choose(&db, "garden", &alice, NOW));
     in_use(&db, "garden");
-    let _ = db.delete_site(&org(), &label("garden"), &ctx(NOW)).unwrap();
+    let _ = gone(&db, "garden", NOW);
     let used = || names_of(&db.lock().unwrap(), id, None, NOW).unwrap();
     let full = SiteCreation::TooManySites(1);
     assert_eq!(used(), 1);
@@ -901,9 +906,7 @@ fn a_drawn_name_is_not_held() {
         NOW,
     ));
     in_use(&db, "abcdefghij");
-    let _ = db
-        .delete_site(&org(), &label("abcdefghij"), &ctx(NOW))
-        .unwrap();
+    let _ = gone(&db, "abcdefghij", NOW);
     let _ = created(choose(&db, "abcdefghij", &bob, NOW));
 }
 
@@ -915,7 +918,7 @@ fn a_hold_outlives_its_zone() {
     put(&db, "example.org", &Zone::default());
     let _ = created(choose(&db, "garden", &alice, NOW));
     in_use(&db, "garden");
-    let _ = db.delete_site(&org(), &label("garden"), &ctx(NOW)).unwrap();
+    let _ = gone(&db, "garden", NOW);
     let _ = db
         .delete_zone(&org(), &Preconditions::default(), &ctx(NOW))
         .unwrap();
@@ -982,12 +985,12 @@ fn a_service_account_with_sites_stays() {
     assert!(db.service_account(&login).unwrap().is_some());
     assert_eq!(db.audit_log().unwrap().len(), rows);
     // One site is enough.
-    let _ = db.delete_site(&org(), &label("attic"), &ctx(NOW)).unwrap();
+    let _ = gone(&db, "attic", NOW);
     assert!(matches!(delete(false), ServiceDelete::Stranded(found) if found.total == 1));
 
     in_use(&db, "garden");
     // Without sites it goes. The names are held for nobody then, also not for a new account with the login.
-    let _ = db.delete_site(&org(), &label("garden"), &ctx(NOW)).unwrap();
+    let _ = gone(&db, "garden", NOW);
     assert!(matches!(delete(true), ServiceDelete::Deleted(_)));
     assert!(matches!(delete(false), ServiceDelete::Deleted(_)));
     assert_eq!(db.service_account(&login).unwrap(), None);
@@ -1069,6 +1072,7 @@ fn the_sites_of_a_deleted_person_go() {
         )
         .unwrap();
     assert!(matches!(outcome, crate::PersonDeletion::Deleted(gone) if gone.sites == 1));
+    files_gone(&db);
     assert_eq!(db.site(&org(), &label("garden")).unwrap(), None);
     let owner: Option<i64> = db
         .lock()
@@ -1213,7 +1217,7 @@ fn an_account_has_a_limited_number_of_names() {
     store_raw(&db, "quotas", r#"{"sites_per_account":3}"#);
     let delete = |name: &str, now| {
         in_use(&db, name);
-        let _ = db.delete_site(&org(), &label(name), &ctx(now)).unwrap();
+        let _ = gone(&db, name, now);
     };
     let full = SiteCreation::TooManySites(3);
     let _ = created(choose(&db, "first", &alice, NOW));
@@ -1263,7 +1267,7 @@ fn the_limit_is_a_hundred_names_unless_the_admin_says_something_else() {
         let name = format!("word{number}");
         let _ = created(choose(&db, &name, &alice, NOW));
         in_use(&db, &name);
-        let _ = db.delete_site(&org(), &label(&name), &ctx(NOW)).unwrap();
+        let _ = gone(&db, &name, NOW);
     }
     assert_eq!(
         choose(&db, "word100", &alice, NOW),
@@ -1348,14 +1352,14 @@ crate::tests::database_proptest! {
             match step {
                 Step::Wait(days) => now = now.saturating_add(days.saturating_mul(DAY)),
                 Step::Publish(name) => {
-                    db.note_published(&org(), &label(NAMES[name]), now).unwrap();
+                    publish(&db, &org(), &label(NAMES[name]), now);
                     if let Some((_owner, published)) = &mut owners[name] {
                         let _first = published.get_or_insert(now);
                     }
                 }
                 Step::Delete(name) => {
-                    let gone = db.delete_site(&org(), &label(NAMES[name]), &ctx(now)).unwrap();
-                    prop_assert_eq!(gone.is_some(), owners[name].is_some());
+                    let deleted = gone(&db, NAMES[name], now);
+                    prop_assert_eq!(deleted.is_some(), owners[name].is_some());
                     if let Some((owner, Some(first))) = owners[name].take()
                         && now.saturating_sub(first) >= DAY
                     {

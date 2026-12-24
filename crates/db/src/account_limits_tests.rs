@@ -8,6 +8,7 @@ use stuffcloud_core::session::{Role, UserKind};
 use stuffcloud_core::zone::{Domain, Zone};
 
 use super::*;
+use crate::tests::{files_gone, publish};
 use crate::{NewSite, SiteCreation, SiteHost, SiteName};
 
 const NOW: i64 = 1_800_000_000_000;
@@ -112,14 +113,13 @@ impl Scene {
     /// Deletes a site that was published for a day, so its name is held.
     fn delete(&self, name: &str) {
         let name = Subdomain::parse(name).unwrap();
-        self.db
-            .note_published(&org(), &name, NOW - 86_400_000)
-            .unwrap();
+        publish(&self.db, &org(), &name, NOW - 86_400_000);
         let _ = self
             .db
             .delete_site(&org(), &name, &ctx(false))
             .unwrap()
             .unwrap();
+        files_gone(&self.db);
     }
 }
 

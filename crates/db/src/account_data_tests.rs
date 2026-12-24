@@ -188,8 +188,8 @@ pub(crate) fn fill(db: &Database, name: &str, role: Role, first: u8) -> User {
     // Not a chosen name: the hold that a deletion leaves of one is looked at in `sites_tests.rs`.
     run(
         "INSERT INTO sites (zone_id, name, chosen, owner_id, visibility, created_at, updated_at,
-                            first_published_at, name_held_until)
-         VALUES (1, ?1, 0, ?2, 'public', ?3, ?4, ?5, ?6)",
+                            first_published_at, name_held_until, state, expires_at, grace_from, bytes, files, folders)
+         VALUES (1, ?1, 0, ?2, 'public', ?3, ?4, ?5, ?6, 'expired', ?7, 1, 4712, 4713, 4714)",
         &[
             &format!("{name}-site"),
             &id,
@@ -198,7 +198,18 @@ pub(crate) fn fill(db: &Database, name: &str, role: Role, first: u8) -> User {
             &(NOW + 31),
             // Over, so that a deletion leaves no name behind.
             &(NOW - 32),
+            &(NOW + 33),
         ],
+    );
+    run(
+        "INSERT INTO site_drafts (site_id, draft, state, bytes, files, folders, created_at, updated_at)
+         SELECT id, printf('%032x', id), 'draft', 4715, 4716, 4717, ?2, ?3 FROM sites WHERE owner_id = ?1",
+        &[&id, &(NOW + 34), &(NOW + 35)],
+    );
+    run(
+        "INSERT INTO site_removals (site_base, name, owner_id, requested_at)
+         VALUES ('example.org', ?1, ?2, ?3)",
+        &[&format!("removed{first}"), &id, &(NOW + 36)],
     );
     run(
         "INSERT INTO site_name_holds (site_base, name, owner_id, held_until)
@@ -409,6 +420,20 @@ fn an_account_is_read_with_all_that_is_stored_about_it() {
     assert_eq!(
         (site.first_published_at, site.name_held_until),
         (Some(NOW + 31), Some(NOW - 32))
+    );
+    let usage = |bytes, files, folders| crate::SiteUsage {
+        bytes,
+        files,
+        folders,
+    };
+    assert_eq!(
+        (site.state.as_str(), site.expires_at, site.usage),
+        ("expired", Some(NOW + 33), usage(4712, 4713, 4714))
+    );
+    let version = site.version.as_ref().unwrap();
+    assert_eq!(
+        (version.usage, version.created_at, version.updated_at),
+        (usage(4715, 4716, 4717), NOW + 34, NOW + 35)
     );
     assert_eq!(
         data.held_names,

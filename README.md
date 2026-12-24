@@ -77,6 +77,7 @@ instance (`docker/caddy/serving.caddy`). It serves the files of `<name>` only wh
 `docker/caddy/sites/routes/public.public-account` to `public.internal-account` and the tunnel listener stops serving the site at
 once. `tests/serving` checks all of this against a real Caddy without Docker:
 `STUFFCLOUD_CADDY=/path/to/caddy python3 -m unittest discover -s tests/serving` (Linux, about 20 seconds).
+What browsers make of it: `STUFFCLOUD_CADDY=/path/to/caddy pnpm --filter @stuffcloud/web e2e:serving` from `web/`.
 
 **The API.** `app` (`crates/app`, image from `docker/app/Dockerfile`) serves `/api/v1` behind
 Caddy; it is not published on the host. On its first start it applies

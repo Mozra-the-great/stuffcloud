@@ -13,6 +13,7 @@ import random
 import re
 import shutil
 import socket
+import ssl
 import subprocess
 import tempfile
 import threading
@@ -205,11 +206,15 @@ def free_ports(count: int) -> list[int]:
 class Stack:
     """Caddy, its stubs and its files. `site` and `file` add to them while it runs."""
 
+    base: str = BASE
+    app_host: str = APP_HOST
+    # With certificates that Caddy makes up for the run, as browsers need them (browser_stack.py).
+    tls: bool = False
     root: pathlib.Path = field(default_factory=lambda: pathlib.Path(tempfile.mkdtemp(prefix="stuffcloud-serving-")))
 
     def __post_init__(self) -> None:
         self.files, self.routes, self.web = (self.root / name for name in ("files", "routes", "web"))
-        for directory in (self.files, self.routes / BASE, self.web / "assets"):
+        for directory in (self.files, self.routes / self.base, self.web / "assets", self.root / "data"):
             directory.mkdir(parents=True)
         self.edge_lan, self.edge_tunnel, self.app = Stub("edge"), Stub("edge"), Stub("app")
         # Nobody listens at `dead`: `edge` that is not running.
@@ -221,10 +226,16 @@ class Stack:
         self._wait()
 
     def _caddyfile(self) -> str:
+        # Over TLS a listener has to be told the names its certificates are for.
+        scheme, sites = ("https", f"*.{self.base}") if self.tls else ("http", "")
+        origin = f"https://{self.app_host}:{self.lan}" if self.tls else f"https://{self.app_host}"
+        certificates = "tls internal" if self.tls else ""
         return f"""
 {{
 	admin off
-	auto_https off
+	auto_https {"disable_redirects" if self.tls else "off"}
+	skip_install_trust
+	storage file_system {self.root / "data"}
 	persist_config off
 	default_bind 127.0.0.1
 	servers 127.0.0.1:{self.tunnel} {{
@@ -233,16 +244,20 @@ class Stack:
 	}}
 }}
 import {SERVING}
-http://{APP_HOST}:{self.lan} {{
+{scheme}://{self.app_host}:{self.lan} {{
+	{certificates}
 	import stuffcloud_app {self.web} 127.0.0.1:{self.app.port}
 }}
-http://:{self.lan} {{
-	import stuffcloud_sites_lan {self.files} {self.routes} 127.0.0.1:{self.edge_lan.port} {APP_ORIGIN}
+{scheme}://{sites}:{self.lan} {{
+	{certificates}
+	import stuffcloud_sites_lan {self.files} {self.routes} 127.0.0.1:{self.edge_lan.port} {origin}
 }}
-http://:{self.lan_without_edge} {{
-	import stuffcloud_sites_lan {self.files} {self.routes} 127.0.0.1:{self.dead} {APP_ORIGIN}
+{scheme}://{sites}:{self.lan_without_edge} {{
+	{certificates}
+	import stuffcloud_sites_lan {self.files} {self.routes} 127.0.0.1:{self.dead} {origin}
 }}
-http://:{self.tunnel} {{
+{scheme}://{sites}:{self.tunnel} {{
+	{certificates}
 	import stuffcloud_sites_tunnel {self.files} {self.routes} 127.0.0.1:{self.edge_tunnel.port}
 }}
 """
@@ -256,6 +271,7 @@ http://:{self.tunnel} {{
         return [
             "docker", "run", "--rm", "--network", "host", "--user", user, "--read-only", "--cap-drop", "ALL",
             "--security-opt", "no-new-privileges:true", "--volume", f"{self.root}:{self.root}:ro",
+            "--volume", f"{self.root / 'data'}:{self.root / 'data'}",
             "--volume", f"{SERVING}:{SERVING}:ro", "--entrypoint", "caddy", image, *run,
         ]
 
@@ -263,7 +279,7 @@ http://:{self.tunnel} {{
         deadline = time.monotonic() + 30
         while True:
             try:
-                ask(self.tunnel, "ready.invalid")
+                self._greet()
                 return
             except OSError:
                 if self.process.poll() is not None or time.monotonic() > deadline:
@@ -271,6 +287,19 @@ http://:{self.tunnel} {{
                     self.close()
                     raise AssertionError(f"Caddy did not start:\n{text[-3000:]}") from None
                 time.sleep(0.05)
+
+    def _greet(self) -> None:
+        """Fails with an `OSError` until Caddy answers, over TLS until it has its certificates."""
+        if not self.tls:
+            ask(self.tunnel, "ready.invalid")
+            return
+        context = ssl.create_default_context()
+        # A certificate for this run only, from nobody the machine knows.
+        context.check_hostname = False
+        context.verify_mode = ssl.CERT_NONE
+        for port, name in ((self.lan, self.app_host), (self.lan, f"ready.{self.base}"), (self.tunnel, f"ready.{self.base}")):
+            with socket.create_connection(("127.0.0.1", port), timeout=10) as connection:
+                context.wrap_socket(connection, server_hostname=name).close()
 
     def close(self) -> None:
         self.process.terminate()
@@ -282,15 +311,16 @@ http://:{self.tunnel} {{
 
     # What `app` will do (part 2 of H-03): files first, then the file that switches the site on.
 
-    def file(self, name: str, path: str, content: bytes = b"content", base: str = BASE) -> None:
-        target = self.files / base / name / path
+    def file(self, name: str, path: str, content: bytes = b"content", base: str | None = None) -> None:
+        target = self.files / (base or self.base) / name / path
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes(content)
 
-    def site(self, name: str, kind: str, base: str = BASE) -> None:
+    def site(self, name: str, kind: str, base: str | None = None) -> None:
         self.file(name, "index.html", f"<title>{name}</title>".encode(), base)
-        (self.routes / base).mkdir(exist_ok=True)
-        (self.routes / base / f"{name}.{kind}").touch()
+        routes = self.routes / (base or self.base)
+        routes.mkdir(exist_ok=True)
+        (routes / f"{name}.{kind}").touch()
 
     def received(self) -> list[Received]:
         return [*self.edge_lan.received, *self.edge_tunnel.received, *self.app.received]

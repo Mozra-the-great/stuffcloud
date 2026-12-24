@@ -5,7 +5,7 @@
 //! - Both routes are `Requirement::StepUp`: a deletion cannot be undone, so no API token may ask for one, and a
 //!   session only right after its owner confirmed it.
 //! - `?dry_run=true` answers with what would go.
-//! - `forget` takes what the process remembers of the account (open ceremonies, known addresses, counts) and
+//! - `forget` takes what the process remembers of the account (open ceremonies and provider logins, known addresses, counts) and
 //!   sends the last mail, in the job of the deletion, so a client that hangs up changes nothing about it. The
 //!   host command is another process: there these things run out by themselves, and no mail is sent.
 
@@ -108,7 +108,7 @@ fn document(
             authenticator_app: deleted.authenticator_app,
             recovery_codes: deleted.recovery_codes,
             passkeys: deleted.passkeys,
-            identities: deleted.identities,
+            identities: count(deleted.identities.len()),
             sessions: count(deleted.ended.sessions),
             tokens: count(deleted.ended.tokens),
             invitations: count(deleted.ended.invitations.saturating_add(of_others)),
@@ -185,6 +185,7 @@ fn forget(state: &AppState, deleted: &DeletedPerson, now: i64) {
     let throttles = state.accounts().throttles();
     throttles.forget_account(user.id, &user.login, email);
     state.passkeys().ceremonies().forget_account(user.id);
+<<<<<<< HEAD
     let service_accounts = deleted.leaves_service_accounts();
     if service_accounts {
         // The mail may not arrive, or somebody else reads it. The names are in the answer, not here.
@@ -195,6 +196,10 @@ fn forget(state: &AppState, deleted: &DeletedPerson, now: i64) {
             "an account was deleted that could manage service accounts: they and their API tokens stay, have a look at them"
         );
     }
+=======
+    let flows = state.single_sign_on().flows();
+    flows.forget_account(user.id, &deleted.identities);
+>>>>>>> origin/main
     // An address nobody confirmed can belong to anybody: whoever makes and deletes accounts with it must not
     // be able to fill a mailbox.
     let Some(to) = email.and_then(|email| Email::parse(email).ok()) else {

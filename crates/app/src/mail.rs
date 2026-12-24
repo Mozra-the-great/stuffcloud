@@ -1017,6 +1017,7 @@ async fn handle_reset(
 #[cfg(test)]
 mod tests {
     use std::io::Write as _;
+    use std::pin::pin;
     use std::sync::Mutex;
 
     use stuffcloud_core::account::Login;
@@ -1645,8 +1646,8 @@ mod tests {
         assert!(mail.message_id.starts_with('<') && mail.message_id.ends_with("@example.com>"));
         assert_eq!(mail.message_id.len(), 1 + 64 + "@example.com>".len());
         until(|| metrics_of(&state).contains(&counter("sent", 1))).await;
+        until(|| log.text().contains("mail delivered")).await;
         let text = log.text();
-        assert!(text.contains("mail delivered"), "{text}");
         for fragment in [
             "alice",
             "example.org",
@@ -1778,8 +1779,8 @@ mod tests {
         let token = token.lines().next().unwrap();
         assert_eq!(token.len(), 64);
         assert!(!mail.message_id.contains(token));
+        until(|| log.text().contains("mail delivered")).await;
         let text = log.text();
-        assert!(text.contains("mail delivered"), "{text}");
         for fragment in [
             "alice",
             "example.org",
@@ -1874,8 +1875,8 @@ mod tests {
             state.mailer().submit(job(name, Language::En)).unwrap();
         }
         until(|| recording.sent().len() == 1).await;
+        until(|| metrics_of(&state).contains(&counter("retry", 4))).await;
         assert_eq!(recording.attempts(), 5);
-        assert!(metrics_of(&state).contains(&counter("retry", 4)));
     }
 
     fn person(state: &AppState, name: &str, domain: &str) -> i64 {
@@ -2119,21 +2120,36 @@ mod tests {
     /// ADR 0045: the changes of an account go with it, also one whose mail already waits for its place.
     #[tokio::test]
     async fn a_change_that_waits_for_its_place_goes_with_its_account() {
-        let log = capture();
         let recording = Recording::new();
-        let (state, delivery) = worker_with(&log, Arc::new(recording.clone()), Vec::new());
-        let places = u32::try_from(FIRST_AT_ONCE).unwrap();
-        let taken = delivery.notices.first.acquire_many(places).await.unwrap();
+        let (state, delivery) = at_rest(vault(&[("k1", 1)]), &recording);
         store(&state, &smtp());
         let alice = person(&state, "alice", "example.org");
         change(&state, alice);
-        tokio::time::sleep(Duration::from_millis(50)).await;
         let db = state.database();
+        let mut due = db
+            .due_notices(Round::First, 8, state.now_millis())
+            .unwrap();
+        let notice = due.pop().unwrap();
+        let places = u32::try_from(FIRST_AT_ONCE).unwrap();
+        let taken = delivery.notices.first.acquire_many(places).await.unwrap();
+        let mut starting = pin!(start_change(
+            state.clone(),
+            delivery.clone(),
+            notice,
+            Round::First
+        ));
+        // Asked once, it is in the queue for a place.
+        tokio::select! {
+            biased;
+            () = &mut starting => panic!("it did not wait for a place"),
+            () = std::future::ready(()) => {}
+        }
         let _gone = db.delete_own_account(alice, &write_context(5)).unwrap();
         drop(taken);
-        tokio::time::sleep(Duration::from_millis(50)).await;
-        assert_eq!(recording.attempts(), 0);
+        // Its place is taken while the database is asked, and free again when it is done: no attempt has it.
+        starting.await;
         assert_eq!(delivery.notices.first.available_permits(), FIRST_AT_ONCE);
+        assert_eq!(recording.attempts(), 0);
     }
 
     /// A state and a delivery without a worker: only `look` looks for changes.

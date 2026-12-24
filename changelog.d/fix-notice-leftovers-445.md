@@ -8,3 +8,4 @@
   and the copy of its own. (#445)
 - Setting up mail for the first time no longer reports older notices as expired, and while the stored SMTP password does not open they are
   reported at once instead of after the repair. (#445)
+- Tests of the mailer no longer fail on a busy machine: they checked for a free place while the database step before it was still running. (#381)

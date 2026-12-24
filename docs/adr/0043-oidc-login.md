@@ -23,7 +23,8 @@ A mistake here opens other people's accounts.
    `stuffcloud-oidc`. It is asked for the signature alone: `exp`, `aud` and the rest are off, because the library reads the
    clock itself and takes a list of audiences that has others in it. **Header, claims, key set and discovery document are
    read by our own strict reader** (no name twice in an object). The crate is pure: no connection, clock, randomness or storage.
-   No exception in `deny.toml` is needed. The HTTP client is `hyper` (HTTP/1) over the `rustls` with `ring` we already have.
+   No exception in `deny.toml` is needed. The HTTP client is `hyper` (HTTP/1) over the `rustls` with `ring` we already have; the
+   `ring` provider is put together from its public parts, because rustls deprecates the ready-made one (ADR 0015).
 
 ### Flow
 
@@ -102,9 +103,8 @@ Negative
 - Waits for the owner's confirmation and is built as decided here: whether "the break-glass admin can be disabled" means more than
   decision 16. A switch that turns all local passwords off is not planned.
 - Logout started by the provider (back-channel logout) is not built.
-- Built so far: the settings type and the checks (`crates/core`, `crates/oidc`), and what a login does to the accounts
-  (`crates/db/src/identities.rs`). Nothing can be switched on yet: routes and host commands, the web pages, and the test against authentik
-  follow in #36.
+- Built so far: the checks, the storage, the API and the host commands ([docs/OIDC.md](../OIDC.md)). The web pages and the test
+  against authentik follow in #36; without them only a client of the API can finish a login.
 
 ## Alternatives considered
 
@@ -123,5 +123,7 @@ Measured on 2026-12-23 against our `deny.toml`:
 
 ## Links
 
-- `crates/core/src/oidc.rs`, `crates/oidc/`, `fuzz/fuzz_targets/oidc.rs`
+- `crates/core/src/oidc.rs`, `crates/core/src/oidc_login.rs`, `crates/oidc/`, `crates/db/src/identities.rs`,
+  `crates/app/src/oidc_api.rs`, `crates/app/src/single_sign_on.rs`, `fuzz/fuzz_targets/oidc.rs`
+- For operators: [docs/OIDC.md](../OIDC.md)
 - OpenID Connect Core 1.0 and Discovery 1.0, RFC 6749, 7636, 8725, 9207

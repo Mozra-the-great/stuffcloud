@@ -74,6 +74,7 @@ pub mod keyring;
 pub mod list_query;
 pub mod mail;
 pub mod oidc;
+pub mod oidc_login;
 pub mod passkey;
 pub mod path;
 pub mod policy;

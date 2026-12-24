@@ -19,13 +19,14 @@ use stuffcloud_core::admin_account::takes_the_last_admin;
 use stuffcloud_core::etag::EntityTag;
 use stuffcloud_core::session::{HOUR_MS, Role, UserKind};
 
+use crate::account_data::identities;
 use crate::accounts::{INVITATION_KIND, read_record};
 use crate::admin_accounts::{another_usable_admin, close, live_links, read_details};
 use crate::auth::{USER_KIND, audit};
 use crate::store::{Preconditions, WriteContext, finish};
 use crate::tokens::service_accounts_to_check;
 use crate::totp_secrets::empty_log;
-use crate::{AccountDetails, ApiToken, Database, DbError, Ended};
+use crate::{AccountDetails, ApiToken, Database, DbError, Ended, LinkedIdentity};
 
 /// Audit action of the sessions that end with their account.
 const SESSIONS_ENDED: &str = "session.ended_by_deletion";
@@ -74,7 +75,7 @@ pub struct DeletedPerson {
     /// Its recovery codes, used or not.
     pub recovery_codes: u64,
     /// Its links to identity providers.
-    pub identities: u64,
+    pub identities: Vec<LinkedIdentity>,
     /// The recorded changes to its ways to log in.
     pub sign_in_changes: u64,
     /// When it was an admin: the service accounts to look at. They stay, also those it made.
@@ -152,11 +153,7 @@ fn erase(
         "SELECT COUNT(*) FROM recovery_codes WHERE user_id = ?1",
         user_id,
     )?;
-    let identities = count(
-        tx,
-        "SELECT COUNT(*) FROM oidc_identities WHERE user_id = ?1",
-        user_id,
-    )?;
+    let identities = identities(tx, user_id)?;
     let sign_in_changes = count(
         tx,
         "SELECT COUNT(*) FROM sign_in_changes WHERE user_id = ?1",

@@ -26,7 +26,7 @@ use serde::Serialize;
 use stuffcloud_core::account::Login;
 use stuffcloud_core::session::{Role, UserKind};
 use stuffcloud_db::auth::{USER_KIND, actor, session_actor};
-use stuffcloud_db::{AccountData, AuditEntry, Database, Validity, WriteContext};
+use stuffcloud_db::{AccountData, AuditEntry, Database, Validity, WriteContext, provider_actor};
 use tokio::sync::mpsc;
 use utoipa::ToSchema;
 
@@ -135,6 +135,8 @@ pub enum ExportedActor {
     Account,
     /// An API token of the account.
     ApiToken,
+    /// A login through the identity provider: its groups gave the role.
+    Provider,
     /// Another account; which one is not said.
     SomebodyElse,
     /// The server, or its operator on the host.
@@ -281,6 +283,7 @@ fn event(user_id: i64, row: AuditEntry) -> Result<ExportedEvent, Problem> {
         Some(who) if who == actor(user_id) || who == session_actor(user_id) => {
             ExportedActor::Account
         }
+        Some(who) if who == provider_actor(user_id) => ExportedActor::Provider,
         Some(who) if who.starts_with(&format!("{}/", actor(user_id))) => ExportedActor::ApiToken,
         Some(_other) => ExportedActor::SomebodyElse,
     };

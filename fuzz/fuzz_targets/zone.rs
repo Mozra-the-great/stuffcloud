@@ -1,10 +1,12 @@
-//! Feeds arbitrary bytes to the parsers of a zone: its key and its document. Fails on a panic and on
+//! Feeds arbitrary bytes to the parsers of a zone: its key, its document and the query of its held names. Fails on a panic and on
 //! an accepted value that breaks a rule of `stuffcloud_core::zone`.
 #![no_main]
 
 use libfuzzer_sys::fuzz_target;
 use stuffcloud_core::Subdomain;
 use stuffcloud_core::body::{Writable, canonical, parse_writable};
+use stuffcloud_core::held_name::{HeldNameQuery, MAX_AFTER_LEN};
+use stuffcloud_core::list_query::MAX_PAGE;
 use stuffcloud_core::zone::{
     Domain, MAX_DOMAIN_LEN, MAX_SITE_BASE_LEN, Zone, derived_names, label_towards, site_address,
     site_base,
@@ -35,10 +37,19 @@ fuzz_target!(|data: &[u8]| {
             assert_eq!(domain.as_str(), text);
             check_domain(&domain);
         }
+        if let Ok(query) = HeldNameQuery::parse(Some(text)) {
+            assert!((1..=MAX_PAGE).contains(&query.limit));
+            let after = query.after.unwrap_or_default();
+            assert!(after.len() <= MAX_AFTER_LEN && !after.chars().any(char::is_control));
+        }
         // An address from outside, such as the one of the app.
         if let Some(label) = label_towards("example.org", text) {
             assert!(!label.is_empty() && !label.contains('.'));
-            assert_eq!(derived_names("example.org", text, []).len(), 1);
+            assert_eq!(derived_names("example.org", text, [], []).len(), 1);
+            assert_eq!(
+                derived_names("example.org", "example.com", [text], []).len(),
+                1
+            );
         }
     }
     let Ok(zone) = parse_writable::<Zone>(data) else {

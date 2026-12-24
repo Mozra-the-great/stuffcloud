@@ -871,6 +871,25 @@ export interface paths {
         readonly patch?: never;
         readonly trace?: never;
     };
+    readonly "/api/v1/settings/quotas": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        /** `GET /api/v1/settings/quotas`. */
+        readonly get: operations["getQuotas"];
+        /** `PUT /api/v1/settings/quotas`. */
+        readonly put: operations["putQuotas"];
+        readonly post?: never;
+        /** `DELETE /api/v1/settings/quotas` (reset to the defaults). */
+        readonly delete: operations["deleteQuotas"];
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
     readonly "/api/v1/settings/reserved-names": {
         readonly parameters: {
             readonly query?: never;
@@ -1051,6 +1070,40 @@ export interface paths {
         readonly post?: never;
         /** `DELETE /api/v1/zones/{domain}`. */
         readonly delete: operations["deleteZone"];
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/api/v1/zones/{domain}/held-names": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        /** `GET /api/v1/zones/{domain}/held-names`. */
+        readonly get: operations["listHeldNames"];
+        readonly put?: never;
+        readonly post?: never;
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/api/v1/zones/{domain}/held-names/{name}": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        readonly put?: never;
+        readonly post?: never;
+        /** `DELETE /api/v1/zones/{domain}/held-names/{name}`. */
+        readonly delete: operations["releaseHeldName"];
         readonly options?: never;
         readonly head?: never;
         readonly patch?: never;
@@ -1513,14 +1566,14 @@ export interface components {
          * @description What a derived name leads to.
          * @enum {string}
          */
-        readonly DerivedFrom: "app" | "zone";
+        readonly DerivedFrom: "app" | "former_app" | "zone";
         /**
-         * @description A name nobody can take in a zone, because something else lives at it or below it. Computed when it
-         *     is needed and never stored.
+         * @description A name nobody can take in a zone, because something else lives (or lived) at it or below it.
+         *     Computed when it is needed and never stored.
          */
         readonly DerivedName: {
             /**
-             * @description The address of that: of the app, or the site base of the other zone.
+             * @description The address of that: of the app (now or before), or the site base of the other zone.
              * @example stuff.example.org
              */
             readonly address: string;
@@ -1625,6 +1678,20 @@ export interface components {
              *     ]
              */
             readonly scopes: readonly string[];
+        } & {
+            /** @description Read-only facts; ignored when the document is sent back with `PUT`. */
+            readonly meta: components["schemas"]["ResourceMeta"];
+        };
+        /** @description A resource as `GET` returns it: the writable shape plus `meta`. */
+        readonly Envelope_Quotas: {
+            /**
+             * Format: int32
+             * @description How many names of sites an account may take up, in all zones together (1 to 100000, default
+             *     100): its sites, and the names that are still held for it after it deleted a site. A lower
+             *     number takes nothing away; it only refuses new sites.
+             * @example 100
+             */
+            readonly sites_per_account: number;
         } & {
             /** @description Read-only facts; ignored when the document is sent back with `PUT`. */
             readonly meta: components["schemas"]["ResourceMeta"];
@@ -1911,6 +1978,40 @@ export interface components {
         readonly HealthStatus: {
             /** @description `ok` (liveness) or `ready` (readiness). */
             readonly status: string;
+        };
+        /** @description The name of a deleted site that only its last owner can take for now. */
+        readonly HeldNameDocument: {
+            /**
+             * @description Where the site was.
+             * @example garden.example.org
+             */
+            readonly address: string;
+            /** @description From when on everybody can take it (RFC 3339, UTC). */
+            readonly held_until: string;
+            /**
+             * @description The name.
+             * @example garden
+             */
+            readonly name: string;
+            /**
+             * @description The login name of the account that can take it; absent when that account is deleted, then nobody can.
+             * @example alice
+             */
+            readonly owner?: string | null;
+        };
+        /** @description `GET /api/v1/zones/{domain}/held-names`. */
+        readonly HeldNameList: {
+            /** @description The held names, in order. */
+            readonly held_names: readonly components["schemas"]["HeldNameDocument"][];
+            /** @description The value of `after` for the next page; absent on the last one. */
+            readonly next?: string | null;
+        };
+        /** @description The answer to a release. */
+        readonly HeldNameReleased: {
+            /** @description Whether this was a dry run (then the name is still held). */
+            readonly dry_run: boolean;
+            /** @description The name as it was held; everybody can take it now. */
+            readonly released: components["schemas"]["HeldNameDocument"];
         };
         /** @description A linked account of the provider. Who it is there is not told: it is a name for machines. */
         readonly IdentityDocument: {
@@ -2351,6 +2452,20 @@ export interface components {
          * @enum {string}
          */
         readonly Provisioning: "create" | "linked-only";
+        /**
+         * @description Settings group `quotas`: how much an account may have (SPEC 8.4). A group that was never written
+         *     means the defaults.
+         */
+        readonly Quotas: {
+            /**
+             * Format: int32
+             * @description How many names of sites an account may take up, in all zones together (1 to 100000, default
+             *     100): its sites, and the names that are still held for it after it deleted a site. A lower
+             *     number takes nothing away; it only refuses new sites.
+             * @example 100
+             */
+            readonly sites_per_account: number;
+        };
         /** @description `POST /api/v1/account/recovery-codes`: the one time the codes are shown. */
         readonly RecoveryCodes: {
             /**
@@ -2421,8 +2536,9 @@ export interface components {
          *     names stuffcloud reserves itself ([`crate::subdomain::RESERVED`]) and those a zone
          *     reserves (ADR 0009).
          *
-         *     Each name must be a valid site name in canonical form (lowercase, see [`Subdomain`]),
-         *     may appear only once, and the list keeps the order it was written in, so a `GET` returns
+         *     Each name must be a valid site name in canonical form (lowercase, see [`Subdomain`]); a
+         *     built-in one says twice what holds anyway, so a name that a later release builds in does not
+         *     make a stored list invalid (#457). A name may appear only once, and the list keeps the order it was written in, so a `GET` returns
          *     exactly what the last `PUT` sent.
          */
         readonly ReservedNames: {
@@ -3218,6 +3334,21 @@ export interface components {
             readonly secrets?: readonly components["schemas"]["SecretFieldChange"][];
         };
         /** @description The answer to a write. */
+        readonly WriteResult_Quotas: {
+            /** @description Every field that changed (or would change). */
+            readonly diff: readonly components["schemas"]["FieldChange"][];
+            /** @description Whether this was a dry run (then nothing was changed). */
+            readonly dry_run: boolean;
+            readonly resource?: components["schemas"]["Envelope_Quotas"] | null;
+            /** @description What happened. */
+            readonly result: components["schemas"]["WriteChange"];
+            /**
+             * @description What happened (or would happen) to each stored secret; absent when none was touched. A new
+             *     value is always `set` or `replaced`, never compared with the stored one.
+             */
+            readonly secrets?: readonly components["schemas"]["SecretFieldChange"][];
+        };
+        /** @description The answer to a write. */
         readonly WriteResult_ReservedNames: {
             /** @description Every field that changed (or would change). */
             readonly diff: readonly components["schemas"]["FieldChange"][];
@@ -3356,7 +3487,7 @@ export interface components {
         /** @description The read-only facts of a zone. */
         readonly ZoneMeta: components["schemas"]["ResourceMeta"] & {
             /**
-             * @description The names nobody can take here, because the app or the site base of another zone is there or below. They
+             * @description The names nobody can take here, because the app or the site base of another zone is there or below, or the app was there until a short time ago. They
              *     follow from the configuration and cannot be changed here.
              */
             readonly derived_names: readonly components["schemas"]["DerivedName"][];
@@ -3377,6 +3508,7 @@ export interface components {
             readonly diff: readonly components["schemas"]["FieldChange"][];
             /** @description Whether this was a dry run (then nothing was changed). */
             readonly dry_run: boolean;
+            readonly held_name?: components["schemas"]["HeldNameDocument"] | null;
             readonly resource?: components["schemas"]["ZoneDocument"] | null;
             /** @description What happened. */
             readonly result: components["schemas"]["WriteChange"];
@@ -8318,6 +8450,233 @@ export interface operations {
             };
         };
     };
+    readonly getQuotas: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description The quotas of accounts */
+            readonly 200: {
+                headers: {
+                    /** @description Strong entity tag, for If-Match */
+                    readonly ETag?: string;
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["Envelope_Quotas"];
+                };
+            };
+            /** @description Not authenticated */
+            readonly 401: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The account or token lacks the permission admin:settings:read */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Never written; the defaults apply (100 sites per account) */
+            readonly 404: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readonly putQuotas: {
+        readonly parameters: {
+            readonly query?: {
+                /** @description Validate and report the diff, change nothing */
+                readonly dry_run?: boolean;
+                /** @description Set (true) or clear (false) the mark "managed as code" (meta.managed); without it the mark stays as it is */
+                readonly managed?: boolean;
+            };
+            readonly header?: {
+                /** @description Write only if the current ETag matches */
+                readonly "If-Match"?: string | null;
+                /** @description `*`: create only */
+                readonly "If-None-Match"?: string | null;
+            };
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        /** @description The full writable shape; a `meta` member is ignored */
+        readonly requestBody: {
+            readonly content: {
+                readonly "application/json": components["schemas"]["Quotas"];
+            };
+        };
+        readonly responses: {
+            /** @description Updated or unchanged (or a dry run) */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["WriteResult_Quotas"];
+                };
+            };
+            /** @description Created */
+            readonly 201: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["WriteResult_Quotas"];
+                };
+            };
+            /** @description Malformed body, header or query */
+            readonly 400: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not authenticated */
+            readonly 401: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Authenticated, but the account or token lacks the permission admin:settings:write (docs/api/permissions.md) */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description If-Match / If-None-Match failed */
+            readonly 412: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Body too large */
+            readonly 413: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Body is not JSON */
+            readonly 415: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Invalid fields, all of them listed */
+            readonly 422: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readonly deleteQuotas: {
+        readonly parameters: {
+            readonly query?: {
+                /** @description Report what would be deleted, change nothing */
+                readonly dry_run?: boolean;
+            };
+            readonly header?: {
+                /** @description Delete only if the current ETag matches */
+                readonly "If-Match"?: string | null;
+            };
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description Deleted (or a dry run) */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["WriteResult_Quotas"];
+                };
+            };
+            /** @description Malformed header or query */
+            readonly 400: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not authenticated */
+            readonly 401: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Authenticated, but the account or token lacks the permission admin:settings:write (docs/api/permissions.md) */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Never written */
+            readonly 404: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description If-Match failed */
+            readonly 412: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     readonly getReservedNames: {
         readonly parameters: {
             readonly query?: never;
@@ -9909,7 +10268,7 @@ export interface operations {
     readonly putZone: {
         readonly parameters: {
             readonly query?: {
-                /** @description Validate and report the diff, change nothing */
+                /** @description Validate and report the diff, change nothing. When sites are in the way, the answer names up to 100 of them, as for the real write */
                 readonly dry_run?: boolean;
                 /** @description Set or clear the mark "managed as code"; absent: keep it */
                 readonly managed?: boolean;
@@ -10111,6 +10470,146 @@ export interface operations {
             };
             /** @description If-Match / If-None-Match failed */
             readonly 412: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readonly listHeldNames: {
+        readonly parameters: {
+            readonly query?: {
+                /** @description Continue after this name (`next` of the page before) */
+                readonly after?: string;
+                /** @description Names on the page, 1 to 200 (default 50) */
+                readonly limit?: number;
+            };
+            readonly header?: never;
+            readonly path: {
+                /**
+                 * @description The domain of the zone in lower case: at least two labels, `xn--` for other scripts.
+                 * @example example.org
+                 */
+                readonly domain: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description A page of the names of deleted sites that are held for their last owner, by name */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["HeldNameList"];
+                };
+            };
+            /** @description Invalid query (an unknown or repeated parameter, a value that is not allowed) */
+            readonly 400: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not authenticated */
+            readonly 401: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The account or token lacks the permission admin:zones:read */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description No such zone */
+            readonly 404: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readonly releaseHeldName: {
+        readonly parameters: {
+            readonly query?: {
+                /** @description Report what would be released, change nothing */
+                readonly dry_run?: boolean;
+            };
+            readonly header?: {
+                /** @description The CSRF token from GET /api/v1/auth/session (required for browser sessions) */
+                readonly "X-CSRF-Token"?: string | null;
+            };
+            readonly path: {
+                /**
+                 * @description The domain of the zone in lower case.
+                 * @example example.org
+                 */
+                readonly domain: string;
+                /**
+                 * @description The name.
+                 * @example garden
+                 */
+                readonly name: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description Everybody can take the name now (or could, after a dry run) */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["HeldNameReleased"];
+                };
+            };
+            /** @description Malformed query */
+            readonly 400: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not authenticated */
+            readonly 401: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The account or token lacks the permission admin:zones:write, or the Origin or CSRF check failed */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description No such zone, or the name is not held there */
+            readonly 404: {
                 headers: {
                     readonly [name: string]: unknown;
                 };

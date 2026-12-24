@@ -455,3 +455,191 @@ async fn only_admins_and_their_tokens_get_to_zones() {
         .await
         .assert_problem(401, "unauthenticated");
 }
+
+impl Scene {
+    /// Makes the site `name` of `alice` in the zone `domain` and deletes it.
+    fn held(&self, domain: &str, name: &str) {
+        self.site(domain, name, Visibility::Internal);
+        let deleted = self
+            .app
+            .db
+            .delete_site(
+                &Domain::parse(domain).unwrap(),
+                &Subdomain::parse(name).unwrap(),
+                &WriteContext {
+                    now: EPOCH,
+                    actor: None,
+                    dry_run: false,
+                },
+            )
+            .unwrap();
+        assert!(deleted.is_some());
+    }
+}
+
+/// #457: an admin sees the names that are held in a zone, and ends a hold before its time.
+#[tokio::test]
+async fn an_admin_releases_a_held_name() {
+    let scene = Scene::new();
+    let held = format!("{ORG}/held-names");
+    let garden = format!("{held}/garden");
+    scene.get(&held).await.assert_problem(404, "not-found");
+    scene.delete(&garden).await.assert_problem(404, "not-found");
+    let _zone = scene.put_ok(ORG, &json!({})).await;
+    assert_eq!(scene.get(&held).await.json(), json!({"held_names": []}));
+    for name in ["garden", "shed", "notes"] {
+        scene.held("example.org", name);
+    }
+    let entry = |name: &str| {
+        json!({
+            "name": name,
+            "address": format!("{name}.example.org"),
+            "owner": "alice",
+            "held_until": stuffcloud_app::resource::rfc3339(EPOCH + 90 * 86_400_000).unwrap(),
+        })
+    };
+    assert_eq!(
+        scene.get(&format!("{held}?limit=2")).await.json(),
+        json!({"held_names": [entry("garden"), entry("notes")], "next": "notes"})
+    );
+    assert_eq!(
+        scene
+            .get(&format!("{held}?limit=2&after=notes"))
+            .await
+            .json(),
+        json!({"held_names": [entry("shed")]})
+    );
+    let problem = scene.get(&format!("{held}?limit=0")).await;
+    assert_eq!(
+        problem.problem(400, "bad-request")["detail"],
+        "parameter \"limit\" must be a number from 1 to 200"
+    );
+
+    let dry = scene.delete(&format!("{garden}?dry_run=true")).await;
+    assert_eq!(dry.status, 200, "{}", dry.text());
+    assert_eq!(
+        dry.json(),
+        json!({"dry_run": true, "released": entry("garden")})
+    );
+    assert_eq!(
+        scene.get(&held).await.json()["held_names"][0]["name"],
+        "garden"
+    );
+    let done = scene.delete(&garden).await;
+    assert_eq!(done.status, 200, "{}", done.text());
+    assert_eq!(
+        done.json(),
+        json!({"dry_run": false, "released": entry("garden")})
+    );
+    assert_eq!(
+        scene.get(&held).await.json()["held_names"][0]["name"],
+        "notes"
+    );
+    let again = scene.delete(&garden).await;
+    assert_eq!(
+        again.problem(404, "not-found")["detail"],
+        "the name \"garden\" is not held in a zone \"example.org\""
+    );
+    let log = scene.app.db.audit_log().unwrap().into_iter();
+    let rows: Vec<(String, String, Option<String>)> = log
+        .filter(|row| row.kind == "site-name")
+        .map(|row| (row.action, row.key, row.actor))
+        .collect();
+    let actor = format!("user:{}/session", scene.admin.session.user.id);
+    assert_eq!(
+        rows,
+        [(
+            "released".to_owned(),
+            "garden.example.org".to_owned(),
+            Some(actor)
+        )]
+    );
+}
+
+/// #457: a zone may take a held name as its site base, but the answer says so, before and after the write.
+#[tokio::test]
+async fn a_zone_on_a_held_name_is_told() {
+    let scene = Scene::new();
+    let _zone = scene.put_ok(ORG, &json!({})).await;
+    scene.held("example.org", "garden");
+    let garden = "/api/v1/zones/garden.example.org";
+    let dry = format!("{garden}?dry_run=true");
+    for path in [dry.as_str(), garden] {
+        let written = scene.put_ok(path, &json!({})).await;
+        assert_eq!(written["result"], "created");
+        assert_eq!(written["held_name"]["address"], "garden.example.org");
+        assert_eq!(written["held_name"]["owner"], "alice");
+    }
+    // Not again for a change that has nothing to do with it, but for a new base.
+    let off = scene.put_ok(garden, &json!({"enabled": false})).await;
+    assert_eq!(off["result"], "updated");
+    assert_eq!(off.get("held_name"), None);
+    let moved = scene.put_ok(&dry, &json!({"sub_level": "web"})).await;
+    assert_eq!(moved["held_name"]["name"], "garden");
+    let other = scene.put_ok(COM, &json!({})).await;
+    assert_eq!(other.get("held_name"), None);
+}
+
+/// #457: the former address of the app is reserved in every zone around it, and `meta` says why.
+#[tokio::test]
+async fn a_former_address_of_the_app_is_a_derived_name() {
+    let scene = Scene::new();
+    let db = &scene.app.db;
+    db.hold_app_address("stuff.example.org", EPOCH).unwrap();
+    db.hold_app_address("app.example.com", EPOCH).unwrap();
+    let expected = json!([{"name": "stuff", "from": "former_app", "address": "stuff.example.org"}]);
+    let written = scene.put_ok(ORG, &json!({})).await;
+    assert_eq!(written["resource"]["meta"]["derived_names"], expected);
+    assert_eq!(
+        scene.get(ORG).await.json()["meta"]["derived_names"],
+        expected
+    );
+    assert_eq!(
+        scene.get(ZONES).await.json()["zones"][0]["meta"]["derived_names"],
+        expected
+    );
+}
+
+/// #457: a stored list that lost its shape is an error that says what to do, and an admin gets out of it alone.
+#[tokio::test]
+async fn an_unreadable_list_of_names_can_be_replaced() {
+    let scene = Scene::new();
+    let path = "/api/v1/settings/reserved-names";
+    let break_it = || {
+        scene.app.sql(
+            "INSERT INTO resources (kind, key, body, etag, created_at, updated_at)
+             VALUES ('settings', 'reserved-names', '{\"names\":[\"intranet\"],\"more\":1}', 'x', 0, 0)
+             ON CONFLICT (kind, key) DO UPDATE SET body = excluded.body",
+        );
+    };
+    break_it();
+    let problem = scene.get(path).await;
+    let problem = problem.problem(500, "unreadable-document");
+    let detail = problem["detail"].as_str().unwrap();
+    assert!(detail.contains("PUT replaces it"), "{detail}");
+    assert!(
+        !detail.contains("intranet"),
+        "the document is public, a broken one may not be"
+    );
+    let names = json!({"names": ["wiki"]});
+    let send = |method, query: &str, body| {
+        let path = format!("{path}{query}");
+        let scene = &scene;
+        async move { scene.send(method, &path, &[], body).await }
+    };
+    // What is lost is in the answer to a dry run, which only an admin gets.
+    let dry = send(Method::PUT, "?dry_run=true", Some(&names)).await;
+    assert_eq!(dry.status, 200, "{}", dry.text());
+    assert_eq!(dry.json()["diff"][0]["before"], json!(["intranet"]));
+    let put = send(Method::PUT, "", Some(&names)).await;
+    assert_eq!(put.status, 200, "{}", put.text());
+    assert_eq!(scene.get(path).await.json()["names"], json!(["wiki"]));
+    break_it();
+    assert_eq!(send(Method::DELETE, "", None).await.status, 200);
+    scene.get(path).await.assert_problem(404, "not-found");
+    // A list that only breaks a rule of today is shown and written as ever.
+    let listed = json!({"names": ["intranet", "www"]});
+    let put = send(Method::PUT, "", Some(&listed)).await;
+    assert_eq!(put.status, 201, "{}", put.text());
+    assert_eq!(scene.get(path).await.json()["names"], listed["names"]);
+}

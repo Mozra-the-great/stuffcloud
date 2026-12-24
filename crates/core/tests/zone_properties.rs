@@ -3,6 +3,8 @@
 use proptest::prelude::*;
 use stuffcloud_core::Subdomain;
 use stuffcloud_core::body::{Writable, canonical, parse_writable};
+use stuffcloud_core::held_name::{HeldNameQuery, MAX_AFTER_LEN};
+use stuffcloud_core::list_query::MAX_PAGE;
 use stuffcloud_core::session::Role;
 use stuffcloud_core::settings::ReservedNames;
 use stuffcloud_core::zone::{
@@ -105,29 +107,51 @@ proptest! {
     fn a_free_name_is_in_nobodys_way(
         domain in domain(),
         app_labels in prop::collection::vec(label(), 0..3),
+        former_labels in prop::collection::vec(label(), 0..3),
         other_labels in prop::collection::vec(label(), 0..3),
         name in name(),
-        take_from in 0..3_usize,
+        take_from in 0..4_usize,
     ) {
         let base = domain.as_str();
         let below = |labels: &[String]| {
             labels.iter().cloned().chain([base.to_owned()]).collect::<Vec<_>>().join(".")
         };
         let (app, other) = (below(&app_labels), below(&other_labels));
+        let former = below(&former_labels);
         // Aim at the labels in use as well as at random ones.
         let name = match take_from {
             0 => app_labels.last().cloned().unwrap_or(name),
             1 => other_labels.last().cloned().unwrap_or(name),
+            2 => former_labels.last().cloned().unwrap_or(name),
             _ => name,
         };
         let Ok(name) = Subdomain::parse(&name) else { return Ok(()) };
-        let derived = derived_names(base, &app, [base, other.as_str()]);
+        let derived = derived_names(base, &app, [former.as_str()], [base, other.as_str()]);
         let layer = reserved_by(&name, &ReservedNames::default(), &Zone::default(), &derived);
         let site = site_address(name.as_str(), base);
-        let in_the_way = [&app, &other]
+        let in_the_way = [&app, &former, &other]
             .into_iter()
             .any(|address| *address == site || address.ends_with(&format!(".{site}")));
         prop_assert_eq!(layer, in_the_way.then_some(ReservedBy::Derived));
+    }
+
+    /// Whatever a client sends, an accepted query of the held names is within the bounds, and a query
+    /// that is written out reads back.
+    #[test]
+    fn the_query_of_held_names_is_bounded(
+        text in "(after|limit|x)?=?[a-z0-9%+&=-]{0,80}",
+        after in "[a-z0-9-]{1,63}",
+        limit in 1..=MAX_PAGE,
+    ) {
+        if let Ok(query) = HeldNameQuery::parse(Some(&text)) {
+            prop_assert!((1..=MAX_PAGE).contains(&query.limit));
+            prop_assert!(query.after.is_none_or(|after| after.len() <= MAX_AFTER_LEN));
+        }
+        let written = format!("limit={limit}&after={after}");
+        prop_assert_eq!(
+            HeldNameQuery::parse(Some(&written)),
+            Ok(HeldNameQuery { after: Some(after), limit })
+        );
     }
 
     /// The stored form: it is valid, it reads back, and the order of the lists does not matter.

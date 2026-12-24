@@ -6632,6 +6632,311 @@
         }
       }
     },
+    "/api/v1/settings/quotas": {
+      "get": {
+        "tags": [
+          "settings"
+        ],
+        "summary": "`GET /api/v1/settings/quotas`.",
+        "operationId": "getQuotas",
+        "responses": {
+          "200": {
+            "description": "The quotas of accounts",
+            "headers": {
+              "ETag": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Strong entity tag, for If-Match"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope_Quotas"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The account or token lacks the permission admin:settings:read",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Never written; the defaults apply (100 sites per account)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "settings"
+        ],
+        "summary": "`PUT /api/v1/settings/quotas`.",
+        "operationId": "putQuotas",
+        "parameters": [
+          {
+            "name": "dry_run",
+            "in": "query",
+            "description": "Validate and report the diff, change nothing",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "managed",
+            "in": "query",
+            "description": "Set (true) or clear (false) the mark \"managed as code\" (meta.managed); without it the mark stays as it is",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "description": "Write only if the current ETag matches",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "If-None-Match",
+            "in": "header",
+            "description": "`*`: create only",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "requestBody": {
+          "description": "The full writable shape; a `meta` member is ignored",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Quotas"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Updated or unchanged (or a dry run)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WriteResult_Quotas"
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "Created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WriteResult_Quotas"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Malformed body, header or query",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated, but the account or token lacks the permission admin:settings:write (docs/api/permissions.md)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
+            "description": "If-Match / If-None-Match failed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Body too large",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Body is not JSON",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid fields, all of them listed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "settings"
+        ],
+        "summary": "`DELETE /api/v1/settings/quotas` (reset to the defaults).",
+        "operationId": "deleteQuotas",
+        "parameters": [
+          {
+            "name": "dry_run",
+            "in": "query",
+            "description": "Report what would be deleted, change nothing",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "description": "Delete only if the current ETag matches",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Deleted (or a dry run)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WriteResult_Quotas"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Malformed header or query",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated, but the account or token lacks the permission admin:settings:write (docs/api/permissions.md)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Never written",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
+            "description": "If-Match failed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/settings/reserved-names": {
       "get": {
         "tags": [
@@ -8815,7 +9120,7 @@
           {
             "name": "dry_run",
             "in": "query",
-            "description": "Validate and report the diff, change nothing",
+            "description": "Validate and report the diff, change nothing. When sites are in the way, the answer names up to 100 of them, as for the real write",
             "required": false,
             "schema": {
               "type": "boolean"
@@ -9107,6 +9412,203 @@
           },
           "412": {
             "description": "If-Match / If-None-Match failed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/zones/{domain}/held-names": {
+      "get": {
+        "tags": [
+          "zones"
+        ],
+        "summary": "`GET /api/v1/zones/{domain}/held-names`.",
+        "operationId": "listHeldNames",
+        "parameters": [
+          {
+            "name": "domain",
+            "in": "path",
+            "description": "The domain of the zone in lower case: at least two labels, `xn--` for other scripts.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "example": "example.org"
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Names on the page, 1 to 200 (default 50)",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "after",
+            "in": "query",
+            "description": "Continue after this name (`next` of the page before)",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A page of the names of deleted sites that are held for their last owner, by name",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HeldNameList"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid query (an unknown or repeated parameter, a value that is not allowed)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The account or token lacks the permission admin:zones:read",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such zone",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/zones/{domain}/held-names/{name}": {
+      "delete": {
+        "tags": [
+          "zones"
+        ],
+        "summary": "`DELETE /api/v1/zones/{domain}/held-names/{name}`.",
+        "operationId": "releaseHeldName",
+        "parameters": [
+          {
+            "name": "domain",
+            "in": "path",
+            "description": "The domain of the zone in lower case.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "example": "example.org"
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "description": "The name.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "example": "garden"
+          },
+          {
+            "name": "dry_run",
+            "in": "query",
+            "description": "Report what would be released, change nothing",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "description": "The CSRF token from GET /api/v1/auth/session (required for browser sessions)",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Everybody can take the name now (or could, after a dry run)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HeldNameReleased"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Malformed query",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The account or token lacks the permission admin:zones:write, or the Origin or CSRF check failed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such zone, or the name is not held there",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -10044,12 +10546,13 @@
         "description": "What a derived name leads to.",
         "enum": [
           "app",
+          "former_app",
           "zone"
         ]
       },
       "DerivedName": {
         "type": "object",
-        "description": "A name nobody can take in a zone, because something else lives at it or below it. Computed when it\nis needed and never stored.",
+        "description": "A name nobody can take in a zone, because something else lives (or lived) at it or below it.\nComputed when it is needed and never stored.",
         "required": [
           "name",
           "from",
@@ -10058,7 +10561,7 @@
         "properties": {
           "address": {
             "type": "string",
-            "description": "The address of that: of the app, or the site base of the other zone.",
+            "description": "The address of that: of the app (now or before), or the site base of the other zone.",
             "example": "stuff.example.org"
           },
           "from": {
@@ -10267,11 +10770,46 @@
         ],
         "description": "A resource as `GET` returns it: the writable shape plus `meta`."
       },
+      "Envelope_Quotas": {
+        "allOf": [
+          {
+            "type": "object",
+            "description": "Settings group `quotas`: how much an account may have (SPEC 8.4). A group that was never written\nmeans the defaults.",
+            "required": [
+              "sites_per_account"
+            ],
+            "properties": {
+              "sites_per_account": {
+                "type": "integer",
+                "format": "int32",
+                "description": "How many names of sites an account may take up, in all zones together (1 to 100000, default\n100): its sites, and the names that are still held for it after it deleted a site. A lower\nnumber takes nothing away; it only refuses new sites.",
+                "example": 100,
+                "maximum": 100000,
+                "minimum": 1
+              }
+            },
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "required": [
+              "meta"
+            ],
+            "properties": {
+              "meta": {
+                "$ref": "#/components/schemas/ResourceMeta",
+                "description": "Read-only facts; ignored when the document is sent back with `PUT`."
+              }
+            }
+          }
+        ],
+        "description": "A resource as `GET` returns it: the writable shape plus `meta`."
+      },
       "Envelope_ReservedNames": {
         "allOf": [
           {
             "type": "object",
-            "description": "Settings group `reserved-names`: site names nobody may claim in any zone, on top of the\nnames stuffcloud reserves itself ([`crate::subdomain::RESERVED`]) and those a zone\nreserves (ADR 0009).\n\nEach name must be a valid site name in canonical form (lowercase, see [`Subdomain`]),\nmay appear only once, and the list keeps the order it was written in, so a `GET` returns\nexactly what the last `PUT` sent.",
+            "description": "Settings group `reserved-names`: site names nobody may claim in any zone, on top of the\nnames stuffcloud reserves itself ([`crate::subdomain::RESERVED`]) and those a zone\nreserves (ADR 0009).\n\nEach name must be a valid site name in canonical form (lowercase, see [`Subdomain`]); a\nbuilt-in one says twice what holds anyway, so a name that a later release builds in does not\nmake a stored list invalid (#457). A name may appear only once, and the list keeps the order it was written in, so a `GET` returns\nexactly what the last `PUT` sent.",
             "required": [
               "names"
             ],
@@ -10914,6 +11452,80 @@
           "status": {
             "type": "string",
             "description": "`ok` (liveness) or `ready` (readiness)."
+          }
+        }
+      },
+      "HeldNameDocument": {
+        "type": "object",
+        "description": "The name of a deleted site that only its last owner can take for now.",
+        "required": [
+          "name",
+          "address",
+          "held_until"
+        ],
+        "properties": {
+          "address": {
+            "type": "string",
+            "description": "Where the site was.",
+            "example": "garden.example.org"
+          },
+          "held_until": {
+            "type": "string",
+            "description": "From when on everybody can take it (RFC 3339, UTC)."
+          },
+          "name": {
+            "type": "string",
+            "description": "The name.",
+            "example": "garden"
+          },
+          "owner": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The login name of the account that can take it; absent when that account is deleted, then nobody can.",
+            "example": "alice"
+          }
+        }
+      },
+      "HeldNameList": {
+        "type": "object",
+        "description": "`GET /api/v1/zones/{domain}/held-names`.",
+        "required": [
+          "held_names"
+        ],
+        "properties": {
+          "held_names": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/HeldNameDocument"
+            },
+            "description": "The held names, in order."
+          },
+          "next": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The value of `after` for the next page; absent on the last one."
+          }
+        }
+      },
+      "HeldNameReleased": {
+        "type": "object",
+        "description": "The answer to a release.",
+        "required": [
+          "dry_run",
+          "released"
+        ],
+        "properties": {
+          "dry_run": {
+            "type": "boolean",
+            "description": "Whether this was a dry run (then the name is still held)."
+          },
+          "released": {
+            "$ref": "#/components/schemas/HeldNameDocument",
+            "description": "The name as it was held; everybody can take it now."
           }
         }
       },
@@ -11828,6 +12440,24 @@
           "linked-only"
         ]
       },
+      "Quotas": {
+        "type": "object",
+        "description": "Settings group `quotas`: how much an account may have (SPEC 8.4). A group that was never written\nmeans the defaults.",
+        "required": [
+          "sites_per_account"
+        ],
+        "properties": {
+          "sites_per_account": {
+            "type": "integer",
+            "format": "int32",
+            "description": "How many names of sites an account may take up, in all zones together (1 to 100000, default\n100): its sites, and the names that are still held for it after it deleted a site. A lower\nnumber takes nothing away; it only refuses new sites.",
+            "example": 100,
+            "maximum": 100000,
+            "minimum": 1
+          }
+        },
+        "additionalProperties": false
+      },
       "RecoveryCodes": {
         "type": "object",
         "description": "`POST /api/v1/account/recovery-codes`: the one time the codes are shown.",
@@ -11941,7 +12571,7 @@
       },
       "ReservedNames": {
         "type": "object",
-        "description": "Settings group `reserved-names`: site names nobody may claim in any zone, on top of the\nnames stuffcloud reserves itself ([`crate::subdomain::RESERVED`]) and those a zone\nreserves (ADR 0009).\n\nEach name must be a valid site name in canonical form (lowercase, see [`Subdomain`]),\nmay appear only once, and the list keeps the order it was written in, so a `GET` returns\nexactly what the last `PUT` sent.",
+        "description": "Settings group `reserved-names`: site names nobody may claim in any zone, on top of the\nnames stuffcloud reserves itself ([`crate::subdomain::RESERVED`]) and those a zone\nreserves (ADR 0009).\n\nEach name must be a valid site name in canonical form (lowercase, see [`Subdomain`]); a\nbuilt-in one says twice what holds anyway, so a name that a later release builds in does not\nmake a stored list invalid (#457). A name may appear only once, and the list keeps the order it was written in, so a `GET` returns\nexactly what the last `PUT` sent.",
         "required": [
           "names"
         ],
@@ -13561,6 +14191,50 @@
           }
         }
       },
+      "WriteResult_Quotas": {
+        "type": "object",
+        "description": "The answer to a write.",
+        "required": [
+          "result",
+          "dry_run",
+          "diff"
+        ],
+        "properties": {
+          "diff": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FieldChange"
+            },
+            "description": "Every field that changed (or would change)."
+          },
+          "dry_run": {
+            "type": "boolean",
+            "description": "Whether this was a dry run (then nothing was changed)."
+          },
+          "resource": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Envelope_Quotas",
+                "description": "The resource after the write; absent after a delete."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "result": {
+            "$ref": "#/components/schemas/WriteChange",
+            "description": "What happened."
+          },
+          "secrets": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SecretFieldChange"
+            },
+            "description": "What happened (or would happen) to each stored secret; absent when none was touched. A new\nvalue is always `set` or `replaced`, never compared with the stored one."
+          }
+        }
+      },
       "WriteResult_ReservedNames": {
         "type": "object",
         "description": "The answer to a write.",
@@ -13916,7 +14590,7 @@
                 "items": {
                   "$ref": "#/components/schemas/DerivedName"
                 },
-                "description": "The names nobody can take here, because the app or the site base of another zone is there or below. They\nfollow from the configuration and cannot be changed here."
+                "description": "The names nobody can take here, because the app or the site base of another zone is there or below, or the app was there until a short time ago. They\nfollow from the configuration and cannot be changed here."
               },
               "domain": {
                 "type": "string",
@@ -13952,6 +14626,17 @@
           "dry_run": {
             "type": "boolean",
             "description": "Whether this was a dry run (then nothing was changed)."
+          },
+          "held_name": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/HeldNameDocument",
+                "description": "When the write gives the zone a site base that is, or lies below, the name of a site deleted a short time\nago: that name. Nothing is refused, but whoever remembers the old site now reaches this zone. Absent: there\nis none."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "resource": {
             "oneOf": [

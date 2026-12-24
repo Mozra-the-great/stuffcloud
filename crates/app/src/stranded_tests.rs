@@ -153,6 +153,41 @@ pub(crate) fn with_a_site(db: &Database) {
     assert!(matches!(site, SiteCreation::Created { .. }));
 }
 
+/// #457: the start holds the address of the app, unless it is the one of a site.
+#[test]
+fn the_start_holds_the_address_of_the_app() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = Database::open(&dir.path().join("s.sqlite3")).unwrap();
+    let _ = db.migrate().unwrap();
+    with_a_site(&db);
+    assert_eq!(
+        claim_app_address(&db, "garden.example.org", 5),
+        Err(check_app_address(&db, "garden.example.org").unwrap_err())
+    );
+    assert_eq!(db.former_app_hosts("", 5).unwrap(), Vec::<String>::new());
+    assert_eq!(claim_app_address(&db, "shed.example.org", 5), Ok(()));
+    let held = |now| db.former_app_hosts("", now).unwrap();
+    assert_eq!(held(5 + 90 * 86_400_000 - 1), ["shed.example.org"]);
+    assert_eq!(held(5 + 90 * 86_400_000), Vec::<String>::new());
+}
+
+#[test]
+fn the_start_reports_settings_that_cannot_be_read() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = Database::open(&dir.path().join("s.sqlite3")).unwrap();
+    let _ = db.migrate().unwrap();
+    assert!(report_site_settings(&db));
+    let ctx = WriteContext {
+        now: 1,
+        actor: None,
+        dry_run: false,
+    };
+    let _ = db
+        .put("settings", "quotas", "{}", &Preconditions::default(), &ctx)
+        .unwrap();
+    assert!(!report_site_settings(&db));
+}
+
 #[test]
 fn the_app_does_not_start_on_a_site() {
     let dir = tempfile::tempdir().unwrap();

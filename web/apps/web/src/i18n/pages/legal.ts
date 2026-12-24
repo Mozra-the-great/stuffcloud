@@ -95,11 +95,11 @@ const en = {
   'privacy.sites.text':
     'If your account has sites here, stored are for each its address, that it belongs to your account, whether it is internal or public, whether you picked its name, and when it was made and changed. Kept until the site is deleted. If the operator lets only certain accounts have sites in a domain, it is stored that yours is one of them.',
   'privacy.sites.held':
-    'A name you picked is held for {time} after its site was deleted, so that nobody else can take over the address. In that time only your account can use it again.',
+    'A name you picked is held for {time} after its site was deleted, so that nobody else can take over the address. In that time only your account can use it again. An admin sees the name with the login name of your account and can release it earlier.',
 
   'privacy.audit.title': 'The audit log',
   'privacy.audit.text':
-    'So that misuse can be looked into, the server notes sign-ins, refused attempts and changes: when, what, which account did it and what it was about. The log has internal numbers and no login names, e-mail addresses or IP addresses. An admin can look up which account a number belongs to. An entry is kept for {time}.',
+    'So that misuse can be looked into, the server notes sign-ins, refused attempts and changes: when, what, which account did it and what it was about. The log has internal numbers and no login names, e-mail addresses or IP addresses. If an admin releases the held name of a deleted site, its address is in the log. An admin can look up which account a number belongs to. An entry is kept for {time}.',
 
   'privacy.deletion.title': 'When an account is deleted',
   'privacy.deletion.text':
@@ -107,7 +107,7 @@ const en = {
   'privacy.deletion.audit':
     'The entries of the audit log stay until their time is over. They have only the number of the account, and stuffcloud can no longer say whose it was. Whoever noted the number before, or has a backup, still can.',
   'privacy.deletion.names':
-    'The names you picked for sites stay held until {time} after their site was deleted, without a note whose they were. Nobody can use them in that time.',
+    'The names you picked for sites stay held until {time} after their site was deleted, without a note whose they were. Nobody can use them in that time, unless an admin releases them earlier.',
   'privacy.deletion.memory':
     'If there is a last mail, your address is only in the memory of the server until the mail has been delivered or given up, about {mail} at most. A hash of the address stays there for {hash}, so that nobody can have such mails sent to it again and again. How often a copy of the data was asked for is forgotten with the account, otherwise after {copy}.',
   'privacy.deletion.backups':
@@ -244,11 +244,11 @@ const de: Readonly<Record<keyof typeof en, string>> = {
   'privacy.sites.text':
     'Hat dein Konto hier Seiten, wird zu jeder gespeichert: ihre Adresse, dass sie zu deinem Konto gehört, ob sie intern oder öffentlich ist, ob du ihren Namen gewählt hast und wann sie angelegt und geändert wurde. Bleibt, bis die Seite gelöscht wird. Lässt der Betreiber in einer Domain nur bestimmte Konten Seiten haben, ist gespeichert, dass deines dazugehört.',
   'privacy.sites.held':
-    'Ein Name, den du gewählt hast, bleibt nach dem Löschen der Seite für {time} reserviert, damit niemand anderes die Adresse übernimmt. In dieser Zeit kann nur dein Konto ihn wieder benutzen.',
+    'Ein Name, den du gewählt hast, bleibt nach dem Löschen der Seite für {time} reserviert, damit niemand anderes die Adresse übernimmt. In dieser Zeit kann nur dein Konto ihn wieder benutzen. Ein Admin sieht den Namen mit dem Anmeldenamen deines Kontos und kann ihn früher freigeben.',
 
   'privacy.audit.title': 'Das Audit-Log',
   'privacy.audit.text':
-    'Damit sich Missbrauch aufklären lässt, hält der Server Anmeldungen, abgelehnte Versuche und Änderungen fest: wann, was, welches Konto es war und worum es ging. Im Log stehen interne Nummern und keine Anmeldenamen, E-Mail-Adressen oder IP-Adressen. Ein Admin kann nachsehen, zu welchem Konto eine Nummer gehört. Ein Eintrag bleibt für {time}.',
+    'Damit sich Missbrauch aufklären lässt, hält der Server Anmeldungen, abgelehnte Versuche und Änderungen fest: wann, was, welches Konto es war und worum es ging. Im Log stehen interne Nummern und keine Anmeldenamen, E-Mail-Adressen oder IP-Adressen. Gibt ein Admin den reservierten Namen einer gelöschten Seite frei, steht deren Adresse im Log. Ein Admin kann nachsehen, zu welchem Konto eine Nummer gehört. Ein Eintrag bleibt für {time}.',
 
   'privacy.deletion.title': 'Wenn ein Konto gelöscht wird',
   'privacy.deletion.text':
@@ -256,7 +256,7 @@ const de: Readonly<Record<keyof typeof en, string>> = {
   'privacy.deletion.audit':
     'Die Einträge im Audit-Log bleiben, bis ihre Zeit um ist. Darin steht nur die Nummer des Kontos, und stuffcloud kann nicht mehr sagen, wem sie gehörte. Wer sich die Nummer vorher notiert oder eine Sicherung hat, kann es noch.',
   'privacy.deletion.names':
-    'Die Namen, die du für Seiten gewählt hast, bleiben bis {time} nach dem Löschen ihrer Seite reserviert, ohne Vermerk, wem sie gehörten. In dieser Zeit kann niemand sie benutzen.',
+    'Die Namen, die du für Seiten gewählt hast, bleiben bis {time} nach dem Löschen ihrer Seite reserviert, ohne Vermerk, wem sie gehörten. In dieser Zeit kann niemand sie benutzen, außer ein Admin gibt sie früher frei.',
   'privacy.deletion.memory':
     'Gibt es eine letzte Mail, steht deine Adresse nur noch im Arbeitsspeicher des Servers, bis die Mail zugestellt oder aufgegeben ist, höchstens etwa {mail}. Ein Hash der Adresse bleibt dort für {hash}, damit niemand immer wieder solche Mails an sie auslösen kann. Wie oft eine Kopie der Daten verlangt wurde, wird mit dem Konto vergessen, sonst nach {copy}.',
   'privacy.deletion.backups':

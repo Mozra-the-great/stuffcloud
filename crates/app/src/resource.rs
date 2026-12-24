@@ -201,14 +201,15 @@ pub(crate) fn plain_meta(stored: &Stored) -> Result<ResourceMeta, Problem> {
 ///
 /// # Errors
 ///
-/// An internal problem when the stored body no longer parses (it was written by this code,
-/// so that means a corrupt database).
+/// The problem `unreadable-document` when the stored body no longer parses: it was changed outside the
+/// app, or by another version of it.
 pub fn envelope<T: Writable + ToSchema>(
     vault: &Vault,
     stored: &Stored,
     secrets: &[StoredSecret],
 ) -> Result<Envelope<T>, Problem> {
-    let body: T = serde_json::from_str(&stored.body).map_err(|error| Problem::internal(&error))?;
+    let body: T =
+        serde_json::from_str(&stored.body).map_err(|error| Problem::unreadable(&error))?;
     Ok(Envelope {
         body,
         meta: meta(vault, stored, secrets)?,
@@ -688,7 +689,7 @@ mod tests {
             envelope::<ReservedNames>(&Vault::without_key(), &corrupt, &[])
                 .unwrap_err()
                 .kind(),
-            ProblemKind::Internal
+            ProblemKind::UnreadableDocument
         );
         // Before a write such a body counts as none (#395).
         assert_eq!(parse_stored(Some(&corrupt)), None);

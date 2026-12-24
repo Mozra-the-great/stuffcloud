@@ -87,6 +87,23 @@ export interface paths {
         readonly patch?: never;
         readonly trace?: never;
     };
+    readonly "/api/v1/account/limits": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        /** `GET /api/v1/account/limits`. */
+        readonly get: operations["getOwnLimits"];
+        readonly put?: never;
+        readonly post?: never;
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
     readonly "/api/v1/account/passkeys": {
         readonly parameters: {
             readonly query?: never;
@@ -414,6 +431,24 @@ export interface paths {
         readonly post?: never;
         /** `DELETE /api/v1/admin/users/{login}`. */
         readonly delete: operations["deleteUser"];
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/api/v1/admin/users/{login}/limits": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        /** `GET /api/v1/admin/users/{login}/limits`. */
+        readonly get: operations["getUserLimits"];
+        /** `PUT /api/v1/admin/users/{login}/limits`. */
+        readonly put: operations["putUserLimits"];
+        readonly post?: never;
+        readonly delete?: never;
         readonly options?: never;
         readonly head?: never;
         readonly patch?: never;
@@ -1192,6 +1227,8 @@ export interface components {
             readonly identities: readonly components["schemas"]["ExportedIdentity"][];
             /** @description The pending invitations the account made; for whom is not said. */
             readonly invitations: readonly components["schemas"]["ExportedLink"][];
+            /** @description The limits an admin set for the account alone. */
+            readonly limits: components["schemas"]["ExportedLimits"];
             /** @description The passkeys. */
             readonly passkeys: readonly components["schemas"]["ExportedPasskey"][];
             readonly password_reset?: components["schemas"]["ExportedLink"] | null;
@@ -1205,6 +1242,49 @@ export interface components {
             readonly sign_in_changes: readonly components["schemas"]["SignInChangeEntry"][];
             /** @description The sites. */
             readonly sites: readonly components["schemas"]["ExportedSite"][];
+        };
+        /** @description The own limits of an account. */
+        readonly AccountLimits: {
+            /**
+             * Format: int32
+             * @description How many names of sites the account may take up, as `sites_per_account` of the settings group
+             *     `quotas` counts them (0 to 100000). `null`: as many as that group says. 0: the account makes no
+             *     new site. A number below what it has takes nothing away.
+             * @example 250
+             */
+            readonly sites?: number | null;
+        };
+        /** @description The limits of an account as an admin reads them. */
+        readonly AccountLimitsDocument: components["schemas"]["AccountLimits"] & {
+            /** @description Read-only facts; ignored when the document is sent back with `PUT`. */
+            readonly meta: components["schemas"]["AccountLimitsMeta"];
+        };
+        /** @description The read-only part of the limits of an account. */
+        readonly AccountLimitsMeta: {
+            /**
+             * @description The strong entity tag, exactly as in the `ETag` header (with quotes). It changes with the limits of the
+             *     account, not with what is used or with the settings of the instance.
+             */
+            readonly etag: string;
+            /** @description What applies to the account now. */
+            readonly in_effect: components["schemas"]["LimitedAmounts"];
+            /** @description The login name. */
+            readonly login: string;
+            /** @description When the limits of the account were changed last (RFC 3339, UTC); absent while it has none of its own. */
+            readonly updated_at?: string | null;
+            /** @description What it uses of that. It can be more, when the limit became lower: then nothing new is possible. */
+            readonly used: components["schemas"]["LimitedAmounts"];
+        };
+        /** @description The answer to a write of the limits of an account. */
+        readonly AccountLimitsWritten: {
+            /** @description Every field that changed (or would change). */
+            readonly diff: readonly components["schemas"]["FieldChange"][];
+            /** @description Whether this was a dry run (then nothing was changed). */
+            readonly dry_run: boolean;
+            /** @description The limits after the write. */
+            readonly resource: components["schemas"]["AccountLimitsDocument"];
+            /** @description What happened: `updated` or `unchanged`. */
+            readonly result: components["schemas"]["WriteChange"];
         };
         /** @description `GET /api/v1/account`. */
         readonly AccountProfile: {
@@ -1762,6 +1842,16 @@ export interface components {
             /** @description What the provider calls the person. */
             readonly subject: string;
         };
+        /** @description The limits an admin set for the account alone; without a value the instance decides. */
+        readonly ExportedLimits: {
+            /**
+             * Format: int32
+             * @description How many sites it may have.
+             */
+            readonly sites?: number | null;
+            /** @description When that was set last. */
+            readonly updated_at?: string | null;
+        };
         /** @description A link that works until it ends. */
         readonly ExportedLink: {
             /** @description When it was made. */
@@ -2080,6 +2170,15 @@ export interface components {
          * @enum {string}
          */
         readonly Language: "en" | "de";
+        /** @description A number for each thing that is limited. */
+        readonly LimitedAmounts: {
+            /**
+             * Format: int32
+             * @description Names of sites: the sites, and the names that are held for the account after it deleted one.
+             * @example 100
+             */
+            readonly sites: number;
+        };
         /** @description `POST /api/v1/auth/login`. */
         readonly LoginRequest: {
             /**
@@ -2155,6 +2254,13 @@ export interface components {
              *     ]
              */
             readonly scopes: readonly string[];
+        };
+        /** @description The limits of the own account. */
+        readonly OwnLimits: {
+            /** @description What applies to the account now. */
+            readonly in_effect: components["schemas"]["LimitedAmounts"];
+            /** @description What it uses of that. */
+            readonly used: components["schemas"]["LimitedAmounts"];
         };
         /** @description `POST /api/v1/account/passkeys`: the new passkey and the new CSRF token of the session. */
         readonly PasskeyAdded: {
@@ -3835,6 +3941,44 @@ export interface operations {
             };
             /** @description The provider does not answer as it should (provider-unavailable) */
             readonly 503: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readonly getOwnLimits: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description What applies to the own account and what it uses */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["OwnLimits"];
+                };
+            };
+            /** @description Not authenticated */
+            readonly 401: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The token lacks the scope account:read */
+            readonly 403: {
                 headers: {
                     readonly [name: string]: unknown;
                 };
@@ -5682,6 +5826,166 @@ export interface operations {
             };
             /** @description If-Match failed */
             readonly 412: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readonly getUserLimits: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                /** @description The login name of a person or a service account */
+                readonly login: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description The limits of the account, what applies to it and what it uses */
+            readonly 200: {
+                headers: {
+                    /** @description Strong entity tag, for If-Match */
+                    readonly ETag?: string;
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["AccountLimitsDocument"];
+                };
+            };
+            /** @description Not authenticated */
+            readonly 401: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The account or token lacks the permission admin:users:read */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description No account has this login name */
+            readonly 404: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readonly putUserLimits: {
+        readonly parameters: {
+            readonly query?: {
+                /** @description Validate and report the diff, change nothing */
+                readonly dry_run?: boolean;
+            };
+            readonly header?: {
+                /** @description Write only if the current ETag matches */
+                readonly "If-Match"?: string | null;
+                /** @description The CSRF token from GET /api/v1/auth/session (required for browser sessions) */
+                readonly "X-CSRF-Token"?: string | null;
+            };
+            readonly path: {
+                /** @description The login name of a person or a service account */
+                readonly login: string;
+            };
+            readonly cookie?: never;
+        };
+        /** @description The full writable shape (null: as the settings group quotas says); a `meta` member is ignored */
+        readonly requestBody: {
+            readonly content: {
+                readonly "application/json": components["schemas"]["AccountLimits"];
+            };
+        };
+        readonly responses: {
+            /** @description Updated or unchanged (or a dry run). A limit below what the account has takes nothing away; it only refuses new sites */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["AccountLimitsWritten"];
+                };
+            };
+            /** @description Malformed body, header or query */
+            readonly 400: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not authenticated */
+            readonly 401: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The account or token lacks the permission admin:users:write, or the Origin or CSRF check failed */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description No account has this login name (nothing is created) */
+            readonly 404: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description If-Match failed */
+            readonly 412: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Body too large */
+            readonly 413: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Body is not JSON */
+            readonly 415: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Invalid fields */
+            readonly 422: {
                 headers: {
                     readonly [name: string]: unknown;
                 };

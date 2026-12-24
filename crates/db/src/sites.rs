@@ -7,7 +7,8 @@
 //! - A name is refused when a layer reserves it ([`stuffcloud_core::zone::reserved_by`]), when a site has
 //!   it, or while it is held for the last owner of a deleted site. The last two are one answer: that
 //!   somebody deleted a site lately is nobody's business (#457).
-//! - An account has at most [`Quotas::sites_per_account`] names: its sites and what is held for it.
+//! - An account has at most [`Quotas::sites_per_account`] names, or what its own limit says ([`crate::account_limits`]): its
+//!   sites and what is held for it.
 //!   Without the second half, making and deleting sites in turn would block names without an end.
 //! - A stored settings group that cannot be read stops new sites with an error and never counts as
 //!   the defaults, which would free every name it reserves.
@@ -24,6 +25,7 @@ use stuffcloud_core::zone::{
     Domain, ReservedBy, derived_names, held_until, label_towards, reserved_by, site_address,
 };
 
+use crate::account_limits::own_limits;
 use crate::admin_accounts::is_disabled;
 use crate::app_addresses::former_hosts;
 use crate::auth::read_user;
@@ -228,7 +230,7 @@ pub enum SiteCreation {
     NameReserved(ReservedBy),
     /// Another site has the name, or had it until a short time ago; which of the two is not said.
     NameTaken,
-    /// The account has this many names already ([`Quotas::sites_per_account`]).
+    /// The account may have this many names and has them already.
     TooManySites(u32),
     /// None of the draws was free.
     NoFreeDraw,
@@ -328,7 +330,7 @@ fn instance_names(conn: &Connection) -> Result<ReservedNames, DbError> {
 }
 
 /// How much an account may have.
-fn quotas(conn: &Connection) -> Result<Quotas, DbError> {
+pub(crate) fn quotas(conn: &Connection) -> Result<Quotas, DbError> {
     group(
         conn,
         Quotas::GROUP,
@@ -336,19 +338,25 @@ fn quotas(conn: &Connection) -> Result<Quotas, DbError> {
     )
 }
 
-/// How many names an account takes up at `now`: its sites, and the held names besides `except`, the
+/// How many names an account takes up at `now`: its sites, and the held names, besides `except`, the
 /// site base and the name it is about to take.
-fn names_of(
+pub(crate) fn names_of(
     conn: &Connection,
     user_id: i64,
-    except: (&str, &str),
+    except: Option<(&str, &str)>,
     now: i64,
 ) -> Result<u32, DbError> {
     Ok(conn.query_row(
         "SELECT (SELECT count(*) FROM sites WHERE owner_id = ?1)
               + (SELECT count(*) FROM site_name_holds
-                 WHERE owner_id = ?1 AND held_until > ?2 AND NOT (site_base = ?3 AND name = ?4))",
-        params![user_id, now, except.0, except.1],
+                 WHERE owner_id = ?1 AND held_until > ?2
+                   AND (?3 IS NULL OR NOT (site_base = ?3 AND name = ?4)))",
+        params![
+            user_id,
+            now,
+            except.map(|(base, _name)| base),
+            except.map(|(_base, name)| name)
+        ],
         |row| row.get(0),
     )?)
 }
@@ -626,8 +634,9 @@ impl Database {
         };
         let base = zone.site_base();
         if let Some(user_id) = user_id {
-            let most = quotas(&tx)?.sites_per_account;
-            if names_of(&tx, user_id, (&base, name.as_str()), ctx.now)? >= most {
+            let (own, _changed) = own_limits(&tx, user_id)?;
+            let most = own.sites_in(&quotas(&tx)?);
+            if names_of(&tx, user_id, Some((&base, name.as_str())), ctx.now)? >= most {
                 return Ok(SiteCreation::TooManySites(most));
             }
         }

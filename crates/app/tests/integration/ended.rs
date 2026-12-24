@@ -169,6 +169,10 @@ fn write_request(route: &Declared) -> (String, Option<Value>) {
             (Some("/api/v1/admin/users/bob/password-reset"), None)
         }
         ("/api/v1/admin/users/{login}", "DELETE") => (Some("/api/v1/admin/users/bob"), None),
+        ("/api/v1/admin/users/{login}/limits", "PUT") => (
+            Some("/api/v1/admin/users/bob/limits"),
+            Some(json!({"sites": 5})),
+        ),
         ("/api/v1/admin/users/{login}", "PUT") => (
             Some("/api/v1/admin/users/bob"),
             Some(json!({"role": "moderator", "state": "active"})),
@@ -360,6 +364,7 @@ fn commits(watcher: &rusqlite::Connection) -> i64 {
 fn has_dry_run(route: &Declared) -> bool {
     route.path.starts_with("/api/v1/settings/")
         || route.path == "/api/v1/admin/users/{login}"
+        || route.path == "/api/v1/admin/users/{login}/limits"
         || route.path.contains("/service-accounts/")
         || route.path.contains("/tokens")
         || route.path.contains("/passkeys/{id}")

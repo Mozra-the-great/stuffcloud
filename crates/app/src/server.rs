@@ -13,6 +13,9 @@ use tower_http::catch_panic::CatchPanicLayer;
 use crate::access::{Declared, Endpoints};
 use crate::account_data::{EXPORT_PATH, export_account};
 use crate::account_deletion::{delete_account, delete_user};
+use crate::account_limits::{
+    OWN_LIMITS_PATH, USER_LIMITS_PATH, get_own_limits, get_user_limits, put_user_limits,
+};
 use crate::accounts::{
     ACCOUNT_PATH, LOGIN_PATH, PASSWORD_PATH, REGISTER_PATH, RESET_PATH, change_password,
     get_account, login, register, reset_password,
@@ -155,6 +158,7 @@ fn table(endpoints: Endpoints) -> Endpoints {
         )
         .get(&v1(FEATURES_PATH), Requirement::Public, get_features)
         .get(&v1(ACCOUNT_PATH), read_account, get_account)
+        .get(&v1(OWN_LIMITS_PATH), read_account, get_own_limits)
         // Neither can be undone, so both ask for a confirmed session (A-11, ADR 0045).
         .delete(&v1(ACCOUNT_PATH), step_up_account, delete_account)
         .post(&v1(EXPORT_PATH), step_up_account, export_account)
@@ -361,6 +365,8 @@ fn token_table(endpoints: Endpoints) -> Endpoints {
             read_users,
             list_service_accounts,
         )
+        .get(&v1(USER_LIMITS_PATH), read_users, get_user_limits)
+        .put(&v1(USER_LIMITS_PATH), write_users, put_user_limits)
         .get(&v1(SERVICE_ACCOUNT_PATH), read_users, get_service_account)
         .put(&v1(SERVICE_ACCOUNT_PATH), issue_users, put_service_account)
         .delete(

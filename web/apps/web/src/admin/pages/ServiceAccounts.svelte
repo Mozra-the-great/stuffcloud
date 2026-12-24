@@ -13,6 +13,8 @@
   import TokenTable from '../../account/tokens/TokenTable.svelte';
   import { i18n } from '../../i18n/index.ts';
   import { t, type AdminKey } from '../../i18n/pages/admin.ts';
+  import { readLimits, type AccountLimits } from '../limits.ts';
+  import LimitsStep from '../limits/LimitsStep.svelte';
   import type { AdminPageProps } from '../pages.ts';
   import { isLogin, isLower, ROLE_TEXTS, ROLES, type Role } from '../resources.ts';
   import {
@@ -32,6 +34,7 @@
   type Phase =
     | 'list'
     | { readonly kind: 'role' | 'remove' | 'tokens'; readonly account: ServiceAccount }
+    | { readonly kind: 'limits'; readonly login: string; readonly limits: AccountLimits }
     /** It has sites, so it is not deleted. */
     | { readonly kind: 'blocked'; readonly login: string; readonly stranded: Stranded }
     /** The session has to be confirmed first; `again` then goes on with what was asked for. */
@@ -155,6 +158,19 @@
     await show('list');
   }
 
+  async function openLimits(login: string): Promise<void> {
+    desk.clear();
+    const answer = await readLimits(session, login);
+    if (desk.closed()) {
+      return;
+    }
+    if (answer.kind === 'read') {
+      await show({ kind: 'limits', login, limits: answer.limits });
+    } else {
+      await desk.stop(answer, {});
+    }
+  }
+
   /** Deletes the account; `dryRun` only asks the server whether sites are in the way, and then the visitor. */
   async function remove(account: ServiceAccount, dryRun: boolean): Promise<void> {
     const { login } = account;
@@ -250,6 +266,14 @@
                   }}
                 >
                   {t('admin.service.changeRole')}
+                </Button>
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  aria-label={t('admin.limits.of', { login: account.login })}
+                  onclick={() => void desk.run(() => openLimits(account.login))}
+                >
+                  {t('admin.limits.open')}
                 </Button>
                 <Button
                   variant="secondary"
@@ -351,6 +375,14 @@
           <TokenTable caption={t('admin.service.woken')} tokens={woken} />
         {/if}
       </Ask>
+    {:else if phase.kind === 'limits'}
+      <LimitsStep
+        {desk}
+        {session}
+        login={phase.login}
+        limits={phase.limits}
+        onback={() => show('list')}
+      />
     {:else if phase.kind === 'step-up'}
       {@const { again } = phase}
       <StepUp

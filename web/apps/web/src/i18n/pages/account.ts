@@ -148,6 +148,8 @@ export const en = {
   'account.role.moderator': 'Moderator',
   'account.role.admin': 'Administrator',
   'account.created': 'Account created',
+  'account.sites': 'Sites',
+  'account.sitesText': '{used} of {most}',
   'account.profileMissing': 'The other details of the account could not be loaded.',
   'account.changePassword': 'Change password',
   'password.newMinimum': {
@@ -378,6 +380,8 @@ export const de: Readonly<Record<keyof typeof en, Message>> = {
   'account.role.moderator': 'Moderator',
   'account.role.admin': 'Administrator',
   'account.created': 'Konto angelegt',
+  'account.sites': 'Seiten',
+  'account.sitesText': '{used} von {most}',
   'account.profileMissing': 'Die weiteren Angaben zum Konto konnten nicht geladen werden.',
   'account.changePassword': 'Passwort ändern',
   'password.newMinimum': {

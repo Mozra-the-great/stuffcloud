@@ -123,3 +123,26 @@ Decisions of the owner. The first changes point 10 for service accounts, the sec
      the running app has, which differ when the host command runs with a new configuration before the app does.
    - With two instances at different addresses on one database, a released address of the other one is held again within ten minutes,
      as long as that one runs.
+
+## Addendum 2026-12-24: limits of one account (SF53)
+
+Decision of the owner: the limit of the instance stays 100, and an admin can give one account more or less.
+
+1. **The own limits of an account are a resource**, `GET`/`PUT /api/v1/admin/users/{login}/limits`, `stuffcloud-app limits get|put <login>`,
+   for persons and service accounts, admins included. Every account has it, so there is no `DELETE`: `"sites": null` takes the own value away.
+   Permissions `admin:users:read` and `admin:users:write`. No step-up: it is a number, not a right, and a token can set it like other
+   configuration.
+2. **Without a value the account follows the settings group `quotas`**, also when that changes later. A value counts instead of it, in both
+   directions, and does not follow it.
+3. **0 to 100000. 0 is allowed here**, unlike in the group: it means that this account makes no new site, which the hosting roles of a zone
+   cannot say about one person. In the group it would switch hosting off for everybody, and zones have a switch for that.
+4. **A limit deletes nothing.** It is looked at in the transaction that makes a site. An account above its limit keeps everything and
+   makes nothing new until it is below it. The names held for it count, as in the group; it can take one of them back when it is exactly at its limit, but
+   not above it, and not with 0.
+5. **The entity tag stands for the own values only.** What is used and what the instance says are in `meta`; a new site or a changed group does not
+   get in the way of a write.
+6. **The owner sees what applies and what is used** (`GET /api/v1/account/limits`, `account:read`, and the account page). It is a route of
+   its own, so a settings group that cannot be read does not break `GET /account`. The copy of the account has the own values. The
+   audit row (`user.site_limit_changed`) has the number before and after, or `instance`.
+7. **Room for more.** The other limits of SPEC 8.4 that are adjustable (size, files, storage) become further nullable fields of the same document and
+   columns of the same table (`account_limits`), and further numbers in `in_effect` and `used`.

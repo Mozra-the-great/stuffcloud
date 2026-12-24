@@ -50,6 +50,7 @@
 pub mod access;
 pub mod account_data;
 pub mod account_deletion;
+pub mod account_limits;
 pub mod accounts;
 pub mod admin_accounts;
 pub mod audit_api;
@@ -60,6 +61,7 @@ pub mod cli;
 mod cli_audit;
 mod cli_identities;
 mod cli_invitations;
+mod cli_limits;
 mod cli_settings;
 mod cli_sign_in_changes;
 mod cli_user;

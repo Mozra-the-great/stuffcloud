@@ -48,7 +48,7 @@ test('a new role, with the keyboard alone', async ({ page, a11y }, testInfo) => 
   await page.goto('/admin/users');
   await expect(row(page, 'bob')).toContainText('bob@example.com');
   await expect(row(page, ALICE.login)).toContainText('Your account. Another admin can change it.');
-  await expect(row(page, ALICE.login).getByRole('button')).toHaveCount(0);
+  await expect(row(page, ALICE.login).getByRole('button')).toHaveText(['Limits']);
   await a11y.check(page, 'people');
   await attachScreenshot(page, testInfo, 'admin-people');
   await expectKeyboardOnly(page, 'people');
@@ -234,4 +234,51 @@ test('in German on a narrow screen', async ({ page, api, a11y }, testInfo) => {
   await expect(step(page, 'a-very-long-login-name.of-32-chr sperren?')).toBeFocused();
   await expectNoHorizontalScroll(page);
   await a11y.check(page, 'people, German question, 320 px');
+});
+
+test('the limits of one account, with the keyboard alone', async ({
+  page,
+  api,
+  a11y,
+}, testInfo) => {
+  api.sitesUsed.set('bob', 7);
+  await page.goto('/admin/users');
+  await hit(page, 'Limits of bob');
+  await expect(step(page, 'Limits of bob')).toBeFocused();
+  await expect(page.getByText('The account uses 7 of 100 sites.')).toBeVisible();
+  await a11y.check(page, 'people, limits');
+  await page.getByRole('radio', { name: /As many as every account/ }).focus();
+  await page.keyboard.press('ArrowDown');
+  const field = page.getByLabel('Number of sites');
+  await expect(field).toHaveValue('100');
+  await field.fill('100001');
+  await page.keyboard.press('Enter');
+  await expect(field).toBeFocused();
+  await expect(page.getByText('Enter a whole number from 0 to 100,000.')).toBeVisible();
+  await a11y.check(page, 'people, wrong limit');
+  await attachScreenshot(page, testInfo, 'admin-people-limits');
+  await expectNoHorizontalScroll(page);
+  await field.fill('5');
+  await page.keyboard.press('Enter');
+  await expect(status(page)).toHaveText('bob can have 5 sites.');
+  await expect(step(page, 'Accounts')).toBeFocused();
+  expect(api.siteLimits.get('bob')).toBe(5);
+  await hit(page, 'Limits of bob');
+  await expect(page.getByText('The account uses 7 of 5 sites.')).toBeVisible();
+  await page.getByRole('radio', { name: /As many as every account/ }).check();
+  await hit(page, 'Save limits');
+  await expect(status(page)).toHaveText('bob can have as many sites as every account.');
+  expect(api.siteLimits.has('bob')).toBe(false);
+  expect(api.unknown).toEqual([]);
+});
+
+test('the limits of a program', async ({ page, api, a11y }) => {
+  api.services.set('backup-bot', { role: 'user', version: 1 });
+  api.siteLimits.set('backup-bot', 0);
+  await page.goto('/admin/service-accounts');
+  await hit(page, 'Limits of backup-bot');
+  await expect(page.getByLabel('Number of sites')).toHaveValue('0');
+  await a11y.check(page, 'service accounts, limits');
+  await hit(page, 'Cancel');
+  await expect(button(page, 'Limits of backup-bot')).toBeVisible();
 });

@@ -278,7 +278,8 @@ pub(crate) fn audit(
 }
 
 /// Adds a security event that changed one value: `event` is its action, kind and key, `values` the
-/// value before and after. The values are names from a fixed set (roles, states), never input.
+/// value before and after. The values are names from a fixed set (roles, states) or numbers, never a text
+/// somebody typed.
 pub(crate) fn audit_change(
     conn: &Transaction<'_>,
     now: i64,

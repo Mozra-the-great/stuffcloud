@@ -157,6 +157,15 @@ pub struct ExportedHeldName {
     pub held_until: String,
 }
 
+/// The limits an admin set for the account alone; without a value the instance decides.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
+pub struct ExportedLimits {
+    /// How many sites it may have.
+    pub sites: Option<u32>,
+    /// When that was set last.
+    pub updated_at: Option<String>,
+}
+
 /// Who did something that the audit log tells of.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
@@ -224,6 +233,8 @@ pub struct AccountExport {
     pub sites: Vec<ExportedSite>,
     /// The names of deleted sites that are held for the account.
     pub held_site_names: Vec<ExportedHeldName>,
+    /// The limits an admin set for the account alone.
+    pub limits: ExportedLimits,
     /// The domains of the zones that name the account among those who may host there.
     pub hosting_zones: Vec<String>,
     /// The audit log, newest first: what the account did and what was done to it.
@@ -332,6 +343,10 @@ fn describe(data: AccountData, now: i64) -> Result<AccountExport, Problem> {
                 })
             })
             .collect::<Result<_, Problem>>()?,
+        limits: ExportedLimits {
+            sites: data.limits.sites,
+            updated_at: time(data.limits_changed_at)?,
+        },
         hosting_zones: data.hosting_zones,
         audit_log: Vec::new(),
     })

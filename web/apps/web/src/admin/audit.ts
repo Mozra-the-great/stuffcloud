@@ -271,6 +271,7 @@ export const ACTION_TEXTS = {
   'user.exported': 'audit.action.userExported',
   'user.reset_allowed': 'audit.action.userResetAllowed',
   'user.role_changed': 'audit.action.userRole',
+  'user.site_limit_changed': 'audit.action.userSiteLimit',
 } as const satisfies Readonly<Record<string, AuditKey>>;
 
 /** What a row can be about. A refused request is about the right it lacked: those have the names of the scopes. */
@@ -298,11 +299,12 @@ const CATEGORY_TEXTS = {
   security: 'audit.category.security',
 } as const satisfies Readonly<Record<(typeof CATEGORIES)[number], AuditKey>>;
 
-/** The values a row can have before and after: roles, and the states of an account. */
+/** The values a row can have before and after: roles, the states of an account, and no limit of its own. */
 const VALUE_TEXTS = {
   ...ROLE_TEXTS,
   active: 'admin.people.active',
   disabled: 'admin.people.disabled',
+  instance: 'audit.value.instance',
 } as const satisfies Readonly<Record<string, AuditKey>>;
 
 /** The name of `value`, or `value` itself: a newer server may know more than this page. */

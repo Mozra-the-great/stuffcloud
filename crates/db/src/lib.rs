@@ -40,6 +40,7 @@
 
 pub mod account_data;
 pub mod account_deletion;
+pub mod account_limits;
 pub mod accounts;
 pub mod admin_accounts;
 pub mod app_addresses;
@@ -72,6 +73,7 @@ pub use account_data::{
     Validity,
 };
 pub use account_deletion::{DeletedPerson, PersonDeletion, REBUILD_PAUSE_MS, Traces};
+pub use account_limits::{AS_THE_INSTANCE, LimitsOfAccount, LimitsWrite, SITE_LIMIT_CHANGED};
 pub use accounts::{
     CheckedLogin, Invitation, InvitationOutcome, MAX_MAILED_PER_HOUR, MailedReset, NewAccount,
     PasswordChange, PasswordLogin, PasswordRecord, Profile, Registration, ResetIssue, ResetOrigin,
@@ -366,14 +368,14 @@ pub(crate) mod tests {
             db.check_schema(),
             Err(DbError::SchemaOutdated {
                 found: 0,
-                expected: 24
+                expected: 25
             })
         ));
         assert_eq!(
             db.migrate().unwrap().applied,
             vec![
                 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23,
-                24
+                24, 25
             ]
         );
         db.check_schema().unwrap();

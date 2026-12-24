@@ -1,0 +1,62 @@
+//! Feeds arbitrary bytes to the parsers of a zone: its key and its document. Fails on a panic and on
+//! an accepted value that breaks a rule of `stuffcloud_core::zone`.
+#![no_main]
+
+use libfuzzer_sys::fuzz_target;
+use stuffcloud_core::Subdomain;
+use stuffcloud_core::body::{Writable, canonical, parse_writable};
+use stuffcloud_core::zone::{
+    Domain, MAX_DOMAIN_LEN, MAX_SITE_BASE_LEN, Zone, derived_names, label_towards, site_address,
+    site_base,
+};
+
+fn check_domain(domain: &Domain) {
+    let text = domain.as_str();
+    assert!(text.len() <= MAX_SITE_BASE_LEN);
+    assert!(text.contains('.'));
+    assert!(
+        text.bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-' || b == b'.')
+    );
+    for label in text.split('.') {
+        assert!((1..=63).contains(&label.len()));
+        assert!(!label.starts_with('-') && !label.ends_with('-'));
+    }
+    assert!(text.parse::<std::net::IpAddr>().is_err());
+    let site = site_address(&"a".repeat(63), text);
+    assert!(site.len() <= MAX_DOMAIN_LEN);
+    assert!(label_towards(text, &site).is_some());
+    assert_eq!(label_towards(text, text), None);
+}
+
+fuzz_target!(|data: &[u8]| {
+    if let Ok(text) = std::str::from_utf8(data) {
+        if let Ok(domain) = Domain::parse(text) {
+            assert_eq!(domain.as_str(), text);
+            check_domain(&domain);
+        }
+        // An address from outside, such as the one of the app.
+        if let Some(label) = label_towards("example.org", text) {
+            assert!(!label.is_empty() && !label.contains('.'));
+            assert_eq!(derived_names("example.org", text, []).len(), 1);
+        }
+    }
+    let Ok(zone) = parse_writable::<Zone>(data) else {
+        return;
+    };
+    assert!(zone.validate().is_empty());
+    let domain = Domain::parse("example.org").unwrap();
+    if zone.check_for(&domain).is_ok() {
+        // The base of a zone is itself a domain that another zone could have.
+        check_domain(&Domain::parse(&site_base(&domain, zone.sub_level.as_deref())).unwrap());
+    }
+    for name in &zone.reserved_names {
+        assert_eq!(
+            Subdomain::parse(&name.to_ascii_lowercase()),
+            Subdomain::parse(name)
+        );
+    }
+    let stored = canonical(&zone.clone().canonical());
+    let read: Zone = parse_writable(stored.as_bytes()).unwrap();
+    assert_eq!(canonical(&read.canonical()), stored);
+});

@@ -133,6 +133,11 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "provider_identities",
         sql: include_str!("../migrations/0021_provider_identities.sql"),
     },
+    Migration {
+        version: 22,
+        name: "zones",
+        sql: include_str!("../migrations/0022_zones.sql"),
+    },
 ];
 
 /// What [`migrate`] did.
@@ -481,8 +486,13 @@ mod tests {
                 "secrets",
                 "sessions",
                 "sign_in_changes",
+                "site_name_holds",
+                "sites",
                 "sqlite_sequence",
-                "users"
+                "users",
+                "zone_hosters",
+                "zone_reserved_names",
+                "zones"
             ]
         );
     }
@@ -515,7 +525,7 @@ mod tests {
         let report = migrate(&mut conn, MIGRATIONS).unwrap();
         assert_eq!(
             report.applied,
-            vec![9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21]
+            vec![9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22]
         );
         let provenance: Option<i64> = conn
             .query_row(
@@ -582,7 +592,7 @@ mod tests {
         let report = migrate(&mut conn, MIGRATIONS).unwrap();
         assert_eq!(
             report.applied,
-            vec![10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21]
+            vec![10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22]
         );
         let origins: Vec<(i64, String)> = {
             let mut statement = conn

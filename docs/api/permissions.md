@@ -40,8 +40,9 @@ permission from the matrix. `with step-up` means a browser session that has conf
 password (and second factor) or a passkey in the last five minutes, by logging in, by
 `POST /api/v1/auth/step-up` or `POST /api/v1/auth/step-up/passkey`; an older session gets 403 `step-up-required`, a token never
 passes (A-05, ADR 0020). `with step-up for a session` (creating, changing and rotating
-API tokens) asks the same of a browser session, while an API token passes with the
-permission; it grants only what it has itself (A-08, ADR 0023).
+API tokens, and the role of a service account, which wakes its tokens) asks the same of a
+browser session, while an API token passes with the permission; the tokens it makes hold
+only what it has itself (A-08, ADR 0023, ADR 0046).
 
 | Method | Path | Requirement |
 |---|---|---|
@@ -74,7 +75,7 @@ permission; it grants only what it has itself (A-08, ADR 0023).
 | GET | `/api/v1/admin/service-accounts` | `admin:users:read` |
 | DELETE | `/api/v1/admin/service-accounts/{login}` | `admin:users:write` |
 | GET | `/api/v1/admin/service-accounts/{login}` | `admin:users:read` |
-| PUT | `/api/v1/admin/service-accounts/{login}` | `admin:users:write` |
+| PUT | `/api/v1/admin/service-accounts/{login}` | `admin:users:write`, with step-up for a session |
 | GET | `/api/v1/admin/tokens` | `admin:tokens:read` |
 | GET | `/api/v1/admin/users` | `admin:users:read` |
 | DELETE | `/api/v1/admin/users/{login}` | `admin:users:write` with step-up |

@@ -2,9 +2,10 @@
 //! page and by mail.
 //!
 //! `record` writes a row in the transaction of the change, so there is no change without one, and
-//! decides there whether a mail is due ([`mailing`]). The mailer takes the due ones
-//! ([`Database::take_due_notices`]); nothing about the change waits for it, and a mail that waits for a retry
-//! waits here and holds nothing else (ADR 0042).
+//! decides there whether a mail is due ([`mailing`]). The mailer asks for the due ones
+//! ([`Database::due_notices`]) and marks each when its attempt starts ([`Database::begin_notice`]);
+//! nothing about the change waits for it, and a mail that waits for a retry waits here and holds nothing else
+//! (ADR 0042).
 
 use rusqlite::{Connection, Transaction, params};
 use stuffcloud_core::sign_in_change::{
@@ -26,7 +27,7 @@ pub struct RecordedChange {
 /// A change its owner is to be told of by mail.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct DueNotice {
-    /// Names it for [`Database::finish_notice`].
+    /// Names it for [`Database::begin_notice`] and [`Database::finish_notice`].
     pub id: i64,
     /// The account.
     pub user_id: i64,
@@ -38,7 +39,7 @@ pub struct DueNotice {
     pub failures: usize,
 }
 
-/// Which mails are taken: first attempts and retries have places of their own.
+/// Which mails are meant: first attempts and retries have places of their own.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Round {
     /// Those nobody has tried yet.
@@ -117,49 +118,59 @@ impl Database {
         read(&*self.lock()?, user_id)
     }
 
-    /// Takes at most `limit` changes whose first mail (or next retry) is due. The accounts take turns, each with
-    /// its oldest one, so that one with many changes delays nobody. One that is taken is not taken again for
-    /// [`NOTICE_ATTEMPT_MS`]: the caller says what came of it ([`Database::finish_notice`]). A change that
-    /// is older than [`NOTICE_MAX_AGE_MS`] is mailed no more.
+    /// Gives up the mails of the changes that are older than [`NOTICE_MAX_AGE_MS`], and says how many there were.
+    ///
+    /// # Errors
+    ///
+    /// [`DbError::Sqlite`] or [`DbError::Poisoned`].
+    pub fn expire_notices(&self, now: i64) -> Result<usize, DbError> {
+        let oldest = now.saturating_sub(NOTICE_MAX_AGE_MS);
+        let mut conn = self.lock()?;
+        // Nearly always there is none, and then nothing is written.
+        let any: bool = conn.query_row(
+            "SELECT EXISTS (SELECT 1 FROM sign_in_changes WHERE mail IN (1, 2) AND at <= ?1)",
+            [oldest],
+            |row| row.get(0),
+        )?;
+        if !any {
+            return Ok(0);
+        }
+        let tx = self.begin(&mut conn)?;
+        let expired = tx.execute(
+            "UPDATE sign_in_changes SET mail = 3 WHERE mail IN (1, 2) AND at <= ?1",
+            [oldest],
+        )?;
+        tx.commit()?;
+        Ok(expired)
+    }
+
+    /// At most `limit` changes whose first mail (or next retry) is due. The accounts take turns, each with its
+    /// oldest one, so that one with many changes delays nobody. Nothing is marked: whoever makes an attempt
+    /// says so when it starts ([`Database::begin_notice`]). A change that is older than
+    /// [`NOTICE_MAX_AGE_MS`] is mailed no more.
     ///
     /// # Errors
     ///
     /// [`DbError::Sqlite`], [`DbError::Corrupt`] or [`DbError::Poisoned`].
-    pub fn take_due_notices(
+    pub fn due_notices(
         &self,
         round: Round,
         limit: usize,
         now: i64,
     ) -> Result<Vec<DueNotice>, DbError> {
-        let oldest = now.saturating_sub(NOTICE_MAX_AGE_MS);
-        let mut conn = self.lock()?;
-        // Nearly always there is none, and then nothing is written.
-        let any: bool = conn.query_row(
-            "SELECT EXISTS (SELECT 1 FROM sign_in_changes
-                            WHERE mail IN (1, 2) AND (at <= ?1 OR next_at <= ?2))",
-            params![oldest, now],
-            |row| row.get(0),
-        )?;
-        if !any {
-            return Ok(Vec::new());
-        }
-        // Chosen and marked in one write transaction, so two processes never take the same one.
-        let tx = self.begin(&mut conn)?;
-        let _rows = tx.execute(
-            "UPDATE sign_in_changes SET mail = 3 WHERE mail IN (1, 2) AND at <= ?1",
-            [oldest],
-        )?;
-        let due: Vec<(i64, i64, String, i64, i64, i64)> = tx
+        let conn = self.lock()?;
+        let due: Vec<(i64, i64, String, i64, i64, i64)> = conn
             .prepare(
                 "SELECT id, user_id, kind, at, mail, failures FROM (
                      SELECT *, ROW_NUMBER() OVER (PARTITION BY user_id ORDER BY id) AS turn
                      FROM sign_in_changes
-                     WHERE mail IN (1, 2) AND next_at <= ?1 AND (failures > 0) = ?2)
-                 ORDER BY turn, id LIMIT ?3",
+                     WHERE mail IN (1, 2) AND next_at <= ?1 AND at > ?2 AND (failures > 0) = ?3)
+                 ORDER BY turn, id LIMIT ?4",
             )?
             .query_map(
                 params![
                     now,
+                    now.saturating_sub(NOTICE_MAX_AGE_MS),
                     round == Round::Again,
                     i64::try_from(limit).unwrap_or(i64::MAX)
                 ],
@@ -175,13 +186,6 @@ impl Database {
                 },
             )?
             .collect::<Result<_, _>>()?;
-        for (id, ..) in &due {
-            let _rows = tx.execute(
-                "UPDATE sign_in_changes SET next_at = ?2 WHERE id = ?1",
-                params![id, now.saturating_add(NOTICE_ATTEMPT_MS)],
-            )?;
-        }
-        tx.commit()?;
         due.into_iter()
             .map(|(id, user_id, kind, at, mail, failures)| {
                 Ok(DueNotice {
@@ -196,6 +200,31 @@ impl Database {
                 })
             })
             .collect()
+    }
+
+    /// Marks that an attempt starts now: nobody else makes it for [`NOTICE_ATTEMPT_MS`], and the caller says what
+    /// came of it ([`Database::finish_notice`]). `false`: it is not to be made any more, because somebody
+    /// else made or began it since the change was read, or because the change has become too old.
+    ///
+    /// # Errors
+    ///
+    /// [`DbError::Sqlite`] or [`DbError::Poisoned`].
+    pub fn begin_notice(&self, notice: &DueNotice, now: i64) -> Result<bool, DbError> {
+        let mut conn = self.lock()?;
+        let tx = self.begin(&mut conn)?;
+        let marked = tx.execute(
+            "UPDATE sign_in_changes SET next_at = ?2
+             WHERE id = ?1 AND mail IN (1, 2) AND next_at <= ?3 AND at > ?4 AND failures = ?5",
+            params![
+                notice.id,
+                now.saturating_add(NOTICE_ATTEMPT_MS),
+                now,
+                now.saturating_sub(NOTICE_MAX_AGE_MS),
+                i64::try_from(notice.failures).unwrap_or(i64::MAX),
+            ],
+        )?;
+        tx.commit()?;
+        Ok(marked == 1)
     }
 
     /// Says what came of an attempt: with `retry_at` it failed and the next one is due then, without it there is

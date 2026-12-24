@@ -294,6 +294,7 @@ import {SERVING}
             ask(self.tunnel, "ready.invalid")
             return
         context = ssl.create_default_context()
+        context.minimum_version = ssl.TLSVersion.TLSv1_2
         # A certificate for this run only, from nobody the machine knows.
         context.check_hostname = False
         context.verify_mode = ssl.CERT_NONE

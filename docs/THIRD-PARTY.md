@@ -117,8 +117,8 @@ come from neither package manager are in
 | httparse | 1.10.1 | MIT OR Apache-2.0 | [crates.io](https://crates.io/crates/httparse/1.10.1) |
 | httpdate | 1.0.3 | MIT OR Apache-2.0 | [crates.io](https://crates.io/crates/httpdate/1.0.3) |
 | hybrid-array | 0.4.15 | MIT OR Apache-2.0 | [crates.io](https://crates.io/crates/hybrid-array/0.4.15) |
-| hyper | 1.12.0 | MIT | [crates.io](https://crates.io/crates/hyper/1.12.0) |
-| hyper-util | 0.1.21 | MIT | [crates.io](https://crates.io/crates/hyper-util/0.1.21) |
+| hyper | 1.13.1 | MIT | [crates.io](https://crates.io/crates/hyper/1.13.1) |
+| hyper-util | 0.1.22 | MIT | [crates.io](https://crates.io/crates/hyper-util/0.1.22) |
 | iana-time-zone | 0.1.65 | MIT OR Apache-2.0 | [crates.io](https://crates.io/crates/iana-time-zone/0.1.65) |
 | iana-time-zone-haiku | 0.1.2 | MIT OR Apache-2.0 | [crates.io](https://crates.io/crates/iana-time-zone-haiku/0.1.2) |
 | icu_collections | 2.4.0 | Unicode-3.0 | [crates.io](https://crates.io/crates/icu_collections/2.4.0) |

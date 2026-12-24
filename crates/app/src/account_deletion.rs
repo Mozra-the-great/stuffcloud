@@ -50,7 +50,8 @@ pub struct DeletedData {
     pub sessions: u64,
     /// API tokens: those of the account and what they made, also for other accounts.
     pub tokens: u64,
-    /// Pending invitations: those the account or one of its tokens made, and those for its address.
+    /// Pending invitations: those the account or one of its tokens made and, for an admin, those of others for
+    /// its address.
     pub invitations: u64,
     /// Password reset links that still worked: the one for the account and those it made for others.
     pub reset_links: u64,
@@ -81,7 +82,24 @@ pub struct AccountDeleted {
     pub service_accounts_to_check: Vec<String>,
 }
 
-fn document(deleted: &DeletedPerson, dry_run: bool) -> Result<AccountDeleted, Problem> {
+/// Who gets the answer to a deletion.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Reader {
+    /// The owner of the account. That somebody else invited its address, which nobody confirmed, is not for them.
+    Owner,
+    /// An admin or the operator.
+    Admin,
+}
+
+fn document(
+    deleted: &DeletedPerson,
+    reader: Reader,
+    dry_run: bool,
+) -> Result<AccountDeleted, Problem> {
+    let of_others = match reader {
+        Reader::Owner => 0,
+        Reader::Admin => deleted.invitations_for_address,
+    };
     let count = |number: usize| u64::try_from(number).unwrap_or(u64::MAX);
     Ok(AccountDeleted {
         dry_run,
@@ -95,7 +113,7 @@ fn document(deleted: &DeletedPerson, dry_run: bool) -> Result<AccountDeleted, Pr
             identities: deleted.identities,
             sessions: count(deleted.ended.sessions),
             tokens: count(deleted.ended.tokens),
-            invitations: count(deleted.ended.invitations),
+            invitations: count(deleted.ended.invitations.saturating_add(of_others)),
             reset_links: count(deleted.ended.reset_links),
             sign_in_changes: deleted.sign_in_changes,
             sites: deleted.sites,
@@ -109,6 +127,7 @@ fn document(deleted: &DeletedPerson, dry_run: bool) -> Result<AccountDeleted, Pr
 fn answer(
     outcome: Result<PersonDeletion, DbError>,
     login: &str,
+    reader: Reader,
     dry_run: bool,
     done: impl FnOnce(&DeletedPerson),
 ) -> Result<AccountDeleted, Problem> {
@@ -118,7 +137,7 @@ fn answer(
             if !dry_run {
                 done(&deleted);
             }
-            document(&deleted, dry_run)
+            document(&deleted, reader, dry_run)
         }
         PersonDeletion::NotFound => Err(unknown(format!("no person has the login name {login:?}"))),
         PersonDeletion::ServiceAccount => Err(unknown(format!(
@@ -159,7 +178,7 @@ pub fn delete_person(
         Ok(parsed) => db.delete_person(&parsed, own_id, preconditions, ctx),
         Err(_not_a_login) => Ok(PersonDeletion::NotFound),
     };
-    answer(outcome, login, ctx.dry_run, done)
+    answer(outcome, login, Reader::Admin, ctx.dry_run, done)
 }
 
 /// Forgets what the process remembers of an account that is gone, and writes to its owner once more.
@@ -193,9 +212,15 @@ async fn delete_own_inner(state: &AppState, request: Request<Body>) -> Result<Re
     let in_job = state.clone();
     let deleted = write(state, &parts, move |db| {
         let outcome = db.delete_own_account(user.id, &ctx);
-        answer(outcome, &user.login, ctx.dry_run, |deleted| {
-            forget(&in_job, deleted, ctx.now);
-        })
+        answer(
+            outcome,
+            &user.login,
+            Reader::Owner,
+            ctx.dry_run,
+            |deleted| {
+                forget(&in_job, deleted, ctx.now);
+            },
+        )
     })
     .await?;
     let mut response = Json(deleted).into_response();

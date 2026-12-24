@@ -69,7 +69,7 @@ pub use account_data::{
     ACCOUNT_EXPORTED, AccountData, Column, LinkedIdentity, SessionTimes, StoredTable, TABLES,
     Validity,
 };
-pub use account_deletion::{DeletedPerson, PersonDeletion};
+pub use account_deletion::{DeletedPerson, PersonDeletion, REBUILD_PAUSE_MS, Traces};
 pub use accounts::{
     CheckedLogin, Invitation, InvitationOutcome, MAX_MAILED_PER_HOUR, MailedReset, NewAccount,
     PasswordChange, PasswordLogin, PasswordRecord, Profile, Registration, ResetIssue, ResetOrigin,

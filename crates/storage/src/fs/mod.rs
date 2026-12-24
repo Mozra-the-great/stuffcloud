@@ -19,7 +19,7 @@ mod folder;
 mod tree;
 mod upload;
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ffi::{OsStr, OsString};
 use std::fs::TryLockError;
 use std::io;
@@ -60,6 +60,33 @@ pub struct FsStorage {
     store: Arc<Store>,
 }
 
+/// A publish in two steps that was cut off and could be neither undone nor finished, see
+/// [`FsStorage::unsettled`].
+///
+/// The names are for the operator: for a log only they read or a page only they see, never for a visitor.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct Unsettled {
+    /// The id of the draft that was published. The old version lies in `.work/moved/<id>`.
+    pub draft: String,
+    /// The sites whose old version lies there, as `<site base>/<name>`; normally one. Empty when nothing is left to
+    /// move, or when the storage failed before it could be read.
+    pub sites: Vec<String>,
+    /// What stands in the place of the site, as a path below the root of the store. The site is offline until
+    /// somebody takes that away. `None` when the storage failed in another way, which the next
+    /// [`sweep`](StorageBackend::sweep) reports.
+    pub in_the_way: Option<String>,
+}
+
+/// What a publish in two steps moved away below one site base.
+#[derive(Debug)]
+struct Away {
+    base: OsString,
+    folder: Folder,
+    /// The names of the sites.
+    names: Vec<OsString>,
+}
+
 /// What is known about a draft while it is used.
 #[derive(Debug, Default)]
 struct Draft {
@@ -89,8 +116,8 @@ struct Ledger {
 /// - `index` of one draft, then `switch`, then `reading`
 /// - `emptying`, then `reading`; never together with `switch` or an `index`
 ///
-/// Whoever has `reading` waits for none of these. `known`, `ledger`, `active` and `resting` are held for a moment
-/// each, and nobody waits for a lock of the list meanwhile.
+/// Whoever has `reading` waits for none of these. `known`, `ledger`, `active`, `resting` and `unsettled` are held for
+/// a moment each, and nobody waits for a lock of the list meanwhile.
 #[derive(Debug)]
 struct Store {
     /// Closing the file releases the lock.
@@ -111,7 +138,9 @@ struct Store {
     active: Mutex<HashSet<String>>,
     /// Trash that was served a moment ago, and since when it is not.
     resting: Mutex<HashMap<OsString, Instant>>,
-    /// Held while the directory of a site is moved: one publish at a time.
+    /// The interrupted publishes that could not be settled when it was tried last, by the name in `moved`.
+    unsettled: Mutex<BTreeMap<OsString, Unsettled>>,
+    /// Held while the directory of a site is moved or a draft comes into being: one publish at a time.
     switch: Mutex<()>,
     /// Shared by everybody who reads a site, alone by whoever looks for trash to delete or makes a site a draft:
     /// a site that is replaced or taken offline while it is read is read to its end, unchanged. Held alone for a
@@ -139,9 +168,24 @@ fn cannot_exchange(error: &io::Error) -> bool {
     )
 }
 
+/// The place of a site below the root, for the operator.
+fn place(base: impl AsRef<OsStr>, name: impl AsRef<OsStr>) -> String {
+    let (base, name) = (base.as_ref(), name.as_ref());
+    format!("{}/{}", base.to_string_lossy(), name.to_string_lossy())
+}
+
+/// The directory of a site in that of its base.
+fn live(base: &Folder, site: &SiteKey) -> Result<Option<Folder>, StorageError> {
+    tree::named(&place(site.base(), site.name()), base.folder(site.name()))
+}
+
 impl FsStorage {
     /// Opens the store in an existing directory and clears away what an interrupted process left behind. A
     /// publish that was cut off is undone or done, never half.
+    ///
+    /// The store also opens when that is not possible, because something stands in the place of a site: only that
+    /// site is offline, and only its changes are refused. Look at [`unsettled`](Self::unsettled) after this call.
+    /// Everything else that could not be cleared away is reported by the next [`sweep`](StorageBackend::sweep).
     ///
     /// `grace` is how long a replaced site stays readable for whoever has started to read it, normally
     /// [`DEFAULT_GRACE`]; [`sweep`](StorageBackend::sweep) deletes it after that.
@@ -175,6 +219,15 @@ impl FsStorage {
     #[must_use]
     pub fn replaces_in_one_step(&self) -> bool {
         self.store.swaps
+    }
+
+    /// The interrupted publishes that could be neither undone nor finished when it was tried last: at
+    /// [`open`](Self::open), at a [`sweep`](StorageBackend::sweep) or before a change of a site. Normally none.
+    ///
+    /// Reads no disk and waits for nobody, so a health check or a metric may ask at any time.
+    #[must_use]
+    pub fn unsettled(&self) -> Vec<Unsettled> {
+        lock(&self.store.unsettled).values().cloned().collect()
     }
 
     fn blocking<'a, T: Send + 'static>(
@@ -370,13 +423,15 @@ impl Store {
             known: Mutex::default(),
             active: Mutex::default(),
             resting: Mutex::default(),
+            unsettled: Mutex::default(),
             switch: Mutex::default(),
             reading: RwLock::default(),
             emptying: Mutex::default(),
         };
         store.swaps = store.can_swap()?;
-        store.recover(&lock(&store.switch))?;
-        // What cannot be deleted now is no reason not to start: the next sweep tries again and reports it.
+        // What cannot be settled or deleted now is no reason not to start: one site must not take all others
+        // offline. The next sweep tries again and reports it.
+        let _unsettled = store.recover(&lock(&store.switch));
         let _leftover = store.empty_trash();
         Ok(store)
     }
@@ -481,19 +536,28 @@ impl Store {
     }
 
     fn create(&self, id: &DraftId) -> Result<(), StorageError> {
+        let guard = lock(&self.switch);
         if self.drafts.kind(id.as_str())?.is_some() {
+            // The attempt before may have made it and failed right here.
+            self.drafts.sync()?;
             return Err(StorageError::DraftExists);
         }
+        // A draft says that the publish under its id has not happened. When that one has, and its old version is
+        // still there, a new draft would bring it back.
+        self.settle_one(&guard, OsStr::new(id.as_str()))?;
         let _folder = self.drafts.make(id.as_str(), FOLDER_MODE)?;
         Ok(())
     }
 
     fn delete(&self, id: &DraftId, path: &SafeRelPath) -> Result<(), StorageError> {
         self.change(id, |index, draft| {
-            if let Some(emptied) = index.remove(path) {
-                tree::delete(self.draft_folder(id)?, path, emptied)?;
-                lock(&draft.ledger).stored = index.usage().bytes;
-            }
+            let folder = self.draft_folder(id)?;
+            let Some(emptied) = index.remove(path) else {
+                // The attempt before may have deleted it and failed at noting that on the disk.
+                return tree::note_deleted(folder, path);
+            };
+            tree::delete(folder, path, emptied)?;
+            lock(&draft.ledger).stored = index.usage().bytes;
             Ok(())
         })
     }
@@ -515,11 +579,18 @@ impl Store {
     fn throw_away(&self, id: &DraftId) -> Result<(), StorageError> {
         // After the index. Until the draft is moved: nobody else settles or clears away in between.
         let guard = lock(&self.switch);
+        // The draft is what says that a publish has not happened: without it the version that was moved away
+        // for the publish would be taken for replaced. So that one goes back first, or the draft stays. Without a
+        // draft the publish has happened, and what it replaced goes once the disk knows that.
+        self.settle_one(&guard, OsStr::new(id.as_str()))?;
         if self.drafts.kind(id.as_str())?.is_some() {
-            // The draft is what says that a publish has not happened: without it the version that was moved away
-            // for the publish would be taken for replaced. So that one goes back first, or the draft stays.
-            self.settle_one(&guard, OsStr::new(id.as_str()))?;
-            self.discard_folder(&self.drafts, id.as_str(), false)?;
+            // What stands here may be the version the publish replaced: it was served a moment ago, and the disk
+            // may not know yet that it is replaced.
+            let replaced = self.is_replaced(id.as_str())?;
+            if replaced {
+                self.sync_sites()?;
+            }
+            self.discard_folder(&self.drafts, id.as_str(), replaced)?;
         }
         drop(guard);
         // Also when it is not there: the attempt before may have failed right here.
@@ -548,7 +619,20 @@ impl Store {
         *slot = None;
         drop(slot);
         self.release(id, &draft);
+        if matches!(result, Err(StorageError::DraftNotFound)) {
+            // That is how a caller learns that it has happened.
+            self.note(site)?;
+        }
         result
+    }
+
+    /// Notes on the disk what the calls before did to `site` and to the drafts: the last one may have done its work
+    /// and failed right there.
+    fn note(&self, site: &SiteKey) -> Result<(), StorageError> {
+        if let Some(base) = self.root.directory(site.base())? {
+            base.sync()?;
+        }
+        self.drafts.sync()
     }
 
     /// Puts the directory of a draft where the site is; says whether there was one. The caller has locked the
@@ -556,16 +640,19 @@ impl Store {
     fn switch(&self, id: &DraftId, site: &SiteKey) -> Result<bool, StorageError> {
         // After the index.
         let guard = lock(&self.switch);
-        self.settle(&guard)?;
+        self.settle_for(&guard, site, Some(id))?;
         let base = self.root.ensure(site.base(), FOLDER_MODE)?;
-        let live = base.folder(site.name())?;
+        let live = live(&base, site)?;
         let replaced = match live {
             None if base.kind(site.name())?.is_some() => {
                 return Err(StorageError::Foreign {
-                    path: site.name().to_owned(),
+                    path: place(site.base(), site.name()),
                 });
             }
             None => {
+                // The directory of the base may be new, and noting it may have failed in the attempt before. First,
+                // so that a site that is there is always in a directory the disk knows.
+                self.root.sync()?;
                 self.drafts.rename(id.as_str(), &base, site.name())?;
                 false
             }
@@ -619,80 +706,153 @@ impl Store {
         self.drafts.rename(id.as_str(), base, site.name())
     }
 
-    /// Finishes every publish in two steps that was left halfway.
+    /// Finishes every publish in two steps that was left halfway. Goes on after an error and returns the first one.
     fn settle(&self, switch: &MutexGuard<'_, ()>) -> Result<(), StorageError> {
-        for (id, _) in self.moved.names()? {
-            self.settle_one(switch, &id)?;
+        let names = self.moved.names()?;
+        // Somebody may have taken one away by hand.
+        lock(&self.unsettled).retain(|id, _| names.iter().any(|(name, _)| name == id));
+        let mut result = Ok(());
+        for (id, _) in names {
+            result = result.and(self.settle_one(switch, &id));
         }
-        Ok(())
+        result
+    }
+
+    /// Like [`settle`](Self::settle), before `site` or the draft `id` changes. Reports only what concerns them:
+    ///
+    /// - The version of this site that was moved away. A change now, and a newer version or none would stand
+    ///   where the old one comes back later.
+    /// - The publish of this draft. With another site published from it the draft would be gone, and with it what says
+    ///   that the old version has to come back.
+    ///
+    /// When it cannot be read what was moved away, it may be this site.
+    fn settle_for(
+        &self,
+        switch: &MutexGuard<'_, ()>,
+        site: &SiteKey,
+        id: Option<&DraftId>,
+    ) -> Result<(), StorageError> {
+        let mut result = Ok(());
+        for (name, _) in self.moved.names()? {
+            let concerned = id.is_some_and(|id| name == id.as_str())
+                || self.away(&name)?.iter().any(|away| {
+                    away.base == site.base() && away.names.iter().any(|name| name == site.name())
+                });
+            let settled = self.settle_one(switch, &name);
+            if concerned {
+                result = result.and(settled);
+            }
+        }
+        result
+    }
+
+    /// What the publish of the draft `id` moved away. What is no directory is no version of a site.
+    fn away(&self, id: &OsStr) -> Result<Vec<Away>, StorageError> {
+        let mut found = Vec::new();
+        let Some(outer) = self.moved.directory(id)? else {
+            return Ok(found);
+        };
+        for (base, _) in outer.names()? {
+            let Some(folder) = outer.directory(&base)? else {
+                continue;
+            };
+            let names = folder.names()?.into_iter();
+            let names = names.filter(|(_, kind)| *kind == Kind::Folder);
+            found.push(Away {
+                base,
+                names: names.map(|(name, _)| name).collect(),
+                folder,
+            });
+        }
+        Ok(found)
     }
 
     /// Finishes the publish in two steps of one draft: while the draft exists, it has not happened, and the old
     /// version comes back; otherwise it goes to the trash. Nothing to do is no error. After an error the old
-    /// version is still where it was, and the next call goes on.
+    /// version is still where it was, and the next call goes on; until then it is in `unsettled`.
     fn settle_one(&self, _switch: &MutexGuard<'_, ()>, id: &OsStr) -> Result<(), StorageError> {
-        let Some(kind) = self.moved.kind(id)? else {
-            return Ok(());
-        };
-        if kind == Kind::Folder
-            && let Some(outer) = self.moved.folder(id)?
-        {
-            if self.drafts.kind(id)?.is_some() {
-                self.bring_back(&outer)?;
-            } else {
-                // The publish may have failed at noting on the disk that it has happened.
-                for (base, _) in outer.names()? {
-                    if let Some(base) = self.root.folder(&base)? {
-                        base.sync()?;
-                    }
-                }
-                self.drafts.sync()?;
+        let mut sites = Vec::new();
+        let result = self.away(id).and_then(|away| {
+            for Away { base, names, .. } in &away {
+                sites.extend(names.iter().map(|name| place(base, name)));
             }
+            self.finish(id, away)
+        });
+        let mut unsettled = lock(&self.unsettled);
+        let _before = match &result {
+            Ok(()) => unsettled.remove(id),
+            Err(error) => {
+                let in_the_way = match error {
+                    StorageError::Foreign { path } => Some(path.clone()),
+                    _ => None,
+                };
+                let entry = Unsettled {
+                    draft: id.to_string_lossy().into_owned(),
+                    sites,
+                    in_the_way,
+                };
+                unsettled.insert(id.to_owned(), entry)
+            }
+        };
+        drop(unsettled);
+        result
+    }
+
+    /// The work of [`settle_one`](Self::settle_one).
+    fn finish(&self, id: &OsStr, away: Vec<Away>) -> Result<(), StorageError> {
+        if self.moved.kind(id)?.is_none() {
+            return Ok(());
         }
+        if self.drafts.kind(id)?.is_some() {
+            for away in &away {
+                self.bring_back(away)?;
+            }
+        } else {
+            // The publish may have failed at noting on the disk that it has happened.
+            for Away { base, .. } in &away {
+                if let Some(base) = self.root.directory(base)? {
+                    base.sync()?;
+                }
+            }
+            self.drafts.sync()?;
+        }
+        // Closed before it is moved: Windows moves no directory in which one is open.
+        drop(away);
         self.discard_folder(&self.moved, id, true)
     }
 
-    /// Moves every site in `outer`, which has a directory for each site base, back to its place. `Ok` says that
-    /// all of them are there, also on the disk.
-    fn bring_back(&self, outer: &Folder) -> Result<(), StorageError> {
-        for (base, _) in outer.names()? {
-            let Some(away) = outer.folder(&base)? else {
-                continue;
-            };
-            // Without its only site the directory looks empty, and somebody may have deleted it.
-            let to = self.root.ensure(&base, FOLDER_MODE)?;
-            for (name, _) in away.names()? {
-                match to.kind(&name)? {
-                    None => away.rename(&name, &to, &name)?,
-                    // A newer version: the publish had happened, and the draft was made again under the same id.
-                    Some(Kind::Folder) => {}
-                    Some(_) => {
-                        return Err(StorageError::Foreign {
-                            path: name.to_string_lossy().into_owned(),
-                        });
-                    }
-                }
+    /// Moves the sites of one base back to their places. `Ok` says that all of them are there, also on the disk.
+    fn bring_back(&self, away: &Away) -> Result<(), StorageError> {
+        // Without its only site the directory looks empty, and somebody may have deleted it.
+        let to = self.root.ensure(&away.base, FOLDER_MODE)?;
+        for name in &away.names {
+            // A directory is no newer version either: nobody publishes this site until the old one is back, and
+            // no draft comes into being under an id that has something here.
+            if to.kind(name)?.is_some() {
+                return Err(StorageError::Foreign {
+                    path: place(&away.base, name),
+                });
             }
-            // Also when it is back already: the attempt before may have failed right here.
-            to.sync()?;
-            self.root.sync()?;
+            away.folder.rename(name, &to, name)?;
         }
-        Ok(())
+        // Also when it is back already: the attempt before may have failed right here.
+        to.sync()?;
+        self.root.sync()
     }
 
     fn unpublish(&self, site: &SiteKey, into: &DraftId) -> Result<(), StorageError> {
         let guard = lock(&self.switch);
-        self.settle(&guard)?;
         if self.drafts.kind(into.as_str())?.is_some() {
+            // This says that it is done, so the disk has to know it.
+            self.note(site)?;
             return Err(StorageError::DraftExists);
         }
+        self.settle_for(&guard, site, Some(into))?;
         let base = self
             .root
             .folder(site.base())?
             .ok_or(StorageError::SiteNotFound)?;
-        let live = base
-            .folder(site.name())?
-            .ok_or(StorageError::SiteNotFound)?;
+        let live = live(&base, site)?.ok_or(StorageError::SiteNotFound)?;
         // A publish that failed may have marked it. A draft with the mark is thrown away, so the disk has to
         // know that it is gone before the site becomes a draft.
         live.set_mode(FOLDER_MODE)?;
@@ -709,7 +869,7 @@ impl Store {
 
     fn remove(&self, site: &SiteKey) -> Result<(), StorageError> {
         let guard = lock(&self.switch);
-        self.settle(&guard)?;
+        self.settle_for(&guard, site, None)?;
         let Some(base) = self.root.folder(site.base())? else {
             return Ok(());
         };
@@ -739,7 +899,7 @@ impl Store {
                 // The last lock: `work` takes none.
                 let _reading = self.reading.read().unwrap_or_else(PoisonError::into_inner);
                 let live = match self.root.folder(site.base())? {
-                    Some(base) => base.folder(site.name())?,
+                    Some(base) => live(&base, site)?,
                     None => None,
                 };
                 work(&live.ok_or(StorageError::SiteNotFound)?)
@@ -768,18 +928,12 @@ impl Store {
     fn site_keys(&self) -> Result<Vec<SiteKey>, StorageError> {
         let _switch = lock(&self.switch);
         let mut keys = Vec::new();
-        for (base, kind) in self.root.names()? {
-            let Some(base) = base.to_str().filter(|base| SiteKey::new(base, "x").is_ok()) else {
-                continue;
-            };
-            if kind != Kind::Folder {
-                continue;
-            }
-            let Some(folder) = self.root.folder(base)? else {
+        for base in self.bases()? {
+            let Some(folder) = self.root.directory(&base)? else {
                 continue;
             };
             for (name, kind) in folder.names()? {
-                let key = name.to_str().map(|name| SiteKey::new(base, name));
+                let key = name.to_str().map(|name| SiteKey::new(&base, name));
                 if let (Some(Ok(key)), Kind::Folder) = (key, kind) {
                     keys.push(key);
                 }
@@ -787,6 +941,25 @@ impl Store {
         }
         keys.sort_unstable();
         Ok(keys)
+    }
+
+    /// The names in the root that are a site base. The rest is not ours: a volume has a `lost+found`.
+    fn bases(&self) -> Result<Vec<String>, StorageError> {
+        let names = self.root.names()?.into_iter();
+        let bases = names.filter_map(|(name, _)| name.into_string().ok());
+        Ok(bases
+            .filter(|base| SiteKey::new(base, "x").is_ok())
+            .collect())
+    }
+
+    /// Notes on the disk what happened to any site and to the drafts.
+    fn sync_sites(&self) -> Result<(), StorageError> {
+        for base in self.bases()? {
+            if let Some(folder) = self.root.directory(&base)? {
+                folder.sync()?;
+            }
+        }
+        self.drafts.sync()
     }
 
     // ---- cleaning up ----
@@ -811,34 +984,63 @@ impl Store {
         result
     }
 
-    /// Settles interrupted publishes and throws replaced versions away.
+    /// Settles interrupted publishes and throws replaced versions away. Goes on after an error and returns the first
+    /// one.
     fn recover(&self, switch: &MutexGuard<'_, ()>) -> Result<(), StorageError> {
-        self.settle(switch)?;
-        for (name, kind) in self.drafts.names()? {
-            if kind == Kind::Folder
-                && let Some(folder) = self.drafts.folder(&name)?
-                && folder.is_marked()?
-            {
-                drop(folder);
-                self.discard_folder(&self.drafts, &name, true)?;
-            }
-        }
-        Ok(())
+        let settled = self.settle(switch);
+        settled.and(self.clear_replaced())
     }
 
+    /// Whether the version that a publish replaced stands in the place of the draft `id`.
+    fn is_replaced(&self, id: impl AsRef<OsStr>) -> Result<bool, StorageError> {
+        let folder = self.drafts.directory(id)?;
+        folder.map_or(Ok(false), |folder| folder.is_marked())
+    }
+
+    /// Throws away the versions that stand in the place of the draft that replaced them. The caller holds `switch`.
+    fn clear_replaced(&self) -> Result<(), StorageError> {
+        let mut result = Ok(());
+        let mut replaced = Vec::new();
+        for (name, _) in self.drafts.names()? {
+            match self.is_replaced(&name) {
+                Ok(true) => replaced.push(name),
+                Ok(false) => {}
+                Err(error) => result = result.and(Err(error)),
+            }
+        }
+        if replaced.is_empty() {
+            return result;
+        }
+        // The publish did not get to it, or it failed there. Which site it was nobody knows any more.
+        self.sync_sites()?;
+        for name in replaced {
+            result = result.and(self.discard_folder(&self.drafts, &name, true));
+        }
+        result
+    }
+
+    /// Clears everything away that it can, and returns the first error after that.
     fn sweep(&self) -> Result<(), StorageError> {
         self.forget_unused();
-        self.recover(&lock(&self.switch))?;
+        let recovered = self.recover(&lock(&self.switch));
+        let parts = self.clear_parts();
+        let emptied = self.empty_trash();
+        recovered.and(parts).and(emptied)
+    }
+
+    /// Throws away the parts of uploads that have ended.
+    fn clear_parts(&self) -> Result<(), StorageError> {
+        let mut result = Ok(());
         for (name, _) in self.parts.names()? {
             let active = name
                 .to_str()
                 .is_some_and(|name| lock(&self.active).contains(name));
             // One that is not active any more was stored or deleted already, or its deletion failed.
             if !active && self.parts.kind(&name)?.is_some() {
-                self.discard_folder(&self.parts, &name, false)?;
+                result = result.and(self.discard_folder(&self.parts, &name, false));
             }
         }
-        self.empty_trash()
+        result
     }
 
     /// Deletes the trash, except what still rests. Goes on after an error and returns the first one. The caller

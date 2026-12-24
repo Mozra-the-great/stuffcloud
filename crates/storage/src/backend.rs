@@ -69,13 +69,17 @@ pub struct Published {
 /// - An operation that returned `Ok` survives a crash of the process and of the machine.
 /// - An operation that failed, was dropped halfway or was cut off by a crash changed nothing or
 ///   everything. For the ones that move a tree the draft tells which: **while the draft exists, the publish
-///   has not happened** (and the unpublish has).
+///   has not happened** (and the unpublish has). It cannot be turned round: a draft that was never made is missing
+///   as well, so the caller has to know that it had come to the publish (ADR 0049, second addendum).
+/// - A call that is repeated after an error and answers that its work is done says so only when that lasts, like
+///   `Ok`.
 /// - A reader of a site sees one whole version, the old or the new one.
 /// - A limit is checked before the byte that exceeds it is written.
 pub trait StorageBackend: Send + Sync {
     /// Starts an empty draft.
     ///
-    /// Errors: [`StorageError::DraftExists`].
+    /// Errors: [`StorageError::DraftExists`]; [`StorageError::Foreign`] while an earlier publish under this id
+    /// cannot be settled.
     fn create<'a>(&'a self, draft: &'a DraftId) -> BoxFuture<'a, ()>;
 
     /// Stores `source` as the file `path` of a draft and returns its size. A file that is there is
@@ -107,8 +111,8 @@ pub trait StorageBackend: Send + Sync {
     /// Makes the draft the site, in one step, instead of what was served there. The draft is gone
     /// afterwards. Of two publishes of one site at once, the later one stays, whole.
     ///
-    /// Errors: [`StorageError::DraftNotFound`], [`StorageError::Limit`] and [`StorageError::Foreign`]; the site
-    /// and the draft stay as they are.
+    /// Errors: [`StorageError::DraftNotFound`] (a repeated call after an error that gets it has already done its
+    /// work), [`StorageError::Limit`] and [`StorageError::Foreign`]; the site and the draft stay as they are.
     fn publish<'a>(
         &'a self,
         draft: &'a DraftId,
@@ -164,8 +168,8 @@ pub trait StorageBackend: Send + Sync {
     /// [`drafts`](Self::drafts) hold here all the more, because a removed site does not come back.
     fn sites(&self) -> BoxFuture<'_, Vec<SiteKey>>;
 
-    /// Deletes what replaced and removed sites and interrupted operations left behind, and reports what
-    /// cannot be deleted. Safe at any time; has to run regularly, because the files of a replaced site stay for a
+    /// Deletes what replaced and removed sites and interrupted operations left behind, all that it can, and
+    /// returns the first error after that. Safe at any time; has to run regularly, because the files of a replaced site stay for a
     /// moment, and because what is remembered about a draft goes here when nobody uses it any more.
     fn sweep(&self) -> BoxFuture<'_, ()>;
 }

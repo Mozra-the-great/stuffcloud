@@ -43,7 +43,8 @@ pub enum StorageError {
     /// Somebody else put it there.
     #[error("the store holds something that stuffcloud did not put there")]
     Foreign {
-        /// Its path inside the tree, or its name.
+        /// Its path inside the tree. When it stands in the place of a site, `<site base>/<name>`, or `<site base>`
+        /// when it stands in the place of all sites of that base. Otherwise its name.
         path: String,
     },
     /// Another process uses this store.

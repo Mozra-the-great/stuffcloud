@@ -209,9 +209,10 @@ async fn a_link_instead_of_a_site_or_a_site_base_leads_nowhere() {
 
     fs::create_dir(world.store.join("example.com")).unwrap();
     symlink(world.outside.join("inner"), world.live()).unwrap();
-    is_foreign(backend.publish(&id, &key, Limits::NONE).await, "site");
-    is_foreign(backend.usage(&Tree::Site(key.clone())).await, "site");
-    is_foreign(backend.unpublish(&key, &draft()).await, "site");
+    let place = "example.com/site";
+    is_foreign(backend.publish(&id, &key, Limits::NONE).await, place);
+    is_foreign(backend.usage(&Tree::Site(key.clone())).await, place);
+    is_foreign(backend.unpublish(&key, &draft()).await, place);
     assert!(backend.sites().await.unwrap().is_empty());
     // Removing it takes the link away.
     backend.remove(&key).await.unwrap();
@@ -219,7 +220,7 @@ async fn a_link_instead_of_a_site_or_a_site_base_leads_nowhere() {
     assert!(fs::symlink_metadata(world.live()).is_err());
 
     fs::write(world.live(), "a file").unwrap();
-    is_foreign(backend.publish(&id, &key, Limits::NONE).await, "site");
+    is_foreign(backend.publish(&id, &key, Limits::NONE).await, place);
     backend.remove(&key).await.unwrap();
     let _done = backend.publish(&id, &key, Limits::NONE).await.unwrap();
     world.assert_outside_is_untouched();

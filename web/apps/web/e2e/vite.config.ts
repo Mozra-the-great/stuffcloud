@@ -1,5 +1,6 @@
 import { resolve } from 'node:path';
 import { defineConfig, mergeConfig } from 'vite';
+import { appHeaders } from '../scripts/app-headers.ts';
 import base from '../vite.config.ts';
 import { E2E_DIST } from './paths.ts';
 
@@ -18,6 +19,8 @@ export default mergeConfig(
         },
       ],
     },
+    // The suite runs under the header set that Caddy sends with the app (docs/security/hosting.md, section 6.5).
+    preview: { headers: { ...appHeaders() } },
     build: { outDir: E2E_DIST, emptyOutDir: true },
   }),
 );

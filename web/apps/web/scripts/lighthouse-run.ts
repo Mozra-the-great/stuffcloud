@@ -45,6 +45,12 @@ const CHROME_FLAGS = [
   '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost',
 ] as const;
 
+// Where a run starts instead of `about:blank`: an address of the same server that answers 404 with a line of text and the
+// header set of the app, and loads nothing. The app sends `Cross-Origin-Opener-Policy: same-origin`, so on the way from
+// `about:blank` Chrome swaps the renderer process, and the trace now and then misses the start of the navigation in the new
+// one (NO_NAVSTART, no performance score). From a page with the same policy and origin there is no swap (docs/PERFORMANCE.md).
+const START_PATH = 'assets/start';
+
 function categoryScore(
   categories: Readonly<Record<string, { readonly score: number | null } | undefined>>,
   category: LighthouseCategory,
@@ -66,6 +72,7 @@ async function runOnce(url: string, index: number, reports: string): Promise<Run
       onlyCategories: [...LIGHTHOUSE_CATEGORIES],
       formFactor: 'mobile',
       throttlingMethod: 'simulate',
+      blankPage: new URL(START_PATH, url).href,
     });
     if (result === undefined) {
       throw new Error('Lighthouse returned no result');

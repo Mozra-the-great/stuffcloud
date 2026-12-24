@@ -17,6 +17,9 @@
 	persist_config off
 }
 
+# What stuffcloud serves and with which headers: generated, the same for every deployment (ADR 0049).
+import serving.caddy
+
 (headers_common) {
 	header {
 		X-Content-Type-Options nosniff
@@ -55,9 +58,8 @@ http://127.0.0.1:8081 {
 
 # ── LAN listener ──────────────────────────────────────────────────────────────────────────
 
-# The app: the static web build, with the index fallback for deep links (ADR 0011 decision 3).
+# The app.
 http://{$STUFFCLOUD_APP_HOST}:8080 {
-	import headers_common
 	import echo_cookie
 
 	# Sets a host-only cookie on this origin; the site origin must never receive it.
@@ -68,42 +70,8 @@ http://{$STUFFCLOUD_APP_HOST}:8080 {
 		respond "A host-only cookie was set on {host}. Open /__dev/echo-cookie here and on a site origin to compare." 200
 	}
 
-	# The API (A-01): `app` answers every path below /api/ with JSON or RFC 9457 problem
-	# documents. Its probes and metrics (/healthz, /readyz, /metrics) are not routed from here.
-	handle /api/* {
-		reverse_proxy app:8000
-	}
-
-	handle {
-		root * /srv/app
-		encode zstd gzip
-
-		# Hashed build output: cache for good, and never fall back to the index (a missing
-		# asset is a 404, not a page of HTML).
-		@assets path /assets/*
-		handle @assets {
-			header Cache-Control "public, max-age=31536000, immutable"
-			file_server
-		}
-
-		# The offline service worker (ADR 0017): a fixed name at the root, so that its scope is the
-		# whole app. Never cached for long (the browser checks it for updates, and `no-cache` makes
-		# every cache in between ask the server too) and never the index fallback: a missing worker
-		# is a 404, which the app ignores.
-		@worker path /sw.js
-		handle @worker {
-			header Cache-Control no-cache
-			file_server
-		}
-
-		# Everything else is a route of the single-page app. (`try_files` takes no matcher of its
-		# own, hence the handle blocks.)
-		handle {
-			header Cache-Control no-cache
-			try_files {path} /index.html
-			file_server
-		}
-	}
+	# The page, its assets, the service worker and the API, with the headers of the app.
+	import stuffcloud_app /srv/app app:8000
 }
 
 # Mail catcher (Mailpit). SMTP is reachable as mailpit:1025 inside the stack.

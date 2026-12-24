@@ -248,6 +248,26 @@ describe('refreshCsrfToken', () => {
     }
   });
 
+  it('says which token was refused, so that the session can be compared', async () => {
+    for (const [sent, asked] of [
+      ['old', 'old'],
+      [undefined, undefined],
+    ] as const) {
+      const refusedTokens: (string | undefined)[] = [];
+      const client = createApiClient<WritePaths>({
+        baseUrl: 'https://stuff.example',
+        fetch: scripted([refused(MISMATCH)], []),
+        csrfToken: (): string | undefined => sent,
+        refreshCsrfToken: (token): Promise<undefined> => {
+          refusedTokens.push(token);
+          return Promise.resolve(undefined);
+        },
+      });
+      await client.DELETE('/thing');
+      expect(refusedTokens).toEqual([asked]);
+    }
+  });
+
   it('returns the refusal when there is no fresh token', async () => {
     const seen: Seen[] = [];
     const client = clientWith([refused(MISMATCH)], seen, () => Promise.resolve(undefined));

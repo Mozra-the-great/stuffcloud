@@ -904,16 +904,20 @@ async fn a_deleted_account_comes_back_only_as_a_new_one() {
     assert_eq!(flows.len(), [0, 1, 1]);
 
     // An admin without a password is not the one who has to stay; the one with a password is.
-    let delete = async |browser: &Browser, query: &str| {
+    let delete = async |browser: &Browser, query: &str, tag: Option<&str>| {
         let path = format!("/api/v1/account{query}");
-        let headers = browser.write_headers();
+        let mut headers = browser.write_headers();
+        headers.extend(tag.map(|tag| ("if-match".to_owned(), tag.to_owned())));
         sso.app.call(Method::DELETE, &path, &headers, None).await
     };
     let root = sso.app.session_for(sso.admin.session.user.id);
-    delete(&root, "").await.assert_problem(409, "last-admin");
-    assert_eq!(delete(&browser, "?dry_run=true").await.status, 200);
+    delete(&root, "?dry_run=true", None)
+        .await
+        .assert_problem(409, "last-admin");
+    let asked = delete(&browser, "?dry_run=true", None).await;
+    assert_eq!(asked.status, 200);
     assert_eq!(flows.len(), [0, 1, 1]);
-    let gone = delete(&browser, "").await;
+    let gone = delete(&browser, "", asked.header("etag")).await;
     assert_eq!(gone.status, 200, "{}", gone.text());
     assert_eq!(gone.json()["deleted"]["identities"], 1);
     assert_eq!(gone.json()["deleted"]["password"], false);

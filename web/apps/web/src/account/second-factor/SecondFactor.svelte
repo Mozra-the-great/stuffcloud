@@ -177,13 +177,15 @@
         say('factor.lastFactor');
         await backToOverview();
         return;
-      case 'signed-out':
+      case 'signed-out': {
+        const before = login;
         // Another tab may have renewed the session: then the overview is back, and the visitor can try again.
         await backToOverview('factor.signedOut');
-        if (!unreachable) {
+        if (!unreachable && login === before) {
           say('factor.again');
         }
         return;
+      }
       case 'unreachable':
         say(LOST[action]);
         await backToOverview('factor.signedOut');

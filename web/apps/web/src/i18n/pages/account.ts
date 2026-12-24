@@ -64,6 +64,10 @@ export const en = {
   },
   'account.noSession':
     'This browser was signed out already, so your other sessions were not ended. Sign in to end them.',
+  'account.replaced':
+    'Somebody signed in as {login} in another tab. This browser is signed in as {login} now, no longer as {before}.',
+  'account.replacedNothing':
+    'Nothing was changed: somebody signed in as {login} in another tab. This browser is signed in as {login} now, no longer as {before}.',
   'account.signOutUnreachable': 'The server does not answer. You may still be signed in.',
   'account.signOutRefused': 'The server refused the request. You are still signed in.',
   'login.forgot': 'Forgot your password?',
@@ -288,6 +292,10 @@ export const de: Readonly<Record<keyof typeof en, Message>> = {
   },
   'account.noSession':
     'Dieser Browser war schon abgemeldet, deine anderen Sitzungen wurden deshalb nicht beendet. Melde dich an, um sie zu beenden.',
+  'account.replaced':
+    'In einem anderen Tab hat sich jemand als {login} angemeldet. Dieser Browser ist jetzt als {login} angemeldet, nicht mehr als {before}.',
+  'account.replacedNothing':
+    'Es wurde nichts geändert: In einem anderen Tab hat sich jemand als {login} angemeldet. Dieser Browser ist jetzt als {login} angemeldet, nicht mehr als {before}.',
   'account.signOutUnreachable': 'Der Server antwortet nicht. Du bist vielleicht noch angemeldet.',
   'account.signOutRefused': 'Der Server hat die Anfrage abgelehnt. Du bist noch angemeldet.',
   'login.forgot': 'Passwort vergessen?',

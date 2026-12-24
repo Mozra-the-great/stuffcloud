@@ -11,7 +11,7 @@ page, with the export and with what is left after a deletion.
 |---|---|---|
 | Copy of the data | the owner | `POST /api/v1/account/export`, after confirming the session |
 | | the operator, for somebody who asks by mail | `stuffcloud-app user export <login>` |
-| Deletion | the owner | `DELETE /api/v1/account`, after confirming the session; `?dry_run=true` says what goes |
+| Deletion | the owner | `DELETE /api/v1/account`, after confirming the session; `?dry_run=true` says what goes and gives the `etag` that the deletion needs as `If-Match`, so that it hits this account only |
 | | an admin | `DELETE /api/v1/admin/users/{login}`, the same way |
 | | the operator | `stuffcloud-app user delete <login> [--dry-run]` |
 
@@ -41,7 +41,7 @@ answer names those to look at.
 | `invitations` | the hash of the link; the address it is for | used, or its end (30 days at most) | gone: those the account made and those for its address, whoever made them; only an admin sees in the answer that others had made some |
 | `sign_in_changes` | the last five changes of each kind to the ways to log in | newer ones | gone |
 | `sites` | address and visibility of its sites, whether it chose the name, times | the site is deleted | gone |
-| `site_name_holds` | the chosen names of its deleted sites, kept for it alone | 90 days after the site | the name stays to its end, without the account: nobody can take the address over |
+| `site_name_holds` | the chosen names of its deleted sites, kept for it alone | 90 days after the site | the name stays to its end, without the account: nobody can take the address over; the answer counts these names (`held_names`) |
 | `zone_hosters` | the zones that name it among those who may host | taken from the list | gone |
 | `audit_log` | what was done and when, with the number of the account | 365 days (`STUFFCLOUD_AUDIT_RETENTION_DAYS`, 90 to 3650) | stays until then; the number leads to nobody any more |
 | `instance_state` | nothing | | |

@@ -76,6 +76,7 @@ use crate::auth::{
     USER_KIND, User, audit, audit_role, end_all, read_user, token_actor, touch_due, user_from,
 };
 use crate::sign_in_changes::record as record_change;
+use crate::sites::delete_sites_of;
 use crate::store::{Change, Preconditions, WriteContext, etag_for, finish};
 use crate::{Database, DbError, TokenHash, without_waiting};
 
@@ -1595,6 +1596,10 @@ impl Database {
                     ..old.clone()
                 };
                 woken = woken_tokens(&tx, old, &current, ctx.now)?;
+                for token in &woken {
+                    let id = token.id.to_string();
+                    audit(&tx, ctx.now, actor, "token.woken", TOKEN_KIND, &id)?;
+                }
                 if !woken.is_empty()
                     && let Some(person) = self.person_acting(&tx)?
                 {
@@ -1617,7 +1622,7 @@ impl Database {
         })
     }
 
-    /// Deletes a service account and with it every token it holds.
+    /// Deletes a service account and with it every token it holds and every site it owns.
     ///
     /// # Errors
     ///
@@ -1641,6 +1646,7 @@ impl Database {
         // Its tokens, and what they made for other accounts, are revoked and audited one by one
         // before the account goes.
         let _revoked = revoke_account_tokens(&tx, account.id, actor, ctx.now)?;
+        delete_sites_of(&tx, account.id, ctx)?;
         let _rows = tx.execute("DELETE FROM users WHERE id = ?1", [account.id])?;
         audit(
             &tx,

@@ -68,6 +68,7 @@ rounded up to a whole KiB (a budget of 0 stays 0: a tool without a worker that g
 | Page                                                   | Measured (KiB gzip) | Budget (KiB) |
 | ------------------------------------------------------ | ------------------- | ------------ |
 | `/account/tokens` (`src/account/tokens/Tokens.svelte`) | 53.26               | 62           |
+| `/account/data` (`src/account/data/Data.svelte`)       | 52.07               | 60           |
 
 The page of the own API tokens (#418) is the first page with a budget of its own, set by the same rule. Most of it is shared with the
 other account pages and the admin area (kern's table and form parts, the API client). A new page may get an entry in `pages`; a page

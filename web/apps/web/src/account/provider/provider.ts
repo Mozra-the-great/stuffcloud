@@ -44,7 +44,7 @@ export type BeginResult = Leave | ProviderTrouble | Failure;
 
 /** Begins a sign-in: the address at the provider to go to. */
 export async function beginSignIn(session: SessionStore): Promise<BeginResult> {
-  const reply = await session.write((client, token) =>
+  const reply = await session.writeAsAnybody((client, token) =>
     // Stryker disable next-line ObjectLiteral: the client's middleware sets the same header (see `tokenParams`), and there is no other parameter
     client.POST('/api/v1/auth/oidc/options', { params: tokenParams(token) }),
   );
@@ -121,7 +121,7 @@ export async function finishSignIn(
   session: SessionStore,
   answer: components['schemas']['ProviderAnswer'],
 ): Promise<FinishResult> {
-  const reply = await session.write((client, token) =>
+  const reply = await session.writeAsAnybody((client, token) =>
     client.POST('/api/v1/auth/oidc', { params: tokenParams(token), body: answer }),
   );
   if (session.adopt(reply?.data)) {
@@ -199,7 +199,7 @@ export async function chooseName(
   ticket: string,
   login: string,
 ): Promise<NameResult> {
-  const reply = await session.write((client, token) =>
+  const reply = await session.writeAsAnybody((client, token) =>
     client.POST('/api/v1/auth/oidc/account', {
       params: tokenParams(token),
       body: { ticket, login },

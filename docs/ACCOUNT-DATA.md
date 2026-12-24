@@ -11,7 +11,7 @@ page, with the export and with what is left after a deletion.
 |---|---|---|
 | Copy of the data | the owner | `POST /api/v1/account/export`, after confirming the session |
 | | the operator, for somebody who asks by mail | `stuffcloud-app user export <login>` |
-| Deletion | the owner | `DELETE /api/v1/account`, after confirming the session; `?dry_run=true` says what goes |
+| Deletion | the owner | `DELETE /api/v1/account`, after confirming the session; `?dry_run=true` says what goes and gives the `etag` that the deletion needs as `If-Match`, so that it hits this account only |
 | | an admin | `DELETE /api/v1/admin/users/{login}`, the same way |
 | | the operator | `stuffcloud-app user delete <login> [--dry-run]` |
 
@@ -40,12 +40,17 @@ answer names those to look at.
 | `password_resets` | the hash of the link | used, or 60 minutes | gone, also those an admin made for others |
 | `invitations` | the hash of the link; the address it is for | used, or its end (30 days at most) | gone: those the account made and those for its address, whoever made them; only an admin sees in the answer that others had made some |
 | `sign_in_changes` | the last five changes of each kind to the ways to log in | newer ones | gone |
+| `sites` | address and visibility of its sites, whether it chose the name, times | the site is deleted | gone |
+| `site_name_holds` | the chosen names of its deleted sites, kept for it alone | 90 days after the site | the name stays to its end, without the account: nobody can take the address over; the answer counts these names (`held_names`) |
+| `zone_hosters` | the zones that name it among those who may host | taken from the list | gone |
 | `audit_log` | what was done and when, with the number of the account | 365 days (`STUFFCLOUD_AUDIT_RETENTION_DAYS`, 90 to 3650) | stays until then; the number leads to nobody any more |
 | `instance_state` | nothing | | |
 | `plain_text_traces` | nothing | | |
 | `resources` | nothing; the settings of the instance | | |
 | `schema_migrations` | nothing | | |
 | `secrets` | nothing; secrets of the settings, encrypted | | |
+| `zone_reserved_names` | nothing | | |
+| `zones` | nothing; the settings of the zones | | |
 
 What is over is removed every 10 minutes.
 
@@ -60,7 +65,7 @@ What is over is removed every 10 minutes.
 | Memory of the app | open passkey sign-ins, set-ups and confirmations: a random number, and the account where it is known | 5 minutes, used, or the deletion |
 | Memory of the app | when a failed login or a refused request of the account was last written to the audit log; the pace of each API token. Numbers only | they mean nothing after a minute, and go when the table needs the place, or with a restart |
 | Memory of the app | hash of the address of a deleted account, so that nobody can have mails sent to it again and again | 24 hours |
-| The last mail | says that the account was deleted; its address is only in memory after the deletion | delivered, or 22 minutes |
+| The last mail | says that the account was deleted and, when there are some to look at, that service accounts stay; its address is only in memory after the deletion | delivered, or 22 minutes |
 | Free space of the database file, write-ahead log | old pages | rewritten about 10 minutes after a deletion while the app runs, or 10 minutes after its next start. The file is rebuilt at most once an hour, so it is up to about 70 minutes when another account was deleted shortly before. Later while another program reads the database (the app warns in its log) or when the rebuild fails, for example on a full disk |
 | A temporary file next to the database | a copy of the database while it is rebuilt | seconds; on Linux it has no name, so a crash leaves none |
 | The disk below | the file system and an SSD can keep old blocks | nothing the app can do: encrypt the disk |

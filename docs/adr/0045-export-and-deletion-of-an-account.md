@@ -104,3 +104,42 @@ that began before a deletion makes an address known, whoever's it is: which acco
 next login makes up for it. The limit for the host command under "What remains" stays.
 
 **The `ETag` of a service account** contains its number too, as that of a person does (decision 9).
+
+## Addendum: what the last mail says about service accounts (2026-12-24, #445)
+
+Somebody in the session of an admin can make or wake a token of a service account and delete the admin at once. The token stays, and the
+notice about it went with the account before it was sent. The last mail said "with everything stored about it", and only the answer to the
+deletion, which the intruder reads, named the service accounts.
+
+- **The last mail (decision 10) says that service accounts and their API tokens stay** and that an admin should look at them. It says so when
+  the answer names some (`service_accounts_to_check`), and when a notice about a token of a service account was still to be sent: that token may
+  do no more than the role `user` allows, and its account is then not in the answer. The mail gives no names, because somebody else may
+  read the mailbox.
+- **So does a deletion by an admin.** The one who deletes may be the intruder, and the notice is lost the same way.
+- **The server log warns** in both cases, also when the account had no address or no mail goes out, with a number and no name.
+- **The host command needs neither.** The operator reads the answer on the machine itself, with the names. It sends no mail, as before.
+- *Sending the notice after the deletion* was weighed: it would keep the address and the name of a deleted account for up to an hour. Rejected.
+
+## Addendum: which account is deleted (2026-12-24, #453)
+
+`DELETE /api/v1/account` names nobody in its path: it deletes the account of the session. All tabs of a browser share one session, so
+between the question "delete alice?" and the confirmation another tab can sign in as bob. The browser client repeated a write whose CSRF token
+was refused with the token of the session there is now, and bob was deleted if he had signed in within the last five minutes. Two locks now, each
+enough on its own:
+
+- **The request says which account it means.** The dry run answers with the `ETag` of the account, also as `etag` in the body,
+  because a proxy that compresses may change the header. The deletion needs it as `If-Match`: without it, or with `*`, `428`
+  (`precondition-required`); a tag of another account, `412`. Nothing is deleted or signed out then. No other resource requires
+  `If-Match`: they have their key in the path, here the tag is the key.
+- **The client does not repeat a write for another account** ([ADR 0028](0028-session-in-the-browser.md), addendum). This covers every
+  other write too, which the server cannot tell apart.
+
+**The tag is the one of the account in the admin area**: its number, login name, role and state. So it differs between two accounts that
+are the same in everything else, and between an account and a later one with its name.
+
+**It does not change with what goes along.** Sessions, links and tokens end by themselves and a login elsewhere adds a row, so
+a tag of all that would refuse deletions for reasons nobody can see. The person wants everything gone, and what came since the question is
+theirs as well. Another role or state does change it: an admin who goes leaves service accounts to look at, so the question is a different one.
+The page then asks anew, with the list of now.
+
+**The host command** names the account by its login name and needs no tag. So does an admin over the API, where `If-Match` stays optional.

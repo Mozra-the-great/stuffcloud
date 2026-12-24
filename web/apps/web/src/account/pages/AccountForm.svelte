@@ -11,6 +11,8 @@
     working: string;
     /** A second button that sends the same form to another end (a preview). */
     other?: string | undefined;
+    /** Whether it takes something away; the button says so. */
+    danger?: boolean;
     /** Checks what was typed before anything is sent; the name of the first field to correct. */
     check: () => string | undefined;
     /** Sends it (`other`: with the second button); the name of the field to go on in, when the server did not take one. */
@@ -18,7 +20,16 @@
     children: Snippet;
   }
 
-  let { labelledby, submit, working, other, check, send, children }: Props = $props();
+  let {
+    labelledby,
+    submit,
+    working,
+    other,
+    danger = false,
+    check,
+    send,
+    children,
+  }: Props = $props();
 
   let form: HTMLFormElement | undefined = $state();
   let busy = $state(false);
@@ -65,6 +76,7 @@
   <div>
     <Button
       type="submit"
+      variant={danger ? 'danger' : 'primary'}
       loading={busy && !viaOther}
       disabled={busy && viaOther}
       loadingLabel={working}

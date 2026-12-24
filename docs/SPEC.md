@@ -151,7 +151,8 @@ configuration, and every example uses the RFC 2606 names (`example.com`, `exampl
   zone is a DNS zone the operator controls, for example `example.com`.
 - Optional **sub-level** per zone: one label (for example `web`), so sites are
   `<name>.web.example.com` while the rest of the domain stays untouched. The *site base* is
-  `<zone>` or `<sub-level>.<zone>`; the site base itself is never a site.
+  `<zone>` or `<sub-level>.<zone>`; the site base itself is never a site. No two zones have the same. A domain has at
+  least two labels, and at most 189 characters with the sub-level, so that every name fits in front (ADR 0047).
 - Per-zone settings (each has a default; none is a special case in code):
 
   | Setting | Default | Meaning |
@@ -191,7 +192,8 @@ configuration, and every example uses the RFC 2606 names (`example.com`, `exampl
   `openpgpkey`, ...), the instance-wide list (admin settings), the zone's own list, and the
   app address's label when the app lies inside that site base.
 - The label of another zone's site base is reserved in the same way when that base lies inside
-  this one. A chosen name that was deleted stays reserved for its last owner for 90 days.
+  this one. A chosen name that was deleted stays reserved for its last owner for 90 days, also when the zone is deleted
+  and made again; without the account nobody can take it until then (ADR 0047).
 - A name is unique per site base. Each site is its own origin.
 
 ### 5.4 Listeners, split-horizon DNS and the tunnel
@@ -357,12 +359,12 @@ Authentication
   recovery codes are renewed, or the password is changed or reset, or when a session (or the operator) makes an API token or gives one a new secret, more scopes or a later end, the owner gets a mail in German and English (at most
   three per kind and hour, no secret, nothing that acts), and the account page lists the last ones, with or without
   mail (`GET /api/v1/account/sign-in-changes`; `stuffcloud-app sign-in-changes <login>` on the host). The change never waits for the mail, and a mail that waits for a retry holds up nobody else's.
-- **OIDC** (A-06, ADR 0043, set-up in `docs/OIDC.md`; the web pages follow), generic, with **authentik as the primary and
+- **OIDC** (A-06, ADR 0043, set-up in `docs/OIDC.md`; the login page and `/login/oidc` are built, the account page for linking and the settings page follow), generic, with **authentik as the primary and
   only tested provider**. Authorization code with PKCE; a person is issuer and subject, never an e-mail address or a name; ID
   tokens signed with RS256 or ES256; every endpoint on the origin of the issuer. In the homelab OIDC is the preferred login.
   Roles can come from group claims (configurable mapping, e.g. `stuffcloud-admins` -> admin), set at every login through
   the provider. Local accounts stay available, and one usable local admin always remains. Every login that fails is the same `401`,
-  a provider that does not work is `503`; the open logins and the requests to the provider are bounded.
+  a provider that does not work, or does not take our client secret, is `503` and never counts as a wrong password (#448); the open logins and the requests to the provider are bounded.
   `GET /api/v1/features` names the button (`oidc`); `stuffcloud-app identity list|unlink` works on the host.
 - Sign-up mode (settings group `signup`, default `invite-only`): `open`, `invite-only` (an admin
   invitation, single use, 1 to 720 hours, optionally for one e-mail address), or `oidc-only` (no
@@ -437,6 +439,11 @@ Authentication
   offers only the rights the role can give; the server decides. Before something is taken away a dry run says which tokens go
   with it, also those of other accounts. A secret is shown once, in the step that made it, and leaves with it. The admin area
   uses the same parts for the tokens of others, on the routes below `/api/v1/admin`.
+- Web page of the own data (#41, ADR 0045): `/account/data`, linked from the account page. It downloads the copy of the account and checks that it
+  is whole before the browser saves it; the page keeps nothing of it. Before the deletion a dry run shows what goes, the page adds what
+  stays (log, backups, remains in the file), and the login name is typed. The deletion names the account of that answer (`If-Match`), so it
+  never hits the one that somebody signed in to in another tab meanwhile (#453). The last usable admin gets the reason and the way to the
+  people. After a lost answer the session says what became of the account. The page of the people in the admin area deletes with the same step.
 - Admin area, part 1 (#39, #152): `/admin` leads to a page per settings group (`/admin/sign-up`, `/admin/mail`,
   `/admin/reserved-names`, `/admin/token-limits`, `/admin/season`) and to the stored secrets (`/admin/secrets`). Every write
   names the version the visitor has seen (`If-Match`, or `If-None-Match: *` for a group that was never written). When
@@ -638,7 +645,7 @@ Rate limits per IP (in memory, not persisted) and per account.
 `recovery_codes` (hashes), `sessions` (token and CSRF token as hashes, timestamps),
 `invitations` and `password_resets` (token hashes, expiry, single use),
 `api_tokens` (owner, name, scopes, expiry), `sites` (id, owner?, zone, name, kind, expires_at, visibility,
-password_hash?, burn_after_read, size_bytes, status), `site_files`, `pastes`
+password_hash?, burn_after_read, size_bytes, status), `site_name_holds` (chosen names of deleted sites), `site_files`, `pastes`
 (edit mode, token hash), `builder_projects`, `reports`, `blocklist`, `zones` (domain,
 sub-level?, enabled, hosting roles, anonymous allowed, public allowed, interstitial,
 DNS provider reference), `zone_reserved_names`, `zone_hosters` (allow-list of accounts),
@@ -719,10 +726,14 @@ configuration can be managed as code.
 - A zone resource carries the policy of section 5.2: `domain` (key), `sub_level`, `enabled`,
   `hosting_roles`, `hosting_accounts`, `anonymous_hosting`, `public_sites`, `reserved_names`,
   `interstitial`, `dns_provider` (a reference). The app address's label inside a site base is
-  derived and shown in `meta`.
+  derived and shown in `meta`, like the site bases of other zones inside this one. The routes are `/api/v1/zones` and
+  `/api/v1/zones/{domain}`, with `admin:zones:read` and `admin:zones:write`; no step-up, so automation can write them.
 - A write that would strand sites is refused with a problem detail listing them, so a plan
   shows it first: changing `sub_level` of a zone with sites, switching `public_sites` off
-  while public sites exist, reserving a name in use. Disabling a zone is allowed.
+  while public sites exist, reserving a name in use (in the zone or in the instance-wide list), a zone whose site base is
+  the address of a site or lies below one, and deleting a zone with sites. Disabling a zone is allowed.
+- `hosting_accounts` names existing accounts; `null` leaves the decision to the roles, an empty list lets nobody host. An
+  account that is deleted leaves the lists. The lists are sets: another order is no change.
 - A site's visibility is a field of the site resource and passes the same `core` policy as
   in the UI; anonymous sites stay internal (section 5.3).
 - Instance-wide settings (sign-up mode, OIDC, SMTP, quota defaults, tool toggles, reserved
@@ -755,7 +766,7 @@ configuration can be managed as code.
   token has a pace of 10 requests a second, up to 300 at once (429 beyond). Service accounts are
   `/api/v1/admin/service-accounts/{login}` (`admin:users:*`, the writable shape is the role; a `PUT` needs a step-up from a
   browser session like the write of a token, because a higher role wakes tokens, ADR 0046; the answer to a new role names
-  the tokens it revokes, `affected_tokens`, and those that get scopes back, `woken_tokens`);
+  the tokens it revokes, `affected_tokens`, and those that get scopes back, `woken_tokens`, each with an audit row `token.woken`);
   deleting one revokes its tokens. Persons are `/api/v1/admin/users/{login}` (ADR 0033; the writable
   shape is the role and the state; `PUT` never creates one, `DELETE` deletes the account with its data, ADR 0045).
 - Provenance (#299, ADR 0023 addendum): a token made by a token records it (`meta.issued_by`, the
@@ -795,7 +806,7 @@ configuration can be managed as code.
   operation with the API's JSON documents, and a test keeps them in step with the OpenAPI
   document; so do `user list|get|put` and `reset-link` for the accounts of persons and
   `settings get|put|delete <group>` for every settings group (A-09, ADR 0038; `put --managed <true|false>` for the mark of section
-  10.2), and `invitation list|create|revoke` for the invitations.
+  10.2), `zone list|get|put|delete` for the zones (H-02), and `invitation list|create|revoke` for the invitations.
 
 ### 10.6 Declarative configuration
 - A configuration file (`stuffcloud.yaml`, YAML or JSON, with a `version` field) lists the

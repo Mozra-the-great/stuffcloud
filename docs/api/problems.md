@@ -128,7 +128,8 @@ request (no `Authorization: Bearer` header; an `Authorization` header of another
 `detail` names the rule. Clients get the token from `GET /api/v1/auth/session` (field
 `csrf_token`; the response also sets the cookie) and send it on every write; the generated client
 does this when given the token, and with `refreshCsrfToken` repeats a write once with a fresh token
-when the detail says the token is missing, malformed or does not match. API clients that
+when the detail says the token is missing, malformed or does not match. The web app does not when the session
+belongs to another account by then: the write was not meant for that one. API clients that
 authenticate with a `Bearer` token in the `Authorization` header (A-08, #38) are not subject to
 these checks. Every refusal is counted in `stuffcloud_auth_rejections_total{reason}`.
 
@@ -154,6 +155,7 @@ when no enrolment is pending, and recovery codes when there is no second factor 
 A service account (`PUT /api/v1/admin/service-accounts/{login}`) whose login name a person has
 gets it too: a person never becomes a service account. So does a reset link for a disabled account
 (`POST /api/v1/admin/users/{login}/password-reset`): enable it first.
+A zone (`PUT /api/v1/zones/{domain}`) whose site base another zone already has gets it as well.
 The `detail` names the state and the way out.
 
 <a id="last-admin"></a>
@@ -236,6 +238,15 @@ The write keeps a stored secret (`{"stored": true}`) but changes a field that sa
 presented and how, for the SMTP password `host`, `port` or `security`. The `detail` names the fields. Send the secret
 again as a `value`, or use a `ref`: a stored secret is never sent to another server on its own.
 
+<a id="stranded-sites"></a>
+## stranded-sites (409)
+
+Sites are in the way of the change, and nothing was written: a name is to be reserved that a site has, or a zone is to
+change or go under its sites. `affected_sites` has the `total` and lists the first 100 with their address, zone,
+name, visibility and the `reason`: `sub_level` (the address of the site would change), `public_sites` (it is public, and the
+zone would allow none), `reserved_name`, `nested_zone` (a zone would take its address or lie below it), `zone_deleted`.
+Delete those sites or make them internal first. A dry run gives the same answer.
+
 <a id="method-not-allowed"></a>
 ## method-not-allowed (405)
 
@@ -247,6 +258,13 @@ The route exists but not with this method; the `Allow` header lists the methods 
 `If-Match` did not match the resource's current `ETag` (it changed since it was read, or it
 does not exist), or `If-None-Match: *` was sent for a resource that exists. Read it again and
 retry; the CLI exits with code 3.
+
+<a id="precondition-required"></a>
+## precondition-required (428)
+
+`DELETE /api/v1/account` without `If-Match`, or with `*`. The path does not say which account is meant, and the session of a
+browser can be another one than when its owner confirmed, so the request has to: ask with `?dry_run=true` first and send the
+`etag` of that answer. Nothing was deleted.
 
 <a id="payload-too-large"></a>
 ## payload-too-large (413)

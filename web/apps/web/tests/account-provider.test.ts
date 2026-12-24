@@ -124,6 +124,16 @@ describe('what the provider sent back', () => {
     expect(takeReturned()).toEqual({ kind: 'nothing' });
   });
 
+  it('is taken out by replacing the entry, with nothing of it in the title', () => {
+    const replaced: unknown[][] = [];
+    const win = {
+      location: { pathname: '/login/oidc', search: '?x=1' },
+      history: { state: { kept: true }, replaceState: (...args: unknown[]) => replaced.push(args) },
+    } as unknown as Window;
+    expect(takeReturned(win)).toEqual({ kind: 'nothing' });
+    expect(replaced).toEqual([[{ kept: true }, '', '/login/oidc']]);
+  });
+
   it('may have no issuer', () => {
     expect(at(`?code=c0de&state=${STATE}`)).toEqual({ kind: 'answer', answer: ANSWER });
   });
@@ -249,6 +259,7 @@ describe('choosing a login name', () => {
   });
 });
 
+<<<<<<< HEAD
 const BEGIN_LINK = 'POST /account/identities/options';
 const LINK = 'POST /account/identities';
 const BEGIN_STEP_UP = 'POST /auth/step-up/oidc/options';
@@ -405,5 +416,48 @@ describe('the linked accounts', () => {
     const { server, session } = setup();
     server.on(UNLINK, step);
     await expect(unlink(session, ITEM)).resolves.toEqual(expected);
+=======
+describe('a sign-in while somebody else has signed in in another tab', () => {
+  const address = 'https://id.example.com/authorize';
+  it.each([
+    [
+      'begins',
+      BEGIN,
+      json({ authorization_url: address }),
+      beginSignIn,
+      { kind: 'leave', address },
+    ],
+    [
+      'finishes',
+      FINISH,
+      signedIn(TOKENS.third),
+      (session: SessionStore) => finishSignIn(session, ANSWER),
+      { kind: 'signed-in' },
+    ],
+    [
+      'takes a name',
+      NAME,
+      signedIn(TOKENS.third),
+      (session: SessionStore) => chooseName(session, TICKET, 'alice-2'),
+      { kind: 'signed-in' },
+    ],
+  ] as const)('%s with their session', async (_name, operation, answer, send, expected) => {
+    const server = fakeServer();
+    const session = new SessionStore(ORIGIN, { fetch: server.fetch });
+    server.on(READ, signedIn(TOKENS.first));
+    await session.read();
+    server.on(
+      READ,
+      signedIn(TOKENS.second, { user: { login: 'bob', role: 'user', kind: 'person' } }),
+    );
+    server.on(
+      operation,
+      problem(403, 'csrf-rejected', {}, 'the CSRF token does not match'),
+      answer,
+    );
+    await expect(send(session)).resolves.toEqual(expected);
+    const sent = server.seen.filter((call) => call.operation === operation);
+    expect(sent.map(({ token }) => token)).toEqual([TOKENS.first, TOKENS.second]);
+>>>>>>> fix/deletion-of-the-right-account
   });
 });

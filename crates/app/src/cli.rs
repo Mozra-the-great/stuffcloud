@@ -66,6 +66,12 @@
 //!                            the settings groups (A-09, ADR 0038): `put` reads the document of the API
 //!                            from stdin, `delete` goes back to the defaults; `--managed` sets or
 //!                            clears the mark "managed as code" (ADR 0010 addendum)
+//! stuffcloud-app zone list
+//! stuffcloud-app zone get <domain>
+//! stuffcloud-app zone put <domain> [--managed <true|false>] [--dry-run] < document.json
+//! stuffcloud-app zone delete <domain> [--dry-run]
+//!                            the zones that sites are hosted on (H-02, ADR 0047): `put` reads the document of the
+//!                            API from stdin; a change that sites are in the way of is refused with their list
 //! stuffcloud-app user list [--search <text>] [--role <role>] [--state <active|disabled>]
 //!                          [--limit <n>] [--after <login>]
 //! stuffcloud-app user get <login>
@@ -92,7 +98,7 @@
 //!
 //! These host commands are the command line of this phase (ADR 0020 point 12, ADR 0023): they
 //! work on the database of the host, so they need a shell on it, and they cover every token,
-//! service-account, account, settings, audit log and passkey (but not the ceremonies, which need a browser) operation
+//! service-account, account, settings, zone, audit log and passkey (but not the ceremonies, which need a browser) operation
 //! of the API (tests keep them in step with the OpenAPI document).
 //! The `stuffcloud` client over the API (H-13, #57) takes them over.
 //!
@@ -131,11 +137,12 @@ use crate::password::{Blocklist, Passwords};
 use crate::problem::Problem;
 use crate::secrets::{KEY_FILE_VARIABLE, Stored, Vault, log_problems, protect_totp};
 use crate::state::{AppState, Clock, SystemClock};
+use crate::stranded::{AffectedSites, check_app_address};
 use crate::tokens::issued;
 use crate::tokens::{self, Grantor, Owner, TokenRequest, new_secret};
 use crate::{
     bootstrap, cli_audit, cli_identities, cli_invitations, cli_settings, cli_sign_in_changes,
-    cli_user, openapi, server, telemetry,
+    cli_user, cli_zones, openapi, server, telemetry,
 };
 
 /// Success.
@@ -148,7 +155,7 @@ pub const EXIT_USAGE: u8 = 2;
 /// How long the health check waits for a connection and an answer.
 pub const HEALTHCHECK_TIMEOUT: Duration = Duration::from_secs(3);
 
-const USAGE: &str = "usage: stuffcloud-app [serve | healthcheck | openapi | permissions | reset-link <login> | 2fa-status <login> | 2fa-reset <login> | sign-in-changes <login> | passkey list <login> | passkey get <login> <id> | passkey rename <login> <id> <name> [--dry-run] | passkey delete <login> <id> [--dry-run] | identity list <login> | identity unlink <login> <id> [--dry-run] | token list [<login>] | token get <login> <name> | token put <login> <name> [--scope <scope>]... [--expires <time>] [--dry-run] | token rotate <login> <name> [--dry-run] | token revoke <login> <name> [--dry-run] | token revoke-all <login> [--dry-run] | service-account list | service-account get <login> | service-account put <login> <role> [--dry-run] | service-account delete <login> [--dry-run] | user list [--search <text>] [--role <role>] [--state <state>] [--limit <n>] [--after <login>] | user get <login> | user put <login> <role> <state> [--dry-run] | user export <login> | user delete <login> [--dry-run] | user allow-reset-links <login> [--dry-run] | invitation list | invitation create [--email <address>] [--hours <n>] | invitation revoke <id> | audit list [--actor <actor>] [--action <action>] [--kind <kind>] [--key <key>] [--category <category>] [--from <time>] [--until <time>] [--limit <n>] [--after <id>] | settings get <group> | settings put <group> [--managed <true|false>] [--dry-run] < <document> | settings delete <group> [--dry-run] | secrets generate-key <id> | secrets status | secrets rewrap [--dry-run] | version]";
+const USAGE: &str = "usage: stuffcloud-app [serve | healthcheck | openapi | permissions | reset-link <login> | 2fa-status <login> | 2fa-reset <login> | sign-in-changes <login> | passkey list <login> | passkey get <login> <id> | passkey rename <login> <id> <name> [--dry-run] | passkey delete <login> <id> [--dry-run] | identity list <login> | identity unlink <login> <id> [--dry-run] | token list [<login>] | token get <login> <name> | token put <login> <name> [--scope <scope>]... [--expires <time>] [--dry-run] | token rotate <login> <name> [--dry-run] | token revoke <login> <name> [--dry-run] | token revoke-all <login> [--dry-run] | service-account list | service-account get <login> | service-account put <login> <role> [--dry-run] | service-account delete <login> [--dry-run] | user list [--search <text>] [--role <role>] [--state <state>] [--limit <n>] [--after <login>] | user get <login> | user put <login> <role> <state> [--dry-run] | user export <login> | user delete <login> [--dry-run] | user allow-reset-links <login> [--dry-run] | invitation list | invitation create [--email <address>] [--hours <n>] | invitation revoke <id> | audit list [--actor <actor>] [--action <action>] [--kind <kind>] [--key <key>] [--category <category>] [--from <time>] [--until <time>] [--limit <n>] [--after <id>] | settings get <group> | settings put <group> [--managed <true|false>] [--dry-run] < <document> | settings delete <group> [--dry-run] | zone list | zone get <domain> | zone put <domain> [--managed <true|false>] [--dry-run] < <document> | zone delete <domain> [--dry-run] | secrets generate-key <id> | secrets status | secrets rewrap [--dry-run] | version]";
 
 /// Runs the command given by `args` (without the program name).
 pub fn run<E: Environment + ?Sized>(
@@ -213,6 +220,12 @@ pub fn run<E: Environment + ?Sized>(
             out,
             err,
         ),
+        [command, rest @ ..] if command == "zone" => opened_command(
+            env,
+            |open| cli_zones::work(open, rest, &mut std::io::stdin()),
+            out,
+            err,
+        ),
         [command, action, login] if command == "user" && action == "export" => {
             // It writes itself, piece by piece: the audit rows of a year are too many for one text.
             finish_written(
@@ -271,7 +284,7 @@ fn arguments(args: &[String]) -> Option<Arguments> {
     Some(parsed)
 }
 
-/// A problem as one sentence for the operator, with every invalid field.
+/// A problem as one sentence for the operator, with every invalid field and every site in the way.
 pub(crate) fn problem_text(problem: &Problem) -> String {
     let body = problem.body();
     let mut text = format!("{} ({})", body.title, body.status);
@@ -282,6 +295,10 @@ pub(crate) fn problem_text(problem: &Problem) -> String {
     for error in body.errors {
         text.push_str("\n  ");
         text.push_str(&error.to_string());
+    }
+    for line in body.affected_sites.iter().flat_map(AffectedSites::lines) {
+        text.push_str("\n  ");
+        text.push_str(&line);
     }
     text
 }
@@ -981,6 +998,7 @@ pub fn start(config: &Config) -> Result<(), String> {
         clock.now_millis(),
     )
     .map_err(|error| error.to_string())?;
+    check_app_address(&db, config.app_url.origin().host())?;
     let purged = db
         .purge_expired_sessions(&config.session, clock.now_millis())
         .map_err(|error| format!("cannot purge expired sessions: {error}"))?;
@@ -1191,6 +1209,26 @@ mod tests {
         // The way back: the account is still there, and the command line makes it a new token.
         let login = Login::parse("automation").unwrap();
         assert!(db.service_account(&login).unwrap().is_some());
+    }
+
+    /// A new app address that a site already has.
+    #[test]
+    fn serve_refuses_the_address_of_a_site() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut config = config::from_env(
+            &MapEnvironment::default()
+                .with("STUFFCLOUD_APP_URL", "https://garden.example.org")
+                .with("STUFFCLOUD_DATA_DIR", dir.path().to_str().unwrap()),
+        )
+        .unwrap();
+        config.listen = "127.0.0.1:0".parse().unwrap();
+        let db = Database::open(&config.database_path()).unwrap();
+        let _ = db.migrate().unwrap();
+        crate::stranded::tests::with_a_site(&db);
+        assert!(
+            refusal(&config)
+                .starts_with("STUFFCLOUD_APP_URL: the host garden.example.org belongs to a site;")
+        );
     }
 
     /// The start itself revokes it, before anybody can connect, and a token file that was emptied

@@ -1,7 +1,11 @@
 import {
   ACCOUNT_PATH,
   ADMIN_PATH,
+<<<<<<< HEAD
   LINKS_PATH,
+=======
+  DATA_PATH,
+>>>>>>> fix/deletion-of-the-right-account
   LOGIN_PATH,
   PASSKEYS_PATH,
   PASSWORD_PATH,
@@ -69,6 +73,11 @@ export function buildRoutes(
         id: 'account-tokens',
         path: TOKENS_PATH,
         load: () => import('../account/tokens/Tokens.svelte'),
+      },
+      {
+        id: 'account-data',
+        path: DATA_PATH,
+        load: () => import('../account/data/Data.svelte'),
       },
       { id: 'admin', path: ADMIN_PATH, load: loadAdmin },
       { id: 'admin-page', path: `${ADMIN_PATH}/:page`, load: loadAdmin },

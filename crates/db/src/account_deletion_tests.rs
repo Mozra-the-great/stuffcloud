@@ -165,8 +165,12 @@ fn a_deletion_says_what_went() {
         recovery_codes: 1,
         identities: linked,
         sign_in_changes: 1,
+        sites: 1,
+        held_names: 1,
         service_accounts_to_check: Vec::new(),
+        service_token_untold: false,
     };
+    assert!(!expected.leaves_service_accounts());
     // A dry run says the same and changes nothing.
     assert_eq!(gone(delete(&db, WANDA, true)), expected);
     assert_eq!(db.audit_log().unwrap().len(), skip);
@@ -189,6 +193,7 @@ fn a_deletion_says_what_went() {
             "token.revoked token",
             "invitation.revoked invitation",
             "invitation.revoked invitation",
+            "deleted site",
             "user.deleted user",
         ]
     );
@@ -220,11 +225,12 @@ fn a_deletion_is_refused_for_nobody_a_service_account_and_an_old_tag() {
     assert_eq!(delete(&db, "nobody", false), PersonDeletion::NotFound);
     assert_eq!(delete(&db, "robot", false), PersonDeletion::ServiceAccount);
     assert_eq!(
-        db.delete_own_account(robot.id, &ctx(false)).unwrap(),
+        db.delete_own_account(robot.id, &NOBODY, &ctx(false))
+            .unwrap(),
         PersonDeletion::ServiceAccount
     );
     assert!(matches!(
-        db.delete_own_account(99, &ctx(false)),
+        db.delete_own_account(99, &NOBODY, &ctx(false)),
         Err(DbError::UnknownUser(99))
     ));
     let _wanda = fill(&db, WANDA, Role::User, 1);
@@ -262,13 +268,93 @@ fn a_deletion_is_refused_for_nobody_a_service_account_and_an_old_tag() {
     );
 }
 
+/// #453: the owner names the account by its tag, because the session of the browser can be another one by now.
+#[test]
+fn an_owner_deletes_only_the_account_of_the_tag() {
+    let (_dir, db) = db();
+    let _root = fill(&db, ROOT, Role::Admin, 100);
+    let wanda = fill(&db, WANDA, Role::User, 1);
+    let other = fill(&db, "other", Role::User, 50);
+    let tag_of = |name: &str| db.person(&login(name)).unwrap().unwrap().etag();
+    let own = |id: i64, tag: &str, dry_run: bool| {
+        let tagged = Preconditions {
+            if_match: Some(stuffcloud_core::etag::Condition::parse(&format!("\"{tag}\"")).unwrap()),
+            if_none_match: None,
+        };
+        db.delete_own_account(id, &tagged, &ctx(dry_run)).unwrap()
+    };
+    let (first, second) = (tag_of(WANDA), tag_of("other"));
+    let rows = db.audit_log().unwrap().len();
+    for dry_run in [true, false] {
+        assert_eq!(
+            own(other.id, &first, dry_run),
+            PersonDeletion::PreconditionFailed
+        );
+        assert_eq!(
+            own(wanda.id, &second, dry_run),
+            PersonDeletion::PreconditionFailed
+        );
+    }
+    assert_eq!(db.audit_log().unwrap().len(), rows);
+    assert_eq!(db.user(other.id).unwrap(), Some(other.clone()));
+    assert_eq!(gone(own(wanda.id, &first, false)).account.user, wanda);
+
+    // Somebody makes the account again, with the same name and everything else the same.
+    let again = db
+        .create_user(WANDA, UserKind::Person, Role::User, None, NOW)
+        .unwrap();
+    assert_ne!(tag_of(WANDA), first);
+    assert_eq!(
+        own(again.id, &first, false),
+        PersonDeletion::PreconditionFailed
+    );
+    assert_eq!(db.user(again.id).unwrap(), Some(again));
+}
+
+/// #453: a chosen name is held after its site and after the account, so the answer counts it with and without a site.
+#[test]
+fn the_names_that_stay_are_counted_without_a_site_too() {
+    let (_dir, db) = db();
+    let person = db
+        .create_user("bare", UserKind::Person, Role::User, None, NOW)
+        .unwrap();
+    let held = |dry_run| gone(delete(&db, "bare", dry_run)).held_names;
+    assert_eq!(held(true), 0);
+    db.lock()
+        .unwrap()
+        .execute_batch(&format!(
+            "INSERT INTO zones (id, dns_name, enabled, hosting_roles, accounts_only, anonymous_hosting,
+                                public_sites, interstitial, managed, created_at, updated_at)
+             VALUES (7, 'sites.example.net', 1, 'user', 0, 0, 1, 1, 0, 1, 1);
+             INSERT INTO site_name_holds (site_base, name, owner_id, held_until)
+             VALUES ('sites.example.net', 'ended', {id}, {NOW}),
+                    ('sites.example.net', 'held', {id}, {later}),
+                    ('sites.example.net', 'of-nobody', NULL, {later});",
+            id = person.id,
+            later = NOW + 1,
+        ))
+        .unwrap();
+    assert_eq!(held(true), 1);
+    db.lock()
+        .unwrap()
+        .execute_batch(&format!(
+            "INSERT INTO sites (zone_id, name, chosen, owner_id, visibility, created_at, updated_at)
+             VALUES (7, 'chosen', 1, {id}, 'internal', 1, 1), (7, 'drawn', 0, {id}, 'internal', 1, 1);",
+            id = person.id,
+        ))
+        .unwrap();
+    assert_eq!(held(true), 2);
+    assert_eq!(held(false), 2);
+}
+
 #[test]
 fn the_last_usable_admin_stays_and_no_admin_deletes_the_own_account_as_one() {
     let (_dir, db) = db();
     let root = fill(&db, ROOT, Role::Admin, 100);
     assert_eq!(delete(&db, ROOT, false), PersonDeletion::LastAdmin);
     assert_eq!(
-        db.delete_own_account(root.id, &ctx(false)).unwrap(),
+        db.delete_own_account(root.id, &NOBODY, &ctx(false))
+            .unwrap(),
         PersonDeletion::LastAdmin
     );
     assert_eq!(delete(&db, ROOT, true), PersonDeletion::LastAdmin);
@@ -282,10 +368,38 @@ fn the_last_usable_admin_stays_and_no_admin_deletes_the_own_account_as_one() {
         .create_user("robot", UserKind::Service, Role::Admin, None, NOW)
         .unwrap();
     // As its owner it goes, now that there is another one; its service accounts are named, and stay.
-    let deleted = gone(db.delete_own_account(wanda.id, &ctx(false)).unwrap());
+    let deleted = gone(
+        db.delete_own_account(wanda.id, &NOBODY, &ctx(false))
+            .unwrap(),
+    );
     assert_eq!(deleted.service_accounts_to_check, ["robot"]);
+    assert!(!deleted.service_token_untold);
+    assert!(deleted.leaves_service_accounts());
     assert_eq!(db.user(service.id).unwrap(), Some(service));
     assert_eq!(delete(&db, ROOT, false), PersonDeletion::LastAdmin);
+}
+
+/// #445: the mail about a token of a service account went with the account that was to get it. The token may do no
+/// more than the role `user`, so its account is not one to check for its rights.
+#[test]
+fn a_mail_about_a_service_token_that_was_not_sent_is_not_forgotten() {
+    let (_dir, db) = db();
+    let _root = fill(&db, ROOT, Role::Admin, 100);
+    let wanda = fill(&db, WANDA, Role::Admin, 1);
+    let _rows = db
+        .lock()
+        .unwrap()
+        .execute(
+            "INSERT INTO sign_in_changes (user_id, kind, at, mail) VALUES (?1, ?2, ?3, 1)",
+            params![wanda.id, "service_token_created", NOW],
+        )
+        .unwrap();
+    for dry_run in [true, false] {
+        let deleted = gone(delete(&db, WANDA, dry_run));
+        assert_eq!(deleted.service_accounts_to_check, [""; 0]);
+        assert!(deleted.service_token_untold, "{dry_run}");
+        assert!(deleted.leaves_service_accounts(), "{dry_run}");
+    }
 }
 
 #[test]
@@ -380,7 +494,7 @@ fn a_request_from_before_the_deletion_does_nothing_after_it() {
     let ended = |error: DbError| matches!(error, DbError::CredentialEnded(CredentialKind::Session));
     assert!(ended(
         acting
-            .delete_own_account(wanda.id, &ctx(false))
+            .delete_own_account(wanda.id, &NOBODY, &ctx(false))
             .unwrap_err()
     ));
     assert!(ended(
@@ -555,7 +669,7 @@ proptest! {
             let name = format!("person-{who}");
             let known = left.get(&who).cloned();
             let outcome = match (how, &known) {
-                (0, Some((user, _))) => db.delete_own_account(user.id, &ctx(dry_run)).unwrap(),
+                (0, Some((user, _))) => db.delete_own_account(user.id, &NOBODY, &ctx(dry_run)).unwrap(),
                 (1, Some((user, _))) => db
                     .delete_person(&login(&name), Some(user.id), &NOBODY, &ctx(dry_run))
                     .unwrap(),

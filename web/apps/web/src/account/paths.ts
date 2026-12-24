@@ -20,6 +20,8 @@ export const PASSKEYS_PATH = `${ACCOUNT_PATH}/passkeys`;
 /** The own account and the provider of single sign-on: linking and unlinking. */
 export const LINKS_PATH = `${ACCOUNT_PATH}/provider`;
 export const TOKENS_PATH = `${ACCOUNT_PATH}/tokens`;
+/** A copy of the account, and its deletion (#41). */
+export const DATA_PATH = `${ACCOUNT_PATH}/data`;
 /** The admin area (#39); its pages are one segment below (`src/admin/pages.ts`). */
 export const ADMIN_PATH = '/admin';
 

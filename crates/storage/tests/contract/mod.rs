@@ -234,7 +234,7 @@ pub(crate) async fn a_draft_has_to_exist(backend: Backend) {
     missing(backend.usage(&tree).await.unwrap_err());
     let site = site("site");
     missing(backend.publish(&id, &site, Limits::NONE).await.unwrap_err());
-    assert!(backend.sites().await.unwrap().is_empty());
+    assert_eq!(backend.sites().await.unwrap(), []);
     backend.discard(&id).await.unwrap();
 
     backend.create(&id).await.unwrap();
@@ -546,7 +546,7 @@ pub(crate) async fn a_publish_replaces_everything(backend: Backend) {
         let published = backend.publish(&id, &site, Limits::NONE).await.unwrap();
         assert!(published.replaced);
         assert_eq!(all(&backend, &Tree::Site(site.clone())).await, owned(new));
-        assert!(backend.drafts().await.unwrap().is_empty());
+        assert_eq!(backend.drafts().await.unwrap(), []);
     }
     // The site of the same name below another base is another site.
     assert_eq!(all(&backend, &Tree::Site(other)).await, owned(old));
@@ -634,7 +634,7 @@ pub(crate) async fn a_removed_site_is_gone(backend: Backend) {
         assert_eq!(backend.sites().await.unwrap(), [site("stays")]);
         backend.sweep().await.unwrap();
     }
-    assert!(backend.drafts().await.unwrap().is_empty());
+    assert_eq!(backend.drafts().await.unwrap(), []);
     let id = filled(&backend, &[("b", b"2")]).await;
     let published = backend.publish(&id, &key, Limits::NONE).await.unwrap();
     assert!(!published.replaced);
@@ -660,7 +660,7 @@ pub(crate) async fn of_two_publishes_at_once_one_stays_whole(backend: Backend) {
         }
         let now = all(&backend, &Tree::Site(key.clone())).await;
         assert!(versions.iter().any(|files| owned(files) == now), "{now:?}");
-        assert!(backend.drafts().await.unwrap().is_empty());
+        assert_eq!(backend.drafts().await.unwrap(), []);
     }
 }
 
@@ -686,8 +686,8 @@ pub(crate) async fn a_put_that_ends_after_the_publish_does_not_reach_the_site(ba
 }
 
 pub(crate) async fn drafts_and_sites_are_listed(backend: Backend) {
-    assert!(backend.drafts().await.unwrap().is_empty());
-    assert!(backend.sites().await.unwrap().is_empty());
+    assert_eq!(backend.drafts().await.unwrap(), []);
+    assert_eq!(backend.sites().await.unwrap(), []);
     let mut keys = Vec::new();
     for (base, name) in [
         ("web.example.com", "b"),

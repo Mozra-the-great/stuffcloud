@@ -164,7 +164,8 @@ This replaces the last of the "Open points" above: a login can now be finished i
 
 ## Addendum: the web pages of the linked account (2026-12-24, #36)
 
-- `/account/provider` links and unlinks; the account page leads to it only when `GET /features` has a name. Unlinking the only way in is
+- `/account/provider` links and unlinks; the menu of the account leads to it only when `GET /features` has a name (the
+  account page also names it below the last changes, when there are any, with or without a provider: addendum of [ADR 0054](0054-links-and-lost-logins.md)). Unlinking the only way in is
   refused with the reason and what to do first.
 - Whoever has to confirm the session can do it at the provider, when their account is linked with the one of the settings. That leaves the
   page, so the change is not kept: the visitor starts it again, within the five minutes of the step-up. Keeping it would mean to write

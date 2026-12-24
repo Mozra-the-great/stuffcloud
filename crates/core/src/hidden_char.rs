@@ -4,7 +4,7 @@
 //!
 //! There are two rules. [`is_hidden_char`] is for a text of a stranger that is shown to somebody who decides
 //! by it. [`is_unsafe_char`](crate::smtp::is_unsafe_char) is for a text that its owner or an admin typed: it
-//! lets through what ordinary writing has ([`belongs_to_writing`]).
+//! lets through what ordinary writing has (`belongs_to_writing`).
 
 /// Format characters (`General_Category=Cf`), `Default_Ignorable_Code_Point=Yes`, and U+2800, the empty
 /// Braille pattern, which is neither but as empty as a space: 4207 code points, in order.

@@ -135,7 +135,7 @@ const WRITES: readonly (readonly [string, (session: SessionStore) => Promise<unk
   ],
   [
     'DELETE /admin/service-accounts/backup-bot',
-    (session) => deleteServiceAccount(session, ACCOUNT),
+    (session) => deleteServiceAccount(session, ACCOUNT, false),
   ],
   [
     `PUT ${TOKEN_PATH}`,
@@ -415,7 +415,7 @@ describe('service accounts', () => {
 
   it('deletes the version it has seen', async () => {
     const [found, request] = await sent(`DELETE ${path}`, json({ result: 'deleted' }), (session) =>
-      deleteServiceAccount(session, ACCOUNT),
+      deleteServiceAccount(session, ACCOUNT, false),
     );
     expect(found).toEqual({ kind: 'done' });
     expect(request?.based).toBe('"v1"');

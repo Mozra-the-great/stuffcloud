@@ -5,16 +5,17 @@
 
   /** The sites that a refused change would strand, and what the admin can do about them. */
   interface Props {
-    domain: string;
+    /** What did not happen because of them. */
+    what: string;
     stranded: Stranded;
   }
 
-  let { domain, stranded }: Props = $props();
+  let { what, stranded }: Props = $props();
 
   const more = $derived(stranded.total - stranded.sites.length);
 </script>
 
-<p>{t('zones.blockedWhat', { domain, count: stranded.total })}</p>
+<p>{what}</p>
 <Table
   stack
   caption={t('zones.blockedTable')}

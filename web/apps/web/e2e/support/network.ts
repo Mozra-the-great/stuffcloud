@@ -166,6 +166,9 @@ const TOKENS_CALL = /^\/api\/v1\/admin\/users\/[a-z0-9._-]+\/tokens$/;
 const SERVICE_ACCOUNT = /^\/api\/v1\/admin\/service-accounts\/[a-z0-9._-]+$/;
 /** One zone (#46). */
 const ZONE = /^\/api\/v1\/zones\/[a-z0-9.-]+$/;
+/** One kept name of a zone, and the page that releases it. */
+const HELD_NAME = /^\/api\/v1\/zones\/[a-z0-9.-]+\/held-names\/[a-z0-9-]+$/;
+const ZONES_PAGE = '/admin/zones';
 /** The own API tokens, one of them and its rotation, and the page of them (#418). */
 const OWN_TOKENS = /^\/api\/v1\/tokens(?:\/[a-z0-9._-]+(?:\/rotate)?)?$/;
 const OWN_TOKENS_PAGE = '/account/tokens';
@@ -225,6 +228,20 @@ function isDryRun(request: RecordedRequest, { pathname, search }: URL, page: URL
         TOKEN_CALL.test(pathname)
     : (page.pathname === OWN_TOKENS_PAGE && OWN_TOKENS.test(pathname)) ||
         (page.pathname === DATA_PAGE && pathname === OWN_ACCOUNT && request.method === 'DELETE');
+}
+
+/** Whether `url` is the release of a former address of the server, with the confirmation it needs (SF53). */
+function isFormerAppRelease(
+  request: RecordedRequest,
+  { pathname, search }: URL,
+  page: URL,
+): boolean {
+  return (
+    request.method === 'DELETE' &&
+    search === '?former_app=true' &&
+    page.pathname === ZONES_PAGE &&
+    HELD_NAME.test(pathname)
+  );
 }
 
 /** Whether `url` is the list of the accounts or the audit log with a filter, asked for by the page of that list. */
@@ -355,8 +372,9 @@ function exempt(request: RecordedRequest, url: URL, navigations: Navigations): b
  * The exemption for the account pages (#141, ADR 0028): a `fetch` of a page whose own address is one of
  * `ACCOUNT_PAGES`, to `/api/v1/…` of the same origin, without a query string (an admin page may add
  * exactly `?dry_run=true` to a write of a settings group, of the stored secrets, of one account or of its API
- * tokens or of a zone, the page of the own tokens the same to a write of those, `isDryRun`, and the pages of the accounts
- * and of the audit log may filter their list, `isListSearch`). It may
+ * tokens or of a zone, the page of the own tokens the same to a write of those, `isDryRun`, the pages of the accounts
+ * and of the audit log may filter their list, `isListSearch`, and the page of the zones confirms the release of a former
+ * address of the server, `isFormerAppRelease`). It may
  * be a write with a body. A tool page, a frame inside one, the service worker, another origin, another path and a query
  * string stay violations, and a watched file must not be in such a request either.
  */
@@ -370,7 +388,10 @@ function isAccountCall(request: RecordedRequest, url: URL, appOrigin: string): b
     ACCOUNT_PAGES.includes(page.pathname) &&
     url.origin === appOrigin &&
     url.pathname.startsWith(API_PREFIX) &&
-    (url.search === '' || isListSearch(request, url, page) || isDryRun(request, url, page))
+    (url.search === '' ||
+      isListSearch(request, url, page) ||
+      isDryRun(request, url, page) ||
+      isFormerAppRelease(request, url, page))
   );
 }
 

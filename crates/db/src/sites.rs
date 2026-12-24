@@ -84,6 +84,8 @@ pub enum Stranding {
     ZoneDeleted,
     /// Its address is the one of the app, or above it.
     AppAddress,
+    /// The service account it belongs to would be gone.
+    AccountDeleted,
 }
 
 /// The part of a site that a refusal shows.
@@ -483,7 +485,24 @@ fn delete_in(tx: &Transaction<'_>, site: &Site, ctx: &WriteContext) -> Result<()
     )
 }
 
-/// Deletes every site of an account that is about to go. When it is gone, the holds of its chosen names
+/// The sites of a service account that is to be deleted; `None` when it has none. Programs often
+/// publish sites that go on without them, so they stop the deletion instead of going with it (SF50,
+/// ADR 0052).
+pub(crate) fn stranded_by_account(
+    conn: &Connection,
+    user_id: i64,
+) -> Result<Option<StrandedSites>, DbError> {
+    let mut found = StrandedSites::default();
+    found.add(
+        conn,
+        Stranding::AccountDeleted,
+        "s.owner_id = ?1",
+        [user_id],
+    )?;
+    Ok(found.found())
+}
+
+/// Deletes every site of a person who is about to go. When it is gone, the holds of its chosen names
 /// have no owner and stop everybody until they end.
 pub(crate) fn delete_sites_of(
     tx: &Transaction<'_>,

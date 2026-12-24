@@ -1979,13 +1979,21 @@ export interface components {
             /** @description `ok` (liveness) or `ready` (readiness). */
             readonly status: string;
         };
-        /** @description The name of a deleted site that only its last owner can take for now. */
+        /**
+         * @description The name of a deleted site that only its last owner can take for now, or of a former address of the app that nobody
+         *     can.
+         */
         readonly HeldNameDocument: {
             /**
              * @description Where the site was.
              * @example garden.example.org
              */
             readonly address: string;
+            /**
+             * @description The addresses this app had until a short time ago that hold the name; absent when there is none. To release
+             *     such a name takes `former_app=true`: whoever gets it inherits the bookmarks and the saved passwords of the old app.
+             */
+            readonly former_app?: readonly string[];
             /** @description From when on everybody can take it (RFC 3339, UTC). */
             readonly held_until: string;
             /**
@@ -1994,7 +2002,8 @@ export interface components {
              */
             readonly name: string;
             /**
-             * @description The login name of the account that can take it; absent when that account is deleted, then nobody can.
+             * @description The login name of the account that can take it; absent when that account is deleted or there was no site, then
+             *     nobody can.
              * @example alice
              */
             readonly owner?: string | null;
@@ -3000,7 +3009,7 @@ export interface components {
          * @description What the change would do to a site.
          * @enum {string}
          */
-        readonly StrandingReason: "sub_level" | "public_sites" | "reserved_name" | "nested_zone" | "zone_deleted" | "app_address";
+        readonly StrandingReason: "sub_level" | "public_sites" | "reserved_name" | "nested_zone" | "zone_deleted" | "app_address" | "account_deleted";
         /** @description A token as `GET` returns it: the writable shape plus `meta`. Never the secret. */
         readonly TokenDocument: components["schemas"]["TokenSpec"] & {
             /** @description Read-only facts; ignored when the document is sent back with `PUT`. */
@@ -5459,6 +5468,15 @@ export interface operations {
             };
             /** @description No service account has this login name */
             readonly 404: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The account still has sites (stranded-sites, with the list of them); delete them first */
+            readonly 409: {
                 headers: {
                     readonly [name: string]: unknown;
                 };
@@ -10499,7 +10517,7 @@ export interface operations {
         };
         readonly requestBody?: never;
         readonly responses: {
-            /** @description A page of the names of deleted sites that are held for their last owner, by name */
+            /** @description A page of the names of deleted sites that are held for their last owner, and of former addresses of this app, by name */
             readonly 200: {
                 headers: {
                     readonly [name: string]: unknown;
@@ -10551,6 +10569,8 @@ export interface operations {
             readonly query?: {
                 /** @description Report what would be released, change nothing */
                 readonly dry_run?: boolean;
+                /** @description Confirms that a former address of this app goes. Whoever gets the name inherits the bookmarks and the saved passwords of the old app, and what browsers stored for it; without this such a name is not released, also not in a dry run */
+                readonly former_app?: boolean;
             };
             readonly header?: {
                 /** @description The CSRF token from GET /api/v1/auth/session (required for browser sessions) */
@@ -10610,6 +10630,15 @@ export interface operations {
             };
             /** @description No such zone, or the name is not held there */
             readonly 404: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The name is a former address of this app and former_app=true is missing (former-app-address), or it is needed for the address the app has now, which is never released (conflict) */
+            readonly 409: {
                 headers: {
                     readonly [name: string]: unknown;
                 };

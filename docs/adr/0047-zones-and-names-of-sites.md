@@ -1,6 +1,7 @@
 # ADR 0047: Zones and the names of sites
 
-- Status: Accepted
+- Status: Partly superseded by [ADR 0052](0052-what-stays-of-a-service-account-and-of-a-former-app-address.md) (decision 10 for service
+  accounts; point 2 of the addendum for #457, the release of a former address of the app)
 - Date: 2026-12-24
 - Decided in: issue [#46](https://github.com/Mozra-the-great/stuffcloud/issues/46) (H-02)
 - Builds on [ADR 0009](0009-zone-model-and-shared-domain-isolation.md) (what a zone is) and

@@ -81,6 +81,11 @@ fn every_reason_is_said() {
             "app_address",
             "the app has its address",
         ),
+        (
+            Stranding::AccountDeleted,
+            "account_deleted",
+            "its account would be gone",
+        ),
     ];
     for (reason, word, text) in table {
         let found = StrandedSites {
@@ -115,6 +120,43 @@ fn the_operator_reads_how_many_are_not_listed() {
          shed.example.org (public): its address would change\n  \
          and 3 more"
     );
+}
+
+/// The site `name` of the service account `login`, in the zone `example.org` that is made for it.
+pub(crate) fn with_a_site_of_a_program(db: &Database, login: &str, name: &str) {
+    let ctx = WriteContext {
+        now: 1,
+        actor: None,
+        dry_run: false,
+    };
+    let zone = Domain::parse("example.org").unwrap();
+    let _ = db
+        .put_zone(
+            &zone,
+            &Zone::default(),
+            None,
+            &Preconditions::default(),
+            &ctx,
+        )
+        .unwrap();
+    let login = stuffcloud_core::account::Login::parse(login).unwrap();
+    let scopes = stuffcloud_core::scope::Scopes::parse(["sites:write"]).unwrap();
+    let created = db
+        .create_site(
+            &NewSite {
+                zone: &zone,
+                name: SiteName::Chosen(&Subdomain::parse(name).unwrap()),
+                visibility: Visibility::Internal,
+                app_host: "app.example.com",
+            },
+            &SiteHost::Token {
+                user_id: db.service_account(&login).unwrap().unwrap().id,
+                scopes: &scopes,
+            },
+            &ctx,
+        )
+        .unwrap();
+    assert!(matches!(created, SiteCreation::Created { .. }));
 }
 
 /// A database whose zone `example.org` has the site `garden`.

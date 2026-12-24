@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""The legs of the job `test` run the tests of every crate in both profiles (#381).
+"""The legs of the job `test` run every test of every crate in both profiles (#381).
 
-The job in .github/workflows/ci.yml splits the workspace. A part that is missing, or an excluded crate that
-no other part runs, leaves tests out and stays green. The workflow is read as text (the standard library
+The job in .github/workflows/ci.yml splits the workspace, and the tests of the store by name. A part that is
+missing, an excluded crate that no other part runs, or two halves of the store that do not name the same tests
+leave tests out and stay green. The workflow is read as text (the standard library
 has no YAML).
 
     python3 -m unittest discover -s scripts/ci -p "test_*.py"
@@ -13,7 +14,9 @@ import pathlib
 import re
 import unittest
 
-WORKFLOW = pathlib.Path(__file__).resolve().parents[2] / ".github" / "workflows" / "ci.yml"
+REPO = pathlib.Path(__file__).resolve().parents[2]
+WORKFLOW = REPO / ".github" / "workflows" / "ci.yml"
+STORE = REPO / "crates" / "db" / "src" / "lib.rs"
 SPLIT = "stuffcloud-db"
 
 
@@ -31,24 +34,43 @@ class RustTestLegs(unittest.TestCase):
         self.job = rust_test_job(self.workflow)
 
     def test_every_part_runs_in_both_profiles(self) -> None:
-        self.assertRegex(self.job, r"(?m)^        profile: \[debug, release\]\n        part: \[db, others\]$")
+        self.assertRegex(self.job, r"(?m)^        profile: \[debug, release\]\n        part: \[db-1, db-2, others\]$")
         for word in ("exclude:", "include:", "continue-on-error"):
             self.assertNotIn(word, self.job)
 
     def test_the_parts_together_are_the_workspace(self) -> None:
-        scopes = dict(re.findall(r"^ +(\w+)\) scope=\((.*?)\) ;;$", self.job, flags=re.MULTILINE))
+        parts = re.findall(r"^ +([\w-]+)\) scope=\((.*?)\); names=\((.*?)\) ;;$", self.job, flags=re.MULTILINE)
+        # What `db-1` names is what `db-2` skips: the same list, so every test is in exactly one of them.
         self.assertEqual(
-            scopes,
-            {"db": f"--package {SPLIT}", "others": f"--workspace --exclude {SPLIT}"},
+            parts,
+            [
+                ("db-1", f"--package {SPLIT}", '"${first[@]}"'),
+                ("db-2", f"--package {SPLIT}", '"${first[@]/#/--skip=}"'),
+                ("others", f"--workspace --exclude {SPLIT}", ""),
+            ],
         )
+        self.assertEqual(self.job.count("first"), 3)
+        self.assertIn('          read -ra first <<< "$DB_FIRST"\n', self.job)
         self.assertEqual(self.job.count("--exclude"), 1)
+
+    def test_the_first_half_of_the_store_names_modules(self) -> None:
+        # A name that no test has would leave `db-1` empty and put everything into `db-2`: complete, but too long.
+        self.assertEqual(self.job.count("DB_FIRST:"), 1)
+        names = re.search(r"^          DB_FIRST: '([a-z_: ]+)'$", self.job, flags=re.MULTILINE)
+        assert names is not None
+        modules = re.findall(r"^pub mod (\w+);$", STORE.read_text(encoding="utf-8"), flags=re.MULTILINE)
+        first = names[1].split()
+        self.assertEqual(len(set(first)), len(first))
+        self.assertLess(len(first), len(modules))
+        for name in first:
+            self.assertIn(name, [f"{module}::" for module in modules])
 
     def test_every_target_and_the_doc_tests_run(self) -> None:
         commands = re.findall(r"cargo test .*", self.job)
         self.assertEqual(
             commands,
             [
-                'cargo test "${scope[@]}" --all-targets --all-features --locked',
+                'cargo test "${scope[@]}" --all-targets --all-features --locked -- "${names[@]}"',
                 "cargo test --workspace --doc --locked",
             ],
         )

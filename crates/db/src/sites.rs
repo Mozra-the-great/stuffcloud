@@ -487,7 +487,7 @@ fn delete_in(tx: &Transaction<'_>, site: &Site, ctx: &WriteContext) -> Result<()
 
 /// The sites of a service account that is to be deleted; `None` when it has none. Programs often
 /// publish sites that go on without them, so they stop the deletion instead of going with it (SF50,
-/// ADR 0047 addendum).
+/// ADR 0052).
 pub(crate) fn stranded_by_account(
     conn: &Connection,
     user_id: i64,

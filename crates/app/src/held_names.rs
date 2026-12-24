@@ -5,7 +5,7 @@
 //! - The list belongs to a zone: a name is held below a site base, and without a zone there nobody could take it.
 //! - Reading needs `admin:zones:read`, releasing `admin:zones:write`. A release is in the audit log with the address.
 //! - A former address of the app is held too and in the same list (`former_app`). Its release needs a confirmation of its
-//!   own (SF53): whoever gets the name inherits what browsers and password managers keep for the old app.
+//!   own (SF53, ADR 0052): whoever gets the name inherits what browsers and password managers keep for the old app.
 //! - The address the app has now is never released.
 
 use axum::body::Body;

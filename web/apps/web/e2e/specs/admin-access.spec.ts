@@ -361,7 +361,7 @@ test('the role of a service account and its end, with the keyboard alone', async
   await hit(page, 'Delete backup-bot');
   await expect(step(page, 'Sites are in the way')).toBeFocused();
   await expect(page.getByText('backup-bot still has 1 site')).toBeVisible();
-  await expect(page.getByRole('row', { name: /garden\.example\.org/ })).toContainText(
+  await expect(page.getByRole('row', { name: 'garden.example.org' })).toContainText(
     'Its account would be gone',
   );
   await a11y.check(page, 'service accounts, sites in the way');

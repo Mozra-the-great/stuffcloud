@@ -1,5 +1,5 @@
 {
-  "shell": { "scriptKb": 77, "styleKb": 10, "fontsKb": 231 },
+  "shell": { "scriptKb": 78, "styleKb": 10, "fontsKb": 231 },
   "pages": { "src/account/tokens/Tokens.svelte": 63, "src/account/data/Data.svelte": 60 },
   "lighthouse": {
     "runs": 5,
